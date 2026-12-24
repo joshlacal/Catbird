@@ -266,7 +266,8 @@ final class FeedActionBarView: UIView {
       likeButton.addAction(UIAction { [weak self] _ in self?.actions?.toggleLike() }, for: .primaryActionTriggered)
 
       shareButton.accessibilityIdentifier = "shareButton"
-      shareButton.accessibilityLabel = String(localized: "Share post", comment: "Accessibility label for the Share post button")
+      shareButton.accessibilityLabel = String(
+        localized: "Share post", comment: "Accessibility label for the Share post button")
       shareButton.contentAlignment = .trailing
       // A tap opens the share sheet. Touch and hold offers the quick actions, Copy Link first.
       shareButton.showsMenuAsPrimaryAction = false

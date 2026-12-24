@@ -21,27 +21,27 @@ struct SocialActionsUIFixture: View {
   @State private var showingDrafts = false
   @State private var fixtureContainer: ModelContainer?
 
-    var body: some View {
-        // These two settings flows must bypass even the existing fixture's mock session,
-        // profile transport and preference store.
-        if let value = ProcessInfo.processInfo.environment["CATBIRD_POST_PREVIEW"],
-          let mode = SocialPermissionFixture.Mode(rawValue: value)
-        {
-          SocialPermissionFixture(mode: mode)
-        } else {
-          actionsContent
-        }
+  var body: some View {
+      // These two settings flows must bypass even the existing fixture's mock session,
+      // profile transport and preference store.
+      if let value = ProcessInfo.processInfo.environment["CATBIRD_POST_PREVIEW"],
+        let mode = SocialPermissionFixture.Mode(rawValue: value)
+      {
+        SocialPermissionFixture(mode: mode)
+      } else {
+        actionsContent
       }
+    }
 
-      private var actionsContent: some View {
+    private var actionsContent: some View {
       NavigationStack {
         if let appState, let sceneContext {
           ScrollView {
             VStack(alignment: .leading, spacing: 20) {
               Text(verbatim: "Post actions")
-                  .appFont(AppTextRole.title2.weight(.bold))
+                .appFont(AppTextRole.title2.weight(.bold))
               Text(verbatim: "A quiet afternoon by the water. A post to share with a friend.")
-                  .appFont(AppTextRole.body)
+                .appFont(AppTextRole.body)
               HStack {
                 Text(verbatim: "@river.test")
                   .foregroundStyle(.secondary)
@@ -55,16 +55,28 @@ struct SocialActionsUIFixture: View {
               }
               Divider()
               Text(result)
-                  .appFont(AppTextRole.callout)
+                .appFont(AppTextRole.callout)
                 .textSelection(.enabled)
                 .accessibilityIdentifier("socialFixtureResult")
               Divider()
-              Button { showingDrafts = true } label: { Text(verbatim: "Saved drafts") }
-                .accessibilityIdentifier("fixtureSavedDrafts")
-              Button { inspectingOwnLabels = true } label: { Text(verbatim: "Own account labels") }
-                .accessibilityIdentifier("fixtureOwnLabels")
-              Button { inspectingOwnLabels = false } label: { Text(verbatim: "Other account labels") }
-                .accessibilityIdentifier("fixtureOtherLabels")
+              Button {
+                showingDrafts = true
+              } label: {
+                Text(verbatim: "Saved drafts")
+              }
+              .accessibilityIdentifier("fixtureSavedDrafts")
+              Button {
+                inspectingOwnLabels = true
+              } label: {
+                Text(verbatim: "Own account labels")
+              }
+              .accessibilityIdentifier("fixtureOwnLabels")
+              Button {
+                inspectingOwnLabels = false
+              } label: {
+                Text(verbatim: "Other account labels")
+              }
+              .accessibilityIdentifier("fixtureOtherLabels")
               NavigationLink {
                 SocialFixtureProfile(appState: appState, sceneContext: sceneContext)
               } label: {
@@ -77,28 +89,28 @@ struct SocialActionsUIFixture: View {
           .environment(appState)
           .environment(sceneContext)
           .navigationTitle(Text(verbatim: "Social actions"))
-            .sheet(item: $preview) { target in
-              Group {
-                switch target {
-                case .edit:
-                  PostComposerViewUIKit(
-                    editing: SocialActionsFixtureData.original, appState: appState,
-                    editingSession: sceneContext.composerEditingSession
-                  ) { _ in }
-                case .poll:
-                  PostComposerViewUIKit(
-                    restoringFromDraft: SocialActionsFixtureData.pollDraft, appState: appState,
-                    editingSession: sceneContext.composerEditingSession
-                  )
-                case .image:
-                  PostImageShareSheet(post: SocialActionsFixtureData.post)
-                case .history:
-                  PostRevisionHistory(uri: SocialActionsFixtureData.original.uri)
-                }
+          .sheet(item: $preview) { target in
+            Group {
+              switch target {
+              case .edit:
+                PostComposerViewUIKit(
+                  editing: SocialActionsFixtureData.original, appState: appState,
+                  editingSession: sceneContext.composerEditingSession
+                ) { _ in }
+              case .poll:
+                PostComposerViewUIKit(
+                  restoringFromDraft: SocialActionsFixtureData.pollDraft, appState: appState,
+                  editingSession: sceneContext.composerEditingSession
+                )
+              case .image:
+                PostImageShareSheet(post: SocialActionsFixtureData.post)
+              case .history:
+                PostRevisionHistory(uri: SocialActionsFixtureData.original.uri)
               }
-              .applyAppStateEnvironment(appState)
-              .environment(sceneContext)
             }
+            .applyAppStateEnvironment(appState)
+            .environment(sceneContext)
+          }
           .sheet(isPresented: $showingDrafts) {
             DraftsListView(appState: appState) { draft in
               result = "Selected draft: \(draft.previewText)"
@@ -113,8 +125,7 @@ struct SocialActionsUIFixture: View {
               onQuickAction: { action in
                 switch action {
                 case .copyLink:
-                  let link = PostSharePolicy.publicLink(for: SocialActionsFixtureData.post)
-                  result = link?.absoluteString ?? ""
+                  result = PostSharePolicy.publicLink(for: SocialActionsFixtureData.post)?.absoluteString ?? ""
                 case .image: result = "Image selected"
                 case .more: result = "More selected"
                 }
@@ -125,10 +136,12 @@ struct SocialActionsUIFixture: View {
             .environment(appState)
             .environment(sceneContext)
           }
-          .sheet(isPresented: Binding(
-            get: { inspectingOwnLabels != nil },
-            set: { if !$0 { inspectingOwnLabels = nil } }
-          )) {
+          .sheet(
+            isPresented: Binding(
+              get: { inspectingOwnLabels != nil },
+              set: { if !$0 { inspectingOwnLabels = nil } }
+            )
+          ) {
             LabelsOnMeView(
               labels: SocialActionsFixtureData.labels(owned: inspectingOwnLabels == true),
               targetDescription: inspectingOwnLabels == true ? "Your fixture account" : "@river.test",
@@ -162,21 +175,26 @@ struct SocialActionsUIFixture: View {
         state.currentUserProfile = SocialActionsFixtureData.viewer
         AppStateManager.shared.setLifecycleForTesting(.authenticated(state))
         do {
-            let container = try ModelContainer(
-              for: DraftPost.self, Preferences.self,
-              configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
-            let prefs = Preferences(accountDID: SocialActionsFixtureData.viewerDID)
-            prefs.hasConfirmedServerPreferences = true
-            container.mainContext.insert(prefs)
-            state.preferencesManager.configure(accountDID: SocialActionsFixtureData.viewerDID)
-            state.preferencesManager.setModelContext(container.mainContext)
-            state.refreshModerationPolicy()
-          let local = try DraftPost.create(from: SocialActionsFixtureData.draft("A draft saved on this device."), accountDID: state.userDID)
-          let recovery = try DraftPost.create(from: SocialActionsFixtureData.draft("My earlier wording, kept after an edit on another device."), accountDID: state.userDID)
+          let container = try ModelContainer(
+            for: DraftPost.self, Preferences.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+          let prefs = Preferences(accountDID: SocialActionsFixtureData.viewerDID)
+          prefs.hasConfirmedServerPreferences = true
+          container.mainContext.insert(prefs)
+          state.preferencesManager.configure(accountDID: SocialActionsFixtureData.viewerDID)
+          state.preferencesManager.setModelContext(container.mainContext)
+          state.refreshModerationPolicy()
+          let local = try DraftPost.create(
+            from: SocialActionsFixtureData.draft("A draft saved on this device."), accountDID: state.userDID)
+          let recovery = try DraftPost.create(
+            from: SocialActionsFixtureData.draft("My earlier wording, kept after an edit on another device."),
+            accountDID: state.userDID)
           var recoveryState = DraftSyncState()
           recoveryState.recoveryReason = "Changed on another device. Your local version was preserved."
           recovery.syncMetadata = try JSONEncoder().encode(recoveryState)
-          let media = try DraftPost.create(from: SocialActionsFixtureData.draft("A draft with a photo saved in another app."), accountDID: state.userDID)
+          let media = try DraftPost.create(
+            from: SocialActionsFixtureData.draft("A draft with a photo saved in another app."),
+            accountDID: state.userDID)
           media.remoteId = "3fixturemedia"
           media.remoteMediaDeviceName = "Bluesky on iPhone"
           for draft in [local, recovery, media] { container.mainContext.insert(draft) }
@@ -188,12 +206,12 @@ struct SocialActionsUIFixture: View {
         }
         sceneContext = SceneNavigationContext(appState: state, sceneID: UUID())
         appState = state
-          if let value = ProcessInfo.processInfo.environment["CATBIRD_POST_PREVIEW"] {
-            preview = Preview(rawValue: value)
-          }
+        if let value = ProcessInfo.processInfo.environment["CATBIRD_POST_PREVIEW"] {
+          preview = Preview(rawValue: value)
         }
       }
     }
+  }
 
   /// Passive production sections with no AppState, coordinator, account, or OAuth session.
   /// Every action stays local, including retry and backup navigation.
