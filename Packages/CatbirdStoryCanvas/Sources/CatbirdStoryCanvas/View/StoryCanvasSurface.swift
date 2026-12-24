@@ -57,7 +57,8 @@ public final class StoryCanvasSurface: MTKView {
     pixelsPerUnit = scale
     guard let request, scale > 0 else { return }
     if request.activeStroke == nil,
-      let (frame, isExact) = renderer.cachedFrame(request.document, pixelsPerUnit: scale) {
+      let (frame, isExact) = renderer.cachedFrame(request.document, pixelsPerUnit: scale)
+    {
       present(frame, number: request.number)
       if isExact { return }
     }

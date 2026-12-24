@@ -1,4 +1,5 @@
-import CoreGraphics
+// The outline is an immutable copy, so sharing it between threads is safe.
+@preconcurrency import CoreGraphics
 import Foundation
 import simd
 

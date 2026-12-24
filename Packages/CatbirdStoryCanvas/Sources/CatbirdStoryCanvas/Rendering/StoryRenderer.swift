@@ -12,18 +12,18 @@ public enum StoryCanvasError: Error, Equatable {
   case encodingFailed
 }
 
+struct LayerDraw: Sendable {
+  let texture: any MTLTexture
+  let instance: LayerInstance
+}
+
 /// Draws story documents. Make one per editor and let it go with the editor,
 /// because its memory holds the pictures of a private story.
 public final class StoryRenderer: Sendable {
   /// A document with every texture it needs, ready to draw at once.
   struct Frame: Sendable {
-    struct Draw: Sendable {
-      let texture: any MTLTexture
-      let instance: LayerInstance
-    }
-
     let background: StoryBackground
-    var draws: [Draw] = []
+    var draws: [LayerDraw] = []
   }
 
   let pipelines: MetalPipelines
@@ -51,14 +51,14 @@ public final class StoryRenderer: Sendable {
       guard let texture = textures.texture(layer, pixelsPerUnit: pixelsPerUnit) else {
         throw StoryCanvasError.layerUnavailable
       }
-      frame.draws.append(Frame.Draw(texture: texture, instance: LayerInstance(layer)))
+      frame.draws.append(LayerDraw(texture: texture, instance: LayerInstance(layer)))
     }
     if let activeStroke {
       let layer = StoryLayer(drawing: StoryDrawing(activeStroke))
       guard let texture = textures.texture(layer, pixelsPerUnit: pixelsPerUnit, keeping: false) else {
         throw StoryCanvasError.layerUnavailable
       }
-      frame.draws.append(Frame.Draw(texture: texture, instance: LayerInstance(layer)))
+      frame.draws.append(LayerDraw(texture: texture, instance: LayerInstance(layer)))
     }
     return frame
   }
@@ -71,7 +71,7 @@ public final class StoryRenderer: Sendable {
     for layer in document.layers where layer.opacity > 0 {
       guard let found = textures.cached(layer, pixelsPerUnit: pixelsPerUnit) else { return nil }
       isExact = isExact && found.isExact
-      frame.draws.append(Frame.Draw(texture: found.texture, instance: LayerInstance(layer)))
+      frame.draws.append(LayerDraw(texture: found.texture, instance: LayerInstance(layer)))
     }
     return (frame, isExact)
   }

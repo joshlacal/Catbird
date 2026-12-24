@@ -11,17 +11,17 @@ import simd
   private typealias PlatformFont = UIFont
 #endif
 
+private struct PlacedLine {
+  let line: CTLine
+  let baseline: SIMD2<Double>
+  let box: CanvasRect
+}
+
 enum TextRasterizer {
   /// Lines placed in a box with its origin at the top left.
   struct Layout {
-    fileprivate struct Line {
-      let line: CTLine
-      let baseline: SIMD2<Double>
-      let box: CanvasRect
-    }
-
     let size: SIMD2<Double>
-    fileprivate let lines: [Line]
+    fileprivate let lines: [PlacedLine]
     var lineCount: Int { lines.count }
   }
 
@@ -41,7 +41,7 @@ enum TextRasterizer {
     }
     guard let bounds else { return Layout(size: [text.fontSize, text.fontSize], lines: []) }
     let moved = lines.map { line in
-      Layout.Line(
+      PlacedLine(
         line: line.line, baseline: line.baseline - bounds.origin,
         box: CanvasRect(origin: line.box.origin - bounds.origin, size: line.box.size))
     }
@@ -66,7 +66,7 @@ enum TextRasterizer {
     }
   }
 
-  private static func placedLines(_ text: StoryText) -> [Layout.Line] {
+  private static func placedLines(_ text: StoryText) -> [PlacedLine] {
     let setter = CTFramesetterCreateWithAttributedString(attributed(text))
     // Tall enough for the longest text at the largest size, one word a line.
     let box = CGRect(x: 0, y: 0, width: StoryText.maximumWidth, height: 1_000_000)
@@ -80,7 +80,7 @@ enum TextRasterizer {
       let advance = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
       let width = max(0, advance - CTLineGetTrailingWhitespaceWidth(line))
       let baseline = SIMD2(origin.x, box.height - origin.y)
-      return Layout.Line(
+      return PlacedLine(
         line: line, baseline: baseline,
         box: CanvasRect(origin: [baseline.x, baseline.y - ascent], size: [width, ascent + descent]))
     }

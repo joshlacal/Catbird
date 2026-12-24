@@ -24,7 +24,8 @@ struct StrokeOutline {
     }
     let outline = StrokeOutline(cap: cap)
     outline.draw(samples(line.flattened(), radius: width / 2, factors: factors))
-    return outline.shape
+    // Hand out a copy that nothing can add to.
+    return outline.shape.copy() ?? outline.shape
   }
 
   private init(cap: Brush.Cap) {

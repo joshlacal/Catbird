@@ -108,7 +108,8 @@ final class LayerTextures: @unchecked Sendable {
   private func evict() {
     var bytes = entries.values.reduce(0) { $0 + $1.texture.allocatedSize }
     while bytes > byteLimit, entries.count > 1,
-      let oldest = entries.min(by: { $0.value.lastUse < $1.value.lastUse }) {
+      let oldest = entries.min(by: { $0.value.lastUse < $1.value.lastUse })
+    {
       bytes -= oldest.value.texture.allocatedSize
       entries[oldest.key] = nil
     }
