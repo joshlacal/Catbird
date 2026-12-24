@@ -39,7 +39,7 @@
         CatbirdAvatar(url: url, displayName: displayName, handle: handle, size: size, did: did, labels: labels)
       case .group(let participants, let imageData):
         MLSGroupAvatarView(participants: participants, size: size, groupAvatarData: imageData)
-          .background(theme.surface(.elevated), in: .circle)
+          .background(theme.border(.subtle), in: .circle)
       }
     }
   }
@@ -57,7 +57,9 @@
         .foregroundStyle(isSelected ? theme.onAccent : theme.text(.primary))
         .frame(width: AvatarSize.xs, height: AvatarSize.xs)
         .background(isSelected ? theme.accentChrome : theme.surface(.elevated), in: .circle)
-        .overlay { Circle().strokeBorder(theme.surface(.canvas), lineWidth: Space.hairline) }
+        .overlay {
+          Circle().strokeBorder(isSelected ? theme.surface(.canvas) : theme.border(.subtle), lineWidth: Space.hairline)
+        }
         .offset(x: Space.xs, y: Space.xs)
     }
   }
@@ -94,7 +96,7 @@
       Button(action: action) {
         PostShareTileLayout(title: title) {
           ZStack {
-            Circle().fill(theme.surface(.elevated))
+            Circle().fill(theme.border(.subtle))
             if state == .loading {
               ProgressView()
             } else {
@@ -261,11 +263,24 @@
     @Bindable var model: PostShareModel
     let target: PostShareTarget
 
+    @Environment(\.catbirdTheme) private var theme
+
     var body: some View {
       VStack(spacing: Space.sm) {
         if case .failed(let message) = model.phase {
-          CatbirdNotice(tone: .danger, message: Text(verbatim: message))
-            .accessibilityIdentifier("postShareError")
+          Label {
+            Text(verbatim: message)
+              .foregroundStyle(theme.text(.primary))
+              .fixedSize(horizontal: false, vertical: true)
+          } icon: {
+            Image(systemName: CatbirdTone.danger.systemImage)
+              .foregroundStyle(CatbirdTone.danger.color(in: theme))
+          }
+          .appFont(AppTextRole.footnote)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, Space.sm)
+          .accessibilityElement(children: .combine)
+          .accessibilityIdentifier("postShareError")
         }
         HStack(alignment: .top, spacing: Space.sm) {
           CatbirdTextField(
