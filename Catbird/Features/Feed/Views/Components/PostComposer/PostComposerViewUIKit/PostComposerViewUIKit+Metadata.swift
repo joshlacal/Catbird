@@ -97,13 +97,15 @@ extension PostComposerViewUIKit {
   func quotedPostView(quoted: AppBskyFeedDefs.PostView, vm: PostComposerViewModel) -> some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       HStack(alignment: .top, spacing: Space.sm) {
-        if let avatarURL = quoted.author.finalAvatarURL() {
-          CatbirdAvatar(
-            url: avatarURL, displayName: quoted.author.displayName, handle: quoted.author.handle.description,
-            size: AvatarSize.xs, did: quoted.author.did.didString(), labels: quoted.author.labels
-          )
-          .accessibilityHidden(true)
-        }
+        CatbirdAvatar(
+          url: quoted.author.finalAvatarURL(),
+          displayName: quoted.author.displayName,
+          handle: quoted.author.handle.description,
+          size: AvatarSize.xs,
+          did: quoted.author.did.didString(),
+          labels: quoted.author.labels
+        )
+        .accessibilityHidden(true)
 
         ComposerQuoteAuthor(
           name: quoted.author.displayName,
