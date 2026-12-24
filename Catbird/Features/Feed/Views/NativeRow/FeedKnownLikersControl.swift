@@ -63,7 +63,9 @@
         let actor = likers.actors[index]
         avatar.isHidden = false
         avatar.configure(
-          url: actor.avatarURL, pointSize: AvatarSize.xs, scale: context.displayScale, accessibilityName: actor.name)
+          url: actor.avatarURL, pointSize: AvatarSize.xs, scale: context.displayScale, accessibilityName: actor.name,
+          identity: FeedPostAvatarView.Identity(
+            did: actor.id, displayName: actor.name, handle: nil, font: typography.name))
       }
       isHidden = false
       setNeedsLayout()

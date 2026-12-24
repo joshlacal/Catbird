@@ -220,21 +220,14 @@ struct MentionSuggestionRow: View {
   var body: some View {
     HStack(spacing: 12) {
       // Avatar
-      AsyncImage(url: suggestion.avatarURL) { image in
-        image
-          .resizable()
-          .aspectRatio(contentMode: .fill)
-      } placeholder: {
-        Circle()
-          .fill(Color.systemGray4)
-          .overlay(
-            Image(systemName: "person.fill")
-              .foregroundColor(.systemGray2)
-              .font(.system(size: 16))
-          )
-      }
-      .frame(width: 32, height: 32)
-      .clipShape(Circle())
+      CatbirdAvatar(
+        url: suggestion.avatarURL,
+        displayName: suggestion.displayName,
+        handle: suggestion.handle,
+        size: AvatarSize.sm,
+        did: suggestion.profile.did.didString(),
+        labels: suggestion.profile.labels
+      )
       
       // User info
       VStack(alignment: .leading, spacing: 2) {

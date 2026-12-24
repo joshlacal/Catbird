@@ -20,8 +20,6 @@ struct StreamplaceVideoListView: View {
             error: loadError,
             title: String(
               localized: "Couldn’t Load Videos", comment: "Error state title when Streamplace videos fail to load"),
-            action: String(
-              localized: "load videos", comment: "Action phrase for error message when Streamplace videos fail to load"),
             retryAction: {
               Task {
                 service.reset()

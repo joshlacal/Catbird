@@ -11,19 +11,39 @@ import OSLog
 
 /// View for displaying a starter pack's details, member profiles, suggested feeds, and posts.
 struct StarterPackView: View {
-    enum StarterPackTab: String, CaseIterable, Identifiable {
-        case people = "People"
-        case feeds = "Feeds"
-        case posts = "Posts"
-        
-        var id: String { rawValue }
+  enum StarterPackTab: Int, CaseIterable, Identifiable {
+    case people
+    case feeds
+    case posts
+
+    var id: Int { rawValue }
+
+    var title: String {
+      switch self {
+      case .people:
+        return String(localized: "People", comment: "People tab in starter pack")
+      case .feeds:
+        return String(localized: "Feeds", comment: "Feeds tab in starter pack")
+      case .posts:
+        return String(localized: "Posts", comment: "Posts tab in starter pack")
+      }
     }
-    
+  }
+
+  /// When UIKit presents the screen it already owns the loaded pack, the tabs and the Posts feed.
+  struct HostedSection {
+    let tab: StarterPackTab
+    let pack: AppBskyGraphDefs.StarterPackView
+    let reload: @MainActor () -> Void
+  }
+
     let uri: ATProtocolURI
-    @State private var starterPack: AppBskyGraphDefs.StarterPackView?
+  @State private var fetchedPack: AppBskyGraphDefs.StarterPackView?
     @State private var isLoading = true
     @State private var error: Error?
   @Binding var path: CatbirdNavigationPath
+  var hostedSection: HostedSection?
+  private var starterPack: AppBskyGraphDefs.StarterPackView? { hostedSection?.pack ?? fetchedPack }
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var theme
     @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
@@ -58,7 +78,7 @@ struct StarterPackView: View {
     
     var body: some View {
         Group {
-            if isLoading {
+      if isLoading && hostedSection == nil {
                 loadingView
             } else if let error = error {
                 errorView(error)
@@ -213,9 +233,11 @@ struct StarterPackView: View {
         .sheet(isPresented: $showingEditWizard) {
             if let pack = starterPack {
                 StarterPackWizardView(mode: .edit(existingPack: pack)) { _ in
-                    Task {
-                        await fetchStarterPack()
-                    }
+          if let hostedSection {
+            hostedSection.reload()
+          } else {
+            Task { await fetchStarterPack() }
+          }
                 }
             }
         }
@@ -244,9 +266,17 @@ struct StarterPackView: View {
                 }
             }
         }
-        .task {
-            await fetchStarterPack()
+    .task(id: hostedSection?.pack.cid) {
+      if let hostedSection {
+        isLoading = true
+        if let client = appState.atProtoClient, let listURI = hostedSection.pack.list?.uri {
+          await loadProfileList(client: client, listUri: listURI, cursor: nil)
         }
+        isLoading = false
+      } else {
+        await fetchStarterPack()
+      }
+    }
     }
     
     // MARK: - List Cloning Helper
@@ -296,42 +326,23 @@ struct StarterPackView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     
-    private func errorView(_ error: Error) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: "exclamationmark.triangle")
-                .appFont(size: 48)
-                .foregroundColor(.orange)
-            
-            Text("Couldn’t Load Starter Pack")
-                .appFont(AppTextRole.headline)
-            
-            Text(
-                UserFacingError.message(
-                    for: error,
-                    action: String(localized: "load this starter pack", comment: "Action phrase when loading a starter pack fails")
-                ) ?? String(localized: "Try again.", comment: "Generic retry prompt")
-            )
-                .appFont(AppTextRole.subheadline)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
-            
-            Button {
-                Task {
-                    isLoading = true
-                    self.error = nil
-                    await fetchStarterPack()
-                }
-            } label: {
-                Text("Try Again")
-            }
-            .buttonStyle(.catbird(.primary, size: .md))
-            .padding(.top, 8)
+  private func errorView(_ error: Error) -> some View {
+    ErrorStateView(
+      error: error,
+      title: String(
+        localized: "Couldn’t Load Starter Pack", comment: "Error state title when a starter pack fails to load."),
+      style: .overlay,
+      retryAction: {
+        Task {
+          isLoading = true
+          self.error = nil
+          await fetchStarterPack()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-    
-    private var notFoundView: some View {
+      }
+    )
+  }
+
+  private var notFoundView: some View {
         VStack(spacing: 16) {
             Image(systemName: "questionmark.circle")
                 .appFont(size: 48)
@@ -365,7 +376,8 @@ struct StarterPackView: View {
     
     @ViewBuilder
     private func packContentView(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
-        if selectedTab == .posts {
+    let activeTab = hostedSection?.tab ?? selectedTab
+    if activeTab == .posts {
             // FeedView owns its own scroll view, so show a compact bar + tab picker above it.
             VStack(spacing: Space.sm) {
                 headerView(pack)
@@ -381,21 +393,23 @@ struct StarterPackView: View {
                     packHeaderSection(pack)
 
                     Section {
-                        switch selectedTab {
+            switch activeTab {
                         case .people:
-                            peopleTabRows(pack)
+              peopleTabRows()
                         case .feeds:
                             feedsTabRows(pack)
                         case .posts:
                             EmptyView()
                         }
                     } header: {
-                        VStack(spacing: 0) {
-                            tabPicker(pack)
-                                .padding(.vertical, Space.sm)
-                            CatbirdHairline()
-                        }
-                        .background(theme.surface(.canvas))
+            if hostedSection == nil {
+              VStack(spacing: 0) {
+                tabPicker(pack)
+                  .padding(.vertical, Space.sm)
+                CatbirdHairline()
+              }
+              .background(theme.surface(.canvas))
+            }
                     }
                 }
             }
@@ -457,8 +471,13 @@ struct StarterPackView: View {
                 path.append(NavigationDestination.profile(pack.creator.did.didString()))
             } label: {
                 AsyncProfileImage(
-                    url: URL(string: pack.creator.avatar?.uriString() ?? ""), size: AvatarSize.lg,
-                    did: pack.creator.did.didString(), labels: pack.creator.labels)
+          url: URL(string: pack.creator.avatar?.uriString() ?? ""),
+          displayName: pack.creator.displayName,
+          handle: pack.creator.handle.description,
+          size: AvatarSize.lg,
+          did: pack.creator.did.didString(),
+          labels: pack.creator.labels
+        )
             }
             .buttonStyle(.plain)
             .accessibilityLabel("View @\(pack.creator.handle.description)")
@@ -711,8 +730,10 @@ struct StarterPackView: View {
     // MARK: - People Tab Content
     
     @ViewBuilder
-    private func peopleTabRows(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
-        if allProfiles.isEmpty && !isLoadingMore {
+  private func peopleTabRows() -> some View {
+    if isLoading {
+      loadingView
+    } else if allProfiles.isEmpty && !isLoadingMore {
             VStack(spacing: Space.md) {
                 Image(systemName: "person.2.slash")
                     .appFont(AppTextRole.title1)
@@ -752,8 +773,13 @@ struct StarterPackView: View {
                 } label: {
                     HStack(spacing: 12) {
                         AsyncProfileImage(
-                            url: URL(string: subject.avatar?.uriString() ?? ""), size: 44,
-                            did: didString, labels: subject.labels)
+              url: URL(string: subject.avatar?.uriString() ?? ""),
+              displayName: subject.displayName,
+              handle: subject.handle.description,
+              size: 44,
+              did: didString,
+              labels: subject.labels
+            )
                         
                         VStack(alignment: .leading, spacing: 4) {
                             Text(subject.displayName ?? "@\(subject.handle)")
@@ -1008,7 +1034,7 @@ struct StarterPackView: View {
             let response = try await client.app.bsky.graph.getStarterPack(input: input)
             
             if let packData = response.data {
-                self.starterPack = packData.starterPack
+        self.fetchedPack = packData.starterPack
                 
                 if let listUri = packData.starterPack.list?.uri {
                     await loadProfileList(client: client, listUri: listUri, cursor: nil)

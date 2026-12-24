@@ -13,8 +13,8 @@ import UIKit
 /// - On iOS 26 and later the scroll view's soft top edge effect goes behind it, carried down by
 ///   a `UIScrollEdgeElementContainerInteraction`. The interaction is attached only while pinned:
 ///   it carries the effect down to the header wherever the header is, so at rest it would blur
-///   everything above it. The soft effect fades out across the header, so translucent controls
-///   in it need their own backing (the profile backs its picker's track).
+  ///   everything above it. The effect fades out across the header. While pinned, the list's
+  ///   canvas fills the header, including the gaps between controls.
 /// - Earlier systems have no edge effect, and the profile hides its navigation bar background,
 ///   so the header draws a bar material from the top of the screen to its own bottom, with a
 ///   hairline: a navigation bar with the header as its extension.
@@ -46,15 +46,24 @@ final class PostListPinnedHeaderView: UICollectionViewListCell {
 
     #if compiler(>=6.2)
         if #available(iOS 26.0, *), !useOpaque {
-      updateEdgeElementContainer(isPinned: isPinned, scrollView: scrollView)
-          if let backdrop {
-            backdrop.alpha = 0
-          }
+          // Installing the background can deliver a pending trait change. A refresh must see
+          // the new pin state, even when the same header is reused across appearances.
           self.isPinned = isPinned
           self.barHeight = barHeight
-      return
-    }
+          updateEdgeElementContainer(isPinned: isPinned, scrollView: scrollView)
+          backdrop?.alpha = 0
+
+          var background = UIBackgroundConfiguration.clear()
+          if isPinned {
+            background.backgroundColor = CatbirdUIKitBackdrop.opaqueFillColor(
+              themeManager: themeManager, traitCollection: traitCollection, surface: .canvas
+            )
+          }
+          backgroundConfiguration = background
+          return
+        }
         if #available(iOS 26.0, *) {
+          backgroundConfiguration = .clear()
           updateEdgeElementContainer(isPinned: false, scrollView: scrollView)
         }
     #endif
@@ -63,6 +72,11 @@ final class PostListPinnedHeaderView: UICollectionViewListCell {
 
     private func ensureBackdropObserver() {
       guard backdropObserver == nil else { return }
+      registerForTraitChanges([
+        UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self
+      ]) { (header: PostListPinnedHeaderView, _: UITraitCollection) in
+        header.refreshBackdropAppearance()
+      }
       backdropObserver = CatbirdUIKitBackdropObserver { [weak self] in
         self?.refreshBackdropAppearance()
       }

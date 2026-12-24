@@ -141,8 +141,13 @@ struct SuggestedProfilesSheet: View {
             } label: {
                 HStack(alignment: .top, spacing: 14) {
                     AsyncProfileImage(
-                        url: URL(string: profile.avatar?.uriString() ?? ""), size: 56,
-                        did: profile.did.didString(), labels: profile.labels)
+            url: URL(string: profile.avatar?.uriString() ?? ""),
+            displayName: profile.displayName,
+            handle: profile.handle.description,
+            size: 56,
+            did: profile.did.didString(),
+            labels: profile.labels
+          )
                 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .center, spacing: 6) {

@@ -167,4 +167,22 @@ struct ErrorViewSignInRecoveryTests {
     #expect(titledView.resolvedTitle == "Feeds unavailable")
     #expect(titledView.resolvedDescription == message)
   }
+
+  @Test("The symbol says offline only for a missing connection, unless the caller picks one")
+  @MainActor
+  func errorStateViewSymbol() {
+    #expect(ErrorStateView(error: URLError(.notConnectedToInternet)).resolvedSymbol == "wifi.exclamationmark")
+    #expect(ErrorStateView(error: URLError(.badServerResponse)).resolvedSymbol == "exclamationmark.triangle.fill")
+    #expect(ErrorStateView(message: "Try again.").resolvedSymbol == "exclamationmark.triangle.fill")
+    #expect(ErrorStateView(message: "Try again.", systemImage: "lock.fill").resolvedSymbol == "lock.fill")
+  }
+
+  @Test("An error written for people keeps its own words")
+  @MainActor
+  func errorStateViewKeepsWrittenCopy() {
+    struct WrittenError: UserFacingLocalizedError {
+      var errorDescription: String? { "This list is private." }
+    }
+    #expect(ErrorStateView(error: WrittenError()).resolvedDescription == "This list is private.")
+  }
 }
