@@ -34,6 +34,8 @@
     var onDeleteMessageForMe: ((String) -> Void)?
     var isOtherMemberDeleted: Bool = false
     var unavailableComposerReason: String?
+    var mentionSource: ChatMentionSource?
+    var mentionSourceID: String?
 
     private let chatLogger = Logger(subsystem: "blue.catbird", category: "ChatListView")
 
@@ -221,7 +223,9 @@
             placeholder: composerPlaceholder
               ?? String(localized: "Message", comment: "Placeholder text in the chat message input bar"),
             isDisabled: isComposerDisabled,
-            clearsDraftOnSend: false
+            clearsDraftOnSend: false,
+            mentionSource: mentionSource,
+            mentionSourceID: mentionSourceID
           )
           .padding(.horizontal, 16)
           .padding(.bottom, 8)

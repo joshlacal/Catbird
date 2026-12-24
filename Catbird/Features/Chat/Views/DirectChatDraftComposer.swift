@@ -13,11 +13,85 @@ extension ChatComposerCapabilities {
 }
 
 /// The shared chat composer on the new one-to-one chat screen, so writing the first message
-/// looks and behaves exactly like writing in the conversation it creates.
-struct DirectChatDraftComposer: UIViewRepresentable {
+/// looks and behaves exactly like writing in the conversation it creates — including
+/// `@handle` mention suggestions directly above the bar.
+struct DirectChatDraftComposer: View {
   @Binding var text: String
   let kind: ChatConversationKind
   let isSendBlocked: Bool
+  var mentionSource: ChatMentionSource?
+  var mentionRefreshToken: String?
+  var onSend: (String) -> Void
+
+  @State private var mentionSuggester: ChatMentionSuggester?
+  @State private var pendingSelection: ChatMentionCandidate?
+
+  var body: some View {
+    VStack(spacing: Space.xs) {
+      if let suggester = mentionSuggester, suggester.isPresented {
+        ChatMentionSuggestionListView(
+          suggestions: suggester.suggestions,
+          selectedIndex: suggester.selectedIndex,
+          showsInChatBadge: suggester.showsInChatBadge,
+          onSelect: { candidate in
+            pendingSelection = candidate
+          }
+        )
+        .padding(.horizontal, Space.md)
+        .transition(.opacity)
+      }
+
+      DirectChatDraftComposerRepresentable(
+        text: $text,
+        kind: kind,
+        isSendBlocked: isSendBlocked,
+        mentionSuggester: mentionSuggester,
+        pendingSelection: $pendingSelection,
+        onSend: onSend
+      )
+    }
+    .catbirdAnimation(Motion.instant, value: mentionSuggester?.isPresented ?? false)
+    .onAppear {
+      syncMentionSuggester(with: mentionSource)
+    }
+    .onChange(of: kind) { _, _ in
+      syncMentionSuggester(with: mentionSource)
+    }
+    .onChange(of: mentionRefreshToken) { _, _ in
+      syncMentionSuggester(with: mentionSource)
+      mentionSuggester?.refreshIfActive()
+    }
+  }
+
+  private func syncMentionSuggester(with source: ChatMentionSource?) {
+    guard let source else {
+      mentionSuggester?.dismiss(rememberCurrentQuery: false)
+      mentionSuggester = nil
+      return
+    }
+    if let existing = mentionSuggester {
+      existing.updateSource(source)
+    } else {
+      mentionSuggester = ChatMentionSuggester(source: source)
+    }
+  }
+
+  static func placeholder(for kind: ChatConversationKind) -> String {
+    switch kind {
+    case .encrypted:
+      String(localized: "Encrypted message", comment: "Placeholder in the composer of a new encrypted chat")
+    case .bluesky:
+      String(localized: "Bluesky DM", comment: "Placeholder in the composer of a new Bluesky DM")
+    }
+  }
+}
+
+private struct DirectChatDraftComposerRepresentable: UIViewRepresentable {
+  @Binding var text: String
+  let kind: ChatConversationKind
+  let isSendBlocked: Bool
+  let mentionSuggester: ChatMentionSuggester?
+  @Binding var pendingSelection: ChatMentionCandidate?
   var onSend: (String) -> Void
   @Environment(\.fontManager) private var fontManager
 
@@ -32,17 +106,23 @@ struct DirectChatDraftComposer: UIViewRepresentable {
     composer.accessibilityIdentifier = "directChatDraft.composer"
     composer.textView.accessibilityIdentifier = "directChatDraft.composer.text"
     composer.sendButton.accessibilityIdentifier = "directChatDraft.send"
+    composer.attachExternalMentionSuggester(mentionSuggester)
     return composer
   }
 
   func updateUIView(_ composer: ChatComposerView, context: Context) {
     context.coordinator.parent = self
+    composer.attachExternalMentionSuggester(mentionSuggester)
     let capabilities = ChatComposerCapabilities.firstMessage(kind)
     if composer.capabilities != capabilities { composer.capabilities = capabilities }
     if composer.text != text { composer.text = text }
     if composer.isSendBlocked != isSendBlocked { composer.isSendBlocked = isSendBlocked }
-    let placeholder = Self.placeholder(for: kind)
+    let placeholder = DirectChatDraftComposer.placeholder(for: kind)
     if composer.placeholderText != placeholder { composer.placeholderText = placeholder }
+    if let candidate = pendingSelection {
+      pendingSelection = nil
+      composer.selectMentionCandidate(candidate)
+    }
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: ChatComposerView, context: Context) -> CGSize? {
@@ -55,18 +135,9 @@ struct DirectChatDraftComposer: UIViewRepresentable {
     return CGSize(width: width, height: height)
   }
 
-  static func placeholder(for kind: ChatConversationKind) -> String {
-    switch kind {
-    case .encrypted:
-      String(localized: "Encrypted message", comment: "Placeholder in the composer of a new encrypted chat")
-    case .bluesky:
-      String(localized: "Bluesky DM", comment: "Placeholder in the composer of a new Bluesky DM")
-    }
-  }
-
   @MainActor
   final class Coordinator: NSObject, ChatComposerDelegate {
-    var parent: DirectChatDraftComposer?
+    var parent: DirectChatDraftComposerRepresentable?
 
     func composerDidChangeText(_ composer: ChatComposerView, text: String) { parent?.text = text }
     func composerDidTapSend(_ composer: ChatComposerView, text: String) {

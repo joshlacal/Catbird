@@ -192,6 +192,9 @@ final class ChatManager: StateInvalidationSubscriber {
   private let actorSearchDebounceNanoseconds: UInt64 = 250_000_000
   @ObservationIgnored private var actorSearchTask: Task<Void, Never>?
   @ObservationIgnored private var pendingActorSearchQuery: String = ""
+  /// Cached handle -> DID resolutions from mention typeahead selections, so custom domains
+  /// resolve reliably in `buildChatFacets` without depending on remote search ranking.
+  @ObservationIgnored private var resolvedMentionDIDsByHandle: [String: DID] = [:]
   
   // Message requests state
   private(set) var messageRequests: [ChatBskyConvoDefs.ConvoView] = []
@@ -608,6 +611,7 @@ final class ChatManager: StateInvalidationSubscriber {
     actorSearchTask?.cancel()
     actorSearchTask = nil
     pendingActorSearchQuery = ""
+    resolvedMentionDIDsByHandle = [:]
     messageRequests = []
     outgoingJoinRequests = []
     serverUnreadCounts = nil
@@ -1707,7 +1711,7 @@ final class ChatManager: StateInvalidationSubscriber {
       guard let source = appState else { throw AuthError.clientNotInitialized }
       try await requireMessagingAccess(source: source, client: client, ticket: ticket, convoId: convoId)
       // Build mention facets for @handles in chat (skip if text is empty)
-      let facets = trimmedText.isEmpty ? [] : await buildChatFacets(for: trimmedText)
+      let facets = trimmedText.isEmpty ? [] : await buildChatFacets(for: trimmedText, convoId: convoId)
       guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return false }
       let messageInput = ChatBskyConvoDefs.MessageInput(
         text: trimmedText,
@@ -1783,9 +1787,85 @@ final class ChatManager: StateInvalidationSubscriber {
     }
   }
 
+  // MARK: - Mention Typeahead & Resolution Cache
+
+  /// Records a `handle -> DID` mapping when a user selects a Bluesky DM mention suggestion
+  /// so `buildChatFacets` resolves custom domains deterministically without a remote roundtrip.
+  @MainActor
+  func cacheMentionResolution(handle: String, didString: String) {
+    guard let normalized = ChatMentionCandidate.normalizedHandle(handle)?.lowercased(),
+      let did = try? DID(didString: didString)
+    else { return }
+    resolvedMentionDIDsByHandle[normalized] = did
+  }
+
+  /// Looks up a previously cached or conversation-local DID for `handle`.
+  @MainActor
+  func cachedMentionDID(for handle: String, convoId: String? = nil) -> DID? {
+    guard let normalized = ChatMentionCandidate.normalizedHandle(handle)?.lowercased() else {
+      return nil
+    }
+    if let cached = resolvedMentionDIDsByHandle[normalized] {
+      return cached
+    }
+    if let convoId, let convo = conversation(withID: convoId) {
+      if let member = convo.members.first(where: {
+        $0.handle.description.lowercased() == normalized
+      }) {
+        return member.did
+      }
+    }
+    return nil
+  }
+
+  /// Queries `app.bsky.actor.searchActorsTypeahead` for Bluesky DM mention suggestions.
+  /// Never called from encrypted MLS chats.
+  @MainActor
+  func searchMentionCandidates(
+    query: String,
+    currentUserDID: String?,
+    limit: Int = 8
+  ) async -> [ChatMentionCandidate] {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty,
+      let ticket = pollingBarrier.begin(accountDID: pollingAccountDID)
+    else { return [] }
+    defer { pollingBarrier.finish(ticket) }
+
+    guard let client else { return [] }
+
+    do {
+      let params = AppBskyActorSearchActorsTypeahead.Parameters(q: trimmed, limit: limit)
+      let (responseCode, response) = try await client.app.bsky.actor.searchActorsTypeahead(input: params)
+      guard !Task.isCancelled,
+        isCurrentPollingOperation(ticket, client: client),
+        (200..<300).contains(responseCode),
+        let actors = response?.actors
+      else { return [] }
+
+      let selfRoot = currentUserDID.map(ChatMentionDetector.canonicalRootDID) ?? ""
+      return actors.compactMap { actor in
+        let didString = actor.did.didString()
+        guard ChatMentionDetector.canonicalRootDID(didString) != selfRoot else { return nil }
+        return ChatMentionCandidate.validated(
+          did: didString,
+          handle: actor.handle.description,
+          displayName: actor.displayName,
+          avatarURL: actor.avatar.flatMap { URL(string: $0.uriString()) },
+          isLocalMember: false
+        )
+      }
+    } catch {
+      if !Task.isCancelled {
+        logger.debug("Mention typeahead search failed for '\(trimmed)': \(error.localizedDescription)")
+      }
+      return []
+    }
+  }
+
   // MARK: - Chat Facets (Mentions, Links, Hashtags)
   @MainActor
-  private func buildChatFacets(for text: String) async -> [AppBskyRichtextFacet] {
+  func buildChatFacets(for text: String, convoId: String? = nil) async -> [AppBskyRichtextFacet] {
     guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return [] }
     defer { pollingBarrier.finish(ticket) }
 
@@ -1817,35 +1897,59 @@ final class ChatManager: StateInvalidationSubscriber {
     }
 
     // --- Mention facets (@handle) ---
-    if let client = client {
-      let mentionPattern = #"(?<![a-zA-Z0-9])@([a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(\.[a-zA-Z]{2,})+)"#
-      if let regex = try? NSRegularExpression(pattern: mentionPattern, options: []) {
-        let ns = text as NSString
-        let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
-        for m in matches {
-          guard m.numberOfRanges > 1 else { continue }
-          let fullRange = m.range(at: 0)
-          let handleRange = m.range(at: 1)
-          guard let swiftRange = Range(handleRange, in: text),
-                let fullSwiftRange = Range(fullRange, in: text) else { continue }
-          let handle = String(text[swiftRange])
+    let mentionPattern = #"(?<![a-zA-Z0-9])@([a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(\.[a-zA-Z]{2,})+)"#
+    if let regex = try? NSRegularExpression(pattern: mentionPattern, options: []) {
+      let ns = text as NSString
+      let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
+      for m in matches {
+        guard m.numberOfRanges > 1 else { continue }
+        let fullRange = m.range(at: 0)
+        let handleRange = m.range(at: 1)
+        guard let swiftRange = Range(handleRange, in: text),
+              let fullSwiftRange = Range(fullRange, in: text) else { continue }
+        let handle = String(text[swiftRange])
+
+        var resolvedDID: DID? = cachedMentionDID(for: handle, convoId: convoId)
+
+        if resolvedDID == nil, let client {
           do {
             let params = AppBskyActorSearchActors.Parameters(q: handle, limit: 1)
             let (code, response) = try await client.app.bsky.actor.searchActors(input: params)
             guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return [] }
             if code >= 200 && code < 300, let profile = response?.actors.first,
                profile.handle.description.lowercased() == handle.lowercased() {
-              let byteStart = text[text.startIndex..<fullSwiftRange.lowerBound].utf8.count
-              let byteEnd = byteStart + text[fullSwiftRange].utf8.count
-              let slice = AppBskyRichtextFacet.ByteSlice(byteStart: byteStart, byteEnd: byteEnd)
-              let mention = AppBskyRichtextFacet.Mention(did: profile.did)
-              let feature = AppBskyRichtextFacet.AppBskyRichtextFacetFeaturesUnion.appBskyRichtextFacetMention(mention)
-              facets.append(AppBskyRichtextFacet(index: slice, features: [feature]))
+              resolvedDID = profile.did
+              resolvedMentionDIDsByHandle[handle.lowercased()] = profile.did
             }
           } catch {
             guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return [] }
-            logger.debug("Failed to resolve mention @\(handle): \(error.localizedDescription)")
+            logger.debug("Failed to resolve mention @\(handle) via searchActors: \(error.localizedDescription)")
           }
+
+          if resolvedDID == nil, let parsedHandle = try? Handle(handleString: handle) {
+            do {
+              let (code, output) = try await client.com.atproto.identity.resolveHandle(
+                input: ComAtprotoIdentityResolveHandle.Parameters(handle: parsedHandle)
+              )
+              guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return [] }
+              if code >= 200 && code < 300, let did = output?.did {
+                resolvedDID = did
+                resolvedMentionDIDsByHandle[handle.lowercased()] = did
+              }
+            } catch {
+              guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return [] }
+              logger.debug("Failed to resolve mention @\(handle) via resolveHandle: \(error.localizedDescription)")
+            }
+          }
+        }
+
+        if let resolvedDID {
+          let byteStart = text[text.startIndex..<fullSwiftRange.lowerBound].utf8.count
+          let byteEnd = byteStart + text[fullSwiftRange].utf8.count
+          let slice = AppBskyRichtextFacet.ByteSlice(byteStart: byteStart, byteEnd: byteEnd)
+          let mention = AppBskyRichtextFacet.Mention(did: resolvedDID)
+          let feature = AppBskyRichtextFacet.AppBskyRichtextFacetFeaturesUnion.appBskyRichtextFacetMention(mention)
+          facets.append(AppBskyRichtextFacet(index: slice, features: [feature]))
         }
       }
     }

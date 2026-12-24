@@ -20,47 +20,85 @@ struct UnifiedInputBar: View {
   var isDisabled: Bool = false
   var showsInputBackground: Bool = true
   var clearsDraftOnSend: Bool = true
+  var mentionSource: ChatMentionSource? = nil
+  var mentionSourceID: String? = nil
 
   @Environment(AppState.self) private var appState
   @Environment(\.colorScheme) private var colorScheme
   @FocusState private var isFocused: Bool
+  @State private var mentionSuggester: ChatMentionSuggester?
+  @State private var textSelection: TextSelection?
+  @State private var isApplyingMentionSelection = false
 
   private var canSend: Bool {
     !isDisabled && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachedEmbed != nil)
   }
 
+  private var isMentionPopupOpen: Bool {
+    mentionSuggester?.isPresented == true
+  }
+
   var body: some View {
-    VStack(spacing: 8) {
-      if isEditing {
-        UnifiedInputModeBanner(
-          systemImage: "pencil",
-          title: String(localized: "Editing message", comment: "Banner title while editing a sent chat message"),
-          previewText: editingPreviewText,
-          cancelLabel: "Cancel editing",
-          onCancel: { onCancelEdit?() }
+    VStack(spacing: Space.sm) {
+      if let suggester = mentionSuggester, suggester.isPresented {
+        ChatMentionSuggestionListView(
+          suggestions: suggester.suggestions,
+          selectedIndex: suggester.selectedIndex,
+          showsInChatBadge: suggester.showsInChatBadge,
+          onSelect: { candidate in
+            applyMentionCandidate(candidate)
+          }
         )
-      } else if replyBannerTitle != nil || replyBannerText != nil {
-        UnifiedInputModeBanner(
-          systemImage: "arrowshape.turn.up.left.fill",
-          title: replyBannerTitle
-            ?? String(localized: "Replying", comment: "Fallback banner title while replying to a chat message"),
-          previewText: replyBannerText,
-          cancelLabel: "Cancel reply",
-          onCancel: { onCancelReply?() }
-        )
+        .transition(.opacity)
       }
 
-      // Attached embed preview
-      if let embed = attachedEmbed {
-        attachedEmbedPreview(embed)
-      }
+      VStack(spacing: Space.sm) {
+        if isEditing {
+          UnifiedInputModeBanner(
+            systemImage: "pencil",
+            title: String(localized: "Editing message", comment: "Banner title while editing a sent chat message"),
+            previewText: editingPreviewText,
+            cancelLabel: "Cancel editing",
+            onCancel: { onCancelEdit?() }
+          )
+        } else if replyBannerTitle != nil || replyBannerText != nil {
+          UnifiedInputModeBanner(
+            systemImage: "arrowshape.turn.up.left.fill",
+            title: replyBannerTitle
+              ?? String(localized: "Replying", comment: "Fallback banner title while replying to a chat message"),
+            previewText: replyBannerText,
+            cancelLabel: "Cancel reply",
+            onCancel: { onCancelReply?() }
+          )
+        }
 
-      // Input row
-      inputRow
+        // Attached embed preview
+        if let embed = attachedEmbed {
+          attachedEmbedPreview(embed)
+        }
+
+        // Input row
+        inputRow
+      }
+      .padding(.horizontal, Space.lg)
+      .padding(.vertical, Space.sm)
+      .inputBarBackground()
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 8)
-    .inputBarBackground()
+    .catbirdAnimation(Motion.instant, value: isMentionPopupOpen)
+    .onAppear {
+      syncMentionSuggester(resetExisting: false)
+    }
+    .onChange(of: mentionSourceID) { _, _ in
+      syncMentionSuggester(resetExisting: true)
+    }
+    .onChange(of: text) { _, newValue in
+      guard !isApplyingMentionSelection else { return }
+      updateMentionQuery(for: newValue)
+    }
+    .onChange(of: textSelection) { _, _ in
+      guard !isApplyingMentionSelection, isFocused else { return }
+      updateMentionQuery(for: text)
+    }
   }
 
   // MARK: - Input Row
@@ -80,29 +118,31 @@ struct UnifiedInputBar: View {
       }
 
       // Text field
-      TextField(placeholder, text: $text, axis: .vertical)
+      TextField(placeholder, text: $text, selection: $textSelection, axis: .vertical)
         .textFieldStyle(.plain)
         .lineLimit(1...5)
         .focused($isFocused)
         .onChange(of: isFocused) { _, focused in
           if focused {
             onFocus?()
+            updateMentionQuery(for: text)
+          } else {
+            mentionSuggester?.dismiss(rememberCurrentQuery: false)
           }
         }
         .disabled(isDisabled)
-        #if os(macOS)
-        .onKeyPress(.return, phases: .down) { event in
-          if event.modifiers.contains(.shift) {
-            text.append("\n")
-            return .handled
-          }
-          if canSend {
-            sendMessage()
-            return .handled
-          }
-          return .ignored
-        }
-        #endif
+        .modifier(
+          UnifiedInputBarKeyPressModifier(
+            isMentionPopupOpen: isMentionPopupOpen,
+            canSend: canSend,
+            onMentionUp: { mentionSuggester?.moveSelectionUp() },
+            onMentionDown: { mentionSuggester?.moveSelectionDown() },
+            onMentionAccept: { acceptSelectedMention() },
+            onMentionDismiss: { mentionSuggester?.dismiss(rememberCurrentQuery: true) },
+            onInsertNewline: { insertNewlineAtCursor() },
+            onSend: { sendMessage() }
+          )
+        )
         .padding(.horizontal, Space.lg)
         .padding(.vertical, Space.sm)
         .background(
@@ -247,8 +287,157 @@ struct UnifiedInputBar: View {
   private func sendMessage() {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard canSend else { return }
+    mentionSuggester?.dismiss(rememberCurrentQuery: false)
     onSend(trimmed)
-    if clearsDraftOnSend { text = "" }
+    if clearsDraftOnSend {
+      text = ""
+      textSelection = nil
+    }
+  }
+
+  // MARK: - Mention Helpers
+
+  private func syncMentionSuggester(resetExisting: Bool) {
+    guard let mentionSource else {
+      mentionSuggester?.dismiss(rememberCurrentQuery: false)
+      mentionSuggester = nil
+      return
+    }
+    if resetExisting || mentionSuggester == nil {
+      mentionSuggester?.dismiss(rememberCurrentQuery: false)
+      mentionSuggester = ChatMentionSuggester(source: mentionSource)
+    } else {
+      mentionSuggester?.updateSource(mentionSource)
+    }
+  }
+
+  private func updateMentionQuery(for value: String) {
+    guard !isDisabled, let suggester = mentionSuggester else { return }
+    let resolved = resolveCursor(in: value)
+    if resolved.hasRangeSelection {
+      suggester.dismiss(rememberCurrentQuery: false)
+      return
+    }
+    suggester.update(text: value, cursorIndex: resolved.cursorIndex)
+  }
+
+  private func resolveCursor(in value: String) -> (hasRangeSelection: Bool, cursorIndex: String.Index) {
+    if let selection = textSelection {
+      switch selection.indices {
+      case .selection(let range):
+        if range.lowerBound != range.upperBound {
+          return (true, range.lowerBound)
+        }
+        if range.lowerBound >= value.startIndex && range.lowerBound <= value.endIndex {
+          return (false, range.lowerBound)
+        }
+      case .multiSelection(let rangeSet):
+        if let first = rangeSet.ranges.first {
+          if first.lowerBound != first.upperBound {
+            return (true, first.lowerBound)
+          }
+          if first.lowerBound >= value.startIndex && first.lowerBound <= value.endIndex {
+            return (false, first.lowerBound)
+          }
+        }
+      @unknown default:
+        break
+      }
+    }
+    return (false, value.endIndex)
+  }
+
+  private func acceptSelectedMention() {
+    guard let suggester = mentionSuggester,
+      let result = suggester.acceptSelected(in: text)
+    else { return }
+    applyMentionSelectionResult(result)
+  }
+
+  private func applyMentionCandidate(_ candidate: ChatMentionCandidate) {
+    guard let suggester = mentionSuggester,
+      let result = suggester.selectCandidate(candidate, in: text)
+    else { return }
+    applyMentionSelectionResult(result)
+  }
+
+  private func applyMentionSelectionResult(_ result: ChatMentionDetector.SelectionResult) {
+    isApplyingMentionSelection = true
+    text = result.text
+    textSelection = TextSelection(insertionPoint: result.cursorIndex)
+    isFocused = true
+    isApplyingMentionSelection = false
+  }
+
+  private func insertNewlineAtCursor() {
+    mentionSuggester?.dismiss(rememberCurrentQuery: false)
+    let resolved = resolveCursor(in: text)
+    if !resolved.hasRangeSelection {
+      let insertionIndex = resolved.cursorIndex
+      var updated = text
+      updated.insert("\n", at: insertionIndex)
+      let nextIndex = updated.index(after: insertionIndex)
+      text = updated
+      textSelection = TextSelection(insertionPoint: nextIndex)
+    } else {
+      text.append("\n")
+    }
+  }
+}
+
+// MARK: - macOS Keyboard Navigation
+
+private struct UnifiedInputBarKeyPressModifier: ViewModifier {
+  let isMentionPopupOpen: Bool
+  let canSend: Bool
+  let onMentionUp: () -> Void
+  let onMentionDown: () -> Void
+  let onMentionAccept: () -> Void
+  let onMentionDismiss: () -> Void
+  let onInsertNewline: () -> Void
+  let onSend: () -> Void
+
+  func body(content: Content) -> some View {
+    #if os(macOS)
+    content
+      .onKeyPress(.upArrow, phases: .down) { _ in
+        guard isMentionPopupOpen else { return .ignored }
+        onMentionUp()
+        return .handled
+      }
+      .onKeyPress(.downArrow, phases: .down) { _ in
+        guard isMentionPopupOpen else { return .ignored }
+        onMentionDown()
+        return .handled
+      }
+      .onKeyPress(.tab, phases: .down) { event in
+        guard isMentionPopupOpen, event.modifiers.isEmpty else { return .ignored }
+        onMentionAccept()
+        return .handled
+      }
+      .onKeyPress(.escape, phases: .down) { _ in
+        guard isMentionPopupOpen else { return .ignored }
+        onMentionDismiss()
+        return .handled
+      }
+      .onKeyPress(.return, phases: .down) { event in
+        if isMentionPopupOpen, event.modifiers.isEmpty {
+          onMentionAccept()
+          return .handled
+        }
+        if event.modifiers.contains(.shift) {
+          onInsertNewline()
+          return .handled
+        }
+        if canSend {
+          onSend()
+          return .handled
+        }
+        return .ignored
+      }
+    #else
+    content
+    #endif
   }
 }
 

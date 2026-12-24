@@ -89,6 +89,7 @@
       composer.isSendBlocked = config.isSendBlocked
       composer.attachment = config.attachment
       composer.reply = config.capabilities.allowsReply ? config.reply : nil
+      composer.configureMentionSource(config.mentionSource)
       composer.setMode(config.voiceMode)
       if case .recording = config.voiceMode {
         composer.updateRecordingDuration(config.voiceRecordingDuration)

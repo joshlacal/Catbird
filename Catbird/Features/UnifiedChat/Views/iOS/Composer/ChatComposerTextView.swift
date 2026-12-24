@@ -6,6 +6,9 @@ import UniformTypeIdentifiers
 /// a hardware Return sends (Shift-Return inserts a newline), and pasting an
 /// image hands the image bytes to the composer when images are allowed.
 final class ChatComposerTextView: UITextView {
+  /// Called before `onHardwareReturn` when a hardware key is pressed while the field has no
+  /// marked IME text. Used to navigate/accept/dismiss the `@handle` mention popup.
+  var onMentionKeyPress: ((UIKey) -> Bool)?
   /// Called for a hardware-keyboard Return without Shift. Returns whether the
   /// press was consumed; an unconsumed press inserts a newline as usual.
   var onHardwareReturn: (() -> Bool)?
@@ -15,16 +18,20 @@ final class ChatComposerTextView: UITextView {
   /// so a pasted image must not be staged behind it.
   var isImagePasteSuspended = false
 
-  // MARK: - Hardware Return
+  // MARK: - Hardware Return & Mention Keys
 
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
     if markedTextRange == nil,
        let key = presses.first?.key,
-       presses.count == 1,
-       key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter,
-       Self.isPlainReturn(key.modifierFlags),
-       onHardwareReturn?() == true {
-      return
+       presses.count == 1 {
+      if onMentionKeyPress?(key) == true {
+        return
+      }
+      if key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter,
+         Self.isPlainReturn(key.modifierFlags),
+         onHardwareReturn?() == true {
+        return
+      }
     }
     super.pressesBegan(presses, with: event)
   }

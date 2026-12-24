@@ -64,6 +64,10 @@ extension ChatComposerView {
       self.delegate?.composerDidRemoveAttachment(self)
     }
 
+    textView.onMentionKeyPress = { [weak self] key in
+      self?.handleMentionKeyPress(key) ?? false
+    }
+
     textView.onHardwareReturn = { [weak self] in
       guard let self, self.mode == .compose else { return false }
       self.sendTapped()
@@ -250,6 +254,9 @@ extension ChatComposerView {
   func setMode(_ newMode: ComposerMode, animated: Bool = true) {
     guard newMode != mode else { return }
     keyboardMenu.dismiss()
+    if newMode != .compose {
+      dismissMentions(rememberCurrentQuery: false)
+    }
     let wasCompose = mode == .compose
     mode = newMode
     let isCompose = newMode == .compose

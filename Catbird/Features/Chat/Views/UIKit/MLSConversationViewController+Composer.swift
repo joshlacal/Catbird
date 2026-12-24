@@ -84,6 +84,9 @@
         self.smartReplyInEncryptedChats
         ? ChatSmartReplyConversation(threadID: self.conversationId, selfIDs: [self.appState.userDID])
         : nil
+      config.mentionSource = dataSource.makeEncryptedMentionSource(
+        additionalMemberDIDs: { [weak self] in self?.controller.memberDIDs ?? [] }
+      )
     }
 
     private enum ComposerPickerKind {

@@ -921,7 +921,10 @@ struct MLSOrdinaryConversationDetailView: View {
       },
       smartReply: smartReplyInEncryptedChats
         ? ChatSmartReplyConversation(threadID: conversationId, selfIDs: [appState.userDID])
-        : nil
+        : nil,
+      mentionSource: dataSource.makeEncryptedMentionSource(
+        additionalMemberDIDs: { [weak controller] in controller?.memberDIDs ?? [] }
+      )
     )
   }
 

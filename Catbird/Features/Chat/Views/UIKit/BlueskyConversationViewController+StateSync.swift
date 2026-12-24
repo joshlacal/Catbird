@@ -179,7 +179,8 @@
         smartReply: ChatSmartReplyConversation(
           threadID: self.convoId,
           selfIDs: [self.sceneContext.accountDID]
-        )
+        ),
+        mentionSource: dataSource.makeMentionSource()
       )
       chatVC.updateComposer(config: config)
     }

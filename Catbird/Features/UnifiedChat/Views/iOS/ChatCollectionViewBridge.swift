@@ -66,6 +66,10 @@ struct InlineComposerConfig {
   /// The chat the keyboard may read to suggest replies (Smart Reply); nil
   /// gives the keyboard nothing.
   var smartReply: ChatSmartReplyConversation?
+
+  /// `@handle` type-ahead mention source. Encrypted chats supply `.encryptedLocalOnly`
+  /// (strictly local roster, zero network calls); Bluesky DMs supply `.bluesky`.
+  var mentionSource: ChatMentionSource?
 }
 
 struct ChatCollectionViewBridge<DataSource: UnifiedChatDataSource>: View {
