@@ -110,7 +110,7 @@ struct RepositoryTimelineView: View {
                     HStack {
                         ProgressView()
                             .progressViewStyle(CircularProgressViewStyle())
-                        Text("Loading posts...")
+            Text("Loading posts…")
                             .foregroundStyle(.secondary)
                     }
                     .padding()

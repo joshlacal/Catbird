@@ -478,5 +478,5 @@ enum AuthenticationError: LocalizedError {
 }
 
 #Preview("Loading State") {
-  LoadingStateView(message: "Loading your timeline...")
+  LoadingStateView(message: "Loading your timeline…")
 }
