@@ -93,10 +93,12 @@ struct DocumentTests {
   func layerLimit() {
     var document = StoryDocument()
     for _ in 0..<StoryDocument.maximumLayers {
-      #expect(document.add(StoryLayer(text: StoryText("A"))))
+      let wasAdded = document.add(StoryLayer(text: StoryText("A")))
+      #expect(wasAdded)
     }
     #expect(!document.canAddLayer)
-    #expect(!document.add(StoryLayer(text: StoryText("A"))))
+    let extra = document.add(StoryLayer(text: StoryText("A")))
+    #expect(!extra)
     #expect(document.layers.count == StoryDocument.maximumLayers)
   }
 
