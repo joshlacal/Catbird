@@ -124,53 +124,6 @@
       #expect(searchVC.searchController.searchBar.text == "catbird mls")
     }
 
-    @Test("Search only exposes the visible suggestions or results to VoiceOver")
-    func suggestionsHideCoveredResultsUntilDismissal() async throws {
-      let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "searchsuggestions")
-      defer {
-        sceneContext.invalidate()
-        appState.cleanup()
-      }
-
-      let search = SearchViewController(
-        appState: appState, appStateManager: .isolatedForTesting(), sceneContext: sceneContext,
-        shellEnvironment: CatbirdShellEnvironment(), pathBinding: .constant(CatbirdNavigationPath())
-      )
-      search.reconcileContentForTesting()
-      let discovery = try #require(search.hostedContentController)
-      #expect(!discovery.view.accessibilityElementsHidden)
-
-      search.bridgeState.isSearchFieldFocused = true
-      search.reconcileSuggestionsOverlay()
-      let suggestions = try #require(search.suggestionsController)
-      #expect(discovery.view.accessibilityElementsHidden)
-      #expect(!suggestions.view.accessibilityElementsHidden)
-      #expect(!search.searchController.searchBar.accessibilityElementsHidden)
-
-      // A response can swap the content underneath the suggestions before editing ends.
-      search.viewModel.searchQuery = "catbird"
-      search.viewModel.selectedContentType = .top
-      search.viewModel.postResults = [try self.makeSamplePost()]
-      search.viewModel.searchState = .results
-      search.reconcileContentForTesting()
-      let posts = try #require(search.activePostListController)
-      #expect(posts.view.accessibilityElementsHidden)
-      #expect(search.suggestionsController === suggestions)
-      search.bridgeState.isSearchFieldFocused = false
-      search.reconcileSuggestionsOverlay()
-      #expect(!posts.view.accessibilityElementsHidden)
-      #expect(search.suggestionsController == nil)
-
-      search.viewModel.selectedContentType = .people
-      search.bridgeState.isSearchFieldFocused = true
-      search.reconcileContentForTesting()
-      let people = try #require(search.hostedContentController)
-      #expect(people.view.accessibilityElementsHidden)
-      search.bridgeState.isSearchFieldFocused = false
-      search.reconcileSuggestionsOverlay()
-      #expect(!people.view.accessibilityElementsHidden)
-    }
-
     @Test func destinationFactoryUnwrapsAllEightSecondaryCollectionScreensIntoDirectUIKitControllers()
       async throws
     {
@@ -221,7 +174,7 @@
   }
 
   extension PostListAndSearchUIKitTests {
-    private func makeTestAccount(didSuffix: String) async -> (AppState, SceneNavigationContext) {
+    func makeTestAccount(didSuffix: String) async -> (AppState, SceneNavigationContext) {
       let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
       let did = "did:plc:\(didSuffix)-\(UUID().uuidString.lowercased())"
       let appState = AppState(userDID: did, client: client)
@@ -239,7 +192,7 @@
       return window
     }
 
-    private func makeSamplePost(rkey: String = "sample") throws -> AppBskyFeedDefs.PostView {
+    func makeSamplePost(rkey: String = "sample") throws -> AppBskyFeedDefs.PostView {
       let uri = try ATProtocolURI(uriString: "at://did:plc:author1/app.bsky.feed.post/\(rkey)")
       let cid = try CIDString(CID.fromDAGCBOR(Data("post-\(rkey)".utf8)))
       let author = AppBskyActorDefs.ProfileViewBasic(
