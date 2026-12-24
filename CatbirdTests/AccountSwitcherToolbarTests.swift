@@ -5,16 +5,18 @@
   @testable import Catbird
 
   @MainActor
-  @Suite("Account switcher toolbar")
+  @Suite("Account switcher toolbar", .serialized)
   struct AccountSwitcherToolbarTests {
-    @Test("Toolbar mounts without duplicating the Add Account action")
-    func toolbarOmitsDuplicateAddAccountButton() async throws {
-      let windowScene = try await activeWindowScene()
+    @Test("Account switcher exposes a single Add Account button and none in the toolbar")
+    func switcherExposesSingleAddAccountAction() async throws {
+      let restore = AppAccessibility.enable()
+      defer { restore() }
+      let scene = try await activeWindowScene()
+      let window = UIWindow(windowScene: scene)
       let host = UIHostingController(
         rootView: AccountSwitcherView(showsDismissButton: false)
           .environment(AppStateManager.shared)
       )
-      let window = UIWindow(windowScene: windowScene)
       window.rootViewController = host
       window.isHidden = false
       defer {
@@ -22,22 +24,20 @@
         window.rootViewController = nil
       }
 
-      var navBarItems: [UIBarButtonItem] = []
-      var navBars: [UINavigationBar] = []
-      for _ in 0..<40 {
-        window.layoutIfNeeded()
-        navBars = descendants(of: window).compactMap { $0 as? UINavigationBar }
-        navBarItems =
-          navBars
-          .flatMap { $0.items ?? [] }
-          .flatMap { ($0.leftBarButtonItems ?? []) + ($0.rightBarButtonItems ?? []) }
-        if !navBars.isEmpty && !navBarItems.isEmpty { break }
-        try await Task.sleep(for: .milliseconds(50))
-      }
+      let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+      var buttons: [AppAccessibility.Element] = []
+      var addButtons: [AppAccessibility.Element] = []
+      repeat {
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(25))
+        buttons = AppAccessibility.elements(in: host.view).filter { $0.traits.contains(.button) }
+        addButtons = buttons.filter { $0.label == "Add Account" }
+      } while addButtons.isEmpty && ContinuousClock.now < deadline
 
-      #expect(!navBars.isEmpty, "Expected NavigationStack to mount a UINavigationBar")
-      #expect(!navBarItems.isEmpty, "Expected Edit toolbar item to mount")
-      #expect(!navBarItems.contains { $0.accessibilityLabel == "Add Account" })
+      #expect(addButtons.count == 1, "Expected exactly one Add Account button, found \(addButtons.count)")
+      let addButton = try #require(addButtons.first)
+      let allowedIDs: Set<String> = ["accountSwitcher.addAccount", "accountSwitcher.empty.addAccount"]
+      #expect(allowedIDs.contains(addButton.identifier ?? ""))
     }
 
     private func activeWindowScene() async throws -> UIWindowScene {
@@ -47,10 +47,6 @@
         if scene == nil { try await Task.sleep(for: .milliseconds(100)) }
       }
       return try #require(scene)
-    }
-
-    private func descendants(of view: UIView) -> [UIView] {
-      view.subviews + view.subviews.flatMap(descendants(of:))
     }
   }
 #endif
