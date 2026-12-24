@@ -226,12 +226,13 @@ struct UnifiedReactionDetailsSheet<Source: UnifiedChatDataSource>: View {
   }
 
   private func reactorRow(_ reaction: UnifiedReaction) -> some View {
-    let profile = profiles[MLSProfileEnricher.canonicalDID(reaction.senderDID)]
+    let sender = MLSProfileEnricher.canonicalDID(reaction.senderDID)
+    let profile = profiles[sender]
     let displayName = profile?.displayName.flatMap { $0.isEmpty ? nil : $0 }
     return HStack(spacing: Space.md) {
       CatbirdAvatar(
         url: profile?.avatarURL, displayName: displayName, handle: profile?.handle,
-        size: AvatarSize.md, did: reaction.senderDID
+        size: AvatarSize.md, did: sender
       )
       .accessibilityHidden(true)
 
