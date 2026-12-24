@@ -89,9 +89,9 @@
     private(set) var phase: Phase = .idle
     var note = ""
 
-    init(services: Services, attempts: EncryptedShareAttempts = EncryptedShareAttempts(), attemptScope: String = "") {
+    init(services: Services, attempts: EncryptedShareAttempts? = nil, attemptScope: String = "") {
       self.services = services
-      self.attempts = attempts
+      self.attempts = attempts ?? EncryptedShareAttempts()
       self.attemptScope = attemptScope
     }
 
