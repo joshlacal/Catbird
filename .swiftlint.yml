@@ -21,6 +21,7 @@ included:
   - Packages/CatbirdStoryCanvas
 
 excluded:
+  - Packages/CatbirdStoryCanvas/.build
   - .git
   - Pods
   - build

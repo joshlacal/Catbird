@@ -180,11 +180,15 @@ struct SnapTests {
   @Test("Turning holds at quarter turns")
   func rotation() {
     var snap = RotationSnap()
-    #expect(snap.snap(0.3).angle == 0.3)
+    let free = snap.snap(0.3)
+    #expect(free.angle == 0.3)
     let reached = snap.snap(.pi / 2 - 0.05)
     #expect(reached.angle == .pi / 2)
     #expect(reached.didSnap)
-    #expect(!snap.snap(.pi / 2 - 0.09).didSnap)
-    #expect(snap.snap(.pi / 2 - 0.2).angle == .pi / 2 - 0.2)
+    let held = snap.snap(.pi / 2 - 0.09)
+    #expect(held.angle == .pi / 2)
+    #expect(!held.didSnap)
+    let released = snap.snap(.pi / 2 - 0.2)
+    #expect(released.angle == .pi / 2 - 0.2)
   }
 }
