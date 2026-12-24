@@ -74,7 +74,7 @@
     static let maxNoteLength = ChatManager.maxMessageGraphemes
 
     /// A failure this close to the sheet closing can't have been read, so it is said again afterwards.
-    private static let unreadFailure: Duration = .seconds(1)
+    private static let unreadWindow: Duration = .seconds(1)
 
     private let services: Services
     private let attempts: EncryptedShareAttempts
@@ -129,7 +129,7 @@
     func sheetClosed() {
       guard isSheetOpen else { return }
       isSheetOpen = false
-      guard let unread = unreadFailure, case .failed = phase, unread.at.duration(to: .now) < Self.unreadFailure,
+      guard let unread = unreadFailure, case .failed = phase, unread.at.duration(to: .now) < Self.unreadWindow,
         services.isOriginValid()
       else { return }
       services.announce(unread.announcement)
