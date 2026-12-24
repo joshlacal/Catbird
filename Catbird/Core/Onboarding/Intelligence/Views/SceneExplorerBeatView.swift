@@ -433,41 +433,19 @@ struct SceneExplorerBeatView: View {
         .scrollIndicators(.hidden)
       }
 
-      HStack(spacing: Space.md) {
-        VStack(alignment: .leading, spacing: Space.hairline) {
-          Text(dockHeadline)
-            .appFont(AppTextRole.subheadline.weight(.semibold))
-            .foregroundStyle(theme.text(.primary))
-            .lineLimit(1)
-
-          Text(dockSubheadline)
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(theme.text(.secondary))
-            .lineLimit(1)
+      TopicSelectionActions(
+        headline: dockHeadline, hint: dockSubheadline, canContinue: viewModel.canAdvanceFromExplorer
+      ) {
+        if let onContinueToSetup {
+          onContinueToSetup()
+        } else {
+          Task { await viewModel.advanceFromExplorerToSetup() }
         }
-
-        Spacer(minLength: Space.sm)
-
-        Button {
-          if let onContinueToSetup {
-            onContinueToSetup()
-          } else {
-            Task { await viewModel.advanceFromExplorerToSetup() }
-          }
-        } label: {
-          HStack(spacing: Space.xs) {
-            Text("Continue", comment: "Primary button to continue to Feeds & Accounts step.")
-            Image(systemName: "arrow.right")
-          }
-        }
-        .buttonStyle(.catbird(.primary, size: .md))
-        .fixedSize(horizontal: true, vertical: false)
-        .disabled(!viewModel.canAdvanceFromExplorer)
-        .accessibilityIdentifier("intel.orbit.continue")
       }
     }
     .padding(.horizontal, Space.screenMargin)
     .padding(.vertical, Space.md)
+    .background(theme.surface(.elevated), in: Radius.xl.shape)
     .catbirdGlass(.regular, in: Radius.xl.shape, interactive: true)
     .padding(.horizontal, Space.md)
     .padding(.bottom, Space.sm)
@@ -514,5 +492,55 @@ struct SceneExplorerBeatView: View {
       return String(localized: "Tap Peek to read sample posts", comment: "Bottom dock helper hint when nothing is selected.")
     }
     return String(localized: "Next: feeds & optional accounts", comment: "Bottom dock helper hint when ready to advance.")
+  }
+}
+
+/// Use the available width for the instructions when they don't fit beside Continue.
+struct TopicSelectionActions: View {
+  let headline: String
+  let hint: String
+  let canContinue: Bool
+  let advance: () -> Void
+
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: Space.md) {
+        instructions.fixedSize()
+        Spacer(minLength: .zero)
+        continueButton(fullWidth: false).fixedSize()
+      }
+
+      VStack(alignment: .leading, spacing: Space.sm) {
+        instructions
+        continueButton(fullWidth: true)
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  private var instructions: some View {
+    VStack(alignment: .leading, spacing: Space.hairline) {
+      Text(headline)
+        .appFont(AppTextRole.subheadline.weight(.semibold))
+        .foregroundStyle(theme.text(.primary))
+      Text(hint)
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.secondary))
+    }
+    .multilineTextAlignment(.leading)
+  }
+
+  private func continueButton(fullWidth: Bool) -> some View {
+    Button(action: advance) {
+      HStack(spacing: Space.xs) {
+        Text("Continue", comment: "Primary button to continue to Feeds & Accounts step.")
+        Image(systemName: "arrow.right")
+      }
+    }
+    .buttonStyle(.catbird(.primary, size: .md, fullWidth: fullWidth))
+    .disabled(!canContinue)
+    .accessibilityIdentifier("intel.orbit.continue")
   }
 }

@@ -10,6 +10,8 @@ struct StarterPackRowView: View {
             // Pack creator avatar, honoring moderation labels
             AsyncProfileImage(
                 url: URL(string: pack.creator.avatar?.uriString() ?? ""),
+        displayName: pack.creator.displayName,
+        handle: pack.creator.handle.description,
                 size: 44,
                 did: pack.creator.did.didString(),
                 labels: pack.creator.labels

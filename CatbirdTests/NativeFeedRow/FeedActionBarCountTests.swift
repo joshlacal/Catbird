@@ -74,6 +74,38 @@ struct FeedActionBarCountTests {
       isShareEnabled: true, canSendViaChat: true, canCopyLink: true, reduceMotion: true, fonts: fonts)
   }
 
+    @Test("All four feed actions have separate, reachable targets in both writing directions")
+    func actionTargets() throws {
+      let (window, host) = try windowedHost(scale: 3)
+      defer { window.isHidden = true }
+      let fonts = try #require(fontsList().first)
+      for count in [0, 7, 1234] {
+        let state = state(reply: count, repost: count, like: count, fonts: fonts)
+        for direction in [UISemanticContentAttribute.forceLeftToRight, .forceRightToLeft] {
+          let bar = bar(in: host, state: state, counts: nil)
+          bar.semanticContentAttribute = direction
+          for width: CGFloat in [176, 190, 200, 215, 240, 320, 390] {
+            bar.frame.size.width = width
+            bar.setNeedsLayout()
+            bar.layoutIfNeeded()
+            let targets = bar.subviews.compactMap { $0 as? FeedActionBarButton }
+            try #require(targets.count == 4)
+            for button in targets {
+              let frame = button.frame
+              try #require(frame.height >= ControlHeight.minHitTarget && frame.width >= ControlHeight.minHitTarget)
+              #expect(bar.bounds.contains(frame))
+              #expect(!targets.contains { $0 !== button && $0.frame.intersection(frame).width > 0 })
+              for ordinate in [frame.midY - 19, frame.midY + 19] {
+                let point = CGPoint(x: frame.midX, y: ordinate)
+                #expect(bar.hitTest(point, with: nil) === button)
+              }
+            }
+          }
+          bar.removeFromSuperview()
+        }
+      }
+    }
+
   @Test("Count labels sit at the frames the labels' own sizes give, with or without prepared counts")
   func countFramesAreUnchanged() throws {
     let (window, host) = try windowedHost(scale: 3)
@@ -84,7 +116,7 @@ struct FeedActionBarCountTests {
       for counts in [prepared, nil] {
         let bar = bar(in: host, state: state, counts: counts)
         for button in try buttons(of: bar) {
-          let label = button.countLabelForTesting
+            let label = try #require(button.countLabel)
           #expect(label.frame.size == label.intrinsicContentSize)
           #expect(label.frame.midY == button.bounds.midY)
         }
@@ -100,7 +132,7 @@ struct FeedActionBarCountTests {
     let fonts = fontsList()[0]
     let bar = bar(in: host, state: state(reply: 0, repost: 0, like: 7, fonts: fonts), counts: nil)
     let like = try buttons(of: bar)[2]
-    let label = like.countLabelForTesting
+      let label = try #require(like.countLabel)
     let configured = label.frame.size
     // Text the label was not configured with: layout keeps the configured count's size.
     label.attributedText = NSAttributedString(string: "1,234,567,890", attributes: [.font: fonts.count])
@@ -124,16 +156,17 @@ struct FeedActionBarCountTests {
     // A live count that changed since the counts were measured is measured again.
     let bar = bar(in: host, state: state(reply: 1, repost: 2, like: 30, fonts: fonts), counts: prepared)
     let buttons = try buttons(of: bar)
-    #expect(buttons.map { $0.countLabelForTesting.attributedText?.string } == ["1", "2", "30"])
+      #expect(buttons.map { $0.countLabel?.attributedText?.string } == ["1", "2", "30"])
     for button in buttons {
-      #expect(button.countLabelForTesting.frame.size == button.countLabelForTesting.intrinsicContentSize)
+        let label = try #require(button.countLabel)
+        #expect(label.frame.size == label.intrinsicContentSize)
     }
 
     // So are counts in other fonts.
     bar.apply(state(reply: 1, repost: 2, like: 30, fonts: bold), counts: prepared)
     bar.layoutIfNeeded()
     for button in buttons {
-      let label = button.countLabelForTesting
+        let label = try #require(button.countLabel)
       #expect(label.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont == bold.count)
       #expect(label.frame.size == label.intrinsicContentSize)
     }

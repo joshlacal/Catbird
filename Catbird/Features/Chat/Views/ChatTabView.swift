@@ -631,17 +631,14 @@ struct ChatTabView: View {
       case .loading:
         ProgressView()
       case .fullFailure(let message):
-        ContentUnavailableView {
-          Label("Couldn’t Load Messages", systemImage: "wifi.exclamationmark")
-        } description: {
-          Text(verbatim: message)
-            .appFont(AppTextRole.body)
-        } actions: {
-          Button("Try Again") {
-            Task { await session.refreshAllConversations(appState: appState) }
-          }
-          .buttonStyle(.catbird(.primary, size: .md))
-        }
+          ErrorStateView(
+            message: message,
+            title: String(
+              localized: "Couldn’t Load Messages", comment: "Error state title when messages fail to load."),
+            systemImage: "wifi.exclamationmark",
+            style: .overlay,
+            retryAction: { Task { await session.refreshAllConversations(appState: appState) } }
+          )
       case .empty:
         CatbirdEmptyState(
           "It’s Quiet in Here",

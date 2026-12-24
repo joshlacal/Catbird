@@ -79,10 +79,12 @@ struct ProfileRowView: View {
             HStack(alignment: .top, spacing: Space.md) {
                 // Profile avatar
                 AsyncProfileImage(
-                    url: avatarURL,
-                    size: AvatarSize.lg,
-                    did: didString,
-                    labels: labels
+          url: avatarURL,
+          displayName: profile.displayName,
+          handle: profile.handle.description,
+          size: AvatarSize.lg,
+          did: didString,
+          labels: labels
                 )
 
                 // Profile info

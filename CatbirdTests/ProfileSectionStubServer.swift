@@ -17,9 +17,17 @@ final class ProfileSectionStubServer: @unchecked Sendable {
   private static let indexedAt = "2026-10-15T00:00:00.000Z"
   private static let creator = #"{"did":"\#(ownerDID)","handle":"owner.section.test"}"#
 
+  private static let listJSON = #"""
+    {"uri":"at://\#(ownerDID)/app.bsky.graph.list/l1","cid":"\#(cid)",
+     "creator":\#(creator),"name":"List 1","purpose":"app.bsky.graph.defs#curatelist",
+     "listItemCount":1,"indexedAt":"\#(indexedAt)"}
+    """#
+
   let port: Int
   private let lock = NSLock()
   private var requests: [Section: Int] = [:]
+  private var detailRequests = 0
+  var starterPackLoads: Int { lock.withLock { detailRequests } }
   private var heldReplies: [@Sendable () -> Void] = []
   private var heldRequests = 0
   private var cancelledHeldRequests = 0
@@ -57,6 +65,29 @@ final class ProfileSectionStubServer: @unchecked Sendable {
     let isHeld: Bool
   }
 
+  private func listDetails(_ url: URL) -> Reply {
+    let isModeration = url.absoluteString.contains("moderation-list")
+    let list = isModeration ? Self.listJSON.replacingOccurrences(of: "curatelist", with: "modlist") : Self.listJSON
+    let member = #"{"did":"did:plc:listmember","handle":"reader.section.test","displayName":"List Reader"}"#
+    let entry = #"{"uri":"at://\#(Self.ownerDID)/app.bsky.graph.listitem/m1","subject":\#(member)}"#
+    let response = #"{"list":\#(list),"items":[\#(entry)]}"#
+    return Reply(status: 200, body: Data(response.utf8), isHeld: false)
+  }
+
+  private func starterPack(_ url: URL) -> Reply {
+    lock.withLock { detailRequests += 1 }
+    let list = url.absoluteString.contains("without-list") ? "" : #","list":\#(Self.listJSON)"#
+    let response = #"""
+      {"starterPack":{
+        "uri":"at://\#(Self.ownerDID)/app.bsky.graph.starterpack/s1","cid":"\#(Self.cid)",
+        "record":{"$type":"app.bsky.graph.starterpack","name":"Pack 1",
+                  "list":"at://\#(Self.ownerDID)/app.bsky.graph.list/l1","createdAt":"\#(Self.indexedAt)"},
+        "creator":\#(Self.creator),"indexedAt":"\#(Self.indexedAt)"\#(list),"feeds":[]
+      }}
+      """#
+    return Reply(status: 200, body: Data(response.utf8), isHeld: false)
+  }
+
   /// The answer to `url`.
   func reply(for url: URL) -> Reply {
     let isNextPage = URLComponents(url: url, resolvingAgainstBaseURL: false)?
@@ -67,10 +98,15 @@ final class ProfileSectionStubServer: @unchecked Sendable {
     let body: String
     switch url.path {
     case "/xrpc/app.bsky.actor.getProfile":
-      return Reply(status: 200, body: Data(Self.creator.utf8), isHeld: false)
+      let profile = #"{"did":"\#(Self.ownerDID)","handle":"owner.section.test","associated":{"lists":26}}"#
+      return Reply(status: 200, body: Data(profile.utf8), isHeld: false)
     case "/xrpc/app.bsky.feed.getActorLikes":
       section = .likes
       body = #"{"feed":[{"post":{"uri":"at://\#(Self.ownerDID)/app.bsky.feed.post/p\#(item)","cid":"\#(Self.cid)","author":\#(Self.creator),"record":{"$type":"app.bsky.feed.post","text":"Post \#(item)","createdAt":"\#(Self.indexedAt)"},"indexedAt":"\#(Self.indexedAt)"}}]\#(cursor)}"#
+    case "/xrpc/app.bsky.graph.getList":
+      return listDetails(url)
+    case "/xrpc/app.bsky.graph.getStarterPack":
+      return starterPack(url)
     case "/xrpc/app.bsky.graph.getLists":
       section = .lists
       body = #"{"lists":[{"uri":"at://\#(Self.ownerDID)/app.bsky.graph.list/l\#(item)","cid":"\#(Self.cid)","creator":\#(Self.creator),"name":"List \#(item)","purpose":"app.bsky.graph.defs#curatelist","indexedAt":"\#(Self.indexedAt)"}]\#(cursor)}"#

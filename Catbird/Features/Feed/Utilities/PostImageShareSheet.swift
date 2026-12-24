@@ -225,7 +225,8 @@
       post: AppBskyFeedDefs.PostView, images: [String: UIImage], format: PostImageFormat,
       gradient: Bool, style: (CatbirdThemeColors, FontManager)
     ) -> UIImage? {
-      let (theme, fontManager) = style
+      let (theme, sourceFonts) = style
+      let fontManager = PostImageFormat.exportFonts(from: sourceFonts)
       let size = format.pixels
       for width: CGFloat in [360, 432, 540, 720, 900, 1080] {
         let height = width * size.height / size.width

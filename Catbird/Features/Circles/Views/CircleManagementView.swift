@@ -303,7 +303,14 @@ struct CircleManagementView: View {
           let memberDisplay = memberProfiles[did.didString()].map { $0.displayName ?? "@\($0.handle)" } ?? did.didString()
           HStack(spacing: 12) {
             if let profile = memberProfiles[did.didString()] {
-              AsyncProfileImage(url: URL(string: profile.avatar?.uriString() ?? ""), size: 36)
+              AsyncProfileImage(
+                url: URL(string: profile.avatar?.uriString() ?? ""),
+                displayName: profile.displayName,
+                handle: profile.handle.description,
+                size: 36,
+                did: profile.did.didString(),
+                labels: profile.labels
+              )
               VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: profile.displayName ?? "@\(profile.handle)")
                   .appFont(AppTextRole.subheadline).fontWeight(.medium)
@@ -314,8 +321,7 @@ struct CircleManagementView: View {
                   .lineLimit(1)
               }
             } else {
-              Image(systemName: "person.circle")
-                .foregroundStyle(.secondary)
+              AsyncProfileImage(url: nil, size: 36)
               Text(verbatim: did.didString())
                 .appFont(AppTextRole.subheadline)
                 .lineLimit(1)

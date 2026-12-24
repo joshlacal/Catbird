@@ -1,6 +1,5 @@
 import SwiftUI
 import Petrel
-import NukeUI
 import OSLog
 
 /// Unified tombstone for blocked content. Calm, informational, direction-aware.
@@ -420,31 +419,14 @@ private struct BlockedContentIdentityRow: View {
   }
 
   private var avatarView: some View {
-    Group {
-      if let avatarURL = identity?.avatarURL {
-        LazyImage(request: ImageLoadingManager.imageRequest(
-          for: avatarURL, targetSize: CGSize(width: 28, height: 28)
-        )) { state in
-          if let image = state.image {
-            image.resizable().aspectRatio(contentMode: .fill)
-          } else {
-            avatarPlaceholder
-          }
-        }
-        .pipeline(ImageLoadingManager.shared.pipeline)
-      } else {
-        avatarPlaceholder
-      }
-    }
-    .frame(width: 28, height: 28)
-    .clipShape(Circle())
+    CatbirdAvatar(
+      url: identity?.avatarURL,
+      displayName: identity?.displayName,
+      handle: identity?.handle,
+      size: 28,
+      did: authorDid
+    )
     .accessibilityHidden(true)
-  }
-
-  private var avatarPlaceholder: some View {
-    Image(systemName: "person.crop.circle.fill")
-      .resizable()
-      .foregroundStyle(.secondary)
   }
 }
 

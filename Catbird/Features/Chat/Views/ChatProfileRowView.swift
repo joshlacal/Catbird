@@ -39,10 +39,12 @@ struct ChatProfileRowView: View {
             HStack(spacing: 12) {
                 // Avatar
                 AsyncProfileImage(
-                    url: profile.finalAvatarURL(),
-                    size: 44,
-                    did: profile.did.didString(),
-                    labels: extractLabels(from: profile)
+          url: profile.finalAvatarURL(),
+          displayName: profile.displayName,
+          handle: profile.handle.description,
+          size: 44,
+          did: profile.did.didString(),
+          labels: extractLabels(from: profile)
                 )
 
                 VStack(alignment: .leading, spacing: 2) {

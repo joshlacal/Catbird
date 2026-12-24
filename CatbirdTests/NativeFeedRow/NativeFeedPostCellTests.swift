@@ -95,20 +95,20 @@ struct NativeFeedPostCellTests {
     #expect(cell.dividerForTesting.frame == content.layout.dividerFrame)
   }
 
-  @Test("The options button covers its glyph's frame and is at least a button's height, centered on it")
-  func optionsButtonTouchArea() throws {
-    let (cell, content) = try NativeFeedRowTestFactory.configuredCell(text: "hello world")
-    cell.frame = CGRect(x: 0, y: 0, width: content.layout.width, height: content.layout.height)
-    cell.layoutIfNeeded()
-    let glyph = content.layout.optionsButtonFrame
-    let button = cell.optionsButtonForTesting.frame
-    // The hosted row's button is the size the overlay gives it: the padded glyph's width and the
-    // button's own intrinsic height.
-    #expect(button.width == glyph.width)
-    #expect(button.height == max(glyph.height, PostOptionsMenuButtonView().intrinsicContentSize.height))
-    #expect(abs(button.midY - glyph.midY) < 0.001)
-    #expect(button.minX == glyph.minX)
-  }
+    @Test("The options menu keeps a full hit target without moving the glyph")
+    func optionsButtonTouchArea() throws {
+      let (cell, content) = try NativeFeedRowTestFactory.configuredCell(text: "hello world")
+      cell.layoutIfNeeded()
+      let button = cell.optionsButtonForTesting
+      #expect(button.frame.contains(content.layout.optionsButtonFrame))
+      #expect(min(button.bounds.width, button.bounds.height) >= ControlHeight.minHitTarget)
+      // Two opposite corners of the touch target used to fall outside the menu,
+      // letting a near-edge tap open the post.
+      for offset: CGFloat in [-19, 19] {
+        let point = CGPoint(x: button.frame.midX + offset, y: button.frame.midY + offset)
+        #expect(cell.contentView.hitTest(point, with: nil) === button && !cell.tapOpensPost(at: point))
+      }
+    }
 
   @Test("The header spans the content view, so its labels sit at the layout's own frames")
   func headerSpansContentView() throws {

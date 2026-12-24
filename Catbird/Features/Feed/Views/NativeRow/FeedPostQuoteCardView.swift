@@ -180,6 +180,8 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       pointSize: FeedRowMetrics.quoteAvatarSize,
       scale: traitCollection.displayScale,
       accessibilityName: content.displayName.isEmpty ? content.handle : content.displayName,
+        identity: FeedPostAvatarView.Identity(
+          did: content.authorDID, displayName: content.displayName, handle: content.handle, font: typography.name),
       precomputedRequest: content.avatarRequest,
       precomputedScale: content.avatarRequestScale
     )

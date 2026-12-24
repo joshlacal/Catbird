@@ -670,7 +670,14 @@ struct AllTrendingTopicsView: View {
       sceneContext.navigationManager.navigate(to: .profile(actor.did.didString()))
     } label: {
       HStack(spacing: Space.sm) {
-        AsyncProfileImage(url: actor.finalAvatarURL(), size: AvatarSize.sm, did: actor.did.didString(), labels: actor.labels)
+        AsyncProfileImage(
+          url: actor.finalAvatarURL(),
+          displayName: actor.displayName,
+          handle: actor.handle.description,
+          size: AvatarSize.sm,
+          did: actor.did.didString(),
+          labels: actor.labels
+        )
 
         VStack(alignment: .leading, spacing: Space.hairline) {
           Text(actor.displayName ?? "@\(actor.handle)")
