@@ -32,6 +32,55 @@ struct ChatComposerHitTestingTests {
     return window.hitTest(center, with: nil)
   }
 
+    @Test("Only the active composer mode is available to VoiceOver")
+    func voiceControlVisibility() throws {
+      let (window, composer) = try mountedComposer(capabilities: .encrypted)
+      defer { window.isHidden = true }
+      let panel = composer.voicePanel
+
+      func check(input: Bool, recording: Bool, preview: Bool) {
+        #expect(composer.inputRow.accessibilityElementsHidden == !input)
+        #expect(panel.accessibilityElementsHidden == input)
+        #expect((panel.recordingStack.window === window) == recording)
+        #expect((panel.previewStack.window === window) == preview)
+        #expect(panel.subviews.count == (input ? 0 : 1))
+      }
+
+      check(input: true, recording: false, preview: false)
+      composer.setMode(.recording(locked: false), animated: false)
+      check(input: false, recording: true, preview: false)
+      composer.setMode(.recording(locked: true), animated: false)
+      check(input: false, recording: true, preview: false)
+      composer.setMode(.preview(duration: 1, waveform: []), animated: false)
+      check(input: false, recording: false, preview: true)
+      composer.setMode(.compose, animated: false)
+      check(input: true, recording: false, preview: false)
+      composer.setMode(.recording(locked: true), animated: false)
+      check(input: false, recording: true, preview: false)
+      composer.setMode(.compose, animated: false)
+      check(input: true, recording: false, preview: false)
+    }
+
+    @Test("An open composer follows font changes without losing the draft or cursor")
+    func typographyChanges() async throws {
+      let (window, composer) = try mountedComposer(capabilities: .bluesky(characterLimit: 1000))
+      defer { window.isHidden = true }
+      composer.text = "A local draft"
+      let selection = NSRange(location: 3, length: 2)
+      composer.textView.selectedRange = selection
+      let original = try #require(composer.textView.font)
+      composer.fontManager.fontSize = "extraLarge"
+      for _ in 0..<40 where composer.textView.font == original { await Task.yield() }
+      let larger = try #require(composer.textView.font)
+      #expect(larger.pointSize > original.pointSize)
+      #expect(composer.placeholderLabel.font == larger)
+      composer.fontManager.fontSize = "default"
+      for _ in 0..<40 where composer.textView.font == larger { await Task.yield() }
+      #expect(composer.textView.font == original)
+      #expect(composer.text == "A local draft")
+      #expect(composer.textView.selectedRange == selection)
+    }
+
   @Test("A tap on the text reaches the text view", arguments: [
     ChatComposerCapabilities.bluesky(characterLimit: 1000), .encrypted
   ])

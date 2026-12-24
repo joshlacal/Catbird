@@ -142,13 +142,10 @@ final class ChatComposerView: UIView {
     setUpConstraints()
     setUpControls()
     setUpVoice()
-    applyFonts()
+      ChatComposerTypography.install(on: self, using: fontManager) { $0.applyFonts() }
     applyCapabilities()
     updateRows(animated: false)
     updateControls(animated: false)
-    registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (composer: Self, _) in
-      composer.applyFonts()
-    }
   }
 
   @available(*, unavailable)
@@ -436,16 +433,6 @@ final class ChatComposerView: UIView {
     guard let hit = super.hitTest(point, with: event) else { return nil }
     if hit is UIControl || hit.isDescendant(of: textView) { return hit }
     return ChatComposerHitButton.widenedTarget(at: point, in: self, with: event) ?? hit
-  }
-
-  // MARK: - Public API
-
-  func dismissKeyboard() {
-    textView.resignFirstResponder()
-  }
-
-  func becomeFirstResponderForTextView() {
-    textView.becomeFirstResponder()
   }
 }
 

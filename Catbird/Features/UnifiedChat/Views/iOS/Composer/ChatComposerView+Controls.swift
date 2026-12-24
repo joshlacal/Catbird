@@ -261,7 +261,8 @@ extension ChatComposerView {
     ChatComposerGlass.applyEffect(to: glassView, tint: tint)
 
     if isCompose { inputRow.isHidden = false }
-    voicePanel.show(newMode)
+      inputRow.accessibilityElementsHidden = !isCompose
+      voicePanel.show(newMode)
     if !wasCompose || !isCompose {
       voicePanel.alpha = isCompose ? 1 : 0
     }
@@ -278,9 +279,6 @@ extension ChatComposerView {
       guard let self else { return }
       self.inputRowContentAlpha = isCompose ? 1 : 0
       self.voicePanel.alpha = isCompose ? 0 : 1
-    } completion: { [weak self] in
-      guard let self, self.mode == newMode else { return }
-      if isCompose { self.voicePanel.show(.compose) }
     }
   }
 
