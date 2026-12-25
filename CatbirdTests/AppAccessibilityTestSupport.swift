@@ -56,6 +56,8 @@ enum AppAccessibility {
     var visited = Set<ObjectIdentifier>()
     func visit(_ object: NSObject, depth: Int) {
       guard depth < 60, visited.insert(ObjectIdentifier(object)).inserted else { return }
+        // VoiceOver skips hidden views. A list keeps the rows it no longer shows that way.
+        if let view = object as? UIView, view.isHidden { return }
       if object.isAccessibilityElement {
         found.append(Element(
           // SwiftUI's elements answer accessibilityIdentifier without declaring

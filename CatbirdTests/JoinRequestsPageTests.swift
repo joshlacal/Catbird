@@ -38,4 +38,20 @@ struct JoinRequestsPageTests {
     }
     #expect(server.otherRequests.contains(Self.markRead))
   }
+
+  @Test("only the answer that was given shows progress", arguments: ["Reject", "Approve"])
+  func answerBeingSent(answer: String) async throws {
+    let server = ProfileSectionStubProtocol.makeServer()
+    let person = #"{"did":"did:plc:wren","handle":"wren.test","displayName":"Carolina Wren"}"#
+    let request = #"{"convoId":"convo","requestedBy":\#(person),"requestedAt":"2026-10-15T00:00:00.000Z"}"#
+    server.answer(Self.list, with: #"{"requests":[\#(request)]}"#)
+    server.holdRequests(for: "/xrpc/chat.bsky.group.\(answer.lowercased())JoinRequest")
+    defer { server.releaseHeldPages() }
+    try await withSpokenScreen(showing: page, server: server) { screen in
+      try await screen.press(answer)
+      try await screen.wait(until: { _ in !screen.busyButtons.isEmpty })
+      // SwiftUI adds "In progress" to the button's name a moment later.
+      #expect(screen.busyButtons.allSatisfy { $0.hasPrefix(answer) })
+    }
+  }
 }

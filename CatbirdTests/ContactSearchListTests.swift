@@ -28,6 +28,24 @@ struct ContactSearchListTests {
     }
   }
 
+  @Test("a search after a failed one doesn’t bring back older matches")
+  func searchAfterFailure() async throws {
+    let path = "/xrpc/app.bsky.actor.searchActorsTypeahead"
+    let server = ProfileSectionStubProtocol.makeServer()
+    server.answer(
+      path, with: #"{"actors":[{"did":"did:plc:wren","handle":"wren.test","displayName":"Carolina Wren"}]}"#)
+    try await withSpokenScreen(showing: contactList, server: server) { screen in
+      try screen.type("ca")
+      try await screen.wait(for: "Carolina Wren")
+      server.answer(path, with: nil)
+      try screen.type("car")
+      try await screen.wait(for: "Search Failed")
+      try screen.type("caro")
+      try await screen.wait(until: { !$0.contains("Search Failed") })
+      #expect(!screen.labels.contains { $0.contains("Carolina Wren") })
+    }
+  }
+
   @Test("one letter is not looked up, so it finds nobody missing")
   func oneLetter() async throws {
     try await withContactList { screen in
@@ -55,10 +73,13 @@ struct ContactSearchListTests {
     }
   }
 
-  private func withContactList(_ check: (SpokenScreen) async throws -> Void) async throws {
-    let list = ContactSearchList(
+  private var contactList: ContactSearchList {
+    ContactSearchList(
       selectionMode: .single, showMLSStatus: false,
       selectedDIDs: .constant([]), selectionOrder: .constant([]), selectedProfiles: .constant([:]))
-    try await withSpokenScreenAndNoAnswers(showing: list, check)
+  }
+
+  private func withContactList(_ check: (SpokenScreen) async throws -> Void) async throws {
+    try await withSpokenScreenAndNoAnswers(showing: contactList, check)
   }
 }

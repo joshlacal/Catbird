@@ -19,6 +19,12 @@ final class SpokenScreen {
     AppAccessibility.elements(in: page).compactMap(\.label)
   }
 
+  /// The buttons that show progress.
+  var busyButtons: [String] {
+    AppAccessibility.elements(in: page).filter { $0.traits.contains([.button, .updatesFrequently]) }
+      .compactMap(\.label)
+  }
+
   func look(for duration: Duration) async throws {
     let end = ContinuousClock.now + duration
     while ContinuousClock.now < end {
@@ -33,6 +39,17 @@ final class SpokenScreen {
     }
     #expect(
       said.contains { $0.contains(words) }, "The screen said: \(said.sorted())", sourceLocation: sourceLocation)
+  }
+
+  /// Waits until `condition` holds for what the screen says now, not for what it once said.
+  func wait(
+    until condition: ([String]) -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+  ) async throws {
+    let end = ContinuousClock.now + .seconds(5)
+    while !condition(labels), ContinuousClock.now < end {
+      try await read()
+    }
+    #expect(condition(labels), "The screen says: \(labels)", sourceLocation: sourceLocation)
   }
 
   private func read() async throws {
