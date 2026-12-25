@@ -636,8 +636,14 @@ final class ChatManager: StateInvalidationSubscriber {
   /// Loads the conversation list. Background polls pass `userInitiated: false`
   /// (the default) so transient failures back off silently instead of
   /// alerting on every tick; pull-to-refresh and the first load pass `true`.
+  /// `alertsOnFailure` is asked after a load failed: a page that shows the failure itself
+  /// needs no alert that repeats it.
   @MainActor
-  func loadConversations(refresh: Bool = false, userInitiated: Bool = false) async {
+  func loadConversations(
+    refresh: Bool = false,
+    userInitiated: Bool = false,
+    alertsOnFailure: @MainActor () -> Bool = { true }
+  ) async {
     guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return }
     defer { pollingBarrier.finish(ticket) }
 
@@ -772,9 +778,9 @@ final class ChatManager: StateInvalidationSubscriber {
         return
       }
       logger.error("Error loading conversations: \(error.localizedDescription)")
-      if userInitiated || UserFacingError.kind(of: error) == .signInRequired {
+      if UserFacingError.kind(of: error) == .signInRequired || (userInitiated && alertsOnFailure()) {
         setErrorState(error)
-      } else {
+      } else if !userInitiated {
         increaseConversationsPollBackoff()
       }
     }

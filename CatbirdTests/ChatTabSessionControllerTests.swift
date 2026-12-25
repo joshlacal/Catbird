@@ -172,6 +172,69 @@ struct ChatTabSessionControllerTests {
     #expect(appState.chatManager.errorState == nil)
   }
 
+  @Test("An empty inbox that can’t load says so on the page only")
+  func failedLoadOfAnEmptyInboxDoesNotAlert() async throws {
+    try await withUnreachableChat { appState in
+      let session = ChatTabSessionController()
+
+      await session.refreshAllConversations(appState: appState)
+
+      guard case .fullFailure = session.coordinator.inboxLoadStatus else {
+        Issue.record("The page shows \(session.coordinator.inboxLoadStatus)")
+        return
+      }
+      #expect(appState.chatManager.errorState == nil)
+    }
+  }
+
+  @Test("A list that stays on screen needs an alert to say that refreshing it failed")
+  func failedRefreshOfAListAlerts() async throws {
+    try await withUnreachableChat { appState in
+      let session = ChatTabSessionController()
+      session.coordinator.blueskyConversations = [try makeBlueskyConvo(id: "convo-1", meDID: appState.userDID)]
+
+      await session.refreshAllConversations(appState: appState)
+
+      #expect(appState.chatManager.errorState != nil)
+    }
+  }
+
+  @Test("While encrypted chats are still loading, an alert says that the other chats failed to load")
+  func failedLoadAlertsWhileEncryptedChatsLoad() async throws {
+    try await withUnreachableChat { appState in
+      let session = ChatTabSessionController()
+      session.coordinator.mlsEnabled = true
+
+      await session.refreshAllConversations(appState: appState)
+
+      #expect(appState.chatManager.errorState != nil)
+    }
+  }
+
+  @Test("A search covers the page’s own message, so a failed load alerts")
+  func failedLoadDuringASearchAlerts() async throws {
+    try await withUnreachableChat { appState in
+      let session = ChatTabSessionController()
+      session.searchText = "wren"
+
+      await session.refreshAllConversations(appState: appState)
+
+      #expect(appState.chatManager.errorState != nil)
+    }
+  }
+
+  /// An account whose server answers every request with "not found".
+  private func withUnreachableChat(_ check: (AppState) async throws -> Void) async throws {
+    let server = ProfileSectionStubProtocol.makeServer()
+    defer { ProfileSectionStubProtocol.release(server) }
+    let client = try await ModerationStateNetworkHook.withProtocol(ProfileSectionStubProtocol.self) {
+      await ATProtoClient(baseURL: server.baseURL)
+    }
+    let appState = AppState(userDID: "did:plc:alice", client: client)
+    defer { appState.cleanup() }
+    try await check(appState)
+  }
+
   @Test("MLS left and deleted notifications clear matching selection and guard account DID")
   func mlsLeftAndDeletedNotificationsClearSelection() async {
     let session = ChatTabSessionController()

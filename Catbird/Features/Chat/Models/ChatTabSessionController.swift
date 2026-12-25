@@ -162,7 +162,8 @@ extension ChatTabSessionController {
       {
         await appState.chatManager.loadConversations(
           refresh: true,
-          userInitiated: behavior.userInitiatedBlueskyLoad
+          userInitiated: behavior.userInitiatedBlueskyLoad,
+          alertsOnFailure: { !self.pageShowsFailedLoad(appState: appState) }
         )
         guard appState.userDID == expectedUserDID else { return }
         self.coordinator.blueskyConversations = appState.chatManager.acceptedConversations
@@ -230,7 +231,8 @@ extension ChatTabSessionController {
     let expectedUserDID = appState.userDID
     async let blueskyRefresh: Void = appState.chatManager.loadConversations(
       refresh: true,
-      userInitiated: true
+      userInitiated: true,
+      alertsOnFailure: { !self.pageShowsFailedLoad(appState: appState) }
     )
     async let mlsRefresh: Void = { @MainActor in
       guard appState.isMLSRuntimeAllowed else { return }
@@ -245,6 +247,15 @@ extension ChatTabSessionController {
     guard appState.userDID == expectedUserDID else { return }
     coordinator.blueskyConversations = appState.chatManager.acceptedConversations
     syncBlueskyLoadState(from: appState)
+  }
+
+  /// An inbox without any chats shows a failed load in their place, unless a search covers it. Over
+  /// chats that stay on screen, or while encrypted chats can still arrive, the page doesn't mention it.
+  private func pageShowsFailedLoad(appState: AppState) -> Bool {
+    guard searchText.isEmpty else { return false }
+    syncBlueskyLoadState(from: appState)
+    if case .fullFailure = coordinator.inboxLoadStatus { return true }
+    return false
   }
 
   func handleSceneBecameActive(appState: AppState) {
