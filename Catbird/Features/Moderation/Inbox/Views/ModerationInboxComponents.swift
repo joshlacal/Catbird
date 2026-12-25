@@ -124,7 +124,7 @@ private struct ModerationRowLayout<Trailing: View>: View {
   var body: some View {
     HStack(alignment: .top, spacing: Space.sm) {
       Circle()
-        .fill(isUnread ? theme.accentChrome : Color.clear)
+        .fill(isUnread ? theme.newMark : Color.clear)
         .frame(width: Space.sm, height: Space.sm)
         .padding(.top, Space.xs)
         .accessibilityHidden(true)

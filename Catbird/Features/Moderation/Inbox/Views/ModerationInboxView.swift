@@ -78,7 +78,7 @@ struct ModerationInboxView: View {
 
   private func list(_ model: ModerationInboxModel, taskID: ModerationInboxTaskID) -> some View {
     @Bindable var model = model
-    return List {
+    return SettingsList {
       if let standing = model.standing, standing.needsNotice {
         Section { ModerationStandingNotice(standing: standing) }
           .listRowInsets(EdgeInsets())
@@ -225,7 +225,7 @@ struct ModerationInboxEntryRow: View {
           systemImage: "tray.full",
           family: .moderation)
         if let model, model.availability == .available, model.unreadTotal > 0 {
-          CatbirdBadge(LocalizedStringKey("\(model.unreadTotal)"), tone: .accent)
+          CatbirdNewCount(count: model.unreadTotal)
             .accessibilityLabel(Text("\(model.unreadTotal) unread", comment: "Moderation inbox unread count"))
         }
       }
@@ -256,7 +256,7 @@ struct ModerationInboxUnreadBadge: View {
       modelID: model.map(ObjectIdentifier.init))
     Group {
       if let model, model.availability == .available, model.unreadTotal > 0 {
-        CatbirdBadge(LocalizedStringKey("\(model.unreadTotal)"), tone: .accent)
+        CatbirdNewCount(count: model.unreadTotal)
           .accessibilityLabel(Text("\(model.unreadTotal) unread", comment: "Moderation inbox unread count"))
       }
     }
