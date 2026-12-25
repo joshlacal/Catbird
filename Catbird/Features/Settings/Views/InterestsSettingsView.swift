@@ -15,63 +15,46 @@ struct InterestsSettingsView: View {
     
     var body: some View {
         Form {
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Your Selected Topics")
-                        .fontWeight(.bold)
-                        .appFont(AppTextRole.headline)
-                    
-                    Text("Choose topics you’re interested in to get better feed recommendations and discover more across Bluesky.")
-                        .appFont(AppTextRole.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
+      if let loadError {
+        Section {
+          CatbirdNotice(tone: .danger, message: Text(loadError), actionTitle: Text("Try Again")) {
+            loadTask?.cancel()
+            loadTask = Task { @MainActor in
+              await loadInterests()
             }
-            
-            Section("Current Interests") {
-                if isLoading {
-                    HStack {
-                        Spacer()
-                        ProgressView()
-                            .controlSize(.small)
-                        Spacer()
-                    }
-                    .padding(.vertical, 8)
-                } else if let loadError {
-                    VStack(alignment: .leading, spacing: 8) {
-                        CatbirdNotice(tone: .danger, message: Text(loadError), actionTitle: Text("Try Again")) {
-                            loadTask?.cancel()
-                            loadTask = Task { @MainActor in
-                                await loadInterests()
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                } else if interests.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("No Interests Selected")
-                            .fontWeight(.medium)
-                            .foregroundStyle(.secondary)
-                        
-                        Text("Choose topics you enjoy to help personalize your discovery feed.")
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                } else {
-                    FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                        ForEach(interests, id: \.self) { interest in
-                            CatbirdBadge(Text(verbatim: BlueskyInterest.displayName(for: interest)), tone: .accent)
-                        }
-                    }
-                    .padding(.vertical, 8)
-                }
-                
-                Button("Edit Interests") {
-                    isShowingPicker = true
-                }
-                .disabled(isLoading || !hasLoadedSuccessfully)
+          }
+          .catbirdNoticeRow()
+        }
+      } else {
+        Section {
+          if isLoading {
+            ProgressView()
+              .controlSize(.small)
+              .frame(maxWidth: .infinity)
+          } else if interests.isEmpty {
+            Text("No Interests Selected")
+              .foregroundStyle(.secondary)
+          } else {
+            FlowLayout(horizontalSpacing: Space.sm, verticalSpacing: Space.sm) {
+              ForEach(interests, id: \.self) { interest in
+                CatbirdBadge(Text(verbatim: BlueskyInterest.displayName(for: interest)), tone: .accent)
+              }
             }
+            .padding(.vertical, Space.sm)
+          }
+
+          Button("Edit Interests") {
+            isShowingPicker = true
+          }
+          .disabled(isLoading || !hasLoadedSuccessfully)
+        } header: {
+          Text("Your Selected Topics")
+        } footer: {
+          Text(
+            "Choose topics you’re interested in to get better feed recommendations and discover more across Bluesky."
+          )
+        }
+      }
         }
         .navigationTitle("Your Interests")
         #if os(iOS)

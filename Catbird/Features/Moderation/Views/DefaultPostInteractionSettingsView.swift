@@ -61,11 +61,11 @@ struct DefaultPostInteractionSettingsView: View {
 
   var body: some View {
     SettingsFocusedForm(initialFocus: requestedFocus, isReady: isFocusReady) {
-      SettingsScopeSection(scope: "New posts for this account")
-      Section {
-        Text("These defaults apply when you create a post. You can still choose different replies and quotes for an individual post.")
-          .appFont(AppTextRole.footnote).foregroundStyle(.secondary)
-      }
+      SettingsScopeSection(
+        scope: "New posts for this account",
+        explanation:
+          "These defaults apply when you create a post. You can still choose different replies and quotes for an individual post."
+      )
       if let editor {
         if editor.state == .unavailable {
           Section { Text("This account is no longer active. Open Settings for the current account.") }

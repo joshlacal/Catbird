@@ -121,7 +121,10 @@ struct AdvancedSettingsView: View {
   var body: some View {
     ResponsiveContentView {
       SettingsFocusedForm(initialFocus: initialFocus == nil || baseline != nil ? initialFocus : .init(rawValue: "advanced.providerRetryLoad"), isReady: !isLoadingProviders) {
-        SettingsScopeSection()
+        SettingsScopeSection(
+          explanation:
+            "Choose which servers power your timeline, profiles, search, and chat messages. Your choice is saved with this account."
+        )
         if isLoadingProviders { Section { ProgressView("Loading servers…") } }
         else if baseline == nil {
           Section {
@@ -140,7 +143,6 @@ struct AdvancedSettingsView: View {
           .disabled(isSaving || isLoadingProviders)
           .settingsControl(.init(rawValue: "advanced.providerRecovery"))
         }
-        headerSection
         appViewSection.settingsControl(.init(rawValue: "advanced.appView")).disabled(baseline == nil || isSaving)
         chatSection.settingsControl(.init(rawValue: "advanced.chatProvider")).disabled(baseline == nil || isSaving)
         resetSection.disabled(baseline == nil || isSaving)
@@ -234,14 +236,6 @@ struct AdvancedSettingsView: View {
     customChatDID = baseline.customChat
     publishDraftGuard()
     return true
-  }
-
-  private var headerSection: some View {
-    Section {
-      Text("Choose which servers power your timeline, profiles, search, and chat messages. Your choice is saved with this account.")
-        .foregroundStyle(.secondary)
-        .appFont(AppTextRole.caption)
-    }
   }
 
   private var appViewSection: some View {
@@ -364,6 +358,7 @@ struct AdvancedSettingsView: View {
         tone: .warning,
         title: "Change these only if you know the server",
         message: "App servers can show different views of Bluesky, and some features may not work with every one. If content stops loading, choose Reset to Bluesky.")
+      .catbirdNoticeRow()
     }
   }
 

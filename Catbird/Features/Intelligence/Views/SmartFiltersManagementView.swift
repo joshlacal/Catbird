@@ -36,6 +36,7 @@ struct SmartFiltersManagementView: View {
           .buttonStyle(.catbird(.primary, size: .md))
           .accessibilityIdentifier("smartFilters.empty.createButton")
         }
+        .settingsPageBackground()
       } else {
         List {
           Section {

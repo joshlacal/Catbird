@@ -99,6 +99,8 @@ struct AskCatbirdSettingsView: View {
             .selectionDisabled(cloudStatus?.isSelectable != true)
           Label("On Device", systemImage: "iphone")
             .tag(CopilotModelRoute.onDevice)
+        } currentValueLabel: {
+          Text(routeBinding.wrappedValue == .onDevice ? "On Device" : "Private Cloud Compute")
         }
         .disabled(availability.controlsDisabled)
         .settingsControl(.init(rawValue: "askCatbird.modelRoute"))
