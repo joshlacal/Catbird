@@ -64,7 +64,6 @@ extension MessageRequestsStore {
 final class LiveMessageRequestsStore: MessageRequestsStore {
   let accountDID: String
 
-  private(set) var encryptedRequests: [MessageRequestItem] = []
   private(set) var groupInvitationNotes: [MLSGroupInvitationNotes] = []
   private(set) var savedInvitationNotes: [MLSDirectComposeDraft] = []
   private(set) var isLoading = false
@@ -80,35 +79,29 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
   @ObservationIgnored private var pendingRowsByConvo: [String: CatbirdMLS.RequestRow] = [:]
   @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "MessageRequests")
   @ObservationIgnored private var cachedSource: [ChatBskyConvoDefs.ConvoView] = []
-  @ObservationIgnored private var cachedSpamLabelsVersion = 0
   @ObservationIgnored private var cachedMappedRequests: [MessageRequestItem] = []
-  private var blueskySpamLabelsByDID: [String: [ComAtprotoLabelDefs.Label]] = [:]
-  private var spamLabelsVersion = 0
+  private var loadedEncryptedRequests: [MessageRequestItem] = []
+  private var spamLabelsByDID: [String: [ComAtprotoLabelDefs.Label]] = [:]
+  private var refreshes = 0
+
   init(appState: AppState) {
     self.appState = appState
     self.accountDID = appState.userDID
   }
 
-  var blueskyRequests: [MessageRequestItem] {
+  var blueskyRequests: [MessageRequestItem] { mappedBlueskyRequests.map(labeled) }
+
+  var encryptedRequests: [MessageRequestItem] { loadedEncryptedRequests.map(labeled) }
+
+  private var mappedBlueskyRequests: [MessageRequestItem] {
     guard appState.userDID == accountDID else { return [] }
     let source = appState.chatManager.messageRequests
-    let labelsVersion = spamLabelsVersion
-    if source == cachedSource && labelsVersion == cachedSpamLabelsVersion {
+    if source == cachedSource {
       return cachedMappedRequests
     }
     let now = Date()
-    let mapped = source.map { convo in
-      let item = MessageRequestItem(bluesky: convo, currentUserDID: accountDID, now: now)
-      guard let senderDID = item.sender?.did.lowercased(),
-        let extraLabels = blueskySpamLabelsByDID[senderDID],
-        !extraLabels.isEmpty
-      else {
-        return item
-      }
-      return item.applyingAdditionalSenderLabels(extraLabels, now: now)
-    }
+    let mapped = source.map { MessageRequestItem(bluesky: $0, currentUserDID: accountDID, now: now) }
     cachedSource = source
-    cachedSpamLabelsVersion = labelsVersion
     cachedMappedRequests = mapped
     return mapped
   }
@@ -158,28 +151,46 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
     }
     isLoading = false
     hasLoaded = true
-    // The requests are already on screen: a slow label service must not hold them back.
-    if loaded {
-      await hydrateBlueskySenderSpamLabels(generation: generation)
-    }
+    refreshes += 1
   }
 
-  private func hydrateBlueskySenderSpamLabels(generation: UUID) async {
-    let senderDIDs = Array(
-      Set(
-        appState.chatManager.messageRequests
-          .flatMap(\.members)
-          .map { $0.did.didString() }
-      ).subtracting([accountDID, ""])
+  // MARK: Sender Labels
+
+  /// Changes whenever the senders' labels should be looked up: after a refresh, and when
+  /// a request from someone new arrives while the sheet is open.
+  struct SenderLabelLookup: Equatable {
+    let senders: Set<String>
+    let refreshes: Int
+  }
+
+  var senderLabelLookup: SenderLabelLookup {
+    let requests = mappedBlueskyRequests + loadedEncryptedRequests
+    return SenderLabelLookup(
+      senders: Set(requests.compactMap { CatbirdSpamLabelHydrator.canonicalActorDID($0.sender?.did) }),
+      refreshes: refreshes
     )
-    guard !senderDIDs.isEmpty else { return }
+  }
+
+  /// Looks up Catbird's labels for everyone who sent a request. The requests are already on
+  /// screen, so a slow label service never holds them back.
+  func loadSenderLabels() async {
+    let generation = self.generation
+    let senders = Array(senderLabelLookup.senders)
+    guard !senders.isEmpty else { return }
     let hydrator = CatbirdSpamLabelHydrator.shared
-    _ = await hydrator.getSpamLabels(dids: senderDIDs, client: appState.client)
-    let answers = await hydrator.cachedAnswers(for: senderDIDs)
-    guard isCurrentAccount(generation: generation) else { return }
-    let previous = blueskySpamLabelsByDID
-    blueskySpamLabelsByDID = CatbirdSpamLabelHydrator.merging(answers, into: previous)
-    if !previous.isEmpty || !blueskySpamLabelsByDID.isEmpty { spamLabelsVersion &+= 1 }
+    _ = await hydrator.getSpamLabels(dids: senders, client: appState.client)
+    let answers = await hydrator.cachedAnswers(for: senders)
+    guard !Task.isCancelled, isCurrentAccount(generation: generation) else { return }
+    let updated = CatbirdSpamLabelHydrator.merging(answers, into: spamLabelsByDID)
+    if updated != spamLabelsByDID { spamLabelsByDID = updated }
+  }
+
+  /// `item` with its sender's current labels and the warning the person's own settings allow.
+  private func labeled(_ item: MessageRequestItem) -> MessageRequestItem {
+    guard let sender = item.sender else { return item }
+    let found = CatbirdSpamLabelHydrator.canonicalActorDID(sender.did).flatMap { spamLabelsByDID[$0] } ?? []
+    if sender.labels.isEmpty && found.isEmpty { return item }
+    return item.applyingAdditionalSenderLabels(found, prefs: appState.moderationPolicy.prefs)
   }
 
   private func loadEncrypted() async {
@@ -197,22 +208,15 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
       let allRequests = try await coordinator.listRequests()
       let incoming = allRequests.filter { Self.isIncomingPending($0.consent) }
       let profileDIDs = Set(incoming.map(\.senderDid)).subtracting([accountDID, ""])
-      let didArray = Array(profileDIDs)
-      async let profilesTask = appState.mlsProfileEnricher.ensureProfiles(
-        for: didArray,
+      let profiles = await appState.mlsProfileEnricher.ensureProfiles(
+        for: Array(profileDIDs),
         using: appState.client,
         currentUserDID: accountDID
       )
-      async let spamLabelsTask = CatbirdSpamLabelHydrator.shared.getSpamLabels(
-        dids: didArray,
-        client: appState.client
-      )
-      let (profiles, spamLabelsByDID) = await (profilesTask, spamLabelsTask)
       try ensureCurrent(coordinator, generation: generation)
 
-      let now = Date()
       let items = incoming.map { row in
-        Self.item(row: row, profiles: profiles, spamLabelsByDID: spamLabelsByDID, now: now)
+        Self.item(row: row, profiles: profiles)
       }
 
       savedInvitationNotes = notes
@@ -222,7 +226,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         uniquingKeysWith: { _, latest in latest }
       )
       withAnimation {
-        encryptedRequests = items.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+        loadedEncryptedRequests = items.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
       }
     } catch is CancellationError {
     } catch {
@@ -260,7 +264,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         try ensureCurrent(coordinator, generation: generation)
         try await coordinator.acceptDirectRequest(requestId: row.requestId)
         try ensureCurrent(coordinator, generation: generation)
-        withAnimation { encryptedRequests.removeAll { $0.id == item.id } }
+        withAnimation { loadedEncryptedRequests.removeAll { $0.id == item.id } }
         await appState.loadMLSConversations()
         return .encrypted(conversationID: conversationID)
       } catch is CancellationError {
@@ -304,7 +308,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         try ensureCurrent(coordinator, generation: generation)
         try await coordinator.declineDirectRequest(requestId: row.requestId)
         try ensureCurrent(coordinator, generation: generation)
-        withAnimation { encryptedRequests.removeAll { $0.id == item.id } }
+        withAnimation { loadedEncryptedRequests.removeAll { $0.id == item.id } }
         await reconcileEncrypted()
         return true
       } catch is CancellationError {
@@ -355,7 +359,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         try ensureCurrent(coordinator, generation: generation)
         try await coordinator.declineDirectRequest(requestId: row.requestId)
         try ensureCurrent(coordinator, generation: generation)
-        withAnimation { encryptedRequests.removeAll { $0.id == item.id } }
+        withAnimation { loadedEncryptedRequests.removeAll { $0.id == item.id } }
         await reconcileEncrypted()
         return true
       }
@@ -453,9 +457,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
 
   private static func item(
     row: CatbirdMLS.RequestRow,
-    profiles: [String: MLSProfileEnricher.ProfileData],
-    spamLabelsByDID: [String: [ComAtprotoLabelDefs.Label]] = [:],
-    now: Date = Date()
+    profiles: [String: MLSProfileEnricher.ProfileData]
   ) -> MessageRequestItem {
     let sender = row.senderDid.isEmpty ? nil : participant(did: row.senderDid, profiles: profiles)
     let parsedText = parsePreviewText(from: row.payloadJson)
@@ -468,7 +470,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
     let date = row.updatedAtMs > 0
       ? Date(timeIntervalSince1970: TimeInterval(row.updatedAtMs) / 1000.0)
       : nil
-    let base = MessageRequestItem(
+    return MessageRequestItem(
       id: "mls:\(row.conversationId)",
       origin: .encryptedDirect(conversationID: row.conversationId),
       sender: sender,
@@ -478,18 +480,8 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
       date: date,
       context: nil,
       preview: preview,
-      isUnread: false,
-      moderationWarning: MessageRequestPresentation.moderationWarning(
-        for: sender?.labels ?? [],
-        senderDID: sender?.did,
-        now: now
-      )
+      isUnread: false
     )
-    let canonicalSender = MLSProfileEnricher.canonicalDID(row.senderDid).lowercased()
-    if let extra = spamLabelsByDID[canonicalSender], !extra.isEmpty {
-      return base.applyingAdditionalSenderLabels(extra, now: now)
-    }
-    return base
   }
 
   private static func parsePreviewText(from payloadJson: String) -> String? {

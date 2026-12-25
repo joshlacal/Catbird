@@ -126,12 +126,14 @@ struct MessageRequestItem: Identifiable, Hashable, Sendable {
     return sender.canOpenProfile
   }
 
-  /// Merges freshly hydrated Catbird Intel / AppView labels onto the sender and recomputes `moderationWarning`.
+  /// Merges freshly hydrated Catbird Intel / AppView labels onto the sender and recomputes `moderationWarning`,
+  /// leaving out labels that `prefs` turns off.
   func applyingAdditionalSenderLabels(
     _ additional: [ComAtprotoLabelDefs.Label],
+    prefs: ModerationPrefs? = nil,
     now: Date = Date()
   ) -> MessageRequestItem {
-    guard !additional.isEmpty, var updatedSender = sender else { return self }
+    guard var updatedSender = sender else { return self }
     let combined = updatedSender.labels + additional
     updatedSender.labels = combined
     var copy = self
@@ -140,6 +142,7 @@ struct MessageRequestItem: Identifiable, Hashable, Sendable {
     copy.moderationWarning = MessageRequestPresentation.moderationWarning(
       for: combined,
       senderDID: updatedSender.did,
+      prefs: prefs,
       now: now
     )
     return copy

@@ -141,6 +141,26 @@ struct MessageRequestModerationWarningTests {
     #expect(cleared.moderationWarning == nil)
   }
 
+  @Test("A label the person turned off gives no warning, and the source's own setting wins")
+  func respectsLabelSettings() throws {
+    let intel = "did:web:intel.catbird.blue"
+    let labels = [try label(src: intel, uri: "did:plc:suspect04", val: "follow-spam")]
+    func warning(general: LabelPreference?, own: LabelPreference?) -> String? {
+      let prefs = ModerationPrefs(
+        adultContentEnabled: false,
+        labels: general.map { ["follow-spam": $0] } ?? [:],
+        labelers: [LabelerModerationPrefs(did: intel, labels: own.map { ["follow-spam": $0] } ?? [:])]
+      )
+      return MessageRequestPresentation.moderationWarning(
+        for: labels, senderDID: "did:plc:suspect04", prefs: prefs, now: now
+      )?.labelValue
+    }
+    #expect(warning(general: nil, own: nil) == "follow-spam")
+    #expect(warning(general: .ignore, own: nil) == nil)
+    #expect(warning(general: nil, own: .ignore) == nil)
+    #expect(warning(general: .ignore, own: .warn) == "follow-spam")
+  }
+
   // MARK: - Helpers
 
   private func profile(

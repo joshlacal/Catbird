@@ -743,7 +743,8 @@ struct MLSRequestConversationGate<Content: View>: View {
     let spamLabels = spamLabelsByDID[canonical] ?? []
     senderModerationWarning = MessageRequestPresentation.moderationWarning(
       for: profileLabels + spamLabels,
-      senderDID: senderDid
+      senderDID: senderDid,
+      prefs: appState.moderationPolicy.prefs
     )
   }
 

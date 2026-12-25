@@ -47,6 +47,7 @@ struct UnifiedMessageRequestsView: View {
       store = session
       await session.refresh()
     }
+    .task(id: store?.senderLabelLookup) { await store?.loadSenderLabels() }
     .onDisappear { store?.invalidate() }
   }
 

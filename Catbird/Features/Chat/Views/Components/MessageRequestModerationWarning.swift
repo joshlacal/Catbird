@@ -46,9 +46,11 @@ struct MessageRequestModerationNotice: View {
 
 extension MessageRequestPresentation {
   /// Evaluates non-self, unexpired, non-negated moderation & Catbird anti-spam labels on a request sender.
+  /// A label the person set to be ignored in `prefs` gives no warning.
   static func moderationWarning(
     for labels: [ComAtprotoLabelDefs.Label],
     senderDID: String?,
+    prefs: ModerationPrefs? = nil,
     now: Date = Date()
   ) -> MessageRequestModerationWarning? {
     let sender = canonicalDID(senderDID)
@@ -59,6 +61,7 @@ extension MessageRequestPresentation {
     let active = Set(
       current
         .filter { !$0.isNegation && $0.key.src != sender && !negated.contains($0.key) }
+        .filter { !isIgnored($0.key, in: prefs) }
         .map(\.key.val)
     ).intersection(orderedWarningLabelValues)
 
@@ -86,6 +89,13 @@ extension MessageRequestPresentation {
       src = source
       val = value
     }
+  }
+
+  /// The setting for the label's own source wins over the general one.
+  private static func isIgnored(_ label: LabelKey, in prefs: ModerationPrefs?) -> Bool {
+    guard let prefs, !label.val.hasPrefix("!") else { return false }
+    let own = prefs.labelers.first { canonicalDID($0.did) == label.src }?.labels[label.val]
+    return (own ?? prefs.labels[label.val]) == .ignore
   }
 
   private static func canonicalDID(_ raw: String?) -> String? {
