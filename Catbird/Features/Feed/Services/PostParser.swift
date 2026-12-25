@@ -256,6 +256,45 @@ struct PostParser {
   }
 }
 
+// MARK: - Links added by hand
+
+extension PostParser {
+  /// What the text itself holds beside the links someone added.
+  static func parsePostContent(
+    _ content: String,
+    addedLinks: [AppBskyRichtextFacet],
+    resolvedProfiles: [String: AppBskyActorDefs.ProfileViewBasic]
+  ) -> (facets: [AppBskyRichtextFacet], urls: [String]) {
+    let found = parsePostContent(content, resolvedProfiles: resolvedProfiles, detectLanguage: false)
+    var urls = found.urls
+    let facets = found.facets.filter { facet in
+      guard let added = addedLinks.first(where: { $0.covers(facet) }) else { return true }
+      // The card belongs to the whole address, not to its shortened label.
+      if case .appBskyRichtextFacetLink(let link) = facet.features.first,
+        case .appBskyRichtextFacetLink(let addedLink) = added.features.first,
+        let position = urls.firstIndex(of: link.uri.uriString())
+      {
+        urls[position] = addedLink.uri.uriString()
+      }
+      return false
+    }
+    return (facets, urls)
+  }
+}
+
+extension AppBskyRichtextFacet {
+  /// Whether this link, which someone added, takes the place of `found`. Words that were made a link
+  /// are that link, not an address, a hashtag or a mention of their own.
+  func covers(_ found: AppBskyRichtextFacet) -> Bool {
+    guard index.byteStart < found.index.byteEnd, found.index.byteStart < index.byteEnd else { return false }
+    // The editor reads a mention back as an added link. After an edit it may name someone else.
+    if case .appBskyRichtextFacetMention = features.first, case .appBskyRichtextFacetMention = found.features.first {
+      return self == found
+    }
+    return true
+  }
+}
+
 class URLCardService {
   /// Returns `true` when `url` is an encrypted MLS group invite link or route.
   static func isEncryptedInviteURL(_ url: URL) -> Bool {

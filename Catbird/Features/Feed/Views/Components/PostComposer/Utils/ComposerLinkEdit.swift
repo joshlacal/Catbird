@@ -37,13 +37,22 @@ enum ComposerLinkEdit {
     to attributedText: NSAttributedString
   ) -> Result? {
     guard selection.sourceText == attributedText.string,
-          let range = validated(selection.range, in: attributedText),
-          attributedText.attributedSubstring(from: range).string == selection.selectedText else {
+      let selected = validated(selection.range, in: attributedText),
+      attributedText.attributedSubstring(from: selected).string == selection.selectedText
+    else {
       return nil
     }
 
+    let source = NSMutableAttributedString(attributedString: attributedText)
+    var range = selected
+    // Right behind a word, an address would run into it.
+    if range.length == 0, needsSpace(after: (attributedText.string as NSString).substring(to: range.location)) {
+      source.insert(NSAttributedString(string: " "), at: range.location)
+      range.location += 1
+    }
+
     let updated = RichTextFacetUtils.addOrInsertLinkFacet(
-      to: attributedText,
+      to: source,
       url: url,
       range: range,
       displayText: displayText
@@ -52,7 +61,7 @@ enum ComposerLinkEdit {
     if range.length == 0 {
       linkedRange = NSRange(
         location: range.location,
-        length: updated.length - attributedText.length
+        length: updated.length - source.length
       )
     } else {
       linkedRange = range
@@ -70,6 +79,13 @@ enum ComposerLinkEdit {
         displayText: linkedText
       )
     )
+  }
+
+  private static func needsSpace(after text: String) -> Bool {
+    // Chinese, Japanese and languages like Thai write words without spaces.
+    let spaceless = #"[\p{Han}\p{Hiragana}\p{Katakana}\p{Line_Break=Complex_Context}]"#
+    let endOfWord = "(?!\(spaceless))" + #"[\p{L}\p{N}\p{Pf}.,:;!?…)\]}][\p{Mn}\p{Mc}]*\z"#
+    return text.range(of: endOfWord, options: .regularExpression) != nil
   }
 
   private static func validated(
