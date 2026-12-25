@@ -143,6 +143,7 @@
       self.isOpen = open
       self.bridgeState.isDrawerOpen = open
       self.dragState.settle()
+      if !open { self.viewIfLoaded?.endEditing(true) }
       if !open && !self.drawerNavigationController.renderedRoutes.isEmpty {
         self.drawerNavigationController.apply(routes: [], animated: false)
       }
@@ -155,6 +156,7 @@
       } onSettled: { [weak self] in
         guard let self, self.activeSettleRevision == settleRevision else { return }
         self.isAnimatingSettle = false
+        if !open { self.bridgeState.isSearchingFeeds = false }
       }
       if wasOpen != open {
         self.drawerDefaults?.set(open, forKey: "drawer_was_open")
@@ -367,23 +369,18 @@
         "Bookmarks", image: "bookmark", action: #selector(self.handleBookmarksShortcutTapped))
       let listsItem = self.makeShortcutItem(
         "Lists & Packs", image: "list.bullet", action: #selector(self.handleListsShortcutTapped))
-      self.shortcutToolbarItems = [profileItem, bookmarksItem, listsItem]
+      let searchItem = self.makeShortcutItem(
+        "Search your feeds", image: "magnifyingglass", action: #selector(self.handleSearchTapped))
+      searchItem.accessibilityIdentifier = "feeds.search.toggle"
+      self.shortcutToolbarItems = [profileItem, bookmarksItem, listsItem, searchItem]
       let gated = AgeProtectedContainerViewController(
         operation: .generalContent, appState: self.appState, appStateManager: self.appStateManager,
         sceneContext: self.sceneContext, shellEnvironment: self.shellEnvironment, usesTransparentBackground: true,
         makeContentController: { hosting }
       )
       gated.navigationItem.rightBarButtonItem = closeItem
-      gated.toolbarItems = [
-        profileItem, UIBarButtonItem.flexibleSpace(), bookmarksItem, UIBarButtonItem.flexibleSpace(), listsItem
-      ]
+      gated.toolbarItems = Array(self.shortcutToolbarItems.map { [$0] }.joined(separator: [.flexibleSpace()]))
       return gated
-    }
-
-    fileprivate func makeShortcutItem(_ title: String, image: String, action: Selector) -> UIBarButtonItem {
-      let item = UIBarButtonItem(title: title, image: UIImage(systemName: image), target: self, action: action)
-      item.accessibilityLabel = title
-      return item
     }
 
     @objc fileprivate func handleCloseTapped() { self.setOpen(false, animated: true) }
@@ -392,6 +389,7 @@
     }
     @objc fileprivate func handleBookmarksShortcutTapped() { self.navigateDrawerShortcut(.bookmarks) }
     @objc fileprivate func handleListsShortcutTapped() { self.navigateDrawerShortcut(.listManager) }
+    @objc fileprivate func handleSearchTapped() { self.bridgeState.isSearchingFeeds.toggle() }
     fileprivate func navigateDrawerShortcut(_ destination: NavigationDestination) {
       self.sceneContext.navigationManager.navigate(to: destination, in: 0)
       self.setOpen(false, animated: true)
