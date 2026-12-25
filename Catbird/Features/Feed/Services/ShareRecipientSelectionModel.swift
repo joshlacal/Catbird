@@ -49,6 +49,7 @@
   @Observable
   final class ShareRecipientSelectionModel {
     let accountDID: String
+    // periphery:ignore - PendingChatShareTests checks that each window keeps its own model.
     let originSceneID: UUID
     private let isOriginValid: () -> Bool
     private let search: (String) async throws -> [AppBskyActorDefs.ProfileViewBasic]
