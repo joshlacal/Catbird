@@ -244,14 +244,14 @@ struct MLSOrdinaryConversationDetailView: View {
             } label: {
               Label(
                 "Start Group with @\(peer.handle)…",
-                systemImage: "person.3.fill"
+                  systemImage: "person.2.fill"
               )
             }
           }
           Button {
             showingLabyrinthSettings = true
           } label: {
-            Label("Encrypted Chat Backups", systemImage: "key.shield")
+              Label("Encrypted Chat Backups", systemImage: "key.icloud")
           }
           Divider()
           moderationMenuItems

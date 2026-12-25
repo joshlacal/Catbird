@@ -182,7 +182,7 @@ public struct InviteScannerView: View {
         VStack(spacing: 20) {
             Spacer()
             
-            Image(systemName: "camera.slash.fill")
+      Image(systemName: "qrcode.viewfinder")
                 .appFont(size: 64, weight: .regular, relativeTo: .body)
                 .foregroundStyle(.white.opacity(0.8))
             
