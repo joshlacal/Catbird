@@ -34,6 +34,7 @@ struct LoginView: View {
     @Environment(\.skyAnimationPaused) private var skyAnimationPaused
     @Environment(\.dismiss) private var dismiss
     @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Shared static fallback so text field shake animations do not allocate a new
     /// AppSettings model and observers on every keystroke when signed out.
@@ -182,7 +183,7 @@ struct LoginView: View {
           VStack(spacing: adaptiveSpacing(geometry)) {
             if authMode == .selection {
               Spacer(minLength: 0)
-                .frame(maxHeight: geometry.size.height * 0.08)
+                .frame(maxHeight: welcomeHeadroom(geometry))
             }
             // Logo/Header Area
             ZStack(alignment: .topLeading) {
@@ -221,14 +222,15 @@ struct LoginView: View {
                     "\(Text("for Bluesky", comment: "Subtitle below the Catbird brand title on the sign-in screen."))*"
                   )
                                     .font(catbirdSubtitleFont(geometry: geometry))
-                                    // Vibrant .secondary turns muddy over the sky.
-                                    .foregroundStyle(.primary.opacity(0.7))
+                  // Anything softer turns muddy over the sky.
+                  .foregroundStyle(.primary)
                             }
                             .opacity(launchHandoffProgress)
                         }
                         .frame(maxWidth: .infinity) // Center the VStack
                     }
-                    .padding(.top, adaptiveSpacing(geometry, factor: 0.2))
+            // With little height the bird moves up beside the back button.
+            .padding(.top, hasLittleHeight(geometry) ? -Space.xl : adaptiveSpacing(geometry, factor: 0.2))
                     .padding(.bottom, adaptiveSpacing(geometry, factor: 0.3))
                     
                     // Authentication Options
@@ -330,6 +332,8 @@ struct LoginView: View {
                             actionButtonView(geometry: geometry)
                         }
                     }
+            // The next step's fields come in below the name, not across it.
+            .geometryGroup()
                     .padding(.horizontal)
                     .opacity(launchHandoffProgress)
                     
@@ -432,6 +436,8 @@ struct LoginView: View {
                 }
                 .frame(minHeight: geometry.size.height)
                 .padding(.horizontal)
+          // The keyboard changes the height at once, so the page would jump.
+          .catbirdAnimation(Motion.enter, reducedFallback: nil, value: hasLittleHeight(geometry))
             }
                 .scrollBounceBehavior(.basedOnSize)
             }
@@ -699,7 +705,8 @@ struct LoginView: View {
                 .accessibilityIdentifier("login.expired.signInAgain")
             }
 
-            HStack(spacing: Space.sm) {
+      // One below the other: side by side, "Use Another Account" is cut off.
+      VStack(spacing: Space.sm) {
                 if !isAddingNewAccount && appStateManager.authentication.hasRegisteredAccounts {
                     Button {
                         if isLoggingIn {
@@ -1029,17 +1036,22 @@ struct LoginView: View {
             ) {
                 startProviderLogin(pdsURL: selectedSignInProvider.serviceURL)
             }
+      // The notice's own tint is see-through, and its text would drown in the sky.
+      .background(catbirdTheme.surface(.canvas), in: Radius.md.shape)
             .frame(maxWidth: maxFieldWidth)
             .accessibilityIdentifier("login.emailNotice")
         case .bareUsername(_, let suggestedHandle):
             HStack(spacing: Space.sm) {
-                CatbirdChip(
-                    title: Text(verbatim: suggestedHandle),
-                    systemImage: "sparkles",
-                    size: .md
-                ) {
+        Button {
                     applySuggestedHandleAndSignIn(suggestedHandle)
+        } label: {
+          Label {
+            Text(verbatim: suggestedHandle).truncationMode(.middle)
+          } icon: {
+            Image(systemName: "sparkles")
+          }
                 }
+        .modifier(SecondaryAuthButtonModifier(size: .sm))
                 .accessibilityLabel(
                     Text("Use \(suggestedHandle) and sign in", comment: "Accessibility label for the suggested Bluesky handle chip. Placeholder is the full handle.")
                 )
@@ -1180,16 +1192,13 @@ struct LoginView: View {
                     .accessibilityHidden(true)
                 if showLoginProviderPicker {
                     Text("Sign in with a handle instead", comment: "Toggle button on the sign-in screen to return from provider selection to handle entry.")
-                        .appFont(AppTextRole.footnote.weight(.medium))
                 } else {
                     Text("Sign in with a provider", comment: "Toggle button on the sign-in screen to pick Bluesky, Blacksky, Eurosky, or a custom PDS directly.")
-                        .appFont(AppTextRole.footnote.weight(.medium))
                 }
             }
-            .frame(minHeight: ControlHeight.minHitTarget)
-            .contentShape(Rectangle())
         }
-        .modifier(SkyLinkStyle())
+    // With very large text the label needs the whole width and a second line.
+    .modifier(SecondaryAuthButtonModifier(size: .sm, fullWidth: dynamicTypeSize.isAccessibilitySize))
         .disabled(isLoggingIn)
         .frame(maxWidth: min(geometry.size.width * 0.9, 400), alignment: .center)
         .accessibilityIdentifier("login.toggleProviderPicker")
@@ -1279,14 +1288,32 @@ struct LoginView: View {
         return geometry.frame(in: .global).midY + (insets.bottom - insets.top) / 2
     }
 
+  /// The room above the bird on the welcome step. At the signed-out root of
+  /// the phone, the empty bar already gives most of it.
+  private func welcomeHeadroom(_ geometry: GeometryProxy) -> CGFloat {
+    #if os(iOS)
+      if !isPresentedModally { return geometry.size.height * 0.01 }
+    #endif
+    return geometry.size.height * 0.08
+  }
+
   /// The bird steps back when choosing a provider so the provider list, the
-  /// action button and the policy links all fit on one screen.
+  /// action button and the policy links all fit on one screen. He steps back
+  /// further while the keyboard is up, so it covers neither the field nor the
+  /// hint below it.
   private func birdSize(_ geometry: GeometryProxy) -> CGFloat {
+    if hasLittleHeight(geometry) { return adaptiveSize(geometry, base: 112, min: 96) }
     let isChoosingProvider =
       authMode == .signup
       || authMode == .advanced
       || (authMode == .login && showLoginProviderPicker)
     return adaptiveSize(geometry, base: isChoosingProvider ? 180 : 300, min: isChoosingProvider ? 96 : 156)
+  }
+
+  /// The keyboard is up, or the phone lies on its side. The welcome step has
+  /// nothing to type into and keeps its big bird.
+  private func hasLittleHeight(_ geometry: GeometryProxy) -> Bool {
+    authMode != .selection && geometry.size.height < 560
   }
 
     private var providerSelection: Binding<AccountProviderChoice> {
@@ -2233,7 +2260,11 @@ private struct LoginNavigationContainer: ViewModifier {
     func body(content: Content) -> some View {
         NavigationStack {
             #if os(iOS)
-            content.navigationBarTitleDisplayMode(.inline)
+        content
+          .navigationBarTitleDisplayMode(.inline)
+          // An empty bar has no height. The page would drop when the next
+          // step brings in the back button.
+          .toolbarVisibility(.visible, for: .navigationBar)
             #else
             content
             #endif
