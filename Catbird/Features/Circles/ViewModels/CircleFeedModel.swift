@@ -142,9 +142,9 @@ final class CircleFeedModel {
       object: nil,
       queue: nil
     ) { [weak self] notification in
-      guard let self,
-            notification.userInfo?["accountDID"] as? String == self.accountDID,
-            let postURI = notification.userInfo?["postURI"] as? String else {
+      guard let self, notification.userInfo?["accountDID"] as? String == self.accountDID,
+        let postURI = notification.userInfo?["postURI"] as? String
+      else {
         return
       }
       self.removeDeletedPost(postURI)
