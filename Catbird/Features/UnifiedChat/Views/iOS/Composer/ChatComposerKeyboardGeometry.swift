@@ -30,8 +30,8 @@
       return min(max(0, covered), containerBounds.height)
     }
 
-    /// Whether the keyboard layout guide has caught up with the keyboard, so the
-    /// keyboard floor can let go and the guide can track the interactive swipe down.
+    /// Whether the keyboard layout guide is at the keyboard's top, so the guide can
+    /// carry the composer through an interactive swipe down.
     ///
     /// - Parameters:
     ///   - guideTop: the keyboard layout guide's top edge, in the container.

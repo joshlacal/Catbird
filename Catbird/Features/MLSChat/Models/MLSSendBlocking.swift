@@ -104,16 +104,15 @@ struct SendBlockedNotice: Equatable {
   let detail: String
   let iconName: String
   let showsProgress: Bool
-  /// Offer a user-confirmed conversation reset: the local group is gone and
-  /// automatic recovery has nothing left to wait for.
-  let offersReset: Bool
+  /// The banner shows as an error, not a warning.
+  let isError: Bool
 
-  init(title: String, detail: String, iconName: String, showsProgress: Bool, offersReset: Bool = false) {
+  init(title: String, detail: String, iconName: String, showsProgress: Bool, isError: Bool = false) {
     self.title = title
     self.detail = detail
     self.iconName = iconName
     self.showsProgress = showsProgress
-    self.offersReset = offersReset
+    self.isError = isError
   }
 
   static let pendingDeviceAccess = SendBlockedNotice(
@@ -213,7 +212,7 @@ struct SendBlockedNotice: Equatable {
         detail: String(localized: "Sending is paused until this conversation rejoins the encrypted group.", comment: "Notice detail when an encrypted conversation needs to rejoin"),
         iconName: "exclamationmark.shield.fill",
         showsProgress: true,
-        offersReset: true
+        isError: true
       )
     case .resetPending:
       return SendBlockedNotice(
@@ -225,10 +224,13 @@ struct SendBlockedNotice: Equatable {
     case .unrecoverableLocal:
       return SendBlockedNotice(
         title: String(localized: "Secure session unavailable", comment: "Notice title when local MLS session recovery is exhausted"),
-        detail: String(localized: "This device can't rejoin the encrypted group. Reset to start a fresh session.", comment: "Notice detail when local MLS session recovery is exhausted"),
+        detail: String(
+          localized:
+            "Your saved messages are still here. Another member must add this device before it can send or receive new messages.",
+          comment: "Notice detail when this device was removed from an encrypted conversation"),
         iconName: "exclamationmark.shield.fill",
         showsProgress: false,
-        offersReset: true
+        isError: true
       )
     case .healthy, .epochBehind, .groupMissing:
       return nil

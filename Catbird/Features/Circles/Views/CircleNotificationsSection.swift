@@ -125,7 +125,7 @@ struct CircleNotificationsSection: View {
       return String(localized: "Not authorized to view Circle activity.", comment: "Content-free error message in Circle notifications when not authorized.")
     case .networkError, .clientNotInitialized, .invalidResponse, .missingLikeUri, .spaceWriteRejected, .invalidParameter,
       .keyVersionConflict, .encryptionUnavailable, .ineligibleMember, .ownerMismatch, .keysTemporarilyUnavailable,
-      .keyStoreUnavailable:
+      .keyStoreUnavailable, .memberListNeedsConfirmation, .keyChangeUnrecorded:
       return String(localized: "Unable to load Circle activity. Please check your connection and try again.", comment: "Generic content-free error message when Circle notifications fail to load.")
     }
   }

@@ -384,6 +384,8 @@ final class PostComposerViewModel {
   /// (`CircleService.canPostEncrypted`: service support + a locally held key).
   /// Unknown means not yet; the picker evaluates its Circles on appear.
   var encryptedPostingReadiness: [SpaceRef: Bool] = [:]
+  /// Own Circles whose member list this account has to confirm before posting.
+  var circlesNeedingConfirmation: Set<SpaceRef> = []
   /// Whether the dropped-link-card notice has been shown for this draft.
   var hasShownDroppedLinkCardNotice = false
   /// Replaces the encrypted blob upload in tests.
@@ -401,21 +403,34 @@ final class PostComposerViewModel {
   }
 
   func audienceRowState(for circle: CircleSummary) -> CircleAudienceRowState {
-    canPostToDestination(.circle(circle)) ? .selectable : .keysUnavailable
+    if canPostToDestination(.circle(circle)) { return .selectable }
+    return circlesNeedingConfirmation.contains(circle.uri) ? .memberListNeedsConfirmation : .keysUnavailable
   }
 
   /// Evaluates the encrypted Circles among `circles` (a local key read each).
   func evaluateEncryptedPostingReadiness(for circles: [CircleSummary]) async {
     let service = circleService ?? appState.circleService
     for circle in circles where circle.isEncrypted {
-      encryptedPostingReadiness[circle.uri] = await service.canPostEncrypted(circle: circle)
+      await evaluatePosting(to: circle, service: service)
     }
+  }
+
+  private func evaluatePosting(to circle: CircleSummary, service: CircleService) async {
+    let needsConfirmation = await service.memberListNeedsConfirmation(circle: circle)
+    if needsConfirmation {
+      circlesNeedingConfirmation.insert(circle.uri)
+    } else {
+      circlesNeedingConfirmation.remove(circle.uri)
+    }
+    let hasKey = await service.canPostEncrypted(circle: circle)
+    encryptedPostingReadiness[circle.uri] = hasKey && !needsConfirmation
   }
 
   /// The picker's Refresh: one key refresh, then re-evaluates.
   func refreshEncryptedKeys(circle: CircleSummary) async {
     let service = circleService ?? appState.circleService
-    encryptedPostingReadiness[circle.uri] = await service.refreshEncryptionKeys(circle: circle)
+    _ = await service.refreshEncryptionKeys(circle: circle)
+    await evaluatePosting(to: circle, service: service)
   }
 
   /// The selected encrypted Circle while it is not ready: the inline

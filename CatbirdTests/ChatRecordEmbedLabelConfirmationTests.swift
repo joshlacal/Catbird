@@ -384,10 +384,17 @@ struct ChatRecordEmbedLabelConfirmationTests {
 
   // MARK: - Helpers
 
-  private func waitUntil(_ condition: () -> Bool) async {
-    for _ in 0..<1_000 {
+  private func waitUntil(
+    timeout: Duration = .seconds(10),
+    _ condition: () -> Bool
+  ) async {
+    for _ in 0..<16 {
       if condition() { return }
       await Task.yield()
+    }
+    let deadline = ContinuousClock.now + timeout
+    while !condition(), ContinuousClock.now < deadline {
+      try? await Task.sleep(for: .milliseconds(5))
     }
   }
 }

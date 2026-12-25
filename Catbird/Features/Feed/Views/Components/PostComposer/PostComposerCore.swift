@@ -147,6 +147,9 @@ extension PostComposerViewModel {
             return PostComposerSubmitValidationState(canSubmit: false, reason: .circleImagesUnavailable)
         }
         if !canPostToDestination(destination) {
+      if case .circle(let circle) = destination, circlesNeedingConfirmation.contains(circle.uri) {
+        return PostComposerSubmitValidationState(canSubmit: false, reason: .circleMembersUnconfirmed)
+      }
             return PostComposerSubmitValidationState(canSubmit: false, reason: .circleEncryptionKeysUnavailable)
         }
 
