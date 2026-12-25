@@ -178,7 +178,6 @@ struct FeedsStartPage: View {
 
   // UI State
   @State private var searchText = ""
-  @FocusState private var isFeedSearchFocused: Bool
   @State private var isLoaded = false
   @State private var isInitialized = false
   @State private var currentUserDID: String?  // Track current account for change detection
@@ -1277,9 +1276,7 @@ struct FeedsStartPage: View {
       applySearchFilter()
     }
       .onChange(of: isSearchBarVisible) { _, isVisible in
-        guard !isVisible else { return }
-        searchText = ""
-        isFeedSearchFocused = false
+        if !isVisible { searchText = "" }
       }
     .applyFeedsPageModifiers(
       viewModel: viewModel,
@@ -1642,40 +1639,22 @@ struct FeedsStartPage: View {
               .padding(.bottom, Space.md)
 
           VStack(spacing: gridSpacing) {
-              if isSearchBarVisible {
-                HStack(spacing: Space.sm) {
-                  Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                  TextField("Search your feeds", text: $searchText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($isFeedSearchFocused)
-                    .submitLabel(.search)
-                    .accessibilityIdentifier("feeds.search.field")
-                  Button {
-                    isSearchBarVisible = false
-                  } label: {
-                    Image(systemName: "xmark.circle.fill")
-                      .foregroundStyle(.secondary)
-                  }
-                  .accessibilityLabel("Close feed search")
-                }
-                .padding(Space.md)
-                .catbirdGlass(.regular, in: cardCornerRadius.shape, interactive: true)
-                .task { isFeedSearchFocused = true }
-              }
+        if isSearchBarVisible {
+          FeedsDrawerSearchField(text: $searchText, isPresented: $isSearchBarVisible)
+        }
 
-              if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                 filteredPinnedFeeds.isEmpty, filteredSavedFeeds.isEmpty {
-                  Button {
-                      discoveryInitialQuery = searchText
-                      showAddFeedSheet = true
-                  } label: {
-                      Label("Discover more feeds", systemImage: "magnifyingglass")
-                          .frame(minHeight: ControlHeight.minHitTarget)
-                  }
-                  .accessibilityHint("Search community feeds using your current search")
-              }
+        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          filteredPinnedFeeds.isEmpty, filteredSavedFeeds.isEmpty
+        {
+          Button {
+            discoveryInitialQuery = searchText
+            showAddFeedSheet = true
+          } label: {
+            Label("Discover more feeds", systemImage: "magnifyingglass")
+          }
+          .buttonStyle(.catbird(.glass))
+          .accessibilityHint("Search community feeds using your current search")
+        }
 
               // Big default feed hero paired with optional compact Circles companion tile
               if showDefaultFeedHero {
