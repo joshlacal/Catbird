@@ -7,7 +7,7 @@ struct FeedDiscoveryDetailsView: View {
   let onPreview: () -> Void
 
   var body: some View {
-    List {
+    SettingsList {
       Section {
         FeedDiscoveryIdentity(feed: feed)
       }
@@ -74,7 +74,7 @@ struct FeedDiscoveryIdentity: View {
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
       : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
     layout {
-      DiscoveryFeedAvatar(feed: feed, size: 40)
+      FeedArtwork(feed: feed, size: AvatarSize.md)
       VStack(alignment: .leading, spacing: 4) {
         Text(feed.displayName)
           .appFont(AppTextRole.headline)
@@ -89,25 +89,5 @@ struct FeedDiscoveryIdentity: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-  }
-}
-
-struct DiscoveryFeedAvatar: View {
-  let feed: AppBskyFeedDefs.GeneratorView
-  let size: CGFloat
-
-  var body: some View {
-    AsyncImage(url: feed.avatar.flatMap { URL(string: $0.uriString()) }) { image in
-      image.resizable().scaledToFill()
-    } placeholder: {
-      Image(systemName: "square.stack.fill")
-        .resizable().scaledToFit()
-        .padding(size * 0.22)
-        .foregroundStyle(Color.accentColor)
-        .background(Color.accentColor.opacity(0.12))
-    }
-    .frame(width: size, height: size)
-    .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
-    .accessibilityHidden(true)
   }
 }

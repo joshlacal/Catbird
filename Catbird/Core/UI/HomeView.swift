@@ -885,23 +885,19 @@ struct HomeFeedContextSheetsModifier: ViewModifier {
   var body: some View {
     NavigationStack {
       ScrollView {
-        VStack(alignment: .leading, spacing: Space.lg) {
-          headerCard
+          VStack(alignment: .leading, spacing: Space.xl) {
+            VStack(alignment: .leading, spacing: Space.lg) {
+              header
 
-          if let description = resolvedDescription, !description.isEmpty {
-            VStack(alignment: .leading, spacing: Space.sm) {
-              CatbirdSectionHeader("About")
+              if let description = resolvedDescription, !description.isEmpty {
               Text(description)
                 .appFont(AppTextRole.body)
                 .foregroundStyle(catbirdTheme.text(.primary))
                 .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(Space.lg)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .catbirdCard(.panel, radius: .lg)
-          }
 
-          actionButtons
+              actionButtons
+            }
 
           manageSection
         }
@@ -934,10 +930,12 @@ struct HomeFeedContextSheetsModifier: ViewModifier {
     model.generator?.description ?? model.listDetails?.description
   }
 
-  private var resolvedAvatarURL: URL? {
-    if let uri = model.generator?.avatar?.uriString() { return URL(string: uri) }
-    if let uri = model.listDetails?.avatar?.uriString() { return URL(string: uri) }
-    return nil
+    /// How many people like the feed or are in the list, once that is known.
+    private var resolvedCount: CollectionCount? {
+      if let list = model.listDetails {
+        return list.listItemCount.map { .members($0, hue: list.purpose.hue) }
+      }
+      return model.displayedLikeCount > 0 ? .likes(model.displayedLikeCount) : nil
   }
 
   private var creatorInfo: (did: String, handle: String, displayName: String?)? {
@@ -950,20 +948,16 @@ struct HomeFeedContextSheetsModifier: ViewModifier {
     return nil
   }
 
-  private var headerCard: some View {
-    HStack(alignment: .top, spacing: Space.md) {
-      CatbirdAvatar(
-        url: resolvedAvatarURL,
-        displayName: resolvedTitle,
-        handle: creatorInfo?.handle,
-        size: AvatarSize.xl,
-        shape: .squircle(.md)
-      )
+    private var header: some View {
+      HStack(alignment: .center, spacing: Space.lg) {
+        artwork
 
-      VStack(alignment: .leading, spacing: Space.xs) {
+        VStack(alignment: .leading, spacing: 0) {
         Text(resolvedTitle)
-          .appFont(AppTextRole.title3.weight(.bold))
+            .appFont(AppTextRole.prominentHeading)
           .foregroundStyle(catbirdTheme.text(.primary))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
 
         if let creator = creatorInfo {
           Button {
@@ -972,30 +966,31 @@ struct HomeFeedContextSheetsModifier: ViewModifier {
             Text(verbatim: "@\(creator.handle)")
               .appFont(AppTextRole.subheadline)
               .foregroundStyle(catbirdTheme.accentText)
+                .lineLimit(1)
+                .frame(minHeight: ControlHeight.minHitTarget)
+                .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
-          .frame(minHeight: ControlHeight.minHitTarget, alignment: .leading)
         }
 
-        if case .feed = fetchType, model.displayedLikeCount > 0 {
-          CatbirdBadge(
-            Text("\(FeedCountFormatter.compact(model.displayedLikeCount)) likes", comment: "Like count badge in feed info sheet."),
-            systemImage: "heart.fill",
-            tone: .neutral
-          )
-        } else if case .list = fetchType, let count = model.listDetails?.listItemCount {
-          CatbirdBadge(
-            Text("\(count) members", comment: "Member count badge in list info sheet."),
-            systemImage: "person.2",
-            tone: .neutral
-          )
+          if let resolvedCount {
+            CollectionCountLabel(count: resolvedCount)
         }
       }
-
-      Spacer(minLength: 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
     }
-    .padding(Space.lg)
-    .catbirdCard(.panel, radius: .lg)
+
+    @ViewBuilder
+    private var artwork: some View {
+      if let generator = model.generator {
+        FeedArtwork(feed: generator, size: AvatarSize.xl)
+      } else if let list = model.listDetails {
+        ListAvatarView(list: list, size: AvatarSize.xl)
+      } else {
+        CatbirdSymbolTile.monogram(for: feedTitle, radius: .lg)
+          .frame(width: AvatarSize.xl, height: AvatarSize.xl)
+    }
   }
 
   @ViewBuilder

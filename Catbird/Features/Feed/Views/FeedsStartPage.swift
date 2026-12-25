@@ -402,19 +402,10 @@ struct FeedsStartPage: View {
       .contentShape(Rectangle())
   }
 
-  @ViewBuilder
-  private func sectionHeader(title: LocalizedStringKey, systemImage: String) -> some View {
-    HStack(spacing: Space.sm) {
-      Image(systemName: systemImage)
-        .accessibilityHidden(true)
-      Text(title)
-      Spacer()
-    }
-    .appFont(AppTextRole.headline)
-    .foregroundStyle(drawerSecondaryTextColor)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.top, Space.lg)
-    .padding(.bottom, Space.md)
+  private func sectionHeader(_ title: LocalizedStringKey) -> some View {
+    CatbirdSectionHeader(title)
+      .padding(.top, Space.lg)
+      .padding(.bottom, Space.sm)
   }
 
   @ViewBuilder
@@ -1584,7 +1575,7 @@ struct FeedsStartPage: View {
       : AnyLayout(HStackLayout(spacing: Space.md))
     layout {
         Text("Feeds")
-            .appFont(AppTextRole.title2.weight(.bold))
+        .appFont(AppTextRole.prominentHeading)
             .foregroundStyle(drawerPrimaryTextColor)
             .frame(maxWidth: .infinity, alignment: .leading)
         HStack(spacing: Space.md) {
@@ -1738,7 +1729,7 @@ struct FeedsStartPage: View {
               // Pinned feeds section - hide empty header outside edit mode when only default feed is pinned
               let additionalPinnedFeeds = displayFeeds(filteredPinnedFeeds, category: "pinned")
               if !additionalPinnedFeeds.isEmpty || isEditingFeeds {
-                  sectionHeader(title: "Pinned", systemImage: "pin.fill")
+          sectionHeader("Pinned")
                   if !additionalPinnedFeeds.isEmpty {
                       gridSection(for: filteredPinnedFeeds, category: "pinned")
                   } else {
@@ -1748,7 +1739,7 @@ struct FeedsStartPage: View {
 
               // Saved feeds section
               if !filteredSavedFeeds.isEmpty {
-                  sectionHeader(title: "Saved", systemImage: "bookmark.fill")
+          sectionHeader("Saved")
                   gridSection(for: filteredSavedFeeds, category: "saved")
               }
 
@@ -1844,13 +1835,19 @@ struct FeedsStartPage: View {
           .foregroundStyle(catbirdTheme.text(.tertiary))
           .accessibilityHidden(true)
       }
-      .padding(.horizontal, Space.md)
-      .frame(minHeight: ControlHeight.minHitTarget)
-      .catbirdCard(.panel, radius: .md)
-      .catbirdElevation(.raised)
+      .padding(.horizontal, Space.lg)
+      .frame(minHeight: ControlHeight.lg)
+      .background {
+        if !inSideDrawer {
+          Radius.xl.shape
+            .fill(catbirdTheme.surface(.elevated))
+        }
+      }
+      .modifier(LaunchpadGlassChip(radius: .xl, isEnabled: inSideDrawer))
+      .contentShape(Radius.xl.shape)
     }
     .buttonStyle(.plain)
-    .padding(.top, Space.sm)
+    .padding(.top, Space.md)
     .accessibilityIdentifier("feeds.manageLibrary")
   }
 
@@ -1903,29 +1900,15 @@ struct FeedsStartPage: View {
                   .blendMode(SwiftUI.BlendMode.overlay)
               }
               .clipped()
-          } else if state.error != nil {
-            fallbackGradientBanner
           } else {
-            fallbackGradientBanner
-              .overlay(ProgressView().tint(catbirdTheme.onAccent))
+            ProfileBannerFallback()
           }
         }
       } else {
-        defaultGradientBanner
+        ProfileBannerFallback()
       }
     }
     .clipped()
-  }
-
-  
-  @ViewBuilder
-  private var fallbackGradientBanner: some View {
-    BrandGradientFill()
-  }
-  
-  @ViewBuilder
-  private var defaultGradientBanner: some View {
-    BrandGradientFill()
   }
 }
 

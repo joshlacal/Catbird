@@ -1,28 +1,15 @@
-import SwiftUI
-import Petrel
 import OSLog
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import AppKit
-#endif
+import Petrel
+import SwiftUI
 
+/// A feed in search results: what it is, and a button that adds it. Its other actions open with a
+/// long press; they are also in the menu of the feed itself.
 struct FeedDiscoveryHeaderView: View {
   @Environment(AppState.self) private var appState
-  @Environment(\.themeManager) private var themeManager
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   let feed: AppBskyFeedDefs.GeneratorView
-  var libraryControlsTrailing = false
-  /// Invoked when the row body (avatar + text) is tapped. When `nil` the row is
-  /// non-tappable — used when this view is the header of an already-open feed.
-  var onTap: (() -> Void)? = nil
-  var onLikedByTap: (() -> Void)? = nil
-  var onAskCatbird: (() -> Void)? = nil
-  var onReportTap: (() -> Void)? = nil
-  var onOpenFeed: (() -> Void)? = nil
-  /// When `false`, the card shows only the description and the action row —
-  /// used by an already-open feed, whose name lives in the navigation title.
-  var showsIdentity = true
+  let onTap: () -> Void
+
   @State private var isLiking = false
   @State private var liked = false
   @State private var likeUri: ATProtocolURI?
@@ -40,35 +27,17 @@ struct FeedDiscoveryHeaderView: View {
   }
   
   var body: some View {
-    Group {
-      if libraryControlsTrailing {
-        HStack(alignment: .top, spacing: 12) {
-          previewOrDescription
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .layoutPriority(1)
-          VStack(alignment: .trailing, spacing: 4) {
-            FeedLibraryButton(
-              feed: feed, size: dynamicTypeSize.isAccessibilitySize ? .iconOnly : .compact,
-              onOpen: onOpenFeed, showsStatus: true, showsEducation: true, alignsTrailing: true)
-            moreMenu
-          }
-          .frame(width: dynamicTypeSize.isAccessibilitySize ? 76 : 104, alignment: .trailing)
-          .fixedSize(horizontal: false, vertical: true)
-        }
-      } else {
-        VStack(alignment: .leading, spacing: 8) {
-          previewOrDescription
-          HStack(alignment: .top) {
-            FeedLibraryButton(
-              feed: feed, size: dynamicTypeSize.isAccessibilitySize ? .iconOnly : .regular, onOpen: onOpenFeed,
-              showsStatus: true, showsEducation: true)
-            Spacer(minLength: 8)
-            moreMenu
-          }
-        }
-      }
+    let isStacked = dynamicTypeSize.isAccessibilitySize
+    let layout =
+      isStacked
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.sm))
+      : AnyLayout(HStackLayout(alignment: .top, spacing: Space.md))
+    layout {
+      previewButton
+      FeedLibraryButton(
+        feed: feed, size: .compact, showsStatus: true, showsEducation: true, alignsTrailing: !isStacked)
     }
-    .padding(.vertical, 8)
+    .contextMenu { menuItems }
     .sheet(isPresented: $isShowingReportSheet) {
       if let client = appState.atProtoClient {
         let reportingService = ReportingService(client: client)
@@ -88,186 +57,53 @@ struct FeedDiscoveryHeaderView: View {
     }
   }
 
-  /// The avatar and name preview, or only the description when the screen
-  /// already names the feed.
-  @ViewBuilder
-  private var previewOrDescription: some View {
-    if showsIdentity {
-      previewButton
-    } else {
-      feedDescription
-    }
-  }
-
   /// Preview and library controls stay separate buttons in both arrangements.
   private var previewButton: some View {
-    Button {
-      onTap?()
-    } label: {
-      Group {
-        if libraryControlsTrailing && dynamicTypeSize.isAccessibilitySize {
-          VStack(alignment: .leading, spacing: 8) {
-            feedAvatar
-            feedInfo
-          }
-        } else {
-          HStack(alignment: .top, spacing: 12) {
-            feedAvatar
-            feedInfo
-            if !libraryControlsTrailing { Spacer(minLength: 8) }
-          }
-        }
+    Button(action: onTap) {
+      CollectionSummary(
+        name: Text(feed.displayName),
+        description: feed.description,
+        count: displayedLikeCount.map { .likes($0) }
+      ) {
+        FeedArtwork(feed: feed)
+      } byline: {
+        Text(
+          "by @\(feed.creator.handle.description)",
+          comment: "Feed creator attribution — %1$@ is the creator's handle (without @)."
+        )
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .disabled(onTap == nil)
     .accessibilityIdentifier("feed.discovery.preview.\(feed.uri.uriString())")
   }
-  // MARK: - Avatar
 
-  private var feedAvatar: some View {
-    AsyncImage(url: URL(string: feed.avatar?.uriString() ?? "")) { image in
-      image
-        .resizable()
-        .scaledToFill()
-    } placeholder: {
-      feedPlaceholder
-    }
-    .frame(width: 52, height: 52)
-    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 12, style: .continuous)
-        .stroke(Color(platformColor: PlatformColor.platformSeparator).opacity(0.15), lineWidth: 1)
-    )
-  }
-
-  private var feedPlaceholder: some View {
-    ZStack {
-      LinearGradient(
-        colors: [Color.accentColor.opacity(0.8), Color.accentColor.opacity(0.6)],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-      )
-
-      Text(feed.displayName.prefix(1).uppercased())
-        .font(.system(size: 22, weight: .bold, design: .rounded))
-        .foregroundColor(.white)
-    }
-  }
-
-  // MARK: - Info
-
-  private var feedInfo: some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(feed.displayName)
-        .appFont(AppTextRole.headline)
-        .foregroundStyle(.primary)
-        .lineLimit(libraryControlsTrailing ? nil : 1)
-        .multilineTextAlignment(.leading)
-        .fixedSize(horizontal: false, vertical: true)
-
-      subtitleLine
-
-      feedDescription
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
+  // MARK: - Menu
 
   @ViewBuilder
-  private var feedDescription: some View {
-    if let description = feed.description, !description.isEmpty {
-      Text(description)
-        .appFont(AppTextRole.subheadline)
-        .foregroundStyle(.secondary)
-        .lineLimit(nil)
-        .multilineTextAlignment(.leading)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-  }
-
-  private var subtitleLine: some View {
-    let creatorHandle = feed.creator.handle.description
-    let text: String
-    if let likes = displayedLikeCount {
-      if likes < 1_000 {
-        text = String(
-          localized: "by @\(creatorHandle) · \(likes) likes",
-          comment: "Feed creator handle and like count — first variable is handle, second is number of likes"
-        )
-      } else {
-        let formattedLikes = FeedCountFormatter.compact(likes)
-        text = String(
-          localized: "by @\(creatorHandle) · \(formattedLikes) likes",
-          comment: "Feed creator handle and abbreviated like count — first variable is handle, second is compact count like 1.2K"
-        )
-      }
-    } else {
-      text = String(
-        localized: "by @\(creatorHandle)",
-        comment: "Feed creator attribution — variable is the creator's handle"
-      )
-    }
-    return Text(text)
-      .appFont(AppTextRole.subheadline)
-      .foregroundStyle(.secondary)
-      .lineLimit(libraryControlsTrailing ? nil : 1)
-      .multilineTextAlignment(.leading)
-      .fixedSize(horizontal: false, vertical: true)
-  }
-
-  // MARK: - Trailing actions
-
-  private var moreMenu: some View {
-    Menu {
-      if let onAskCatbird {
-        Button {
-          onAskCatbird()
-        } label: {
-          Label("Ask Catbird", systemImage: "sparkles")
-        }
-      }
-
-      Button {
-        if liked { unlikeFeed() } else { likeFeed() }
-      } label: {
-        Label(liked ? "Unlike" : "Like", systemImage: liked ? "heart.fill" : "heart")
-      }
-      .disabled(isLiking)
-      if let onLikedByTap {
-        Button {
-          onLikedByTap()
-        } label: {
-          Label("Liked By", systemImage: "heart")
-        }
-      }
-
-
-      if let shareURL {
-        ShareLink(item: shareURL) {
-          Label("Share", systemImage: "square.and.arrow.up")
-        }
-      }
-
-      Button(role: .destructive) {
-        PlatformHaptics.light()
-        if let onReportTap {
-          onReportTap()
-        } else {
-          isShowingReportSheet = true
-        }
-      } label: {
-        Label("Report", systemImage: "exclamationmark.circle")
-      }
+  private var menuItems: some View {
+    Button {
+      if liked { unlikeFeed() } else { likeFeed() }
     } label: {
-      CatbirdIconCircleLabel(systemImage: "ellipsis", kind: .quiet, size: .sm)
+      Label(liked ? "Unlike" : "Like", systemImage: liked ? "heart.fill" : "heart")
     }
-    .buttonStyle(.plain)
-    .accessibilityLabel("More options")
+    .disabled(isLiking)
+
+    if let shareURL {
+      ShareLink(item: shareURL) {
+        Label("Share", systemImage: "square.and.arrow.up")
+      }
+    }
+
+    Button(role: .destructive) {
+      PlatformHaptics.light()
+      isShowingReportSheet = true
+    } label: {
+      Label("Report", systemImage: "exclamationmark.circle")
+    }
   }
 
-  
   // MARK: - Share / Report
   
   private func likeFeed() {
@@ -375,35 +211,6 @@ struct FeedDiscoveryHeaderView: View {
     didSeedViewerState = true
   }
   
-  // MARK: - Seed initial like state from server (if available)
-  private func seedViewerLikeState() async {
-    guard !didSeedViewerState, !liked else { return }
-    do {
-      guard let client = appState.atProtoClient else { return }
-      let response = try await client.app.bsky.feed.getFeedGenerator(input: .init(feed: feed.uri)).data
-      if let view = response?.view, let viewer = view.viewer, let uri = viewer.like {
-        await MainActor.run {
-          self.liked = true
-          self.likeUri = uri
-          self.countIncludesViewerLike = true
-          self.didSeedViewerState = true
-        }
-      } else {
-        await MainActor.run { self.didSeedViewerState = true }
-      }
-    } catch {
-      // Non-fatal; leave as not seeded to try again on future reloads
-    }
-  }
-  private func formatCount(_ count: Int) -> String {
-    if count >= 1000000 {
-      return String(format: "%.1fM", Double(count) / 1000000)
-    } else if count >= 1000 {
-      return String(format: "%.1fK", Double(count) / 1000)
-    } else {
-      return "\(count)"
-    }
-  }
 }
 
 #if DEBUG
@@ -413,9 +220,7 @@ struct FeedDiscoveryHeaderView: View {
   } content: { appState, feed in
     NavigationStack {
       ScrollView {
-        FeedDiscoveryHeaderView(
-          feed: feed
-        )
+          FeedDiscoveryHeaderView(feed: feed) {}
       }
     }
   }
