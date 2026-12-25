@@ -18,7 +18,7 @@ Catbird is a native Bluesky and AT Protocol client for iOS, iPadOS and macOS. It
 ### Platform Support & Targets
 - **iPhone and iPad (`iOS 18+`)**: Uses direct UIKit navigation and collection-backed view controllers across primary scrolling and chat surfaces (Waves 3–4 UIKit shell cutover: `FeedCollectionViewControllerIntegrated`, `HomeFeed` / `FeedScreen` view controllers, `ThreadViewController`, `ProfileViewController`, `SearchViewController`, `ChatListHostViewController`, `DirectChatDraftViewController`, Bluesky and MLS chat controllers using native `keyboardLayoutGuide`, and `AgeProtectedContainerViewController` forwarding `navigationItem` and `contentScrollView`), adopting Liquid Glass on iOS 26 and later.
 - **Mac (`macOS 15.6+`)**: Uses a SwiftUI timeline (`FeedPostRow`) and adopts Liquid Glass on macOS 26 and later.
-- **Extensions & Local Packages**: `CatbirdNotificationWidget`, `CatbirdFeedWidget`, `NotificationServiceExtension`, and `SharedDraftImporter` share state via App Groups (`group.blue.catbird.shared`) and Keychain access groups; local Swift packages live under `Packages/CatbirdDependencies`, `Packages/CatbirdShared`, `Packages/CatbirdMacros`, and `tools/design-lint`.
+- **Extensions & Local Packages**: `CatbirdNotificationWidget`, `CatbirdFeedWidget`, `NotificationServiceExtension`, and `SharedDraftImporter` share state via App Groups (`group.blue.catbird.shared`) and Keychain access groups; local Swift packages live under `Packages/CatbirdDependencies`, `Packages/CatbirdShared`, `Packages/CatbirdMacros`, `Packages/CatbirdStoryCanvas` (Metal drawing engine for stories), and `tools/design-lint`.
 - **Build Phase Sandboxing**: Every Xcode target enforces `ENABLE_USER_SCRIPT_SANDBOXING = YES`. Any Run Script build phase must declare explicit input and output file lists.
 
 ## Build & Test
@@ -147,7 +147,8 @@ Catbird/
 │   ├── Profile/            # User profiles & actor details (UIKit ProfileViewController on iOS)
 │   ├── RepositoryBrowser/  # CAR file parsing and browsing (experimental)
 │   ├── Search/             # Search & discover (UIKit SearchViewController on iOS)
-│   └── Settings/           # App settings & preferences
+│   ├── Settings/           # App settings & preferences
+│   └── Stories/            # Story editor on top of Packages/CatbirdStoryCanvas (no posting yet)
 └── Resources/              # Assets, 3D USDZ models (Catbird.usdz, Perch.usdz), and string catalogs
 ```
 

@@ -13,7 +13,7 @@ Catbird is a Bluesky and AT Protocol client for iPhone, iPad and Mac. It support
 
 The app targets iOS and iPadOS 18 or later and macOS 15.6 or later. To match the iOS and macOS CI builds, use Xcode 27.1 with its Metal Toolchain component. Liquid Glass controls require iOS or macOS 26 or later. All Xcode targets build with `ENABLE_USER_SCRIPT_SANDBOXING = YES`.
 
-1. Place the `Catbird` checkout next to `Petrel` (AT Protocol Swift SDK), `PetrelCatbird` (Catbird lexicon overlay) and `CatbirdMLSCore` (Swift wrapper around the Rust MLS core). Xcode resolves these three packages by relative path alongside local packages under `Packages/` (`CatbirdDependencies`, `CatbirdShared` and `CatbirdMacros`). From the `Catbird` repository, print the required sibling revisions:
+1. Place the `Catbird` checkout next to `Petrel` (AT Protocol Swift SDK), `PetrelCatbird` (Catbird lexicon overlay) and `CatbirdMLSCore` (Swift wrapper around the Rust MLS core). Xcode resolves these three packages by relative path alongside local packages under `Packages/` (`CatbirdDependencies`, `CatbirdShared`, `CatbirdMacros` and `CatbirdStoryCanvas`). From the `Catbird` repository, print the required sibling revisions:
 
    ```sh
    python3 scripts/verify_ios_ci_dependencies.py manifest
