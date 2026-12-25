@@ -85,8 +85,11 @@ run_lint() {
   done
 }
 
+# Without -disableAutomaticPackageResolution, a build folder that another checkout
+# used makes Xcode pick newer packages than Package.resolved names.
 XCODE=(-project Catbird.xcodeproj -scheme Catbird -derivedDataPath "$DD"
-  -skipMacroValidation -skipPackagePluginValidation -skipPackageUpdates
+  -skipMacroValidation -skipPackagePluginValidation
+  -disableAutomaticPackageResolution -skipPackageUpdates
   DEBUG_INFORMATION_FORMAT=dwarf COMPILER_INDEX_STORE_ENABLE=YES)
 
 run_dead() {
