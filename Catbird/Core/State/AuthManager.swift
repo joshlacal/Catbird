@@ -2839,8 +2839,31 @@ final class AuthenticationManager: AuthProgressDelegate {
     var cachedHandle: String?
     var cachedDisplayName: String?
     var cachedAvatarURL: URL?
+    /// Approving member DID from the Atmosphere Groups OAuth `member` claim (`nil` for personal accounts).
+    var approvingMemberDID: String?
+    /// Cached or resolved handle for `approvingMemberDID`, when known.
+    var approvingMemberHandle: String?
 
     var id: String { did }
+
+    var isGroupSession: Bool {
+      approvingMemberDID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    }
+
+    var groupPresentation: GroupSessionPresentation? {
+      guard let memberDID = approvingMemberDID?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !memberDID.isEmpty
+      else {
+        return nil
+      }
+      return GroupSessionPresentation(
+        groupDID: did,
+        groupHandle: loginHandle,
+        groupDisplayName: cachedDisplayName,
+        approvingMemberDID: memberDID,
+        approvingMemberHandle: approvingMemberHandle
+      )
+    }
 
     var loginHandle: String? {
       Self.loginHandleCandidate(handle) ?? Self.loginHandleCandidate(cachedHandle)
@@ -2936,15 +2959,7 @@ final class AuthenticationManager: AuthProgressDelegate {
 
     // 5. Update in-memory availableAccounts entry if present
     if let index = availableAccounts.firstIndex(where: { $0.did == expectedDID }) {
-      let existing = availableAccounts[index]
-      availableAccounts[index] = AccountInfo(
-        did: existing.did,
-        handle: canonicalHandle,
-        isActive: existing.isActive,
-        cachedHandle: canonicalHandle,
-        cachedDisplayName: existing.cachedDisplayName,
-        cachedAvatarURL: existing.cachedAvatarURL
-      )
+      availableAccounts[index] = availableAccounts[index].withUpdatedHandle(canonicalHandle)
     }
 
     // 6. Update expiredAccountInfo if it targets this DID
@@ -3212,6 +3227,8 @@ final class AuthenticationManager: AuthProgressDelegate {
       }
 
       let cachedProfile = getCachedProfileData(for: account.did)
+      let approvingMemberDID = await client.approvingMemberDID(for: account.did)
+      let approvingMemberHandle = resolveCachedApprovingMemberHandle(for: approvingMemberDID)
       accountInfos.append(
         AccountInfo(
           did: account.did,
@@ -3219,7 +3236,9 @@ final class AuthenticationManager: AuthProgressDelegate {
           isActive: account.did == currentDID,
           cachedHandle: cachedProfile?.handle,
           cachedDisplayName: cachedProfile?.displayName,
-          cachedAvatarURL: cachedProfile?.avatarURL
+          cachedAvatarURL: cachedProfile?.avatarURL,
+          approvingMemberDID: approvingMemberDID,
+          approvingMemberHandle: approvingMemberHandle
         )
       )
     }
@@ -3581,6 +3600,19 @@ final class AuthenticationManager: AuthProgressDelegate {
       throw error
     }
   }
+  /// Resolves a locally cached/stored non-DID handle for an approving Atmosphere Group member.
+  func resolveCachedApprovingMemberHandle(for memberDID: String?) -> String? {
+    guard let memberDID = memberDID?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !memberDID.isEmpty
+    else {
+      return nil
+    }
+    if let cached = AccountInfo.loginHandleCandidate(getCachedProfileData(for: memberDID)?.handle) {
+      return cached
+    }
+    return AccountInfo.loginHandleCandidate(getStoredHandle(for: memberDID))
+  }
+
   /// Get current active account info
   @MainActor
   func getCurrentAccountInfo() async -> AccountInfo? {
@@ -3588,7 +3620,37 @@ final class AuthenticationManager: AuthProgressDelegate {
       return nil
     }
 
-    return AccountInfo(did: did, handle: currentHandle, isActive: true)
+    let existing = availableAccounts.first(where: { $0.did == did })
+    let existingMemberDID = existing?.approvingMemberDID
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .flatMap { $0.isEmpty ? nil : $0 }
+    let approvingMemberDID: String?
+    if let existingMemberDID {
+      approvingMemberDID = existingMemberDID
+    } else {
+      approvingMemberDID = await client?.approvingMemberDID(for: did)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .flatMap { $0.isEmpty ? nil : $0 }
+    }
+    let existingMemberHandle: String? =
+      if let approvingMemberDID, existingMemberDID == approvingMemberDID {
+        existing?.approvingMemberHandle
+      } else {
+        nil
+      }
+    let approvingMemberHandle =
+      existingMemberHandle ?? resolveCachedApprovingMemberHandle(for: approvingMemberDID)
+
+    return AccountInfo(
+      did: did,
+      handle: currentHandle,
+      isActive: true,
+      cachedHandle: existing?.cachedHandle,
+      cachedDisplayName: existing?.cachedDisplayName,
+      cachedAvatarURL: existing?.cachedAvatarURL,
+      approvingMemberDID: approvingMemberDID,
+      approvingMemberHandle: approvingMemberHandle
+    )
   }
 
   // MARK: - Biometric Authentication

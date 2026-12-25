@@ -13,6 +13,7 @@
 		215795952D9E16F60030A8C7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 215795942D9E16F60030A8C7 /* PrivacyInfo.xcprivacy */; };
 		21886699300B5FE800215DE7 /* Petrel in Frameworks */ = {isa = PBXBuildFile; productRef = 21886698300B5FE800215DE7 /* Petrel */; };
 		218866B0300B7000000000A1 /* PetrelOzone in Frameworks */ = {isa = PBXBuildFile; productRef = 218866B0300B7000000000A2 /* PetrelOzone */; };
+		218866B0300B7000000000B1 /* PetrelGroups in Frameworks */ = {isa = PBXBuildFile; productRef = 218866B0300B7000000000B2 /* PetrelGroups */; };
 		2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669B300B600600215DE7 /* PetrelCatbird */; };
 		2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669E300B606F00215DE7 /* CatbirdMLSCore */; };
 		21A0C1AA300D000500000001 /* CatbirdNetGuard in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000500000002 /* CatbirdNetGuard */; };
@@ -360,6 +361,7 @@
 				219E58052EBC27FF00C8D6F2 /* Foundation.framework in Frameworks */,
 				21886699300B5FE800215DE7 /* Petrel in Frameworks */,
 				218866B0300B7000000000A1 /* PetrelOzone in Frameworks */,
+				218866B0300B7000000000B1 /* PetrelGroups in Frameworks */,
 				2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */,
 				219E58032EBC27F500C8D6F2 /* Security.framework in Frameworks */,
 				2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */,
@@ -521,6 +523,7 @@
 			packageProductDependencies = (
 				21886698300B5FE800215DE7 /* Petrel */,
 				218866B0300B7000000000A2 /* PetrelOzone */,
+				218866B0300B7000000000B2 /* PetrelGroups */,
 				2188669B300B600600215DE7 /* PetrelCatbird */,
 				2188669E300B606F00215DE7 /* CatbirdMLSCore */,
 				21A0C1AA300D000500000002 /* CatbirdNetGuard */,
@@ -1806,6 +1809,10 @@
 		218866B0300B7000000000A2 /* PetrelOzone */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = PetrelOzone;
+		};
+		218866B0300B7000000000B2 /* PetrelGroups */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PetrelGroups;
 		};
 		2188669B300B600600215DE7 /* PetrelCatbird */ = {
 			isa = XCSwiftPackageProductDependency;

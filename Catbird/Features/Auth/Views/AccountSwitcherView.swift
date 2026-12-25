@@ -122,6 +122,22 @@ struct AccountSwitcherView: View {
     let displayName: String?
     let avatar: URL?
     let isActive: Bool
+    let approvingMemberDID: String?
+    let approvingMemberHandle: String?
+
+    var isGroupSession: Bool {
+      approvingMemberDID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    }
+
+    var groupAttributionText: String? {
+      guard isGroupSession else { return nil }
+      return GroupSessionPresentation.actingAsLabel(
+        groupHandle: handle,
+        groupDisplayName: displayName,
+        memberHandle: approvingMemberHandle,
+        memberDID: approvingMemberDID
+      )
+    }
     
     /// - Parameters:
     ///   - activeDID: The account whose session is loaded in the app, or nil when no
@@ -137,6 +153,20 @@ struct AccountSwitcherView: View {
       self.id = accountInfo.did
       self.did = accountInfo.did
       self.isActive = activeDID != nil && accountInfo.did == activeDID
+      let normalizedIncomingMemberDID = accountInfo.approvingMemberDID
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .flatMap { $0.isEmpty ? nil : $0 }
+      let resolvedMemberDID = normalizedIncomingMemberDID ?? previous?.approvingMemberDID
+      self.approvingMemberDID = resolvedMemberDID
+      let inheritedMemberHandle: String? =
+        if let resolvedMemberDID, previous?.approvingMemberDID == resolvedMemberDID {
+          previous?.approvingMemberHandle
+        } else {
+          nil
+        }
+      self.approvingMemberHandle =
+        GroupSessionPresentation.sanitizedHandle(accountInfo.approvingMemberHandle)
+        ?? inheritedMemberHandle
       // A fresh profile is authoritative, so a removed name or avatar stays removed.
       if let profile {
         self.handle = profile.handle.description
@@ -524,22 +554,7 @@ struct AccountSwitcherView: View {
       .frame(width: 36, height: 36)
 
       // Account info
-      VStack(alignment: .leading, spacing: 2) {
-        if let displayName = account.displayName, !displayName.isEmpty {
-          Text(displayName)
-            .appFont(AppTextRole.headline)
-            .lineLimit(1)
-
-          Text(verbatim: "@\(account.handle)")
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-        } else {
-          Text(verbatim: "@\(account.handle)")
-            .appFont(AppTextRole.headline)
-            .lineLimit(1)
-        }
-      }
+      accountIdentityColumn(for: account)
 
       Spacer()
 
@@ -554,6 +569,50 @@ struct AccountSwitcherView: View {
     }
     .padding(.vertical, 4)
     .contentShape(Rectangle())
+  }
+
+  private var groupBadge: some View {
+    CatbirdBadge(
+      Text("Group", comment: "Badge indicating an Atmosphere Group OAuth session in the account switcher."),
+      tone: .neutral
+    )
+  }
+
+  private func accountIdentityColumn(for account: AccountViewModel) -> some View {
+    VStack(alignment: .leading, spacing: Space.hairline) {
+      if let displayName = account.displayName, !displayName.isEmpty {
+        HStack(spacing: Space.xs) {
+          Text(displayName)
+            .appFont(AppTextRole.headline)
+            .lineLimit(1)
+          if account.isGroupSession {
+            groupBadge
+          }
+        }
+
+        Text(verbatim: "@\(account.handle)")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      } else {
+        HStack(spacing: Space.xs) {
+          Text(verbatim: "@\(account.handle)")
+            .appFont(AppTextRole.headline)
+            .lineLimit(1)
+          if account.isGroupSession {
+            groupBadge
+          }
+        }
+      }
+
+      if let attribution = account.groupAttributionText {
+        Text(attribution)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+          .accessibilityIdentifier("accountSwitcher.groupAttribution.\(account.did)")
+      }
+    }
   }
 
   // MARK: - Data Methods
