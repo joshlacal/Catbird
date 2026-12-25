@@ -200,6 +200,43 @@ struct CircleStoryFollowUpTests {
     #expect(viewing.seen == (failure == .network ? [] : ["3a"]))
   }
 
+  @Test("Two passes over one unfinished story end it once, and both wait for it")
+  func overlappingPasses() async throws {
+    let harness = StoryHarness()
+    harness.store.setPending(.end, story: story.id, space: story.circle.uri.uriString())
+    await harness.transport.hold(.end)
+    let first = Task { await harness.service.resumePending() }
+    while await !harness.transport.isHolding(.end) { await Task.yield() }
+    let second = Task {
+      await harness.service.resumePending()
+      return harness.store.pending.isEmpty
+    }
+    try await Task.sleep(for: .milliseconds(50))
+    await harness.transport.release(.end)
+    await first.value
+    #expect(await second.value)
+    #expect(await harness.transport.count(.end) == 1)
+  }
+
+  @Test("Deleting a story while its unconfirmed post is being looked up still ends it")
+  func deleteDuringLookup() async throws {
+    let harness = StoryHarness()
+    let posted = StoryFixtures.story("3kstory1")
+    await harness.transport.setRecord(posted.id)
+    await harness.transport.hold(.exists)
+    harness.store.setPending(.resolve, story: posted.id, space: posted.circle.uri.uriString())
+    let lookup = Task { await harness.service.resumePending() }
+    while await !harness.transport.isHolding(.exists) { await Task.yield() }
+    let delete = Task { try await harness.service.delete(posted) }
+    while harness.store.pending.first?.step != .endAndDelete { await Task.yield() }
+    await harness.transport.release(.exists)
+    await lookup.value
+    try await delete.value
+    #expect(await harness.transport.count(.end) == 1)
+    #expect(await harness.transport.count(.delete) == 1)
+    #expect(harness.store.pending.isEmpty)
+  }
+
   @Test("Content withheld by App Lock pauses the story")
   @MainActor
   func locked() async {

@@ -70,6 +70,8 @@ actor CircleStoryService {
   /// Stories being posted or changed right now, which pending work leaves alone.
   var busy: Set<String> = []
   var retryTask: Task<Void, Never>?
+  /// The pass now running over each unfinished story.
+  var passes: [String: Task<Void, Never>] = [:]
 
   init(
     accountDID: String, dependencies: Dependencies, store: CircleStoryLocalStore? = nil,

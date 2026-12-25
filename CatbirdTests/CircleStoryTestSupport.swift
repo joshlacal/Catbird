@@ -85,6 +85,17 @@ actor StoryTransport: CircleTransport {
     listGate = nil
   }
 
+  /// The next call of one kind waits here until released.
+  private var held: Set<Call> = []
+  private var gates: [Call: CheckedContinuation<Void, Never>] = [:]
+  func isHolding(_ call: Call) -> Bool { gates[call] != nil }
+  func hold(_ call: Call) { held.insert(call) }
+  func release(_ call: Call) { gates.removeValue(forKey: call)?.resume() }
+  private func waitIfHeld(_ call: Call) async {
+    guard held.remove(call) != nil else { return }
+    await withCheckedContinuation { gates[call] = $0 }
+  }
+
   func fail(_ call: Call, _ errors: any Error...) { failures[call, default: []] += errors.map(Optional.some) }
   /// The next call of this kind succeeds, ahead of any failure queued after it.
   func pass(_ call: Call) { failures[call, default: []].append(nil) }
@@ -92,6 +103,7 @@ actor StoryTransport: CircleTransport {
   func setListed(_ stories: [CircleStory]) { listed = stories }
   func setServerTime(_ date: Date) { serverTime = date }
   func setStored(_ value: [CircleStoryStoredRecord]) { stored = value }
+  func setRecord(_ story: String) { records[story] = StoryFixtures.sealedJSON }
   func setPublishLandsAnyway() { publishLandsAnyway = true }
   func count(_ call: Call) -> Int { calls.filter { $0 == call.rawValue }.count }
 
@@ -122,7 +134,10 @@ actor StoryTransport: CircleTransport {
     try note(.get)
     return CircleStoryHalf(half: Data(repeating: 7, count: 32), serverTime: serverTime)
   }
-  func endStory(space: SpaceRef, story: ATProtocolURI) async throws { try note(.end) }
+  func endStory(space: SpaceRef, story: ATProtocolURI) async throws {
+    try note(.end)
+    await waitIfHeld(.end)
+  }
   func uploadStoryPicture(_ ciphertext: Data) async throws -> Blob {
     uploads.append(ciphertext)
     try note(.upload)
@@ -139,6 +154,7 @@ actor StoryTransport: CircleTransport {
   }
   func storyRecordExists(space: SpaceRef, story: ATProtocolURI) async throws -> Bool {
     try note(.exists)
+    await waitIfHeld(.exists)
     return records[story.uriString()] != nil
   }
   func storyRecords(space: SpaceRef, cursor: String?) async throws

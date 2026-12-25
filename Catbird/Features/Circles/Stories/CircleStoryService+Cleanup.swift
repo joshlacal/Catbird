@@ -58,16 +58,32 @@ extension CircleStoryService {
     if currentGeneration == token, !store.pending.isEmpty { scheduleRetry(token: token) }
   }
 
-  /// One pass over what one story still needs.
+  /// One pass over what one story still needs. A second caller waits for the
+  /// pass already running instead of sending the same requests again.
   private func finish(story: ATProtocolURI, space: SpaceRef, token: UInt64) async {
+    let id = story.uriString()
+    if let running = passes[id] { return await running.value }
+    let pass = Task { await runPass(story: story, space: space, token: token) }
+    passes[id] = pass
+    await pass.value
+    passes[id] = nil
+  }
+
+  private func runPass(story: ATProtocolURI, space: SpaceRef, token: UInt64) async {
     let id = story.uriString()
     let spaceText = space.uriString()
     guard currentGeneration == token, var step = store.pending.first(where: { $0.story == id })?.step else { return }
+    let started = step
+    // A delete asked for meanwhile replaces the step, and must not be cleared.
+    let settle = { [store] in
+      guard store.pending.first(where: { $0.story == id })?.step == started else { return }
+      store.setPending(nil, story: id, space: spaceText)
+    }
     let transport = dependencies.transport
     do {
       if step == .resolve {
         guard try await !transport.storyRecordExists(space: space, story: story) else {
-          store.setPending(nil, story: id, space: spaceText)
+          settle()
           return
         }
         step = .end
@@ -76,7 +92,7 @@ extension CircleStoryService {
       if step == .end {
         try await transport.endStory(space: space, story: story)
         forget(story: id)
-        store.setPending(nil, story: id, space: spaceText)
+        settle()
         return
       }
       if step == .endAndDelete {
