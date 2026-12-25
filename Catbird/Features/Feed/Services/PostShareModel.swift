@@ -23,8 +23,11 @@
   @MainActor
   final class EncryptedShareAttempts {
     struct Key: Hashable {
+      // periphery:ignore - used by synthesized Hashable conformance.
       let scope: String
+      // periphery:ignore - used by synthesized Hashable conformance.
       let conversationID: String
+      // periphery:ignore - used by synthesized Hashable conformance.
       let note: String
     }
 

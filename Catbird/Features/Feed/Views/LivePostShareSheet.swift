@@ -7,7 +7,9 @@
   struct LivePostShareSheet: View {
     /// Reloads encrypted chats when the session changes, or when the person asks again.
     private struct EncryptedLoad: Equatable {
+      // periphery:ignore - used by synthesized Equatable conformance.
       let session: ObjectIdentifier?
+      // periphery:ignore - used by synthesized Equatable conformance.
       let attempt: Int
     }
 
