@@ -6,6 +6,39 @@
 import Petrel
 import SwiftUI
 
+/// One choice of several: what it is, and a checkmark while it is on.
+private struct InteractionChoiceRow: View {
+  let title: Text
+  let systemImage: String
+  let isSelected: Bool
+  let action: () -> Void
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.isEnabled) private var isEnabled
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: Space.sm) {
+        Image(systemName: systemImage)
+          .foregroundStyle(theme.text(isEnabled ? .secondary : .disabled))
+          .frame(width: Space.x3l)
+          .accessibilityHidden(true)
+        title
+          .foregroundStyle(theme.text(isEnabled ? .primary : .disabled))
+        Spacer()
+        if isSelected {
+          Image(systemName: "checkmark")
+            .catbirdSymbol(.compact, weight: .semibold)
+            .foregroundStyle(theme.accentChrome)
+            .accessibilityHidden(true)
+        }
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+  }
+}
+
 public struct PostInteractionSettingsView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(AppState.self) private var appState
@@ -63,88 +96,23 @@ public struct PostInteractionSettingsView: View {
       Form {
         if let errorMessage {
           Section {
-            HStack(spacing: 8) {
-              Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
-              Text(errorMessage)
-                .font(.subheadline)
-                .foregroundStyle(.red)
-              if loadFailed {
-                Spacer()
-                Button("Retry") {
-                  Task {
-                    await loadExistingRecords()
-                  }
-                }
-                .buttonStyle(.catbird(.tonal, size: .sm))
-              }
-            }
+            CatbirdNotice(
+              tone: .error, message: Text(errorMessage),
+              actionTitle: loadFailed ? Text("Retry") : nil,
+              action: loadFailed ? { Task { await loadExistingRecords() } } : nil
+            )
+            .catbirdNoticeRow()
           }
         }
         // Section 1: Who can reply
         Section {
-          Button(action: {
-            localSettings.threadgate.selectOption(.everybody)
-            syncExternalSettings()
-          }) {
-            HStack {
-              Image(systemName: ThreadgateSettings.ReplyOption.everybody.iconName)
-                .frame(width: 24)
-                .foregroundStyle(.primary)
-
-              Text(ThreadgateSettings.ReplyOption.everybody.localizedTitle)
-                .foregroundStyle(.primary)
-
-              Spacer()
-
-              if localSettings.threadgate.primaryOption == .everybody
-                && localSettings.threadgate.enabledOptions.isEmpty {
-                Image(systemName: "checkmark")
-                  .foregroundStyle(Color.accentColor)
-              }
-            }
-          }
-          .buttonStyle(.plain)
-          .accessibilityAddTraits(
-            localSettings.threadgate.primaryOption == .everybody
-              && localSettings.threadgate.enabledOptions.isEmpty ? .isSelected : []
-          )
-          .disabled(!canEditThreadgate || loadFailed || isLoadingRecords)
-
-          Button(action: {
-            localSettings.threadgate.selectOption(.nobody)
-            syncExternalSettings()
-          }) {
-            HStack {
-              Image(systemName: ThreadgateSettings.ReplyOption.nobody.iconName)
-                .frame(width: 24)
-                .foregroundStyle(.primary)
-
-              Text(ThreadgateSettings.ReplyOption.nobody.localizedTitle)
-                .foregroundStyle(.primary)
-
-              Spacer()
-
-              if localSettings.threadgate.primaryOption == .nobody
-                && localSettings.threadgate.enabledOptions.isEmpty {
-                Image(systemName: "checkmark")
-                  .foregroundStyle(Color.accentColor)
-              }
-            }
-          }
-          .buttonStyle(.plain)
-          .accessibilityAddTraits(
-            localSettings.threadgate.primaryOption == .nobody
-              && localSettings.threadgate.enabledOptions.isEmpty ? .isSelected : []
-          )
-          .disabled(!canEditThreadgate || loadFailed || isLoadingRecords)
+          soleOptionRow(.everybody)
+          soleOptionRow(.nobody)
         } header: {
           Text("Who can reply")
         } footer: {
           if !canEditThreadgate {
             Text("Only the thread author can adjust who can reply.")
-              .font(.caption)
-              .foregroundStyle(.secondary)
           }
         }
 
@@ -156,27 +124,12 @@ public struct PostInteractionSettingsView: View {
                 $0 != .everybody && $0 != .nobody
               }
             ) { option in
-              Button(action: {
+              InteractionChoiceRow(
+                title: Text(option.localizedTitle), systemImage: option.iconName,
+                isSelected: localSettings.threadgate.enabledOptions.contains(option)
+              ) {
                 toggleOption(option)
-              }) {
-                HStack {
-                  Image(systemName: option.iconName)
-                    .frame(width: 24)
-                    .foregroundStyle(.primary)
-
-                  Text(option.localizedTitle)
-                    .foregroundStyle(.primary)
-
-                  Spacer()
-
-                  if localSettings.threadgate.enabledOptions.contains(option) {
-                    Image(systemName: "checkmark")
-                      .foregroundStyle(Color.accentColor)
-                  }
-                }
               }
-              .buttonStyle(.plain)
-              .accessibilityAddTraits(localSettings.threadgate.enabledOptions.contains(option) ? .isSelected : [])
               .disabled(loadFailed || isLoadingRecords)
             }
           } header: {
@@ -194,30 +147,12 @@ public struct PostInteractionSettingsView: View {
                 }
               } else {
                 ForEach(userLists, id: \.uri) { list in
-                  Button(action: {
+                  InteractionChoiceRow(
+                    title: Text(list.name), systemImage: "list.bullet",
+                    isSelected: localSettings.threadgate.selectedLists.contains(list.uri.uriString())
+                  ) {
                     toggleList(list)
-                  }) {
-                    HStack {
-                      Image(systemName: "list.bullet")
-                        .frame(width: 24)
-                        .foregroundStyle(.primary)
-
-                      Text(list.name)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-
-                      Spacer()
-
-                      if localSettings.threadgate.selectedLists.contains(list.uri.uriString()) {
-                        Image(systemName: "checkmark")
-                          .foregroundStyle(Color.accentColor)
-                      }
-                    }
                   }
-                  .buttonStyle(.plain)
-                  .accessibilityAddTraits(
-                    localSettings.threadgate.selectedLists.contains(list.uri.uriString()) ? .isSelected : []
-                  )
                   .disabled(loadFailed || isLoadingRecords)
                 }
               }
@@ -228,22 +163,15 @@ public struct PostInteractionSettingsView: View {
         }
         // Section 2: Quote posts
         Section {
-          Toggle(isOn: $localSettings.allowQuotes) {
-            VStack(alignment: .leading, spacing: 2) {
-              Text("Allow quote posts")
-                .foregroundStyle(.primary)
+          Toggle("Allow quote posts", isOn: $localSettings.allowQuotes)
+            .onChange(of: localSettings.allowQuotes) { _, _ in
+              syncExternalSettings()
             }
-          }
-          .onChange(of: localSettings.allowQuotes) { _, _ in
-            syncExternalSettings()
-          }
-          .disabled(loadFailed || isLoadingRecords)
+            .disabled(loadFailed || isLoadingRecords)
         } header: {
           Text("Quote posts")
         } footer: {
           Text("If turned off, other people won’t be able to quote this post.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
         }
       }
       .navigationTitle("Interaction Settings")
@@ -288,6 +216,20 @@ public struct PostInteractionSettingsView: View {
         }
       }
     }
+    .catbirdSheetChrome(usesGroupedBackground: true)
+  }
+
+  /// "Anyone" or "Nobody": the choices that rule out every other one.
+  private func soleOptionRow(_ option: ThreadgateSettings.ReplyOption) -> some View {
+    InteractionChoiceRow(
+      title: Text(option.localizedTitle), systemImage: option.iconName,
+      isSelected: localSettings.threadgate.primaryOption == option
+        && localSettings.threadgate.enabledOptions.isEmpty
+    ) {
+      localSettings.threadgate.selectOption(option)
+      syncExternalSettings()
+    }
+    .disabled(!canEditThreadgate || loadFailed || isLoadingRecords)
   }
 
   private func syncExternalSettings() {
