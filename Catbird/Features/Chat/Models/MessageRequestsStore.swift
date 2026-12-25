@@ -160,6 +160,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
   /// a request from someone new arrives while the sheet is open.
   struct SenderLabelLookup: Equatable {
     let senders: Set<String>
+    // periphery:ignore - compared: each refresh looks the labels up again
     let refreshes: Int
   }
 
