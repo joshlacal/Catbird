@@ -147,7 +147,9 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
     let darkThemeMode = configuration.appState.themeManager.darkThemeMode
     if darkThemeMode != appliedDarkThemeMode {
       appliedDarkThemeMode = darkThemeMode
-      contentView.backgroundColor = TrendingInterstitialColors.background(darkThemeMode: darkThemeMode)
+        let background = TrendingInterstitialColors.background(darkThemeMode: darkThemeMode)
+        contentView.backgroundColor = background
+        for card in visibleTopicCards.values { card.ringColor = background }
     }
     let resolved = TrendingInterstitialTypography.resolved(
       fontManager: configuration.appState.fontManager, traits: traitCollection)
@@ -190,7 +192,7 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
     let model = TrendingInterstitialModel.make(content: configuration.content, appState: configuration.appState)
     guard model.hasContent, width > 0 else { return nil }
     let layout = TrendingInterstitialLayoutCache.layout(for: model.layoutInput(width: width, typography: typography))
-    TrendingSymbolCache.prepare(typography: typography, categories: model.topics.map { ($0.symbol, $0.tint) })
+      TrendingSymbolCache.prepare(typography: typography, categories: model.topics.map { ($0.symbol, $0.hue) })
     return (typography, model, layout)
   }
 
@@ -497,6 +499,7 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
         appState: configuration.appState, displayScale: traitCollection.displayScale,
         allowsImageLoading: allowsImageLoading)
       images = cardImages
+        card.ringColor = contentView.backgroundColor ?? .systemBackground
       card.apply(
         model.topics[index], layout: layout.topicCards[index], size: size, typography: typography,
         isRightToLeft: isRightToLeft, reduceMotion: reduceMotion, images: cardImages)

@@ -8,7 +8,7 @@ import UIKit
 /// of font settings, bold text or content size category.
 /// `@unchecked Sendable`: `UIFont` and `UIImage` are immutable and thread-safe.
 struct TrendingInterstitialTypography: Equatable, @unchecked Sendable {
-  /// "Trending on Bluesky" / "Trending Videos": `scaledCustomFont(size: 17, weight: .bold, width: 120, relativeTo: .headline)`.
+    /// "Trending on Bluesky" / "Trending Videos": `appFont(AppTextRole.sectionHeading)`.
   let sectionHeading: UIFont
   /// Topic title: `scaledCustomFont(size: 18, weight: .bold, width: 120, relativeTo: .title3)`.
   let topicTitle: UIFont
@@ -28,7 +28,8 @@ struct TrendingInterstitialTypography: Equatable, @unchecked Sendable {
     let roleLineSpacing: CGFloat
     /// Match the description's `appFont(.subheadline)` spacing at every size and line spacing setting.
     let topicDescriptionLineSpacing: CGFloat
-  let headingLineSpacing: CGFloat
+    let sectionHeadingLineSpacing: CGFloat
+    let topicTitleLineSpacing: CGFloat
   let videosButtonLineSpacing: CGFloat
   let videoAuthorLineSpacing: CGFloat
   let kerning: CGFloat
@@ -82,12 +83,14 @@ struct TrendingInterstitialTypography: Equatable, @unchecked Sendable {
       func role(_ size: CGFloat, _ weight: UIFont.Weight, _ style: UIFont.TextStyle) -> UIFont {
         AppUIFont.font(fontManager, size: size, weight: weight, textStyle: style, boldText: boldText)
     }
-    func wide(_ size: CGFloat, _ style: UIFont.TextStyle) -> UIFont {
-      // `FontManager.resolvedFont` for width != 100: the size preference applies, Dynamic Type
-      // applies only while enabled, and neither the font design nor bold text changes the face.
+      func wide(_ size: CGFloat, _ style: UIFont.TextStyle, weight: CGFloat = 700) -> UIFont {
+        // `FontManager.resolvedFont` for width != 100: the size preference and the font design apply,
+        // and Dynamic Type only while enabled, up to its limit.
       UIFont.variableSystemFont(
-        size: size * fontManager.sizeScale, weightValue: 700, width: 120,
-        scaledFor: fontManager.dynamicTypeEnabled ? style : nil)
+          size: size * fontManager.sizeScale, weightValue: weight, width: 120,
+          scaledFor: fontManager.dynamicTypeEnabled ? style : nil,
+          design: AppUIFont.systemDesign(fontManager.fontDesign),
+          maxContentSizeCategory: fontManager.dynamicTypeLimit)
     }
 
     let metrics = { (style: UIFont.TextStyle, value: CGFloat) in
@@ -101,9 +104,10 @@ struct TrendingInterstitialTypography: Equatable, @unchecked Sendable {
       withConfiguration: UIImage.SymbolConfiguration(font: videosButton, scale: .small))
 
     let resolved = TrendingInterstitialTypography(
-      sectionHeading: wide(17, .headline),
+        // Bold Text draws a role one step heavier; the topic title's `Font` stays as it is.
+        sectionHeading: wide(AppTextRole.sectionHeading.baseSize, .headline, weight: boldText ? 800 : 700),
       topicTitle: wide(18, .title3),
-      categoryName: role(Typography.Size.caption, .medium, .caption1),
+        categoryName: role(Typography.Size.caption, .semibold, .caption1),
       subheadline: role(Typography.Size.subheadline, .medium, .subheadline),
       caption: role(Typography.Size.caption, .medium, .caption1),
       videosButton: videosButton,
@@ -111,13 +115,14 @@ struct TrendingInterstitialTypography: Equatable, @unchecked Sendable {
       optionsGlyph: role(Typography.Size.subheadline, .medium, .subheadline),
       roleLineSpacing: fontManager.roleLineSpacing,
         topicDescriptionLineSpacing: fontManager.lineSpacing(for: .subheadline),
-        headingLineSpacing: fontManager.getLineSpacing(for: Typography.Size.body),
+        sectionHeadingLineSpacing: fontManager.lineSpacing(for: .sectionHeading),
+        topicTitleLineSpacing: fontManager.getLineSpacing(for: Typography.Size.body),
       videosButtonLineSpacing: fontManager.getLineSpacing(for: Typography.Size.subheadline),
       videoAuthorLineSpacing: authorLineSpacing,
       kerning: fontManager.letterSpacingValue,
       lineHeightFactor: fontManager.lineHeightFactor,
       markDiameter: min(diameter, 60),
-      markIconPointSize: min(metrics(.title3, 14), min(diameter, 60) * 0.5),
+        markIconPointSize: min(diameter, 60) * CatbirdKindMark.symbolScale,
       videoAuthorHeight: max(36, authorLine * 2 + max(0, authorLineSpacing)),
       videoAuthorAvatarSize: min(24, max(16, authorLine)),
       disclosureGlyph: disclosure,

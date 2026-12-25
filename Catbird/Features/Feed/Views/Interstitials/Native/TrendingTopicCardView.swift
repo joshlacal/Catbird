@@ -84,11 +84,15 @@ final class TrendingTopicCardView: TrendingCardControl {
     let isRightToLeft: Bool
     let reduceMotion: Bool
     let symbol: String
-    let tint: TrendingTopicCategoryStyle.Tint
+      let tint: CatbirdHue
     let mediaCount: Int
   }
 
   private(set) var trendLink: String?
+    /// The page behind the card. The rings of the overlapping pictures take its color.
+    var ringColor = UIColor.systemBackground {
+      didSet { updateRings() }
+    }
   private(set) var appliedAllowsImageLoading: Bool?
   private var appliedSignature: AppliedSignature?
 
@@ -142,7 +146,7 @@ final class TrendingTopicCardView: TrendingCardControl {
       isRightToLeft: rtl,
       reduceMotion: reduceMotion,
       symbol: topic.symbol,
-      tint: topic.tint,
+        tint: topic.hue,
       mediaCount: topic.media.count
     )
     if appliedSignature == signature {
@@ -161,19 +165,19 @@ final class TrendingTopicCardView: TrendingCardControl {
     }
 
     // Category mark
-    let tint = topic.tint.uiColor
     place(markView, layout.markFrame)
     markView.layer.cornerRadius = layout.markFrame.width / 2
-    markView.backgroundColor = tint.withAlphaComponent(0.12)
+      markView.backgroundColor = topic.hue.uiWash
     markImageView.frame = markView.bounds
-    markImageView.image = TrendingSymbolCache.categoryMark(topic.symbol, pointSize: t.markIconPointSize, tint: topic.tint)
+      markImageView.image = TrendingSymbolCache.categoryMark(
+        topic.symbol, pointSize: t.markIconPointSize, hue: topic.hue)
 
     // Texts
     let texts = TrendingInterstitialLayoutEngine.topicTexts(topic.layout, typography: t)
     let alignment: NSTextAlignment = rtl ? .right : .left
     categoryLabel.isHidden = texts.category == nil
     if let category = texts.category, let frame = layout.categoryFrame {
-      categoryLabel.attributedText = category.withColor(tint)
+        categoryLabel.attributedText = category.withColor(topic.hue.uiInk)
       categoryLabel.textAlignment = alignment
       place(categoryLabel, frame)
     }
@@ -262,9 +266,15 @@ final class TrendingTopicCardView: TrendingCardControl {
     super.traitCollectionDidChange(previousTraitCollection)
     if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
       fanCards.forEach { $0.updateShadow(for: traitCollection) }
-      participantViews.forEach { $0.updateBorder(for: traitCollection) }
+        updateRings()
     }
   }
+
+    private func updateRings() {
+      let color = ringColor.resolvedColor(with: traitCollection).cgColor
+      for card in fanCards { card.imageView.layer.borderColor = color }
+      for view in participantViews { view.layer.borderColor = color }
+    }
 }
 
 // MARK: - Fan Card
@@ -297,7 +307,6 @@ final class TrendingFanCardView: UIView {
 
   func updateShadow(for traits: UITraitCollection) {
     layer.shadowOpacity = traits.userInterfaceStyle == .dark ? 0.3 : 0.15
-    imageView.layer.borderColor = UIColor.systemBackground.resolvedColor(with: traits).cgColor
   }
 }
 
@@ -310,7 +319,6 @@ final class TrendingCircleImageView: UIImageView {
     contentMode = .scaleAspectFill
     clipsToBounds = true
     layer.borderWidth = 2
-    updateBorder(for: traitCollection)
   }
 
   @available(*, unavailable)
@@ -321,10 +329,6 @@ final class TrendingCircleImageView: UIImageView {
   override func layoutSubviews() {
     super.layoutSubviews()
     layer.cornerRadius = bounds.width / 2
-  }
-
-  func updateBorder(for traits: UITraitCollection) {
-    layer.borderColor = UIColor.systemBackground.resolvedColor(with: traits).cgColor
   }
 }
 

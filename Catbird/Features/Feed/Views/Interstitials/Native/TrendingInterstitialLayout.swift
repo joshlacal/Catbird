@@ -370,7 +370,8 @@ enum TrendingInterstitialLayoutEngine {
 
   static func headingText(_ title: String, typography t: TrendingInterstitialTypography) -> NSAttributedString {
     TrendingInterstitialText.attributed(
-      title, font: t.sectionHeading, lineSpacing: t.headingLineSpacing, lineHeightFactor: t.lineHeightFactor, kerning: 0)
+        title, font: t.sectionHeading, lineSpacing: t.sectionHeadingLineSpacing, lineHeightFactor: t.lineHeightFactor,
+        kerning: t.kerning)
   }
 
   static func openVideosText(typography t: TrendingInterstitialTypography) -> NSAttributedString {
@@ -400,7 +401,7 @@ enum TrendingInterstitialLayoutEngine {
           kerning: t.kerning)
       },
       TrendingInterstitialText.attributed(
-        topic.title, font: t.topicTitle, lineSpacing: t.headingLineSpacing, lineHeightFactor: t.lineHeightFactor,
+          topic.title, font: t.topicTitle, lineSpacing: t.topicTitleLineSpacing, lineHeightFactor: t.lineHeightFactor,
         kerning: 0),
       topic.description.map {
         TrendingInterstitialText.attributed(
