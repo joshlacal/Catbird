@@ -20,6 +20,12 @@
 # resolves. This script installs that list as SwiftPM's macro trust file, so
 # Xcode Cloud runs those macros at those commits and still refuses any other
 # macro. Every other macro check stays on; nothing here skips validation.
+#
+# Release builds are dead-stripped by ReleaseDeadStrip.xcconfig, which has to
+# override the settings of the Swift package targets. GitHub Actions passes it
+# with -xcconfig. Xcode Cloud runs xcodebuild itself, so its workflow has to set
+# the XCODE_XCCONFIG_FILE environment variable instead. This hook cannot set it
+# for that later process, so it checks the value and reports when it is missing.
 set -euo pipefail
 
 : "${CI_PRIMARY_REPOSITORY_PATH:?CI_PRIMARY_REPOSITORY_PATH must be set (Xcode Cloud provides it)}"
@@ -30,6 +36,7 @@ MANIFEST="$REPO_ROOT/.github/ci/ios-dependencies.json"
 MACRO_TRUST="$REPO_ROOT/ci_scripts/macros.json"
 SWIFTPM_SECURITY_DIR="$HOME/Library/org.swift.swiftpm/security"
 VERIFIER="$REPO_ROOT/scripts/verify_ios_ci_dependencies.py"
+DEAD_STRIP_XCCONFIG="$REPO_ROOT/ReleaseDeadStrip.xcconfig"
 PACKAGES=(Petrel PetrelCatbird CatbirdMLSCore)
 
 fail() {
@@ -46,6 +53,18 @@ fail() {
 [[ "${CATBIRD_MLS_LOCAL_INTEGRATION-1}" == 1 && "${PETREL_LOCAL_INTEGRATION-1}" == 1 ]] ||
   fail "Xcode Cloud must use the pinned sibling packages"
 [[ -z "${CATBIRD_MLS_FFI_PATH+x}" ]] || fail "Xcode Cloud must use the published CatbirdMLSFFI release"
+
+# A wrong path would build with other settings, so it fails. An unset variable
+# still produces a working app without the size reduction, so it only warns.
+[[ -f "$DEAD_STRIP_XCCONFIG" ]] || fail "missing release linker settings: $DEAD_STRIP_XCCONFIG"
+if [[ -z "${XCODE_XCCONFIG_FILE+x}" ]]; then
+  echo "warning: XCODE_XCCONFIG_FILE is not set in this Xcode Cloud workflow, so this build skips the" \
+    "release dead-stripping settings. Set it to $DEAD_STRIP_XCCONFIG" >&2
+elif [[ "$XCODE_XCCONFIG_FILE" == "$DEAD_STRIP_XCCONFIG" ]]; then
+  echo "Release linker settings: $XCODE_XCCONFIG_FILE"
+else
+  fail "Xcode Cloud must use $DEAD_STRIP_XCCONFIG as XCODE_XCCONFIG_FILE, not '$XCODE_XCCONFIG_FILE'"
+fi
 
 # Reuse the GitHub Actions parser: it validates the schema, the exact package
 # set, each repository name and each full revision, then prints
