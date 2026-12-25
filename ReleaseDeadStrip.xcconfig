@@ -27,6 +27,10 @@
 //    from preserving 76k+ default-visibility Swift symbols as exported executable
 //    roots during ThinLTO internalization while keeping `.appex` extension and
 //    host macro plugin link exports untouched.
+//
+// Intel (`x86_64`) skips 2 and 3. Its linker rejects the stripped symbolic
+// references ("unsupported relocation with subtraction expression"), so the
+// Intel half of a Mac build links these modules at full size.
 
 DEAD_CODE_STRIPPING = YES
 
@@ -57,10 +61,12 @@ MACH_O_TYPE = $(PETREL_MACH_O_$(PETREL_IS_DEADSTRIP_MODULE))
 
 PETREL_LTO_NO = $(SWIFT_LTO)
 PETREL_LTO_YES = YES_THIN
+PETREL_LTO_YES[arch=x86_64] = NO
 SWIFT_LTO = $(PETREL_LTO_$(PETREL_IS_DEADSTRIP_MODULE))
 
 PETREL_COND_FLAGS_NO =
 PETREL_COND_FLAGS_YES = -Xfrontend -conditional-runtime-records -Xfrontend -internalize-at-link
+PETREL_COND_FLAGS_YES[arch=x86_64] =
 OTHER_SWIFT_FLAGS = $(inherited) $(PETREL_COND_FLAGS_$(PETREL_IS_DEADSTRIP_MODULE))
 
 PETREL_EXPORT_SYMS_Catbird = NO
