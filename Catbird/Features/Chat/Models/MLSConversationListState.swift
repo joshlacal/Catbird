@@ -517,11 +517,11 @@ final class MLSConversationSummaryCache {
           return MLSLastMessagePreview(senderDID: message.senderID, text: status.text)
         } else if let plaintext = payload.text, !plaintext.isEmpty {
           return MLSLastMessagePreview(senderDID: message.senderID, text: plaintext)
-        } else if case .some(.image(_)) = payload.embed {
-          return MLSLastMessagePreview(
-            senderDID: message.senderID,
-            text: String(localized: "Sent a photo", comment: "Conversation list preview when the last message is a photo")
-          )
+        } else if payload.embed != nil,
+          let json = String(bytes: message.plaintextJSON, encoding: .utf8),
+          let attachment = MLSChatPayloadPreview.requestPreviewText(payloadJSON: json)
+        {
+          return MLSLastMessagePreview(senderDID: message.senderID, text: attachment)
         } else {
           continue
         }

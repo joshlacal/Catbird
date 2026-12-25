@@ -30,8 +30,14 @@
       return min(max(0, covered), containerBounds.height)
     }
 
-    /// Whether the keyboard layout guide is at the keyboard's top, so the guide can
-    /// carry the composer through an interactive swipe down.
+    /// How much of the container the keyboard covers while a finger drags the
+    /// transcript: all of `dockedOverlap` until the finger passes the keyboard's top
+    /// edge, then only what is below the finger.
+    static func overlapDuringDrag(fingerY: CGFloat, containerMaxY: CGFloat, dockedOverlap: CGFloat) -> CGFloat {
+      min(dockedOverlap, max(0, containerMaxY - fingerY))
+    }
+
+    /// Whether the keyboard layout guide is at the keyboard's top.
     ///
     /// - Parameters:
     ///   - guideTop: the keyboard layout guide's top edge, in the container.

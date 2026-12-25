@@ -176,11 +176,11 @@ struct FeedActionBarCounts: Sendable {
     let toggleRepost: () -> Void
     let quote: () -> Void
     let toggleLike: () -> Void
-    let shortcuts: @MainActor () -> PostShareShortcuts?
+    /// Opens the share sheet, where chats come first.
     let sendViaChat: () -> Void
     let copyLink: () -> Void
     let canShareImage: () -> Bool
-    let shareImage: (PostImageFormat) -> Void
+    let shareImage: () -> Void
     let moreSharing: () -> Void
 
     init(
@@ -188,18 +188,16 @@ struct FeedActionBarCounts: Sendable {
       toggleRepost: @escaping () -> Void,
       quote: @escaping () -> Void,
       toggleLike: @escaping () -> Void,
-      shortcuts: @escaping @MainActor () -> PostShareShortcuts? = { nil },
       sendViaChat: @escaping () -> Void,
       copyLink: @escaping () -> Void,
       canShareImage: @escaping () -> Bool = { false },
-      shareImage: @escaping (PostImageFormat) -> Void = { _ in },
+      shareImage: @escaping () -> Void = {},
       moreSharing: @escaping () -> Void
     ) {
       self.reply = reply
       self.toggleRepost = toggleRepost
       self.quote = quote
       self.toggleLike = toggleLike
-      self.shortcuts = shortcuts
       self.sendViaChat = sendViaChat
       self.copyLink = copyLink
       self.canShareImage = canShareImage
@@ -246,37 +244,40 @@ final class FeedActionBarView: UIView {
   private var state: FeedActionBarState?
   private var lastLaidOutBounds: CGSize = .zero
 
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    addSubview(replyButton)
-    addSubview(repostButton)
-    addSubview(likeButton)
-    addSubview(shareButton)
+    override init(frame: CGRect) {
+      super.init(frame: frame)
+      addSubview(replyButton)
+      addSubview(repostButton)
+      addSubview(likeButton)
+      addSubview(shareButton)
 
-    replyButton.accessibilityIdentifier = "replyButton"
-    replyButton.addAction(UIAction { [weak self] _ in self?.actions?.reply() }, for: .primaryActionTriggered)
+      replyButton.accessibilityIdentifier = "replyButton"
+      replyButton.addAction(UIAction { [weak self] _ in self?.actions?.reply() }, for: .primaryActionTriggered)
 
-    repostButton.accessibilityIdentifier = "repostButton"
-    repostButton.showsMenuAsPrimaryAction = true
-    repostButton.menu = UIMenu(children: [
-      UIDeferredMenuElement.uncached { [weak self] completion in
-        completion(self?.repostMenuItems() ?? [])
-      }
-    ])
+      repostButton.accessibilityIdentifier = "repostButton"
+      repostButton.showsMenuAsPrimaryAction = true
+      repostButton.menu = UIMenu(children: [
+        UIDeferredMenuElement.uncached { [weak self] completion in
+          completion(self?.repostMenuItems() ?? [])
+        }
+      ])
 
-    likeButton.accessibilityIdentifier = "likeButton"
-    likeButton.addAction(UIAction { [weak self] _ in self?.actions?.toggleLike() }, for: .primaryActionTriggered)
+      likeButton.accessibilityIdentifier = "likeButton"
+      likeButton.addAction(UIAction { [weak self] _ in self?.actions?.toggleLike() }, for: .primaryActionTriggered)
 
-    shareButton.accessibilityIdentifier = "shareButton"
-    shareButton.accessibilityLabel = String(localized: "Share post", comment: "Accessibility label for the Share post button")
-    shareButton.contentAlignment = .trailing
-    shareButton.showsMenuAsPrimaryAction = true
-    shareButton.menu = UIMenu(children: [
-      UIDeferredMenuElement.uncached { [weak self] completion in
-        completion(self?.shareMenuItems() ?? [])
-      }
-    ])
-  }
+      shareButton.accessibilityIdentifier = "shareButton"
+      shareButton.accessibilityLabel = String(
+        localized: "Share post", comment: "Accessibility label for the Share post button")
+      shareButton.contentAlignment = .trailing
+      // A tap opens the share sheet. Touch and hold offers the quick actions, Copy Link first.
+      shareButton.showsMenuAsPrimaryAction = false
+      shareButton.addAction(UIAction { [weak self] _ in self?.openShareSheet() }, for: .primaryActionTriggered)
+      shareButton.menu = UIMenu(children: [
+        UIDeferredMenuElement.uncached { [weak self] completion in
+          completion(self?.shareMenuItems() ?? [])
+        }
+      ])
+    }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -408,56 +409,42 @@ final class FeedActionBarView: UIView {
       ]
     }
 
+    private func openShareSheet() {
+      guard let state, let actions else { return }
+      // Signed out there are no chats to offer, so the system sheet is the whole answer.
+      if state.canSendViaChat { actions.sendViaChat() } else { actions.moreSharing() }
+    }
+
     private func shareMenuItems() -> [UIMenuElement] {
-      guard let state else { return [] }
+      guard let state, let actions else { return [] }  // Kept by the menu: the row can move to another post.
       var items: [UIMenuElement] = [
-        UIAction(
-          title: String(localized: "Send via Chat", comment: "Share menu action to send a post in Bluesky Chat"),
-          systemImage: "bubble.left.and.bubble.right",
-          isEnabled: state.canSendViaChat,
-          identifier: "shareToBlueskyChat"
-        ) { [weak self] in
-          self?.actions?.sendViaChat()
-        },
         UIAction(
           title: String(localized: "Copy Link", comment: "Share menu action to copy a post URL"),
           systemImage: "link",
           isEnabled: state.canCopyLink,
           identifier: "copyPostLink"
-        ) { [weak self] in
-          self?.actions?.copyLink()
-        },
-        UIAction(
-          title: String(localized: "More…", comment: "Share menu action opening the system share sheet"),
-          systemImage: "square.and.arrow.up",
-          identifier: "morePostSharing"
-        ) { [weak self] in
-          self?.actions?.moreSharing()
+        ) {
+          actions.copyLink()
         }
       ]
-      if state.canCopyLink, let shortcuts = actions?.shortcuts() {
-        items.insert(contentsOf: shortcuts.menuItems, at: 1)
-      }
-      if actions?.canShareImage() == true {
-        items.insert(
+      if actions.canShareImage() {
+        items.append(
           UIAction(
             title: String(localized: "Share as Image"),
             systemImage: "photo",
             identifier: "sharePostImage"
-          ) { [weak self] in
-            self?.actions?.shareImage(.portrait)
-          }, at: items.count - 1)
-        if PostImageShareSheet.instagramURL != nil {
-          items.insert(
-            UIAction(
-              title: String(localized: "Instagram Stories"),
-              systemImage: "camera",
-              identifier: "sharePostStory"
-            ) { [weak self] in
-              self?.actions?.shareImage(.story)
-            }, at: items.count - 1)
-        }
+          ) {
+            actions.shareImage()
+          })
       }
+      items.append(
+        UIAction(
+          title: String(localized: "More…", comment: "Share menu action opening the system share sheet"),
+          systemImage: "square.and.arrow.up",
+          identifier: "morePostSharing"
+        ) {
+          actions.moreSharing()
+        })
       return items
     }
 
