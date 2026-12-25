@@ -1,7 +1,8 @@
-@testable import Catbird
 import Foundation
 import Petrel
 import Testing
+
+@testable import Catbird
 
 @Suite("Message request moderation warnings")
 struct MessageRequestModerationWarningTests {
@@ -23,7 +24,7 @@ struct MessageRequestModerationWarningTests {
     )
     let message = ChatBskyConvoDefs.MessageView(
       id: "m-imp", rev: "r-imp",
-      text: "Hey! I'm from Mark Cuban's management team, reaching out to active followers.",
+      text: "Hey! I'm from a famous person's management team, reaching out to active followers.",
       sender: ChatBskyConvoDefs.MessageViewSender(did: try DID(didString: "did:plc:impostor01")),
       sentAt: ATProtocolDate(date: now.addingTimeInterval(-60))
     )
@@ -41,10 +42,9 @@ struct MessageRequestModerationWarningTests {
     #expect(warning.badgeTitle == "Unverified Staff Claim")
     #expect(warning.bannerTitle == "Unverified public-figure staff claim")
     #expect(warning.bannerMessage.contains("management"))
-    #expect(warning.additionalCount == 0)
   }
 
-  @Test("High-risk impersonation/scam labels outrank caution spam labels and track additional count")
+  @Test("High-risk impersonation/scam labels outrank caution spam labels")
   func moderationSeverityPrioritization() throws {
     let followSpam = try label(uri: "did:plc:suspect02", val: "follow-spam")
     let impersonation = try label(
@@ -61,7 +61,6 @@ struct MessageRequestModerationWarningTests {
     )
     #expect(warning.labelValue == "impersonation")
     #expect(warning.severity == .highRisk)
-    #expect(warning.additionalCount == 1)
 
     let cautionOnly = try #require(
       MessageRequestPresentation.moderationWarning(

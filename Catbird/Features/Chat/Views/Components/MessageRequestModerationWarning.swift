@@ -14,12 +14,12 @@ struct MessageRequestModerationWarning: Hashable, Sendable {
     }
   }
 
+  // periphery:ignore - for tests: which label the warning came from
   let labelValue: String
   let severity: Severity
   let badgeTitle: String
   let bannerTitle: String
   let bannerMessage: String
-  let additionalCount: Int
 
   var tone: CatbirdTone {
     switch severity {
@@ -63,15 +63,14 @@ extension MessageRequestPresentation {
     ).intersection(orderedWarningLabelValues)
 
     guard let value = orderedWarningLabelValues.first(where: active.contains),
-          let spec = warningSpec(for: value)
+      let spec = warningSpec(for: value)
     else { return nil }
     return MessageRequestModerationWarning(
       labelValue: value,
       severity: spec.severity,
       badgeTitle: spec.badgeTitle,
       bannerTitle: spec.bannerTitle,
-      bannerMessage: spec.bannerMessage,
-      additionalCount: active.count - 1
+      bannerMessage: spec.bannerMessage
     )
   }
 

@@ -100,8 +100,8 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
     let mapped = source.map { convo in
       let item = MessageRequestItem(bluesky: convo, currentUserDID: accountDID, now: now)
       guard let senderDID = item.sender?.did.lowercased(),
-            let extraLabels = blueskySpamLabelsByDID[senderDID],
-            !extraLabels.isEmpty
+        let extraLabels = blueskySpamLabelsByDID[senderDID],
+        !extraLabels.isEmpty
       else {
         return item
       }
