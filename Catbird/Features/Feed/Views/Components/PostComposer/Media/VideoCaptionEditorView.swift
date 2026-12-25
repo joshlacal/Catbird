@@ -65,7 +65,7 @@ public struct VideoCaptionEditorView: View {
     NavigationStack {
       Form {
         // MARK: - Language Section
-        Section(header: Text("Caption Language")) {
+        Section("Caption Language") {
           Picker("Language", selection: $selectedLanguage) {
             ForEach(getAvailableLanguages(in: locale), id: \.self) { lang in
               let langCode = lang.lang.languageCode?.identifier ?? lang.lang.minimalIdentifier
@@ -78,7 +78,7 @@ public struct VideoCaptionEditorView: View {
         }
 
         // MARK: - File Attachment Section
-        Section(header: Text("WebVTT File (.vtt)")) {
+        Section("WebVTT File (.vtt)") {
           if hasFile {
             VStack(alignment: .leading, spacing: 6) {
               HStack {

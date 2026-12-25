@@ -9,6 +9,7 @@ import Petrel
 struct ConversationManagementView: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.dismiss) private var dismiss
 
   /// Presentation snapshot; the body reads the live copy from ChatManager so
@@ -151,6 +152,7 @@ struct ConversationManagementView: View {
               } icon: {
                 Image(systemName: "hand.raised")
               }
+              .foregroundStyle(theme.semantic(.danger))
             }
             .disabled(isProcessing)
           }
@@ -164,6 +166,7 @@ struct ConversationManagementView: View {
               showingReportConversation = true
             } label: {
               Label("Report Conversation", systemImage: "exclamationmark.bubble")
+                .foregroundStyle(theme.semantic(.danger))
             }
           }
         }
@@ -346,7 +349,7 @@ struct ConversationManagementView: View {
         Button {
           showingStartEncryptedGroup = true
         } label: {
-          Label("Start Encrypted Group", systemImage: "person.3.fill")
+          Label("Start Encrypted Group", systemImage: "person.2.fill")
         }
         .accessibilityIdentifier("chatInfo.startEncryptedGroup")
       } header: {
@@ -471,6 +474,7 @@ struct ConversationManagementView: View {
             "\(groupMetadata.memberCount) of \(groupMetadata.memberLimit)",
             comment: "Group member count out of maximum limit (%1$lld = current members, %2$lld = maximum members)"
           )
+          .appFont(AppTextRole.subheadline.monospacedDigits())
           .contentTransition(.numericText())
         }
       }
@@ -620,11 +624,14 @@ struct ConversationManagementView: View {
           showingLeaveAlert = true
         }
       } label: {
-        if isOwnedGroup {
-          Label("Lock & Leave Group", systemImage: "rectangle.portrait.and.arrow.right")
-        } else {
-          Label("Leave Conversation", systemImage: "rectangle.portrait.and.arrow.right")
+        Group {
+          if isOwnedGroup {
+            Label("Lock & Leave Group", systemImage: "rectangle.portrait.and.arrow.right")
+          } else {
+            Label("Leave Conversation", systemImage: "rectangle.portrait.and.arrow.right")
+          }
         }
+        .foregroundStyle(theme.semantic(.danger))
       }
       .disabled(isProcessing)
     } footer: {
@@ -910,6 +917,8 @@ private struct QuickActionButton: View {
         Text(title)
           .appFont(AppTextRole.caption)
           .foregroundStyle(isDisabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+          .multilineTextAlignment(.center)
+          .fixedSize(horizontal: false, vertical: true)
       }
     }
     .buttonStyle(.plain)
