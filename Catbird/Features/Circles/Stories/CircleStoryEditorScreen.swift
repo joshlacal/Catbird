@@ -61,7 +61,7 @@
       }
       .onChange(of: posting?.state) {
         guard posting?.state == .posted else { return }
-        PlatformHaptics.success()
+        CatbirdFeedback.play(.postPublished)
         dismiss()
       }
       .onDisappear {

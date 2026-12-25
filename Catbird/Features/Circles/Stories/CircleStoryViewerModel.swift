@@ -178,6 +178,12 @@ final class CircleStoryViewerModel {
     phase = .closed
   }
 
+  /// One step of the viewer's clock. A gap this long means the app was suspended, which is not
+  /// viewing time, and the first step can come after the viewer is active again.
+  func tick(after gap: Duration) {
+    tick(elapsed: gap > .seconds(1) ? 0 : gap / .seconds(1))
+  }
+
   /// Advances the progress bar and drops what has ended.
   func tick(elapsed: TimeInterval) {
     guard let current else { return }

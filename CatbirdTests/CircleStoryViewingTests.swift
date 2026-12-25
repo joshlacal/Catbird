@@ -230,6 +230,17 @@ struct CircleStoryViewerTests {
     #expect(model.index == 1 && model.progress == 0)
   }
 
+  @Test("Time the app spent suspended does not count as viewing time")
+  func suspended() async {
+    let model = await viewer(Viewing())
+    model.tick(elapsed: 3)
+    let progress = model.progress
+    model.tick(after: .seconds(60))
+    #expect(model.index == 0 && model.progress == progress)
+    model.tick(after: .milliseconds(500))
+    #expect(model.progress > progress)
+  }
+
   @Test("Segments count one Circle, then the next Circle, then close")
   func segments() async {
     let model = await viewer(Viewing())

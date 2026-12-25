@@ -141,7 +141,7 @@ private struct CircleStoryStage: View {
     while !Task.isCancelled {
       try? await Task.sleep(for: .milliseconds(50))
       let now = clock.now
-      model.tick(elapsed: (now - last) / .seconds(1))
+      model.tick(after: now - last)
       last = now
     }
   }
