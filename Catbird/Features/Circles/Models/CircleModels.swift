@@ -694,6 +694,10 @@ public extension Notification.Name {
   /// Posted when a Circle post or reply is published.
   /// `userInfo` contains `accountDID` (String) and `spaceURI` (String).
   static let circlePostPublished = Notification.Name("CirclePostPublished")
+
+  /// Posted on the main thread when the account deleted one of its Circle posts.
+  /// `userInfo` contains `accountDID` (String) and `postURI` (String).
+  static let circlePostDeleted = Notification.Name("CirclePostDeleted")
 }
 
 /// One of the owner's key records, read back from their own server.

@@ -168,7 +168,13 @@ final class PostContextMenuViewModel {
                 await appState.postShadowManager.updateShadow(forUri: post.uri.uriString()) { shadow in
                     shadow.isDeleted = true
                 }
+                let deletedURI = post.uri.uriString()
                 await MainActor.run {
+                    NotificationCenter.default.post(
+                        name: .circlePostDeleted,
+                        object: nil,
+                        userInfo: ["accountDID": did, "postURI": deletedURI]
+                    )
                     appState.stateInvalidationBus.notify(.feedUpdated(.timeline))
                     appState.stateInvalidationBus.notify(.profileUpdated(did: did))
                     if let rootURI = resolvedRootPostURI?.uriString() {
@@ -183,7 +189,10 @@ final class PostContextMenuViewModel {
                     )
                 }
             } catch {
-                logger.debug("Error deleting circle post: \(error)")
+                logger.error("Error deleting circle post: \(error)")
+                await showFailureToast(
+                    UserFacingError.message(for: error, action: "delete this post")
+                )
             }
         }
     }

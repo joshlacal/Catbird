@@ -25,7 +25,8 @@
     }
   }
 
-  /// A symbol over a short name.
+  /// A symbol over a short name. Four of these share a row, so the text stops growing at the first
+  /// accessibility size, and holding one down shows it large.
   private struct StoryToolLabel: View {
     let systemImage: String
     let title: LocalizedStringKey
@@ -37,15 +38,19 @@
       VStack(spacing: Space.xs) {
         Image(systemName: systemImage)
           .catbirdSymbol(.toolbar)
-          .frame(height: Space.xxl)
+          .frame(minHeight: Space.xxl)
         Text(title)
           .appFont(AppTextRole.caption)
           .lineLimit(1)
-          .minimumScaleFactor(0.7)
+          .minimumScaleFactor(0.5)
       }
+      .dynamicTypeSize(...DynamicTypeSize.accessibility1)
       .foregroundStyle(isSelected ? theme.accentText : theme.text(.primary))
       .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget)
       .contentShape(Rectangle())
+      .accessibilityShowsLargeContentViewer {
+        Label(title, systemImage: systemImage)
+      }
     }
   }
 
