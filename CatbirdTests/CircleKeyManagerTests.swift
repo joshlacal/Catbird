@@ -17,7 +17,7 @@ import Testing
 
 // MARK: - Fixtures
 
-private enum KeyFixtures {
+enum KeyFixtures {
   static let owner = try! DID(didString: "did:plc:alice")
   static let bob = try! DID(didString: "did:plc:bob")
   static let carol = try! DID(didString: "did:plc:carol")
@@ -104,10 +104,13 @@ final class FailingCircleKeychain: CircleKeychain, @unchecked Sendable {
 
 // MARK: - Scripted CircleCrypto
 
-actor ScriptedCircleCrypto: CircleCrypto {
+/// The approved list lives in a `CircleRosterModel` per Circle, unconfirmed
+/// until a test seeds it.
+actor ScriptedCircleCrypto: CircleOwnerCrypto {
   struct WrapCall: Sendable {
     let keyVersion: UInt64
     let reason: String
+    /// Approved recipients, before `exclusions`.
     let memberDIDs: [String]
     let createdAt: Date
   }
@@ -116,7 +119,7 @@ actor ScriptedCircleCrypto: CircleCrypto {
   private(set) var wraps: [WrapCall] = []
   /// Owner epoch head embedded in every wrapped record's `sender`.
   var ownerHead = Data(repeating: 0xA1, count: 32)
-  /// Members excluded from every wrap (if present in the roster), with reasons.
+  /// Members without keys to wrap to, with reasons.
   var exclusions: [String: String] = [:]
   /// Versions this account can open in `openCircleKey`, and the key returned.
   var openable: [UInt64: Data] = [:]
@@ -147,18 +150,124 @@ actor ScriptedCircleCrypto: CircleCrypto {
     return Data(repeating: nextKeyByte, count: 32)
   }
 
+  // MARK: Member list
+
+  private(set) var lists: [String: CircleRosterModel] = [:]
+  /// Calls that change a list, in order.
+  private(set) var changes: [String] = []
+  /// Error every read of or change to a list throws when set.
+  var listError: (any Error)?
+  func setListError(_ value: (any Error)?) { listError = value }
+  /// Error `recordCircleKeyVersion` throws when set.
+  var recordError: (any Error)?
+  func setRecordError(_ value: (any Error)?) { recordError = value }
+
+  func list(_ circleID: String) -> CircleRosterModel { lists[circleID] ?? CircleRosterModel(circleID: circleID) }
+
+  func edit(_ circleID: String, _ change: @Sendable (inout CircleRosterModel) -> Void) {
+    var list = list(circleID)
+    change(&list)
+    lists[circleID] = list
+  }
+
+  /// A confirmed list whose decisions all reached the server.
+  func setMembers(_ circleID: String, _ dids: [String]) {
+    let current = lists[circleID]?.currentKeyVersion ?? 0
+    lists[circleID] = CircleRosterModel(circleID: circleID, members: dids, currentKeyVersion: current)
+  }
+
+  /// This device recorded every version up to `version`.
+  func setCurrentVersion(_ circleID: String, _ version: UInt64) {
+    var list = lists[circleID] ?? CircleRosterModel(circleID: circleID, members: [], currentKeyVersion: 0)
+    list.currentKeyVersion = max(list.currentKeyVersion, version)
+    list.requiredKeyVersion = max(list.requiredKeyVersion, version)
+    lists[circleID] = list
+  }
+
+  private func changing<T>(
+    _ circleID: String, _ name: String, _ change: (inout CircleRosterModel) throws -> T
+  ) throws -> T {
+    if let listError { throw listError }
+    changes.append(name)
+    var list = list(circleID)
+    let result = try change(&list)
+    lists[circleID] = list
+    return result
+  }
+
+  func circleRoster(
+    circleID: String, serverMemberDIDs: [String], serverHighestKeyVersion: UInt64
+  ) async throws -> CircleRoster {
+    if let listError { throw listError }
+    return list(circleID).roster(serverMembers: serverMemberDIDs, serverHighest: serverHighestKeyVersion)
+  }
+
+  func cachedCircleMembers(circleID: String) async throws -> [CircleRosterMember]? { lists[circleID]?.members }
+
+  func circleIDsWithRoster() async throws -> [String] {
+    if let error = wrapError ?? listError { throw error }
+    return lists.keys.sorted()
+  }
+
+  func confirmCircleRoster(_ request: CircleRosterConfirmRequest) async throws -> [CircleRosterMember] {
+    try changing(request.circleId, "confirm") {
+      $0.confirm(request)
+      return $0.members
+    }
+  }
+
+  func approveCircleMember(circleID: String, did: String, includeMissedPosts: Bool) async throws -> CircleApproval {
+    try changing(circleID, "approve:\(did)") { try $0.approve(did, includeMissedPosts: includeMissedPosts) }
+  }
+
+  func removeCircleMember(circleID: String, did: String) async throws -> [CircleRosterMember] {
+    try changing(circleID, "remove:\(did)") {
+      try $0.remove(did)
+      return $0.members
+    }
+  }
+
+  func settleCircleMember(circleID: String, did: String, seq: UInt64) async throws {
+    try changing(circleID, "settle:\(did)") { $0.settle(did, seq: seq) }
+  }
+
+  func setCircleHistoryPolicy(circleID: String, newMembersSeeHistory: Bool) async throws {
+    try changing(circleID, "history") { $0.newMembersSeeHistory = newMembersSeeHistory }
+  }
+
+  func replaceCircleKey(circleID: String, serverHighestKeyVersion: UInt64) async throws {
+    try changing(circleID, "replaceKey") { try $0.replaceKey(serverHighest: serverHighestKeyVersion) }
+  }
+
+  func recordCircleKeyVersion(circleID: String, recordJSON: String) async throws {
+    if let recordError { throw recordError }
+    try changing(circleID, "record") { try $0.record(recordJSON: recordJSON) }
+  }
+
+  func checkCircleKeyRecipient(did: String) async throws -> CircleRecipientCheck {
+    if let wrapError { throw wrapError }
+    return CircleRecipientCheck(canReceiveKey: exclusions[did] == nil, reason: exclusions[did])
+  }
+
   func wrapCircleKey(
-    circleID: String, keyVersion: UInt64, spaceURI: String, reason: String,
-    memberDIDs: [String], circleKey: Data, createdAt: Date
+    circleID: String, keyVersion: UInt64?, spaceURI: String, reason: String,
+    serverMemberDIDs: [String], serverHighestKeyVersion: UInt64, circleKey: Data, createdAt: Date
   ) async throws -> CircleKeyWrapOutcome {
     if let wrapError { throw wrapError }
-    if failingVersions.contains(keyVersion) { throw CircleError.upstreamUnavailable }
-    wraps.append(WrapCall(keyVersion: keyVersion, reason: reason, memberDIDs: memberDIDs, createdAt: createdAt))
-    let excluded = memberDIDs.compactMap { did in exclusions[did].map { (did: did, reason: $0) } }
+    var list = list(circleID)
+    let plan = try list.wrap(
+      version: keyVersion, serverMembers: serverMemberDIDs, serverHighest: serverHighestKeyVersion)
+    if failingVersions.contains(plan.version) { throw CircleError.upstreamUnavailable }
+    lists[circleID] = list
+    wraps.append(
+      WrapCall(keyVersion: plan.version, reason: reason, memberDIDs: plan.recipients, createdAt: createdAt))
+    let excluded = plan.recipients.compactMap { did in exclusions[did].map { (did: did, reason: $0) } }
     let json = Self.recordJSON(
-      circleID: circleID, keyVersion: keyVersion, reason: reason, createdAt: createdAt, head: ownerHead
+      circleID: circleID, keyVersion: plan.version, reason: reason, createdAt: createdAt, head: ownerHead
     )
-    return CircleKeyWrapOutcome(recordJSON: json, rkey: KeyFixtures.rkey(keyVersion), excluded: excluded)
+    return CircleKeyWrapOutcome(
+      recordJSON: json, rkey: KeyFixtures.rkey(plan.version), keyVersion: plan.version, createsVersion: plan.creates,
+      recipients: plan.recipients.filter { exclusions[$0] == nil }, excluded: excluded)
   }
 
   func openCircleKey(recordJSON: String, spaceURI: String, ownerDID: String) async throws -> OpenedCircleKey? {
@@ -246,7 +355,11 @@ actor KeyRecordingCircleTransport: CircleTransport {
   }
 
   // Encrypted-Circle surface
+  var getKeysError: (any Error)?
+  func setGetKeysError(_ value: (any Error)?) { getKeysError = value }
+
   func getKeys(space: SpaceRef, sinceVersion: Int?) async throws -> CircleKeysResponse {
+    if let getKeysError { throw getKeysError }
     getKeysSince.append(sinceVersion)
     if let rawResponseBody { return try CircleKeysResponse(responseBody: rawResponseBody) }
     var entries = keyEntries.filter { $0.keyVersion > (sinceVersion ?? 0) }.sorted { $0.keyVersion < $1.keyVersion }
@@ -257,6 +370,7 @@ actor KeyRecordingCircleTransport: CircleTransport {
   }
 
   func putKeyRecord(space: SpaceRef, rkey: String, recordJSON: String) async throws -> ATProtocolURI {
+    if let putKeyRecordError { throw putKeyRecordError }
     events.append("putKeyRecord:\(rkey)")
     puts.append(PutCall(rkey: rkey, recordJSON: recordJSON))
     let uri = try ATProtocolURI(uriString: "at://did:plc:alice/blue.catbird.circle.key/\(rkey)")
@@ -271,6 +385,17 @@ actor KeyRecordingCircleTransport: CircleTransport {
     rawRecords[version] = rawReadBackOverride[version] ?? (readBackOverride[version] == nil ? served : nil)
     return uri
   }
+
+  func getKeyRecord(space: SpaceRef, rkey: String) async throws -> CircleStoredKeyRecord? {
+    if let getKeyRecordError { throw getKeyRecordError }
+    guard let version = Int(rkey), let entry = keyEntries.first(where: { $0.keyVersion == version }) else { return nil }
+    let encoded = String(bytes: try JSONEncoder().encode(entry.record), encoding: .utf8) ?? ""
+    return CircleStoredKeyRecord(recordJSON: rawRecords[version] ?? encoded, cid: "\(entry.cid)")
+  }
+  var getKeyRecordError: (any Error)?
+  func setGetKeyRecordError(_ value: (any Error)?) { getKeyRecordError = value }
+  var putKeyRecordError: (any Error)?
+  func setPutKeyRecordError(_ value: (any Error)?) { putKeyRecordError = value }
 
   func createEncryptedSpace(skey: String, circleId: String, name: String) async throws -> CircleSummary {
     events.append("createEncryptedSpace")
@@ -317,7 +442,7 @@ actor KeyRecordingCircleTransport: CircleTransport {
 
 // MARK: - Harness
 
-private struct Harness {
+struct CircleKeyHarness {
   let crypto = ScriptedCircleCrypto()
   let keychain = InMemoryCircleKeychain()
   let transport = KeyRecordingCircleTransport()
@@ -327,6 +452,20 @@ private struct Harness {
   init() {
     store = CircleKeyStore(accountDID: KeyFixtures.owner.didString(), keychain: keychain)
     manager = CircleKeyManager(crypto: crypto, store: store, transport: transport, ownerDID: KeyFixtures.owner)
+  }
+
+  static let circleID = KeyFixtures.circle.circleId.description
+
+  /// `dids` are approved, and listed by the server.
+  func setMembers(_ dids: [DID]) async {
+    await crypto.setMembers(Self.circleID, dids.map { $0.didString() })
+    await transport.setRoster(dids)
+  }
+
+  func edit(_ change: @Sendable (inout CircleRosterModel) -> Void) async { await crypto.edit(Self.circleID, change) }
+
+  func entry(_ did: DID) async -> CircleRosterModel.Entry? {
+    await crypto.list(Self.circleID).entries[did.didString()]
   }
 
   /// Seeds versions 1...n locally (as if written by this device earlier).
@@ -343,6 +482,7 @@ private struct Harness {
       try await store.setSenderEpochHead(spaceURI: KeyFixtures.space, keyVersion: version, head: head)
     }
     try await store.setLastRewrapAt(spaceURI: KeyFixtures.space, date: lastRewrapAt)
+    await crypto.setCurrentVersion(Self.circleID, versions.upperBound)
   }
 }
 
@@ -365,7 +505,7 @@ private func makeKeyEntry(version: Int, reason: String = "created", createdAt: D
 @Suite("CircleKeyManager")
 struct CircleKeyManagerTests {
   @Test func createWritesKeyBeforeMembers() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     let service = CircleService(transport: h.transport, keyManager: h.manager)
 
     _ = try await service.createSpace(
@@ -386,9 +526,9 @@ struct CircleKeyManagerTests {
   }
 
   @Test func removeRotatesBeforeACL() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob, KeyFixtures.carol])
+    await h.setMembers([KeyFixtures.bob, KeyFixtures.carol])
     let service = CircleService(transport: h.transport, keyManager: h.manager)
 
     try await service.removeMember(circle: KeyFixtures.circle, did: KeyFixtures.bob)
@@ -404,17 +544,16 @@ struct CircleKeyManagerTests {
   }
 
   @Test func removeACLFailureIsQueuedAndRetriedWithoutSecondRotation() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob, KeyFixtures.carol])
+    await h.setMembers([KeyFixtures.bob, KeyFixtures.carol])
     await h.transport.setRemoveMemberError(CircleError.upstreamUnavailable)
     let service = CircleService(transport: h.transport, keyManager: h.manager)
 
     await #expect(throws: CircleError.upstreamUnavailable) {
       try await service.removeMember(circle: KeyFixtures.circle, did: KeyFixtures.bob)
     }
-    let pending = try await h.store.pendingRewraps(spaceURI: KeyFixtures.space)
-    #expect(pending.contains { $0.did == "__acl__:did:plc:bob" && $0.reason == "aclRemovePending:rotated" })
+    #expect(await h.entry(KeyFixtures.bob)?.settled == false)
     #expect(try await h.store.latestVersion(spaceURI: KeyFixtures.space) == 2)
 
     await h.transport.setRemoveMemberError(nil)
@@ -426,13 +565,11 @@ struct CircleKeyManagerTests {
   }
 
   @Test func addWithHistoryRewritesExistingVersions() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...3)
-    await h.transport.setRoster([KeyFixtures.bob, KeyFixtures.dave])
+    await h.setMembers([KeyFixtures.bob])
 
-    try await h.manager.rewrapForAddedMember(
-      circle: KeyFixtures.circle, historyVisible: true
-    )
+    try await h.manager.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave)
 
     let puts = await h.transport.puts
     #expect(puts.map(\.rkey) == ["000003", "000002", "000001"])
@@ -443,26 +580,23 @@ struct CircleKeyManagerTests {
   }
 
   @Test func addWithHistorySkipsVersionsOlderThanMaxAge() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1, createdAt: Date().addingTimeInterval(-CircleConfiguration.maxRewrapAge - 86_400))
     try await h.seed(versions: 2...2)
-    await h.transport.setRoster([KeyFixtures.bob])
+    await h.setMembers([KeyFixtures.bob])
 
-    try await h.manager.rewrapForAddedMember(
-      circle: KeyFixtures.circle, historyVisible: true
-    )
+    try await h.manager.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave)
 
     #expect(await h.transport.puts.map(\.rkey) == ["000002"])
   }
 
   @Test func addWithoutHistoryRotates() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob, KeyFixtures.dave])
+    await h.setMembers([KeyFixtures.bob])
+    await h.edit { $0.newMembersSeeHistory = false }
 
-    try await h.manager.rewrapForAddedMember(
-      circle: KeyFixtures.circle, historyVisible: false
-    )
+    try await h.manager.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave)
 
     #expect(await h.transport.puts.map(\.rkey) == ["000002"])
     #expect(await h.transport.putReasons() == ["memberAdded"])
@@ -473,7 +607,7 @@ struct CircleKeyManagerTests {
   /// reaches `openCircleKey` as the exact bytes the AppView served, unknown
   /// fields and spacing included.
   @Test func keyRecordPassedToFFIIsRawServerJSON() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     let head = Data(repeating: 0xA1, count: 32).base64EncodedString()
     let record = """
       { "createdAt":"2026-11-07T12:00:00.000Z", "$type":"blue.catbird.circle.key", "circleId":"3l7familycirc",\
@@ -500,7 +634,7 @@ struct CircleKeyManagerTests {
   }
 
   @Test func refreshKeysStoresOpenedVersions() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     let entries = try (1...3).map { version -> BlueCatbirdCircleGetKeys.KeyEntry in
       let json = ScriptedCircleCrypto.recordJSON(
         circleID: "3l7familycirc", keyVersion: UInt64(version), reason: "created",
@@ -529,14 +663,12 @@ struct CircleKeyManagerTests {
   }
 
   @Test func excludedMembersBecomePendingRewrap() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob, KeyFixtures.carol])
+    await h.setMembers([KeyFixtures.bob, KeyFixtures.carol])
     await h.crypto.setExclusions([KeyFixtures.bob.didString(): "directory unreachable"])
 
-    _ = try await h.manager.rotate(
-      circle: KeyFixtures.circle, reason: "manualRotation"
-    )
+    try await h.manager.rotate(circle: KeyFixtures.circle)
 
     #expect(await h.transport.puts.map(\.rkey) == ["000002"])
     let pending = try await h.store.pendingRewraps(spaceURI: KeyFixtures.space)
@@ -552,9 +684,9 @@ struct CircleKeyManagerTests {
   }
 
   @Test func reconcileRewrapsCurrentVersionOnOwnerEpochChange() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...2, head: Data(repeating: 0xA1, count: 32))
-    await h.transport.setRoster([KeyFixtures.bob])
+    await h.setMembers([KeyFixtures.bob])
 
     // Same owner head: nothing is written.
     try await h.manager.reconcileEpochs(circle: KeyFixtures.circle)
@@ -574,9 +706,9 @@ struct CircleKeyManagerTests {
   }
 
   @Test func reconcileRewrapsOnMemberEpochChange() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob, KeyFixtures.carol])
+    await h.setMembers([KeyFixtures.bob, KeyFixtures.carol])
     // An earlier wrap could not reach bob's current epoch.
     try await h.store.setPendingRewrap(
       spaceURI: KeyFixtures.space, did: KeyFixtures.bob.didString(), reason: "epoch chain changed since last wrap"
@@ -592,9 +724,9 @@ struct CircleKeyManagerTests {
   // MARK: Review fix round 1
 
   @Test func pendingACLMemberIsNeverWrappedAgain() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob, KeyFixtures.carol])
+    await h.setMembers([KeyFixtures.bob, KeyFixtures.carol])
     await h.transport.setRemoveMemberError(CircleError.upstreamUnavailable)
     let service = CircleService(transport: h.transport, keyManager: h.manager)
     await #expect(throws: CircleError.upstreamUnavailable) {
@@ -602,10 +734,8 @@ struct CircleKeyManagerTests {
     }
 
     // bob is still on the ACL roster; neither a history add nor a rotation may wrap him.
-    try await service.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave, historyVisible: true)
-    _ = try await h.manager.rotate(
-      circle: KeyFixtures.circle, reason: "manualRotation"
-    )
+    try await service.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave)
+    try await h.manager.rotate(circle: KeyFixtures.circle)
     try await h.manager.reconcileEpochs(circle: KeyFixtures.circle)
 
     let wraps = await h.crypto.wraps
@@ -615,12 +745,13 @@ struct CircleKeyManagerTests {
   }
 
   @Test func hiddenHistoryAddRotatesBeforeACL() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob])
+    await h.setMembers([KeyFixtures.bob])
+    await h.edit { $0.newMembersSeeHistory = false }
     let service = CircleService(transport: h.transport, keyManager: h.manager)
 
-    try await service.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave, historyVisible: false)
+    try await service.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave)
 
     let events = await h.transport.events
     let put = try #require(events.firstIndex(of: "putKeyRecord:000002"))
@@ -634,20 +765,19 @@ struct CircleKeyManagerTests {
   }
 
   @Test func failedHiddenAddNeverWrapsOldVersionToNewcomer() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob])
+    await h.setMembers([KeyFixtures.bob])
+    await h.edit { $0.newMembersSeeHistory = false }
     await h.transport.setAddMemberError(CircleError.upstreamUnavailable)
     let service = CircleService(transport: h.transport, keyManager: h.manager)
 
     await #expect(throws: CircleError.upstreamUnavailable) {
-      try await service.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave, historyVisible: false)
+      try await service.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave)
     }
-    let pending = try await h.store.pendingRewraps(spaceURI: KeyFixtures.space)
-    #expect(pending.map(\.did) == ["__aclAdd__:did:plc:dave"])
-    #expect(pending.first?.reason == "aclAddPending")
+    #expect(await h.entry(KeyFixtures.dave)?.settled == false)
 
-    // The retry grants only; it never re-wraps anything to the newcomer.
+    // The retry grants them; no older version is ever wrapped to them.
     await h.transport.setAddMemberError(nil)
     try await h.manager.retryPendingRewraps(circle: KeyFixtures.circle)
     // A weekly reconcile of the current version keeps the newcomer in v2.
@@ -665,13 +795,15 @@ struct CircleKeyManagerTests {
   }
 
   @Test func addWithHistoryIncludesRemoteVersions() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...4)
     await h.transport.setKeyEntries([try makeKeyEntry(version: 5, reason: "manualRotation")])
     await h.crypto.setOpenable([5: Data(repeating: 0x55, count: 32)])
+    // The device that wrote version 5 recorded it.
+    await h.crypto.setCurrentVersion(CircleKeyHarness.circleID, 5)
     let service = CircleService(transport: h.transport, keyManager: h.manager)
 
-    try await service.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave, historyVisible: true)
+    try await service.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave)
 
     #expect(await h.transport.getKeysSince.first == 4)
     #expect(await h.transport.puts.map(\.rkey) == ["000005", "000004", "000003", "000002", "000001"])
@@ -682,9 +814,9 @@ struct CircleKeyManagerTests {
   }
 
   @Test func interleavedRemovesExcludeBothMembers() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob, KeyFixtures.carol, KeyFixtures.dave])
+    await h.setMembers([KeyFixtures.bob, KeyFixtures.carol, KeyFixtures.dave])
     let service = CircleService(transport: h.transport, keyManager: h.manager)
 
     async let first: Void = service.removeMember(circle: KeyFixtures.circle, did: KeyFixtures.bob)
@@ -698,21 +830,21 @@ struct CircleKeyManagerTests {
   }
 
   @Test func putThenReadBackMismatchDoesNotStoreLocalKey() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob])
+    await h.setMembers([KeyFixtures.bob])
     let foreign = try makeKeyEntry(version: 2, reason: "manualRotation").record
     await h.transport.setReadBackOverride(version: 2, record: foreign)
 
     await #expect(throws: CircleError.keyVersionConflict) {
-      _ = try await h.manager.rotate(circle: KeyFixtures.circle, reason: "memberRemoved")
+      try await h.manager.rotate(circle: KeyFixtures.circle)
     }
     #expect(try await h.store.latestVersion(spaceURI: KeyFixtures.space) == 1)
     #expect(try await h.store.key(spaceURI: KeyFixtures.space, keyVersion: 2) == nil)
   }
 
   @Test func refreshAdoptsRemoteKeyWhenRecordCIDChanged() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
     try await h.store.setRecordCID(spaceURI: KeyFixtures.space, keyVersion: 1, cid: "bafy-mine")
     await h.transport.setKeyEntries([try makeKeyEntry(version: 1, reason: "created")])
@@ -724,9 +856,9 @@ struct CircleKeyManagerTests {
   }
 
   @Test func reconcileRewrapsCurrentWeekly() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...2, lastRewrapAt: Date().addingTimeInterval(-8 * 24 * 3600))
-    await h.transport.setRoster([KeyFixtures.bob, KeyFixtures.carol])
+    await h.setMembers([KeyFixtures.bob, KeyFixtures.carol])
 
     try await h.manager.reconcileEpochs(circle: KeyFixtures.circle)
 
@@ -741,9 +873,9 @@ struct CircleKeyManagerTests {
   // MARK: Review fix round 2
 
   @Test func reconcileAfterCompletedRemovalExcludesRemovedMember() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob, KeyFixtures.carol])
+    await h.setMembers([KeyFixtures.bob, KeyFixtures.carol])
     let service = CircleService(transport: h.transport, keyManager: h.manager)
 
     try await service.removeMember(circle: KeyFixtures.circle, did: KeyFixtures.bob)
@@ -759,9 +891,9 @@ struct CircleKeyManagerTests {
   }
 
   @Test func killBetweenRotationAndACLStillExcludesMember() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob, KeyFixtures.carol])
+    await h.setMembers([KeyFixtures.bob, KeyFixtures.carol])
     await h.transport.setRemoveMemberError(CircleError.upstreamUnavailable)
     await #expect(throws: CircleError.upstreamUnavailable) {
       try await h.manager.removeMember(circle: KeyFixtures.circle, did: KeyFixtures.bob)
@@ -784,11 +916,11 @@ struct CircleKeyManagerTests {
   }
 
   @Test func unrotatedPendingRemovalRotatesBeforeACLOnRetry() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob, KeyFixtures.carol])
-    // A crash right after the entry was recorded, before the rotation landed.
-    try await h.store.setPendingRewrap(spaceURI: KeyFixtures.space, did: "__acl__:did:plc:bob", reason: "aclRemovePending")
+    await h.setMembers([KeyFixtures.bob, KeyFixtures.carol])
+    // A crash right after the decision was stored, before anything was sent.
+    _ = try await h.crypto.removeCircleMember(circleID: CircleKeyHarness.circleID, did: KeyFixtures.bob.didString())
 
     try await h.manager.retryPendingRewraps(circle: KeyFixtures.circle)
 
@@ -801,15 +933,17 @@ struct CircleKeyManagerTests {
   }
 
   @Test func hiddenAddNewcomerNeverReceivesOlderVersionsViaLaterVisibleAdd() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     let erin = try DID(didString: "did:plc:erin")
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob])
+    await h.setMembers([KeyFixtures.bob])
+    await h.edit { $0.newMembersSeeHistory = false }
     let service = CircleService(transport: h.transport, keyManager: h.manager)
 
-    try await service.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave, historyVisible: false)
-    #expect(try await h.store.joinedAtVersion(spaceURI: KeyFixtures.space, did: KeyFixtures.dave.didString()) == 2)
-    try await service.addMember(circle: KeyFixtures.circle, did: erin, historyVisible: true)
+    try await service.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave)
+    #expect(await h.entry(KeyFixtures.dave)?.historyFrom == 2)
+    await h.edit { $0.newMembersSeeHistory = true }
+    try await service.addMember(circle: KeyFixtures.circle, did: erin)
 
     let wraps = await h.crypto.wraps
     let v1 = wraps.filter { $0.keyVersion == 1 }
@@ -822,9 +956,9 @@ struct CircleKeyManagerTests {
   }
 
   @Test func historyRetryKeepsPendingUntilAllVersionsSucceed() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...3)
-    await h.transport.setRoster([KeyFixtures.bob])
+    await h.setMembers([KeyFixtures.bob])
     try await h.store.setPendingRewrap(
       spaceURI: KeyFixtures.space, did: KeyFixtures.bob.didString(), reason: "historyRewrapPending: rewrap failed"
     )
@@ -841,114 +975,6 @@ struct CircleKeyManagerTests {
     #expect(await h.transport.puts.map(\.rkey).suffix(3) == ["000003", "000002", "000001"])
   }
 
-  // MARK: Spaces alpha rekey
-
-  private static let alphaSpace = "at://did:plc:alice/space/blue.catbird.circle.encrypted/3enc"
-
-  /// Writes versions 1...n under the alpha account form, as a Spaces alpha
-  /// build left them. `h.store` moves them on its first read.
-  private func seedAlpha(_ h: Harness, versions: ClosedRange<UInt64>, space: String = alphaSpace) async throws {
-    let alpha = CircleKeyStore(accountDID: KeyFixtures.owner.didString(), keychain: h.keychain)
-    for version in versions {
-      try await alpha.store(
-        spaceURI: space, keyVersion: version, circleKey: Data(repeating: UInt8(version), count: 32),
-        createdAt: Date(), reason: version == 1 ? "created" : "manualRotation"
-      )
-    }
-  }
-
-  @Test func alphaCircleOwnerRekeysOnceToTheRoster() async throws {
-    let h = Harness()
-    try await seedAlpha(h, versions: 1...2)
-    await h.transport.setRoster([KeyFixtures.bob, KeyFixtures.carol])
-
-    #expect(try await h.manager.rekeyAlphaCircleIfNeeded(circle: KeyFixtures.circle))
-
-    #expect(await h.transport.puts.map(\.rkey) == ["000003"])
-    #expect(await h.transport.putReasons() == ["manualRotation"])
-    #expect(Set(await h.crypto.wraps.first?.memberDIDs ?? []) == [KeyFixtures.bob.didString(), KeyFixtures.carol.didString()])
-    #expect(try await h.store.latestVersion(spaceURI: KeyFixtures.space) == 3)
-    // The alpha versions stay readable on this device.
-    #expect(try await h.store.key(spaceURI: KeyFixtures.space, keyVersion: 2) == Data(repeating: 2, count: 32))
-    #expect(try await h.store.alphaRekeyAfterVersion(spaceURI: KeyFixtures.space) == nil)
-
-    #expect(try await !h.manager.rekeyAlphaCircleIfNeeded(circle: KeyFixtures.circle))
-    #expect(await h.transport.puts.count == 1)
-  }
-
-  @Test func circleWithoutAlphaItemIsNotRekeyed() async throws {
-    let h = Harness()
-    try await h.seed(versions: 1...2)
-
-    #expect(try await !h.manager.rekeyAlphaCircleIfNeeded(circle: KeyFixtures.circle))
-
-    #expect(await h.transport.getKeysSince.isEmpty)
-    #expect(await h.transport.puts.isEmpty)
-  }
-
-  @Test func alphaCircleAlreadyRekeyedByAnotherOwnerDeviceIsLeftAlone() async throws {
-    let h = Harness()
-    try await seedAlpha(h, versions: 1...2)
-    await h.transport.setKeyEntries([try makeKeyEntry(version: 3, reason: "manualRotation")])
-    await h.crypto.setOpenable([3: Data(repeating: 0x33, count: 32)])
-
-    #expect(try await !h.manager.rekeyAlphaCircleIfNeeded(circle: KeyFixtures.circle))
-
-    #expect(await h.transport.puts.isEmpty)
-    #expect(try await h.store.latestVersion(spaceURI: KeyFixtures.space) == 3)
-    #expect(try await h.store.alphaRekeyAfterVersion(spaceURI: KeyFixtures.space) == nil)
-  }
-
-  @Test func memberDeviceNeverRekeysAnAlphaCircle() async throws {
-    let h = Harness()
-    let bobsSpace = try SpaceRef(uriString: "at:space/did:plc:bob/blue.catbird.circle.encrypted/3enc")
-    let bobsCircle = BlueCatbirdCircleDefs.CircleSummary(
-      uri: bobsSpace, circleId: try TID(tidString: "3l7familycirc"), name: "Bob's",
-      owner: KeyFixtures.bob, memberCount: 2, muted: nil
-    )
-    try await seedAlpha(h, versions: 1...1, space: "at://did:plc:bob/space/blue.catbird.circle.encrypted/3enc")
-
-    #expect(try await !h.manager.rekeyAlphaCircleIfNeeded(circle: bobsCircle))
-
-    #expect(await h.transport.puts.isEmpty)
-    #expect(try await h.store.alphaRekeyAfterVersion(spaceURI: bobsSpace.uriString()) == nil)
-    #expect(try await h.store.key(spaceURI: bobsSpace.uriString(), keyVersion: 1) == Data(repeating: 1, count: 32))
-  }
-
-  @Test func failedAlphaRekeyIsRetried() async throws {
-    let h = Harness()
-    try await seedAlpha(h, versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob])
-    await h.crypto.setFailingVersions([2])
-
-    await #expect(throws: (any Error).self) {
-      try await h.manager.rekeyAlphaCircleIfNeeded(circle: KeyFixtures.circle)
-    }
-    #expect(try await h.store.alphaRekeyAfterVersion(spaceURI: KeyFixtures.space) == 1)
-
-    await h.crypto.setFailingVersions([])
-    #expect(try await h.manager.rekeyAlphaCircleIfNeeded(circle: KeyFixtures.circle))
-    #expect(await h.transport.puts.map(\.rkey) == ["000002"])
-  }
-
-  @Test func postingNeverUsesAnAlphaKeyWhileItsRekeyIsOwed() async throws {
-    let h = Harness()
-    try await seedAlpha(h, versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob])
-    await h.crypto.setFailingVersions([2])
-
-    // The rekey fails, so the post fails rather than going out under version 1.
-    await #expect(throws: (any Error).self) {
-      try await h.manager.keyForPosting(circle: KeyFixtures.circle)
-    }
-    #expect(await h.transport.puts.isEmpty)
-
-    // Once the rekey goes through, posting uses the new version.
-    await h.crypto.setFailingVersions([])
-    let key = try await h.manager.keyForPosting(circle: KeyFixtures.circle)
-    #expect(key.version == 2)
-    #expect(try await h.store.alphaRekeyAfterVersion(spaceURI: KeyFixtures.space) == nil)
-  }
 }
 
 // MARK: - CircleKeyStore
@@ -1000,15 +1026,6 @@ struct CircleKeyStoreTests {
     #expect(try await store.pendingRewraps(spaceURI: space).map(\.did) == ["__acl__:did:plc:carol"])
   }
 
-  @Test func joinedAtVersionRoundTrip() async throws {
-    let store = CircleKeyStore(accountDID: "did:plc:alice", keychain: InMemoryCircleKeychain())
-    #expect(try await store.joinedAtVersion(spaceURI: space, did: "did:plc:dave") == 0)
-    try await store.setJoinedAtVersion(spaceURI: space, did: "did:plc:dave", version: 4)
-    #expect(try await store.joinedAtVersion(spaceURI: space, did: "did:plc:dave") == 4)
-    try await store.setJoinedAtVersion(spaceURI: space, did: "did:plc:dave", version: 0)
-    #expect(try await store.joinedAtVersions(spaceURI: space).isEmpty)
-  }
-
   @Test func alphaFormKeychainItemMovesToCurrentAccount() async throws {
     let keychain = InMemoryCircleKeychain()
     let legacySpace = "at://did:plc:alice/space/blue.catbird.circle.encrypted/3enc"
@@ -1030,7 +1047,6 @@ struct CircleKeyStoreTests {
     let alpha = CircleKeyStore(accountDID: "did:plc:alice", keychain: keychain)
     try await alpha.store(spaceURI: legacySpace, keyVersion: 1, circleKey: oldKey, createdAt: Date(), reason: "created")
     try await alpha.setPendingRewrap(spaceURI: legacySpace, did: "__acl__:did:plc:carol", reason: "aclRemovePending")
-    try await alpha.setJoinedAtVersion(spaceURI: legacySpace, did: "did:plc:dave", version: 1)
 
     let flaky = FailingCircleKeychain(keychain)
     flaky.failAccounts = true
@@ -1047,7 +1063,6 @@ struct CircleKeyStoreTests {
     #expect(try await store.allVersions(spaceURI: space) == [1, 2])
     #expect(try await store.key(spaceURI: space, keyVersion: 1) == oldKey)
     #expect(try await store.pendingRewraps(spaceURI: space).map(\.did) == ["__acl__:did:plc:carol"])
-    #expect(try await store.joinedAtVersion(spaceURI: space, did: "did:plc:dave") == 1)
     #expect(try keychain.accounts(service: CircleKeyStore.keychainService) == ["did:plc:alice|\(space)"])
   }
 
@@ -1064,12 +1079,8 @@ struct CircleKeyStoreTests {
     try await seeding.store(spaceURI: legacySpace, keyVersion: 1, circleKey: legacyKey, createdAt: Date(), reason: "created")
     try await seeding.store(spaceURI: legacySpace, keyVersion: 2, circleKey: legacyConflictKey, createdAt: Date(), reason: "created")
     try await seeding.setPendingRewrap(spaceURI: legacySpace, did: "did:plc:bob", reason: "directory unreachable")
-    try await seeding.setJoinedAtVersion(spaceURI: legacySpace, did: "did:plc:carol", version: 3)
-    try await seeding.setJoinedAtVersion(spaceURI: legacySpace, did: "did:plc:dave", version: 1)
     try await seeding.store(spaceURI: space, keyVersion: 2, circleKey: currentKey, createdAt: Date(), reason: "manualRotation")
     try await seeding.setPendingRewrap(spaceURI: space, did: "__acl__:did:plc:erin", reason: "aclRemovePending")
-    try await seeding.setJoinedAtVersion(spaceURI: space, did: "did:plc:carol", version: 2)
-    try await seeding.setJoinedAtVersion(spaceURI: space, did: "did:plc:dave", version: 4)
 
     // A failed merged write keeps the alpha item.
     let flaky = FailingCircleKeychain(keychain)
@@ -1083,31 +1094,7 @@ struct CircleKeyStoreTests {
     #expect(try await store.key(spaceURI: space, keyVersion: 1) == legacyKey)
     #expect(try await store.key(spaceURI: space, keyVersion: 2) == currentKey)
     #expect(try await store.pendingRewraps(spaceURI: space).map(\.did) == ["__acl__:did:plc:erin", "did:plc:bob"])
-    #expect(try await store.joinedAtVersions(spaceURI: space) == ["did:plc:carol": 3, "did:plc:dave": 4])
     #expect(try keychain.accounts(service: CircleKeyStore.keychainService) == ["did:plc:alice|\(space)"])
-  }
-
-  @Test func movedAlphaItemOwesOneRekeyPastItsNewestVersion() async throws {
-    let keychain = InMemoryCircleKeychain()
-    let legacySpace = "at://did:plc:alice/space/blue.catbird.circle.encrypted/3enc"
-    let alpha = CircleKeyStore(accountDID: "did:plc:alice", keychain: keychain)
-    for version in UInt64(1)...3 {
-      try await alpha.store(
-        spaceURI: legacySpace, keyVersion: version, circleKey: Data(repeating: UInt8(version), count: 32),
-        createdAt: Date(), reason: "created"
-      )
-    }
-
-    let store = CircleKeyStore(accountDID: "did:plc:alice", keychain: keychain)
-    #expect(try await store.alphaRekeyAfterVersion(spaceURI: space) == 3)
-    try await store.clearAlphaRekey(spaceURI: space)
-    #expect(try await store.alphaRekeyAfterVersion(spaceURI: space) == nil)
-    #expect(try await store.allVersions(spaceURI: space) == [1, 2, 3])
-
-    // An item first written in the current form owes nothing.
-    let fresh = "at:space/did:plc:alice/blue.catbird.circle.encrypted/3new"
-    try await store.store(spaceURI: fresh, keyVersion: 1, circleKey: Data(repeating: 9, count: 32), createdAt: Date(), reason: "created")
-    #expect(try await store.alphaRekeyAfterVersion(spaceURI: fresh) == nil)
   }
 
   @Test func legacySpaceURIConversion() {
@@ -1152,7 +1139,7 @@ struct CircleKeyStoreTests {
 
 // MARK: - Fix wave 1 (C1 read-back, C2, C3, I1, I2)
 
-private extension KeyFixtures {
+extension KeyFixtures {
   /// The real owner's Space, but the AppView claims `bob` owns it.
   static let lyingOwnerCircle = BlueCatbirdCircleDefs.CircleSummary(
     uri: spaceURI, circleId: circle.circleId, name: "Close", owner: bob, memberCount: 2, muted: nil
@@ -1176,37 +1163,37 @@ private extension KeyFixtures {
 extension CircleKeyManagerTests {
   @Test("Read-back compares the served raw record to the written raw record, not typed re-encodings")
   func readBackComparesRawRecords() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob])
+    await h.setMembers([KeyFixtures.bob])
     // A field the typed decode drops: a typed comparison would call these equal.
     await h.transport.setReadBackMutation { json in String(json.dropLast()) + ",\"futureField\":1}" }
 
     await #expect(throws: CircleError.keyVersionConflict) {
-      _ = try await h.manager.rotate(circle: KeyFixtures.circle, reason: "manualRotation")
+      try await h.manager.rotate(circle: KeyFixtures.circle)
     }
     #expect(try await h.store.latestVersion(spaceURI: KeyFixtures.space) == 1)
   }
 
   @Test("Read-back accepts the same record in another serializer's key order")
   func readBackAcceptsReorderedKeys() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
-    await h.transport.setRoster([KeyFixtures.bob])
+    await h.setMembers([KeyFixtures.bob])
     await h.transport.setReadBackMutation { json in
       let object = try! JSONSerialization.jsonObject(with: Data(json.utf8))
       let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
       return String(decoding: data, as: UTF8.self)
     }
 
-    _ = try await h.manager.rotate(circle: KeyFixtures.circle, reason: "manualRotation")
+    try await h.manager.rotate(circle: KeyFixtures.circle)
 
     #expect(try await h.store.latestVersion(spaceURI: KeyFixtures.space) == 2)
   }
 
   @Test("A summary whose owner is not the Space authority is refused and nothing is opened or stored")
   func lyingOwnerIsRefused() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     await h.transport.setKeyEntries([try makeKeyEntry(version: 1)])
     await h.crypto.setOpenable([1: Data(repeating: 0x11, count: 32)])
 
@@ -1223,7 +1210,7 @@ extension CircleKeyManagerTests {
 
   @Test("A record relabelled with a newer version never replaces the held key")
   func relabelledRecordDoesNotOverwriteHeldKey() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...5)
     try await h.store.setRecordCID(spaceURI: KeyFixtures.space, keyVersion: 5, cid: "bafy-mine")
     // The AppView labels v3's genuine bytes as v5 with a made-up CID.
@@ -1239,7 +1226,7 @@ extension CircleKeyManagerTests {
 
   @Test("A relabelled record is not stored under the label's version on a device without it")
   func relabelledRecordIsNotStored() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...4)
     await h.transport.setKeyEntries([try makeKeyEntry(version: 5)])
     await h.transport.setRawRecord(version: 5, json: KeyFixtures.recordJSON(version: 3))
@@ -1253,7 +1240,7 @@ extension CircleKeyManagerTests {
 
   @Test("A record for another Circle is not stored")
   func foreignCircleRecordIsNotStored() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     await h.transport.setKeyEntries([try makeKeyEntry(version: 1)])
     await h.transport.setRawRecord(version: 1, json: KeyFixtures.recordJSON(version: 1, circleID: "3l7othercircl"))
     await h.crypto.setOpenable([1: Data(repeating: 0x11, count: 32)])
@@ -1265,7 +1252,7 @@ extension CircleKeyManagerTests {
 
   @Test("getKeys is paged until the server's latest version")
   func pagedGetKeysReachesLatest() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     await h.transport.setKeyEntries(try (1...5).map { try makeKeyEntry(version: $0) })
     await h.transport.setPaging(size: 2)
     await h.crypto.setOpenable(Dictionary(uniqueKeysWithValues: (1...5).map { (UInt64($0), Data(repeating: UInt8($0), count: 32)) }))
@@ -1274,13 +1261,15 @@ extension CircleKeyManagerTests {
 
     #expect(latest == 5)
     #expect(await h.transport.getKeysSince == [nil, 2, 4])
+    // The owner's list knows these versions: another device recorded them.
+    await h.crypto.setCurrentVersion(CircleKeyHarness.circleID, 5)
     let posting = try await h.manager.keyForPosting(circle: KeyFixtures.circle(latestKeyVersion: nil))
     #expect(posting.version == 5)
   }
 
   @Test("A page with skipped rows does not abort the sync")
   func skippedRowsDoNotAbortSync() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     await h.transport.setKeyEntries([try makeKeyEntry(version: 1), try makeKeyEntry(version: 3)])
     await h.transport.setPaging(size: nil, skipped: 1)
     await h.crypto.setOpenable([1: Data(repeating: 1, count: 32), 3: Data(repeating: 3, count: 32)])
@@ -1293,7 +1282,7 @@ extension CircleKeyManagerTests {
 
   @Test("One record that fails to open does not block later versions")
   func badRecordDoesNotBlockLaterVersions() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...1)
     await h.transport.setKeyEntries(try (1...3).map { try makeKeyEntry(version: $0) })
     await h.crypto.setThrowingOpens([2])
@@ -1307,7 +1296,7 @@ extension CircleKeyManagerTests {
 
   @Test("D13: posting refreshes keys before every post; a summary naming the held version is not trusted")
   func postingRefreshesKeysBeforeEveryPost() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     try await h.seed(versions: 1...3)
     await h.transport.setKeyEntries(try (1...4).map { try makeKeyEntry(version: $0) })
     await h.crypto.setOpenable([4: Data(repeating: 4, count: 32)])
@@ -1342,7 +1331,7 @@ struct CircleKeychainQueryTests {
 extension CircleKeyManagerTests {
   @Test("C3 via FFI: a key is stored under the version the FFI authenticated, never the record's own field")
   func authenticatedVersionFromFFIDecides() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     await h.transport.setKeyEntries([try makeKeyEntry(version: 2)])
     await h.crypto.setOpenable([2: Data(repeating: 0x22, count: 32)])
     // The record's fields and label say v2; the wrap's AAD authenticated v3.
@@ -1357,7 +1346,7 @@ extension CircleKeyManagerTests {
 
   @Test("C3 via FFI: a key whose authenticated Circle differs is not stored")
   func authenticatedCircleFromFFIDecides() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     await h.transport.setKeyEntries([try makeKeyEntry(version: 1)])
     await h.crypto.setOpenable([1: Data(repeating: 0x11, count: 32)])
     await h.crypto.setAuthenticatedIdentity([1: (circleID: "3l7othercircl", keyVersion: 1)])
@@ -1369,7 +1358,7 @@ extension CircleKeyManagerTests {
 
   @Test("The Rust owner/Space check (.untrusted) surfaces as ownerMismatch")
   func rustOwnerMismatchSurfacesAsOwnerMismatch() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     await h.transport.setKeyEntries([try makeKeyEntry(version: 1)])
     await h.crypto.setOpenErrors([1: .untrusted("owner is not the space authority")])
 
@@ -1384,7 +1373,7 @@ extension CircleKeyManagerTests {
 
   @Test("I3: an untrusted record is skipped (retryable), later versions still open")
   func untrustedRecordIsSkipped() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     await h.transport.setKeyEntries(try (1...2).map { try makeKeyEntry(version: $0) })
     await h.crypto.setOpenErrors([1: .untrusted("directory fork")])
     await h.crypto.setOpenable([2: Data(repeating: 2, count: 32)])
@@ -1397,7 +1386,7 @@ extension CircleKeyManagerTests {
 
   @Test("I3: a transient (.unavailable) open aborts the sync and stores nothing after it")
   func transientOpenAbortsSync() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     await h.transport.setKeyEntries(try (1...3).map { try makeKeyEntry(version: $0) })
     await h.crypto.setOpenErrors([2: .unavailable("directory unreachable")])
     await h.crypto.setOpenable([1: Data(repeating: 1, count: 32), 3: Data(repeating: 3, count: 32)])
@@ -1441,13 +1430,13 @@ extension CircleKeyManagerTests {
 
   @Test("A read-back whose value changed JSON type (1 → true) is a conflict")
   func readBackTypeChangeIsConflict() async throws {
-    let h = Harness()
+    let h = CircleKeyHarness()
     await h.transport.setReadBackMutation { json in
       json.replacingOccurrences(of: "\"keyVersion\":1", with: "\"keyVersion\":true")
     }
 
     await #expect(throws: CircleError.keyVersionConflict) {
-      _ = try await h.manager.createInitialKey(circle: KeyFixtures.circle, memberDIDs: [KeyFixtures.bob])
+      try await h.manager.createCircle(KeyFixtures.circle, members: [KeyFixtures.bob])
     }
     #expect(try await h.store.latestVersion(spaceURI: KeyFixtures.space) == nil)
   }

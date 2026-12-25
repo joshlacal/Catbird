@@ -167,7 +167,9 @@ runs:
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ runner.temp }}/SourcePackages
-        key: spm-v1-${{ inputs.dependency_mode }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', '.github/ci/ios-dependencies.json') || hashFiles(format('{0}/Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', inputs.working_directory), format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory)) }}
+        # The in-repo packages belong in the key: Package.resolved doesn't list them,
+        # so without them a new one restores a saved graph that lacks it as an exact hit.
+        key: spm-v1-${{ inputs.dependency_mode }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', '.github/ci/ios-dependencies.json', 'Packages/*/Package.swift') || hashFiles(format('{0}/Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', inputs.working_directory), format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory), format('{0}/Packages/*/Package.swift', inputs.working_directory)) }}
         restore-keys: |
           spm-v1-${{ inputs.dependency_mode }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-
 

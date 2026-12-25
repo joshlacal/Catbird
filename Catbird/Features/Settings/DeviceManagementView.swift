@@ -1349,6 +1349,8 @@ final class DeviceManagementViewModel {
                     logger.error("Could not save the device removal report: \(error.localizedDescription, privacy: .public)")
                 }
                 await refreshRecoveryMaterial()
+        // Circle keys the removed device may hold are replaced.
+        Task { await appState.resumeOwnedCircles() }
                 guard report.dsRevoked else {
                     throw NSError(domain: "DeviceManagement", code: 4, userInfo: [NSLocalizedDescriptionKey: Self.incompleteRevocationMessage])
                 }

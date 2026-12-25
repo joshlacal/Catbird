@@ -11,6 +11,8 @@ struct E2EConstants {
   static let bobDIDString = "did:plc:bobe2efixture"
   static let aliceDID = try! DID(didString: aliceDIDString)
   static let bobDID = try! DID(didString: bobDIDString)
+    static let carolDIDString = "did:plc:carole2efixture"
+    static let carolDID = #did("did:plc:carole2efixture")
 
   static let familyURI = #spaceRef("at:space/did:plc:alicee2efixture/blue.catbird.circle/family123")
   static let familyCircleId = #tid("3l7familycirc")
@@ -60,6 +62,18 @@ actor E2ECircleStore {
   private var postSeq: Int = 1
   private var circleSeq: Int = 1
   private var likeSeq: Int = 1
+    private var keyRecords: [String: String] = [:]
+
+    func keyRecord(space: SpaceRef, rkey: String) -> String? { keyRecords["\(space.uriString())/\(rkey)"] }
+
+    func setKeyRecord(space: SpaceRef, rkey: String, recordJSON: String) {
+      keyRecords["\(space.uriString())/\(rkey)"] = recordJSON
+    }
+
+    func applyMemberState(_ state: E2ECircleMemberState) {
+      let bob: [DID] = state == .missing ? [] : [E2EConstants.bobDID]
+      members[E2EConstants.closeFriendsURI] = Set(bob + state.extraServerMembers)
+    }
 
   init() {
     let family = BlueCatbirdCircleDefs.CircleSummary(
@@ -1008,8 +1022,19 @@ final class E2ECircleTransport: CircleTransport, @unchecked Sendable {
     guard E2EEncryptedCircleFixture.isEnabled else {
       throw CircleError.invalidParameter("Encrypted Circles are not supported by this transport.")
     }
-    return CircleKeysResponse(entries: [], latestKeyVersion: 0)
-  }
+      return CircleKeysResponse(entries: [], latestKeyVersion: E2ECircleMemberState.launched == .rekey ? 2 : 0)
+    }
+
+    func getKeyRecord(space: SpaceRef, rkey: String) async throws -> CircleStoredKeyRecord? {
+      await store.keyRecord(space: space, rkey: rkey).map { CircleStoredKeyRecord(recordJSON: $0, cid: nil) }
+    }
+
+    func putKeyRecord(space: SpaceRef, rkey: String, recordJSON: String) async throws -> ATProtocolURI {
+      await store.setKeyRecord(space: space, rkey: rkey, recordJSON: recordJSON)
+      return try ATProtocolURI(uriString: "at://\(accountDID.didString())/\(CircleConfiguration.keyCollection)/\(rkey)")
+    }
+
+    func applyMemberState(_ state: E2ECircleMemberState) async { await store.applyMemberState(state) }
 
   func getMetadata(space: SpaceRef) async throws -> BlueCatbirdCircleMetadata? {
     guard E2EEncryptedCircleFixture.isEnabled else {

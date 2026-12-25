@@ -401,7 +401,7 @@ final class InlineReplyComposerUITests: XCTestCase {
     let add = app.buttons["Attachments and Post Settings"]
     let thread = app.buttons["composer-add-thread-post"]
     guard bar.exists, keyboard.exists, add.exists, thread.exists else { return nil }
-    let chips = app.otherElements.matching(NSPredicate(format: "label == %@", "Language English"))
+    let chips = app.buttons.matching(NSPredicate(format: "label == %@", "Remove Language English"))
       .allElementsBoundByIndex.map { $0.frame }.filter { !$0.isEmpty && $0.intersects(window) }
     if window.height > window.width && chips.isEmpty { return nil }
     let footerFrames = chips + [add.frame, thread.frame]
@@ -646,7 +646,7 @@ final class InlineReplyComposerUITests: XCTestCase {
   /// Which accessibility frames the reading region needs, for a failure message.
   private func readingRegionInputs(_ app: XCUIApplication) -> String {
     let window = app.windows.firstMatch.frame
-    let chips = app.otherElements.matching(NSPredicate(format: "label == %@", "Language English"))
+    let chips = app.buttons.matching(NSPredicate(format: "label == %@", "Remove Language English"))
       .allElementsBoundByIndex.map { NSCoder.string(for: $0.frame) }
     let parts = [("navigation bar", app.navigationBars["Reply"]), ("keyboard", app.keyboards.firstMatch),
                  ("attachments button", app.buttons["Attachments and Post Settings"]),

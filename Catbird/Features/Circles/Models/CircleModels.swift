@@ -1,3 +1,4 @@
+import CatbirdMLSCore
 import Foundation
 import Petrel
 import PetrelCatbird
@@ -334,6 +335,12 @@ public enum CircleError: Error, LocalizedError, Equatable {
   /// This device's Circle key store could not be read (for example the
   /// Keychain before first unlock). Retryable; nothing was posted (I3).
   case keyStoreUnavailable
+  /// The owner has to confirm who is in this Circle first (new device,
+  /// restore, or no saved member list).
+  case memberListNeedsConfirmation
+  /// A device replaced this Circle's key and has not recorded it yet. Retried
+  /// later without asking the owner.
+  case keyChangeUnrecorded
 
   public static func == (lhs: CircleError, rhs: CircleError) -> Bool {
     switch (lhs, rhs) {
@@ -356,6 +363,8 @@ public enum CircleError: Error, LocalizedError, Equatable {
     case (.ownerMismatch, .ownerMismatch): return true
     case (.keysTemporarilyUnavailable, .keysTemporarilyUnavailable): return true
     case (.keyStoreUnavailable, .keyStoreUnavailable): return true
+    case (.memberListNeedsConfirmation, .memberListNeedsConfirmation): return true
+    case (.keyChangeUnrecorded, .keyChangeUnrecorded): return true
     default: return false
     }
   }
@@ -406,6 +415,16 @@ public enum CircleError: Error, LocalizedError, Equatable {
       return String(localized: "Waiting to reach this Circle's keys. Your draft was kept; try again in a moment.", comment: "Retryable error when Circle encryption keys cannot be fetched while offline or busy.")
     case .keyStoreUnavailable:
       return String(localized: "This Circle's keys are unavailable on this device right now. Your draft was kept.", comment: "Retryable error when the device keychain cannot be read.")
+    case .memberListNeedsConfirmation:
+      return String(
+        localized: "Confirm who's in this Circle before you post. Open the Circle's settings to check the list.",
+        comment: "Error when the owner has not confirmed a Circle's member list yet."
+      )
+    case .keyChangeUnrecorded:
+      return String(
+        localized: "Another of your devices is still updating this Circle's key. Try again in a few minutes.",
+        comment: "Retryable error when another device changed a Circle's key and has not finished recording it."
+      )
     }
   }
 
@@ -527,6 +546,9 @@ protocol CircleTransport: Sendable {
   func getKeys(space: SpaceRef, sinceVersion: Int?) async throws -> CircleKeysResponse
   /// Creates or replaces the owner's `blue.catbird.circle.key` record at `rkey`.
   func putKeyRecord(space: SpaceRef, rkey: String, recordJSON: String) async throws -> ATProtocolURI
+  /// The owner's own key record at `rkey` as its server holds it (exact JSON),
+  /// or nil when there is none.
+  func getKeyRecord(space: SpaceRef, rkey: String) async throws -> CircleStoredKeyRecord?
   /// Creates the author's sealed `blue.catbird.circle.post` record at the
   /// canonical `postURI` bound into the post's AAD: its rkey, and its author,
   /// which must be the repo being written (else `encryptionUnavailable`). The
@@ -542,10 +564,10 @@ protocol CircleTransport: Sendable {
     post: ATProtocolURI, circle: CircleSummary, reason: CircleReportReason, details: String?,
     disclosure: CircleReportDisclosure?
   ) async throws -> UUID
-  /// Creates a `blue.catbird.circle.encrypted` Space whose metadata carries the
-  /// owner's history policy and, for a migration (D17), `migratedFrom`.
+  /// Creates a `blue.catbird.circle.encrypted` Space whose metadata, for a
+  /// migration (D17), carries `migratedFrom`.
   func createEncryptedSpace(
-    skey: String, circleId: String, name: String, historyForNewMembers: Bool, migratedFrom: SpaceRef?
+    skey: String, circleId: String, name: String, migratedFrom: SpaceRef?
   ) async throws -> CircleSummary
   /// The owner's `blue.catbird.circle.metadata` record (rkey `self`) in
   /// `space`, or nil when the Space has none.
@@ -569,6 +591,10 @@ extension CircleTransport {
     throw CircleError.invalidParameter("Encrypted Circles are not supported by this transport.")
   }
 
+  func getKeyRecord(space: SpaceRef, rkey: String) async throws -> CircleStoredKeyRecord? {
+    throw CircleError.invalidParameter("Encrypted Circles are not supported by this transport.")
+  }
+
   func publishEncryptedPost(destination: CircleSummary, postURI: ATProtocolURI, recordJSON: String) async throws -> ATProtocolURI {
     throw CircleError.encryptionUnavailable
   }
@@ -587,12 +613,12 @@ extension CircleTransport {
     return try await report(post: post, circle: circle, reason: reason, details: details)
   }
 
-  /// The default policy with no migration is the plain encrypted create; any
-  /// other request is refused rather than silently dropping its metadata.
+  /// Without a migration this is the plain encrypted create; a migration is
+  /// refused rather than silently dropping its metadata.
   func createEncryptedSpace(
-    skey: String, circleId: String, name: String, historyForNewMembers: Bool, migratedFrom: SpaceRef?
+    skey: String, circleId: String, name: String, migratedFrom: SpaceRef?
   ) async throws -> CircleSummary {
-    guard historyForNewMembers, migratedFrom == nil else {
+    guard migratedFrom == nil else {
       throw CircleError.invalidParameter("Encrypted Circles are not supported by this transport.")
     }
     return try await createEncryptedSpace(skey: skey, circleId: circleId, name: name)
@@ -616,12 +642,24 @@ extension ATProtoError: CircleResponseError {
   fileprivate var circleErrorName: String { error.errorName }
 }
 
+/// What a crypto error says about the owner's member list, if anything.
+func memberListError(from error: any Error) -> CircleError? {
+  switch error as? CircleCryptoError {
+  case .needsConfirmation: return .memberListNeedsConfirmation
+  case .unrecordedKeyVersion: return .keyChangeUnrecorded
+  default: return nil
+  }
+}
+
 /// Maps a generated `BlueCatbirdCircle*` error (or gateway/network error) to a
 /// typed `CircleError`. Unknown or non-Circle errors are wrapped as a network
 /// error so the boundary stays `CircleError`-shaped.
 func circleError(from error: any Error) -> CircleError {
   if let circleError = error as? CircleError {
     return circleError
+  }
+  if let memberListError = memberListError(from: error) {
+    return memberListError
   }
 
   let name = (error as? any CircleResponseError)?.circleErrorName
@@ -656,6 +694,12 @@ public extension Notification.Name {
   /// Posted when a Circle post or reply is published.
   /// `userInfo` contains `accountDID` (String) and `spaceURI` (String).
   static let circlePostPublished = Notification.Name("CirclePostPublished")
+}
+
+/// One of the owner's key records, read back from their own server.
+struct CircleStoredKeyRecord: Equatable, Sendable {
+  let recordJSON: String
+  let cid: String?
 }
 
 /// A `blue.catbird.circle.getKeys` response: typed entries for Swift's own use,

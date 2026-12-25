@@ -535,12 +535,21 @@ private final class NotificationPersistenceFixture {
     return try encoder.encode(input)
   }
 
-  func waitUntil(_ condition: () -> Bool) async throws {
-    for _ in 0..<1_000 {
+  func waitUntil(
+    timeout: Duration = .seconds(10),
+    _ condition: () -> Bool
+  ) async throws {
+    for _ in 0..<16 {
       if condition() { return }
       await Task.yield()
     }
-    throw NotificationPersistenceError.didNotSuspend
+    let deadline = ContinuousClock.now + timeout
+    while !condition() {
+      guard ContinuousClock.now < deadline else {
+        throw NotificationPersistenceError.didNotSuspend
+      }
+      try await Task.sleep(for: .milliseconds(5))
+    }
   }
 
   static func samplePreferences() -> NotificationPreferences {
@@ -659,12 +668,18 @@ private final class NotificationSuspendedResponse<Value: Sendable> {
     }
   }
 
-  func waitUntilSuspended() async throws {
-    for _ in 0..<1_000 {
+  func waitUntilSuspended(timeout: Duration = .seconds(10)) async throws {
+    for _ in 0..<16 {
       if self.isSuspended { return }
       await Task.yield()
     }
-    throw NotificationPersistenceError.didNotSuspend
+    let deadline = ContinuousClock.now + timeout
+    while !self.isSuspended {
+      guard ContinuousClock.now < deadline else {
+        throw NotificationPersistenceError.didNotSuspend
+      }
+      try await Task.sleep(for: .milliseconds(5))
+    }
   }
 
   func resolve(_ result: Result<Value, any Error>) {
