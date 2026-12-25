@@ -87,7 +87,7 @@ public struct OnboardingSuggestedAccountsStep: View {
           .padding(.bottom, Space.sm)
         }
 
-        List {
+        SettingsList {
           SuggestedStarterPacksSection(interests: selectedInterests.compactMap(BlueskyInterests.normalizedID))
           Section {
             ForEach(suggestedActors, id: \.did) { actor in

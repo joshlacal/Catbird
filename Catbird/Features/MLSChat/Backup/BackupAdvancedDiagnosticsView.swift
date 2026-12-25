@@ -46,7 +46,7 @@ struct BackupAdvancedDiagnosticsView: View {
   }
 
   var body: some View {
-    Form {
+    SettingsForm {
       syncAndQueueSection
       conversationHistorySection
       pairingFallbackSection

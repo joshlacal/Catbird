@@ -112,6 +112,7 @@ private struct LogContentView: View {
   @Binding var showingLogDetail: LogEntry?
   @Binding var showingExportSheet: Bool
   @Binding var exportText: String
+  @Environment(\.catbirdTheme) private var theme
   
   var body: some View {
     VStack(spacing: 0) {
@@ -129,6 +130,7 @@ private struct LogContentView: View {
         )
       }
     }
+    .background(theme.surface(.canvas))
   }
 }
 
@@ -156,9 +158,8 @@ private struct StatusBarView: View {
           .scaleEffect(0.8)
       }
     }
-    .padding(.horizontal)
-    .padding(.vertical, 8)
-    .background(Color.systemGray6)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.vertical, Space.sm)
   }
 }
 
