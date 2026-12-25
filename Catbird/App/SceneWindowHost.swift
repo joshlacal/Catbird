@@ -452,11 +452,30 @@ struct CatbirdWindowRoot<Content: View>: View {
       onOpenURL: onOpenURL, onAccountReady: onAccountReady, content: content
     )
     .id(sceneID)
+    .modifier(WindowThemeModifier(account: appStateManager.lifecycle.appState))
     .onAppear {
       if UUID(uuidString: storedSceneID) == nil {
         storedSceneID = invalidStorageFallback.uuidString
       }
     }
+  }
+}
+
+/// The theme a window starts from: the one its account chose or, while nobody is signed in, Catbird's own in the
+/// phone's look. The sign-in, loading and lock screens get theirs from nowhere else.
+private struct WindowThemeModifier: ViewModifier {
+  let account: AppState?
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+  func body(content: Content) -> some View {
+    let accessibilityPolicy = account?.appSettings.accessibilityPolicy ?? .systemDefault
+    let theme = CatbirdThemeColors.resolve(
+      themeManager: account?.themeManager,
+      colorScheme: colorScheme,
+      contrast: accessibilityPolicy.effectiveColorSchemeContrast(systemContrast: colorSchemeContrast)
+    )
+    content.environment(\.catbirdTheme, theme)
   }
 }
 
