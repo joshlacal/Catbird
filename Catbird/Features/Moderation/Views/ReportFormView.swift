@@ -53,18 +53,17 @@ enum ReportCategory: String, CaseIterable, Identifiable {
         }
     }
     
-    var iconColor: Color {
-        switch self {
-        case .misleading: return .orange
-        case .harassment: return .red
-        case .violence: return .red
-        case .sexual: return .pink
-        case .childSafety: return .blue
-        case .selfHarm: return .purple
-        case .ruleBreaking: return .gray
-        case .other: return .secondary
-        }
+  var hue: CatbirdHue {
+    switch self {
+    case .misleading: return .goldenrod
+    case .harassment: return .rosehip
+    case .violence: return .bark
+    case .sexual: return .mulberry
+    case .childSafety: return .sky
+    case .selfHarm: return .thistle
+    case .ruleBreaking, .other: return .slate
     }
+  }
     
     var reasons: [(reason: ComAtprotoModerationDefs.ReasonType, title: String, description: String)] {
         let entries: [(ComAtprotoModerationDefs.ReasonType, String)]
@@ -368,7 +367,7 @@ struct ReportFormView: View {
                         HStack(spacing: Space.md) {
                             Image(systemName: category.iconName)
                                 .appFont(AppTextRole.title3)
-                                .foregroundStyle(category.iconColor)
+                .foregroundStyle(theme.hue(category.hue).ink)
                                 .frame(width: IconSize.lg)
                             
                             VStack(alignment: .leading, spacing: Space.hairline) {
@@ -593,8 +592,8 @@ struct ReportFormView: View {
             if let errorMessage = errorMessage {
                 Section {
                     CatbirdNotice(tone: .danger, message: Text(errorMessage))
+            .catbirdNoticeRow()
                 }
-                .listRowBackground(Color.clear)
             }
             
             Section {
