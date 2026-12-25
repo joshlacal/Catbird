@@ -1,3 +1,4 @@
+import CatbirdMLSCore
 import SwiftUI
 import Testing
 
@@ -45,6 +46,53 @@ struct LinkSheetTests {
     try await withSpokenScreen(showing: invite, server: server) { screen in
       try await screen.wait(for: "Open Chat")
       #expect(!screen.said.contains("Request to Join"))
+    }
+  }
+
+  @Test("a group invite stays on the screen with very large text")
+  func largeText() async throws {
+    try await expectFit(of: invite, showing: "Approval Required")
+  }
+
+  @Test("an encrypted group invite stays on the screen with very large text")
+  func largeTextInEncryptedInvite() async throws {
+    let group = InviteLinkPreviewInfo(
+      inviteLinkId: "invite", sequencerDid: "did:web:chat.catbird.blue", active: true, inactiveReason: nil,
+      mode: .approvalRequired, conversationId: "conversation", title: "Dawn chorus",
+      description: "Who sings first?", inviterHandle: "owner.test", memberCount: 4, expiresAt: nil,
+      restrictedByAllowlist: false)
+    let encryptedInvite = MLSEncryptedGroupInviteSheet(
+      debugFixture: .preview(
+        group, mlsEnabled: true, isPendingApproval: false, existingRequest: nil, alreadyMember: false))
+    try await expectFit(of: encryptedInvite, showing: "Requires admin approval")
+  }
+
+  private func expectFit(of content: some View, showing words: String) async throws {
+    let fonts = FontManager()
+    try await withSpokenScreen(showing: content.fontManager(fonts), server: Self.server(invitingWith: "")) { screen in
+      try await screen.wait(for: words)
+      @MainActor func elements() -> [AppAccessibility.Element] {
+        screen.page.layoutIfNeeded()
+        return AppAccessibility.elements(in: screen.page)
+      }
+      @MainActor func height() -> CGFloat {
+        elements().first { $0.label?.contains(words) == true }?.frame.height ?? 0
+      }
+      let usualHeight = height()
+
+      // The largest text applies to the whole app. Nothing waits from here on, so no other test sees it.
+      let previousCategory = FontManager.overrideContentSizeCategory
+      FontManager.overrideContentSizeCategory = .accessibilityExtraExtraExtraLarge
+      defer { FontManager.overrideContentSizeCategory = previousCategory }
+      fonts.maxDynamicTypeSize = AppTextSizeLimit.fullSystemRange
+      fonts.refreshContentSizeCategory()
+
+      #expect(height() > usualHeight * 1.5, "The text didn’t grow: \(usualHeight), \(height())")
+      let page = screen.page.bounds.insetBy(dx: -1, dy: 0)
+      let cutOff = elements()
+        .filter { $0.frame.minX < page.minX || $0.frame.maxX > page.maxX }
+        .map { "\($0.label ?? "") \($0.frame)" }
+      #expect(cutOff.isEmpty, "Outside of \(page): \(cutOff)")
     }
   }
 

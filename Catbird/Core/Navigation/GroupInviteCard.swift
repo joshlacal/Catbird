@@ -28,7 +28,7 @@ struct GroupInviteCard: View {
 
       CatbirdHairline()
 
-      FlowLayout(horizontalSpacing: Space.sm, verticalSpacing: Space.sm) {
+      LabelChipFlowLayout(horizontalSpacing: Space.sm, verticalSpacing: Space.sm) {
         CatbirdBadge(
           Text(
             "\(preview.memberCount) members",

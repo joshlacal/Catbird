@@ -228,7 +228,7 @@ struct MLSEncryptedGroupInviteSheet: View {
 
       CatbirdHairline()
 
-      FlowLayout(horizontalSpacing: Space.sm, verticalSpacing: Space.sm) {
+      LabelChipFlowLayout(horizontalSpacing: Space.sm, verticalSpacing: Space.sm) {
         if let memberCount = preview.memberCount {
           CatbirdBadge(
             Text(
