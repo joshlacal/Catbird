@@ -89,6 +89,7 @@ struct MLSEncryptedGroupInviteSheet: View {
         }
         .padding(Space.screenMargin)
       }
+      .background(theme.surface(.canvas))
       .navigationTitle(Text("Encrypted Group Invite", comment: "Navigation bar title for encrypted group invite sheet"))
       .modifier(InlineTitleDisplayModeModifier())
       .catbirdSheetToolbar(cancelTitle: "Close", onCancel: { dismiss() })
@@ -153,7 +154,7 @@ struct MLSEncryptedGroupInviteSheet: View {
             }
           }
         )
-        .catbirdCard(.panel)
+        .catbirdCard(.embed, radius: .lg)
       } else if isDevicePendingApproval {
         pendingDeviceUnlockSection(preview: preview)
       } else if let convoId = existingMemberConversationId {
@@ -227,7 +228,7 @@ struct MLSEncryptedGroupInviteSheet: View {
 
       CatbirdHairline()
 
-      HStack(spacing: Space.sm) {
+      FlowLayout(horizontalSpacing: Space.sm, verticalSpacing: Space.sm) {
         if let memberCount = preview.memberCount {
           CatbirdBadge(
             Text(
@@ -269,7 +270,7 @@ struct MLSEncryptedGroupInviteSheet: View {
     }
     .padding(Space.lg)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .catbirdCard(.panel)
+    .catbirdCard(.embed, radius: .lg)
     .accessibilityIdentifier("mlsInviteSheet.previewCard")
   }
 
@@ -441,7 +442,7 @@ struct MLSEncryptedGroupInviteSheet: View {
     }
     .padding(Space.xl)
     .frame(maxWidth: .infinity)
-    .catbirdCard(.panel)
+    .catbirdCard(.embed, radius: .lg)
     .accessibilityIdentifier("mlsInviteSheet.unavailable")
   }
 
