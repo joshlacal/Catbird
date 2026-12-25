@@ -603,6 +603,7 @@ struct MLSRequestConversationGate<Content: View>: View {
   @ViewBuilder let content: () -> Content
 
   @State private var pendingRequest: MLSRequestRow?
+  @State private var senderModerationWarning: MessageRequestModerationWarning?
   @State private var hasChecked = false
   @State private var isMutating = false
   @State private var errorMessage: String?
@@ -660,6 +661,15 @@ struct MLSRequestConversationGate<Content: View>: View {
           .multilineTextAlignment(.center)
           .padding(.horizontal, 24)
       }
+      if let warning = senderModerationWarning {
+        CatbirdNotice(
+          tone: warning.tone,
+          title: Text(warning.bannerTitle),
+          message: Text(warning.bannerMessage)
+        )
+        .padding(.horizontal, Space.xl)
+        .accessibilityIdentifier("mlsRequestGate.moderationNotice")
+      }
       if let errorMessage {
         Text(errorMessage)
           .appFont(AppTextRole.footnote)
@@ -706,9 +716,30 @@ struct MLSRequestConversationGate<Content: View>: View {
       $0.conversationId == conversationID || $0.requestId == conversationID
     }
     if pendingRequest == nil {
+      senderModerationWarning = nil
       MLSRequestClassificationStore.shared.recordNotIncomingRequest(conversationID, accountDID: accountDID)
     } else {
       MLSRequestClassificationStore.shared.recordIncomingRequest(conversationID, accountDID: accountDID)
+      if let senderDid = pendingRequest?.senderDid, !senderDid.isEmpty, senderDid != accountDID {
+        async let profilesTask = appState.mlsProfileEnricher.ensureProfiles(
+          for: [senderDid],
+          using: appState.client,
+          currentUserDID: accountDID
+        )
+        async let spamLabelsTask = CatbirdSpamLabelHydrator.shared.getSpamLabels(
+          dids: [senderDid],
+          client: appState.client
+        )
+        let (profiles, spamLabelsByDID) = await (profilesTask, spamLabelsTask)
+        guard !Task.isCancelled, appState.userDID == accountDID else { return }
+        let profileLabels = profiles[senderDid]?.labels ?? []
+        let canonical = MLSProfileEnricher.canonicalDID(senderDid).lowercased()
+        let spamLabels = spamLabelsByDID[canonical] ?? []
+        senderModerationWarning = MessageRequestPresentation.moderationWarning(
+          for: profileLabels + spamLabels,
+          senderDID: senderDid
+        )
+      }
     }
   }
 

@@ -80,7 +80,10 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
   @ObservationIgnored private var pendingRowsByConvo: [String: CatbirdMLS.RequestRow] = [:]
   @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "MessageRequests")
   @ObservationIgnored private var cachedSource: [ChatBskyConvoDefs.ConvoView] = []
+  @ObservationIgnored private var cachedSpamLabelsVersion = 0
   @ObservationIgnored private var cachedMappedRequests: [MessageRequestItem] = []
+  private var blueskySpamLabelsByDID: [String: [ComAtprotoLabelDefs.Label]] = [:]
+  private var spamLabelsVersion = 0
   init(appState: AppState) {
     self.appState = appState
     self.accountDID = appState.userDID
@@ -89,14 +92,23 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
   var blueskyRequests: [MessageRequestItem] {
     guard appState.userDID == accountDID else { return [] }
     let source = appState.chatManager.messageRequests
-    if source == cachedSource {
+    let labelsVersion = spamLabelsVersion
+    if source == cachedSource && labelsVersion == cachedSpamLabelsVersion {
       return cachedMappedRequests
     }
     let now = Date()
-    let mapped = source.map {
-      MessageRequestItem(bluesky: $0, currentUserDID: accountDID, now: now)
+    let mapped = source.map { convo in
+      let item = MessageRequestItem(bluesky: convo, currentUserDID: accountDID, now: now)
+      guard let senderDID = item.sender?.did.lowercased(),
+            let extraLabels = blueskySpamLabelsByDID[senderDID],
+            !extraLabels.isEmpty
+      else {
+        return item
+      }
+      return item.applyingAdditionalSenderLabels(extraLabels, now: now)
     }
     cachedSource = source
+    cachedSpamLabelsVersion = labelsVersion
     cachedMappedRequests = mapped
     return mapped
   }
@@ -141,11 +153,33 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
     async let encrypted: Void = loadEncrypted()
     let (loaded, _) = await (bluesky, encrypted)
     guard isCurrentAccount(generation: generation) else { return }
+    if loaded {
+      await hydrateBlueskySenderSpamLabels(generation: generation)
+    }
+    guard isCurrentAccount(generation: generation) else { return }
     if !loaded && !Task.isCancelled && errorMessage == nil {
       errorMessage = String(localized: "Couldn’t load Bluesky requests. Refresh to try again.")
     }
     isLoading = false
     hasLoaded = true
+  }
+
+  private func hydrateBlueskySenderSpamLabels(generation: UUID) async {
+    let senderDIDs = Array(
+      Set(
+        appState.chatManager.messageRequests
+          .flatMap(\.members)
+          .map { $0.did.didString() }
+      ).subtracting([accountDID, ""])
+    )
+    guard !senderDIDs.isEmpty else { return }
+    let fetched = await CatbirdSpamLabelHydrator.shared.getSpamLabels(
+      dids: senderDIDs,
+      client: appState.client
+    )
+    guard isCurrentAccount(generation: generation), !fetched.isEmpty else { return }
+    blueskySpamLabelsByDID = fetched
+    spamLabelsVersion &+= 1
   }
 
   private func loadEncrypted() async {
@@ -163,15 +197,22 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
       let allRequests = try await coordinator.listRequests()
       let incoming = allRequests.filter { Self.isIncomingPending($0.consent) }
       let profileDIDs = Set(incoming.map(\.senderDid)).subtracting([accountDID, ""])
-      let profiles = await appState.mlsProfileEnricher.ensureProfiles(
-        for: Array(profileDIDs),
+      let didArray = Array(profileDIDs)
+      async let profilesTask = appState.mlsProfileEnricher.ensureProfiles(
+        for: didArray,
         using: appState.client,
         currentUserDID: accountDID
       )
+      async let spamLabelsTask = CatbirdSpamLabelHydrator.shared.getSpamLabels(
+        dids: didArray,
+        client: appState.client
+      )
+      let (profiles, spamLabelsByDID) = await (profilesTask, spamLabelsTask)
       try ensureCurrent(coordinator, generation: generation)
 
+      let now = Date()
       let items = incoming.map { row in
-        Self.item(row: row, profiles: profiles)
+        Self.item(row: row, profiles: profiles, spamLabelsByDID: spamLabelsByDID, now: now)
       }
 
       savedInvitationNotes = notes
@@ -412,7 +453,9 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
 
   private static func item(
     row: CatbirdMLS.RequestRow,
-    profiles: [String: MLSProfileEnricher.ProfileData]
+    profiles: [String: MLSProfileEnricher.ProfileData],
+    spamLabelsByDID: [String: [ComAtprotoLabelDefs.Label]] = [:],
+    now: Date = Date()
   ) -> MessageRequestItem {
     let sender = row.senderDid.isEmpty ? nil : participant(did: row.senderDid, profiles: profiles)
     let parsedText = parsePreviewText(from: row.payloadJson)
@@ -425,7 +468,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
     let date = row.updatedAtMs > 0
       ? Date(timeIntervalSince1970: TimeInterval(row.updatedAtMs) / 1000.0)
       : nil
-    return MessageRequestItem(
+    let base = MessageRequestItem(
       id: "mls:\(row.conversationId)",
       origin: .encryptedDirect(conversationID: row.conversationId),
       sender: sender,
@@ -435,8 +478,18 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
       date: date,
       context: nil,
       preview: preview,
-      isUnread: false
+      isUnread: false,
+      moderationWarning: MessageRequestPresentation.moderationWarning(
+        for: sender?.labels ?? [],
+        senderDID: sender?.did,
+        now: now
+      )
     )
+    let canonicalSender = MLSProfileEnricher.canonicalDID(row.senderDid).lowercased()
+    if let extra = spamLabelsByDID[canonicalSender], !extra.isEmpty {
+      return base.applyingAdditionalSenderLabels(extra, now: now)
+    }
+    return base
   }
 
   private static func parsePreviewText(from payloadJson: String) -> String? {
@@ -449,7 +502,8 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
       did: did,
       handle: profile?.handle,
       displayName: profile?.displayName,
-      avatarURL: profile?.avatarURL
+      avatarURL: profile?.avatarURL,
+      labels: profile?.labels ?? []
     )
   }
 }

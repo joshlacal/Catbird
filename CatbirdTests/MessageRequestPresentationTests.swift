@@ -171,12 +171,173 @@ struct MessageRequestPresentationTests {
   }
 
   private func profile(
-    did: String, handle: String, displayName: String?, viewer: AppBskyActorDefs.ViewerState? = nil
+    did: String,
+    handle: String,
+    displayName: String?,
+    viewer: AppBskyActorDefs.ViewerState? = nil,
+    labels: [ComAtprotoLabelDefs.Label]? = nil
   ) throws -> ChatBskyActorDefs.ProfileViewBasic {
     try ChatBskyActorDefs.ProfileViewBasic(
       did: DID(didString: did), handle: Handle(handleString: handle), displayName: displayName,
-      avatar: nil, associated: nil, viewer: viewer, labels: nil, createdAt: nil,
+      avatar: nil, associated: nil, viewer: viewer, labels: labels, createdAt: nil,
       chatDisabled: nil, verification: nil, kind: nil)
+  }
+
+  private func label(
+    src: String = "did:web:intel.catbird.blue",
+    uri: String,
+    val: String,
+    neg: Bool? = nil,
+    exp: Date? = nil
+  ) throws -> ComAtprotoLabelDefs.Label {
+    try ComAtprotoLabelDefs.Label(
+      ver: 1,
+      src: DID(didString: src),
+      uri: URI(uriString: uri),
+      cid: nil,
+      val: val,
+      neg: neg,
+      cts: ATProtocolDate(date: now.addingTimeInterval(-300)),
+      exp: exp.map(ATProtocolDate.init(date:)),
+      sig: nil
+    )
+  }
+
+  // MARK: - Moderation warnings
+
+  @Test("impostor-staff label maps to high-risk warning badge and detail banner on Bluesky requests")
+  func impostorStaffModerationWarning() throws {
+    let me = try profile(did: "did:plc:me", handle: "me.test", displayName: "Me")
+    let impostorLabel = try label(
+      uri: "did:plc:impostor01",
+      val: "impostor-staff",
+      exp: now.addingTimeInterval(7 * 86_400)
+    )
+    let sender = try profile(
+      did: "did:plc:impostor01",
+      handle: "staffclaim.test",
+      displayName: "Morgan Grant",
+      labels: [impostorLabel]
+    )
+    let message = ChatBskyConvoDefs.MessageView(
+      id: "m-imp", rev: "r-imp",
+      text: "Hey! I'm from Mark Cuban's management team, reaching out to active followers.",
+      sender: ChatBskyConvoDefs.MessageViewSender(did: try DID(didString: "did:plc:impostor01")),
+      sentAt: ATProtocolDate(date: now.addingTimeInterval(-60))
+    )
+    let convo = ChatBskyConvoDefs.ConvoView(
+      id: "convo-imp", rev: "rev-imp", members: [me, sender],
+      lastMessage: .chatBskyConvoDefsMessageView(message), lastReaction: nil,
+      muted: false, status: .request, unreadCount: 1,
+      kind: .chatBskyConvoDefsDirectConvo(ChatBskyConvoDefs.DirectConvo())
+    )
+
+    let mapped = MessageRequestItem(bluesky: convo, currentUserDID: "did:plc:me", now: now)
+    let warning = try #require(mapped.moderationWarning)
+    #expect(warning.labelValue == "impostor-staff")
+    #expect(warning.severity == .highRisk)
+    #expect(warning.badgeTitle == "Unverified Staff Claim")
+    #expect(warning.bannerTitle == "Unverified public-figure staff claim")
+    #expect(warning.bannerMessage.contains("management"))
+    #expect(warning.additionalCount == 0)
+  }
+
+  @Test("High-risk impersonation/scam labels outrank caution spam labels and track additional count")
+  func moderationSeverityPrioritization() throws {
+    let followSpam = try label(uri: "did:plc:suspect02", val: "follow-spam")
+    let impersonation = try label(
+      src: "did:plc:ar7c4by46qjdydhdevvrndac",
+      uri: "did:plc:suspect02",
+      val: "impersonation"
+    )
+    let warning = try #require(
+      MessageRequestPresentation.moderationWarning(
+        for: [followSpam, impersonation],
+        senderDID: "did:plc:suspect02",
+        now: now
+      )
+    )
+    #expect(warning.labelValue == "impersonation")
+    #expect(warning.severity == .highRisk)
+    #expect(warning.additionalCount == 1)
+
+    let cautionOnly = try #require(
+      MessageRequestPresentation.moderationWarning(
+        for: [followSpam],
+        senderDID: "did:plc:suspect02",
+        now: now
+      )
+    )
+    #expect(cautionOnly.labelValue == "follow-spam")
+    #expect(cautionOnly.severity == .caution)
+  }
+
+  @Test("Negated, expired, and self-applied labels never produce a moderation warning")
+  func ignoresNegatedExpiredAndSelfLabels() throws {
+    let positive = try label(
+      uri: "did:plc:suspect03",
+      val: "impostor-staff",
+      exp: now.addingTimeInterval(3600)
+    )
+    let negated = try label(
+      uri: "did:plc:suspect03",
+      val: "impostor-staff",
+      neg: true
+    )
+    let expired = try label(
+      uri: "did:plc:suspect03",
+      val: "scam",
+      exp: now.addingTimeInterval(-5)
+    )
+    let selfApplied = try label(
+      src: "did:plc:suspect03",
+      uri: "did:plc:suspect03",
+      val: "impersonation"
+    )
+    let noUnauth = try label(
+      src: "did:plc:suspect03",
+      uri: "did:plc:suspect03",
+      val: "!no-unauthenticated"
+    )
+
+    #expect(
+      MessageRequestPresentation.moderationWarning(
+        for: [positive, negated, expired, selfApplied, noUnauth],
+        senderDID: "did:plc:suspect03",
+        now: now
+      ) == nil
+    )
+  }
+
+  @Test("Enriching an encrypted request with Catbird spam labels attaches and clears warnings")
+  func applyingAdditionalSenderLabelsToEncryptedRequest() throws {
+    let sender = RequestParticipant(
+      did: "did:plc:mlssender",
+      handle: "mlssender.test",
+      displayName: "MLS Sender",
+      avatarURL: nil
+    )
+    let base = MessageRequestItem(
+      id: "mls:conv1",
+      origin: .encryptedDirect(conversationID: "conv1"),
+      sender: sender,
+      participants: [sender],
+      groupTitle: nil,
+      memberCount: nil,
+      date: now,
+      context: nil,
+      preview: .message("Encrypted hello"),
+      isUnread: true
+    )
+    #expect(base.moderationWarning == nil)
+
+    let active = try label(uri: "did:plc:mlssender", val: "impostor-staff", exp: now.addingTimeInterval(3600))
+    let enriched = base.applyingAdditionalSenderLabels([active], now: now)
+    #expect(enriched.moderationWarning?.labelValue == "impostor-staff")
+
+    let releaseNeg = try label(uri: "did:plc:mlssender", val: "impostor-staff", neg: true)
+    let cleared = enriched.applyingAdditionalSenderLabels([releaseNeg], now: now)
+    #expect(cleared.moderationWarning == nil)
   }
 }
 
@@ -223,7 +384,8 @@ struct MessageRequestsSheetContentTests {
     let item = try #require(store.item(withID: "mls:priya"))
     #expect(await store.decline(item))
     #expect(store.item(withID: "mls:priya") == nil)
-    #expect(store.blueskyRequests.count == 3)
+    #expect(store.blueskyRequests.count == 4)
+    #expect(store.item(withID: "bsky:impostor")?.moderationWarning?.labelValue == "impostor-staff")
     #expect(MessageRequestRoute.detail("mls:priya").destination(in: store) == .handled)
   }
 
