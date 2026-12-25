@@ -57,15 +57,15 @@
         let tabs = try #require(controller.navigationItem.titleView as? UISegmentedControl)
         #expect(tabs.numberOfSegments == 2)
         #expect(controller.activeFeedCollectionController != nil)
-        self.select(1, in: tabs)
+        try await self.select(1, in: tabs)
         #expect(controller.activeFeedCollectionController == nil)
         #expect(model.selectedTab == .members)
         try await self.expectContent("List Reader", in: controller, window: window)
         #expect(model.members.map(\.displayName) == ["List Reader"])
-        self.select(0, in: tabs)
+        try await self.select(0, in: tabs)
         #expect(model.selectedTab == .feed)
         #expect(controller.activeFeedCollectionController?.parent === controller)
-        self.select(1, in: tabs)
+        try await self.select(1, in: tabs)
         try await self.expectContent("List Reader", in: controller, window: window)
       }
     }
@@ -85,14 +85,14 @@
         }
         let tabs = try #require(controller.navigationItem.titleView as? UISegmentedControl)
         #expect(tabs.numberOfSegments == 3)
-        self.select(1, in: tabs)
+        try await self.select(1, in: tabs)
         try await self.expectContent("No Suggested Feeds", in: controller, window: window)
-        self.select(2, in: tabs)
+        try await self.select(2, in: tabs)
         #expect(controller.activeFeedCollectionController?.parent === controller)
-        self.select(1, in: tabs)
+        try await self.select(1, in: tabs)
         try await self.expectContent("No Suggested Feeds", in: controller, window: window)
         #expect(controller.activeFeedCollectionController == nil)
-        self.select(0, in: tabs)
+        try await self.select(0, in: tabs)
         try await self.expectContent("List Reader", in: controller, window: window)
         #expect(server.starterPackLoads == 1)
       }
@@ -113,7 +113,7 @@
         }
         let tabs = try #require(controller.navigationItem.titleView as? UISegmentedControl)
         #expect(tabs.numberOfSegments == 2)
-        self.select(1, in: tabs)
+        try await self.select(1, in: tabs)
         try await self.expectContent("No Suggested Feeds", in: controller, window: window)
         #expect(server.starterPackLoads == 1)
       }
@@ -134,6 +134,92 @@
       }
     }
 
+    @Test("A list's menu is in the navigation bar on both tabs")
+    func listMenu() async throws {
+      try await withScreen { app, scene, window, _ in
+        let uri = try ATProtocolURI(uriString: "at://\(ProfileSectionStubServer.ownerDID)/app.bsky.graph.list/l1")
+        let page = try self.open(.destination(.list(uri)), app: app, scene: scene, in: window)
+        let controller = try #require(page.unwrappedContentController as? ListDetailViewController)
+        try await PostListTestSupport.waitUntil(window: window, timeout: .seconds(5)) {
+          controller.viewModel?.listDetails != nil
+        }
+        #expect(controller.activeFeedCollectionController != nil)
+        try await self.expectInBar(["More Options"], in: window)
+
+        let tabs = try #require(page.navigationItem.titleView as? UISegmentedControl)
+        try await self.select(1, in: tabs)
+        try await self.expectContent("List Reader", in: controller, window: window)
+        try await self.expectInBar(["More Options"], in: window)
+      }
+    }
+
+    @Test("A moderation list's menu is in the navigation bar")
+    func moderationListMenu() async throws {
+      try await withScreen { app, scene, window, _ in
+        let owner = ProfileSectionStubServer.ownerDID
+        let uri = try ATProtocolURI(uriString: "at://\(owner)/app.bsky.graph.list/moderation-list")
+        let page = try self.open(.destination(.list(uri)), app: app, scene: scene, in: window)
+        try await self.expectContent("List Reader", in: page, window: window)
+        try await self.expectInBar(["More Options"], in: window)
+      }
+    }
+
+    @Test("A starter pack can be shared from every tab, Posts included")
+    func starterPackMenu() async throws {
+      try await withScreen { app, scene, window, _ in
+        let owner = ProfileSectionStubServer.ownerDID
+        let uri = try ATProtocolURI(uriString: "at://\(owner)/app.bsky.graph.starterpack/s1")
+        let page = try self.open(.destination(.starterPack(uri)), app: app, scene: scene, in: window)
+        let controller = try #require(page.unwrappedContentController as? StarterPackViewController)
+        try await self.expectContent("List Reader", in: page, window: window)
+        try await self.expectInBar(["Share Starter Pack", "More Options"], in: window)
+
+        let tabs = try #require(page.navigationItem.titleView as? UISegmentedControl)
+        try await self.select(1, in: tabs)
+        try await self.expectContent("No Suggested Feeds", in: page, window: window)
+        try await self.expectInBar(["Share Starter Pack", "More Options"], in: window)
+
+        try await self.select(2, in: tabs)
+        #expect(controller.activeFeedCollectionController?.parent === controller)
+        try await self.expectInBar(["Share Starter Pack", "More Options"], in: window)
+        let share = try #require(self.barElements(in: window).first { $0.label == "Share Starter Pack" })
+        #expect(share.object.accessibilityActivate())
+        try await PostListTestSupport.waitUntil(window: window, timeout: .seconds(5)) {
+          window.rootViewController?.presentedViewController != nil
+        }
+      }
+    }
+
+    /// Opens a page the way the app does: inside the container that owns the navigation bar's item.
+    private func open(
+      _ route: CatbirdRoute, app: AppState, scene: SceneNavigationContext, in window: UIWindow
+    ) throws -> AgeProtectedContainerViewController {
+      let factory = CatbirdDestinationViewControllerFactory(
+        appState: app, appStateManager: .isolatedForTesting(), sceneContext: scene,
+        shellEnvironment: CatbirdShellEnvironment()
+      )
+      let page = factory.makeViewController(for: route, pathBinding: .constant(CatbirdNavigationPath()))
+      let container = try #require(page as? AgeProtectedContainerViewController)
+      self.show(container, in: window)
+      return container
+    }
+
+    private func barElements(in window: UIWindow) -> [AppAccessibility.Element] {
+      guard let bar = (window.rootViewController as? UINavigationController)?.navigationBar else { return [] }
+      return AppAccessibility.elements(in: bar)
+    }
+
+    private func expectInBar(
+      _ labels: [String], in window: UIWindow, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
+      try await PostListTestSupport.waitUntil(
+        window: window, timeout: .seconds(5), sourceLocation: sourceLocation
+      ) {
+        let found = self.barElements(in: window).compactMap(\.label)
+        return labels.allSatisfy(found.contains)
+      }
+    }
+
     private func withScreen(
       _ body: @MainActor (AppState, SceneNavigationContext, UIWindow, ProfileSectionStubServer) async throws -> Void
     ) async throws {
@@ -142,7 +228,7 @@
       let client = try await ModerationStateNetworkHook.withProtocol(ProfileSectionStubProtocol.self) {
         await ATProtoClient(baseURL: server.baseURL)
       }
-      let app = AppState(userDID: "did:plc:sectionviewer", client: client)
+      let app = await writableTestAppState(userDID: "did:plc:sectionviewer", client: client)
       let scene = SceneNavigationContext(appState: app, sceneID: UUID())
       let restore = AppAccessibility.enable()
       let windowScene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -164,18 +250,27 @@
       window.layoutIfNeeded()
     }
 
-    private func select(_ index: Int, in control: UISegmentedControl) {
+    /// Taps a tab after the page has been on screen for a moment, as a person does. When a tab is left in the
+    /// instant it appears, SwiftUI still draws the next rows but leaves them out of the accessibility tree.
+    private func select(_ index: Int, in control: UISegmentedControl) async throws {
+      try await Task.sleep(for: .milliseconds(100))
       control.selectedSegmentIndex = index
       control.sendActions(for: .valueChanged)
     }
 
-    private func expectContent(_ text: String, in controller: UIViewController, window: UIWindow) async throws {
-      try await PostListTestSupport.waitUntil(window: window, timeout: .seconds(5)) {
+    private func expectContent(
+      _ text: String, in controller: UIViewController, window: UIWindow,
+      sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
+      try await PostListTestSupport.waitUntil(
+        window: window, timeout: .seconds(5), sourceLocation: sourceLocation
+      ) {
         AppAccessibility.elements(in: controller.view).contains { $0.label?.contains(text) == true }
       }
       #expect(
         !AppAccessibility.elements(in: controller.view).contains { $0.label == "Posts" },
-        "The navigation bar should be the only place to switch to Posts"
+        "The navigation bar should be the only place to switch to Posts",
+        sourceLocation: sourceLocation
       )
     }
   }

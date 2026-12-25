@@ -254,6 +254,40 @@
       #expect(child.contentScrollView(for: .bottom) === replacementScroll)
       #expect(container.contentScrollView(for: .bottom) === replacementScroll)
     }
+
+    @Test func ageProtectedContainerShowsAnEmbeddedPagesToolbarOnlyWhileItShowsThePage() async {
+      let checker = AgeAccessControlledChecker()
+      let (appState, sceneContext) = await Self.makeAccount(prefix: "embedded-toolbar", checker: checker)
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
+      let initialRefresh = await ageAccessJoinedRefresh(appState.ageAccess)
+      await checker.waitForCalls(1)
+      let child = HostedToolbarProbeViewController()
+      let container = Self.makeAgeProtectedContainer(
+        appState: appState, sceneContext: sceneContext, contentController: child
+      )
+      container.loadViewIfNeeded()
+      await Self.resolveAdultAgeCheck(checker: checker, initialRefresh: initialRefresh)
+      await Self.waitForActiveContent(child, in: container)
+
+      // SwiftUI fills in the toolbar after the page is embedded, and again when it changes.
+      let share = UIBarButtonItemGroup.fixedGroup(items: [UIBarButtonItem(systemItem: .action)])
+      child.hostedItem.trailingItemGroups = [share]
+      child.hostedItem.title = "New Hosted Title"
+      #expect(container.navigationItem.trailingItemGroups.map(ObjectIdentifier.init) == [ObjectIdentifier(share)])
+      #expect(container.navigationItem.title == "Page Title")
+
+      appState.ageAccess.suspend()
+      container.reconcileAccessState()
+      #expect(container.activeContentController == nil)
+      #expect(container.navigationItem.trailingItemGroups.isEmpty)
+
+      let edit = UIBarButtonItemGroup.fixedGroup(items: [UIBarButtonItem(systemItem: .edit)])
+      child.hostedItem.trailingItemGroups = [edit]
+      #expect(container.navigationItem.trailingItemGroups.isEmpty)
+    }
   }
 
   extension CatbirdShellEnvironmentTests {

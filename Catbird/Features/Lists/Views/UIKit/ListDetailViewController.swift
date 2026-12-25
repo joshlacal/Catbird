@@ -80,6 +80,8 @@
       }
     }
 
+    var hostedToolbarItem: UINavigationItem? { self.hostedContentController?.navigationItem }
+
     func configureShellNavigationItem(_ navigationItem: UINavigationItem) {
       navigationItem.title =
         self.viewModel?.listDetails?.name
@@ -155,16 +157,18 @@
 
     func reconcileContent() {
       let shouldUseDirectFeed = self.viewModel != nil && !self.isPeopleOnlyList && self.selectedTab == .feed
+      // The page stays behind the posts: the menu in the navigation bar is its toolbar.
+      self.mountHostedDetailView()
+      self.hostedContentController?.view.isHidden = shouldUseDirectFeed
       if shouldUseDirectFeed {
         self.mountDirectFeedIfNeeded()
       } else {
-        self.mountHostedDetailView()
+        self.removeDirectFeedController()
       }
     }
 
     private func mountDirectFeedIfNeeded() {
       guard let viewModel = self.viewModel else { return }
-      self.removeHostedController()
       if self.activeFeedCollectionController == nil {
         let feedType = FetchType.list(viewModel.listURI)
         let stateManager = FeedStateStore.shared.stateManager(for: feedType, appState: self.appState)
@@ -204,7 +208,6 @@
     }
 
     private func mountHostedDetailView() {
-      self.removeDirectFeedController()
       let rootView: AnyView
       if let viewModel {
         rootView = AnyView(ListDetailView(membersOf: viewModel, path: self.pathBinding))
@@ -248,14 +251,6 @@
       feedVC.removeFromParent()
       self.activeFeedCollectionController = nil
       self.setShellContentScrollView(nil, for: .all)
-    }
-
-    private func removeHostedController() {
-      guard let hosted = self.hostedContentController else { return }
-      hosted.willMove(toParent: nil)
-      hosted.view.removeFromSuperview()
-      hosted.removeFromParent()
-      self.hostedContentController = nil
     }
   }
 #endif
