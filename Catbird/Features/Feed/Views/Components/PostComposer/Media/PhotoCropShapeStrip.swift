@@ -7,41 +7,78 @@
   import SwiftUI
   import UIKit
 
-  /// A row of crop shapes, each previewed with the photo being edited.
+  /// The crop shapes, each previewed with the photo being edited: the common ones in a
+  /// row, the rest in a popover. The popover lies over the photo because giving the
+  /// shapes more room below it would resize the canvas, which discards the crop.
   struct PhotoCropShapeStrip: View {
     let image: UIImage
     let model: PhotoCropModel
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.catbirdTheme) private var theme
     @State private var thumbnail: UIImage?
+    @State private var showsRatios = false
 
     var body: some View {
-      ScrollViewReader { proxy in
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: Space.xs) {
-            ForEach(PhotoCropShape.choices(forImageAspect: model.imageAspect), id: \.self) { shape in
-              PhotoCropShapeButton(
-                shape: shape,
-                imageAspect: model.imageAspect,
-                thumbnail: thumbnail,
-                isSelected: model.shape == shape
-              ) {
-                model.select(shape)
-              }
-              .id(shape)
-            }
-          }
-          .padding(.horizontal, Space.screenMargin)
+      HStack(alignment: .top, spacing: Space.xs) {
+        ForEach(PhotoCropShape.primary, id: \.self) { shape in
+          button(for: shape)
         }
-        .onChange(of: model.shape) { _, shape in
-          Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-            proxy.scrollTo(shape, anchor: .center)
-          }
-        }
+        moreButton
       }
+      .padding(.horizontal, Space.screenMargin)
       .task(id: model.quarterTurns) {
         thumbnail = await Self.thumbnail(of: image, quarterTurns: model.quarterTurns)
       }
+    }
+
+    /// Shows the chosen ratio once there is one, so the row always names the current shape.
+    private var moreButton: some View {
+      let ratio = PhotoCropShape.primary.contains(model.shape) ? nil : model.shape
+      return PhotoCropShapeButton(
+        shape: ratio,
+        imageAspect: model.imageAspect,
+        thumbnail: thumbnail,
+        isSelected: ratio != nil
+      ) {
+        showsRatios = true
+      }
+      .accessibilityLabel(Text("More shapes", comment: "Opens the list of other crop shapes"))
+      .accessibilityValue(Text(verbatim: ratio?.accessibilityLabel ?? ""))
+      .accessibilityIdentifier("photoCrop.moreShapes")
+      .popover(isPresented: $showsRatios, arrowEdge: .bottom) {
+        // The editor is dark whatever the app's theme, and a popover would
+        // follow the theme.
+        ratioGrid
+          .presentationCompactAdaptation(.popover)
+          .presentationBackground(theme.surface(.elevated))
+          .preferredColorScheme(.dark)
+      }
+    }
+
+    private var ratioGrid: some View {
+      VStack(spacing: Space.sm) {
+        ForEach(PhotoCropShape.ratios(forImageAspect: model.imageAspect), id: \.self) { row in
+          HStack(alignment: .top, spacing: Space.xs) {
+            ForEach(row, id: \.self) { shape in
+              button(for: shape)
+            }
+          }
+        }
+      }
+      .padding(Space.lg)
+    }
+
+    private func button(for shape: PhotoCropShape) -> some View {
+      PhotoCropShapeButton(
+        shape: shape,
+        imageAspect: model.imageAspect,
+        thumbnail: thumbnail,
+        isSelected: model.shape == shape
+      ) {
+        model.select(shape)
+        showsRatios = false
+      }
+      .accessibilityLabel(Text(verbatim: shape.accessibilityLabel))
     }
 
     private static func thumbnail(of image: UIImage, quarterTurns: Int) async -> UIImage? {
@@ -54,7 +91,8 @@
   }
 
   private struct PhotoCropShapeButton: View {
-    let shape: PhotoCropShape
+    /// Nil for the button that opens the other shapes, while none of them is chosen.
+    let shape: PhotoCropShape?
     let imageAspect: CGFloat
     let thumbnail: UIImage?
     let isSelected: Bool
@@ -67,23 +105,32 @@
         VStack(spacing: Space.xs) {
           preview
             .frame(width: ControlHeight.lg, height: ControlHeight.lg)
-          Text(verbatim: shape.title)
+          Text(verbatim: shape?.title ?? String(localized: "More"))
             .appFont(AppTextRole.caption.weight(isSelected ? .semibold : .regular))
             .foregroundStyle(isSelected ? theme.accentText : theme.text(.secondary))
             .lineLimit(1)
-            .fixedSize()
+            .minimumScaleFactor(0.5)
         }
         .padding(.vertical, Space.xs)
-        .frame(minWidth: Space.x6l, minHeight: ControlHeight.minHitTarget)
+        .frame(minWidth: Space.x6l, maxWidth: .infinity, minHeight: ControlHeight.minHitTarget)
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .catbirdAnimation(Motion.instant, value: isSelected)
-      .accessibilityLabel(Text(verbatim: shape.accessibilityLabel))
       .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private var preview: some View {
+    @ViewBuilder private var preview: some View {
+      if let shape {
+        preview(of: shape)
+      } else {
+        Image(systemName: "aspectratio")
+          .appFont(AppTextRole.title2)
+          .foregroundStyle(theme.text(.secondary))
+      }
+    }
+
+    private func preview(of shape: PhotoCropShape) -> some View {
       let size = shape.previewSize(side: ControlHeight.lg, imageAspect: imageAspect)
       return theme.surface(.elevated)
         .overlay {
