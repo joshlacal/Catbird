@@ -16,13 +16,19 @@ import Testing
 struct PhotoCropShapeTests {
   @Test("Shapes matching the photo's orientation come first, with no duplicates")
   func ordering() {
-    let landscape = PhotoCropShape.choices(forImageAspect: 16.0 / 9)
-    let portrait = PhotoCropShape.choices(forImageAspect: 9.0 / 16)
-    #expect(Array(landscape.prefix(3)) == [.free, .original, .square])
-    #expect(landscape[3] == .ratio(width: 5, height: 4))
-    #expect(portrait[3] == .ratio(width: 4, height: 5))
-    #expect(Set(landscape) == Set(portrait))
-    #expect(Set(landscape).count == landscape.count)
+    let landscape = PhotoCropShape.ratios(forImageAspect: 16.0 / 9)
+    let portrait = PhotoCropShape.ratios(forImageAspect: 9.0 / 16)
+    #expect(landscape.first?.first == .ratio(width: 5, height: 4))
+    #expect(portrait.first?.first == .ratio(width: 4, height: 5))
+    #expect(landscape == Array(portrait.reversed()))
+    let all = PhotoCropShape.primary + landscape.joined()
+    #expect(Set(all).count == all.count)
+  }
+
+  @Test("No row holds more than four buttons, counting the one that opens the other shapes")
+  func rowLimit() {
+    #expect(PhotoCropShape.primary.count + 1 <= 4)
+    #expect(PhotoCropShape.ratios(forImageAspect: 1.5).allSatisfy { $0.count <= 4 })
   }
 
   @Test("Aspect follows the shape, and the photo for Original")
@@ -35,7 +41,7 @@ struct PhotoCropShapeTests {
 
   @Test("Previews have the shape they stand for and stay inside their tile")
   func previewSize() {
-    for shape in PhotoCropShape.choices(forImageAspect: 1.5) {
+    for shape in PhotoCropShape.primary + PhotoCropShape.ratios(forImageAspect: 1.5).joined() {
       let size = shape.previewSize(side: 48, imageAspect: 1.5)
       let expected = shape.aspect(forImageAspect: 1.5) ?? 1.5
       #expect(abs(size.width / size.height - expected) < 0.001)

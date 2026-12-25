@@ -86,23 +86,6 @@ extension CircleKeyManager {
     return Finished(roster: known, failures: failures, createdKeyVersion: created)
   }
 
-  /// Whether the server holds the record this device wrote as `version`; if so
-  /// it is recorded. False when the write never arrived.
-  func recordIfWritten(circle: CircleSummary, version: UInt64) async throws -> Bool {
-    guard let stored = try await transport.getKeyRecord(space: circle.uri, rkey: Self.rkey(for: version)) else {
-      return false
-    }
-    do {
-      try await crypto.recordCircleKeyVersion(
-        circleID: circle.circleId.description, recordJSON: stored.recordJSON)
-      return true
-    } catch CircleCryptoError.malformed {
-      // Another device's record sits at this version.
-      logger.error("Circles: the key record at an unrecorded version is not this device's")
-      throw CircleError.keyVersionConflict
-    }
-  }
-
   /// Creates the next key version: wrap, write, read back, keep the key, record
   /// it. The key becomes current on this device only once the server returned
   /// the very record that was sent (D14).
@@ -193,6 +176,8 @@ extension CircleKeyManager {
     reason: String? = nil
   ) async throws {
     guard from <= current else { return }
+    // Without it the pass would skip the current version and still succeed.
+    try await requireKey(circle: circle, version: current)
     let space = circle.uri.uriString()
     let oldest = Date().addingTimeInterval(-CircleConfiguration.maxRewrapAge)
     let versions = try await store.allVersions(spaceURI: space)

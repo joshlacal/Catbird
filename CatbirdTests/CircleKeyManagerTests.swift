@@ -64,46 +64,6 @@ final class InMemoryCircleKeychain: CircleKeychain, @unchecked Sendable {
   }
 }
 
-/// `CircleKeychain` over another one, failing listing or writes on demand
-/// (a transient Keychain error such as `errSecInteractionNotAllowed`).
-final class FailingCircleKeychain: CircleKeychain, @unchecked Sendable {
-  static let transientError = CircleKeychainError.status(errSecInteractionNotAllowed)
-  private let base: any CircleKeychain
-  private let lock = NSLock()
-  private var _failAccounts = false
-  private var _failWrites = false
-  var failAccounts: Bool {
-    get { lock.withLock { _failAccounts } }
-    set { lock.withLock { _failAccounts = newValue } }
-  }
-  var failWrites: Bool {
-    get { lock.withLock { _failWrites } }
-    set { lock.withLock { _failWrites = newValue } }
-  }
-
-  init(_ base: any CircleKeychain) { self.base = base }
-
-  func read(service: String, account: String) throws -> Data? {
-    try base.read(service: service, account: account)
-  }
-
-  func write(service: String, account: String, data: Data, accessibility: String) throws {
-    if failWrites { throw Self.transientError }
-    try base.write(service: service, account: account, data: data, accessibility: accessibility)
-  }
-
-  func delete(service: String, account: String) throws {
-    try base.delete(service: service, account: account)
-  }
-
-  func accounts(service: String) throws -> [String] {
-    if failAccounts { throw Self.transientError }
-    return try base.accounts(service: service)
-  }
-}
-
-// MARK: - Scripted CircleCrypto
-
 /// The approved list lives in a `CircleRosterModel` per Circle, unconfirmed
 /// until a test seeds it.
 actor ScriptedCircleCrypto: CircleOwnerCrypto {
@@ -362,10 +322,11 @@ actor KeyRecordingCircleTransport: CircleTransport {
     if let getKeysError { throw getKeysError }
     getKeysSince.append(sinceVersion)
     if let rawResponseBody { return try CircleKeysResponse(responseBody: rawResponseBody) }
-    var entries = keyEntries.filter { $0.keyVersion > (sinceVersion ?? 0) }.sorted { $0.keyVersion < $1.keyVersion }
+    let listed = keyEntries.filter { !unlistedVersions.contains($0.keyVersion) }
+    var entries = listed.filter { $0.keyVersion > (sinceVersion ?? 0) }.sorted { $0.keyVersion < $1.keyVersion }
     if let pageSize { entries = Array(entries.prefix(pageSize)) }
     return .testing(
-      entries, latest: keyEntries.map(\.keyVersion).max() ?? 0, raw: rawRecords, skipped: skippedPerPage
+      entries, latest: listed.map(\.keyVersion).max() ?? 0, raw: rawRecords, skipped: skippedPerPage
     )
   }
 
@@ -389,9 +350,17 @@ actor KeyRecordingCircleTransport: CircleTransport {
   func getKeyRecord(space: SpaceRef, rkey: String) async throws -> CircleStoredKeyRecord? {
     if let getKeyRecordError { throw getKeyRecordError }
     guard let version = Int(rkey), let entry = keyEntries.first(where: { $0.keyVersion == version }) else { return nil }
+    if let readBackError { throw readBackError }
     let encoded = String(bytes: try JSONEncoder().encode(entry.record), encoding: .utf8) ?? ""
     return CircleStoredKeyRecord(recordJSON: rawRecords[version] ?? encoded, cid: "\(entry.cid)")
   }
+  /// Error thrown only for a record that exists: the write arrived, the read
+  /// back does not.
+  var readBackError: (any Error)?
+  func setReadBackError(_ value: (any Error)?) { readBackError = value }
+  /// Versions `getKeys` does not list yet, although the owner's server has them.
+  var unlistedVersions: Set<Int> = []
+  func setUnlistedVersions(_ value: Set<Int>) { unlistedVersions = value }
   var getKeyRecordError: (any Error)?
   func setGetKeyRecordError(_ value: (any Error)?) { getKeyRecordError = value }
   var putKeyRecordError: (any Error)?

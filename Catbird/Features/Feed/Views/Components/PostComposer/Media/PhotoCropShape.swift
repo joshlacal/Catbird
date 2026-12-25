@@ -21,11 +21,13 @@ enum PhotoCropShape: Hashable, Sendable {
     .ratio(width: 3, height: 2), .ratio(width: 16, height: 9)
   ]
 
-  /// The shapes in display order. Those that match the photo's orientation come first.
-  static func choices(forImageAspect imageAspect: CGFloat) -> [PhotoCropShape] {
+  /// The shapes with a button of their own.
+  static let primary: [PhotoCropShape] = [.free, .original, .square]
+
+  /// The other shapes, one row per orientation. The photo's own orientation comes first.
+  static func ratios(forImageAspect imageAspect: CGFloat) -> [[PhotoCropShape]] {
     let portrait = landscape.map(\.rotated)
-    let ordered = imageAspect >= 1 ? landscape + portrait : portrait + landscape
-    return [.free, .original, .square] + ordered
+    return imageAspect >= 1 ? [landscape, portrait] : [portrait, landscape]
   }
 
   /// Width divided by height, or nil when the frame is unlocked.
