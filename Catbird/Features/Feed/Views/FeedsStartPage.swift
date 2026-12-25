@@ -167,6 +167,8 @@ struct FeedsStartPage: View {
   }
   @State private var isEditingFeeds = false
   @Binding var isDrawerOpen: Bool
+  /// The search button is in the drawer's bottom bar, which this page doesn't own.
+  @Binding var isSearchBarVisible: Bool
   @State private var viewModel: FeedsStartPageViewModel?
   @Binding var selectedFeed: FetchType
   @Binding var currentFeedName: String
@@ -176,7 +178,6 @@ struct FeedsStartPage: View {
 
   // UI State
   @State private var searchText = ""
-  @State private var isSearchBarVisible = false
   @FocusState private var isFeedSearchFocused: Bool
   @State private var isLoaded = false
   @State private var isInitialized = false
@@ -277,11 +278,13 @@ struct FeedsStartPage: View {
     appState: AppState,
     selectedFeed: Binding<FetchType>,
     currentFeedName: Binding<String>,
-    isDrawerOpen: Binding<Bool>
+    isDrawerOpen: Binding<Bool>,
+    isSearchBarVisible: Binding<Bool>
   ) {
     self._selectedFeed = selectedFeed
     self._currentFeedName = currentFeedName
     self._isDrawerOpen = isDrawerOpen
+    self._isSearchBarVisible = isSearchBarVisible
     self._viewModel = State(initialValue: nil)
   }
 
@@ -1267,40 +1270,17 @@ struct FeedsStartPage: View {
     CatbirdSymbolTile.monogram(for: title)
   }
 
-  /// The feed search toggle lives in the bottom toolbar on iOS; macOS has no bottom bar.
-  private var searchTogglePlacement: ToolbarItemPlacement {
-    #if os(iOS)
-    .bottomBar
-    #else
-    .automatic
-    #endif
-  }
-
   // MARK: - Body
   var body: some View {
     mainContent
-    .toolbar {
-      ToolbarItem(placement: searchTogglePlacement) {
-        Button {
-          if isSearchBarVisible {
-            searchText = ""
-            isSearchBarVisible = false
-            isFeedSearchFocused = false
-          } else {
-            isSearchBarVisible = true
-          }
-        } label: {
-          Label("Search your feeds", systemImage: "magnifyingglass")
-        }
-        .opacity(inSideDrawer && !isDrawerOpen ? 0 : 1)
-        .allowsHitTesting(!inSideDrawer || isDrawerOpen)
-        .accessibilityHidden(inSideDrawer && !isDrawerOpen)
-        .accessibilityIdentifier("feeds.search.toggle")
-      }
-    }
     .task(id: searchText) {
       applySearchFilter()
     }
+      .onChange(of: isSearchBarVisible) { _, isVisible in
+        guard !isVisible else { return }
+        searchText = ""
+        isFeedSearchFocused = false
+      }
     .applyFeedsPageModifiers(
       viewModel: viewModel,
       appState: appState,
@@ -1673,9 +1653,7 @@ struct FeedsStartPage: View {
                     .submitLabel(.search)
                     .accessibilityIdentifier("feeds.search.field")
                   Button {
-                    searchText = ""
                     isSearchBarVisible = false
-                    isFeedSearchFocused = false
                   } label: {
                     Image(systemName: "xmark.circle.fill")
                       .foregroundStyle(.secondary)
@@ -2579,7 +2557,8 @@ private extension View {
       appState: appState,
       selectedFeed: .constant(.timeline),
       currentFeedName: .constant("Following"),
-      isDrawerOpen: .constant(false)
+        isDrawerOpen: .constant(false),
+        isSearchBarVisible: .constant(false)
     )
   }
 }
