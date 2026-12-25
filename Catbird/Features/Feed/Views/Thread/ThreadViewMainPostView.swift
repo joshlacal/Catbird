@@ -25,10 +25,10 @@ struct ThreadViewMainPostView: View, Equatable {
   @State private var viewModel: PostViewModel
   @State private var contextMenuViewModel: PostContextMenuViewModel
   @State private var postState: PostState
-  // Using multiples of 3 for spacing
-  fileprivate static let baseUnit: CGFloat = 3
-  fileprivate static let avatarSize: CGFloat = 48
-  fileprivate static let avatarContainerWidth: CGFloat = 54
+  fileprivate static let avatarSize = ThreadReplyGeometry.linearAvatarSize
+  /// The leading and trailing edge the whole post shares: the avatar starts here, and so do the
+  /// text, media, date, counts and buttons below it.
+  fileprivate static let edgeInset = ThreadReplyGeometry.postAvatarLeadingInset
 
   init(
     post: AppBskyFeedDefs.PostView,
@@ -531,7 +531,7 @@ private struct ThreadMainPostLayout: View {
             ) {
               path.append(NavigationDestination.topic(topicValue))
             }
-            .padding(.horizontal, ThreadViewMainPostView.baseUnit * 3)
+            .padding(.horizontal, ThreadViewMainPostView.edgeInset)
             .padding(.bottom, Space.xs)
           }
 
@@ -550,7 +550,7 @@ private struct ThreadMainPostLayout: View {
                   .appFont(AppTextRole.caption2.weight(.semibold))
                   .foregroundStyle(catbirdTheme.accentText)
               }
-              .padding(.horizontal, Space.sm)
+              .padding(.horizontal, ThreadViewMainPostView.edgeInset)
               .padding(.vertical, Space.xs)
               .contentShape(Rectangle())
             }
@@ -563,7 +563,7 @@ private struct ThreadMainPostLayout: View {
 
           ModerationContentGate(ui: moderation.body) {
             ContentLabelView(causes: moderation.chips)
-              .padding(.horizontal, 6)
+              .padding(.horizontal, ThreadViewMainPostView.edgeInset)
 
             if summary.hasText {
               ThreadMainPostText(post: post, path: $path)
@@ -584,16 +584,15 @@ private struct ThreadMainPostLayout: View {
               }
               .appFont(AppTextRole.subheadline)
               .frame(minHeight: ControlHeight.minHitTarget)
-              // Same leading edge as the post text (6pt column + 3pt text inset)
-              // and the timestamp below it.
-              .padding(.horizontal, ThreadViewMainPostView.baseUnit * 3)
+              .padding(.horizontal, ThreadViewMainPostView.edgeInset)
             }
           #endif
           Text(summary.createdAt, format: .dateTime.weekday(.wide).month().day().year().hour().minute())
-            .appSubheadline()
-            .textScale(.secondary)
-            .themedText(appState.themeManager, style: .secondary, appSettings: appState.appSettings)
-            .padding(ThreadViewMainPostView.baseUnit * 3)
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .padding(.horizontal, ThreadViewMainPostView.edgeInset)
+            .padding(.top, Space.xs)
+            .padding(.bottom, Space.md)
             .transaction { $0.animation = nil }
             .contentTransition(.identity)
         } else {
@@ -648,7 +647,7 @@ private struct ThreadMainPostHeader: View {
 
       if let opThreadPostIndex, let opThreadPostCount {
         ThreadPostNumberView(index: opThreadPostIndex, count: opThreadPostCount)
-          .padding(.trailing, 8)
+          .padding(.trailing, Space.sm)
       }
 
       ThreadMainPostOptionsMenu(
@@ -660,8 +659,9 @@ private struct ThreadMainPostHeader: View {
         postState: postState
       )
     }
-    .frame(minHeight: 60, alignment: .center)
-    .padding(.bottom, 3)
+    .frame(minHeight: ThreadViewMainPostView.avatarSize, alignment: .center)
+    .padding(.trailing, ThreadReplyGeometry.postHeaderInset)
+    .padding(.bottom, Space.xs)
   }
 
   private func openProfile() {
@@ -690,8 +690,7 @@ private struct ThreadMainPostHeader: View {
       .accessibilityHidden(true)
     }
     .frame(maxHeight: .infinity, alignment: .top)
-    .frame(width: ThreadViewMainPostView.avatarContainerWidth)
-    .padding(.horizontal, ThreadViewMainPostView.baseUnit)
+    .padding(.leading, ThreadViewMainPostView.edgeInset)
     // Keep this subtree free of ProfileEntity context. The enclosing
     // thread post is annotated as PostEntity, and iOS 27 can flatten a
     // nested profile DID into that post annotation during collection.
@@ -714,7 +713,7 @@ private struct ThreadMainPostHeader: View {
 
           if let badgeKind = VerificationBadge.kind(for: post.value.author.verification, did: post.value.author.did) {
             VerificationBadgeView(kind: badgeKind)
-              .font(.caption)
+              .appFont(AppTextRole.caption)
           }
           if isSelfDeclaredAutomated {
             AutomationBadgeView()
@@ -732,22 +731,18 @@ private struct ThreadMainPostHeader: View {
             .nameBaselineAnchor()
         }
       }
-      .padding(.bottom, 1)
 
-      HStack(spacing: 4) {
-        Text(verbatim: "@\(post.value.author.handle)")
-          .appSubheadline()
-          .themedText(appState.themeManager, style: .secondary, appSettings: appState.appSettings)
-          .lineLimit(1)
-          .truncationMode(.tail)
-          .allowsTightening(true)
-      }
-      .padding(.bottom, 1)
-      .transaction { $0.animation = nil }
-      .contentTransition(.identity)
+      Text(verbatim: "@\(post.value.author.handle)")
+        .appSubheadline()
+        .themedText(appState.themeManager, style: .secondary, appSettings: appState.appSettings)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .allowsTightening(true)
+        .transaction { $0.animation = nil }
+        .contentTransition(.identity)
     }
-    .padding(.leading, 3)
-    .padding(.bottom, 4)
+    .padding(.leading, ThreadReplyGeometry.postNameSpacing)
+    .frame(minHeight: ControlHeight.minHitTarget)
     .contentShape(Rectangle())
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(
@@ -793,7 +788,7 @@ private struct ThreadMainPostOptionsMenu: View {
   private var optionsGlyph: some View {
     Image(systemName: "ellipsis")
       .foregroundStyle(Color.adaptiveText(appState: appState, themeManager: appState.themeManager, style: .secondary, currentScheme: colorScheme))
-      .padding(ThreadViewMainPostView.baseUnit * 3)
+      .padding(ThreadReplyGeometry.postOptionsGlyphPadding)
       .contentShape(Rectangle())
   }
 
@@ -1093,9 +1088,9 @@ private struct ThreadMainPostText: View {
       )
       .lineLimit(nil)
       .fixedSize(horizontal: false, vertical: true)
-      .padding(.vertical, 6)
-      .padding(.leading, 6)
-      .padding(.trailing, 6)
+      // `Post` insets its text on every side.
+      .padding(.horizontal, ThreadViewMainPostView.edgeInset - Post.bodyTextInset)
+      .padding(.top, Space.xs)
       .transaction { txn in txn.animation = nil }
       .contentTransition(.identity)
     }
@@ -1119,9 +1114,8 @@ private struct ThreadMainPostEmbed: View {
         visibilityContext: visibilityContext,
         authorDID: post.value.author.did
       )
-      .padding(.vertical, 6)
-      .padding(.leading, 6)
-      .padding(.trailing, 6)
+      .padding(.horizontal, ThreadViewMainPostView.edgeInset)
+      .padding(.vertical, Space.sm)
     }
   }
 }
@@ -1143,12 +1137,12 @@ private struct ThreadMainPostStats: View {
 
   var body: some View {
     PostStatsView(post: post.value, path: $path)
-      .padding(.top, ThreadViewMainPostView.baseUnit * 3)
-      .padding(.horizontal, 3)
+      .padding(.horizontal, ThreadViewMainPostView.edgeInset)
   }
 }
 
-/// The large reply, repost, like and share buttons.
+/// The large reply, repost, like and share buttons. They run from the post's leading edge to its
+/// options button, as they do in a feed row.
 private struct ThreadMainPostActions: View {
   let post: EquatableBox<AppBskyFeedDefs.PostView>
   let viewModel: PostViewModel
@@ -1161,8 +1155,6 @@ private struct ThreadMainPostActions: View {
       path: $path,
       isBig: true
     )
-    .padding(.leading, 15)
-    .padding(.trailing, 9)
   }
 }
 

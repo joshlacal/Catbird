@@ -75,6 +75,13 @@ enum ThreadReplyGeometry {
   static let postAvatarTopInset: CGFloat = 3
   /// Distance from an avatar's trailing edge to `PostView`'s text column.
   static let postTextSpacing: CGFloat = 9
+  /// Distance from an avatar's trailing edge to `PostView`'s name and text: the 6pt left in the
+  /// avatar column, the `Space.xs` between the columns and the text's own 3pt inset.
+  static let postNameSpacing: CGFloat = 6 + Space.xs + 3
+  /// `PostView` pads its header, options button included, by this much on both sides.
+  static let postHeaderInset: CGFloat = 3
+  /// Padding around `PostView`'s options glyph.
+  static let postOptionsGlyphPadding: CGFloat = 9
   /// Height of the label area in read-more rows.
   static let readMoreHeight: CGFloat = 28
 
