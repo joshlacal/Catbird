@@ -19,6 +19,13 @@ final class SpokenScreen {
     AppAccessibility.elements(in: page).compactMap(\.label)
   }
 
+  func look(for duration: Duration) async throws {
+    let end = ContinuousClock.now + duration
+    while ContinuousClock.now < end {
+      try await read()
+    }
+  }
+
   func wait(for words: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
     let end = ContinuousClock.now + .seconds(5)
     while !said.contains(where: { $0.contains(words) }), ContinuousClock.now < end {
@@ -41,6 +48,20 @@ final class SpokenScreen {
       AppAccessibility.elements(in: page).last { $0.label == label && $0.traits.contains(.button) },
       "The screen has no button called \(label): \(labels)", sourceLocation: sourceLocation)
     #expect(button.object.accessibilityActivate(), sourceLocation: sourceLocation)
+  }
+
+  func type(_ text: String) throws {
+    let field = try #require(Self.searchField(in: page.window ?? page))
+    field.text = text
+    field.sendActions(for: .editingChanged)
+  }
+
+  private static func searchField(in view: UIView) -> UISearchTextField? {
+    if let field = view as? UISearchTextField { return field }
+    for subview in view.subviews {
+      if let field = searchField(in: subview) { return field }
+    }
+    return nil
   }
 }
 
@@ -68,6 +89,14 @@ func withSpokenScreen(
     appState.cleanup()
   }
   try await check(SpokenScreen(controller.view))
+}
+
+/// The same with a server that answers every request with "not found".
+@MainActor
+func withSpokenScreenAndNoAnswers(
+  showing content: some View, _ check: (SpokenScreen) async throws -> Void
+) async throws {
+  try await withSpokenScreen(showing: content, server: ProfileSectionStubProtocol.makeServer(), check)
 }
 
 @MainActor

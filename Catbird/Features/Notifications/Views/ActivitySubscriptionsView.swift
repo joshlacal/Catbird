@@ -1,4 +1,3 @@
-import NukeUI
 import SwiftUI
 import Petrel
 
@@ -15,40 +14,18 @@ struct ActivitySubscriptionsView: View {
       introductionSection
 
       if let error = service.lastError {
-        Section("Status") {
-          if let message = UserFacingError.message(
-            for: error,
-            action: String(
-              localized: "load your subscriptions",
-              comment: "Action phrase interpolated into an error message when loading activity subscriptions fails"
-            )
-          ) {
-            Text(message)
-              .foregroundStyle(.red)
-              .appBody()
-          } else {
-            Text("Couldn’t load your subscriptions. Pull to refresh to try again.")
-              .foregroundStyle(.red)
-              .appBody()
-          }
+        Section {
+          CatbirdNotice(
+            tone: .error,
+            message: loadFailure(error),
+            actionTitle: Text("Try Again"),
+            action: { Task { await service.refreshSubscriptions() } }
+          )
+          .catbirdNoticeRow()
         }
       }
 
-      if service.isLoading && service.subscriptions.isEmpty {
-        Section("Subscriptions") {
-          HStack {
-            ProgressView()
-            Text("Loading subscriptions…")
-              .appBody()
-          }
-        }
-      } else if service.subscriptions.isEmpty {
-        Section("Subscriptions") {
-          Text("You aren’t subscribed to anyone yet. Visit a profile and tap the bell to get alerts when they post.")
-            .appBody()
-            .foregroundStyle(.secondary)
-        }
-      } else {
+      if !service.subscriptions.isEmpty {
         Section("Subscriptions") {
           ForEach(service.subscriptions) { entry in
             ActivitySubscriptionRow(
@@ -59,6 +36,20 @@ struct ActivitySubscriptionsView: View {
               }
             )
             .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+          }
+        }
+      } else if service.hasLoaded {
+        Section("Subscriptions") {
+          Text("You aren’t subscribed to anyone yet. Visit a profile and tap the bell to get alerts when they post.")
+            .appBody()
+            .foregroundStyle(.secondary)
+        }
+      } else if service.lastError == nil {
+        Section("Subscriptions") {
+          HStack {
+            ProgressView()
+            Text("Loading subscriptions…")
+              .appBody()
           }
         }
       }
@@ -111,6 +102,17 @@ struct ActivitySubscriptionsView: View {
     }
   }
 
+  private func loadFailure(_ error: Error) -> Text {
+    let action = String(
+      localized: "load your subscriptions",
+      comment: "Action phrase interpolated into an error message when loading activity subscriptions fails"
+    )
+    guard let message = UserFacingError.message(for: error, action: action) else {
+      return Text("Couldn’t load your subscriptions. Pull to refresh to try again.")
+    }
+    return Text(message)
+  }
+
   private var introductionSection: some View {
     Section("How It Works") {
       Text("Get an alert when people you subscribe to post. Change or turn off alerts here, and use the bell on any profile to add more people.")
@@ -123,7 +125,6 @@ struct ActivitySubscriptionsView: View {
 private struct ActivitySubscriptionRow: View {
   @Environment(AppState.self) private var appState: AppState
   @Environment(\.catbirdTheme) private var theme
-  @Environment(\.displayScale) private var displayScale
   let entry: ActivitySubscriptionService.SubscriptionEntry
   let showsDisclosureChevron: Bool
   let onOpenProfile: (() -> Void)?
@@ -163,51 +164,39 @@ private struct ActivitySubscriptionRow: View {
 
       if let actionError {
         Text(actionError)
-          .appCaption()
-          .foregroundStyle(.red)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.semantic(.danger))
       }
     }
-    .padding(.vertical, 4)
+    .padding(.vertical, Space.xs)
   }
 
   private var profileSummaryContent: some View {
     HStack(spacing: Space.md) {
-      avatarView
+      CatbirdAvatar(
+        url: entry.profile.avatar.flatMap { URL(string: $0.uriString()) },
+        displayName: entry.profile.displayName,
+        handle: entry.profile.handle,
+        size: AvatarSize.md,
+        did: entry.profile.did
+      )
+      .accessibilityHidden(true)
 
       VStack(alignment: .leading, spacing: Space.hairline) {
         Text(entry.profile.displayNameOrHandle)
-          .fontWeight(.semibold)
-          .appBody()
-          .foregroundStyle(.primary)
+          .appFont(AppTextRole.body.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
           .lineLimit(1)
 
         Text(verbatim: "@\(entry.profile.handle)")
-          .appSubheadline()
-          .foregroundStyle(.secondary)
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(theme.text(.secondary))
       }
 
       Spacer(minLength: 0)
     }
     .frame(minHeight: ControlHeight.minHitTarget)
     .contentShape(Rectangle())
-  }
-
-  private var avatarView: some View {
-    let url = entry.profile.avatar.flatMap { URL(string: $0.uriString()) }
-    let request = ImageRequestFactory.avatar(url, pointSize: 44, scale: displayScale)
-
-    return LazyImage(request: request) { state in
-      if let image = state.image {
-        image.resizable().aspectRatio(contentMode: .fill)
-      } else if state.error != nil {
-        Color.systemGray5
-      } else {
-        Circle().fill(Color.secondary.opacity(0.2))
-      }
-    }
-    .frame(width: 44, height: 44)
-    .clipShape(Circle())
-    .accessibilityHidden(true)
   }
 
   private var subscriptionMenu: some View {

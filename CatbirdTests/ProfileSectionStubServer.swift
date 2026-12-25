@@ -35,6 +35,7 @@ final class ProfileSectionStubServer: @unchecked Sendable {
   /// whether the answer is held until `releaseHeldPages()`.
   private var firstPagePlans: [Section: [(status: Int, isHeld: Bool)]] = [:]
   private var otherAnswers: [String: String] = [:]
+  private var otherPaths: [String] = []
 
   init(port: Int) { self.port = port }
 
@@ -54,6 +55,9 @@ final class ProfileSectionStubServer: @unchecked Sendable {
   func failNextFirstPages(of section: Section, count: Int) {
     lock.withLock { firstPagePlans[section, default: []] += Array(repeating: (400, false), count: count) }
   }
+
+  /// The paths of all requests that have nothing to do with a profile, in the order they came in.
+  var otherRequests: [String] { lock.withLock { otherPaths } }
 
   /// Answers requests for `path` with `json`. Without such an answer they get "not found".
   func answer(_ path: String, with json: String) {
@@ -123,7 +127,10 @@ final class ProfileSectionStubServer: @unchecked Sendable {
       section = .feeds
       body = #"{"feeds":[{"uri":"at://\#(Self.ownerDID)/app.bsky.feed.generator/f\#(item)","cid":"\#(Self.cid)","did":"did:web:feed.section.test","creator":\#(Self.creator),"displayName":"Feed \#(item)","indexedAt":"\#(Self.indexedAt)"}]\#(cursor)}"#
     default:
-      let answer = lock.withLock { otherAnswers[url.path] }
+      let answer = lock.withLock {
+        otherPaths.append(url.path)
+        return otherAnswers[url.path]
+      }
       let json = answer ?? #"{"error":"NotFound"}"#
       return Reply(status: answer == nil ? 404 : 200, body: Data(json.utf8), isHeld: false)
     }
