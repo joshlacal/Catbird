@@ -303,8 +303,9 @@ extension RichTextFacetUtils.LinkFacet {
   }
 
   /// Drafts saved by earlier versions also hold the addresses and hashtags that the composer found by itself.
+  /// It finds a bare domain as http, so an https link on one was added by hand.
   var repeatsItsWords: Bool {
-    url.scheme == "tag" || [displayText, "https://" + displayText, "http://" + displayText].contains(url.absoluteString)
+    url.scheme == "tag" || [displayText, "http://" + displayText].contains(url.absoluteString)
   }
 }
 

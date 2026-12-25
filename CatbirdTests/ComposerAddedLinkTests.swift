@@ -134,6 +134,21 @@ struct ComposerAddedLinkTests {
     #expect(posted == [Posted(words: edited, target: edited)])
   }
 
+  @Test("a secure link on its own domain name stays secure after a draft is saved")
+  func secureLinkFromASavedDraft() async throws {
+    var saved = ThreadEntry()
+    saved.text = "Read example.com today"
+    saved.linkFacets = [
+      RichTextFacetUtils.LinkFacet(
+        range: (saved.text as NSString).range(of: "example.com"),
+        url: try #require(URL(string: "https://example.com")), displayText: "example.com")
+    ]
+    let model = await composer(CodableThreadEntry(from: saved, parentPost: nil, quotedPost: nil).toThreadEntry())
+
+    let posted = try await post(model)
+    #expect(posted == [Posted(words: "example.com", target: "https://example.com")])
+  }
+
   @Test("a mention from a saved draft is posted once")
   func mentionFromASavedDraft() async throws {
     let alice = try person("alice.test", did: "did:plc:alice")
