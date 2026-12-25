@@ -32,6 +32,99 @@ struct CircleMemberListResumeTests {
     #expect(await harness.transport.puts.map(\.rkey) == ["000002"])
   }
 
+  // MARK: A written key whose read-back failed, while the key listing lags
+
+  private static let secondKey = Data(repeating: 1, count: 32)
+
+  /// Bob was removed; version 2 reached the server, its read-back failed, and
+  /// the key listing does not show it.
+  private func harnessWithUnreadSecondKey() async throws -> CircleKeyHarness {
+    let harness = CircleKeyHarness()
+    try await harness.seed(versions: 1...1)
+    await harness.setMembers([KeyFixtures.bob, KeyFixtures.carol])
+    await harness.transport.setUnlistedVersions([2])
+    await harness.transport.setReadBackError(CircleError.upstreamUnavailable)
+    await #expect(throws: CircleError.upstreamUnavailable) {
+      try await harness.manager.removeMember(circle: KeyFixtures.circle, did: KeyFixtures.bob)
+    }
+    #expect(await harness.transport.puts.map(\.rkey) == ["000002"])
+    #expect(try await harness.store.latestVersion(spaceURI: KeyFixtures.space) == 1)
+    await harness.transport.setReadBackError(nil)
+    return harness
+  }
+
+  @Test("Resuming keeps the written key before the removal is settled, so the next post uses it")
+  func resumedKeyIsHeldBeforeSettling() async throws {
+    let harness = try await harnessWithUnreadSecondKey()
+    await harness.crypto.setOpenable([2: Self.secondKey])
+
+    try await harness.manager.resume(circle: KeyFixtures.circle)
+
+    #expect(await harness.entry(KeyFixtures.bob)?.settled == true)
+    let posting = try await harness.manager.keyForPosting(circle: KeyFixtures.circle)
+    #expect(posting.version == 2)
+    #expect(posting.key == Self.secondKey)
+    #expect(await harness.transport.puts.map(\.rkey) == ["000002"])
+  }
+
+  @Test("While the written key cannot be opened for now, nothing is recorded or settled and no post is sealed")
+  func unreachableKeyStaysOpen() async throws {
+    let harness = try await harnessWithUnreadSecondKey()
+    await harness.crypto.setOpenErrors([2: .unavailable("mailbox")])
+
+    await #expect(throws: (any Error).self) { try await harness.manager.resume(circle: KeyFixtures.circle) }
+    #expect(await harness.crypto.list(CircleKeyHarness.circleID).currentKeyVersion == 1)
+    #expect(await harness.entry(KeyFixtures.bob)?.settled == false)
+    await #expect(throws: (any Error).self) {
+      try await harness.manager.keyForPosting(circle: KeyFixtures.circle)
+    }
+  }
+
+  @Test("A written key the owner can never open is replaced by a new version")
+  func unopenableKeyIsReplaced() async throws {
+    let harness = try await harnessWithUnreadSecondKey()
+
+    try await harness.manager.resume(circle: KeyFixtures.circle)
+
+    #expect(await harness.transport.puts.map(\.rkey) == ["000002", "000003"])
+    #expect(await harness.entry(KeyFixtures.bob)?.settled == true)
+    #expect(try await harness.manager.keyForPosting(circle: KeyFixtures.circle).version == 3)
+  }
+
+  /// Another of the owner's devices recorded version 2, which the listing lacks.
+  private func harnessBehindOwnList() async throws -> CircleKeyHarness {
+    let harness = CircleKeyHarness()
+    try await harness.seed(versions: 1...1)
+    await harness.setMembers([KeyFixtures.bob])
+    await harness.crypto.setCurrentVersion(CircleKeyHarness.circleID, 2)
+    await harness.transport.setUnlistedVersions([2])
+    return harness
+  }
+
+  @Test("A post is never sealed under an older version than the owner's list records")
+  func postingFollowsTheOwnersList() async throws {
+    let harness = try await harnessBehindOwnList()
+    await #expect(throws: CircleError.encryptionUnavailable) {
+      try await harness.manager.keyForPosting(circle: KeyFixtures.circle)
+    }
+
+    _ = try await harness.transport.putKeyRecord(
+      space: KeyFixtures.spaceURI, rkey: "000002", recordJSON: KeyFixtures.recordJSON(version: 2))
+    await harness.crypto.setOpenable([2: Self.secondKey])
+    let posting = try await harness.manager.keyForPosting(circle: KeyFixtures.circle)
+    #expect(posting.version == 2)
+    #expect(posting.key == Self.secondKey)
+  }
+
+  @Test("A new member is not settled while this device lacks the current key")
+  func grantWaitsForTheCurrentKey() async throws {
+    let harness = try await harnessBehindOwnList()
+    await #expect(throws: CircleError.encryptionUnavailable) {
+      try await harness.manager.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave)
+    }
+    #expect(await harness.entry(KeyFixtures.dave)?.settled == false)
+  }
+
   @Test("A key that never reached the server is created again under the same version")
   func unsentKeyIsCreatedAgain() async throws {
     let harness = CircleKeyHarness()

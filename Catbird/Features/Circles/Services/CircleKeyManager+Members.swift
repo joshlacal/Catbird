@@ -285,7 +285,11 @@ extension CircleKeyManager {
       return serverLatest
     }
     guard known.needsConfirmation == nil else { throw CircleError.memberListNeedsConfirmation }
-    guard known.needsNewKeyVersion else { return serverLatest }
+    guard known.needsNewKeyVersion else {
+      // The list may know a newer version than the server's key listing.
+      try await requireKey(circle: circle, version: known.currentKeyVersion)
+      return max(serverLatest, Int(clamping: known.currentKeyVersion))
+    }
     let view = ServerView(members: try await serverMembers(circle), highestKeyVersion: highest)
     let finished = try await finish(circle: circle, view: view, reason: "manualRotation")
     guard !finished.roster.needsNewKeyVersion else { throw CircleError.keyChangeUnrecorded }
