@@ -658,12 +658,8 @@ struct MessageRequestDetailView: View {
       VStack(alignment: .leading, spacing: Space.xxl) {
         header
         if let warning = item.moderationWarning {
-          CatbirdNotice(
-            tone: warning.tone,
-            title: Text(warning.bannerTitle),
-            message: Text(warning.bannerMessage)
-          )
-          .accessibilityIdentifier("messageRequests.detail.moderationNotice")
+          MessageRequestModerationNotice(warning: warning)
+            .accessibilityIdentifier("messageRequests.detail.moderationNotice")
         }
         messageCard
         if item.participants.count > 1 || item.isGroup {
