@@ -31,23 +31,17 @@ enum NotificationType: String, CaseIterable {
     }
   }
 
-  var color: Color {
+  /// The hue of the type's mark. Cinnamon is left out: it is the color of a new notification.
+  var hue: CatbirdHue {
     switch self {
-    case .like: return .red
-    case .repost: return .green
-    case .follow: return .blue
-    case .followBack: return .cyan
-    case .mention: return .purple
-    case .reply: return .orange
-    case .quote: return .cyan
-    case .likeViaRepost: return .red
-    case .repostViaRepost: return .green
-    case .activitySubscription: return .indigo
-    case .starterpackJoined: return .purple
-    case .verified: return .blue
-    case .unverified: return .secondary
-    case .contactMatch: return .green
-    case .feedgenLike: return .red
+    case .like, .likeViaRepost, .feedgenLike: .rosehip
+    case .repost, .repostViaRepost: .laurel
+    case .follow, .verified: .sky
+    case .followBack, .contactMatch, .quote: .pond
+    case .mention, .starterpackJoined: .thistle
+    case .reply: .goldenrod
+    case .activitySubscription: .mulberry
+    case .unverified: .slate
     }
   }
 
