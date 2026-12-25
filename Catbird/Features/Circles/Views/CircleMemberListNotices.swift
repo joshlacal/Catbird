@@ -1,6 +1,5 @@
 import CatbirdMLSCore
 import Petrel
-import PetrelCatbird
 import SwiftUI
 
 /// Everything about an encrypted Circle's member list that waits for its

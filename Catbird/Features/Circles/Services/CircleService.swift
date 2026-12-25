@@ -1209,11 +1209,6 @@ actor CircleService {
 
   // MARK: - Encrypted Circle management (spec §6, §7, §9)
 
-  /// The owner's metadata record for `space`, or nil when it has none.
-  func metadata(space: SpaceRef) async throws -> BlueCatbirdCircleMetadata? {
-    try await transport.getMetadata(space: space)
-  }
-
   /// The owner's member list of an encrypted Circle, compared with the server's.
   func memberListState(circle: CircleSummary) async throws -> CircleMemberListState {
     try await requireKeyManager().memberListState(circle: circle)
@@ -1291,7 +1286,7 @@ actor CircleService {
   /// Which of `dids` have verified keys a Circle key can be wrapped to (D16),
   /// and why the others do not. Nothing is written. A refusal can be transient,
   /// so callers present it as retryable.
-  func eligibility(circle: CircleSummary, dids: [DID]) async throws -> (
+  func eligibility(dids: [DID]) async throws -> (
     eligible: [DID], ineligible: [(DID, reason: String)]
   ) {
     let crypto = try await requireCrypto()
