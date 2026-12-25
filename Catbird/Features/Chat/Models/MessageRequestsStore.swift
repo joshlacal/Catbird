@@ -64,7 +64,6 @@ extension MessageRequestsStore {
 final class LiveMessageRequestsStore: MessageRequestsStore {
   let accountDID: String
 
-  private(set) var encryptedRequests: [MessageRequestItem] = []
   private(set) var groupInvitationNotes: [MLSGroupInvitationNotes] = []
   private(set) var savedInvitationNotes: [MLSDirectComposeDraft] = []
   private(set) var isLoading = false
@@ -81,21 +80,27 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
   @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "MessageRequests")
   @ObservationIgnored private var cachedSource: [ChatBskyConvoDefs.ConvoView] = []
   @ObservationIgnored private var cachedMappedRequests: [MessageRequestItem] = []
+  private var loadedEncryptedRequests: [MessageRequestItem] = []
+  private var spamLabelsByDID: [String: [ComAtprotoLabelDefs.Label]] = [:]
+  private var refreshes = 0
+
   init(appState: AppState) {
     self.appState = appState
     self.accountDID = appState.userDID
   }
 
-  var blueskyRequests: [MessageRequestItem] {
+  var blueskyRequests: [MessageRequestItem] { mappedBlueskyRequests.map(labeled) }
+
+  var encryptedRequests: [MessageRequestItem] { loadedEncryptedRequests.map(labeled) }
+
+  private var mappedBlueskyRequests: [MessageRequestItem] {
     guard appState.userDID == accountDID else { return [] }
     let source = appState.chatManager.messageRequests
     if source == cachedSource {
       return cachedMappedRequests
     }
     let now = Date()
-    let mapped = source.map {
-      MessageRequestItem(bluesky: $0, currentUserDID: accountDID, now: now)
-    }
+    let mapped = source.map { MessageRequestItem(bluesky: $0, currentUserDID: accountDID, now: now) }
     cachedSource = source
     cachedMappedRequests = mapped
     return mapped
@@ -146,6 +151,47 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
     }
     isLoading = false
     hasLoaded = true
+    refreshes += 1
+  }
+
+  // MARK: Sender Labels
+
+  /// Changes whenever the senders' labels should be looked up: after a refresh, and when
+  /// a request from someone new arrives while the sheet is open.
+  struct SenderLabelLookup: Equatable {
+    let senders: Set<String>
+    // periphery:ignore - compared: each refresh looks the labels up again
+    let refreshes: Int
+  }
+
+  var senderLabelLookup: SenderLabelLookup {
+    let requests = mappedBlueskyRequests + loadedEncryptedRequests
+    return SenderLabelLookup(
+      senders: Set(requests.compactMap { CatbirdSpamLabelHydrator.canonicalActorDID($0.sender?.did) }),
+      refreshes: refreshes
+    )
+  }
+
+  /// Looks up Catbird's labels for everyone who sent a request. The requests are already on
+  /// screen, so a slow label service never holds them back.
+  func loadSenderLabels() async {
+    let generation = self.generation
+    let senders = Array(senderLabelLookup.senders)
+    guard !senders.isEmpty else { return }
+    let hydrator = CatbirdSpamLabelHydrator.shared
+    _ = await hydrator.getSpamLabels(dids: senders, client: appState.client)
+    let answers = await hydrator.cachedAnswers(for: senders)
+    guard !Task.isCancelled, isCurrentAccount(generation: generation) else { return }
+    let updated = CatbirdSpamLabelHydrator.merging(answers, into: spamLabelsByDID)
+    if updated != spamLabelsByDID { spamLabelsByDID = updated }
+  }
+
+  /// `item` with its sender's current labels and the warning the person's own settings allow.
+  private func labeled(_ item: MessageRequestItem) -> MessageRequestItem {
+    guard let sender = item.sender else { return item }
+    let found = CatbirdSpamLabelHydrator.canonicalActorDID(sender.did).flatMap { spamLabelsByDID[$0] } ?? []
+    if sender.labels.isEmpty && found.isEmpty { return item }
+    return item.applyingAdditionalSenderLabels(found, prefs: appState.moderationPolicy.prefs)
   }
 
   private func loadEncrypted() async {
@@ -181,7 +227,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         uniquingKeysWith: { _, latest in latest }
       )
       withAnimation {
-        encryptedRequests = items.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+        loadedEncryptedRequests = items.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
       }
     } catch is CancellationError {
     } catch {
@@ -219,7 +265,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         try ensureCurrent(coordinator, generation: generation)
         try await coordinator.acceptDirectRequest(requestId: row.requestId)
         try ensureCurrent(coordinator, generation: generation)
-        withAnimation { encryptedRequests.removeAll { $0.id == item.id } }
+        withAnimation { loadedEncryptedRequests.removeAll { $0.id == item.id } }
         await appState.loadMLSConversations()
         return .encrypted(conversationID: conversationID)
       } catch is CancellationError {
@@ -263,7 +309,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         try ensureCurrent(coordinator, generation: generation)
         try await coordinator.declineDirectRequest(requestId: row.requestId)
         try ensureCurrent(coordinator, generation: generation)
-        withAnimation { encryptedRequests.removeAll { $0.id == item.id } }
+        withAnimation { loadedEncryptedRequests.removeAll { $0.id == item.id } }
         await reconcileEncrypted()
         return true
       } catch is CancellationError {
@@ -314,7 +360,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         try ensureCurrent(coordinator, generation: generation)
         try await coordinator.declineDirectRequest(requestId: row.requestId)
         try ensureCurrent(coordinator, generation: generation)
-        withAnimation { encryptedRequests.removeAll { $0.id == item.id } }
+        withAnimation { loadedEncryptedRequests.removeAll { $0.id == item.id } }
         await reconcileEncrypted()
         return true
       }
@@ -449,7 +495,8 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
       did: did,
       handle: profile?.handle,
       displayName: profile?.displayName,
-      avatarURL: profile?.avatarURL
+      avatarURL: profile?.avatarURL,
+      labels: profile?.labels ?? []
     )
   }
 }

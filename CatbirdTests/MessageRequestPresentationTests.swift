@@ -223,7 +223,8 @@ struct MessageRequestsSheetContentTests {
     let item = try #require(store.item(withID: "mls:priya"))
     #expect(await store.decline(item))
     #expect(store.item(withID: "mls:priya") == nil)
-    #expect(store.blueskyRequests.count == 3)
+    #expect(store.blueskyRequests.count == 4)
+    #expect(store.item(withID: "bsky:impostor")?.moderationWarning?.labelValue == "impostor-staff")
     #expect(MessageRequestRoute.detail("mls:priya").destination(in: store) == .handled)
   }
 

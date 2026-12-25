@@ -14,6 +14,8 @@ struct RequestParticipant: Hashable, Sendable, Identifiable {
   var badge: VerificationBadgeKind?
   /// Deleted Bluesky accounts keep a placeholder handle and have no profile.
   var isDeletedAccount = false
+  /// Active ATProto moderation / anti-spam labels observed on this participant's profile.
+  var labels: [ComAtprotoLabelDefs.Label] = []
 
   var id: String { did }
 
@@ -94,9 +96,9 @@ struct MessageRequestItem: Identifiable, Hashable, Sendable {
   let id: String
   let origin: MessageRequestOrigin
   /// The person who sent the request or invitation, when known.
-  let sender: RequestParticipant?
+  var sender: RequestParticipant?
   /// Everyone in the chat except the current user.
-  let participants: [RequestParticipant]
+  var participants: [RequestParticipant]
   /// Set for group chats: the group's display title.
   let groupTitle: String?
   let memberCount: Int?
@@ -104,6 +106,7 @@ struct MessageRequestItem: Identifiable, Hashable, Sendable {
   let context: String?
   let preview: MessageRequestPreview
   let isUnread: Bool
+  var moderationWarning: MessageRequestModerationWarning?
 
   var source: MessageRequestSource { origin.source }
   var isGroup: Bool { groupTitle != nil }
@@ -121,6 +124,28 @@ struct MessageRequestItem: Identifiable, Hashable, Sendable {
   var canModerateSender: Bool {
     guard let sender else { return false }
     return sender.canOpenProfile
+  }
+
+  /// Merges freshly hydrated Catbird Intel / AppView labels onto the sender and recomputes `moderationWarning`,
+  /// leaving out labels that `prefs` turns off.
+  func applyingAdditionalSenderLabels(
+    _ additional: [ComAtprotoLabelDefs.Label],
+    prefs: ModerationPrefs? = nil,
+    now: Date = Date()
+  ) -> MessageRequestItem {
+    guard var updatedSender = sender else { return self }
+    let combined = updatedSender.labels + additional
+    updatedSender.labels = combined
+    var copy = self
+    copy.sender = updatedSender
+    copy.participants = participants.map { $0.did == updatedSender.did ? updatedSender : $0 }
+    copy.moderationWarning = MessageRequestPresentation.moderationWarning(
+      for: combined,
+      senderDID: updatedSender.did,
+      prefs: prefs,
+      now: now
+    )
+    return copy
   }
 }
 
@@ -293,7 +318,8 @@ extension RequestParticipant {
       displayName: profile.displayName,
       avatarURL: profile.finalAvatarURL(),
       badge: VerificationBadge.kind(for: profile.verification, did: profile.did),
-      isDeletedAccount: profile.isDeletedBlueskyChatAccount
+      isDeletedAccount: profile.isDeletedBlueskyChatAccount,
+      labels: profile.labels ?? []
     )
   }
 }
@@ -304,6 +330,7 @@ extension MessageRequestItem {
     let senderProfile = Self.blueskySender(of: convo, currentUserDID: currentUserDID)
     let isGroup = convo.isGroupConversation
     let viewer = senderProfile?.viewer
+    let senderLabels = senderProfile?.labels ?? []
     self.init(
       id: "bsky:\(convo.id)",
       origin: .bluesky(convoID: convo.id),
@@ -322,7 +349,12 @@ extension MessageRequestItem {
         now: now
       ),
       preview: Self.blueskyPreview(convo, isGroup: isGroup),
-      isUnread: convo.unreadCount > 0
+      isUnread: convo.unreadCount > 0,
+      moderationWarning: MessageRequestPresentation.moderationWarning(
+        for: senderLabels,
+        senderDID: senderProfile?.did.didString(),
+        now: now
+      )
     )
   }
 
@@ -401,6 +433,14 @@ struct RequestRow: View {
 
       Button(action: onOpenDetail) {
         VStack(alignment: .leading, spacing: Space.xs) {
+          if let warning = item.moderationWarning {
+            CatbirdBadge(
+              Text(warning.badgeTitle),
+              systemImage: "exclamationmark.triangle.fill",
+              tone: warning.tone
+            )
+            .accessibilityIdentifier("messageRequests.warningBadge.\(item.id)")
+          }
           if let context = item.context {
             Label(context, systemImage: "person.2")
               .labelStyle(RequestContextLabelStyle())
@@ -562,7 +602,9 @@ struct RequestRow: View {
   }
 
   private var detailAccessibilityLabel: String {
-    [item.context, item.preview.text].compactMap { $0 }.joined(separator: ". ")
+    [item.moderationWarning?.badgeTitle, item.context, item.preview.text]
+      .compactMap { $0 }
+      .joined(separator: ". ")
   }
 }
 

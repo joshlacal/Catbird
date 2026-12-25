@@ -117,8 +117,8 @@ struct AppIconSettingsView: View {
                         tone: .danger,
                         title: Text("Couldn’t change the app icon"),
                         message: Text(errorMessage),
-                        actionTitle: Text("Dismiss")
-                    ) { self.errorMessage = nil }
+            onDismiss: { self.errorMessage = nil }
+          )
                 }
             }
             Section {

@@ -60,4 +60,15 @@
       navigationItem.title = "Shell Child Title"
     }
   }
+
+  /// Stands in for a UIKit page that embeds a SwiftUI page with a toolbar.
+  @MainActor
+  final class HostedToolbarProbeViewController: UIViewController, CatbirdShellChildController {
+    let hostedItem = UINavigationItem(title: "Hosted Title")
+    var hostedToolbarItem: UINavigationItem? { self.hostedItem }
+
+    func configureShellNavigationItem(_ navigationItem: UINavigationItem) {
+      navigationItem.title = "Page Title"
+    }
+  }
 #endif

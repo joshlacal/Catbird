@@ -15,7 +15,6 @@ struct AccountProviderPicker: View {
 
   @Namespace private var highlight
   @Environment(\.catbirdTheme) private var theme
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   private var headerText: Text {
     switch mode {
@@ -39,7 +38,7 @@ struct AccountProviderPicker: View {
     VStack(spacing: Space.xs) {
       headerText
         .appFont(AppTextRole.subheadline.weight(.semibold))
-        .foregroundStyle(theme.providerCardLabel(.secondary, onOpaqueCard: reduceTransparency || theme.isTrueBlack))
+        .foregroundStyle(theme.text(.primary))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Space.md)
         .padding(.top, Space.sm)
@@ -88,29 +87,24 @@ private struct AccountProviderRow: View {
   let action: () -> Void
 
   @Environment(\.catbirdTheme) private var theme
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-  private var chosenStyle: AnyShapeStyle { AnyShapeStyle(theme.onAccent) }
-  private var onOpaqueCard: Bool { reduceTransparency || theme.isTrueBlack }
-  private var restingStyle: AnyShapeStyle { theme.providerCardLabel(.primary, onOpaqueCard: onOpaqueCard) }
-  private var quietStyle: AnyShapeStyle { theme.providerCardLabel(.secondary, onOpaqueCard: onOpaqueCard) }
 
   var body: some View {
+    let label = isSelected ? theme.onAccent : theme.text(.primary)
     Button(action: action) {
       HStack(spacing: Space.md) {
         VStack(alignment: .leading, spacing: Space.hairline) {
           title
             .appFont(AppTextRole.headline)
-            .foregroundStyle(isSelected ? chosenStyle : restingStyle)
+            .foregroundStyle(label)
           detail
             .appFont(AppTextRole.footnote)
-            .foregroundStyle(isSelected ? chosenStyle : restingStyle)
+            .foregroundStyle(label)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
 
         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
           .appFont(AppTextRole.title3)
-          .foregroundStyle(isSelected ? chosenStyle : quietStyle)
+          .foregroundStyle(isSelected ? theme.onAccent : theme.text(.secondary))
           .contentTransition(.symbolEffect(.replace))
           .accessibilityHidden(true)
       }
@@ -129,17 +123,5 @@ private struct AccountProviderRow: View {
     .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(isSelected ? .isSelected : [])
-  }
-}
-
-private extension CatbirdThemeColors {
-  /// The colour for a label on the provider card. On glass, labels take the
-  /// system label styles, which follow the glass in light and dark; theme text
-  /// colours do not follow the system appearance on the signed-out screen. With
-  /// Reduce Transparency (or True Black) the card is an opaque theme surface
-  /// instead, so its labels take the theme text colours that match it.
-  func providerCardLabel(_ role: CatbirdTextRoleColor, onOpaqueCard: Bool) -> AnyShapeStyle {
-    if onOpaqueCard { return AnyShapeStyle(text(role)) }
-    return role == .primary ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)
   }
 }

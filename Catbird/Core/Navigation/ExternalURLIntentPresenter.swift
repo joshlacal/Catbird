@@ -472,19 +472,22 @@ struct GroupChatJoinIntentView: View {
                 return
             }
 
-            switch output.status {
-            case "joined":
-                if let convoId = output.convo?.id {
-                    self.joinedConvoId = convoId
-                } else {
-                    errorMessage = String(localized: "You joined the group. Open Messages to find the conversation.", comment: "Fallback message when user joined a group chat without an immediate conversation ID.")
-                }
-            case "requested":
-                self.isPendingRequest = true
-            default:
-                intentViewLogger.error("requestJoin returned unexpected status \(output.status, privacy: .public)")
-                errorMessage = String(localized: "Couldn’t join this group. Try again.", comment: "Error shown when joining a group chat returns an unexpected status.")
-            }
+      switch output.status {
+      case "joined":
+        joinedConvoId = output.convo?.id
+        if joinedConvoId == nil {
+          errorMessage = String(
+            localized: "You joined the group. Open Messages to find the conversation.",
+            comment: "Fallback message when user joined a group chat without an immediate conversation ID.")
+        }
+      case "pending":
+        isPendingRequest = true
+      default:
+        intentViewLogger.error("requestJoin returned unexpected status \(output.status, privacy: .public)")
+        errorMessage = String(
+          localized: "Couldn’t join this group. Try again.",
+          comment: "Error shown when joining a group chat returns an unexpected status.")
+      }
         } catch {
             guard isCurrentScene(operationScene) else { return }
             intentViewLogger.error("requestJoin failed: \(error.localizedDescription, privacy: .public)")

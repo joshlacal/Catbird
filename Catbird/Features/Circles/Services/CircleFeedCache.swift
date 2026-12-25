@@ -133,6 +133,20 @@ final class CircleFeedCache: @unchecked Sendable {
     }
   }
 
+  /// Removes one deleted post, sealed and decrypted, from everything this
+  /// account has cached.
+  func purge(accountDID: String, postURI: String) {
+    lock.withLock {
+      generations[accountDID] = UUID()
+      opened = opened.filter { $0.key.accountDID != accountDID || $0.key.uri != postURI }
+      for (key, page) in pages where key.accountDID == accountDID {
+        pages[key] = CircleFeedPage(
+          items: page.items.filter { $0.post.postURI?.uriString() != postURI }, cursor: page.cursor
+        )
+      }
+    }
+  }
+
   /// Purge cached posts for a muted Space from the unified feed cache (space: nil).
   func purgeMutedSpaceFromUnified(accountDID: String, space: SpaceRef) async {
     lock.withLock {

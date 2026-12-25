@@ -47,6 +47,7 @@ struct UnifiedMessageRequestsView: View {
       store = session
       await session.refresh()
     }
+    .task(id: store?.senderLabelLookup) { await store?.loadSenderLabels() }
     .onDisappear { store?.invalidate() }
   }
 
@@ -657,6 +658,10 @@ struct MessageRequestDetailView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: Space.xxl) {
         header
+        if let warning = item.moderationWarning {
+          MessageRequestModerationNotice(warning: warning)
+            .accessibilityIdentifier("messageRequests.detail.moderationNotice")
+        }
         messageCard
         if item.participants.count > 1 || item.isGroup {
           participantsSection

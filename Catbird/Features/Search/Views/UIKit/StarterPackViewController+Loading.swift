@@ -119,15 +119,18 @@
     }
 
     func reconcileContent() {
-      if self.state.selectedTab == .posts, let listURI = self.state.starterPack?.list?.uri {
-        self.mountDirectFeedIfNeeded(listURI: listURI)
+      let postsListURI = self.state.selectedTab == .posts ? self.state.starterPack?.list?.uri : nil
+      // The page stays behind the posts: Share and the menu in the navigation bar are its toolbar.
+      self.mountHostedView()
+      self.hostedContentController?.view.isHidden = postsListURI != nil
+      if let postsListURI {
+        self.mountDirectFeedIfNeeded(listURI: postsListURI)
       } else {
-        self.mountHostedView()
+        self.removeDirectFeedController()
       }
     }
 
     private func mountDirectFeedIfNeeded(listURI: ATProtocolURI) {
-      self.removeHostedController()
       if self.activeFeedCollectionController == nil {
         let feedType = FetchType.list(listURI)
         let stateManager = FeedStateStore.shared.stateManager(for: feedType, appState: self.appState)
@@ -167,10 +170,11 @@
     }
 
     private func mountHostedView() {
-      self.removeDirectFeedController()
       let rootView: AnyView
       if let pack = self.state.starterPack {
-        let section = StarterPackView.HostedSection(tab: self.state.selectedTab, pack: pack) { [weak self] in
+        // This controller shows the posts itself, so the page behind them stays on People.
+        let tab = self.state.selectedTab == .posts ? .people : self.state.selectedTab
+        let section = StarterPackView.HostedSection(tab: tab, pack: pack) { [weak self] in
           self?.startLoad()
         }
         rootView = AnyView(StarterPackView(uri: pack.uri, path: self.pathBinding, hostedSection: section))
@@ -219,14 +223,6 @@
       feedVC.removeFromParent()
       self.activeFeedCollectionController = nil
       self.setShellContentScrollView(nil, for: .all)
-    }
-
-    private func removeHostedController() {
-      guard let hosted = self.hostedContentController else { return }
-      hosted.willMove(toParent: nil)
-      hosted.view.removeFromSuperview()
-      hosted.removeFromParent()
-      self.hostedContentController = nil
     }
   }
 

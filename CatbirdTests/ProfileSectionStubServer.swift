@@ -34,6 +34,7 @@ final class ProfileSectionStubServer: @unchecked Sendable {
   /// How each section's next first-page requests are answered, in order: the status, and
   /// whether the answer is held until `releaseHeldPages()`.
   private var firstPagePlans: [Section: [(status: Int, isHeld: Bool)]] = [:]
+  private var otherAnswers: [String: String] = [:]
 
   init(port: Int) { self.port = port }
 
@@ -52,6 +53,11 @@ final class ProfileSectionStubServer: @unchecked Sendable {
   /// Answers the next `count` first-page requests of `section` at once with an XRPC error.
   func failNextFirstPages(of section: Section, count: Int) {
     lock.withLock { firstPagePlans[section, default: []] += Array(repeating: (400, false), count: count) }
+  }
+
+  /// Answers requests for `path` with `json`. Without such an answer they get "not found".
+  func answer(_ path: String, with json: String) {
+    lock.withLock { otherAnswers[path] = json }
   }
 
   func noteCancelledHeldRequest() {
@@ -117,7 +123,9 @@ final class ProfileSectionStubServer: @unchecked Sendable {
       section = .feeds
       body = #"{"feeds":[{"uri":"at://\#(Self.ownerDID)/app.bsky.feed.generator/f\#(item)","cid":"\#(Self.cid)","did":"did:web:feed.section.test","creator":\#(Self.creator),"displayName":"Feed \#(item)","indexedAt":"\#(Self.indexedAt)"}]\#(cursor)}"#
     default:
-      return Reply(status: 404, body: Data(#"{"error":"NotFound"}"#.utf8), isHeld: false)
+      let answer = lock.withLock { otherAnswers[url.path] }
+      let json = answer ?? #"{"error":"NotFound"}"#
+      return Reply(status: answer == nil ? 404 : 200, body: Data(json.utf8), isHeld: false)
     }
     let plan: (status: Int, isHeld: Bool)? = lock.withLock {
       requests[section, default: 0] += 1

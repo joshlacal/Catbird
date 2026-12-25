@@ -77,6 +77,19 @@ struct RichTextFacetUtils {
     }
   }
   
+  /// The links someone added. An address or a hashtag that the composer found by itself is marked
+  /// with a string instead of a URL.
+  static func linkFacets(in attributedText: NSAttributedString) -> [LinkFacet] {
+    var facets: [LinkFacet] = []
+    let wholeText = NSRange(location: 0, length: attributedText.length)
+    attributedText.enumerateAttribute(.link, in: wholeText) { value, range, _ in
+      guard let url = value as? URL else { return }
+      let words = attributedText.attributedSubstring(from: range).string
+      facets.append(LinkFacet(range: range, url: url, displayText: words))
+    }
+    return facets
+  }
+
   // Petrel’s RichText.swift provides AttributedString.toFacets() which converts
   // linked ranges into AppBskyRichtextFacet using UTF-8 offsets. Prefer that.
   
@@ -151,7 +164,7 @@ struct RichTextFacetUtils {
     
     var attributed = AttributedString(text)
     
-    for facet in linkFacets {
+    for facet in linkFacets.compactMap({ $0.placed(in: text) }) {
       // Link ranges are UTF-16 NSRanges from the text view; convert them, not character offsets.
       guard let range = Range(facet.range, in: attributed) else {
         logger.error("Utils.createFacets: Invalid range \(facet.range.debugDescription) for text length \(text.utf16.count)")
@@ -180,14 +193,7 @@ struct RichTextFacetUtils {
   static func createAttributedString(from text: String, linkFacets: [LinkFacet], baseAttributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
     let attributedString = NSMutableAttributedString(string: text, attributes: baseAttributes)
     
-    // Apply link styling to each facet within valid UTF-16 bounds
-    let length = attributedString.length
-    for linkFacet in linkFacets {
-      guard linkFacet.range.location >= 0,
-            linkFacet.range.length > 0,
-            linkFacet.range.location + linkFacet.range.length <= length else {
-        continue
-      }
+    for linkFacet in linkFacets.compactMap({ $0.placed(in: text) }) {
       attributedString.addAttributes([
         .foregroundColor: PlatformColor.platformSystemBlue,
         .underlineStyle: NSUnderlineStyle.single.rawValue,
@@ -271,6 +277,35 @@ struct RichTextFacetUtils {
     }
     logger.debug("Utils.updateFacets resultCount=\(updated.count)")
     return updated
+  }
+}
+
+// MARK: - Links and their words
+
+extension RichTextFacetUtils.LinkFacet {
+  /// This link, moved along with the text around it.
+  func moved(by offset: Int) -> Self {
+    Self(
+      id: id, range: NSRange(location: range.location + offset, length: range.length), url: url,
+      displayText: displayText)
+  }
+
+  /// This link where its words are in `text`, or nothing when they are gone.
+  func placed(in text: String) -> Self? {
+    guard range.location >= 0, range.length > 0 else { return nil }
+    if let current = Range(range, in: text), text[current] == displayText { return self }
+
+    let pattern = "\\b" + NSRegularExpression.escapedPattern(for: displayText) + "\\b"
+    let matches = try? NSRegularExpression(pattern: pattern, options: .useUnicodeWordBoundaries)
+      .matches(in: text, range: NSRange(location: 0, length: text.utf16.count))
+    let nearest = matches?.map(\.range).min { abs($0.location - range.location) < abs($1.location - range.location) }
+    return nearest.map { Self(id: id, range: $0, url: url, displayText: displayText) }
+  }
+
+  /// Drafts saved by earlier versions also hold the addresses and hashtags that the composer found by itself.
+  /// It finds a bare domain as http, so an https link on one was added by hand.
+  var repeatsItsWords: Bool {
+    url.scheme == "tag" || [displayText, "http://" + displayText].contains(url.absoluteString)
   }
 }
 

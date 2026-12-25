@@ -18,19 +18,20 @@ struct CatbirdNotice: View {
 
   @Environment(\.catbirdTheme) private var theme
 
+  /// `action` stays the last closure: a trailing closure without a label goes to the last one that can take it.
   init(
     tone: CatbirdTone = .info, title: LocalizedStringKey? = nil, message: LocalizedStringKey,
-    actionTitle: LocalizedStringKey? = nil, action: (() -> Void)? = nil,
-    onDismiss: (() -> Void)? = nil
+    onDismiss: (() -> Void)? = nil,
+    actionTitle: LocalizedStringKey? = nil, action: (() -> Void)? = nil
   ) {
     self.init(
-      tone: tone, title: title.map { Text($0) }, message: Text(message),
-      actionTitle: actionTitle.map { Text($0) }, action: action, onDismiss: onDismiss)
+      tone: tone, title: title.map { Text($0) }, message: Text(message), onDismiss: onDismiss,
+      actionTitle: actionTitle.map { Text($0) }, action: action)
   }
 
   init(
-    tone: CatbirdTone = .info, title: Text? = nil, message: Text, actionTitle: Text? = nil,
-    action: (() -> Void)? = nil, onDismiss: (() -> Void)? = nil
+    tone: CatbirdTone = .info, title: Text? = nil, message: Text, onDismiss: (() -> Void)? = nil,
+    actionTitle: Text? = nil, action: (() -> Void)? = nil
   ) {
     self.tone = tone
     self.title = title
