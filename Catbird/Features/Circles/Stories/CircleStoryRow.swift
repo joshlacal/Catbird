@@ -116,6 +116,8 @@ private struct CircleStoryNewLabel: View {
         .foregroundStyle(theme.accentText)
         .frame(width: AvatarSize.xl, height: AvatarSize.xl)
         .background(theme.surface(.elevated), in: Circle())
+        // The surface alone is white on white in light mode.
+        .overlay { Circle().strokeBorder(theme.border(.prominent), lineWidth: 1) }
         .padding(Space.xs)
         .accessibilityHidden(true)
       CircleStoryTileLabel(

@@ -12,13 +12,16 @@ private final class SlowViewing: CircleStoryViewing, @unchecked Sendable {
   private let gate = Mutex<CheckedContinuation<Void, Never>?>(nil)
   var holdsDelete = false
   var deleteError: (any Error)?
+  /// Record keys that answer as if the reader had been removed.
+  var removed: Set<String> = []
 
   var isDeleting: Bool { gate.withLock { $0 != nil } }
   func releaseDelete() { gate.withLock { $0.take() }?.resume() }
 
   func serverNow() -> Date? { StoryFixtures.serverStart }
   func open(_ story: CircleStory, maxPixelSize: Int) async throws -> CircleStoryImage {
-    CircleStoryImage(image: PlatformImage(data: StoryFixtures.jpeg)!, alt: nil)
+    if removed.contains(story.uri.recordKey ?? "") { throw CircleStoryError.accessRemoved }
+    return CircleStoryImage(image: PlatformImage(data: StoryFixtures.jpeg)!, alt: nil)
   }
   func markSeen(_ story: CircleStory) async {}
   func delete(_ story: CircleStory) async throws {
@@ -77,6 +80,31 @@ struct CircleStoryViewerReviewTests {
     #expect(model.stories.map(\.uri.recordKey) == ["3c"])
     #expect(model.current?.uri.recordKey == "3c")
     #expect(model.segmentCount == 1)
+  }
+
+  @Test("Losing access while loading ahead takes the shown picture away")
+  func accessLostAhead() async {
+    let viewing = SlowViewing()
+    viewing.removed = ["3b"]
+    let model = await viewer(viewing)
+    await until { if case .failed(.accessRemoved) = model.phase { true } else { false } }
+    guard case .failed(.accessRemoved) = model.phase else {
+      Issue.record("The picture is still shown: \(model.phase)")
+      return
+    }
+  }
+
+  @Test("Losing access to the next Circle keeps the current story")
+  func laterAccessLost() async {
+    let viewing = SlowViewing()
+    viewing.removed = ["3c"]
+    let model = await viewer(viewing, startAt: 1)
+    await until { model.stories.count == 2 }
+    #expect(model.stories.map(\.uri.recordKey) == ["3a", "3b"])
+    guard case .showing = model.phase else {
+      Issue.record("The current story went away: \(model.phase)")
+      return
+    }
   }
 
   @Test("A touch the system takes away does not leave the story paused")

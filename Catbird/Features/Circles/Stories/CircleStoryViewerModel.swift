@@ -157,6 +157,16 @@ final class CircleStoryViewerModel {
     if stories.indices.contains(index + 1) { _ = load(stories[index + 1]) }
   }
 
+  /// Any story of a Circle can bring the news, the one loading ahead included.
+  private func loseAccess(to space: String) {
+    guard current?.circle.uri.uriString() == space else { return drop(space: space) }
+    for story in stories where story.circle.uri.uriString() == space {
+      loads.removeValue(forKey: story.id)?.cancel()
+    }
+    display?.cancel()
+    phase = .failed(.accessRemoved)
+  }
+
   func close() {
     display?.cancel()
     dropLoads()
@@ -239,7 +249,6 @@ final class CircleStoryViewerModel {
       case .failure(let error):
         // Not kept, so that coming back tries again.
         self.loads[story.id] = nil
-        if error as? CircleStoryError == .accessRemoved { self.dropLoads() }
         self.phase = .failed(error as? CircleStoryError ?? .network)
       }
     }
@@ -254,7 +263,10 @@ final class CircleStoryViewerModel {
         return try await service.open(story, maxPixelSize: size)
       } catch {
         // A failed load ahead is not kept: showing that story tries again.
-        if !Task.isCancelled { self?.loads[story.id] = nil }
+        if !Task.isCancelled {
+          self?.loads[story.id] = nil
+          if error as? CircleStoryError == .accessRemoved { self?.loseAccess(to: story.circle.uri.uriString()) }
+        }
         throw error
       }
     }

@@ -21,7 +21,9 @@ struct CircleStoryHeader: View {
   var body: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       CircleStoryProgressSegments(
-        count: model.segmentCount, index: model.segmentIndex, progress: model.progress)
+        count: model.segmentCount, index: model.segmentIndex,
+        // Without a timer the current segment is full, so it still marks the place.
+        progress: model.advancesAutomatically ? model.progress : 1)
       // Large text needs the whole width, so the buttons move above it.
       if dynamicTypeSize.isAccessibilitySize {
         VStack(alignment: .leading, spacing: Space.sm) {
