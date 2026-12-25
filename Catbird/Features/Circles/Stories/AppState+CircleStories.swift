@@ -22,6 +22,13 @@ extension AppState {
     )
   }
 
+  /// Retries story deletes left unfinished, at account start and on foreground.
+  @MainActor
+  func resumeCircleStoryWork() {
+    let service = circleStoryService
+    Task(priority: .utility) { await service.resumePending() }
+  }
+
   @MainActor
   private func circleStoryContext() -> CircleStoryContext? {
     guard let context = circleEncryptionContext(), let coordinator = mlsCoordinator else { return nil }

@@ -41,6 +41,7 @@ struct RestoreBackupSheet: View {
           switch step {
           case .chooseMethod:
             chooseMethodContent
+            CircleStoryDeviceChangeNotice()
           case .enterCode:
             enterCodeContent
           case .linkFromOtherDevice:

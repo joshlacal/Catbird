@@ -49,6 +49,15 @@ extension CircleStoryService {
     }
   }
 
+  /// Finishes what a failed delete or post left behind, without waiting for
+  /// Circles to be opened.
+  func resumePending() async {
+    guard !store.pending.isEmpty else { return }
+    let token = currentGeneration
+    await finishPending(token: token)
+    if currentGeneration == token, !store.pending.isEmpty { scheduleRetry(token: token) }
+  }
+
   /// One pass over what one story still needs.
   private func finish(story: ATProtocolURI, space: SpaceRef, token: UInt64) async {
     let id = story.uriString()
@@ -66,13 +75,15 @@ extension CircleStoryService {
       guard currentGeneration == token else { return }
       if step == .end {
         try await transport.endStory(space: space, story: story)
+        forget(story: id)
         store.setPending(nil, story: id, space: spaceText)
         return
       }
       if step == .endAndDelete {
         try await transport.endStory(space: space, story: story)
+        // Ended: a listing answered before this must not bring it back.
+        forget(story: id)
         store.setPending(.delete, story: id, space: spaceText)
-        postChange()
       }
       guard currentGeneration == token else { return }
       try await deleteRecord(story: story, space: space)

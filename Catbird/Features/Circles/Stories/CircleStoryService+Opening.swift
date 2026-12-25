@@ -39,7 +39,7 @@ extension CircleStoryService {
     try check(token)
     dependencies.clock.sync(serverTime: half.serverTime)
     try requireRunning(story)
-    guard let context = await dependencies.context() else { throw CircleStoryError.network }
+    guard let context = await dependencies.context() else { throw CircleStoryError.encryptionUnavailable }
     try check(token)
     let sealed = SealedCircleStory(
       sealedJSON: story.sealedJSON,
@@ -54,8 +54,16 @@ extension CircleStoryService {
       let key = try await context.crypto.openStory(sealed, serviceHalf: half.half, now: serverNow() ?? half.serverTime)
     else { throw CircleStoryError.postedBeforeYouCouldRead }
     try check(token)
-    let ciphertext = try await dependencies.transport.storyMedia(
-      space: space, authorDID: story.circle.owner, cid: try CID.parse(key.cid))
+    let ciphertext: Data
+    do {
+      ciphertext = try await dependencies.transport.storyMedia(
+        space: space, authorDID: story.circle.owner, cid: try CID.parse(key.cid))
+    } catch let refusal where Self.errorName(refusal) == "Forbidden" {
+      // The service refuses the picture of an ended story, or to a removed
+      // member, without saying which. Asking for the half again does.
+      _ = try await dependencies.transport.getStoryHalf(space: space, story: story.uri)
+      throw refusal
+    }
     try check(token)
     let decoded: DecodedCircleImage
     do {
@@ -77,12 +85,20 @@ extension CircleStoryService {
   static func viewingError(_ error: any Error) -> CircleStoryError {
     if let known = error as? CircleStoryError { return known }
     if let crypto = error as? CircleCryptoError {
+      // A removed device is not transient: trying again cannot help. The
+      // library only says so in this fixed text.
+      if case .unavailable(let reason) = crypto,
+        reason.contains("labyrinth: device is not a member of this epoch")
+      {
+        return .unverifiable
+      }
       return CircleOpenFailure(crypto) == .transient ? .network : .unverifiable
     }
     if let circle = error as? CircleError, circle == .accessRemoved { return .accessRemoved }
     switch errorName(error) {
     case "NotFound": return .ended
     case "AccessRemoved": return .accessRemoved
+    case "UnsupportedPDS": return .unavailable
     default: return .network
     }
   }

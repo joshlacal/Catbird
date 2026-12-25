@@ -44,6 +44,7 @@ struct CircleStoryHeader: View {
       }
     }
     .padding(.horizontal, Space.screenMargin)
+    .modifier(WindowControlsClearance())
     .onChange(of: showingActions) { updateAsking() }
     .onChange(of: reporting?.id) { updateAsking() }
     .sheet(item: $reporting) { reported in
@@ -113,6 +114,8 @@ struct CircleStoryHeader: View {
         }
       }
       CatbirdIconButton(systemImage: "xmark", label: "Close", style: .muted) { model.close() }
+        // Also asks for Escape as a key command, beside the viewer's key press.
+        .keyboardShortcut(.cancelAction)
         .accessibilityIdentifier("circles.story.close")
     }
   }

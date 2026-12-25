@@ -69,6 +69,7 @@ enum CircleStoryError: UserFacingLocalizedError, Equatable {
   case network
   case accessRemoved
   case unavailable
+  case encryptionUnavailable
   case notOwner
   case pictureTooLarge
   case postFailed
@@ -97,6 +98,10 @@ enum CircleStoryError: UserFacingLocalizedError, Equatable {
       String(
         localized: "Stories aren’t available right now.",
         comment: "Error when the Circle service does not offer stories.")
+    case .encryptionUnavailable:
+      String(
+        localized: "Turn on encrypted chat to view stories.",
+        comment: "Error when this device has no encrypted chat set up, which stories need.")
     case .notOwner:
       String(
         localized: "Only the Circle’s owner can post stories.",

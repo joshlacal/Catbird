@@ -17,6 +17,12 @@ final class CircleStoryPostingModel {
   }
 
   private(set) var state: State = .idle
+  private struct Unconfirmed {
+    let story: ATProtocolURI
+    let space: SpaceRef
+    let jpeg: Data
+  }
+
   /// False when trying again could post the same picture twice.
   private(set) var canRetry = true
 
@@ -24,7 +30,7 @@ final class CircleStoryPostingModel {
   @ObservationIgnored private var decision: CheckedContinuation<Bool, Never>?
   @ObservationIgnored private var task: Task<Void, Never>?
   /// A write that may have landed. Settled before anything else is posted.
-  @ObservationIgnored private var unconfirmed: (story: ATProtocolURI, space: SpaceRef)?
+  @ObservationIgnored private var unconfirmed: Unconfirmed?
 
   init(service: CircleStoryService) {
     self.service = service
@@ -45,7 +51,7 @@ final class CircleStoryPostingModel {
       await self?.confirm(exclusions) ?? false
     }
     let remember: @Sendable (ATProtocolURI) async -> Void = { [weak self] story in
-      await self?.remember(story, in: circle.uri)
+      await self?.remember(story, in: circle.uri, jpeg: jpeg)
     }
     task = Task { [service] in
       do {
@@ -54,7 +60,9 @@ final class CircleStoryPostingModel {
             throw CircleStoryError.postUnconfirmed
           }
           unconfirmed = nil
-          if posted { return await finish() }
+          if posted {
+            return jpeg == earlier.jpeg ? await finish() : await reportEarlierPosted()
+          }
         }
         let result = try await service.post(
           jpeg: jpeg, width: width, height: height, to: circle, confirm: ask, unconfirmed: remember)
@@ -102,8 +110,18 @@ final class CircleStoryPostingModel {
     _ = try? await service.refresh()
   }
 
-  private func remember(_ story: ATProtocolURI, in space: SpaceRef) {
-    unconfirmed = (story, space)
+  /// What landed is not the picture now in the editor, which was not sent.
+  private func reportEarlierPosted() async {
+    _ = try? await service.refresh()
+    canRetry = true
+    state = .failed(
+      String(
+        localized: "Your earlier picture was posted; this change was not.",
+        comment: "Shown when an edited story picture was not sent because the one before the edit had been posted."))
+  }
+
+  private func remember(_ story: ATProtocolURI, in space: SpaceRef, jpeg: Data) {
+    unconfirmed = Unconfirmed(story: story, space: space, jpeg: jpeg)
   }
 
   private func confirm(_ exclusions: CircleStoryExclusions) async -> Bool {

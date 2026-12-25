@@ -134,6 +134,11 @@ final class CircleStoryViewerModel {
     if !active { isHolding = false }
   }
 
+  /// App Lock withholds content while the scene itself stays active.
+  func setActive(sceneActive: Bool, contentWithheld: Bool) {
+    setActive(sceneActive && !contentWithheld)
+  }
+
   func retry() {
     guard let current else { return }
     loads.removeValue(forKey: current.id)?.cancel()
@@ -249,7 +254,12 @@ final class CircleStoryViewerModel {
       case .failure(let error):
         // Not kept, so that coming back tries again.
         self.loads[story.id] = nil
-        self.phase = .failed(error as? CircleStoryError ?? .network)
+        let failure = error as? CircleStoryError ?? .network
+        self.phase = .failed(failure)
+        // One that can never be opened must not keep its ring unseen.
+        if failure == .postedBeforeYouCouldRead || failure == .unverifiable {
+          await self.service.markSeen(story)
+        }
       }
     }
   }

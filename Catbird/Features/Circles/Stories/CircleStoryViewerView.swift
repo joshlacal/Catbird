@@ -55,6 +55,12 @@ private struct CircleStoryStage: View {
   private static let holdThreshold: Duration = .milliseconds(300)
   private static let dismissDistance: CGFloat = 100
 
+  /// App Lock keeps the viewer mounted under its cover.
+  private var isContentWithheld: Bool {
+    let manager = AppStateManager.shared
+    return manager.appLock.shouldWithholdContent(for: manager.lifecycle)
+  }
+
   /// VoiceOver users move by button; the pictures never move on by themselves.
   private var usesButtons: Bool {
     #if DEBUG
@@ -103,14 +109,18 @@ private struct CircleStoryStage: View {
     .onChange(of: isTouching) {
       if !isTouching { releaseTouch() }
     }
-    .onChange(of: scenePhase, initial: true) {
-      model.setActive(scenePhase == .active)
-      if scenePhase != .active { releaseTouch() }
-    }
+    .onChange(of: scenePhase, initial: true) { updateActivity() }
+    .onChange(of: isContentWithheld) { updateActivity() }
     .onChange(of: model.isClosed, initial: true) {
       if model.isClosed { dismiss() }
     }
     .task { await runClock() }
+  }
+
+  private func updateActivity() {
+    let sceneActive = scenePhase == .active
+    model.setActive(sceneActive: sceneActive, contentWithheld: isContentWithheld)
+    if !sceneActive || isContentWithheld { releaseTouch() }
   }
 
   private func releaseTouch() {
@@ -220,6 +230,7 @@ private struct CircleStoryFailureView: View {
     case .postedBeforeYouCouldRead: "person.badge.clock"
     case .unverifiable: "exclamationmark.shield"
     case .accessRemoved: "person.crop.circle.badge.xmark"
+    case .encryptionUnavailable: "lock.slash"
     default: "wifi.exclamationmark"
     }
   }
@@ -239,7 +250,7 @@ private struct CircleStoryFailureView: View {
           .accessibilityIdentifier("circles.story.failure")
       }
       .allowsHitTesting(false)
-      if failure == .network {
+      if failure == .network || failure == .encryptionUnavailable {
         Button(action: retry) {
           Text("Try Again", comment: "Loads a story again after a network problem.")
         }

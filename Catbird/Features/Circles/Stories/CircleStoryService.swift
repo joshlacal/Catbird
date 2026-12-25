@@ -60,7 +60,9 @@ actor CircleStoryService {
   private var stories: [CircleStory] = []
   private var isSupported = false
   private var cacheGeneration: UInt64 = 0
-  private var deletedSpaces: Set<String> = []
+  /// Each with the number of listings started when it was dropped: only a
+  /// later one can bring it back.
+  private var deletedSpaces: [String: UInt64] = [:]
   /// Kept out of listings that were answered before the delete.
   private var deletedStories: Set<String> = []
   private var listingsStarted: UInt64 = 0
@@ -113,7 +115,7 @@ actor CircleStoryService {
     let hidden = Set(store.pending.filter { $0.step == .delete }.map(\.story))
     let running = stories.filter { story in
       !hidden.contains(story.id) && !deletedStories.contains(story.id)
-        && !deletedSpaces.contains(story.circle.uri.uriString())
+        && deletedSpaces[story.circle.uri.uriString()] == nil
         && now.map { story.endsAt > $0 } == true
     }
     return CircleStorySnapshot(isSupported: isSupported, stories: running, seen: Set(store.seen.keys))
@@ -152,6 +154,9 @@ actor CircleStoryService {
     listingsApplied = listing
     cacheGeneration = token
     stories = listed
+    for space in Set(listed.map { $0.circle.uri.uriString() }) {
+      if let droppedAt = deletedSpaces[space], listing > droppedAt { deletedSpaces[space] = nil }
+    }
     isSupported = true
     if let now = serverNow() { store.prune(now: now) }
     postChange()
@@ -163,7 +168,7 @@ actor CircleStoryService {
 
   /// The Circle was deleted, or this account lost access to it.
   func drop(space: SpaceRef) {
-    deletedSpaces.insert(space.uriString())
+    deletedSpaces[space.uriString()] = listingsStarted
     postChange()
   }
 

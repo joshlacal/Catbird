@@ -62,7 +62,7 @@ actor StoryTransport: CircleTransport {
 
   private(set) var calls: [String] = []
   /// Errors thrown by the next calls of one kind, in order.
-  private var failures: [Call: [any Error]] = [:]
+  private var failures: [Call: [(any Error)?]] = [:]
   private(set) var puts: [CircleStoryHalfUpload] = []
   private(set) var records: [String: String] = [:]
   private(set) var uploads: [Data] = []
@@ -85,7 +85,9 @@ actor StoryTransport: CircleTransport {
     listGate = nil
   }
 
-  func fail(_ call: Call, _ errors: any Error...) { failures[call, default: []] += errors }
+  func fail(_ call: Call, _ errors: any Error...) { failures[call, default: []] += errors.map(Optional.some) }
+  /// The next call of this kind succeeds, ahead of any failure queued after it.
+  func pass(_ call: Call) { failures[call, default: []].append(nil) }
   func on(_ call: Call, _ hook: @escaping @Sendable () -> Void) { hooks[call] = hook }
   func setListed(_ stories: [CircleStory]) { listed = stories }
   func setServerTime(_ date: Date) { serverTime = date }
@@ -99,7 +101,7 @@ actor StoryTransport: CircleTransport {
     if var queue = failures[call], !queue.isEmpty {
       let error = queue.removeFirst()
       failures[call] = queue
-      throw error
+      if let error { throw error }
     }
   }
 
@@ -236,7 +238,7 @@ struct StoryHarness: Sendable {
   let store: CircleStoryLocalStore
   let service: CircleStoryService
 
-  init(supportsStories: Bool = true, account: String = StoryFixtures.alice) {
+  init(supportsStories: Bool = true, account: String = StoryFixtures.alice, encrypted: Bool = true) {
     let suite = "CircleStoryTests.\(UUID().uuidString)"
     let store = CircleStoryLocalStore(accountDID: account, defaults: UserDefaults(suiteName: suite)!)
     self.store = store
@@ -247,7 +249,8 @@ struct StoryHarness: Sendable {
     var dependencies = CircleStoryService.Dependencies(
       transport: transport,
       context: {
-        CircleStoryContext(crypto: crypto) { _ in
+        guard encrypted else { return nil }
+        return CircleStoryContext(crypto: crypto) { _ in
           CircleStoryAudience(memberDIDs: [StoryFixtures.bob], highestKeyVersion: 4)
         }
       },

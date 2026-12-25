@@ -1384,6 +1384,8 @@ final class AppState {
       startMLSIfEnabled()
     }
 
+    resumeCircleStoryWork()
+
     // Setup other components as needed (skip for FaultOrdering)
     startBackgroundPolling()
     setupNotifications()
@@ -1467,6 +1469,7 @@ final class AppState {
       startMLSIfEnabled()
     }
     ageAccess.startPreflight()
+    resumeCircleStoryWork()
     // Clear old prefetched data and any shadowed interactions
     await prefetchedFeedCache.clear()
     await postShadowManager.clearAll()
@@ -4942,6 +4945,7 @@ final class AppState {
           guard let self else { return }
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
+          self.resumeCircleStoryWork()
           await self.refreshPreferencesIfStale()
           if self.shouldAutoProbeCircleCapabilities || self.circleCapabilityProbeState == .finished {
             await self.probeCircleCapabilities()
@@ -4958,6 +4962,7 @@ final class AppState {
           guard let self else { return }
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
+          self.resumeCircleStoryWork()
           await self.refreshPreferencesIfStale()
           if self.shouldAutoProbeCircleCapabilities || self.circleCapabilityProbeState == .finished {
             await self.probeCircleCapabilities()

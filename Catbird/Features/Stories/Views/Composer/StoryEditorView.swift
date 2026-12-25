@@ -103,6 +103,7 @@
         }
       }
       .padding(.horizontal, Space.screenMargin)
+      .modifier(WindowControlsClearance())
     }
 
     private var undoButton: some View {

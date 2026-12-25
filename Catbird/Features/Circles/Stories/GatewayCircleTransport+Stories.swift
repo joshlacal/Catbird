@@ -131,9 +131,15 @@ extension GatewayCircleTransport {
   /// depends on photo support, and no response stays in the URL cache.
   func storyMedia(space: SpaceRef, authorDID: DID, cid: CID) async throws -> Data {
     let parameters = BlueCatbirdCircleGetMedia.Parameters(space: space, did: authorDID, cid: CIDString(cid))
-    return try await storyQuery(
-      BlueCatbirdCircleGetMedia.typeIdentifier, parameters.asQueryItems(),
-      errorType: BlueCatbirdCircleGetMedia.Error.self, accept: "*/*")
+    // A picture may be larger than the default response cap.
+    let limits = NetworkResponseLimits(
+      maximumWireBytes: CircleStoryRecord.maxPictureBytes,
+      maximumDecodedBytes: CircleStoryRecord.maxPictureBytes)
+    return try await NetworkService.withResponseLimits(limits) {
+      try await storyQuery(
+        BlueCatbirdCircleGetMedia.typeIdentifier, parameters.asQueryItems(),
+        errorType: BlueCatbirdCircleGetMedia.Error.self, accept: "*/*")
+    }
   }
 
   // MARK: Plumbing
