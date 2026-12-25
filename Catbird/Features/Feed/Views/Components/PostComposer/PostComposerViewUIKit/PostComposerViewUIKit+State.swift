@@ -28,6 +28,5 @@ extension PostComposerViewUIKit {
       requestedRange: requestedRange,
       in: vm.richAttributedText
     )
-    showingLinkCreation = true
   }
 }

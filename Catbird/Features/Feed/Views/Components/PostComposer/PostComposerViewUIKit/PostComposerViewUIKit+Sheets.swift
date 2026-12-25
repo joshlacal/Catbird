@@ -213,33 +213,30 @@ extension PostComposerViewUIKit {
         }
         .applyAppStateEnvironment(appState)
       }
-      .sheet(isPresented: $showingLinkCreation) {
+      .sheet(item: $linkSelection) { selection in
         LinkCreationDialog(
-          selectedText: linkSelection?.selectedText ?? "",
+          selectedText: selection.selectedText,
           onComplete: { url, displayText in
-            guard let selection = linkSelection,
-                  let result = ComposerLinkEdit.apply(
-                    url: url,
-                    displayText: displayText,
-                    selection: selection,
-                    to: vm.richAttributedText
-                  ) else {
+            linkSelection = nil
+            guard
+              let result = ComposerLinkEdit.apply(
+                url: url,
+                displayText: displayText,
+                selection: selection,
+                to: vm.richAttributedText
+              )
+            else {
               pcSheetsLogger.warning("PostComposerSheets: Refusing stale or invalid link selection")
-              linkSelection = nil
-              showingLinkCreation = false
               return
             }
 
             pcSheetsLogger.info("PostComposerSheets: Link created - URL: \(url), range: \(result.linkedRange)")
             vm.apply(result)
             pendingSelectionRange = result.caretRange
-            linkSelection = nil
-            showingLinkCreation = false
           },
           onCancel: {
             pcSheetsLogger.info("PostComposerSheets: Link creation cancelled")
             linkSelection = nil
-            showingLinkCreation = false
           }
         )
       }

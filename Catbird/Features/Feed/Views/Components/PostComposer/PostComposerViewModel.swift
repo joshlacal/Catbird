@@ -1013,9 +1013,10 @@ final class PostComposerViewModel {
   /// Takes over the text and the link that the link sheet made.
   func apply(_ edit: ComposerLinkEdit.Result) {
     // Links behind inserted words move along with the text.
-    let inserted = edit.attributedText.length - postText.utf16.count
-    let insertion = NSMaxRange(edit.linkedRange) - inserted
-    let links = activeLinkFacets.map { $0.range.location >= insertion ? $0.moved(by: inserted) : $0 }
+    let inserted = edit.insertedRange
+    let links = activeLinkFacets.map {
+      $0.range.location >= inserted.location ? $0.moved(by: inserted.length) : $0
+    }
 
     updateFromAttributedText(edit.attributedText, cursorPosition: edit.caretRange.location)
     updateManualLinkFacets(from: links + [edit.linkFacet])

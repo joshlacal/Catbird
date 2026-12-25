@@ -67,18 +67,33 @@ final class SpokenScreen {
     #expect(button.object.accessibilityActivate(), sourceLocation: sourceLocation)
   }
 
+  /// The sheet in front of this screen, once it is there.
+  func sheet(sourceLocation: SourceLocation = #_sourceLocation) async throws -> SpokenScreen {
+    let end = ContinuousClock.now + .seconds(5)
+    while page.window?.rootViewController?.presentedViewController == nil, ContinuousClock.now < end {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    let sheet = try #require(
+      page.window?.rootViewController?.presentedViewController, "No sheet opened", sourceLocation: sourceLocation)
+    return SpokenScreen(sheet.view)
+  }
+
   func type(_ text: String) throws {
-    let field = try #require(Self.searchField(in: page.window ?? page))
+    let field = try #require(find(UISearchTextField.self))
     field.text = text
     field.sendActions(for: .editingChanged)
   }
 
-  private static func searchField(in view: UIView) -> UISearchTextField? {
-    if let field = view as? UISearchTextField { return field }
-    for subview in view.subviews {
-      if let field = searchField(in: subview) { return field }
+  /// The first view of this kind in the window.
+  func find<Found: UIView>(_ kind: Found.Type) -> Found? {
+    func search(_ view: UIView) -> Found? {
+      if let found = view as? Found { return found }
+      for subview in view.subviews {
+        if let found = search(subview) { return found }
+      }
+      return nil
     }
-    return nil
+    return search(page.window ?? page)
   }
 }
 

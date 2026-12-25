@@ -59,7 +59,6 @@ struct PostComposerViewUIKit: View {
   private let restoringDraftParam: PostComposerDraft?
   private let initialCapturedMediaParam: CapturedMedia?
   // Link creation state
-  @State var showingLinkCreation = false
   @State var linkSelection: ComposerLinkEdit.Selection?
   @State var pendingSelectionRange: NSRange? = nil
 

@@ -181,11 +181,12 @@ struct ComposerAddedLinkTests {
       ])
   }
 
-  @Test("a second link put before the first leaves the first on its words")
-  func secondLinkBeforeTheFirst() async throws {
-    let model = await composer("See  and the report")
+  @Test("a second link put before the first leaves the first on its words", arguments: ["and the ", ""])
+  func secondLinkBeforeTheFirst(between: String) async throws {
+    let model = await composer("See \(between)report")
     try addLink("https://example.com/report", to: model, on: "report")
     try addLink("https://example.org/notes", to: model, at: 4, label: "my notes")
+    #expect(model.postText == "See my notes \(between)report")
 
     let posted = try await post(model)
     #expect(
