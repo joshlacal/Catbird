@@ -34,6 +34,7 @@ final class ProfileSectionStubServer: @unchecked Sendable {
   /// How each section's next first-page requests are answered, in order: the status, and
   /// whether the answer is held until `releaseHeldPages()`.
   private var firstPagePlans: [Section: [(status: Int, isHeld: Bool)]] = [:]
+  private var heldListMembersStatus: Int?
   private var otherAnswers: [String: String] = [:]
   private var otherPaths: [String] = []
 
@@ -54,6 +55,12 @@ final class ProfileSectionStubServer: @unchecked Sendable {
   /// Answers the next `count` first-page requests of `section` at once with an XRPC error.
   func failNextFirstPages(of section: Section, count: Int) {
     lock.withLock { firstPagePlans[section, default: []] += Array(repeating: (400, false), count: count) }
+  }
+
+  /// Holds the next request for a list's members until `releaseHeldPages()`, then answers it with `status`. A list's
+  /// page asks for the list alone, with a limit of 1, before it asks for them.
+  func holdNextListMembers(answering status: Int) {
+    lock.withLock { heldListMembersStatus = status }
   }
 
   /// The paths of all requests that have nothing to do with a profile, in the order they came in.
@@ -81,7 +88,13 @@ final class ProfileSectionStubServer: @unchecked Sendable {
     let member = #"{"did":"did:plc:listmember","handle":"reader.section.test","displayName":"List Reader"}"#
     let entry = #"{"uri":"at://\#(Self.ownerDID)/app.bsky.graph.listitem/m1","subject":\#(member)}"#
     let response = #"{"list":\#(list),"items":[\#(entry)]}"#
-    return Reply(status: 200, body: Data(response.utf8), isHeld: false)
+    let limit = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "limit" }
+    let heldStatus = lock.withLock { () -> Int? in
+      guard limit?.value != "1" else { return nil }
+      defer { heldListMembersStatus = nil }
+      return heldListMembersStatus
+    }
+    return Reply(status: heldStatus ?? 200, body: Data(response.utf8), isHeld: heldStatus != nil)
   }
 
   private func starterPack(_ url: URL) -> Reply {

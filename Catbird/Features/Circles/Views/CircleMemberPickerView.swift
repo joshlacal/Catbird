@@ -25,9 +25,7 @@ struct CircleMemberPickerView: View {
   var disclosure: String?
 
   @State private var searchText = ""
-  @State private var searchResults: [AppBskyActorDefs.ProfileViewBasic] = []
-  @State private var isSearching = false
-  @State private var searchTask: Task<Void, Never>?
+  @State private var search = PickerSearch<AppBskyActorDefs.ProfileViewBasic>()
 
   private var selectedDIDs: Set<String> {
     Set(selection.map { $0.did.didString() })
@@ -40,10 +38,10 @@ struct CircleMemberPickerView: View {
   var body: some View {
     NavigationStack {
       List {
-        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if search.isIdle {
           selectedSection
         } else {
-          resultsSection
+          PickerSearchResults(search: search, id: \.did, footer: capacityNote) { resultRow($0) }
         }
       }
       .modifier(CircleMemberPickerPlatformModifier(searchText: $searchText))
@@ -58,25 +56,24 @@ struct CircleMemberPickerView: View {
         }
       }
       .safeAreaInset(edge: .bottom) {
-        persistentActionBar
+        if !selection.isEmpty {
+          addPeopleBar
+        }
       }
       .autocorrectionDisabled()
-      .onChange(of: searchText) { _, newValue in
-        performSearch(query: newValue)
+      .onChange(of: searchText) {
+        search.updatePeople(searchText, in: appState)
       }
     }
   }
 
   private var confirmButtonTitle: String {
-    if selection.isEmpty {
-      return String(localized: "Done", comment: "Bottom action bar button when no new Circle members are selected.")
-    }
-    return selection.count == 1
+    selection.count == 1
       ? String(localized: "Add 1 Person", comment: "Bottom action bar button when 1 Circle member is selected.")
       : String(localized: "Add \(selection.count) People", comment: "Bottom action bar button when multiple Circle members are selected.")
   }
 
-  private var persistentActionBar: some View {
+  private var addPeopleBar: some View {
     VStack(spacing: 0) {
       CatbirdHairline()
       Button {
@@ -99,30 +96,14 @@ struct CircleMemberPickerView: View {
   @ViewBuilder
   private var selectedSection: some View {
     if selection.isEmpty {
-      ContentUnavailableView(
-        "No Members Yet",
-        systemImage: "person.badge.plus",
-        description: Text("Search for people to add to this Circle.")
-      )
-      .listRowBackground(Color.clear)
+      CatbirdEmptyState("No Members Yet", message: "Search for people to add to this Circle.")
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
     } else {
       Section {
         ForEach(selection, id: \.did) { profile in
-          let targetName = profile.displayName ?? "@\(profile.handle)"
-          HStack(spacing: 12) {
-            profileCell(profile)
-            Spacer()
-            CatbirdIconButton(
-              systemImage: "minus",
-              label: Text(
-                "Remove \(targetName)",
-                comment: "Accessibility label for button to remove a selected person in the Circle member picker — %1$@ is their display name or @handle."
-              ),
-              kind: .destructive,
-              size: .sm
-            ) {
-              remove(profile)
-            }
+          PersonPickerRow(person: profile) {
+            PickerRemoveButton(name: profile.pickerName) { remove(profile) }
           }
         }
       } header: {
@@ -138,90 +119,43 @@ struct CircleMemberPickerView: View {
     }
   }
 
-  @ViewBuilder
-  private var resultsSection: some View {
-    Section {
-      if isSearching && searchResults.isEmpty {
-        HStack {
-          ProgressView()
-            .padding(.trailing, 8)
-          Text("Searching...")
-            .foregroundStyle(.secondary)
-        }
-      } else if searchResults.isEmpty {
-        Text("No matching profiles")
-          .foregroundStyle(.secondary)
-      } else {
-        ForEach(selectableResults, id: \.did) { profile in
-          resultRow(profile)
-        }
-      }
-    } footer: {
-      if remainingCapacity == 0 {
-        Text(
-          "This Circle has reached its \(maxMembers)-member limit.",
-          comment: "Footer in the Circle member picker when maximum capacity is reached — %1$lld is the maximum member count."
-        )
-      }
-    }
-  }
-
-  /// Search results minus the signed-in user and already-excluded members.
-  private var selectableResults: [AppBskyActorDefs.ProfileViewBasic] {
-    searchResults.filter { profile in
-      let did = profile.did.didString()
-      return did != appState.userDID && !excludedDIDs.contains(did)
-    }
+  private var capacityNote: Text? {
+    guard remainingCapacity == 0 else { return nil }
+    return Text(
+      "This Circle has reached its \(maxMembers)-member limit.",
+      comment:
+        "Footer in the Circle member picker when maximum capacity is reached — %1$lld is the maximum member count."
+    )
   }
 
   private func resultRow(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
-    let isSelected = selectedDIDs.contains(profile.did.didString())
-    let atCapacity = !isSelected && remainingCapacity == 0
+    let did = profile.did.didString()
+    // The owner and the current members have their check already, and it stays.
+    let isMember = did == appState.userDID || excludedDIDs.contains(did)
+    let isSelected = isMember || selectedDIDs.contains(did)
+    let isLocked = isMember || (!isSelected && remainingCapacity == 0)
 
     return Button {
       toggle(profile)
     } label: {
-      HStack(spacing: 12) {
-        profileCell(profile)
-        Spacer()
+      PersonPickerRow(person: profile) {
         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-          .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-          .imageScale(.large)
+          .catbirdSymbol(.toolbar)
+          .foregroundStyle(isSelected ? catbirdTheme.accentChrome : catbirdTheme.text(.tertiary))
       }
-      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .disabled(atCapacity)
-    .opacity(atCapacity ? 0.4 : 1)
+    .disabled(isLocked)
+    .opacity(isLocked ? 0.4 : 1)
     .accessibilityAddTraits(isSelected ? .isSelected : [])
-    .accessibilityLabel(Text(verbatim: profile.displayName ?? "@\(profile.handle)"))
-    .accessibilityHint(
-      isSelected
-        ? Text("Selected. Tap to deselect.", comment: "Accessibility hint on a selected row in the Circle member picker.")
-        : Text("Tap to select.", comment: "Accessibility hint on an unselected row in the Circle member picker.")
-    )
+    .accessibilityLabel(Text(verbatim: profile.pickerName))
+    .accessibilityHint(isLocked ? Text(verbatim: "") : tapHint(isSelected: isSelected))
   }
 
-  private func profileCell(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
-    HStack(spacing: 12) {
-      AsyncProfileImage(
-        url: URL(string: profile.avatar?.uriString() ?? ""),
-        displayName: profile.displayName,
-        handle: profile.handle.description,
-        size: 40,
-        did: profile.did.didString(),
-        labels: profile.labels
-      )
-      VStack(alignment: .leading, spacing: 2) {
-        Text(verbatim: profile.displayName ?? "@\(profile.handle)")
-          .appFont(AppTextRole.subheadline).fontWeight(.medium)
-          .lineLimit(1)
-        Text(verbatim: "@\(profile.handle)")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-      }
-    }
+  private func tapHint(isSelected: Bool) -> Text {
+    isSelected
+      ? Text("Selected. Tap to deselect.", comment: "Accessibility hint on a selected row in the Circle member picker.")
+      : Text("Tap to select.", comment: "Accessibility hint on an unselected row in the Circle member picker.")
   }
 
   // MARK: - Selection
@@ -236,36 +170,6 @@ struct CircleMemberPickerView: View {
 
   private func remove(_ profile: AppBskyActorDefs.ProfileViewBasic) {
     selection.removeAll { $0.did.didString() == profile.did.didString() }
-  }
-
-  // MARK: - Search
-
-  private func performSearch(query: String) {
-    searchTask?.cancel()
-
-    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else {
-      searchResults = []
-      isSearching = false
-      return
-    }
-
-    searchTask = Task {
-      try? await Task.sleep(for: .milliseconds(250))
-      guard !Task.isCancelled, let client = appState.atProtoClient else { return }
-
-      isSearching = true
-      do {
-        let params = AppBskyActorSearchActorsTypeahead.Parameters(q: trimmed, limit: 25)
-        let (code, response) = try await client.app.bsky.actor.searchActorsTypeahead(input: params)
-        guard !Task.isCancelled else { return }
-        searchResults = (200..<300).contains(code) ? (response?.actors ?? []) : []
-      } catch {
-        guard !Task.isCancelled else { return }
-        searchResults = []
-      }
-      isSearching = false
-    }
   }
 }
 
