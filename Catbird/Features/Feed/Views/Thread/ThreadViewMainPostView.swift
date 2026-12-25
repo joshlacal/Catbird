@@ -212,6 +212,8 @@ private struct ThreadMainPostPresentationsModifier: ViewModifier {
   @State private var isShowingBlockSheet = false
 
   func body(content: Content) -> some View {
+    // The sheet is built when it opens, and what `body` doesn’t read itself would be out of date there.
+    let affectedConvoCount = blockAffectedConvoCount
     content
       .onChange(of: postState.isShowingCopilot) { wasShowing, isShowing in
         if wasShowing && !isShowing, let proposal = postState.pendingDedicatedProposal {
@@ -299,7 +301,7 @@ private struct ThreadMainPostPresentationsModifier: ViewModifier {
       }) {
         BlockAccountView(
           profile: post.value.author,
-          mlsAffectedConvoCount: blockAffectedConvoCount,
+          mlsAffectedConvoCount: affectedConvoCount,
           onConfirmBlock: {
             await performBlock()
           }

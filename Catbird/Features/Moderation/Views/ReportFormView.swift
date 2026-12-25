@@ -241,6 +241,8 @@ struct ReportFormView: View {
     }
     
     var body: some View {
+    // The last page is built when it opens, and what `body` doesn’t read itself would be out of date there.
+    let review = reviewAndSubmitView
         NavigationStack(path: $navigationPath) {
             categorySelectionView
                 .scrollContentBackground(.hidden)
@@ -256,7 +258,7 @@ struct ReportFormView: View {
                     }
                 }
                 .navigationDestination(for: WizardStep.self) { step in
-                    destinationView(for: step)
+          destinationView(for: step, review: review)
                         .scrollContentBackground(.hidden)
                         .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
                         .modifier(ReportInlineTitleModifier())
@@ -306,7 +308,7 @@ struct ReportFormView: View {
     }
 
     @ViewBuilder
-    private func destinationView(for step: WizardStep) -> some View {
+  private func destinationView(for step: WizardStep, review: some View) -> some View {
         switch step {
         case .selectReason(let category):
             reasonSelectionView(category: category)
@@ -325,7 +327,7 @@ struct ReportFormView: View {
                     }
                 }
         case .reviewAndSubmit:
-            reviewAndSubmitView
+      review
                 .navigationTitle("Review & Submit")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {

@@ -72,6 +72,8 @@ struct AskCatbirdSettingsView: View {
   }
 
   var body: some View {
+    // The sheet is built when it opens, and what `body` doesn’t read itself would be out of date there.
+    let scopedAccountDID = historySheetAccountDID
     SettingsFocusedForm(initialFocus: initialFocus) {
       if availability.showsAvailabilityBanner {
         AskCatbirdAvailabilityBannerSection(
@@ -184,7 +186,6 @@ struct AskCatbirdSettingsView: View {
       pendingConversationID = nil
       Task { await openConversation(id: selectedID, expectedAccountDID: expectedAccountDID) }
     }) {
-      let scopedAccountDID = historySheetAccountDID
       AskCatbirdHistorySheet(
         accountDID: scopedAccountDID,
         onSelect: { conversationID in

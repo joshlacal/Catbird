@@ -14,6 +14,8 @@ struct SystemLogView: View {
   @State private var exportText = ""
   
   var body: some View {
+    // The sheet is built when it opens, and what `body` doesn’t read itself would be out of date there.
+    let export = LogExportView(exportText: exportText)
     Group {
       if let logService = logService {
         LogContentView(
@@ -78,7 +80,7 @@ struct SystemLogView: View {
       LogDetailView(logEntry: logEntry)
     }
     .sheet(isPresented: $showingExportSheet) {
-      LogExportView(exportText: exportText)
+      export
     }
     .appDisplayScale(appState: appState)
     .contrastAwareBackground(appState: appState, defaultColor: Color.systemBackground)

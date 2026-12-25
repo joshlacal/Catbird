@@ -32,6 +32,8 @@ struct PostPresentationsModifier: ViewModifier {
   @State private var blockAffectedConvoCount = 0
 
   func body(content: Content) -> some View {
+    // The sheet is built when it opens, and what `body` doesn’t read itself would be out of date there.
+    let affectedConvoCount = blockAffectedConvoCount
     content
       .task(id: postState.showBlockConfirmation) {
         guard postState.showBlockConfirmation else {
@@ -131,7 +133,7 @@ struct PostPresentationsModifier: ViewModifier {
           }) {
             BlockAccountView(
               profile: postState.currentPostBox.value.author,
-              mlsAffectedConvoCount: blockAffectedConvoCount,
+              mlsAffectedConvoCount: affectedConvoCount,
               onConfirmBlock: {
                 await contextMenuViewModel.blockUser(showFailureToast: false)
               }
