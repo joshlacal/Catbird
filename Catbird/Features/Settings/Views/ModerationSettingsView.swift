@@ -156,6 +156,7 @@ struct ModerationSettingsView: View {
           actionTitle: Text("Try Again"),
           action: { Task { await loadPreferences() } })
           .settingsControl(Self.retryLoadControl)
+        .catbirdNoticeRow()
       } header: {
         Text("Sensitive Content")
       }

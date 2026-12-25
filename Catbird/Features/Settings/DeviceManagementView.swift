@@ -28,6 +28,7 @@ struct DeviceManagementView: View {
               "The public firehose witness saw an active device on your account that your account server did not return. Review the flagged device below and remove any device you do not recognize immediately."
           )
           .accessibilityIdentifier("device-management-witness-anomaly-banner")
+          .catbirdNoticeRow()
         }
       } else if !viewModel.unrecognizedOrUnverifiedDevices.isEmpty {
         // Only devices with no sign that they belong to the account. Siblings that predate
@@ -40,6 +41,7 @@ struct DeviceManagementView: View {
               "One or more devices listed on your account are unrecognized or unverified. Remove any device you do not recognize to re-secure your encrypted chats and backup."
           )
           .accessibilityIdentifier("device-management-unrecognized-devices-banner")
+          .catbirdNoticeRow()
         }
       }
             if viewModel.currentDeviceIsPendingApproval && !(viewModel.identityMismatchDetected || appState.mlsDeviceIdentityMismatch) {
@@ -101,6 +103,7 @@ struct DeviceManagementView: View {
                         resetIdentityPrompt = ResetLocalChatIdentityPrompt(appState: appState)
                     }
                     .accessibilityIdentifier("device-management-identity-mismatch-banner")
+          .catbirdNoticeRow()
                 }
             }
             if viewModel.revocationReceipt != nil {
@@ -114,6 +117,7 @@ struct DeviceManagementView: View {
                         isShowingRevocationReport = true
                     }
                     .accessibilityIdentifier("device-management-review-revocation-report")
+          .catbirdNoticeRow()
                 }
             }
             if viewModel.recoveryNeedsAttention && viewModel.revocationReceipt == nil {

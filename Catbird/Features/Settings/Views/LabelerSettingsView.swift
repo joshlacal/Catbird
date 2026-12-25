@@ -65,6 +65,7 @@ struct LabelerSettingsView: View {
             tone: .warning, message: Text(errorMessage), actionTitle: Text("Try Again"),
             action: { Task { await load() } })
             .accessibilityIdentifier("moderation.labelers.retry")
+          .catbirdNoticeRow()
         }
       }
     }
