@@ -1,6 +1,5 @@
 import CatbirdMLSCore
 import Petrel
-import PetrelCatbird
 import SwiftUI
 
 /// The owner checks once who is in an encrypted Circle. Nobody gets a key or

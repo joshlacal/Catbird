@@ -890,7 +890,7 @@ final class CircleManagementViewModel {
     flow: CircleEligibilityFlow
   ) async -> (eligibility: CircleUpgradeEligibility, detail: String?) {
     do {
-      let result = try await service.eligibility(circle: circle, dids: dids)
+      let result = try await service.eligibility(dids: dids)
       return (
         .checked(eligible: result.eligible, ineligible: result.ineligible.map { (did: $0.0, reason: $0.reason) }),
         nil

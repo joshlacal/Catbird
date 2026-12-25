@@ -2,7 +2,6 @@ import CatbirdMLSCore
 import Foundation
 import OSLog
 import Petrel
-import PetrelCatbird
 
 /// Copy for the owner's member list of an encrypted Circle.
 enum CircleMemberListCopy {
