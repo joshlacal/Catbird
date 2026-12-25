@@ -376,8 +376,8 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
 
         // Set window tint based on accent color selection.
         // For the default .catbird palette we leave tint = nil so
-        // UIKit inherits from the asset catalog's AccentColor
-        // (#5192FF); this preserves iOS's contextual tint
+      // UIKit inherits from the asset catalog's AccentColor,
+      // which follows the theme; this preserves iOS's contextual tint
         // resolution, which determines when a given glyph or text
         // uses tint vs label color. Forcing the tint here bled
         // accent color into spots UIKit treats as non-tint by
