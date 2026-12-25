@@ -253,7 +253,6 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     // inset follows in the same frames. Read here rather than in
     // viewWillLayoutSubviews, where the frame would still be the previous one.
     applyVerticalInsets()
-      composerHost?.restoreKeyboardFloorAfterDrag(isDragging: collectionView.isDragging)
     // A resized window re-wraps the composer's text; re-measure its height.
     guard abs(view.bounds.width - lastComposerLayoutWidth) > 0.5 else { return }
     lastComposerLayoutWidth = view.bounds.width
@@ -1141,12 +1140,13 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     // periphery:ignore - ChatViewportIntegrationTests and MLSSendBlockingTests replay late delegate callbacks.
     var composerHostForTesting: ChatComposerHost? { composerHost }
 
-    /// The composer follows the finger only while the transcript is dragged, the
-    /// one gesture that swipes the keyboard down.
+    /// Dragging the transcript is the one gesture that swipes the keyboard down, so
+    /// the composer hears where the finger is, and the keyboard with it.
     @objc private func transcriptPanned(_ pan: UIPanGestureRecognizer) {
       switch pan.state {
-      case .began: composerHost?.transcriptDragDidBegin()
-      case .ended, .cancelled, .failed: composerHost?.restoreKeyboardFloorAfterDrag(isDragging: false)
+      case .began, .changed:
+        composerHost?.transcriptDragged(toY: pan.location(in: view).y)
+      case .ended, .cancelled, .failed: composerHost?.transcriptDragDidEnd()
       default: break
       }
     }
