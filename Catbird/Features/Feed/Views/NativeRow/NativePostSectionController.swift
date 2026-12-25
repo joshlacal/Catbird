@@ -161,11 +161,10 @@
       toggleRepost: { [weak self] in self?.resolvedActionBarActions()?.toggleRepost() },
       quote: { [weak self] in self?.resolvedActionBarActions()?.quote() },
       toggleLike: { [weak self] in self?.resolvedActionBarActions()?.toggleLike() },
-      shortcuts: { [weak self] in self?.resolvedActionBarActions()?.shortcuts() },
       sendViaChat: { [weak self] in self?.resolvedActionBarActions()?.sendViaChat() },
       copyLink: { [weak self] in self?.resolvedActionBarActions()?.copyLink() },
       canShareImage: { [weak self] in self?.resolvedActionBarActions()?.canShareImage() == true },
-      shareImage: { [weak self] format in self?.resolvedActionBarActions()?.shareImage(format) },
+      shareImage: { [weak self] in self?.resolvedActionBarActions()?.shareImage() },
       moreSharing: { [weak self] in self?.resolvedActionBarActions()?.moreSharing() }
     )
 

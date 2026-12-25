@@ -3,8 +3,8 @@
 
   // MARK: - Keyboard
 
-  /// Keeps the composer (or state bar) above the software keyboard: the keyboard
-  /// layout guide when it tracks, the notification-driven floor when it does not.
+  /// Keeps the composer (or state bar) above the software keyboard with a floor set
+  /// from the keyboard's notifications, and from the finger while it drags the keyboard.
   extension ChatComposerHost {
     /// Every keyboard move sets the floor to the keyboard's new top edge, in the
     /// keyboard's own motion, so the bar rides up with the keyboard whether or
@@ -48,32 +48,32 @@
       )
     }
 
-    /// The transcript is being dragged, which can swipe the keyboard down. Only
-    /// the layout guide follows the finger, so the floor lets go for the drag,
-    /// and only when the guide is at the keyboard's top (the bar does not move).
-    func transcriptDragDidBegin() {
-      guard keyboardFloor > 0, guideTracksKeyboard else { return }
-      isKeyboardFloorReleasedForDrag = true
-      keyboardFloorConstraint?.constant = 0
+    /// The transcript is being dragged, with the finger at `fingerY` in the
+    /// container. The keyboard stays put until the finger reaches its top edge and
+    /// then moves with the finger, so the floor does the same. The layout guide
+    /// cannot carry the bar here: it can drop to the safe area as the drag starts.
+    func transcriptDragged(toY fingerY: CGFloat) {
+      guard keyboardFloor > 0, let containerView else { return }
+      let floor = ChatComposerKeyboardGeometry.overlapDuringDrag(
+        fingerY: fingerY, containerMaxY: containerView.bounds.maxY, dockedOverlap: keyboardFloor)
+      draggedKeyboardFloor = floor
+      keyboardFloorConstraint?.constant = -floor
     }
 
-    /// Takes the floor back after a drag that left the keyboard up. Called when
-    /// the drag ends and after every container layout; it waits for the guide to
-    /// be back at the keyboard's top, so the bar never jumps. A drag that hides
-    /// the keyboard ends in `keyboardWillHide`, which clears the floor instead.
-    func restoreKeyboardFloorAfterDrag(isDragging: Bool) {
-      guard isKeyboardFloorReleasedForDrag, !isDragging, guideTracksKeyboard else { return }
-      isKeyboardFloorReleasedForDrag = false
-      keyboardFloorConstraint?.constant = -keyboardFloor
+    /// The finger lifted. UIKit normally says first whether the keyboard returns or
+    /// hides, and that has already moved the floor; this covers a drag it is silent on.
+    func transcriptDragDidEnd() {
+      guard draggedKeyboardFloor != nil else { return }
+      setKeyboardFloor(keyboardFloor, duration: nil)
     }
 
     /// Moves the floor to `height` above the container's bottom (zero leaves the
     /// bar to the layout guide), relaying out the container so the transcript's
     /// bottom inset follows. A keyboard `duration` matches the keyboard's move.
     private func setKeyboardFloor(_ height: CGFloat, duration: Double?) {
-      guard abs(height - keyboardFloor) > 0.5 || isKeyboardFloorReleasedForDrag else { return }
+      guard abs(height - keyboardFloor) > 0.5 || draggedKeyboardFloor != nil else { return }
       keyboardFloor = height
-      isKeyboardFloorReleasedForDrag = false
+      draggedKeyboardFloor = nil
       guard let floor = keyboardFloorConstraint, let containerView else { return }
       guard containerView.window != nil else {
         floor.constant = -height

@@ -110,8 +110,6 @@
 
         // The keyboard settles; the guide has not caught up, so the floor holds.
         post(UIResponder.keyboardDidChangeFrameNotification, frame: keyboard, in: mounted)
-        mounted.host.restoreKeyboardFloorAfterDrag(isDragging: false)
-        mounted.container.layoutIfNeeded()
         #expect(abs(composer.frame.maxY - top) < 0.5)
 
         // A taller keyboard (emoji, predictive bar) lifts the bar with it.
@@ -155,8 +153,10 @@
       }
     }
 
-    @Test("A transcript drag hands the composer to the layout guide and takes it back")
-    func dragFollowsGuide() throws {
+    /// The Dec 25 2026 recording: the guide drops to the safe area as a transcript
+    /// drag starts, with the keyboard still up. The guide never moves in these tests.
+    @Test("A transcript drag that stays above the keyboard leaves the composer on it")
+    func dragAboveKeyboardLeavesComposerInPlace() throws {
       let mounted = try mountComposer()
       defer { mounted.window.isHidden = true }
       try withoutAnimations {
@@ -164,21 +164,59 @@
         let keyboard = dockedKeyboard(height: keyboardHeight, on: mounted.screen)
         let top = keyboardTop(keyboard, in: mounted)
         post(UIResponder.keyboardWillChangeFrameNotification, frame: keyboard, in: mounted)
-        setGuide(at: keyboardHeight, in: mounted)
 
-        // The finger pulls the keyboard, and the guide with it, halfway down.
-        mounted.host.transcriptDragDidBegin()
-        setGuide(at: keyboardHeight / 2, in: mounted)
-        mounted.host.restoreKeyboardFloorAfterDrag(isDragging: true)
-        mounted.container.layoutIfNeeded()
-        #expect(abs(composer.frame.maxY - (mounted.container.bounds.maxY - keyboardHeight / 2)) <= 1)
-
-        // The keyboard springs back up, and the floor holds from then on.
         setGuide(at: keyboardHeight, in: mounted)
-        mounted.host.restoreKeyboardFloorAfterDrag(isDragging: false)
+        drag(toY: top - 200, in: mounted)
         setGuide(at: 0, in: mounted)
+        drag(toY: top - 20, in: mounted)
+        #expect(abs(composer.frame.maxY - top) < 0.5)
+        mounted.host.transcriptDragDidEnd()
+        mounted.container.layoutIfNeeded()
         #expect(abs(composer.frame.maxY - top) < 0.5)
       }
+    }
+
+    @Test("A drag into the keyboard carries the composer down and back up with the finger")
+    func dragIntoKeyboardFollowsFinger() throws {
+      let mounted = try mountComposer()
+      defer { mounted.window.isHidden = true }
+      try withoutAnimations {
+        let composer = try #require(mounted.host.composer)
+        let resting = composer.frame.maxY
+        let keyboard = dockedKeyboard(height: keyboardHeight, on: mounted.screen)
+        let top = keyboardTop(keyboard, in: mounted)
+        post(UIResponder.keyboardWillChangeFrameNotification, frame: keyboard, in: mounted)
+
+        drag(toY: top + 100, in: mounted)
+        #expect(abs(composer.frame.maxY - (top + 100)) < 0.5)
+        drag(toY: top + 40, in: mounted)
+        #expect(abs(composer.frame.maxY - (top + 40)) < 0.5)
+        drag(toY: mounted.container.bounds.maxY - 1, in: mounted)
+        #expect(abs(composer.frame.maxY - resting) < 0.5)
+
+        // Released partway without a word from UIKit, the keyboard is still up.
+        drag(toY: top + 100, in: mounted)
+        mounted.host.transcriptDragDidEnd()
+        mounted.container.layoutIfNeeded()
+        #expect(abs(composer.frame.maxY - top) < 0.5)
+
+        // Released on the way out, the keyboard hides before the finger is reported up.
+        drag(toY: top + 200, in: mounted)
+        post(
+          UIResponder.keyboardWillHideNotification, frame: keyboard.offsetBy(dx: 0, dy: keyboardHeight), in: mounted)
+        mounted.host.transcriptDragDidEnd()
+        mounted.container.layoutIfNeeded()
+        #expect(abs(composer.frame.maxY - resting) < 0.5)
+
+        // With no keyboard, a drag moves nothing.
+        drag(toY: top, in: mounted)
+        #expect(abs(composer.frame.maxY - resting) < 0.5)
+      }
+    }
+
+    private func drag(toY fingerY: CGFloat, in mounted: Mounted) {
+      mounted.host.transcriptDragged(toY: fingerY)
+      mounted.container.layoutIfNeeded()
     }
 
     @Test("An unavailable state bar also rides above the keyboard when the guide stays put")

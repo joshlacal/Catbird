@@ -76,7 +76,7 @@ final class NativeFeedRowCoordinator {
     let signature: FeedPostContentSignature
     /// The post's reply, repost and like counts as the action bar draws them.
     let counts: FeedActionBarCounts
-    /// Whether the post has a share link (`ActionButtonViewModel.shareURL`); its author and URI
+      /// Whether the post has a share link (`PostSharePolicy.publicLink`); its author and URI
     /// do not change with live counts.
     let canCopyLink: Bool
     /// The author's avatar (`finalAvatarURL()`).
@@ -1210,15 +1210,6 @@ final class NativeFeedRowCoordinator {
         toggleLike: { [weak self] in
           self?.toggleLike(for: post, postID: postID)
         },
-        shortcuts: { [weak self] in
-          guard let self, self.isValidShareOrigin else { return nil }
-          let displayed = self.displayedPost(uri: uri, fallback: post)
-          return PostShareShortcuts(post: displayed, appState: self.appState, scene: self.sceneContext) { [weak self] in
-            guard let self, self.isValidShareOrigin else { return }
-            self.presentationModel.share(
-              displayed, destination: PostShareDestination(kind: .messages, sceneContext: self.sceneContext))
-          }
-        },
         sendViaChat: { [weak self] in
           guard let self, self.isValidShareOrigin else { return }
           self.presentationModel.share(
@@ -1226,19 +1217,18 @@ final class NativeFeedRowCoordinator {
             destination: PostShareDestination(kind: .chat, sceneContext: self.sceneContext))
         },
         copyLink: { [weak self] in
-          guard let self, self.isValidShareOrigin, let url = ActionButtonViewModel.shareURL(for: post) else { return }
+          guard let self, self.isValidShareOrigin, let url = PostSharePolicy.publicLink(for: post) else { return }
           PostShareDestination.copyLink(url, appState: self.appState)
         },
         canShareImage: { [weak self] in
           guard let self, self.isValidShareOrigin else { return false }
           return PostImagePolicy.canShare(self.displayedPost(uri: uri, fallback: post), appState: self.appState)
         },
-        shareImage: { [weak self] format in
+        shareImage: { [weak self] in
           guard let self, self.isValidShareOrigin else { return }
           self.presentationModel.share(
             self.displayedPost(uri: uri, fallback: post),
-            destination: PostShareDestination(kind: format == .story ? .story : .image, sceneContext: self.sceneContext)
-          )
+            destination: PostShareDestination(kind: .image, sceneContext: self.sceneContext))
         },
         moreSharing: { [weak self] in
           guard let self, self.isValidShareOrigin else { return }
@@ -1828,7 +1818,7 @@ final class NativeFeedRowCoordinator {
       counts: FeedActionBarCounts(
         replyCount: post.replyCount ?? 0, repostCount: post.repostCount ?? 0, likeCount: post.likeCount ?? 0,
         fonts: settings.actionBarFonts),
-      canCopyLink: ActionButtonViewModel.shareURL(for: post) != nil,
+        canCopyLink: PostSharePolicy.publicLink(for: post) != nil,
       avatarURL: avatarURL,
       avatarRequest: avatarRequest,
       embed: preparedEmbed)
