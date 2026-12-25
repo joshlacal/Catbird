@@ -29,7 +29,7 @@
 
       let fonts = try await Self.fontsInSection(fontManager)
 
-      let headerWeight: Font.Weight = Self.headerRole == .headline ? .bold : .semibold
+      let headerWeight: Font.Weight = Self.headerRole == .sectionHeading ? .heavy : .semibold
       #expect(fonts["row"] == fontManager.fontForTextRole(.body, weight: .semibold))
       #expect(fonts["header"] == fontManager.fontForTextRole(Self.headerRole, weight: headerWeight))
       #expect(fonts["footer"] == fontManager.fontForTextRole(.footnote, weight: .semibold))
@@ -129,6 +129,24 @@
       #expect(picture("en") == english, "The same row draws the same picture")
     }
 
+    @Test(
+      "The page behind a form is the theme's, not the system's", arguments: [ThemeManager.DarkThemeMode.dim, .black])
+    func pageTakesTheThemeColor(mode: ThemeManager.DarkThemeMode) async throws {
+      let theme = CatbirdThemeColors.resolve(colorScheme: .dark, darkThemeMode: mode)
+      let page = theme.surfaceSRGB(.grouped)
+      let form = SettingsForm { Text(verbatim: "One row") }.environment(\.catbirdTheme, theme)
+
+      let (matching, total) = try await Self.show(form) { window -> (Int, Int)? in
+        let halves = Self.pixels(in: window) { red, green, blue in
+          abs(Double(red) - page.red * 255) <= 1.5 && abs(Double(green) - page.green * 255) <= 1.5
+            && abs(Double(blue) - page.blue * 255) <= 1.5
+        }
+        return halves.map { ($0.left + $0.right, Int(window.bounds.width * window.bounds.height * 4)) }
+      }
+
+      #expect(matching > total * 3 / 4, "\(matching) of \(total) pixels")
+    }
+
     @Test("A loading row is one line, with the spinner beside its text")
     func loadingRowIsOneLine() async throws {
       let form = Form {
@@ -170,10 +188,7 @@
       return AppState(userDID: "did:plc:settingsstyle", client: client, regulatoryChecker: NoAgePrompt())
     }
 
-    /// Since iOS 26 a form's headers are as large as its rows; before, they were small capitals.
-    private static var headerRole: AppTextRole {
-      if #available(iOS 26.0, *) { .headline } else { .footnote }
-    }
+    private static let headerRole = AppTextRole.formSectionHeading
 
     private static func fontManager(style: String, size: String, boldText: Bool = false) -> FontManager {
       let fontManager = FontManager()

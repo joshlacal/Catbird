@@ -2,27 +2,28 @@ import SwiftUI
 import Observation
 
 /// A destination's stable category color, independent of the user's selected accent.
-enum SettingsIconFamily {
-    case account, privacy, notifications, feeds, moderation, media, language, appearance, accessibility, support, advanced
-    /// Fully saturated system colors; they adapt to dark mode and Increase Contrast on their own.
-    var tint: Color {
-        switch self {
-        case .account: .blue
-        case .privacy: .indigo
-        case .notifications: .red
-        case .feeds: .orange
-        case .moderation: .green
-        case .media: .pink
-        case .language: .teal
-        case .appearance: .purple
-        case .accessibility: .blue
-        case .support: .cyan
-        case .advanced: .gray
-        }
+enum SettingsIconFamily: CaseIterable {
+  case account, privacy, notifications, feeds, moderation, media, language, appearance, accessibility, support, advanced
+
+  /// Screens of one family share its hue. Cinnamon is the color of what is new, so only
+  /// notifications have it.
+  var hue: CatbirdHue {
+    switch self {
+    case .account, .accessibility: .sky
+    case .privacy: .thistle
+    case .notifications: .cinnamon
+    case .feeds: .goldenrod
+    case .moderation: .laurel
+    case .media: .mulberry
+    case .language: .pond
+    case .appearance: .rosehip
+    case .support: .bark
+    case .advanced: .slate
     }
+  }
 }
 
-/// A solid category tile with an on-accent glyph in every theme.
+/// A solid category tile with a white glyph in every theme.
 struct SettingsCategoryIcon: View {
   let systemImage: String
   let family: SettingsIconFamily
@@ -33,9 +34,9 @@ struct SettingsCategoryIcon: View {
       .symbolVariant(.fill)
       // `side` already follows the text size.
       .appFont(fixedSize: side * 0.56, weight: .semibold)
-      .foregroundStyle(theme.onAccent)
+      .foregroundStyle(CatbirdHue.onFill)
       .frame(width: side, height: side)
-      .background(family.tint, in: Radius.sm.shape)
+      .background(theme.hue(family.hue).fill, in: Radius.sm.shape)
       .accessibilityHidden(true)
   }
 }
@@ -101,7 +102,7 @@ struct SettingsFocusedForm<Content: View>: View {
     var body: some View {
         let request = SettingsFocusRequest(target: initialFocus, isReady: isReady)
         ScrollViewReader { proxy in
-            Form { content() }
+      SettingsForm { content() }
                 .environment(\.settingsFocusCoordinator, focusCoordinator)
                 .task(id: request) {
                     guard !Task.isCancelled else { return }
@@ -138,41 +139,64 @@ extension View {
 }
 
 struct SettingsScopeSection: View {
-    @Environment(AppState.self) private var appState
-    var scope: String = "Current account"
-    var body: some View {
-        Section {
-            LabeledContent {
-                if let handle = currentHandle {
-                    Text(verbatim: "@\(handle)")
-                } else {
-                    Text(localizedScope)
-                }
-            } label: {
-                Text("Applies to", comment: "Settings row label indicating whether a setting applies to the current account or this device.")
-            }
-        }
-    }
+  @Environment(AppState.self) private var appState
+  var scope: String = "Current account"
+  /// What the page is for, in a sentence or two.
+  var explanation: LocalizedStringKey?
 
-    private var currentHandle: String? {
-        guard scope == "Current account" else { return nil }
-        return AppStateManager.shared.authentication.getCachedProfileData(for: appState.userDID)?.handle
+  var body: some View {
+    if let explanation {
+      Section {
+        scopeRow
+      } footer: {
+        Text(explanation)
+      }
+    } else {
+      Section {
+        scopeRow
+      }
     }
+  }
 
-    private var localizedScope: String {
-        switch scope {
-        case "Current account":
-            String(localized: "Current account", comment: "Scope value indicating a setting applies to the signed-in account.")
-        case "This device":
-            String(localized: "This device", comment: "Scope value indicating a setting applies to all accounts on this device.")
-        case "Current account on this device":
-            String(localized: "Current account on this device", comment: "Scope value indicating a setting applies to this account on the current device only.")
-        case "New posts for this account":
-            String(localized: "New posts for this account", comment: "Scope value indicating a setting applies to future posts composed on this account.")
-        default:
-            scope
-        }
+  private var scopeRow: some View {
+    LabeledContent {
+      if let handle = currentHandle {
+        Text(verbatim: "@\(handle)")
+      } else {
+        Text(localizedScope)
+      }
+    } label: {
+      Text(
+        "Applies to",
+        comment: "Settings row label indicating whether a setting applies to the current account or this device.")
     }
+  }
+
+  private var currentHandle: String? {
+    guard scope == "Current account" else { return nil }
+    return AppStateManager.shared.authentication.getCachedProfileData(for: appState.userDID)?.handle
+  }
+
+  private var localizedScope: String {
+    switch scope {
+    case "Current account":
+      String(
+        localized: "Current account", comment: "Scope value indicating a setting applies to the signed-in account.")
+    case "This device":
+      String(
+        localized: "This device", comment: "Scope value indicating a setting applies to all accounts on this device.")
+    case "Current account on this device":
+      String(
+        localized: "Current account on this device",
+        comment: "Scope value indicating a setting applies to this account on the current device only.")
+    case "New posts for this account":
+      String(
+        localized: "New posts for this account",
+        comment: "Scope value indicating a setting applies to future posts composed on this account.")
+    default:
+      scope
+    }
+  }
 }
 
 /// Lets a staged editor participate in the Settings sheet's explicit departure flow.
