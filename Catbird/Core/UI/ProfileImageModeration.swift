@@ -1,7 +1,8 @@
 import Foundation
 import Petrel
 
-// Moderation of profile images (avatars and banners) through the label engine.
+// Moderation of profile images (avatars and banners) and of the pictures of
+// feeds and lists through the label engine.
 // An image the engine blurs is never loaded: callers draw a neutral placeholder
 // instead, and do not open the full-size viewer for it.
 
@@ -47,6 +48,15 @@ extension ModerationPolicy {
   /// Whether an account's banner must stay a placeholder (`banner` context).
   func concealsBanner(did: String?, labels: [ComAtprotoLabelDefs.Label]?) -> Bool {
     profileImageUI(.banner, did: did, labels: labels).blur
+  }
+
+  /// Whether the picture of a feed or list must stay a placeholder. Its creator chose it, so it is
+  /// concealed with the feed or list, with media, and with the creator's own avatar.
+  func concealsArtwork(labels: [ComAtprotoLabelDefs.Label]?, creator: some ModerationAccountSubject) -> Bool {
+    guard labels?.isEmpty == false || creator.moderationLabels?.isEmpty == false else { return false }
+    let decision = ModerationSubjects.decideCollection(labels: labels, creator: creator, options: options())
+    let contexts: [ModerationContext] = [.contentList, .contentMedia, .avatar]
+    return contexts.contains { decision.ui($0).blur }
   }
 
   /// The engine's UI result for one profile-image context. An account without

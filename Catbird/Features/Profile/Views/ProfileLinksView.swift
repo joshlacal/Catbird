@@ -149,7 +149,7 @@ struct ProfileLinksEditor: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
-      Label("Profile links", systemImage: "link")
+      Text("Profile links")
         .appFont(AppTextRole.subheadline.weight(.medium))
         .foregroundStyle(theme.text(.secondary))
 
@@ -197,7 +197,7 @@ struct ProfileLinksEditor: View {
     let id = item.wrappedValue.id
     return VStack(alignment: .leading, spacing: Space.sm) {
       HStack(spacing: Space.sm) {
-        addressField(item.url)
+        ProfileAddressField(text: item.url, label: String(localized: "Link address"))
         CatbirdIconButton(systemImage: "trash", label: "Remove link") {
           links.wrappedValue.items.removeAll { $0.id == id }
         }
@@ -227,16 +227,24 @@ struct ProfileLinksEditor: View {
     updated.items.swapAt(index, index + offset)
     changes = updated
   }
+}
 
-  private func addressField(_ url: Binding<String>) -> some View {
+/// A web address on the profile being edited.
+struct ProfileAddressField: View {
+  @Binding var text: String
+  /// VoiceOver's name for the field.
+  let label: String
+  var validationError: String?
+
+  var body: some View {
     #if os(iOS)
       CatbirdTextField(
-        text: url, prompt: "https://example.com", label: String(localized: "Link address"),
+        text: $text, prompt: "https://example.com", label: label, validationError: validationError,
         autocorrectionDisabled: true, keyboardType: .URL, autocapitalization: .never
       )
     #else
       CatbirdTextField(
-        text: url, prompt: "https://example.com", label: String(localized: "Link address"),
+        text: $text, prompt: "https://example.com", label: label, validationError: validationError,
         autocorrectionDisabled: true
       )
     #endif

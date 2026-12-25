@@ -44,15 +44,9 @@ public struct StarterPackQRCodeCard: View {
             VStack(spacing: 20) {
                 // Renderable Card
                 qrCardContent(avatar: nil)
-                    .padding(24)
-                    .background(Color.systemBackground)
-                    .catbirdClip(.xl)
-                    .shadow(color: Color.black.opacity(0.1), radius: 10, x: 0, y: 4)
-                    .overlay(
-                        Radius.xl.shape
-                            .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
-                    )
-                    .padding(.horizontal, 20)
+          .padding(Space.xxl)
+          .catbirdCard(.embed, radius: .xl)
+          .padding(.horizontal, Space.xl)
                 
                 // Export / Share Button
                 if let cardImage = renderedCardImage {
@@ -94,6 +88,7 @@ public struct StarterPackQRCodeCard: View {
                 renderedCardImage = renderCardToImage()
             }
         }
+    .catbirdSheetChrome()
     }
     
     // MARK: - Card Content

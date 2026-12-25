@@ -24,6 +24,14 @@ final class ListsManagerViewModel {
   var isRefreshing = false
   var errorMessage: String?
   var showingError = false
+  /// What failed to load. Only shown when there is nothing else to show, in place of the empty
+  /// screen, which would claim there are no lists.
+  var loadFailure: LoadFailure? { listsFailure ?? starterPacksFailure }
+  /// Kept apart and until the next success, because either can load while the other doesn't.
+  private var listsFailure: LoadFailure?
+  private var starterPacksFailure: LoadFailure?
+  /// False until the lists arrived once, so a screen left while loading starts over on return.
+  private(set) var hasLoaded = false
   var showingCreateList = false
   var showingCreateStarterPack = false
   var showingDeleteConfirmation = false
@@ -32,6 +40,11 @@ final class ListsManagerViewModel {
   var starterPackToDelete: AppBskyGraphDefs.StarterPackViewBasic?
   var showingDeleteStarterPackConfirmation = false
   var isLoadingStarterPackAction = false
+
+  struct LoadFailure: Equatable {
+    let title: String
+    let message: String
+  }
 
   struct EditableStarterPack: Identifiable {
     var id: String { pack.uri.uriString() }
@@ -158,21 +171,18 @@ final class ListsManagerViewModel {
     
     isLoading = true
     errorMessage = nil
-    
+
     do {
       async let packs: Void = loadStarterPacks()
       userLists = try await appState.listManager.loadUserLists()
+      listsFailure = nil
       logger.info("Loaded \(self.userLists.count) user lists")
       await packs
+      hasLoaded = true
     } catch {
       logger.error("Failed to load user lists: \(error.localizedDescription)")
-      if let message = UserFacingError.message(
-        for: error,
-        action: String(localized: "load your lists", comment: "Action phrase when loading user lists fails")
-      ) {
-        errorMessage = message
-        showingError = true
-      }
+      reportLoadFailure(
+        error, action: String(localized: "load your lists", comment: "Action phrase when loading user lists fails"))
     }
     
     isLoading = false
@@ -183,27 +193,38 @@ final class ListsManagerViewModel {
     guard !isRefreshing else { return }
     
     isRefreshing = true
-    
+
     do {
       async let packs: Void = loadStarterPacks()
       userLists = try await appState.listManager.loadUserLists(forceRefresh: true)
+      listsFailure = nil
       logger.info("Refreshed \(self.userLists.count) user lists")
       await packs
+      hasLoaded = true
     } catch {
       logger.error("Failed to refresh user lists: \(error.localizedDescription)")
-      if let message = UserFacingError.message(
-        for: error,
-        action: String(localized: "refresh your lists", comment: "Action phrase when refreshing user lists fails")
-      ) {
-        errorMessage = message
-        showingError = true
-      }
+      reportLoadFailure(
+        error,
+        action: String(localized: "refresh your lists", comment: "Action phrase when refreshing user lists fails"))
     }
-    
+
     isRefreshing = false
   }
+
+  /// An alert when lists or starter packs already show, otherwise an error in their place.
+  private func reportLoadFailure(_ error: Error, action: String) {
+    guard let reason = ListError.loadFailureReason(error) else { return }
+    if !hasLists {
+      listsFailure = LoadFailure(title: String(localized: "Couldn’t Load Lists"), message: reason)
+    }
+    if !isEmpty {
+      errorMessage = UserFacingError.message(for: error, action: action)
+      showingError = true
+    }
+  }
   
-  /// Loads the account's starter packs. A failure leaves the section as it was; lists still load.
+  /// Loads the account's starter packs. A failure leaves the section as it was; lists still load,
+  /// and only an otherwise empty screen says so.
   @MainActor
   func loadStarterPacks() async {
     guard showsStarterPacks, let client = appState.atProtoClient else { return }
@@ -215,12 +236,14 @@ final class ListsManagerViewModel {
       )
       let (responseCode, output) = try await client.app.bsky.graph.getActorStarterPacks(input: params)
       guard responseCode == 200, let packs = output?.starterPacks else {
-        logger.warning("Failed to load starter packs: HTTP \(responseCode)")
-        return
+        throw ListError.invalidResponse
       }
       starterPacks = packs
+      starterPacksFailure = nil
     } catch {
       logger.error("Failed to load starter packs: \(error.localizedDescription)")
+      guard let reason = ListError.loadFailureReason(error) else { return }
+      starterPacksFailure = LoadFailure(title: String(localized: "Couldn’t Load Starter Packs"), message: reason)
     }
   }
 
@@ -350,12 +373,14 @@ struct ListsManagerView: View {
     .modifier(ListsManagerTitleDisplayModifier(isInline: isHostedInSettings))
     .environment(\.listsUseLocalNavigation, isHostedInSettings)
     .task {
-      guard viewModel == nil else { return }
-      let model = ListsManagerViewModel(
-        appState: appState,
-        purposeFilter: isHostedInSettings ? .appbskygraphdefsmodlist : nil
-      )
+      let model =
+        viewModel
+        ?? ListsManagerViewModel(
+          appState: appState,
+          purposeFilter: isHostedInSettings ? .appbskygraphdefsmodlist : nil
+        )
       viewModel = model
+      guard !model.hasLoaded else { return }
       await model.loadData()
     }
   }
@@ -364,7 +389,7 @@ struct ListsManagerView: View {
 // MARK: - Content
 
 /// The loaded screen. Takes a non-optional view model so its bindings and modifiers stay simple.
-private struct ListsManagerContent: View {
+private struct ListsManagerContent: SettingsFormContent {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Bindable var viewModel: ListsManagerViewModel
   let isHostedInSettings: Bool
@@ -427,6 +452,13 @@ private struct ListsManagerContent: View {
     if viewModel.isLoading && viewModel.userLists.isEmpty {
       ProgressView()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else if viewModel.isEmpty, let failure = viewModel.loadFailure {
+      ErrorStateView(
+        message: failure.message,
+        title: failure.title,
+        style: .overlay,
+        retryAction: { Task { await viewModel.loadData() } }
+      )
     } else if viewModel.isEmpty {
       emptyStateView
     } else if viewModel.hasNoSearchResults {
@@ -504,7 +536,7 @@ private struct ListsManagerContent: View {
             Button {
               sceneContext.navigationManager.navigate(to: .starterPack(pack.uri))
             } label: {
-              StarterPackRowView(pack: pack)
+              StarterPackRowView(pack: pack, hasMargins: false)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -693,7 +725,7 @@ struct ListManagerRow: View {
       } label: {
         Label("Manage Members", systemImage: "person.2.badge.gearshape")
       }
-      .tint(.indigo)
+      .tint(.accentColor)
     }
     .contextMenu {
       Button {

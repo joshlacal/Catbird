@@ -2,8 +2,7 @@ import Foundation
 import Petrel
 
 // Swift port of `moderation/subjects/*.ts` from `@atproto/api` (account,
-// profile, post), label causes only. Feed generators and lists are not moderated
-// by any launch surface and have no decider here.
+// profile, post, feed generator, user list), label causes only.
 
 // MARK: - Account subjects
 
@@ -143,6 +142,23 @@ enum ModerationSubjects {
   static func filterProfileLabels(_ labels: [ComAtprotoLabelDefs.Label]?) -> [ComAtprotoLabelDefs.Label] {
     guard let labels else { return [] }
     return labels.filter { isProfileRecordLabel($0) }
+  }
+
+  // MARK: Feed or list
+
+  /// `decideFeedGenerator` and `decideUserList` upstream: the labels on the feed or list itself,
+  /// then its creator's account and profile labels.
+  static func decideCollection(
+    labels: [ComAtprotoLabelDefs.Label]?, creator: some ModerationAccountSubject, options: ModerationOptions
+  ) -> ModerationDecision {
+    let creatorDID = creator.moderationDID
+    var subject = ModerationDecision(did: creatorDID, isMe: isMe(creatorDID, options))
+    addLabels(labels, target: .content, to: &subject, options: options)
+    return .merge([
+      subject,
+      decideAccount(creator, options: options),
+      decideProfile(creator, options: options)
+    ])
   }
 
   // MARK: Embeds

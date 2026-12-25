@@ -343,35 +343,22 @@ struct StarterPackView: View {
   }
 
   private var notFoundView: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "questionmark.circle")
-                .appFont(size: 48)
-                .foregroundColor(.secondary)
-            
-            Text("Starter Pack Not Found")
-                .appFont(AppTextRole.headline)
-            
-            Text("This starter pack might have been deleted or is unavailable.")
-                .appFont(AppTextRole.subheadline)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
-            
-            Button {
-                if path.isEmpty {
-                    dismiss()
-                } else {
-                    path.removeLast()
-                }
-            } label: {
-                Text("Go Back")
-            }
-            .buttonStyle(.catbird(.primary, size: .md))
-            .padding(.top, 8)
+    ContentUnavailableView {
+      Label("Starter Pack Not Found", systemImage: "questionmark.circle")
+    } description: {
+      Text("This starter pack might have been deleted or is unavailable.")
+    } actions: {
+      Button("Go Back") {
+        if path.isEmpty {
+          dismiss()
+        } else {
+          path.removeLast()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+      .buttonStyle(.catbird(.primary, size: .md))
     }
-    
+  }
+
     // MARK: - Main Content View
     
     @ViewBuilder
@@ -465,12 +452,12 @@ struct StarterPackView: View {
     
     // MARK: - Header & Stats
     
-    private func headerView(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
-        HStack(spacing: Space.md) {
-            Button {
-                path.append(NavigationDestination.profile(pack.creator.did.didString()))
-            } label: {
-                AsyncProfileImage(
+  private func headerView(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
+    HStack(spacing: Space.md) {
+      Button {
+        path.append(NavigationDestination.profile(pack.creator.did.didString()))
+      } label: {
+        AsyncProfileImage(
           url: URL(string: pack.creator.avatar?.uriString() ?? ""),
           displayName: pack.creator.displayName,
           handle: pack.creator.handle.description,
@@ -478,94 +465,86 @@ struct StarterPackView: View {
           did: pack.creator.did.didString(),
           labels: pack.creator.labels
         )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("View @\(pack.creator.handle.description)")
-            .padding(.leading, Space.screenMargin)
-            
-            VStack(alignment: .leading, spacing: Space.xs) {
-                if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self) {
-                    Text(starterpack.name)
-                        .appFont(AppTextRole.title3.weight(.bold))
-                        .foregroundStyle(theme.text(.primary))
-                        .lineLimit(2)
-                } else {
-                    Text("Starter Pack", comment: "Fallback title for a starter pack detail screen")
-                        .appFont(AppTextRole.title3.weight(.bold))
-                        .foregroundStyle(theme.text(.primary))
-                }
-                
-                Button {
-                    path.append(NavigationDestination.profile(pack.creator.did.didString()))
-                } label: {
-                    Text(
-                        "Created by @\(pack.creator.handle.description)",
-                        comment: "Starter pack creator attribution — variable is the creator's handle"
-                    )
-                    .appFont(AppTextRole.subheadline)
-                    .foregroundStyle(theme.accentText)
-                    .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Opens creator's profile")
-            }
-            
-            Spacer(minLength: Space.sm)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("View @\(pack.creator.handle.description)")
+      .padding(.leading, Space.screenMargin)
+
+      VStack(alignment: .leading, spacing: Space.xs) {
+        if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self) {
+          Text(starterpack.name)
+            .appFont(AppTextRole.prominentHeading)
+            .foregroundStyle(theme.text(.primary))
+            .lineLimit(2)
+        } else {
+          Text("Starter Pack", comment: "Fallback title for a starter pack detail screen")
+            .appFont(AppTextRole.prominentHeading)
+            .foregroundStyle(theme.text(.primary))
         }
-        .padding(.trailing, Space.screenMargin)
-    }
-    
-    private func statsView(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
-        HStack(spacing: 20) {
-            VStack {
-                let profileCount = pack.list?.listItemCount ?? allProfiles.count
-                Text(profileCount, format: .number)
-                    .appFont(AppTextRole.headline)
-                
-                Text("Profiles", comment: "Label under member count statistic in starter pack header")
-                    .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
-            }
-            
-            VStack {
-                Text(pack.feeds?.count ?? 0, format: .number)
-                    .appFont(AppTextRole.headline)
-                
-                Text("Feeds", comment: "Label under feed count statistic in starter pack header")
-                    .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
-            }
-            
-            if let joinedWeekCount = pack.joinedWeekCount {
-                VStack {
-                    Text(joinedWeekCount, format: .number)
-                        .appFont(AppTextRole.headline)
-                    
-                    Text("Joined this week", comment: "Label under weekly joins statistic in starter pack header")
-                        .appFont(AppTextRole.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
-            
-            if let joinedAllTimeCount = pack.joinedAllTimeCount {
-                VStack {
-                    Text(joinedAllTimeCount, format: .number)
-                        .appFont(AppTextRole.headline)
-                    
-                    Text("All-time joins", comment: "Label under all-time joins statistic in starter pack header")
-                        .appFont(AppTextRole.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
+
+        Button {
+          path.append(NavigationDestination.profile(pack.creator.did.didString()))
+        } label: {
+          Text(
+            "Created by @\(pack.creator.handle.description)",
+            comment: "Starter pack creator attribution — variable is the creator's handle"
+          )
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(theme.accentText)
+          .lineLimit(1)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .padding(.horizontal, 12)
-        .background(Color.systemGray6)
-    .catbirdClip(.md)
-        .padding(.horizontal)
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens creator's profile")
+      }
+
+      Spacer(minLength: Space.sm)
     }
+    .padding(.trailing, Space.screenMargin)
+  }
     
+  /// Counts in a line, as on a profile. They wrap when they don't fit.
+  private func statsView(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
+    LabelChipFlowLayout(horizontalSpacing: Space.xl, verticalSpacing: Space.xs) {
+      statistic(
+        pack.list?.listItemCount ?? allProfiles.count,
+        title: LocalizedStringResource(
+          "Profiles", comment: "Label under member count statistic in starter pack header")
+      )
+      statistic(
+        pack.feeds?.count ?? 0,
+        title: LocalizedStringResource("Feeds", comment: "Label under feed count statistic in starter pack header")
+      )
+      if let joinedWeekCount = pack.joinedWeekCount {
+        statistic(
+          joinedWeekCount,
+          title: LocalizedStringResource(
+            "Joined this week", comment: "Label under weekly joins statistic in starter pack header")
+        )
+      }
+      if let joinedAllTimeCount = pack.joinedAllTimeCount {
+        statistic(
+          joinedAllTimeCount,
+          title: LocalizedStringResource(
+            "All-time joins", comment: "Label under all-time joins statistic in starter pack header")
+        )
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, Space.screenMargin)
+  }
+
+  private func statistic(_ count: Int, title: LocalizedStringResource) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+      Text(count, format: .number)
+        .appFont(AppTextRole.subheadline.weight(.semibold))
+        .foregroundStyle(theme.text(.primary))
+      Text(title)
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(theme.text(.secondary))
+    }
+    .accessibilityElement(children: .combine)
+  }
+
     // MARK: - Follow All Button
     
     private func isOwner(_ pack: AppBskyGraphDefs.StarterPackView) -> Bool {
@@ -760,79 +739,88 @@ struct StarterPackView: View {
         }
     }
     
-    private func memberRow(item: AppBskyGraphDefs.ListItemView, index: Int) -> some View {
-        let subject = item.subject
-        let didString = subject.did.didString()
-        let isFollowing = isFollowed(subject)
-        let isSelf = didString == appState.userDID
-        
-        return VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Button {
-                    path.append(NavigationDestination.profile(didString))
-                } label: {
-                    HStack(spacing: 12) {
-                        AsyncProfileImage(
-              url: URL(string: subject.avatar?.uriString() ?? ""),
-              displayName: subject.displayName,
-              handle: subject.handle.description,
-              size: 44,
-              did: didString,
-              labels: subject.labels
-            )
-                        
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(subject.displayName ?? "@\(subject.handle)")
-                                .appFont(AppTextRole.headline)
-                                .foregroundColor(.primary)
-                                .lineLimit(1)
-                            
-                            Text(verbatim: "@\(subject.handle)")
-                                .appFont(AppTextRole.subheadline)
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                            
-              if item.subjectOptedOut == true {
-                CatbirdBadge("Opted Out", systemImage: "person.crop.circle.badge.minus", tone: .warning)
-              }
-                            if let description = subject.description, !description.isEmpty {
-                                Text(description)
-                                    .appFont(AppTextRole.caption)
-                                    .foregroundColor(.secondary)
-                                    .lineLimit(2)
-                            }
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                
-                Spacer()
-                
-        if !isSelf && item.subjectOptedOut != true {
-                    FollowButton(state: isFollowing ? .following : .notFollowing, size: .compact) {
-                        Task {
-                            await toggleMemberFollow(did: didString, isFollowing: isFollowing)
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 10)
-            
-            if index < allProfiles.count - 1 {
-                Divider()
-                    .padding(.leading, 68)
-            }
+  private func memberRow(item: AppBskyGraphDefs.ListItemView, index: Int) -> some View {
+    let didString = item.subject.did.didString()
+    let isFollowing = isFollowed(item.subject)
+
+    return VStack(spacing: 0) {
+      HStack(spacing: Space.md) {
+        Button {
+          path.append(NavigationDestination.profile(didString))
+        } label: {
+          memberSummary(item)
         }
-        .onAppear {
-            if index == allProfiles.count - 3 {
-                Task {
-                    await loadMoreProfiles()
-                }
+        .buttonStyle(.plain)
+
+        if didString != appState.userDID && item.subjectOptedOut != true {
+          FollowButton(state: isFollowing ? .following : .notFollowing, size: .compact) {
+            Task {
+              await toggleMemberFollow(did: didString, isFollowing: isFollowing)
             }
+          }
         }
+      }
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.vertical, Space.md)
+
+      if index < allProfiles.count - 1 {
+        rowSeparator
+      }
     }
-    
+    .onAppear {
+      if index == allProfiles.count - 3 {
+        Task {
+          await loadMoreProfiles()
+        }
+      }
+    }
+  }
+
+  private func memberSummary(_ item: AppBskyGraphDefs.ListItemView) -> some View {
+    let subject = item.subject
+    return HStack(alignment: .top, spacing: Space.md) {
+      AsyncProfileImage(
+        url: URL(string: subject.avatar?.uriString() ?? ""),
+        displayName: subject.displayName,
+        handle: subject.handle.description,
+        size: AvatarSize.lg,
+        did: subject.did.didString(),
+        labels: subject.labels
+      )
+
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text(subject.displayName ?? "@\(subject.handle)")
+          .appFont(AppTextRole.headline)
+          .foregroundStyle(theme.text(.primary))
+          .lineLimit(1)
+
+        Text(verbatim: "@\(subject.handle)")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.secondary))
+          .lineLimit(1)
+
+        if item.subjectOptedOut == true {
+          CatbirdBadge("Opted Out", systemImage: "person.crop.circle.badge.minus", tone: .warning)
+        }
+
+        if let description = subject.description, !description.isEmpty {
+          Text(description)
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(theme.text(.primary))
+            .lineLimit(2)
+            .padding(.top, Space.hairline)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .contentShape(Rectangle())
+  }
+
+  /// Starts at the row's text, past its picture.
+  private var rowSeparator: some View {
+    CatbirdHairline(extent: .leadingInset(Space.screenMargin + AvatarSize.lg + Space.md))
+  }
+
     private func toggleMemberFollow(did: String, isFollowing: Bool) async {
         do {
             if isFollowing {
@@ -904,6 +892,7 @@ struct StarterPackView: View {
                 Image(systemName: "rectangle.grid.1x2")
                     .appFont(AppTextRole.title1)
                     .foregroundStyle(theme.text(.secondary))
+          .accessibilityHidden(true)
                 Text("No Suggested Feeds")
                     .appFont(AppTextRole.headline)
                     .foregroundStyle(theme.text(.secondary))
@@ -913,71 +902,22 @@ struct StarterPackView: View {
         }
     }
     
-    private func feedRow(feed: AppBskyFeedDefs.GeneratorView, isLast: Bool) -> some View {
-        Button {
-            appState.feedGeneratorInfoCache.store(feed)
-            path.append(NavigationDestination.feed(feed.uri))
-        } label: {
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    if let avatar = feed.avatar {
-                        AsyncImage(url: URL(string: avatar.uriString())) { image in
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                        } placeholder: {
-                            Color.gray.opacity(0.2)
-                        }
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                    } else {
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(Color.gray.opacity(0.2))
-                            .frame(width: 44, height: 44)
-                            .overlay(
-                                Image(systemName: "rectangle.grid.1x2")
-                                    .foregroundColor(.gray)
-                            )
-                    }
-                    
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(feed.displayName)
-                            .appFont(AppTextRole.headline)
-                            .foregroundColor(.primary)
-                        
-                        Text(
-                            "By @\(feed.creator.handle.description)",
-                            comment: "Feed creator attribution in starter pack — variable is the creator's handle"
-                        )
-                            .appFont(AppTextRole.subheadline)
-                            .foregroundColor(.secondary)
-                        
-                        if let description = feed.description, !description.isEmpty {
-                            Text(description)
-                                .appFont(AppTextRole.caption)
-                                .foregroundColor(.secondary)
-                                .lineLimit(2)
-                        }
-                    }
-                    
-                    Spacer()
-                    
-                    Image(systemName: "chevron.forward")
-                        .appFont(AppTextRole.caption)
-                        .foregroundColor(.secondary)
-                }
-                .padding(.horizontal)
-                .padding(.vertical, 10)
-                
-                if !isLast {
-                    Divider()
-                        .padding(.leading, 68)
-                }
-            }
+  private func feedRow(feed: AppBskyFeedDefs.GeneratorView, isLast: Bool) -> some View {
+    Button {
+      appState.feedGeneratorInfoCache.store(feed)
+      path.append(NavigationDestination.feed(feed.uri))
+    } label: {
+      VStack(spacing: 0) {
+        FeedRowView(feed: feed)
+          .padding(.horizontal, Space.screenMargin)
+        if !isLast {
+          rowSeparator
         }
-        .buttonStyle(.plain)
+      }
     }
-    
+    .buttonStyle(.plain)
+  }
+
     // MARK: - Posts Tab Content
     
     @ViewBuilder
@@ -989,20 +929,11 @@ struct StarterPackView: View {
                 selectedTab: .constant(0)
             )
         } else {
-            VStack(spacing: 12) {
-                Image(systemName: "bubble.left.and.bubble.right")
-                    .font(.system(size: 36))
-                    .foregroundColor(.secondary)
-                Text("No Backing List")
-                    .appFont(AppTextRole.headline)
-                    .foregroundColor(.secondary)
-                Text("Posts cannot be loaded because this starter pack has no backing member list.")
-                    .appFont(AppTextRole.subheadline)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+      ContentUnavailableView(
+        "No Backing List",
+        systemImage: "bubble.left.and.bubble.right",
+        description: Text("Posts cannot be loaded because this starter pack has no backing member list.")
+      )
         }
     }
     

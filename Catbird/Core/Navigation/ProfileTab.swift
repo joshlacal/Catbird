@@ -47,23 +47,17 @@ enum ProfileTab: String, CaseIterable, Hashable {
     }
   }
   
-  var localizedSubtitle: LocalizedStringResource {
+  /// The color of this section's mark in the More list. Sections without a mark there are slate.
+  var hue: CatbirdHue {
     switch self {
-    case .labelerInfo: return LocalizedStringResource("Labels and settings", comment: "Profile tab subtitle for labeler info.")
-    case .posts: return LocalizedStringResource("View all posts", comment: "Profile tab subtitle for posts.")
-    case .replies: return LocalizedStringResource("Replies to others", comment: "Profile tab subtitle for replies.")
-    case .media: return LocalizedStringResource("Photos and videos", comment: "Profile tab subtitle for media.")
-    case .likes: return LocalizedStringResource("Liked posts", comment: "Profile tab subtitle for likes.")
-    case .lists: return LocalizedStringResource("User lists", comment: "Profile tab subtitle for lists.")
-    case .starterPacks: return LocalizedStringResource("Curated starter packs", comment: "Profile tab subtitle for starter packs.")
-    case .feeds: return LocalizedStringResource("Custom feeds", comment: "Profile tab subtitle for custom feeds.")
-    case .videos: return LocalizedStringResource("Streamplace Video-on-Demand", comment: "Profile tab subtitle for Streamplace videos.")
-    case .more: return LocalizedStringResource("Additional options", comment: "Profile tab subtitle for extra profile sections.")
+    case .labelerInfo: .laurel
+    case .likes: .rosehip
+    case .lists: .pond
+    case .starterPacks: .thistle
+    case .feeds: .goldenrod
+    case .media, .videos: .mulberry
+    case .posts, .replies, .more: .slate
     }
-  }
-
-  var subtitle: String {
-    String(localized: localizedSubtitle)
   }
   
   /// Returns the tabs visible for a labeler profile
