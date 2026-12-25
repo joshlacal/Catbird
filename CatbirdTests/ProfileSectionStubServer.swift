@@ -34,7 +34,10 @@ final class ProfileSectionStubServer: @unchecked Sendable {
   /// How each section's next first-page requests are answered, in order: the status, and
   /// whether the answer is held until `releaseHeldPages()`.
   private var firstPagePlans: [Section: [(status: Int, isHeld: Bool)]] = [:]
+  private var heldListMembersStatus: Int?
   private var otherAnswers: [String: String] = [:]
+  private var heldPaths: Set<String> = []
+  private var otherPaths: [String] = []
 
   init(port: Int) { self.port = port }
 
@@ -55,9 +58,23 @@ final class ProfileSectionStubServer: @unchecked Sendable {
     lock.withLock { firstPagePlans[section, default: []] += Array(repeating: (400, false), count: count) }
   }
 
+  /// Holds the next request for a list's members until `releaseHeldPages()`, then answers it with `status`. A list's
+  /// page asks for the list alone, with a limit of 1, before it asks for them.
+  func holdNextListMembers(answering status: Int) {
+    lock.withLock { heldListMembersStatus = status }
+  }
+
+  /// The paths of all requests that have nothing to do with a profile, in the order they came in.
+  var otherRequests: [String] { lock.withLock { otherPaths } }
+
   /// Answers requests for `path` with `json`. Without such an answer they get "not found".
-  func answer(_ path: String, with json: String) {
+  func answer(_ path: String, with json: String?) {
     lock.withLock { otherAnswers[path] = json }
+  }
+
+  /// Holds the answers to requests for `path` until `releaseHeldPages()`.
+  func holdRequests(for path: String) {
+    lock.withLock { _ = heldPaths.insert(path) }
   }
 
   func noteCancelledHeldRequest() {
@@ -77,7 +94,13 @@ final class ProfileSectionStubServer: @unchecked Sendable {
     let member = #"{"did":"did:plc:listmember","handle":"reader.section.test","displayName":"List Reader"}"#
     let entry = #"{"uri":"at://\#(Self.ownerDID)/app.bsky.graph.listitem/m1","subject":\#(member)}"#
     let response = #"{"list":\#(list),"items":[\#(entry)]}"#
-    return Reply(status: 200, body: Data(response.utf8), isHeld: false)
+    let limit = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "limit" }
+    let heldStatus = lock.withLock { () -> Int? in
+      guard limit?.value != "1" else { return nil }
+      defer { heldListMembersStatus = nil }
+      return heldListMembersStatus
+    }
+    return Reply(status: heldStatus ?? 200, body: Data(response.utf8), isHeld: heldStatus != nil)
   }
 
   private func starterPack(_ url: URL) -> Reply {
@@ -123,9 +146,12 @@ final class ProfileSectionStubServer: @unchecked Sendable {
       section = .feeds
       body = #"{"feeds":[{"uri":"at://\#(Self.ownerDID)/app.bsky.feed.generator/f\#(item)","cid":"\#(Self.cid)","did":"did:web:feed.section.test","creator":\#(Self.creator),"displayName":"Feed \#(item)","indexedAt":"\#(Self.indexedAt)"}]\#(cursor)}"#
     default:
-      let answer = lock.withLock { otherAnswers[url.path] }
+      let (answer, isHeld) = lock.withLock {
+        otherPaths.append(url.path)
+        return (otherAnswers[url.path], heldPaths.contains(url.path))
+      }
       let json = answer ?? #"{"error":"NotFound"}"#
-      return Reply(status: answer == nil ? 404 : 200, body: Data(json.utf8), isHeld: false)
+      return Reply(status: answer == nil ? 404 : 200, body: Data(json.utf8), isHeld: isHeld)
     }
     let plan: (status: Int, isHeld: Bool)? = lock.withLock {
       requests[section, default: 0] += 1

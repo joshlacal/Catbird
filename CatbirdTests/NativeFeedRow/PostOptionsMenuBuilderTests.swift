@@ -33,9 +33,8 @@ struct PostOptionsMenuBuilderTests {
     let target = FeedInteractionTarget(
       feedURI: "at://did:plc:generator/app.bsky.feed.generator/fixture", generatorDID: "did:plc:generator")
     let sections = try await sectionTitles(viewer: "did:plc:viewer", feedInteractionTarget: target)
-    #expect(sections == copilotSections + [
-      ["Add Author to List"],
-      ["Bookmark"],
+      #expect(
+        sections == [["Bookmark", "Add Author to List"]] + copilotSections + [
       ["Show More Like This", "Show Less Like This"],
       ["Hide from Timeline", "Slow Down"],
       ["Mute User", "Block User", "Mute Thread", "Hide Post", "Report Post"]
@@ -45,8 +44,8 @@ struct PostOptionsMenuBuilderTests {
   @Test("The viewer's own post offers pinning, interaction settings, labels and deletion")
   func ownPost() async throws {
     let sections = try await sectionTitles(viewer: "did:plc:fixture", feedInteractionTarget: nil)
-    #expect(sections == copilotSections + [
-      ["Bookmark"],
+      #expect(
+        sections == [["Bookmark"]] + copilotSections + [
       ["Mute Thread", "Pin to Profile", "Edit Interaction Settings", "View Labels", "Delete Post"]
     ])
   }

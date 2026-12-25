@@ -66,8 +66,10 @@ struct CircleNotificationsSection: View {
               navigationPath.wrappedValue.append(NavigationDestination.profile(notification.actor.did.didString()))
             }
           )
-          .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+          .listRowInsets(EdgeInsets())
           .listRowSeparator(.visible)
+          .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+          .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
           .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
         }
 #if DEBUG
@@ -82,15 +84,8 @@ struct CircleNotificationsSection: View {
         }
 #endif
       } header: {
-        HStack(spacing: 6) {
-          Image(systemName: "person.2.circle.fill")
-            .foregroundColor(.accentColor)
-          Text("Circle Activity")
-            .appFont(AppTextRole.subheadline)
-            .fontWeight(.semibold)
-        }
-        .textCase(nil)
-        .padding(.vertical, 4)
+        CatbirdSectionHeader("Circle Activity")
+          .textCase(nil)
       }
     }
   }
@@ -141,42 +136,50 @@ struct CircleNotificationRow: View {
   let onTap: () -> Void
   let onAvatarTap: () -> Void
   @Environment(\.locale) private var locale
+  @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
     Button(action: onTap) {
-      HStack(alignment: .top, spacing: 12) {
-        reasonIcon
-          .padding(.top, 2)
+      HStack(alignment: .top, spacing: NotificationRowMetrics.textGap) {
+        CatbirdKindMark(systemImage: mark.symbol, hue: mark.hue)
+          .frame(width: NotificationRowMetrics.markColumnWidth, height: ControlHeight.minHitTarget)
 
-        Button(action: onAvatarTap) {
-          CatbirdAvatar(
-            url: notification.actor.finalAvatarURL(),
-            displayName: notification.actor.displayName,
-            handle: notification.actor.handle.description,
-            size: 36,
-            did: notification.actor.did.didString(),
-            labels: notification.actor.labels
-          )
-        }
-        .buttonStyle(.plain)
-
-        VStack(alignment: .leading, spacing: 4) {
-          HStack(spacing: 4) {
-            Text(notification.actor.displayName ?? notification.actor.handle.description)
-              .fontWeight(.semibold)
-              .foregroundColor(.primary)
-            Text(actionDescription)
-              .foregroundColor(.secondary)
-            Spacer()
+        VStack(alignment: .leading, spacing: Space.xs) {
+          HStack(spacing: Space.xs) {
+            Button(action: onAvatarTap) {
+              CatbirdAvatar(
+                url: notification.actor.finalAvatarURL(),
+                displayName: notification.actor.displayName,
+                handle: notification.actor.handle.description,
+                size: AvatarSize.md,
+                did: notification.actor.did.didString(),
+                labels: notification.actor.labels
+              )
+              .frame(minHeight: ControlHeight.minHitTarget)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: Space.xs)
             Text(formattedTimestamp(notification.indexedAt.date))
-              .appFont(AppTextRole.caption)
-              .foregroundColor(.secondary)
+              .appFont(AppTextRole.subheadline)
+              .foregroundStyle(theme.text(.secondary))
           }
-          .appFont(AppTextRole.subheadline)
+
+          HStack(spacing: Space.xs) {
+            Text(notification.actor.displayName ?? notification.actor.handle.description)
+              .appFont(AppTextRole.body.weight(.semibold))
+              .foregroundStyle(theme.text(.primary))
+            Text(actionDescription)
+              .appFont(AppTextRole.body)
+              .foregroundStyle(theme.text(.primary))
+          }
 
           CatbirdBadge(Text(notification.circle.name), systemImage: "person.2.circle")
         }
       }
+      .padding(.leading, NotificationRowMetrics.leadingInset)
+      .padding(.trailing, Space.screenMargin)
+      .padding(.vertical, Space.md)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -184,25 +187,13 @@ struct CircleNotificationRow: View {
     .accessibilityIdentifier("circle.notification.\(notification.id)")
   }
 
-  @ViewBuilder
-  private var reasonIcon: some View {
+  /// The marks of the matching public notifications.
+  private var mark: (symbol: String, hue: CatbirdHue) {
     switch notification.reason {
-    case .value_reply:
-      Image(systemName: "arrowshape.turn.up.left.fill")
-        .foregroundColor(Color.accentColor)
-        .appFont(AppTextRole.subheadline)
-    case .value_like:
-      Image(systemName: "heart.fill")
-        .foregroundColor(.pink)
-        .appFont(AppTextRole.subheadline)
-    case .value_invite:
-      Image(systemName: "person.badge.plus.fill")
-        .foregroundColor(.green)
-        .appFont(AppTextRole.subheadline)
-    case .unknown:
-      Image(systemName: "bell.fill")
-        .foregroundStyle(.secondary)
-        .appFont(AppTextRole.subheadline)
+    case .value_reply: (NotificationType.reply.icon, NotificationType.reply.hue)
+    case .value_like: (NotificationType.like.icon, NotificationType.like.hue)
+    case .value_invite: ("person.fill.badge.plus", NotificationType.follow.hue)
+    case .unknown: ("bell.fill", .slate)
     }
   }
 

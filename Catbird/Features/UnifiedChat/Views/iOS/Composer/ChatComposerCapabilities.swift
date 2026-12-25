@@ -72,13 +72,13 @@ enum ChatComposerAttachmentKind: String, CaseIterable, Sendable {
     }
   }
 
-  /// Brand palette of the kind's icon in the glass menu over the keyboard.
-  var menuTint: AccentColorOption {
+  /// The kind's color in the glass menu over the keyboard, the same as in the post composer.
+  var menuHue: CatbirdHue {
     switch self {
-    case .photo: return .catbird
-    case .gif: return .lavender
-    case .post: return .twilight
-    case .voice: return .sunrise
+    case .photo: return .mulberry
+    case .gif: return .goldenrod
+    case .post: return .pond
+    case .voice: return .rosehip
     }
   }
 }

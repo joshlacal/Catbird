@@ -13,7 +13,7 @@ struct TrendingInterstitialModel {
     let item: TrendingTopicDisplayItem
     let layout: TrendingInterstitialLayoutInput.Topic
     let symbol: String
-    let tint: TrendingTopicCategoryStyle.Tint
+      let hue: CatbirdHue
     /// Decorative preview stills (at most three), already moderated.
     let media: [TrendingTopicPreview.Media]
     /// "Who is chatting" avatars, already moderated.
@@ -134,7 +134,7 @@ struct TrendingInterstitialModel {
         categoryName: categoryName, title: item.title, description: description,
         postCountText: postCount, participantCount: participants.count),
       symbol: TrendingTopicCategoryStyle.symbol(for: item.category),
-      tint: TrendingTopicCategoryStyle.tint(for: item.category),
+        hue: TrendingTopicCategoryStyle.hue(for: item.category),
       media: Array(artwork.preview.media.prefix(3)),
       participants: participants,
       accessibilityLabel: [categoryName, item.title, description, postCount]

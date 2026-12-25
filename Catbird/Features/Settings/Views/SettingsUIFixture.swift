@@ -46,7 +46,7 @@ struct SettingsUIFixture: View {
             .environment(\.settingsDraftGuard, draftGuard)
           }
         }
-        .environment(appState)
+          .applyAppStateEnvironment(appState)
         .environment(sceneContext)
         .environment(AppStateManager.shared)
         .environment(\.fontManager, appState.fontManager)

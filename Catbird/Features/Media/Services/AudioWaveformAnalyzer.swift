@@ -79,10 +79,8 @@ final class AudioWaveformAnalyzer {
               if currentSegment.count >= samplesPerPoint || totalSamplesProcessed >= Int(44100 * durationSeconds) {
                 let rms = calculateRMS(currentSegment)
                 let peak = currentSegment.map { abs($0) }.max() ?? 0.0
-                let timestamp = Double(currentPointIndex) / Double(targetPoints) * durationSeconds
                 
                 waveformPoints.append(WaveformPoint(
-                  timestamp: timestamp,
                   amplitude: rms,
                   peak: peak
                 ))
@@ -106,10 +104,8 @@ final class AudioWaveformAnalyzer {
     if !currentSegment.isEmpty && currentPointIndex < targetPoints {
       let rms = calculateRMS(currentSegment)
       let peak = currentSegment.map { abs($0) }.max() ?? 0.0
-      let timestamp = Double(currentPointIndex) / Double(targetPoints) * durationSeconds
       
       waveformPoints.append(WaveformPoint(
-        timestamp: timestamp,
         amplitude: rms,
         peak: peak
       ))
@@ -125,41 +121,6 @@ final class AudioWaveformAnalyzer {
       duration: durationSeconds,
       sampleRate: 44100
     )
-  }
-  
-  /// Generates simplified waveform points from raw audio samples - faster processing
-  private func generateSimplifiedWaveformPoints(from samples: [Float], duration: TimeInterval) -> [WaveformPoint] {
-    guard !samples.isEmpty else { return [] }
-    
-    let targetPoints = 100 // More waveform points for beautiful visualization
-    let samplesPerPoint = samples.count / targetPoints
-    
-    var waveformPoints: [WaveformPoint] = []
-    
-    for i in 0..<targetPoints {
-      let startIndex = i * samplesPerPoint
-      let endIndex = min(startIndex + samplesPerPoint, samples.count)
-      
-      guard startIndex < endIndex else { continue }
-      
-      let segment = Array(samples[startIndex..<endIndex])
-      
-      // Calculate RMS (Root Mean Square) for this segment
-      let rms = calculateRMS(segment)
-      
-      // Calculate peak amplitude
-      let peak = segment.map { abs($0) }.max() ?? 0.0
-      
-      let timestamp = (Double(i) / Double(targetPoints)) * duration
-      
-      waveformPoints.append(WaveformPoint(
-        timestamp: timestamp,
-        amplitude: rms,
-        peak: peak
-      ))
-    }
-    
-    return waveformPoints
   }
   
   /// Calculates Root Mean Square for better waveform visualization
@@ -264,7 +225,6 @@ struct WaveformData {
 }
 
 struct WaveformPoint {
-  let timestamp: TimeInterval
   let amplitude: Float
   let peak: Float
 }

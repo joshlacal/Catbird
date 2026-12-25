@@ -30,6 +30,26 @@
       #expect(identifiers == ["catbird.notice.dismiss"])
     }
 
+    @Test("As a row of a list it has no outline, which the rounder corners of the list would cut")
+    func row() throws {
+      let outline = try self.colors(of: CatbirdNotice(message: Text(verbatim: "Offline")))
+      #expect(outline.edge != outline.inside)
+      let row = try self.colors(of: CatbirdNotice(message: Text(verbatim: "Offline")).catbirdNoticeRow())
+      #expect(row.edge == row.inside)
+    }
+
+    /// The color at the left edge, where an outline would be, and right behind it.
+    private func colors(of notice: some View) throws -> (edge: [Int], inside: [Int]) {
+      let renderer = ImageRenderer(content: notice.frame(width: 300))
+      renderer.scale = 2
+      let pixels = try RenderedPixels(image: try #require(renderer.cgImage), scale: 2)
+      let colors = [0, 8].map { column in
+        let color = pixels.color(column: column, row: pixels.height / 2)
+        return [color.red, color.green, color.blue]
+      }
+      return (colors[0], colors[1])
+    }
+
     private func buttons(of notice: CatbirdNotice) async throws -> [AppAccessibility.Element] {
       let restoreAccessibility = AppAccessibility.enable()
       defer { restoreAccessibility() }

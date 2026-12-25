@@ -224,6 +224,7 @@ private struct CatbirdKitGalleryContent: View {
         if showsPage(2) {
           feedLibrary
           chipsAndBadges
+            section("Kinds of things") { CatbirdHueSampler() }
           notices
           textFieldsSection
         }

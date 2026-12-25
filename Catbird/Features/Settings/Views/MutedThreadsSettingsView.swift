@@ -281,6 +281,7 @@ struct MutedThreadsSettingsView: View {
             action: { Task { await model.retry() } }
           )
           .accessibilityIdentifier("moderation.mutedThreads.retry")
+          .catbirdNoticeRow()
         }
       }
     }

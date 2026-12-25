@@ -27,6 +27,8 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
   static let verticalPadding: CGFloat = 24
   /// The space between the failure message and the retry button.
   static let failureSpacing: CGFloat = 8
+    /// The space between the twig and the end-of-feed line.
+    static let endSpacing: CGFloat = 12
   static var loadingAccessibilityLabel: String {
     String(localized: "Loading more posts", comment: "VoiceOver label for the pagination spinner at the bottom of a feed")
   }
@@ -51,6 +53,7 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
   /// category.
     let retryButton: UIButton
     private(set) var endLabel: UILabel?
+    private(set) var endTwig: FeedEndTwigView?
 
   // MARK: - State
 
@@ -116,6 +119,7 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
   /// Shows `state`'s views, creating them the first time, and hides the other states' views.
   private func showViews(for state: FeedPaginationFooterState) {
     let visible: [UIView]
+      var decoration: UIView?
     switch state {
     case .loading:
       let spinner = spinner ?? makeSpinner()
@@ -127,9 +131,10 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
     case .end:
       spinner?.stopAnimating()
       visible = [endLabel ?? makeEndLabel()]
+        decoration = endTwig ?? makeEndTwig()
     }
     for view in contentView.subviews {
-      view.isHidden = !visible.contains { $0 === view }
+        view.isHidden = view !== decoration && !visible.contains { $0 === view }
     }
     accessibilityElements = visible
   }
@@ -173,6 +178,13 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
     endLabel = label
     return label
   }
+
+    private func makeEndTwig() -> FeedEndTwigView {
+      let twig = FeedEndTwigView(frame: CGRect(origin: .zero, size: FeedEndTwigView.size))
+      contentView.addSubview(twig)
+      endTwig = twig
+      return twig
+    }
 
   private func makeLabel() -> UILabel {
     let label = FooterTextLabel()
@@ -289,6 +301,7 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
       failureLabel?.frame = layout.failureFrame
       retryButton.frame = layout.retryFrame
     case .end:
+        endTwig?.frame = layout.twigFrame
       endLabel?.frame = layout.endFrame
     case nil:
       break
@@ -316,6 +329,7 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
     var spinnerFrame: CGRect = .zero
     var failureFrame: CGRect = .zero
     var retryFrame: CGRect = .zero
+      var twigFrame: CGRect = .zero
     var endFrame: CGRect = .zero
   }
 
@@ -351,8 +365,10 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
       layout.height = buttonY + button.height + Self.verticalPadding
     case .end:
       let text = textSize(endLabel, width: width, scale: scale)
-      layout.endFrame = centered(text, y: top)
-      layout.height = top + text.height + Self.verticalPadding
+        layout.twigFrame = centered(FeedEndTwigView.size, y: top)
+        let textY = layout.twigFrame.maxY + Self.endSpacing
+        layout.endFrame = centered(text, y: textY)
+        layout.height = textY + text.height + Self.verticalPadding
     }
     cachedLayout = layout
     return layout

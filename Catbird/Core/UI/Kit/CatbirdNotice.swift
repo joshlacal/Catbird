@@ -63,6 +63,7 @@ struct CatbirdNotice: View {
             .buttonStyle(.catbird(.quiet, size: .sm))
             .tint(toneColor)
             .padding(.leading, -Space.md)
+            .padding(.bottom, -Space.sm)
         }
       }
       Spacer(minLength: 0)
@@ -81,6 +82,15 @@ struct CatbirdNotice: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .catbirdCard(.notice(tone))
     .accessibilityElement(children: .contain)
+  }
+}
+
+extension View {
+  /// For a notice that is the only row of its section: it stands on the page, not as a card inside another card.
+  func catbirdNoticeRow() -> some View {
+    environment(\.isCatbirdNoticeRow, true)
+      .listRowInsets(EdgeInsets())
+      .listRowBackground(Color.clear)
   }
 }
 

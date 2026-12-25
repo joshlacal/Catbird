@@ -51,6 +51,11 @@ final class ListDetailViewModel {
   var hasPostsFeed: Bool {
     listDetails?.purpose == .appbskygraphdefscuratelist
   }
+
+  /// Nobody is shown because the first page is still to come, not because the list is empty.
+  var isWaitingForMembers: Bool {
+    members.isEmpty && (isLoading || isLoadingMoreMembers || (errorMessage == nil && hasMoreMembers))
+  }
   
   // MARK: - Initialization
   
@@ -114,7 +119,10 @@ final class ListDetailViewModel {
       hasMoreMembers = page.cursor != nil && !page.items.isEmpty
     } catch {
       logger.error("Failed to load initial members: \(error.localizedDescription)")
-      if let message = UserFacingError.message(
+      if members.isEmpty {
+        // The page itself shows what went wrong.
+        errorMessage = ListError.loadFailureReason(error)
+      } else if let message = UserFacingError.message(
         for: error,
         action: String(localized: "load list members", comment: "Action phrase when loading initial list members fails")
       ) {
@@ -355,16 +363,18 @@ struct ListDetailView: View {
     .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
     .listLocalNavigationDestination($localDestination)
     .task {
+      // Loads in tasks of their own, because covering the page ends this one and nothing would load the rest.
       if let hostedMembers {
         if hostedMembers.hasPostsFeed, !hostedMembers.isLoading, hostedMembers.members.isEmpty,
           hostedMembers.hasMoreMembers
         {
-          await hostedMembers.loadInitialMembers()
+          Task { await hostedMembers.loadInitialMembers() }
         }
       } else if ownedModel == nil {
-        ownedModel = ListDetailViewModel(listURIString: listURIString, appState: appState)
+        let newModel = ListDetailViewModel(listURIString: listURIString, appState: appState)
+        ownedModel = newModel
         didAttemptInit = true
-        await ownedModel?.loadInitialData()
+        Task { await newModel?.loadInitialData() }
       }
     }
     .onAppear {
@@ -843,6 +853,20 @@ struct ListDetailView: View {
     .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
   }
 
+  /// The bird keeps an empty list company, but not a moderation list.
+  @ViewBuilder
+  private func emptyMembers(purpose: AppBskyGraphDefs.ListPurpose?) -> some View {
+    if purpose == .appbskygraphdefsmodlist {
+      ContentUnavailableView(
+        "No Members",
+        systemImage: "person.2.slash",
+        description: Text("This list doesn’t have anyone on it yet.")
+      )
+    } else {
+      CatbirdEmptyState("No Members", message: "This list doesn’t have anyone on it yet.")
+    }
+  }
+
   private func creatorLine(for listDetails: AppBskyGraphDefs.ListView) -> String {
     if listDetails.creator.did.didString() == appState.userDID {
       return String(localized: "List by you", comment: "Attribution shown on a list created by the signed-in user.")
@@ -856,7 +880,7 @@ struct ListDetailView: View {
   @ViewBuilder
   private func membersView(viewModel: ListDetailViewModel) -> some View {
     List {
-      if (viewModel.isLoading || viewModel.isLoadingMoreMembers) && viewModel.members.isEmpty {
+      if viewModel.isWaitingForMembers {
         ProgressView()
           .frame(maxWidth: .infinity, minHeight: 120)
           .listRowBackground(Color.clear)
@@ -872,13 +896,9 @@ struct ListDetailView: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
       } else if viewModel.members.isEmpty {
-        ContentUnavailableView(
-          "No Members",
-          systemImage: "person.2.slash",
-          description: Text("This list doesn’t have anyone on it yet.")
-        )
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
+        emptyMembers(purpose: viewModel.listDetails?.purpose)
+          .listRowBackground(Color.clear)
+          .listRowSeparator(.hidden)
       } else {
         if usesLocalNavigation {
           Text(

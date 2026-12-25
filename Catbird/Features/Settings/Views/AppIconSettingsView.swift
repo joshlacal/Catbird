@@ -119,6 +119,7 @@ struct AppIconSettingsView: View {
                         message: Text(errorMessage),
             onDismiss: { self.errorMessage = nil }
           )
+          .catbirdNoticeRow()
                 }
             }
             Section {

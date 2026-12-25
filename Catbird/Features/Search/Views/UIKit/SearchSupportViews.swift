@@ -45,7 +45,6 @@
     let appState: AppState
     let onOpenFilters: @MainActor () -> Void
     @Environment(\.locale) private var locale
-    @Environment(\.catbirdTheme) private var theme
 
     var body: some View {
       VStack(alignment: .leading, spacing: 0) {
@@ -65,44 +64,27 @@
           )
         }
 
-        let readerLanguages = Set(
-          (appState.appSettings.contentLanguages + [locale.language.languageCode?.identifier ?? ""])
-            .map(Self.baseLanguageCode)
-            .filter { !$0.isEmpty }
-        )
-        let unselected = DetectedQueryLanguagesAdmonition.unselectedLanguages(
-          from: viewModel.detectedQueryLanguages,
-          selectedLanguage: viewModel.filterState.language
-        )
-        .filter { !readerLanguages.contains(Self.baseLanguageCode($0)) }
-        if !unselected.isEmpty {
+        let languages = viewModel.languagesToOffer(
+          contentLanguages: appState.appSettings.contentLanguages, locale: locale)
+        if !languages.isEmpty {
           DetectedQueryLanguagesAdmonition(
-            detectedLanguages: unselected,
+            detectedLanguages: languages,
             onSelectLanguage: { langCode in
               if let client = appState.atProtoClient {
                 viewModel.selectDetectedLanguage(langCode, client: client)
               }
             }
           )
-          .padding(.horizontal, Space.xs)
-          .padding(.vertical, Space.sm)
         }
-
-        Text(
-          viewModel.selectedContentType == .top
-            ? LocalizedStringResource("Top Posts", comment: "Section header for top post search results")
-            : LocalizedStringResource("Latest Posts", comment: "Section header for latest post search results")
-        )
-        .appFont(AppTextRole.subheadline)
-        .foregroundStyle(theme.text(.secondary))
-        .padding(.horizontal, Space.xs)
-        .padding(.vertical, Space.sm)
       }
     }
 
-    private static func baseLanguageCode(_ code: String) -> String {
-      let normalized = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      return normalized.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? normalized
+    /// The list keeps room for a header even when it is empty, so it only gets one with something in it.
+    static func hasContent(viewModel: RefinedSearchViewModel, appState: AppState, locale: Locale) -> Bool {
+      viewModel.filterState.activeFilterCount > 0
+        || !viewModel.languagesToOffer(
+          contentLanguages: appState.appSettings.contentLanguages, locale: locale
+        ).isEmpty
     }
   }
 

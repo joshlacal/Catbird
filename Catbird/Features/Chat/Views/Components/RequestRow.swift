@@ -421,6 +421,8 @@ struct RequestRow: View {
   let onBlock: () -> Void
   let onReport: () -> Void
 
+  @Environment(\.catbirdTheme) private var theme
+
   private var isProcessing: Bool { inFlight != nil }
 
   var body: some View {
@@ -521,8 +523,8 @@ struct RequestRow: View {
           }
           if item.isUnread {
             Circle()
-              .fill(Color.accentColor)
-              .frame(width: 8, height: 8)
+              .fill(theme.newMark)
+              .frame(width: Space.sm, height: Space.sm)
               .accessibilityLabel("Unread")
           }
         }

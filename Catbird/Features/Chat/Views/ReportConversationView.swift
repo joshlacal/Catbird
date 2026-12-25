@@ -29,7 +29,8 @@ struct ReportConversationView: View {
         afterReportView
       } else {
         ChatReportFormView(
-          title: String(localized: "Report Conversation", comment: "Navigation title for reporting a conversation"),
+          // The line below names the conversation, and a longer title is cut off between the two buttons.
+          title: String(localized: "Report", comment: "Navigation title for reporting a conversation"),
           subtitle: primaryMember.map {
             String(
               localized: "Reporting conversation with \($0.chatDisplayName)",

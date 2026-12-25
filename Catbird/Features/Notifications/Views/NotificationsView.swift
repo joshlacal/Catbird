@@ -1,5 +1,3 @@
-import Nuke
-import NukeUI
 import OSLog
 import Petrel
 import SwiftUI
@@ -830,6 +828,7 @@ struct NotificationCard: View, Equatable {
   @Environment(AppState.self) private var appState: AppState
 
   @Environment(\.moderationPolicy) private var moderationPolicy
+  @Environment(\.catbirdTheme) private var theme
   /// The hidden preview's cause identity the viewer chose to show.
   @State private var revealedModerationFilter: String?
 
@@ -848,8 +847,7 @@ struct NotificationCard: View, Equatable {
           handleTap()
         }
       } label: {
-        if group.type == .reply || group.type == .quote || group.type == .mention,
-          let post = group.subjectPost {
+        if showsAsPost, let post = group.subjectPost {
           replyOrQuoteNotificationView(post: post)
         } else {
           standardNotificationView
@@ -857,29 +855,43 @@ struct NotificationCard: View, Equatable {
       }
       .buttonStyle(.plain)
     }
-    // Leading 5pt puts icons and reply avatars ~11pt from the edge, the same
-    // column as avatars in the home feed, instead of hugging the screen edge.
-    .padding(EdgeInsets(top: 0, leading: 5, bottom: 0, trailing: 16))
+    .padding(.leading, NotificationRowMetrics.leadingInset)
+    .padding(.trailing, Space.screenMargin)
     .catbirdMeasure(.feed)
-    .background(
-      group.hasUnreadNotifications ? Color.accentColor.opacity(0.2) : Color.clear
-    )
+  }
+
+  private var showsAsPost: Bool {
+    switch group.type {
+    case .reply, .quote, .mention: group.subjectPost != nil
+    default: false
+    }
+  }
+
+  /// Over the trailing edge of the mark or of the post's avatar.
+  @ViewBuilder
+  private var newBadge: some View {
+    if group.hasUnreadNotifications {
+      NotificationNewBadge()
+    }
   }
 
   private func replyOrQuoteNotificationView(post: AppBskyFeedDefs.PostView) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      let (isToYou, parentAuthor) = determineReplyContext()
-      PostView(
-        post: post,
-        grandparentAuthor: parentAuthor,
-        isParentPost: false,
-        isSelectable: false,
-        path: $path,
-        appState: appState,
-        isToYou: isToYou
-      )
+    let (isToYou, parentAuthor) = determineReplyContext()
+    return PostView(
+      post: post,
+      grandparentAuthor: parentAuthor,
+      isParentPost: false,
+      isSelectable: false,
+      path: $path,
+      appState: appState,
+      isToYou: isToYou
+    )
+    .overlay(alignment: .topLeading) {
+      newBadge
+        .padding([.top, .trailing], Space.hairline)
+        .frame(width: NotificationRowMetrics.avatarTrailing - NotificationRowMetrics.leadingInset, alignment: .trailing)
     }
-    .padding(.top, 6)
+    .padding(.top, Space.md)
     .contentShape(Rectangle())
   }
 
@@ -909,26 +921,23 @@ struct NotificationCard: View, Equatable {
   }
 
   private var standardNotificationView: some View {
-    HStack(alignment: .top, spacing: 12) {
+    HStack(alignment: .top, spacing: NotificationRowMetrics.textGap) {
       NotificationIcon(type: group.type)
-        .frame(width: 50, alignment: .trailing)
+        .overlay(alignment: .topTrailing) { newBadge }
+        .frame(width: NotificationRowMetrics.markColumnWidth)
 
-      VStack(alignment: .leading, spacing: 4) {
-        HStack(alignment: .center) {
+      VStack(alignment: .leading, spacing: Space.xs) {
+        HStack(alignment: .center, spacing: Space.xs) {
           if (group.type == .follow || group.type == .followBack) && group.notifications.count > 1 {
-            HStack(spacing: 3) {
-              AvatarStack(
-                notifications: group.notifications,
-                onInspectActors: onToggleFollowExpanded
-              )
-
-              Image(
-                systemName: isFollowExpanded ? "chevron.up.circle.fill" : "chevron.down.circle.fill"
-              )
-              .foregroundStyle(Color.secondary)
-              .appFont(size: 18)
-              .padding(.leading, 5)
-            }
+            AvatarStack(
+              notifications: group.notifications,
+              onInspectActors: onToggleFollowExpanded
+            )
+            Image(systemName: "chevron.down")
+              .catbirdSymbol(.compact)
+              .foregroundStyle(theme.text(.secondary))
+              .rotationEffect(.degrees(isFollowExpanded ? 180 : 0))
+              .accessibilityHidden(true)
           } else {
             AvatarStack(
               notifications: group.notifications,
@@ -936,27 +945,24 @@ struct NotificationCard: View, Equatable {
             )
           }
 
-          Spacer()
+          Spacer(minLength: Space.xs)
           Text(formatTimeAgo(from: group.latestNotification.indexedAt.date))
-            .appSubheadline()
-            .themedText(appState.themeManager, style: .secondary, appSettings: appState.appSettings)
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(theme.text(.secondary))
             .accessibilityLabel(formatTimeAgo(from: group.latestNotification.indexedAt.date, forAccessibility: true))
-
         }
 
         notificationText
           .lineLimit(nil)
           .fixedSize(horizontal: false, vertical: true)
-          .padding(.top, 4)
           .accessibilityLabel(notificationAccessibilityLabel)
 
         if shouldShowPostPreview {
           postPreview
-            .padding(.top, 4)
         }
       }
     }
-    .padding(.vertical, 12)
+    .padding(.vertical, Space.md)
     .contentShape(Rectangle())
   }
 
@@ -1398,7 +1404,7 @@ struct NotificationCard: View, Equatable {
           revealedModerationFilter = moderation.filterIdentity
         }
       } else {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.xs) {
           if moderation.hidesRow {
             // A shown hidden preview keeps its cause in view and can be hidden again.
             ModerationRevealedPostBar(presentation: moderation) {
@@ -1415,14 +1421,15 @@ struct NotificationCard: View, Equatable {
 
   @ViewBuilder
   private func postPreviewBody(_ post: AppBskyFeedDefs.PostView, moderation: PostModerationPresentation) -> some View {
-      VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: Space.sm) {
         ContentLabelView(causes: moderation.chips)
 
+      // Your own words, so a size smaller than the news about them.
         if let feedPost = post.record.decoded(AppBskyFeedPost.self),
           !feedPost.text.isEmpty {
           Text(feedPost.text)
-            .appBody()
-            .themedText(appState.themeManager, style: .secondary, appSettings: appState.appSettings)
+          .appFont(AppTextRole.subheadline.weight(.regular))
+          .foregroundStyle(theme.text(.secondary))
             .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -1445,16 +1452,15 @@ struct NotificationCard: View, Equatable {
           case .appBskyEmbedExternalView(let external):
             // Show external link info if no thumbnail available
             if thumbnails.isEmpty {
-              HStack(spacing: 8) {
+            HStack(spacing: Space.xs) {
                 Image(systemName: "link")
-                  .foregroundStyle(.secondary)
                   .appFont(AppTextRole.caption)
-                
+                .accessibilityHidden(true)
                 Text(external.external.title ?? external.external.uri.uriString())
-                  .appBody()
-                  .themedText(appState.themeManager, style: .secondary, appSettings: appState.appSettings)
+                .appFont(AppTextRole.subheadline.weight(.regular))
                   .lineLimit(1)
               }
+            .foregroundStyle(theme.text(.secondary))
               .frame(maxWidth: .infinity, alignment: .leading)
             }
             
@@ -1476,8 +1482,8 @@ struct NotificationCard: View, Equatable {
       let quote = PostModerationPresentation.make(quoted: quoted, policy: moderationPolicy)
       ModerationContentGate(ui: quote.body) {
         Text("Quoted: \(quotedPost.text)")
-          .appBody()
-          .themedText(appState.themeManager, style: .secondary, appSettings: appState.appSettings)
+          .appFont(AppTextRole.subheadline.weight(.regular))
+          .foregroundStyle(theme.text(.secondary))
           .lineLimit(2)
           .frame(maxWidth: .infinity, alignment: .leading)
       }
@@ -1688,199 +1694,6 @@ struct NotificationCard: View, Equatable {
 }
 
 // MARK: - Supporting Views
-
-struct NotificationIcon: View {
-  let type: NotificationType
-
-  var body: some View {
-    Image(systemName: type.icon)
-      .foregroundColor(type.color)
-      .appFont(fixedSize: 28)
-      .frame(width: 44, height: 44, alignment: .trailing)
-      .contentShape(Rectangle())
-  }
-}
-
-// MARK: - Media Thumbnail Support
-
-struct MediaThumbnailInfo {
-  let url: URL
-  let mediaType: MediaType
-  
-  enum MediaType {
-    case image
-    case video
-    case gif
-    case external
-    
-    var placeholderIcon: String {
-      switch self {
-      case .image, .gif: return "photo.fill"
-      case .video: return "play.rectangle.fill"
-      case .external: return "link"
-      }
-    }
-  }
-}
-
-struct NotificationMediaThumbnail: View {
-  let thumbnails: [MediaThumbnailInfo]
-  @Environment(AppState.self) private var appState: AppState
-  
-  private let thumbnailSize: CGFloat = 44
-  private let cornerRadius: CGFloat = 8
-  private let maxThumbnails = 3
-  
-  var body: some View {
-    HStack(spacing: 6) {
-      ForEach(0..<min(maxThumbnails, thumbnails.count), id: \.self) { index in
-        let thumbnail = thumbnails[index]
-        
-        LazyImage(request: ImageLoadingManager.imageRequest(
-          for: thumbnail.url,
-          targetSize: CGSize(width: thumbnailSize * 2, height: thumbnailSize * 2)
-        )) { state in
-          if let image = state.image {
-            image
-              .resizable()
-              .aspectRatio(contentMode: .fill)
-          } else if state.error != nil {
-            // Error state - show placeholder icon
-            Image(systemName: thumbnail.mediaType.placeholderIcon)
-              .foregroundStyle(.secondary)
-              .frame(maxWidth: .infinity, maxHeight: .infinity)
-              .background(Color.systemGray6)
-          } else {
-            // Loading state
-            ProgressView()
-              .scaleEffect(0.8)
-              .frame(maxWidth: .infinity, maxHeight: .infinity)
-              .background(Color.systemGray6)
-          }
-        }
-        .pipeline(ImageLoadingManager.shared.pipeline)
-        .frame(width: thumbnailSize, height: thumbnailSize)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
-        .overlay(
-          // Add play icon for videos
-          thumbnail.mediaType == .video ? 
-          Image(systemName: "play.fill")
-            .foregroundStyle(.white)
-            .appFont(size: 12, weight: .bold)
-            .shadow(radius: 2)
-          : nil
-        )
-        .accessibilityLabel(accessibilityLabel(for: thumbnail))
-      }
-      
-      // Show count indicator if there are more thumbnails
-      if thumbnails.count > maxThumbnails {
-        Text(verbatim: "+\((thumbnails.count - maxThumbnails).formatted())")
-          .appFont(.customSystemFont(size: 12, weight: .medium, width: 60, relativeTo: .caption))
-          .themedText(appState.themeManager, style: .secondary, appSettings: appState.appSettings)
-          .frame(width: thumbnailSize, height: thumbnailSize)
-          .background(Color.systemGray5)
-          .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
-      }
-    }
-  }
-  
-  private func accessibilityLabel(for thumbnail: MediaThumbnailInfo) -> LocalizedStringKey {
-    switch thumbnail.mediaType {
-    case .image: return "Image thumbnail"
-    case .video: return "Video thumbnail"
-    case .gif: return "GIF thumbnail"
-    case .external: return "Link thumbnail"
-    }
-  }
-}
-
-/// A notification author's avatar. When the policy blurs it (`ui(.avatar)`:
-/// `!warn`, `!hide` or an adult or graphic account label set to warn or hide)
-/// the neutral placeholder is drawn and no image is requested.
-struct NotificationAuthorAvatar: View {
-  let author: AppBskyActorDefs.ProfileView
-  let size: CGFloat
-  @Environment(\.moderationPolicy) private var moderationPolicy
-
-  var body: some View {
-    if NotificationModeration.concealsAvatar(of: author, policy: moderationPolicy) {
-      ModeratedAvatarPlaceholder(size: size)
-    } else {
-      CatbirdAvatar(
-        url: author.finalAvatarURL(),
-        displayName: author.displayName,
-        handle: author.handle.description,
-        size: size,
-        did: author.did.didString()
-      )
-    }
-  }
-}
-
-struct AvatarStack: View {
-  @Environment(SceneNavigationContext.self) private var sceneContext
-  #if os(iOS)
-  @Environment(\.tabRootNavigationPath) private var tabRootNavigationPath
-  #endif
-
-  private var avatarNavigationPath: Binding<CatbirdNavigationPath> {
-    #if os(iOS)
-    tabRootNavigationPath ?? sceneContext.navigationManager.pathBinding(for: 2)
-    #else
-    sceneContext.navigationManager.pathBinding(for: 2)
-    #endif
-  }
-  let notifications: [AppBskyNotificationListNotifications.Notification]
-  var onInspectActors: (() -> Void)? = nil
-  @Environment(\.catbirdTheme) private var theme
-
-  var body: some View {
-    let navigationPath = avatarNavigationPath
-
-    HStack(spacing: 3) {
-      ForEach(0..<min(3, notifications.count), id: \.self) { index in
-        NotificationAuthorAvatar(author: notifications[index].author, size: 44)
-        .onTapGesture {
-          navigationPath.wrappedValue.append(
-            NavigationDestination.profile(notifications[index].author.did.didString())
-          )
-        }
-        .frame(width: 44, height: 44)
-        .clipShape(Circle())
-//        .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
-      }
-
-      if notifications.count > 3 {
-        let extraCount = notifications.count - 3
-        if let onInspectActors {
-          Button(action: onInspectActors) {
-            overflowCountBadge(extraCount: extraCount)
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(
-            Text(
-              "Show all \(notifications.count) people",
-              comment: "Accessibility label for +N overflow pill in notification avatar stack"
-            )
-          )
-        } else {
-          overflowCountBadge(extraCount: extraCount)
-        }
-      }
-    }
-    .offset(x: -3)
-  }
-
-  private func overflowCountBadge(extraCount: Int) -> some View {
-    Text(verbatim: "+\(extraCount.formatted())")
-      .appFont(.customSystemFont(size: 16, weight: .medium, width: 60, relativeTo: .caption))
-      .textScale(.secondary)
-      .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
-      .background(theme.surface(.elevated))
-      .clipShape(Circle())
-  }
-}
 
 /// Sheet listing all actors in a grouped notification (e.g. starter pack joins, custom feed likes,
 /// likes/reposts) with profile navigation and inline follow actions.

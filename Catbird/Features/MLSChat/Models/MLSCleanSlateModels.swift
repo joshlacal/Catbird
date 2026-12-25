@@ -412,7 +412,7 @@ struct MLSDirectComposeView: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      SettingsForm {
         Section("Recipient") {
           Text(verbatim: recipientName)
             .appFont(AppTextRole.headline)
@@ -571,7 +571,7 @@ struct MLSGroupInvitationNotesView: View {
   let onDone: () -> Void
 
   var body: some View {
-    Form {
+    SettingsForm {
       Section("Invitation Note") {
         Text(verbatim: batch.text)
       }
@@ -811,7 +811,7 @@ struct BlockChatSenderSheet: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      SettingsForm {
         Section {
           if !requestId.isEmpty {
             Text("Block \(displayTarget) and close this encrypted request?")
@@ -1945,73 +1945,67 @@ struct ParticipantRow: View {
   var unavailableLabel: String = String(localized: "Not available", comment: "Badge label when a contact cannot be added to an encrypted chat")
   let onTap: () -> Void
 
+  @Environment(\.catbirdTheme) private var theme
+
   var body: some View {
     Button(action: onTap) {
       HStack(spacing: Space.md) {
-        ZStack(alignment: .bottomTrailing) {
-          AsyncProfileImage(
-            url: participant.avatarURL,
-            displayName: participant.displayName,
-            handle: participant.handle,
-            size: AvatarSize.md,
-            did: participant.id
-          )
-
-          if showsEncryptionBadge && isMLSAvailable {
-            Image(systemName: "lock.shield.fill")
-              .font(.system(size: 12))
-              .foregroundColor(.green)
-              .background(
-                Circle()
-                  #if os(iOS)
-                  .fill(Color(.systemBackground))
-                  #else
-                  .fill(Color(nsColor: .windowBackgroundColor))
-                  #endif
-                  .frame(width: 16, height: 16)
-              )
-              .offset(x: 2, y: 2)
-          }
+        AsyncProfileImage(
+          url: participant.avatarURL,
+          displayName: participant.displayName,
+          handle: participant.handle,
+          size: AvatarSize.lg,
+          did: participant.id
+        )
+        .overlay(alignment: .bottomTrailing) {
+          if showsEncryptionBadge && isMLSAvailable { encryptionBadge }
         }
 
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
           if let displayName = participant.displayName {
-            Text(displayName)
-              .appFont(AppTextRole.callout)
-              .foregroundColor(.primary)
+            Text(verbatim: displayName)
+              .appFont(AppTextRole.headline)
+              .foregroundStyle(theme.text(.primary))
               .lineLimit(1)
           }
 
-          HStack(spacing: 4) {
+          HStack(spacing: Space.xs) {
             Text(verbatim: "@\(participant.handle)")
-              .appFont(AppTextRole.caption)
-              .foregroundColor(.secondary)
+              .appFont(AppTextRole.subheadline)
               .lineLimit(1)
 
             if !isMLSAvailable {
-              Text("• \(unavailableLabel)", comment: "Inline unavailability badge next to a contact handle. %@ is the unavailability reason.")
-                .appFont(AppTextRole.caption)
-                .foregroundColor(.orange)
+              Text(
+                "• \(unavailableLabel)",
+                comment: "Inline unavailability badge next to a contact handle. %@ is the unavailability reason."
+              )
+              .appFont(AppTextRole.subheadline)
+              .layoutPriority(1)
             }
           }
+          .foregroundStyle(theme.text(.secondary))
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
 
-        Spacer()
-
-        if isMLSAvailable {
-          Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-            .font(.system(size: 24))
-            .foregroundColor(isSelected ? .accentColor : .secondary.opacity(0.3))
-            .animation(.spring(response: 0.3), value: isSelected)
-        } else {
-          Image(systemName: "xmark.circle")
-            .font(.system(size: 24))
-            .foregroundColor(.secondary.opacity(0.3))
-        }
+        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+          .catbirdSymbol(.toolbar)
+          .foregroundStyle(isSelected ? theme.accentChrome : theme.text(.tertiary))
+          .catbirdSymbolReplace()
+          .accessibilityHidden(true)
       }
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+  }
+
+  private var encryptionBadge: some View {
+    Image(systemName: "lock.shield.fill")
+      .catbirdSymbol(.inline)
+      .foregroundStyle(theme.semantic(.encryptionShield))
+      .padding(Space.hairline)
+      .background(theme.surface(.canvas), in: Circle())
+      .offset(x: Space.xs, y: Space.xs)
   }
 }
 
@@ -2086,28 +2080,6 @@ struct SelectedParticipantsSummaryList: View {
           }
         }
       }
-    }
-  }
-}
-
-struct EmptyStateRow: View {
-  let icon: String
-  let message: String
-
-  var body: some View {
-    HStack {
-      Spacer()
-      VStack(spacing: Space.sm) {
-        Image(systemName: icon)
-          .font(.system(size: 32))
-          .foregroundColor(.secondary.opacity(0.5))
-        Text(message)
-          .appFont(AppTextRole.callout)
-          .foregroundColor(.secondary)
-          .multilineTextAlignment(.center)
-      }
-      .padding(.vertical, 32)
-      Spacer()
     }
   }
 }

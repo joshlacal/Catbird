@@ -169,6 +169,7 @@ struct UpgradeBlueskyChatSheet: View {
         }
         .padding(Space.screenMargin)
       }
+      .background(theme.surface(.canvas))
       .navigationTitle(
         Text(
           isGroupConversation
@@ -218,7 +219,7 @@ struct UpgradeBlueskyChatSheet: View {
         .disabled(isSettingUpMLS)
       }
       .padding(Space.lg)
-      .catbirdCard(.panel)
+      .catbirdCard(.embed, radius: .lg)
     } else if let eligibility = appState.spacesEligibility, !eligibility.eligible {
       MLSSpacesRequiredGateView(
         eligibility: eligibility,
@@ -229,7 +230,7 @@ struct UpgradeBlueskyChatSheet: View {
           try? await appState.initializeMLS()
         }
       )
-      .catbirdCard(.panel)
+      .catbirdCard(.embed, radius: .lg)
     } else {
       if isGroupConversation {
         VStack(alignment: .leading, spacing: Space.sm) {
@@ -325,7 +326,7 @@ struct UpgradeBlueskyChatSheet: View {
     }
     .padding(Space.lg)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .catbirdCard(.panel)
+    .catbirdCard(.embed, radius: .lg)
     .accessibilityIdentifier("upgradeBlueskyChat.smartSplitCard")
   }
 

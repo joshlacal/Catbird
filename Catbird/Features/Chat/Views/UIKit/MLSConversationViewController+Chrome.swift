@@ -90,7 +90,7 @@
         primaryActions.append(
           UIAction(
             title: String(localized: "Start Group with @\(peer.handle)…", comment: "Start MLS group with peer"),
-            image: UIImage(systemName: "person.3.fill")
+            image: UIImage(systemName: "person.2.fill")
           ) { [weak self] _ in
             self?.presentStartGroupSheet(prefill: EncryptedGroupPrefill(participants: [peer]))
           }
@@ -99,7 +99,7 @@
       primaryActions.append(
         UIAction(
           title: String(localized: "Encrypted Chat Backups", comment: "Open Labyrinth backups"),
-          image: UIImage(systemName: "key.shield")
+          image: UIImage(systemName: "key.icloud")
         ) { [weak self] _ in
           self?.presentLabyrinthSettings()
         }

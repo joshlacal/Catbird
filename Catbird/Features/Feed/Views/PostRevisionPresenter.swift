@@ -70,6 +70,7 @@ struct PostRevisionHistory: View {
           List(versions.indices, id: \.self) { index in
             version(versions[index], latest: index == 0)
           }
+          .settingsPageBackground()
         }
       }
       .navigationTitle("Edit History")

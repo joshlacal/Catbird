@@ -27,9 +27,13 @@ struct SettingsSection<Header: View, Content: View, Footer: View>: View {
     }
   }
 
+  private var headerRole: AppTextRole { .formSectionHeading }
+}
+
+extension AppTextRole {
   /// Since iOS 26 a form's headers are as large as its rows; before, they were small capitals.
-  private var headerRole: AppTextRole {
-    if #available(iOS 26.0, macOS 26.0, *) { .headline } else { .footnote }
+  static var formSectionHeading: AppTextRole {
+    if #available(iOS 26.0, macOS 26.0, *) { .sectionHeading } else { .footnote }
   }
 }
 

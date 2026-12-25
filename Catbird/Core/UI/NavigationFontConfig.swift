@@ -321,7 +321,8 @@ enum NavigationFontConfig {
     /// Apply navigation bar appearance proxy early at app launch to prevent font flicker.
     /// This reads font settings directly from UserDefaults (synchronous) and sets
     /// UINavigationBar.appearance() before any views are rendered.
-    /// Call this from CatbirdApp.init() for best results.
+    /// Call this when the application has finished launching, not earlier: reading the title
+    /// attributes makes UIKit settle the default tint.
     static func applyEarlyNavigationBarAppearance() {
         // Read font settings directly from UserDefaults (fast, synchronous)
         let defaults = UserDefaults.standard

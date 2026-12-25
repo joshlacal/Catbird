@@ -14,6 +14,8 @@ struct ChatReportFormView: View {
   /// Shown under the subtitle, e.g. what an encrypted report shares.
   var footnote: String? = nil
 
+  @Environment(\.catbirdTheme) private var theme
+
   @State private var selectedReason: ComAtprotoModerationDefs.ReasonType = .comatprotomoderationdefsreasonspam
   @State private var additionalDetails: String = ""
 
@@ -82,7 +84,7 @@ struct ChatReportFormView: View {
             selectedReason = reason.type
           } label: {
             HStack {
-              VStack(alignment: .leading, spacing: 2) {
+              VStack(alignment: .leading, spacing: Space.hairline) {
                 Text(reason.title)
                   .appFont(AppTextRole.body)
                   .foregroundStyle(.primary)
@@ -93,12 +95,15 @@ struct ChatReportFormView: View {
               Spacer()
               if selectedReason.rawValue == reason.type.rawValue {
                 Image(systemName: "checkmark")
-                  .foregroundStyle(Color.accentColor)
-                  .fontWeight(.semibold)
+                  .catbirdSymbol(.compact, weight: .semibold)
+                  .foregroundStyle(theme.accentChrome)
+                  .accessibilityHidden(true)
               }
             }
+            .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
+          .accessibilityAddTraits(selectedReason.rawValue == reason.type.rawValue ? .isSelected : [])
         }
       }
 
@@ -113,7 +118,7 @@ struct ChatReportFormView: View {
         Section {
           Text(errorMessage)
             .appFont(AppTextRole.caption)
-            .foregroundStyle(.red)
+            .foregroundStyle(theme.semantic(.danger))
         }
       }
     }
@@ -140,7 +145,6 @@ struct ChatReportFormView: View {
               showsDetails ? additionalDetails.trimmingCharacters(in: .whitespacesAndNewlines) : ""
             )
           }
-          .fontWeight(.semibold)
         }
       }
     }

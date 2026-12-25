@@ -621,7 +621,7 @@ struct MLSJoinRequestsQueueView: View {
   }
 
   var body: some View {
-    List {
+    SettingsList {
       if let statusBanner {
         Section {
           CatbirdNotice(tone: .success, message: Text(statusBanner))

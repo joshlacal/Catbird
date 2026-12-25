@@ -173,6 +173,7 @@ struct MLSPeerRepinSheet: View {
         }
         .padding(Space.screenMargin)
       }
+      .background(catbirdTheme.surface(.canvas))
       .navigationTitle(String(localized: "Review Safety Key"))
       .modifier(BackupInlineTitleModifier())
       .toolbar {

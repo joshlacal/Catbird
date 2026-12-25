@@ -157,26 +157,13 @@ extension PostComposerViewUIKit {
           ), lockedLabels: revision?.original.labels ?? [])
       }
       .sheet(isPresented: $showingOutlineTagsEditor) {
-        NavigationStack {
-          ScrollView {
-            OutlineTagsView(
-              tags: Binding(
-                get: { vm.outlineTags },
-                set: { vm.outlineTags = $0 }
-              ),
-              startInAddMode: true
-            )
-            .padding(.horizontal, Space.lg)
-          }
-          .navigationTitle("Hashtags")
-          .modifier(ComposerInlineNavTitleModifier())
-          .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-              Button("Done") { showingOutlineTagsEditor = false }
-            }
-          }
-        }
-        .presentationDetents([.medium, .large])
+        OutlineTagsView(
+          tags: Binding(
+            get: { vm.outlineTags },
+            set: { vm.outlineTags = $0 }
+          )
+        )
+        .catbirdSheetChrome(detents: [.medium, .large])
       }
 
     
@@ -226,33 +213,30 @@ extension PostComposerViewUIKit {
         }
         .applyAppStateEnvironment(appState)
       }
-      .sheet(isPresented: $showingLinkCreation) {
+      .sheet(item: $linkSelection) { selection in
         LinkCreationDialog(
-          selectedText: linkSelection?.selectedText ?? "",
+          selectedText: selection.selectedText,
           onComplete: { url, displayText in
-            guard let selection = linkSelection,
-                  let result = ComposerLinkEdit.apply(
-                    url: url,
-                    displayText: displayText,
-                    selection: selection,
-                    to: vm.richAttributedText
-                  ) else {
+            linkSelection = nil
+            guard
+              let result = ComposerLinkEdit.apply(
+                url: url,
+                displayText: displayText,
+                selection: selection,
+                to: vm.richAttributedText
+              )
+            else {
               pcSheetsLogger.warning("PostComposerSheets: Refusing stale or invalid link selection")
-              linkSelection = nil
-              showingLinkCreation = false
               return
             }
 
             pcSheetsLogger.info("PostComposerSheets: Link created - URL: \(url), range: \(result.linkedRange)")
             vm.apply(result)
             pendingSelectionRange = result.caretRange
-            linkSelection = nil
-            showingLinkCreation = false
           },
           onCancel: {
             pcSheetsLogger.info("PostComposerSheets: Link creation cancelled")
             linkSelection = nil
-            showingLinkCreation = false
           }
         )
       }
@@ -328,16 +312,6 @@ extension PostComposerViewUIKit {
       }
 
     linkSheetContent
-  }
-}
-
-private struct ComposerInlineNavTitleModifier: ViewModifier {
-  func body(content: Content) -> some View {
-    #if os(iOS)
-    content.navigationBarTitleDisplayMode(.inline)
-    #else
-    content
-    #endif
   }
 }
 
@@ -428,15 +402,17 @@ private struct PendingComposerAudioPreview: View {
             }
           }
           .navigationTitle("Audio Visualizer")
+          .toolbarTitleDisplayMode(.inline)
           .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-              Button("Cancel", action: onCancel)
+              Button("Cancel", systemImage: "xmark", action: onCancel)
             }
           }
         }
       }
     }
     .interactiveDismissDisabled()
+    .catbirdSheetChrome(dragIndicator: .hidden)
     .task(id: audioURL) {
       do {
         let loadedDuration = try await AVURLAsset(url: audioURL).load(.duration).seconds

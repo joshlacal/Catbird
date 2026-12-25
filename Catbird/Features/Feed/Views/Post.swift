@@ -25,7 +25,7 @@ struct Post: View, Equatable {
   /// mirrors it as `FeedRowMetrics.textHorizontal`. The translation row, the language
   /// label and the original text under a translation share it, so they start on the
   /// same leading edge as the body text.
-  private static let bodyTextInset: CGFloat = 3
+  static let bodyTextInset: CGFloat = 3
 
     let post: AppBskyFeedPost
     let isSelectable: Bool

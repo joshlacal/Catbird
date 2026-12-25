@@ -66,8 +66,7 @@ struct GroupConfigView: View {
   var body: some View {
     List {
       Section {
-        groupPreviewCard
-          .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16))
+        groupPreview
       }
 
       Section {
@@ -76,11 +75,9 @@ struct GroupConfigView: View {
           .textFieldStyle(.plain)
           .autocorrectionDisabled()
       } header: {
-        Label("Group Name", systemImage: "text.bubble")
-          .appFont(AppTextRole.caption)
+        Text("Group Name")
       } footer: {
         Text(nameFooter)
-          .appFont(AppTextRole.caption)
       }
 
       Section {
@@ -117,10 +114,8 @@ struct GroupConfigView: View {
         }
       } header: {
         Text("Participants (\(participants.count))", comment: "Section header showing count of selected group participants (%lld = participant count)")
-          .appFont(AppTextRole.caption)
       } footer: {
         Text(participantsFooter)
-          .appFont(AppTextRole.caption)
       }
 
       if let introduction { MLSOptionalGroupIntroductionSection(text: introduction) }
@@ -132,39 +127,45 @@ struct GroupConfigView: View {
     .modifier(GroupConfigListStyle())
   }
 
-  @ViewBuilder
-  private var groupPreviewCard: some View {
+  /// The group as the chat list will show it: a picture made of its members, and its name.
+  private var groupPreview: some View {
     HStack(spacing: Space.md) {
-      ZStack {
-        Circle()
-          .fill(Color.accentColor.opacity(0.2))
-          .frame(width: 56, height: 56)
-        Image(systemName: "person.3.fill")
-          .font(.system(size: 24))
-          .foregroundColor(.accentColor)
-      }
+      groupPicture
+        .accessibilityHidden(true)
 
-      VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: Space.xs) {
         Text(groupName.isEmpty ? defaultGroupName : groupName)
-          .appFont(AppTextRole.title3)
-          .fontWeight(.semibold)
-          .lineLimit(1)
+          .appFont(AppTextRole.title3.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          .lineLimit(3)
 
-        HStack(spacing: 4) {
-          Image(systemName: kind == .mls ? "lock.shield.fill" : "person.3.fill")
-            .font(.system(size: 12))
-            .foregroundColor(kind == .mls ? .green : .accentColor)
+        HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+          if kind == .mls {
+            Image(systemName: "lock.shield.fill")
+              .foregroundStyle(theme.semantic(.encryptionShield))
+              .accessibilityHidden(true)
+          }
           Text(previewSubtitle)
-            .appFont(AppTextRole.caption)
-            .foregroundColor(.secondary)
+            .foregroundStyle(theme.text(.secondary))
         }
+        .appFont(AppTextRole.caption)
       }
-
-      Spacer()
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .padding()
-    .background(Color.secondary.opacity(0.05))
-    .catbirdClip(.sm)
+    .padding(.vertical, Space.xs)
+  }
+
+  @ViewBuilder
+  private var groupPicture: some View {
+    if participants.isEmpty {
+      Image(systemName: "person.2.fill")
+        .catbirdSymbol(.prominent)
+        .foregroundStyle(theme.accentChrome)
+        .frame(width: AvatarSize.xl, height: AvatarSize.xl)
+        .background(theme.surface(.grouped), in: Circle())
+    } else {
+      MLSGroupAvatarView(participants: participants, size: AvatarSize.xl)
+    }
   }
 
   private var previewSubtitle: String {
@@ -305,8 +306,7 @@ struct GroupConfigView: View {
         detail: "Linked to each member’s Bluesky identity"
       )
     } header: {
-      Label("Security", systemImage: "checkmark.shield")
-        .appFont(AppTextRole.caption)
+      Text("Security")
     }
   }
 

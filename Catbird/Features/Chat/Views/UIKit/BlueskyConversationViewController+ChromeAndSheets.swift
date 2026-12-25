@@ -172,7 +172,7 @@
         },
         UIAction(
           title: String(localized: "Start Encrypted Group", comment: "Start MLS group with DM peer"),
-          image: UIImage(systemName: "person.3.fill")
+          image: UIImage(systemName: "person.2.fill")
         ) { [weak self] _ in
           self?.presentStartEncryptedGroup(peer: peer)
         }

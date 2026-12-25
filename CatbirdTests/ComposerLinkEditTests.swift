@@ -43,12 +43,36 @@ struct ComposerLinkEditTests {
     #expect(try insertLink(into: text).attributedText.string == text + "example.com")
   }
 
-  /// Adds a link without a label at the end of `text`.
-  private func insertLink(into text: String) throws -> ComposerLinkEdit.Result {
-    let text = NSAttributedString(string: text)
+  @Test(arguments: ["today", "2 wrens", "(today)", "“Today”", "#birds", "@wren.test"])
+  func linkBeforeAWordGetsASpace(_ next: String) throws {
+    let result = try insertLink(into: "Saw ", before: next)
+
+    #expect(result.attributedText.string == "Saw example.com " + next)
+    #expect(result.linkedRange == NSRange(location: 4, length: 11))
+    #expect(result.linkFacet.range == result.linkedRange)
+    #expect(result.caretRange == NSRange(location: 15, length: 0))
+    #expect(result.attributedText.attribute(.link, at: 15, effectiveRange: nil) == nil)
+  }
+
+  @Test(arguments: [" today", "\ntoday", ", today", ".", ")", "を見て", "👉"])
+  func linkThatNeedsNoSpaceGetsNone(before next: String) throws {
+    let result = try insertLink(into: "Saw ", before: next)
+    #expect(result.attributedText.string == "Saw example.com" + next)
+  }
+
+  @Test func linkInsideAWordGetsBothSpaces() throws {
+    let result = try insertLink(into: "Cat", before: "bird")
+
+    #expect(result.attributedText.string == "Cat example.com bird")
+    #expect(result.linkedRange == NSRange(location: 4, length: 11))
+  }
+
+  /// Adds a link without a label between two texts.
+  private func insertLink(into text: String, before next: String = "") throws -> ComposerLinkEdit.Result {
+    let caret = NSRange(location: text.utf16.count, length: 0)
+    let text = NSAttributedString(string: text + next)
     let url = try #require(URL(string: "https://example.com"))
-    let end = NSRange(location: text.length, length: 0)
-    let selection = ComposerLinkEdit.selection(requestedRange: end, in: text)
+    let selection = ComposerLinkEdit.selection(requestedRange: caret, in: text)
     return try #require(ComposerLinkEdit.apply(url: url, displayText: nil, selection: selection, to: text))
   }
 

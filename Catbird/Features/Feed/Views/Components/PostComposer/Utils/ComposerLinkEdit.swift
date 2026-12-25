@@ -1,14 +1,18 @@
 import Foundation
 
 enum ComposerLinkEdit {
-  struct Selection: Equatable {
+  struct Selection: Hashable, Identifiable {
     let range: NSRange
     let selectedText: String
     let sourceText: String
+
+    var id: Self { self }
   }
 
   struct Result {
     let attributedText: NSAttributedString
+    /// What the edit added to the text, spaces included. Empty when words that were there became a link.
+    let insertedRange: NSRange
     let linkedRange: NSRange
     let caretRange: NSRange
     let linkFacet: RichTextFacetUtils.LinkFacet
@@ -45,10 +49,16 @@ enum ComposerLinkEdit {
 
     let source = NSMutableAttributedString(attributedString: attributedText)
     var range = selected
-    // Right behind a word, an address would run into it.
-    if range.length == 0, needsSpace(after: (attributedText.string as NSString).substring(to: range.location)) {
-      source.insert(NSAttributedString(string: " "), at: range.location)
-      range.location += 1
+    // Right next to a word, an address would run into it.
+    if range.length == 0 {
+      let text = attributedText.string as NSString
+      if needsSpace(before: text.substring(from: selected.location)) {
+        source.insert(NSAttributedString(string: " "), at: selected.location)
+      }
+      if needsSpace(after: text.substring(to: selected.location)) {
+        source.insert(NSAttributedString(string: " "), at: selected.location)
+        range.location += 1
+      }
     }
 
     let updated = RichTextFacetUtils.addOrInsertLinkFacet(
@@ -71,6 +81,7 @@ enum ComposerLinkEdit {
 
     return Result(
       attributedText: updated,
+      insertedRange: NSRange(location: selected.location, length: updated.length - attributedText.length),
       linkedRange: linkedRange,
       caretRange: caretRange,
       linkFacet: RichTextFacetUtils.LinkFacet(
@@ -81,11 +92,17 @@ enum ComposerLinkEdit {
     )
   }
 
+  /// Chinese, Japanese and languages like Thai write words without spaces.
+  private static let spaceless = #"[\p{Han}\p{Hiragana}\p{Katakana}\p{Line_Break=Complex_Context}]"#
+
   private static func needsSpace(after text: String) -> Bool {
-    // Chinese, Japanese and languages like Thai write words without spaces.
-    let spaceless = #"[\p{Han}\p{Hiragana}\p{Katakana}\p{Line_Break=Complex_Context}]"#
     let endOfWord = "(?!\(spaceless))" + #"[\p{L}\p{N}\p{Pf}.,:;!?…)\]}][\p{Mn}\p{Mc}]*\z"#
     return text.range(of: endOfWord, options: .regularExpression) != nil
+  }
+
+  private static func needsSpace(before text: String) -> Bool {
+    let startOfWord = #"\A"# + "(?!\(spaceless))" + #"[\p{L}\p{N}\p{Pi}(\[{#@]"#
+    return text.range(of: startOfWord, options: .regularExpression) != nil
   }
 
   private static func validated(

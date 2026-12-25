@@ -5,9 +5,8 @@ struct OpenSourceLicensesView: View {
     ResponsiveContentView {
       List {
         Section {
+        } footer: {
           Text("Catbird is built with these open source packages. Thank you to their maintainers and contributors.")
-            .appBody()
-            .foregroundStyle(.secondary)
         }
 
         Section("Packages") {

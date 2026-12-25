@@ -146,7 +146,7 @@ struct ListAvatarEditor: View {
       theme.surface(.elevated)
       Image(systemName: purpose.symbolName)
         .catbirdSymbol(.row, weight: .semibold)
-        .foregroundStyle(purpose.tint)
+        .foregroundStyle(theme.hue(purpose.hue).ink)
     }
   }
 }

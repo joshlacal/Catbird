@@ -209,6 +209,7 @@
     override func viewDidLoad() {
       super.viewDidLoad()
       self.lastHorizontalSizeClass = self.traitCollection.horizontalSizeClass
+      self.applyBadgeColor()
 
       self.traitRegistration = self.registerForTraitChanges(
         [UITraitHorizontalSizeClass.self]
@@ -219,6 +220,19 @@
       if self.traitCollection.horizontalSizeClass == .regular {
         self.startSidebarFeedObservationIfNeeded()
       }
+    }
+
+    /// Counts mean "new for you", so they are cinnamon instead of the system's red.
+    private func applyBadgeColor() {
+      let appearance = self.tabBar.standardAppearance
+      for layout in [
+        appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance,
+        appearance.compactInlineLayoutAppearance
+      ] {
+        layout.normal.badgeBackgroundColor = CatbirdHue.uiNewCount
+        layout.selected.badgeBackgroundColor = CatbirdHue.uiNewCount
+      }
+      self.tabBar.standardAppearance = appearance
     }
 
     // MARK: - Public API

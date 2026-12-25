@@ -1,185 +1,138 @@
 import SwiftUI
-#if os(iOS)
-import UIKit
-#endif
 
 enum TrendingTopicCategoryStyle {
-  /// System tints shared by the SwiftUI and UIKit renderings of a category.
-  enum Tint {
-    case pink, purple, blue, red, orange, green, teal, mint, cyan, yellow, indigo, brown, gray
-
-    var color: Color {
-      switch self {
-      case .pink: .pink
-      case .purple: .purple
-      case .blue: .blue
-      case .red: .red
-      case .orange: .orange
-      case .green: .green
-      case .teal: .teal
-      case .mint: .mint
-      case .cyan: .cyan
-      case .yellow: .yellow
-      case .indigo: .indigo
-      case .brown: .brown
-      case .gray: .gray
-      }
-    }
-
-    #if os(iOS)
-    var uiColor: UIColor {
-      switch self {
-      case .pink: .systemPink
-      case .purple: .systemPurple
-      case .blue: .systemBlue
-      case .red: .systemRed
-      case .orange: .systemOrange
-      case .green: .systemGreen
-      case .teal: .systemTeal
-      case .mint: .systemMint
-      case .cyan: .systemCyan
-      case .yellow: .systemYellow
-      case .indigo: .systemIndigo
-      case .brown: .systemBrown
-      case .gray: .systemGray
-      }
-    }
-    #endif
-  }
-
   private struct Style {
     let symbol: String
-    let tint: Tint
+    let hue: CatbirdHue
     let name: String?
   }
 
-  /// One distinct symbol and color per getTrends category, including legacy and alias values.
+  /// One symbol and hue per getTrends category, including legacy and alias values. Cinnamon is
+  /// left out: it means "new for you".
   private static func style(for category: String?) -> Style {
     switch category?.lowercased() {
     case "culture":
       return Style(
         symbol: "theatermasks",
-        tint: .pink,
+        hue: .mulberry,
         name: String(localized: "Culture", comment: "Trending topic category name")
       )
     case "entertainment", "pop-culture":
       return Style(
         symbol: "popcorn",
-        tint: .purple,
+        hue: .thistle,
         name: String(localized: "Entertainment", comment: "Trending topic category name")
       )
     case "politics":
       return Style(
         symbol: "building.columns",
-        tint: .blue,
+        hue: .slate,
         name: String(localized: "Politics", comment: "Trending topic category name")
       )
     case "news":
       return Style(
         symbol: "newspaper",
-        tint: .red,
+        hue: .rosehip,
         name: String(localized: "News", comment: "Trending topic category name")
       )
     case "world":
       return Style(
         symbol: "newspaper",
-        tint: .red,
+        hue: .rosehip,
         name: String(localized: "World", comment: "Trending topic category name")
       )
     case "sports":
       return Style(
         symbol: "figure.basketball",
-        tint: .orange,
+        hue: .goldenrod,
         name: String(localized: "Sports", comment: "Trending topic category name")
       )
     case "video-games", "gaming":
       return Style(
         symbol: "gamecontroller",
-        tint: .green,
+        hue: .laurel,
         name: String(localized: "Video Games", comment: "Trending topic category name")
       )
     case "science-tech":
       return Style(
         symbol: "atom",
-        tint: .teal,
+        hue: .pond,
         name: String(localized: "Science & Tech", comment: "Trending topic category name")
       )
     case "science":
       return Style(
         symbol: "atom",
-        tint: .mint,
+        hue: .pond,
         name: String(localized: "Science", comment: "Trending topic category name")
       )
     case "tech", "technology":
       return Style(
         symbol: "cpu",
-        tint: .cyan,
+        hue: .sky,
         name: String(localized: "Tech", comment: "Trending topic category name")
       )
     case "business":
       return Style(
         symbol: "chart.line.uptrend.xyaxis",
-        tint: .yellow,
+        hue: .bark,
         name: String(localized: "Business", comment: "Trending topic category name")
       )
     case "economy":
       return Style(
         symbol: "chart.line.uptrend.xyaxis",
-        tint: .yellow,
+        hue: .bark,
         name: String(localized: "Economy", comment: "Trending topic category name")
       )
     case "finance":
       return Style(
         symbol: "chart.line.uptrend.xyaxis",
-        tint: .yellow,
+        hue: .bark,
         name: String(localized: "Finance", comment: "Trending topic category name")
       )
     case "health":
       return Style(
         symbol: "cross.case",
-        tint: .red,
+        hue: .rosehip,
         name: String(localized: "Health", comment: "Trending topic category name")
       )
     case "music":
       return Style(
         symbol: "music.note",
-        tint: .indigo,
+        hue: .thistle,
         name: String(localized: "Music", comment: "Trending topic category name")
       )
     case "weather":
       return Style(
         symbol: "cloud.sun",
-        tint: .cyan,
+        hue: .sky,
         name: String(localized: "Weather", comment: "Trending topic category name")
       )
     case "art_culture":
       return Style(
         symbol: "paintpalette",
-        tint: .pink,
+        hue: .mulberry,
         name: String(localized: "Art & Culture", comment: "Trending topic category name")
       )
     case "community_meta":
       return Style(
         symbol: "person.2",
-        tint: .indigo,
+        hue: .laurel,
         name: String(localized: "Community", comment: "Trending topic category name")
       )
     case "other":
       return Style(
         symbol: "sparkles",
-        tint: .brown,
+        hue: .goldenrod,
         name: String(localized: "Trending", comment: "Fallback trending topic category name")
       )
     default:
-      return Style(symbol: "number", tint: .gray, name: nil)
+      return Style(symbol: "number", hue: .slate, name: nil)
     }
   }
 
   static func symbol(for category: String?) -> String { style(for: category).symbol }
 
-  static func tint(for category: String?) -> Tint { style(for: category).tint }
-
-  static func color(for category: String?) -> Color { style(for: category).tint.color }
+  static func hue(for category: String?) -> CatbirdHue { style(for: category).hue }
 
   static func name(for category: String) -> String {
     style(for: category).name ?? category.replacingOccurrences(of: "-", with: " ").localizedCapitalized
@@ -189,26 +142,43 @@ enum TrendingTopicCategoryStyle {
 /// A decorative category mark occupies the same leading position as a post avatar.
 struct TrendingTopicCategoryMark: View {
   let category: String?
-  private let scaledIconSize: ScaledMetric<CGFloat>
   private let scaledDiameter: ScaledMetric<CGFloat>
-  private var iconSize: CGFloat { scaledIconSize.wrappedValue }
-  private var diameter: CGFloat { scaledDiameter.wrappedValue }
 
-  /// `diameter` is the default-text-size width; the symbol fills half of it, leaving a generous ring.
+  /// `diameter` is the default-text-size width.
   init(category: String?, diameter: CGFloat = 44) {
     self.category = category
     scaledDiameter = ScaledMetric(wrappedValue: diameter, relativeTo: .title3)
-    scaledIconSize = ScaledMetric(wrappedValue: diameter * 0.5, relativeTo: .title3)
   }
 
   var body: some View {
-    Image(systemName: TrendingTopicCategoryStyle.symbol(for: category))
-      .font(.system(size: min(iconSize, min(diameter, 60) * 0.5), weight: .semibold))
-      .symbolRenderingMode(.hierarchical)
-      .foregroundStyle(TrendingTopicCategoryStyle.color(for: category))
-      .frame(width: min(diameter, 60), height: min(diameter, 60))
-      .background(TrendingTopicCategoryStyle.color(for: category).opacity(0.12), in: Circle())
-      .accessibilityHidden(true)
+    CatbirdKindMark(
+      systemImage: TrendingTopicCategoryStyle.symbol(for: category),
+      hue: TrendingTopicCategoryStyle.hue(for: category),
+      size: min(scaledDiameter.wrappedValue, 60)
+    )
+  }
+}
+
+/// The flag on a topic that is picking up quickly.
+struct TrendingTopicHotLabel: View {
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    Label("Trending", systemImage: "flame.fill")
+      .labelStyle(CatbirdTightLabelStyle())
+      .appFont(AppTextRole.caption.weight(.semibold))
+      .foregroundStyle(theme.hue(.goldenrod).ink)
+      .fixedSize()
+  }
+}
+
+/// A symbol and its text a hair apart, for flags in a line of small text.
+private struct CatbirdTightLabelStyle: LabelStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(spacing: Space.xs) {
+      configuration.icon.accessibilityHidden(true)
+      configuration.title
+    }
   }
 }
 
@@ -220,6 +190,8 @@ struct TrendingTopicHeading: View {
   var titleLineLimit: Int?
   /// Search rows put media in the leading slot, so their heading omits the category mark.
   var showsMark = true
+
+  @Environment(\.catbirdTheme) private var theme
 
   private var resolvedEyebrow: String? {
     if let override = eyebrowOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
@@ -236,8 +208,8 @@ struct TrendingTopicHeading: View {
       VStack(alignment: .leading, spacing: Space.xs) {
         if let resolvedEyebrow {
           Text(resolvedEyebrow)
-            .appFont(AppTextRole.caption.weight(.medium))
-            .foregroundStyle(TrendingTopicCategoryStyle.color(for: category))
+            .appFont(AppTextRole.caption.weight(.semibold))
+            .foregroundStyle(theme.hue(TrendingTopicCategoryStyle.hue(for: category)).ink)
             .lineLimit(1)
         }
         TrendingTopicTitle(title: title, size: size, lineLimit: titleLineLimit)

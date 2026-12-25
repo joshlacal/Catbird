@@ -719,6 +719,11 @@ struct CatbirdApp: App {
       didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
       if isPresentationUIFixture { return true }
+
+        // Not in `CatbirdApp.init()`: UIKit settles the default tint the first time anything asks for
+        // it, and before the application object exists it only knows the system blue.
+        NavigationFontConfig.applyEarlyNavigationBarAppearance()
+
       // Initialize Sentry through SentryService for proper configuration
       SentryService.start()
 
@@ -1042,10 +1047,6 @@ struct CatbirdApp: App {
     PetrelAuthUIBridge.enable()
 
     // BGTask registration deferred to background task to speed up launch
-
-#if os(iOS)
-NavigationFontConfig.applyEarlyNavigationBarAppearance()
-#endif
 
     // Don't configure audio session at app launch - let it remain in default state
     // This prevents interrupting music or other audio apps when the app starts
