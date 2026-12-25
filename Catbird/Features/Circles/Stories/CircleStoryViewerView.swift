@@ -42,7 +42,6 @@ private struct CircleStoryStage: View {
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
-  @Environment(\.catbirdTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
   @State private var touchStarted: ContinuousClock.Instant?
@@ -184,8 +183,6 @@ private struct CircleStoryStage: View {
 
 private struct CircleStoryContent: View {
   let model: CircleStoryViewerModel
-
-  @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
     switch model.phase {

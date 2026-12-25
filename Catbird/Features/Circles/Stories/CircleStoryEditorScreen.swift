@@ -30,7 +30,7 @@
           )
           .disabled(posting.isBusy)
           .accessibilityHidden(posting.state != .idle)
-          CircleStoryPostingOverlay(circle: circle, model: posting) { post(with: posting) }
+          CircleStoryPostingOverlay(model: posting) { post(with: posting) }
         } else if cannotDraw {
           VStack(spacing: Space.md) {
             CatbirdNotice(

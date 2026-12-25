@@ -100,7 +100,7 @@ final class CircleStoryPostingModel {
     task?.cancel()
   }
 
-  /// For tests: returns once the current post has finished.
+  // periphery:ignore - for tests: returns once the current post has finished.
   func settle() async {
     await task?.value
   }

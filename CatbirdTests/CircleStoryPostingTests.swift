@@ -45,7 +45,7 @@ struct CircleStoryPostingTests {
     let harness = StoryHarness()
     await harness.crypto.setExcluded([(StoryFixtures.bob, "no keys")], unreachable: [StoryFixtures.bob])
     let result = try await harness.post { exclusions in
-      #expect(exclusions.excluded == [.init(did: StoryFixtures.bob, reason: "no keys", unreachable: true)])
+      #expect(exclusions.excluded == [.init(did: StoryFixtures.bob, unreachable: true)])
       return false
     }
     #expect(result == .cancelled)

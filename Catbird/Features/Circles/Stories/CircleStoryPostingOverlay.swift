@@ -3,7 +3,6 @@ import SwiftUI
 
 /// Progress, the question about members left out, and failure, over the editor.
 struct CircleStoryPostingOverlay: View {
-  let circle: CircleSummary
   let model: CircleStoryPostingModel
   let retry: () -> Void
 

@@ -220,7 +220,7 @@ final class CircleStoryViewerModel {
     }
   }
 
-  /// For tests: returns once the current story has loaded or failed.
+  // periphery:ignore - for tests: returns once the current story has loaded or failed.
   func settle() async {
     await display?.value
   }

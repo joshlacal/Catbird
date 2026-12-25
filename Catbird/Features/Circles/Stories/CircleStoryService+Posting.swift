@@ -6,7 +6,6 @@ import Petrel
 struct CircleStoryExclusions: Sendable, Equatable {
   struct Account: Sendable, Equatable {
     let did: String
-    let reason: String
     /// Their keys could not be looked up just now.
     let unreachable: Bool
   }
@@ -52,7 +51,7 @@ extension CircleStoryService {
     let (media, story, outcome) = (prepared.media, prepared.story, prepared.outcome)
     let exclusions = CircleStoryExclusions(
       excluded: outcome.excluded.map {
-        .init(did: $0.did, reason: $0.reason, unreachable: outcome.unreachable.contains($0.did))
+        .init(did: $0.did, unreachable: outcome.unreachable.contains($0.did))
       },
       missing: outcome.missing
     )
