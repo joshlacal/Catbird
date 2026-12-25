@@ -666,6 +666,7 @@ struct CirclesFeedView: View {
     case .recovered:
       errorMessage = nil
       await loadCircles()
+      await storyRow?.load()
     case .failed(let message):
       errorMessage = message
     case .cancelled, .stale:
