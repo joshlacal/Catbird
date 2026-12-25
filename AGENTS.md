@@ -87,6 +87,12 @@ python3 scripts/check_workflow_guardrails.py
 ./scripts/audit_entitlements.sh
 ```
 
+Before merging, commit and run the pull request checks that need a Mac here instead of waiting for hosted runners. The script needs Periphery 3.8.0 and a simulator that nothing else is using:
+
+```bash
+SIM_UDID=<your simulator> ./scripts/ci/local_checks.sh        # or only: lint, dead, test
+```
+
 ### CI Guardrails (`.github/workflows/`)
 - **Design & Swift Hygiene**: `design-lint.yml` (`tools/design-lint` SwiftSyntax tests + `./scripts/design_lint.sh --check-ratchet` + `DESIGN_DEBT_APPROVED` PR gate), `swift-lint-format.yml` (`swift format lint --strict` + `.swiftlint-baseline.json` zero-growth check), and `dead-code-lint.yml` / `periphery-dead-code.yml` (`.dead-code-baseline.json` / `.periphery-baseline.json`).
 - **Platform & Visual Suites**: `ios-keychain-tests.yml` (signed simulator keychain, MLS FFI, and Circle suites), `macos-build.yml` (`MacOSTests` test plan), `catbird-macros-tests.yml`, `ios-visual-qa.yml` (`../scripts/visual-qa/screen-wall.sh`), and `entitlement-audit.yml` (`audit_entitlements.sh`).
