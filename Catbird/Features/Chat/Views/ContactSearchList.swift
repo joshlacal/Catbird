@@ -443,7 +443,12 @@ struct ContactSearchList: View {
     let generation = UUID()
     searchGeneration = generation
     searchTask?.cancel()
-    searchError = nil
+    if searchError != nil {
+      // What is still held answers an earlier search, not the one that failed.
+      searchResults = []
+      mlsSearchResults = []
+      searchError = nil
+    }
     if isLookedUp(newValue) {
       isSearching = true
       searchTask = Task {

@@ -111,7 +111,7 @@ struct GroupJoinRequestsView: View {
 
   @State private var requests: [ChatBskyGroupDefs.JoinRequestView] = []
   @State private var isLoading = true
-  @State private var processingDIDs: Set<String> = []
+  @State private var processing: [String: JoinRequestRow.Action] = [:]
   @State private var loadFailure: String?
   @State private var errorMessage: String?
 
@@ -149,7 +149,7 @@ struct GroupJoinRequestsView: View {
         ForEach(requests, id: \.requestedBy.did) { request in
           JoinRequestRow(
             request: request,
-            isProcessing: processingDIDs.contains(request.requestedBy.did.didString()),
+            processing: processing[request.requestedBy.did.didString()],
             onApprove: { resolve(request, approve: true) },
             onReject: { resolve(request, approve: false) }
           )
@@ -214,8 +214,8 @@ struct GroupJoinRequestsView: View {
   private func resolve(_ request: ChatBskyGroupDefs.JoinRequestView, approve: Bool) {
     let memberDID = request.requestedBy.did.didString()
     Task {
-      processingDIDs.insert(memberDID)
-      defer { processingDIDs.remove(memberDID) }
+      processing[memberDID] = approve ? .approve : .reject
+      defer { processing[memberDID] = nil }
       do {
         if approve {
           try await appState.chatManager.approveJoinRequest(convoId: convoId, memberDID: memberDID)
@@ -239,10 +239,13 @@ struct GroupJoinRequestsView: View {
 }
 
 private struct JoinRequestRow: View {
+  enum Action { case approve, reject }
+
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.locale) private var locale
   let request: ChatBskyGroupDefs.JoinRequestView
-  let isProcessing: Bool
+  /// The answer being sent, if one is.
+  let processing: Action?
   let onApprove: () -> Void
   let onReject: () -> Void
 
@@ -272,12 +275,12 @@ private struct JoinRequestRow: View {
 
       HStack(spacing: Space.sm) {
         Button("Reject", action: onReject)
-          .buttonStyle(.catbird(.outline, size: .sm, fullWidth: true))
+          .buttonStyle(.catbird(.outline, size: .sm, fullWidth: true, isLoading: processing == .reject))
 
         Button("Approve", action: onApprove)
-          .buttonStyle(.catbird(.primary, size: .sm, fullWidth: true, isLoading: isProcessing))
+          .buttonStyle(.catbird(.primary, size: .sm, fullWidth: true, isLoading: processing == .approve))
       }
-      .disabled(isProcessing)
+      .disabled(processing != nil)
     }
     .padding(.vertical, Space.xs)
   }
