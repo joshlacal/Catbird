@@ -7,16 +7,34 @@
 
 import SwiftUI
 
+extension AppTextRole {
+  /// The app's heading voice, for the names of sections, empty screens and sheets. Bold and as
+  /// wide as an inline navigation title, so a page keeps one voice below its title. Text people
+  /// read, and names people chose, stay at the normal width.
+  static let sectionHeading = AppTextRole(
+    kind: .headline,
+    weightOverride: .bold,
+    widthPercentOverride: inlineNavigationTitle.widthPercent
+  )
+  /// `sectionHeading` where it stands on its own, one size up.
+  static let prominentHeading = AppTextRole(
+    kind: .title3,
+    weightOverride: .bold,
+    widthPercentOverride: inlineNavigationTitle.widthPercent,
+    trackingEmOverride: -0.01
+  )
+}
+
 enum CatbirdSectionHeaderStyle: Sendable {
-  /// Standard list/card group heading (`.headline`).
+  /// Standard list/card group heading.
   case standard
-  /// Prominent discovery/feed section heading (`.title3`, semibold).
+  /// Prominent discovery/feed section heading.
   case prominent
 
   var textRole: AppTextRole {
     switch self {
-    case .standard: return .headline
-    case .prominent: return .title3.weight(.semibold)
+    case .standard: return .sectionHeading
+    case .prominent: return .prominentHeading
     }
   }
 }

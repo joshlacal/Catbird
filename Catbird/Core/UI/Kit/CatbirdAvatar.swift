@@ -230,6 +230,7 @@ struct CatbirdAvatarFallback: View {
             .foregroundStyle(paletteTheme.onAccent)
             .minimumScaleFactor(0.7)
             .lineLimit(1)
+            .accessibilityHidden(true)
         }
     } else {
       Rectangle()
@@ -240,6 +241,7 @@ struct CatbirdAvatarFallback: View {
             .aspectRatio(contentMode: .fill)
             .foregroundStyle(theme.accentChrome.opacity(0.55))
             .padding(size * 0.08)
+            .accessibilityHidden(true)
         }
     }
   }
