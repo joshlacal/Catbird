@@ -38,7 +38,7 @@ extension PostComposerViewUIKit {
 
         Divider()
       }
-      .background(Color.systemBackground)
+      .background(catbirdTheme.surface(.canvas))
       .transition(.opacity)
       .accessibilityIdentifier("composer-mention-suggestions")
     }

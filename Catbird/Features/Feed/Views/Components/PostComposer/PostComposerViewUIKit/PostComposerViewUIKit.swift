@@ -617,7 +617,7 @@ struct PostComposerViewUIKit: View {
           }
         }
       }
-      .background(Color.systemBackground)
+      .background(catbirdTheme.surface(.canvas))
       .overlay {
         if isImageDropTargeted {
           ComposerImageDropOverlay(

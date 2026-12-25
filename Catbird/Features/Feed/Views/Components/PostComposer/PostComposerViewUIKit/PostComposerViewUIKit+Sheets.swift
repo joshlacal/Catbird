@@ -157,26 +157,13 @@ extension PostComposerViewUIKit {
           ), lockedLabels: revision?.original.labels ?? [])
       }
       .sheet(isPresented: $showingOutlineTagsEditor) {
-        NavigationStack {
-          ScrollView {
-            OutlineTagsView(
-              tags: Binding(
-                get: { vm.outlineTags },
-                set: { vm.outlineTags = $0 }
-              ),
-              startInAddMode: true
-            )
-            .padding(.horizontal, Space.lg)
-          }
-          .navigationTitle("Hashtags")
-          .modifier(ComposerInlineNavTitleModifier())
-          .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-              Button("Done") { showingOutlineTagsEditor = false }
-            }
-          }
-        }
-        .presentationDetents([.medium, .large])
+        OutlineTagsView(
+          tags: Binding(
+            get: { vm.outlineTags },
+            set: { vm.outlineTags = $0 }
+          )
+        )
+        .catbirdSheetChrome(detents: [.medium, .large])
       }
 
     
@@ -331,16 +318,6 @@ extension PostComposerViewUIKit {
   }
 }
 
-private struct ComposerInlineNavTitleModifier: ViewModifier {
-  func body(content: Content) -> some View {
-    #if os(iOS)
-    content.navigationBarTitleDisplayMode(.inline)
-    #else
-    content
-    #endif
-  }
-}
-
 private struct ComposerPhotoEditorPresentationModifier: ViewModifier {
   let vm: PostComposerViewModel
 
@@ -428,15 +405,17 @@ private struct PendingComposerAudioPreview: View {
             }
           }
           .navigationTitle("Audio Visualizer")
+          .toolbarTitleDisplayMode(.inline)
           .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-              Button("Cancel", action: onCancel)
+              Button("Cancel", systemImage: "xmark", action: onCancel)
             }
           }
         }
       }
     }
     .interactiveDismissDisabled()
+    .catbirdSheetChrome(dragIndicator: .hidden)
     .task(id: audioURL) {
       do {
         let loadedDuration = try await AVURLAsset(url: audioURL).load(.duration).seconds
