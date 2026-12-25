@@ -113,7 +113,7 @@ extension ChatComposerView {
         id: kind.rawValue,
         title: title,
         systemImage: kind.systemImage,
-        tint: kind.menuTint,
+          hue: kind.menuHue,
         action: { [weak self] in self?.pickAttachment(kind) }
       )
     }
