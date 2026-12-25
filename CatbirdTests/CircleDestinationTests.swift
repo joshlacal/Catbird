@@ -1216,10 +1216,14 @@ extension CircleDestinationTests {
       circle: EncryptedComposerHarness.circle
     )
     #expect(CircleFeedItemRow.statusState(item: unknown, opened: nil) == .updateRequired)
+    #expect(CircleFeedItemRow.threadDestination(for: unknown) == nil)
     #expect(CircleEncryptedStatusRow.copy(for: .updateRequired, ownerHandle: nil).detail == "Update Catbird to view this post")
 
     let envelope = CircleOpenFixtures.encryptedItem(0)
     #expect(CircleFeedItemRow.statusState(item: envelope, opened: nil) == .opening)
+    #expect(
+      CircleFeedItemRow.threadDestination(for: envelope)
+        == .circlePost(CircleOpenFixtures.postURI(0), envelope.circle))
     #expect(CircleEncryptedStatusRow.copy(for: .opening, ownerHandle: nil).detail == "Opening…")
     let unverifiable = CircleOpenedItem.unverifiable(uri: CircleOpenFixtures.postURI(0))
     #expect(CircleFeedItemRow.statusState(item: envelope, opened: unverifiable) == .unverifiable)

@@ -30,6 +30,8 @@ enum IntentError: Error, CustomLocalizedStringResourceConvertible, LocalizedErro
   case serviceUnavailable(LocalizedStringResource)
   /// App Lock is enabled and must be unlocked before accessing sensitive data.
   case appLocked
+  /// App Lock is enabled and must be unlocked before accessing encrypted chat.
+  case encryptedChatLocked
 
   var localizedStringResource: LocalizedStringResource {
     switch self {
@@ -59,6 +61,11 @@ enum IntentError: Error, CustomLocalizedStringResourceConvertible, LocalizedErro
       return LocalizedStringResource(
         "Catbird is locked. Unlock Catbird to access direct messages.",
         comment: "Error spoken by Siri or shown in Shortcuts when App Lock prevents accessing direct messages."
+      )
+    case .encryptedChatLocked:
+      return LocalizedStringResource(
+        "Catbird is locked. Unlock Catbird to access encrypted chats.",
+        comment: "Error spoken by Siri or shown in Shortcuts when App Lock prevents accessing encrypted chats."
       )
     }
   }

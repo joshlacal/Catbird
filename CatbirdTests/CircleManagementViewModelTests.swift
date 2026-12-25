@@ -807,7 +807,7 @@ actor EncryptedManagementTransport: CircleTransport {
   let publicEndpointCallCount: Int = 0
   private(set) var events: [String] = []
   private(set) var metadataPuts: [(space: SpaceRef, metadata: BlueCatbirdCircleMetadata)] = []
-  private(set) var createdEncrypted: [(circleId: String, name: String, history: Bool, migratedFrom: SpaceRef?)] = []
+  private(set) var createdEncrypted: [(circleId: String, name: String, migratedFrom: SpaceRef?)] = []
   var rosters: [String: [DID]] = [:]
   var metadata: [String: BlueCatbirdCircleMetadata] = [:]
   var keyEntries: [String: [BlueCatbirdCircleGetKeys.KeyEntry]] = [:]
@@ -816,11 +816,8 @@ actor EncryptedManagementTransport: CircleTransport {
   var failingAdds: Set<String> = []
   /// `getCapabilities.supportsEncryptedPosts`.
   var supportsEncryptedPosts = true
-  /// `getMetadata` throws (I4: the history toggle must fail closed).
-  var metadataReadFails = false
   /// `capabilities()` throws (I9: no silent plaintext downgrade).
   var capabilitiesFail = false
-  func setMetadataReadFails(_ value: Bool) { metadataReadFails = value }
   func setCapabilitiesFail(_ value: Bool) { capabilitiesFail = value }
   private(set) var plaintextCreates: [(name: String, memberDIDs: [DID])] = []
 
@@ -837,14 +834,14 @@ actor EncryptedManagementTransport: CircleTransport {
 
   // Encrypted surface
   func createEncryptedSpace(
-    skey: String, circleId: String, name: String, historyForNewMembers: Bool, migratedFrom: SpaceRef?
+    skey: String, circleId: String, name: String, migratedFrom: SpaceRef?
   ) async throws -> CircleSummary {
     events.append("createEncryptedSpace")
-    createdEncrypted.append((circleId, name, historyForNewMembers, migratedFrom))
+    createdEncrypted.append((circleId, name, migratedFrom))
     let tid = try TID(tidString: circleId)
     metadata[Self.newSpace.uriString()] = BlueCatbirdCircleMetadata(
       circleId: tid, name: name, createdAt: ATProtocolDate(date: Date()),
-      migratedFrom: migratedFrom, historyForNewMembers: historyForNewMembers,
+      migratedFrom: migratedFrom,
       encryption: BlueCatbirdCircleMetadata.Encryption(scheme: .value_circle_u2d_v1)
     )
     return CircleSummary(
@@ -854,7 +851,6 @@ actor EncryptedManagementTransport: CircleTransport {
   }
 
   func getMetadata(space: SpaceRef) async throws -> BlueCatbirdCircleMetadata? {
-    if metadataReadFails { throw CircleError.upstreamUnavailable }
     return metadata[space.uriString()]
   }
 
@@ -883,6 +879,11 @@ actor EncryptedManagementTransport: CircleTransport {
     )
     rawRecords[key, default: [:]][written.keyVersion] = recordJSON
     return uri
+  }
+
+  func getKeyRecord(space: SpaceRef, rkey: String) async throws -> CircleStoredKeyRecord? {
+    guard let version = Int(rkey), let json = rawRecords[space.uriString()]?[version] else { return nil }
+    return CircleStoredKeyRecord(recordJSON: json, cid: nil)
   }
 
   // Space administration
@@ -930,7 +931,9 @@ actor EncryptedManagementTransport: CircleTransport {
   }
 
   // Unused
-  func listCircles(cursor: String?) async throws -> CircleListPage { CircleListPage(circles: [], cursor: nil) }
+  var circles: [CircleSummary] = []
+  func setCircles(_ value: [CircleSummary]) { circles = value }
+  func listCircles(cursor: String?) async throws -> CircleListPage { CircleListPage(circles: circles, cursor: nil) }
   func getFeed(space: SpaceRef?, cursor: String?) async throws -> CircleFeedPage { CircleFeedPage(items: [], cursor: nil) }
   func getPostThread(uri: ATProtocolURI, space: SpaceRef) async throws -> CircleThreadPage { throw CircleError.invalidResponse }
   func listNotifications(cursor: String?) async throws -> CircleNotificationPage { CircleNotificationPage(notifications: [], cursor: nil) }
@@ -946,7 +949,7 @@ actor EncryptedManagementTransport: CircleTransport {
 /// Scripted crypto + in-memory Keychain + recording transport behind a real
 /// `CircleKeyManager` and `CircleService`.
 @MainActor
-private struct EncryptedManagementHarness {
+struct EncryptedManagementHarness {
   static let owner = try! DID(didString: "did:plc:owner123")
   static let bob = try! DID(didString: "did:plc:bob789")
   static let carol = try! DID(didString: "did:plc:carol321")
@@ -999,6 +1002,16 @@ private struct EncryptedManagementHarness {
     )
   }
 
+  static let circleID = encryptedCircle.circleId.description
+
+  /// `dids` are approved for the encrypted Circle, and listed by the server.
+  func setMembers(_ dids: [DID]) async {
+    await crypto.setMembers(Self.circleID, dids.map { $0.didString() })
+    await transport.setRoster(Self.encryptedCircle.uri, dids)
+  }
+
+  func edit(_ change: @Sendable (inout CircleRosterModel) -> Void) async { await crypto.edit(Self.circleID, change) }
+
   /// Seeds `v1` locally for `circle` (as if this device created it).
   func seedV1(_ circle: CircleSummary = Self.encryptedCircle) async throws {
     let space = circle.uri.uriString()
@@ -1006,6 +1019,7 @@ private struct EncryptedManagementHarness {
       spaceURI: space, keyVersion: 1, circleKey: Data(repeating: 1, count: 32), createdAt: Date(), reason: "created"
     )
     try await store.setLastRewrapAt(spaceURI: space, date: Date())
+    await crypto.setCurrentVersion(circle.circleId.description, 1)
   }
 
   func metadata(history: Bool?, circle: CircleSummary = Self.encryptedCircle) -> BlueCatbirdCircleMetadata {
@@ -1022,9 +1036,9 @@ private struct EncryptedManagementHarness {
 struct EncryptedCircleManagementTests {
   private typealias H = EncryptedManagementHarness
 
-  @Test func toggleWritesMetadataRecord() async throws {
+  @Test func toggleIsStoredWithTheMemberListOnly() async throws {
     let h = H()
-    await h.transport.setMetadata(H.encryptedCircle.uri, h.metadata(history: true))
+    try await h.seedV1()
     let model = h.model()
     await model.loadEncryptionState()
     #expect(model.historyForNewMembers == true)
@@ -1032,46 +1046,43 @@ struct EncryptedCircleManagementTests {
     await model.setHistoryForNewMembers(false)
 
     #expect(model.historyForNewMembers == false)
-    let put = try #require(await h.transport.metadataPuts.last)
-    #expect(put.space == H.encryptedCircle.uri)
-    #expect(put.metadata.historyForNewMembers == false)
-    #expect(put.metadata.name == "Family Circle")
-    #expect(put.metadata.encryption != nil)
+    #expect(await h.crypto.list(H.circleID).newMembersSeeHistory == false)
+    #expect(await h.transport.metadataPuts.isEmpty)
     #expect(CircleManagementCopy.historyToggleLabel == "New members can see earlier posts")
     #expect(CircleManagementCopy.historyOffAddConfirmation == "They will only see new posts.")
   }
 
-  @Test("I4: a failed metadata read blocks the add; history never falls back to ON")
-  func addFailsClosedWhenMetadataUnreadable() async throws {
+  @Test("An unreadable member list pauses adding: nothing is wrapped or granted")
+  func addFailsWhenMemberListUnreadable() async throws {
     let h = H()
     try await h.seedV1()
-    await h.transport.setRoster(H.encryptedCircle.uri, [H.carol])
-    await h.transport.setMetadata(H.encryptedCircle.uri, h.metadata(history: false))
+    await h.setMembers([H.carol])
+    await h.crypto.setListError(CircleCryptoError.unavailable("state truncated"))
     let model = h.model()
     await model.loadEncryptionState()
-    await h.transport.setMetadataReadFails(true)
 
+    #expect(model.isMemberListUnverifiable)
+    #expect(!model.canChangeMembers)
+    // What this device verified last is still shown.
+    #expect(model.members == [H.carol])
     await #expect(throws: CircleError.self) { try await model.addMember(did: H.bob) }
 
-    #expect(model.state == .failed(message: CircleManagementCopy.metadataReadFailed))
-    #expect(CircleManagementCopy.metadataReadFailed == "Couldn't read this Circle's settings. Try again.")
-    let events = await h.transport.events
-    #expect(!events.contains { $0.hasPrefix("putKeyRecord") })
-    #expect(!events.contains("addMember:\(H.bob.didString())"))
+    #expect(await h.transport.events.isEmpty)
   }
 
-  @Test("I4: the add uses the metadata read at add time, not a stale default")
-  func addReadsHistorySettingAtAddTime() async throws {
+  @Test("What new members see comes from the member list, whatever the Circle's metadata says", arguments: [true, nil])
+  func addIgnoresHistorySettingInMetadata(served: Bool?) async throws {
     let h = H()
     try await h.seedV1()
-    await h.transport.setRoster(H.encryptedCircle.uri, [H.carol])
-    // The model never loaded state, so its default would say history ON.
-    await h.transport.setMetadata(H.encryptedCircle.uri, h.metadata(history: false))
+    await h.setMembers([H.carol])
+    await h.edit { $0.newMembersSeeHistory = false }
+    await h.transport.setMetadata(H.encryptedCircle.uri, h.metadata(history: served))
     let model = h.model()
 
     try await model.addMember(did: H.bob)
 
     #expect(await h.transport.keyReasons == ["memberAdded"])
+    #expect(await h.crypto.wraps.allSatisfy { $0.keyVersion == 2 })
     #expect(model.historyForNewMembers == false)
   }
 
@@ -1109,8 +1120,8 @@ struct EncryptedCircleManagementTests {
   @Test func toggleOffMakesAddRotate() async throws {
     let h = H()
     try await h.seedV1()
-    await h.transport.setRoster(H.encryptedCircle.uri, [H.carol])
-    await h.transport.setMetadata(H.encryptedCircle.uri, h.metadata(history: false))
+    await h.setMembers([H.carol])
+    await h.edit { $0.newMembersSeeHistory = false }
     let model = h.model()
     await model.loadEncryptionState()
     #expect(model.historyForNewMembers == false)
@@ -1124,13 +1135,13 @@ struct EncryptedCircleManagementTests {
     #expect(!events.contains("putKeyRecord:000001"))
     #expect(await h.transport.keyReasons == ["memberAdded"])
     #expect(try await h.store.latestVersion(spaceURI: H.encryptedCircle.uri.uriString()) == 2)
-    #expect(try await h.store.joinedAtVersion(spaceURI: H.encryptedCircle.uri.uriString(), did: H.bob.didString()) == 2)
+    #expect(await h.crypto.list(H.circleID).entries[H.bob.didString()]?.historyFrom == 2)
   }
 
   @Test func rotateNowWritesNextVersion() async throws {
     let h = H()
     try await h.seedV1()
-    await h.transport.setRoster(H.encryptedCircle.uri, [H.bob])
+    await h.setMembers([H.bob])
     let model = h.model()
     await model.loadEncryptionState()
     #expect(model.canRotateKeyNow)
@@ -1148,11 +1159,8 @@ struct EncryptedCircleManagementTests {
   @Test func rotateNowDisabledWhileRemovalPending() async throws {
     let h = H()
     try await h.seedV1()
-    await h.transport.setRoster(H.encryptedCircle.uri, [H.bob, H.carol])
-    try await h.store.setPendingRewrap(
-      spaceURI: H.encryptedCircle.uri.uriString(), did: CircleKeyManager.aclRemovePrefix + H.bob.didString(),
-      reason: CircleKeyManager.aclRemoveReason
-    )
+    await h.setMembers([H.bob, H.carol])
+    _ = try await h.crypto.removeCircleMember(circleID: H.circleID, did: H.bob.didString())
     let model = h.model()
     await model.loadEncryptionState()
 
@@ -1165,26 +1173,23 @@ struct EncryptedCircleManagementTests {
   @Test func pendingRewrapsSurfaceInViewModel() async throws {
     let h = H()
     let space = H.encryptedCircle.uri.uriString()
-    try await h.store.setPendingRewrap(
-      spaceURI: space, did: CircleKeyManager.aclRemovePrefix + H.bob.didString(),
-      reason: CircleKeyManager.aclRemoveRotatedReason
-    )
+    try await h.seedV1()
+    await h.setMembers([H.bob, H.carol, H.dave])
+    _ = try await h.crypto.removeCircleMember(circleID: H.circleID, did: H.bob.didString())
     try await h.store.setPendingRewrap(spaceURI: space, did: H.carol.didString(), reason: "directory unavailable")
     try await h.store.setPendingRewrap(
       spaceURI: space, did: H.dave.didString(), reason: CircleKeyManager.historyPendingPrefix + "rewrap failed"
     )
     let eve = try DID(didString: "did:plc:eve111")
-    try await h.store.setPendingRewrap(
-      spaceURI: space, did: CircleKeyManager.aclAddPrefix + eve.didString(), reason: CircleKeyManager.aclAddReason
-    )
+    _ = try await h.crypto.approveCircleMember(
+      circleID: H.circleID, did: eve.didString(), includeMissedPosts: false)
     try await h.store.setPendingRewrap(spaceURI: space, did: "__migration__", reason: "migrationIncomplete")
     let model = h.model()
 
     await model.loadEncryptionState()
 
-    #expect(Set(model.pendingRewraps.map { $0.did }) == [
-      H.bob.didString(), H.carol.didString(), H.dave.didString(), eve.didString()
-    ])
+    #expect(Set(model.pendingRewraps.map { $0.did }) == [H.carol.didString(), H.dave.didString()])
+    #expect(Set(model.members) == [H.bob, H.carol, H.dave, eve])
     #expect(model.pendingBadge(for: H.bob) == "Removal pending")
     #expect(model.pendingBadge(for: eve) == "Access pending")
     #expect(model.pendingBadge(for: H.dave) == "Key refresh pending")
@@ -1196,7 +1201,7 @@ struct EncryptedCircleManagementTests {
   @Test func ineligibleMemberBlocksAddWithReason() async throws {
     let h = H()
     try await h.seedV1()
-    await h.transport.setRoster(H.encryptedCircle.uri, [H.bob])
+    await h.setMembers([H.bob])
     await h.crypto.setExclusions([H.dave.didString(): "no mailbox keys"])
     let model = h.model()
     model.knownHandles = [H.dave.didString(): "dave.test"]
@@ -1244,7 +1249,9 @@ struct EncryptedCircleManagementTests {
     #expect(created.circleId == H.plaintextCircle.circleId.description)
     #expect(created.name == H.plaintextCircle.name)
     #expect(created.migratedFrom == H.plaintextCircle.uri)
-    #expect(created.history == false)
+    // The setting lives in the member list, never in the server's metadata.
+    let newSpace = EncryptedManagementTransport.newSpace
+    #expect(await h.transport.storedMetadata(newSpace)?.historyForNewMembers == nil)
     let migratedTo = try #require(await h.transport.metadataPuts.last)
     #expect(migratedTo.space == H.plaintextCircle.uri)
     #expect(migratedTo.metadata.migratedTo == EncryptedManagementTransport.newSpace)
@@ -1289,10 +1296,10 @@ struct EncryptedCircleManagementTests {
 
     events = await h.transport.events
     #expect(events.filter { $0 == "createEncryptedSpace" }.count == 1)
-    #expect(events.filter { $0 == "putKeyRecord:000001" }.count == 1)
     #expect(events.filter { $0 == "addMember:\(H.bob.didString())" }.count == 1)
-    let tail = Array(events.suffix(3))
-    #expect(tail == ["addMember:\(H.carol.didString())", "putMetadata:migratedTo", "activateCircle"])
+    let tail = Array(events.suffix(4))
+    #expect(
+      tail == ["addMember:\(H.carol.didString())", "putKeyRecord:000001", "putMetadata:migratedTo", "activateCircle"])
     #expect(try await h.store.pendingRewraps(spaceURI: newSpace).isEmpty)
     #expect(try await h.store.pendingRewraps(spaceURI: H.plaintextCircle.uri.uriString()).isEmpty)
     #expect(reopened.circle.uri == EncryptedManagementTransport.newSpace)
@@ -1312,9 +1319,7 @@ struct EncryptedCircleManagementTests {
     }
     let newSpace = EncryptedManagementTransport.newSpace.uriString()
     // The failed grant is badged and retryable, never silent.
-    let pendingAdd = try await h.store.pendingRewraps(spaceURI: newSpace)
-      .first { $0.did == CircleKeyManager.aclAddPrefix + H.carol.didString() }
-    #expect(pendingAdd?.reason == CircleKeyManager.aclAddReason)
+    #expect(await h.crypto.list(H.circleID).entries[H.carol.didString()]?.settled == false)
 
     // Eligibility changes between runs: carol (wrapped in v1) is now excluded,
     // dave (left out of v1) is now eligible.
@@ -1328,10 +1333,11 @@ struct EncryptedCircleManagementTests {
     let events = await h.transport.events
     #expect(events.contains("addMember:\(H.carol.didString())"))
     #expect(!events.contains("addMember:\(H.dave.didString())"))
-    #expect(events.filter { $0 == "putKeyRecord:000001" }.count == 1)
+    #expect(!events.contains("putKeyRecord:000002"))
     #expect(Set(await h.transport.roster(EncryptedManagementTransport.newSpace)) == [H.bob, H.carol])
     #expect(try await h.store.migrationPlan(spaceURI: newSpace) == nil)
-    #expect(try await h.store.pendingRewraps(spaceURI: newSpace).isEmpty)
+    // Their keys cannot be reached right now: they stay queued for a later wrap.
+    #expect(try await h.store.pendingRewraps(spaceURI: newSpace).map(\.did) == [H.carol.didString()])
     #expect(reopened.state == .complete)
   }
 
@@ -1339,7 +1345,7 @@ struct EncryptedCircleManagementTests {
     let h = H()
     await h.transport.setRoster(H.plaintextCircle.uri, [H.bob, H.carol])
     await h.transport.setMetadata(H.plaintextCircle.uri, h.metadata(history: nil, circle: H.plaintextCircle))
-    await h.crypto.setFailingVersions([1])
+    await h.crypto.setWrapError(CircleError.upstreamUnavailable)
     let model = h.model(H.plaintextCircle)
     await model.loadMembers()
 
@@ -1498,7 +1504,7 @@ struct EncryptedCircleManagementTests {
 
   @Test func failedCreateCheckSaysJoinNotCarriedOver() async throws {
     let h = H()
-    await h.crypto.setFailingVersions([1])
+    await h.crypto.setWrapError(CircleError.upstreamUnavailable)
     let model = CircleManagementViewModel(service: h.service, userDID: H.owner.didString())
 
     await #expect(throws: CircleError.invalidParameter(CircleManagementCopy.joinCheckFailed)) {

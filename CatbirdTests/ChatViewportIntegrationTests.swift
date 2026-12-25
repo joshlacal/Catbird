@@ -107,6 +107,12 @@ final class ChatViewportIntegrationTests: XCTestCase {
       window.isHidden = false
     }
 
+      func tearDown() {
+        window.isHidden = true
+        window.rootViewController = nil
+        window.windowScene = nil
+      }
+
     var collection: UICollectionView { controller.collection }
     var bottom: CGFloat { max(-collection.adjustedContentInset.top,
       collection.contentSize.height - collection.bounds.height + collection.adjustedContentInset.bottom) }
@@ -141,6 +147,7 @@ final class ChatViewportIntegrationTests: XCTestCase {
   func testShortTranscriptCrossesViewportBoundaryWithoutDuplicateBottomSpace() async throws {
     for count in [0, 3] {
       let fixture = try Fixture(messageCount: count)
+        defer { fixture.tearDown() }
       try await fixture.settle()
       fixture.pinBottom()
       fixture.state.keyboardHeight = 500
@@ -152,13 +159,12 @@ final class ChatViewportIntegrationTests: XCTestCase {
       fixture.state.footerHeight = 52
       try await fixture.settle()
       XCTAssertEqual(fixture.collection.contentOffset.y, fixture.bottom, accuracy: 2)
-      fixture.window.isHidden = true
     }
   }
 
   func testComposerHeightConsumesViewportExactlyOnce() async throws {
     let fixture = try Fixture()
-    defer { fixture.window.isHidden = true }
+      defer { fixture.tearDown() }
     try await fixture.settle()
     let originalHeight = fixture.collection.bounds.height
     fixture.state.footerHeight += 120
@@ -175,7 +181,7 @@ final class ChatViewportIntegrationTests: XCTestCase {
 
   func testBottomIntentSurvivesComposerAndKeyboardReservationChanges() async throws {
     let fixture = try Fixture()
-    defer { fixture.window.isHidden = true }
+      defer { fixture.tearDown() }
     try await fixture.settle()
     fixture.pinBottom()
     fixture.state.footerHeight = 190
@@ -191,7 +197,7 @@ final class ChatViewportIntegrationTests: XCTestCase {
 
   func testOlderMessageReadingOriginSurvivesGrowingComposerAndKeyboard() async throws {
     let fixture = try Fixture()
-    defer { fixture.window.isHidden = true }
+      defer { fixture.tearDown() }
     try await fixture.settle()
     fixture.collection.contentOffset.y = 900
     try await fixture.settle()
@@ -209,7 +215,7 @@ final class ChatViewportIntegrationTests: XCTestCase {
 
   func testRepeatedInterruptedKeyboardReservationsDoNotQueueBottomJump() async throws {
     let fixture = try Fixture()
-    defer { fixture.window.isHidden = true }
+      defer { fixture.tearDown() }
     try await fixture.settle()
     fixture.collection.contentOffset.y = 900
     try await fixture.settle()
@@ -225,7 +231,7 @@ final class ChatViewportIntegrationTests: XCTestCase {
   }
   func testFooterRemovalReleasesOnlyItsReservedSpace() async throws {
     let fixture = try Fixture()
-    defer { fixture.window.isHidden = true }
+      defer { fixture.tearDown() }
     try await fixture.settle()
     fixture.pinBottom()
     let height = fixture.collection.bounds.height
@@ -398,7 +404,11 @@ final class ChatViewportIntegrationTests: XCTestCase {
     )
     window.rootViewController = host
     window.isHidden = false
-    defer { window.isHidden = true }
+      defer {
+        window.isHidden = true
+        window.rootViewController = nil
+        window.windowScene = nil
+      }
 
     for _ in 0..<12 {
       try await Task.sleep(for: .milliseconds(25))
@@ -469,7 +479,11 @@ final class ChatViewportIntegrationTests: XCTestCase {
     )
     window.rootViewController = host
     window.isHidden = false
-    defer { window.isHidden = true }
+      defer {
+        window.isHidden = true
+        window.rootViewController = nil
+        window.windowScene = nil
+      }
 
     for _ in 0..<12 {
       try await Task.sleep(for: .milliseconds(25))
@@ -532,7 +546,11 @@ final class ChatViewportIntegrationTests: XCTestCase {
     )
     window.rootViewController = host
     window.isHidden = false
-    defer { window.isHidden = true }
+      defer {
+        window.isHidden = true
+        window.rootViewController = nil
+        window.windowScene = nil
+      }
 
     for _ in 0..<12 {
       try await Task.sleep(for: .milliseconds(25))
@@ -661,6 +679,8 @@ final class ChatViewportIntegrationTests: XCTestCase {
       let harness = try await self.makeDirectConversationHarness(didPrefix: "bsky-viewport")
       defer {
         harness.window.isHidden = true
+        harness.window.rootViewController = nil
+        harness.window.windowScene = nil
         harness.appState.chatManager.stopAllPolling()
         harness.sceneContext.invalidate()
         harness.appState.cleanup()
@@ -706,6 +726,8 @@ final class ChatViewportIntegrationTests: XCTestCase {
       MLSRequestClassificationStore.shared.recordNotIncomingRequest(convoID, accountDID: harness.appState.userDID)
       defer {
         harness.window.isHidden = true
+        harness.window.rootViewController = nil
+        harness.window.windowScene = nil
         harness.appState.chatManager.stopAllPolling()
         harness.sceneContext.invalidate()
         harness.appState.cleanup()
