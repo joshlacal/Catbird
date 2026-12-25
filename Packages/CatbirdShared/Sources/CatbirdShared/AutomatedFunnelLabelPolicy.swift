@@ -65,8 +65,9 @@ public enum AutomatedFunnelLabelPolicy {
   /// Canonical ATProto label value locked with `catbird-intel` V8 labeler.
   public static let labelValue = "automated-funnel"
 
-  /// All 6 first-party Catbird anti-spam label values emitted by `catbird-intel`.
+  /// All 7 first-party Catbird anti-spam label values emitted by `catbird-intel`.
   public static let allCatbirdSpamLabelValues: Set<String> = [
+    "impostor-staff",
     "follow-spam",
     "automated-funnel",
     "solicitation-funnel",
@@ -76,7 +77,7 @@ public enum AutomatedFunnelLabelPolicy {
   ]
 
   /// Catbird spam label values that soft-sink and display soft warning badges on thread replies.
-  /// Explicitly excludes `follow-spam`, which must never hide posts or replies.
+  /// Explicitly excludes `follow-spam` and `impostor-staff`, which carry `blurs: "none"` and must never hide posts or replies.
   public static let threadSunkSpamLabelValues: Set<String> = [
     "automated-funnel",
     "solicitation-funnel",
@@ -87,6 +88,7 @@ public enum AutomatedFunnelLabelPolicy {
 
   /// Deterministic display order when an account carries multiple Catbird spam labels.
   public static let spamLabelPriorityOrder: [String] = [
+    "impostor-staff",
     "compromised-account",
     "cloaked-reply",
     "mention-spam",

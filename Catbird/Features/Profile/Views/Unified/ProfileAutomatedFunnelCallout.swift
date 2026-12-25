@@ -36,6 +36,11 @@ struct ProfileAutomatedFunnelCallout: View {
 
   static func bannerTitle(for labelValue: String) -> String {
     switch labelValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "impostor-staff":
+      String(
+        localized: "Unverified public-figure staff claim",
+        comment: "Profile notice banner title when an account carries Catbird's impostor-staff label."
+      )
     case "follow-spam":
       String(
         localized: "Suspected follow-spam bot",
@@ -76,6 +81,12 @@ struct ProfileAutomatedFunnelCallout: View {
 
   static func bannerMessage(for labelValue: String) -> String {
     switch labelValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "impostor-staff":
+      String(
+        localized:
+          "Heads up: this account claims a management, PR, or assistant role for a public figure without mutual follow-back or a verified domain. Be cautious with unsolicited messages.",
+        comment: "Profile notice banner message for Catbird's impostor-staff label."
+      )
     case "follow-spam":
       String(
         localized:
