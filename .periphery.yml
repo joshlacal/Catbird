@@ -13,3 +13,7 @@ report_include:
 report_exclude:
   - Catbird/Features/**/*Tests.swift
   - Catbird/Features/**/*Preview*.swift
+# The restored build cache can hold the test targets' index. Leave tests out, so the result never depends on it.
+index_exclude:
+  - CatbirdTests/**
+  - CatbirdUITests/**
