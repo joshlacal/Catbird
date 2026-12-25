@@ -106,7 +106,17 @@ jobs:
           import re, sys
           from pathlib import Path
 
-          text = Path(sys.argv[1]).read_text(encoding="utf-8")
+          # xcodebuild first echoes the raw -xcconfig values, still unexpanded.
+          # Only the app target's own section holds the values the build uses.
+          output = Path(sys.argv[1]).read_text(encoding="utf-8")
+          section = re.search(
+              r"^Build settings for action build and target Catbird:$(.*?)(?=^Build settings |\Z)",
+              output,
+              re.MULTILINE | re.DOTALL,
+          )
+          if not section:
+              raise SystemExit("No build settings found for target Catbird")
+          text = section.group(1)
           expected = {
               "DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym",
               "SWIFT_COMPILATION_MODE": "wholemodule",
