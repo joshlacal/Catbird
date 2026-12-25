@@ -36,7 +36,7 @@ struct ActionButtonsRepostPresentationTests {
       "The repost menu trigger should be a stable SF Symbol label, matching PostView's ellipsis menu pattern."
     )
     #expect(
-      repostMenuSource.contains(".contentShape(Rectangle())"),
+      repostMenuSource.contains(".catbirdMinHitTarget("),
       "The repost menu label should own its tappable shape like PostView's ellipsis menu."
     )
     #expect(

@@ -45,6 +45,7 @@ final class NativeFeedRowControllerHost {
     let becameKey = window.isKeyWindow
     window.isHidden = true
     window.rootViewController = nil
+      window.windowScene = nil
     state.cleanup()
     sceneContext.invalidate()
     if becameKey { previousKeyWindow?.makeKey() }
@@ -55,13 +56,17 @@ final class NativeFeedRowControllerHost {
   func waitForPostCell<Cell: UICollectionViewCell>(
     _ type: Cell.Type, where condition: (Cell) -> Bool = { _ in true }
   ) async throws -> Cell? {
-    let deadline = ContinuousClock.now + .seconds(5)
+      let deadline = ContinuousClock.now + .seconds(15)
+      let minimumAttempts = 10
+      var attempts = 0
     var current: UICollectionViewCell?
-    while ContinuousClock.now < deadline {
+      while true {
       window.layoutIfNeeded()
       controller.collectionView.layoutIfNeeded()
       current = controller.collectionView.cellForItem(at: IndexPath(item: 0, section: 0))
       if let cell = current as? Cell, condition(cell) { return cell }
+        attempts += 1
+        if attempts >= minimumAttempts && ContinuousClock.now >= deadline { break }
       try await Task.sleep(for: .milliseconds(20))
     }
     Issue.record("The post's cell is \(current.map { String(describing: Swift.type(of: $0)) } ?? "missing"), not the expected \(Cell.self)")

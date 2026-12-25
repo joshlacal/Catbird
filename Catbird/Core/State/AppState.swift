@@ -1723,8 +1723,7 @@ final class AppState {
       // this DID (including one a closed coordinator still holds).
       store: CircleKeyStoreRegistry.shared.store(accountDID: userDID) { SystemCircleKeychain() },
       transport: GatewayCircleTransport(client: client),
-      ownerDID: accountDID,
-      ownerStateSync: CoordinatorCircleOwnerStateSync(coordinator: coordinator)
+      ownerDID: accountDID
     )
     let context = CircleEncryptionContext(
       keyManager: manager,
@@ -1741,6 +1740,39 @@ final class AppState {
       }
     )
     return circleEncryptionCache.value(for: coordinator) { context }
+  }
+
+  /// Circles this account owns that wait for the owner (`resumeOwnedCircles`).
+  private(set) var circleAttention: [SpaceRef: CircleAttention] = [:]
+  @ObservationIgnored private var circleResume: Task<Void, Never>?
+
+  /// Finishes open member and key changes in the encrypted Circles this account
+  /// owns, on launch and after a device or recovery method lost access. A call
+  /// while one runs waits for it and then runs again, so a change made meanwhile
+  /// is never missed.
+  @MainActor
+  func resumeOwnedCircles() async {
+    let previous = circleResume
+    let account = userDID
+    let task = Task { @MainActor [weak self] in
+      await previous?.value
+      guard let self, self.userDID == account else { return }
+      let results = await self.circleService.resumeOwnedCircles()
+      guard self.userDID == account else { return }
+      for attention in results { self.noteCircleAttention(attention) }
+    }
+    circleResume = task
+    await task.value
+  }
+
+  /// Updates the row badge of one Circle and raises one alert for accounts that
+  /// appeared in its member list without the owner adding them.
+  @MainActor
+  func noteCircleAttention(_ attention: CircleAttention) {
+    circleAttention[attention.circle.uri] = attention.isNeeded ? attention : nil
+    if let message = attention.alertMessage {
+      toastManager.show(ToastItem(message: message, icon: "person.crop.circle.badge.questionmark"))
+    }
   }
 
   @ObservationIgnored private let circleOpenerCache = CircleCoordinatorCache<CirclePostOpener>()
@@ -4990,6 +5022,8 @@ final class AppState {
     }
     if consumed > 0 {
       logger.info("MLS: Reconciled \(consumed) pending device retirement marker(s)")
+      // The devices lost access: Circle keys they may hold are replaced now.
+      await resumeOwnedCircles()
     }
   }
 
@@ -5378,6 +5412,7 @@ final class AppState {
         ExperimentalSettings.shared.recordMLSEnrollment(for: userDID)
         logger.info("MLS: Device enrolled with post-quantum credentials (I16)")
         await reconcilePendingMLSDeviceRetirements(using: coordinator)
+        Task { await resumeOwnedCircles() }
       } catch {
         if Self.isDeviceIdentityMismatchError(error) {
           // Claimed before any suspension point: `initializeMLS` has many callers, and

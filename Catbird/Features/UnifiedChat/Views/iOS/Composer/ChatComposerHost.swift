@@ -27,8 +27,10 @@
     /// has repeatedly been left behind in this app (it stays at the safe area
     /// while the keyboard covers the bar), so the bar never depends on it alone.
     private(set) var keyboardFloorConstraint: NSLayoutConstraint?
-    /// The floor's height above the container's bottom; zero when released.
+    /// The docked keyboard's height above the container's bottom; zero when hidden.
     var keyboardFloor: CGFloat = 0
+    /// True while a transcript drag has the layout guide carrying the bar alone.
+    var isKeyboardFloorReleasedForDrag = false
     private var config: InlineComposerConfig?
     private var restoredDraftKey: ChatComposerDraftKey?
     /// The stored draft this host put in the field, until the person edits it.
@@ -214,7 +216,7 @@
       guidePull.priority = .defaultHigh
       let floor = view.bottomAnchor.constraint(
         lessThanOrEqualTo: containerView.bottomAnchor,
-        constant: -keyboardFloor
+        constant: isKeyboardFloorReleasedForDrag ? 0 : -keyboardFloor
       )
       guideConstraint = guidePull
       keyboardFloorConstraint = floor

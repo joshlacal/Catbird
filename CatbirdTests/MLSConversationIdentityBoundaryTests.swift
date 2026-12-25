@@ -190,7 +190,7 @@ struct MLSConversationIdentityBoundaryTests {
     let rawLastMessages = [
       healthyID1: MLSLastMessagePreview(senderDID: "did:plc:bob", text: "Hello Alice"),
       rawOnlyGroupID: MLSLastMessagePreview(senderDID: "did:plc:phantom", text: "Ghost message"),
-      healthyID2: MLSLastMessagePreview(senderDID: "did:plc:charlie", text: "You joined this conversation", isSystemMessage: true)
+      healthyID2: MLSLastMessagePreview(senderDID: "did:plc:charlie", text: "See you there")
     ]
 
     let rawLatestActivity = [
@@ -250,9 +250,7 @@ struct MLSConversationIdentityBoundaryTests {
 
     #expect(result.lastMessages[rawOnlyGroupID] == nil)
     #expect(result.lastMessages[healthyID1]?.text == "Hello Alice")
-    #expect(result.lastMessages[healthyID2]?.text == "You joined this conversation")
-    #expect(result.lastMessages[healthyID2]?.isSystemMessage == true)
-    #expect(result.lastMessages[healthyID1]?.isSystemMessage == false)
+    #expect(result.lastMessages[healthyID2]?.text == "See you there")
 
     #expect(result.latestActivityByConvo[rawOnlyGroupID] == nil)
     #expect(result.latestActivityByConvo[healthyID1] == date1)

@@ -12,11 +12,11 @@
     },
     "CatbirdMLSCore": {
       "repository": "joshlacal/CatbirdMLSCore",
-      "revision": "74c18d429235196d0fecb1c5c3caa2d9f976d978"
+      "revision": "9eaec579acde1aeb1df2359846dc079524f6a80e"
     }
   },
   "nativeArtifact": {
-    "url": "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.56/CatbirdMLSFFI.xcframework.zip",
-    "checksum": "3f6794a5e2c8e8f3b4f0f5fc627a93b0a8d279d2f9dc68235e61e963f09611ce"
+    "url": "https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.58/CatbirdMLSFFI.xcframework.zip",
+    "checksum": "228cbb0f7ac6730a58d7729417f87c2b817bb13af80895eb3128720c4ef8b800"
   }
 }

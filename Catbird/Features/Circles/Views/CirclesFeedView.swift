@@ -435,6 +435,10 @@ struct CirclesFeedView: View {
             }
           }
 
+          if isOwner, appState.circleAttention[circle.uri] != nil {
+            CatbirdBadge("Check members", systemImage: "exclamationmark.triangle.fill", tone: .warning)
+          }
+
           Text(circleRowSubtitle(for: circle, isOwner: isOwner))
             .appFont(AppTextRole.caption)
             .foregroundStyle(catbirdTheme.text(.secondary))

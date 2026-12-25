@@ -42,24 +42,21 @@ struct MLSSystemMessageAdapterTests {
       messageView: entry, payload: payload, senderDID: account, currentUserDID: account))
   }
 
-  @Test func onlyStructuredSystemMessagesGetNoticeStyleAndCannotBeEdited() throws {
-    let system = try adapter(payload: MLSMessagePayload(messageType: .system, text: "history_boundary.new_member"))
-    #expect(system.isSystemMessage)
-    #expect(system.text == "You joined this conversation")
-    #expect(!system.canEdit && !system.canUnsend)
-    let ordinary = try adapter(payload: MLSMessagePayload(messageType: .text, text: "history_boundary.new_member"))
-    #expect(!ordinary.isSystemMessage)
-    #expect(ordinary.text == "history_boundary.new_member")
-    #expect(ordinary.canEdit && ordinary.canUnsend)
-    let unverifiedLeave = try adapter(payload: MLSMessagePayload(messageType: .system, text: "membership.left"))
-    #expect(unverifiedLeave.text == "Conversation membership changed")
-    let undecryptable = try adapter(payload: MLSMessagePayload(messageType: .system, text: "message.undecryptable"))
-    #expect(undecryptable.isSystemMessage)
-    #expect(undecryptable.text == "This message couldn't be decrypted on this device")
+  @Test func onlyStatusLinesGetNoticeStyleAndCannotBeEdited() throws {
+    let status = try adapter(payload: MLSMessagePayload(messageType: .system, text: "message.undecryptable"))
+    #expect(status.isSystemMessage)
+    #expect(status.text == "You: This message couldn't be decrypted on this device")
+    #expect(!status.canEdit && !status.canUnsend)
+    for type in [MLSMessageType.text, .system] {
+      let ordinary = try adapter(payload: MLSMessagePayload(messageType: type, text: "history_boundary.new_member"))
+      #expect(!ordinary.isSystemMessage)
+      #expect(ordinary.text == "history_boundary.new_member")
+      #expect(ordinary.canEdit && ordinary.canUnsend)
+    }
   }
 
-  @Test func profileRebuildPreservesSystemStyleAndIdentity() throws {
-    let original = try adapter(payload: MLSMessagePayload(messageType: .system, text: "history_boundary.new_member"))
+  @Test func profileRebuildPreservesStatusStyleAndIdentity() throws {
+    let original = try adapter(payload: MLSMessagePayload(messageType: .system, text: "message.undecryptable"))
     let source = MLSConversationDataSource(conversationId: conversationID, currentUserDID: account, appState: nil)
     source.ingestConfirmedMessageForTesting(original)
     source.preloadProfiles([account: .init(did: account, handle: "tester.example", displayName: "Tester", avatarURL: nil)])
