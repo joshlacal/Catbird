@@ -30,6 +30,9 @@ struct CirclesFeedView: View {
   @State private var errorMessage: String?
   @State private var showingCreateCircleSheet = false
   @State private var accessRecovery = CircleAccessRecoveryHelper()
+  @State private var storyRow: CircleStoryRowModel?
+  @State private var storyViewer: CircleStoryViewerRequest?
+  @State private var storyEditor: CircleStoryEditorRequest?
   @AppStorage("circles.explainerDismissed") private var explainerDismissed = false
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
@@ -102,6 +105,11 @@ struct CirclesFeedView: View {
       guard targetAccountDID.isEmpty || targetAccountDID == appState.userDID else { return }
       Task { await loadCircles() }
     }
+    .circleStoryScreens(viewer: $storyViewer, editor: $storyEditor)
+    .task(id: appState.userDID) {
+      storyRow = CircleStoryRowModel(service: appState.circleStoryService)
+      if model?.accessState == .active { await storyRow?.load() }
+    }
     .task(id: appState.userDID) {
       let currentDID = appState.userDID
       guard !currentDID.isEmpty else { return }
@@ -156,6 +164,7 @@ struct CirclesFeedView: View {
       guard newModel.accountDID == appState.userDID && !newModel.isInvalidated else { return }
       if newModel.accessState == .active {
         await loadCircles()
+        await storyRow?.load()
       }
       // Keep browser consent on the Authorize action. Merely restoring a
       // previously selected tab must not start another authorization.
@@ -233,6 +242,8 @@ struct CirclesFeedView: View {
             .padding(.vertical, Space.sm)
         }
 
+        storyStrip
+
         if !circles.isEmpty {
           yourCirclesStrip
           CatbirdHairline()
@@ -281,7 +292,28 @@ struct CirclesFeedView: View {
       errorMessage = nil
       async let feedLoad: Void = { _ = try? await model.load() }()
       async let listLoad: Void = loadCircles()
-      _ = await (feedLoad, listLoad)
+      async let storyLoad: Void? = storyRow?.load()
+      _ = await (feedLoad, listLoad, storyLoad)
+    }
+  }
+
+  private var postableStoryCircles: [CircleSummary] {
+    #if os(iOS)
+      storyRow?.isSupported == true ? ownedCircles.filter(\.isEncrypted) : []
+    #else
+      []
+    #endif
+  }
+
+  @ViewBuilder
+  private var storyStrip: some View {
+    if let storyRow, !storyRow.rings.isEmpty || !postableStoryCircles.isEmpty {
+      CircleStoryRow(
+        rings: storyRow.rings,
+        postable: postableStoryCircles,
+        onOpen: { storyViewer = CircleStoryViewerRequest(opening: $0, in: storyRow.rings) },
+        onNew: { storyEditor = CircleStoryEditorRequest(circle: $0) }
+      )
     }
   }
 

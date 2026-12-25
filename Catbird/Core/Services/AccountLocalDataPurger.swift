@@ -50,6 +50,7 @@ enum AccountLocalDataPurger {
     if scope == .allLocalData {
       await copilotHistory.clear(accountDID: accountDID)
       ChatSmartReplyPreference.clear(for: accountDID, in: defaults)
+      CircleStoryLocalStore(accountDID: accountDID, defaults: defaults).erase()
       CopilotRoutePreference(defaults: defaults).clearOverride(for: accountDID)
       if let askCatbirdSettings {
         await askCatbirdSettings.clear(for: accountDID)

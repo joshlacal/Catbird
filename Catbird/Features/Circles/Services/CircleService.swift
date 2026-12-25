@@ -48,12 +48,12 @@ struct NetworkServiceRawXRPC: CircleRawXRPC {
 /// and permissioned writes stay on the owner's PDS. No raw session token or
 /// PDS DPoP material is exposed to the device.
 actor GatewayCircleTransport: CircleTransport {
-  private let client: ATProtoClient
+  let client: ATProtoClient
   /// The DID of the repo this transport writes (the client's account); tests
   /// inject one.
-  private let repoDID: @Sendable () async throws -> String
+  let repoDID: @Sendable () async throws -> String
   /// Raw procedure calls for FFI-produced records; tests inject a recorder.
-  private let rawXRPC: any CircleRawXRPC
+  let rawXRPC: any CircleRawXRPC
 
   init(
     client: ATProtoClient,
@@ -149,7 +149,8 @@ actor GatewayCircleTransport: CircleTransport {
       enabled: output.enabled,
       protocolRevision: output.protocolRevision,
       supportsImages: output.supportsImages,
-      supportsEncryptedPosts: output.supportsEncryptedPosts ?? false
+      supportsEncryptedPosts: output.supportsEncryptedPosts ?? false,
+      supportsStories: output.supportsStories ?? false
     )
   }
 

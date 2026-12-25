@@ -387,7 +387,7 @@ actor E2ECircleStore {
       enabled: !ProcessInfo.processInfo.arguments.contains("--circles-unsupported-pds"),
       protocolRevision: CircleConfiguration.protocolRevision,
       supportsImages: !ProcessInfo.processInfo.arguments.contains("--circles-images-unavailable"),
-      supportsEncryptedPosts: E2EEncryptedCircleFixture.isEnabled
+      supportsEncryptedPosts: E2EEncryptedCircleFixture.isEnabled, supportsStories: E2ECircleStoryFixture.isEnabled
     )
   }
 
