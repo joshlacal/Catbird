@@ -54,7 +54,6 @@ struct AddGroupMembersSheet: View {
             Button("Add") {
               addSelectedMembers()
             }
-            .fontWeight(.semibold)
             .disabled(newMemberDIDs.isEmpty)
           }
         }
@@ -71,6 +70,7 @@ struct AddGroupMembersSheet: View {
         }
       }
     }
+    .catbirdSheetChrome()
   }
 
   private var errorAlertBinding: Binding<Bool> {
@@ -112,10 +112,23 @@ struct GroupJoinRequestsView: View {
   @State private var requests: [ChatBskyGroupDefs.JoinRequestView] = []
   @State private var isLoading = true
   @State private var processingDIDs: Set<String> = []
+  @State private var loadFailure: String?
   @State private var errorMessage: String?
 
   var body: some View {
-    List {
+    SettingsList {
+      if let loadFailure {
+        Section {
+          CatbirdNotice(
+            tone: .danger,
+            message: Text(loadFailure),
+            actionTitle: Text("Try Again"),
+            action: loadAgain
+          )
+          .catbirdNoticeRow()
+        }
+      }
+
       if isLoading {
         HStack {
           Spacer()
@@ -124,13 +137,14 @@ struct GroupJoinRequestsView: View {
         }
         .listRowBackground(Color.clear)
       } else if requests.isEmpty {
-        ContentUnavailableView(
-          "No Join Requests",
-          systemImage: "person.crop.circle.badge.questionmark",
-          description: Text("When someone asks to join through the invite link, their request will show up here.")
-        )
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
+        if loadFailure == nil {
+          CatbirdEmptyState(
+            "No Join Requests",
+            message: "When someone asks to join through the invite link, their request will show up here."
+          )
+          .listRowBackground(Color.clear)
+          .listRowSeparator(.hidden)
+        }
       } else {
         ForEach(requests, id: \.requestedBy.did) { request in
           JoinRequestRow(
@@ -142,14 +156,13 @@ struct GroupJoinRequestsView: View {
         }
       }
     }
-    .animation(.spring(response: 0.35, dampingFraction: 0.8), value: requests.map { $0.requestedBy.did })
+    .catbirdAnimation(Motion.enter, value: requests.map { $0.requestedBy.did })
     .navigationTitle("Join Requests")
   #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
   #endif
     .task {
       await loadRequests()
-      await appState.chatManager.markJoinRequestsRead(convoId: convoId)
     }
     .refreshable {
       await loadRequests()
@@ -174,18 +187,28 @@ struct GroupJoinRequestsView: View {
     )
   }
 
+  private func loadAgain() {
+    loadFailure = nil
+    isLoading = requests.isEmpty
+    Task { await loadRequests() }
+  }
+
   private func loadRequests() async {
     do {
       requests = try await appState.chatManager.listJoinRequests(convoId: convoId)
+      loadFailure = nil
+      isLoading = false
+      await appState.chatManager.markJoinRequestsRead(convoId: convoId)
     } catch {
+      guard !Task.isCancelled else { return }
       Logger(subsystem: "blue.catbird", category: "GroupAdministration").error(
         "Failed to load group join requests: \(error.localizedDescription, privacy: .public)")
-      errorMessage = UserFacingError.message(
+      loadFailure = UserFacingError.message(
         for: error,
         action: String(localized: "load join requests", comment: "Action phrase when loading group join requests fails")
       )
+      isLoading = false
     }
-    isLoading = false
   }
 
   private func resolve(_ request: ChatBskyGroupDefs.JoinRequestView, approve: Bool) {
@@ -216,6 +239,7 @@ struct GroupJoinRequestsView: View {
 }
 
 private struct JoinRequestRow: View {
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.locale) private var locale
   let request: ChatBskyGroupDefs.JoinRequestView
   let isProcessing: Bool
@@ -223,41 +247,38 @@ private struct JoinRequestRow: View {
   let onReject: () -> Void
 
   var body: some View {
-    HStack(spacing: 12) {
-      ChatProfileAvatarView(profile: request.requestedBy, size: 40)
+    VStack(alignment: .leading, spacing: Space.md) {
+      HStack(spacing: Space.md) {
+        ChatProfileAvatarView(profile: request.requestedBy, size: AvatarSize.md)
 
-      VStack(alignment: .leading, spacing: 2) {
-        Text(request.requestedBy.chatDisplayName)
-          .appFont(AppTextRole.body)
-          .fontWeight(.medium)
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          Text(request.requestedBy.chatDisplayName)
+            .appFont(AppTextRole.subheadline.weight(.semibold))
+            .foregroundStyle(theme.text(.primary))
+            .lineLimit(1)
+
+          Text(
+            "@\(request.requestedBy.handle.description) · \(request.requestedAt.date.formatted(Date.RelativeFormatStyle(presentation: .named, locale: locale)))",
+            comment:
+              "Join request row subtitle showing handle and relative request time (%1$@ = user handle without @, %2$@ = relative timestamp)"
+          )
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
           .lineLimit(1)
+        }
 
-        Text(
-          "@\(request.requestedBy.handle.description) · \(request.requestedAt.date.formatted(Date.RelativeFormatStyle(presentation: .named, locale: locale)))",
-          comment: "Join request row subtitle showing handle and relative request time (%1$@ = user handle without @, %2$@ = relative timestamp)"
-        )
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
+        Spacer(minLength: 0)
       }
 
-      Spacer()
+      HStack(spacing: Space.sm) {
+        Button("Reject", action: onReject)
+          .buttonStyle(.catbird(.outline, size: .sm, fullWidth: true))
 
-      if isProcessing {
-        ProgressView()
-          .scaleEffect(0.8)
-      } else {
-        Button("Reject", role: .destructive) {
-          onReject()
-        }
-        .buttonStyle(.catbird(.destructive, size: .sm))
-
-        Button("Approve") {
-          onApprove()
-        }
-        .buttonStyle(.catbird(.primary, size: .sm))
+        Button("Approve", action: onApprove)
+          .buttonStyle(.catbird(.primary, size: .sm, fullWidth: true, isLoading: isProcessing))
       }
+      .disabled(isProcessing)
     }
-    .buttonStyle(.borderless)
+    .padding(.vertical, Space.xs)
   }
 }
