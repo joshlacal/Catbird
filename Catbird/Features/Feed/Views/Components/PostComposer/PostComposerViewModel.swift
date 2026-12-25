@@ -139,12 +139,13 @@ final class PostComposerViewModel {
   var urlEmbedSelectionTask: Task<Void, Never>? = nil
   
   // MARK: - Manual Link Facets (legacy inline links)
-  /// Facets derived from inline link attributes when using legacy NSAttributedString path.
-  /// These are merged into the facets used for posting so inline links survive even when
-  /// the visible text does not contain the raw URL.
-  var manualLinkFacets: [AppBskyRichtextFacet] = []
   /// Editable inline link ranges for the active post or active thread entry.
   var activeLinkFacets: [RichTextFacetUtils.LinkFacet] = []
+  /// The same links as they are posted. They are merged into the facets found in the text, so inline
+  /// links survive even when the visible text does not contain the raw URL.
+  var manualLinkFacets: [AppBskyRichtextFacet] {
+    RichTextFacetUtils.createFacets(from: activeLinkFacets, in: postText)
+  }
 
   // Controls whether to autosave the transient draft on each edit.
   // Default: false. We autosave via periodic timer and onDisappear.
@@ -1009,14 +1010,28 @@ final class PostComposerViewModel {
     }
   }
 
+  /// Takes over the text and the link that the link sheet made.
+  func apply(_ edit: ComposerLinkEdit.Result) {
+    // Links behind inserted words move along with the text.
+    let inserted = edit.attributedText.length - postText.utf16.count
+    let insertion = NSMaxRange(edit.linkedRange) - inserted
+    let links = activeLinkFacets.map { $0.range.location >= insertion ? $0.moved(by: inserted) : $0 }
+
+    updateFromAttributedText(edit.attributedText, cursorPosition: edit.caretRange.location)
+    updateManualLinkFacets(from: links + [edit.linkFacet])
+    richAttributedText = edit.attributedText
+  }
+
   // MARK: - Manual Link Facets Update
+  /// Keeps every link on its words, and lets go of the links whose words are gone.
   func updateManualLinkFacets(from linkFacets: [RichTextFacetUtils.LinkFacet]) {
-    activeLinkFacets = linkFacets
-    manualLinkFacets = RichTextFacetUtils.createFacets(from: linkFacets, in: postText)
+    activeLinkFacets = linkFacets.compactMap { $0.placed(in: postText) }
     if threadEntries.indices.contains(currentThreadIndex) {
-      threadEntries[currentThreadIndex].linkFacets = linkFacets
+      threadEntries[currentThreadIndex].linkFacets = activeLinkFacets
     }
-    logger.debug("PostComposerVM: Updated manualLinkFacets to \(self.manualLinkFacets.count) facets from \(linkFacets.count) linkFacets, postText length: \(self.postText.count)")
+    logger.debug(
+      "PostComposerVM: Kept \(self.activeLinkFacets.count) of \(linkFacets.count) linkFacets, postText length: \(self.postText.count)"
+    )
   }
   
   // MARK: - Initialization and State Management
@@ -1215,7 +1230,6 @@ final class PostComposerViewModel {
     selectedLabels = []
     outlineTags = []
     activeLinkFacets = []
-    manualLinkFacets = []
     threadEntries = [ThreadEntry()]
     currentThreadIndex = 0
     isThreadMode = false
@@ -1279,7 +1293,6 @@ final class PostComposerViewModel {
       outlineTags = activeEntry.outlineTags
     }
     activeLinkFacets = activeEntry.linkFacets
-    manualLinkFacets = RichTextFacetUtils.createFacets(from: activeLinkFacets, in: postText)
     parentPost = nil
     replyTo = nil
     quotedPost = nil

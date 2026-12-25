@@ -26,21 +26,21 @@ extension PostComposerViewModel {
         updateSuggestedLanguage()
         logger.trace("PostComposerTextProcessing: Detected language: \(self.suggestedLanguage?.lang.minimalIdentifier ?? "none")")
 
-        // Parse the text content to get URLs and update mentions (skip duplicate language detection)
-        let (_, _, parsedFacets, urls, _) = PostParser.parsePostContent(postText, resolvedProfiles: resolvedProfiles, detectLanguage: false)
-        logger.trace("PostComposerTextProcessing: Parser results - facets: \(parsedFacets.count), URLs: \(urls.count), manualLinkFacets: \(self.manualLinkFacets.count)")
-
-        // Merge in any manually created link facets (from the UIKit editor) so that:
-        // - inline links with custom display text stay visually highlighted
-        // - multiple created links are preserved across text updates
-        var displayFacets = parsedFacets
-        if !manualLinkFacets.isEmpty {
-            displayFacets.append(contentsOf: manualLinkFacets)
-            logger.trace("PostComposerTextProcessing: Merged manual link facets - total display facets: \(displayFacets.count)")
+    // The text may have changed without the editor: a mention, a second link, a rewrite.
+    if !activeLinkFacets.isEmpty {
+      updateManualLinkFacets(from: activeLinkFacets)
         }
 
+    // Parse the text content to get URLs and update mentions
+    let addedLinks = manualLinkFacets
+    let (parsedFacets, urls) = PostParser.parsePostContent(
+      postText, addedLinks: addedLinks, resolvedProfiles: resolvedProfiles)
+    logger.trace(
+      "PostComposerTextProcessing: Parser results - facets: \(parsedFacets.count), URLs: \(urls.count), added links: \(addedLinks.count)"
+    )
+
         // Update attributed text with highlighting using existing RichText implementation
-        updateAttributedText(facets: displayFacets)
+    updateAttributedText(facets: parsedFacets + addedLinks)
         
         // Handle URLs with debouncing
         handleDetectedURLsOptimized(urls)
@@ -169,6 +169,7 @@ extension PostComposerViewModel {
         
         // Convert to mutable attributed string to add overflow highlighting
         let mutableAttrString = NSMutableAttributedString(attributedString: NSAttributedString(styledAttributedText))
+    markFoundLinks(in: mutableAttrString)
         
         // Apply red background to characters beyond 300-char limit
         if postText.count > 300 {
@@ -192,6 +193,18 @@ extension PostComposerViewModel {
         }
     }
     
+  /// Marks what the composer found by itself, so the editor doesn't read it back as a link someone
+  /// added: see `RichTextFacetUtils.linkFacets(in:)`.
+  private func markFoundLinks(in text: NSMutableAttributedString) {
+    let added = activeLinkFacets.map(\.range)
+    text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+      guard let url = value as? URL, url.scheme != "mention",
+        !added.contains(where: { NSIntersectionRange($0, range).length > 0 })
+      else { return }
+      text.addAttribute(.link, value: url.absoluteString, range: range)
+    }
+  }
+
     /// Shorten URLs for better display while preserving full URL in facets
     private func shortenURLForDisplay(_ url: URL) -> String {
         let host = url.host ?? ""
@@ -325,19 +338,7 @@ extension PostComposerViewModel {
         // Update detected URLs immediately
         detectedURLs = urls
 
-        // CRITICAL FIX: Clear manual link facets for URLs that were manually deleted
-        // This prevents orphaned facets when users delete URLs from text
         if !removedURLs.isEmpty {
-            manualLinkFacets.removeAll { facet in
-                facet.features.contains { feature in
-                    if case .appBskyRichtextFacetLink(let link) = feature {
-                        return removedURLs.contains(link.uri.uriString())
-                    }
-                    return false
-                }
-            }
-            logger.debug("RT: Cleared manual link facets for \(removedURLs.count) manually deleted URLs")
-
             // Reset typing attributes to prevent blue text inheritance
             resetTypingAttributes()
         }
@@ -678,7 +679,8 @@ extension PostComposerViewModel {
         let newText = textView.text ?? ""
         postText = newText
         richAttributedText = textView.attributedText
-        
+      updateManualLinkFacets(from: RichTextFacetUtils.linkFacets(in: textView.attributedText))
+
         // Update content to regenerate facets (with isUpdatingText flag preventing loops)
         updatePostContent()
         

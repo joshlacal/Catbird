@@ -244,13 +244,7 @@ extension PostComposerViewUIKit {
             }
 
             pcSheetsLogger.info("PostComposerSheets: Link created - URL: \(url), range: \(result.linkedRange)")
-            vm.updateFromAttributedText(
-              result.attributedText,
-              cursorPosition: result.caretRange.location
-            )
-            vm.activeLinkFacets.append(result.linkFacet)
-            vm.updateManualLinkFacets(from: vm.activeLinkFacets)
-            vm.richAttributedText = result.attributedText
+            vm.apply(result)
             pendingSelectionRange = result.caretRange
             linkSelection = nil
             showingLinkCreation = false

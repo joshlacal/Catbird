@@ -678,30 +678,13 @@ class LinkEditableTextView: UITextView {
       // and update link facet ranges accordingly
       // For now, we'll regenerate them from the attributed text
       
-      let newFacets = extractLinkFacetsFromAttributedText(textView.attributedText)
+        let newFacets = RichTextFacetUtils.linkFacets(in: textView.attributedText)
       if !parent.linkFacets.isEmpty || !newFacets.isEmpty {
         if parent.linkFacets != newFacets {
           parent.linkFacets = newFacets
           rtLogger.debug("Legacy facets updated: count=\(newFacets.count)")
         }
       }
-    }
-    private func extractLinkFacetsFromAttributedText(_ attributedText: NSAttributedString) -> [RichTextFacetUtils.LinkFacet] {
-      var facets: [RichTextFacetUtils.LinkFacet] = []
-      
-      attributedText.enumerateAttribute(.link, in: NSRange(location: 0, length: attributedText.length)) { value, range, _ in
-        if let url = value as? URL {
-          let displayText = attributedText.attributedSubstring(from: range).string
-          let facet = RichTextFacetUtils.LinkFacet(
-            range: range,
-            url: url,
-            displayText: displayText
-          )
-          facets.append(facet)
-        }
-      }
-      
-      return facets
     }
     
     func updatePlaceholder(_ placeholder: String, in textView: UITextView) {
@@ -787,10 +770,10 @@ class LinkEditableTextView: UITextView {
       layoutManager.removeRenderingAttribute(.backgroundColor, for: document)
     }
 
-    private func linkRuns(in text: NSAttributedString) -> [(NSRange, URL)] {
-      var runs: [(NSRange, URL)] = []
+      private func linkRuns(in text: NSAttributedString) -> [(NSRange, NSObject)] {
+        var runs: [(NSRange, NSObject)] = []
       text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-        if let url = value as? URL { runs.append((range, url)) }
+          if let link = value as? NSObject { runs.append((range, link)) }
       }
       return runs
     }
@@ -808,8 +791,8 @@ class LinkEditableTextView: UITextView {
       let full = NSRange(location: 0, length: storage.length)
       storage.beginEditing()
       storage.removeAttribute(.link, range: full)
-      for (range, url) in desired where NSMaxRange(range) <= storage.length {
-        storage.addAttribute(.link, value: url, range: range)
+        for (range, link) in desired where NSMaxRange(range) <= storage.length {
+          storage.addAttribute(.link, value: link, range: range)
       }
       storage.endEditing()
     }
@@ -851,8 +834,8 @@ class LinkEditableTextView: UITextView {
       source.enumerateAttributes(in: NSRange(location: 0, length: source.length)) { attrs, range, _ in
         guard NSMaxRange(range) <= nsLen else { return }
         var newAttrs: [NSAttributedString.Key: Any] = [:]
-        if let url = attrs[.link] as? URL {
-          newAttrs[.link] = url
+          if let link = attrs[.link] {
+            newAttrs[.link] = link
         } else if let fg = attrs[.foregroundColor] {
           newAttrs[.foregroundColor] = fg
         }
