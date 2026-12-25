@@ -164,7 +164,7 @@ enum CircleOpenFixtures {
 
 /// `openPost` returns a scripted payload per post URI (or throws), counting
 /// calls and peak concurrency; `openCircleKey` returns scripted keys.
-actor OpenScriptedCrypto: CircleCrypto {
+actor OpenScriptedCrypto: ListlessCircleCrypto {
   struct OpenCall: Sendable {
     let postURI: String
     let authorDID: String
@@ -187,13 +187,6 @@ actor OpenScriptedCrypto: CircleCrypto {
   func setHold(milliseconds: UInt64) { holdNanoseconds = milliseconds * 1_000_000 }
 
   func generateCircleKey() async throws -> Data { Data(repeating: 1, count: 32) }
-
-  func wrapCircleKey(
-    circleID: String, keyVersion: UInt64, spaceURI: String, reason: String,
-    memberDIDs: [String], circleKey: Data, createdAt: Date
-  ) async throws -> CircleKeyWrapOutcome {
-    throw CircleError.invalidResponse
-  }
 
   func openCircleKey(recordJSON: String, spaceURI: String, ownerDID: String) async throws -> OpenedCircleKey? {
     try ScriptedKeyOpen.open(recordJSON: recordJSON, openable: openable)

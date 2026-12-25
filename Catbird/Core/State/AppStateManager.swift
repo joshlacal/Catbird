@@ -439,7 +439,8 @@ final class AppStateManager {
         E2EFixtureProfileProtocol.install(
           serving: [
             .init(did: fixtureDID, handle: "alice.test", displayName: "Alice"),
-            .init(did: bobDID, handle: "bob.test", displayName: "Bob")
+            .init(did: bobDID, handle: "bob.test", displayName: "Bob"),
+            .init(did: E2EConstants.carolDIDString, handle: "carol.test", displayName: "Carol")
           ], activeDID: fixtureDID)
         let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
         authManager.setClientForTesting(client)

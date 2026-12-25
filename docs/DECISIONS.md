@@ -197,3 +197,15 @@ This choice is reversible before merge. To change the policy, adjust the scrolli
 Catbird can use a different language from macOS. When the sidebar and the system window buttons were on opposite sides, closing the sidebar moved Search outside the window. The provisional choice is to align the split view with the system title bar and keep the app’s reading direction inside each pane. The toolbar stays on the detail side at all window widths.
 
 Switching direction as the sidebar closed caused a layout exception partway down a timeline. The split direction is now fixed for the session. This choice is reversible before merge by changing the split direction in `MacOSMainView.swift` and repeating [the mirrored window checks](../scripts/perf/mac-feed.md#check-a-mirrored-window).
+
+## 2026-12-24 · Stories · Carry a small drawing engine instead of the whole FastCanvas editor
+
+Encrypted stories need photos, text, pens and export inside Catbird. The provisional choice is a separate package, `Packages/CatbirdStoryCanvas`, with the parts of Josh's FastCanvas editor that a 9:16 story uses: the brush and stroke outline math, snapping, texture preparation, gradients and the Metal layer renderer. FastCanvas's document model, bundled fonts, photo lab, tracing models, component library and print formats stay behind, because each of those pulls in most of the editor. Text uses the system typefaces, so the app gains no font files.
+
+A story document has no `Codable` conformance and the exporter returns bytes in memory. A draft for a private audience should not leave a readable copy on disk. The export is a new picture, so a photo's location and camera details don't travel with it.
+
+Rejected: depending on the FastCanvas package, which would add its fonts and models to the app, and drawing stories with SwiftUI and `ImageRenderer`, which gives the pens and pinched text no control over resolution. This is reversible until the app target links the package. To override it, delete the package and its workflow.
+
+## Share sheet · Chats first, sent from the feed
+Chose: a tap on share opens one sheet of recent chats, with Send in place and Copy Link, Image and More in one row. Because: a chat took four or five taps and moved the reader to Messages. Links to individual apps moved to the system sheet behind More, which already lists the installed ones. Encrypted chats are listed only from a session that is already open, and a tap on their tile opens it, so looking at a share sheet never starts one. Rejected: opening the session with the sheet, and staging the post in the conversation for a second Send.
+Reversible until: merge. Override by: restoring the previous menu and pickers from history; `PendingChatShareStore` and the conversations that read it are unchanged.

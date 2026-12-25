@@ -269,23 +269,23 @@ actor GatewayCircleTransport: CircleTransport {
   }
 
   /// Creates an encrypted Circle Space (D17) with `metadata.encryption =
-  /// circle-v1` and `historyForNewMembers = true` (§7 default). Members are
-  /// added by `CircleService` only after the first key record is written.
+  /// circle-v1`. Members are added by `CircleService` only after the first key
+  /// record is written.
   func createEncryptedSpace(skey: String, circleId: String, name: String) async throws -> CircleSummary {
     try await createEncryptedSpace(
-      skey: skey, circleId: circleId, name: name, historyForNewMembers: true, migratedFrom: nil
+      skey: skey, circleId: circleId, name: name, migratedFrom: nil
     )
   }
 
-  /// Encrypted Space with an explicit history policy and, for an upgrade from
-  /// a plaintext Circle (D17), `metadata.migratedFrom` naming the old Space.
+  /// Encrypted Space with, for an upgrade from a plaintext Circle (D17),
+  /// `metadata.migratedFrom` naming the old Space.
   func createEncryptedSpace(
-    skey: String, circleId: String, name: String, historyForNewMembers: Bool, migratedFrom: SpaceRef?
+    skey: String, circleId: String, name: String, migratedFrom: SpaceRef?
   ) async throws -> CircleSummary {
     try await createSpaceWithMetadata(
       skey: skey, circleId: circleId, name: name,
       spaceType: CircleConfiguration.encryptedSpaceType, encrypted: true,
-      historyForNewMembers: historyForNewMembers, migratedFrom: migratedFrom
+      migratedFrom: migratedFrom
     )
   }
 
@@ -331,7 +331,7 @@ actor GatewayCircleTransport: CircleTransport {
 
   private func createSpaceWithMetadata(
     skey: String, circleId: String, name: String, spaceType: String, encrypted: Bool,
-    historyForNewMembers: Bool = true, migratedFrom: SpaceRef? = nil
+    migratedFrom: SpaceRef? = nil
   ) async throws -> CircleSummary {
     let ownerDID = try DID(didString: try await client.getDid())
     let tid = try TID(tidString: circleId)
@@ -354,7 +354,6 @@ actor GatewayCircleTransport: CircleTransport {
       createdAt: ATProtocolDate(date: Date()),
       migratedFrom: migratedFrom,
       migratedTo: nil,
-      historyForNewMembers: encrypted ? historyForNewMembers : nil,
       encryption: encrypted ? BlueCatbirdCircleMetadata.Encryption(scheme: .value_circle_u2d_v1) : nil
     )
     let (_, putOutput) = try await client.com.atproto.space.putRecord(
@@ -439,6 +438,28 @@ actor GatewayCircleTransport: CircleTransport {
       throw CircleError.spaceWriteRejected("key record rejected")
     }
     return output.uri
+  }
+
+  /// Read from the owner's own server, which has the write at once (the
+  /// AppView may lag), and raw, so the FFI sees the stored bytes.
+  func getKeyRecord(space: SpaceRef, rkey: String) async throws -> CircleStoredKeyRecord? {
+    let input = ComAtprotoSpaceGetRecord.Parameters(
+      space: space,
+      repo: try DID(didString: try await repoDID()),
+      collection: try NSID(nsidString: CircleConfiguration.keyCollection),
+      rkey: try RecordKey(keyString: rkey)
+    )
+    let data: Data
+    do {
+      data = try await rawQuery(
+        ComAtprotoSpaceGetRecord.typeIdentifier, queryItems: input.asQueryItems(),
+        errorType: ComAtprotoSpaceGetRecord.Error.self)
+    } catch let error as ATProtoError<ComAtprotoSpaceGetRecord.Error> where error.error == .recordNotFound {
+      return nil
+    }
+    guard let recordJSON = RawJSON.memberString("value", in: data) else { throw CircleError.invalidResponse }
+    let cid = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["cid"] as? String
+    return CircleStoredKeyRecord(recordJSON: recordJSON, cid: cid)
   }
 
   /// Writes a sealed post at the canonical `postURI` bound into its AAD. The
@@ -740,7 +761,7 @@ actor GatewayCircleTransport: CircleTransport {
 /// The active account's encrypted-Circle machinery (`AppState.circleEncryptionContext()`).
 struct CircleEncryptionContext: Sendable {
   let keyManager: CircleKeyManager
-  let crypto: any CircleCrypto
+  let crypto: any CircleOwnerCrypto
   let accountDID: DID
   /// Whether this account has an enrolled Labyrinth mailbox (D16), i.e. it has
   /// turned encrypted features on. Without one the FFI cannot self-wrap.
@@ -786,8 +807,8 @@ actor CircleService {
   private let fixedKeyManager: CircleKeyManager?
   /// Post sealing for encrypted Circles, fixed at init (tests).
   private let fixedSealing: (sealer: CirclePostSealer, accountDID: DID)?
-  /// Wrapping for eligibility dry runs, fixed at init (tests).
-  private let fixedCrypto: (any CircleCrypto)?
+  /// Member checks, fixed at init (tests).
+  private let fixedCrypto: (any CircleOwnerCrypto)?
   /// Mailbox enrollment, fixed at init (tests); nil uses the encryption context.
   private let fixedMailboxEnrolled: (@Sendable () async throws -> Bool)?
   /// Resolves the active account's encryption context on demand (production:
@@ -817,16 +838,10 @@ actor CircleService {
   /// Coalesces concurrent `capabilities()` probes into a single transport request.
   private var inFlightCapabilities: (generation: UInt64, task: Task<CircleCapability, any Error>)?
   private var capabilityGeneration: UInt64 = 0
-  /// Encrypted Circles whose alpha rekey finished this session (a no-op from
-  /// then on), and when a failed one may be tried again.
-  private var alphaRekeyDone: Set<SpaceRef> = []
-  private var alphaRekeyRetryAfter: [SpaceRef: ContinuousClock.Instant] = [:]
-  static let alphaRekeyRetryDelay: Duration = .seconds(300)
-
   init(
     transport: any CircleTransport,
     keyManager: CircleKeyManager? = nil,
-    crypto: (any CircleCrypto)? = nil,
+    crypto: (any CircleOwnerCrypto)? = nil,
     accountDID: DID? = nil,
     mailboxEnrolled: (@Sendable () async throws -> Bool)? = nil,
     capabilityCacheTTL: Duration = defaultCapabilityCacheTTL
@@ -917,6 +932,15 @@ actor CircleService {
     return ((try? await manager.currentKey(circle: circle)) ?? nil) != nil
   }
 
+  /// Whether this account owns the encrypted `circle` and still has to confirm
+  /// who is in it. A list that cannot be read is not a reason to stop: posting
+  /// decides again on submit (`requireEncryptedPostingKey`).
+  func memberListNeedsConfirmation(circle: CircleSummary) async -> Bool {
+    guard circle.isEncrypted, let manager = try? await requireKeyManager(), circle.owner == manager.ownerDID
+    else { return false }
+    return (try? await manager.needsMemberConfirmation(circle: circle)) ?? false
+  }
+
   /// The picker's Refresh: one key refresh for `circle`, then the gate again.
   func refreshEncryptionKeys(circle: CircleSummary) async -> Bool {
     guard circle.isEncrypted else { return true }
@@ -948,12 +972,18 @@ actor CircleService {
   /// - Offline, directory or session trouble (retry): `keysTemporarilyUnavailable`.
   /// - This device's Keychain unreadable: `keyStoreUnavailable`.
   /// - The summary's owner is not the Space authority: `ownerMismatch`.
+  /// - The owner has not confirmed the member list, or a device's key change is
+  ///   not recorded yet: `memberListNeedsConfirmation`, `keyChangeUnrecorded`.
   /// - No key, an older key than the server's latest, or a rejected record:
   ///   `encryptionUnavailable`.
   static func postingKeyError(_ error: any Error) -> CircleError {
+    if let memberListError = memberListError(from: error) { return memberListError }
+    if let known = error as? CircleError,
+      [.ownerMismatch, .memberListNeedsConfirmation, .keyChangeUnrecorded].contains(known)
+    {
+      return known
+    }
     switch error {
-    case CircleError.ownerMismatch:
-      return .ownerMismatch
     case CircleError.keysTemporarilyUnavailable, CircleError.networkError, CircleError.upstreamUnavailable:
       return .keysTemporarilyUnavailable
     case CircleError.keyStoreUnavailable, is CircleKeychainError:
@@ -971,7 +1001,7 @@ actor CircleService {
     }
   }
 
-  private func requireCrypto() async throws -> any CircleCrypto {
+  private func requireCrypto() async throws -> any CircleOwnerCrypto {
     if let fixedCrypto { return fixedCrypto }
     guard let context = await encryption?() else {
       throw CircleError.invalidParameter("Encrypted Circles are unavailable on this device.")
@@ -1065,39 +1095,7 @@ actor CircleService {
     let start = lifecycleEpoch
     let page = try await transport.listCircles(cursor: cursor)
     restore(page.circles.map(\.uri), since: start)
-    scheduleAlphaRekeys(page.circles)
     return page
-  }
-
-  /// Off the list's path: each encrypted Circle listed gets one
-  /// `rekeyAlphaCircleIfNeeded` per session, a no-op unless this device held
-  /// it during the Spaces alpha. It shares the account's key queue with
-  /// foreground opens and posting, so a finished Circle is not asked again and
-  /// a failed one waits `alphaRekeyRetryDelay` before the next listing retries.
-  private func scheduleAlphaRekeys(_ circles: [CircleSummary]) {
-    let now = ContinuousClock.now
-    let encrypted = circles.filter { circle in
-      circle.isEncrypted && !alphaRekeyDone.contains(circle.uri)
-        && alphaRekeyRetryAfter[circle.uri].map { now >= $0 } ?? true
-    }
-    guard !encrypted.isEmpty else { return }
-    for circle in encrypted { alphaRekeyRetryAfter[circle.uri] = now + Self.alphaRekeyRetryDelay }
-    Task {
-      guard let manager = try? await self.requireKeyManager() else { return }
-      for circle in encrypted {
-        do {
-          try await manager.rekeyAlphaCircleIfNeeded(circle: circle)
-          self.alphaRekeyFinished(circle.uri)
-        } catch {
-          Self.logger.notice("Circles: alpha rekey deferred (\(String(describing: type(of: error)), privacy: .public))")
-        }
-      }
-    }
-  }
-
-  private func alphaRekeyFinished(_ space: SpaceRef) {
-    alphaRekeyDone.insert(space)
-    alphaRekeyRetryAfter[space] = nil
   }
 
   func getFeed(space: SpaceRef?, cursor: String? = nil) async throws -> CircleFeedPage {
@@ -1134,9 +1132,10 @@ actor CircleService {
     return data
   }
 
-  /// Creates a Circle. Encrypted: the Space is created empty, `v1` is written
-  /// wrapped to `memberDIDs` (spec §6 rule 1), and only then are the members
-  /// granted on the Space ACL, so no member is ever in a Space without a key.
+  /// Creates a Circle. Encrypted: the Space is created empty, `memberDIDs`
+  /// become the owner's approved list, `v1` is written wrapped to them (spec §6
+  /// rule 1), and only then are they granted on the Space ACL, so no member is
+  /// ever in a Space without a key.
   func createSpace(
     skey: String, circleId: String, name: String, memberDIDs: [DID], encrypted: Bool = false
   ) async throws -> CircleSummary {
@@ -1145,12 +1144,9 @@ actor CircleService {
     }
     let keyManager = try await requireKeyManager()
     let summary = try await transport.createEncryptedSpace(
-      skey: skey, circleId: circleId, name: name, historyForNewMembers: true, migratedFrom: nil
+      skey: skey, circleId: circleId, name: name, migratedFrom: nil
     )
-    _ = try await keyManager.createInitialKey(circle: summary, memberDIDs: memberDIDs)
-    for member in memberDIDs {
-      try await transport.addMember(space: summary.uri, did: member)
-    }
+    try await keyManager.createCircle(summary, members: memberDIDs)
     return CircleSummary(
       uri: summary.uri,
       circleId: summary.circleId,
@@ -1187,23 +1183,18 @@ actor CircleService {
     try await transport.removeMember(space: space, did: did)
   }
 
-  /// Adds a member. Encrypted: delegated to `CircleKeyManager.addMember`, which
-  /// reads the roster under its own queue and orders the ACL grant against the
-  /// key write per spec §6 rules 2–3 (history visible: grant then re-wrap
-  /// history; hidden: rotate then grant).
-  /// `historyVisible` has no default (I4: fail closed): every caller states
-  /// the owner's current setting, read at add time.
-  func addMember(circle: CircleSummary, did: DID, historyVisible: Bool) async throws {
+  /// Adds a member. Encrypted: `CircleKeyManager.addMember`. `includeMissedPosts`
+  /// matters only for someone the owner removed earlier.
+  func addMember(circle: CircleSummary, did: DID, includeMissedPosts: Bool = false) async throws {
     guard circle.isEncrypted else {
       try await addMember(space: circle.uri, did: did)
       return
     }
-    try await requireKeyManager().addMember(circle: circle, did: did, historyVisible: historyVisible)
+    try await requireKeyManager().addMember(circle: circle, did: did, includeMissedPosts: includeMissedPosts)
   }
 
-  /// Removes a member. Encrypted: delegated to `CircleKeyManager.removeMember`
-  /// (D14: rotate to `vN+1` first, then the ACL removal, queued and retried on
-  /// failure without a second rotation).
+  /// Removes a member. Encrypted: `CircleKeyManager.removeMember` (the decision
+  /// is stored first, then a new key version, then the server's list).
   func removeMember(circle: CircleSummary, did: DID) async throws {
     guard circle.isEncrypted else {
       try await removeMember(space: circle.uri, did: did)
@@ -1218,47 +1209,106 @@ actor CircleService {
 
   // MARK: - Encrypted Circle management (spec §6, §7, §9)
 
-  /// The owner's metadata record for `space`, or nil when it has none.
-  func metadata(space: SpaceRef) async throws -> BlueCatbirdCircleMetadata? {
-    try await transport.getMetadata(space: space)
+  /// The owner's member list of an encrypted Circle, compared with the server's.
+  func memberListState(circle: CircleSummary) async throws -> CircleMemberListState {
+    try await requireKeyManager().memberListState(circle: circle)
   }
 
-  /// §7: writes `historyForNewMembers` into the Space's metadata record,
-  /// keeping every other field. A missing record is never fabricated (its
-  /// `createdAt` is not ours to invent): the write fails with `invalidResponse`.
-  func setHistoryForNewMembers(circle: CircleSummary, _ value: Bool) async throws {
-    guard let current = try await transport.getMetadata(space: circle.uri) else {
-      throw CircleError.invalidResponse
+  /// Whether accounts added from now on see earlier posts.
+  func setNewMembersSeeHistory(circle: CircleSummary, _ value: Bool) async throws {
+    try await requireKeyManager().setNewMembersSeeHistory(circle: circle, value)
+  }
+
+  func confirmMembers(circle: CircleSummary, _ confirmation: CircleMemberConfirmation) async throws {
+    try await requireKeyManager().confirmMembers(circle: circle, confirmation)
+  }
+
+  /// Takes an account the owner never added out of the server's list.
+  func removeUnapproved(circle: CircleSummary, did: DID) async throws {
+    try await requireKeyManager().removeUnapproved(circle: circle, did: did)
+  }
+
+  /// Puts a member the server dropped back on its list.
+  func restoreMissing(circle: CircleSummary, did: DID) async throws {
+    try await requireKeyManager().restoreMissing(circle: circle, did: did)
+  }
+
+  func replaceUnrecordedKey(circle: CircleSummary) async throws {
+    try await requireKeyManager().replaceUnrecordedKey(circle: circle)
+  }
+
+  /// Finishes open member and key changes in every encrypted Circle this
+  /// account owns and says which ones need the owner's attention. Run on launch
+  /// and after a device or recovery method lost access. Without a saved member
+  /// list anywhere, nothing but that check goes over the network. A Circle that
+  /// fails is left out and tried again on the next run.
+  func resumeOwnedCircles() async -> [CircleAttention] {
+    guard let crypto = try? await requireCrypto(), let manager = try? await requireKeyManager() else { return [] }
+    var result: [CircleAttention] = []
+    do {
+      let ids = Set(try await crypto.circleIDsWithRoster())
+      guard !ids.isEmpty else { return [] }
+      let owner = manager.ownerDID
+      let owned = try await allCircles().filter {
+        $0.isEncrypted && $0.owner == owner && ids.contains($0.circleId.description)
+      }
+      for circle in owned {
+        do {
+          let roster = try await manager.resume(circle: circle)
+          let announced = try await manager.announceUnapproved(circle: circle, roster: roster)
+          result.append(CircleAttention(circle: circle, roster: roster, newlyListed: announced))
+        } catch {
+          Self.logger.notice(
+            "Circles: resuming deferred (\(String(describing: type(of: error)), privacy: .public))")
+        }
+      }
+    } catch {
+      Self.logger.notice(
+        "Circles: could not look up owned Circles (\(String(describing: type(of: error)), privacy: .public))")
     }
-    try await transport.putMetadata(space: circle.uri, metadata: current.with(historyForNewMembers: value))
+    return result
   }
 
-  /// Dry-run wrap of a throwaway key to `dids`: the members the FFI excluded
-  /// (D16: no verifiable Labyrinth mailbox) with its reasons. Nothing is
-  /// written. An exclusion can be transient, so callers present it as retryable.
-  func eligibility(circle: CircleSummary, dids: [DID]) async throws -> (eligible: [DID], ineligible: [(DID, reason: String)]) {
-    // The owner always receives a wrap, including for an initially empty Circle.
-    // Check that the owner can open their mailbox before creating a Space.
+  private static let maxListPages = 10
+
+  private func allCircles() async throws -> [CircleSummary] {
+    var circles: [CircleSummary] = []
+    var cursor: String?
+    for _ in 0..<Self.maxListPages {
+      let page = try await listCircles(cursor: cursor)
+      circles.append(contentsOf: page.circles)
+      guard let next = page.cursor, !next.isEmpty else { break }
+      cursor = next
+    }
+    return circles
+  }
+
+  /// Which of `dids` have verified keys a Circle key can be wrapped to (D16),
+  /// and why the others do not. Nothing is written. A refusal can be transient,
+  /// so callers present it as retryable.
+  func eligibility(dids: [DID]) async throws -> (
+    eligible: [DID], ineligible: [(DID, reason: String)]
+  ) {
     let crypto = try await requireCrypto()
-    let outcome = try await crypto.wrapCircleKey(
-      circleID: circle.circleId.description,
-      keyVersion: 1,
-      spaceURI: circle.uri.uriString(),
-      reason: "created",
-      memberDIDs: dids.map { $0.didString() },
-      circleKey: try await crypto.generateCircleKey(),
-      createdAt: Date()
-    )
-    let excluded = Dictionary(outcome.excluded.map { ($0.did, $0.reason) }, uniquingKeysWith: { first, _ in first })
-    return (
-      dids.filter { excluded[$0.didString()] == nil },
-      dids.compactMap { did in excluded[did.didString()].map { (did, reason: $0) } }
-    )
+    // The owner must be able to open their own mailbox before a Space is
+    // created, also for a Circle that starts empty.
+    _ = try await crypto.circleIDsWithRoster()
+    var eligible: [DID] = []
+    var ineligible: [(DID, reason: String)] = []
+    for did in dids {
+      let check = try await crypto.checkCircleKeyRecipient(did: did.didString())
+      if check.canReceiveKey {
+        eligible.append(did)
+      } else {
+        ineligible.append((did, reason: check.reason ?? ""))
+      }
+    }
+    return (eligible, ineligible)
   }
 
   /// §6 rule 7: owner-triggered rotation to `vN+1`.
-  func rotateKey(circle: CircleSummary, reason: String) async throws {
-    _ = try await requireKeyManager().rotate(circle: circle, reason: reason)
+  func rotateKey(circle: CircleSummary) async throws {
+    try await requireKeyManager().rotate(circle: circle)
   }
 
   func pendingRewraps(circle: CircleSummary) async throws -> [(did: String, reason: String)] {
@@ -1286,10 +1336,9 @@ actor CircleService {
   /// D17 upgrade of the plaintext Circle `old`, steps 1–4 (the caller
   /// activates the returned Space, step 5):
   /// 1. create a `blue.catbird.circle.encrypted` Space with the same `circleId`
-  ///    and name, `metadata.migratedFrom = old`, `historyForNewMembers` copied;
-  ///    then record the `__migration__` marker and the plan (`eligible`, step 2);
-  /// 2. write `v1` wrapped to the plan's members;
-  /// 3. grant each of them on the new ACL (`__aclAdd__` pending until granted);
+  ///    and name and `metadata.migratedFrom = old`; then record the `__migration__` marker and the plan (`eligible`, step 2);
+  /// 2. store the plan's members as the approved list and write `v1` to them;
+  /// 3. grant each of them on the new ACL (open in the list until granted);
   /// 4. write `migratedTo` on the old Space's metadata.
   /// A failure in steps 2–4 throws `CircleUpgradeIncompleteError`. Calling
   /// again with its `target` resumes from the persisted plan: `eligible` is
@@ -1319,7 +1368,6 @@ actor CircleService {
         skey: skey,
         circleId: old.circleId.description,
         name: old.name,
-        historyForNewMembers: oldMetadata.historyForNewMembers ?? true,
         migratedFrom: old.uri
       )
     }
@@ -1334,16 +1382,9 @@ actor CircleService {
         }
         members = plan.eligible
       }
-      // Step 2 (kept on resume once this device holds a key for the new Space).
-      if try await keyManager.latestLocalVersion(circle: new) == nil {
-        _ = try await keyManager.createInitialKey(circle: new, memberDIDs: members)
-      }
-      try await keyManager.setMigrationPlan(circle: new, eligible: members, step: 3)
-      // Step 3: only v1's recipients.
-      let granted = Set(try await transport.listMembers(space: new.uri).map(\.did))
-      for did in members where !granted.contains(did) {
-        try await keyManager.grantWrappedMember(circle: new, did: did)
-      }
+      // Steps 2 and 3. On resume only what the approved list still needs is
+      // done, so nobody outside the plan is ever granted.
+      try await keyManager.createCircle(new, members: members)
       try await keyManager.setMigrationPlan(circle: new, eligible: members, step: 4)
       // Step 4, only once every one of them is in.
       try await transport.putMetadata(space: old.uri, metadata: oldMetadata.with(migratedTo: new.uri))
@@ -1493,14 +1534,6 @@ actor CircleService {
 }
 
 extension BlueCatbirdCircleMetadata {
-  /// A copy with `historyForNewMembers` replaced, every other field kept.
-  func with(historyForNewMembers value: Bool) -> BlueCatbirdCircleMetadata {
-    BlueCatbirdCircleMetadata(
-      circleId: circleId, name: name, createdAt: createdAt, migratedFrom: migratedFrom,
-      migratedTo: migratedTo, historyForNewMembers: value, encryption: encryption
-    )
-  }
-
   /// A copy with `migratedTo` replaced, every other field kept.
   func with(migratedTo value: SpaceRef) -> BlueCatbirdCircleMetadata {
     BlueCatbirdCircleMetadata(

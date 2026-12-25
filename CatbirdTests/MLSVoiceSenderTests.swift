@@ -53,7 +53,7 @@ struct MLSVoiceSenderTests {
   }
 
   @Test("Cancel while recording session activation is pending releases owner and never starts recorder")
-  func cancelDuringPendingActivation() async {
+  func cancelDuringPendingActivation() async throws {
     let session = StubMLSVoiceRecordingSession()
     let recorder = StubMLSVoiceRecorder()
     var recorderCreations = 0
@@ -71,8 +71,9 @@ struct MLSVoiceSenderTests {
 
     sender.cancelOrDiscard()
     session.succeed(owner)
-    await Task.yield()
-    await Task.yield()
+    for _ in 0..<100 where !session.activeOwners.isEmpty {
+      try await Task.sleep(for: .milliseconds(10))
+    }
 
     #expect(recorderCreations == 0)
     #expect(recorder.recordCount == 0)

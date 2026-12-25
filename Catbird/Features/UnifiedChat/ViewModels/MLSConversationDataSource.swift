@@ -87,7 +87,8 @@ struct MLSMessageActionPerformer {
 }
 
 private enum DecodedMLSRowEvent {
-  case display(text: String, isSystemMessage: Bool, embed: MLSEmbedData?, replyToMessageID: String?)
+  /// `isStatus` marks fixed wording that is shown with the sender's name.
+  case display(text: String, isStatus: Bool, embed: MLSEmbedData?, replyToMessageID: String?)
   case edit(MLSEditPayload)
   case reaction(MLSReactionPayload)
 }
@@ -787,7 +788,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       guard let event = cached.event else { continue }
 
       switch event {
-      case let .display(text, isSystemMessage, embed, replyToMessageID):
+      case .display(let text, let isStatus, let embed, let replyToMessageID):
         let profile = profileCache[cached.canonicalSenderDID]
         let adapter = MLSMessageAdapter(
           id: row.messageId,
@@ -796,7 +797,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
           senderDID: row.senderDid,
           currentUserDID: currentUserDID,
           sentAt: cached.sentAt,
-          isSystemMessage: isSystemMessage,
+          isSystemMessage: isStatus,
+          namesSender: isStatus,
           senderProfile: profile.map {
             .init(displayName: $0.displayName, avatarURL: $0.avatarURL, handle: $0.handle)
           },
@@ -1744,7 +1746,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       let row: MLSMessageRow
       let cached: CachedDecodedRow
       var text: String
-      let isSystemMessage: Bool
+      let isStatus: Bool
       let embed: MLSEmbedData?
       let replyToMessageID: String?
       var isEdited: Bool
@@ -1763,12 +1765,12 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       let cached = decodeRowCached(row)
       guard let event = cached.event else { continue }
       switch event {
-      case let .display(text, isSystemMessage, embed, replyToMessageID):
+      case .display(let text, let isStatus, let embed, let replyToMessageID):
         baseByID[row.messageId] = BaseDisplayEntry(
           row: row,
           cached: cached,
           text: text,
-          isSystemMessage: isSystemMessage,
+          isStatus: isStatus,
           embed: embed,
           replyToMessageID: replyToMessageID,
           isEdited: false,
@@ -1820,7 +1822,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         }
         continue
       }
-      guard !target.isSystemMessage else { continue }
+      guard !target.isStatus else { continue }
       let sameAuthor: Bool
       if !editCached.senderRootDID.isEmpty && !target.cached.senderRootDID.isEmpty {
         sameAuthor = editCached.senderRootDID == target.cached.senderRootDID
@@ -1856,7 +1858,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
               canonicalSenderDID: targetEntry.cached.canonicalSenderDID,
               text: targetEntry.text,
               embed: targetEntry.embed,
-              isSystemMessage: targetEntry.isSystemMessage,
+              isSystemMessage: targetEntry.isStatus,
               isTombstone: false,
               isReadable: !targetEntry.text.isEmpty || targetEntry.embed != nil
             )
@@ -1868,14 +1870,14 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       // Reuse existing adapter in O(1) when row content, profile, reactions, reply, and diffableID are unchanged.
       if let existingIdx = confirmedIndexByID[row.messageId] {
         let existing = confirmedMessages[existingIdx]
-        if existing.text == entry.text,
+        if existing.storedText == entry.text,
            existing.senderID == row.senderDid,
            existing.sentAt == cached.sentAt,
            existing.mlsConversationID == row.conversationId,
            existing.mlsEmbed == entry.embed,
            existing.replyToMessageID == entry.replyToMessageID,
            existing.replyContext == hydratedReplyContext,
-           existing.isSystemMessage == entry.isSystemMessage,
+          existing.isSystemMessage == entry.isStatus,
            existing.isEdited == entry.isEdited,
            existing.editedAt == entry.editedAt,
            existing.mlsEpoch == Int(row.epoch),
@@ -1897,7 +1899,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         senderDID: row.senderDid,
         currentUserDID: currentUserDID,
         sentAt: cached.sentAt,
-        isSystemMessage: entry.isSystemMessage,
+        isSystemMessage: entry.isStatus,
+        namesSender: entry.isStatus,
         isEdited: entry.isEdited,
         editedAt: entry.editedAt,
         senderProfile: profile.map {
@@ -1979,37 +1982,34 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private func decodeRowEvent(_ row: MLSMessageRow) -> DecodedMLSRowEvent? {
     let rawData = Data(row.plaintextJson.utf8)
     if let payload = try? MLSMessagePayload.decodeFromJSON(rawData) {
-      return classifyPayload(payload)
+      return classifyPayload(payload, json: rawData)
     }
 
     if let simple = try? Self.fallbackDecoder.decode(SimpleTextEnvelope.self, from: rawData),
        let text = simple.text
     {
-      if let nestedPayload = try? MLSMessagePayload.decodeFromJSON(Data(text.utf8)) {
-        return classifyPayload(nestedPayload)
+      let nestedData = Data(text.utf8)
+      if let nestedPayload = try? MLSMessagePayload.decodeFromJSON(nestedData) {
+        return classifyPayload(nestedPayload, json: nestedData)
       }
-      return .display(text: text, isSystemMessage: false, embed: nil, replyToMessageID: nil)
+      return .display(text: text, isStatus: false, embed: nil, replyToMessageID: nil)
     }
 
     guard !row.plaintextJson.hasPrefix("[control:") else { return nil }
-    return .display(text: row.plaintextJson, isSystemMessage: false, embed: nil, replyToMessageID: nil)
+    return .display(text: row.plaintextJson, isStatus: false, embed: nil, replyToMessageID: nil)
   }
 
-  private func classifyPayload(_ payload: MLSMessagePayload) -> DecodedMLSRowEvent? {
+  private func classifyPayload(_ payload: MLSMessagePayload, json: Data) -> DecodedMLSRowEvent? {
     switch payload.messageType {
-    case .text:
+    case .text, .system:
+      if payload.messageType == .system, let status = MLSStoredStatusLine(payloadJSON: json) {
+        return .display(text: status.text, isStatus: true, embed: nil, replyToMessageID: nil)
+      }
       return .display(
         text: payload.text ?? "",
-        isSystemMessage: false,
+        isStatus: false,
         embed: payload.embed,
         replyToMessageID: payload.replyTo?.messageId
-      )
-    case .system:
-      return .display(
-        text: MLSSystemMessagePresentation.text(payload),
-        isSystemMessage: true,
-        embed: nil,
-        replyToMessageID: nil
       )
     case .edit:
       guard let edit = payload.edit else { return nil }
@@ -2821,7 +2821,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
     if let row = loadedRowsByID[targetID] {
       let cached = decodeRowCached(row)
-      if case let .display(text, isSystemMessage, embed, _)? = cached.event {
+      if case .display(let text, let isStatus, let embed, _)? = cached.event {
         return makeHydratedReplyContext(
           ReplyTargetSnapshot(
             targetID: targetID,
@@ -2829,7 +2829,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
             canonicalSenderDID: cached.canonicalSenderDID,
             text: text,
             embed: embed,
-            isSystemMessage: isSystemMessage,
+            isSystemMessage: isStatus,
             isTombstone: false,
             isReadable: !text.isEmpty || embed != nil
           )

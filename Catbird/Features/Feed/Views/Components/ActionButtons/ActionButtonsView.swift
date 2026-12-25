@@ -263,41 +263,35 @@ struct ActionButtonsView: View {
     )
   }
 
-  private var actionBarActions: FeedActionBarActions {
-    FeedActionBarActions(
-      reply: { handleReplyTap() },
-      toggleRepost: { handleRepostToggle() },
-      quote: { handleQuotePost() },
-      toggleLike: { handleLikeTap() },
-        shortcuts: {
-          guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return nil }
-          return PostShareShortcuts(post: postBox.value, appState: appState, scene: sceneContext) {
-            shareDestination = PostShareDestination(kind: .messages, sceneContext: sceneContext)
-          }
+    private var actionBarActions: FeedActionBarActions {
+      FeedActionBarActions(
+        reply: { handleReplyTap() },
+        toggleRepost: { handleRepostToggle() },
+        quote: { handleQuotePost() },
+        toggleLike: { handleLikeTap() },
+        sendViaChat: {
+          guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
+          shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
         },
-      sendViaChat: {
-        guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
-        shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
-      },
-      copyLink: {
-        guard isValidShareOrigin, viewModel.capabilities.canPublicShare,
-              let url = ActionButtonViewModel.shareURL(for: postBox.value) else { return }
-        PostShareDestination.copyLink(url, appState: appState)
-      },
+        copyLink: {
+          guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
+          guard let url = PostSharePolicy.publicLink(for: postBox.value) else { return }
+          PostShareDestination.copyLink(url, appState: appState)
+        },
         canShareImage: {
           isValidShareOrigin && viewModel.capabilities.canPublicShare
             && PostImagePolicy.canShare(postBox.value, appState: appState)
         },
-        shareImage: { format in
+        shareImage: {
           guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
-          shareDestination = PostShareDestination(kind: format == .story ? .story : .image, sceneContext: sceneContext)
+          shareDestination = PostShareDestination(kind: .image, sceneContext: sceneContext)
         },
-      moreSharing: {
-        guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
-        shareDestination = PostShareDestination(kind: .native, sceneContext: sceneContext)
-      }
-    )
-  }
+        moreSharing: {
+          guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
+          shareDestination = PostShareDestination(kind: .native, sceneContext: sceneContext)
+        }
+      )
+    }
 
   private var isValidShareOrigin: Bool {
     !sceneContext.isInvalidated && sceneContext.accountDID == appState.userDID
@@ -683,99 +677,110 @@ struct PostShareMenu: View {
   }
 
   var body: some View {
-    Menu {
-      #if os(iOS)
-      Button {
-        guard isValidOrigin else { return }
-        if let onChooseChat { onChooseChat() } else {
-          destination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
-        }
-      } label: {
-        Label("Send via Chat", systemImage: "bubble.left.and.bubble.right")
-      }
-      .disabled(!appState.isAuthenticated && onChooseChat == nil)
-      .accessibilityIdentifier("shareToBlueskyChat")
+    menu
+      .platformBorderlessIconMenu()
+      .tint(Color.secondary)
+      .disabled(!isValidOrigin)
+      .accessibilityIdentifier("shareButton")
+      .accessibilityLabel("Share post")
+      .postShareSheet(destination: $destination, post: postBox, appState: appState)
+  }
 
-        PostShareShortcuts(post: postBox.value, appState: appState, scene: sceneContext) {
-          destination = PostShareDestination(kind: .messages, sceneContext: sceneContext)
-        }
-
-      #endif
-
-      Button {
-        guard isValidOrigin, let url = ActionButtonViewModel.shareURL(for: postBox.value) else { return }
-        if let onCopyLink {
-          onCopyLink(url)
-        } else {
-          PostShareDestination.copyLink(url, appState: appState)
-        }
-      } label: {
-        Label("Copy Link", systemImage: "link")
-      }
-      .accessibilityIdentifier("copyPostLink")
-      .disabled(ActionButtonViewModel.shareURL(for: postBox.value) == nil)
-
-      #if os(iOS)
+  #if os(iOS)
+    /// A tap opens the share sheet. Touch and hold offers the quick actions.
+    private var menu: some View {
+      Menu {
+        copyLinkButton
         if isValidOrigin && PostImagePolicy.canShare(postBox.value, appState: appState) {
           Button("Share as Image", systemImage: "photo") {
             destination = PostShareDestination(kind: .image, sceneContext: sceneContext)
           }
           .accessibilityIdentifier("sharePostImage")
-          if PostImageShareSheet.instagramURL != nil {
-            Button("Instagram Stories", systemImage: "camera") {
-              destination = PostShareDestination(kind: .story, sceneContext: sceneContext)
-            }
-            .accessibilityIdentifier("sharePostStory")
-          }
         }
-      Button {
-        guard isValidOrigin else { return }
-        if let onChooseMore { onChooseMore() } else {
-          destination = PostShareDestination(kind: .native, sceneContext: sceneContext)
-        }
-      } label: {
-        Label("More…", systemImage: "square.and.arrow.up")
-      }
-      .accessibilityIdentifier("morePostSharing")
-      #else
-      if let url = ActionButtonViewModel.shareURL(for: postBox.value) {
-        ShareLink(item: url) {
-          Label("More…", systemImage: "square.and.arrow.up")
+        Button("More…", systemImage: "square.and.arrow.up") {
+          openSystemSheet()
         }
         .accessibilityIdentifier("morePostSharing")
+      } label: {
+        icon
+      } primaryAction: {
+        guard isValidOrigin else { return }
+        if let onChooseChat {
+          onChooseChat()
+        } else if appState.isAuthenticated {
+          destination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
+        } else {
+          openSystemSheet()
+        }
       }
-      #endif
-    } label: {
-      Image(systemName: "square.and.arrow.up")
-        .appFont(Font.TextStyle.callout)
-        .fontWeight(isBig ? .medium : .semibold)
-        .imageScale(isBig ? .large : .medium)
-        // Concrete `Color.secondary`, not the hierarchical `.secondary` style:
-        // inside a Menu label the hierarchical style resolves against the
-        // menu's accent tint and renders blue. Matches reply/repost/like.
-        .foregroundStyle(Color.secondary)
-        .catbirdMinHitTarget(
-          minWidth: isBig ? 48 : ControlHeight.minHitTarget,
-          minHeight: ControlHeight.minHitTarget,
-          alignment: .trailing
-        )
     }
-    .platformBorderlessIconMenu()
-    .tint(Color.secondary)
-    .disabled(!isValidOrigin)
-    .accessibilityIdentifier("shareButton")
-    .accessibilityLabel("Share post")
-    .postShareSheet(destination: $destination, post: postBox, appState: appState)
+
+    private func openSystemSheet() {
+      guard isValidOrigin else { return }
+      if let onChooseMore {
+        onChooseMore()
+      } else {
+        destination = PostShareDestination(kind: .native, sceneContext: sceneContext)
+      }
+    }
+  #else
+    private var menu: some View {
+      Menu {
+        copyLinkButton
+        if let url = PostSharePolicy.publicLink(for: postBox.value) {
+          ShareLink(item: url) {
+            Label("More…", systemImage: "square.and.arrow.up")
+          }
+          .accessibilityIdentifier("morePostSharing")
+        }
+      } label: {
+        icon
+      }
+    }
+  #endif
+
+  private var copyLinkButton: some View {
+    Button {
+      guard isValidOrigin, let url = PostSharePolicy.publicLink(for: postBox.value) else { return }
+      if let onCopyLink {
+        onCopyLink(url)
+      } else {
+        PostShareDestination.copyLink(url, appState: appState)
+      }
+    } label: {
+      Label("Copy Link", systemImage: "link")
+    }
+    .accessibilityIdentifier("copyPostLink")
+    .disabled(PostSharePolicy.publicLink(for: postBox.value) == nil)
+  }
+
+  private var icon: some View {
+    Image(systemName: "square.and.arrow.up")
+      .appFont(Font.TextStyle.callout)
+      .fontWeight(isBig ? .medium : .semibold)
+      .imageScale(isBig ? .large : .medium)
+      // Concrete `Color.secondary`, not the hierarchical `.secondary` style:
+      // inside a Menu label the hierarchical style resolves against the
+      // menu's accent tint and renders blue. Matches reply/repost/like.
+      .foregroundStyle(Color.secondary)
+      .catbirdMinHitTarget(
+        minWidth: isBig ? 48 : ControlHeight.minHitTarget,
+        minHeight: ControlHeight.minHitTarget,
+        alignment: .trailing
+      )
   }
 }
 
 /// A share target chosen from a post's share menu, presented as a sheet from the
 /// scene that chose it.
 struct PostShareDestination: Identifiable {
-  enum Kind { case chat, image, story, messages, native }
+  /// `chat` is the share sheet itself. The other two are what its quiet row opens.
+  enum Kind { case chat, image, native }
   let id = UUID()
   let kind: Kind
   let sceneContext: SceneNavigationContext
+  /// When the person asked for it, so the sheet can report how long its chats took to show.
+  let openedAt = ContinuousClock.now
 
   @MainActor static func copyLink(_ url: URL, appState: AppState) {
     #if os(iOS)
@@ -839,26 +844,27 @@ private struct PostShareSheetModifier: ViewModifier {
       {
         switch destination.kind {
         case .chat:
-          ModernChatSelectionView(post: postBox.value, appState: appState, sceneContext: destination.sceneContext) {
-            self.destination = nil
-          }
+          LivePostShareSheet(
+            postBox: postBox, appState: appState, sceneContext: destination.sceneContext,
+            openedAt: destination.openedAt,
+            onChoose: { kind in
+              self.destination = PostShareDestination(kind: kind, sceneContext: destination.sceneContext)
+            },
+            onDone: { self.destination = nil }
+          )
           .applyAppStateEnvironment(appState)
           .environment(destination.sceneContext)
-        case .image, .story:
+        case .image:
           if PostImagePolicy.canShare(postBox.value, appState: appState) {
-            PostImageShareSheet(post: postBox.value, format: destination.kind == .story ? .story : .portrait)
+            PostImageShareSheet(post: postBox.value)
               .applyAppStateEnvironment(appState)
           }
-        case .messages:
-          if let link = PostShareShortcuts.publicLink(for: postBox.value) {
-            PostMessageComposer(payload: .link(link))
-          }
         case .native:
-          NativePostShareSheet(post: postBox.value, appState: appState, sceneContext: destination.sceneContext)
+          NativePostShareSheet(post: postBox.value)
         }
       }
     #else
-      if let url = ActionButtonViewModel.shareURL(for: postBox.value) {
+      if let url = PostSharePolicy.publicLink(for: postBox.value) {
         ShareLink(item: url)
       }
     #endif

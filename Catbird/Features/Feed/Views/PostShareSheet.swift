@@ -1,0 +1,243 @@
+#if os(iOS)
+  import SwiftUI
+
+  /// Sends a post to a chat without leaving the feed.
+  ///
+  /// Chats come first, encrypted ones marked with a lock. Picking one swaps the quiet row
+  /// underneath for an optional message and Send.
+  struct PostShareSheet: View {
+    let model: PostShareModel
+    let directory: PostShareDirectory
+    let people: ShareRecipientSelectionModel
+    let quickActions: [PostShareQuickAction]
+    /// Opens the encrypted session and lists its chats. Only ever called from a tap.
+    let showEncryptedChats: () -> Void
+    var reloadBlueskyChats: () -> Void = {}
+    let onQuickAction: (PostShareQuickAction) -> Void
+    let onDone: () -> Void
+
+    /// Search, two rows of chats and the bottom bar.
+    private static let compactDetent = PresentationDetent.height(430)
+    private static let columns = [
+      GridItem(.adaptive(minimum: AvatarSize.xl + Space.md), spacing: Space.sm, alignment: .top)
+    ]
+
+    @State private var query = ""
+    @Environment(\.catbirdTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var isSearching: Bool { !PostShareTarget.searchTerm(query).isEmpty }
+    private var usesRows: Bool { isSearching || dynamicTypeSize.isAccessibilitySize }
+
+    var body: some View {
+      ScrollView {
+        Group {
+          if isSearching {
+            searchResults
+          } else if directory.showsPlaceholders {
+            placeholders
+          } else {
+            recents
+          }
+        }
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.vertical, Space.sm)
+      }
+      .scrollDismissesKeyboard(.interactively)
+      .accessibilityIdentifier("postShareSheet")
+      .modifier(PostShareBars(top: { searchField }, bottom: { bottomBar }))
+      .catbirdSheetChrome(
+        detents: usesRows ? [.large] : [Self.compactDetent, .large],
+        prefersLiquidGlass: true
+      )
+      .catbirdAnimation(MotionIntent.enter, value: model.selected?.id)
+      .catbirdAnimation(MotionIntent.enter, value: model.phase)
+      .catbirdAnimation(MotionIntent.enter, value: directory.showsPlaceholders)
+      .task(id: query) { await people.searchRecipients(PostShareTarget.searchTerm(query)) }
+      .onChange(of: model.phase) { _, phase in
+        switch phase {
+        case .sent: onDone()
+        case .failed(let message): AccessibilityNotification.Announcement(message).post()
+        case .idle, .sending: break
+        }
+      }
+      .onDisappear {
+        model.sheetClosed()
+        people.cancel()
+      }
+    }
+
+    // MARK: - Bars
+
+    private var searchField: some View {
+      CatbirdTextField(
+        text: $query,
+        prompt: String(localized: "Search chats and people", comment: "Share sheet: search field placeholder"),
+        leadingSystemImage: "magnifyingglass",
+        isDisabled: model.isSending,
+        autocorrectionDisabled: true,
+        shape: .capsule,
+        submitLabel: .search
+      )
+      .accessibilityIdentifier("postShareSearch")
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.top, Space.xl)
+      .padding(.bottom, Space.sm)
+    }
+
+    @ViewBuilder
+    private var bottomBar: some View {
+      Group {
+        if let target = model.selected {
+          PostShareComposer(model: model, target: target)
+        } else {
+          PostShareQuickActions(actions: quickActions, choose: onQuickAction)
+        }
+      }
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.vertical, Space.sm)
+    }
+
+    // MARK: - Chats
+
+    @ViewBuilder
+    private var recents: some View {
+      let targets = directory.recents
+      let offersEncrypted = [.closed, .loading, .failed].contains(directory.encrypted)
+      if targets.isEmpty, !offersEncrypted, !directory.didFailBluesky {
+        empty
+      } else if usesRows {
+        LazyVStack(alignment: .leading, spacing: 0) {
+          if offersEncrypted {
+            PostShareEncryptedTile(state: directory.encrypted, isRow: true, action: showEncryptedChats)
+          }
+          rows(targets)
+        }
+        if directory.didFailBluesky { loadFailure }
+      } else {
+        LazyVGrid(columns: Self.columns, spacing: Space.lg) {
+          if offersEncrypted {
+            PostShareEncryptedTile(state: directory.encrypted, action: showEncryptedChats)
+          }
+          ForEach(targets) { target in
+            PostShareTile(target: target, isSelected: model.selected?.id == target.id) { model.toggle(target) }
+          }
+        }
+        .disabled(model.isSending)
+        if directory.didFailBluesky { loadFailure } else if targets.isEmpty { hint }
+      }
+    }
+
+    private var placeholders: some View {
+      LazyVGrid(columns: Self.columns, spacing: Space.lg) {
+        ForEach(0..<8, id: \.self) { _ in PostSharePlaceholderTile() }
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("Loading chats…")
+    }
+
+    private var empty: some View {
+      VStack(spacing: Space.sm) {
+        Text("No chats yet", comment: "Share sheet: title when the account has no chats")
+          .appFont(AppTextRole.headline)
+          .foregroundStyle(theme.text(.primary))
+        hint
+      }
+      .frame(maxWidth: .infinity)
+      .padding(.vertical, Space.x3l)
+      .accessibilityElement(children: .combine)
+      .accessibilityIdentifier("postShareEmpty")
+    }
+
+    /// Bluesky chats couldn't be fetched. Not the same as having none.
+    private var loadFailure: some View {
+      VStack(spacing: Space.xs) {
+        message(Text("Couldn’t load your chats.", comment: "Share sheet: fetching Bluesky chats failed"))
+        Button("Try Again", action: reloadBlueskyChats)
+          .buttonStyle(.catbird(.quiet, size: .sm))
+          .accessibilityIdentifier("postShareReload")
+      }
+      .frame(maxWidth: .infinity)
+    }
+
+    private var hint: some View {
+      message(
+        Text(
+          "Search for someone to send this post to.",
+          comment: "Share sheet: hint when there are no chats to list"
+        ))
+    }
+
+    // MARK: - Search
+
+    @ViewBuilder
+    private var searchResults: some View {
+      let chats = directory.matches(query)
+      let newPeople = directory.newPeople(from: people.searchResults)
+      LazyVStack(alignment: .leading, spacing: 0) {
+        rows(chats)
+        if !newPeople.isEmpty {
+          Text("New chat", comment: "Share sheet: header above people without an existing chat")
+            .appFont(AppTextRole.footnote.weight(.semibold))
+            .foregroundStyle(theme.text(.secondary))
+            .padding(.top, Space.md)
+            .accessibilityAddTraits(.isHeader)
+          rows(newPeople)
+        }
+        if people.isSearching {
+          ProgressView()
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, Space.lg)
+            .accessibilityLabel("Searching…")
+        } else if let error = people.errorMessage {
+          message(Text(verbatim: error))
+        } else if chats.isEmpty, newPeople.isEmpty {
+          message(
+            Text(
+              "No matches for “\(PostShareTarget.searchTerm(query))”",
+              comment: "Share sheet: search found no chats or people"))
+        }
+      }
+    }
+
+    private func rows(_ targets: [PostShareTarget]) -> some View {
+      ForEach(targets) { target in
+        PostShareRow(target: target, isSelected: model.selected?.id == target.id) { model.toggle(target) }
+          .disabled(model.isSending)
+      }
+    }
+
+    private func message(_ text: Text) -> some View {
+      text
+        .appFont(AppTextRole.callout)
+        .foregroundStyle(theme.text(.secondary))
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Space.sm)
+    }
+  }
+
+  /// Pins the search field and the bottom bar over the scrolling chats. On iOS 26 the system
+  /// softens what scrolls under the search field, and cuts chats off cleanly at the bottom bar
+  /// so its labels stay readable. Earlier versions get the sheet's own background.
+  private struct PostShareBars<Top: View, Bottom: View>: ViewModifier {
+    @ViewBuilder let top: Top
+    @ViewBuilder let bottom: Bottom
+
+    @Environment(\.catbirdTheme) private var theme
+
+    func body(content: Content) -> some View {
+      if #available(iOS 26.0, *) {
+        content
+          .scrollEdgeEffectStyle(.soft, for: .top)
+          .scrollEdgeEffectStyle(.hard, for: .bottom)
+          .safeAreaBar(edge: .top, spacing: 0) { top }
+          .safeAreaBar(edge: .bottom, spacing: 0) { bottom }
+      } else {
+        content
+          .safeAreaInset(edge: .top, spacing: 0) { top.background(theme.surface(.canvas)) }
+          .safeAreaInset(edge: .bottom, spacing: 0) { bottom.background(theme.surface(.canvas)) }
+      }
+    }
+  }
+#endif

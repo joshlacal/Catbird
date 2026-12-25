@@ -95,7 +95,7 @@ private enum SealFixtures {
 /// Records every seal call and returns a structurally faithful envelope: the
 /// cleartext header fields the FFI would build, and a "ciphertext" that is a
 /// digest of the payload (so the plaintext can never leak through it).
-actor SealRecordingCrypto: CircleCrypto {
+actor SealRecordingCrypto: ListlessCircleCrypto {
   struct SealCall: Sendable {
     let circleID: String
     let keyVersion: UInt64
@@ -116,13 +116,6 @@ actor SealRecordingCrypto: CircleCrypto {
   func setSealError(_ value: (any Error)?) { sealError = value }
 
   func generateCircleKey() async throws -> Data { Data(repeating: 1, count: 32) }
-
-  func wrapCircleKey(
-    circleID: String, keyVersion: UInt64, spaceURI: String, reason: String,
-    memberDIDs: [String], circleKey: Data, createdAt: Date
-  ) async throws -> CircleKeyWrapOutcome {
-    throw CircleError.invalidResponse
-  }
 
   func openCircleKey(recordJSON: String, spaceURI: String, ownerDID: String) async throws -> OpenedCircleKey? {
     try ScriptedKeyOpen.open(recordJSON: recordJSON, openable: openable)

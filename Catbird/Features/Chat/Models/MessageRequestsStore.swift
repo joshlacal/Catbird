@@ -153,15 +153,15 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
     async let encrypted: Void = loadEncrypted()
     let (loaded, _) = await (bluesky, encrypted)
     guard isCurrentAccount(generation: generation) else { return }
-    if loaded {
-      await hydrateBlueskySenderSpamLabels(generation: generation)
-    }
-    guard isCurrentAccount(generation: generation) else { return }
     if !loaded && !Task.isCancelled && errorMessage == nil {
       errorMessage = String(localized: "Couldn’t load Bluesky requests. Refresh to try again.")
     }
     isLoading = false
     hasLoaded = true
+    // The requests are already on screen: a slow label service must not hold them back.
+    if loaded {
+      await hydrateBlueskySenderSpamLabels(generation: generation)
+    }
   }
 
   private func hydrateBlueskySenderSpamLabels(generation: UUID) async {
@@ -173,13 +173,13 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
       ).subtracting([accountDID, ""])
     )
     guard !senderDIDs.isEmpty else { return }
-    let fetched = await CatbirdSpamLabelHydrator.shared.getSpamLabels(
-      dids: senderDIDs,
-      client: appState.client
-    )
-    guard isCurrentAccount(generation: generation), !fetched.isEmpty else { return }
-    blueskySpamLabelsByDID = fetched
-    spamLabelsVersion &+= 1
+    let hydrator = CatbirdSpamLabelHydrator.shared
+    _ = await hydrator.getSpamLabels(dids: senderDIDs, client: appState.client)
+    let answers = await hydrator.cachedAnswers(for: senderDIDs)
+    guard isCurrentAccount(generation: generation) else { return }
+    let previous = blueskySpamLabelsByDID
+    blueskySpamLabelsByDID = CatbirdSpamLabelHydrator.merging(answers, into: previous)
+    if !previous.isEmpty || !blueskySpamLabelsByDID.isEmpty { spamLabelsVersion &+= 1 }
   }
 
   private func loadEncrypted() async {

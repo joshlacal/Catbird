@@ -1,6 +1,5 @@
 import AVFoundation
 import CatbirdMLSCore
-import NukeUI
 import Observation
 import OSLog
 import Petrel
@@ -37,6 +36,9 @@ struct UnifiedEmbedView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.colorScheme) private var colorScheme
 
+  /// The link picture the viewer tapped to load.
+  @State private var approvedThumbnailURL: URL?
+
   var body: some View {
     switch embed {
     case .blueskyRecord, .post:
@@ -51,7 +53,7 @@ struct UnifiedEmbedView: View {
         url: link.url,
         title: link.title,
         description: link.description,
-        thumbnailURL: link.thumbnailURL
+        thumbnailURL: link.thumbnailURL.flatMap { mayLoadThumbnail($0) ? $0 : nil }
       ) {
         TileEmbedView(reference: tileRef, presentationMode: .sheetOnly)
       } else {
@@ -179,82 +181,118 @@ struct UnifiedEmbedView: View {
 
   // MARK: - Link Embed
 
+  private static let linkThumbnailHeight: CGFloat = 120
+
+  private func thumbnailDecision(_ url: URL) -> ChatEmbedMediaPolicy.Decision {
+    ChatEmbedMediaPolicy.decision(
+      for: url, kind: .image, isOwnMessage: isOwnMessage,
+      consent: appState.appSettings.externalMediaConsent(for:))
+  }
+
+  private func mayLoadThumbnail(_ url: URL) -> Bool {
+    ChatEmbedMediaPolicy.mayLoad(
+      url, kind: .image, isOwnMessage: isOwnMessage, approvedURL: approvedThumbnailURL,
+      consent: appState.appSettings.externalMediaConsent(for:))
+  }
+
+  /// The whole card opens the link, except while its picture waits for a tap: that area is then a
+  /// button of its own, and keeps the picture's height so the row does not move when it loads.
   @ViewBuilder
   private func linkEmbed(_ link: LinkEmbedData) -> some View {
-    Link(destination: link.url) {
+    if let thumbnailURL = link.thumbnailURL, !mayLoadThumbnail(thumbnailURL),
+      thumbnailDecision(thumbnailURL) == .askFirst
+    {
       VStack(alignment: .leading, spacing: Space.sm) {
-        // Thumbnail
-        if let thumbURL = link.thumbnailURL {
-          LazyImage(url: thumbURL) { state in
-            if let image = state.image {
-              image
-                .resizable()
-                .scaledToFill()
-            } else {
+        ChatMediaLoadButton(url: thumbnailURL, kind: .image) {
+          approvedThumbnailURL = thumbnailURL
+        }
+        .frame(minHeight: Self.linkThumbnailHeight)
+        Link(destination: link.url) {
+          linkDetails(link)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+      }
+      .embedCardStyle(colorScheme: colorScheme)
+    } else {
+      Link(destination: link.url) {
+        VStack(alignment: .leading, spacing: Space.sm) {
+          if let thumbnailURL = link.thumbnailURL, mayLoadThumbnail(thumbnailURL) {
+            ChatEmbedImage(url: thumbnailURL, isApproved: approvedThumbnailURL == thumbnailURL) {
               Rectangle()
                 .fill(Color.gray.opacity(0.2))
             }
+            .frame(height: Self.linkThumbnailHeight)
+            .frame(maxWidth: .infinity)
+            .clipped()
           }
-          .frame(height: 120)
-          .frame(maxWidth: .infinity)
-          .clipped()
+          linkDetails(link)
         }
-
-        VStack(alignment: .leading, spacing: Space.xs) {
-          // Title
-          if let title = link.title {
-            Text(title)
-              .appFont(AppTextRole.caption)
-              .fontWeight(.medium)
-              .foregroundStyle(.primary)
-              .lineLimit(2)
-              .multilineTextAlignment(.leading)
-          }
-
-          // Description
-          if let description = link.description {
-            Text(description)
-              .appFont(AppTextRole.caption2)
-              .foregroundStyle(.secondary)
-              .lineLimit(2)
-              .multilineTextAlignment(.leading)
-          }
-
-          // Domain
-          Text(link.url.host ?? link.url.absoluteString)
-            .appFont(AppTextRole.caption2)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-        }
-        .padding(.horizontal, Space.md)
-        .padding(.bottom, Space.md)
+        .embedCardStyle(colorScheme: colorScheme)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .embedCardStyle(colorScheme: colorScheme)
+      .buttonStyle(.plain)
     }
-    .buttonStyle(.plain)
+  }
+
+  private func linkDetails(_ link: LinkEmbedData) -> some View {
+    VStack(alignment: .leading, spacing: Space.xs) {
+      // Title
+      if let title = link.title {
+        Text(title)
+          .appFont(AppTextRole.caption)
+          .fontWeight(.medium)
+          .foregroundStyle(.primary)
+          .lineLimit(2)
+          .multilineTextAlignment(.leading)
+      }
+
+      // Description
+      if let description = link.description {
+        Text(description)
+          .appFont(AppTextRole.caption2)
+          .foregroundStyle(.secondary)
+          .lineLimit(2)
+          .multilineTextAlignment(.leading)
+      }
+
+      // Domain
+      Text(link.url.host ?? link.url.absoluteString)
+        .appFont(AppTextRole.caption2)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+    .padding(.horizontal, Space.md)
+    .padding(.bottom, Space.md)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   // MARK: - GIF Embed
 
   @ViewBuilder
   private func gifEmbed(_ gif: GIFEmbedData) -> some View {
-    // MLS currently provides Tenor MP4 URLs (not image/gif data), so render via video player.
-    UnifiedGIFView(gif: gif)
+    // GIFs arrive as MP4 URLs (not image/gif data), so render via video player.
+    // Keyed by the GIF, so a reused row starts over instead of keeping another one's player or tap.
+    UnifiedGIFView(gif: gif, isOwnMessage: isOwnMessage)
+      .id(gif)
   }
 }
 
 // MARK: - Unified GIF View
 
-/// Renders Tenor GIFs as looping MP4s using an AVPlayerLayer-backed view (no VideoModel/VideoCoordinator).
+/// Renders GIFs as looping MP4s using an AVPlayerLayer-backed view (no VideoModel/VideoCoordinator),
+/// once `ChatEmbedMediaPolicy` or the viewer's tap allows the address.
 private struct UnifiedGIFView: View {
   let gif: GIFEmbedData
+  let isOwnMessage: Bool
 
+  /// The GIF address the viewer tapped to load.
+  @State private var approvedURL: URL?
   @State private var loopingPlayer: LoopingPlayerWrapper?
   @State private var isLoading = true
   @State private var loadError: String?
   @State private var playerObservers: [NSObjectProtocol] = []
 
+  @Environment(AppState.self) private var appState
   @Environment(\.scenePhase) private var scenePhase
 
   /// Corner radius matches the bubble in `UnifiedMessageBubble`.
@@ -262,9 +300,31 @@ private struct UnifiedGIFView: View {
 
   private let logger = Logger(subsystem: "blue.catbird", category: "UnifiedGIFView")
 
+  private var decision: ChatEmbedMediaPolicy.Decision {
+    ChatEmbedMediaPolicy.decision(
+      for: gif.url, kind: .video, isOwnMessage: isOwnMessage,
+      consent: appState.appSettings.externalMediaConsent(for:))
+  }
+
+  private var mayLoad: Bool {
+    ChatEmbedMediaPolicy.mayLoad(
+      gif.url, kind: .video, isOwnMessage: isOwnMessage, approvedURL: approvedURL,
+      consent: appState.appSettings.externalMediaConsent(for:))
+  }
+
+  private var previewURL: URL? {
+    ChatEmbedMediaPolicy.gifPreviewURL(
+      for: gif, isOwnMessage: isOwnMessage, approvedURL: approvedURL,
+      consent: appState.appSettings.externalMediaConsent(for:))
+  }
+
   var body: some View {
     Group {
-      if let player = loopingPlayer?.player {
+      if case .blocked(let reason) = decision {
+        ChatMediaBlockedNotice(reason: reason)
+      } else if !mayLoad {
+        loadButton
+      } else if let player = loopingPlayer?.player {
         ChatMediaAspectLayout(gif: gif) { playerView(player) }
       } else if isLoading {
         ChatMediaAspectLayout(gif: gif) { loadingView }
@@ -275,8 +335,12 @@ private struct UnifiedGIFView: View {
       }
     }
     .frame(maxWidth: .infinity)
-    .task {
-      await setupPlayerIfNeeded()
+    .task(id: mayLoad) {
+      if mayLoad {
+        await setupPlayerIfNeeded()
+      } else {
+        teardown()
+      }
     }
     .onChange(of: scenePhase) { _, newPhase in
       guard let player = loopingPlayer?.player else { return }
@@ -292,21 +356,24 @@ private struct UnifiedGIFView: View {
     }
   }
 
+  // MARK: - Load Button
+
+  /// At least the size the GIF will have, so the row does not move when it loads.
+  private var loadButton: some View {
+    ChatMediaLoadButton(url: gif.url, kind: .video) { approvedURL = gif.url }
+      .modifier(ChatMediaMinimumSize(gif: gif))
+      .catbirdClip(.lg)
+  }
+
   // MARK: - Player View
 
   @ViewBuilder
   private func playerView(_ player: AVPlayer) -> some View {
     ZStack {
-      if let previewURL = gif.previewURL {
-        LazyImage(url: previewURL) { state in
-          if let image = state.image {
-            image
-              .resizable()
-              .scaledToFill()
-          }
-        }
-        .clipped()
-        .opacity(0.8)
+      if let previewURL {
+        ChatEmbedImage(url: previewURL, isApproved: false) { Color.clear }
+          .clipped()
+          .opacity(0.8)
       } else {
         Color.black.opacity(0.1)
       }
@@ -332,16 +399,10 @@ private struct UnifiedGIFView: View {
       RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous)
         .fill(Color.gray.opacity(0.1))
 
-      if let previewURL = gif.previewURL {
-        LazyImage(url: previewURL) { state in
-          if let image = state.image {
-            image
-              .resizable()
-              .scaledToFill()
-          }
-        }
-        .clipped()
-        .opacity(0.8)
+      if let previewURL {
+        ChatEmbedImage(url: previewURL, isApproved: false) { Color.clear }
+          .clipped()
+          .opacity(0.8)
       } else {
         // With a poster frame there is nothing to wait for visually; the
         // spinner only stands in when there is no still to show.
@@ -406,13 +467,17 @@ private struct UnifiedGIFView: View {
   // MARK: - Player Setup
 
   private func setupPlayerIfNeeded(force: Bool = false) async {
+    // Checked again here, immediately before the only place that opens the address.
+    guard mayLoad else { return }
     if !force, loopingPlayer != nil { return }
 
     isLoading = true
     loadError = nil
 
     let url = gif.url
-    logger.debug("Tenor GIF setup start url=\(url, privacy: .public) preview=\(gif.previewURL?.absoluteString ?? "nil", privacy: .public) size=\(gif.width ?? -1)x\(gif.height ?? -1)")
+    logger.debug(
+      "Tenor GIF setup start url=\(url, privacy: .public) preview=\(previewURL?.absoluteString ?? "nil", privacy: .public) size=\(gif.width ?? -1)x\(gif.height ?? -1)"
+    )
 
     let wrapper = LoopingPlayerWrapper(url: url)
 
@@ -500,6 +565,16 @@ private struct UnifiedGIFView: View {
       NotificationCenter.default.removeObserver(observer)
     }
     playerObservers.removeAll()
+  }
+}
+
+/// Gives the button that stands in for a GIF at least the GIF's own size.
+private struct ChatMediaMinimumSize: ViewModifier {
+  let gif: GIFEmbedData
+
+  func body(content: Content) -> some View {
+    let size = ChatMediaGeometry.size(proposedWidth: nil, pixelWidth: gif.width, pixelHeight: gif.height)
+    content.frame(minHeight: size.height)
   }
 }
 

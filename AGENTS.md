@@ -18,7 +18,7 @@ Catbird is a native Bluesky and AT Protocol client for iOS, iPadOS and macOS. It
 ### Platform Support & Targets
 - **iPhone and iPad (`iOS 18+`)**: Uses direct UIKit navigation and collection-backed view controllers across primary scrolling and chat surfaces (Waves 3–4 UIKit shell cutover: `FeedCollectionViewControllerIntegrated`, `HomeFeed` / `FeedScreen` view controllers, `ThreadViewController`, `ProfileViewController`, `SearchViewController`, `ChatListHostViewController`, `DirectChatDraftViewController`, Bluesky and MLS chat controllers using native `keyboardLayoutGuide`, and `AgeProtectedContainerViewController` forwarding `navigationItem` and `contentScrollView`), adopting Liquid Glass on iOS 26 and later.
 - **Mac (`macOS 15.6+`)**: Uses a SwiftUI timeline (`FeedPostRow`) and adopts Liquid Glass on macOS 26 and later.
-- **Extensions & Local Packages**: `CatbirdNotificationWidget`, `CatbirdFeedWidget`, `NotificationServiceExtension`, and `SharedDraftImporter` share state via App Groups (`group.blue.catbird.shared`) and Keychain access groups; local Swift packages live under `Packages/CatbirdDependencies`, `Packages/CatbirdShared`, `Packages/CatbirdMacros`, and `tools/design-lint`.
+- **Extensions & Local Packages**: `CatbirdNotificationWidget`, `CatbirdFeedWidget`, `NotificationServiceExtension`, and `SharedDraftImporter` share state via App Groups (`group.blue.catbird.shared`) and Keychain access groups; local Swift packages live under `Packages/CatbirdDependencies`, `Packages/CatbirdShared`, `Packages/CatbirdMacros`, `Packages/CatbirdStoryCanvas` (Metal drawing engine for stories), and `tools/design-lint`.
 - **Build Phase Sandboxing**: Every Xcode target enforces `ENABLE_USER_SCRIPT_SANDBOXING = YES`. Any Run Script build phase must declare explicit input and output file lists.
 
 ## Build & Test
@@ -87,6 +87,12 @@ python3 scripts/check_workflow_guardrails.py
 ./scripts/audit_entitlements.sh
 ```
 
+Before merging, commit and run the pull request checks that need a Mac here instead of waiting for hosted runners. The script needs Periphery 3.8.0 and a simulator that nothing else is using:
+
+```bash
+SIM_UDID=<your simulator> ./scripts/ci/local_checks.sh        # or only: lint, dead, test
+```
+
 ### CI Guardrails (`.github/workflows/`)
 - **Design & Swift Hygiene**: `design-lint.yml` (`tools/design-lint` SwiftSyntax tests + `./scripts/design_lint.sh --check-ratchet` + `DESIGN_DEBT_APPROVED` PR gate), `swift-lint-format.yml` (`swift format lint --strict` + `.swiftlint-baseline.json` zero-growth check), and `dead-code-lint.yml` / `periphery-dead-code.yml` (`.dead-code-baseline.json` / `.periphery-baseline.json`).
 - **Platform & Visual Suites**: `ios-keychain-tests.yml` (signed simulator keychain, MLS FFI, and Circle suites), `macos-build.yml` (`MacOSTests` test plan), `catbird-macros-tests.yml`, `ios-visual-qa.yml` (`../scripts/visual-qa/screen-wall.sh`), and `entitlement-audit.yml` (`audit_entitlements.sh`).
@@ -147,7 +153,8 @@ Catbird/
 │   ├── Profile/            # User profiles & actor details (UIKit ProfileViewController on iOS)
 │   ├── RepositoryBrowser/  # CAR file parsing and browsing (experimental)
 │   ├── Search/             # Search & discover (UIKit SearchViewController on iOS)
-│   └── Settings/           # App settings & preferences
+│   ├── Settings/           # App settings & preferences
+│   └── Stories/            # Story editor on top of Packages/CatbirdStoryCanvas (no posting yet)
 └── Resources/              # Assets, 3D USDZ models (Catbird.usdz, Perch.usdz), and string catalogs
 ```
 
