@@ -38,7 +38,7 @@ class NotificationService: UNNotificationServiceExtension {
     private let handler: (UNNotificationContent) -> Void
 
     init(_ handler: @escaping (UNNotificationContent) -> Void) {
-      self.handler = handler
+      self.handler = NSEMemoryFootprint.reporting(before: handler)
     }
 
     func deliver(_ content: UNNotificationContent) {
