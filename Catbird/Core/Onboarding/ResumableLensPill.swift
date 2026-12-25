@@ -77,9 +77,9 @@ struct OnboardingCommitRetryBanner: View {
     CatbirdNotice(
       tone: .warning,
       message: Text(verbatim: messageText),
+      onDismiss: onDismiss,
       actionTitle: isRetrying ? Text("Retrying…") : Text("Retry"),
-      action: isRetrying ? nil : onRetry,
-      onDismiss: onDismiss
+      action: isRetrying ? nil : onRetry
     )
     .padding(.horizontal, Space.md)
     .padding(.vertical, Space.xs)

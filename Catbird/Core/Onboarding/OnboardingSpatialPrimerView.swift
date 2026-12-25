@@ -53,11 +53,11 @@ public struct OnboardingSpatialPrimerView: View {
         CatbirdNotice(
           tone: .error,
           message: Text(verbatim: avatarUploadError),
+          onDismiss: { self.avatarUploadError = nil },
           actionTitle: selectedPhotoItem == nil ? nil : Text("Retry"),
           action: selectedPhotoItem.map { item in
             { Task { await uploadInlineAvatar(from: item) } }
-          },
-          onDismiss: { self.avatarUploadError = nil }
+          }
         )
         .padding(.horizontal, Space.xl)
         .padding(.bottom, Space.sm)

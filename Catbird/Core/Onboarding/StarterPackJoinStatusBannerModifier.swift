@@ -40,14 +40,14 @@ struct StarterPackJoinStatusBannerModifier: ViewModifier {
             tone: .warning,
             title: Text(failure.packTitle),
             message: Text(failure.message),
-            actionTitle: Text("Try Again", comment: "Button retrying a failed starter pack join."),
-            action: {
-              retry(failure.retryContext)
-            },
             onDismiss: {
               Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
                 StarterPackOnboardingManager.shared.dismissStatus(for: failure.flowID)
               }
+            },
+            actionTitle: Text("Try Again", comment: "Button retrying a failed starter pack join."),
+            action: {
+              retry(failure.retryContext)
             }
           )
           .catbirdElevation(.floating)
