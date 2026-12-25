@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the pull request checks that need a Mac on this machine:
 #   lint   Swift formatting, SwiftLint and its baseline, and the design lint
-#   dead   app build with an index, then the unused-code scan
+#   dead   clean app build with an index, then the unused-code scan
 #   test   unit test and PR screen test plans
 #
 #   scripts/ci/local_checks.sh [lint] [dead] [test]     (default: all three)
@@ -96,10 +96,11 @@ run_dead() {
     FAILED+=(dead)
     return
   fi
-  # A fresh index: old records would hide code that is no longer used.
+  # A clean build with a new index. Only compiled files are indexed, so a partial
+  # rebuild would make used code look unused, and old records would hide unused code.
   # Test code is built later, so it can't make app code look used.
-  if [[ -d "$store" ]]; then mv "$store" "$(mktemp -d "$DD/old-index.XXXXXX")/"; fi
-  heavy xcodebuild build "${XCODE[@]}" -destination 'generic/platform=iOS Simulator' \
+  rm -rf "$DD/Index.noindex/DataStore"
+  heavy xcodebuild clean build "${XCODE[@]}" -destination 'generic/platform=iOS Simulator' \
     ARCHS=arm64 ONLY_ACTIVE_ARCH=NO >"$log" 2>&1
   local status=$?
   report "app build" $status "$log"
