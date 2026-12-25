@@ -11,6 +11,7 @@ struct ChatProfileRowView: View {
     var onSelect: (() -> Void)?
 
     @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
     @State private var isMessageable: Bool?
     @State private var isCheckingAvailability: Bool = false
 
@@ -36,21 +37,22 @@ struct ChatProfileRowView: View {
         Button {
             onSelect?()
         } label: {
-            HStack(spacing: 12) {
+      HStack(spacing: Space.md) {
                 // Avatar
                 AsyncProfileImage(
           url: profile.finalAvatarURL(),
           displayName: profile.displayName,
           handle: profile.handle.description,
-          size: 44,
+          size: AvatarSize.lg,
           did: profile.did.didString(),
           labels: extractLabels(from: profile)
                 )
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          HStack(spacing: Space.xs) {
                         Text(verbatim: profile.displayName?.isEmpty == false ? profile.displayName ?? "" : profile.handle.description)
                             .appFont(AppTextRole.headline)
+            .foregroundStyle(theme.text(canSelect ? .primary : .secondary))
                             .lineLimit(1)
                             .truncationMode(.tail)
 
@@ -63,16 +65,16 @@ struct ChatProfileRowView: View {
                         }
                     }
 
-                    HStack(spacing: 4) {
+          HStack(spacing: Space.xs) {
                         Text(verbatim: "@\(profile.handle.description)")
                             .appFont(AppTextRole.subheadline)
-                            .foregroundColor(.secondary)
+              .foregroundStyle(theme.text(.secondary))
                             .lineLimit(1)
 
                         if requiresBlueskyMessageability && isMessageable == false {
                             Text("· Can’t be messaged")
                                 .appFont(AppTextRole.caption)
-                                .foregroundColor(.secondary)
+                .foregroundStyle(theme.text(.secondary))
                                 .lineLimit(1)
                         }
                     }
@@ -82,22 +84,21 @@ struct ChatProfileRowView: View {
 
                 if isStartingConversation {
                     ProgressView()
-                        .padding(.trailing, 4)
+            .padding(.trailing, Space.xs)
                 } else if isCheckingAvailability {
                     ProgressView()
-                        .scaleEffect(0.8)
-                        .padding(.trailing, 4)
+            .controlSize(.small)
+            .padding(.trailing, Space.xs)
                 } else if showMessageIcon && canSelect {
                     Image(systemName: "message")
-                        .foregroundColor(.accentColor)
+            .foregroundStyle(theme.accentChrome)
                 } else if !canSelect {
                     Image(systemName: "person.crop.circle.badge.xmark")
-                        .foregroundColor(.secondary)
+            .foregroundStyle(theme.text(.secondary))
                         .appFont(AppTextRole.caption)
                 }
             }
             .contentShape(Rectangle())
-            .opacity(canSelect ? 1.0 : 0.6)
         }
         .buttonStyle(.plain)
         .disabled(isStartingConversation || !canSelect)
