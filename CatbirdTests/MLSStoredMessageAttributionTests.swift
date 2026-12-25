@@ -135,4 +135,28 @@ struct MLSStoredMessageAttributionTests {
     let gap = try #require(preview(#"{"version":1,"messageType":"system","text":"message.undecryptable"}"#))
     #expect(gap.text == "This message couldn't be decrypted on this device")
   }
+
+  @Test(
+    "A message with only an attachment is named in the list, not skipped for an older message",
+    arguments: [
+      (
+        #"{"type":"post","data":{"uri":"at://did:plc:maya/app.bsky.feed.post/1","author_did":"did:plc:maya"}}"#,
+        "Shared a post"
+      ),
+      (#"{"type":"link","data":{"url":"https://example.com"}}"#, "Shared a link"),
+      (
+        #"{"type":"gif","data":{"tenor_url":"https://example.com/a","mp4_url":"https://example.com/a.mp4"}}"#,
+        "Sent a GIF"
+      ),
+      (#"{"type":"somethingNew","data":{}}"#, "Sent an attachment")
+    ])
+  func attachmentPreview(embed: String, expected: String) throws {
+    let newest = #"{"version":1,"messageType":"text","text":"","embed":\#(embed)}"#
+    let older = #"{"version":1,"messageType":"text","text":"See you at six"}"#
+    let preview = try #require(
+      MLSConversationSummaryCache.extractLastMessagePreview(
+        from: [newest, older].map { MLSMessageModel(row: row($0), currentUserDID: selfDID) }))
+    #expect(preview.text == expected)
+    #expect(preview.senderDID == peerDID)
+  }
 }
