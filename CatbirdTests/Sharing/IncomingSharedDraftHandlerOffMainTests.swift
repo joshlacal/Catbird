@@ -68,37 +68,23 @@ struct IncomingSharedDraftHandlerOffMainTests {
     defer { try? FileManager.default.removeItem(at: sharedDraftsDir) }
 
     let incomingVideoURL = try makeIncomingMediaFile(
-      accountDID: accountA,
-      name: "dedup-clip.mov",
-      contents: Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]),
-      sharedDraftsDir: sharedDraftsDir
+      accountDID: accountA, name: "dedup-clip.mov",
+      contents: Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]), sharedDraftsDir: sharedDraftsDir
     )
     let payload = SharedIncomingPayload(
-      accountDID: accountA,
-      text: "Deduplicated video share",
-      urls: [],
-      imageURLs: [],
-      images: nil,
-      videoURLs: [incomingVideoURL.absoluteString]
+      accountDID: accountA, text: "Deduplicated video share", urls: [],
+      imageURLs: [], images: nil, videoURLs: [incomingVideoURL.absoluteString]
     )
     defaults.set(try JSONEncoder().encode(payload), forKey: IncomingSharedDraftHandler.payloadKey)
 
     let scene = await makeScene(accountDID: accountA)
     let firstTask = IncomingSharedDraftHandler.importIfAvailable(
-      defaults: defaults,
-      accountDID: accountA,
-      coordinator: scene.coordinator,
-      preferredSceneID: scene.sceneID,
-      now: 100,
-      sharedDraftsDirectory: sharedDraftsDir
+      defaults: defaults, accountDID: accountA, coordinator: scene.coordinator,
+      preferredSceneID: scene.sceneID, now: 100, sharedDraftsDirectory: sharedDraftsDir
     )
     let secondTask = IncomingSharedDraftHandler.importIfAvailable(
-      defaults: defaults,
-      accountDID: accountA,
-      coordinator: scene.coordinator,
-      preferredSceneID: scene.sceneID,
-      now: 101,
-      sharedDraftsDirectory: sharedDraftsDir
+      defaults: defaults, accountDID: accountA, coordinator: scene.coordinator,
+      preferredSceneID: scene.sceneID, now: 101, sharedDraftsDirectory: sharedDraftsDir
     )
 
     let first = try #require(firstTask)
@@ -123,39 +109,26 @@ struct IncomingSharedDraftHandlerOffMainTests {
     defer { try? FileManager.default.removeItem(at: sharedDraftsDir) }
 
     let incomingA = try makeIncomingMediaFile(
-      accountDID: accountA,
-      name: "cancel-a.jpg",
-      contents: Data([0xFF, 0xD8, 0xFF, 0xE0, 0x0A]),
-      sharedDraftsDir: sharedDraftsDir
+      accountDID: accountA, name: "cancel-a.jpg",
+      contents: Data([0xFF, 0xD8, 0xFF, 0xE0, 0x0A]), sharedDraftsDir: sharedDraftsDir
     )
     let incomingB = try makeIncomingMediaFile(
-      accountDID: accountB,
-      name: "keep-b.jpg",
-      contents: Data([0xFF, 0xD8, 0xFF, 0xE0, 0x0B]),
-      sharedDraftsDir: sharedDraftsDir
+      accountDID: accountB, name: "keep-b.jpg",
+      contents: Data([0xFF, 0xD8, 0xFF, 0xE0, 0x0B]), sharedDraftsDir: sharedDraftsDir
     )
     let payload = SharedIncomingPayload(
-      accountDID: accountA,
-      text: "Should be cancelled",
-      urls: [],
-      imageURLs: [incomingA.absoluteString],
-      images: nil,
-      videoURLs: []
+      accountDID: accountA, text: "Should be cancelled", urls: [],
+      imageURLs: [incomingA.absoluteString], images: nil, videoURLs: []
     )
     defaults.set(try JSONEncoder().encode(payload), forKey: IncomingSharedDraftHandler.payloadKey)
 
     let scene = await makeScene(accountDID: accountA)
     let importTask = IncomingSharedDraftHandler.importIfAvailable(
-      defaults: defaults,
-      accountDID: accountA,
-      coordinator: scene.coordinator,
-      preferredSceneID: scene.sceneID,
-      sharedDraftsDirectory: sharedDraftsDir
+      defaults: defaults, accountDID: accountA, coordinator: scene.coordinator,
+      preferredSceneID: scene.sceneID, sharedDraftsDirectory: sharedDraftsDir
     )
     let clearTask = IncomingSharedDraftHandler.clearStagedDrafts(
-      for: accountA,
-      defaults: defaults,
-      sharedDraftsDirectory: sharedDraftsDir
+      for: accountA, defaults: defaults, sharedDraftsDirectory: sharedDraftsDir
     )
 
     await importTask?.value
@@ -177,18 +150,12 @@ struct IncomingSharedDraftHandlerOffMainTests {
 
     defaults.set([accountA, accountB], forKey: IncomingSharedDraftHandler.knownAccountDIDsKey)
     let incomingA = try makeIncomingMediaFile(
-      accountDID: accountA,
-      name: "switch-a.jpg",
-      contents: Data([0xFF, 0xD8, 0xFF, 0xE0, 0x11]),
-      sharedDraftsDir: sharedDraftsDir
+      accountDID: accountA, name: "switch-a.jpg",
+      contents: Data([0xFF, 0xD8, 0xFF, 0xE0, 0x11]), sharedDraftsDir: sharedDraftsDir
     )
     let payload = SharedIncomingPayload(
-      accountDID: accountA,
-      text: "Preserved during account switch",
-      urls: [],
-      imageURLs: [incomingA.absoluteString],
-      images: nil,
-      videoURLs: []
+      accountDID: accountA, text: "Preserved during account switch", urls: [],
+      imageURLs: [incomingA.absoluteString], images: nil, videoURLs: []
     )
     defaults.set(try JSONEncoder().encode(payload), forKey: IncomingSharedDraftHandler.payloadKey)
 
@@ -196,19 +163,13 @@ struct IncomingSharedDraftHandlerOffMainTests {
     let sceneB = await makeScene(accountDID: accountB)
 
     let importATask = IncomingSharedDraftHandler.importIfAvailable(
-      defaults: defaults,
-      accountDID: accountA,
-      coordinator: sceneA.coordinator,
-      preferredSceneID: sceneA.sceneID,
-      sharedDraftsDirectory: sharedDraftsDir
+      defaults: defaults, accountDID: accountA, coordinator: sceneA.coordinator,
+      preferredSceneID: sceneA.sceneID, sharedDraftsDirectory: sharedDraftsDir
     )
     // Account B activates immediately while Account A's materialization is in flight.
     await IncomingSharedDraftHandler.importIfAvailable(
-      defaults: defaults,
-      accountDID: accountB,
-      coordinator: sceneB.coordinator,
-      preferredSceneID: sceneB.sceneID,
-      sharedDraftsDirectory: sharedDraftsDir
+      defaults: defaults, accountDID: accountB, coordinator: sceneB.coordinator,
+      preferredSceneID: sceneB.sceneID, sharedDraftsDirectory: sharedDraftsDir
     )?.value
     await importATask?.value
 
@@ -227,39 +188,23 @@ struct IncomingSharedDraftHandlerOffMainTests {
     defer { try? FileManager.default.removeItem(at: sharedDraftsDir) }
 
     let firstPayload = SharedIncomingPayload(
-      accountDID: accountA,
-      text: "First share",
-      urls: [],
-      imageURLs: [],
-      images: nil,
-      videoURLs: []
+      accountDID: accountA, text: "First share", urls: [], imageURLs: [], images: nil, videoURLs: []
     )
     let secondPayload = SharedIncomingPayload(
-      accountDID: accountA,
-      text: "Second share",
-      urls: [],
-      imageURLs: [],
-      images: nil,
-      videoURLs: []
+      accountDID: accountA, text: "Second share", urls: [], imageURLs: [], images: nil, videoURLs: []
     )
     defaults.set(try JSONEncoder().encode(firstPayload), forKey: IncomingSharedDraftHandler.payloadKey)
 
     let scene = await makeScene(accountDID: accountA)
     let firstTask = IncomingSharedDraftHandler.importIfAvailable(
-      defaults: defaults,
-      accountDID: accountA,
-      coordinator: scene.coordinator,
-      preferredSceneID: scene.sceneID,
-      sharedDraftsDirectory: sharedDraftsDir
+      defaults: defaults, accountDID: accountA, coordinator: scene.coordinator,
+      preferredSceneID: scene.sceneID, sharedDraftsDirectory: sharedDraftsDir
     )
 
     defaults.set(try JSONEncoder().encode(secondPayload), forKey: IncomingSharedDraftHandler.payloadKey)
     let secondTask = IncomingSharedDraftHandler.importIfAvailable(
-      defaults: defaults,
-      accountDID: accountA,
-      coordinator: scene.coordinator,
-      preferredSceneID: scene.sceneID,
-      sharedDraftsDirectory: sharedDraftsDir
+      defaults: defaults, accountDID: accountA, coordinator: scene.coordinator,
+      preferredSceneID: scene.sceneID, sharedDraftsDirectory: sharedDraftsDir
     )
 
     await firstTask?.value
@@ -281,18 +226,12 @@ extension IncomingSharedDraftHandlerOffMainTests {
     defer { try? FileManager.default.removeItem(at: sharedDraftsDir) }
 
     let incomingImageURL = try makeIncomingMediaFile(
-      accountDID: accountA,
-      name: "retry-photo.jpg",
-      contents: Data([0xFF, 0xD8, 0xFF, 0xE0, 0x22]),
-      sharedDraftsDir: sharedDraftsDir
+      accountDID: accountA, name: "retry-photo.jpg",
+      contents: Data([0xFF, 0xD8, 0xFF, 0xE0, 0x22]), sharedDraftsDir: sharedDraftsDir
     )
     let payload = SharedIncomingPayload(
-      accountDID: accountA,
-      text: "Retry after invalidation",
-      urls: [],
-      imageURLs: [incomingImageURL.absoluteString],
-      images: nil,
-      videoURLs: []
+      accountDID: accountA, text: "Retry after invalidation", urls: [],
+      imageURLs: [incomingImageURL.absoluteString], images: nil, videoURLs: []
     )
     defaults.set(try JSONEncoder().encode(payload), forKey: IncomingSharedDraftHandler.payloadKey)
 
@@ -300,11 +239,8 @@ extension IncomingSharedDraftHandlerOffMainTests {
     disconnectedScene.coordinator.disconnect(sceneID: disconnectedScene.sceneID)
 
     await IncomingSharedDraftHandler.importIfAvailable(
-      defaults: defaults,
-      accountDID: accountA,
-      coordinator: disconnectedScene.coordinator,
-      preferredSceneID: disconnectedScene.sceneID,
-      sharedDraftsDirectory: sharedDraftsDir
+      defaults: defaults, accountDID: accountA, coordinator: disconnectedScene.coordinator,
+      preferredSceneID: disconnectedScene.sceneID, sharedDraftsDirectory: sharedDraftsDir
     )?.value
 
     #expect(disconnectedScene.context.postComposerRequest == nil)
@@ -313,17 +249,104 @@ extension IncomingSharedDraftHandlerOffMainTests {
 
     let retryScene = await makeScene(accountDID: accountA)
     await IncomingSharedDraftHandler.importIfAvailable(
-      defaults: defaults,
-      accountDID: accountA,
-      coordinator: retryScene.coordinator,
-      preferredSceneID: retryScene.sceneID,
-      sharedDraftsDirectory: sharedDraftsDir
+      defaults: defaults, accountDID: accountA, coordinator: retryScene.coordinator,
+      preferredSceneID: retryScene.sceneID, sharedDraftsDirectory: sharedDraftsDir
     )?.value
 
     #expect(retryScene.context.postComposerRequest != nil)
     #expect(retryScene.context.composerEditingSession.snapshot()?.draft.postText == "Retry after invalidation")
     #expect(!FileManager.default.fileExists(atPath: incomingImageURL.path))
     #expect(defaults.data(forKey: IncomingSharedDraftHandler.payloadKey) == nil)
+  }
+
+  @Test func droppedQueuedRouteResubmitsWithinPendingTTL() async throws {
+    let suiteName = "test.offmain.drop-after-queue.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let sharedDraftsDir = try makeTempSharedDraftsDir()
+    defer { try? FileManager.default.removeItem(at: sharedDraftsDir) }
+
+    let incomingImageURL = try makeIncomingMediaFile(
+      accountDID: accountA, name: "queued-drop.jpg",
+      contents: Data([0xFF, 0xD8, 0xFF, 0xE0, 0x33]), sharedDraftsDir: sharedDraftsDir
+    )
+    let payload = SharedIncomingPayload(
+      accountDID: accountA, text: "Retry dropped queued route", urls: [],
+      imageURLs: [incomingImageURL.absoluteString], images: nil, videoURLs: []
+    )
+    defaults.set(try JSONEncoder().encode(payload), forKey: IncomingSharedDraftHandler.payloadKey)
+
+    let scene = await makeScene(accountDID: accountA, active: false)
+    await IncomingSharedDraftHandler.importIfAvailable(
+      defaults: defaults, accountDID: accountA, coordinator: scene.coordinator,
+      preferredSceneID: scene.sceneID, now: 100, sharedDraftsDirectory: sharedDraftsDir
+    )?.value
+    #expect(scene.coordinator.pendingRequestCount == 1)
+    #expect(scene.context.postComposerRequest == nil)
+
+    // Drop the queued route before the scene activates.
+    scene.coordinator.discardPending(forAccountDID: accountA)
+    #expect(scene.coordinator.pendingRequestCount == 0)
+
+    scene.coordinator.setActive(sceneID: scene.sceneID, isActive: true)
+    await IncomingSharedDraftHandler.importIfAvailable(
+      defaults: defaults, accountDID: accountA, coordinator: scene.coordinator,
+      preferredSceneID: scene.sceneID, now: 110, sharedDraftsDirectory: sharedDraftsDir
+    )?.value
+
+    #expect(scene.context.postComposerRequest != nil)
+    #expect(scene.context.composerEditingSession.snapshot()?.draft.postText == "Retry dropped queued route")
+    #expect(!FileManager.default.fileExists(atPath: incomingImageURL.path))
+    #expect(defaults.data(forKey: IncomingSharedDraftHandler.payloadKey) == nil)
+    let managedImages = try FileManager.default.contentsOfDirectory(atPath: sharedDraftsDir.path)
+      .filter { $0.hasPrefix("draft_image_") }
+    #expect(managedImages.count == 1)
+  }
+
+  @Test func disconnectedQueuedSceneResubmitsToNewActiveSceneWithinPendingTTL() async throws {
+    let suiteName = "test.offmain.disconnect-after-queue.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let sharedDraftsDir = try makeTempSharedDraftsDir()
+    defer { try? FileManager.default.removeItem(at: sharedDraftsDir) }
+
+    let incomingImageURL = try makeIncomingMediaFile(
+      accountDID: accountA, name: "queued-disconnect.jpg",
+      contents: Data([0xFF, 0xD8, 0xFF, 0xE0, 0x44]), sharedDraftsDir: sharedDraftsDir
+    )
+    let payload = SharedIncomingPayload(
+      accountDID: accountA, text: "Retry after queued scene disconnect", urls: [],
+      imageURLs: [incomingImageURL.absoluteString], images: nil, videoURLs: []
+    )
+    defaults.set(try JSONEncoder().encode(payload), forKey: IncomingSharedDraftHandler.payloadKey)
+
+    let firstScene = await makeScene(accountDID: accountA, active: false)
+    await IncomingSharedDraftHandler.importIfAvailable(
+      defaults: defaults, accountDID: accountA, coordinator: firstScene.coordinator,
+      preferredSceneID: firstScene.sceneID, now: 100, sharedDraftsDirectory: sharedDraftsDir
+    )?.value
+    #expect(firstScene.coordinator.pendingRequestCount == 1)
+
+    firstScene.coordinator.disconnect(sceneID: firstScene.sceneID)
+    #expect(firstScene.coordinator.pendingRequestCount == 0)
+
+    let secondScene = await makeScene(accountDID: accountA, active: true, coordinator: firstScene.coordinator)
+    await IncomingSharedDraftHandler.importIfAvailable(
+      defaults: defaults, accountDID: accountA, coordinator: firstScene.coordinator,
+      preferredSceneID: secondScene.sceneID, now: 110, sharedDraftsDirectory: sharedDraftsDir
+    )?.value
+
+    #expect(secondScene.context.postComposerRequest != nil)
+    #expect(
+      secondScene.context.composerEditingSession.snapshot()?.draft.postText == "Retry after queued scene disconnect"
+    )
+    #expect(!FileManager.default.fileExists(atPath: incomingImageURL.path))
+    #expect(defaults.data(forKey: IncomingSharedDraftHandler.payloadKey) == nil)
+    let managedImages = try FileManager.default.contentsOfDirectory(atPath: sharedDraftsDir.path)
+      .filter { $0.hasPrefix("draft_image_") }
+    #expect(managedImages.count == 1)
   }
 }
 
@@ -334,19 +357,17 @@ extension IncomingSharedDraftHandlerOffMainTests {
     let sceneID: UUID
   }
 
-  fileprivate func makeScene(accountDID: String, active: Bool = true) async -> SceneFixture {
-    let client = await ATProtoClient(
-      baseURL: URL(string: "https://offmain-shared-draft-test.invalid")!
-    )
+  fileprivate func makeScene(
+    accountDID: String, active: Bool = true, coordinator: SceneRouteCoordinator? = nil
+  ) async -> SceneFixture {
+    let client = await ATProtoClient(baseURL: URL(string: "https://offmain-shared-draft-test.invalid")!)
     let appState = AppState(userDID: accountDID, client: client)
     let sceneID = UUID()
     let context = SceneNavigationContext(appState: appState, sceneID: sceneID)
-    let coordinator = SceneRouteCoordinator()
-    coordinator.register(context)
-    if active {
-      coordinator.setActive(sceneID: sceneID, isActive: true)
-    }
-    return SceneFixture(context: context, coordinator: coordinator, sceneID: sceneID)
+    let routeCoordinator = coordinator ?? SceneRouteCoordinator()
+    routeCoordinator.register(context)
+    if active { routeCoordinator.setActive(sceneID: sceneID, isActive: true) }
+    return SceneFixture(context: context, coordinator: routeCoordinator, sceneID: sceneID)
   }
 
   fileprivate func makeTempSharedDraftsDir() throws -> URL {

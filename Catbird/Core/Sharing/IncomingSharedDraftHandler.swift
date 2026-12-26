@@ -19,6 +19,7 @@ enum IncomingSharedDraftHandler {
     let stagedAt: TimeInterval
     let materializationTask: Task<SharedDraftImporter.ImportedDraft, Never>
     let completionTask: Task<Void, Never>
+    var imported: SharedDraftImporter.ImportedDraft?
 
     func cancel() {
       materializationTask.cancel()
@@ -61,8 +62,7 @@ enum IncomingSharedDraftHandler {
   }
 
   static func incomingMediaDirectory(
-    for accountDID: String,
-    sharedDraftsDirectory: URL? = defaultSharedDraftsDirectory()
+    for accountDID: String, sharedDraftsDirectory: URL? = defaultSharedDraftsDirectory()
   ) -> URL? {
     guard let incomingRoot = incomingMediaRootDirectory(sharedDraftsDirectory: sharedDraftsDirectory),
       let dirName = sanitizedAccountDirectoryName(for: accountDID)
@@ -88,13 +88,9 @@ enum IncomingSharedDraftHandler {
   /// Returns the in-flight import/cleanup task so callers and tests can await completion deterministically.
   @discardableResult
   static func importIfAvailable(
-    defaults: UserDefaults,
-    accountDID: String,
-    coordinator: SceneRouteCoordinator,
-    preferredSceneID: UUID?,
+    defaults: UserDefaults, accountDID: String, coordinator: SceneRouteCoordinator, preferredSceneID: UUID?,
     now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-    sharedDraftsDirectory: URL? = defaultSharedDraftsDirectory(),
-    fileManager: FileManager = .default
+    sharedDraftsDirectory: URL? = defaultSharedDraftsDirectory(), fileManager: FileManager = .default
   ) -> Task<Void, Never>? {
     guard let data = defaults.data(forKey: payloadKey), let decoded = decodePayload(data) else { return nil }
 
@@ -119,7 +115,15 @@ enum IncomingSharedDraftHandler {
     if let existing = pendingImport, existing.data == data, existing.request.accountDID == accountDID,
       now - existing.stagedAt < SceneRouteCoordinator.pendingTTL
     {
-      return existing.completionTask
+      guard let imported = existing.imported else { return existing.completionTask }
+      let context = ImportContext(
+        data: data, request: existing.request, defaults: defaults, coordinator: coordinator,
+        sharedDraftsDirectory: sharedDraftsDirectory, fileManager: fileManager
+      )
+      return resubmitMaterialized(
+        existing: existing, imported: imported, context: context,
+        fallbackPreferredSceneID: preferredSceneID, stagedAt: now
+      )
     }
 
     let request = SceneRouteRequest(
@@ -136,10 +140,8 @@ enum IncomingSharedDraftHandler {
   /// plus any legacy unscoped payload, without touching managed `SharedDrafts/` photos or other accounts.
   @discardableResult
   static func clearStagedDrafts(
-    for accountDID: String,
-    defaults: UserDefaults? = AppGroupConstants.sharedDefaults,
-    sharedDraftsDirectory: URL? = defaultSharedDraftsDirectory(),
-    fileManager: FileManager = .default
+    for accountDID: String, defaults: UserDefaults? = AppGroupConstants.sharedDefaults,
+    sharedDraftsDirectory: URL? = defaultSharedDraftsDirectory(), fileManager: FileManager = .default
   ) -> Task<Void, Never>? {
     let trimmedDID = accountDID.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedDID.isEmpty else { return nil }
@@ -167,8 +169,7 @@ enum IncomingSharedDraftHandler {
     return scheduleCleanup(
       files: filesToRemove,
       accountDir: incomingMediaDirectory(for: trimmedDID, sharedDraftsDirectory: sharedDraftsDirectory),
-      sharedDraftsDirectory: sharedDraftsDirectory,
-      fileManager: fileManager
+      sharedDraftsDirectory: sharedDraftsDirectory, fileManager: fileManager
     )
   }
 }
@@ -203,8 +204,7 @@ extension IncomingSharedDraftHandler {
     }
 
     nonisolated func materializeDraft(
-      managedDraftsDirectory: URL?,
-      fileManager: FileManager
+      managedDraftsDirectory: URL?, fileManager: FileManager
     ) -> SharedDraftImporter.ImportedDraft {
       dispatchPrecondition(condition: .notOnQueue(.main))
       switch self {
@@ -214,13 +214,10 @@ extension IncomingSharedDraftHandler {
         return SharedDraftImporter.ImportedDraft(draft: draft, importedIncomingMediaURLs: [])
       case .sharedIncoming(let payload):
         return SharedDraftImporter.makeDraftWithManagedMedia(
-          text: payload.text,
-          urls: payload.urls.compactMap(URL.init(string:)),
-          imageURLs: payload.imageURLs.compactMap(URL.init(string:)),
-          imagesData: payload.images,
+          text: payload.text, urls: payload.urls.compactMap(URL.init(string:)),
+          imageURLs: payload.imageURLs.compactMap(URL.init(string:)), imagesData: payload.images,
           videoURLs: payload.videoURLs.compactMap(URL.init(string:)),
-          managedDraftsDirectory: managedDraftsDirectory,
-          fileManager: fileManager
+          managedDraftsDirectory: managedDraftsDirectory, fileManager: fileManager
         )
       }
     }
@@ -233,48 +230,73 @@ extension IncomingSharedDraftHandler {
   }
 
   private static func stageImport(
-    context: ImportContext,
-    decoded: DecodedPayload,
-    stagedAt: TimeInterval
+    context: ImportContext, decoded: DecodedPayload, stagedAt: TimeInterval
   ) -> Task<Void, Never> {
     pendingImport?.cancel()
     nonisolated(unsafe) let workerFileManager = context.fileManager
     let draftsDir = context.sharedDraftsDirectory
-    let materializationTask = Task.detached(priority: .userInitiated) {
+    let task = Task.detached(priority: .userInitiated) {
       decoded.materializeDraft(managedDraftsDirectory: draftsDir, fileManager: workerFileManager)
     }
-    let completionTask = Task { @MainActor in
-      await finishMaterializedImport(context: context, materializationTask: materializationTask)
-    }
+    let completionTask = Task { @MainActor in await finishMaterializedImport(context: context, task: task) }
     pendingImport = PendingImport(
       data: context.data, request: context.request, stagedAt: stagedAt,
-      materializationTask: materializationTask, completionTask: completionTask
+      materializationTask: task, completionTask: completionTask, imported: nil
     )
     return completionTask
   }
 
   private static func finishMaterializedImport(
-    context: ImportContext,
-    materializationTask: Task<SharedDraftImporter.ImportedDraft, Never>
+    context: ImportContext, task: Task<SharedDraftImporter.ImportedDraft, Never>
   ) async {
-    let imported = await materializationTask.value
-    guard !Task.isCancelled,
-      pendingImport?.request.id == context.request.id,
+    let imported = await task.value
+    guard !Task.isCancelled, pendingImport?.request.id == context.request.id,
       context.defaults.data(forKey: payloadKey) == context.data
     else { return }
+    pendingImport?.imported = imported
+    let (_, cleanupTask) = submitMaterialized(imported, context: context)
+    if let cleanupTask { await cleanupTask.value }
+  }
 
+  private static func resubmitMaterialized(
+    existing: PendingImport, imported: SharedDraftImporter.ImportedDraft,
+    context: ImportContext, fallbackPreferredSceneID: UUID?, stagedAt: TimeInterval
+  ) -> Task<Void, Never>? {
+    let (result, cleanupTask) = submitMaterialized(imported, context: context)
+    guard case .dropped(reason: .sceneDisconnected) = result,
+      fallbackPreferredSceneID != existing.request.preferredSceneID
+    else { return cleanupTask }
+    let retryRequest = SceneRouteRequest(
+      accountDID: context.request.accountDID, command: .showTab(0, resetPath: false),
+      preferredSceneID: fallbackPreferredSceneID
+    )
+    let retryContext = ImportContext(
+      data: context.data, request: retryRequest, defaults: context.defaults, coordinator: context.coordinator,
+      sharedDraftsDirectory: context.sharedDraftsDirectory, fileManager: context.fileManager
+    )
+    pendingImport = PendingImport(
+      data: existing.data, request: retryRequest, stagedAt: stagedAt,
+      materializationTask: existing.materializationTask, completionTask: existing.completionTask, imported: imported
+    )
+    return submitMaterialized(imported, context: retryContext).1
+  }
+
+  private static func submitMaterialized(
+    _ imported: SharedDraftImporter.ImportedDraft, context: ImportContext
+  ) -> (SceneRouteCoordinator.DeliveryResult, Task<Void, Never>?) {
     var cleanupTask: Task<Void, Never>?
     let result = context.coordinator.submit(context.request) { sceneContext in
-      // A newer import supersedes only the pending presentation. Its source
-      // bytes must never be erased by an older queued callback.
+      // Newer imports supersede only pending presentation; older callbacks must never erase newer source bytes.
       guard pendingImport?.request.id == context.request.id,
         context.defaults.data(forKey: payloadKey) == context.data,
-        !sceneContext.isInvalidated,
-        sceneContext.accountDID == context.request.accountDID
+        !sceneContext.isInvalidated, sceneContext.accountDID == context.request.accountDID
       else { return false }
       do {
         let claim = try sceneContext.composerEditingSession.beginNew(draft: imported.draft)
-        guard !sceneContext.isInvalidated else { return false }
+        guard !sceneContext.isInvalidated else {
+          if pendingImport?.request.id == context.request.id { pendingImport = nil }
+          return false
+        }
         sceneContext.presentImportedPostComposer(editingClaim: claim)
         if context.defaults.data(forKey: payloadKey) == context.data {
           context.defaults.removeObject(forKey: payloadKey)
@@ -286,19 +308,14 @@ extension IncomingSharedDraftHandler {
         )
         return true
       } catch {
-        // The scene session retains any replaced editor. Keep the incoming
-        // payload too, so storage or lifecycle failure can be retried.
+        // Keep the incoming payload on storage or lifecycle failure so it can be retried.
         if pendingImport?.request.id == context.request.id { pendingImport = nil }
         logger.error("Unable to accept shared draft into the receiving scene")
         return false
       }
     }
-    if case .dropped = result, pendingImport?.request.id == context.request.id {
-      // This presentation attempt has ended. The retained payload can be
-      // retried by a later activation, which captures its new receiving scene.
-      pendingImport = nil
-    }
-    if let cleanupTask { await cleanupTask.value }
+    if case .dropped = result, pendingImport?.request.id == context.request.id { pendingImport = nil }
+    return (result, cleanupTask)
   }
 
   private static func handleAccountMismatch(
