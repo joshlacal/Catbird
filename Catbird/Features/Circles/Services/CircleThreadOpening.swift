@@ -27,6 +27,14 @@ enum CircleThreadOpening {
   /// is forgeable; a server cannot know this value.
   private static let processToken = UUID().uuidString
 
+  static func shouldOpen(circle: CircleSummary, pageCircle: CircleSummary) -> Bool {
+    circle.isEncrypted || pageCircle.isEncrypted || circle.uri.spaceType == CircleConfiguration.encryptedSpaceType
+  }
+
+  static func openingCircle(circle: CircleSummary, pageCircle: CircleSummary) -> CircleSummary {
+    circle.isEncrypted ? circle : pageCircle
+  }
+
   static func open(
     _ items: [AppBskyUnspeccedGetPostThreadV2.ThreadItem],
     circle: CircleSummary,
@@ -39,46 +47,58 @@ enum CircleThreadOpening {
             CirclePostOpener.circlePostRecord(node.post.record) != nil else { return nil }
       return node.post
     }
-    guard !encrypted.isEmpty else { return items }
+    guard !encrypted.isEmpty || circle.isEncrypted else { return items }
 
     var results: [ATProtocolURI: CircleOpenedItem] = [:]
-    if let opener {
+    if let opener, !encrypted.isEmpty {
       results = await opener.openBatch(encrypted.map { .threadNode($0, circle: circle) })
     }
     let handle = results.values.contains(where: \.isPendingKey) ? await ownerHandle() : nil
 
     return items.map { item in
-      guard case .appBskyUnspeccedDefsThreadItemPost(let node) = item.value,
-            CirclePostOpener.circlePostRecord(node.post.record) != nil else { return item }
-      let value: AppBskyUnspeccedGetPostThreadV2.ThreadItemValueUnion
-      switch results[node.post.uri] {
-      case .post(let feedViewPost, _)?:
-        value = .appBskyUnspeccedDefsThreadItemPost(AppBskyUnspeccedDefs.ThreadItemPost(
-          post: feedViewPost.post,
-          moreParents: node.moreParents,
-          moreReplies: node.moreReplies,
-          opThread: node.opThread,
-          opThreadPostIndex: node.opThreadPostIndex,
-          opThreadPostCount: node.opThreadPostCount,
-          hiddenByThreadgate: node.hiddenByThreadgate,
-          mutedByViewer: node.mutedByViewer
-        ))
-      case .pendingKey?:
-        value = placeholderValue(CircleThreadPlaceholder(state: .waitingForKey, ownerHandle: handle))
-      case .postedBeforeJoined?:
-        value = placeholderValue(CircleThreadPlaceholder(state: .postedBeforeJoined, ownerHandle: nil))
-      case .unavailable?:
-        value = placeholderValue(CircleThreadPlaceholder(state: .unavailable, ownerHandle: nil))
-      case .retryLater?:
-        // I3: transient (offline, directory); opened again on the next load.
-        value = placeholderValue(CircleThreadPlaceholder(state: .waiting, ownerHandle: nil))
-      case nil where opener == nil:
-        // I11: the MLS client is not up yet; this is not a verification failure.
-        value = placeholderValue(CircleThreadPlaceholder(state: .waiting, ownerHandle: nil))
-      case .unverifiable?, nil:
-        value = placeholderValue(CircleThreadPlaceholder(state: .unverifiable, ownerHandle: nil))
+      guard case .appBskyUnspeccedDefsThreadItemPost(let node) = item.value else { return item }
+      guard CirclePostOpener.circlePostRecord(node.post.record) != nil else {
+        guard circle.isEncrypted else { return item }
+        let placeholder = placeholderValue(CircleThreadPlaceholder(state: .unverifiable, ownerHandle: nil))
+        return AppBskyUnspeccedGetPostThreadV2.ThreadItem(uri: item.uri, depth: item.depth, value: placeholder)
       }
+      let value = openedValue(for: node, result: results[node.post.uri], hasOpener: opener != nil, ownerHandle: handle)
       return AppBskyUnspeccedGetPostThreadV2.ThreadItem(uri: item.uri, depth: item.depth, value: value)
+    }
+  }
+
+  private static func openedValue(
+    for node: AppBskyUnspeccedDefs.ThreadItemPost,
+    result: CircleOpenedItem?,
+    hasOpener: Bool,
+    ownerHandle: String?
+  ) -> AppBskyUnspeccedGetPostThreadV2.ThreadItemValueUnion {
+    switch result {
+    case .post(let feedViewPost, _)?:
+      return .appBskyUnspeccedDefsThreadItemPost(AppBskyUnspeccedDefs.ThreadItemPost(
+        post: feedViewPost.post,
+        moreParents: node.moreParents,
+        moreReplies: node.moreReplies,
+        opThread: node.opThread,
+        opThreadPostIndex: node.opThreadPostIndex,
+        opThreadPostCount: node.opThreadPostCount,
+        hiddenByThreadgate: node.hiddenByThreadgate,
+        mutedByViewer: node.mutedByViewer
+      ))
+    case .pendingKey?:
+      return placeholderValue(CircleThreadPlaceholder(state: .waitingForKey, ownerHandle: ownerHandle))
+    case .postedBeforeJoined?:
+      return placeholderValue(CircleThreadPlaceholder(state: .postedBeforeJoined, ownerHandle: nil))
+    case .unavailable?:
+      return placeholderValue(CircleThreadPlaceholder(state: .unavailable, ownerHandle: nil))
+    case .retryLater?:
+      // I3: transient (offline, directory); opened again on the next load.
+      return placeholderValue(CircleThreadPlaceholder(state: .waiting, ownerHandle: nil))
+    case nil where !hasOpener:
+      // I11: the MLS client is not up yet; this is not a verification failure.
+      return placeholderValue(CircleThreadPlaceholder(state: .waiting, ownerHandle: nil))
+    case .unverifiable?, nil:
+      return placeholderValue(CircleThreadPlaceholder(state: .unverifiable, ownerHandle: nil))
     }
   }
 

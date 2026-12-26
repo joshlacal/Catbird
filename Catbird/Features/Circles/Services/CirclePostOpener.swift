@@ -162,7 +162,7 @@ actor CirclePostOpener {
   func open(_ item: BlueCatbirdCircleDefs.FeedItem, circle: CircleSummary) async -> CircleOpenedItem {
     switch item.post {
     case .appBskyFeedDefsFeedViewPost(let post):
-      return .post(post, media: [])
+      return circle.isEncrypted ? .unverifiable(uri: post.post.uri) : .post(post, media: [])
     case .blueCatbirdCircleDefsEncryptedPostView(let view):
       return await open(
         envelope: Envelope(
@@ -177,10 +177,10 @@ actor CirclePostOpener {
   }
 
   /// A thread node: encrypted nodes are ordinary `PostView`s whose record is a
-  /// `blue.catbird.circle.post`; anything else passes through.
+  /// `blue.catbird.circle.post`; anything else passes through only for plaintext Circles.
   func open(postView: AppBskyFeedDefs.PostView, circle: CircleSummary) async -> CircleOpenedItem {
     guard let record = Self.circlePostRecord(postView.record) else {
-      return .post(AppBskyFeedDefs.FeedViewPost(post: postView), media: [])
+      return circle.isEncrypted ? .unverifiable(uri: postView.uri) : .post(.init(post: postView), media: [])
     }
     return await open(
       envelope: Envelope(
