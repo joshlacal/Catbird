@@ -76,6 +76,31 @@ struct ComposerLinkEditTests {
     return try #require(ComposerLinkEdit.apply(url: url, displayText: nil, selection: selection, to: text))
   }
 
+  @Test func linkLeavesOutTheSpacesAroundTheChosenWords() throws {
+    let text = NSAttributedString(string: "Saw a wren today")
+    let selection = ComposerLinkEdit.selection(requestedRange: NSRange(location: 3, length: 8), in: text)
+    #expect(selection.selectedText == "a wren")
+
+    let url = try #require(URL(string: "https://example.com"))
+    let result = try #require(ComposerLinkEdit.apply(url: url, displayText: nil, selection: selection, to: text))
+    #expect(result.attributedText.string == "Saw a wren today")
+    #expect(result.linkedRange == NSRange(location: 4, length: 6))
+  }
+
+  /// There are no words to link, so the link needs words of its own.
+  @Test(arguments: [" ", "\n", " \n "])
+  func chosenSpaceCountsAsACaret(_ space: String) throws {
+    let text = NSAttributedString(string: "Saw" + space + "today")
+    let selection = ComposerLinkEdit.selection(
+      requestedRange: NSRange(location: 3, length: space.utf16.count), in: text)
+    #expect(selection.selectedText.isEmpty)
+
+    let url = try #require(URL(string: "https://example.com"))
+    let result = try #require(ComposerLinkEdit.apply(url: url, displayText: nil, selection: selection, to: text))
+    #expect(result.attributedText.string == "Saw" + space + "example.com today")
+    #expect(result.linkedRange == NSRange(location: 3 + space.utf16.count, length: 11))
+  }
+
   @Test func staleSelectionIsRejected() {
     let original = NSAttributedString(string: "selected text")
     let selection = ComposerLinkEdit.selection(
