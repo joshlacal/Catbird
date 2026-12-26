@@ -170,22 +170,26 @@ extension View {
 /// corner radius on platforms that cannot resolve concentric geometry.
 struct ConcentricBannerClip: ViewModifier {
   var horizontalInset: CGFloat = 0
-  var minimumCornerRadius: CGFloat = 16
+  var minimumCornerRadius: CGFloat = Radius.lg.value
 
   @State private var resolvedTopRadius: CGFloat?
 
-  init(horizontalInset: CGFloat = 0, minimumCornerRadius: CGFloat = 16) {
+  init(horizontalInset: CGFloat = 0, minimumCornerRadius: CGFloat = Radius.lg.value) {
     self.horizontalInset = horizontalInset
     self.minimumCornerRadius = minimumCornerRadius
   }
 
-  private var cornerRadius: CGFloat {
-    max(resolvedTopRadius ?? 0, minimumCornerRadius)
+  private struct ResolvedCornerRadius {
+    let value: CGFloat
+  }
+
+  private var resolvedCornerRadius: ResolvedCornerRadius {
+    ResolvedCornerRadius(value: max(resolvedTopRadius ?? 0, minimumCornerRadius))
   }
 
   func body(content: Content) -> some View {
     content
-      .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+      .clipShape(RoundedRectangle(cornerRadius: resolvedCornerRadius.value, style: .continuous))
       .onGeometryChange(for: CGFloat.self) { proxy in
         #if compiler(>=6.4)
         if #available(anyAppleOS 27.0, *),

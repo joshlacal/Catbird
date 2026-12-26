@@ -125,7 +125,7 @@ struct NewskieBadge: View {
             Button {
                 showingDialog = true
             } label: {
-                CatbirdBadge(
+                ProfileMicroBadge(
                     Text("New", comment: "Short badge label shown beside the handle of a newly created account."),
                     systemImage: "leaf.fill",
                     tone: .success

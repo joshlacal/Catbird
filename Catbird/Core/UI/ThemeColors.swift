@@ -934,6 +934,29 @@ struct CatbirdThemeColors: Sendable, Equatable {
     entry.shadowColor
   }
 
+  /// Subtle top-to-bottom dark scrim over profile banners for navigation chrome legibility.
+  var bannerScrimGradient: LinearGradient {
+    LinearGradient(
+      colors: [
+        Color.black.opacity(0.32),
+        Color.black.opacity(0.12),
+        Color.clear
+      ],
+      startPoint: .top,
+      endPoint: .bottom
+    )
+  }
+
+  /// Quiet accent wash shown when a profile banner is missing or still loading.
+  var bannerFallbackTint: Color {
+    accentChrome.opacity(0.25)
+  }
+
+  /// High-contrast foreground color on `semantic(.danger)` surfaces (e.g. LIVE badge).
+  var onDanger: Color {
+    Color.white
+  }
+
   // MARK: - Resolvers
 
   static func resolve(

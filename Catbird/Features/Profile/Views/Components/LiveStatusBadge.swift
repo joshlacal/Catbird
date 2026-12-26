@@ -24,10 +24,8 @@ extension AppBskyActorDefs.StatusView {
 /// app's URL handling; without an embed the badge is non-interactive.
 struct LiveStatusBadge: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(\.catbirdTheme) private var theme
   let embedURL: URL?
-
-  @Environment(AppState.self) private var appState
-  @Environment(\.colorScheme) private var colorScheme
 
   init(embedURL: URL? = nil) {
     self.embedURL = embedURL
@@ -57,19 +55,19 @@ struct LiveStatusBadge: View {
         relativeTo: .caption2
       )
       .tracking(Typography.LetterSpacing.wide)
-      .foregroundStyle(.white)
-      .padding(.horizontal, 6)
-      .padding(.vertical, 2)
-      .background(Capsule().fill(Color.red))
+      .foregroundStyle(theme.onDanger)
+      .padding(.horizontal, Space.sm)
+      .padding(.vertical, Space.hairline)
+      .background(Radius.capsule.fill(theme.semantic(.danger)))
       .padding(Space.hairline)
-      .background(Capsule().fill(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme)))
-      .contentShape(Capsule())
+      .background(Radius.capsule.fill(theme.surface(.canvas)))
+      .contentShape(Radius.capsule)
   }
 }
 
 #if DEBUG
 #Preview("LiveStatusBadge") {
-  VStack(spacing: 12) {
+  VStack(spacing: Space.md) {
     LiveStatusBadge()
     LiveStatusBadge(embedURL: URL(string: "https://example.com/live"))
   }

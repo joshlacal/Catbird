@@ -98,9 +98,6 @@
     "Catbird/Core/UI/FAB.swift" : {
       "small_tap_target" : 1
     },
-    "Catbird/Core/UI/FlexibleHeaderGeometry.swift" : {
-      "raw_corner_radius" : 1
-    },
     "Catbird/Core/UI/LabelChipFlow.swift" : {
       "off_grid_spacing" : 2,
       "raw_color" : 2,
@@ -761,45 +758,17 @@
       "raw_spacing" : 5,
       "swiftlint.no_raw_corner_radius" : 2
     },
-    "Catbird/Features/Profile/Views/Components/LiveStatusBadge.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_color" : 2,
-      "raw_spacing" : 2
-    },
     "Catbird/Features/Profile/Views/FollowersView.swift" : {
       "deprecated_foreground_color" : 1
     },
     "Catbird/Features/Profile/Views/FollowingView.swift" : {
       "deprecated_foreground_color" : 1
     },
-    "Catbird/Features/Profile/Views/FollowsBadgeView.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_color" : 1,
-      "raw_corner_radius" : 1,
-      "raw_spacing" : 1,
-      "swiftlint.no_raw_corner_radius" : 1
-    },
     "Catbird/Features/Profile/Views/KnownFollowersView.swift" : {
       "deprecated_foreground_color" : 1
     },
-    "Catbird/Features/Profile/Views/Unified/ProfileBannerHeader.swift" : {
-      "raw_color" : 6
-    },
-    "Catbird/Features/Profile/Views/Unified/ProfileHeader.swift" : {
-      "deprecated_foreground_color" : 2,
-      "off_grid_spacing" : 4,
-      "raw_color" : 7,
-      "raw_spacing" : 14
-    },
     "Catbird/Features/Profile/Views/Unified/ProfileImageViewerView.swift" : {
       "raw_color" : 2
-    },
-    "Catbird/Features/Profile/Views/Unified/UnifiedProfileContentView.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_color" : 1,
-      "raw_corner_radius" : 1,
-      "raw_spacing" : 25,
-      "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Profile/Views/Unified/UnifiedProfileView.swift" : {
       "raw_spacing" : 1
@@ -1054,23 +1023,23 @@
     }
   },
   "ruleTotals" : {
-    "deprecated_foreground_color" : 153,
-    "off_grid_spacing" : 99,
+    "deprecated_foreground_color" : 151,
+    "off_grid_spacing" : 92,
     "raw_animation" : 39,
-    "raw_color" : 535,
-    "raw_corner_radius" : 76,
+    "raw_color" : 518,
+    "raw_corner_radius" : 73,
     "raw_font" : 173,
-    "raw_spacing" : 806,
+    "raw_spacing" : 764,
     "raw_symbol_effect" : 4,
     "raw_transition" : 26,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 6,
-    "swiftlint.no_raw_corner_radius" : 61,
+    "swiftlint.no_raw_corner_radius" : 59,
     "swiftlint.no_raw_system_font_size" : 26,
     "swiftlint.no_raw_system_text_style_font" : 3,
     "swiftlint.no_raw_text_style_font" : 71,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 2080
+  "totalViolations" : 2007
 }

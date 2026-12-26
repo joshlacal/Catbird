@@ -73,9 +73,19 @@
           navigationPath: navigationPath,
           onEditProfile: { [weak self] in self?.presentEditProfile() },
           onRequestUnblock: { [weak self] in self?.presentUnblockConfirmation() },
-          onShowAllSuggestedFollows: { [weak self] in self?.presentAllSuggestedFollows() }
+          onShowAllSuggestedFollows: { [weak self] in self?.presentAllSuggestedFollows() },
+          onSelectPostsTab: { [weak self] in self?.selectPostsTabAndScrollToFeedHeader() }
         )
       )
+    }
+
+    func selectPostsTabAndScrollToFeedHeader() {
+      if self.viewModel.selectedProfileTab != .posts {
+        self.viewModel.selectedProfileTab = .posts
+        self.handleTabChange(.posts)
+        self.syncPostListFromViewModel()
+      }
+      self.postListController.scrollToPinnedHeader(animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
     private func makeTabListSlice(for builtViewModel: ProfileViewModel) -> ProfileTabListSlice {
@@ -242,6 +252,8 @@
       guard let target = label ?? self.inlineTitleLabel else { return }
       target.font = NavigationFontConfig.createTitleFont(fontManager: self.appState.fontManager)
       target.textColor = UIColor(self.shellEnvironment.catbirdTheme.text(.primary))
+      target.adjustsFontForContentSizeCategory = self.appState.fontManager.dynamicTypeEnabled
+      target.sizeToFit()
     }
 
     func updateInlineTitleView(animated: Bool) {
