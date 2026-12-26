@@ -1,0 +1,134 @@
+import Foundation
+import Observation
+import Petrel
+
+/// Posting one picture. The editor's cover stays up until `.posted`, so a
+/// failure loses no work.
+@MainActor
+@Observable
+final class CircleStoryPostingModel {
+  enum State: Equatable {
+    case idle
+    case posting
+    /// Waiting for `resolve(postWithoutThem:)`.
+    case confirming(CircleStoryExclusions)
+    case posted
+    case failed(String)
+  }
+
+  private(set) var state: State = .idle
+  private struct Unconfirmed {
+    let story: ATProtocolURI
+    let space: SpaceRef
+    let jpeg: Data
+  }
+
+  /// False when trying again could post the same picture twice.
+  private(set) var canRetry = true
+
+  @ObservationIgnored private let service: CircleStoryService
+  @ObservationIgnored private var decision: CheckedContinuation<Bool, Never>?
+  @ObservationIgnored private var task: Task<Void, Never>?
+  /// A write that may have landed. Settled before anything else is posted.
+  @ObservationIgnored private var unconfirmed: Unconfirmed?
+
+  init(service: CircleStoryService) {
+    self.service = service
+  }
+
+  var isBusy: Bool {
+    switch state {
+    case .posting, .confirming, .posted: true
+    case .idle, .failed: false
+    }
+  }
+
+  /// Ignored while a post is under way or done.
+  func post(jpeg: Data, width: Int, height: Int, to circle: CircleSummary) {
+    guard !isBusy else { return }
+    state = .posting
+    let ask: @Sendable (CircleStoryExclusions) async -> Bool = { [weak self] exclusions in
+      await self?.confirm(exclusions) ?? false
+    }
+    let remember: @Sendable (ATProtocolURI) async -> Void = { [weak self] story in
+      await self?.remember(story, in: circle.uri, jpeg: jpeg)
+    }
+    task = Task { [service] in
+      do {
+        if let earlier = unconfirmed {
+          guard let posted = try await service.settle(unconfirmed: earlier.story, in: earlier.space) else {
+            throw CircleStoryError.postUnconfirmed
+          }
+          unconfirmed = nil
+          if posted {
+            return jpeg == earlier.jpeg ? await finish() : await reportEarlierPosted()
+          }
+        }
+        let result = try await service.post(
+          jpeg: jpeg, width: width, height: height, to: circle, confirm: ask, unconfirmed: remember)
+        switch result {
+        case .posted:
+          await finish()
+        case .cancelled:
+          state = .idle
+        }
+      } catch is CancellationError {
+        state = .idle
+      } catch {
+        canRetry = error as? CircleStoryError != .postUnconfirmed
+        state = .failed(
+          CircleStoryError.message(for: error, action: String(localized: "post your story")))
+      }
+    }
+  }
+
+  /// Back to the editor, with the picture still there.
+  func dismissFailure() {
+    if case .failed = state { state = .idle }
+  }
+
+  func resolve(postWithoutThem: Bool) {
+    guard let decision else { return }
+    self.decision = nil
+    state = .posting
+    decision.resume(returning: postWithoutThem)
+  }
+
+  /// The editor was closed.
+  func cancel() {
+    resolve(postWithoutThem: false)
+    task?.cancel()
+  }
+
+  // periphery:ignore - for tests: returns once the current post has finished.
+  func settle() async {
+    await task?.value
+  }
+
+  private func finish() async {
+    state = .posted
+    _ = try? await service.refresh()
+  }
+
+  /// What landed is not the picture now in the editor, which was not sent.
+  private func reportEarlierPosted() async {
+    _ = try? await service.refresh()
+    canRetry = true
+    state = .failed(
+      String(
+        localized: "Your earlier picture was posted; this change was not.",
+        comment: "Shown when an edited story picture was not sent because the one before the edit had been posted."))
+  }
+
+  private func remember(_ story: ATProtocolURI, in space: SpaceRef, jpeg: Data) {
+    unconfirmed = Unconfirmed(story: story, space: space, jpeg: jpeg)
+  }
+
+  private func confirm(_ exclusions: CircleStoryExclusions) async -> Bool {
+    guard !Task.isCancelled else { return false }
+    return await withCheckedContinuation { continuation in
+      decision = continuation
+      state = .confirming(exclusions)
+    }
+  }
+}

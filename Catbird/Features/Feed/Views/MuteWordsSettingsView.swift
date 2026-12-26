@@ -253,7 +253,6 @@ struct MuteWordsSettingsView: View {
     } header: {
       if !muteWords.isEmpty {
         Text(hasSearchText ? "Search Results" : "Muted Words")
-          .appFont(AppTextRole.callout)
       }
     }
   }

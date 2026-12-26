@@ -26,7 +26,7 @@ struct PlatformAgeSafetyToolsView: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      SettingsForm {
         Section {
           TextField("Handle, profile link, or post link", text: $input)
             .autocorrectionDisabled()

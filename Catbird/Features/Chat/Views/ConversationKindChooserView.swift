@@ -8,7 +8,7 @@ struct ConversationKindChooserView: View {
   let onChangePerson: () -> Void
 
   var body: some View {
-    List {
+    SettingsList {
       Section {
         HStack(spacing: 12) {
           AsyncProfileImage(

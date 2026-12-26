@@ -314,6 +314,29 @@ extension BrandTokenParityTests {
   #endif
 
   #if os(iOS)
+    @Test(
+      "Controls that name no color are drawn in Catbird blue",
+      arguments: [UIUserInterfaceStyle.light, .dark], [UIAccessibilityContrast.normal, .high])
+    func defaultTintIsCatbirdBlue(style: UIUserInterfaceStyle, contrast: UIAccessibilityContrast) throws {
+      let traits = UITraitCollection {
+        $0.userInterfaceStyle = style
+        $0.accessibilityContrast = contrast
+      }
+      let theme = CatbirdThemeColors.resolve(
+        colorScheme: style == .dark ? .dark : .light,
+        darkThemeMode: .dim,
+        accent: .catbird,
+        isHighContrast: contrast == .high
+      )
+      // The default tint is mostly seen on text and symbols. The deeper accent that more contrast
+      // brings is for fills under white, and would be harder to read on a dark page.
+      let blue = (contrast == .high ? theme.accentTextSRGB : theme.accentChromeSRGB).hexString
+
+      let asset = try #require(UIColor(named: "AccentColor"))
+      #expect(Self.hexString(from: asset.resolvedColor(with: traits)) == blue, "The accent color of the app")
+      #expect(Self.hexString(from: UIView().tintColor.resolvedColor(with: traits)) == blue, "The tint of a new view")
+    }
+
   private static func resolvedHex(_ color: Color, traits: UITraitCollection) -> String {
     let resolved = UIColor(color).resolvedColor(with: traits)
     return hexString(from: resolved)

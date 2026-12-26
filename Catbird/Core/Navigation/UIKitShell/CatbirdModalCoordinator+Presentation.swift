@@ -191,7 +191,7 @@
       guard let rootView = self.makeExternalIntentView(intent) else { return }
       if let container = self.presentHostedSheet(
         rootView: rootView,
-        detents: [],
+        detents: [.medium(), .large()],
         onDismissed: { [weak self] container in self?.handleExternalIntentDismissed(container: container) }
       ) {
         self.activeExternalIntentController = container

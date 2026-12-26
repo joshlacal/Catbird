@@ -118,7 +118,7 @@ struct SendBlockedNotice: Equatable {
   static let pendingDeviceAccess = SendBlockedNotice(
     title: String(localized: "Waiting for secure access", comment: "Banner title when this device is waiting for another member to grant MLS access"),
     detail: String(localized: "Another member needs to add this device before it can load new messages. Keep Catbird open on a device that already has access.", comment: "Banner detail when this device is waiting for MLS access"),
-    iconName: "lock.clock",
+    iconName: "lock.badge.clock",
     showsProgress: true
   )
 

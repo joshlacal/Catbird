@@ -174,7 +174,7 @@ struct UnifiedReactionDetailsSheet<Source: UnifiedChatDataSource>: View {
 
   var body: some View {
     NavigationStack {
-      List {
+      SettingsList {
         if reactions.isEmpty {
           Text("No reactions")
             .appFont(AppTextRole.body)

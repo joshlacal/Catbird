@@ -25,27 +25,32 @@
     }
   }
 
-  /// A symbol over a short name.
+  /// A symbol over a short name. Four of these share a row, so at accessibility sizes a long name
+  /// shrinks until it fits instead of being cut off, and holding one down shows it large.
   private struct StoryToolLabel: View {
     let systemImage: String
     let title: LocalizedStringKey
     var isSelected = false
 
     @Environment(\.catbirdTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
       VStack(spacing: Space.xs) {
         Image(systemName: systemImage)
           .catbirdSymbol(.toolbar)
-          .frame(height: Space.xxl)
+          .frame(minHeight: Space.xxl)
         Text(title)
           .appFont(AppTextRole.caption)
           .lineLimit(1)
-          .minimumScaleFactor(0.7)
+          .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 0.3 : 0.7)
       }
       .foregroundStyle(isSelected ? theme.accentText : theme.text(.primary))
       .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget)
       .contentShape(Rectangle())
+      .accessibilityShowsLargeContentViewer {
+        Label(title, systemImage: systemImage)
+      }
     }
   }
 

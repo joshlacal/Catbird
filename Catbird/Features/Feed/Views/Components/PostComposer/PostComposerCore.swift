@@ -56,7 +56,6 @@ extension PostComposerViewModel {
         mediaSourceTracker.removeAll()
         outlineTags.removeAll()
         activeLinkFacets.removeAll()
-        manualLinkFacets.removeAll()
 
         // Reset thread mode state
         threadEntries = [ThreadEntry()]
@@ -97,7 +96,6 @@ extension PostComposerViewModel {
         urlsKeptForEmbed = []
         outlineTags = []
         activeLinkFacets = []
-        manualLinkFacets = []
         richAttributedText = NSAttributedString()
         quotedPost = nil
 
@@ -299,23 +297,7 @@ extension PostComposerViewModel {
             postText = postText.replacingOccurrences(of: "  ", with: " ")
             postText = postText.trimmingCharacters(in: .whitespacesAndNewlines)
             isUpdatingText = false
-
-            // CRITICAL FIX: Clear manual link facets that reference the removed URL
-            // This prevents stale facets with invalid byte ranges from persisting
-            activeLinkFacets.removeAll { $0.url.absoluteString == url }
-            manualLinkFacets.removeAll { facet in
-                facet.features.contains { feature in
-                    if case .appBskyRichtextFacetLink(let link) = feature {
-                        return link.uri.uriString() == url
-                    }
-                    return false
-                }
-            }
-            if threadEntries.indices.contains(currentThreadIndex) {
-                threadEntries[currentThreadIndex].linkFacets = activeLinkFacets
-            }
             syncAttributedTextFromPlainText()
-            logger.debug("Cleared manual link facets for removed URL: \(url)")
 
             // Update content to regenerate facets without this URL
             updatePostContent()
@@ -402,7 +384,6 @@ extension PostComposerViewModel {
             outlineTags = firstEntry.outlineTags.isEmpty ? firstEntry.hashtags : firstEntry.outlineTags
             selectedLanguages = firstEntry.selectedLanguages
             activeLinkFacets = firstEntry.linkFacets
-            manualLinkFacets = RichTextFacetUtils.createFacets(from: activeLinkFacets, in: postText)
             quotedPost = firstEntry.quotedPost
 
             // Preserve font and inline link attributes when exiting thread mode
@@ -1353,7 +1334,6 @@ extension PostComposerViewModel {
         outlineTags = entry.outlineTags.isEmpty ? entry.hashtags : entry.outlineTags
         selectedLanguages = entry.selectedLanguages
         activeLinkFacets = entry.linkFacets
-        manualLinkFacets = RichTextFacetUtils.createFacets(from: activeLinkFacets, in: postText)
         quotedPost = entry.quotedPost
 
         // Sync attributed text with proper font and inline link attributes
@@ -1713,7 +1693,7 @@ extension PostComposerViewModel {
     ) async -> [AppBskyRichtextFacet] {
         // Use the same PostParser logic that's used for real-time parsing to ensure consistency
         logger.debug("PostComposer: processFacets called with text length=\(text.count)")
-        let (_, _, facets, _, _) = PostParser.parsePostContent(text, resolvedProfiles: resolvedProfiles, detectLanguage: false)
+    let (facets, _) = PostParser.parsePostContent(text, addedLinks: linkFacets, resolvedProfiles: resolvedProfiles)
 
         // Try to resolve any unresolved mentions for posting
         var enhancedFacets = facets
@@ -1722,7 +1702,8 @@ extension PostComposerViewModel {
         if !unresolvedMentions.isEmpty {
             logger.debug("PostComposer: Found \(unresolvedMentions.count) unresolved mentions, attempting to resolve")
             let resolvedMentionFacets = await resolveAndCreateMentionFacets(for: unresolvedMentions, in: text)
-            enhancedFacets.append(contentsOf: resolvedMentionFacets)
+      enhancedFacets.append(
+        contentsOf: resolvedMentionFacets.filter { mention in !linkFacets.contains { $0.covers(mention) } })
         }
 
         // Merge in manual inline link facets (from UIKit editor)

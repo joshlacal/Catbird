@@ -77,6 +77,7 @@ struct AccountSwitcherView: View {
   @Environment(AppStateManager.self) private var appStateManager
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.dismiss) private var dismiss
 
   // MARK: - Presentation
@@ -425,6 +426,7 @@ struct AccountSwitcherView: View {
                 signOutActiveAccount()
               } label: {
                 Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                  .foregroundStyle(theme.semantic(.danger))
               }
               .disabled(isInteractionLocked)
               .accessibilityIdentifier("accountSwitcher.signOut")

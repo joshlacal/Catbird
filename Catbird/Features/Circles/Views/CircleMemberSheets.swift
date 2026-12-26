@@ -40,7 +40,7 @@ struct CircleConfirmMembersSheet: View {
         Section {
           VStack(alignment: .leading, spacing: Space.sm) {
             Text(CircleMemberListCopy.confirmTitle(circle: circleName))
-              .appFont(AppTextRole.title3.weight(.semibold))
+              .appFont(AppTextRole.prominentHeading)
               .foregroundStyle(theme.text(.primary))
               .accessibilityAddTraits(.isHeader)
             Text(CircleMemberListCopy.confirmExplanation(roster.needsConfirmation ?? .noList))

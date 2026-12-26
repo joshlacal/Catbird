@@ -100,6 +100,8 @@
       }
     }
 
+    var hostedToolbarItem: UINavigationItem? { self.hostedContentController?.navigationItem }
+
     func configureShellNavigationItem(_ navigationItem: UINavigationItem) {
       navigationItem.title = String(
         localized: "Starter Pack",

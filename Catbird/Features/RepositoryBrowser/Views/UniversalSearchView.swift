@@ -108,7 +108,7 @@ struct RepositoryUniversalSearchView: View {
                         SearchTipRow(icon: "person.2", tip: "Find connections", example: "did:plc:")
                         SearchTipRow(icon: "photo", tip: "Media alt text", example: "sunset")
                         SearchTipRow(icon: "calendar", tip: "Date ranges", example: "2024-01-01")
-                        SearchTipRow(icon: "hashtag", tip: "Record keys", example: "3k")
+            SearchTipRow(icon: "number", tip: "Record keys", example: "3k")
                     }
                 }
                 

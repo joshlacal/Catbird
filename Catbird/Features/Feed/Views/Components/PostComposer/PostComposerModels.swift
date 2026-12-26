@@ -512,7 +512,7 @@ struct CodableThreadEntry: Codable, Hashable {
     entry.hashtags = restoredTags
     entry.outlineTags = restoredTags
     entry.selectedLanguages = selectedLanguages ?? []
-    entry.linkFacets = linkFacets ?? []
+    entry.linkFacets = (linkFacets ?? []).filter { !$0.repeatsItsWords }
     entry.draftQuotedPostURI = quotedPostURI
     entry.draftQuotedPostCID = quotedPostCID
     return entry

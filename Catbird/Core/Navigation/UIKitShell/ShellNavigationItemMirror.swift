@@ -20,9 +20,18 @@
   /// `shellNavigationItem`, and UIKit can rewrite that child's own item afterwards (a search
   /// controller moves to the item that shows it). Those children get the one-time copy only,
   /// with `tracksChanges` false, so later writes to their own item cannot undo that setup.
+  ///
+  /// Such a child may embed a SwiftUI page of its own. A second mirror then follows that page's
+  /// item, `trailingItems` only: the child sets the title and controls, SwiftUI the buttons.
   @MainActor
   final class ShellNavigationItemMirror {
+    enum Content {
+      case everything
+      case trailingItems
+    }
+
     private let source: UINavigationItem
+    private let content: Content
     private weak var target: UINavigationItem?
     private var observations: [NSKeyValueObservation] = []
 
@@ -36,23 +45,32 @@
     private var mirroredSearchController: UISearchController?
     private var mirroredTitleMenu = false
 
-    init(source: UINavigationItem, target: UINavigationItem, tracksChanges: Bool) {
+    init(
+      source: UINavigationItem,
+      target: UINavigationItem,
+      tracksChanges: Bool,
+      content: Content = .everything
+    ) {
       self.source = source
       self.target = target
+      self.content = content
       self.sync()
       guard tracksChanges else { return }
       self.observations = [
+        self.observeChanges(of: \.rightBarButtonItems),
+        self.observeChanges(of: \.trailingItemGroups)
+      ]
+      guard content == .everything else { return }
+      self.observations += [
         self.observeChanges(of: \.title),
         self.observeChanges(of: \.titleView),
         self.observeChanges(of: \.titleMenuProvider),
         self.observeChanges(of: \.leftBarButtonItems),
-        self.observeChanges(of: \.rightBarButtonItems),
         self.observeChanges(of: \.searchController),
         self.observeChanges(of: \.largeTitleDisplayMode),
         self.observeChanges(of: \.style),
         self.observeChanges(of: \.leadingItemGroups),
-        self.observeChanges(of: \.centerItemGroups),
-        self.observeChanges(of: \.trailingItemGroups)
+        self.observeChanges(of: \.centerItemGroups)
       ]
     }
 
@@ -80,22 +98,12 @@
     private func sync() {
       guard let target = self.target else { return }
       let source = self.source
+      self.syncTrailingItems(from: source, to: target)
+      guard self.content == .everything else { return }
       self.syncTitle(from: source, to: target)
       self.syncTitleView(from: source, to: target)
       self.syncTitleMenu(from: source, to: target)
-      self.mirroredLeftItems = Self.syncItems(
-        source.leftBarButtonItems,
-        on: target,
-        at: \.leftBarButtonItems,
-        previouslyMirrored: self.mirroredLeftItems
-      )
-      self.mirroredRightItems = Self.syncItems(
-        source.rightBarButtonItems,
-        on: target,
-        at: \.rightBarButtonItems,
-        previouslyMirrored: self.mirroredRightItems
-      )
-      self.syncItemGroups(from: source, to: target)
+      self.syncLeadingAndCenterItems(from: source, to: target)
       self.syncSearch(from: source, to: target)
       self.syncPresentation(from: source, to: target)
     }
@@ -131,7 +139,28 @@
     }
 
     /// SwiftUI places `.toolbar` items in item groups rather than in the bar button item arrays.
-    private func syncItemGroups(from source: UINavigationItem, to target: UINavigationItem) {
+    private func syncTrailingItems(from source: UINavigationItem, to target: UINavigationItem) {
+      self.mirroredRightItems = Self.syncItems(
+        source.rightBarButtonItems,
+        on: target,
+        at: \.rightBarButtonItems,
+        previouslyMirrored: self.mirroredRightItems
+      )
+      self.mirroredTrailingGroups = Self.syncGroups(
+        source.trailingItemGroups,
+        on: target,
+        at: \.trailingItemGroups,
+        previouslyMirrored: self.mirroredTrailingGroups
+      )
+    }
+
+    private func syncLeadingAndCenterItems(from source: UINavigationItem, to target: UINavigationItem) {
+      self.mirroredLeftItems = Self.syncItems(
+        source.leftBarButtonItems,
+        on: target,
+        at: \.leftBarButtonItems,
+        previouslyMirrored: self.mirroredLeftItems
+      )
       self.mirroredLeadingGroups = Self.syncGroups(
         source.leadingItemGroups,
         on: target,
@@ -143,12 +172,6 @@
         on: target,
         at: \.centerItemGroups,
         previouslyMirrored: self.mirroredCenterGroups
-      )
-      self.mirroredTrailingGroups = Self.syncGroups(
-        source.trailingItemGroups,
-        on: target,
-        at: \.trailingItemGroups,
-        previouslyMirrored: self.mirroredTrailingGroups
       )
     }
 

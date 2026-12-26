@@ -52,6 +52,7 @@ struct MLSConversationInfoSheet<Settings: View>: View {
         if let errorMessage {
           Section {
             CatbirdNotice(tone: .danger, message: Text(errorMessage))
+                .catbirdNoticeRow()
           }
         }
       }
@@ -226,7 +227,7 @@ struct MLSConversationInfoSheet<Settings: View>: View {
           Label {
             Text("Start Group with \(Self.name(of: peer))…", comment: "Starts an encrypted group with the other person. %@ is their name.")
           } icon: {
-            Image(systemName: "person.3.fill")
+              Image(systemName: "person.2.fill")
           }
         }
         .accessibilityIdentifier("chatInfo.startGroupWithPeer")
@@ -239,6 +240,7 @@ struct MLSConversationInfoSheet<Settings: View>: View {
         } icon: {
           Image(systemName: "rectangle.portrait.and.arrow.right")
         }
+          .foregroundStyle(theme.semantic(.danger))
       }
       .accessibilityIdentifier("chatInfo.leave")
     }

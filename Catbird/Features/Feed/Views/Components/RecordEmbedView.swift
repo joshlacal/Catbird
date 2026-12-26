@@ -15,6 +15,7 @@ struct RecordEmbedView: View {
     @Environment(\.moderationPolicy) private var moderationPolicy
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.embedCornerRadius) private var embedCornerRadius
+  @Environment(\.catbirdTheme) private var theme
     // When true, render full post styling for quoted posts (used in thread main post view)
     var useFullPostStyle: Bool = false
 
@@ -145,9 +146,8 @@ struct RecordEmbedView: View {
             .buttonStyle(.plain)
             .modifier(ReadOnlyPostMediaModifier())
         case .appBskyGraphDefsStarterPackViewBasic(let starterPack):
-                StarterPackCardView(starterPack: starterPack, path: $path)
-                    .modifier(ReadOnlyPostMediaModifier())
-                    .padding(.vertical, 4)
+      StarterPackCardView(starterPack: starterPack, path: $path)
+        .modifier(ReadOnlyPostMediaModifier())
         case .unexpected:
             unsupportedView
         }
@@ -609,17 +609,25 @@ struct RecordEmbedView: View {
             }
         }
     }
-    private var notFoundView: some View {
-        HStack {
-            Image(systemName: "trash")
-            Text("Deleted post")
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .feedEmbedCardStyle()
-        // Use fixed sizing to prevent layout jumps
-        .fixedSize(horizontal: false, vertical: true)
+  private var notFoundView: some View {
+    placeholder("Deleted post", systemImage: "trash")
+  }
+
+  /// Stands in for something the post shares that can't be shown, and says why.
+  private func placeholder(_ message: LocalizedStringKey, systemImage: String) -> some View {
+    HStack(spacing: Space.sm) {
+      Image(systemName: systemImage)
+        .accessibilityHidden(true)
+      Text(message)
     }
+    .appFont(AppTextRole.subheadline)
+    .foregroundStyle(theme.text(.secondary))
+    .padding(Space.md)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .feedEmbedCardStyle()
+    // Use fixed sizing to prevent layout jumps
+    .fixedSize(horizontal: false, vertical: true)
+  }
 
     @ViewBuilder
     private func blockedView(_ blocked: AppBskyEmbedRecord.ViewBlocked) -> some View {
@@ -632,93 +640,38 @@ struct RecordEmbedView: View {
         )
     }
 
-    @ViewBuilder
-    private func detachedView(_ detached: AppBskyEmbedRecord.ViewDetached) -> some View {
-        HStack {
-            Image(systemName: "eye.slash")
-            Text("Removed by author")
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .feedEmbedCardStyle()
-        // Use fixed sizing to prevent layout jumps
-        .fixedSize(horizontal: false, vertical: true)
-    }
+  private func detachedView(_ detached: AppBskyEmbedRecord.ViewDetached) -> some View {
+    placeholder("Removed by author", systemImage: "eye.slash")
+  }
 
-    @ViewBuilder
-    private func generatorView(_ generator: AppBskyFeedDefs.GeneratorView) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: "newspaper")
-                    .foregroundColor(Color.accentColor)
-                Text("Feed: \(generator.displayName)")
-                    .appFont(AppTextRole.subheadline.weight(.medium))
-                Spacer()
-            }
+  private func generatorView(_ generator: AppBskyFeedDefs.GeneratorView) -> some View {
+    CollectionEmbedCard(item: .feed(generator))
+      .catbirdAccessibleCardButton(
+        hint: CatbirdAccessibilityCopy.openFeedHint,
+        isEnabled: !isReadOnlyPreview
+      ) {
+        appState.feedGeneratorInfoCache.store(generator)
+        path.append(NavigationDestination.feed(generator.uri))
+      }
+      // Use fixed sizing to prevent layout jumps
+      .fixedSize(horizontal: false, vertical: true)
+  }
 
-            if let description = generator.description {
-                Text(description)
-                    .appFont(AppTextRole.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .feedEmbedCardStyle()
-    .catbirdAccessibleCardButton(
-      hint: CatbirdAccessibilityCopy.openFeedHint,
-      isEnabled: !isReadOnlyPreview
-    ) {
-            appState.feedGeneratorInfoCache.store(generator)
-            path.append(NavigationDestination.feed(generator.uri))
-        }
-        // Use fixed sizing to prevent layout jumps
-        .fixedSize(horizontal: false, vertical: true)
-    }
+  private func listView(_ list: AppBskyGraphDefs.ListView) -> some View {
+    CollectionEmbedCard(item: .list(list))
+      .catbirdAccessibleCardButton(
+        hint: CatbirdAccessibilityCopy.openListHint,
+        isEnabled: !isReadOnlyPreview
+      ) {
+        path.append(NavigationDestination.list(list.uri))
+      }
+      // Use fixed sizing to prevent layout jumps
+      .fixedSize(horizontal: false, vertical: true)
+  }
 
-    @ViewBuilder
-    private func listView(_ list: AppBskyGraphDefs.ListView) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: "list.bullet")
-                    .foregroundColor(.green)
-                Text("List: \(list.name)")
-                    .appFont(AppTextRole.subheadline.weight(.medium))
-                Spacer()
-            }
-
-            if let description = list.description {
-                Text(description)
-                    .appFont(AppTextRole.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .feedEmbedCardStyle()
-    .catbirdAccessibleCardButton(
-      hint: CatbirdAccessibilityCopy.openListHint,
-      isEnabled: !isReadOnlyPreview
-    ) {
-            path.append(NavigationDestination.list(list.uri))
-        }
-        // Use fixed sizing to prevent layout jumps
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var unsupportedView: some View {
-        HStack {
-            Image(systemName: "questionmark.circle")
-            Text("This content can’t be shown")
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .feedEmbedCardStyle()
-        // Use fixed sizing to prevent layout jumps
-        .fixedSize(horizontal: false, vertical: true)
-    }
+  private var unsupportedView: some View {
+    placeholder("This content can’t be shown", systemImage: "questionmark.circle")
+  }
 }
 
 // MARK: - Embed Card Style

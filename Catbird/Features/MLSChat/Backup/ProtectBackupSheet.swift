@@ -186,6 +186,8 @@ struct ProtectBackupSheet: View {
           .foregroundStyle(catbirdTheme.text(.secondary))
           .fixedSize(horizontal: false, vertical: true)
 
+        CircleStoryDeviceChangeNotice()
+
         Button {
           startPasskeyEnrollment(allowingAdditional: false)
         } label: {

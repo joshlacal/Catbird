@@ -13,57 +13,46 @@ import Observation
 struct AudioVisualizerPreview: View {
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
-  @Environment(\.colorScheme) private var colorScheme
-  
+  @Environment(\.catbirdTheme) private var theme
+
   @State private var visualizerService = AudioVisualizerService()
   @State private var audioPlaybackService = AudioPlaybackService()
   @State private var generationTask: Task<Void, Never>?
   @State private var isGeneratingVideo = false
   @State private var generationError: String?
   @State private var showingErrorAlert = false
-  
+
   let audioURL: URL
   let audioDuration: TimeInterval
   let onVideoGenerated: (URL) -> Void
   let onCancel: () -> Void
-  
+
   // Waveform data
   @State private var waveformAnalyzer = AudioWaveformAnalyzer()
   @State private var waveformData: [WaveformPoint] = []
-  @State private var isLoadingWaveform = false
 
-  private var isPlaying: Bool { audioPlaybackService.isPlaying }
-  private var currentTime: TimeInterval { audioPlaybackService.progress }
-  
   var body: some View {
     NavigationStack {
-      ZStack {
-        Color.primaryBackground(themeManager: appState.themeManager, currentScheme: colorScheme)
-          .ignoresSafeArea()
-        
-        if isGeneratingVideo {
-          generatingVideoView
-        } else {
-          previewContentView
+      ScrollView {
+        VStack(spacing: Space.xxl) {
+          videoPreview
+          if isGeneratingVideo {
+            generationSection
+          } else {
+            controlsSection
+          }
         }
+        .padding(Space.screenMargin)
       }
+      .scrollBounceBehavior(.basedOnSize)
       .navigationTitle("Audio Visualizer")
-      .modifier(AudioVisualizerInlineTitleModifier())
+      .toolbarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel", systemImage: "xmark") {
             handleCancel()
           }
           .disabled(isGeneratingVideo)
-        }
-        
-        ToolbarItem(placement: .primaryAction) {
-          Button("Generate Video") {
-            generateVideo()
-          }
-          .disabled(isGeneratingVideo)
-          .foregroundColor(.accentColor)
-          .fontWeight(.semibold)
         }
       }
       .alert("Generation Error", isPresented: $showingErrorAlert) {
@@ -78,6 +67,9 @@ struct AudioVisualizerPreview: View {
       .task {
         await loadWaveformData()
       }
+      .task {
+        await visualizerService.loadAvatar(from: avatarAddress)
+      }
       .onDisappear {
         audioPlaybackService.stop()
         generationTask?.cancel()
@@ -85,291 +77,90 @@ struct AudioVisualizerPreview: View {
       }
     }
   }
-  
-  // MARK: - Preview Content
-  
-  private var previewContentView: some View {
-    VStack(spacing: 0) {
-      // Header with user info
-      headerSection
-      
-      // Main preview area
-      previewVisualizationSection
-      
-      Spacer()
-      
-      // Controls
-      controlsSection
-        .padding(.bottom, 40)
-    }
-    .padding(.horizontal, 20)
-  }
-  
-  private var headerSection: some View {
-    VStack(spacing: 16) {
-      HStack(spacing: 12) {
-        // User avatar
-        if let profile = appState.currentUserProfile,
-           let avatarURL = profile.avatar {
-          AsyncImage(url: URL(string: avatarURL.description)) { image in
-            image
-              .resizable()
-              .aspectRatio(contentMode: .fill)
-          } placeholder: {
-            Circle()
-              .fill(Color.systemGray5)
-          }
-          .frame(width: 60, height: 60)
-          .clipShape(Circle())
-          .overlay(
-            Circle()
-              .stroke(Color.white, lineWidth: 3)
-          )
-        } else {
-          Circle()
-            .fill(Color.systemGray5)
-            .frame(width: 60, height: 60)
-        }
-        
-        VStack(alignment: .leading, spacing: 4) {
-          Text("Preview")
-            .font(.headline)
-            .foregroundColor(.primary)
-          
-          if let profile = appState.currentUserProfile {
-            Text(verbatim: "@\(profile.handle.description)")
-              .font(.subheadline)
-              .foregroundColor(.secondary)
-          }
-          
-          Text("Duration: \(formatDuration(audioDuration))", comment: "Audio duration label in visualizer preview")
-            .font(.caption)
-            .foregroundColor(.secondary)
-        }
-        
-        Spacer()
-        
-        // Accent color preview
-        Circle()
-          .fill(Color.accentColor)
-          .frame(width: 20, height: 20)
-          .overlay(
-            Text("Theme")
-              .font(.caption2)
-              .foregroundColor(.white)
-              .opacity(0.8)
-          )
-      }
-      .padding(.top, 20)
-      
-      Divider()
-        .padding(.vertical, 8)
-    }
-  }
-  
-  private var previewVisualizationSection: some View {
-    VStack(spacing: 24) {
-      // Mock video preview frame (properly constrained and clipped)
-      ZStack {
-        // Background with accent color + border
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-          .fill(Color.accentColor)
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-          .stroke(Color.primary.opacity(0.1), lineWidth: 1)
 
-        // Content constrained to the same frame
-        VStack(spacing: 16) {
-          // Real waveform visualization
-          realWaveformPreview
+  // MARK: - View Sections
 
-          // Profile picture placeholder
-          if let profile = appState.currentUserProfile,
-             let avatarURL = profile.avatar {
-            AsyncImage(url: URL(string: avatarURL.description)) { image in
-              image
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-            } placeholder: {
-              Circle()
-                .fill(Color.white.opacity(0.3))
-            }
-            .frame(width: 80, height: 80)
-            .clipShape(Circle())
-            .overlay(
-              Circle()
-                .stroke(Color.white, lineWidth: 2)
-            )
-          } else {
-            Circle()
-              .fill(Color.white.opacity(0.3))
-              .frame(width: 80, height: 80)
-          }
-
-          // Mock timer and username
-          HStack {
-            Text(formatDuration(max(0, audioDuration - currentTime)))
-              .font(.title3)
-              .fontWeight(.semibold)
-              .foregroundColor(.white.opacity(0.9))
-
-            Spacer()
-
-            if let profile = appState.currentUserProfile {
-              Text(verbatim: "@\(profile.handle.description)")
-                .font(.title3)
-                .fontWeight(.medium)
-                .foregroundColor(.white.opacity(0.9))
-            }
-          }
-          .padding(.horizontal, 20)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
-      .frame(maxWidth: .infinity)
-      .aspectRatio(16/9, contentMode: .fit)
-      .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-      .shadow(color: Color.black.opacity(0.1), radius: 8, x: 0, y: 4)
-
-      // Playback progress
-      playbackProgressView
-    }
-    .padding(.vertical, 20)
-  }
-  
-  private var realWaveformPreview: some View {
-    HStack(alignment: .center, spacing: 2) {
-      if isLoadingWaveform {
-        // Show loading placeholder
-        ForEach(0..<40, id: \.self) { _ in
-          RoundedRectangle(cornerRadius: 1)
-            .fill(Color.white.opacity(0.3))
-            .frame(width: 3, height: 12)
-        }
-      } else if waveformData.isEmpty {
-        // Fallback visualization if waveform data failed to load
-        ForEach(0..<40, id: \.self) { index in
-          let baseHeight = sin(Double(index) * 0.3) * 15 + 20
-          RoundedRectangle(cornerRadius: 1)
-            .fill(Color.white.opacity(0.4))
-            .frame(width: 3, height: max(4, CGFloat(baseHeight)))
-        }
-      } else {
-        // Downsample to a fixed bar count to prevent overflow/perf spikes
-        let maxBars = 120
-        let step = max(1, waveformData.count / maxBars)
-        ForEach(Array(stride(from: 0, to: waveformData.count, by: step)), id: \.self) { i in
-          let waveformPoint = waveformData[i]
-          let progress = currentTime / max(0.1, audioDuration)
-          let barProgress = waveformPoint.timestamp / max(0.1, audioDuration)
-
-          // Scale amplitude to appropriate height
-          let baseHeight = CGFloat(waveformPoint.amplitude * 40 + 8) // Scale 0-1 to 8-48 pixels
-          let activity = barProgress <= progress ? 1.0 : 0.3
-
-          RoundedRectangle(cornerRadius: 1)
-            .fill(Color.white.opacity(0.8 * activity))
-            .frame(width: 3, height: max(4, baseHeight))
+  /// The frame of the video that belongs to the moment being played.
+  private var videoPreview: some View {
+    let video = visualizerService.getVideoSize(for: audioDuration)
+    let time = min(audioPlaybackService.progress, audioDuration)
+    let hasAvatar = visualizerService.profileImageCache != nil
+    return Canvas { context, size in
+      context.withCGContext { drawing in
+        drawing.scaleBy(x: size.width / video.width, y: size.height / video.height)
+        drawing.drawText {
+          visualizerService.renderMemoryEfficientFrameContent(
+            context: drawing, currentTime: time, duration: audioDuration, waveformPoints: waveformData,
+            username: username, accentColor: videoColor, videoSize: video)
         }
       }
     }
-    .animation(.easeInOut(duration: 0.3), value: currentTime)
+    .id(hasAvatar)
+    .aspectRatio(video.width / video.height, contentMode: .fit)
+    .catbirdClip(.lg)
+    .accessibilityElement()
+    .accessibilityLabel("Video preview")
   }
-  
-  private var playbackProgressView: some View {
-    VStack(spacing: 12) {
-      // Progress bar
-      ProgressView(
-        value: max(0, min(currentTime, audioDuration)), 
-        total: max(0.1, audioDuration)
-      )
-      .progressViewStyle(LinearProgressViewStyle(tint: Color.accentColor))
-      
-      // Time indicators
-      HStack {
-        Text(formatDuration(currentTime))
-          .font(.caption)
-          .foregroundColor(.secondary)
-        
-        Spacer()
-        
-        Text(formatDuration(audioDuration))
-          .font(.caption)
-          .foregroundColor(.secondary)
-      }
-    }
-  }
-  
+
   private var controlsSection: some View {
-    VStack(spacing: 20) {
-      // Play/Pause button
+    VStack(spacing: Space.md) {
       Button(action: togglePlayback) {
         Label(
-          isPlaying ? "Pause Preview" : "Play Preview",
-          systemImage: isPlaying ? "pause.fill" : "play.fill"
+          audioPlaybackService.isPlaying ? "Pause Preview" : "Play Preview",
+          systemImage: audioPlaybackService.isPlaying ? "pause.fill" : "play.fill"
         )
+        .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.catbird(.tonal, size: .lg))
+
+      Button(action: generateVideo) {
+        Text("Generate Video")
+          .frame(maxWidth: .infinity)
       }
       .buttonStyle(.catbird(.primary, size: .lg))
-      
-      // Settings info
-      VStack(spacing: 8) {
-        Text("Video Settings")
-          .font(.subheadline)
-          .fontWeight(.medium)
-          .foregroundColor(.primary)
-        
-        VStack(alignment: .leading, spacing: 4) {
-          Label("1920×1080 Full HD Quality", systemImage: "video")
-          Label("30 FPS Smooth Animation", systemImage: "timer")
-          Label("Your Theme Color", systemImage: "paintbrush")
-          Label("Profile Picture Overlay", systemImage: "person.crop.circle")
-        }
-        .font(.caption)
-        .foregroundColor(.secondary)
-        .labelStyle(.trailingIcon)
-      }
     }
   }
-  
-  // MARK: - Generating Video View
-  
-  private var generatingVideoView: some View {
-    VStack(spacing: 32) {
-      Spacer()
-      
-      // Progress indicator
-      VStack(spacing: 20) {
-        ProgressView(value: visualizerService.progress, total: 1.0)
-          .progressViewStyle(CircularProgressViewStyle(tint: Color.accentColor))
-          .scaleEffect(1.5)
-        
+
+  private var generationSection: some View {
+    VStack(spacing: Space.xl) {
+      VStack(spacing: Space.xs) {
         Text("Generating Video…")
-          .font(.title2)
-          .fontWeight(.medium)
-          .foregroundColor(.primary)
-        
+          .appFont(AppTextRole.prominentHeading)
+          .foregroundStyle(theme.text(.primary))
         Text(progressText)
-          .font(.subheadline)
-          .foregroundColor(.secondary)
-          .multilineTextAlignment(.center)
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(theme.text(.secondary))
       }
-      
-      Spacer()
-      
-      // Cancel button
+      .multilineTextAlignment(.center)
+
+      ProgressView(value: min(max(visualizerService.progress, 0), 1))
+        .tint(theme.accentChrome)
+
       Button("Cancel Generation") {
         handleCancel()
       }
-      .foregroundColor(.red)
+      .buttonStyle(.catbird(.quiet, size: .md))
     }
-    .padding(.horizontal, 40)
   }
-  
+
   // MARK: - Computed Properties
-  
+
+  private var username: String {
+    appState.currentUserProfile?.handle.description ?? "user"
+  }
+
+  private var avatarAddress: String? {
+    appState.currentUserProfile?.avatar?.description
+  }
+
+  /// The deep shade of the reader's accent, in every appearance: the wave, the time and the name are white.
+  private var videoColor: Color {
+    CatbirdThemeColors.resolve(colorScheme: .light, accent: appState.themeManager.currentAccentColor).accentText
+  }
+
   private var progressText: LocalizedStringResource {
     let progress = visualizerService.progress
-    
+
     switch progress {
     case 0..<0.2:
       return "Analyzing audio waveform…"
@@ -385,29 +176,18 @@ struct AudioVisualizerPreview: View {
       return "Almost done…"
     }
   }
-  
+
   // MARK: - Waveform Loading
   
   private func loadWaveformData() async {
-    guard !isLoadingWaveform else { return }
-    
-    isLoadingWaveform = true
-    
     do {
-      let audioData = try await waveformAnalyzer.analyzeAudioFile(at: audioURL)
-      await MainActor.run {
-        waveformData = audioData.waveformPoints
-        isLoadingWaveform = false
-      }
+      waveformData = try await waveformAnalyzer.analyzeAudioFile(at: audioURL).waveformPoints
     } catch {
+      // Without its data the video draws a moving wave, and so does its preview.
       logger.debug("Failed to analyze audio waveform: \(error)")
-      await MainActor.run {
-        isLoadingWaveform = false
-        // Keep waveformData empty, which will show a fallback visualization
-      }
     }
   }
-  
+
   // MARK: - Actions
   
   private func togglePlayback() {
@@ -454,19 +234,15 @@ struct AudioVisualizerPreview: View {
         generationTask = nil
       }
       do {
-        let username = appState.currentUserProfile?.handle.description ?? "user"
-        let avatarURL = appState.currentUserProfile?.avatar?.description
-        let profileImage: Image? = nil // Profile will be fetched via avatarURL
-        
         let videoURL = try await visualizerService.generateVisualizerVideo(
           audioURL: audioURL,
-          profileImage: profileImage,
+          profileImage: nil,
           username: username,
-          accentColor: Color.accentColor,
+          accentColor: videoColor,
           duration: audioDuration,
-          avatarURL: avatarURL
+          avatarURL: avatarAddress
         )
-        
+
         guard !Task.isCancelled else {
           isGeneratingVideo = false
           try? FileManager.default.removeItem(at: videoURL)
@@ -504,38 +280,23 @@ struct AudioVisualizerPreview: View {
     onCancel()
     dismiss()
   }
-  
-  private func formatDuration(_ duration: TimeInterval) -> String {
-    let safeSeconds = duration.isFinite ? max(0, Int(duration)) : 0
-    return Duration.seconds(safeSeconds).formatted(.time(pattern: .minuteSecond))
-  }
 }
 
-// MARK: - Platform Chrome
+// MARK: - Drawing
 
-private struct AudioVisualizerInlineTitleModifier: ViewModifier {
-  func body(content: Content) -> some View {
+extension CGContext {
+  /// Runs `draw` with this context as the one that text is drawn in.
+  fileprivate func drawText(_ draw: () -> Void) {
     #if os(iOS)
-    content.navigationBarTitleDisplayMode(.inline)
+      UIGraphicsPushContext(self)
+      defer { UIGraphicsPopContext() }
     #else
-    content
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(cgContext: self, flipped: true)
+      defer { NSGraphicsContext.restoreGraphicsState() }
     #endif
+    draw()
   }
-}
-
-// MARK: - Custom Label Style
-
-struct TrailingIconLabelStyle: LabelStyle {
-  func makeBody(configuration: Configuration) -> some View {
-    HStack {
-      configuration.title
-      configuration.icon
-    }
-  }
-}
-
-extension LabelStyle where Self == TrailingIconLabelStyle {
-  static var trailingIcon: TrailingIconLabelStyle { TrailingIconLabelStyle() }
 }
 
 // MARK: - Preview
@@ -549,7 +310,5 @@ extension LabelStyle where Self == TrailingIconLabelStyle {
       onCancel: {}
     )
 }
-
-// AudioVisualizerPreview requires audio URL; preview from PostComposerAudioRecordingView instead
 
 #endif

@@ -25,6 +25,9 @@ struct CircleDetailView: View {
   @State private var encryptedGroupPrefill: EncryptedGroupPrefill?
   @State private var pendingOverflowPrefill: EncryptedGroupPrefill?
   @State private var accessRecovery = CircleAccessRecoveryHelper()
+  @State private var storyRow: CircleStoryRowModel?
+  @State private var storyViewer: CircleStoryViewerRequest?
+  @State private var storyEditor: CircleStoryEditorRequest?
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
 
   init(circle: CircleSummary, path: Binding<CatbirdNavigationPath>) {
@@ -70,6 +73,17 @@ struct CircleDetailView: View {
 
         ToolbarItem(placement: .primaryAction) {
           Menu {
+            #if os(iOS)
+              if circle.owner.didString() == appState.userDID, circle.isEncrypted,
+                storyRow?.isSupported == true
+              {
+                Button {
+                  storyEditor = CircleStoryEditorRequest(circle: circle)
+                } label: {
+                  Label("New Story", systemImage: "plus.circle")
+                }
+              }
+            #endif
             if circle.owner.didString() == appState.userDID {
               Button {
                 Task { await prepareEncryptedGroupFromCircle() }
@@ -123,6 +137,12 @@ struct CircleDetailView: View {
           comment: "Alert when starting an encrypted group from a Circle with more than 99 members"
         )
       }
+    }
+    .circleStoryScreens(viewer: $storyViewer, editor: $storyEditor)
+    .task(id: appState.userDID) {
+      let row = CircleStoryRowModel(service: appState.circleStoryService)
+      storyRow = row
+      await row.load()
     }
     .task(id: appState.userDID) {
       let currentDID = appState.userDID
@@ -209,6 +229,7 @@ struct CircleDetailView: View {
     }
     .refreshable {
       await loadCircleFeed(model: model)
+      await storyRow?.load()
     }
   }
 
@@ -299,13 +320,7 @@ struct CircleDetailView: View {
   private var headerView: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       HStack(spacing: Space.md) {
-        Image(systemName: circle.isEncrypted ? "lock.circle.fill" : "person.2.circle.fill")
-          .appFont(size: 36)
-          .foregroundStyle(
-            circle.isEncrypted
-              ? catbirdTheme.semantic(.encryptionShield)
-              : catbirdTheme.accentChrome
-          )
+        headerIcon
 
         VStack(alignment: .leading, spacing: Space.xs) {
           HStack(spacing: Space.xs) {
@@ -323,6 +338,30 @@ struct CircleDetailView: View {
 
         Spacer()
       }
+    }
+  }
+
+  /// The story ring while this Circle has a running story.
+  @ViewBuilder
+  private var headerIcon: some View {
+    if let storyRow, let ring = storyRow.ring(for: circle.uri) {
+      Button {
+        storyViewer = CircleStoryViewerRequest(opening: ring, in: storyRow.rings)
+      } label: {
+        CircleStoryRingAvatar(ring: ring, size: AvatarSize.lg)
+          .contentShape(Circle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(ring.accessibilityLabel)
+      .accessibilityIdentifier("circles.story.headerRing")
+    } else {
+      Image(systemName: circle.isEncrypted ? "lock.circle.fill" : "person.2.circle.fill")
+        .appFont(size: 36)
+        .foregroundStyle(
+          circle.isEncrypted
+            ? catbirdTheme.semantic(.encryptionShield)
+            : catbirdTheme.accentChrome
+        )
     }
   }
 

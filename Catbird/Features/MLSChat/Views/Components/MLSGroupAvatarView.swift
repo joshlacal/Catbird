@@ -1,6 +1,5 @@
 import SwiftUI
 import ImageIO
-import NukeUI
 import CatbirdMLSCore
 
 /// Displays a group avatar for MLS group chats.
@@ -12,6 +11,7 @@ struct MLSGroupAvatarView: View {
   var groupAvatarData: Data? = nil
   var currentUserDID: String? = nil
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.catbirdTheme) private var theme
   @State private var decodedAvatar: PlatformImage?
 
   private struct AvatarDecodeKey: Equatable {
@@ -29,6 +29,9 @@ struct MLSGroupAvatarView: View {
   }
 
   private var bubbleSize: CGFloat { size * 0.42 }
+
+  /// The cluster is turned a little. Everything in it is turned back, so faces and letters stand upright.
+  private static let tilt = Angle.degrees(12)
 
   private var targetPixelSize: CGFloat {
     max(1, size * displayScale)
@@ -53,8 +56,9 @@ struct MLSGroupAvatarView: View {
       }
     }
     .frame(width: size, height: size)
+    .background(theme.surface(.card))
     .clipShape(Circle())
-    .overlay(Circle().stroke(Color.gray.opacity(0.1), lineWidth: 1))
+    .overlay(Circle().strokeBorder(theme.border(.subtle), lineWidth: 1))
     .task(id: AvatarDecodeKey(data: groupAvatarData, pixelSize: targetPixelSize)) {
       guard let avatarData = groupAvatarData, !avatarData.isEmpty else {
         decodedAvatar = nil
@@ -68,22 +72,8 @@ struct MLSGroupAvatarView: View {
 
   // MARK: - Single Avatar
 
-  @ViewBuilder
   private var singleAvatar: some View {
-    if let participant = filteredParticipants.first {
-      LazyImage(url: participant.avatarURL) { state in
-        if let image = state.image {
-          image
-            .resizable()
-            .scaledToFill()
-        } else {
-          placeholderCircle(for: participant)
-        }
-      }
-      .frame(width: size, height: size)
-    } else {
-      placeholderCircle(for: nil)
-    }
+    avatar(filteredParticipants.first, size: size)
   }
 
   // MARK: - Two Participant Diagonal
@@ -96,7 +86,7 @@ struct MLSGroupAvatarView: View {
       avatarBubble(filteredParticipants[1])
         .offset(x: -size * 0.16, y: size * 0.16)
     }
-    .rotationEffect(.degrees(12))
+    .rotationEffect(Self.tilt)
   }
 
   // MARK: - Three Participant Layout
@@ -111,7 +101,7 @@ struct MLSGroupAvatarView: View {
       avatarBubble(filteredParticipants[2])
         .offset(x: size * 0.18, y: size * 0.14)
     }
-    .rotationEffect(.degrees(12))
+    .rotationEffect(Self.tilt)
   }
 
   // MARK: - Diamond Layout
@@ -140,56 +130,40 @@ struct MLSGroupAvatarView: View {
           .offset(x: -size * 0.22, y: 0)
       }
     }
-    .rotationEffect(.degrees(12))
+    .rotationEffect(Self.tilt)
   }
 
   // MARK: - Avatar Bubble
 
-  @ViewBuilder
   private func avatarBubble(_ participant: MLSParticipantViewModel) -> some View {
-    LazyImage(url: participant.avatarURL) { state in
-      if let image = state.image {
-        image
-          .resizable()
-          .scaledToFill()
-      } else {
-        ZStack {
-          Circle().fill(Color.gray.opacity(0.2))
-          Text(initials(for: participant))
-            .font(.system(size: bubbleSize * 0.45))
-            .foregroundColor(.secondary)
-            .rotationEffect(.degrees(-12))
-        }
-      }
-    }
-    .frame(width: bubbleSize, height: bubbleSize)
-    .clipShape(Circle())
+    avatar(participant, size: bubbleSize)
+      .rotationEffect(-Self.tilt)
+      .background(theme.surface(.card), in: gap)
   }
+
+  private func avatar(_ participant: MLSParticipantViewModel?, size: CGFloat) -> some View {
+    CatbirdAvatar(
+      url: participant?.avatarURL,
+      displayName: participant?.displayName,
+      handle: participant?.handle,
+      size: size,
+      did: participant?.id
+    )
+  }
+
+  /// Sets a circle apart from the ones it overlaps.
+  private var gap: some Shape { Circle().inset(by: -bubbleSize * 0.08) }
 
   // MARK: - Overflow Bubble
 
-  @ViewBuilder
   private func overflowBubble(count: Int) -> some View {
-    ZStack {
-      Circle().fill(Color.gray.opacity(0.25))
-      Text(verbatim: "+\(count.formatted())")
-        .font(.system(size: bubbleSize * 0.4, weight: .semibold))
-        .foregroundColor(.secondary)
-        .rotationEffect(.degrees(-12))
-    }
-    .frame(width: bubbleSize, height: bubbleSize)
-  }
-
-  // MARK: - Placeholders
-
-  @ViewBuilder
-  private func placeholderCircle(for participant: MLSParticipantViewModel?) -> some View {
-    ZStack {
-      Circle().fill(Color.gray.opacity(0.2))
-      Text(initials(for: participant))
-        .font(.system(size: size * 0.4))
-        .foregroundColor(.secondary)
-    }
+    Text(verbatim: "+\(count.formatted())")
+      .appFont(fixedSize: bubbleSize * 0.4, weight: .semibold)
+      .foregroundStyle(theme.text(.primary))
+      .rotationEffect(-Self.tilt)
+      .frame(width: bubbleSize, height: bubbleSize)
+      .background(theme.border(.subtle), in: Circle())
+      .background(theme.surface(.card), in: gap)
   }
 
   // MARK: - Platform Image Helper
@@ -228,26 +202,6 @@ struct MLSGroupAvatarView: View {
     #elseif os(macOS)
     return NSImage(cgImage: cgImage, size: CGSize(width: cgImage.width, height: cgImage.height))
     #endif
-  }
-
-  // MARK: - Helpers
-
-  private func initials(for participant: MLSParticipantViewModel?) -> String {
-    guard let participant = participant else { return "?" }
-
-    if let displayName = participant.displayName, !displayName.isEmpty {
-      let components = displayName.split(separator: " ")
-      if components.count >= 2 {
-        let first = components[0].prefix(1)
-        let last = components[1].prefix(1)
-        return "\(first)\(last)".localizedUppercase
-      } else {
-        return String(displayName.prefix(2)).localizedUppercase
-      }
-    }
-
-    let handle = participant.handle.replacingOccurrences(of: "@", with: "")
-    return String(handle.prefix(2)).localizedUppercase
   }
 }
 

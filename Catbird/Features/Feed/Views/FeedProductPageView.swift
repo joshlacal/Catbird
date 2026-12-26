@@ -2,14 +2,13 @@ import OSLog
 import Petrel
 import SwiftUI
 
-/// App Store-style Product Page for an ATProto feed generator:
-/// Header (crisp icon, title, tappable creator, instant +Add & Open actions),
-/// horizontally scrollable Metadata Strip (Likes, Velocity, Creator, Category),
-/// Live posts in a two-column bento waterfall or vertical list,
-/// and full description.
+/// App Store-style Product Page for an ATProto feed generator: its picture, name and creator,
+/// what it is for, the Add, Open and Like actions, a strip of facts (likes, posting pace, topic),
+/// and live posts in a two-column bento waterfall or vertical list.
 struct FeedProductPageView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.catbirdTheme) private var theme
 
   let feed: AppBskyFeedDefs.GeneratorView
   let preview: FeedDiscoveryPreviewModel
@@ -44,9 +43,7 @@ struct FeedProductPageView: View {
     return URL(string: "https://bsky.app/profile/\(feed.creator.handle.description)/feed/\(rkey)")
   }
 
-  private var isPreviewForThisFeed: Bool {
-    preview.selectedFeedURI == feed.id
-  }
+  private var isPreviewForThisFeed: Bool { preview.selectedFeedURI == feed.id }
 
   private var velocityEstimate: FeedVelocityEstimate? {
     guard isPreviewForThisFeed else { return nil }
@@ -60,27 +57,34 @@ struct FeedProductPageView: View {
     }
   }
 
+  /// Still waiting for the posts the pace is worked out from.
+  private var isMeasuringPace: Bool {
+    guard isPreviewForThisFeed else { return true }
+    switch preview.state {
+    case .idle, .loading: return true
+    case .loaded, .empty, .filtered, .failed: return false
+    }
+  }
+
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 18) {
+      VStack(alignment: .leading, spacing: Space.xl) {
         headerSection
-          .padding(.horizontal, 16)
-          .padding(.top, 12)
+          .padding(.horizontal, Space.screenMargin)
+          .padding(.top, Space.md)
 
-        FeedProductMetadataStrip(
-          feed: feed,
-          displayedLikeCount: displayedLikeCount,
+        FeedProductFacts(
+          likeCount: displayedLikeCount,
           liked: liked,
-          velocityEstimate: velocityEstimate,
+          pace: velocityEstimate,
+          isMeasuringPace: isMeasuringPace,
           category: category
         )
+        .padding(.horizontal, Space.screenMargin)
 
         livePreviewSection
-
-        aboutSection
-          .padding(.horizontal, 16)
       }
-      .padding(.bottom, 32)
+      .padding(.bottom, Space.x3l)
       .catbirdMeasure(.wide)
     }
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
@@ -111,33 +115,20 @@ struct FeedProductPageView: View {
   }
 
   private var headerSection: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      HStack(alignment: .top, spacing: 14) {
-        StorefrontFeedIcon(feed: feed, size: 60)
-        VStack(alignment: .leading, spacing: Space.xs) {
+    VStack(alignment: .leading, spacing: Space.lg) {
+      HStack(alignment: .center, spacing: Space.lg) {
+        FeedArtwork(feed: feed, size: AvatarSize.xl)
+        VStack(alignment: .leading, spacing: 0) {
           Text(feed.displayName)
-            .appFont(AppTextRole.title3)
-            .fontWeight(.bold)
-            .foregroundStyle(.primary)
+            .appFont(AppTextRole.prominentHeading)
+            .foregroundStyle(theme.text(.primary))
             .fixedSize(horizontal: false, vertical: true)
-          NavigationLink(value: NavigationDestination.profile(feed.creator.did.didString())) {
-            HStack(spacing: Space.xs) {
-              Text(verbatim: "@\(feed.creator.handle.description)")
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(Color.accentColor)
-                .lineLimit(1)
-              Image(systemName: "chevron.forward")
-                .appFont(AppTextRole.caption2)
-                .fontWeight(.semibold)
-                .foregroundStyle(Color.accentColor.opacity(0.75))
-            }
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel("View creator @\(feed.creator.handle.description)")
-          .accessibilityIdentifier("feed.product.creatorLink")
+            .accessibilityAddTraits(.isHeader)
+          creatorLink
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }
+      descriptionText
       let actionLayout = dynamicTypeSize.isAccessibilitySize
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.sm))
         : AnyLayout(HStackLayout(alignment: .center, spacing: Space.sm))
@@ -165,12 +156,48 @@ struct FeedProductPageView: View {
     }
   }
 
+  private var creatorLink: some View {
+    NavigationLink(value: NavigationDestination.profile(feed.creator.did.didString())) {
+      Label {
+        Text(verbatim: "@\(feed.creator.handle.description)")
+          .lineLimit(1)
+      } icon: {
+        Image(systemName: "chevron.forward")
+      }
+      .labelStyle(DisclosureLinkLabelStyle())
+      .appFont(AppTextRole.subheadline)
+      .foregroundStyle(theme.accentText)
+      .frame(minHeight: ControlHeight.minHitTarget)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("View creator @\(feed.creator.handle.description)")
+    .accessibilityIdentifier("feed.product.creatorLink")
+  }
+
+  @ViewBuilder
+  private var descriptionText: some View {
+    if let description = feed.description?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !description.isEmpty
+    {
+      Text(description)
+        .appFont(AppTextRole.body)
+        .foregroundStyle(theme.text(.primary))
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+        .catbirdMeasure(.prose, alignment: .leading)
+    } else {
+      Text("This feed has no description.")
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(theme.text(.secondary))
+    }
+  }
+
   private var livePreviewSection: some View {
     VStack(alignment: .leading, spacing: Space.md) {
       HStack(alignment: .center, spacing: Space.sm) {
         Text("Live Preview")
-          .appFont(AppTextRole.title3)
-          .fontWeight(.bold)
+          .appFont(AppTextRole.sectionHeading)
           .accessibilityAddTraits(.isHeader)
 
         Spacer()
@@ -221,17 +248,17 @@ extension FeedProductPageView {
           systemImage: "text.bubble",
           description: Text("Try another feed or check back later.")
         )
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Space.screenMargin)
       case .filtered:
         ContentUnavailableView(
           "No posts to preview",
           systemImage: "eye.slash",
           description: Text("Your moderation and content settings hide the available posts.")
         )
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Space.screenMargin)
       case .failed(let message):
         ErrorStateView(message: message, style: .compact, retryAction: { retryGeneration += 1 })
-          .padding(.horizontal, 16)
+          .padding(.horizontal, Space.screenMargin)
       case .loaded:
         switch previewStyle {
         case .grid:
@@ -245,8 +272,8 @@ extension FeedProductPageView {
                   path: CatbirdNavigationPath.bridging(to: $path),
                   isReadOnly: true
                 )
-                  .padding(.horizontal, 8)
-                Divider()
+                .padding(.horizontal, Space.sm)
+                CatbirdHairline()
               }
             }
           }
@@ -256,11 +283,7 @@ extension FeedProductPageView {
   }
 
   private var loadingPreviewPlaceholder: some View {
-    HStack {
-      Spacer()
-      ProgressView("Loading live posts…").padding(.vertical, 36)
-      Spacer()
-    }
+    ProgressView("Loading live posts…").padding(.vertical, Space.x4l).frame(maxWidth: .infinity)
   }
 
   /// Two-column masonry (same packing as the GIF picker) so every tile is fully visible and
@@ -274,29 +297,6 @@ extension FeedProductPageView {
       }
     }
     .padding(.horizontal, Space.lg)
-  }
-
-  private var aboutSection: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text("About This Feed")
-        .appFont(AppTextRole.headline)
-        .fontWeight(.bold)
-        .accessibilityAddTraits(.isHeader)
-      if let description = feed.description?.trimmingCharacters(in: .whitespacesAndNewlines),
-         !description.isEmpty {
-        Text(description)
-          .appFont(AppTextRole.body)
-          .foregroundStyle(.secondary)
-          .textSelection(.enabled)
-          .fixedSize(horizontal: false, vertical: true)
-          .catbirdMeasure(.prose, alignment: .leading)
-      } else {
-        Text("This feed has no description.")
-          .appFont(AppTextRole.subheadline)
-          .foregroundStyle(.secondary)
-      }
-    }
-    .padding(.top, 4)
   }
 
   private var moreMenu: some View {

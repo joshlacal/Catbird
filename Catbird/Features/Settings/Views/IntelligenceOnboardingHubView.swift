@@ -6,7 +6,6 @@ import SwiftUI
 struct IntelligenceOnboardingHubView: View {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
-  @Environment(\.catbirdTheme) private var theme
 
   var initialFocus: SettingsControlID?
 
@@ -23,20 +22,10 @@ struct IntelligenceOnboardingHubView: View {
 
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus, isReady: interestsLoaded || interestsLoadError != nil) {
-      SettingsScopeSection()
-
-      Section {
-        VStack(alignment: .leading, spacing: Space.sm) {
-          Label("Find Communities", systemImage: "sparkles")
-            .appFont(AppTextRole.headline.weight(.semibold))
-            .foregroundStyle(theme.text(.primary))
-          Text("Browse topics and groups of people on Bluesky, preview their posts, and choose feeds and accounts to follow.")
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(theme.text(.secondary))
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.vertical, Space.xs)
-      }
+      SettingsScopeSection(
+        explanation:
+          "Browse topics and groups of people on Bluesky, preview their posts, and choose feeds and accounts to follow."
+      )
 
       if let interestsLoadError {
         Section {
@@ -48,6 +37,7 @@ struct IntelligenceOnboardingHubView: View {
           ) {
             Task { await loadInterests() }
           }
+          .catbirdNoticeRow()
         }
       }
 
@@ -71,7 +61,7 @@ struct IntelligenceOnboardingHubView: View {
           SettingsNavigationRow(
             title: "Pick Feeds and Accounts",
             summary: "Add feeds to your home bar and choose accounts to follow",
-            systemImage: "person.3.sequence.fill",
+            systemImage: "person.2.fill",
             family: .feeds
           )
         }

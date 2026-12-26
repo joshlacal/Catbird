@@ -35,13 +35,16 @@ struct ContactSearchList: View {
   var onMLSCapabilityChange: (@MainActor (String, MLSChatCapabilityStatus) -> Void)?
 
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var searchText = ""
   @State private var searchResults: [AppBskyActorDefs.ProfileViewBasic] = []
   @State private var mlsSearchResults: [MLSParticipantViewModel] = []
   @State private var followingProfiles: [AppBskyActorDefs.ProfileView] = []
   @State private var isSearching = false
-  @State private var isLoadingFollows = false
-  @State private var searchError: String?
+  @State private var isLoadingFollows = true
+  @State private var followsError: (any Error)?
+  @State private var searchError: (any Error)?
   @State private var searchTask: Task<Void, Never>?
   @State private var searchGeneration = UUID()
 
@@ -60,22 +63,11 @@ struct ContactSearchList: View {
         selectedChipsView
       }
 
-      List {
-        if isSearching {
-          searchingRow
-        } else if let error = searchError {
-          errorRow(error)
-        } else if !searchText.isEmpty && searchResults.isEmpty && mlsSearchResults.isEmpty {
-          noResultsRow
-        } else if !searchText.isEmpty {
-          searchResultsSection
-        } else {
-          followingSection
-        }
-      }
-      .listStyle(.plain)
-      .scrollContentBackground(.hidden)
-      .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
+      // Plain rows straight on the page, not the grouped `List` of other form content.
+      SwiftUI.List { rows }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     }
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     #if os(iOS)
@@ -104,6 +96,8 @@ struct ContactSearchList: View {
       searchResults = []
       mlsSearchResults = []
       followingProfiles = []
+      followsError = nil
+      isLoadingFollows = true
       availabilityCoordinator.reset(accountDID: newDID)
       blueskyChatAvailability = [:]
       Task { await loadFollowing() }
@@ -121,36 +115,32 @@ struct ContactSearchList: View {
 
   @ViewBuilder
   private var selectedChipsView: some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
+    VStack(alignment: .leading, spacing: 0) {
       HStack {
-        Label {
-          Text(
-            "Selected (\(selectedDIDs.count))",
-            comment: "Count of selected contacts in group member picker (%lld = selected count)"
-          )
-        } icon: {
-          Image(systemName: "person.fill.checkmark")
-        }
-        .appFont(AppTextRole.caption)
-        .foregroundColor(.secondary)
+        Text(
+          "Selected (\(selectedDIDs.count))",
+          comment: "Count of selected contacts in group member picker (%lld = selected count)"
+        )
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(theme.text(.secondary))
         Spacer()
         Button("Clear") {
-          withAnimation(.spring(response: 0.3)) {
+          Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
             selectedDIDs.removeAll()
             selectionOrder.removeAll()
             selectedProfiles.removeAll()
           }
         }
-        .appFont(AppTextRole.caption)
+        .buttonStyle(.catbird(.quiet, size: .sm))
       }
-      .padding(.horizontal)
+      .padding(.leading, Space.screenMargin)
 
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: Space.sm) {
           ForEach(selectionOrder, id: \.self) { did in
             if let profile = selectedProfiles[did] {
               ParticipantChip(participant: profile) {
-                withAnimation(.spring(response: 0.3)) {
+                Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
                   selectedDIDs.remove(did)
                   selectionOrder.removeAll { $0 == did }
                   selectedProfiles.removeValue(forKey: did)
@@ -159,14 +149,34 @@ struct ContactSearchList: View {
             }
           }
         }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.bottom, Space.sm)
       }
+      CatbirdHairline()
     }
-    .background(Color.secondary.opacity(0.05))
   }
 
   // MARK: - List Sections
+
+  @ViewBuilder
+  private var rows: some View {
+    if !isLookedUp(searchText) {
+      followingSection
+    } else if let searchError {
+      SearchErrorView(error: searchError) { handleSearchTextChange(searchText) }
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    } else if hasMatches {
+      // Matches stay until the next ones arrive, so the rows don't blink with every letter.
+      searchResultsSection
+    } else if isSearching {
+      searchingRow
+    } else {
+      ContentUnavailableView.search(text: searchText)
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+  }
 
   @ViewBuilder
   private var searchingRow: some View {
@@ -180,28 +190,8 @@ struct ContactSearchList: View {
   }
 
   @ViewBuilder
-  private func errorRow(_ error: String) -> some View {
-    Text(error)
-      .foregroundStyle(.secondary)
-      .multilineTextAlignment(.center)
-      .frame(maxWidth: .infinity, alignment: .center)
-      .listRowSeparator(.hidden)
-      .listRowBackground(Color.clear)
-  }
-
-  @ViewBuilder
-  private var noResultsRow: some View {
-    EmptyStateRow(
-      icon: "magnifyingglass",
-      message: String(localized: "No results", comment: "Empty state when contact search returns no matches")
-    )
-    .listRowSeparator(.hidden)
-    .listRowBackground(Color.clear)
-  }
-
-  @ViewBuilder
   private var searchResultsSection: some View {
-    Section(header: Text("Search Results")) {
+    Section("Search Results") {
       switch selectionMode {
       case .single:
         ForEach(searchResults, id: \.did) { profile in
@@ -228,24 +218,8 @@ struct ContactSearchList: View {
 
   @ViewBuilder
   private var followingSection: some View {
-    if isLoadingFollows {
-      HStack {
-        Spacer()
-        ProgressView("Loading…")
-        Spacer()
-      }
-      .listRowSeparator(.hidden)
-      .listRowBackground(Color.clear)
-    } else if followingProfiles.isEmpty {
-      ContentUnavailableView {
-        Label("No Follows", systemImage: "person.2.slash")
-      } description: {
-        Text("You aren’t following anyone yet. Search for someone by name or handle.")
-      }
-      .listRowSeparator(.hidden)
-      .listRowBackground(Color.clear)
-    } else {
-      Section(header: Text("People You Follow")) {
+    if !followingProfiles.isEmpty {
+      Section("People You Follow") {
         switch selectionMode {
         case .single:
           ForEach(followingProfiles, id: \.did) { profile in
@@ -278,6 +252,29 @@ struct ContactSearchList: View {
           }
         }
       }
+    } else if isLoadingFollows {
+      HStack {
+        Spacer()
+        ProgressView("Loading…")
+        Spacer()
+      }
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
+    } else if let followsError {
+      ErrorStateView(
+        error: followsError,
+        title: String(localized: "Couldn’t Load Following"),
+        style: .overlay,
+        retryAction: { Task { await loadFollowing() } }
+      )
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
+    } else {
+      CatbirdEmptyState(
+        "No Follows", message: "You aren’t following anyone yet. Search for someone by name or handle."
+      )
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
     }
   }
 
@@ -401,7 +398,7 @@ struct ContactSearchList: View {
   // MARK: - Multi-Select Helpers
 
   private func toggleParticipant(_ participant: MLSParticipantViewModel) {
-    withAnimation(.spring(response: 0.3)) {
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
       if selectedDIDs.contains(participant.id) {
         selectedDIDs.remove(participant.id)
         selectionOrder.removeAll { $0 == participant.id }
@@ -430,12 +427,29 @@ struct ContactSearchList: View {
 
   // MARK: - Search Logic
 
+  /// One letter is not enough to look for someone.
+  private func isLookedUp(_ text: String) -> Bool {
+    text.count >= 2
+  }
+
+  private var hasMatches: Bool {
+    switch selectionMode {
+    case .single: !searchResults.isEmpty
+    case .multi: !mlsSearchResults.isEmpty
+    }
+  }
+
   private func handleSearchTextChange(_ newValue: String) {
     let generation = UUID()
     searchGeneration = generation
     searchTask?.cancel()
-    searchError = nil
-    if !newValue.isEmpty && newValue.count >= 2 {
+    if searchError != nil {
+      // What is still held answers an earlier search, not the one that failed.
+      searchResults = []
+      mlsSearchResults = []
+      searchError = nil
+    }
+    if isLookedUp(newValue) {
       isSearching = true
       searchTask = Task {
         do {
@@ -461,20 +475,13 @@ struct ContactSearchList: View {
   private func performSearch(query: String, generation: UUID) async {
     let accountDID = appState.userDID
     guard isCurrentSearch(query: query, generation: generation, accountDID: accountDID) else { return }
-    guard let client = appState.atProtoClient else {
-      searchError = String(
-        localized: "Sign in to search for people.",
-        comment: "Error message when attempting to search contacts while signed out"
-      )
-      return
-    }
-
     isSearching = true
     defer {
       if searchGeneration == generation && appState.userDID == accountDID { isSearching = false }
     }
 
     do {
+      guard let client = appState.atProtoClient else { throw Petrel.NetworkError.authenticationRequired }
       let rawTerm = query.trimmingCharacters(in: .whitespacesAndNewlines)
       let term = rawTerm.hasPrefix("@") ? String(rawTerm.dropFirst()) : rawTerm
       let isExactCandidate = term.contains(".") || term.hasPrefix("did:")
@@ -536,18 +543,12 @@ struct ContactSearchList: View {
       if actors.isEmpty {
         if let typeaheadError {
           logger.error("Contact search failed: \(typeaheadError.localizedDescription)")
-          searchError = UserFacingError.message(
-            for: typeaheadError,
-            action: String(localized: "search right now", comment: "Action phrase when contact search fails")
-          )
+          searchError = typeaheadError
           return
         }
         if let typeaheadCode, !(200..<300).contains(typeaheadCode) {
           logger.error("Contact search failed: HTTP \(typeaheadCode)")
-          searchError = String(
-            localized: "Couldn’t search right now. Try again.",
-            comment: "Error message when contact search returns an HTTP error"
-          )
+          searchError = Petrel.NetworkError.responseError(statusCode: typeaheadCode)
           return
         }
       }
@@ -602,13 +603,8 @@ struct ContactSearchList: View {
       }
     } catch {
       guard isCurrentSearch(query: query, generation: generation, accountDID: accountDID) else { return }
-      if searchResults.isEmpty && mlsSearchResults.isEmpty {
-        logger.error("Contact search failed: \(error.localizedDescription)")
-        searchError = UserFacingError.message(
-          for: error,
-          action: String(localized: "search right now", comment: "Action phrase when contact search fails")
-        )
-      }
+      logger.error("Contact search failed: \(error.localizedDescription)")
+      searchError = error
     }
   }
 
@@ -635,12 +631,11 @@ struct ContactSearchList: View {
   @MainActor
   private func loadFollowing() async {
     let accountDID = appState.userDID
-    guard let client = appState.atProtoClient else { return }
-
     isLoadingFollows = true
-    defer { isLoadingFollows = false }
+    followsError = nil
 
     do {
+      guard let client = appState.atProtoClient else { throw Petrel.NetworkError.authenticationRequired }
       let currentUserDid = try await client.getDid()
       guard !Task.isCancelled, appState.userDID == accountDID else { return }
       let params = AppBskyGraphGetFollows.Parameters(
@@ -648,9 +643,12 @@ struct ContactSearchList: View {
         limit: 50
       )
       let (code, response) = try await client.app.bsky.graph.getFollows(input: params)
-      guard code >= 200 && code < 300, let response else { return }
       guard !Task.isCancelled, appState.userDID == accountDID else { return }
+      guard (200..<300).contains(code), let response else {
+        throw Petrel.NetworkError.responseError(statusCode: code)
+      }
       followingProfiles = response.follows
+      isLoadingFollows = false
 
       if showMLSStatus {
         requestMLSAvailabilityCheck(
@@ -659,7 +657,10 @@ struct ContactSearchList: View {
         )
       }
     } catch {
+      guard !Task.isCancelled, appState.userDID == accountDID else { return }
       logger.error("Error loading following: \(error.localizedDescription)")
+      followsError = error
+      isLoadingFollows = false
     }
   }
 

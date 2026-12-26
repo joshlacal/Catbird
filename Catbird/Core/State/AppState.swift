@@ -1265,6 +1265,8 @@ final class AppState {
     _circleNotificationsModel = nil
     _circleNotificationService = nil
     _circleService = nil
+    circleStoryServiceStorage?.invalidate()
+    circleStoryServiceStorage = nil
     resetModerationInboxModel()
     circleEncryptionCache.reset()
     circleOpenerCache.reset()
@@ -1382,6 +1384,8 @@ final class AppState {
       startMLSIfEnabled()
     }
 
+    resumeCircleStoryWork()
+
     // Setup other components as needed (skip for FaultOrdering)
     startBackgroundPolling()
     setupNotifications()
@@ -1445,6 +1449,8 @@ final class AppState {
     _circleNotificationsModel = nil
     _circleNotificationService = nil
     _circleService = nil
+    circleStoryServiceStorage?.invalidate()
+    circleStoryServiceStorage = nil
     resetModerationInboxModel()
     circleEncryptionCache.reset()
     circleOpenerCache.reset()
@@ -1463,6 +1469,7 @@ final class AppState {
       startMLSIfEnabled()
     }
     ageAccess.startPreflight()
+    resumeCircleStoryWork()
     // Clear old prefetched data and any shadowed interactions
     await prefetchedFeedCache.clear()
     await postShadowManager.clearAll()
@@ -1700,6 +1707,19 @@ final class AppState {
     }
   }
 
+  @ObservationIgnored private var circleStoryServiceStorage: CircleStoryService?
+
+  /// Story service for this account. Reset with `_circleService`.
+  var circleStoryService: CircleStoryService {
+    get {
+      if let circleStoryServiceStorage { return circleStoryServiceStorage }
+      let service = makeCircleStoryService()
+      circleStoryServiceStorage = service
+      return service
+    }
+    set { circleStoryServiceStorage = newValue }
+  }
+
   /// I5: one context (so one `CircleKeyManager` and one `CircleKeyStore`)
   /// per live coordinator, held weakly and matched by identity.
   @ObservationIgnored private let circleEncryptionCache = CircleCoordinatorCache<CircleEncryptionContext>()
@@ -1906,6 +1926,10 @@ final class AppState {
         service = CircleService(transport: transport)
       }
       self.circleService = service
+      if E2ECircleStoryFixture.isEnabled {
+        self.circleStoryService = E2ECircleStoryFixture.makeService(
+          accountDID: userDID, transport: transport, circles: service)
+      }
       self.circleNotificationsModel = CircleNotificationsModel(
         service: CircleNotificationService(service: service),
         accountDID: userDID,
@@ -4921,6 +4945,7 @@ final class AppState {
           guard let self else { return }
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
+          self.resumeCircleStoryWork()
           await self.refreshPreferencesIfStale()
           if self.shouldAutoProbeCircleCapabilities || self.circleCapabilityProbeState == .finished {
             await self.probeCircleCapabilities()
@@ -4937,6 +4962,7 @@ final class AppState {
           guard let self else { return }
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
+          self.resumeCircleStoryWork()
           await self.refreshPreferencesIfStale()
           if self.shouldAutoProbeCircleCapabilities || self.circleCapabilityProbeState == .finished {
             await self.probeCircleCapabilities()

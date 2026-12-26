@@ -54,7 +54,7 @@ extension AppBskyGraphDefs.ListView {
 }
 // MARK: - Purpose Styling
 
-/// Shared icon, tint, and labels for each list purpose so every list surface reads the same.
+/// Shared icon, hue, and labels for each list purpose so every list surface reads the same.
 extension AppBskyGraphDefs.ListPurpose {
   var symbolName: String {
     switch self {
@@ -69,16 +69,16 @@ extension AppBskyGraphDefs.ListPurpose {
     }
   }
 
-  var tint: Color {
+  var hue: CatbirdHue {
     switch self {
     case .appbskygraphdefscuratelist:
-      return .blue
+      return .pond
     case .appbskygraphdefsmodlist:
-      return .red
+      return .laurel
     case .appbskygraphdefsreferencelist:
-      return .purple
+      return .thistle
     default:
-      return .gray
+      return .slate
     }
   }
 
@@ -113,24 +113,28 @@ extension AppBskyGraphDefs.ListPurpose {
 
 // MARK: - List Avatar
 
-/// A list's avatar, or a purpose-tinted placeholder when it has none.
+/// A list's avatar, or its purpose's symbol on a solid tile when it has none.
 struct ListAvatarView: View {
   let list: AppBskyGraphDefs.ListView
   var size: CGFloat = AvatarSize.lg
 
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.moderationPolicy) private var moderationPolicy
 
-  private var cornerRadius: CGFloat { size * 0.24 }
+  /// Grows with the avatar, so a list looks the same in a row and on its own page.
+  private var radius: Radius {
+    if size >= AvatarSize.xl { return .lg }
+    return size >= AvatarSize.lg ? .md : .sm
+  }
 
   var body: some View {
-    let request = CatbirdAvatar.resizedRequest(
-      for: list.finalAvatarURL(),
-      sizeInPoints: size,
-      displayScale: displayScale
-    )
-
     Group {
-      if let request {
+      if moderationPolicy.concealsArtwork(labels: list.labels, creator: list.creator) {
+        CatbirdAvatarConcealedFill(size: size)
+      } else if let request = CatbirdAvatar.resizedRequest(
+        for: list.finalAvatarURL(), sizeInPoints: size, displayScale: displayScale)
+      {
         if let cached = ImageLoadingManager.cachedImage(for: request) {
           Image(platformImage: cached)
             .resizable()
@@ -153,24 +157,20 @@ struct ListAvatarView: View {
       }
     }
     .frame(width: size, height: size)
-    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    .catbirdClip(radius)
     .overlay {
-      RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+      radius.shape
+        .strokeBorder(theme.border(.subtle), lineWidth: 1 / max(displayScale, 1))
     }
     .accessibilityHidden(true)
   }
 
   private var placeholder: some View {
     ZStack {
-      LinearGradient(
-        colors: [list.purpose.tint.opacity(0.85), list.purpose.tint.opacity(0.6)],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-      )
+      theme.hue(list.purpose.hue).fill
       Image(systemName: list.purpose.symbolName)
-        .appFont(fixedSize: size * 0.4, weight: .semibold)
-        .foregroundStyle(.white)
+        .appFont(fixedSize: size * CatbirdKindMark.symbolScale, weight: .semibold)
+        .foregroundStyle(CatbirdHue.onFill)
     }
   }
 }
@@ -180,18 +180,22 @@ struct ListAvatarView: View {
 /// A small capsule naming the list's purpose.
 struct ListPurposeBadge: View {
   let purpose: AppBskyGraphDefs.ListPurpose
+  @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
-    HStack(spacing: 4) {
+    let hue = theme.hue(purpose.hue)
+    HStack(spacing: Space.xs) {
       Image(systemName: purpose.symbolName)
         .imageScale(.small)
+        .foregroundStyle(hue.ink)
+        .accessibilityHidden(true)
       Text(purpose.shortLabel)
+        .foregroundStyle(theme.text(.primary))
     }
-    .appFont(AppTextRole.caption2).fontWeight(.semibold)
-    .foregroundStyle(purpose.tint)
-    .padding(.horizontal, 7)
-    .padding(.vertical, 3)
-    .background(purpose.tint.opacity(0.14), in: Capsule())
+    .appFont(AppTextRole.caption2.weight(.semibold))
+    .padding(.horizontal, Space.sm)
+    .padding(.vertical, Space.xs)
+    .background(hue.wash, in: Capsule())
   }
 }
 
@@ -203,43 +207,43 @@ struct ListSummaryRow: View {
   /// Shows "by @handle" in the subtitle, for lists that aren't the viewer's own.
   var showsCreator: Bool = false
   var showsDisclosureIndicator: Bool = true
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.locale) private var locale
 
   var body: some View {
-    HStack(alignment: .center, spacing: 12) {
-      ListAvatarView(list: list, size: 48)
+    HStack(alignment: .center, spacing: Space.md) {
+      ListAvatarView(list: list, size: AvatarSize.lg)
 
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
         Text(list.name)
-          .appFont(AppTextRole.body)
-          .fontWeight(.semibold)
-          .foregroundStyle(.primary)
+          .appFont(AppTextRole.headline)
+          .foregroundStyle(theme.text(.primary))
           .lineLimit(1)
 
         Text(subtitle)
           .appFont(AppTextRole.footnote)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
           .lineLimit(1)
 
         if let description = trimmedDescription {
           Text(description)
             .appFont(AppTextRole.footnote)
-            .foregroundStyle(.primary.opacity(0.85))
+            .foregroundStyle(theme.text(.primary))
             .lineLimit(2)
-            .padding(.top, 2)
+            .padding(.top, Space.hairline)
         }
       }
 
-      Spacer(minLength: 8)
+      Spacer(minLength: Space.sm)
 
       if showsDisclosureIndicator {
         Image(systemName: "chevron.forward")
-          .appFont(AppTextRole.footnote).fontWeight(.semibold)
-          .foregroundStyle(.tertiary)
+          .appFont(AppTextRole.caption.weight(.semibold))
+          .foregroundStyle(theme.text(.tertiary))
           .accessibilityHidden(true)
       }
     }
-    .padding(.vertical, 6)
+    .padding(.vertical, Space.xs)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
   }

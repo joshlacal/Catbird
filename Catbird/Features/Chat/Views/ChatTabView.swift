@@ -765,7 +765,7 @@ struct ChatTabView: View {
   private var searchResultsContent: some View {
     let filteredConversations = session.filteredUnifiedConversations(currentUserDID: appState.userDID)
     if !appState.chatManager.filteredProfiles.isEmpty {
-      Section("Contacts") {
+        SettingsSection("Contacts") {
         ForEach(appState.chatManager.filteredProfiles, id: \.did) { profileBasic in
           contactRow(for: profileBasic)
         }
@@ -773,7 +773,7 @@ struct ChatTabView: View {
     }
 
     if !filteredConversations.isEmpty {
-      Section("Conversations") {
+        SettingsSection("Conversations") {
         ForEach(filteredConversations) { item in
           unifiedRow(for: item)
         }

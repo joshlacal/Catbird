@@ -159,6 +159,23 @@
       }
     }
 
+    @Test(
+      "a sheet opened by a link starts at half height",
+      arguments: [
+        ExternalURLIntent.verifyEmail(code: "code"), .groupChatJoin(code: "code"),
+        .encryptedGroupJoin(rawFragment: "code")
+      ])
+    func linkSheetsStartAtHalfHeight(_ intent: ExternalURLIntent) async throws {
+      let harness = try await ModalCoordinatorTestHarness.make()
+      defer { harness.cleanup() }
+
+      harness.coordinator.presentExternalIntent(intent)
+
+      let sheet = try #require(harness.coordinator.activeExternalIntentController?.sheetPresentationController)
+      #expect(sheet.detents.map(\.identifier) == [.medium, .large])
+      #expect(sheet.prefersGrabberVisible)
+    }
+
     @Test func teardownForDismantleDismissesPresentedModalAndClearsRequests() async throws {
       let harness = try await ModalCoordinatorTestHarness.make()
       defer { harness.cleanup() }

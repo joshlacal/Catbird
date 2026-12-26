@@ -80,7 +80,8 @@ jobs:
           dependency_mode: sibling
           working_directory: Catbird
           reports_dir: ${{ env.VALIDATION_DIR }}
-          cache_derived_data: "true"
+          # A cache saved by a build that includes the tests makes the scan report used code as unused.
+          cache_derived_data: "false"
           platform: ios-simulator
 
       - name: Cache pinned Periphery binary

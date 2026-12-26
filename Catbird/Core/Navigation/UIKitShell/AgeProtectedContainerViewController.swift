@@ -25,6 +25,7 @@
     private var ageObserver: UIKitStateObserver<PlatformAgeAccess>?
     private var themeObserver: UIKitStateObserver<CatbirdShellEnvironment>?
     private var navigationItemMirror: ShellNavigationItemMirror?
+    private var hostedToolbarMirror: ShellNavigationItemMirror?
 
     var unwrappedContentController: UIViewController? {
       self.loadViewIfNeeded()
@@ -132,7 +133,7 @@
     isolated deinit {
       self.ageObserver?.stopObserving()
       self.themeObserver?.stopObserving()
-      self.navigationItemMirror?.stop()
+      self.stopMirroring()
     }
 
     func reconcileAccessState() {
@@ -163,13 +164,15 @@
 
     private func mountAgeGateIfNeeded() {
       if self.activeContentController != nil {
-        self.navigationItemMirror?.stop()
-        self.navigationItemMirror = nil
+        self.stopMirroring()
         self.removeChildController(self.activeContentController)
         self.activeContentController = nil
       }
       self.navigationItem.rightBarButtonItems = nil
       self.navigationItem.leftBarButtonItems = nil
+      self.navigationItem.leadingItemGroups = []
+      self.navigationItem.centerItemGroups = []
+      self.navigationItem.trailingItemGroups = []
       self.navigationItem.titleMenuProvider = nil
       self.navigationItem.titleView = nil
       self.navigationItem.searchController = nil
@@ -206,18 +209,38 @@
       child.didMove(toParent: self)
 
       if child === self.activeContentController {
-        self.navigationItemMirror = ShellNavigationItemMirror(
-          source: child.navigationItem,
-          target: self.navigationItem,
-          tracksChanges: !(child is CatbirdShellChildController)
-        )
-        (child as? CatbirdShellChildController)?.configureShellNavigationItem(self.navigationItem)
+        self.startMirroring(child)
         for edge: NSDirectionalRectEdge in [.top, .bottom] {
           if let scrollView = child.contentScrollView(for: edge) {
             self.setContentScrollView(scrollView, for: edge)
           }
         }
       }
+    }
+
+    private func startMirroring(_ child: UIViewController) {
+      let shellChild = child as? CatbirdShellChildController
+      self.navigationItemMirror = ShellNavigationItemMirror(
+        source: child.navigationItem,
+        target: self.navigationItem,
+        tracksChanges: shellChild == nil
+      )
+      shellChild?.configureShellNavigationItem(self.navigationItem)
+      if let hostedToolbarItem = shellChild?.hostedToolbarItem {
+        self.hostedToolbarMirror = ShellNavigationItemMirror(
+          source: hostedToolbarItem,
+          target: self.navigationItem,
+          tracksChanges: true,
+          content: .trailingItems
+        )
+      }
+    }
+
+    private func stopMirroring() {
+      self.navigationItemMirror?.stop()
+      self.navigationItemMirror = nil
+      self.hostedToolbarMirror?.stop()
+      self.hostedToolbarMirror = nil
     }
 
     private func removeChildController(_ child: UIViewController?) {

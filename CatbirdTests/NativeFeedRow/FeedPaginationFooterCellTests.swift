@@ -30,9 +30,11 @@ private struct HostedFooterReference: View {
               .buttonStyle(.catbird(.tonal))
         }
       case .end:
-        Text("You’re all caught up")
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(Color.secondary)
+          // The twig is only a drawing, so the text below leaves room for it.
+          Text("You’re all caught up")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(Color.secondary)
+            .padding(.top, FeedEndTwigView.size.height + 12)
       }
     }
     .frame(maxWidth: .infinity)
@@ -207,14 +209,18 @@ struct FeedPaginationFooterCellTests {
 
     let end = nativeFooter(.end, size: size, fontManager: fontManager)
       let endLabel = try #require(end.endLabel)
-    #expect(visibleViews(end) == [endLabel])
+      let twig = try #require(end.endTwig)
+      #expect(Set(visibleViews(end).map(ObjectIdentifier.init)) == [ObjectIdentifier(endLabel), ObjectIdentifier(twig)])
+      #expect(loading.endTwig == nil && failed.endTwig == nil)
       #expect(end.spinner == nil && end.failureLabel == nil)
     #expect(endLabel.attributedText?.string == "You’re all caught up")
     #expect(endLabel.textColor == .secondaryLabel)
     let endFont = try #require(endLabel.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
     #expect(endFont == AppUIFont.font(
       fontManager, size: Typography.Size.footnote, weight: .regular, textStyle: .footnote))
-    #expect(abs(endLabel.frame.minY - 24) < 0.001)
+      #expect(abs(twig.frame.minY - 24) < 0.001)
+      #expect(abs(twig.frame.midX - end.bounds.midX) <= 0.5)
+      #expect(abs(endLabel.frame.minY - twig.frame.maxY - 12) < 0.001)
     #expect(abs(end.bounds.height - endLabel.frame.maxY - 24) < 0.001)
   }
 
@@ -413,6 +419,17 @@ struct FeedPaginationFooterCellTests {
 
   // MARK: Text Drawing
 
+    private static func picture(of cell: UIView, scale: CGFloat) -> UIImage {
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = scale
+      format.opaque = true
+      return UIGraphicsImageRenderer(size: cell.bounds.size, format: format).image { context in
+        UIColor.white.setFill()
+        context.fill(cell.bounds)
+        cell.layer.render(in: context.cgContext)
+      }
+    }
+
   /// Geometry alone cannot catch a missing first-baseline correction. Compare the actual label's
   /// ink with the same SwiftUI text, including the last line's descenders, without a retry button.
   @Test("Footer text draws on the hosted baselines at every line spacing", arguments: ["tight", "normal", "relaxed"])
@@ -431,6 +448,10 @@ struct FeedPaginationFooterCellTests {
       native.layoutIfNeeded()
       defer { native.removeFromSuperview() }
         let label = try #require(state == .failed ? native.failureLabel : native.endLabel)
+        // Only the text is compared, so leave the twig out and allow for the room it takes.
+        native.endTwig?.isHidden = true
+        let textTop: CGFloat = state == .failed ? 24 : 24 + FeedEndTwigView.size.height + 12
+        let shift = Int(((textTop - 24) * scale).rounded())
       let text = state == .failed ? "Couldn’t load more posts." : "You’re all caught up"
       let role: AppTextRole = state == .failed ? .subheadline : .footnote
       let renderer = ImageRenderer(content:
@@ -443,26 +464,21 @@ struct FeedPaginationFooterCellTests {
       renderer.scale = scale
       let hostedImage = try #require(renderer.cgImage)
       let hosted = try RenderedPixels(image: hostedImage, scale: scale)
-      let format = UIGraphicsImageRendererFormat()
-      format.scale = scale
-      format.opaque = true
-      let nativeImage = UIGraphicsImageRenderer(size: native.bounds.size, format: format).image { context in
-        UIColor.white.setFill()
-        context.fill(native.bounds)
-        native.layer.render(in: context.cgContext)
-      }
+        let nativeImage = Self.picture(of: native, scale: scale)
       let drawn = try RenderedPixels(image: try #require(nativeImage.cgImage), scale: scale)
         let limit = state == .failed ? native.retryButton.frame.minY : native.bounds.height
       let actual = drawn.inkRows(threshold: 230).filter { CGFloat($0.lowerBound) < limit * scale }
       let expected = hosted.inkRows(threshold: 230)
       #expect(actual.count == expected.count, "\(state) \(lineSpacing): native \(actual), hosted \(expected)")
       for (nativeBand, hostedBand) in zip(actual, expected) {
-        #expect(abs(nativeBand.lowerBound - hostedBand.lowerBound) <= 1,
+          #expect(
+            abs(nativeBand.lowerBound - shift - hostedBand.lowerBound) <= 1,
           "\(state) \(lineSpacing): native \(nativeBand), hosted \(hostedBand)")
-        #expect(abs(nativeBand.upperBound - hostedBand.upperBound) <= 1,
+          #expect(
+            abs(nativeBand.upperBound - shift - hostedBand.upperBound) <= 1,
           "\(state) \(lineSpacing): native \(nativeBand), hosted \(hostedBand)")
       }
-      #expect(abs(label.frame.minY - 24) < 0.001)
+        #expect(abs(label.frame.minY - textTop) < 0.001)
       Attachment.record(Array(try #require(nativeImage.pngData())), named: "footer-\(state)-\(lineSpacing)-native.png")
       let hostedPNG = UIImage(cgImage: hostedImage, scale: scale, orientation: .up).pngData()
       Attachment.record(Array(try #require(hostedPNG)), named: "footer-\(state)-\(lineSpacing)-hosted.png")
@@ -594,14 +610,17 @@ struct FeedPaginationFooterCellTests {
       cell.layoutIfNeeded()
     }
     let subviews = cell.contentView.subviews
-    #expect(subviews.count == 4)
+      #expect(subviews.count == 5)
     for state in [FeedPaginationFooterState.loading, .end, .failed, .loading, .end] {
       cell.configure(state: state, fontManager: fontManager, onRetry: {})
       cell.layoutIfNeeded()
       #expect(cell.contentView.subviews.elementsEqual(subviews, by: ===))
-      #expect(visibleViews(cell).count == Self.contentNames(state).count)
+        // The twig is decoration: it shows at the end only, and VoiceOver never stops on it.
+        #expect(visibleViews(cell).contains { $0 === cell.endTwig } == (state == .end))
+        let content = visibleViews(cell).filter { $0 !== cell.endTwig }
+        #expect(content.count == Self.contentNames(state).count)
       let elements = (cell.accessibilityElements as? [UIView]) ?? []
-      #expect(Set(elements.map(ObjectIdentifier.init)) == Set(visibleViews(cell).map(ObjectIdentifier.init)))
+        #expect(Set(elements.map(ObjectIdentifier.init)) == Set(content.map(ObjectIdentifier.init)))
     }
     #expect(cell.contentConfiguration == nil)
     let names = descendants(of: cell).map { NSStringFromClass(type(of: $0)) }

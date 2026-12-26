@@ -167,8 +167,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/joshlacal/swift-serialization-simd.git",
       "state" : {
-        "revision" : "5cd5dbddda31bcffd69043a378b2cb5ea563c9b7",
-        "version" : "0.3.1"
+        "revision" : "d56b7964f8e30043886419aa1058eb522d94a6ff",
+        "version" : "0.3.0"
       }
     },
     {

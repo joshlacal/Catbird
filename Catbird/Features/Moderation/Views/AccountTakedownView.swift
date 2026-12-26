@@ -107,7 +107,7 @@ struct AccountTakedownView: View {
                 showingAppealForm = true
             } label: {
                 HStack {
-                    Image(systemName: "doc.text.badge.plus")
+          Image(systemName: "doc.badge.plus")
                     Text("Submit Appeal")
                 }
                 .fontWeight(.semibold)

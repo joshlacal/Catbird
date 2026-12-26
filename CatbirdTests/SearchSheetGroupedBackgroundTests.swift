@@ -45,7 +45,7 @@ struct SearchSheetGroupedBackgroundTests {
     for scheme in [ColorScheme.light, .dark] {
       theme.colorSchemeOverride = scheme
       let sheet = SearchFiltersSheet(initialState: SearchFilterState(), onApply: { _ in })
-        .environment(appState)
+        .applyAppStateEnvironment(appState)
         .fontManager(appState.fontManager)
         .environment(\.colorScheme, scheme)
       let (row, background, png, detail) = try await Self.sampleFirstRow(of: sheet, style: scheme == .light ? .light : .dark)

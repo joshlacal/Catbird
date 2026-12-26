@@ -32,7 +32,6 @@ struct CatbirdAvatar: View {
 
   @Environment(\.moderationPolicy) private var moderationPolicy
   @Environment(\.displayScale) private var displayScale
-  @Environment(\.catbirdTheme) private var theme
 
   init(
     url: URL?,
@@ -138,7 +137,7 @@ struct CatbirdAvatar: View {
     Group {
       switch resolvedSource {
       case .concealed:
-        concealedPlaceholder
+        CatbirdAvatarConcealedFill(size: size)
       case .image(let request):
         avatarImage(request)
       case .placeholder:
@@ -173,18 +172,6 @@ struct CatbirdAvatar: View {
     }
   }
 
-  private var concealedPlaceholder: some View {
-    Rectangle()
-      .fill(theme.surface(.elevated))
-      .overlay {
-        Image(systemName: "eye.slash.fill")
-          .resizable()
-          .aspectRatio(contentMode: .fit)
-          .foregroundStyle(theme.text(.tertiary))
-          .frame(width: size * 0.45, height: size * 0.45)
-      }
-  }
-
   private var fallback: some View {
     CatbirdAvatarFallback(did: did, displayName: displayName, handle: handle, size: size)
   }
@@ -197,6 +184,25 @@ struct CatbirdAvatarLoadingFill: View {
 
   var body: some View {
     Rectangle().fill(theme.border(.subtle))
+  }
+}
+
+/// Stands in for a picture that moderation conceals, which is never requested.
+struct CatbirdAvatarConcealedFill: View {
+  let size: CGFloat
+
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    Rectangle()
+      .fill(theme.surface(.elevated))
+      .overlay {
+        Image(systemName: "eye.slash.fill")
+          .resizable()
+          .aspectRatio(contentMode: .fit)
+          .foregroundStyle(theme.text(.tertiary))
+          .frame(width: size * 0.45, height: size * 0.45)
+      }
   }
 }
 
@@ -230,6 +236,7 @@ struct CatbirdAvatarFallback: View {
             .foregroundStyle(paletteTheme.onAccent)
             .minimumScaleFactor(0.7)
             .lineLimit(1)
+            .accessibilityHidden(true)
         }
     } else {
       Rectangle()
@@ -240,6 +247,7 @@ struct CatbirdAvatarFallback: View {
             .aspectRatio(contentMode: .fill)
             .foregroundStyle(theme.accentChrome.opacity(0.55))
             .padding(size * 0.08)
+            .accessibilityHidden(true)
         }
     }
   }

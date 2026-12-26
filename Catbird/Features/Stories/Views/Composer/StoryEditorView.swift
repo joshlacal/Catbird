@@ -38,6 +38,7 @@
       } message: {
         Text("Catbird doesn’t keep drafts of stories.", comment: "Explains why closing the story editor loses work.")
       }
+      .accessibilityElement(children: .contain)
       .accessibilityIdentifier("story.editor")
     }
 
@@ -103,6 +104,7 @@
         }
       }
       .padding(.horizontal, Space.screenMargin)
+      .modifier(WindowControlsClearance())
     }
 
     private var undoButton: some View {

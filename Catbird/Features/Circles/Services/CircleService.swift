@@ -48,12 +48,12 @@ struct NetworkServiceRawXRPC: CircleRawXRPC {
 /// and permissioned writes stay on the owner's PDS. No raw session token or
 /// PDS DPoP material is exposed to the device.
 actor GatewayCircleTransport: CircleTransport {
-  private let client: ATProtoClient
+  let client: ATProtoClient
   /// The DID of the repo this transport writes (the client's account); tests
   /// inject one.
-  private let repoDID: @Sendable () async throws -> String
+  let repoDID: @Sendable () async throws -> String
   /// Raw procedure calls for FFI-produced records; tests inject a recorder.
-  private let rawXRPC: any CircleRawXRPC
+  let rawXRPC: any CircleRawXRPC
 
   init(
     client: ATProtoClient,
@@ -149,7 +149,8 @@ actor GatewayCircleTransport: CircleTransport {
       enabled: output.enabled,
       protocolRevision: output.protocolRevision,
       supportsImages: output.supportsImages,
-      supportsEncryptedPosts: output.supportsEncryptedPosts ?? false
+      supportsEncryptedPosts: output.supportsEncryptedPosts ?? false,
+      supportsStories: output.supportsStories ?? false
     )
   }
 
@@ -1524,8 +1525,19 @@ actor CircleService {
     try await transport.like(post: post, circle: circle)
   }
 
+  /// Deletes the account's own post from the collection it was written to.
+  /// Encrypted posts have their own collection, and a delete naming the
+  /// ordinary one succeeds without removing them.
   func deletePost(uri: ATProtocolURI, circle: CircleSummary) async throws {
-    try await transport.deletePost(uri: uri, circle: circle)
+    guard uri.collection == CirclePostSealer.postCollection else {
+      return try await transport.deletePost(uri: uri, circle: circle)
+    }
+    guard let author = uri.authorDID, let rkey = uri.recordKey else {
+      throw CircleError.invalidParameter("This post's address names no post.")
+    }
+    // The server may have answered with the space form of the address.
+    let postURI = try CirclePostSealer.canonicalPostURI(authorDID: DID(didString: author), rkey: rkey)
+    try await transport.deleteEncryptedPost(uri: postURI, circle: circle)
   }
 
   func deleteLike(uri: ATProtocolURI, circle: CircleSummary) async throws {

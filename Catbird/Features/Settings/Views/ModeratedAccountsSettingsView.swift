@@ -205,6 +205,7 @@ struct ModeratedAccountsSettingsView: View {
             tone: .warning, message: Text(error), actionTitle: Text("Try Again"),
             action: { Task { await model.retry() } })
             .accessibilityIdentifier("\(kind.control).retry")
+          .catbirdNoticeRow()
         }
       }
     }

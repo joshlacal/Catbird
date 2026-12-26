@@ -916,6 +916,28 @@ private struct PostContentLayout: View {
   // periphery:ignore - shown by the macOS build, which uses the SwiftUI options menu.
   private var swiftUIPostOptionsMenu: some View {
     Menu {
+      if visibilityContext == .public {
+        Button {
+          contextMenuViewModel.toggleBookmark()
+        } label: {
+          Label(
+            viewModel.isBookmarked ? "Remove Bookmark" : "Bookmark",
+            systemImage: viewModel.isBookmarked ? "bookmark.fill" : "bookmark"
+          )
+        }
+
+        // Only show "Add to List" for posts by other users
+        if !postState.isOwnPost {
+          Button {
+            contextMenuViewModel.addAuthorToList()
+          } label: {
+            Label("Add Author to List", systemImage: "list.bullet.rectangle")
+          }
+        }
+
+        Divider()
+      }
+
       if visibilityContext == .public, CopilotAvailability.isAvailable {
         Button {
           postState.copilotContextToPresent = postState.copilotContext
@@ -924,76 +946,49 @@ private struct PostContentLayout: View {
           Label("Ask Catbird", systemImage: "sparkles")
         }
 
-        Divider()
-      }
-
-      // Only show "Add to List" for public posts by other users
-      if visibilityContext == .public, !postState.isOwnPost {
-        Button(action: {
-          contextMenuViewModel.addAuthorToList()
-        }) {
-          Label("Add Author to List", systemImage: "list.bullet.rectangle")
-        }
-        
-        Divider()
-      }
-      
-#if canImport(FoundationModels)
-      if #available(iOS 26.0, macOS 26.0, *),
-         visibilityContext == .public,
-         contextMenuViewModel.allowsThreadSummary,
-         CopilotAvailability.isAvailable {
-        Button(action: {
-          let rootURI: String
-          if let feedPost = displayed.value.record.decoded(AppBskyFeedPost.self),
-             let replyRootUri = feedPost.reply?.root.uri.uriString() {
-            rootURI = replyRootUri
-          } else {
-            rootURI = displayed.value.uri.uriString()
+        #if canImport(FoundationModels)
+          if #available(iOS 26.0, macOS 26.0, *), contextMenuViewModel.allowsThreadSummary {
+            Button {
+              let rootURI: String
+              if let feedPost = displayed.value.record.decoded(AppBskyFeedPost.self),
+                let replyRootUri = feedPost.reply?.root.uri.uriString()
+              {
+                rootURI = replyRootUri
+              } else {
+                rootURI = displayed.value.uri.uriString()
+              }
+              let anchorEvidence =
+                rootURI == displayed.value.uri.uriString()
+                ? CopilotPostEvidenceBuilder.build(displayed.value)
+                : nil
+              postState.copilotContextToPresent = .thread(anchorURI: rootURI, evidence: anchorEvidence)
+              postState.isShowingCopilot = true
+            } label: {
+              Label("Ask Catbird About Thread", systemImage: "sparkles")
+            }
           }
-          let anchorEvidence = rootURI == displayed.value.uri.uriString()
-            ? CopilotPostEvidenceBuilder.build(displayed.value)
-            : nil
-          postState.copilotContextToPresent = .thread(anchorURI: rootURI, evidence: anchorEvidence)
-          postState.isShowingCopilot = true
-        }) {
-          Label("Ask Catbird About Thread", systemImage: "sparkles")
-        }
+        #endif
 
         Divider()
       }
-#endif
 
-      if visibilityContext == .public {
-        Button(action: {
-          contextMenuViewModel.toggleBookmark()
-        }) {
-          Label(
-            viewModel.isBookmarked ? "Remove Bookmark" : "Bookmark",
-            systemImage: viewModel.isBookmarked ? "bookmark.fill" : "bookmark"
-          )
-        }
-      }
-      
       // Show More / Show Less options, only inside a feed that accepts feedback
       if let feedInteractionTarget {
-        Divider()
-        
-        Button(action: {
+        Button {
           contextMenuViewModel.sendShowMore(target: feedInteractionTarget)
-        }) {
+        } label: {
           Label("Show More Like This", systemImage: "hand.thumbsup")
         }
-        
-        Button(action: {
+
+        Button {
           contextMenuViewModel.sendShowLess(target: feedInteractionTarget)
-        }) {
+        } label: {
           Label("Show Less Like This", systemImage: "hand.thumbsdown")
         }
+
+        Divider()
       }
-      
-      Divider()
-      
+
       // Only show mute/block for other users' posts
       if !postState.isOwnPost {
         if visibilityContext == .public {

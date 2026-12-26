@@ -36,9 +36,14 @@ struct FeedLibrarySettingsView: View {
         if isLoading { ProgressView("Loading feed library…") }
         if let error = actions.refreshError {
           CatbirdNotice(tone: .danger, message: Text(error), actionTitle: Text("Retry Loading")) { Task { await load() } }
+          .catbirdNoticeRow()
         }
         if let actionError {
-          CatbirdNotice(tone: .danger, title: Text("Couldn’t Update Library"), message: Text(actionError), actionTitle: Text("Dismiss")) { self.actionError = nil }
+          CatbirdNotice(
+            tone: .danger, title: Text("Couldn’t Update Library"), message: Text(actionError),
+            onDismiss: { self.actionError = nil }
+          )
+          .catbirdNoticeRow()
         }
         if !isLoading && actions.pinnedFeeds.isEmpty && actions.savedFeeds.isEmpty && actions.refreshError == nil {
           Text("No feeds in this account’s library.").foregroundStyle(.secondary)

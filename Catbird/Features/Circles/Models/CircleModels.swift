@@ -171,6 +171,7 @@ struct CircleCapability: Sendable, Equatable {
   let protocolRevision: String
   let supportsImages: Bool
   var supportsEncryptedPosts: Bool = false
+  var supportsStories: Bool = false
 
   var isCompatible: Bool {
     enabled && protocolRevision == CircleConfiguration.protocolRevision
@@ -574,6 +575,25 @@ protocol CircleTransport: Sendable {
   func getMetadata(space: SpaceRef) async throws -> BlueCatbirdCircleMetadata?
   /// Creates or replaces the owner's metadata record in `space`.
   func putMetadata(space: SpaceRef, metadata: BlueCatbirdCircleMetadata) async throws
+
+  // MARK: Stories (encrypted Circles only; see `CircleStoryService`)
+  /// Running stories of the caller's Circles, with each `sealed` object cut
+  /// out of the response bytes.
+  func listStories(space: SpaceRef?, cursor: String?) async throws -> CircleStoryPage
+  /// Throws `CircleStoryWriteError`.
+  func putStoryHalf(_ upload: CircleStoryHalfUpload) async throws
+  func getStoryHalf(space: SpaceRef, story: ATProtocolURI) async throws -> CircleStoryHalf
+  /// Destroys the service's half.
+  func endStory(space: SpaceRef, story: ATProtocolURI) async throws
+  func uploadStoryPicture(_ ciphertext: Data) async throws -> Blob
+  /// Creates the record from its exact bytes. Throws `CircleStoryWriteError`.
+  func publishStoryRecord(space: SpaceRef, story: ATProtocolURI, recordJSON: String) async throws
+  /// Asks the owner's own server.
+  func storyRecordExists(space: SpaceRef, story: ATProtocolURI) async throws -> Bool
+  func storyRecords(space: SpaceRef, cursor: String?) async throws
+    -> (records: [CircleStoryStoredRecord], cursor: String?)
+  func deleteStoryRecord(space: SpaceRef, story: ATProtocolURI) async throws
+  func storyMedia(space: SpaceRef, authorDID: DID, cid: CID) async throws -> Data
 }
 
 /// Transports that predate encrypted Circles (test doubles, the E2E harness)
@@ -634,12 +654,12 @@ extension CircleTransport {
 }
 
 // Petrel wraps declared lexicon errors with their response metadata.
-private protocol CircleResponseError {
+protocol CircleResponseError {
   var circleErrorName: String { get }
 }
 
 extension ATProtoError: CircleResponseError {
-  fileprivate var circleErrorName: String { error.errorName }
+  var circleErrorName: String { error.errorName }
 }
 
 /// What a crypto error says about the owner's member list, if anything.
@@ -694,54 +714,8 @@ public extension Notification.Name {
   /// Posted when a Circle post or reply is published.
   /// `userInfo` contains `accountDID` (String) and `spaceURI` (String).
   static let circlePostPublished = Notification.Name("CirclePostPublished")
-}
 
-/// One of the owner's key records, read back from their own server.
-struct CircleStoredKeyRecord: Equatable, Sendable {
-  let recordJSON: String
-  let cid: String?
-}
-
-/// A `blue.catbird.circle.getKeys` response: typed entries for Swift's own use,
-/// and each entry's `record` as the exact JSON the AppView served, which is
-/// what `CircleCrypto.openCircleKey` receives (never a Petrel re-encoding).
-struct CircleKeysResponse: Sendable {
-  struct Entry: Sendable {
-    let typed: BlueCatbirdCircleGetKeys.KeyEntry
-    let recordJSON: String
-
-    var keyVersion: Int { typed.keyVersion }
-    var cid: CIDString { typed.cid }
-    var record: BlueCatbirdCircleKey { typed.record }
-  }
-
-  let entries: [Entry]
-  let latestKeyVersion: Int
-  /// Rows the AppView left out of this page (malformed or over its size cap):
-  /// the page is incomplete and the missing versions are retried later.
-  let skipped: Int
-
-  init(entries: [Entry], latestKeyVersion: Int, skipped: Int = 0) {
-    self.entries = entries
-    self.latestKeyVersion = latestKeyVersion
-    self.skipped = skipped
-  }
-
-  /// Decodes a getKeys response body. Throws `invalidResponse` when the body
-  /// does not decode or its raw `keys[i].record` slices do not line up with
-  /// the typed entries.
-  init(responseBody data: Data) throws {
-    guard
-      let output = try? JSONDecoder().decode(BlueCatbirdCircleGetKeys.Output.self, from: data),
-      let keys = RawJSON.member("keys", in: data),
-      let rawEntries = RawJSON.elements(in: keys),
-      rawEntries.count == output.keys.count
-    else { throw CircleError.invalidResponse }
-    var entries: [Entry] = []
-    for (typed, raw) in zip(output.keys, rawEntries) {
-      guard let record = RawJSON.memberString("record", in: raw) else { throw CircleError.invalidResponse }
-      entries.append(Entry(typed: typed, recordJSON: record))
-    }
-    self.init(entries: entries, latestKeyVersion: output.latestKeyVersion, skipped: output.skipped ?? 0)
-  }
+  /// Posted on the main thread when the account deleted one of its Circle posts.
+  /// `userInfo` contains `accountDID` (String) and `postURI` (String).
+  static let circlePostDeleted = Notification.Name("CirclePostDeleted")
 }

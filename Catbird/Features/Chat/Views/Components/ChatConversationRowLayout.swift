@@ -53,7 +53,7 @@ struct ChatConversationRowLayout<Avatar: View, TitleAccessory: View, Preview: Vi
 
   private var unreadDot: some View {
     Circle()
-      .fill(isMuted ? theme.text(.tertiary) : theme.accentChrome)
+      .fill(isMuted ? theme.text(.tertiary) : theme.newMark)
       .frame(width: Space.sm, height: Space.sm)
       .opacity(hasUnread ? 1 : 0)
       .accessibilityHidden(true)
@@ -82,7 +82,7 @@ struct ChatConversationRowLayout<Avatar: View, TitleAccessory: View, Preview: Vi
       if let timestamp {
         Text(timestamp)
           .appFont(AppTextRole.caption)
-          .foregroundStyle(hasUnread && !isMuted ? theme.accentText : theme.text(.secondary))
+          .foregroundStyle(theme.text(.secondary))
           .lineLimit(1)
           .fixedSize(horizontal: true, vertical: false)
       }

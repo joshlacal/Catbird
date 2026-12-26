@@ -40,18 +40,30 @@ struct CatbirdBadge: View {
     self.tone = tone
   }
 
+  /// The icon and the fill carry the tone. Small words in a status color are hard to read on their own tint.
+  private var wordColor: Color {
+    switch tone {
+    case .neutral: theme.text(.secondary)
+    case .info, .accent: theme.accentText
+    case .success, .warning, .danger: theme.text(.primary)
+    }
+  }
+
   var body: some View {
     let toneColor = tone.color(in: theme)
     HStack(spacing: Space.xs) {
       if let systemImage {
-        Image(systemName: systemImage).accessibilityHidden(text != nil)
+        Image(systemName: systemImage)
+          .foregroundStyle(toneColor)
+          .accessibilityHidden(text != nil)
       }
       if let text {
-        text.lineLimit(1)
+        text
+          .lineLimit(1)
+          .foregroundStyle(wordColor)
       }
     }
     .appFont(AppTextRole.caption2.weight(.semibold))
-    .foregroundStyle(toneColor)
     .padding(.horizontal, Space.sm)
     .padding(.vertical, Space.xs)
     .background(

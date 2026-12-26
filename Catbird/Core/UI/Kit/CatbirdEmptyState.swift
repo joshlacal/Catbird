@@ -42,7 +42,7 @@ struct CatbirdEmptyState<Actions: View>: View {
 
       VStack(spacing: Space.sm) {
         Text(title)
-          .appFont(AppTextRole.title3.weight(.semibold))
+          .appFont(AppTextRole.prominentHeading)
           .foregroundStyle(theme.text(.primary))
           .accessibilityAddTraits(.isHeader)
         Text(message)
