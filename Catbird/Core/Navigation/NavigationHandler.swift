@@ -96,16 +96,24 @@ struct NavigationHandler {
   ) -> some View {
     switch destination {
     case .profile(let did):
-      UnifiedProfileView(
-        did: did,
-        appState: appState,
-        path: path
-      )
-      .ignoresSafeArea(edges: .vertical)
       #if os(iOS)
-      .toolbarTitleDisplayMode(.inline)
+        ProfileScreenRepresentable(
+          did: did,
+          appState: appState,
+          path: path
+        )
+        .ignoresSafeArea(edges: .vertical)
+        .toolbarTitleDisplayMode(.inline)
+        .id(did)
+      #else
+        UnifiedProfileView(
+          did: did,
+          appState: appState,
+          path: path
+        )
+        .ignoresSafeArea(edges: .vertical)
+        .id(did)
       #endif
-      .id(did)
 
     case .post(let uri):
       ThreadView(postURI: uri, path: path)
@@ -149,15 +157,27 @@ struct NavigationHandler {
           appState.feedGeneratorInfoCache.placeholder(for: feedURI)
         )
       }
-      FeedScreen(
-        path: path,
-        uri: uri,
-        initialGenerator: cachedGenerator,
-        initialTitle: cachedGenerator?.displayName ?? placeholder?.displayName,
-        initialDescription: cachedGenerator?.description ?? placeholder?.description
-      )
-      .platformFeedDestination()
-      .id(feedURI)
+      #if os(iOS)
+        FeedScreenPreviewRepresentable(
+          path: path,
+          uri: uri,
+          initialGenerator: cachedGenerator,
+          initialTitle: cachedGenerator?.displayName ?? placeholder?.displayName,
+          initialDescription: cachedGenerator?.description ?? placeholder?.description
+        )
+        .platformFeedDestination()
+        .id(feedURI)
+      #else
+        FeedScreen(
+          path: path,
+          uri: uri,
+          initialGenerator: cachedGenerator,
+          initialTitle: cachedGenerator?.displayName ?? placeholder?.displayName,
+          initialDescription: cachedGenerator?.description ?? placeholder?.description
+        )
+        .platformFeedDestination()
+        .id(feedURI)
+      #endif
 
     case .list(let uri):
       // The full list screen, with Report, Block/Unblock and Share, for every list link.

@@ -26,14 +26,17 @@
     }
 
     private var hasActiveFilters: Bool {
-      QuickFilterSheet.hasAnyActiveFeedFilters(
+      FeedScreenCoordinator.hasActiveFilters(
         appState: self.appState,
         syncedFeedViewPref: self.syncedFeedViewPref
       )
     }
 
     private var hasOverflowMenuItems: Bool {
-      self.metadata.generator != nil || self.onShowInHome != nil || CopilotAvailability.isAvailable
+      FeedScreenCoordinator.hasOverflowMenuItems(
+        metadata: self.metadata,
+        hasShowInHome: self.onShowInHome != nil
+      )
     }
 
     func configureRightBarButtonItems(on navigationItem: UINavigationItem) {
@@ -174,87 +177,36 @@
     }
 
     private func buildOverflowMenu() -> UIMenu {
-      var groups: [UIMenu] = []
-
-      if let onShowInHome = self.onShowInHome {
-        let showAction = UIAction(
-          title: String(localized: "Show in Home", comment: "Menu action to open a custom feed in the Home tab."),
-          image: UIImage(systemName: "house")
-        ) { _ in
-          onShowInHome()
-        }
-        showAction.accessibilityIdentifier = "feed.discovery.showInHome"
-        groups.append(UIMenu(options: .displayInline, children: [showAction]))
+      let descriptor = FeedScreenCoordinator.overflowMenuDescriptor(
+        metadata: self.metadata,
+        hasShowInHome: self.onShowInHome != nil
+      )
+      return descriptor.makeUIMenu { [weak self] actionID in
+        self?.handleOverflowMenuAction(actionID)
       }
-
-      if CopilotAvailability.isAvailable {
-        let askAction = UIAction(
-          title: String(localized: "Ask Catbird", comment: "Menu action to open Ask Catbird for the current feed."),
-          image: UIImage(systemName: "sparkles")
-        ) { [weak self] _ in
-          self?.openFeedCopilot()
-        }
-        groups.append(UIMenu(options: .displayInline, children: [askAction]))
-      }
-
-      if let generator = self.metadata.generator, case .feed(let uri) = self.fetchType {
-        groups.append(contentsOf: self.makeGeneratorOverflowMenuGroups(generator: generator, uri: uri))
-      }
-
-      return UIMenu(children: groups)
     }
 
-    private func makeGeneratorOverflowMenuGroups(
-      generator: AppBskyFeedDefs.GeneratorView,
-      uri: ATProtocolURI
-    ) -> [UIMenu] {
-      var primaryActions: [UIAction] = []
-      let likeAction = UIAction(
-        title: self.metadata.likeMenuTitle,
-        image: UIImage(systemName: self.metadata.isLiked ? "heart.fill" : "heart"),
-        attributes: self.metadata.isLiking ? [.disabled] : []
-      ) { [weak self] _ in
-        guard let self, !self.isTornDown else { return }
+    private func handleOverflowMenuAction(_ actionID: FeedMenuActionID) {
+      switch actionID {
+      case .showInHome:
+        self.onShowInHome?()
+      case .askCatbird:
+        self.openFeedCopilot()
+      case .toggleLike:
+        guard case .feed(let uri) = self.fetchType, !self.isTornDown else { return }
         self.likeTask?.cancel()
         self.likeTask = Task { @MainActor [weak self] in
           guard let self, !self.isTornDown else { return }
           await self.metadata.toggleLike(uri: uri, appState: self.appState, logger: Self.logger)
         }
-      }
-      primaryActions.append(likeAction)
-
-      if self.metadata.displayedLikeCount > 0 {
-        let likedByAction = UIAction(
-          title: String(localized: "Liked By", comment: "Menu action to view accounts who liked this feed."),
-          image: UIImage(systemName: "person.2")
-        ) { [weak self] _ in
-          self?.pathBinding.wrappedValue.append(NavigationDestination.postLikes(generator.uri.uriString()))
-        }
-        primaryActions.append(likedByAction)
-      }
-
-      if let shareURL = self.metadata.shareURL {
-        let shareAction = UIAction(
-          title: String(localized: "Share Feed", comment: "Menu action to share a link to this feed."),
-          image: UIImage(systemName: "square.and.arrow.up")
-        ) { [weak self] _ in
-          self?.presentShareSheet(url: shareURL)
-        }
-        primaryActions.append(shareAction)
-      }
-
-      let reportAction = UIAction(
-        title: String(localized: "Report Feed", comment: "Destructive menu action to report a custom feed."),
-        image: UIImage(systemName: "exclamationmark.circle"),
-        attributes: .destructive
-      ) { [weak self] _ in
+      case .likedBy(let feedURI):
+        self.pathBinding.wrappedValue.append(NavigationDestination.postLikes(feedURI))
+      case .shareFeed(let shareURL):
+        self.presentShareSheet(url: shareURL)
+      case .reportFeed:
         PlatformHaptics.light()
-        self?.presentFeedReportSheet()
+        self.presentFeedReportSheet()
       }
-      return [
-        UIMenu(options: .displayInline, children: primaryActions),
-        UIMenu(options: .displayInline, children: [reportAction])
-      ]
     }
 
     private func makeSettingsAvatarBarButtonItem() -> UIBarButtonItem {

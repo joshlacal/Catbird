@@ -2,6 +2,7 @@ import AppIntents
 import Petrel
 import SwiftUI
 
+#if os(macOS)
 struct UnifiedProfileContentView: View {
   let profile: AppBskyActorDefs.ProfileViewDetailed
   let viewModel: ProfileViewModel
@@ -24,386 +25,24 @@ struct UnifiedProfileContentView: View {
   @State private var inlineSuggestedFollows: [AppBskyActorDefs.ProfileView] = []
   @State private var showingAllSuggestedFollows = false
 
-  #if os(iOS)
-  @State private var headerGeometry = FlexibleHeaderGeometry()
-  @State private var scrollThresholdTracker = ScrollThresholdTracker()
-  #endif
-
   var body: some View {
-    Group {
-      #if os(iOS)
-      iosBody
-      #else
       macOSBody
-      #endif
-    }
-    .onChange(of: profile.did) { _, _ in
-      inlineSuggestedFollows = []
-      showingAllSuggestedFollows = false
-    }
-    .sheet(isPresented: $showingAllSuggestedFollows) {
-      ContextualSuggestedFollowsSheet(
-        actorDID: profile.did.didString(),
-        actorHandle: profile.handle.description,
-        path: $navigationPath,
-        initialSuggestions: inlineSuggestedFollows
-      )
-    }
-  }
-
-  // MARK: - iOS Implementation (PostListCollectionView Stack)
-
-  #if os(iOS)
-  private var iosBody: some View {
-    ZStack {
-      PostListCollectionView(
-        boxedPosts: currentBoxedPosts,
-        headerView: AnyView(profileHeaderView),
-        pinnedHeaderView: AnyView(profileTabPicker),
-        // Labeler info, More, and the loading and empty states. Each shows only while the
-        // tab has no rows, so it sits under the picker in the rows' place.
-        emptyView: AnyView(VStack(spacing: 0) { tabContent }),
-        hasMore: currentHasMore,
-        isLoadingMore: currentIsLoadingMore,
-        footerState: currentFooterState,
-        onLoadMore: currentLoadMoreAction,
-        onRefresh: { await headerGeometry.refresh(refreshAllContent) },
-        onScrollOffsetChanged: { normalizedOffset in
-          let clamped = min(normalizedOffset, 0)
-          if abs(headerGeometry.offset - clamped) > 0.01 {
-            headerGeometry.offset = clamped
-          }
-          let scrolledPast = normalizedOffset > Self.bannerHeight
-          if scrollThresholdTracker.lastReportedScrolledPast != scrolledPast {
-            scrollThresholdTracker.lastReportedScrolledPast = scrolledPast
-            onHeaderScrolledPastChange(scrolledPast)
-          }
-        },
-        scrollsToTop: true,
-        scrollPositionKey: currentScrollPositionKey,
-        scrollPositionScope: scrollPositionScope,
-        scrollToTopRequestID: scrollToTopRequestID,
-        appState: appState,
-        accessibilityIdentifier: "profile.posts"
-      ) { boxedPost in
-        postRowView(boxedPost: boxedPost)
+        .onChange(of: profile.did) { _, _ in
+          inlineSuggestedFollows = []
+          showingAllSuggestedFollows = false
       }
-      .extendingUnderTopBar()
-      .refreshingFromHeaderPull()
-      .environment(\.moderationListFilterExemptDID, profile.did.didString())
-      .ignoresSafeArea(edges: .top)
-      .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-    }
-    // Loads a tab when it is chosen. Not from the picker's own onChange: the picker lives in a
-    // collection view supplementary view, and a tab switch can remove that view for a moment.
-    .onChange(of: viewModel.selectedProfileTab) { _, tab in
-      if tab != .more { onTabChange(tab) }
-    }
-    .entityContext(
-      EntityIdentifier(
-        for: ProfileEntity.self,
-        identifier: profile.did.didString()
-      )
-    )
-  }
-
-  private var currentScrollPositionKey: String {
-    "\(scrollPositionScope):\(viewModel.selectedProfileTab.rawValue)"
-  }
-
-  /// This account's view of this profile: its tabs share the pinned picker's position.
-  private var scrollPositionScope: String {
-    "\(appState.userDID):\(profile.did.didString())"
-  }
-
-  private var currentBoxedPosts: [EquatableBox<AppBskyFeedDefs.FeedViewPost>] {
-    switch viewModel.selectedProfileTab {
-    case .posts:
-      if !hasAttemptedLoadPosts || (viewModel.isLoading && viewModel.boxedPosts.isEmpty) {
-        return []
-      }
-      return viewModel.displayPosts
-    case .replies:
-      if !hasAttemptedLoadReplies || (viewModel.isLoading && viewModel.boxedReplies.isEmpty) {
-        return []
-      }
-      return viewModel.boxedReplies
-    case .media:
-      if !hasAttemptedLoadMedia || (viewModel.isLoading && viewModel.boxedPostsWithMedia.isEmpty) {
-        return []
-      }
-      return viewModel.boxedPostsWithMedia
-    case .labelerInfo, .more:
-      return []
-    default:
-      return []
-    }
-  }
-
-  private var currentHasMore: Bool {
-    switch viewModel.selectedProfileTab {
-    case .posts: viewModel.hasMorePosts
-    case .replies: viewModel.hasMoreReplies
-    case .media: viewModel.hasMoreMedia
-    default: false
-    }
-  }
-
-  private var currentIsLoadingMore: Bool {
-    viewModel.isLoadingMore(for: viewModel.selectedProfileTab)
-  }
-
-  private var currentFooterState: PostListFooterState {
-    ProfilePostsTabLoading.footerState(
-      hasMore: currentHasMore, isLoadingMore: currentIsLoadingMore, listIsEmpty: currentListIsEmpty
-    )
-  }
-
-  /// Whether the open tab has no rows yet. Checked without building `currentBoxedPosts`,
-  /// which copies the array.
-  private var currentListIsEmpty: Bool {
-    switch viewModel.selectedProfileTab {
-    case .posts: viewModel.boxedPosts.isEmpty && viewModel.pinnedPost == nil
-    case .replies: viewModel.boxedReplies.isEmpty
-    case .media: viewModel.boxedPostsWithMedia.isEmpty
-    default: true
-    }
-  }
-
-  private var currentLoadMoreAction: (@MainActor () async -> Void)? {
-    switch viewModel.selectedProfileTab {
-    case .posts: { await viewModel.loadMorePosts() }
-    case .replies: { await viewModel.loadMoreReplies() }
-    case .media: { await viewModel.loadMoreMediaPosts() }
-    default: nil
-    }
-  }
-
-  @ViewBuilder
-  private var profileHeaderView: some View {
-    VStack(spacing: 0) {
-      ProfileBannerHeader(
-        bannerURL: profile.banner.flatMap { URL(string: $0.uriString()) },
-        did: profile.did.didString(),
-        labels: profile.labels
-      )
-      .frame(maxWidth: contentMaxWidth, alignment: .center)
-      .frame(maxWidth: .infinity, alignment: .center)
-
-      ProfileHeader(
-        profile: profile,
-        viewModel: viewModel,
-        appState: appState,
-        isEditingProfile: $isEditingProfile,
-        path: $navigationPath,
-        screenWidth: contentMaxWidth,
-        hideAvatar: false,
-        requestUnblock: requestUnblock,
-        onSuggestedFollowsLoaded: { loaded in
-          inlineSuggestedFollows = loaded
-        }
-      )
-      .padding(.horizontal, 16)
-      .frame(maxWidth: contentMaxWidth, alignment: .center)
-      .frame(maxWidth: .infinity, alignment: .center)
-
-      ProfileBlockRelationshipView(
-        viewer: profile.viewer,
-        navigationPath: $navigationPath,
-        requestUnblock: requestUnblock
-      )
-      .padding(.horizontal, 16)
-      .padding(.top, 8)
-      .frame(maxWidth: contentMaxWidth, alignment: .center)
-      .frame(maxWidth: .infinity, alignment: .center)
-
-      if !viewModel.isCurrentUser && !viewModel.knownFollowers.isEmpty {
-        FollowedByView(
-          knownFollowers: viewModel.knownFollowers,
-          knownFollowersTotal: max(profile.viewer?.knownFollowers?.count ?? 0, viewModel.knownFollowers.count),
-          totalFollowersCount: profile.followersCount ?? 0,
-          profileDID: profile.did.didString(),
-          path: $navigationPath
-        )
-        .padding(.horizontal, Space.screenMargin)
-        .frame(maxWidth: contentMaxWidth, alignment: .center)
-        .frame(maxWidth: .infinity, alignment: .center)
-      }
-
-      if !viewModel.isCurrentUser && !inlineSuggestedFollows.isEmpty {
-        InlineSuggestedFollowsCard(
+        .sheet(isPresented: $showingAllSuggestedFollows) {
+          ContextualSuggestedFollowsSheet(
+            actorDID: profile.did.didString(),
           actorHandle: profile.handle.description,
-          suggestions: inlineSuggestedFollows,
           path: $navigationPath,
-          onSeeAll: { showingAllSuggestedFollows = true },
-          onDismiss: { inlineSuggestedFollows = [] }
+            initialSuggestions: inlineSuggestedFollows
         )
-        .padding(.horizontal, Space.screenMargin)
-        .padding(.top, Space.sm)
-        .frame(maxWidth: contentMaxWidth, alignment: .center)
-        .frame(maxWidth: .infinity, alignment: .center)
       }
-    }
-    // Separates the info block (bio, counts, "Followed by") from the tab picker,
-    // whose own top inset adds `Space.sm` for `Space.md` in all.
-    .padding(.bottom, Space.xs)
-    .frame(maxWidth: .infinity, alignment: .center)
-    .environment(headerGeometry)
   }
-
-  /// Under the profile information, and pinned below the navigation bar once scrolled up to it.
-  @ViewBuilder
-  private var profileTabPicker: some View {
-    @Bindable var viewModel = viewModel
-
-    // Tabs load from `iosBody`'s onChange, not from the picker.
-    ProfileTabSelector(
-      path: $navigationPath,
-      selectedTab: $viewModel.selectedProfileTab,
-      isLabeler: viewModel.isLabeler
-    )
-    .padding(.top, Space.sm)
-    .padding(.bottom, Space.sm)
-    .padding(.horizontal, Space.screenMargin)
-    .frame(maxWidth: contentMaxWidth, alignment: .center)
-    .frame(maxWidth: .infinity, alignment: .center)
-  }
-
-  @ViewBuilder
-  private var tabContent: some View {
-    switch viewModel.selectedProfileTab {
-    case .labelerInfo:
-      if let labelerDetails = viewModel.labelerDetails {
-        LabelerInfoTab(labelerDetails: labelerDetails)
-          .frame(maxWidth: contentMaxWidth, alignment: .center)
-          .frame(maxWidth: .infinity, alignment: .center)
-      } else {
-        ProgressView("Loading…")
-          .frame(maxWidth: .infinity, minHeight: 100)
-          .padding()
-      }
-    case .more:
-      MoreView(viewModel: viewModel, path: $navigationPath)
-        .frame(maxWidth: contentMaxWidth, alignment: .center)
-        .frame(maxWidth: .infinity, alignment: .center)
-    case .posts:
-      if ProfilePostsTabLoading.showsSpinner(
-        hasAttempted: hasAttemptedLoadPosts, isLoading: viewModel.isLoading,
-        isLoadingMore: viewModel.isLoadingMore(for: .posts), postsEmpty: viewModel.boxedPosts.isEmpty,
-        hasPinned: viewModel.pinnedPost != nil
-      ) {
-        ProgressView("Loading…")
-          .frame(maxWidth: .infinity, minHeight: 100)
-          .padding()
-          .frame(maxWidth: contentMaxWidth, alignment: .center)
-          .frame(maxWidth: .infinity, alignment: .center)
-      } else if viewModel.boxedPosts.isEmpty && viewModel.pinnedPost == nil {
-        ProfileEmptyStateView(
-          kind: .posts,
-          isCurrentUser: viewModel.isCurrentUser
-        )
-        .padding(.top, 40)
-        .frame(maxWidth: contentMaxWidth, alignment: .center)
-        .frame(maxWidth: .infinity, alignment: .center)
-      }
-    case .replies:
-      if !hasAttemptedLoadReplies || (viewModel.isLoading && viewModel.boxedReplies.isEmpty) {
-        ProgressView("Loading…")
-          .frame(maxWidth: .infinity, minHeight: 100)
-          .padding()
-          .frame(maxWidth: contentMaxWidth, alignment: .center)
-          .frame(maxWidth: .infinity, alignment: .center)
-      } else if viewModel.boxedReplies.isEmpty && viewModel.hasMoreReplies {
-        VStack(spacing: 12) {
-          if viewModel.isLoadingMore(for: .replies) {
-            ProgressView()
-          } else {
-            Text("No recent posts here yet.")
-              .appFont(AppTextRole.subheadline)
-              .foregroundStyle(.secondary)
-            Button("Load More") {
-              Task { await viewModel.loadMoreReplies() }
-            }
-            .buttonStyle(.catbird(.tonal, size: .sm))
-          }
-        }
-        .frame(maxWidth: .infinity, minHeight: 160)
-        .padding(.top, 24)
-        .frame(maxWidth: contentMaxWidth, alignment: .center)
-        .frame(maxWidth: .infinity, alignment: .center)
-      } else if viewModel.boxedReplies.isEmpty {
-        ProfileEmptyStateView(
-          kind: .replies,
-          isCurrentUser: viewModel.isCurrentUser
-        )
-        .padding(.top, 40)
-        .frame(maxWidth: contentMaxWidth, alignment: .center)
-        .frame(maxWidth: .infinity, alignment: .center)
-      }
-    case .media:
-      if !hasAttemptedLoadMedia || (viewModel.isLoading && viewModel.boxedPostsWithMedia.isEmpty) {
-        ProgressView("Loading…")
-          .frame(maxWidth: .infinity, minHeight: 100)
-          .padding()
-          .frame(maxWidth: contentMaxWidth, alignment: .center)
-          .frame(maxWidth: .infinity, alignment: .center)
-      } else if viewModel.boxedPostsWithMedia.isEmpty && viewModel.hasMoreMedia {
-        VStack(spacing: 12) {
-          if viewModel.isLoadingMore(for: .media) {
-            ProgressView()
-          } else {
-            Text("No recent posts here yet.")
-              .appFont(AppTextRole.subheadline)
-              .foregroundStyle(.secondary)
-            Button("Load More") {
-              Task { await viewModel.loadMoreMediaPosts() }
-            }
-            .buttonStyle(.catbird(.tonal, size: .sm))
-          }
-        }
-        .frame(maxWidth: .infinity, minHeight: 160)
-        .padding(.top, 24)
-        .frame(maxWidth: contentMaxWidth, alignment: .center)
-        .frame(maxWidth: .infinity, alignment: .center)
-      } else if viewModel.boxedPostsWithMedia.isEmpty {
-        ProfileEmptyStateView(
-          kind: .media,
-          isCurrentUser: viewModel.isCurrentUser
-        )
-        .padding(.top, 40)
-        .frame(maxWidth: contentMaxWidth, alignment: .center)
-        .frame(maxWidth: .infinity, alignment: .center)
-      }
-    default:
-      EmptyView()
-    }
-  }
-
-  @ViewBuilder
-  private func postRowView(boxedPost: EquatableBox<AppBskyFeedDefs.FeedViewPost>) -> some View {
-    VStack(spacing: 0) {
-      EnhancedFeedPost(
-        boxedPost: boxedPost,
-        id: boxedPost.value.id,
-        path: $navigationPath
-      )
-      // Uses `.catbirdMeasure(.feed)` directly instead of `contentMaxWidth`: the list keeps a
-      // row as built until its post changes, while `contentMaxWidth` follows a GeometryReader
-      // that mid-rotation briefly measures a narrower screen. `.catbirdMeasure(.feed)` tracks
-      // FontManager and horizontalSizeClass live inside the cell without GeometryReader jitter.
-      .catbirdMeasure(.feed)
-
-      Divider()
-        .padding(.top, 8)
-    }
-    // Ends ProfileOpen at the first row, the pinned post included (it is row 0).
-    .onAppear { viewModel.markFirstPostVisible() }
-  }
-  #endif
 
   // MARK: - macOS Implementation
 
-  #if os(macOS)
   private var macOSBody: some View {
     ZStack {
       ScrollView {
@@ -451,8 +90,8 @@ struct UnifiedProfileContentView: View {
       )
     )
   }
-  #endif
 }
+#endif
 
 struct ProfileBlockRelationshipView: View {
   let viewer: AppBskyActorDefs.ViewerState?
@@ -1045,11 +684,3 @@ struct InlineSuggestedFollowsCard: View {
     .frame(maxHeight: .infinity, alignment: .top)
   }
 }
-
-#if os(iOS)
-/// Tracks the last reported banner-scroll threshold without triggering SwiftUI view updates.
-@MainActor
-private final class ScrollThresholdTracker {
-  var lastReportedScrolledPast: Bool?
-}
-#endif

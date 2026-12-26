@@ -88,12 +88,21 @@ struct AddFeedSheet: View {
         )
       }
       .navigationDestination(for: FeedPreviewRoute.self) { route in
-        FeedScreen(
-          path: CatbirdNavigationPath.bridging(to: $path),
-          uri: route.feed.uri,
-          initialGenerator: route.feed,
-          onShowInHome: { showInHome(route.feed) }
-        )
+        #if os(iOS)
+          FeedScreenPreviewRepresentable(
+            path: CatbirdNavigationPath.bridging(to: $path),
+            uri: route.feed.uri,
+            initialGenerator: route.feed,
+            onShowInHome: { showInHome(route.feed) }
+          )
+        #else
+          FeedScreen(
+            path: CatbirdNavigationPath.bridging(to: $path),
+            uri: route.feed.uri,
+            initialGenerator: route.feed,
+            onShowInHome: { showInHome(route.feed) }
+          )
+        #endif
       }
       .navigationDestination(for: NavigationDestination.self) { destination in
         NavigationHandler.viewForDestination(
