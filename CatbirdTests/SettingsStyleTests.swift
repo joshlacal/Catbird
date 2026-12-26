@@ -120,13 +120,13 @@
       let summary = "Deutsch"
       let row = SettingsNavigationRow(title: "App Language", summary: summary, systemImage: "globe", family: .language)
 
-      func picture(_ language: String) -> Data? {
-        ImageRenderer(content: row.environment(\.locale, Locale(identifier: language))).uiImage?.pngData()
+      func picture(_ language: String) throws -> Data? {
+        try UIImage(cgImage: drawnImage(of: row.environment(\.locale, Locale(identifier: language)))).pngData()
       }
 
       let english = try #require(picture("en"))
       #expect(try #require(picture("fr")) != english)
-      #expect(picture("en") == english, "The same row draws the same picture")
+      #expect(try picture("en") == english, "The same row draws the same picture")
     }
 
     @Test(

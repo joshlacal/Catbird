@@ -923,6 +923,7 @@ struct ReplyFilterTests {
       for: AppSettingsModel.self, Preferences.self, DraftPost.self,
       configurations: configuration
     )
+    TestSettingsStores.retain(container)
     let context = container.mainContext
     context.insert(AppSettingsModel(accountDID: Self.viewerDID))
     context.insert(Preferences(accountDID: Self.viewerDID))

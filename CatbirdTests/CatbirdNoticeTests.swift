@@ -40,9 +40,7 @@
 
     /// The color at the left edge, where an outline would be, and right behind it.
     private func colors(of notice: some View) throws -> (edge: [Int], inside: [Int]) {
-      let renderer = ImageRenderer(content: notice.frame(width: 300))
-      renderer.scale = 2
-      let pixels = try RenderedPixels(image: try #require(renderer.cgImage), scale: 2)
+      let pixels = try RenderedPixels(image: drawnImage(of: notice.frame(width: 300), scale: 2), scale: 2)
       let colors = [0, 8].map { column in
         let color = pixels.color(column: column, row: pixels.height / 2)
         return [color.red, color.green, color.blue]

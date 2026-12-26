@@ -2064,6 +2064,7 @@ struct OnboardingIntelligenceTests {
       for: AppSettingsModel.self, Preferences.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
     )
+    TestSettingsStores.retain(container)
     container.mainContext.insert(AppSettingsModel(accountDID: did))
     try container.mainContext.save()
 
