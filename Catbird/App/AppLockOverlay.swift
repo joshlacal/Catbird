@@ -55,9 +55,10 @@ struct AppLockOverlay: View {
     }
     .accessibilityElement(children: .contain)
     .task {
-      // Prompt as soon as the lock screen appears. Every open window calls this; the
-      // coordinator shares one system prompt between them.
-      await appLock.unlock()
+      // Prompt as soon as the lock screen appears while the app is active. Every open
+      // window calls this; the coordinator shares one system prompt between them and
+      // defers prompting until activation when macOS locks in the background or on sleep.
+      await appLock.autoPromptUnlockIfActive()
     }
   }
 

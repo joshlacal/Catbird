@@ -100,7 +100,7 @@ struct NotificationServiceAppLockTests {
     #expect(output.userInfo[NotificationService.suppressedForAppLockKey] as? Bool == true)
   }
 
-  @Test("Bluesky DM strips sender, body, and metadata when App Lock is enabled")
+  @Test("Bluesky DM strips sender and body while keeping routing IDs when App Lock is enabled")
   func blueskyDMStripsSenderAndBodyWhenAppLockEnabled() async throws {
     let suite = "NotificationServiceAppLockTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
@@ -121,6 +121,7 @@ struct NotificationServiceAppLockTests {
     content.subtitle = "Private DM"
     content.body = "Meet me at 5pm"
     content.sound = .default
+    content.badge = NSNumber(value: 3)
     content.userInfo = [
       "type": "chat_message",
       "senderDid": "did:plc:alice0000000000000000000",
@@ -138,9 +139,98 @@ struct NotificationServiceAppLockTests {
     #expect(output.attachments.isEmpty)
     #expect(output.categoryIdentifier.isEmpty)
     #expect(!output.threadIdentifier.contains("convo-secret-123"))
+    #expect(output.badge == NSNumber(value: 3))
     #expect(output.userInfo["messageText"] == nil)
     #expect(output.userInfo["senderDid"] == nil)
-    #expect(output.userInfo["convoId"] == nil)
+    #expect(output.userInfo["convoId"] as? String == "convo-secret-123")
+    #expect(output.userInfo["recipientDid"] as? String == Self.accountDID)
+    #expect(output.userInfo[NotificationService.suppressedForAppLockKey] as? Bool == true)
+  }
+
+  @Test("Passive social notifications keep routing IDs, badge, and passive interruption level when App Lock is enabled")
+  func passiveSocialPushPreservesRoutingBadgeAndPassiveLevel() async throws {
+    let suite = "NotificationServiceAppLockTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let reader = SharedAppLockReader(
+      keychain: StubNSEAppLockKeychain(enabled: true),
+      accessGroup: nil,
+      legacyDefaults: nil
+    )
+    let service = NotificationService(
+      appGroupDefaults: defaults,
+      isAppLockEnabled: { reader.isEnabled() }
+    )
+
+    let likeContent = UNMutableNotificationContent()
+    likeContent.title = "Alice liked your post"
+    likeContent.body = "Secret post text"
+    likeContent.badge = NSNumber(value: 7)
+    likeContent.interruptionLevel = .active
+    likeContent.userInfo = [
+      "reason": "like",
+      "actorDid": "did:plc:alice0000000000000000000",
+      "actorLabel": "Alice",
+      "actorAvatarUrl": "https://cdn.bsky.app/avatar.jpg",
+      "subjectUri": "at://did:plc:owner/app.bsky.feed.post/123",
+      "eventPath": "/notifications/like/123",
+      "recipientDid": Self.accountDID
+    ]
+    let request = UNNotificationRequest(identifier: UUID().uuidString, content: likeContent, trigger: nil)
+    let output = await deliver(request, through: service)
+
+    #expect(output.title == "Catbird")
+    #expect(!output.body.contains("Secret post text"))
+    #expect(output.badge == NSNumber(value: 7))
+    #expect(output.interruptionLevel == .passive)
+    #expect(output.userInfo["reason"] as? String == "like")
+    #expect(output.userInfo["actorDid"] as? String == "did:plc:alice0000000000000000000")
+    #expect(output.userInfo["subjectUri"] as? String == "at://did:plc:owner/app.bsky.feed.post/123")
+    #expect(output.userInfo["eventPath"] as? String == "/notifications/like/123")
+    #expect(output.userInfo["recipientDid"] as? String == Self.accountDID)
+    #expect(output.userInfo["actorLabel"] == nil)
+    #expect(output.userInfo["actorAvatarUrl"] == nil)
+    #expect(output.userInfo[NotificationService.suppressedForAppLockKey] as? Bool == true)
+  }
+
+  @Test("Speech social notifications keep routing IDs, badge, and active interruption level when App Lock is enabled")
+  func speechSocialPushPreservesRoutingBadgeAndActiveLevel() async throws {
+    let suite = "NotificationServiceAppLockTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let reader = SharedAppLockReader(
+      keychain: StubNSEAppLockKeychain(enabled: true),
+      accessGroup: nil,
+      legacyDefaults: nil
+    )
+    let service = NotificationService(
+      appGroupDefaults: defaults,
+      isAppLockEnabled: { reader.isEnabled() }
+    )
+
+    let replyContent = UNMutableNotificationContent()
+    replyContent.title = "Bob replied"
+    replyContent.body = "Private reply"
+    replyContent.badge = NSNumber(value: 8)
+    replyContent.interruptionLevel = .passive
+    replyContent.userInfo = [
+      "reason": "reply",
+      "actorDid": "did:plc:bob000000000000000000000",
+      "subjectUri": "at://did:plc:owner/app.bsky.feed.post/456",
+      "recipientDid": Self.accountDID
+    ]
+    let request = UNNotificationRequest(identifier: UUID().uuidString, content: replyContent, trigger: nil)
+    let output = await deliver(request, through: service)
+
+    #expect(output.title == "Catbird")
+    #expect(!output.body.contains("Private reply"))
+    #expect(output.badge == NSNumber(value: 8))
+    #expect(output.interruptionLevel == .active)
+    #expect(output.userInfo["reason"] as? String == "reply")
+    #expect(output.userInfo["actorDid"] as? String == "did:plc:bob000000000000000000000")
+    #expect(output.userInfo["subjectUri"] as? String == "at://did:plc:owner/app.bsky.feed.post/456")
     #expect(output.userInfo[NotificationService.suppressedForAppLockKey] as? Bool == true)
   }
 

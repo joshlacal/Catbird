@@ -121,7 +121,10 @@ final class AppLockCoordinator {
   @ObservationIgnored private let authenticator: any AppLockAuthenticating
   @ObservationIgnored let now: () -> Date
   @ObservationIgnored let sleep: @Sendable (TimeInterval) async throws -> Void
+  @ObservationIgnored let isAppActive: @MainActor () -> Bool
   @ObservationIgnored var inactiveSince: Date?
+  @ObservationIgnored var pendingAutoPromptOnActivation = false
+  @ObservationIgnored var isDisplayAsleep = false
   @ObservationIgnored private var unlockTask: Task<Bool, Never>?
   @ObservationIgnored nonisolated(unsafe) var inactivityRelockTask: Task<Void, Never>?
   @ObservationIgnored private var lifecycleObservers: [NSObjectProtocol] = []
@@ -139,6 +142,7 @@ final class AppLockCoordinator {
     sleep: @escaping @Sendable (TimeInterval) async throws -> Void = {
       try await Task.sleep(for: .seconds($0))
     },
+    isAppActive: @escaping @MainActor () -> Bool = AppLockCoordinator.defaultIsAppActive,
     observeLifecycle: Bool = false,
     honorsSavedPreference: Bool = true
   ) {
@@ -146,6 +150,7 @@ final class AppLockCoordinator {
     self.authenticator = authenticator
     self.now = now
     self.sleep = sleep
+    self.isAppActive = isAppActive
     // Synchronous read: the very first frame already knows whether to lock.
     let enabled = honorsSavedPreference && preferenceStore.isEnabled()
     self.isEnabled = enabled
@@ -211,6 +216,7 @@ final class AppLockCoordinator {
   }
 
   private func performUnlock(reason: String) async -> Bool {
+    pendingAutoPromptOnActivation = false
     isAuthenticating = true
     defer { isAuthenticating = false }
 
@@ -277,6 +283,7 @@ final class AppLockCoordinator {
       return false
     }
     cancelInactivityRelockTimer()
+    pendingAutoPromptOnActivation = false
     lastFailure = nil
     isEnabled = enabled
     // The owner just authenticated, so the current session is unlocked either way.
@@ -297,10 +304,13 @@ final class AppLockCoordinator {
     isPrivacyShieldActive = true
   }
 
-  /// iOS: app became active again. Clears the resign-active privacy shield; if the
-  /// inactivity interval elapsed, `isLocked` is already true and `AppLockOverlay` stays up.
+  /// App became active again. Clears the resign-active privacy shield on iOS, and on macOS
+  /// runs any auto-prompt that was deferred while the app was inactive or the display slept.
   func appDidBecomeActive() {
     isPrivacyShieldActive = false
+    #if os(macOS)
+      promptPendingUnlockOnActivationIfNeeded()
+    #endif
   }
 
   /// iOS: entered background. macOS: app resigned active.
@@ -350,6 +360,15 @@ final class AppLockCoordinator {
       let inactive = UIApplication.didEnterBackgroundNotification
       let active = UIApplication.willEnterForegroundNotification
     #elseif os(macOS)
+      lifecycleObservers.append(
+        center.addObserver(
+          forName: NSApplication.didBecomeActiveNotification,
+          object: nil,
+          queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appDidBecomeActive() }
+        }
+      )
       let inactive = NSApplication.didResignActiveNotification
       let active = NSApplication.willBecomeActiveNotification
       registerMacOSWorkspaceObservers()

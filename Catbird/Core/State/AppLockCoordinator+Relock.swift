@@ -24,18 +24,69 @@ extension AppLockCoordinator {
     }
   }
 
-  /// Locks immediately when the display sleeps while App Lock is enabled.
+  static func defaultIsAppActive() -> Bool {
+    #if os(macOS)
+      return NSApplication.shared.isActive
+    #else
+      return true
+    #endif
+  }
+
+  /// Auto-prompts for unlock only when the app is active and the display is awake.
+  /// When called while inactive or asleep (e.g. macOS background relock or screen sleep),
+  /// defers prompting until the app next becomes active so the system dialog never appears
+  /// over another app or as the display sleeps.
+  @discardableResult
+  func autoPromptUnlockIfActive(
+    reason: String = String(localized: "Unlock Catbird")
+  ) async -> Bool {
+    guard isEnabled, isLocked else {
+      pendingAutoPromptOnActivation = false
+      cancelInactivityRelockTimer()
+      return true
+    }
+    guard !isDisplayAsleep, isAppActive() else {
+      pendingAutoPromptOnActivation = true
+      return false
+    }
+    pendingAutoPromptOnActivation = false
+    return await unlock(reason: reason)
+  }
+
+  func promptPendingUnlockOnActivationIfNeeded() {
+    guard pendingAutoPromptOnActivation, isEnabled, isLocked, !isDisplayAsleep else { return }
+    pendingAutoPromptOnActivation = false
+    Task { @MainActor [weak self] in
+      _ = await self?.unlock()
+    }
+  }
+
+  /// Locks immediately when the display sleeps while App Lock is enabled, deferring
+  /// authentication until the display wakes and the app is active.
   func handleScreenDidSleep() {
+    isDisplayAsleep = true
     guard isEnabled else { return }
     cancelInactivityRelockTimer()
     inactiveSince = nil
+    pendingAutoPromptOnActivation = true
     isLocked = true
+  }
+
+  /// Clears display-sleep state and triggers any deferred unlock prompt if the app is active.
+  func handleScreenDidWake() {
+    isDisplayAsleep = false
+    if isAppActive() {
+      promptPendingUnlockOnActivationIfNeeded()
+    }
   }
 
   func scheduleInactivityRelockTimerIfNeeded() {
     guard isEnabled, !isLocked, inactivityRelockTask == nil else { return }
     let elapsed = inactiveSince.map { now().timeIntervalSince($0) } ?? 0
     if elapsed > Self.relockInterval || elapsed < 0 {
+      if !isAppActive() || isDisplayAsleep {
+        pendingAutoPromptOnActivation = true
+      }
       isLocked = true
       return
     }
@@ -50,6 +101,9 @@ extension AppLockCoordinator {
       guard let self, !Task.isCancelled else { return }
       self.inactivityRelockTask = nil
       guard self.isEnabled, self.inactiveSince != nil else { return }
+      if !self.isAppActive() || self.isDisplayAsleep {
+        self.pendingAutoPromptOnActivation = true
+      }
       self.isLocked = true
     }
   }
@@ -68,6 +122,15 @@ extension AppLockCoordinator {
           queue: .main
         ) { [weak self] _ in
           MainActor.assumeIsolated { self?.handleScreenDidSleep() }
+        }
+      )
+      workspaceObservers.append(
+        NSWorkspace.shared.notificationCenter.addObserver(
+          forName: NSWorkspace.screensDidWakeNotification,
+          object: nil,
+          queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.handleScreenDidWake() }
         }
       )
     }

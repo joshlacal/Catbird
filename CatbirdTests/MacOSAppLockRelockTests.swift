@@ -39,6 +39,7 @@ private final class StubMacOSAppLockKeychain: AppLockKeychainStoring, @unchecked
 @MainActor
 private final class StubMacOSAppLockAuthenticator: AppLockAuthenticating {
   var outcomes: [AppLockAuthOutcome]
+  private(set) var promptCount = 0
 
   init(outcomes: [AppLockAuthOutcome] = [.success]) {
     self.outcomes = outcomes
@@ -47,7 +48,8 @@ private final class StubMacOSAppLockAuthenticator: AppLockAuthenticating {
   func deviceAuthAvailability() async -> AppLockDeviceAuthAvailability { .available }
 
   func authenticate(reason: String) async -> AppLockAuthOutcome {
-    outcomes.isEmpty ? .failed : outcomes.removeFirst()
+    promptCount += 1
+    return outcomes.isEmpty ? .failed : outcomes.removeFirst()
   }
 }
 
@@ -103,6 +105,7 @@ private final class ManualRelockSleeper: @unchecked Sendable {
 struct MacOSAppLockRelockTests {
   private struct CoordinatorFixture {
     let coordinator: AppLockCoordinator
+    let authenticator: StubMacOSAppLockAuthenticator
     let defaults: UserDefaults
     let suite: String
 
@@ -115,6 +118,7 @@ struct MacOSAppLockRelockTests {
     enabled: Bool,
     clock: ManualRelockClock = ManualRelockClock(),
     sleeper: ManualRelockSleeper = ManualRelockSleeper(),
+    isAppActive: @escaping @MainActor () -> Bool = { true },
     outcomes: [AppLockAuthOutcome] = [.success]
   ) throws -> CoordinatorFixture {
     let suite = "MacOSAppLockRelockTests.\(UUID().uuidString)"
@@ -126,13 +130,20 @@ struct MacOSAppLockRelockTests {
       legacyDefaults: defaults
     )
     store.setEnabled(enabled)
+    let authenticator = StubMacOSAppLockAuthenticator(outcomes: outcomes)
     let coordinator = AppLockCoordinator(
       preferenceStore: store,
-      authenticator: StubMacOSAppLockAuthenticator(outcomes: outcomes),
+      authenticator: authenticator,
       now: { clock.current },
-      sleep: { duration in try await sleeper.sleep(duration) }
+      sleep: { duration in try await sleeper.sleep(duration) },
+      isAppActive: isAppActive
     )
-    return CoordinatorFixture(coordinator: coordinator, defaults: defaults, suite: suite)
+    return CoordinatorFixture(
+      coordinator: coordinator,
+      authenticator: authenticator,
+      defaults: defaults,
+      suite: suite
+    )
   }
 
   #if os(macOS)
@@ -213,6 +224,88 @@ struct MacOSAppLockRelockTests {
         await Task.yield()
       }
       #expect(sleeper.cancellationCount == 1)
+      #expect(!coordinator.isLocked)
+    }
+
+    @Test("Background inactivity relock suppresses auto-prompt until app becomes active")
+    func backgroundRelockDefersAutoPromptUntilActivation() async throws {
+      let clock = ManualRelockClock()
+      let sleeper = ManualRelockSleeper()
+      var appIsActive = true
+      let fixture = try makeCoordinator(
+        enabled: true,
+        clock: clock,
+        sleeper: sleeper,
+        isAppActive: { appIsActive },
+        outcomes: [.success, .success]
+      )
+      defer { fixture.cleanup() }
+      let coordinator = fixture.coordinator
+
+      #expect(await coordinator.autoPromptUnlockIfActive())
+      #expect(fixture.authenticator.promptCount == 1)
+      #expect(!coordinator.isLocked)
+
+      appIsActive = false
+      coordinator.appDidBecomeInactive()
+      while !sleeper.hasPendingTimer {
+        await Task.yield()
+      }
+
+      clock.advance(AppLockCoordinator.relockInterval)
+      sleeper.fire()
+      while !coordinator.isLocked {
+        await Task.yield()
+      }
+
+      #expect(await coordinator.autoPromptUnlockIfActive() == false)
+      #expect(fixture.authenticator.promptCount == 1, "Must not prompt while another app is active")
+      #expect(coordinator.isLocked)
+
+      appIsActive = true
+      coordinator.appWillBecomeActive()
+      coordinator.appDidBecomeActive()
+      while coordinator.isLocked {
+        await Task.yield()
+      }
+
+      #expect(fixture.authenticator.promptCount == 2)
+      #expect(!coordinator.isLocked)
+    }
+
+    @Test("Display sleep suppresses auto-prompt until wake and activation")
+    func displaySleepDefersAutoPromptUntilWakeAndActivation() async throws {
+      var appIsActive = true
+      let fixture = try makeCoordinator(
+        enabled: true,
+        isAppActive: { appIsActive },
+        outcomes: [.success, .success]
+      )
+      defer { fixture.cleanup() }
+      let coordinator = fixture.coordinator
+
+      #expect(await coordinator.unlock())
+      #expect(fixture.authenticator.promptCount == 1)
+
+      coordinator.handleScreenDidSleep()
+      #expect(coordinator.isLocked)
+      #expect(await coordinator.autoPromptUnlockIfActive() == false)
+      #expect(fixture.authenticator.promptCount == 1, "Must not prompt as the display sleeps")
+
+      appIsActive = false
+      coordinator.handleScreenDidWake()
+      for _ in 0..<10 {
+        await Task.yield()
+      }
+      #expect(fixture.authenticator.promptCount == 1, "Must not prompt on wake while inactive")
+
+      appIsActive = true
+      coordinator.appDidBecomeActive()
+      while coordinator.isLocked {
+        await Task.yield()
+      }
+
+      #expect(fixture.authenticator.promptCount == 2)
       #expect(!coordinator.isLocked)
     }
   #endif
