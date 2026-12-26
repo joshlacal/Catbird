@@ -194,8 +194,7 @@
         dataSource?.replyTarget = message
       }
       chatVC.onDeleteMessage = { [weak self] message in
-        guard message.canDeleteForMe else { return }
-        self?.presentDeleteForMeAlert(messageID: message.id)
+        self?.presentDeleteForMeAlert(for: message)
       }
       chatVC.onRestoreFromBackup = { [weak self] in
         self?.presentLabyrinthSettings()

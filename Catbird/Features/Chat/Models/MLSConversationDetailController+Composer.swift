@@ -92,6 +92,70 @@ extension MLSConversationDetailController {
     }
   }
 
+  struct DeleteForMePrompt: Equatable, Sendable {
+    let title: String
+    let message: String
+    let confirmButtonTitle: String
+    let cancelButtonTitle: String
+  }
+
+  struct LeaveConversationPrompt: Equatable, Sendable {
+    let title: String
+    let message: String
+    let confirmButtonTitle: String
+    let cancelButtonTitle: String
+  }
+
+  var deleteForMePrompt: DeleteForMePrompt {
+    let explanation: String =
+      if historyBackupEnabled == false {
+        String(
+          localized:
+            "This erases the message and its attachments from this device. Others in the conversation will still have it.",
+          comment: "Delete for Me confirmation body when history backup is off"
+        )
+      } else {
+        String(
+          localized:
+            "This erases the message and its attachments from all your devices. Others in the conversation will still have it.",
+          comment: "Delete for Me confirmation body when history backup is on"
+        )
+      }
+    return DeleteForMePrompt(
+      title: String(localized: "Delete for Me?", comment: "Alert title confirming MLS local delete"),
+      message: explanation,
+      confirmButtonTitle: String(
+        localized: "Delete",
+        comment: "Destructive action confirming MLS local delete"
+      ),
+      cancelButtonTitle: String(
+        localized: "Cancel",
+        comment: "Cancel action dismissing MLS local delete alert"
+      )
+    )
+  }
+
+  var leaveConversationPrompt: LeaveConversationPrompt {
+    LeaveConversationPrompt(
+      title: String(
+        localized: "Leave Encrypted Conversation?",
+        comment: "Alert title confirming leaving an encrypted conversation"
+      ),
+      message: String(
+        localized: "You will stop receiving new encrypted messages in this conversation on this account.",
+        comment: "Alert body confirming leaving an encrypted conversation"
+      ),
+      confirmButtonTitle: String(
+        localized: "Leave",
+        comment: "Destructive action confirming leaving an encrypted conversation"
+      ),
+      cancelButtonTitle: String(
+        localized: "Cancel",
+        comment: "Cancel action dismissing leave encrypted conversation alert"
+      )
+    )
+  }
+
   func requestDeleteForMe(_ message: MLSMessageAdapter) {
     guard message.canDeleteForMe else { return }
     deleteForMeMessageID = message.id

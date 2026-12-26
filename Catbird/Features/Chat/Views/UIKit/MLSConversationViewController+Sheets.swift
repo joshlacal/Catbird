@@ -209,17 +209,14 @@
     }
 
     func handleReportMessage(_ message: MLSMessageAdapter) {
-      let rootDID = MLSCredentialBinding.credentialRootDID(message.senderID)
-      let resolvedDID = rootDID.isEmpty ? message.senderID : rootDID
-      guard !MLSCredentialBinding.isSameAccount(resolvedDID, as: self.appState.userDID) else { return }
-      let profile = self.controller.dataSource?.enrichedProfilesSnapshot[
-        MLSProfileEnricher.canonicalDID(resolvedDID)
-      ]
+      self.controller.requestReportMessage(message, currentUserDID: self.appState.userDID)
+      guard let target = self.controller.reportTarget else { return }
+      self.controller.reportTarget = nil
       self.presentReportSheet(
-        did: resolvedDID,
-        handle: profile?.handle,
-        displayName: message.senderDisplayName ?? profile?.displayName ?? resolvedDID,
-        messageId: message.id
+        did: target.did,
+        handle: target.handle,
+        displayName: target.displayName,
+        messageId: target.messageId
       )
     }
 

@@ -223,7 +223,14 @@
       self.configureShellNavigationItem(self.shellNavigationItem)
       guard let dataSource = self.controller.dataSource else { return }
       self.emptyState.isVisible = self.shouldShowEmptyCompanion(for: dataSource)
-      self.bannerState.isUploading = (self.imageSender?.isUploading == true)
+      self.bannerState.uploadKind =
+        if self.voiceSender.isUploading {
+          .voice
+        } else if self.imageSender?.isUploading == true {
+          .image
+        } else {
+          nil
+        }
       self.bannerState.syncIncomplete = self.appState.mlsSyncIncompleteConversationIDs.contains(
         self.conversationId
       )

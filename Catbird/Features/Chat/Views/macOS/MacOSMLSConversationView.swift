@@ -165,20 +165,20 @@
           handleImportedImage(result)
         }
         .alert(
-          "Delete for Me?",
+          controller.deleteForMePrompt.title,
           isPresented: Binding(
             get: { controller.deleteForMeMessageID != nil },
             set: { if !$0 { controller.cancelDeleteForMe() } }
           )
         ) {
-          Button("Cancel", role: .cancel) { controller.cancelDeleteForMe() }
-          Button("Delete", role: .destructive) {
+          Button(controller.deleteForMePrompt.cancelButtonTitle, role: .cancel) {
+            controller.cancelDeleteForMe()
+          }
+          Button(controller.deleteForMePrompt.confirmButtonTitle, role: .destructive) {
             Task { await controller.confirmDeleteForMe() }
           }
         } message: {
-          Text(
-            "This erases the message and its attachments from this device. Others in the conversation will still have it."
-          )
+          Text(verbatim: controller.deleteForMePrompt.message)
         }
         .alert(
           "Attachment Error",
@@ -191,9 +191,9 @@
         } message: {
           Text(attachmentError ?? "")
         }
-        .alert("Leave Encrypted Conversation?", isPresented: $showingLeaveConfirmation) {
-          Button("Cancel", role: .cancel) {}
-          Button("Leave", role: .destructive) {
+        .alert(controller.leaveConversationPrompt.title, isPresented: $showingLeaveConfirmation) {
+          Button(controller.leaveConversationPrompt.cancelButtonTitle, role: .cancel) {}
+          Button(controller.leaveConversationPrompt.confirmButtonTitle, role: .destructive) {
             Task {
               if await controller.leaveCurrentConversation(appState: appState) {
                 showingGroupInfo = false
@@ -201,7 +201,7 @@
             }
           }
         } message: {
-          Text("You will stop receiving new encrypted messages in this conversation on this account.")
+          Text(verbatim: controller.leaveConversationPrompt.message)
         }
         .alert(
           "Remove from Group?",

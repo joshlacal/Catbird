@@ -269,4 +269,33 @@ struct MLSConversationDetailControllerTests {
     #expect(metadataRefreshCount == 1)
     #expect(controller.groupTitle == "Updated")
   }
+
+  @Test("deleteForMePrompt reflects historyBackupEnabled and leaveConversationPrompt exposes canonical copy")
+  func canonicalDeleteAndLeavePrompts() {
+    let controller = MLSConversationDetailController(
+      conversationId: convoID,
+      operations: makeNoopOperations()
+    )
+
+    controller.historyBackupEnabled = false
+    let deviceOnlyPrompt = controller.deleteForMePrompt
+    #expect(deviceOnlyPrompt.title == "Delete for Me?")
+    #expect(deviceOnlyPrompt.message.contains("this device"))
+    #expect(deviceOnlyPrompt.confirmButtonTitle == "Delete")
+    #expect(deviceOnlyPrompt.cancelButtonTitle == "Cancel")
+
+    controller.historyBackupEnabled = true
+    let allDevicesPrompt = controller.deleteForMePrompt
+    #expect(allDevicesPrompt.title == "Delete for Me?")
+    #expect(allDevicesPrompt.message.contains("all your devices"))
+
+    controller.historyBackupEnabled = nil
+    #expect(controller.deleteForMePrompt == allDevicesPrompt)
+
+    let leavePrompt = controller.leaveConversationPrompt
+    #expect(leavePrompt.title == "Leave Encrypted Conversation?")
+    #expect(leavePrompt.message.contains("stop receiving new encrypted messages"))
+    #expect(leavePrompt.confirmButtonTitle == "Leave")
+    #expect(leavePrompt.cancelButtonTitle == "Cancel")
+  }
 }

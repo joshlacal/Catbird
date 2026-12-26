@@ -264,17 +264,19 @@ struct NavigationHandler {
 
     #if os(iOS)
     case .conversation(let convoId):
-      ConversationView(convoId: convoId)
+      BlueskyConversationViewControllerRepresentable(convoId: convoId)
+        .ignoresSafeArea(.keyboard)
         .id(convoId)
 
     case .mlsConversation(let convoId):
       MLSRequestConversationGate(conversationID: convoId) {
-        MLSConversationDetailView(conversationId: convoId)
+        MLSConversationViewControllerRepresentable(conversationId: convoId)
+          .ignoresSafeArea(.keyboard)
       }
       .id(convoId)
 
     case .chatTab:
-      ChatTabView()
+      ChatListHostViewControllerRepresentable()
         .id("chatTab")
     #else
       case .conversation, .mlsConversation:

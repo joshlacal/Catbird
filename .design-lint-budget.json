@@ -228,9 +228,6 @@
       "deprecated_foreground_color" : 6,
       "raw_color" : 3
     },
-    "Catbird/Features/Chat/Views/ConversationView.swift" : {
-      "raw_spacing" : 4
-    },
     "Catbird/Features/Chat/Views/MessageRequestsView.swift" : {
       "raw_color" : 1,
       "raw_corner_radius" : 1,
@@ -658,9 +655,6 @@
       "raw_font" : 1,
       "raw_spacing" : 5,
       "swiftlint.no_raw_system_font_size" : 1
-    },
-    "Catbird/Features/MLSChat/Views/Components/ChatRequestActionBar.swift" : {
-      "raw_spacing" : 1
     },
     "Catbird/Features/MLSChat/Views/Components/MLSFullscreenImageView.swift" : {
       "raw_animation" : 2,

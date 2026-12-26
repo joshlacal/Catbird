@@ -110,14 +110,6 @@
     }
   }
 
-  @MainActor
-  @Observable
-  final class MLSBannerUIState {
-    var isUploading = false
-    var syncIncomplete = false
-    var revision = 0
-  }
-
   struct MLSConversationInfoHostSheet: View {
     @Environment(AppState.self) private var appState
     let conversationId: String

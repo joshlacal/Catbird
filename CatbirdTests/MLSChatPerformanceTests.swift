@@ -845,13 +845,13 @@ struct MLSChatPerformanceTests {
   func accountInventoryIsWiredOnlyToManualChatListRefresh() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       let chat = root.appendingPathComponent("Catbird/Features/Chat")
-      let source = try String(contentsOf: chat.appendingPathComponent("Views/ChatTabView.swift"), encoding: .utf8)
+      let source = try String(contentsOf: chat.appendingPathComponent("Views/ChatConversationListView.swift"), encoding: .utf8)
       let controller = chat.appendingPathComponent("Models/ChatTabSessionController.swift")
       let session = try String(contentsOf: controller, encoding: .utf8)
     let refresh = try #require(source.range(of: ".refreshable {"))
     let refreshEnd = try #require(source[refresh.upperBound...].range(of: ".overlay {"))
     let manualRefresh = source[refresh.upperBound..<refreshEnd.lowerBound]
-      #expect(manualRefresh.contains("await session.refreshAllConversations(appState: appState)"))
+      #expect(manualRefresh.contains("await self.session.refreshAllConversations(appState: self.appState)"))
       #expect(!source.contains("appState.reloadMLSConversations("))
       // The other reload runs only for an account change, which the iOS chat tab does not ask for.
       let reloads = session.components(separatedBy: "appState.reloadMLSConversations(")

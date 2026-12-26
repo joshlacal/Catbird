@@ -96,84 +96,43 @@
       }
     }
 
-    var topStatusOverlay: some View {
-      VStack(spacing: Space.sm) {
-        if !controller.unexpectedOwnLeafDeviceIDs.isEmpty || !controller.peerKeyChangeDIDs.isEmpty {
-          MLSConversationSecurityBanners(
-            unexpectedOwnLeafDeviceIDs: controller.unexpectedOwnLeafDeviceIDs,
-            peerKeyChangeDIDs: controller.peerKeyChangeDIDs,
-            peerDisplayName: { controller.peerDisplayName(for: $0) },
-            onReviewDevices: { showingDeviceManagementSheet = true },
-            onReviewPeerKey: { peerDID in
-              peerRepinTarget = MLSPeerRepinTarget(
-                peerDID: peerDID,
-                displayName: controller.peerDisplayName(for: peerDID)
-              )
-            }
-          )
-          .padding(.horizontal, Space.md)
-          .padding(.top, Space.sm)
-        }
-        if let pendingCreationStatus = controller.pendingCreationStatus {
-          MLSPendingGroupCreationBanner(
-            status: pendingCreationStatus,
-            isBusy: controller.isMutatingPendingCreation,
-            onRetry: { Task { await controller.retryPendingCreation(appState: appState) } },
-            onCancel: {
-              Task {
-                if await controller.cancelPendingCreation(appState: appState) {
-                  showingGroupInfo = false
-                }
-              }
-            }
-          )
-          .padding(.horizontal, Space.md)
-          .padding(.top, Space.sm)
-        }
-        if isUploadingAttachment {
-          HStack(spacing: Space.xs) {
-            ProgressView()
-              .controlSize(.small)
-            Text(
-              voiceSender.isUploading
-                ? String(
-                  localized: "Encrypting & uploading voice message…",
-                  comment: "Status pill while uploading encrypted voice message"
-                )
-                : String(
-                  localized: "Encrypting & uploading image…",
-                  comment: "Status pill while uploading encrypted image"
-                )
-            )
-            .appFont(AppTextRole.footnote)
-          }
-          .padding(.horizontal, Space.sm)
-          .padding(.vertical, Space.xs)
-          .catbirdGlass(.regular, in: Capsule())
-        }
-        if let errorMessage = controller.groupInfoError {
-          CatbirdNotice(
-            tone: .danger,
-            message: Text(verbatim: errorMessage),
-            onDismiss: { controller.groupInfoError = nil }
-          )
-          .padding(.horizontal, Space.md)
-          .padding(.top, controller.pendingCreationStatus == nil ? Space.sm : 0)
-        }
-        if appState.mlsSyncIncompleteConversationIDs.contains(conversationId) {
-          Button {
-            showingChatCheckup = true
-          } label: {
-            Label(
-              "Couldn’t update this conversation. Open Chat Checkup.",
-              systemImage: "exclamationmark.arrow.triangle.2.circlepath"
-            )
-            .appFont(AppTextRole.footnote)
-          }
-          .buttonStyle(.catbird(.tonal, size: .sm))
-          .accessibilityIdentifier("mls-sync-incomplete-status")
-        }
+    var activeUploadKind: MLSBannerUploadKind? {
+      if voiceSender.isUploading {
+        return .voice
       }
+      if controller.imageSender?.isUploading == true {
+        return .image
+      }
+      return nil
+    }
+
+    var topStatusOverlay: some View {
+      MLSTopBannersView(
+        conversationId: conversationId,
+        controller: controller,
+        uploadKind: activeUploadKind,
+        syncIncomplete: appState.mlsSyncIncompleteConversationIDs.contains(conversationId),
+        onReviewDevices: { showingDeviceManagementSheet = true },
+        onReviewPeerKey: { peerDID in
+          peerRepinTarget = MLSPeerRepinTarget(
+            peerDID: peerDID,
+            displayName: controller.peerDisplayName(for: peerDID)
+          )
+        },
+        onSendSoloViaBluesky: { _ in
+          showingGroupInfo = true
+        },
+        onInvitePeople: { showingGroupInfo = true },
+        onOpenJoinRequests: { showingGroupInfo = true },
+        onCancelPendingCreation: {
+          Task {
+            if await controller.cancelPendingCreation(appState: appState) {
+              showingGroupInfo = false
+            }
+          }
+        },
+        onOpenChatCheckup: { showingChatCheckup = true }
+      )
     }
 
     func handleMicTapped(for dataSource: MLSConversationDataSource) {

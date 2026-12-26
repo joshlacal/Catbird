@@ -83,7 +83,10 @@
             mentionSourceID: "bluesky:\(appState.userDID):\(convoId)"
           )
           .overlay {
-            transcriptStateOverlay
+            BlueskyTranscriptStateOverlayView(
+              overlay: controller.transcriptOverlayState,
+              onRetry: { Task { await controller.reloadMessages(appState: appState) } }
+            )
           }
         } else {
           ProgressView("Loading…")
@@ -146,15 +149,15 @@
         controller.dataSource?.addReaction(messageID: messageID, emoji: emoji)
         emojiPickerMessageID = nil
       }
-      .alert("Delete Message", isPresented: $controller.showingDeleteAlert) {
-        Button("Cancel", role: .cancel) {
+      .alert(controller.deleteMessagePrompt.title, isPresented: $controller.showingDeleteAlert) {
+        Button(controller.deleteMessagePrompt.cancelButtonTitle, role: .cancel) {
           controller.cancelDeleteMessage()
         }
-        Button("Delete", role: .destructive) {
+        Button(controller.deleteMessagePrompt.confirmButtonTitle, role: .destructive) {
           Task { await controller.confirmDeleteMessage(appState: appState) }
         }
       } message: {
-        Text("This will delete the message for you. Others will still be able to see it.")
+        Text(verbatim: controller.deleteMessagePrompt.message)
       }
       .sheet(
         isPresented: $controller.showingReportSheet,
@@ -177,48 +180,6 @@
         }
         .environment(appState)
         .frame(minWidth: 460, minHeight: 520)
-      }
-    }
-
-    // MARK: - Transcript States
-
-    @ViewBuilder
-    private var transcriptStateOverlay: some View {
-      switch controller.transcriptOverlayState {
-      case .none:
-        EmptyView()
-      case .loading:
-        ProgressView()
-          .allowsHitTesting(false)
-          .fixedSize(horizontal: false, vertical: true)
-      case .empty:
-        CatbirdEmptyState(
-          "Say Hello",
-          message: "This conversation is brand new. The first message is yours.",
-          mood: .curious
-        )
-        .fixedSize(horizontal: false, vertical: true)
-      case .interrupted:
-        ErrorStateView(
-          message: String(
-            localized: "Try again to load this conversation.",
-            comment: "Error state message when a conversation stopped loading before it finished."),
-          title: String(
-            localized: "Messages Not Loaded",
-            comment: "Error state title when a conversation stopped loading before it finished."),
-          style: .overlay,
-          retryAction: { Task { await controller.reloadMessages(appState: appState) } }
-        )
-        .fixedSize(horizontal: false, vertical: true)
-      case .failed(let message):
-        ErrorStateView(
-          message: message,
-          title: String(localized: "Couldn’t Load Messages", comment: "Error state title when messages fail to load."),
-          systemImage: "wifi.exclamationmark",
-          style: .overlay,
-          retryAction: { Task { await controller.reloadMessages(appState: appState) } }
-        )
-        .fixedSize(horizontal: false, vertical: true)
       }
     }
 

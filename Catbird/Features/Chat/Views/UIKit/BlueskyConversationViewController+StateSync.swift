@@ -348,9 +348,8 @@
     }
 
     func attachPickedPost(_ post: AppBskyFeedDefs.PostView) {
-      guard self.isCurrentScene, let draft = self.controller.dataSource?.draft else { return }
-      draft.value.attachedEmbed = PendingChatShare.makePreviewEmbed(from: post)
-      draft.value.postRef = ComAtprotoRepoStrongRef(uri: post.uri, cid: post.cid)
+      guard self.isCurrentScene else { return }
+      self.controller.attachPost(post)
     }
 
     func consumePendingDraftIfNeeded() {
