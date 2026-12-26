@@ -172,15 +172,13 @@ struct FAB: View {
     } label: {
       // The zoom source must sit on the rendered label, not on the Menu wrapper,
       // so the composer sheet performs the Liquid Glass zoom transition.
-      composeButtonLabel
+      ComposeButtonSymbol(hasDraft: hasMinimizedComposer)
         .modifier(FABComposerMatchedSourceModifier(namespace: composerNamespace, id: matchedSourceID))
     } primaryAction: {
       Self.triggerTapHaptic()
       self.composeAction()
     }
-    .clipShape(Circle())
-    .catbirdGlass(.regular, in: Circle(), interactive: true, tinted: true)
-    .catbirdElevation(.floating)
+    .floatingButtonGlass()
     .accessibilityLabel(composeAccessibilityLabel)
     .accessibilityHint(composeAccessibilityHint)
     .accessibilityIdentifier("compose.fab")
@@ -213,15 +211,6 @@ struct FAB: View {
     .clipShape(Circle())
     .catbirdGlass(.regular, in: Circle(), interactive: true, tinted: false)
     .catbirdElevation(.floating)
-  }
-
-  private var composeButtonLabel: some View {
-    ZStack {
-      symbolWithBadge
-        .foregroundStyle(theme.onAccent)
-    }
-    .frame(width: circleSize, height: circleSize)
-    .contentShape(Circle())
   }
 
   @ViewBuilder
@@ -287,33 +276,6 @@ struct FAB: View {
     case .browseDrafts: showDraftsAction()
     case .takePhoto: takePhotoAction()
     case .recordVideo: recordVideoAction()
-    }
-  }
-
-  // Builds the symbol and, when needed, a small badge anchored to the
-  // symbol's top-right corner so it plays nicely with Liquid Glass.
-  private var symbolWithBadge: some View {
-    ZStack(alignment: .topTrailing) {
-      Image(systemName: hasMinimizedComposer ? "doc.text" : "pencil")
-        .resizable()
-        .scaledToFit()
-        .frame(width: 30, height: 30)
-
-      if hasMinimizedComposer {
-        Circle()
-          .fill(theme.accentChrome)
-          .frame(width: 10, height: 10)
-          .overlay(
-            Circle()
-              .stroke(theme.onAccent, lineWidth: 1.5)
-          )
-          // Nudge inward slightly to sit over the symbol's corner
-          .offset(x: -1.5, y: 1.5)
-          .allowsHitTesting(false)
-          // Decorative: the draft state is announced via the button's
-          // accessibility label, so the dot itself is hidden from VoiceOver.
-          .accessibilityHidden(true)
-      }
     }
   }
 

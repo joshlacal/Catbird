@@ -1098,16 +1098,8 @@ private struct MainComposeOverlayEnvironmentModifier: ViewModifier {
     var body: some View {
       #if !targetEnvironment(macCatalyst)
         if let actions {
-          Group {
-            if #available(iOS 26.0, *) {
-              GlassEffectContainer(spacing: Space.xl) {
-                fab(actions: actions)
-              }
-            } else {
-              fab(actions: actions)
-            }
-          }
-          .ignoresSafeArea(.keyboard, edges: .bottom)
+          FloatingButtonContainer { fab(actions: actions) }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
         }
       #endif
     }
