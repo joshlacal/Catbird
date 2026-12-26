@@ -94,4 +94,28 @@ struct BlueskyMessageLinkTests {
     #expect(body.runs.compactMap { $0.link?.scheme } == ["tag", "https"])
     #expect(try destination("https://example.org", in: body) == "https://example.org")
   }
+
+  @Test("Explicit links after punctuation stay intact without linking custom schemes")
+  func punctuation() throws {
+    let text =
+      "#tag Link:https://example.com at://alice.bsky.social catbird://catbird.blue/x (https://example.org/a_(b))"
+    let tag = try facet(.appBskyRichtextFacetTag(.init(tag: "tag")), marking: "#tag", in: text)
+    let body = try message(text, facets: [tag]).attributedText
+    #expect(body.runs.compactMap { $0.link?.scheme } == ["tag", "https", "https"])
+    #expect(try destination("https://example.com", in: body) == "https://example.com")
+    #expect(try destination("https://example.org/a_(b)", in: body) == "https://example.org/a_(b)")
+    #expect(body.runs.last?.link == nil)
+  }
+
+  @Test("A custom facet ending between Unicode scalars protects its character without blocking a separate link")
+  func scalarBoundary() throws {
+    let text = "e\u{301} https://example.com"
+    let custom = Facet(
+      index: .init(byteStart: 0, byteEnd: 1),
+      features: [.unexpected(.data(.object(["$type": .string("blue.moji.richtext.facet")])))]
+    )
+    let body = try message(text, facets: [custom]).attributedText
+    #expect(try destination("https://example.com", in: body) == "https://example.com")
+    #expect(body.runs.first?.link == nil)
+  }
 }
