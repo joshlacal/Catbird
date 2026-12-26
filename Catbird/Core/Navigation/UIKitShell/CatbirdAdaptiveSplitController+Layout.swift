@@ -137,8 +137,11 @@
         detailNav.view.frame = detailFrame
       }
 
-      if canAnimate && isNewlyShowing {
-        CatbirdUIMotion.animate(.enter, animated: true, changes: applyFrames)
+      if isNewlyShowing {
+        CatbirdUIMotion.animate(.enter, animated: canAnimate) {
+          self.updateTabBarRoom()
+          applyFrames()
+        }
       } else {
         applyFrames()
       }
@@ -160,10 +163,12 @@
 
       let shouldAnimateExit = canAnimate && previousShowsDetail
       let offscreenX = self.isRTL ? -detailNav.view.bounds.width : bounds.width
+      self.unmountDetailPane(detailNav)
       CatbirdUIMotion.animate(
         .exit,
         animated: shouldAnimateExit,
         changes: {
+          self.updateTabBarRoom()
           self.primaryNavigationController.view.frame = bounds
           self.separatorView.alpha = 0
           detailNav.view.frame = CGRect(
@@ -172,12 +177,25 @@
             width: detailNav.view.bounds.width,
             height: bounds.height
           )
+          // The first pass moves the bar back up, the second gives the page below it the room.
+          self.view.layoutIfNeeded()
+          self.primaryNavigationController.view.setNeedsLayout()
+          self.view.layoutIfNeeded()
         },
         completion: { [weak self] in
-          guard let self, !self.showsDetailPane else { return }
-          self.unmountDetailPane()
+          guard let self, !self.isDetailMounted else { return }
+          self.separatorView.removeFromSuperview()
+          detailNav.view.removeFromSuperview()
         }
       )
+    }
+
+    /// An iPad’s tab bar shares the row of a single column’s bar and has a row of its own above two columns. UIKit works
+    /// that out when a tab appears, but takes no notice of a column that comes or goes. A changed safe area makes it look
+    /// again.
+    private func updateTabBarRoom() {
+      self.additionalSafeAreaInsets.top += 1
+      self.additionalSafeAreaInsets.top -= 1
     }
 
     private func mountDetailPane(_ detailNav: CatbirdNavigationController) {
@@ -196,15 +214,11 @@
       }
     }
 
-    private func unmountDetailPane() {
-      guard self.isDetailMounted else { return }
+    /// Leaves the column’s view where it is, so that it can slide away.
+    private func unmountDetailPane(_ detailNav: CatbirdNavigationController) {
       self.isDetailMounted = false
-      self.separatorView.removeFromSuperview()
-      if let detailNav = self.detailNavigationController, detailNav.parent === self {
-        detailNav.willMove(toParent: nil)
-        detailNav.view.removeFromSuperview()
-        detailNav.removeFromParent()
-      }
+      detailNav.willMove(toParent: nil)
+      detailNav.removeFromParent()
     }
 
     // MARK: - Geometry Helpers
