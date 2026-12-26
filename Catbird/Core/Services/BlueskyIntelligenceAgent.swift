@@ -620,9 +620,13 @@ actor BlueskyIntelligenceAgent {
             contextSize: contextSize
         )
         // The narrowed retry may not call tools that return raw, unnarrowed post lists.
-        let plan = narrowed == nil
+      let initiallyTainted = context.isPrivateContext || (narrowed?.wasTaintedByPrivateData ?? false)
+      let basePlan =
+        narrowed == nil
             ? fullPlan
             : fullPlan.restrictingTools(to: AskCatbirdEvidenceNarrowing.retryToolKinds)
+      let plan = initiallyTainted ? basePlan.excludingWebEgress() : basePlan
+      let taintLatch = AskCatbirdPrivateDataTaintLatch(initiallyTainted: initiallyTainted)
         let budget = AskCatbirdToolPolicy.Budget(route: .privateCloudCompute, contextSize: contextSize)
         let linkRegistry = AskCatbirdLinkRegistry(seedText: [prompt, Self.formatContextualPrompt(context: context, history: history, prompt: prompt)])
         let readBudget = CopilotReadBudget(maximumReads: budget.reads)
@@ -638,7 +642,12 @@ actor BlueskyIntelligenceAgent {
                 for source in evidence.sources { await sourceCollector.add(label: source.label, uri: source.uri) }
             }
         }
-        await deltaTracker.attach(sourceCollector: sourceCollector, entityRegistry: entityRegistry, postRefs: postRefs)
+      await deltaTracker.attach(
+        sourceCollector: sourceCollector,
+        entityRegistry: entityRegistry,
+        postRefs: postRefs,
+        taintLatch: taintLatch
+      )
         let activityEmitter: @Sendable (CopilotToolActivity) async -> Void = { activity in
             await self.emitActivity(activity, generation: generation, continuation: continuation)
         }
@@ -662,7 +671,7 @@ actor BlueskyIntelligenceAgent {
             evidenceMode: narrowed == nil
                 ? AskCatbirdEvidenceSelector.mode(for: plan, context: context)
                 : .discussion
-        )
+      ).withPrivateDataTaintLatch(taintLatch)
 
         let retrievedEvidence: [CopilotEvidence]
         if let turnHooks {
@@ -886,12 +895,15 @@ actor BlueskyIntelligenceAgent {
         let localContextSize = model?.contextSize
         let proposalSink = TurnProposalSink()
         let sourceCollector = TurnSourceCollector()
-        let plan = CopilotTurnPlan.make(
+      let initiallyTainted = context.isPrivateContext || (fallbackCarryover?.wasTaintedByPrivateData ?? false)
+      let basePlan = CopilotTurnPlan.make(
             prompt: prompt,
             context: context,
             route: .onDevice,
             contextSize: localContextSize
         )
+      let plan = initiallyTainted ? basePlan.excludingWebEgress() : basePlan
+      let taintLatch = AskCatbirdPrivateDataTaintLatch(initiallyTainted: initiallyTainted)
         let effectivePrompt: String
         if let fallbackCarryover {
             effectivePrompt = Self.makeSafetyFallbackPrompt(
@@ -942,7 +954,7 @@ actor BlueskyIntelligenceAgent {
                 return text.utf8.count
             },
             evidenceMode: AskCatbirdEvidenceSelector.mode(for: plan, context: context)
-        )
+      ).withPrivateDataTaintLatch(taintLatch)
         let freshEvidence: [CopilotEvidence]
         if let turnHooks {
             if let onToolContext = turnHooks.onToolContext {
@@ -2586,6 +2598,23 @@ struct PCCFallbackCarryover: Sendable {
     let evidence: [CopilotEvidence]
     let sources: [CopilotSource]
     let entities: [CopilotEntity]
+    let wasTaintedByPrivateData: Bool
+
+    init(
+      hadEmittedDelta: Bool,
+      partialTextPrefix: String,
+      evidence: [CopilotEvidence],
+      sources: [CopilotSource],
+      entities: [CopilotEntity],
+      wasTaintedByPrivateData: Bool = false
+    ) {
+      self.hadEmittedDelta = hadEmittedDelta
+      self.partialTextPrefix = partialTextPrefix
+      self.evidence = evidence
+      self.sources = sources
+      self.entities = entities
+      self.wasTaintedByPrivateData = wasTaintedByPrivateData
+    }
 }
 
 @available(iOS 26.0, macOS 26.0, *)
@@ -2599,15 +2628,18 @@ private actor TurnDeltaTracker {
     private var sourceCollector: TurnSourceCollector?
     private var entityRegistry: AskCatbirdEntityRegistry?
     private var postRefs: AskCatbirdPostRefs?
+    private var taintLatch: AskCatbirdPrivateDataTaintLatch?
 
     func attach(
-        sourceCollector: TurnSourceCollector,
-        entityRegistry: AskCatbirdEntityRegistry,
-        postRefs: AskCatbirdPostRefs
+      sourceCollector: TurnSourceCollector,
+      entityRegistry: AskCatbirdEntityRegistry,
+      postRefs: AskCatbirdPostRefs,
+      taintLatch: AskCatbirdPrivateDataTaintLatch? = nil
     ) {
         self.sourceCollector = sourceCollector
         self.entityRegistry = entityRegistry
         self.postRefs = postRefs
+      self.taintLatch = taintLatch
     }
 
     func markDeltaEmitted() {
@@ -2625,10 +2657,12 @@ private actor TurnDeltaTracker {
     func buildNarrowedCarryover() async -> AskCatbirdEvidenceNarrowing.Result {
         let registry = entityRegistry
         let refs = postRefs
+      let wasTainted = await taintLatch?.isTainted ?? false
         return AskCatbirdEvidenceNarrowing.narrow(
             evidence: await sourceCollector?.allEvidence() ?? [],
             sources: await sourceCollector?.allSources() ?? [],
             entities: registry?.allEntities() ?? [],
+        wasTaintedByPrivateData: wasTainted,
             expand: { registry?.expandJSON($0) ?? refs?.expandJSON($0) ?? $0 }
         )
     }
@@ -2637,6 +2671,9 @@ private actor TurnDeltaTracker {
         let rawEvidence = await sourceCollector?.allEvidence() ?? []
         let rawSources = await sourceCollector?.allSources() ?? []
         let entities = entityRegistry?.allEntities() ?? []
+      let wasTainted =
+        (await taintLatch?.isTainted ?? false)
+        || rawEvidence.contains { CopilotTurnPlan.ToolKind.isPrivateReadToolName($0.origin) }
 
         // Keep up to the 3 most relevant PCC evidence entries, expanded to canonical URIs
         // and bounded/sanitized for the 4K on-device context window.
@@ -2660,7 +2697,8 @@ private actor TurnDeltaTracker {
             partialTextPrefix: emittedTextPrefix,
             evidence: selectedEvidence,
             sources: Array(rawSources.prefix(Self.maxCarryoverSources)),
-            entities: entities
+        entities: entities,
+        wasTaintedByPrivateData: wasTainted
         )
     }
 }
@@ -2742,11 +2780,33 @@ struct ToolContext: @unchecked Sendable {
     let postRefs: AskCatbirdPostRefs?
     /// Verified Petrel entities discovered or seeded in this turn (`pN`, `uN`, `fN`, `lN`, `spN`).
     let entityRegistry: AskCatbirdEntityRegistry?
+    /// Monotonic per-turn private-data taint latch blocking external web egress once set.
+    private(set) var privateDataTaintLatch = AskCatbirdPrivateDataTaintLatch()
     let onActivity: (@Sendable (CopilotToolActivity) async -> Void)?
     let filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?
     let tokenCounter: @Sendable (String) async throws -> Int
     /// How read tools choose among fetched posts; `literal` keeps today's behavior.
     let evidenceMode: AskCatbirdEvidenceSelector.Mode
+
+    var isTaintedByPrivateData: Bool {
+      get async { await privateDataTaintLatch.isTainted }
+    }
+
+    func markTaintedByPrivateData() async {
+      await privateDataTaintLatch.markTainted()
+    }
+
+    func withPrivateDataTaintLatch(_ latch: AskCatbirdPrivateDataTaintLatch) -> Self {
+      var copy = self
+      copy.privateDataTaintLatch = latch
+      return copy
+    }
+
+    private func taintIfPrivateRead(_ toolName: String) async {
+      if CopilotTurnPlan.ToolKind.isPrivateReadToolName(toolName) {
+        await privateDataTaintLatch.markTainted()
+      }
+    }
 
     init(client: ATProtoClient, logger: Logger, accountDID: String = "",
          sourceCollector: TurnSourceCollector? = nil,
@@ -2800,6 +2860,7 @@ struct ToolContext: @unchecked Sendable {
         operation: () async throws -> ToolReadOutcome
     ) async throws -> String {
         try Task.checkCancellation()
+      await taintIfPrivateRead(name)
         // A spent budget asks the model to answer; persistent retries end the turn.
         if let readBudget, try await !readBudget.tryConsume() {
             return Self.readLimitReachedMessage
@@ -2869,8 +2930,9 @@ struct ToolContext: @unchecked Sendable {
             sources: sources.filter { !previousSources.contains($0) },
             wasTruncated: output.wasTruncated
         ))
-        // Links the model has now seen may be read later in the same turn.
-        await linkRegistry?.ingest(output.text)
+      // Links from public tool outputs may be read later in the same turn;
+      // outputs from private read tools never register URLs in the allowlist.
+      await linkRegistry?.ingest(output.text, fromTool: name)
         try Task.checkCancellation()
         if let onActivity {
             if failed {

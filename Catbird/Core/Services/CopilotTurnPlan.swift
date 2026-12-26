@@ -165,13 +165,17 @@ struct CopilotTurnPlan: Equatable, Sendable {
         contextSize: contextSize
       )
       let combinedReads = deduplicated(auth.preferredReadTools + baseReads).filter { $0 != .proposeAction }
-      let finalKinds: [ToolKind]
-      if let limit = toolLimit(for: route, contextSize: contextSize) {
-        let readSlots = max(0, limit - 1)
-        finalKinds = Array(combinedReads.prefix(readSlots)) + [.proposeAction]
-      } else {
-        finalKinds = combinedReads + [.proposeAction]
-      }
+      let partition = resolvePartition(
+        skill: resolvedSkill,
+        personalFocus: researchPersonal ?? auth.preferredReadTools.first(where: \.isPrivateRead),
+        context: context,
+        hasLink: researchHasLink,
+        preferred: combinedReads
+      )
+      let readKinds = partitionedReadTools(
+        focused: combinedReads, partition: partition, route: route, contextSize: contextSize, reservedSlots: 1
+      )
+      let finalKinds = readKinds + [.proposeAction]
       return .init(
         toolKinds: finalKinds,
         threadAnchorURI: anchor,
@@ -386,7 +390,6 @@ struct CopilotTurnPlan: Equatable, Sendable {
       }
     case .personalCatchUp:
       preferred += [.getTimeline, .getNotifications, .getBookmarks, .getMyLikes, .getLists, .getMyFilters, .getSocialGraph]
-      if hasLink { preferred.append(.fetchWebPage) }
       preferred += [.fetchThread, .searchPosts]
     case .listOrStarterPack:
       let prefersStarterPack: Bool
@@ -413,15 +416,19 @@ struct CopilotTurnPlan: Equatable, Sendable {
 
     var seen: Set<ToolKind> = []
     let focused = preferred.filter { seen.insert($0).inserted }
-    let everyReadTool = ToolKind.allCases.filter { $0 != .proposeAction }
-    if let limit = toolLimit(for: route, contextSize: contextSize) {
-      if route == .privateCloudCompute {
-        let ordered = focused + everyReadTool.filter { !focused.contains($0) }
-        return Array(ordered.prefix(limit))
-      }
-      return Array(focused.prefix(limit))
-    }
-    return focused + everyReadTool.filter { !focused.contains($0) }
+    let partition = resolvePartition(
+      skill: skill,
+      personalFocus: personalFocus,
+      context: context,
+      hasLink: hasLink,
+      preferred: focused
+    )
+    return partitionedReadTools(
+      focused: focused,
+      partition: partition,
+      route: route,
+      contextSize: contextSize
+    )
   }
 
   private static func promptHasLink(_ prompt: String) -> Bool {
