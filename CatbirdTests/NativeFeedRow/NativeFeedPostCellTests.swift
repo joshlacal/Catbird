@@ -36,12 +36,11 @@ struct NativeFeedPostCellTests {
 
     // Compare ink rather than row height. A regular font at 85% filled the same banner frame.
     let scale = scene.screen.scale
-    let reference = ImageRenderer(content: Text(verbatim: title)
+      let reference = Text(verbatim: title)
       .appFont(AppTextRole.body).textScale(.secondary)
       .environment(\.fontManager, manager).environment(\.legibilityWeight, bold ? .bold : .regular)
-      .dynamicTypeSize(.large).foregroundStyle(.black).fixedSize())
-    reference.scale = scale
-    let expected = try RenderedPixels(image: #require(reference.cgImage), scale: scale)
+        .dynamicTypeSize(.large).foregroundStyle(.black).fixedSize()
+      let expected = try RenderedPixels(image: drawnImage(of: reference, scale: scale), scale: scale)
     let format = UIGraphicsImageRendererFormat()
     format.scale = scale
     let region = banner.convert(banner.bounds, to: window)

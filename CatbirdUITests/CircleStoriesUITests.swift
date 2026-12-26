@@ -166,11 +166,14 @@ final class CircleStoriesUITests: XCTestCase {
     XCTAssertTrue(require(bookRing).label.hasSuffix(", seen"))
   }
 
+  /// The story follows the finger, so a slow swipe closes it as well as a quick one.
   func testSwipeDownCloses() {
     launch()
-    require(bookRing).tap()
-    require("circles.story.picture").swipeDown()
-    requireGone("circles.story.close")
+    for velocity in [XCUIGestureVelocity.slow, .default, .fast] {
+      require(bookRing).tap()
+      require("circles.story.picture").swipeDown(velocity: velocity)
+      requireGone("circles.story.close")
+    }
   }
 
   func testMemberCanReport() {

@@ -79,18 +79,21 @@ actor MockCircleTransport: CircleTransport {
   var mediaCallCount: Int = 0
   var threadPage: CircleThreadPage?
   var threadCallCount: Int = 0
+  let circles: [CircleSummary]
   let publicEndpointCallCount: Int = 0
 
   init(
     feedItems: [BlueCatbirdCircleDefs.FeedItem] = [],
     nextCursor: String? = nil,
     errorToThrow: (any Error)? = nil,
-    threadPage: CircleThreadPage? = nil
+    threadPage: CircleThreadPage? = nil,
+    circles: [CircleSummary] = [CircleTestFixtures.family, CircleTestFixtures.work]
   ) {
     self.feedItems = feedItems
     self.nextCursor = nextCursor
     self.errorToThrow = errorToThrow
     self.threadPage = threadPage
+    self.circles = circles
   }
 
   func setFeedItems(_ items: [BlueCatbirdCircleDefs.FeedItem], cursor: String?) {
@@ -122,7 +125,7 @@ actor MockCircleTransport: CircleTransport {
 
   func listCircles(cursor: String?) async throws -> CircleListPage {
     if let onListCircles { await onListCircles() }
-    return CircleListPage(circles: [CircleTestFixtures.family, CircleTestFixtures.work], cursor: nil)
+    return CircleListPage(circles: circles, cursor: nil)
   }
 
   func getFeed(space: SpaceRef?, cursor: String?) async throws -> CircleFeedPage {

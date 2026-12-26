@@ -654,6 +654,8 @@ struct MessageRequestDetailView: View {
   let onBlock: () -> Void
   let onReport: () -> Void
 
+  @Environment(\.catbirdTheme) private var theme
+
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: Space.xxl) {
@@ -675,6 +677,7 @@ struct MessageRequestDetailView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .catbirdMeasure(.wide)
     }
+    .background(theme.surface(.canvas))
     .safeAreaInset(edge: .bottom) {
       RequestDecisionBar(inFlight: inFlight, onAccept: onAccept, onDecline: onDecline) {
         Text("Accepting moves this chat to your inbox so you can reply.")
@@ -837,9 +840,11 @@ struct MessageRequestDetailView: View {
     HStack(spacing: Space.md) {
       Button(action: onReport) {
         Label("Report", systemImage: "exclamationmark.bubble")
+          .catbirdMinHitTarget()
       }
       Button(role: .destructive, action: onBlock) {
         Label("Block", systemImage: "hand.raised")
+          .catbirdMinHitTarget()
       }
     }
     .buttonStyle(.borderless)

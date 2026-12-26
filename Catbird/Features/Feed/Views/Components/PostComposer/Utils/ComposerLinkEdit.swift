@@ -22,9 +22,10 @@ enum ComposerLinkEdit {
     requestedRange: NSRange?,
     in attributedText: NSAttributedString
   ) -> Selection {
-    let range = requestedRange.flatMap {
-      validated($0, in: attributedText)
-    } ?? NSRange(location: attributedText.length, length: 0)
+    let requested = requestedRange.flatMap { validated($0, in: attributedText) }
+    let range =
+      requested.map { trimmed($0, in: attributedText.string as NSString) }
+      ?? NSRange(location: attributedText.length, length: 0)
     let selectedText = attributedText.attributedSubstring(from: range).string
 
     return Selection(
@@ -32,6 +33,15 @@ enum ComposerLinkEdit {
       selectedText: selectedText,
       sourceText: attributedText.string
     )
+  }
+
+  /// Only words become a link. Chosen spaces alone leave a caret behind them.
+  private static func trimmed(_ range: NSRange, in text: NSString) -> NSRange {
+    let words = CharacterSet.whitespacesAndNewlines.inverted
+    let first = text.rangeOfCharacter(from: words, options: [], range: range)
+    guard first.location != NSNotFound else { return NSRange(location: NSMaxRange(range), length: 0) }
+    let last = text.rangeOfCharacter(from: words, options: .backwards, range: range)
+    return NSRange(location: first.location, length: NSMaxRange(last) - first.location)
   }
 
   static func apply(

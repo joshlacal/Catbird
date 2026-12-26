@@ -53,6 +53,9 @@ private struct CircleStoryStage: View {
 
   private static let holdThreshold: Duration = .milliseconds(300)
   private static let dismissDistance: CGFloat = 100
+  /// Stays in place while the story follows the finger. Measured against the story itself, a slow swipe
+  /// would count for only part of its length.
+  private static let fixedSpace = "circleStoryStage"
 
   /// App Lock keeps the viewer mounted under its cover.
   private var isContentWithheld: Bool {
@@ -92,6 +95,7 @@ private struct CircleStoryStage: View {
     }
     .offset(y: reduceMotion ? 0 : drag)
     .scaleEffect(reduceMotion ? 1 : 1 - min(drag, 300) / 3000)
+    .coordinateSpace(.named(Self.fixedSpace))
     .focusable()
     .focusEffectDisabled()
     .focused($isFocused)
@@ -153,7 +157,7 @@ private struct CircleStoryStage: View {
       Color.clear
         .contentShape(Rectangle())
         .gesture(
-          DragGesture(minimumDistance: 0)
+          DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.fixedSpace))
             .updating($isTouching) { _, touching, _ in touching = true }
             .onChanged { value in
               if touchStarted == nil {
