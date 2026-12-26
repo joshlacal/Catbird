@@ -39,10 +39,8 @@ permissions:
 
 jobs:
   design-lint:
-    runs-on: xcode-27
+    runs-on: macos-latest
     timeout-minutes: 25
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
 
     steps:
       - name: Checkout repository

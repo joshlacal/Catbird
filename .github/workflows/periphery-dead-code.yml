@@ -4,17 +4,11 @@ name: Periphery Dead Code Check
 # target under PBXFileSystemSynchronizedRootGroup, backed by a monotonic
 # baseline (`.periphery-baseline.json`).
 
+# Kept on post-merge `push`, daily `schedule`, and `workflow_dispatch` rather than
+# `pull_request` so a 90-minute cold indexed build does not queue on `xcode-27` for
+# every PR.
+
 on:
-  pull_request:
-    paths:
-      - "Catbird/**"
-      - "Catbird.xcodeproj/**"
-      - "ci_scripts/macros.json"
-      - ".periphery.yml"
-      - ".periphery-baseline.json"
-      - "scripts/check_periphery_baseline.py"
-      - ".github/workflows/periphery-dead-code.yml"
-      - "scripts/ci/resolve_pr_base.sh"
   push:
     branches: [main, staging]
     paths:
@@ -25,11 +19,13 @@ on:
       - ".periphery-baseline.json"
       - "scripts/check_periphery_baseline.py"
       - ".github/workflows/periphery-dead-code.yml"
-      - "scripts/ci/resolve_pr_base.sh"
+  schedule:
+    # Daily 08:30 UTC post-merge dead-code audit
+    - cron: "30 8 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: periphery-dead-code-${{ github.event.pull_request.number || github.ref }}
+  group: periphery-dead-code-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -58,21 +54,6 @@ jobs:
           path: Catbird
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Resolve PR diff base
-        if: github.event_name == 'pull_request'
-        env:
-          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          # Diff against the synthetic merge commit's first parent (the base tip the
-          # PR was merged onto), not the event's base.sha, which goes stale as soon
-          # as unrelated commits land on the base branch.
-          pr_base="$(scripts/ci/resolve_pr_base.sh "$EVENT_BASE_SHA")"
-          if [[ "$pr_base" != "$EVENT_BASE_SHA" ]]; then
-            echo "Event base.sha ${EVENT_BASE_SHA} is stale; diffing against merge parent ${pr_base}."
-          fi
-          echo "PR_BASE_SHA=${pr_base}" >> "$GITHUB_ENV"
 
       - name: Setup Xcode workspace
         uses: ./Catbird/.github/actions/setup-xcode-workspace
@@ -126,9 +107,6 @@ jobs:
             2>&1 | tee "$VALIDATION_DIR/periphery-build.log"
 
       - name: Run Periphery scan and evaluate monotonic baseline
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ env.PR_BASE_SHA }}
         run: |
           set -euo pipefail
           index_store=""
@@ -159,38 +137,11 @@ jobs:
             --report "$VALIDATION_DIR/periphery-report.json" \
             --write-baseline "$VALIDATION_DIR/periphery-baseline-candidate.json"
 
-          # Bash 3.2 treats an empty array as unset under nounset.
-          check_args=(--check)
-          is_initialized="$(python3 -c 'import json; print("true" if json.load(open(".periphery-baseline.json")).get("initialized") else "false")')"
-          if [[ "$EVENT_NAME" == "pull_request" && "$is_initialized" != "true" ]]; then
-            git diff --name-only --diff-filter=ACMR "${BASE_SHA}...HEAD" -- 'Catbird/*.swift' 'Catbird/**/*.swift' \
-              > "$VALIDATION_DIR/changed-swift-files.txt"
-            if [[ ! -s "$VALIDATION_DIR/changed-swift-files.txt" ]]; then
-              echo "No changed Swift files in Catbird/ to dead-code check."
-              exit 0
-            fi
-            check_args+=(--scoped-files-from "$VALIDATION_DIR/changed-swift-files.txt")
-          fi
-
           python3 scripts/check_periphery_baseline.py \
             --root "$PWD" \
             --report "$VALIDATION_DIR/periphery-report.json" \
             --baseline .periphery-baseline.json \
-            "${check_args[@]}"
-
-      - name: Block baseline ceiling increases on pull requests
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ env.PR_BASE_SHA }}
-        run: |
-          set -euo pipefail
-          if ! git cat-file -e "${BASE_SHA}:.periphery-baseline.json" 2>/dev/null; then
-            echo "Base commit has no .periphery-baseline.json (initial introduction); skipping diff gate."
-            exit 0
-          fi
-          git show "${BASE_SHA}:.periphery-baseline.json" > "$VALIDATION_DIR/base-periphery-baseline.json"
-          python3 scripts/check_periphery_baseline.py \
-            --diff-budgets "$VALIDATION_DIR/base-periphery-baseline.json" .periphery-baseline.json
+            --check
 
       - name: Preserve Periphery reports
         if: always()

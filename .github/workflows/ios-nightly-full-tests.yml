@@ -39,7 +39,7 @@ jobs:
           dependency_mode: sibling
           working_directory: Catbird
           reports_dir: ${{ env.VALIDATION_DIR }}
-          cache_derived_data: "false"
+          cache_derived_data: "true"
           platform: ios-simulator
 
       - name: Build Catbird, CatbirdTests, and CatbirdUITests for nightly validation
@@ -91,8 +91,9 @@ jobs:
             --target CatbirdTests \
             --enumeration-json "$VALIDATION_DIR/enumerated-tests.json" \
             --source-dir CatbirdTests \
+            --timing-profile .github/ci/ios-test-timings.json \
             --dedicated-shard "mls-lifecycle:MLSSendBlockingTests,MLSConversationIdentityBoundaryTests,MLSSystemMessageAdapterTests" \
-            --general-shards 2 \
+            --general-shards 4 \
             --general-prefix unit \
             --min-suites 350 \
             --output "$VALIDATION_DIR/unit-shards.json"
@@ -101,6 +102,7 @@ jobs:
             --target CatbirdUITests \
             --enumeration-json "$VALIDATION_DIR/enumerated-tests.json" \
             --source-dir CatbirdUITests \
+            --timing-profile .github/ci/ios-test-timings.json \
             --general-shards 2 \
             --general-prefix ui \
             --min-suites 20 \
@@ -135,12 +137,14 @@ jobs:
     name: Nightly Unit & MLS Tests (${{ matrix.shard }})
     needs: build-nightly
     runs-on: xcode-27
-    timeout-minutes: 90
+    # Above the sum of the step limits below (setup, tests, cleanup, and uploads),
+    # so a stalled step fails on its own limit and preserves its logs.
+    timeout-minutes: 115
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 3
       matrix:
-        shard: [mls-lifecycle, unit-1, unit-2]
+        shard: [mls-lifecycle, unit-1, unit-2, unit-3, unit-4]
     env:
       SHARD_NAME: ${{ matrix.shard }}
       VALIDATION_DIR: ${{ github.workspace }}/nightly-${{ matrix.shard }}
@@ -162,6 +166,7 @@ jobs:
           path: ${{ runner.temp }}/nightly-products-bundle
 
       - name: Run nightly unit shard
+        timeout-minutes: ${{ matrix.shard == 'mls-lifecycle' && 40 || 70 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -172,7 +177,25 @@ jobs:
           xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
           simulator_id="$(bash Catbird/scripts/ci/select_ios_simulator.sh "$VALIDATION_DIR/simulators.json")"
           destination="platform=iOS Simulator,id=${simulator_id}"
-          xcrun simctl bootstatus "$simulator_id" -b
+          echo "Using destination: $destination"
+          printf '%s\n' "$destination" > "$VALIDATION_DIR/destination.txt"
+
+          # Write keyboard preferences into the simulator's preference files while
+          # it is shut down, then let xcodebuild boot it. Booting with `simctl`
+          # on these runners stalls for over an hour.
+          if xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
+            '[.devices[][] | select(.udid == $id and .state != "Shutdown")] | length > 0' >/dev/null; then
+            xcrun simctl shutdown "$simulator_id"
+          fi
+          simulator_preferences="$HOME/Library/Developer/CoreSimulator/Devices/$simulator_id/data/Library/Preferences"
+          mkdir -p "$simulator_preferences"
+          for domain in com.apple.Preferences com.apple.keyboard.preferences; do
+            defaults write "$simulator_preferences/$domain" DidShowContinuousPathIntroduction -bool true
+            defaults write "$simulator_preferences/$domain" KeyboardContinuousPathEnabled -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardPrediction -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardShowPredictionBar -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardAutocorrection -bool false
+          done
 
           xctestrun="$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 1 -name '*.xctestrun' | head -n 1)"
           only_testing=()
@@ -184,8 +207,16 @@ jobs:
             echo "No suites assigned to nightly shard $SHARD_NAME" >&2
             exit 1
           fi
+          echo "Running ${#only_testing[@]} suites in nightly shard '$SHARD_NAME'"
 
           result_bundle="$VALIDATION_DIR/${SHARD_NAME}.xcresult"
+          shard_log="$VALIDATION_DIR/${SHARD_NAME}.log"
+          : > "$shard_log"
+
+          bash Catbird/scripts/ci/xcodebuild_stall_watchdog.sh \
+            "$shard_log" "$simulator_id" "$VALIDATION_DIR" Catbird &
+          watchdog_pid=$!
+
           set +e
           xcodebuild test-without-building \
             -xctestrun "$xctestrun" \
@@ -193,10 +224,15 @@ jobs:
             -resultBundlePath "$result_bundle" \
             -enableCodeCoverage YES \
             -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 120 \
+            -maximum-test-execution-time-allowance 300 \
             "${only_testing[@]}" \
-            2>&1 | tee "$VALIDATION_DIR/${SHARD_NAME}.log"
+            2>&1 | tee "$shard_log"
           xcode_status=${PIPESTATUS[0]}
           set -e
+          kill "$watchdog_pid" 2>/dev/null || true
+          wait "$watchdog_pid" 2>/dev/null || true
 
           if [[ ! -d "$result_bundle" ]]; then
             echo "xcodebuild produced no xcresult bundle at $result_bundle" >&2
@@ -227,8 +263,19 @@ jobs:
             exit "$xcode_status"
           fi
 
+      - name: Stop the simulator and test processes
+        if: always()
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
+          pkill -f xcodebuild_stall_watchdog.sh || true
+          pkill -x xcodebuild || true
+          bounded 120 xcrun simctl shutdown all || true
+
       - name: Archive shard xcresult bundle
         if: always()
+        timeout-minutes: 10
         shell: bash
         run: |
           set -euo pipefail
@@ -240,6 +287,7 @@ jobs:
 
       - name: Upload shard xcresult bundle
         if: always()
+        timeout-minutes: 10
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-nightly-xcresult-${{ matrix.shard }}
@@ -247,8 +295,9 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-      - name: Upload shard JSON reports
+      - name: Upload shard JSON reports and logs
         if: always()
+        timeout-minutes: 10
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-nightly-reports-${{ matrix.shard }}
@@ -256,6 +305,8 @@ jobs:
             ${{ env.VALIDATION_DIR }}/*-summary.json
             ${{ env.VALIDATION_DIR }}/*-tests.json
             ${{ env.VALIDATION_DIR }}/*-coverage.json
+            ${{ env.VALIDATION_DIR }}/*.log
+            ${{ env.VALIDATION_DIR }}/*.txt
           retention-days: 7
           if-no-files-found: warn
 
@@ -263,7 +314,9 @@ jobs:
     name: Nightly UI Tests (${{ matrix.shard }})
     needs: build-nightly
     runs-on: xcode-27
-    timeout-minutes: 90
+    # Above the sum of the step limits below so a stalled step fails cleanly
+    # and preserves its logs and watchdog diagnostics.
+    timeout-minutes: 115
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -289,6 +342,7 @@ jobs:
           path: ${{ runner.temp }}/nightly-products-bundle
 
       - name: Run nightly UI test shard
+        timeout-minutes: 70
         shell: bash
         run: |
           set -euo pipefail
@@ -299,15 +353,24 @@ jobs:
           xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
           simulator_id="$(bash Catbird/scripts/ci/select_ios_simulator.sh "$VALIDATION_DIR/simulators.json")"
           destination="platform=iOS Simulator,id=${simulator_id}"
-          xcrun simctl bootstatus "$simulator_id" -b
+          echo "Using destination: $destination"
+          printf '%s\n' "$destination" > "$VALIDATION_DIR/destination.txt"
 
-          # Stabilize simulator keyboard so UI tests never stall on first-run prediction models.
+          # Stabilize simulator keyboard offline while the simulator is shut down
+          # and let xcodebuild boot it: pre-booting or spawning defaults inside a
+          # booted simulator on these runners stalls for over an hour.
+          if xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
+            '[.devices[][] | select(.udid == $id and .state != "Shutdown")] | length > 0' >/dev/null; then
+            xcrun simctl shutdown "$simulator_id"
+          fi
+          simulator_preferences="$HOME/Library/Developer/CoreSimulator/Devices/$simulator_id/data/Library/Preferences"
+          mkdir -p "$simulator_preferences"
           for domain in com.apple.Preferences com.apple.keyboard.preferences; do
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" DidShowContinuousPathIntroduction -bool true
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardContinuousPathEnabled -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardPrediction -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardShowPredictionBar -bool false
-            xcrun simctl spawn "$simulator_id" defaults write "$domain" KeyboardAutocorrection -bool false
+            defaults write "$simulator_preferences/$domain" DidShowContinuousPathIntroduction -bool true
+            defaults write "$simulator_preferences/$domain" KeyboardContinuousPathEnabled -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardPrediction -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardShowPredictionBar -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardAutocorrection -bool false
           done
 
           xctestrun="$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 1 -name '*.xctestrun' | head -n 1)"
@@ -323,6 +386,13 @@ jobs:
           echo "Running ${#only_testing[@]} UI test suites in shard '$SHARD_NAME'"
 
           result_bundle="$VALIDATION_DIR/${SHARD_NAME}.xcresult"
+          shard_log="$VALIDATION_DIR/${SHARD_NAME}.log"
+          : > "$shard_log"
+
+          WATCHDOG_INTERVAL_SECONDS=300 bash Catbird/scripts/ci/xcodebuild_stall_watchdog.sh \
+            "$shard_log" "$simulator_id" "$VALIDATION_DIR" Catbird CatbirdUITests-Runner &
+          watchdog_pid=$!
+
           set +e
           xcodebuild test-without-building \
             -xctestrun "$xctestrun" \
@@ -330,10 +400,15 @@ jobs:
             -resultBundlePath "$result_bundle" \
             -enableCodeCoverage YES \
             -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 180 \
+            -maximum-test-execution-time-allowance 300 \
             "${only_testing[@]}" \
-            2>&1 | tee "$VALIDATION_DIR/${SHARD_NAME}.log"
+            2>&1 | tee "$shard_log"
           xcode_status=${PIPESTATUS[0]}
           set -e
+          kill "$watchdog_pid" 2>/dev/null || true
+          wait "$watchdog_pid" 2>/dev/null || true
 
           if [[ ! -d "$result_bundle" ]]; then
             echo "xcodebuild produced no xcresult bundle at $result_bundle" >&2
@@ -352,8 +427,19 @@ jobs:
             exit "$xcode_status"
           fi
 
+      - name: Stop the simulator and test processes
+        if: always()
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
+          pkill -f xcodebuild_stall_watchdog.sh || true
+          pkill -x xcodebuild || true
+          bounded 120 xcrun simctl shutdown all || true
+
       - name: Archive UI shard xcresult bundle
         if: always()
+        timeout-minutes: 10
         shell: bash
         run: |
           set -euo pipefail
@@ -365,6 +451,7 @@ jobs:
 
       - name: Upload UI shard xcresult bundle
         if: always()
+        timeout-minutes: 10
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-nightly-xcresult-${{ matrix.shard }}
@@ -372,8 +459,9 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-      - name: Upload UI shard JSON reports
+      - name: Upload UI shard JSON reports and logs
         if: always()
+        timeout-minutes: 10
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-nightly-reports-${{ matrix.shard }}
@@ -381,6 +469,8 @@ jobs:
             ${{ env.VALIDATION_DIR }}/*-summary.json
             ${{ env.VALIDATION_DIR }}/*-tests.json
             ${{ env.VALIDATION_DIR }}/*-coverage.json
+            ${{ env.VALIDATION_DIR }}/*.log
+            ${{ env.VALIDATION_DIR }}/*.txt
           retention-days: 7
           if-no-files-found: warn
 
@@ -459,7 +549,8 @@ jobs:
             --marker "<!-- catbird-nightly-test-coverage-summary -->" \
             "${args[@]}" \
             --output-md "$REPORT_DIR/coverage-summary.md" \
-            --output-json "$REPORT_DIR/coverage-summary.json"
+            --output-json "$REPORT_DIR/coverage-summary.json" \
+            --output-timings-json "$REPORT_DIR/ios-test-timings.json"
 
           cat "$REPORT_DIR/coverage-summary.md" >> "$GITHUB_STEP_SUMMARY"
 
@@ -471,6 +562,7 @@ jobs:
           path: |
             ${{ env.REPORT_DIR }}/coverage-summary.md
             ${{ env.REPORT_DIR }}/coverage-summary.json
+            ${{ env.REPORT_DIR }}/ios-test-timings.json
           retention-days: 14
           if-no-files-found: warn
 

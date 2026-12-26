@@ -10,6 +10,7 @@
   ],
   "defaultOptions" : {
     "codeCoverage" : false,
+    "defaultTestExecutionTimeAllowance" : 120,
     "testTimeoutsEnabled" : true
   },
   "testTargets" : [

@@ -40,10 +40,8 @@ permissions:
 
 jobs:
   swift-lint-format:
-    runs-on: xcode-27
+    runs-on: macos-latest
     timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
 
     steps:
       - name: Checkout repository
