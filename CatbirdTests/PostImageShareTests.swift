@@ -113,7 +113,8 @@
           .appBskyEmbedGalleryViewImage(
             AppBskyEmbedGallery.ViewImage(
               thumbnail: URI(uriString: "https://cdn.example.test/gallery-thumb.jpg"),
-              fullsize: galleryURI, alt: "Gallery photo", aspectRatio: nil))
+              fullsize: galleryURI, alt: "Gallery photo",
+              aspectRatio: AppBskyEmbedDefs.AspectRatio(width: 4, height: 3)))
         ]))
       let galleryMedia = PostImageMedia(galleryEmbed)
       #expect(galleryMedia.requiredPhotos == [galleryURI])
