@@ -457,7 +457,9 @@ struct MainContentView: View {
           handleExternalComposeIntent(prefillText)
         },
         onModalBlockedChange: { blocked in
-          isShellModalBlocked = blocked
+          if isShellModalBlocked != blocked {
+            isShellModalBlocked = blocked
+          }
         }
       )
       .ignoresSafeArea()
