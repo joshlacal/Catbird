@@ -75,6 +75,11 @@ actor StoryTransport: CircleTransport {
   /// A publish that fails has still landed.
   var publishLandsAnyway = false
 
+  /// Listings that still answer without the stories, as before the service has
+  /// learned of a new record.
+  private var emptyListings = 0
+  func listNothing(times: Int) { emptyListings = times }
+
   /// The next listing answers with what is listed now, but only once released.
   private var holdsNextList = false
   private var listGate: CheckedContinuation<Void, Never>?
@@ -119,7 +124,8 @@ actor StoryTransport: CircleTransport {
 
   func listStories(space: SpaceRef?, cursor: String?) async throws -> CircleStoryPage {
     try note(.list)
-    let page = CircleStoryPage(stories: listed, cursor: nil, serverTime: serverTime)
+    let page = CircleStoryPage(stories: emptyListings > 0 ? [] : listed, cursor: nil, serverTime: serverTime)
+    emptyListings = max(0, emptyListings - 1)
     if holdsNextList {
       holdsNextList = false
       await withCheckedContinuation { listGate = $0 }

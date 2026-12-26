@@ -49,6 +49,9 @@ actor CircleStoryService {
 
   static let logger = Logger(subsystem: "blue.catbird", category: "CircleStories")
   private static let maxPages = 10
+  /// Close together while the service usually learns of a new record, then past
+  /// its four-minute sweep for records it was not told of.
+  private static let listingDelays: [Duration] = [2, 4, 4, 4, 4, 8, 16, 32, 64, 128].map { .seconds($0) }
 
   nonisolated let accountDID: String
   nonisolated let dependencies: Dependencies
@@ -126,7 +129,7 @@ actor CircleStoryService {
   /// Every running story, then the owner's housekeeping: unfinished changes
   /// and records of stories that have ended.
   @discardableResult
-  func refresh() async throws -> CircleStorySnapshot {
+  func refresh(housekeeping: Bool = true) async throws -> CircleStorySnapshot {
     let token = generation.current
     listingsStarted += 1
     let listing = listingsStarted
@@ -162,10 +165,25 @@ actor CircleStoryService {
     isSupported = true
     if let now = serverNow() { store.prune(now: now) }
     postChange()
+    guard housekeeping else { return snapshot() }
     await finishPending(token: token)
     await deleteEndedRecords(token: token)
     try check(token)
     return snapshot()
+  }
+
+  /// The service learns of a new record a little after it was written. Lists
+  /// again until the story is there, so that it appears without a refresh.
+  /// `token` is the account generation the story was posted in.
+  func lookFor(_ story: ATProtocolURI, since token: UInt64) async {
+    let id = story.uriString()
+    for delay in Self.listingDelays {
+      if deletedStories.contains(id) || stories.contains(where: { $0.id == id }) { return }
+      guard currentGeneration == token else { return }
+      do { try await dependencies.sleep(delay) } catch { return }
+      guard currentGeneration == token else { return }
+      if let listed = try? await refresh(housekeeping: false), !listed.isSupported { return }
+    }
   }
 
   /// The Circle was deleted, or this account lost access to it.

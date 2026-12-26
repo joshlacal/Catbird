@@ -53,6 +53,7 @@ final class CircleStoryPostingModel {
     let remember: @Sendable (ATProtocolURI) async -> Void = { [weak self] story in
       await self?.remember(story, in: circle.uri, jpeg: jpeg)
     }
+    let token = service.currentGeneration
     task = Task { [service] in
       do {
         if let earlier = unconfirmed {
@@ -61,14 +62,18 @@ final class CircleStoryPostingModel {
           }
           unconfirmed = nil
           if posted {
-            return jpeg == earlier.jpeg ? await finish() : await reportEarlierPosted()
+            if jpeg == earlier.jpeg { state = .posted }
+            await show(earlier.story, since: token)
+            if jpeg != earlier.jpeg { reportEarlierPosted() }
+            return
           }
         }
         let result = try await service.post(
           jpeg: jpeg, width: width, height: height, to: circle, confirm: ask, unconfirmed: remember)
         switch result {
-        case .posted:
-          await finish()
+        case .posted(let story):
+          state = .posted
+          await show(story, since: token)
         case .cancelled:
           state = .idle
         }
@@ -105,14 +110,15 @@ final class CircleStoryPostingModel {
     await task?.value
   }
 
-  private func finish() async {
-    state = .posted
+  /// The search for a story that is not listed yet outlives the editor.
+  private func show(_ story: ATProtocolURI, since token: UInt64) async {
+    guard service.currentGeneration == token else { return }
     _ = try? await service.refresh()
+    Task { [service] in await service.lookFor(story, since: token) }
   }
 
   /// What landed is not the picture now in the editor, which was not sent.
-  private func reportEarlierPosted() async {
-    _ = try? await service.refresh()
+  private func reportEarlierPosted() {
     canRetry = true
     state = .failed(
       String(
