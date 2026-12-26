@@ -258,15 +258,4 @@ private extension UICollectionViewLayoutAttributes {
     return self
   }
 }
-/// In-memory settings stores used by this test process. `AppState` schedules work against its
-/// store (the preferences load in `PreferencesManager.configure`, debounced `AppSettings` saves)
-/// that can run after a test returns, so the stores are never released mid-process.
-@MainActor
-enum TestSettingsStores {
-  private static var containers: [ModelContainer] = []
-
-  static func retain(_ container: ModelContainer) {
-    containers.append(container)
-  }
-}
 #endif

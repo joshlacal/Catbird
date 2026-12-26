@@ -46,11 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
-          simulator_id="$(jq -r '[.devices | to_entries[] | select(.key == "com.apple.CoreSimulator.SimRuntime.iOS-27-0") | .value[] | select(.isAvailable and (.name | startswith("iPhone")))] | first | .udid // empty' "$VALIDATION_DIR/simulators.json")"
-          if [[ -z "$simulator_id" ]]; then
-            echo "No available iOS 27.0 iPhone simulator found" >&2
-            exit 1
-          fi
+          simulator_id="$(bash scripts/ci/select_ios_simulator.sh "$VALIDATION_DIR/simulators.json")"
           destination="platform=iOS Simulator,id=${simulator_id}"
           printf '%s\n' "$destination" > "$VALIDATION_DIR/destination.txt"
 
@@ -174,11 +170,7 @@ jobs:
           cp "$RUNNER_TEMP/nightly-products-bundle/unit-shards.json" "$VALIDATION_DIR/unit-shards.json"
 
           xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
-          simulator_id="$(jq -r '[.devices | to_entries[] | select(.key == "com.apple.CoreSimulator.SimRuntime.iOS-27-0") | .value[] | select(.isAvailable and (.name | startswith("iPhone")))] | first | .udid // empty' "$VALIDATION_DIR/simulators.json")"
-          if [[ -z "$simulator_id" ]]; then
-            echo "No available iOS 27.0 iPhone simulator found" >&2
-            exit 1
-          fi
+          simulator_id="$(bash Catbird/scripts/ci/select_ios_simulator.sh "$VALIDATION_DIR/simulators.json")"
           destination="platform=iOS Simulator,id=${simulator_id}"
           xcrun simctl bootstatus "$simulator_id" -b
 
@@ -284,6 +276,12 @@ jobs:
       contents: read
 
     steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Catbird
+          persist-credentials: false
+
       - name: Download nightly xctestrun product bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -299,11 +297,7 @@ jobs:
           cp "$RUNNER_TEMP/nightly-products-bundle/ui-shards.json" "$VALIDATION_DIR/ui-shards.json"
 
           xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
-          simulator_id="$(jq -r '[.devices | to_entries[] | select(.key == "com.apple.CoreSimulator.SimRuntime.iOS-27-0") | .value[] | select(.isAvailable and (.name | startswith("iPhone")))] | first | .udid // empty' "$VALIDATION_DIR/simulators.json")"
-          if [[ -z "$simulator_id" ]]; then
-            echo "No available iOS 27.0 iPhone simulator found" >&2
-            exit 1
-          fi
+          simulator_id="$(bash Catbird/scripts/ci/select_ios_simulator.sh "$VALIDATION_DIR/simulators.json")"
           destination="platform=iOS Simulator,id=${simulator_id}"
           xcrun simctl bootstatus "$simulator_id" -b
 

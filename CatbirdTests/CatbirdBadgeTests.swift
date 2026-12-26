@@ -14,9 +14,7 @@
       let badge = CatbirdBadge(Text(verbatim: "███"), tone: tone)
         .environment(\.catbirdTheme, theme)
         .background(theme.surface(.card))
-      let renderer = ImageRenderer(content: badge)
-      renderer.scale = 2
-      let pixels = try RenderedPixels(image: try #require(renderer.cgImage), scale: 2)
+      let pixels = try RenderedPixels(image: drawnImage(of: badge, scale: 2), scale: 2)
       let words = pixels.color(at: CGPoint(x: Double(pixels.width) / 4, y: Double(pixels.height) / 4))
       let tint = pixels.color(at: CGPoint(x: Space.xs, y: Double(pixels.height) / 4))
 
