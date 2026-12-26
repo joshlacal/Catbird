@@ -13,23 +13,8 @@ enum NotificationActivityFilterSummary {
   }
 
   static func emptyStateMessage(
-    for filter: NotificationsViewModel.NotificationFilter,
-    preferences: NotificationPreferences
+    for filter: NotificationsViewModel.NotificationFilter
   ) -> LocalizedStringResource {
-    let hidesAutomated = preferences.filterAutomatedAccounts != .off
-    let hidesSpam = preferences.filterSuspectedSpam
-
-    if hidesAutomated && hidesSpam {
-      return "Activity Filters are hiding automated accounts and suspected spam."
-    }
-    if hidesAutomated {
-      let modeTitle = preferences.filterAutomatedAccounts.localizedTitle
-      return "Activity Filters are hiding automated accounts (\(modeTitle))."
-    }
-    if hidesSpam {
-      return "Activity Filters are hiding suspected spam."
-    }
-
     switch filter {
     case .all:
       return "Likes, replies, follows, and mentions will show up here."
@@ -190,10 +175,7 @@ struct NotificationsEmptyStateView: View {
   var body: some View {
     CatbirdEmptyState(
       selectedFilter == .mentions ? "Nothing Mentioned Yet" : "All Quiet Here",
-      message: NotificationActivityFilterSummary.emptyStateMessage(
-        for: selectedFilter,
-        preferences: preferences
-      ),
+      message: NotificationActivityFilterSummary.emptyStateMessage(for: selectedFilter),
       mood: .neutral
     ) {
       VStack(spacing: Space.sm) {

@@ -164,36 +164,29 @@ struct NotificationUnifiedFilteredDrawerTests {
     )
   }
 
-  @Test("NotificationActivityFilterSummary reports active state and filter-aware empty copy")
+  @Test("NotificationActivityFilterSummary reports active state and ordinary empty copy")
   func activityFilterSummaryReportsActiveState() {
     var preferences = NotificationPreferences()
     #expect(!NotificationActivityFilterSummary.hasActiveFilters(preferences))
 
     let defaultAll = String(
-      localized: NotificationActivityFilterSummary.emptyStateMessage(for: .all, preferences: preferences)
+      localized: NotificationActivityFilterSummary.emptyStateMessage(for: .all)
     )
     #expect(defaultAll == "Likes, replies, follows, and mentions will show up here.")
 
+    let defaultMentions = String(
+      localized: NotificationActivityFilterSummary.emptyStateMessage(for: .mentions)
+    )
+    #expect(defaultMentions == "Replies, mentions, and quotes will show up here.")
+
     preferences.filterAutomatedAccounts = .notFollowing
     #expect(NotificationActivityFilterSummary.hasActiveFilters(preferences))
-    let automatedOnly = String(
-      localized: NotificationActivityFilterSummary.emptyStateMessage(for: .all, preferences: preferences)
-    )
-    #expect(automatedOnly.contains("automated accounts"))
 
     preferences.filterSuspectedSpam = true
-    let bothActive = String(
-      localized: NotificationActivityFilterSummary.emptyStateMessage(for: .all, preferences: preferences)
-    )
-    #expect(bothActive.contains("automated accounts"))
-    #expect(bothActive.contains("suspected spam"))
+    #expect(NotificationActivityFilterSummary.hasActiveFilters(preferences))
 
     preferences.filterAutomatedAccounts = .off
     #expect(NotificationActivityFilterSummary.hasActiveFilters(preferences))
-    let spamOnly = String(
-      localized: NotificationActivityFilterSummary.emptyStateMessage(for: .all, preferences: preferences)
-    )
-    #expect(spamOnly.contains("suspected spam"))
   }
 
   private func makeLabel(
