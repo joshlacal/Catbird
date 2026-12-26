@@ -68,6 +68,15 @@ struct MacOSNavigationAndCommandsTests {
     #expect(SettingsSearchSummaryFormatter.fontSizeLabel(for: "default") == "Default")
     #expect(SettingsSearchSummaryFormatter.fontSizeLabel(for: "large") == "Large")
     #expect(SettingsSearchSummaryFormatter.fontSizeLabel(for: "extraLarge") == "Extra Large")
+    #expect(SettingsSearchSummaryFormatter.appLockLabel(isEnabled: false, timeout: .fiveMinutes) == "Off")
+    #expect(
+      SettingsSearchSummaryFormatter.appLockLabel(isEnabled: true, timeout: .immediately)
+        == "On · Immediately"
+    )
+    #expect(
+      SettingsSearchSummaryFormatter.appLockLabel(isEnabled: true, timeout: .fiveMinutes)
+        == "On · After 5 minutes"
+    )
   }
 
   @Test("SettingsCatalog preserves canonical hub owners and legacy search aliases")
@@ -109,6 +118,15 @@ struct MacOSNavigationAndCommandsTests {
         $0.target.screen == .helpAbout && $0.target.control?.rawValue == "support.reportProblem"
       }
     )
+
+    for query in ["passcode", "timeout", "auto-lock"] {
+      let appLockResults = SettingsCatalog.search(query)
+      #expect(
+        appLockResults.contains {
+          $0.target.screen == .accountSecurity && $0.target.control?.rawValue == "account.appLock"
+        }
+      )
+    }
   }
 
   @Test("SettingsCatalog labels Ask Catbird Quiet Assists as This device and Model/History as account-scoped")
@@ -184,7 +202,7 @@ struct MacOSNavigationAndCommandsTests {
     }
   }
 
-  @Test("MacOSSettingsPane search omits iOS-only App Icon and respects biometric availability")
+  @Test("MacOSSettingsPane search omits iOS-only App Icon and keeps App Lock without biometrics")
   func macOSSettingsSearchFiltering() {
     let iconResults = MacOSSettingsPane.filteredSearchResults(for: "App Icon", supportsBiometrics: true)
     #expect(iconResults.allSatisfy { $0.target.screen != .appIcon })
@@ -193,13 +211,21 @@ struct MacOSNavigationAndCommandsTests {
       for: "Require App Unlock",
       supportsBiometrics: false
     )
-    #expect(lockWithoutBiometrics.allSatisfy { $0.target.control?.rawValue != "account.appLock" })
+    #expect(lockWithoutBiometrics.contains { $0.target.control?.rawValue == "account.appLock" })
 
     let lockWithBiometrics = MacOSSettingsPane.filteredSearchResults(
       for: "Require App Unlock",
       supportsBiometrics: true
     )
     #expect(lockWithBiometrics.contains { $0.target.control?.rawValue == "account.appLock" })
+  }
+
+  @Test("MacOSAppCommands.canLockNow requires authenticated, unlocked session with App Lock on")
+  func macOSLockCommandAvailability() {
+    #expect(MacOSAppCommands.canLockNow(isAuthenticated: true, appLockEnabled: true, isLocked: false))
+    #expect(!MacOSAppCommands.canLockNow(isAuthenticated: false, appLockEnabled: true, isLocked: false))
+    #expect(!MacOSAppCommands.canLockNow(isAuthenticated: true, appLockEnabled: false, isLocked: false))
+    #expect(!MacOSAppCommands.canLockNow(isAuthenticated: true, appLockEnabled: true, isLocked: true))
   }
 
   @Test("MacOSSettingsRouteCoordinator consumes pending target once")

@@ -74,7 +74,7 @@ struct SettingsView: View {
                     }
                 } else {
                     Section("Search Results") {
-                        let results = SettingsCatalog.search(searchQuery).filter { $0.target.control?.rawValue != "account.appLock" || AppStateManager.shared.authentication.biometricType != .none }
+            let results = SettingsCatalog.search(searchQuery)
                         if results.isEmpty {
                             Text("No settings found. Try a setting name, such as autoplay, muted words, or text size.")
                                 .foregroundStyle(.secondary)

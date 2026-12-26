@@ -35,7 +35,7 @@ final class AppLockContentPresentationTests {
 
   private func relock(_ lock: AppLockCoordinator, clock: AppLockTestClock) {
     lock.appDidBecomeInactive()
-    clock.advance(AppLockCoordinator.relockInterval + 1)
+    clock.advance(lock.timeout.interval + 1)
     lock.appWillBecomeActive()
   }
 
@@ -169,30 +169,42 @@ final class AppLockContentPresentationTests {
     #expect(!lock.isLocked)
   }
 
-  // MARK: - Settings toggle
+  // MARK: - Settings toggle & manual lock
 
-  @Test("The toggle stays visible while the lock is on, even without biometrics")
+  @Test("lockNow conceals mounted content after an unlock and withholds when modal is shown")
+  func lockNowConcealsMountedContent() async {
+    let lock = makeCoordinator(enabled: true, authenticator: FakeAppLockAuthenticator(outcomes: [.success]))
+    #expect(await lock.unlock())
+    #expect(lock.contentPresentation(for: .launching, windowHasModalPresentation: false) == .visible)
+
+    lock.lockNow()
+    #expect(lock.isLocked)
+    #expect(lock.contentPresentation(for: .launching, windowHasModalPresentation: false) == .concealed)
+    #expect(lock.contentPresentation(for: .launching, windowHasModalPresentation: true) == .withheld)
+  }
+
+  @Test("The toggle is always visible, including on passcode-only devices without biometrics")
   func toggleVisibility() {
-    let on = makeCoordinator(enabled: true, authenticator: FakeAppLockAuthenticator())
-    #expect(on.showsPreferenceToggle(deviceHasBiometrics: false))
-    #expect(on.showsPreferenceToggle(deviceHasBiometrics: true))
+    let enabledLock = makeCoordinator(enabled: true, authenticator: FakeAppLockAuthenticator())
+    #expect(enabledLock.showsPreferenceToggle(deviceHasBiometrics: false))
+    #expect(enabledLock.showsPreferenceToggle(deviceHasBiometrics: true))
 
-    let off = makeCoordinator(enabled: false, authenticator: FakeAppLockAuthenticator())
-    #expect(!off.showsPreferenceToggle(deviceHasBiometrics: false))
-    #expect(off.showsPreferenceToggle(deviceHasBiometrics: true))
+    let disabledLock = makeCoordinator(enabled: false, authenticator: FakeAppLockAuthenticator())
+    #expect(disabledLock.showsPreferenceToggle(deviceHasBiometrics: false))
+    #expect(disabledLock.showsPreferenceToggle(deviceHasBiometrics: true))
   }
 
   @Test("No passcode at all: the lock can be turned off without a prompt, but not on")
   func noPasscodePreferenceRules() async {
     let auth = FakeAppLockAuthenticator(outcomes: [.notConfigured])
     auth.availability = .notConfigured
-    let on = makeCoordinator(enabled: true, authenticator: auth)
-    #expect(await on.setEnabled(false))
-    #expect(!on.isEnabled)
+    let enabledLock = makeCoordinator(enabled: true, authenticator: auth)
+    #expect(await enabledLock.setEnabled(false))
+    #expect(!enabledLock.isEnabled)
     #expect(auth.promptCount == 0)
 
-    #expect(await on.setEnabled(true) == false, "Enabling needs a passcode to exist")
-    #expect(!on.isEnabled)
-    #expect(on.lastFailure == .notConfigured)
+    #expect(await enabledLock.setEnabled(true) == false, "Enabling needs a passcode to exist")
+    #expect(!enabledLock.isEnabled)
+    #expect(enabledLock.lastFailure == .notConfigured)
   }
 }
