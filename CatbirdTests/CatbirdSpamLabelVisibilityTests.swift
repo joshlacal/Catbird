@@ -363,7 +363,6 @@ extension CatbirdSpamLabelVisibilityTests {
     )
 
     await viewModel.loadNotifications()
-    await viewModel.waitForSpamHydration()
 
     let visibleReasons = viewModel.groupedNotifications.flatMap(\.notifications).map(\.reason).sorted()
     #expect(visibleReasons == ["like", "reply"])

@@ -1620,7 +1620,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       let encounteredReadNotification = page.notifications.contains(where: \.isRead)
       var unreadNotifications = page.notifications.filter { !$0.isRead }
 
-      if preferences.filterSuspectedSpam, !unreadNotifications.isEmpty {
+      if !unreadNotifications.isEmpty {
         unreadNotifications = try await hydrateUnreadSpamLabels(
           unreadNotifications,
           using: client,

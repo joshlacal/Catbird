@@ -5,8 +5,8 @@ import Testing
 @testable import Catbird
 
 extension NotificationUnreadReconciliationTests {
-  @Test("Unread reconciliation skips spam label hydration when filterSuspectedSpam is false")
-  func unreadReconciliationSkipsSpamHydrationWhenFilterDisabled() async throws {
+  @Test("Unread reconciliation hydrates unread authors even when filterSuspectedSpam is false")
+  func unreadReconciliationHydratesUnreadAuthorsWhenFilterDisabled() async throws {
     let fixture = try await UnreadReconciliationFixture()
     defer { fixture.removeDefaultsSuite() }
 
@@ -20,7 +20,8 @@ extension NotificationUnreadReconciliationTests {
         cursor: nil,
         notifications: [
           try fixture.makeNotification(reason: "like", token: "l1", authorDID: "did:plc:liker1", isRead: false),
-          try fixture.makeNotification(reason: "reply", token: "r1", authorDID: "did:plc:replier1", isRead: false)
+          try fixture.makeNotification(reason: "reply", token: "r1", authorDID: "did:plc:replier1", isRead: false),
+          try fixture.makeNotification(reason: "mention", token: "m1", authorDID: "did:plc:readauthor1", isRead: true)
         ]
       )
     ]
@@ -30,7 +31,7 @@ extension NotificationUnreadReconciliationTests {
 
     #expect(fixture.manager.unreadCount == 1)
     #expect(fixture.service.listRequests.count == 1)
-    #expect(fixture.service.spamLabelRequests.isEmpty)
+    #expect(fixture.service.spamLabelRequests == [["did:plc:liker1", "did:plc:replier1"]])
   }
 
   @Test("Unread reconciliation hydrates spam labels only for unread authors when filterSuspectedSpam is true")

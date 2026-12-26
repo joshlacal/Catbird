@@ -113,11 +113,8 @@ final class ThreadManager {
   private let appState: AppState
 
   private var currentVisibilityContext: PostVisibilityContext = .public
-  var circleGeneration: UInt64 = 0
+  private var circleGeneration: UInt64 = 0
   @ObservationIgnored private var circleObservers: [NSObjectProtocol] = []
-  @ObservationIgnored var threadSpamHydrationTask: Task<Void, Never>?
-  @ObservationIgnored var hiddenRepliesSpamHydrationTask: Task<Void, Never>?
-  @ObservationIgnored var parentsSpamHydrationTask: Task<Void, Never>?
 
   /// The ATPROTO client for API calls
   private var client: ATProtoClient? {
@@ -135,7 +132,6 @@ final class ThreadManager {
         if notification.name == .circleDeleted,
            notification.userInfo?["spaceURI"] as? String != circle.uri.uriString() { return }
         self.circleGeneration &+= 1
-          self.cancelAllSpamHydrationTasks()
         self.threadData = nil
         self.blockedAnchor = nil
         self.hiddenReplies = []
@@ -146,7 +142,6 @@ final class ThreadManager {
   }
 
   deinit {
-    cancelAllSpamHydrationTasks()
     circleObservers.forEach(NotificationCenter.default.removeObserver)
   }
 
@@ -163,7 +158,6 @@ final class ThreadManager {
     error = nil
     currentVisibilityContext = visibilityContext
     circleGeneration &+= 1
-    cancelAllSpamHydrationTasks()
     let requestGeneration = circleGeneration
 
     logger.debug("Loading thread")
@@ -229,14 +223,10 @@ final class ThreadManager {
           "Initial thread load: Found \(parentCount) parent posts and \(output.thread.count) total items for thread: \(uri.uriString())"
         )
 
-        let cached = await cachedThreadSpamLabels(for: output.thread)
+        let hydratedThread = await hydrateThreadSpamLabels(output.thread, client: client)
         try Task.checkCancellation()
-        let initialThread =
-          cached.labelsByDID.isEmpty
-          ? output.thread
-          : CatbirdSpamLabelHydrator.hydrateThreadItems(output.thread, labelsByDID: cached.labelsByDID)
         let hydratedOutput = AppBskyUnspeccedGetPostThreadV2.Output(
-          thread: initialThread,
+          thread: hydratedThread,
           threadgate: output.threadgate,
           hasOtherReplies: output.hasOtherReplies
         )
@@ -248,14 +238,6 @@ final class ThreadManager {
         // valid state, not an error — the views render the anchor tombstone card.
         // The AppView returns no parents or replies alongside a blocked anchor.
         self.blockedAnchor = Self.detectBlockedAnchor(in: hydratedOutput.thread)
-
-        if !cached.missingDIDs.isEmpty {
-          await scheduleThreadSpamHydration(
-            for: cached.missingDIDs,
-            client: client,
-            generation: requestGeneration
-          )
-        }
 
         // Opening a thread is deliberate engagement: make its anchor post
         // findable in Spotlight. Non-public contexts stay out of the index.
@@ -329,9 +311,6 @@ final class ThreadManager {
 
     isLoadingHiddenReplies = true
     defer { isLoadingHiddenReplies = false }
-    hiddenRepliesSpamHydrationTask?.cancel()
-    hiddenRepliesSpamHydrationTask = nil
-    let requestGeneration = circleGeneration
 
     logger.debug("Loading hidden replies for thread: \(uri.uriString())")
 
@@ -349,18 +328,7 @@ final class ThreadManager {
 
       if responseCode == 200, let output = output {
         logger.debug("Loaded \(output.thread.count) hidden replies for thread: \(uri.uriString())")
-        let cached = await cachedOtherThreadSpamLabels(for: output.thread)
-        self.hiddenReplies =
-          cached.labelsByDID.isEmpty
-          ? output.thread
-          : CatbirdSpamLabelHydrator.hydrateOtherThreadItems(output.thread, labelsByDID: cached.labelsByDID)
-        if !cached.missingDIDs.isEmpty {
-          scheduleHiddenRepliesSpamHydration(
-            for: cached.missingDIDs,
-            client: client,
-            generation: requestGeneration
-          )
-        }
+        self.hiddenReplies = await hydrateOtherThreadSpamLabels(output.thread, client: client)
         return true
       } else {
         logger.warning("Failed to load hidden replies, response code: \(responseCode)")
@@ -387,25 +355,23 @@ final class ThreadManager {
 
     isLoadingMoreParents = true
     defer { isLoadingMoreParents = false }
-    parentsSpamHydrationTask?.cancel()
-    parentsSpamHydrationTask = nil
     let requestGeneration = circleGeneration
 
     logger.debug("Loading more parents for thread: \(uri.uriString())")
 
-    guard let currentData = threadData else {
+    guard let initialData = threadData else {
       logger.warning("No thread data to load more parents for")
       return false
     }
 
     // Do not request additional parents when the loaded parent chain is already cyclic or self-referential.
-    if ThreadRowBuilder.hasCyclicParentChain(in: currentData.thread.map(ThreadRowBuilder.Item.init)) {
+    if ThreadRowBuilder.hasCyclicParentChain(in: initialData.thread.map(ThreadRowBuilder.Item.init)) {
       logger.warning("Detected cyclic parent chain; skipping loadMoreParents")
       return false
     }
 
     // Find the topmost parent in current data
-    let parentItems = currentData.thread.filter { $0.depth < 0 }.sorted { $0.depth < $1.depth }
+    let parentItems = initialData.thread.filter { $0.depth < 0 }.sorted { $0.depth < $1.depth }
     
     guard let topmostParent = parentItems.first else {
       logger.debug("No parent posts found in current thread")
@@ -437,53 +403,20 @@ final class ThreadManager {
 
       if responseCode == 200, let output = output {
         let parentCandidates = output.thread.filter { $0.depth < 0 }
-        let cached = await cachedThreadSpamLabels(for: parentCandidates)
-        let hydratedParents =
-          cached.labelsByDID.isEmpty
-          ? parentCandidates
-          : CatbirdSpamLabelHydrator.hydrateThreadItems(parentCandidates, labelsByDID: cached.labelsByDID)
+        let hydratedParents = await hydrateThreadSpamLabels(parentCandidates, client: client)
         logger.debug("Loaded \(hydratedParents.count) parent posts")
 
-        // Merge the new parent posts with existing thread data
-        var mergedThread = currentData.thread
-        var seenURIs = Set(mergedThread.map { $0.uri.uriString() })
-        var addedCount = 0
-
-        // The new parents' depths are relative to the topmost parent we used as
-        // the anchor, so rebase them onto the current thread's depth scale.
-        let depthOffset = topmostParent.depth
-        for newItem in hydratedParents {
-          if seenURIs.insert(newItem.uri.uriString()).inserted {
-            mergedThread.append(
-              AppBskyUnspeccedGetPostThreadV2.ThreadItem(
-                uri: newItem.uri,
-                depth: newItem.depth + depthOffset,
-                value: newItem.value
-              )
-            )
-            addedCount += 1
-          }
+        guard !Task.isCancelled, self.circleGeneration == requestGeneration, let latestData = self.threadData else {
+          return false
         }
-        
-        // Sort by depth to maintain order
-        mergedThread.sort { $0.depth < $1.depth }
-        
-        // Update thread data
-        self.threadData = AppBskyUnspeccedGetPostThreadV2.Output(
-          thread: mergedThread,
-          threadgate: currentData.threadgate,
-          hasOtherReplies: currentData.hasOtherReplies
+        let merged = Self.mergeLoadedParents(
+          hydratedParents,
+          into: latestData,
+          topmostParentURI: topmostParent.uri,
+          fallbackDepthOffset: topmostParent.depth
         )
-
-        if !cached.missingDIDs.isEmpty {
-          scheduleParentsSpamHydration(
-            for: cached.missingDIDs,
-            client: client,
-            generation: requestGeneration
-          )
-        }
-
-        return addedCount > 0
+        self.threadData = merged.output
+        return merged.addedCount > 0
       } else {
         logger.error("Failed to load more parents, response code: \(responseCode)")
         return false
@@ -492,6 +425,72 @@ final class ThreadManager {
       logger.error("Error loading more parents: \(error.localizedDescription)")
       return false
     }
+  }
+
+  /// Merges newly loaded parent items into the latest `threadData`, preserving any updates
+  /// (such as hydrated labels) that landed on existing items while the parent fetch was in flight.
+  static func mergeLoadedParents(
+    _ hydratedParents: [AppBskyUnspeccedGetPostThreadV2.ThreadItem],
+    into latestData: AppBskyUnspeccedGetPostThreadV2.Output,
+    topmostParentURI: ATProtocolURI,
+    fallbackDepthOffset: Int
+  ) -> (output: AppBskyUnspeccedGetPostThreadV2.Output, addedCount: Int) {
+    var mergedThread = latestData.thread
+    var seenURIs = Set(mergedThread.map { $0.uri.uriString() })
+    var addedCount = 0
+
+    // The new parents' depths are relative to the topmost parent we used as
+    // the anchor, so rebase them onto the current thread's depth scale.
+    let depthOffset =
+      latestData.thread.first(where: { $0.uri == topmostParentURI })?.depth ?? fallbackDepthOffset
+    for newItem in hydratedParents where seenURIs.insert(newItem.uri.uriString()).inserted {
+      mergedThread.append(
+        AppBskyUnspeccedGetPostThreadV2.ThreadItem(
+          uri: newItem.uri,
+          depth: newItem.depth + depthOffset,
+          value: newItem.value
+        )
+      )
+      addedCount += 1
+    }
+
+    mergedThread.sort { $0.depth < $1.depth }
+    let output = AppBskyUnspeccedGetPostThreadV2.Output(
+      thread: mergedThread,
+      threadgate: latestData.threadgate,
+      hasOtherReplies: latestData.hasOtherReplies
+    )
+    return (output: output, addedCount: addedCount)
+  }
+
+  /// Batch-hydrates Catbird anti-spam labels onto reply and parent post authors in a V2 thread.
+  private func hydrateThreadSpamLabels(
+    _ items: [AppBskyUnspeccedGetPostThreadV2.ThreadItem],
+    client: ATProtoClient
+  ) async -> [AppBskyUnspeccedGetPostThreadV2.ThreadItem] {
+    let authorDIDs = items.compactMap { item -> String? in
+      guard case .appBskyUnspeccedDefsThreadItemPost(let itemPost) = item.value else { return nil }
+      return itemPost.post.author.did.didString()
+    }
+    guard !authorDIDs.isEmpty else { return items }
+    let labelsByDID = await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: authorDIDs, client: client)
+    guard !labelsByDID.isEmpty else { return items }
+    return CatbirdSpamLabelHydrator.hydrateThreadItems(items, labelsByDID: labelsByDID)
+  }
+
+  /// Batch-hydrates Catbird anti-spam labels onto hidden/other replies loaded via `getPostThreadOtherV2`.
+  private func hydrateOtherThreadSpamLabels(
+    _ items: [AppBskyUnspeccedGetPostThreadOtherV2.ThreadItem],
+    client: ATProtoClient
+  ) async -> [AppBskyUnspeccedGetPostThreadOtherV2.ThreadItem] {
+    let authorDIDs = items.compactMap { item -> String? in
+      guard case .appBskyUnspeccedDefsThreadItemPost(let itemPost) = item.value else { return nil }
+      return itemPost.post.author.did.didString()
+    }
+    guard !authorDIDs.isEmpty else { return items }
+    let labelsByDID = await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: authorDIDs, client: client)
+    guard !labelsByDID.isEmpty else { return items }
+    return CatbirdSpamLabelHydrator.hydrateOtherThreadItems(items, labelsByDID: labelsByDID)
   }
 
   /// Flattens a hierarchical `AppBskyFeedDefs.ThreadViewPost` into a V2-style `[ThreadItem]`

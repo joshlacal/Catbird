@@ -240,18 +240,8 @@ extension CatbirdSpamLabelHydrator {
     _ items: [AppBskyUnspeccedGetPostThreadV2.ThreadItem],
     labelsByDID: [String: [ComAtprotoLabelDefs.Label]]
   ) -> [AppBskyUnspeccedGetPostThreadV2.ThreadItem] {
-    patchThreadItems(items, labelsByDID: labelsByDID) ?? items
-  }
-
-  /// Returns a hydrated copy of `items` only when at least one post author gained labels;
-  /// returns `nil` when no item changed so callers can skip redundant UI updates.
-  nonisolated static func patchThreadItems(
-    _ items: [AppBskyUnspeccedGetPostThreadV2.ThreadItem],
-    labelsByDID: [String: [ComAtprotoLabelDefs.Label]]
-  ) -> [AppBskyUnspeccedGetPostThreadV2.ThreadItem]? {
-    guard !labelsByDID.isEmpty else { return nil }
-    var didChange = false
-    let patched = items.map { item -> AppBskyUnspeccedGetPostThreadV2.ThreadItem in
+    guard !labelsByDID.isEmpty else { return items }
+    return items.map { item in
       guard case .appBskyUnspeccedDefsThreadItemPost(let itemPost) = item.value else {
         return item
       }
@@ -259,7 +249,6 @@ extension CatbirdSpamLabelHydrator {
       guard hydratedPost.author.labels?.count != itemPost.post.author.labels?.count else {
         return item
       }
-      didChange = true
       let hydratedItemPost = AppBskyUnspeccedDefs.ThreadItemPost(
         post: hydratedPost,
         moreParents: itemPost.moreParents,
@@ -277,25 +266,14 @@ extension CatbirdSpamLabelHydrator {
         value: .appBskyUnspeccedDefsThreadItemPost(hydratedItemPost)
       )
     }
-    return didChange ? patched : nil
   }
 
   nonisolated static func hydrateOtherThreadItems(
     _ items: [AppBskyUnspeccedGetPostThreadOtherV2.ThreadItem],
     labelsByDID: [String: [ComAtprotoLabelDefs.Label]]
   ) -> [AppBskyUnspeccedGetPostThreadOtherV2.ThreadItem] {
-    patchOtherThreadItems(items, labelsByDID: labelsByDID) ?? items
-  }
-
-  /// Returns a hydrated copy of hidden/other `items` only when at least one post author gained labels;
-  /// returns `nil` when no item changed so callers can skip redundant UI updates.
-  nonisolated static func patchOtherThreadItems(
-    _ items: [AppBskyUnspeccedGetPostThreadOtherV2.ThreadItem],
-    labelsByDID: [String: [ComAtprotoLabelDefs.Label]]
-  ) -> [AppBskyUnspeccedGetPostThreadOtherV2.ThreadItem]? {
-    guard !labelsByDID.isEmpty else { return nil }
-    var didChange = false
-    let patched = items.map { item -> AppBskyUnspeccedGetPostThreadOtherV2.ThreadItem in
+    guard !labelsByDID.isEmpty else { return items }
+    return items.map { item in
       guard case .appBskyUnspeccedDefsThreadItemPost(let itemPost) = item.value else {
         return item
       }
@@ -303,7 +281,6 @@ extension CatbirdSpamLabelHydrator {
       guard hydratedPost.author.labels?.count != itemPost.post.author.labels?.count else {
         return item
       }
-      didChange = true
       let hydratedItemPost = AppBskyUnspeccedDefs.ThreadItemPost(
         post: hydratedPost,
         moreParents: itemPost.moreParents,
@@ -321,6 +298,5 @@ extension CatbirdSpamLabelHydrator {
         value: .appBskyUnspeccedDefsThreadItemPost(hydratedItemPost)
       )
     }
-    return didChange ? patched : nil
   }
 }

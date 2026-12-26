@@ -24,11 +24,6 @@ actor CatbirdSpamLabelHydrator {
   static let defaultNegativeTTL: TimeInterval = 300
   static let maxCacheEntries = 4_000
 
-  struct CachedBatchLookup: Sendable {
-    let labelsByDID: [String: [ComAtprotoLabelDefs.Label]]
-    let missingDIDs: [String]
-  }
-
   private struct CacheEntry: Sendable {
     let labels: [ComAtprotoLabelDefs.Label]
     let expiresAt: Date
@@ -70,17 +65,6 @@ actor CatbirdSpamLabelHydrator {
       return nil
     }
     return entry.labels
-  }
-
-  /// Returns fresh cached spam labels (non-empty hits) and canonical uncached/expired DIDs
-  /// without starting any network work. Fresh negative-cache entries are omitted from both.
-  func cachedBatchLookup(for dids: [String]) -> CachedBatchLookup {
-    let normalizedDIDs = Self.normalizedUniqueDIDs(dids)
-    guard !normalizedDIDs.isEmpty else {
-      return CachedBatchLookup(labelsByDID: [:], missingDIDs: [])
-    }
-    let (hits, missing) = collectCacheHitsAndMisses(for: normalizedDIDs, now: nowProvider())
-    return CachedBatchLookup(labelsByDID: hits, missingDIDs: missing)
   }
 
   /// The fresh answers for `dids`: an empty list means the service reports no labels, and a

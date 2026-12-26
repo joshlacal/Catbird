@@ -212,7 +212,7 @@ private actor FollowRecordCreatedAtCacheActor {
   }
 
   // Retain every fetched member so preference edits and rollback can restore hidden rows.
-  var unfilteredGroupedNotifications: [GroupedNotification] = [] {
+  private var unfilteredGroupedNotifications: [GroupedNotification] = [] {
     didSet {
       recomputeVisible()
     }
@@ -334,7 +334,7 @@ private actor FollowRecordCreatedAtCacheActor {
   private(set) var paginationError: Error?
 
   /// Bumped when the filter changes so responses for the previous filter are discarded.
-  var fetchGeneration = 0
+  private var fetchGeneration = 0
 
   typealias GroupedPageLoader =
     @Sendable (_ feed: String, _ cursor: String?) async throws
@@ -355,11 +355,10 @@ private actor FollowRecordCreatedAtCacheActor {
   private let postCache = PostCacheActor()
   private let followRecordCreatedAtCache = FollowRecordCreatedAtCacheActor()
 
-  let client: ATProtoClient?
+  private let client: ATProtoClient?
   @ObservationIgnored private let notificationManager: NotificationManager?
-  @ObservationIgnored let pageLoader: PageLoader?
-  @ObservationIgnored let spamLabelFetcher: SpamLabelFetcher?
-  @ObservationIgnored var spamHydrationTasks: [UUID: Task<Void, Never>] = [:]
+  @ObservationIgnored private let pageLoader: PageLoader?
+  @ObservationIgnored private let spamLabelFetcher: SpamLabelFetcher?
   private let logger = Logger(subsystem: "blue.catbird", category: "NotificationsViewModel")
 
   enum NotificationFilter: String, CaseIterable {
@@ -414,10 +413,6 @@ private actor FollowRecordCreatedAtCacheActor {
     self.groupedPageLoader = groupedPageLoader ?? client.map(Self.groupedClientPageLoader)
   }
 
-  isolated deinit {
-    cancelSpamHydrationTasks()
-  }
-
   // MARK: - Public Methods
 
   /// Loads initial notifications
@@ -425,7 +420,6 @@ private actor FollowRecordCreatedAtCacheActor {
     guard !isLoading, !Task.isCancelled else { return }
 
     fetchGeneration += 1
-    cancelSpamHydrationTasks()
     let generation = fetchGeneration
     isLoading = true
     error = nil
@@ -442,7 +436,6 @@ private actor FollowRecordCreatedAtCacheActor {
     guard force || !isRefreshing, !Task.isCancelled else { return }
 
     fetchGeneration += 1
-    cancelSpamHydrationTasks()
     let generation = fetchGeneration
     isLoading = false
     isLoadingMore = false
@@ -558,7 +551,6 @@ private actor FollowRecordCreatedAtCacheActor {
     else { return }
 
     fetchGeneration += 1
-    cancelSpamHydrationTasks()
     currentFilter = filter
     cursor = nil
     page = 0
@@ -614,11 +606,26 @@ private actor FollowRecordCreatedAtCacheActor {
       }
       lastFetchDate = Date()
       hasMoreNotifications = cursor != nil
-      scheduleBackgroundSpamHydration(for: result.missingSpamLabelDIDs, generation: generation, filter: filter)
     } catch {
       guard !Task.isCancelled, !error.isCancellation else { return }
       logger.error("Error fetching notifications: \(error.localizedDescription)")
-      await recordFetchError(error, resetCursor: resetCursor, generation: generation, filter: filter)
+      let message = UserFacingError.message(
+        for: error,
+        action: String(
+          localized: "load notifications",
+          comment: "Action phrase interpolated into an error message when loading notifications fails"
+        )
+      ) ?? String(
+        localized: "Couldn’t load notifications. Try again.",
+        comment: "Fallback error message when loading notifications fails"
+      )
+      let failure = NSError(
+        domain: "NotificationsError", code: (error as NSError).code,
+        userInfo: [NSLocalizedDescriptionKey: message])
+      await MainActor.run {
+        guard generation == self.fetchGeneration, filter == self.currentFilter else { return }
+        self.recordFailure(failure, resetCursor: resetCursor)
+      }
     }
   }
 
@@ -632,33 +639,6 @@ private actor FollowRecordCreatedAtCacheActor {
         cursor: cursor
       )
       return try await NotificationPreferencesService.listSocialNotifications(client, input: params)
-    }
-  }
-
-  private func recordFetchError(
-    _ error: Error,
-    resetCursor: Bool,
-    generation: Int,
-    filter: NotificationFilter
-  ) async {
-    let message =
-      UserFacingError.message(
-        for: error,
-        action: String(
-          localized: "load notifications",
-          comment: "Action phrase interpolated into an error message when loading notifications fails"
-        )
-      )
-      ?? String(
-        localized: "Couldn’t load notifications. Try again.",
-        comment: "Fallback error message when loading notifications fails"
-      )
-    let failure = NSError(
-      domain: "NotificationsError", code: (error as NSError).code,
-      userInfo: [NSLocalizedDescriptionKey: message])
-    await MainActor.run {
-      guard generation == self.fetchGeneration, filter == self.currentFilter else { return }
-      self.recordFailure(failure, resetCursor: resetCursor)
     }
   }
 
@@ -676,7 +656,6 @@ private actor FollowRecordCreatedAtCacheActor {
     let cursor: String?
     let legacy: Bool
     var seenAt: Date?
-    var missingSpamLabelDIDs: [String] = []
   }
 
   private nonisolated static func groupedClientPageLoader(_ client: ATProtoClient) -> GroupedPageLoader {
@@ -702,16 +681,10 @@ private actor FollowRecordCreatedAtCacheActor {
           throw ATProtoXRPCError(error: "GroupedNotificationsUnavailable", statusCode: code)
         }
         let resolved = GroupedNotificationPage(output, viewer: accountDID)
-        let cached = await lookupCachedSpamLabels(for: resolved.authorDIDs)
+        let labels = await fetchSpamLabels(for: resolved.authorDIDs)
         let seenAt = (page == 0 && filter == .all ? nil : sessionSeenAt) ?? output.seenAt?.date
-        let rows = resolved.resolve(page: page, labels: cached.labelsByDID, seenAt: seenAt)
-        return TimelinePage(
-          groups: rows,
-          cursor: output.cursor,
-          legacy: false,
-          seenAt: seenAt,
-          missingSpamLabelDIDs: cached.missingDIDs
-        )
+        let rows = resolved.resolve(page: page, labels: labels, seenAt: seenAt)
+        return TimelinePage(groups: rows, cursor: output.cursor, legacy: false, seenAt: seenAt)
       } catch {
         // An unsupported or incompatible endpoint can fall back at a page boundary.
         // Never replay a grouped cursor on listNotifications or mask an auth or transport failure.
@@ -731,13 +704,8 @@ private actor FollowRecordCreatedAtCacheActor {
     let items = output.notifications.filter {
       $0.reason != "contact-match" && (filter != .following || $0.author.viewer?.following != nil)
     }
-    let (groups, missingDIDs) = await groupNotificationsWithCache(items, pageNumber: page)
-    return TimelinePage(
-      groups: groups,
-      cursor: output.cursor,
-      legacy: true,
-      missingSpamLabelDIDs: missingDIDs
-    )
+    let groups = await groupNotifications(items, pageNumber: page)
+    return TimelinePage(groups: groups, cursor: output.cursor, legacy: true)
   }
 
   /// Groups notifications based on type and subject
@@ -745,13 +713,6 @@ private actor FollowRecordCreatedAtCacheActor {
     _ notifications: [AppBskyNotificationListNotifications.Notification],
     pageNumber: Int
   ) async -> [GroupedNotification] {
-    await groupNotificationsWithCache(notifications, pageNumber: pageNumber).groups
-  }
-
-  private func groupNotificationsWithCache(
-    _ notifications: [AppBskyNotificationListNotifications.Notification],
-    pageNumber: Int
-  ) async -> (groups: [GroupedNotification], missingSpamLabelDIDs: [String]) {
 
     // Collect URIs to fetch for post subjects and parent posts
     var urisToFetch = Set<ATProtocolURI>()
@@ -788,16 +749,15 @@ private actor FollowRecordCreatedAtCacheActor {
       }
     }
 
-    // Fetch posts, viewer follow records, and cached Catbird spam labels concurrently
+    // Fetch posts, viewer follow records, and Catbird spam labels concurrently
     let urisSnapshot = Array(urisToFetch)
     let authorDIDs = notifications.map { $0.author.did.didString() }
     async let fetchedPostsTask = fetchPosts(uris: urisSnapshot)
     async let viewerFollowCreatedAtTask = fetchViewerFollowCreatedAtByURI(for: notifications)
-    async let cachedSpamTask = lookupCachedSpamLabels(for: authorDIDs)
+    async let spamLabelsByDIDTask = fetchSpamLabels(for: authorDIDs)
     var fetchedPosts = await fetchedPostsTask
     let viewerFollowCreatedAtByURI = await viewerFollowCreatedAtTask
-    let cachedSpam = await cachedSpamTask
-    let spamLabelsByDID = cachedSpam.labelsByDID
+    let spamLabelsByDID = await spamLabelsByDIDTask
 
     // Fallback: check if any reply parent was not decoded from notification.record
     var missingParentUris = Set<ATProtocolURI>()
@@ -829,11 +789,19 @@ private actor FollowRecordCreatedAtCacheActor {
       hydratedNotifications = notifications
     }
 
-    let groups = await makeGroups(
+    return await makeGroups(
       hydratedNotifications, pageNumber: pageNumber,
       fetchedPosts: fetchedPosts, viewerFollowCreatedAtByURI: viewerFollowCreatedAtByURI
     )
-    return (groups: groups, missingSpamLabelDIDs: cachedSpam.missingDIDs)
+  }
+
+  private func fetchSpamLabels(for dids: [String]) async -> [String: [ComAtprotoLabelDefs.Label]] {
+    guard !dids.isEmpty else { return [:] }
+    if let spamLabelFetcher {
+      return await spamLabelFetcher(dids)
+    }
+    guard pageLoader == nil, let client else { return [:] }
+    return await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: dids, client: client)
   }
 
   @concurrent
