@@ -52,9 +52,7 @@ struct NewConversationView: View {
   @State private var showingChatSettingsPointer = false
   @State private var showingChatSettings = false
   @State private var groupCapabilities: [String: MLSChatCapabilityStatus] = [:]
-  @State private var smartSplit: MLSGroupSmartSplitResult = .empty
-  @State private var isResolvingSmartSplit = false
-  @State private var smartSplitTask: Task<Void, Never>?
+  @State private var smartSplitCoordinator = MLSGroupSmartSplitCoordinator()
   @State private var truncatedOverflowCount = 0
   @State private var inviteRoutingPayload: InviteRoutingPayload?
   @State private var pendingOpenAfterRouting: (accountDID: String, conversationId: String)?
@@ -141,6 +139,14 @@ struct NewConversationView: View {
 
   private var orderedSelectedParticipants: [MLSParticipantViewModel] {
     selectionOrder.compactMap { selectedProfiles[$0] }
+  }
+
+  private var smartSplit: MLSGroupSmartSplitResult {
+    smartSplitCoordinator.result
+  }
+
+  private var isResolvingSmartSplit: Bool {
+    smartSplitCoordinator.isResolving
   }
 
   // MARK: - Body
@@ -236,7 +242,7 @@ struct NewConversationView: View {
       }
       .onDisappear {
         creationTask?.cancel()
-        smartSplitTask?.cancel()
+        smartSplitCoordinator.cancel()
       }
       .onChange(of: selectionOrder) { _, _ in
         if mode == .catbirdGroup {
@@ -245,10 +251,9 @@ struct NewConversationView: View {
       }
       .onChange(of: mode) { _, _ in
         creationTask?.cancel()
-        smartSplitTask?.cancel()
+        smartSplitCoordinator.reset()
         kindModel = nil
         groupCapabilities = [:]
-        smartSplit = .empty
         truncatedOverflowCount = 0
         step = .selectContacts
         selectedDIDs.removeAll()
@@ -265,10 +270,9 @@ struct NewConversationView: View {
         directDraft = nil
         kindModel = nil
         groupCapabilities = [:]
-        smartSplit = .empty
         truncatedOverflowCount = 0
         creationTask?.cancel()
-        smartSplitTask?.cancel()
+        smartSplitCoordinator.reset()
         step = .selectContacts
         selectedDIDs.removeAll()
         selectionOrder.removeAll()
@@ -881,27 +885,11 @@ struct NewConversationView: View {
 
   @MainActor
   private func scheduleSmartSplitResolution() {
-    smartSplitTask?.cancel()
-    let didsSnapshot = selectionOrder
-    let viewerDID = appState.userDID
-    guard !didsSnapshot.isEmpty else {
-      smartSplit = .empty
-      isResolvingSmartSplit = false
-      return
-    }
-    isResolvingSmartSplit = true
-    smartSplitTask = Task { @MainActor in
-      let resolved = await MLSGroupInviteEligibilityResolver.resolve(
-        dids: didsSnapshot,
-        viewerDID: viewerDID,
-        client: appState.atProtoClient
-      )
-      guard !Task.isCancelled, selectionOrder == didsSnapshot, appState.userDID == viewerDID else {
-        return
-      }
-      smartSplit = resolved
-      isResolvingSmartSplit = false
-    }
+    smartSplitCoordinator.schedule(
+      selectionOrder: selectionOrder,
+      viewerDID: appState.userDID,
+      client: appState.atProtoClient
+    )
   }
 
   // MARK: - MLS Group Creation
@@ -949,12 +937,11 @@ struct NewConversationView: View {
     step = .creating
 
     creationProgress = String(localized: "Checking invite eligibility…", comment: "Progress message while running Smart Split before group creation")
-    let resolvedSplit = await MLSGroupInviteEligibilityResolver.resolve(
-      dids: selectedOrderSnapshot,
+    let resolvedSplit = await smartSplitCoordinator.resolveForCreation(
+      selectionOrder: selectedOrderSnapshot,
       viewerDID: accountDID,
       client: appState.atProtoClient
     )
-    smartSplit = resolvedSplit
 
     guard !Task.isCancelled, AppStateManager.shared.lifecycle.userDID == accountDID else { return }
 

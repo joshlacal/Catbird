@@ -138,7 +138,7 @@ enum MLSGroupSmartSplit {
 /// Resolves viewer-aware Smart Split eligibility by combining `MLSChatCapabilityResolver.capabilityInfos`
 /// with batched `app.bsky.graph.getRelationships` (≤30 DIDs per batch).
 enum MLSGroupInviteEligibilityResolver {
-  private static let logger = Logger(subsystem: "blue.catbird", category: "MLSGroupSmartSplit")
+  static let logger = Logger(subsystem: "blue.catbird", category: "MLSGroupSmartSplit")
 
   static func resolve(
     dids: [String],
@@ -165,46 +165,6 @@ enum MLSGroupInviteEligibilityResolver {
       capabilities: capabilities,
       relationships: relationships
     )
-  }
-
-  static func fetchRelationships(
-    dids: [String],
-    viewerDID: String,
-    client: ATProtoClient?
-  ) async -> [String: MLSContactRelationshipSnapshot] {
-    guard let client, !dids.isEmpty else { return [:] }
-    guard let actorDID = try? DID(didString: viewerDID) else { return [:] }
-
-    var results: [String: MLSContactRelationshipSnapshot] = [:]
-    let batchSize = MLSGroupSmartSplit.relationshipBatchLimit
-    var index = 0
-    while index < dids.count {
-      let end = min(index + batchSize, dids.count)
-      let chunk = Array(dids[index ..< end])
-      index = end
-
-      let otherIdentifiers: [ATIdentifier] = chunk.compactMap { raw in
-        (try? DID(didString: raw)).map { .did($0) }
-      }
-      guard !otherIdentifiers.isEmpty else { continue }
-
-      do {
-        let params = AppBskyGraphGetRelationships.Parameters(
-          actor: .did(actorDID),
-          others: otherIdentifiers
-        )
-        let (code, output) = try await client.app.bsky.graph.getRelationships(input: params)
-        guard (200 ... 299).contains(code), let output else { continue }
-        for item in output.relationships {
-          if case .appBskyGraphDefsRelationship(let rel) = item {
-            results[rel.did.didString()] = MLSContactRelationshipSnapshot(relationship: rel)
-          }
-        }
-      } catch {
-        logger.warning("getRelationships batch failed: \(error.localizedDescription, privacy: .public)")
-      }
-    }
-    return results
   }
 }
 
