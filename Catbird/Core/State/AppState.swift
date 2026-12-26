@@ -1361,9 +1361,7 @@ final class AppState {
 
     postManager.updateClient(client)
     preferencesManager.updateClient(client)
-    // Seed accept-labelers from the stored confirmed preferences before any feed request.
-    // No-op until `initializePreferencesManager` has configured the account's row.
-    await preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
+    chatManager.updateAppState(self)
     liveEventService.start()
     // P128: notification-client setup moved off launch critical path
     accountServiceWork.start { [self] in
@@ -1373,8 +1371,12 @@ final class AppState {
     listManager.updateAppState(self)
     timedMuteManager.activate(environment: makeTimedMuteEnvironment())
 
-    chatManager.updateAppState(self)
-    await chatManager.updateClient(client)
+    // Seed accept-labelers from the stored confirmed preferences before any feed request
+    // concurrently with chat client setup.
+    // No-op until `initializePreferencesManager` has configured the account's row.
+    async let applyLabelers: Void = preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
+    async let chatClientUpdate: Void = chatManager.updateClient(client)
+    _ = await (applyLabelers, chatClientUpdate)
     updateChatUnreadCount()
 
     accountServiceWork.start { [self] in
@@ -1470,23 +1472,24 @@ final class AppState {
     }
     ageAccess.startPreflight()
     resumeCircleStoryWork()
-    // Clear old prefetched data and any shadowed interactions
-    await prefetchedFeedCache.clear()
-    await postShadowManager.clearAll()
-
     postManager.updateClient(client)
     preferencesManager.updateClient(client)
-    // The shared client still carries the previous account's labelers; seed this account's
-    // confirmed ones before the feed load below.
-    await preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
+    chatManager.updateAppState(self)
+
+    // Clear old prefetched data and shadowed interactions while seeding this account's
+    // confirmed labelers and updating the chat client concurrently before any feed load.
+    async let clearPrefetchedFeeds: Void = prefetchedFeedCache.clear()
+    async let clearPostShadows: Void = postShadowManager.clearAll()
+    async let applyLabelers: Void = preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
+    async let chatClientUpdate: Void = chatManager.updateClient(client)
+    _ = await (clearPrefetchedFeeds, clearPostShadows, applyLabelers, chatClientUpdate)
+
     liveEventService.start()
     // P128: notification-client setup moved off account-switch critical path
     accountServiceWork.start { [self] in
       await notificationManager.updateClient(client)
     }
 
-    chatManager.updateAppState(self)
-    await chatManager.updateClient(client)
     updateChatUnreadCount()
     accountServiceWork.start { [weak self] in
       guard let self else { return }
@@ -1538,6 +1541,7 @@ final class AppState {
   private func refreshPreferencesAfterAccountSwitch() async {
     guard let operation = accountServiceWork.beginOperation() else { return }
     defer { accountServiceWork.endOperation(operation) }
+    async let subscriptionsRefresh: Void = activitySubscriptionService.refreshSubscriptions()
     do {
       try await preferencesManager.fetchPreferences(forceRefresh: true, sharingQueuedRead: true)
       await postHidingManager.loadFromPreferences()
@@ -1545,14 +1549,14 @@ final class AppState {
 
       try await preferencesManager.syncPreferencesWithAppSettings(self)
       logger.info("Successfully synchronized preferences with app settings after account switch")
-
-      await activitySubscriptionService.refreshSubscriptions()
-      nuxPresenter.evaluateAndPresentIfNeeded(
-        isWelcomeShowing: onboardingManager.showWelcomeSheet
-      )
     } catch {
       logger.error("Failed to refresh preferences after account switch: \(error)")
     }
+    await subscriptionsRefresh
+    guard !Task.isCancelled, !accountServiceWork.isSuspended else { return }
+    nuxPresenter.evaluateAndPresentIfNeeded(
+      isWelcomeShowing: onboardingManager.showWelcomeSheet
+    )
   }
 
   @MainActor

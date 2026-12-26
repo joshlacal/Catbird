@@ -452,6 +452,106 @@ struct NotificationPreferencesPersistenceTests {
     #expect(!fixture.defaults.bool(forKey: fixture.masterKey(fixture.didA)))
     #expect(fixture.service.saveRequests.isEmpty)
   }
+
+  @Test("Notification service routing runs once per client instance and skips redundant calls")
+  func routingRunsOncePerClientInstance() async throws {
+    let fixture = try await NotificationPersistenceFixture()
+    defer { fixture.removeDefaultsSuite() }
+
+    await fixture.manager.updateClient(fixture.clientA)
+    let clientARoutes = fixture.service.routedEndpoints.filter {
+      $0.clientID == ObjectIdentifier(fixture.clientA)
+    }
+    #expect(clientARoutes.count == 7)
+    #expect(Set(clientARoutes.map(\.endpoint)).count == 7)
+
+    await fixture.manager.refreshNotificationPreferences(expectedAccountDID: fixture.didA)
+    #expect(fixture.service.routedEndpoints.count == 7)
+
+    fixture.account.did = fixture.didB
+    await fixture.manager.updateClient(fixture.clientB)
+    let clientBRoutes = fixture.service.routedEndpoints.filter {
+      $0.clientID == ObjectIdentifier(fixture.clientB)
+    }
+    #expect(clientBRoutes.count == 7)
+    #expect(fixture.service.routedEndpoints.count == 14)
+  }
+
+  @Test("updateClient runs preferences and push registration concurrently without cancelling or duplicating fetch")
+  func updateClientRunsConcurrentlyAndCoalescesInFlightLoad() async throws {
+    let fixture = try await NotificationPersistenceFixture()
+    defer { fixture.removeDefaultsSuite() }
+
+    fixture.defaults.set(true, forKey: fixture.masterKey(fixture.didA))
+    await fixture.manager.handleDeviceToken(Data([0xDE, 0xAD, 0xBE, 0xEF]))
+
+    let fetchResponse = NotificationSuspendedResponse<AppBskyNotificationDefs.Preferences>()
+    let registerResponse = NotificationSuspendedResponse<Int>()
+    fixture.service.heldFetch = (fixture.didA, fetchResponse)
+    fixture.service.heldRegisterPush = (fixture.didA, registerResponse)
+
+    let updateTask = Task { @MainActor in await fixture.manager.updateClient(fixture.clientA) }
+    defer {
+      updateTask.cancel()
+      fetchResponse.resolve(.failure(CancellationError()))
+      registerResponse.resolve(.failure(CancellationError()))
+    }
+
+    try await fetchResponse.waitUntilSuspended()
+    try await registerResponse.waitUntilSuspended()
+    #expect(fixture.service.routedEndpoints.count == 7)
+    #expect(fixture.service.fetchAccounts == [fixture.didA])
+    #expect(fixture.service.registerPushAccounts == [fixture.didA])
+
+    // Complete registerPush first; its reusingRecentLoad refresh must await the active fetch.
+    registerResponse.resolve(.success(200))
+    try await fixture.waitUntil { fixture.manager.status == .registered }
+    try await Task.sleep(for: .milliseconds(25))
+    #expect(fixture.service.fetchAccounts == [fixture.didA])
+
+    fetchResponse.resolve(.success(fixture.originalA.toServerPreferences()))
+    await updateTask.value
+
+    #expect(fixture.service.fetchAccounts == [fixture.didA])
+    #expect(fixture.service.routedEndpoints.count == 7)
+    #expect(fixture.manager.preferences == fixture.originalA)
+    #expect(fixture.manager.preferencesState == .ready)
+    #expect(fixture.manager.status == .registered)
+  }
+
+  @Test("Stale concurrent registerPush and getPreferences from account A cannot leak into account B")
+  func staleConcurrentUpdateClientSuppressedAcrossAccountSwitch() async throws {
+    let fixture = try await NotificationPersistenceFixture()
+    defer { fixture.removeDefaultsSuite() }
+
+    fixture.defaults.set(true, forKey: fixture.masterKey(fixture.didA))
+    await fixture.manager.handleDeviceToken(Data([0xCA, 0xFE, 0xBA, 0xBE]))
+
+    let fetchResponse = NotificationSuspendedResponse<AppBskyNotificationDefs.Preferences>()
+    let registerResponse = NotificationSuspendedResponse<Int>()
+    fixture.service.heldFetch = (fixture.didA, fetchResponse)
+    fixture.service.heldRegisterPush = (fixture.didA, registerResponse)
+
+    let oldUpdate = Task { @MainActor in await fixture.manager.updateClient(fixture.clientA) }
+    defer {
+      oldUpdate.cancel()
+      fetchResponse.resolve(.failure(CancellationError()))
+      registerResponse.resolve(.failure(CancellationError()))
+    }
+
+    try await fetchResponse.waitUntilSuspended()
+    try await registerResponse.waitUntilSuspended()
+
+    fixture.account.did = fixture.didB
+    await fixture.manager.updateClient(fixture.clientB)
+    registerResponse.resolve(.success(200))
+    fetchResponse.resolve(.success(fixture.originalA.toServerPreferences()))
+    await oldUpdate.value
+
+    #expect(fixture.manager.preferences == fixture.originalB)
+    #expect(fixture.manager.preferencesState == .ready)
+    #expect(fixture.manager.status == .disabled)
+  }
 }
 
 @MainActor
@@ -583,19 +683,28 @@ private final class NotificationPreferenceFakeService {
     let input: NotificationPreferencePatch
   }
 
+  struct RoutingCall {
+    let clientID: ObjectIdentifier
+    let serviceDID: String
+    let endpoint: String
+  }
+
   var accountDIDs: [ObjectIdentifier: String] = [:]
   var snapshots: [String: NotificationPreferences] = [:]
   var failingFetchAccounts: Set<String> = []
   var failingSaveAccounts: Set<String> = []
   var unconfirmedSaveAccounts: Set<String> = []
   var fetchAccounts: [String] = []
+  var registerPushAccounts: [String] = []
+  var routedEndpoints: [RoutingCall] = []
   var saveRequests: [SaveRequest] = []
   var unreadAccounts: [String] = []
   var heldFetch: (String, NotificationSuspendedResponse<AppBskyNotificationDefs.Preferences>)?
   var heldSave: (String, NotificationSuspendedResponse<AppBskyNotificationDefs.Preferences?>)?
+  var heldRegisterPush: (String, NotificationSuspendedResponse<Int>)?
 
   var operations: NotificationPreferencesService {
-    .init(
+    var service = NotificationPreferencesService(
       authenticatedDID: { [self] client in try self.accountDID(for: client) },
       fetch: { [self] client in
         let did = try self.accountDID(for: client)
@@ -644,6 +753,22 @@ private final class NotificationPreferenceFakeService {
         return 0
       }
     )
+    service.registerPush = { [self] client, _ in
+      let did = try self.accountDID(for: client)
+      self.registerPushAccounts.append(did)
+      if let (heldDID, response) = self.heldRegisterPush, heldDID == did {
+        self.heldRegisterPush = nil
+        return try await response.suspend()
+      }
+      return 200
+    }
+    service.setServiceDID = { [self] client, serviceDID, endpoint in
+      await MainActor.run {
+        self.routedEndpoints.append(
+          .init(clientID: ObjectIdentifier(client), serviceDID: serviceDID, endpoint: endpoint))
+      }
+    }
+    return service
   }
 
   private func accountDID(for client: ATProtoClient) throws -> String {
