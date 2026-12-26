@@ -1,9 +1,4 @@
-//
-//  PostContextMenuViewModel.swift
-//  Catbird
-//
 //  Created by Josh LaCalamito on 8/29/24.
-//
 
 import SwiftUI
 import Petrel
@@ -15,7 +10,7 @@ import OSLog
 final class PostContextMenuViewModel {
     private(set) var appState: AppState
     private(set) var post: AppBskyFeedDefs.PostView
-    private(set) var allowsThreadSummary: Bool
+  private var threadSummaryRequested: Bool
     private(set) var visibilityContext: PostVisibilityContext
     
     private let logger = Logger(subsystem: "blue.catbird", category: "PostContextMenu")
@@ -23,13 +18,10 @@ final class PostContextMenuViewModel {
     // Callbacks wired by PostView each time a row appears. Nothing renders from them, so
     // they are not observed: assigning them would otherwise re-render the row.
 
-    // Reporting callback
     @ObservationIgnored var onReportPost: (() -> Void)?
 
-    // Add to list callback
     @ObservationIgnored var onAddAuthorToList: (() -> Void)?
 
-    // Bookmark callback
     @ObservationIgnored var onToggleBookmark: (() -> Void)?
 
     // Thread summarization callback, when supported
@@ -88,7 +80,7 @@ final class PostContextMenuViewModel {
     ) {
         self.appState = appState
         self.post = post
-        self.allowsThreadSummary = allowsThreadSummary
+    self.threadSummaryRequested = allowsThreadSummary
         self.visibilityContext = visibilityContext
         self.rootPostURI = rootPostURI
         self.rootAuthorDID = rootAuthorDID
@@ -106,7 +98,7 @@ final class PostContextMenuViewModel {
     ) {
         self.appState = appState
         self.post = post
-        self.allowsThreadSummary = allowsThreadSummary
+    self.threadSummaryRequested = allowsThreadSummary
         self.visibilityContext = visibilityContext
         self.rootPostURI = rootPostURI
         self.rootAuthorDID = rootAuthorDID
@@ -758,6 +750,14 @@ final class PostContextMenuViewModel {
 }
 
 extension PostContextMenuViewModel {
+  var allowsThreadSummary: Bool {
+    guard threadSummaryRequested, visibilityContext == .public else { return false }
+    if (post.replyCount ?? 0) > 0 { return true }
+    // The thread action on a leaf reply opens the original post's conversation.
+    guard let embeddedReplyRoot else { return false }
+    return embeddedReplyRoot != post.uri
+  }
+
     /// Plaintext items, or an encrypted item's decrypted post from `opened`.
     static func forCircleItem(
         _ item: BlueCatbirdCircleDefs.FeedItem,
