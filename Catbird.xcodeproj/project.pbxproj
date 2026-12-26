@@ -16,6 +16,7 @@
 		2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669B300B600600215DE7 /* PetrelCatbird */; };
 		2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669E300B606F00215DE7 /* CatbirdMLSCore */; };
 		21A0C1AA300D000500000001 /* CatbirdNetGuard in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000500000002 /* CatbirdNetGuard */; };
+		21A0C1AA300D000700000001 /* CatbirdMLSTestSupport in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000700000002 /* CatbirdMLSTestSupport */; };
 		21A0C1AA300D000200000001 /* CatbirdMacros in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000200000002 /* CatbirdMacros */; };
 		21A0C1AA300D000600000001 /* CatbirdStoryCanvas in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000600000002 /* CatbirdStoryCanvas */; };
 		21A0C1AA300D000300000001 /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000300000002 /* CatbirdShared */; };
@@ -376,6 +377,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				21A0C1AA300D000700000001 /* CatbirdMLSTestSupport in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -551,6 +553,9 @@
 				212E94142D60132A00D3E1DD /* CatbirdTests */,
 			);
 			name = CatbirdTests;
+			packageProductDependencies = (
+				21A0C1AA300D000700000002 /* CatbirdMLSTestSupport */,
+			);
 			productName = CatbirdTests;
 			productReference = 21EBFE0D2EB53D9300E707B6 /* CatbirdTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
@@ -1447,7 +1452,6 @@
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
 					ChatMentionSuggestionsTests.swift,
 					MLSCleanSlateDataSourceAndGateTests.swift,
-					NativeArchiveMockNetwork.swift,
 					JoinedConversationFixture.swift,
 					TestRequirements.swift,
 					MacOSFeedTests.swift,
@@ -1476,7 +1480,6 @@
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
 					ChatMentionSuggestionsTests.swift,
 					MLSCleanSlateDataSourceAndGateTests.swift,
-					NativeArchiveMockNetwork.swift,
 					JoinedConversationFixture.swift,
 					TestRequirements.swift,
 					MacOSFeedTests.swift,
@@ -1818,6 +1821,10 @@
 		21A0C1AA300D000500000002 /* CatbirdNetGuard */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CatbirdNetGuard;
+		};
+		21A0C1AA300D000700000002 /* CatbirdMLSTestSupport */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdMLSTestSupport;
 		};
 		21A0C1AA300D000200000002 /* CatbirdMacros */ = {
 			isa = XCSwiftPackageProductDependency;

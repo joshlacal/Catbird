@@ -10,6 +10,7 @@
 
 import CatbirdMLS
 @testable import CatbirdMLSCore
+import CatbirdMLSTestSupport
 import Darwin
 import CryptoKit
 import PetrelCrypto
