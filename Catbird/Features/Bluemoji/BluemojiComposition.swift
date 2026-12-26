@@ -62,7 +62,7 @@ struct BluemojiComposition: Hashable, Codable, Sendable {
       let range = facet.index.byteStart..<facet.index.byteEnd
       for index in range { bytes[index] = 0x20 }
     }
-    return String(decoding: bytes, as: UTF8.self)
+    return String(bytes: bytes, encoding: .utf8) ?? text
   }
 
   /// Preserve only untouched ranges. The caret disambiguates deleting one of two
