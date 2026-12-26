@@ -201,9 +201,7 @@ final class AppStateManager {
     }
     @ObservationIgnored var databaseDrainOverride: (@MainActor (String, TimeInterval) async -> Bool)?
 
-    static func isolatedForTesting(
-      appLock: AppLockCoordinator = AppLockCoordinator.makeForApp()
-    ) -> AppStateManager {
+    static func isolatedForTesting(appLock: AppLockCoordinator? = nil) -> AppStateManager {
       let manager = AppStateManager(appLock: appLock)
       manager.pushPresenceDefaults = nil
       return manager
@@ -349,11 +347,11 @@ final class AppStateManager {
 
   // MARK: - Initialization
 
-  private init(appLock: AppLockCoordinator = AppLockCoordinator.makeForApp()) {
-    self.appLock = appLock
+  private init(appLock: AppLockCoordinator? = nil) {
+    self.appLock = appLock ?? AppLockCoordinator.makeForApp()
     logger.info("AppStateManager initialized")
     syncAppLockRoutingState()
-    _ = appLock.addLockStateObserver { [weak self] _ in
+    _ = self.appLock.addLockStateObserver { [weak self] _ in
       self?.syncAppLockRoutingState()
     }
 
