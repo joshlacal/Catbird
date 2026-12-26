@@ -27,7 +27,7 @@ public struct VideoCaptionEditorView: View {
   @State private var byteCount: Int = 0
   @State private var characterCount: Int = 0
   @State private var showingFileImporter: Bool = false
-  @State private var errorMessage: String? = nil
+  @State private var errorMessage: String?
 
   public init(
     caption: VideoCaption?,
@@ -81,8 +81,6 @@ public struct VideoCaptionEditorView: View {
         // MARK: - File Attachment Section
         Section("WebVTT File (.vtt)") {
           if hasFile {
-            let parsedCues = WebVTTCue.parse(from: vttContent)
-
             VStack(alignment: .leading, spacing: Space.sm) {
               HStack(spacing: Space.sm) {
                 Image(systemName: "doc.text.fill")
@@ -105,48 +103,7 @@ public struct VideoCaptionEditorView: View {
               }
 
               if !vttContent.isEmpty {
-                VStack(alignment: .leading, spacing: Space.sm) {
-                  HStack {
-                    Text("Caption Cues", comment: "Header above the scrollable list of parsed WebVTT caption cues")
-                      .appFont(AppTextRole.caption.weight(.semibold))
-                      .foregroundStyle(theme.text(.secondary))
-                    Spacer(minLength: 0)
-                    Text("\(parsedCues.count) cues", comment: "Count of parsed WebVTT caption cues")
-                      .appFont(AppTextRole.caption2.monospacedDigits())
-                      .foregroundStyle(theme.text(.tertiary))
-                  }
-
-                  if parsedCues.isEmpty {
-                    Text("No timed cues found in this WebVTT file.", comment: "Empty state shown when a valid WebVTT file contains no cue blocks")
-                      .appFont(AppTextRole.caption)
-                      .foregroundStyle(theme.text(.secondary))
-                      .frame(maxWidth: .infinity, alignment: .leading)
-                      .padding(Space.sm)
-                      .background(theme.surface(.card))
-                      .catbirdClip(.sm)
-                  } else {
-                    ScrollView {
-                      LazyVStack(alignment: .leading, spacing: Space.sm) {
-                        ForEach(parsedCues) { cue in
-                          VStack(alignment: .leading, spacing: Space.xs) {
-                            Text(verbatim: "\(cue.startTime) → \(cue.endTime)")
-                              .appFont(AppTextRole.caption2.monospaced().monospacedDigits())
-                              .foregroundStyle(theme.accentText)
-                            Text(verbatim: cue.text)
-                              .appFont(AppTextRole.footnote)
-                              .foregroundStyle(theme.text(.primary))
-                              .fixedSize(horizontal: false, vertical: true)
-                          }
-                          .frame(maxWidth: .infinity, alignment: .leading)
-                          .padding(Space.sm)
-                          .background(theme.surface(.card))
-                          .catbirdClip(.sm)
-                        }
-                      }
-                    }
-                    .frame(maxHeight: 220)
-                  }
-                }
+                WebVTTCuePreviewSection(cues: WebVTTCue.parse(from: vttContent))
               }
             }
             .padding(.vertical, Space.xs)
@@ -296,83 +253,61 @@ public struct VideoCaptionEditorView: View {
   }
 }
 
-// MARK: - WebVTT Cue Parser
+// MARK: - Cue Preview Section
 
-struct WebVTTCue: Identifiable, Hashable, Sendable {
-  let id: Int
-  let startTime: String
-  let endTime: String
-  let text: String
+private struct WebVTTCuePreviewSection: View {
+  let cues: [WebVTTCue]
 
-  static func parse(from rawContent: String) -> [WebVTTCue] {
-    var content = rawContent
-    if content.hasPrefix("\u{FEFF}") {
-      content.removeFirst()
-    }
-    let normalized = content
-      .replacingOccurrences(of: "\r\n", with: "\n")
-      .replacingOccurrences(of: "\r", with: "\n")
+  @Environment(\.catbirdTheme) private var theme
 
-    let lines = normalized.components(separatedBy: "\n")
-    var cues: [WebVTTCue] = []
-    var index = 0
-
-    while index < lines.count {
-      let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
-
-      if trimmed.isEmpty
-        || trimmed.hasPrefix("WEBVTT")
-        || trimmed.hasPrefix("NOTE")
-        || trimmed.hasPrefix("STYLE")
-        || trimmed.hasPrefix("REGION")
-      {
-        if trimmed.hasPrefix("NOTE") || trimmed.hasPrefix("STYLE") || trimmed.hasPrefix("REGION") {
-          index += 1
-          while index < lines.count && !lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
-            index += 1
-          }
-        } else {
-          index += 1
-        }
-        continue
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack {
+        Text(
+          "Caption Cues",
+          comment: "Header above the scrollable list of parsed WebVTT caption cues"
+        )
+        .appFont(AppTextRole.caption.weight(.semibold))
+        .foregroundStyle(theme.text(.secondary))
+        Spacer(minLength: 0)
+        Text("\(cues.count) cues", comment: "Count of parsed WebVTT caption cues")
+          .appFont(AppTextRole.caption2.monospacedDigits())
+          .foregroundStyle(theme.text(.tertiary))
       }
 
-      if let timing = parseTimingLine(trimmed) {
-        index += 1
-        var payloadLines: [String] = []
-        while index < lines.count {
-          let line = lines[index]
-          if line.trimmingCharacters(in: .whitespaces).isEmpty {
-            break
-          }
-          payloadLines.append(line)
-          index += 1
-        }
-        let cueText = payloadLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cueText.isEmpty {
-          cues.append(
-            WebVTTCue(
-              id: cues.count,
-              startTime: timing.start,
-              endTime: timing.end,
-              text: cueText
-            )
-          )
-        }
+      if cues.isEmpty {
+        Text(
+          "No timed cues found in this WebVTT file.",
+          comment: "Empty state shown when a valid WebVTT file contains no cue blocks"
+        )
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.secondary))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Space.sm)
+        .background(theme.surface(.card))
+        .catbirdClip(.sm)
       } else {
-        index += 1
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: Space.sm) {
+            ForEach(cues) { cue in
+              VStack(alignment: .leading, spacing: Space.xs) {
+                Text(verbatim: "\(cue.startTime) → \(cue.endTime)")
+                  .appFont(AppTextRole.caption2.monospaced().monospacedDigits())
+                  .foregroundStyle(theme.accentText)
+                Text(verbatim: cue.text)
+                  .appFont(AppTextRole.footnote)
+                  .foregroundStyle(theme.text(.primary))
+                  .fixedSize(horizontal: false, vertical: true)
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(Space.sm)
+              .background(theme.surface(.card))
+              .catbirdClip(.sm)
+            }
+          }
+        }
+        .frame(maxHeight: 220)
       }
     }
-
-    return cues
-  }
-
-  private static func parseTimingLine(_ line: String) -> (start: String, end: String)? {
-    guard let arrowRange = line.range(of: "-->") else { return nil }
-    let startPart = line[..<arrowRange.lowerBound].trimmingCharacters(in: .whitespaces)
-    let afterArrow = line[arrowRange.upperBound...].trimmingCharacters(in: .whitespaces)
-    let endPart = afterArrow.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
-    guard !startPart.isEmpty, !endPart.isEmpty else { return nil }
-    return (start: startPart, end: endPart)
   }
 }
