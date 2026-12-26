@@ -210,7 +210,7 @@ struct TileRuntimeAndBridgeTests {
     let linkURL = URL(string: "wt-a1b2c3d4e5f60718://tile/.well-known/web-tiles/link.js")!
     let (linkResp, linkData) = await handler.handleRequest(URLRequest(url: linkURL))
     #expect(linkResp.statusCode == 200)
-    #expect(String(data: linkData, encoding: .utf8) == TileRuntimeScripts.linkProtocolModuleJS)
+    #expect(String(data: linkData, encoding: .utf8) == TileRuntimeScripts.makeLinkProtocolModuleJS(bridgeToken: handler.bridgeToken))
     #expect(linkData != evilLinkJS)
 
     // Reserved namespace `data.js` returns 404 in `.standalone` mode even if manifest defines it.
@@ -309,7 +309,7 @@ struct TileRuntimeAndBridgeTests {
         "kind": "open",
         "id": "wrong-origin",
         "url": "https://example.com/",
-        "activated": true
+        "activated": true, "token": bridge.bridgeToken
       ],
       originScheme: "https",
       originHost: "evil.com"
@@ -326,8 +326,8 @@ struct TileRuntimeAndBridgeTests {
       ["protocol": "link", "kind": "open", "id": "r5", "url": "https://example.com/" + String(repeating: "a", count: 8200), "activated": true],
       ["protocol": "link", "kind": "open", "id": "r6", "url": "https://example.com/ok", "activated": false]
     ]
-    for payload in rejectedPayloads {
-      bridge.handleMessage(
+    for var payload in rejectedPayloads {
+      payload["token"] = bridge.bridgeToken; bridge.handleMessage(
         body: payload,
         originScheme: "wt-1122334455667788",
         originHost: "tile"
@@ -341,7 +341,7 @@ struct TileRuntimeAndBridgeTests {
     let hugeString = String(repeating: "x", count: TileProtocolBridge.maxPayloadBytes + 1024)
     let beforeHugeCount = evaluatedScripts.count
     bridge.handleMessage(
-      body: ["protocol": "link", "kind": "open", "id": "huge", "url": "https://example.com/", "activated": true, "junk": hugeString],
+      body: ["protocol": "link", "kind": "open", "id": "huge", "url": "https://example.com/", "activated": true, "token": bridge.bridgeToken, "junk": hugeString],
       originScheme: "wt-1122334455667788",
       originHost: "tile"
     )
@@ -350,17 +350,17 @@ struct TileRuntimeAndBridgeTests {
 
     // 4. Sensitive Catbird/Bluesky URLs go ONLY to confirmation prompt (never auto-opened),
     //    and single-flight declines any second request arriving while one is pending.
-    evaluatedScripts.removeAll()
+    evaluatedScripts.removeAll(); bridge.recordNativeUserInteraction()
     let oauthCallback = "https://catbird.blue/oauth/callback?code=evil"
     let bskyIntent = "https://bsky.app/intent/verify-email?code=123"
 
-    bridge.handleMessage(
-      body: ["protocol": "link", "kind": "open", "id": "oauth-1", "url": oauthCallback, "activated": true],
+    let tok = bridge.bridgeToken; bridge.handleMessage(
+      body: ["protocol": "link", "kind": "open", "id": "oauth-1", "url": oauthCallback, "token": tok],
       originScheme: "wt-1122334455667788",
       originHost: "tile"
     )
     bridge.handleMessage(
-      body: ["protocol": "link", "kind": "open", "id": "intent-2", "url": bskyIntent, "activated": true],
+      body: ["protocol": "link", "kind": "open", "id": "intent-2", "url": bskyIntent, "token": tok],
       originScheme: "wt-1122334455667788",
       originHost: "tile"
     )
@@ -387,8 +387,8 @@ struct TileRuntimeAndBridgeTests {
     #expect(evaluatedScripts.last?.contains("\"opened\":true") == true)
 
     // 6. Once resolved, next prompt (e.g. bsky intent) is accepted for confirmation and TileExternalLinkOpener rejects non-http(s).
-    bridge.handleMessage(
-      body: ["protocol": "link", "kind": "open", "id": "intent-3", "url": bskyIntent, "activated": true],
+    bridge.recordNativeUserInteraction(); bridge.handleMessage(
+      body: ["protocol": "link", "kind": "open", "id": "intent-3", "url": bskyIntent, "token": tok],
       originScheme: "wt-1122334455667788",
       originHost: "tile"
     )

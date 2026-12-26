@@ -33,9 +33,6 @@ enum TileRuntimeScripts {
   /// Name of the `WKScriptMessageHandler` registered on the tile's `WKUserContentController`.
   static let bridgeHandlerName = "catbirdTileBridge"
 
-  /// Global symbol key holding the non-enumerable, frozen internal tile runtime bridge.
-  static let bridgeSymbolKey = "blue.catbird.webtiles.bridge.v1"
-
   /// Default timeout for `openLink(url)` waiting on host confirmation (30 seconds per `@dasl/tile-host`).
   static let defaultLinkRequestTimeoutMilliseconds = 30_000
 
@@ -72,22 +69,24 @@ enum TileRuntimeScripts {
     """
 
   /// Convenience overload resolving `TileFitMode` into `(fitWidth, fitHeight)`.
-  static func documentStartHardeningScript(fit: TileFitMode?) -> String {
+  static func documentStartHardeningScript(fit: TileFitMode?, bridgeToken: String) -> String {
     let dims = TileSizeResolver.fitDimensions(TileSizing(fit: fit))
-    return documentStartHardeningScript(fitWidth: dims.width, fitHeight: dims.height)
+    return documentStartHardeningScript(fitWidth: dims.width, fitHeight: dims.height, bridgeToken: bridgeToken)
   }
 
   /// Generates the document-start `WKUserScript` (`injectionTime: .atDocumentStart`,
   /// `forMainFrameOnly: false`) that hardens WebKit APIs, intercepts external anchor clicks,
   /// installs the internal host bridge channel, and optionally attaches a `ResizeObserver`
   /// for declarative `sizing.fit`.
-  static func documentStartHardeningScript(fitWidth: Bool, fitHeight: Bool) -> String {
+  static func documentStartHardeningScript(fitWidth: Bool, fitHeight: Bool, bridgeToken: String) -> String {
     let fitW = fitWidth ? "true" : "false"
     let fitH = fitHeight ? "true" : "false"
+    let escapedToken = escapedJSString(bridgeToken)
     return """
       (function () {
         'use strict';
-        var BRIDGE_SYM = Symbol.for('\(bridgeSymbolKey)');
+        var BRIDGE_TOKEN = '\(escapedToken)';
+        var BRIDGE_SYM = Symbol.for(BRIDGE_TOKEN);
         if (globalThis[BRIDGE_SYM]) { return; }
         \(hardeningPrimitivesAndLockdownJS)
         \(hardeningActivationAndClicksJS)
@@ -97,16 +96,13 @@ enum TileRuntimeScripts {
       """
   }
 
-  /// Native ES module served at `/.well-known/web-tiles/link.js` (`tp-link`).
-  static let linkProtocolModuleJS: String = makeLinkProtocolModuleJS(
-    timeoutMs: defaultLinkRequestTimeoutMilliseconds
-  )
-
   /// Parameterized generator for `/.well-known/web-tiles/link.js` (production uses `30_000` ms).
-  static func makeLinkProtocolModuleJS(timeoutMs: Int) -> String {
-    let clampedTimeout = max(1, timeoutMs)
+  static func makeLinkProtocolModuleJS(timeoutMs: Int = defaultLinkRequestTimeoutMilliseconds, bridgeToken: String)
+    -> String
+  {
+    let clampedTimeout = max(1, timeoutMs), escapedToken = escapedJSString(bridgeToken)
     return """
-      const BRIDGE = globalThis[Symbol.for('\(bridgeSymbolKey)')];
+      const BRIDGE = globalThis[Symbol.for('\(escapedToken)')];
       const MAX_URL_LENGTH = 8192, REQUEST_TIMEOUT_MS = \(clampedTimeout), pending = new Map();
       let nextSeq = 0;
       if (BRIDGE && typeof BRIDGE.onLinkResult === 'function') {
@@ -141,16 +137,13 @@ enum TileRuntimeScripts {
       """
   }
 
-  /// Native ES module served at `/.well-known/web-tiles/size.js` (`tp-size`).
-  static let sizeProtocolModuleJS: String = makeSizeProtocolModuleJS(
-    timeoutMs: defaultSizeRequestTimeoutMilliseconds
-  )
-
   /// Parameterized generator for `/.well-known/web-tiles/size.js`.
-  static func makeSizeProtocolModuleJS(timeoutMs: Int) -> String {
-    let clampedTimeout = max(1, timeoutMs)
+  static func makeSizeProtocolModuleJS(timeoutMs: Int = defaultSizeRequestTimeoutMilliseconds, bridgeToken: String)
+    -> String
+  {
+    let clampedTimeout = max(1, timeoutMs), escapedToken = escapedJSString(bridgeToken)
     return """
-      const BRIDGE = globalThis[Symbol.for('\(bridgeSymbolKey)')];
+      const BRIDGE = globalThis[Symbol.for('\(escapedToken)')];
       const REQUEST_TIMEOUT_MS = \(clampedTimeout), handlers = new Set(), pending = [];
       let nextSeq = 0;
       \(sizeProtocolHelpersAndGrantHandlerJS)
@@ -163,7 +156,7 @@ enum TileRuntimeScripts {
 
 private extension TileRuntimeScripts {
   static let hardeningPrimitivesAndLockdownJS = """
-    var defineProp = Object.defineProperty, freeze = Object.freeze, DOMExceptionCtor = globalThis.DOMException, ResizeObserverCtor = globalThis.ResizeObserver, dateNow = Date.now;
+    var defineProp = Object.defineProperty, ownKeys = Object.keys, freeze = Object.freeze, DOMExceptionCtor = globalThis.DOMException, ResizeObserverCtor = globalThis.ResizeObserver, dateNow = Date.now;
     var nativeSetTimeout = globalThis.setTimeout.bind(globalThis), nativeClearTimeout = globalThis.clearTimeout.bind(globalThis);
     var capturedHandler = (globalThis.webkit && globalThis.webkit.messageHandlers && globalThis.webkit.messageHandlers['\(bridgeHandlerName)']) || null;
     var capturedPostMessage = (capturedHandler && typeof capturedHandler.postMessage === 'function') ? capturedHandler.postMessage.bind(capturedHandler) : null;
@@ -176,9 +169,15 @@ private extension TileRuntimeScripts {
     } catch (_) {}
     function postToHost(payload) {
       try {
-        if (capturedPostMessage) { capturedPostMessage(payload); return true; }
+        var wire = {};
+        if (payload && typeof payload === 'object') {
+          var keys = ownKeys(payload);
+          for (var k = 0; k < keys.length; k++) { defineProp(wire, keys[k], { value: payload[keys[k]], enumerable: true, writable: true, configurable: true }); }
+        }
+        defineProp(wire, 'token', { value: BRIDGE_TOKEN, enumerable: true, writable: false, configurable: false });
+        if (capturedPostMessage) { capturedPostMessage(wire); return true; }
         var live = globalThis.webkit && globalThis.webkit.messageHandlers && globalThis.webkit.messageHandlers['\(bridgeHandlerName)'];
-        if (live && typeof live.postMessage === 'function') { live.postMessage(payload); return true; }
+        if (live && typeof live.postMessage === 'function') { live.postMessage(wire); return true; }
       } catch (_) {}
       return false;
     }
@@ -363,32 +362,35 @@ private extension TileRuntimeScripts {
 
 extension TileRuntimeScripts {
   /// Generates a safe JS evaluation snippet delivering a `tp-link` decision back into the tile.
-  static func deliverLinkResultScript(id: String, opened: Bool) -> String {
-    makeDeliverFromHostScript(payload: ["protocol": "link", "kind": "result", "id": id, "opened": opened])
+  static func deliverLinkResultScript(id: String, opened: Bool, bridgeToken: String) -> String {
+    let payload: [String: Any] = ["protocol": "link", "kind": "result", "id": id, "opened": opened]
+    return makeDeliverFromHostScript(payload: payload, bridgeToken: bridgeToken)
   }
 
   /// Generates a safe JS evaluation snippet delivering a `tp-size` grant back into the tile.
-  static func deliverSizeGrantScript(_ grant: TileSizeGrantPayload) -> String {
+  static func deliverSizeGrantScript(_ grant: TileSizeGrantPayload, bridgeToken: String) -> String {
     var limits: [String: Any] = ["minWidth": grant.minWidth, "minHeight": grant.minHeight]
     if let maxWidth = grant.maxWidth { limits["maxWidth"] = maxWidth }
     if let maxHeight = grant.maxHeight { limits["maxHeight"] = maxHeight }
     var payload: [String: Any] = ["protocol": "size", "kind": "grant", "width": grant.width, "height": grant.height, "limits": limits]
     if let id = grant.id { payload["id"] = id }
     if !grant.answeredIDs.isEmpty { payload["ids"] = grant.answeredIDs }
-    return makeDeliverFromHostScript(payload: payload)
+    return makeDeliverFromHostScript(payload: payload, bridgeToken: bridgeToken)
   }
 
-  private static func makeDeliverFromHostScript(payload: [String: Any]) -> String {
-    guard
-      let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+  private static func escapedJSString(_ value: String) -> String {
+    value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+      .replacingOccurrences(of: "\n", with: "\\n").replacingOccurrences(of: "\r", with: "\\r")
+      .replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+  }
+
+  private static func makeDeliverFromHostScript(payload: [String: Any], bridgeToken: String) -> String {
+    guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
       let rawJSON = String(data: data, encoding: .utf8)
-    else {
-      return ""
-    }
-    let safeJSON = rawJSON
-      .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
-      .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
-      .replacingOccurrences(of: "</", with: "<\\/")
-    return "(function(){var b=globalThis[Symbol.for('\(bridgeSymbolKey)')];if(b&&typeof b.deliverFromHost==='function'){b.deliverFromHost(\(safeJSON));}})();"
+    else { return "" }
+    let safeJSON = rawJSON.replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+      .replacingOccurrences(of: "\u{2029}", with: "\\u2029").replacingOccurrences(of: "</", with: "<\\/")
+    let escapedToken = escapedJSString(bridgeToken)
+    return "(function(){var b=globalThis[Symbol.for('\(escapedToken)')];if(b&&typeof b.deliverFromHost==='function'){b.deliverFromHost(\(safeJSON));}})();"
   }
 }

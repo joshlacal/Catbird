@@ -212,8 +212,8 @@ struct TileRuntimeScriptsTests {
     extraResources: [String: MockResource] = [:],
     fitWidth: Bool = false,
     fitHeight: Bool = false,
-    linkModuleSource: String = TileRuntimeScripts.linkProtocolModuleJS,
-    sizeModuleSource: String = TileRuntimeScripts.sizeProtocolModuleJS
+    linkTimeoutMs: Int = TileRuntimeScripts.defaultLinkRequestTimeoutMilliseconds,
+    bridgeToken: String = TileSchemeGenerator.makeBridgeToken()
   ) async throws -> (
     webView: WKWebView,
     recorder: ScriptBridgeRecorder,
@@ -223,11 +223,11 @@ struct TileRuntimeScriptsTests {
       "/": MockResource(contentType: "text/html; charset=utf-8", data: Data(html.utf8)),
       "/.well-known/web-tiles/link.js": MockResource(
         contentType: "text/javascript; charset=utf-8",
-        data: Data(linkModuleSource.utf8)
+        data: Data(TileRuntimeScripts.makeLinkProtocolModuleJS(timeoutMs: linkTimeoutMs, bridgeToken: bridgeToken).utf8)
       ),
       "/.well-known/web-tiles/size.js": MockResource(
         contentType: "text/javascript; charset=utf-8",
-        data: Data(sizeModuleSource.utf8)
+        data: Data(TileRuntimeScripts.makeSizeProtocolModuleJS(bridgeToken: bridgeToken).utf8)
       ),
     ]
     for (path, resource) in extraResources {
@@ -251,8 +251,8 @@ struct TileRuntimeScriptsTests {
 
     let hardeningScript = WKUserScript(
       source: TileRuntimeScripts.documentStartHardeningScript(
-        fitWidth: fitWidth,
-        fitHeight: fitHeight
+        fitWidth: fitWidth, fitHeight: fitHeight,
+        bridgeToken: bridgeToken
       ),
       injectionTime: .atDocumentStart,
       forMainFrameOnly: false
@@ -490,9 +490,9 @@ struct TileRuntimeScriptsTests {
     #expect(TileRuntimeScripts.defaultLinkRequestTimeoutMilliseconds == 30_000)
 
     let html = "<!doctype html><html><body><button id='go'>Go</button></body></html>"
-    let (webView, recorder, cleanup) = try await makeTestWebView(
-      html: html,
-      linkModuleSource: TileRuntimeScripts.makeLinkProtocolModuleJS(timeoutMs: 250)
+    let tok = TileSchemeGenerator.makeBridgeToken(); let (webView, recorder, cleanup) = try await makeTestWebView(
+      html: html, linkTimeoutMs: 250,
+      bridgeToken: tok
     )
     defer { cleanup() }
 
@@ -556,10 +556,10 @@ struct TileRuntimeScriptsTests {
         return
       }
       if url.hasSuffix("/accept") {
-        let js = TileRuntimeScripts.deliverLinkResultScript(id: id, opened: true)
+        let js = TileRuntimeScripts.deliverLinkResultScript(id: id, opened: true, bridgeToken: tok)
         webView?.evaluateJavaScript(js, completionHandler: nil)
       } else if url.hasSuffix("/decline") {
-        let js = TileRuntimeScripts.deliverLinkResultScript(id: id, opened: false)
+        let js = TileRuntimeScripts.deliverLinkResultScript(id: id, opened: false, bridgeToken: tok)
         webView?.evaluateJavaScript(js, completionHandler: nil)
       }
       // /timeout intentionally receives no reply to test timeout resolution.
@@ -602,11 +602,11 @@ struct TileRuntimeScriptsTests {
   @Test("Host delivery scripts safely escape adversarial request IDs without JS injection")
   func testHostDeliveryEscapesAdversarialRequestIDs() async throws {
     let html = "<!doctype html><html><body><p>Escape</p></body></html>"
-    let (webView, _, cleanup) = try await makeTestWebView(html: html)
+    let tok = TileSchemeGenerator.makeBridgeToken(); let (webView, _, cleanup) = try await makeTestWebView(html: html, bridgeToken: tok)
     defer { cleanup() }
 
     let hostileID = "x\"'\\\n</script>\u{2028}\u{2029});window.__pwned=true;//"
-    let linkScript = TileRuntimeScripts.deliverLinkResultScript(id: hostileID, opened: true)
+    let linkScript = TileRuntimeScripts.deliverLinkResultScript(id: hostileID, opened: true, bridgeToken: tok)
     let sizeScript = TileRuntimeScripts.deliverSizeGrantScript(
       TileSizeGrantPayload(
         id: hostileID,
@@ -616,12 +616,12 @@ struct TileRuntimeScriptsTests {
         minHeight: 48,
         maxWidth: 320,
         maxHeight: 560
-      )
+      ), bridgeToken: tok
     )
 
     let report = try await evalJSON(
       """
-      const bridge = globalThis[Symbol.for('\(TileRuntimeScripts.bridgeSymbolKey)')];
+      const bridge = globalThis[Symbol.for('\(tok)')];
       const receivedIDs = [];
       bridge.onLinkResult((msg) => receivedIDs.push(msg.id));
       bridge.onSizeGrant((msg) => receivedIDs.push(msg.id));
@@ -655,8 +655,8 @@ struct TileRuntimeScriptsTests {
       </body>
       </html>
       """
-    let (webView, recorder, cleanup) = try await makeTestWebView(html: html)
-    defer { cleanup() }
+    let tok = TileSchemeGenerator.makeBridgeToken()
+    let (webView, recorder, cleanup) = try await makeTestWebView(html: html, bridgeToken: tok); defer { cleanup() }
 
     // Wire recorder to reply ONLY to the 3rd coalesced request (id matching req3) when 3 requests arrive.
     var seenSizeRequestIDs: [String] = []
@@ -672,7 +672,7 @@ struct TileRuntimeScriptsTests {
             minHeight: 48,
             maxWidth: 320,
             maxHeight: 560
-          )
+          ), bridgeToken: tok
         )
         webView?.evaluateJavaScript(js, completionHandler: nil)
       } else if msg.kind == "request", let id = msg.id {
@@ -688,7 +688,7 @@ struct TileRuntimeScriptsTests {
               minHeight: 48,
               maxWidth: 320,
               maxHeight: 560
-            )
+            ), bridgeToken: tok
           )
           webView?.evaluateJavaScript(js, completionHandler: nil)
         }
