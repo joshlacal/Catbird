@@ -298,20 +298,24 @@ enum MLSInviteLinkDefaults {
     )
   }
 
+  private static let inviteLinkRegex = try? NSRegularExpression(
+    pattern: #"https://(?:catbird\.blue|catmos\.catbird\.blue)/join#[A-Za-z0-9_-]+"#,
+    options: []
+  )
+
   /// Builds explicit `app.bsky.richtext.facet#link` facets for every encrypted group invite URL
   /// present in `text`, preserving `#fragment` byte-for-byte (`Spec §7.2`, `§7.3`).
   static func linkFacets(in text: String) -> [AppBskyRichtextFacet] {
-    var facets: [AppBskyRichtextFacet] = []
-    let pattern = #"https://(?:catbird\.blue|catmos\.catbird\.blue)/join#[A-Za-z0-9_-]+"#
-    guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
-      return facets
+    guard text.contains("/join#"), let regex = Self.inviteLinkRegex else {
+      return []
     }
+    var facets: [AppBskyRichtextFacet] = []
     let nsText = text as NSString
     let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: nsText.length))
     for match in matches {
       guard let swiftRange = Range(match.range, in: text) else { continue }
       let matchedURL = String(text[swiftRange])
-      let byteStart = text[text.startIndex ..< swiftRange.lowerBound].utf8.count
+      let byteStart = text[text.startIndex..<swiftRange.lowerBound].utf8.count
       let byteEnd = byteStart + text[swiftRange].utf8.count
       let slice = AppBskyRichtextFacet.ByteSlice(byteStart: byteStart, byteEnd: byteEnd)
       let link = AppBskyRichtextFacet.Link(uri: URI(uriString: matchedURL))
