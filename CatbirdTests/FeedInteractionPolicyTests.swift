@@ -13,7 +13,7 @@ import Testing
 struct FeedInteractionPolicyTests {
   private static let discoverURI = "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot"
   private static let videoURI = "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/thevids"
-  private static let thirdPartyURI = "at://did:plc:creator123/app.bsky.feed.generator/cats"
+  fileprivate static let thirdPartyURI = "at://did:plc:creator123/app.bsky.feed.generator/cats"
 
   private func feed(_ uri: String) throws -> FetchType {
     .feed(try ATProtocolURI(uriString: uri))
@@ -72,7 +72,7 @@ struct FeedInteractionPolicyTests {
     }
   }
 
-  private func makeGeneratorView(
+  fileprivate func makeGeneratorView(
     uri: String = thirdPartyURI,
     displayName: String = "Cats",
     description: String? = "Feline posts",
@@ -222,6 +222,32 @@ struct FeedInteractionPolicyTests {
     now = now.addingTimeInterval(FeedGeneratorInfoCache.timeToLive + 1)
     cache.updateLikeState(forFeedURI: Self.thirdPartyURI, likeURI: likeURI, likeCount: 12)
     #expect(cache.generator(for: Self.thirdPartyURI) == nil)
+  }
+}
+
+@Suite("FeedGeneratorInfoCache single-flight")
+@MainActor
+struct FeedGeneratorInfoCacheSingleFlightTests {
+  private static let thirdPartyURI = FeedInteractionPolicyTests.thirdPartyURI
+
+  private func makeGeneratorView(
+    uri: String = thirdPartyURI,
+    displayName: String = "Cats",
+    description: String? = "Feline posts",
+    likeCount: Int? = 42,
+    likeURI: ATProtocolURI? = nil,
+    acceptsInteractions: Bool? = true,
+    indexedAt: Date = Date(timeIntervalSinceReferenceDate: 1_000_000)
+  ) -> AppBskyFeedDefs.GeneratorView {
+    FeedInteractionPolicyTests().makeGeneratorView(
+      uri: uri,
+      displayName: displayName,
+      description: description,
+      likeCount: likeCount,
+      likeURI: likeURI,
+      acceptsInteractions: acceptsInteractions,
+      indexedAt: indexedAt
+    )
   }
 
   @MainActor

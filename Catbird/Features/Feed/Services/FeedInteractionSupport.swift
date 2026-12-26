@@ -171,54 +171,20 @@ final class FeedGeneratorInfoCache {
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         MainActor.assumeIsolated {
-          if let result = entry.result {
-            continuation.resume(with: result)
-            return
-          }
-          if Task.isCancelled || entry.cancelledWaiterIDs.remove(waiterID) != nil {
-            continuation.resume(throwing: CancellationError())
-            if entry.waiters.isEmpty, entry.result == nil {
-              entry.task?.cancel()
-              entry.task = nil
-              if self.inFlight[feedURI]?.id == entry.id {
-                self.inFlight[feedURI] = nil
-              }
-            }
-            return
-          }
-
-          entry.waiters[waiterID] = continuation
-          if entry.task == nil {
-            entry.task = Task { @MainActor [weak self] in
-              do {
-                let view = try await loader()
-                try Task.checkCancellation()
-                guard let self else {
-                  entry.finish(with: .failure(CancellationError()))
-                  return
-                }
-                self.store(view, forFeedURI: feedURI)
-                if self.inFlight[feedURI]?.id == entry.id {
-                  self.inFlight[feedURI] = nil
-                }
-                entry.finish(with: .success(view))
-              } catch {
-                if let self, self.inFlight[feedURI]?.id == entry.id {
-                  self.inFlight[feedURI] = nil
-                }
-                entry.finish(with: .failure(error))
-              }
-            }
-          }
+          self.registerWaiter(
+            continuation,
+            waiterID: waiterID,
+            for: feedURI,
+            entry: entry,
+            loader: loader
+          )
         }
       }
     } onCancel: {
       Task { @MainActor [weak self, weak entry] in
         guard let entry else { return }
         entry.cancelWaiter(id: waiterID)
-        if entry.waiters.isEmpty, entry.result == nil, self?.inFlight[feedURI]?.id == entry.id {
-          self?.inFlight[feedURI] = nil
-        }
+        self?.clearInFlightIfEmpty(entry, for: feedURI)
       }
     }
   }
@@ -339,6 +305,68 @@ final class FeedGeneratorInfoCache {
       extraFields: existing.extraFields
     )
     entries[feedURI] = entry
+  }
+}
+
+private extension FeedGeneratorInfoCache {
+  func registerWaiter(
+    _ continuation: CheckedContinuation<AppBskyFeedDefs.GeneratorView, Error>,
+    waiterID: UUID,
+    for feedURI: String,
+    entry: InFlightFetch,
+    loader: @escaping @MainActor () async throws -> AppBskyFeedDefs.GeneratorView
+  ) {
+    if let result = entry.result {
+      continuation.resume(with: result)
+      return
+    }
+    if Task.isCancelled || entry.cancelledWaiterIDs.remove(waiterID) != nil {
+      continuation.resume(throwing: CancellationError())
+      if entry.waiters.isEmpty, entry.result == nil {
+        entry.task?.cancel()
+        entry.task = nil
+        clearInFlightIfEmpty(entry, for: feedURI)
+      }
+      return
+    }
+
+    entry.waiters[waiterID] = continuation
+    if entry.task == nil {
+      startInFlightTask(for: feedURI, entry: entry, loader: loader)
+    }
+  }
+
+  func startInFlightTask(
+    for feedURI: String,
+    entry: InFlightFetch,
+    loader: @escaping @MainActor () async throws -> AppBskyFeedDefs.GeneratorView
+  ) {
+    entry.task = Task { @MainActor [weak self] in
+      do {
+        let view = try await loader()
+        try Task.checkCancellation()
+        guard let self else {
+          entry.finish(with: .failure(CancellationError()))
+          return
+        }
+        self.store(view, forFeedURI: feedURI)
+        if self.inFlight[feedURI]?.id == entry.id {
+          self.inFlight[feedURI] = nil
+        }
+        entry.finish(with: .success(view))
+      } catch {
+        if let self, self.inFlight[feedURI]?.id == entry.id {
+          self.inFlight[feedURI] = nil
+        }
+        entry.finish(with: .failure(error))
+      }
+    }
+  }
+
+  func clearInFlightIfEmpty(_ entry: InFlightFetch, for feedURI: String) {
+    if entry.waiters.isEmpty, entry.result == nil, inFlight[feedURI]?.id == entry.id {
+      inFlight[feedURI] = nil
+    }
   }
 }
 
