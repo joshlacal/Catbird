@@ -50,13 +50,11 @@ enum VoiceMessageAudioLoader {
       return .loaded(player)
     } catch {
       voiceLoaderLogger.error("[play] AVAudioPlayer init failed: \(error)")
-      return .failed(
-        UserFacingError.message(
-          for: error,
-          action: String(
-            localized: "play this voice message",
-            comment: "Action phrase when playing a voice message fails"
-          )
+      return failedOutcome(
+        for: error,
+        action: String(
+          localized: "play this voice message",
+          comment: "Action phrase when playing a voice message fails"
         )
       )
     }
@@ -104,13 +102,11 @@ enum VoiceMessageAudioLoader {
       voiceLoaderLogger.error(
         "[play] blob fetch failed: \(error.localizedDescription, privacy: .public)"
       )
-      return .failed(
-        UserFacingError.message(
-          for: error,
-          action: String(
-            localized: "load this voice message",
-            comment: "Action phrase when downloading an encrypted voice message fails"
-          )
+      return failedStep(
+        for: error,
+        action: String(
+          localized: "load this voice message",
+          comment: "Action phrase when downloading an encrypted voice message fails"
         )
       )
     }
@@ -137,16 +133,28 @@ enum VoiceMessageAudioLoader {
       return .cancelled
     } catch {
       voiceLoaderLogger.error("[play] decrypt failed: \(error)")
-      return .failed(
-        UserFacingError.message(
-          for: error,
-          action: String(
-            localized: "verify this voice message",
-            comment: "Action phrase when decrypting a voice message fails"
-          )
+      return failedStep(
+        for: error,
+        action: String(
+          localized: "verify this voice message",
+          comment: "Action phrase when decrypting a voice message fails"
         )
       )
     }
+  }
+
+  private static func failedOutcome(for error: Error, action: String) -> VoiceMessageAudioLoadOutcome {
+    guard let message = UserFacingError.message(for: error, action: action) else {
+      return .cancelled
+    }
+    return .failed(message)
+  }
+
+  private static func failedStep(for error: Error, action: String) -> DataStepOutcome {
+    guard let message = UserFacingError.message(for: error, action: action) else {
+      return .cancelled
+    }
+    return .failed(message)
   }
 
   private static func buildAudioPlayer(

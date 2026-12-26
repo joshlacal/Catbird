@@ -157,7 +157,7 @@ struct MLSImageView: View {
     ))
     .accessibilityIdentifier("chat.image")
     .matchedTransitionSource(id: imageEmbed.blobId, in: imageTransition) { source in
-      source.catbirdClip(.lg)
+      source.clipShape(Radius.lg.shape)
     }
     .modifier(MLSImageViewerFallbackPresentation(
       isPresented: $showFullscreen,
