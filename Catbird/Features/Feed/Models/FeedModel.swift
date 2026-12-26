@@ -445,33 +445,28 @@ final class FeedModel: StateInvalidationSubscriber {
   }
   // MARK: - Feed Generator Info
   
-  /// Fetch feed generator information for custom feeds
-  private func fetchFeedGeneratorInfo(for feedURI: ATProtocolURI) async -> AppBskyFeedDefs.GeneratorView? {
-    guard let client = appState.atProtoClient else {
-      logger.warning("No AT Proto client available - cannot fetch feed generator info")
-      return nil
-    }
-    
+  /// Fetch feed generator information for custom feeds through the shared single-flight cache.
+  private func fetchFeedGeneratorInfo(
+    for feedURI: ATProtocolURI,
+    client: ATProtoClient
+  ) async -> AppBskyFeedDefs.GeneratorView? {
     // Retry logic for fetching generator info
     for attempt in 1...3 {
       guard !Task.isCancelled else { return nil }
       do {
-        let result = try await client.app.bsky.feed.getFeedGenerator(input: .init(feed: feedURI))
+        let view = try await appState.feedGeneratorInfoCache.generator(for: feedURI, client: client)
         guard !Task.isCancelled else { return nil }
-        
-        if result.responseCode == 200, let data = result.data {
-          logger.debug("Fetched feed generator info for \(feedURI.uriString()): \(data.view.displayName ?? "Unknown")")
-          return data.view
-        } else {
-          logger.warning("Failed to fetch feed generator info (attempt \(attempt)): HTTP \(result.responseCode)")
-        }
+        logger.debug("Fetched feed generator info for \(feedURI.uriString()): \(view.displayName)")
+        return view
+      } catch FeedGeneratorFetchError.invalidResponse(let statusCode) {
+        logger.warning("Failed to fetch feed generator info (attempt \(attempt)): HTTP \(statusCode)")
       } catch {
         if error.isCancellation || Task.isCancelled {
           return nil
         }
         logger.error("Error fetching feed generator info for \(feedURI.uriString()) (attempt \(attempt)): \(error.localizedDescription)")
       }
-      
+
       // Wait before retrying
       if attempt < 3 {
         do {
@@ -481,7 +476,7 @@ final class FeedModel: StateInvalidationSubscriber {
         }
       }
     }
-    
+
     return nil
   }
   
@@ -670,13 +665,15 @@ final class FeedModel: StateInvalidationSubscriber {
         if generatorInteractionInfo?.feedURI != feedURI {
           generatorInteractionInfo = nil
         }
-        if appState.atProtoClient != nil {
+        if let client = appState.atProtoClient {
           generatorInfoTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let generatorInfo = await self.fetchFeedGeneratorInfo(for: generatorUri)
+            let generatorInfo = await self.fetchFeedGeneratorInfo(for: generatorUri, client: client)
             guard (try? self.checkPublication(publication)) != nil else { return }
             if let generatorInfo {
-              let stored = self.appState.feedGeneratorInfoCache.store(generatorInfo, forFeedURI: feedURI)
+              let stored =
+                self.appState.feedGeneratorInfoCache.info(for: feedURI)
+                ?? self.appState.feedGeneratorInfoCache.store(generatorInfo, forFeedURI: feedURI)
               if self.generatorInteractionInfo != stored {
                 self.generatorInteractionInfo = stored
               }

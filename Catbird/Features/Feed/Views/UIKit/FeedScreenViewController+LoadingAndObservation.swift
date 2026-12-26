@@ -27,18 +27,34 @@
       self.loadTask?.cancel()
       self.loadTask = Task { @MainActor [weak self] in
         guard let self else { return }
-        if self.showsSettingsAvatar {
-          await self.listContext.loadMetadata(for: self.fetchType, appState: self.appState)
-        }
-        if case .feed(let uri) = self.fetchType {
-          await self.loadGenerator(uri: uri)
-          await self.appState.feedLibraryActions.refresh()
-          if let prefs = try? await self.appState.preferencesManager.getPreferences() {
-            self.syncedFeedViewPref = prefs.feedViewPref
-            self.configureShellNavigationItem(self.shellNavigationItem)
+        switch self.fetchType {
+        case .feed(let uri):
+          async let prefsLoad: Void = self.loadFeedViewPreferences()
+          async let generatorLoad: Void = self.loadGenerator(uri: uri)
+          if self.showsSettingsAvatar {
+            async let listContextLoad: Void = self.listContext.loadMetadata(
+              for: self.fetchType,
+              appState: self.appState
+            )
+            _ = await (prefsLoad, generatorLoad, listContextLoad)
+          } else {
+            async let libraryRefresh: Void = self.appState.feedLibraryActions.refresh()
+            _ = await (prefsLoad, generatorLoad, libraryRefresh)
+          }
+        default:
+          if self.showsSettingsAvatar {
+            await self.listContext.loadMetadata(for: self.fetchType, appState: self.appState)
           }
         }
       }
+    }
+
+    private func loadFeedViewPreferences() async {
+      guard let prefs = try? await self.appState.preferencesManager.getPreferences(),
+        !Task.isCancelled
+      else { return }
+      self.syncedFeedViewPref = prefs.feedViewPref
+      self.configureShellNavigationItem(self.shellNavigationItem)
     }
 
     private func loadGenerator(uri: ATProtocolURI) async {
@@ -64,18 +80,17 @@
       }
 
       do {
-        let response = try await client.app.bsky.feed.getFeedGenerator(input: .init(feed: uri))
+        let view = try await self.appState.feedGeneratorInfoCache.generator(for: uri, client: client)
         try Task.checkCancellation()
-        guard response.responseCode == 200, let data = response.data else {
-          self.setGeneratorLoadErrorIfUnpopulated(
-            String(
-              localized: "Couldn’t load this feed’s details. Try again.",
-              comment: "Error message when loading feed details fails"
-            )
+        self.applyLoadedGenerator(view, uri: uri, likeGenerationBeforeFetch: likeGenerationBeforeFetch)
+      } catch FeedGeneratorFetchError.invalidResponse {
+        guard !Task.isCancelled else { return }
+        self.setGeneratorLoadErrorIfUnpopulated(
+          String(
+            localized: "Couldn’t load this feed’s details. Try again.",
+            comment: "Error message when loading feed details fails"
           )
-          return
-        }
-        self.applyLoadedGenerator(data.view, uri: uri, likeGenerationBeforeFetch: likeGenerationBeforeFetch)
+        )
       } catch {
         guard !Task.isCancelled, !(error is CancellationError) else { return }
         self.setGeneratorLoadErrorIfUnpopulated(
@@ -112,7 +127,6 @@
       likeGenerationBeforeFetch: Int
     ) {
       self.metadata.applyGenerator(generatorView, expectedLikeGeneration: likeGenerationBeforeFetch)
-      self.appState.feedGeneratorInfoCache.store(generatorView, forFeedURI: uri.uriString())
       if self.metadata.likeMutationGeneration != likeGenerationBeforeFetch {
         self.appState.feedGeneratorInfoCache.updateLikeState(
           forFeedURI: uri.uriString(),

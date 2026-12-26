@@ -269,24 +269,22 @@ struct FeedScreen: View {
         }
         return
       }
-      let response = try await client.app.bsky.feed.getFeedGenerator(input: .init(feed: uri))
+      let view = try await appState.feedGeneratorInfoCache.generator(for: uri, client: client)
       try Task.checkCancellation()
-      guard response.responseCode == 200, let data = response.data else {
-        if metadata.generator == nil {
-          metadata.error = String(
-            localized: "Couldn’t load this feed’s details. Try again.",
-            comment: "Error message when loading feed details fails"
-          )
-        }
-        return
-      }
-      metadata.applyGenerator(data.view, expectedLikeGeneration: likeGenerationBeforeFetch)
-      appState.feedGeneratorInfoCache.store(data.view, forFeedURI: uri.uriString())
+      metadata.applyGenerator(view, expectedLikeGeneration: likeGenerationBeforeFetch)
       if metadata.likeMutationGeneration != likeGenerationBeforeFetch {
         appState.feedGeneratorInfoCache.updateLikeState(
           forFeedURI: uri.uriString(),
           likeURI: metadata.likeRecordURI,
           likeCount: metadata.displayedLikeCount
+        )
+      }
+    } catch FeedGeneratorFetchError.invalidResponse {
+      guard !Task.isCancelled else { return }
+      if metadata.generator == nil {
+        metadata.error = String(
+          localized: "Couldn’t load this feed’s details. Try again.",
+          comment: "Error message when loading feed details fails"
         )
       }
     } catch {

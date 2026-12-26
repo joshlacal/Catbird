@@ -523,19 +523,25 @@ final class HomeFeedContextModel {
       let uriString = uri.uriString()
       if let cached = appState.feedGeneratorInfoCache.generator(for: uriString) {
         applyGenerator(cached)
+        await appState.feedLibraryActions.refresh()
+        return
       }
-      await appState.feedLibraryActions.refresh()
-      guard let client = appState.atProtoClient else { return }
-      do {
-        let response = try await client.app.bsky.feed.getFeedGenerator(input: .init(feed: uri))
-        guard !Task.isCancelled, loadedIdentifier == identifier else { return }
-        if response.responseCode == 200, let data = response.data {
-          applyGenerator(data.view)
-          appState.feedGeneratorInfoCache.store(data.view, forFeedURI: uriString)
+      async let libraryRefresh: Void = appState.feedLibraryActions.refresh()
+      if ClusterTrendItem.parseTrendFeedURI(uriString) == nil,
+        let client = appState.atProtoClient
+      {
+        do {
+          let view = try await appState.feedGeneratorInfoCache.generator(for: uri, client: client)
+          if !Task.isCancelled, loadedIdentifier == identifier {
+            applyGenerator(view)
+          }
+        } catch {
+          if !Task.isCancelled, !(error is CancellationError) {
+            logger.debug("Failed to load feed generator metadata: \(error.localizedDescription)")
+          }
         }
-      } catch {
-        logger.debug("Failed to load feed generator metadata: \(error.localizedDescription)")
       }
+      await libraryRefresh
 
     case .list(let uri):
       await appState.feedLibraryActions.refresh()
