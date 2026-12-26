@@ -69,24 +69,37 @@ final class ListDetailViewModel {
   
   // MARK: - Data Loading
   
+  private func applyFirstMembersPage(_ page: ListManager.ListPage) {
+    members = page.members
+    memberItemURIs.removeAll()
+    optedOutDIDs.removeAll()
+    for item in page.items {
+      memberItemURIs[item.subject.did.didString()] = item.uri
+      if item.subjectOptedOut == true { optedOutDIDs.insert(item.subject.did) }
+    }
+    membersCursor = page.cursor
+    hasMoreMembers = page.cursor != nil && !page.items.isEmpty
+  }
+
   @MainActor
   func loadInitialData() async {
     guard !isLoading else { return }
-    
+
     isLoading = true
     errorMessage = nil
-    
+
     do {
-      listDetails = try await appState.listManager.getListDetails(listURI.description)
-      
-      if !hasPostsFeed || selectedTab == .members {
-        await loadInitialMembers()
-      }
-      
+      let page = try await appState.listManager.getListPage(listURI.description, cursor: nil, limit: 50)
+      listDetails = page.list
+      applyFirstMembersPage(page)
+
       logger.info("Loaded list data: \(self.listDetails?.name ?? "unknown")")
     } catch {
       logger.error("Failed to load list data: \(error.localizedDescription)")
-      if let message = UserFacingError.message(
+      if members.isEmpty && listDetails == nil {
+        // The page itself shows what went wrong.
+        errorMessage = ListError.loadFailureReason(error)
+      } else if let message = UserFacingError.message(
         for: error,
         action: String(localized: "load this list", comment: "Action phrase when loading list details fails")
       ) {
@@ -94,10 +107,10 @@ final class ListDetailViewModel {
         showingError = true
       }
     }
-    
+
     isLoading = false
   }
-  
+
   @MainActor
   func loadInitialMembers() async {
     guard !isLoadingMoreMembers else { return }
@@ -107,16 +120,9 @@ final class ListDetailViewModel {
     membersCursor = nil
     hasMoreMembers = true
     do {
-      let page = try await appState.listManager.getListMembersPage(listURI.description, cursor: nil, limit: 50)
-      members = page.members
-      memberItemURIs.removeAll()
-      optedOutDIDs.removeAll()
-      for item in page.items {
-        memberItemURIs[item.subject.did.didString()] = item.uri
-        if item.subjectOptedOut == true { optedOutDIDs.insert(item.subject.did) }
-      }
-      membersCursor = page.cursor
-      hasMoreMembers = page.cursor != nil && !page.items.isEmpty
+      let page = try await appState.listManager.getListPage(listURI.description, cursor: nil, limit: 50)
+      listDetails = page.list
+      applyFirstMembersPage(page)
     } catch {
       logger.error("Failed to load initial members: \(error.localizedDescription)")
       if members.isEmpty {
@@ -131,19 +137,20 @@ final class ListDetailViewModel {
       }
     }
   }
-  
+
   @MainActor
   func loadMoreMembersIfNeeded() async {
     guard !isLoadingMoreMembers, hasMoreMembers, !isLoading else { return }
     isLoadingMoreMembers = true
     defer { isLoadingMoreMembers = false }
-    
+
     do {
-      let page = try await appState.listManager.getListMembersPage(
+      let page = try await appState.listManager.getListPage(
         listURI.description,
         cursor: membersCursor,
         limit: 50
       )
+      listDetails = page.list
       let existingDIDs = Set(members.map(\.did))
       let newMembers = page.members.filter { !existingDIDs.contains($0.did) }
       members.append(contentsOf: newMembers)
@@ -157,7 +164,7 @@ final class ListDetailViewModel {
       logger.error("Failed to load more members: \(error.localizedDescription)")
     }
   }
-  
+
   /// Re-reads cached details so edits made on a pushed screen show up when returning.
   @MainActor
   func reloadDetailsFromCache() async {
@@ -169,11 +176,16 @@ final class ListDetailViewModel {
 
   @MainActor
   func refreshData() async {
+    let shouldRefreshMembers = !hasPostsFeed || selectedTab == .members || !members.isEmpty
     do {
-      listDetails = try await appState.listManager.getListDetails(listURI.description, forceRefresh: true)
-      if !hasPostsFeed || selectedTab == .members || !members.isEmpty {
-        await loadInitialMembers()
+      if shouldRefreshMembers {
+        let page = try await appState.listManager.getListPage(listURI.description, cursor: nil, limit: 50)
+        listDetails = page.list
+        applyFirstMembersPage(page)
+      } else {
+        listDetails = try await appState.listManager.getListDetails(listURI.description, forceRefresh: true)
       }
+      errorMessage = nil
       logger.info("Refreshed list data")
     } catch {
       logger.error("Failed to refresh list data: \(error.localizedDescription)")
@@ -444,7 +456,11 @@ struct ListDetailView: View {
           .padding()
       }
       
-      if hostedMembers != nil || usesLocalNavigation || (viewModel.listDetails != nil && !viewModel.hasPostsFeed) {
+      if hostedMembers != nil
+        || usesLocalNavigation
+        || (viewModel.listDetails != nil && !viewModel.hasPostsFeed)
+        || (viewModel.listDetails == nil && viewModel.errorMessage != nil)
+      {
         membersView(viewModel: viewModel)
       } else {
         tabPickerAndContent(viewModel: viewModel)
