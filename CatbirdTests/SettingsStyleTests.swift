@@ -124,8 +124,8 @@
         try UIImage(cgImage: drawnImage(of: row.environment(\.locale, Locale(identifier: language)))).pngData()
       }
 
-      let english = try #require(picture("en"))
-      #expect(try #require(picture("fr")) != english)
+      let english = try #require(try picture("en"))
+      #expect(try #require(try picture("fr")) != english)
       #expect(try picture("en") == english, "The same row draws the same picture")
     }
 
