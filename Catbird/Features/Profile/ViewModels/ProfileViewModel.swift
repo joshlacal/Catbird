@@ -1365,23 +1365,7 @@ import AppKit
     
     switch event {
     case .postCreated(let post):
-      // If a new post was created by this profile, refresh the profile and posts
-      if post.author.did.didString() == userDID {
-        logger.debug("ProfileViewModel: New post created by profile, refreshing...")
-        await loadProfile()
-        
-        // Refresh the currently selected tab
-        switch selectedProfileTab {
-        case .posts:
-          await loadPosts()
-        case .replies:
-          await loadReplies()
-        case .media:
-          await loadMediaPosts()
-        default:
-          break
-        }
-      }
+      await handlePostCreated(post)
 
     case .postEdited(let updated):
       applyPostEdit(updated)
@@ -1421,6 +1405,24 @@ import AppKit
       starterPacksCursor = nil
       feedsCursor = nil
       
+    default:
+      break
+    }
+  }
+
+  @MainActor
+  private func handlePostCreated(_ post: AppBskyFeedDefs.PostView) async {
+    guard post.author.did.didString() == userDID else { return }
+    logger.debug("ProfileViewModel: New post created by profile, refreshing...")
+    await loadProfile()
+
+    switch selectedProfileTab {
+    case .posts:
+      await loadPosts()
+    case .replies:
+      await loadReplies()
+    case .media:
+      await loadMediaPosts()
     default:
       break
     }
@@ -1478,21 +1480,23 @@ import AppKit
   }
 
   #if DEBUG
+    struct TestingPostSeed {
+      var posts: [AppBskyFeedDefs.FeedViewPost] = []
+      var replies: [AppBskyFeedDefs.FeedViewPost] = []
+      var media: [AppBskyFeedDefs.FeedViewPost] = []
+      var pinned: AppBskyFeedDefs.FeedViewPost?
+      var likes: [AppBskyFeedDefs.FeedViewPost] = []
+      var otherUserLikes: [AppBskyFeedDefs.PostView] = []
+    }
+
     @MainActor
-    func seedPostsForTesting(
-      posts: [AppBskyFeedDefs.FeedViewPost] = [],
-      replies: [AppBskyFeedDefs.FeedViewPost] = [],
-      media: [AppBskyFeedDefs.FeedViewPost] = [],
-      pinned: AppBskyFeedDefs.FeedViewPost? = nil,
-      likes: [AppBskyFeedDefs.FeedViewPost] = [],
-      otherUserLikes: [AppBskyFeedDefs.PostView] = []
-    ) {
-      boxedPosts = posts.map(EquatableBox.init)
-      boxedReplies = replies.map(EquatableBox.init)
-      boxedPostsWithMedia = media.map(EquatableBox.init)
-      pinnedPost = pinned.map(EquatableBox.init)
-      _likes = likes
-      _otherUserLikes = otherUserLikes
+    func seedPostsForTesting(_ seed: TestingPostSeed) {
+      boxedPosts = seed.posts.map(EquatableBox.init)
+      boxedReplies = seed.replies.map(EquatableBox.init)
+      boxedPostsWithMedia = seed.media.map(EquatableBox.init)
+      pinnedPost = seed.pinned.map(EquatableBox.init)
+      _likes = seed.likes
+      _otherUserLikes = seed.otherUserLikes
     }
   #endif
   

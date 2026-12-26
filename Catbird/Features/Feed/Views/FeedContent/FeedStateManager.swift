@@ -2534,23 +2534,27 @@ extension FeedStateManager {
                 }
             }
         case .postEdited(let post):
-            await feedModel.handleStateInvalidation(.postEdited(post))
-            let modelPosts = feedModel.posts
-            if !Self.samePosts(posts, modelPosts) {
-                posts = modelPosts
-                cleanupViewModels()
-            }
-            for cached in posts {
-                if let existing = viewModelCache[cached.id],
-                   !Self.viewModelMatchesUnchangedPost(existing, post: cached) {
-                    existing.updatePost(cached)
-                }
-            }
+            await applyPostEdit(post)
         case .replyCreated:
             break
         default:
             // Other events don't require action for feed state
             break
+        }
+    }
+
+    private func applyPostEdit(_ post: AppBskyFeedDefs.PostView) async {
+        await feedModel.handleStateInvalidation(.postEdited(post))
+        let modelPosts = feedModel.posts
+        if !Self.samePosts(posts, modelPosts) {
+            posts = modelPosts
+            cleanupViewModels()
+        }
+        for cached in posts {
+            if let existing = viewModelCache[cached.id],
+               !Self.viewModelMatchesUnchangedPost(existing, post: cached) {
+                existing.updatePost(cached)
+            }
         }
     }
     
