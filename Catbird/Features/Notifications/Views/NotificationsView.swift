@@ -153,7 +153,7 @@ struct NotificationsView: View {
     }
     .onChange(of: viewModel.error != nil) { _, hasError in
       // A failed refresh keeps the loaded list on screen and reports the problem as a toast.
-      guard hasError, viewModel.hasDisplayableNotifications else { return }
+        guard hasError, viewModel.hasDisplayableNotifications else { return }
       appState.toastManager.show(ToastItem(
         message: String(
           localized: "Couldn’t refresh notifications",
@@ -459,7 +459,8 @@ struct NotificationsView: View {
           .listRowSeparator(.hidden)
           .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
         } else if (viewModel.isLoading || viewModel.isRefreshing)
-          && !viewModel.hasDisplayableNotifications && appState.circlesEnabled {
+          && !viewModel.hasDisplayableNotifications && appState.circlesEnabled
+        {
           HStack {
             Spacer()
             ProgressView("Loading notifications")

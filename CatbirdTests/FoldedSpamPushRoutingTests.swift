@@ -113,13 +113,16 @@ struct FoldedSpamPushPreservationTests {
   }
 }
 
-@Suite("Folded spam tap routing", .serialized, .isolatesSharedAccountState)
+@Suite("Folded spam tap routing", .serialized)
 @MainActor
 struct FoldedSpamTapRoutingTests {
   private static let viewerDID = "did:plc:foldedtapviewer1"
   private static let otherDID = "did:plc:foldedtapother2"
 
-  @Test("Tapping a folded spam push opens Notifications tab 2 without resetting its navigation path")
+  @Test(
+    "Tapping a folded spam push opens Notifications tab 2 without resetting its navigation path",
+    .isolatesSharedAccountState
+  )
   func foldedSpamTapOpensNotificationsTab() async {
     let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
     let appState = AppState(userDID: Self.viewerDID, client: client)
@@ -150,7 +153,7 @@ struct FoldedSpamTapRoutingTests {
     #expect(scene.navigationManager.tabPaths[2]?.count == 1)
   }
 
-  @Test("Tapping a folded spam push while unauthenticated fails closed")
+  @Test("Tapping a folded spam push while unauthenticated fails closed", .isolatesSharedAccountState)
   func foldedSpamTapFailsClosedWhenUnauthenticated() async {
     AppStateManager.shared.setLifecycleForTesting(.unauthenticated)
 
@@ -171,7 +174,10 @@ struct FoldedSpamTapRoutingTests {
     #expect(didComplete)
   }
 
-  @Test("Tapping a folded spam push for an unauthenticated recipient or unresolved hash fails closed")
+  @Test(
+    "Tapping a folded spam push for an unauthenticated recipient or unresolved hash fails closed",
+    .isolatesSharedAccountState
+  )
   func foldedSpamTapFailsClosedForMismatchedOrUnresolvedRecipient() async {
     let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
     let appState = AppState(userDID: Self.viewerDID, client: client)

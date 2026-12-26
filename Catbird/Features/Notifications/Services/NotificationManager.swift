@@ -3122,7 +3122,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       return
     }
 
-
     let targetDid = userInfo["did"] as? String
     let uriString = userInfo["uri"] as? String
     let typeString = userInfo["type"] as? String
