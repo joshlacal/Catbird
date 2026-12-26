@@ -45,6 +45,11 @@ extension PostComposerViewUIKit {
     return true
   }
 
+  func presentBluemoji(from model: PostComposerViewModel) {
+    guard inputIsCommitted(model) else { return }
+    bluemojiTarget = model.bluemojiTarget()
+  }
+
   func saveDraftAndDismiss(vm: PostComposerViewModel) {
     guard !isSubmitting, inputIsCommitted(vm), let snapshot = vm.captureEditingSnapshot() else { return }
     do {

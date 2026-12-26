@@ -773,7 +773,7 @@ struct PostComposerViewUIKit: View {
           onCamera: isCameraAvailable ? { mode in presentCameraCapture(mode, vm: vm) } : nil,
           onVideo: { requestSingleMediaAction(.video, vm: vm) },
           onGif: { requestSingleMediaAction(.gif, vm: vm) },
-          onBluemoji: revision == nil && vm.canPickBluemoji ? { bluemojiTarget = vm.bluemojiTarget() } : nil,
+          onBluemoji: revision == nil && vm.canPickBluemoji ? { presentBluemoji(from: vm) } : nil,
           onAudio: { requestSingleMediaAction(.audio, vm: vm) },
           onLink: { presentLinkCreation(vm: vm) },
           onThreadgate: { showingThreadgate = true },
@@ -811,7 +811,8 @@ struct PostComposerViewUIKit: View {
   }
 
   func writingToolsEnabled(for vm: PostComposerViewModel) -> Bool {
-    vm.bluemoji.isEmpty && ComposerWritingToolsEligibility.canUseWritingTools(
+    vm.bluemoji.isEmpty
+      && ComposerWritingToolsEligibility.canUseWritingTools(
       isCopilotAvailable: CopilotAvailability.isAvailable,
       isSettingEnabled: AskCatbirdSettings.shared.showComposerWritingTools(for: appState.userDID),
       destination: vm.destination,

@@ -8,8 +8,8 @@ import Testing
 
 /// The same alias in two collections. No network or account access is required.
 private final class CompositionCatalogProtocol: URLProtocol {
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   override func startLoading() {
     guard let url = request.url, url.lastPathComponent == "blue.moji.collection.searchItems",
@@ -102,7 +102,8 @@ struct BluemojiCompositionTests {
     var entry = ThreadEntry()
     let old = CodableThreadEntry(from: entry, parentPost: nil, quotedPost: nil)
     let legacy = try JSONEncoder().encode(old)
-    #expect(!String(decoding: legacy, as: UTF8.self).contains("bluemoji"))
+    let oldRecord = try #require(JSONSerialization.jsonObject(with: legacy) as? [String: Any])
+    #expect(oldRecord["bluemoji"] == nil)
     #expect(try JSONDecoder().decode(CodableThreadEntry.self, from: legacy).toThreadEntry().bluemoji.isEmpty)
     entry.text = try #require(
       entry.bluemoji.insert(item, into: "", replacing: NSRange(location: 0, length: 0)))
@@ -132,9 +133,7 @@ struct BluemojiCompositionTests {
   }
 
   #if DEBUG
-    @Test("Public threads preserve independent rich text and stickers through submission")
-    func submitThread() async throws {
-      let (item, sticker) = try await catalogItems()
+    private func editor() async throws -> (PostComposerViewModel, SceneComposerEditingSession) {
       let client = await ATProtoClient(baseURL: URL(string: "http://127.0.0.1:9")!)
       let state = await writableTestAppState(client: client)
       let defaults = try #require(UserDefaults(suiteName: "BluemojiCompositionTests.\(UUID())"))
@@ -148,7 +147,15 @@ struct BluemojiCompositionTests {
         manager: manager, accountDID: state.userDID, sceneID: UUID(), defaults: defaults)
       let model = PostComposerViewModel(appState: state, editingSession: session)
       try model.startEditing()
+      return (model, session)
+    }
+
+    @Test("Public threads preserve independent rich text and stickers through submission")
+    func submitThread() async throws {
+      let (item, sticker) = try await catalogItems()
+      let (model, session) = try await editor()
       model.postText = "💬 "
+      model.cursorPosition = model.postText.utf16.count
       let target = try #require(model.bluemojiTarget())
       let inserted = model.selectBluemoji(item, sticker: false, target: target)
       #expect(inserted == .inline(NSRange(location: model.postText.utf16.count, length: 0)))
@@ -167,6 +174,25 @@ struct BluemojiCompositionTests {
       #expect(model.bluemoji.sticker == sticker)
       #expect(model.selectedEmbedURL == nil)
       #expect(model.bluemoji.placements.isEmpty)
+      model.textProcessingDebounceTask?.cancel()
+      model.urlCardDebounceTask?.cancel()
+      let capture = Submission()
+      model.threadSubmitForTesting = { texts, facets, embeds in
+        await capture.receive(texts, facets, embeds)
+      }
+      #expect(try await model.createThread(playFeedback: false))
+      #expect(await capture.texts == ["💬 :wave:", ":wave:"])
+      #expect(await capture.byteOffsets == [["💬 ".utf8.count], []])
+      #expect(await capture.stickers == [false, true])
+    }
+
+    @Test("Sticker-only drafts show their description and pasted links stay in text")
+    func stickerPreviewAndLinks() async throws {
+      let (_, sticker) = try await catalogItems()
+      let (model, session) = try await editor()
+      let target = try #require(model.bluemojiTarget())
+      let result = model.selectBluemoji(sticker, sticker: true, target: target)
+      #expect(result == .sticker)
       model.selectedEmbedURL = "https://example.org/"
       #expect(model.bluemojiIssue == .competingAttachment)
       model.selectedEmbedURL = nil
@@ -188,18 +214,41 @@ struct BluemojiCompositionTests {
         threadEntries: [CodableThreadEntry(from: model.currentThreadEntry, parentPost: nil, quotedPost: nil)],
         isThreadMode: false, currentThreadIndex: 0, parentPostURI: nil, quotedPostURI: nil)
       #expect(DraftPost.previewText(for: onlySticker).contains("A waving hand"))
-      let queued = ComposerOutboxItem(accountDID: state.userDID, draft: onlySticker, recordKeys: ["test"])
+      let queued = ComposerOutboxItem(accountDID: model.appState.userDID, draft: onlySticker, recordKeys: ["test"])
       #expect(queued.previewText == DraftPost.previewText(for: onlySticker))
-      model.textProcessingDebounceTask?.cancel()
-      model.urlCardDebounceTask?.cancel()
-      let capture = Submission()
-      model.threadSubmitForTesting = { texts, facets, embeds in
-        await capture.receive(texts, facets, embeds)
-      }
-      #expect(try await model.createThread(playFeedback: false))
-      #expect(await capture.texts == ["💬 :wave:", ":wave:"])
-      #expect(await capture.byteOffsets == [["💬 ".utf8.count], []])
-      #expect(await capture.stickers == [false, true])
+    }
+
+    @Test("Keyboard normalization updates a following emoji’s byte and cursor positions")
+    func normalizedPrefix() async throws {
+      let (item, _) = try await catalogItems()
+      let (model, session) = try await editor()
+      defer { withExtendedLifetime(session) {} }
+      model.postText = "é "
+      model.cursorPosition = model.postText.utf16.count
+      let target = try #require(model.bluemojiTarget())
+      let result = model.selectBluemoji(item, sticker: false, target: target)
+      #expect(result != nil)
+      let normalized = "e\u{301} :wave:"
+      model.updateFromAttributedText(NSAttributedString(string: normalized), cursorPosition: 2)
+      #expect(model.postText.utf8.elementsEqual(normalized.utf8))
+      #expect(model.bluemoji.placements.first?.location == 3)
+      #expect(model.bluemoji.facets(in: model.postText, excluding: []).first?.index.byteStart == 4)
+    }
+
+    @Test("Canonically equal source text with different UTF-16 lengths can receive an emoji")
+    func normalizedText() async throws {
+      let (item, _) = try await catalogItems()
+      let (model, session) = try await editor()
+      defer { withExtendedLifetime(session) {} }
+      model.postText = "e\u{301}"
+      model.richAttributedText = NSAttributedString(string: "é")
+      let current = try #require(model.bluemojiTarget())
+      let target = BluemojiTarget(
+        id: current.id, claim: current.claim, text: current.text, selection: NSRange(location: 2, length: 0),
+        canAttachSticker: current.canAttachSticker)
+      let result = model.selectBluemoji(item, sticker: false, target: target)
+      #expect(result == .inline(NSRange(location: 8, length: 0)))
+      #expect(model.postText.utf8.elementsEqual("e\u{301}:wave:".utf8))
     }
 
     private actor Submission {

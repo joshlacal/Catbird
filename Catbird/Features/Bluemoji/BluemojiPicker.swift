@@ -1,5 +1,4 @@
 import BluemojiKit
-import ImageIO
 import SwiftUI
 
 extension EnvironmentValues {
@@ -19,7 +18,11 @@ struct BluemojiPicker: View {
     let mine: Bool
     let allowAdult: Bool
     let refresh: Int
-    let searching: Bool
+  }
+
+  private struct Lookup: Equatable {
+    let scope: Browse
+    let term: String
   }
 
   private let destination: Destination
@@ -36,7 +39,9 @@ struct BluemojiPicker: View {
   @State private var duplicateAlias = false
   @State private var query = ""
   @State private var mine = false
+  @State private var stickersOnly = false
   @State private var refresh = 0
+  @State private var pageScope: Browse?
   @State private var browsePage: BluemojiPage?
   @State private var browseFailed = false
   private struct Result {
@@ -62,8 +67,11 @@ struct BluemojiPicker: View {
 
   private var browse: Browse {
     Browse(
-      account: appState?.userDID, mine: mine, allowAdult: allowAdult, refresh: refresh,
-      searching: !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      account: appState?.userDID, mine: mine, allowAdult: allowAdult, refresh: refresh)
+  }
+
+  private var lookup: Lookup {
+    Lookup(scope: browse, term: query.trimmingCharacters(in: .whitespacesAndNewlines))
   }
 
   var body: some View {
@@ -121,6 +129,7 @@ struct BluemojiPicker: View {
         if let appState {
           BluemojiUploadView(appState: appState) { item in
             published.insert(item, at: 0)
+            if item.stickerURL == nil { stickersOnly = false }
             query = ""
             mine = true
             duplicateAlias = false
@@ -130,27 +139,14 @@ struct BluemojiPicker: View {
         }
       }
       .disabled(fetching)
-      .task(id: browse) {
-        let key = browse
-        search.task?.cancel()
-        search = PickerSearch<Result>()
-        browsePage = nil
-        browseFailed = false
-        lookUp(key)
-        guard !key.searching else { return }
-        do {
-          let page = try await catalog.search(
-            query: "", repo: key.mine ? key.account : nil, allowAdult: key.allowAdult)
-          guard !Task.isCancelled, browse == key else { return }
-          browsePage = page
-        } catch {
-          guard !Task.isCancelled, browse == key else { return }
-          browseFailed = true
-        }
+      .task(id: lookup) { [snapshot = lookup] in
+        await load(snapshot)
       }
       .onChange(of: query) {
         if !query.isEmpty { selection = nil }
-        lookUp(browse)
+      }
+      .onChange(of: stickersOnly) {
+        if stickersOnly && selection?.stickerURL == nil { selection = nil }
       }
       .onChange(of: mine) {
         if selection?.id != published.first?.id || !mine { selection = nil }
@@ -167,11 +163,32 @@ struct BluemojiPicker: View {
     .catbirdSheetChrome()
   }
 
-  private func lookUp(_ key: Browse) {
-    search.update(query) { [catalog] value in
-      let page = try await catalog.search(
-        query: value, repo: key.mine ? key.account : nil, allowAdult: key.allowAdult)
+  /// One lookup per term or collection change. A search leaves the browse
+  /// page intact, so clearing the field can return to it immediately.
+  private func load(_ snapshot: Lookup) async {
+    guard !Task.isCancelled, snapshot == lookup else { return }
+    let key = snapshot.scope
+    if pageScope != key {
+      search.task?.cancel()
+      search = PickerSearch<Result>()
+      pageScope = key
+      browsePage = nil
+      browseFailed = false
+    }
+    let repo = key.mine ? key.account : nil
+    search.update(snapshot.term) { [catalog] value in
+      let page = try await catalog.search(query: value, repo: repo, allowAdult: key.allowAdult)
       return [Result(term: value, page: page)]
+    }
+    guard snapshot.term.isEmpty, browsePage == nil else { return }
+    browseFailed = false
+    do {
+      let page = try await catalog.search(query: "", repo: repo, allowAdult: key.allowAdult)
+      guard !Task.isCancelled, snapshot == lookup else { return }
+      browsePage = page
+    } catch {
+      guard !Task.isCancelled, snapshot == lookup else { return }
+      browseFailed = true
     }
   }
 
@@ -219,7 +236,7 @@ struct BluemojiPicker: View {
     return BluemojiResults(
       items: mine && term.isEmpty ? published + catalogItems : catalogItems,
       cursor: page?.cursor, query: term, repo: mine ? appState?.userDID : nil,
-      allowAdult: allowAdult, selection: selection
+      allowAdult: allowAdult, selection: selection, stickersOnly: $stickersOnly
     ) { item, duplicate in
       searchFocused = false
       duplicateAlias = duplicate
@@ -229,33 +246,42 @@ struct BluemojiPicker: View {
     .id(catalogItems.map(\.id) + [term, mine.description, allowAdult.description])
   }
 
+}
+
+// MARK: - Selection and delivery
+
+extension BluemojiPicker {
+  private func preview(_ item: BluemojiItem) -> some View {
+    HStack(spacing: Space.md) {
+      BluemojiThumbnail(item: item, large: true)
+        .frame(width: AvatarSize.xl, height: AvatarSize.xl)
+      VStack(alignment: .leading, spacing: Space.xs) {
+        Text(verbatim: item.name).appFont(AppTextRole.headline).lineLimit(2)
+        if let alt = item.alt?.trimmingCharacters(in: .whitespacesAndNewlines), !alt.isEmpty {
+          Text(verbatim: alt).appFont(AppTextRole.footnote).foregroundStyle(theme.text(.secondary))
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+        }
+        if duplicateAlias {
+          Text(verbatim: item.did).appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.secondary))
+            .lineLimit(1).truncationMode(.middle)
+        }
+      }
+      .accessibilityElement(children: .combine)
+      .accessibilityFocused($previewFocused)
+      .task(id: item) { previewFocused = true }
+      Spacer(minLength: 0)
+      CatbirdIconButton(systemImage: "xmark", label: "Clear selection", style: .quiet) {
+        selection = nil
+      }
+    }
+    .padding(.horizontal, Space.screenMargin)
+  }
+
   private func selected(_ item: BluemojiItem) -> some View {
     VStack(spacing: Space.sm) {
       CatbirdHairline()
-      HStack(spacing: Space.md) {
-        BluemojiThumbnail(item: item, large: true)
-          .frame(width: AvatarSize.xl, height: AvatarSize.xl)
-        VStack(alignment: .leading, spacing: Space.xs) {
-          Text(verbatim: item.name).appFont(AppTextRole.headline).lineLimit(2)
-          if let alt = item.alt?.trimmingCharacters(in: .whitespacesAndNewlines), !alt.isEmpty {
-            Text(verbatim: alt).appFont(AppTextRole.footnote).foregroundStyle(theme.text(.secondary))
-              .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
-          }
-          if duplicateAlias {
-            Text(verbatim: item.did).appFont(AppTextRole.caption)
-              .foregroundStyle(theme.text(.secondary))
-              .lineLimit(1).truncationMode(.middle)
-          }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityFocused($previewFocused)
-        .task(id: item) { previewFocused = true }
-        Spacer(minLength: 0)
-        CatbirdIconButton(systemImage: "xmark", label: "Clear selection", style: .quiet) {
-          selection = nil
-        }
-      }
-      .padding(.horizontal, Space.screenMargin)
+      preview(item)
       if failedImage {
         CatbirdNotice(tone: .warning, message: "Couldn’t load this image. Try again or choose another.")
           .padding(.horizontal, Space.screenMargin)
@@ -322,205 +348,5 @@ struct BluemojiPicker: View {
         if !Task.isCancelled { failedImage = true }
       }
     }
-  }
-}
-
-private struct BluemojiResults: View {
-  let items: [BluemojiItem]
-  let cursor: String?
-  let query: String
-  let repo: String?
-  let allowAdult: Bool
-  let selection: BluemojiItem?
-  let pick: (BluemojiItem, Bool) -> Void
-  @Environment(\.catbirdTheme) private var theme
-  @Environment(\.bluemojiCatalog) private var catalog
-  @State private var extra: [BluemojiItem] = []
-  @State private var fetched: Set<String> = []
-  @State private var next: String?
-  @State private var loading = false
-  @State private var failed = false
-
-  private var all: [BluemojiItem] {
-    var seen = Set<String>()
-    return (items + extra).filter { (allowAdult || !$0.adultOnly) && seen.insert($0.id).inserted }
-  }
-
-  var body: some View {
-    let items = all
-    let counts = Dictionary(grouping: items, by: \.name).mapValues(\.count)
-    ScrollView {
-      VStack(alignment: .leading, spacing: Space.md) {
-        if items.isEmpty {
-          if !query.isEmpty {
-            ContentUnavailableView.search(text: query)
-          } else if repo != nil {
-            CatbirdEmptyState("No Bluemoji yet", message: "Use the plus button to create your first one.")
-          } else {
-            CatbirdEmptyState("No trending emoji yet", message: "Try searching for a favorite.")
-          }
-        } else {
-          if query.isEmpty && repo == nil {
-            Text("Trending this week")
-              .appFont(AppTextRole.sectionHeading)
-              .accessibilityAddTraits(.isHeader)
-          }
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: AvatarSize.xl), spacing: Space.md)], spacing: Space.lg) {
-            ForEach(items) { item in
-              let duplicate = (counts[item.name] ?? 0) > 1
-              let alt = item.alt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-              let label = [item.name, alt, duplicate ? item.did : ""].filter { !$0.isEmpty }.joined(separator: ", ")
-              Button {
-                pick(item, duplicate)
-              } label: {
-                VStack(spacing: Space.xs) {
-                  BluemojiThumbnail(item: item)
-                    .frame(width: AvatarSize.lg, height: AvatarSize.lg)
-                    .padding(Space.sm)
-                    .background(selection?.id == item.id ? theme.hue(.mulberry).wash : theme.surface(.grouped))
-                    .catbirdClip(.lg)
-                    .overlay {
-                      if selection?.id == item.id {
-                        Radius.lg.shape.stroke(theme.accentChrome, lineWidth: Space.hairline)
-                      }
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                      if item.stickerURL != nil {
-                        Image(systemName: "rectangle.on.rectangle")
-                          .catbirdSymbol(.inline)
-                          .foregroundStyle(theme.hue(.mulberry).ink)
-                          .accessibilityHidden(true)
-                      }
-                    }
-                  Text(verbatim: String(item.name.dropFirst().dropLast()))
-                    .lineLimit(1)
-                    .appFont(AppTextRole.caption)
-                    .foregroundStyle(theme.text(.secondary))
-                  if duplicate {
-                    Text(verbatim: "…" + item.did.suffix(6)).appFont(AppTextRole.caption)
-                      .foregroundStyle(theme.text(.secondary)).lineLimit(1)
-                  }
-                }
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              .accessibilityLabel(Text(verbatim: label))
-              .accessibilityValue(item.stickerURL == nil ? Text("Emoji") : Text("Emoji and sticker"))
-              .accessibilityAddTraits(selection?.id == item.id ? .isSelected : [])
-              .accessibilityIdentifier("bluemoji-item-\(item.name)")
-            }
-          }
-        }
-        if let token = fetched.isEmpty ? cursor : next, !fetched.contains(token) {
-          Button {
-            Task { await more(token) }
-          } label: {
-            if loading { ProgressView() } else if failed { Text("Retry loading more") } else { Text("Show more") }
-          }
-          .buttonStyle(.catbird(.tonal))
-          .disabled(loading)
-          .frame(maxWidth: .infinity)
-        }
-      }
-      .padding(.horizontal, Space.screenMargin)
-      .padding(.bottom, Space.md)
-    }
-    .scrollDismissesKeyboard(.interactively)
-    .background(theme.surface(.canvas))
-  }
-
-  private func more(_ token: String) async {
-    guard !loading else { return }
-    loading = true
-    defer { loading = false }
-    do {
-      let page = try await catalog.search(query: query, repo: repo, cursor: token, allowAdult: allowAdult)
-      fetched.insert(token)
-      next = page.cursor
-      extra.append(contentsOf: page.items)
-      failed = false
-    } catch {
-      failed = true
-    }
-  }
-}
-
-/// Catalog bytes are cached by URL in the SDK. Finish decoding the first frame
-/// off the main actor before handing it to the scrolling grid or feed.
-actor BluemojiArtwork {
-  static let shared = BluemojiArtwork()
-
-  func decode(_ data: Data) throws -> CGImage {
-    try Task.checkCancellation()
-    let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-      let image = CGImageSourceCreateImageAtIndex(source, 0, options)
-    else { throw BluemojiError.invalidImage }
-    return image
-  }
-}
-
-struct BluemojiThumbnail: View {
-  let item: BluemojiItem
-  var large = false
-  @Environment(\.bluemojiCatalog) private var catalog
-  @State private var image: CGImage?
-  @State private var failed = false
-
-  var body: some View {
-    Group {
-      if let image {
-        Image(decorative: image, scale: 1).resizable().scaledToFit()
-      } else if failed {
-        Image(systemName: "photo.badge.exclamationmark").catbirdSymbol(.row)
-      } else {
-        ProgressView()
-      }
-    }
-    .accessibilityHidden(true)
-    .task(id: item) {
-      image = nil
-      failed = false
-      do {
-        let data = try await catalog.imageData(for: item, sticker: large && item.stickerURL != nil)
-        try Task.checkCancellation()
-        let result = try await BluemojiArtwork.shared.decode(data)
-        try Task.checkCancellation()
-        image = result
-      } catch {
-        if !Task.isCancelled { failed = true }
-      }
-    }
-  }
-}
-
-struct BluemojiAttachment: View {
-  let item: BluemojiItem
-  var remove: (() -> Void)?
-  @Environment(\.catbirdTheme) private var theme
-  @Environment(\.adultContentEnabled) private var allowAdult
-
-  var body: some View {
-    HStack(spacing: Space.md) {
-      if !item.adultOnly || allowAdult {
-        BluemojiThumbnail(item: item, large: true)
-          .frame(width: AvatarSize.xxl, height: AvatarSize.xxl)
-      }
-      VStack(alignment: .leading, spacing: Space.xs) {
-        Text(verbatim: item.name).appFont(AppTextRole.headline)
-        Text(verbatim: item.alt ?? String(localized: "Sticker"))
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(theme.text(.secondary))
-          .lineLimit(3)
-      }
-      Spacer(minLength: 0)
-      if let remove {
-        CatbirdIconButton(systemImage: "xmark", label: "Remove sticker", style: .muted, action: remove)
-          .accessibilityIdentifier("bluemoji-remove-sticker")
-      }
-    }
-    .padding(Space.md)
-    .catbirdCard(.embed)
   }
 }

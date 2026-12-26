@@ -316,7 +316,8 @@ extension PostComposerViewUIKit {
       if let item = vm.bluemoji.sticker {
         BluemojiAttachment(item: item, remove: vm.removeSticker)
           .padding(.horizontal, Space.screenMargin)
-      } else if let gif = vm.selectedGif {
+      }
+      if let gif = vm.selectedGif {
         selectedGifView(gif, vm: vm)
           .padding(.horizontal, Space.lg)
           .padding(.vertical, Space.sm)
@@ -385,7 +386,8 @@ extension PostComposerViewUIKit {
       if let item = entry.bluemoji.sticker {
         BluemojiAttachment(item: item)
           .padding(.horizontal, Space.screenMargin)
-      } else if let gif = entry.selectedGif {
+      }
+      if let gif = entry.selectedGif {
         GifVideoView(gif: gif, onTap: {})
           .frame(maxHeight: 200)
           .catbirdClip(.md)

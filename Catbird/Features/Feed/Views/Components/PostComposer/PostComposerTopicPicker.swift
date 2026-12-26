@@ -79,7 +79,8 @@ extension PostComposerViewModel {
         index == currentThreadIndex
         ? hasContent
         : !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          || !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil || entry.bluemoji.sticker != nil
+          || !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil
+          || entry.bluemoji.sticker != nil
           || postingQuoteReference(for: entry) != nil
       if !includesContent { return .missingContent(index + 1) }
     }

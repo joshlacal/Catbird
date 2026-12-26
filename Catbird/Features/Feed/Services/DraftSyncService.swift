@@ -40,7 +40,7 @@ enum DraftSyncTranslator {
           draft.pendingAudioURLString == nil,
           draft.quotedPostURI == nil || (draft.quotedPostCID.flatMap { try? CID.parse($0) } != nil),
           draft.selectedGif == nil,
-          !draft.threadEntries.contains(where: { $0.bluemoji?.isEmpty == false }),
+      !draft.threadEntries.contains(where: { $0.bluemoji?.isEmpty == false }),
           draft.outlineTags.isEmpty,
           draft.selectedLanguages.count <= maxLangs,
           draft.threadEntries.count <= maxPosts,

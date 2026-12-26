@@ -69,14 +69,24 @@
         else { throw URLError(.badServerResponse) }
         body = ["uri": "at://\(did)/blue.moji.collection.item/\(name)", "item": item]
       case "blue.moji.collection.searchItems":
-        let term = query("q") ?? ""
-        body = ["items": records.filter { ($0["name"] as? String)?.localizedCaseInsensitiveContains(term) == true }]
+        body = search(records, term: query("q") ?? "", cursor: query("cursor"))
       case "blue.moji.collection.listCollection":
         body = ["items": []]
       default:
         throw URLError(.unsupportedURL)
       }
       return try JSONSerialization.data(withJSONObject: body)
+    }
+
+    private static func search(_ records: [[String: Any]], term: String, cursor: String?) -> [String: Any] {
+      // The first garden page has an inline item only. A sticker arrives on the next page.
+      if term == "garden" {
+        if cursor == "more-plants" {
+          return ["items": records.filter { $0["name"] as? String == ":cactus:" }]
+        }
+        return ["items": records.filter { $0["name"] as? String == ":sprout:" }, "cursor": "more-plants"]
+      }
+      return ["items": records.filter { ($0["name"] as? String)?.localizedCaseInsensitiveContains(term) == true }]
     }
 
     @MainActor
@@ -94,8 +104,8 @@
 
     private final class Stub: URLProtocol, @unchecked Sendable {
       private var work: Task<Void, Never>?
-      override class func canInit(with request: URLRequest) -> Bool { true }
-      override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+      override static func canInit(with request: URLRequest) -> Bool { true }
+      override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
       override func stopLoading() { work?.cancel() }
 
       override func startLoading() {

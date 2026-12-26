@@ -250,7 +250,7 @@ extension NativeFeedRowSupport {
     if moderation.concealsAvatar { return .avatarConcealment }
     if postView.author.status?.isLiveNow == true { return .liveStatus }
     if checkPinned, postView.viewer?.pinned == true { return .pinned }
-    if let reason = customMediaReason(feedPost) { return reason }
+      if let reason = customMediaReason(feedPost) { return reason }
 
       let languages = (feedPost.langs ?? []).map { $0.lang.baseLanguageCode?.lowercased() }
       if translationDecision(text: feedPost.text, languages: languages, settings: settings).sourceLanguage != nil {
@@ -457,17 +457,16 @@ extension NativeFeedRowSupport {
     labels?.contains { !($0.val == "bot" && $0.src == authorDID) } ?? false
   }
 
-  /// Only hosted rows enrich custom facets and resolve stickers omitted by the AppView.
-  private static func customMediaReason(_ post: AppBskyFeedPost) -> Reason? {
-    if FeedBluemojiSticker.claim(in: post) != nil { return .embed }
-    for facet in post.facets ?? [] {
-      for feature in facet.features {
-        if case .unexpected = feature { return .customFacet }
+    /// Only hosted rows enrich custom facets and resolve stickers omitted by the AppView.
+    private static func customMediaReason(_ post: AppBskyFeedPost) -> Reason? {
+      if FeedBluemojiSticker.claim(in: post) != nil { return .embed }
+      for facet in post.facets ?? [] {
+        for feature in facet.features {
+          if case .unexpected = feature { return .customFacet }
+        }
       }
+      return nil
     }
-
-    return nil
-  }
 
   /// `PostView.detectPostError` replaces the post with the blocked-content card
   /// when the author blocked the viewer. The viewer's own blocks are never

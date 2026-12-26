@@ -14,6 +14,16 @@ private let pcSheetsLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "
 
 extension PostComposerViewUIKit {
   
+  private func selectionSheet(for target: BluemojiTarget, in model: PostComposerViewModel) -> some View {
+    BluemojiPicker(allowsSticker: target.canAttachSticker) { item, sticker in
+      guard viewModel === model, let result = model.selectBluemoji(item, sticker: sticker, target: target)
+      else { return false }
+      if case .inline(let caret) = result { pendingSelectionRange = caret }
+      return true
+    }
+    .applyAppStateEnvironment(appState)
+  }
+
   @ViewBuilder
   func sheetModifiers<Content: View>(vm: PostComposerViewModel, _ content: Content) -> some View {
     let photoPickerContent = content
@@ -127,17 +137,8 @@ extension PostComposerViewUIKit {
         .environment(AppStateManager.shared)
       }
     
-    let bluemojiContent = audioSheetContent
-      .sheet(item: $bluemojiTarget) { target in
-        BluemojiPicker(allowsSticker: target.canAttachSticker) { item, sticker in
-          guard viewModel === vm, let result = vm.selectBluemoji(item, sticker: sticker, target: target)
-          else { return false }
-          if case .inline(let caret) = result { pendingSelectionRange = caret }
-          return true
-        }
-        .applyAppStateEnvironment(appState)
-      }
-    let otherSheetsContent = bluemojiContent
+    let otherSheetsContent = audioSheetContent
+      .sheet(item: $bluemojiTarget) { target in selectionSheet(for: target, in: vm) }
       .sheet(isPresented: $showingLanguagePicker) {
         LanguagePickerSheet(selectedLanguages: Binding(
           get: { vm.selectedLanguages },

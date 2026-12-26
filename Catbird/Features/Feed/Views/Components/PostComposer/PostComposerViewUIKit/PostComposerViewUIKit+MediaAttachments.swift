@@ -12,7 +12,8 @@ private let pcMediaLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "C
 
 extension PostComposerViewUIKit {
   func attachPastedImages(_ providers: [NSItemProvider], to editor: PostComposerViewModel) {
-    guard revision == nil, !editor.isEditingPollPost, editor.bluemoji.sticker == nil, !providers.isEmpty, !isSubmitting else { return }
+    guard revision == nil, !editor.isEditingPollPost, editor.bluemoji.sticker == nil, !providers.isEmpty, !isSubmitting
+    else { return }
     pendingPasteCount += 1
     Task { @MainActor in
       defer { pendingPasteCount -= 1 }

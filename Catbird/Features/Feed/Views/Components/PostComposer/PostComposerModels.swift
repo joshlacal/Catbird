@@ -61,7 +61,7 @@ struct ThreadEntry: Identifiable, Hashable {
     var urlsKeptForEmbed: Set<String> = []
     var facets: [AppBskyRichtextFacet]?
     var linkFacets: [RichTextFacetUtils.LinkFacet] = []
-    var bluemoji = BluemojiComposition()
+  var bluemoji = BluemojiComposition()
     var hashtags: [String] = []
     var selectedLanguages: [LanguageCodeContainer] = []
     var outlineTags: [String] = []

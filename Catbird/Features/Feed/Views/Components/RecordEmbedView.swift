@@ -31,7 +31,7 @@ struct RecordEmbedView: View {
     }
     /// DID of the post author enclosing this record embed, used for cross-author tile moderation.
     var enclosingAuthorDID: String? = nil
-    var stickerVisibility: PostVisibilityContext? = nil
+  var stickerVisibility: PostVisibilityContext?
     /// Quotes from muted accounts stay collapsed until the viewer asks to see them.
     @State private var revealedMutedQuote: [String]?
     @State private var mutedQuoteMeasurement: MutedQuoteMeasurement?
@@ -100,12 +100,14 @@ struct RecordEmbedView: View {
     record: AppBskyEmbedRecord.ViewRecordUnion,
     path: Binding<CatbirdNavigationPath>,
     useFullPostStyle: Bool = false,
-    enclosingAuthorDID: String? = nil
+    enclosingAuthorDID: String? = nil,
+    stickerVisibility: PostVisibilityContext? = nil
   ) {
         self.record = record
         self._path = path
         self.useFullPostStyle = useFullPostStyle
         self.enclosingAuthorDID = enclosingAuthorDID
+    self.stickerVisibility = stickerVisibility
     }
 
     var body: some View {
@@ -320,20 +322,21 @@ struct RecordEmbedView: View {
                         Spacer()
                     }
                     ContentLabelView(causes: moderation.chips)
-                    let sticker = FeedBluemojiSticker(quote: post, visibility: stickerVisibility)
+          let sticker = FeedBluemojiSticker(quote: post, visibility: stickerVisibility)
                     if let feedPost = post.value.decoded(AppBskyFeedPost.self),
-                       !feedPost.text.isEmpty, sticker?.replacesText != true {
+            !feedPost.text.isEmpty, sticker?.replacesText != true
+          {
                         Text(feedPost.text)
                             .appFont(AppTextRole.body)
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, Space.xs)
                     }
-                    if let sticker {
-                        FeedBluemojiStickerView(sticker: sticker, mediaModeration: moderation.media)
-                    } else {
-                        embeddedContent(for: post, media: moderation.media)
-                    }
+          if let sticker {
+            FeedBluemojiStickerView(sticker: sticker, mediaModeration: moderation.media)
+          } else {
+            embeddedContent(for: post, media: moderation.media)
+          }
                 }
         .catbirdAccessibleContainerAction(
           CatbirdAccessibilityCopy.openQuotedPost,
@@ -398,19 +401,19 @@ struct RecordEmbedView: View {
 
             // Post content
             if let feedPost = post.value.decoded(AppBskyFeedPost.self) {
-                let sticker = FeedBluemojiSticker(quote: post, visibility: stickerVisibility)
-                if !feedPost.text.isEmpty, sticker?.replacesText != true {
+        let sticker = FeedBluemojiSticker(quote: post, visibility: stickerVisibility)
+        if !feedPost.text.isEmpty, sticker?.replacesText != true {
                     Text(feedPost.text)
                         .appFont(AppTextRole.body)
                         .foregroundStyle(.primary)
                         .lineLimit(nil)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let sticker {
-                    FeedBluemojiStickerView(sticker: sticker, mediaModeration: moderation.media)
-                } else {
-                    embeddedContent(for: post, media: moderation.media)
-                }
+        if let sticker {
+          FeedBluemojiStickerView(sticker: sticker, mediaModeration: moderation.media)
+        } else {
+          embeddedContent(for: post, media: moderation.media)
+        }
             }
         }
         .padding(quotedPostPadding(for: post))

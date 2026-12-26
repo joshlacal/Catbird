@@ -1,7 +1,7 @@
 #if DEBUG && os(iOS)
 @testable import Petrel
-import BluemojiKit
-import CatbirdStoryCanvas
+  import BluemojiKit
+  import CatbirdStoryCanvas
 import SwiftData
 import SwiftUI
 
@@ -17,12 +17,12 @@ struct SocialActionsUIFixture: View {
   @State private var inspectingOwnLabels: Bool?
     @State private var preview: Preview?
     private enum Preview: String, Identifiable {
-      case edit, image, history, poll, bluemoji, composer, story, chatImage, stickerFeed
+      case edit, image, history, poll, bluemoji, composer, story, chatImage, chatComposer, stickerFeed
       var id: String { rawValue }
     }
   @State private var showingDrafts = false
-  @State private var story: StoryEditorModel?
-  @State private var catalog = BluemojiFixture.catalog()
+    @State private var story: StoryEditorModel?
+    @State private var catalog = BluemojiFixture.catalog()
   @State private var fixtureContainer: ModelContainer?
 
   var body: some View {
@@ -103,6 +103,8 @@ struct SocialActionsUIFixture: View {
                   result = item.name
                   return true
                 }
+              case .chatComposer:
+                BluemojiChatPreview()
               case .chatImage:
                 BluemojiPicker(onImage: { _, alt in result = alt })
               case .composer:
@@ -114,8 +116,12 @@ struct SocialActionsUIFixture: View {
                 } else {
                   ProgressView()
                     .task {
-                      do { story = StoryEditorModel(renderer: try StoryRenderer()) }
-                      catch { failure = error.localizedDescription; preview = nil }
+                      do {
+                        story = StoryEditorModel(renderer: try StoryRenderer())
+                      } catch {
+                        failure = error.localizedDescription
+                        preview = nil
+                      }
                     }
                 }
               case .edit:

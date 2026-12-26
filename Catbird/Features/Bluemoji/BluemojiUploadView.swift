@@ -1,3 +1,4 @@
+import AuthenticationServices
 import BluemojiKit
 import ImageIO
 import Petrel
@@ -23,12 +24,10 @@ struct BluemojiUploadView: View {
   @State private var message: String?
   @State private var confirmed = false
 
-  private var alias: String {
-    name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-  }
+  private var alias: String? { try? BluemojiCatalog.alias(name) }
 
   private var canPublish: Bool {
-    !publishing && data != nil && !alias.isEmpty
+    !publishing && data != nil && alias != nil
       && !alt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !appState.isAccountSwitchSuspended
   }
@@ -58,9 +57,19 @@ struct BluemojiUploadView: View {
             CatbirdTextField(
               text: $name, prompt: String(localized: "happy-cat"), label: String(localized: "Short name"),
               autocorrectionDisabled: true)
-            Text("Use letters a–z, numbers, dots, hyphens or underscores. Colons are added for you.")
-              .appFont(AppTextRole.footnote)
-              .foregroundStyle(theme.text(.secondary))
+            if let alias {
+              Text(verbatim: ":\(alias):")
+                .appFont(AppTextRole.footnote).foregroundStyle(theme.text(.secondary))
+            } else if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+              Text("Use 1–64 letters a–z, numbers, dots, hyphens or underscores. Colons are added for you.")
+                .appFont(AppTextRole.footnote).foregroundStyle(theme.text(.secondary))
+            } else {
+              CatbirdNotice(
+                tone: .warning,
+                message:
+                  "Use 1–64 letters a–z, numbers, dots, hyphens or underscores. Start and end with a letter or number. Avoid two hyphens in positions 3 and 4."
+              )
+            }
           }
           CatbirdTextField(
             text: $alt, prompt: String(localized: "Describe the image"), label: String(localized: "Alt text"))
@@ -133,7 +142,7 @@ struct BluemojiUploadView: View {
   }
 
   private func publish() async {
-    guard canPublish, let data else { return }
+    guard canPublish, let data, let alias else { return }
     let did = appState.userDID
     let manager = AppStateManager.shared
     let client = appState.client

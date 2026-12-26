@@ -50,6 +50,46 @@ final class BluemojiUITests: XCTestCase {
     capture(app, "Bluemoji__search")
   }
 
+  func testEncryptedChatKeepsTheDraftWhenRemovingAStagedSticker() {
+    let app = open("chatComposer")
+    tap(app, "Add attachment")
+    tap(app, "chat.composer.keyboardMenu-bluemoji")
+    tap(app, "bluemoji-item-:wave:")
+    XCTAssertFalse(app.buttons["bluemoji-insert"].exists)
+    tap(app, "bluemoji-add-image")
+    let remove = app.buttons["Remove attachment"]
+    XCTAssertTrue(remove.waitForExistence(timeout: 15))
+    capture(app, "Bluemoji__chat")
+    remove.tap()
+    XCTAssertTrue(remove.waitForNonExistence(timeout: 8))
+    XCTAssertEqual(app.textViews["chat.composer.textInput"].value as? String, "Look what I found")
+  }
+
+  func testStickerFilterDoesNotLoseTheUnderlyingPage() {
+    let app = open("bluemoji")
+    let inline = app.buttons["bluemoji-item-:sprout:"]
+    XCTAssertTrue(inline.waitForExistence(timeout: 20))
+    tap(app, "bluemoji-filter-stickers")
+    XCTAssertTrue(inline.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["bluemoji-item-:wave:"].exists)
+    tap(app, "bluemoji-filter-stickers")
+    XCTAssertTrue(inline.waitForExistence(timeout: 5))
+  }
+
+  func testStickerSearchCanContinuePastAnInlineOnlyPage() {
+    let app = open("bluemoji")
+    tap(app, "bluemoji-filter-stickers")
+    let field = app.searchFields.firstMatch
+    field.tap()
+    field.typeText("garden")
+    XCTAssertTrue(app.buttons["bluemoji-next-page"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.staticTexts["No stickers here"].exists)
+    tap(app, "bluemoji-next-page")
+    XCTAssertTrue(app.buttons["bluemoji-item-:cactus:"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["bluemoji-item-:sprout:"].exists)
+    XCTAssertFalse(app.buttons["bluemoji-next-page"].exists)
+  }
+
   func testPublicUploadIsSeparateFromAddingToADraft() {
     let app = open("chatImage")
     tap(app, "My Bluemoji")

@@ -66,7 +66,7 @@ struct MLSOrdinaryConversationDetailView: View {
   @State private var embedPreviewUIImage: PlatformImage?
   @State private var imageAttachmentError: String?
   @State private var voiceSendError: String?
-  @State private var showingBluemojiPicker = false
+    @State private var showingBluemojiPicker = false
   @State private var showingGifPicker = false
   @State private var showingPostPicker = false
   @State private var pendingDraftText: String?
@@ -318,17 +318,17 @@ struct MLSOrdinaryConversationDetailView: View {
       .environment(appState)
       .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
     }
-    .sheet(isPresented: $showingBluemojiPicker) {
-      BluemojiPicker(onImage: { data, alt in
-        guard isCurrentScene, showsComposer, editSession.message == nil else { return }
-        attachImage { sender in
-          await sender.processImage(
-            data: data, altText: alt, convoId: conversationId, coordinator: appState.mlsCoordinator
-          )
-        }
-      })
-      .applyAppStateEnvironment(appState)
-    }
+      .sheet(isPresented: $showingBluemojiPicker) {
+        BluemojiPicker(onImage: { data, alt in
+          guard isCurrentScene, showsComposer, editSession.message == nil else { return }
+          attachImage { sender in
+            await sender.processImage(
+              data: data, altText: alt, convoId: conversationId, coordinator: appState.mlsCoordinator
+            )
+          }
+        })
+        .applyAppStateEnvironment(appState)
+      }
     .sheet(isPresented: $showingGifPicker) {
       GifPickerView { gif in
         let mp4URL = gif.media_formats.mp4?.url
@@ -770,18 +770,18 @@ struct MLSOrdinaryConversationDetailView: View {
   /// Encrypts and uploads an image (picked or pasted) and stages it in the composer.
   private func attachImage(_ process: @escaping @MainActor (MLSImageSender) async -> MLSImageEmbed?) {
     Task { @MainActor in
-      guard isCurrentScene, showsComposer, let source = controller.dataSource else { return }
+        guard isCurrentScene, showsComposer, let source = controller.dataSource else { return }
       if imageSender == nil {
         imageSender = MLSImageSender(client: appState.client, coordinator: appState.mlsCoordinator)
       }
-      guard let sender = imageSender, !sender.isUploading else {
-        imageAttachmentError = String(localized: "Wait for the current image to finish uploading, then try again.")
-        return
-      }
-      let result = await process(sender)
-      guard isCurrentScene, showsComposer, controller.dataSource === source else { return }
-      if let embed = result {
-        source.attachedEmbed = .image(embed)
+        guard let sender = imageSender, !sender.isUploading else {
+          imageAttachmentError = String(localized: "Wait for the current image to finish uploading, then try again.")
+          return
+        }
+        let result = await process(sender)
+        guard isCurrentScene, showsComposer, controller.dataSource === source else { return }
+        if let embed = result {
+          source.attachedEmbed = .image(embed)
         embedPreviewUIImage = sender.lastPreviewImage
       } else {
         imageAttachmentError = sender.uploadError
@@ -790,17 +790,23 @@ struct MLSOrdinaryConversationDetailView: View {
     }
   }
 
-  private func composerAttachment(for embed: MLSEmbedData?) -> ChatComposerAttachment? {
-    switch embed {
-    case .image(let image):
-      return ChatComposerAttachment(kind: .photo, subtitle: image.altText, thumbnail: embedPreviewUIImage)
-    case .gif: return ChatComposerAttachment(kind: .gif, thumbnail: embedPreviewUIImage)
-    case .post: return ChatComposerAttachment(kind: .post, thumbnail: embedPreviewUIImage)
-    case .audio: return ChatComposerAttachment(kind: .voice)
-    case .link, .groupInvitation, .unknown: return ChatComposerAttachment(kind: .post, thumbnail: embedPreviewUIImage)
-    case nil: return nil
+    private func composerAttachment(for embed: MLSEmbedData?) -> ChatComposerAttachment? {
+      switch embed {
+      case .image(let image):
+        return ChatComposerAttachment(kind: .photo, subtitle: image.altText, thumbnail: embedPreviewUIImage)
+      case .gif: return ChatComposerAttachment(kind: .gif, thumbnail: embedPreviewUIImage)
+      case .post, .link, .groupInvitation, .unknown:
+        return ChatComposerAttachment(kind: .post, thumbnail: embedPreviewUIImage)
+      case .audio: return ChatComposerAttachment(kind: .voice)
+      case nil: return nil
+      }
     }
-  }
+
+    private func openBluemoji(for source: MLSConversationDataSource) {
+      guard isCurrentScene, showsComposer, controller.dataSource === source, editSession.message == nil else { return }
+      source.warmSendServiceAuthIfNeeded()
+      showingBluemojiPicker = true
+    }
 
   private func makeComposerConfig(for dataSource: MLSConversationDataSource) -> InlineComposerConfig? {
     guard dataSource.hasResolvedConsent, !dataSource.isPendingRequest else { return nil }
@@ -858,11 +864,7 @@ struct MLSOrdinaryConversationDetailView: View {
           showingPhotoPicker = true
         }
       },
-      onBluemojiPicker: {
-        guard isCurrentScene, showsComposer else { return }
-        dataSource.warmSendServiceAuthIfNeeded()
-        showingBluemojiPicker = true
-      },
+        onBluemojiPicker: { openBluemoji(for: dataSource) },
       onGifPicker: {
         guard showsComposer else { return }
         dataSource.warmSendServiceAuthIfNeeded()

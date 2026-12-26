@@ -36,7 +36,7 @@ extension PostComposerViewModel {
         isUpdatingText = true
         defer { isUpdatingText = false }
 
-        bluemoji = BluemojiComposition()
+    bluemoji = BluemojiComposition()
         postText = ""
         richAttributedText = NSAttributedString()
         attributedPostText = AttributedString()
@@ -87,7 +87,7 @@ extension PostComposerViewModel {
         isUpdatingText = true
     defer { isUpdatingText = wasUpdatingText }
 
-        bluemoji = BluemojiComposition()
+    bluemoji = BluemojiComposition()
         postText = ""
         mediaItems = []
         videoItem = nil
@@ -121,13 +121,18 @@ extension PostComposerViewModel {
 
     // MARK: - Validation
 
-    var hasContent: Bool {
-        return !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-               !mediaItems.isEmpty ||
-               videoItem != nil ||
-               selectedGif != nil || bluemoji.sticker != nil ||
-               postingQuoteReference() != nil
-    }
+  var hasContent: Bool {
+    !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || !mediaItems.isEmpty || videoItem != nil || selectedGif != nil
+      || bluemoji.sticker != nil || postingQuoteReference() != nil
+  }
+
+  /// Validation, preassigned keys and actual submission must agree on which entries count.
+  private func hasContent(in entry: ThreadEntry) -> Bool {
+    !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil
+      || entry.bluemoji.sticker != nil || postingQuoteReference(for: entry) != nil
+  }
 
     var submitValidationState: PostComposerSubmitValidationState {
     if let issue = bluemojiIssue {
@@ -186,13 +191,7 @@ extension PostComposerViewModel {
             return PostComposerSubmitValidationState(canSubmit: false, reason: .mediaUnavailable)
         }
 
-        let otherEntriesHaveContent = otherEntries.contains { item in
-            !item.entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-            !item.entry.mediaItems.isEmpty ||
-            item.entry.videoItem != nil ||
-            item.entry.selectedGif != nil || item.entry.bluemoji.sticker != nil ||
-            postingQuoteReference(for: item.entry) != nil
-        }
+    let otherEntriesHaveContent = otherEntries.contains { hasContent(in: $0.entry) }
         if !hasContent && !otherEntriesHaveContent {
             return PostComposerSubmitValidationState(canSubmit: false, reason: .emptyContent)
         }
@@ -260,7 +259,7 @@ extension PostComposerViewModel {
             logger.debug("Cleared selected embed URL after card removal")
 
             // Try to create an embed for the next eligible URL in the array
-            if bluemoji.sticker == nil, let nextURL = Self.firstEligibleEmbedURL(from: detectedURLs) {
+      if bluemoji.sticker == nil, let nextURL = Self.firstEligibleEmbedURL(from: detectedURLs) {
                 selectedEmbedURL = nextURL
                 logger.debug("Set next URL as selected embed: \(Self.redactedURLForLogging(nextURL))")
 
@@ -276,7 +275,7 @@ extension PostComposerViewModel {
 
     func willBeUsedAsEmbed(for url: String) -> Bool {
         // A link card is only published when the post has no media attached.
-        guard mediaItems.isEmpty, videoItem == nil, selectedGif == nil, bluemoji.sticker == nil else { return false }
+    guard mediaItems.isEmpty, videoItem == nil, selectedGif == nil, bluemoji.sticker == nil else { return false }
         return selectedEmbedURL == url && urlCards[url] != nil
     }
 
@@ -361,7 +360,7 @@ extension PostComposerViewModel {
         threadEntries[0].outlineTags = outlineTags
         threadEntries[0].selectedLanguages = selectedLanguages
         threadEntries[0].linkFacets = activeLinkFacets
-        threadEntries[0].bluemoji = bluemoji
+    threadEntries[0].bluemoji = bluemoji
         threadEntries[0].quotedPost = quotedPost
 
         isThreadMode = true
@@ -390,7 +389,7 @@ extension PostComposerViewModel {
             outlineTags = firstEntry.outlineTags.isEmpty ? firstEntry.hashtags : firstEntry.outlineTags
             selectedLanguages = firstEntry.selectedLanguages
             activeLinkFacets = firstEntry.linkFacets
-            bluemoji = firstEntry.bluemoji
+      bluemoji = firstEntry.bluemoji
             quotedPost = firstEntry.quotedPost
 
             // Preserve font and inline link attributes when exiting thread mode
@@ -427,7 +426,7 @@ extension PostComposerViewModel {
 
     @MainActor
     func handleMediaPaste(_ items: [NSItemProvider]) async {
-        guard !isEditingPollPost, bluemoji.sticker == nil else { return }
+    guard !isEditingPollPost, bluemoji.sticker == nil else { return }
         // A post carries images or one video, never both.
         if let videoProvider = items.first(where: { Self.pastedMovieType(in: $0) != nil }) {
             if items.count > 1 {
@@ -623,13 +622,7 @@ extension PostComposerViewModel {
         let count: Int
         if isThreadMode {
             updateCurrentThreadEntry()
-            let validCount = threadEntries.filter { entry in
-                !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                !entry.mediaItems.isEmpty ||
-                entry.videoItem != nil ||
-                entry.selectedGif != nil || entry.bluemoji.sticker != nil ||
-                postingQuoteReference(for: entry) != nil
-            }.count
+      let validCount = threadEntries.filter { hasContent(in: $0) }.count
             count = max(1, validCount)
         } else {
             count = 1
@@ -735,11 +728,16 @@ extension PostComposerViewModel {
         }
     }
 
-    @discardableResult
-    func createThread(recordKeys: [String]? = nil, playFeedback: Bool = true) async throws -> Bool {
+  /// Apply the same draft restrictions on first submission and queued retries.
+  private func validatePublication() throws {
     guard poll == nil else { throw CatbirdPollDraft.PublicationError.draftOnly }
     if let issue = topicIssue { throw issue }
     if let issue = bluemojiIssue { throw issue }
+  }
+
+    @discardableResult
+    func createThread(recordKeys: [String]? = nil, playFeedback: Bool = true) async throws -> Bool {
+    try validatePublication()
         let submitSignpost = PerformanceSignposts.beginInterval("ComposerSubmit")
         defer { PerformanceSignposts.endInterval("ComposerSubmit", submitSignpost) }
 
@@ -767,13 +765,7 @@ extension PostComposerViewModel {
         let postManager = appState.postManager
 
         // Filter out empty thread entries
-        let validEntries = threadEntries.filter { entry in
-            !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-            !entry.mediaItems.isEmpty ||
-            entry.videoItem != nil ||
-            entry.selectedGif != nil || entry.bluemoji.sticker != nil ||
-            postingQuoteReference(for: entry) != nil
-        }
+    let validEntries = threadEntries.filter { hasContent(in: $0) }
 
         guard !validEntries.isEmpty else {
             throw NSError(domain: "PostError", code: 0, userInfo: [
@@ -782,7 +774,7 @@ extension PostComposerViewModel {
         }
 
         // Extract just the text from each entry for the batch thread creation
-        let postTexts = validEntries.map { $0.bluemoji.publishedText($0.text) }
+    let postTexts = validEntries.map { $0.bluemoji.publishedText($0.text) }
 
         // Snapshot Sendable per-entry inputs on @MainActor before concurrent preparation.
         let currentEntryID = threadEntries.indices.contains(currentThreadIndex) ? threadEntries[currentThreadIndex].id : nil
@@ -803,9 +795,9 @@ extension PostComposerViewModel {
 
             let quoteRef = postingQuoteReference(for: entry)
             let embedKind: ThreadEntryPreparationInput.EmbedKind
-            if let sticker = entry.bluemoji.sticker?.stickerEmbed {
-                embedKind = .sticker(sticker)
-            } else if let gif = entry.selectedGif {
+      if let sticker = entry.bluemoji.sticker?.stickerEmbed {
+        embedKind = .sticker(sticker)
+      } else if let gif = entry.selectedGif {
                 embedKind = .gif(gif, quoteRef: quoteRef)
             } else if !entry.mediaItems.isEmpty {
                 let imageInputs = try snapshotImageUploadInputs(from: entry.mediaItems)
@@ -823,9 +815,9 @@ extension PostComposerViewModel {
 
             entryInputs.append(ThreadEntryPreparationInput(
                 index: idx,
-                text: postTexts[idx],
+          text: postTexts[idx],
                 manualFacets: entryManualFacets,
-                bluemoji: entry.bluemoji,
+          bluemoji: entry.bluemoji,
                 embedKind: embedKind
             ))
         }
@@ -855,7 +847,7 @@ extension PostComposerViewModel {
                     try await self.requireGeneralContentAccess()
                     async let facetsTask = self.processFacets(
                         for: input.text,
-                        manualLinkFacets: input.manualFacets, bluemoji: input.bluemoji
+              manualLinkFacets: input.manualFacets, bluemoji: input.bluemoji
                     )
                     // Await the throwing embed step first so an upload failure cancels facet work immediately.
                     let embed = try await self.prepareNonVideoThreadEmbed(for: input.embedKind)
@@ -962,7 +954,7 @@ extension PostComposerViewModel {
         enum EmbedKind: Sendable {
             case none
             case quoteOnly(ComAtprotoRepoStrongRef)
-            case sticker(ATProtocolUnknown)
+      case sticker(ATProtocolUnknown)
             case gif(TenorGif, quoteRef: ComAtprotoRepoStrongRef?)
             case images([PreparedImageUploadInput], quoteRef: ComAtprotoRepoStrongRef?)
             case external(URLCardResponse)
@@ -972,7 +964,7 @@ extension PostComposerViewModel {
         let index: Int
         let text: String
         let manualFacets: [AppBskyRichtextFacet]
-        let bluemoji: BluemojiComposition
+    let bluemoji: BluemojiComposition
         let embedKind: EmbedKind
     }
 
@@ -980,39 +972,45 @@ extension PostComposerViewModel {
         try appState.ageAccess.require(.generalContent)
     }
 
-    private func prepareNonVideoThreadEmbed(
-        for kind: ThreadEntryPreparationInput.EmbedKind
-    ) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-        try appState.ageAccess.require(.generalContent)
-        switch kind {
-        case .none, .videoDeferred:
-            return nil
-        case .sticker(let sticker):
-            return .unexpected(sticker)
-        case .quoteOnly(let strongRef):
-            return .appBskyEmbedRecord(AppBskyEmbedRecord(record: strongRef))
-        case .gif(let gif, let quoteRef):
-            guard let gifEmbed = try await createGifEmbed(gif) else { return nil }
-            if let quoteRef, case .appBskyEmbedExternal(let external) = gifEmbed {
-                let record = AppBskyEmbedRecord(record: quoteRef)
-                let media = AppBskyEmbedRecordWithMedia.AppBskyEmbedRecordWithMediaMediaUnion.appBskyEmbedExternal(external)
-                return .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
-            }
-            return quoteRef == nil ? gifEmbed : nil
-        case .images(let inputs, let quoteRef):
-            guard let imagesEmbed = try await uploadPublicImagesEmbed(from: inputs) else { return nil }
-            if let quoteRef {
-                guard let media = Self.recordWithMediaUnion(from: imagesEmbed) else { return nil }
-                let record = AppBskyEmbedRecord(record: quoteRef)
-                return .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
-            }
-            return imagesEmbed
-        case .external(let urlCard):
-            return await createExternalEmbedWithThumbnail(urlCard)
-        }
+  private func prepareNonVideoThreadEmbed(
+    for kind: ThreadEntryPreparationInput.EmbedKind
+  ) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+    try appState.ageAccess.require(.generalContent)
+    switch kind {
+    case .none, .videoDeferred:
+      return nil
+    case .sticker(let sticker):
+      return .unexpected(sticker)
+    case .quoteOnly(let strongRef):
+      return .appBskyEmbedRecord(AppBskyEmbedRecord(record: strongRef))
+    case .gif(let gif, let quoteRef):
+      return try await prepareThreadGIF(gif, quoteRef: quoteRef)
+    case .images(let inputs, let quoteRef):
+      guard let imagesEmbed = try await uploadPublicImagesEmbed(from: inputs) else { return nil }
+      if let quoteRef {
+        guard let media = Self.recordWithMediaUnion(from: imagesEmbed) else { return nil }
+        let record = AppBskyEmbedRecord(record: quoteRef)
+        return .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
+      }
+      return imagesEmbed
+    case .external(let urlCard):
+      return await createExternalEmbedWithThumbnail(urlCard)
     }
+  }
 
-    func createVideoEmbedForEntry(_ entry: ThreadEntry) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+  private func prepareThreadGIF(
+    _ gif: TenorGif, quoteRef: ComAtprotoRepoStrongRef?
+  ) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+    guard let gifEmbed = try await createGifEmbed(gif) else { return nil }
+    if let quoteRef, case .appBskyEmbedExternal(let external) = gifEmbed {
+      let record = AppBskyEmbedRecord(record: quoteRef)
+      let media = AppBskyEmbedRecordWithMedia.AppBskyEmbedRecordWithMediaMediaUnion.appBskyEmbedExternal(external)
+      return .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
+    }
+    return quoteRef == nil ? gifEmbed : nil
+  }
+
+  func createVideoEmbedForEntry(_ entry: ThreadEntry) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
         guard let item = entry.videoItem else { return nil }
         return try await createVideoEmbed(for: item, entryID: entry.id)
     }
@@ -1036,9 +1034,7 @@ extension PostComposerViewModel {
 
     @discardableResult
     func createPost(recordKey: String? = nil, playFeedback: Bool = true) async throws -> Bool {
-    guard poll == nil else { throw CatbirdPollDraft.PublicationError.draftOnly }
-    if let issue = topicIssue { throw issue }
-    if let issue = bluemojiIssue { throw issue }
+    try validatePublication()
         try appState.ageAccess.require(.generalContent)
         guard !isSubmissionActive else { throw editingOwnershipError() }
         let submissionSnapshot = captureEditingSnapshot()
@@ -1101,8 +1097,8 @@ extension PostComposerViewModel {
                 logger.debug("Encrypting \(self.mediaItems.count) images for an encrypted Circle")
                 encryptedMedia = try await createEncryptedCircleImages()
             }
-        } else if let sticker = bluemoji.sticker?.stickerEmbed {
-            embed = .unexpected(sticker)
+    } else if let sticker = bluemoji.sticker?.stickerEmbed {
+      embed = .unexpected(sticker)
         } else if let strongRef = postingQuoteReference() {
             // Check if we have both a quoted post AND media - this requires recordWithMedia
             let record = AppBskyEmbedRecord(record: strongRef)
@@ -1163,7 +1159,7 @@ extension PostComposerViewModel {
             // Failures propagate so the composer stays open with the draft intact.
             try appState.ageAccess.require(.generalContent)
             try await postManager.createPost(
-                bluemoji.publishedText(postText),
+        bluemoji.publishedText(postText),
                 languages: selectedLanguages,
                 metadata: [:],
                 hashtags: outlineTags,
@@ -1325,7 +1321,7 @@ extension PostComposerViewModel {
         threadEntries[currentThreadIndex].selectedLanguages = selectedLanguages
         threadEntries[currentThreadIndex].outlineTags = outlineTags
         threadEntries[currentThreadIndex].linkFacets = activeLinkFacets
-        threadEntries[currentThreadIndex].bluemoji = bluemoji
+    threadEntries[currentThreadIndex].bluemoji = bluemoji
         threadEntries[currentThreadIndex].quotedPost = quotedPost
     }
 
@@ -1353,7 +1349,7 @@ extension PostComposerViewModel {
         outlineTags = entry.outlineTags.isEmpty ? entry.hashtags : entry.outlineTags
         selectedLanguages = entry.selectedLanguages
         activeLinkFacets = entry.linkFacets
-        bluemoji = entry.bluemoji
+    bluemoji = entry.bluemoji
         quotedPost = entry.quotedPost
 
         // Sync attributed text with proper font and inline link attributes
@@ -1703,14 +1699,14 @@ extension PostComposerViewModel {
     // MARK: - Facet Processing
 
     private func processFacets() async -> [AppBskyRichtextFacet] {
-        await processFacets(for: bluemoji.publishedText(postText), manualLinkFacets: manualLinkFacets, bluemoji: bluemoji)
+    await processFacets(for: bluemoji.publishedText(postText), manualLinkFacets: manualLinkFacets, bluemoji: bluemoji)
     }
 
     /// Builds the facets for `text` without touching the live editor state.
     private func processFacets(
-        for text: String,
-        manualLinkFacets linkFacets: [AppBskyRichtextFacet],
-        bluemoji: BluemojiComposition
+    for text: String,
+    manualLinkFacets linkFacets: [AppBskyRichtextFacet],
+    bluemoji: BluemojiComposition
     ) async -> [AppBskyRichtextFacet] {
         // Use the same PostParser logic that's used for real-time parsing to ensure consistency
         logger.debug("PostComposer: processFacets called with text length=\(text.count)")
@@ -1750,9 +1746,9 @@ extension PostComposerViewModel {
         }
 
         logger.debug("PostComposer: Final facets count: \(enhancedFacets.count)")
-        let inline = bluemoji.facets(in: text, excluding: enhancedFacets)
-        if inline.isEmpty { return enhancedFacets }
-        return (enhancedFacets + inline).sorted { $0.index.byteStart < $1.index.byteStart }
+    let inline = bluemoji.facets(in: text, excluding: enhancedFacets)
+    if inline.isEmpty { return enhancedFacets }
+    return (enhancedFacets + inline).sorted { $0.index.byteStart < $1.index.byteStart }
     }
 
     /// Extract mention handles from text that aren't in resolvedProfiles

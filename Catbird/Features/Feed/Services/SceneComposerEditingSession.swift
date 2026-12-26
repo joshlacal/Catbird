@@ -860,7 +860,8 @@ extension PostComposerDraft {
     return threadEntries.contains { entry in
       if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
       if !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil { return true }
-      if entry.bluemoji?.isEmpty == false || entry.topic != nil || entry.quotedPostURI != nil || !entry.hashtags.isEmpty { return true }
+      if entry.bluemoji?.isEmpty == false || entry.topic != nil { return true }
+      if entry.quotedPostURI != nil || !entry.hashtags.isEmpty { return true }
       return entry.selectedEmbedURL != nil || !entry.urlsKeptForEmbed.isEmpty
     }
   }

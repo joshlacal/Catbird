@@ -1113,9 +1113,10 @@ struct MLSImageAttachmentPipelineTests {
     let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
     var rgba = [UInt8](repeating: 0, count: 8)
     try rgba.withUnsafeMutableBytes { pixels in
-      let mask = try #require(CGContext(
-        data: pixels.baseAddress, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 8,
-        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      let mask = try #require(
+        CGContext(
+          data: pixels.baseAddress, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 8,
+          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
       mask.draw(image, in: CGRect(x: 0, y: 0, width: 2, height: 1))
     }
     #expect(rgba[3] == 0)

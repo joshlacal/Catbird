@@ -58,7 +58,7 @@ extension PostComposerViewModel {
         self.cursorPosition = cursorPosition
         
         // Only update if text actually changed to avoid infinite loops
-        if newText != postText && !isUpdatingText {
+    if !isUpdatingText && !newText.utf8.elementsEqual(postText.utf8) {
             logger.trace("PostComposerTextProcessing: Text changed, updating - old length: \(self.postText.count), new length: \(newText.count)")
             isUpdatingText = true
             
@@ -85,7 +85,7 @@ extension PostComposerViewModel {
         let newText = String(attributedString.characters)
         
         // Only update if text actually changed to avoid infinite loops
-        if newText != postText && !isUpdatingText {
+    if !isUpdatingText && !newText.utf8.elementsEqual(postText.utf8) {
             isUpdatingText = true
             
             postText = newText
@@ -346,10 +346,10 @@ extension PostComposerViewModel {
         // Debounced URL embed selection to prevent premature link card generation
         // Cancel any pending URL selection task
         urlEmbedSelectionTask?.cancel()
-        urlCardDebounceTask?.cancel()
-        // A sticker owns this post's one embed. Leave pasted URLs as rich text.
-        guard !isEditingPollPost, bluemoji.sticker == nil else { return }
-        let entryID = currentThreadEntry.id
+    urlCardDebounceTask?.cancel()
+    // A sticker owns this post's one embed. Leave pasted URLs as rich text.
+    guard !isEditingPollPost, bluemoji.sticker == nil else { return }
+    let entryID = currentThreadEntry.id
         
         let firstEligibleURL = Self.firstEligibleEmbedURL(from: urls)
 
@@ -362,8 +362,8 @@ extension PostComposerViewModel {
                 
                 // Check if task was cancelled or URL is no longer valid
                 guard !Task.isCancelled, 
-                      !isEditingPollPost, bluemoji.sticker == nil, currentThreadEntry.id == entryID,
-                      detectedURLs.contains(firstURL),
+          !isEditingPollPost, bluemoji.sticker == nil, currentThreadEntry.id == entryID,
+          detectedURLs.contains(firstURL),
                       Self.isEligibleForURLCard(firstURL),
                       selectedEmbedURL == nil else {
                     return
@@ -396,22 +396,27 @@ extension PostComposerViewModel {
         // Cards are only removed explicitly via removeURLCard() method
         logger.debug("RT: Maintaining \(self.urlCards.count) existing URL cards (sticky behavior)")
 
+    scheduleURLPreview(for: firstEligibleURL, entryID: entryID)
+  }
+
+  private func scheduleURLPreview(for firstEligibleURL: String?, entryID: UUID) {
         // Only load card for the first eligible detected URL (which will be the embed)
         // This prevents multiple cards from being loaded and displayed
         if let firstURL = firstEligibleURL, urlCards[firstURL] == nil {
             // Check if this is a bsky.app post URL — convert to quote post instead of link card
             if quotedPost == nil, let postInfo = parseBskyAppPostURL(firstURL) {
                 Task {
-                    guard currentThreadEntry.id == entryID, bluemoji.sticker == nil else { return }
+          guard currentThreadEntry.id == entryID, bluemoji.sticker == nil else { return }
                     await convertBskyPostURLToQuote(urlString: firstURL, handle: postInfo.handle, rkey: postInfo.rkey)
                 }
             } else {
                 // Load the card 500 ms after the URL stops changing.
                 urlCardDebounceTask = Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(500))
-                    guard let self, !Task.isCancelled, self.currentThreadEntry.id == entryID,
-                          self.bluemoji.sticker == nil else { return }
-                    self.startURLCardLoad(for: firstURL)
+          guard let self, !Task.isCancelled, self.currentThreadEntry.id == entryID,
+            self.bluemoji.sticker == nil
+          else { return }
+          self.startURLCardLoad(for: firstURL)
                 }
             }
         }
@@ -435,14 +440,14 @@ extension PostComposerViewModel {
     /// Fetch a bsky.app post URL and set it as a quote post
     @MainActor
     private func convertBskyPostURLToQuote(urlString: String, handle: String, rkey: String) async {
-        guard let client = appState.atProtoClient, bluemoji.sticker == nil else { return }
-        let entryID = currentThreadEntry.id
-        func canUpdate() -> Bool {
-            !Task.isCancelled && !isEditingPollPost && currentThreadEntry.id == entryID
-              && bluemoji.sticker == nil && detectedURLs.contains(urlString)
-        }
+    guard let client = appState.atProtoClient, bluemoji.sticker == nil else { return }
+    let entryID = currentThreadEntry.id
+    func canUpdate() -> Bool {
+      !Task.isCancelled && !isEditingPollPost && currentThreadEntry.id == entryID
+        && bluemoji.sticker == nil && detectedURLs.contains(urlString)
+    }
 
-        do {
+    do {
             // Resolve handle to DID if needed
             let did: String
             if handle.hasPrefix("did:") {
@@ -455,7 +460,7 @@ extension PostComposerViewModel {
             let params = AppBskyFeedGetPosts.Parameters(uris: [atURI])
             let (responseCode, response) = try await client.app.bsky.feed.getPosts(input: params)
             
-            guard canUpdate() else { return }
+      guard canUpdate() else { return }
             guard responseCode >= 200 && responseCode < 300,
                   let posts = response?.posts,
                   let post = posts.first else {
@@ -480,8 +485,8 @@ extension PostComposerViewModel {
             logger.info("RT: Converted bsky.app post URL to quote post: @\(post.author.handle)")
         } catch {
             logger.error("RT: Failed to resolve bsky.app post URL to quote: \(error)")
-            // Fall back to URL card only for the post that initiated the lookup.
-            guard canUpdate() else { return }
+      // Fall back to URL card only for the post that initiated the lookup.
+      guard canUpdate() else { return }
             await loadURLCard(for: urlString)
         }
     }
@@ -501,8 +506,8 @@ extension PostComposerViewModel {
     
     @MainActor
     func loadURLCard(for urlString: String) async {
-        guard !isEditingPollPost, bluemoji.sticker == nil else { return }
-        let entryID = currentThreadEntry.id
+    guard !isEditingPollPost, bluemoji.sticker == nil else { return }
+    let entryID = currentThreadEntry.id
         guard Self.isEligibleForURLCard(urlString),
               URL(string: urlString) != nil,
               appState.atProtoClient != nil else { return }
@@ -513,7 +518,7 @@ extension PostComposerViewModel {
     do {
             var cardResponse = try await URLCardService.fetchURLCard(for: urlString)
             cardResponse.sourceURL = urlString
-            guard !isEditingPollPost, bluemoji.sticker == nil, currentThreadEntry.id == entryID else { return }
+      guard !isEditingPollPost, bluemoji.sticker == nil, currentThreadEntry.id == entryID else { return }
             urlCards[urlString] = cardResponse
             // Start the thumbnail upload now if this card is already the embed (P176).
             preUploadThumbnails()

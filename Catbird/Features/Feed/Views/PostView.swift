@@ -1267,7 +1267,8 @@ private struct PostModeratedBody: View {
     } else if let embed = displayed.value.embed {
       PostEmbed(
         embed: embed, mediaModeration: moderation.media, path: $path,
-        visibilityContext: visibilityContext, authorDID: displayed.value.author.did)
+        visibilityContext: visibilityContext, authorDID: displayed.value.author.did
+      )
       .environment(\.postID, postID)
       .environment(\.videoAutoplayPostDate, record.value.createdAt.date)
       .padding(.trailing, PostView.baseUnit * 2)
