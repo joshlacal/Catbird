@@ -12,6 +12,7 @@ struct CatbirdBadge: View {
   private let text: Text?
   private let systemImage: String?
   private let accessibilityText: Text?
+  private let wraps: Bool
   var tone: CatbirdTone
 
   @Environment(\.catbirdTheme) private var theme
@@ -19,14 +20,18 @@ struct CatbirdBadge: View {
 
   private var increased: Bool { theme.isHighContrast || contrast == .increased }
 
-  init(_ text: LocalizedStringKey, systemImage: String? = nil, tone: CatbirdTone = .neutral) {
-    self.init(Text(text), systemImage: systemImage, tone: tone)
+  /// - Parameter wraps: For words that can be too long for one line at the largest text sizes.
+  init(
+    _ text: LocalizedStringKey, systemImage: String? = nil, tone: CatbirdTone = .neutral, wraps: Bool = false
+  ) {
+    self.init(Text(text), systemImage: systemImage, tone: tone, wraps: wraps)
   }
 
-  init(_ text: Text, systemImage: String? = nil, tone: CatbirdTone = .neutral) {
+  init(_ text: Text, systemImage: String? = nil, tone: CatbirdTone = .neutral, wraps: Bool = false) {
     self.text = text
     self.systemImage = systemImage
     self.accessibilityText = nil
+    self.wraps = wraps
     self.tone = tone
   }
 
@@ -37,6 +42,7 @@ struct CatbirdBadge: View {
     self.text = nil
     self.systemImage = systemImage
     self.accessibilityText = Text(accessibilityLabel)
+    self.wraps = false
     self.tone = tone
   }
 
@@ -49,6 +55,25 @@ struct CatbirdBadge: View {
     }
   }
 
+  /// The round ends of a capsule would cut into words on several lines. On one line both look the same.
+  @ViewBuilder private func plate(_ color: Color) -> some View {
+    if wraps {
+      plate(color, in: Radius.lg.shape)
+    } else {
+      plate(color, in: Radius.capsule)
+    }
+  }
+
+  private func plate(_ color: Color, in shape: some InsettableShape) -> some View {
+    shape
+      .fill(color.opacity(increased ? 0.22 : 0.14))
+      .overlay {
+        if increased {
+          shape.strokeBorder(color.opacity(0.4), lineWidth: 1)
+        }
+      }
+  }
+
   var body: some View {
     let toneColor = tone.color(in: theme)
     HStack(spacing: Space.xs) {
@@ -59,23 +84,15 @@ struct CatbirdBadge: View {
       }
       if let text {
         text
-          .lineLimit(1)
+          .lineLimit(wraps ? nil : 1)
+          .fixedSize(horizontal: false, vertical: wraps)
           .foregroundStyle(wordColor)
       }
     }
     .appFont(AppTextRole.caption2.weight(.semibold))
     .padding(.horizontal, Space.sm)
     .padding(.vertical, Space.xs)
-    .background(
-      Capsule(style: .continuous)
-        .fill(toneColor.opacity(increased ? 0.22 : 0.14))
-    )
-    .overlay {
-      if increased {
-        Capsule(style: .continuous)
-          .strokeBorder(toneColor.opacity(0.4), lineWidth: 1)
-      }
-    }
+    .background { plate(toneColor) }
     .modifier(BadgeAccessibility(label: accessibilityText))
   }
 }

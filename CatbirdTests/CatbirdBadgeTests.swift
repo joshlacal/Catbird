@@ -26,6 +26,29 @@
       #expect(contrast >= needed)
     }
 
+    private let longWords = Text(verbatim: "Requires admin approval")
+
+    @Test("A badge that may wrap keeps all its words in a narrow place")
+    func wrapping() {
+      let badge = CatbirdBadge(longWords, systemImage: "person.badge.shield.checkmark", tone: .warning, wraps: true)
+      let usual = size(of: badge)
+      let narrow = size(of: badge, in: usual.width * 0.7)
+
+      #expect(narrow.width <= usual.width * 0.7)
+      #expect(narrow.height > usual.height * 1.4, "\(usual) \(narrow)")
+    }
+
+    @Test("Other badges stay on one line")
+    func singleLine() {
+      let badge = CatbirdBadge(longWords, tone: .warning)
+      let usual = size(of: badge)
+      #expect(size(of: badge, in: usual.width * 0.7).height == usual.height)
+    }
+
+    private func size(of badge: CatbirdBadge, in width: CGFloat = 1_000) -> CGSize {
+      UIHostingController(rootView: badge).sizeThatFits(in: CGSize(width: width, height: 1_000))
+    }
+
     private static func srgb(_ color: RenderedPixels.Color) -> CatbirdSRGBColor {
       CatbirdSRGBColor(
         red: Double(color.red) / 255, green: Double(color.green) / 255, blue: Double(color.blue) / 255)
