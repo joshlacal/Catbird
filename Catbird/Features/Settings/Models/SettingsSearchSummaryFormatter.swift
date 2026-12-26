@@ -128,7 +128,8 @@ enum SettingsSearchSummaryFormatter {
 
 extension SettingsCatalog {
   static func search(_ query: String) -> [SettingsSearchEntry] {
-    let terms = query
+    let terms =
+      query
       .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
       .split(whereSeparator: \.isWhitespace)
     guard !terms.isEmpty else { return [] }

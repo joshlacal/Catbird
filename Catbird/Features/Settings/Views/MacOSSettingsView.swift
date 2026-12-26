@@ -79,15 +79,15 @@ enum MacOSSettingsPane: Hashable, Sendable {
     }
   }
 
-  /// Filters `SettingsCatalog.search` for macOS, omitting iOS-only App Icon entries.
-  static func filteredSearchResults(
-    for query: String,
-    supportsBiometrics: Bool = false
-  ) -> [SettingsSearchEntry] {
-    SettingsCatalog.search(query).filter { entry in
-      entry.target.screen != .appIcon
+    /// Filters `SettingsCatalog.search` for macOS, omitting iOS-only App Icon entries.
+    static func filteredSearchResults(
+      for query: String,
+      supportsBiometrics: Bool = false
+    ) -> [SettingsSearchEntry] {
+      SettingsCatalog.search(query).filter { entry in
+        entry.target.screen != .appIcon
+      }
     }
-  }
 
   static func symbol(for screen: SettingsScreenID) -> String {
     if screen == .messages { return "bubble.left.and.bubble.right" }
@@ -365,7 +365,7 @@ struct MacOSSettingsView: View {
 
   @ViewBuilder
   private var searchResultsSection: some View {
-    let results = MacOSSettingsPane.filteredSearchResults(for: trimmedSearch)
+      let results = MacOSSettingsPane.filteredSearchResults(for: trimmedSearch)
     Section("Search Results") {
       if results.isEmpty {
         Text("No settings found. Try autoplay, muted words, or text size.")
@@ -391,14 +391,14 @@ struct MacOSSettingsView: View {
                   .appFont(AppTextRole.subheadline.weight(.medium))
                   .foregroundStyle(theme.text(.primary))
                   .lineLimit(1)
-                Text(
-                  SettingsSearchSummaryFormatter.summary(
-                    for: entry,
-                    appState: appState,
-                    appLockEnabled: appStateManager.appLock.isEnabled,
-                    appLockTimeout: appStateManager.appLock.timeout
+                  Text(
+                    SettingsSearchSummaryFormatter.summary(
+                      for: entry,
+                      appState: appState,
+                      appLockEnabled: appStateManager.appLock.isEnabled,
+                      appLockTimeout: appStateManager.appLock.timeout
+                    )
                   )
-                )
                   .appFont(AppTextRole.caption)
                   .foregroundStyle(theme.text(.secondary))
                   .lineLimit(2)
