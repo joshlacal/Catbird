@@ -78,6 +78,8 @@ struct AudioVisualizerFrameTests {
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
       )
     )
+    context.translateBy(x: 0, y: size.height)
+    context.scaleBy(x: 1, y: -1)
     AudioVisualizerService().renderStudioFrameContent(
       context: context,
       spec: AudioVisualizerFrameSpec(
