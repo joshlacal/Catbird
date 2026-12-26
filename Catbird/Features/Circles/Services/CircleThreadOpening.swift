@@ -75,16 +75,17 @@ enum CircleThreadOpening {
   ) -> AppBskyUnspeccedGetPostThreadV2.ThreadItemValueUnion {
     switch result {
     case .post(let feedViewPost, _)?:
-      return .appBskyUnspeccedDefsThreadItemPost(AppBskyUnspeccedDefs.ThreadItemPost(
-        post: feedViewPost.post,
-        moreParents: node.moreParents,
-        moreReplies: node.moreReplies,
-        opThread: node.opThread,
-        opThreadPostIndex: node.opThreadPostIndex,
-        opThreadPostCount: node.opThreadPostCount,
-        hiddenByThreadgate: node.hiddenByThreadgate,
-        mutedByViewer: node.mutedByViewer
-      ))
+      return .appBskyUnspeccedDefsThreadItemPost(
+        AppBskyUnspeccedDefs.ThreadItemPost(
+          post: feedViewPost.post,
+          moreParents: node.moreParents,
+          moreReplies: node.moreReplies,
+          opThread: node.opThread,
+          opThreadPostIndex: node.opThreadPostIndex,
+          opThreadPostCount: node.opThreadPostCount,
+          hiddenByThreadgate: node.hiddenByThreadgate,
+          mutedByViewer: node.mutedByViewer
+        ))
     case .pendingKey?:
       return placeholderValue(CircleThreadPlaceholder(state: .waitingForKey, ownerHandle: ownerHandle))
     case .postedBeforeJoined?:
