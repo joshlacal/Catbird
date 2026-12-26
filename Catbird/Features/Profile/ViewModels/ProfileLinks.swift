@@ -96,9 +96,9 @@ enum ProfileLinkPolicy {
     var result = [Visible]()
     for link in links {
       guard ownedKey(link.uri, by: owner) != nil, let url = destination(link.url.uriString()) else { continue }
-      var decision = ModerationDecision(did: owner)
+      var decision = ModerationDecision(did: try? DID(didString: owner))
       for label in link.labels ?? [] {
-        decision.addLabel(label, target: .content, options: options)
+        decision.addLabel(.content, label, options: options)
       }
       let list = decision.ui(.contentList)
       let media = decision.ui(.contentMedia)

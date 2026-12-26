@@ -1,4 +1,5 @@
 import Foundation
+import Petrel
 import Testing
 
 @testable import Catbird
@@ -139,17 +140,16 @@ struct ModerationImperativeLabelTests {
     try ModerationScenarioRunner.check(scenario)
   }
 
-  @Test("A nil or empty user DID counts as logged out; any other DID counts as signed in")
+  @Test("A nil user DID counts as logged out; any other DID counts as signed in")
   func missingUserDIDIsLoggedOut() throws {
     let author = try ModerationFixtures.profile("alice", labels: [try ModerationFixtures.accountLabel("!no-unauthenticated", name: "alice")])
-    let prefs = ModerationPrefs(adultContentEnabled: false, labels: [:], labelers: [LabelerModerationPrefs(did: ModerationFixtures.labelerDID)])
-    for userDID in [nil, ""] as [String?] {
-      let options = ModerationOptions(userDID: userDID, prefs: prefs)
-      #expect(!options.isAuthenticated)
-      #expect(ModerationSubjects.decideProfileSubject(author, options: options).ui(.profileList).filter)
-    }
+    let prefs = ModerationPrefs(adultContentEnabled: false, labels: [:], labelers: [ModerationPrefsLabeler(did: try DID(didString: ModerationFixtures.labelerDID))])
+    let loggedOut = ModerationOptions(userDid: nil, prefs: prefs)
+    #expect(loggedOut.userDid == nil)
+    #expect(Moderation.moderateProfile(author, options: loggedOut).ui(.profileList).filter)
+
     let signedIn = ModerationFixtures.options()
-    #expect(signedIn.isAuthenticated)
-    #expect(!ModerationSubjects.decideProfileSubject(author, options: signedIn).ui(.profileList).filter)
+    #expect(signedIn.userDid != nil)
+    #expect(!Moderation.moderateProfile(author, options: signedIn).ui(.profileList).filter)
   }
 }

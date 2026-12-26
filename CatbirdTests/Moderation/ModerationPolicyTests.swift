@@ -72,9 +72,9 @@ struct ModerationPolicyTests {
     #expect(!closed.adultContentEnabled)
     #expect(!closed.isConfirmed)
     #expect(closed.prefs.labels == ModerationPrefs.builtinDefaultLabels)
-    #expect(closed.prefs.labelers.map(\.did) == [bluesky])
+    #expect(closed.prefs.labelers.map { $0.did.didString() } == [bluesky])
     #expect(closed.labelDefinitions.isEmpty)
-    #expect(!closed.options().isAuthenticated)
+    #expect(closed.options().userDid == nil)
   }
 
   @Test("Fail-closed still honors Bluesky system labels and treats the viewer as logged out")
@@ -102,10 +102,12 @@ struct ModerationPolicyTests {
         bluesky: [definition("bsky-custom")],
         "did:plc:nobody": [definition("ghost")],
       ])
-    #expect(Set(result.labelDefinitions.keys) == [labelerA, bluesky])
-    #expect(result.labelDefinitions[labelerA]?.map(\.identifier) == ["spoiler"])
-    #expect(result.labelDefinitions[labelerA]?.first?.definedBy == labelerA)
-    #expect(result.labelDefinitions[bluesky]?.map(\.identifier) == ["bsky-custom"])
+    #expect(Set(result.labelDefinitions.keys.map { $0.didString() }) == [labelerA, bluesky])
+    let didA = try! DID(didString: labelerA)
+    let didBluesky = try! DID(didString: bluesky)
+    #expect(result.labelDefinitions[didA]?.map(\.identifier) == ["spoiler"])
+    #expect(result.labelDefinitions[didA]?.first?.definedBy == didA)
+    #expect(result.labelDefinitions[didBluesky]?.map(\.identifier) == ["bsky-custom"])
   }
 
   @Test("A labeler whose only definitions are rejected has no entry")
@@ -124,7 +126,7 @@ struct ModerationPolicyTests {
 
     #expect(result.definition(for: builtin)?.identifier == "porn")
     #expect(result.definition(for: builtin)?.definedBy == nil)
-    #expect(result.definition(for: custom)?.definedBy == labelerA)
+    #expect(result.definition(for: custom)?.definedBy?.didString() == labelerA)
     #expect(result.definition(for: wrongIssuer) == nil)
     #expect(result.definition(for: unknown) == nil)
   }
@@ -146,11 +148,11 @@ struct ModerationPolicyTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let result = policy(labelers: [labelerA], definitions: [labelerA: [definition("spoiler")]])
     let options = result.options(now: now)
-    #expect(options.userDID == ModerationFixtures.selfDID)
+    #expect(options.userDid?.didString() == ModerationFixtures.selfDID)
     #expect(options.prefs == result.prefs)
-    #expect(options.labelDefinitions == result.labelDefinitions)
+    #expect(options.labelDefs == result.labelDefinitions)
     #expect(options.now == now)
-    #expect(options.isAuthenticated)
+    #expect(options.userDid != nil)
   }
 
   @Test("Policies compare by value")

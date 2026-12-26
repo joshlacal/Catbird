@@ -192,7 +192,7 @@ actor ContentFilterService {
       return false
     }
 
-    if settings.compiledMutedWords.matches(feedPost: post) {
+    if settings.matchesMutedWords(feedPost: post) {
       return false
     }
 
@@ -370,7 +370,7 @@ actor ContentFilterService {
     if appliesFeedFilters && settings.hideReplyGatedPosts && !isOwnPost && post.viewer?.replyDisabled == true {
       return false
     }
-    if settings.compiledMutedWords.matches(post: post) {
+    if settings.matchesMutedWords(post: post) {
       return false
     }
 

@@ -7,10 +7,10 @@ import Testing
 @Suite("Moderation Performance Optimizations")
 struct ModerationPerformanceOptimizationTests {
 
-  // MARK: - Compiled Muted Word Matcher Equivalence
+  // MARK: - Petrel Muted Word Matching via Catbird MutedWord Conversion
 
-  @Test("Compiled muted words matcher is semantically equivalent to legacy matcher")
-  func compiledMutedWordMatcherEquivalence() {
+  @Test("Petrel muted words matcher handles content, tags, diacritics, CJK, exclude-following, expiry, and word boundaries")
+  func petrelMutedWordMatcherEquivalence() throws {
     let now = Date()
     let words = [
       MutedWord(id: "1", value: "spoiler", targets: ["content"], actorTarget: nil, expiresAt: nil),
@@ -22,69 +22,117 @@ struct ModerationPerformanceOptimizationTests {
       MutedWord(id: "7", value: "expired-word", targets: ["content"], actorTarget: nil, expiresAt: now.addingTimeInterval(-3600)),
       MutedWord(id: "8", value: "  trimmed-word  ", targets: ["content", "tag"], actorTarget: nil, expiresAt: nil),
     ]
-
-    let compiled = MutedWordMatcher.Compiled(words: words, now: now)
+    let petrelWords = words.toPetrelMutedWords()
+    let unfollowedActor = try ModerationFixtures.profile("alice")
+    let followedActor = AppBskyActorDefs.ProfileViewBasic(
+      did: try DID(didString: "did:web:followed.test"),
+      handle: try Handle(handleString: "followed.test"),
+      viewer: AppBskyActorDefs.ViewerState(following: try ATProtocolURI(uriString: "at://did:web:self.test/app.bsky.graph.follow/1"))
+    )
 
     struct TestCase {
       let text: String
       let tags: [String]
-      let altText: String
       let followed: Bool
       let expected: Bool
       let description: String
     }
     let cases: [TestCase] = [
-      TestCase(text: "Check out this spoiler alert", tags: [], altText: "", followed: false, expected: true, description: "Basic content match"),
-      TestCase(text: "Clean text", tags: ["crypto"], altText: "", followed: false, expected: true, description: "Tag match without hash in post"),
-      TestCase(text: "Clean text", tags: ["#CRYPTO"], altText: "", followed: false, expected: true, description: "Tag match with hash and uppercase"),
-      TestCase(text: "I went to a CAFE today", tags: [], altText: "", followed: false, expected: true, description: "Accent folding match"),
-      TestCase(text: "Spaziergang auf der STRASSE", tags: [], altText: "", followed: false, expected: true, description: "German eszett match"),
-      TestCase(text: "私は日本語を話します", tags: [], altText: "", followed: false, expected: true, description: "CJK match"),
-      TestCase(text: "Message from blocked-friend", tags: [], altText: "", followed: true, expected: false, description: "Exclude-following followed (ignored)"),
-      TestCase(text: "Message from blocked-friend", tags: [], altText: "", followed: false, expected: true, description: "Exclude-following unfollowed (matches)"),
-      TestCase(text: "This has expired-word in it", tags: [], altText: "", followed: false, expected: false, description: "Expired word (omitted)"),
-      TestCase(text: "Text mentions trimmed-word here", tags: [], altText: "", followed: false, expected: true, description: "Trimmed word content match"),
-      TestCase(text: "Clean text", tags: ["trimmed-word"], altText: "", followed: false, expected: true, description: "Trimmed word tag match"),
-      TestCase(text: "Clean text with image", tags: [], altText: "An image with spoiler description", followed: false, expected: true, description: "Alt text match"),
-      TestCase(text: "Completely unrelated post", tags: ["swift", "ios"], altText: "Photo of a sunset", followed: false, expected: false, description: "No match"),
+      TestCase(text: "Check out this spoiler alert", tags: [], followed: false, expected: true, description: "Basic content match"),
+      TestCase(text: "No false positive for spoilers in word boundary check", tags: [], followed: false, expected: false, description: "Word boundary prevents substring false positive"),
+      TestCase(text: "Clean text", tags: ["crypto"], followed: false, expected: true, description: "Tag match without hash in post"),
+      TestCase(text: "Clean text", tags: ["#CRYPTO"], followed: false, expected: true, description: "Tag match with hash and uppercase"),
+      TestCase(text: "I went to a CAFE today", tags: [], followed: false, expected: true, description: "Accent folding match"),
+      TestCase(text: "Spaziergang auf der STRASSE", tags: [], followed: false, expected: true, description: "German eszett match"),
+      TestCase(text: "私は日本語を話します", tags: [], followed: false, expected: true, description: "CJK match"),
+      TestCase(text: "Message from blocked-friend", tags: [], followed: true, expected: false, description: "Exclude-following followed (ignored)"),
+      TestCase(text: "Message from blocked-friend", tags: [], followed: false, expected: true, description: "Exclude-following unfollowed (matches)"),
+      TestCase(text: "This has expired-word in it", tags: [], followed: false, expected: false, description: "Expired word (omitted)"),
+      TestCase(text: "Text mentions trimmed-word here", tags: [], followed: false, expected: true, description: "Trimmed word content match"),
+      TestCase(text: "Clean text", tags: ["trimmed-word"], followed: false, expected: true, description: "Trimmed word tag match"),
+      TestCase(text: "Completely unrelated post", tags: ["swift", "ios"], followed: false, expected: false, description: "No match"),
     ]
 
     for tc in cases {
-      let compiledResult = compiled.matches(
-        text: tc.text, tags: tc.tags, altText: tc.altText, authorIsFollowed: tc.followed
+      let result = Moderation.hasMutedWord(
+        mutedWords: petrelWords,
+        text: tc.text,
+        tags: tc.tags,
+        actor: tc.followed ? followedActor : unfollowedActor,
+        now: now
       )
       #expect(
-        compiledResult == tc.expected,
-        "Mismatch for case '\(tc.description)': expected \(tc.expected), got \(compiledResult)"
+        result == tc.expected,
+        "Mismatch for case '\(tc.description)': expected \(tc.expected), got \(result)"
       )
     }
   }
 
-  @Test("Compiled muted words match inside emoji modifier sequences and Thai clusters")
-  func compiledMutedWordMatchesInsideGraphemeClusters() {
+  @Test("FeedTunerSettings matches muted words inside quoted posts and link cards")
+  func feedTunerMutedWordsCoversQuotedPostsAndLinkCards() throws {
     let words = [
-      MutedWord(id: "1", value: "👍", targets: ["content"], actorTarget: nil, expiresAt: nil),
-      MutedWord(id: "2", value: "❤", targets: ["content"], actorTarget: nil, expiresAt: nil),
-      MutedWord(id: "3", value: "ก", targets: ["content"], actorTarget: nil, expiresAt: nil),
+      MutedWord(id: "1", value: "spoiler", targets: ["content"], actorTarget: nil, expiresAt: nil),
+      MutedWord(id: "2", value: "badsite", targets: ["content"], actorTarget: nil, expiresAt: nil),
     ]
-    let compiled = MutedWordMatcher.Compiled(words: words)
+    var settings = FeedTunerSettings.default
+    settings.mutedWords = words
 
-    let matching = [
-      ("great 👍🏽 job", "skin-tone modifier"),
-      ("love ❤️ you", "VS16 presentation selector"),
-      ("ไปกินข้าว", "Thai consonant with combining vowel"),
-    ]
-    for (text, description) in matching {
-      #expect(
-        compiled.matches(text: text, tags: [], altText: "", authorIsFollowed: false),
-        "Expected a match for \(description)"
+    let author = try ModerationFixtures.profile("alice")
+    let quotedAuthor = try ModerationFixtures.profile("bob")
+
+    // 1. Quoted post containing a muted word
+    let quotedRecord = AppBskyEmbedRecord.ViewRecord(
+      uri: try ATProtocolURI(uriString: "at://did:web:bob.test/app.bsky.feed.post/quoted"),
+      cid: CIDString(CID.fromDAGCBOR(Data("quoted".utf8))),
+      author: quotedAuthor,
+      value: .record(AppBskyFeedPost(
+        text: "Huge spoiler ahead!",
+        entities: nil, facets: nil, reply: nil, embed: nil, langs: nil,
+        labels: nil, tags: nil, createdAt: ATProtocolDate(date: Date())
+      )),
+      indexedAt: ATProtocolDate(date: Date())
+    )
+    let quotingPost = try ModerationFixtures.post(author: author, quote: quotedRecord)
+    #expect(settings.matchesMutedWords(post: quotingPost), "Muted word inside quoted post must match")
+
+    // 2. External link card containing a muted word in title/description
+    let externalEmbed = AppBskyFeedDefs.PostViewEmbedUnion.appBskyEmbedExternalView(
+      AppBskyEmbedExternal.View(
+        external: AppBskyEmbedExternal.ViewExternal(
+          uri: URI(uriString: "https://example.com/article"),
+          title: "Breaking news from badsite today",
+          description: "Summary text"
+        )
       )
-      #expect(
-        compiled.matches(text: "clean", tags: [], altText: text, authorIsFollowed: false),
-        "Expected an alt-text match for \(description)"
-      )
-    }
-    #expect(!compiled.matches(text: "no emoji here", tags: [], altText: "", authorIsFollowed: false))
+    )
+    let linkCardPost = AppBskyFeedDefs.PostView(
+      uri: try ATProtocolURI(uriString: "at://did:web:alice.test/app.bsky.feed.post/link"),
+      cid: CIDString(CID.fromDAGCBOR(Data("link".utf8))),
+      author: author,
+      record: .record(AppBskyFeedPost(
+        text: "Check out this article",
+        entities: nil, facets: nil, reply: nil, embed: nil, langs: nil,
+        labels: nil, tags: nil, createdAt: ATProtocolDate(date: Date())
+      )),
+      embed: externalEmbed,
+      indexedAt: ATProtocolDate(date: Date())
+    )
+    #expect(settings.matchesMutedWords(post: linkCardPost), "Muted word inside link card must match")
+
+    // 3. Clean post with substring only (no word boundary match)
+    let cleanPost = AppBskyFeedDefs.PostView(
+      uri: try ATProtocolURI(uriString: "at://did:web:alice.test/app.bsky.feed.post/clean"),
+      cid: CIDString(CID.fromDAGCBOR(Data("clean".utf8))),
+      author: author,
+      record: .record(AppBskyFeedPost(
+        text: "Talking about spoilers without exact word",
+        entities: nil, facets: nil, reply: nil, embed: nil, langs: nil,
+        labels: nil, tags: nil, createdAt: ATProtocolDate(date: Date())
+      )),
+      embed: nil,
+      indexedAt: ATProtocolDate(date: Date())
+    )
+    #expect(!settings.matchesMutedWords(post: cleanPost), "Substring without word boundary must not match")
   }
 
   // MARK: - Language Filtering & Cache
@@ -270,7 +318,7 @@ struct ModerationPerformanceOptimizationTests {
     let post = try ModerationFixtures.post(author: author, labels: [label])
     let fp = ModerationDecisionCache.PostFingerprint(post: post)
 
-    let decision = ModerationDecision(did: "did:plc:test", isMe: false)
+    let decision = ModerationDecision(did: try DID(didString: "did:plc:test"), isMe: false)
 
     cache.setDecision(decision, uri: "uri1", cid: "cid1", generation: 1, fingerprint: fp)
     cache.setDecision(decision, uri: "uri2", cid: "cid2", generation: 1, fingerprint: fp)

@@ -1,3 +1,4 @@
+import Petrel
 import SwiftUI
 #if os(iOS)
 import QuartzCore
@@ -418,7 +419,7 @@ enum ModerationGateText {
     if ui.noOverride {
       return cause.isAdultContentDisabled ? adultContentOffExplanation : moderatorsExplanation
     }
-    return ModerationPresentation.description(for: cause.definition)
+    return ModerationPresentation.description(for: cause)
   }
 
   /// The short label a locked bar shows in place of Show: who locked it.

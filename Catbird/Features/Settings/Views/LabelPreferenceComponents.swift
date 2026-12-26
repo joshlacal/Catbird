@@ -1,3 +1,4 @@
+import Petrel
 import SwiftUI
 
 // MARK: - Label preference components

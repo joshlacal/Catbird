@@ -27,23 +27,26 @@ private enum Conformance {
     }
     return ModerationPrefs(
       adultContentEnabled: set.adultContentEnabled, labels: resolved(set.labels),
-      labelers: set.labelers.map { LabelerModerationPrefs(did: $0.did, labels: resolved($0.labels)) })
+      labelers: set.labelers.compactMap { labeler in
+        (try? DID(didString: labeler.did)).map { ModerationPrefsLabeler(did: $0, labels: resolved(labeler.labels)) }
+      })
   }
 
   /// The definitions a scenario lists, grouped by the labeler that published them,
   /// in list order, and interpreted by the Swift engine.
   static func labelDefinitions(
     _ scenario: GoldenScenario, golden: ModerationGolden.Loaded
-  ) throws -> [String: [ModerationLabelDefinition]] {
-    var raw: [String: [ComAtprotoLabelDefs.LabelValueDefinition]] = [:]
+  ) throws -> [DID: [InterpretedLabelValueDefinition]] {
+    var raw: [DID: [ComAtprotoLabelDefs.LabelValueDefinition]] = [:]
     for key in scenario.labelDefKeys {
       let definition = try #require(golden.definitions[key], "\(scenario.id): unknown definition \(key)")
-      raw[definition.definedBy, default: []].append(
+      let did = try DID(didString: definition.definedBy)
+      raw[did, default: []].append(
         try JSONDecoder().decode(ComAtprotoLabelDefs.LabelValueDefinition.self, from: definition.raw))
     }
-    var interpreted: [String: [ModerationLabelDefinition]] = [:]
+    var interpreted: [DID: [InterpretedLabelValueDefinition]] = [:]
     for (did, definitions) in raw {
-      interpreted[did] = ModerationLabelDefinition.interpretAll(definitions, definedBy: did)
+      interpreted[did] = InterpretedLabelValueDefinition.interpretAllValidated(definitions, definedBy: did)
     }
     return interpreted
   }
@@ -51,22 +54,27 @@ private enum Conformance {
   static func options(_ scenario: GoldenScenario, golden: ModerationGolden.Loaded) throws -> ModerationOptions {
     let set = try #require(golden.prefSets[scenario.prefsKey], "\(scenario.id): unknown prefs \(scenario.prefsKey)")
     return ModerationOptions(
-      userDID: scenario.userDid, prefs: prefs(set), labelDefinitions: try labelDefinitions(scenario, golden: golden),
+      userDid: scenario.userDid.flatMap { $0.isEmpty ? nil : (try? DID(didString: $0)) },
+      prefs: prefs(set),
+      labelDefs: try labelDefinitions(scenario, golden: golden),
       now: golden.now)
   }
 
   /// `moderatePost` for a post subject, `moderateProfile` for a profile subject.
   static func decision(_ scenario: GoldenScenario, options: ModerationOptions) throws -> ModerationDecision {
+    var decision: ModerationDecision
     switch scenario.kind {
     case "post":
       let post = try JSONDecoder().decode(AppBskyFeedDefs.PostView.self, from: scenario.subject)
-      return ModerationSubjects.decidePost(post, options: options)
+      decision = Moderation.moderatePost(post, options: options, now: options.now)
     case "profile":
       let profile = try JSONDecoder().decode(AppBskyActorDefs.ProfileViewDetailed.self, from: scenario.subject)
-      return ModerationSubjects.decideProfileSubject(profile, options: options)
+      decision = Moderation.moderateProfile(profile, options: options)
     default:
       throw GoldenFormatError("\(scenario.id): unknown subject kind \(scenario.kind)")
     }
+    decision.causes = decision.labelCauses
+    return decision
   }
 }
 
@@ -74,7 +82,10 @@ private enum Conformance {
 
 private extension ModerationCause {
   var contextKey: GoldenCauseKey {
-    GoldenCauseKey(val: label.val, src: labelerDID, target: target.rawValue, priority: priority)
+    guard let lc = labelCause else {
+      return GoldenCauseKey(val: type.rawValue, src: "", target: "", priority: priority)
+    }
+    return GoldenCauseKey(val: lc.label.val, src: lc.label.src.didString(), target: lc.target.rawValue, priority: priority)
   }
 }
 
@@ -95,16 +106,18 @@ private struct CauseSummary: Equatable, CustomStringConvertible {
   }
 
   init(_ cause: ModerationCause) {
-    val = cause.label.val
-    src = cause.labelerDID
-    target = cause.target.rawValue
-    setting = cause.setting.rawValue
+    let lc = cause.labelCause
+    val = lc?.label.val ?? ""
+    src = lc?.label.src.didString() ?? ""
+    target = lc?.target.rawValue ?? ""
+    setting = lc?.setting.rawValue ?? ""
     priority = cause.priority
     switch cause.source {
     case .user: source = "user"
     case .labeler: source = "labeler"
+    case .list: source = "list"
     }
-    noOverride = cause.noOverride
+    noOverride = lc?.noOverride ?? false
     downgraded = cause.downgraded
   }
 
@@ -157,36 +170,26 @@ private struct LabelContext {
 
 /// Compare an engine definition with the SDK's, field by field and behavior by behavior.
 private func expectDefinition(
-  _ actual: ModerationLabelDefinition, _ golden: GoldenInterpretedDefinition, _ name: String,
+  _ actual: InterpretedLabelValueDefinition, _ golden: GoldenInterpretedDefinition, _ name: String,
   sourceLocation: SourceLocation = #_sourceLocation
 ) {
   #expect(actual.identifier == golden.identifier, "\(name): identifier", sourceLocation: sourceLocation)
   #expect(actual.configurable == golden.configurable, "\(name): configurable", sourceLocation: sourceLocation)
   #expect(actual.defaultSetting.rawValue == golden.defaultSetting, "\(name): defaultSetting", sourceLocation: sourceLocation)
   #expect(Set(actual.flags.map(\.rawValue)) == golden.flags, "\(name): flags", sourceLocation: sourceLocation)
-  // The SDK passes a `blurs` / `severity` it does not recognize through unchanged; the engine's closed enums hold
-  // `none` for it. Its behaviors, compared below, are what decides, so the raw strings are compared only when
-  // the SDK's value is one of the recognized ones, and an unrecognized one must be held as `none`.
-  if LabelBlurs(rawValue: golden.blurs) != nil {
-    #expect(actual.blurs.rawValue == golden.blurs, "\(name): blurs", sourceLocation: sourceLocation)
-  } else {
-    #expect(actual.blurs == .none, "\(name): unrecognized blurs \(golden.blurs) is held as none", sourceLocation: sourceLocation)
-  }
-  if LabelSeverity(rawValue: golden.severity) != nil {
-    #expect(actual.severity.rawValue == golden.severity, "\(name): severity", sourceLocation: sourceLocation)
-  } else {
-    #expect(actual.severity == .none, "\(name): unrecognized severity \(golden.severity) is held as none", sourceLocation: sourceLocation)
-  }
-  #expect(actual.definedBy == golden.definedBy, "\(name): definedBy", sourceLocation: sourceLocation)
+  #expect(actual.blurs == golden.blurs, "\(name): blurs", sourceLocation: sourceLocation)
+  #expect(actual.severity == golden.severity, "\(name): severity", sourceLocation: sourceLocation)
+  #expect(actual.definedBy?.didString() == golden.definedBy, "\(name): definedBy", sourceLocation: sourceLocation)
   #expect(
-    actual.locales.map { GoldenLocale(lang: $0.lang, name: $0.name, description: $0.description) } == golden.locales,
+    actual.locales.map { GoldenLocale(lang: $0.lang.languageTag, name: $0.name, description: $0.description) } == golden.locales,
     "\(name): locales", sourceLocation: sourceLocation)
 
   for target in LabelTarget.allCases {
     let wanted = golden.behaviors[target.rawValue] ?? [:]
+    let actualBehavior = actual.behaviors[target]
     for context in ModerationContext.allCases {
       #expect(
-        actual.behaviors[target]?[context]?.rawValue == wanted[context.rawValue],
+        actualBehavior[context]?.rawValue == wanted[context.rawValue],
         "\(name): behaviors.\(target.rawValue).\(context.rawValue)", sourceLocation: sourceLocation)
     }
     #expect(
@@ -288,7 +291,8 @@ struct ModerationReferenceConformanceTests {
     let golden = try ModerationGolden.shared()
     let definition = try #require(golden.definitions[key])
     let raw = try JSONDecoder().decode(ComAtprotoLabelDefs.LabelValueDefinition.self, from: definition.raw)
-    let actual = ModerationLabelDefinition.interpret(raw, definedBy: definition.definedBy)
+    let did = try DID(didString: definition.definedBy)
+    let actual = InterpretedLabelValueDefinition.interpretAllValidated([raw], definedBy: did).first
 
     guard let wanted = definition.interpreted else {
       #expect(actual == nil, "\(key): the SDK drops this definition")
@@ -298,8 +302,8 @@ struct ModerationReferenceConformanceTests {
     // The only intentional differences: Catbird drops a definition of a reserved identifier (a builtin or a
     // "!" value) and one whose identifier is not ^[a-z-]+$. The SDK interprets both but can never look the
     // second up, and Catbird's lookup never reaches the first.
-    let reserved = ModerationLabelDefinition.isReservedIdentifier(definition.rawIdentifier)
-    let malformed = !ModerationLabelDefinition.isValidCustomIdentifier(definition.rawIdentifier)
+    let reserved = InterpretedLabelValueDefinition.isReservedIdentifier(definition.rawIdentifier)
+    let malformed = !InterpretedLabelValueDefinition.isValidCustomIdentifier(definition.rawIdentifier)
     if reserved || malformed {
       #expect(actual == nil, "\(key): Catbird does not represent \(definition.rawIdentifier)")
       return
@@ -314,9 +318,9 @@ struct ModerationReferenceConformanceTests {
   @Test("The builtin table equals the SDK's LABELS table, the deprecated alias included")
   func builtinTable() throws {
     let golden = try ModerationGolden.shared()
-    #expect(Set(ModerationLabelDefinition.builtins.keys) == Set(golden.builtinLabels.keys))
+    #expect(Set(KnownLabels.definitions.keys) == Set(golden.builtinLabels.keys))
     for (identifier, wanted) in golden.builtinLabels {
-      guard let actual = ModerationLabelDefinition.builtins[identifier] else {
+      guard let actual = KnownLabels.definitions[identifier] else {
         Issue.record("missing builtin \(identifier)")
         continue
       }
@@ -334,14 +338,16 @@ struct ModerationReferenceConformanceTests {
   func unrecognizedDefinitionValuesAreExercised() throws {
     let golden = try ModerationGolden.shared()
     let used = Set(golden.scenarios.flatMap(\.labelDefKeys)).compactMap { golden.definitions[$0]?.interpreted }
-    #expect(used.contains { LabelBlurs(rawValue: $0.blurs) == nil }, "a definition with an unrecognized blurs")
-    #expect(used.contains { LabelSeverity(rawValue: $0.severity) == nil }, "a definition with an unrecognized severity")
+    let recognizedBlurs: Set<String> = ["content", "media", "none"]
+    let recognizedSeverity: Set<String> = ["inform", "alert", "none"]
+    #expect(used.contains { !recognizedBlurs.contains($0.blurs) }, "a definition with an unrecognized blurs")
+    #expect(used.contains { !recognizedSeverity.contains($0.severity) }, "a definition with an unrecognized severity")
     // An unrecognized blurs has no behaviors in any target; an unrecognized severity never alerts or informs.
-    for definition in used where LabelBlurs(rawValue: definition.blurs) == nil {
+    for definition in used where !recognizedBlurs.contains(definition.blurs) {
       let behaviorCount = definition.behaviors.values.reduce(0) { $0 + $1.count }
       #expect(behaviorCount == 0, "\(definition.identifier): the SDK gives an unknown blurs no behavior")
     }
-    for definition in used where LabelSeverity(rawValue: definition.severity) == nil {
+    for definition in used where !recognizedSeverity.contains(definition.severity) {
       let actions = Set(definition.behaviors.values.flatMap { $0.values })
       #expect(actions.isSubset(of: ["blur"]), "\(definition.identifier): the SDK gives an unknown severity no alert or inform")
     }

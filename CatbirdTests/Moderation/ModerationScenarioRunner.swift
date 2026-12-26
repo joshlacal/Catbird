@@ -71,12 +71,12 @@ enum ModerationScenarioRunner {
 
     switch scenario.subject {
     case .profile:
-      return ModerationSubjects.decideProfileSubject(author, options: options)
+      return Moderation.moderateProfile(author, options: options)
     case .post:
       let labels = try scenario.postLabels.map {
         try ModerationFixtures.postLabel($0, name: scenario.author)
       }
-      return ModerationSubjects.decidePost(try ModerationFixtures.post(author: author, labels: labels), options: options)
+      return Moderation.moderatePost(try ModerationFixtures.post(author: author, labels: labels), options: options)
     }
   }
 

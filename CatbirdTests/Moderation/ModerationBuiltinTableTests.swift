@@ -1,4 +1,5 @@
 import Foundation
+import Petrel
 import Testing
 
 @testable import Catbird
@@ -233,19 +234,19 @@ struct ModerationBuiltinTableTests {
   @Test("Every upstream entry, and every alias as an entry of its own, is transcribed exactly: metadata, flags, and the full behavior matrix")
   func tableMatchesLabelsJSON() throws {
     let entries = try expandedEntries()
-    #expect(ModerationLabelDefinition.builtins.count == entries.count)
+    #expect(KnownLabels.definitions.count == entries.count)
 
     for entry in entries {
       let identifier = try #require(entry["identifier"] as? String)
-      let definition = try #require(ModerationLabelDefinition.builtins[identifier], "missing builtin \(identifier)")
+      let definition = try #require(KnownLabels.definitions[identifier], "missing builtin \(identifier)")
 
       #expect(definition.identifier == identifier)
       #expect(definition.definedBy == nil, "\(identifier) is builtin")
       #expect(definition.locales.isEmpty)
       #expect(definition.configurable == (entry["configurable"] as? Bool), "\(identifier) configurable")
       #expect(definition.defaultSetting.rawValue == (entry["defaultSetting"] as? String), "\(identifier) defaultSetting")
-      #expect(definition.severity.rawValue == (entry["severity"] as? String), "\(identifier) severity")
-      #expect(definition.blurs.rawValue == (entry["blurs"] as? String), "\(identifier) blurs")
+      #expect(definition.severity == (entry["severity"] as? String), "\(identifier) severity")
+      #expect(definition.blurs == (entry["blurs"] as? String), "\(identifier) blurs")
 
       let flags = Set((entry["flags"] as? [String]) ?? [])
       #expect(Set(definition.flags.map(\.rawValue)) == flags, "\(identifier) flags")
@@ -253,7 +254,7 @@ struct ModerationBuiltinTableTests {
       let behaviors = try #require(entry["behaviors"] as? [String: [String: String]])
       for target in LabelTarget.allCases {
         let expected = behaviors[target.rawValue] ?? [:]
-        let actual = try #require(definition.behaviors[target], "\(identifier) has no \(target.rawValue) behavior")
+        let actual = definition.behaviors[target]
         for context in ModerationContext.allCases {
           #expect(
             actual[context]?.rawValue == expected[context.rawValue],
@@ -272,20 +273,20 @@ struct ModerationBuiltinTableTests {
       let canonical = try #require(entry["identifier"] as? String)
       for alias in (entry["alias"] as? [String]) ?? [] {
         aliases.insert(alias)
-        let definition = try #require(ModerationLabelDefinition.builtin(forLabelValue: alias), "missing builtin \(alias)")
-        let base = try #require(ModerationLabelDefinition.builtin(forLabelValue: canonical))
+        let definition = try #require(KnownLabels.definitions[alias], "missing builtin \(alias)")
+        let base = try #require(KnownLabels.definitions[canonical])
         #expect(definition.identifier == alias)
         #expect(definition != base, "the identifier differs")
         #expect(
-          ModerationLabelDefinition(
-            identifier: canonical, configurable: definition.configurable, defaultSetting: definition.defaultSetting,
-            flags: definition.flags, blurs: definition.blurs, severity: definition.severity,
-            behaviors: definition.behaviors, definedBy: nil, locales: []) == base,
+          InterpretedLabelValueDefinition(
+            identifier: canonical, severity: definition.severity, blurs: definition.blurs,
+            defaultSetting: definition.defaultSetting, adultOnly: definition.adultOnly,
+            locales: [], definedBy: nil, configurable: definition.configurable,
+            flags: definition.flags, behaviors: definition.behaviors) == base,
           "\(alias) is \(canonical) in every other respect")
-        #expect(ModerationLabelDefinition.isReservedIdentifier(alias), "a labeler cannot define \(alias)")
+        #expect(InterpretedLabelValueDefinition.isReservedIdentifier(alias), "a labeler cannot define \(alias)")
       }
     }
-    #expect(aliases == ModerationLabelDefinition.deprecatedAliasIdentifiers)
     #expect(aliases == ["gore"])
   }
 

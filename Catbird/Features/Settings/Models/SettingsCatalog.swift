@@ -1,4 +1,5 @@
 import Foundation
+import Petrel
 
 /// Stable, non-localized identity for a retained setting, never a preference value.
 public struct SettingsControlID: RawRepresentable, Hashable, Sendable {
@@ -192,7 +193,7 @@ enum SettingsCatalog {
             "porn": ["NSFW", "porn", "explicit", "sexual"], "sexual": ["suggestive", "sexual"],
             "graphic-media": ["gore", "violence", "graphic"], "nudity": ["nudity", "nude", "artistic"]]
         for identifier in ContentFilterSettings.builtinIdentifiers {
-            guard let definition = ModerationLabelDefinition.builtin(forLabelValue: identifier) else { continue }
+            guard let definition = KnownLabels.definitions[identifier] else { continue }
             add(ModerationPresentation.name(for: definition), .moderation, ContentFilterSettings.controlID(for: identifier).rawValue,
                 SettingsScreenID.moderation.title, currentAccountScope, contentFilterAliases[identifier] ?? [])
         }

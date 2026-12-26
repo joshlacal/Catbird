@@ -72,7 +72,9 @@ struct ModerationPrefsGoldenTests {
     #expect(prefs.adultContentEnabled == expected.adultContentEnabled, "\(id): adultContentEnabled")
     #expect(prefs.labels == expectedGlobal(expected.labels), "\(id): global labels")
     #expect(
-      prefs.labelers == expected.labelers.map { LabelerModerationPrefs(did: $0.did, labels: expectedScoped($0.labels)) },
+      prefs.labelers == expected.labelers.compactMap { labeler in
+        (try? DID(didString: labeler.did)).map { ModerationPrefsLabeler(did: $0, labels: expectedScoped(labeler.labels)) }
+      },
       "\(id): labelers")
   }
 

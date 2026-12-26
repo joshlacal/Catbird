@@ -1,4 +1,5 @@
 import Foundation
+import Petrel
 import Testing
 
 @testable import Catbird

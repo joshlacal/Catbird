@@ -28,20 +28,21 @@ extension AutomatedFunnelEvaluationContext {
     var enabledByLabeler: [String: Set<String>] = [:]
 
     for labeler in policy.prefs.labelers {
-      subscribed.insert(labeler.did)
+      let labelerDID = labeler.did.didString()
+      subscribed.insert(labelerDID)
       if let pref = labeler.labels[AutomatedFunnelLabelPolicy.labelValue] {
         if pref == .ignore {
-          ignored.insert(labeler.did)
+          ignored.insert(labelerDID)
         } else {
-          enabled.insert(labeler.did)
+          enabled.insert(labelerDID)
         }
       }
       for value in AutomatedFunnelLabelPolicy.allCatbirdSpamLabelValues {
         guard let pref = labeler.labels[value] else { continue }
         if pref == .ignore {
-          ignoredByLabeler[labeler.did, default: []].insert(value)
+          ignoredByLabeler[labelerDID, default: []].insert(value)
         } else {
-          enabledByLabeler[labeler.did, default: []].insert(value)
+          enabledByLabeler[labelerDID, default: []].insert(value)
         }
       }
     }

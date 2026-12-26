@@ -133,17 +133,25 @@ struct AtmosphereContent: Identifiable {
       && !decision.ui(.displayName).blur && !decision.ui(.avatar).blur
   }
 
-  func allowed(policy: ModerationPolicy, muted: MutedWordMatcher.Compiled, embedded: Bool = false) -> Bool {
-    guard (profiles + actors).allSatisfy({ Self.allows($0, policy: policy) }),
-      !muted.matches(
-        text: [title, summary, detail ?? "", activity ?? "", category ?? "", url.absoluteString].joined(separator: " "),
-        tags: [], altText: alt, authorIsFollowed: profiles.first?.viewer?.following != nil)
-    else { return false }
+  func allowed(
+    policy: ModerationPolicy,
+    mutedWords: [AppBskyActorDefs.MutedWord],
+    embedded: Bool = false,
+    now: Date = Date()
+  ) -> Bool {
+    let combinedText = [title, summary, detail ?? "", activity ?? "", category ?? "", url.absoluteString]
+      .joined(separator: " ")
+    let primaryProfile = profiles.first
+    let matchesMuted =
+      !mutedWords.isEmpty
+      && (Moderation.hasMutedWord(mutedWords: mutedWords, text: combinedText, actor: primaryProfile, now: now)
+        || (!alt.isEmpty && Moderation.hasMutedWord(mutedWords: mutedWords, text: alt, actor: primaryProfile, now: now)))
+    guard (profiles + actors).allSatisfy({ Self.allows($0, policy: policy) }), !matchesMuted else { return false }
     // Embedded previews use ExternalEmbedLabelGate for a deliberate reveal.
     if !embedded, ExternalEmbedSystemLabelVisibility.resolve(labels) != .show { return false }
     var decision = ModerationDecision()
-    let options = policy.options()
-    for label in labels { decision.addLabel(label, target: .content, options: options) }
+    let options = policy.options(now: now)
+    for label in labels { decision.addLabel(.content, label, options: options) }
     let list = decision.ui(.contentList)
     let media = decision.ui(.contentMedia)
     return !list.filter && !media.filter && (embedded || (!list.blur && !media.blur))

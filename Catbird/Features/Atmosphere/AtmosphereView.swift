@@ -76,11 +76,10 @@ struct AtmosphereView: View {
   }
 
   @ViewBuilder private var cards: some View {
-    let muted = MutedWordMatcher.Compiled(
-      words: (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? [])
+    let mutedWords = ((try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []).toPetrelMutedWords()
     let policy = appState.moderationPolicy
-    let visible = model.items.filter { $0.allowed(policy: policy, muted: muted) }
-    let recommended = model.recommendations.filter { $0.allowed(policy: policy, muted: muted) }
+    let visible = model.items.filter { $0.allowed(policy: policy, mutedWords: mutedWords) }
+    let recommended = model.recommendations.filter { $0.allowed(policy: policy, mutedWords: mutedWords) }
     let categories = Set(visible.compactMap(\.category)).sorted()
     let filter = category.flatMap { categories.contains($0) ? $0 : nil }
     if selection == .apps && !categories.isEmpty {
@@ -126,9 +125,8 @@ struct AtmospherePostPreview: View {
 
   var body: some View {
     if let content = AtmosphereContent(data, outer: external) {
-      let muted = MutedWordMatcher.Compiled(
-        words: (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? [])
-      if content.allowed(policy: policy, muted: muted, embedded: true) {
+      let mutedWords = ((try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []).toPetrelMutedWords()
+      if content.allowed(policy: policy, mutedWords: mutedWords, embedded: true) {
         ExternalEmbedLabelGate(labels: content.labels) {
           AtmosphereCard(content: content, readOnly: readOnly)
         }

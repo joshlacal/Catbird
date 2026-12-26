@@ -465,7 +465,7 @@ enum SpotlightDonationModeration {
 
   /// Whether a profile may be indexed: no profile-list filter and no blur on
   /// the profile view or the avatar.
-  static func allowsProfile(_ profile: some ModerationAccountSubject, policy: ModerationPolicy) -> Bool {
+  static func allowsProfile(_ profile: some ModerationSubjectProfile, policy: ModerationPolicy) -> Bool {
     let decision = policy.decide(profile: profile)
     return !decision.ui(.profileList).filter && !decision.ui(.profileView).blur && !decision.ui(.avatar).blur
   }
@@ -479,7 +479,7 @@ enum SpotlightDonationModeration {
 
   /// The profiles an opened profile may seed into the persisted resolution
   /// store and index: the `allowsProfile` rule, applied before anything is written.
-  static func storableProfiles<Profile: ModerationAccountSubject>(
+  static func storableProfiles<Profile: ModerationSubjectProfile>(
     _ profiles: [Profile], policy: ModerationPolicy
   ) -> [Profile] {
     profiles.filter { allowsProfile($0, policy: policy) }

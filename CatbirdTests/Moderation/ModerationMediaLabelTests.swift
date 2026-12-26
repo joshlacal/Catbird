@@ -1,4 +1,5 @@
 import Foundation
+import Petrel
 import Testing
 
 @testable import Catbird
@@ -126,7 +127,7 @@ struct ModerationMediaLabelTests {
     let options = ModerationFixtures.options(adult: true, settings: [value: .hide])
     let author = try ModerationFixtures.profile("alice")
     let post = try ModerationFixtures.post(author: author, labels: [try ModerationFixtures.postLabel(value, name: "alice")])
-    let decision = ModerationSubjects.decidePost(post, options: options)
+    let decision = Moderation.moderatePost(post, options: options)
 
     #expect(!decision.ui(.contentList).blur)
     #expect(!decision.ui(.contentView).blur)
@@ -140,10 +141,10 @@ struct ModerationMediaLabelTests {
   func selfLabelOnProfile(_ preference: LabelPreference) throws {
     // No labelers at all: the author's own label is trusted without a subscription.
     let options = ModerationOptions(
-      userDID: "did:web:alice.test",
+      userDid: try DID(didString: "did:web:alice.test"),
       prefs: ModerationPrefs(adultContentEnabled: true, labels: ["porn": preference], labelers: []))
     let label = try ModerationFixtures.profileLabel("porn", name: "bob", src: "did:web:bob.test")
-    let decision = ModerationSubjects.decideProfileSubject(
+    let decision = Moderation.moderateProfile(
       try ModerationFixtures.profile("bob", labels: [label]), options: options)
 
     let expected: ModerationExpectation = preference == .ignore ? [:] : Expect.mediaAvatarAndBanner
@@ -158,13 +159,13 @@ struct ModerationMediaLabelTests {
   @Test("Seeded builtin defaults with adult content on")
   func builtinDefaultsAdultOn() throws {
     let prefs = ModerationPrefs(adultContentEnabled: true, contentLabelPrefs: [], labelerDIDs: [])
-    let options = ModerationOptions(userDID: ModerationFixtures.selfDID, prefs: prefs)
+    let options = ModerationOptions(userDid: try DID(didString: ModerationFixtures.selfDID), prefs: prefs)
     let src = ModerationPrefs.blueskyModerationDID
     let author = try ModerationFixtures.profile("alice")
 
     func decide(_ value: String) throws -> ModerationDecision {
       let label = try ModerationFixtures.postLabel(value, name: "alice", src: src)
-      return ModerationSubjects.decidePost(try ModerationFixtures.post(author: author, labels: [label]), options: options)
+      return Moderation.moderatePost(try ModerationFixtures.post(author: author, labels: [label]), options: options)
     }
 
     // porn defaults to hide: removed from lists, media blurred.
@@ -181,11 +182,11 @@ struct ModerationMediaLabelTests {
   @Test("Seeded builtin defaults with adult content off hide every adult label and lock the blur")
   func builtinDefaultsAdultOff() throws {
     let prefs = ModerationPrefs(adultContentEnabled: false, contentLabelPrefs: [], labelerDIDs: [])
-    let options = ModerationOptions(userDID: ModerationFixtures.selfDID, prefs: prefs)
+    let options = ModerationOptions(userDid: try DID(didString: ModerationFixtures.selfDID), prefs: prefs)
     let author = try ModerationFixtures.profile("alice")
     for value in adultLabelValues {
       let label = try ModerationFixtures.postLabel(value, name: "alice", src: ModerationPrefs.blueskyModerationDID)
-      let decision = ModerationSubjects.decidePost(try ModerationFixtures.post(author: author, labels: [label]), options: options)
+      let decision = Moderation.moderatePost(try ModerationFixtures.post(author: author, labels: [label]), options: options)
       expectModeration(decision, [.contentList: filter, .contentMedia: [.blur, .noOverride]], "\(value) with adult off")
     }
   }
@@ -197,13 +198,13 @@ struct ModerationMediaLabelTests {
     func decision(_ stored: [(label: String, visibility: String)], labelValue: String = "gore") throws -> ModerationDecision {
       let contentPrefs = stored.map { ContentLabelPreference(labelerDid: nil, label: $0.label, visibility: $0.visibility) }
       let prefs = ModerationPrefs(adultContentEnabled: true, contentLabelPrefs: contentPrefs, labelerDIDs: [])
-      let options = ModerationOptions(userDID: ModerationFixtures.selfDID, prefs: prefs)
+      let options = ModerationOptions(userDid: try DID(didString: ModerationFixtures.selfDID), prefs: prefs)
       let label = try ModerationFixtures.postLabel(labelValue, name: "alice", src: ModerationPrefs.blueskyModerationDID)
-      return ModerationSubjects.decidePost(try ModerationFixtures.post(author: author, labels: [label]), options: options)
+      return Moderation.moderatePost(try ModerationFixtures.post(author: author, labels: [label]), options: options)
     }
 
     let unset = try decision([])
-    #expect(unset.causes.first?.definition.identifier == "gore")
+    #expect(unset.causes.first?.labelCause?.labelDef.identifier == "gore")
 
     // A graphic-media preference does not reach the gore value.
     expectModeration(try decision([("graphic-media", "hide")]), [.contentMedia: blur], "gore, graphic-media=hide")

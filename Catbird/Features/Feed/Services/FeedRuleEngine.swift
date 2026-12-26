@@ -82,11 +82,11 @@ enum FeedRuleEngine {
                     if let existing = foldedTopicsCache {
                         foldedSet = existing
                     } else {
-                        let built = Set(features.topics.map(MutedWordMatcher.fold))
+                        let built = Set(features.topics.map(Self.fold))
                         foldedTopicsCache = built
                         foldedSet = built
                     }
-                    if foldedSet.contains(MutedWordMatcher.fold(topic)) {
+                    if foldedSet.contains(Self.fold(topic)) {
                         matchedAlternative = true
                     }
                 case .tone(let tone):
@@ -103,5 +103,9 @@ enum FeedRuleEngine {
             if !matchedAlternative { return false }
         }
         return true
+    }
+
+    private static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 }

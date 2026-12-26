@@ -151,14 +151,14 @@ enum ModerationFixtures {
     authed: Bool = true,
     adult: Bool = false,
     settings: [String: LabelPreference] = [:],
-    labelers: [LabelerModerationPrefs] = [LabelerModerationPrefs(did: labelerDID)],
-    definitions: [String: [ModerationLabelDefinition]] = [:],
+    labelers: [ModerationPrefsLabeler] = [ModerationPrefsLabeler(did: try! DID(didString: labelerDID))],
+    definitions: [DID: [InterpretedLabelValueDefinition]] = [:],
     now: Date = Date()
   ) -> ModerationOptions {
     ModerationOptions(
-      userDID: authed ? selfDID : "",
+      userDid: authed ? (try? DID(didString: selfDID)) : nil,
       prefs: ModerationPrefs(adultContentEnabled: adult, labels: settings, labelers: labelers),
-      labelDefinitions: definitions, now: now)
+      labelDefs: definitions, now: now)
   }
 
   static func customDefinition(
@@ -168,23 +168,24 @@ enum ModerationFixtures {
     defaultSetting: String? = "warn",
     adultOnly: Bool? = nil,
     definedBy: String = customLabelerDID
-  ) -> ModerationLabelDefinition? {
-    ModerationLabelDefinition.interpret(
+  ) -> InterpretedLabelValueDefinition {
+    Moderation.interpretLabelValueDefinition(
       ComAtprotoLabelDefs.LabelValueDefinition(
         identifier: identifier, severity: severity, blurs: blurs, defaultSetting: defaultSetting,
         adultOnly: adultOnly, locales: []),
-      definedBy: definedBy)
+      definedBy: try? DID(didString: definedBy))
   }
 
   /// Options for a labeler that defines `custom` and has the user set to `hide`.
   static func customOptions(blurs: String, severity: String) -> ModerationOptions {
-    ModerationOptions(
-      userDID: "did:web:alice.test",
+    let labelerDID = try! DID(didString: customLabelerDID)
+    return ModerationOptions(
+      userDid: try? DID(didString: "did:web:alice.test"),
       prefs: ModerationPrefs(
         adultContentEnabled: true, labels: [:],
-        labelers: [LabelerModerationPrefs(did: customLabelerDID, labels: ["custom": .hide])]),
-      labelDefinitions: [
-        customLabelerDID: [customDefinition(blurs: blurs, severity: severity)].compactMap { $0 }
+        labelers: [ModerationPrefsLabeler(did: labelerDID, labels: ["custom": .hide])]),
+      labelDefs: [
+        labelerDID: [customDefinition(blurs: blurs, severity: severity)]
       ])
   }
 }

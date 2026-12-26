@@ -13,12 +13,14 @@ import UIKit
 @Suite("Moderation rendering: post label summary accessibility", .serialized)
 struct ContentLabelViewAccessibilityTests {
   private func cause(_ value: String) throws -> ModerationCause {
-    let definition = try #require(ModerationLabelDefinition.builtins[value])
+    let definition = try #require(KnownLabels.definitions[value])
     let label = try RenderingFixtures.label(value)
     return ModerationCause(
-      label: label, labelerDID: label.src.didString(), definition: definition, target: .content,
-      setting: .warn, behavior: definition.behaviors[.content] ?? .noop, noOverride: false, priority: 7,
-      source: .labeler(did: label.src.didString()))
+      kind: .label(.init(
+        label: label, labelDef: definition, target: .content,
+        setting: .warn, behavior: definition.behaviors.content, noOverride: false)),
+      source: .labeler(label.src),
+      priority: 7)
   }
 
   @Test("Activating the post label summary opens its details, as a tap does")

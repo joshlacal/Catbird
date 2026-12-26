@@ -145,11 +145,12 @@ struct MessageRequestModerationWarningTests {
   func respectsLabelSettings() throws {
     let intel = "did:web:intel.catbird.blue"
     let labels = [try label(src: intel, uri: "did:plc:suspect04", val: "follow-spam")]
+    let intelDID = try DID(didString: intel)
     func warning(general: LabelPreference?, own: LabelPreference?) -> String? {
       let prefs = ModerationPrefs(
         adultContentEnabled: false,
         labels: general.map { ["follow-spam": $0] } ?? [:],
-        labelers: [LabelerModerationPrefs(did: intel, labels: own.map { ["follow-spam": $0] } ?? [:])]
+        labelers: [ModerationPrefsLabeler(did: intelDID, labels: own.map { ["follow-spam": $0] } ?? [:])]
       )
       return MessageRequestPresentation.moderationWarning(
         for: labels, senderDID: "did:plc:suspect04", prefs: prefs, now: now

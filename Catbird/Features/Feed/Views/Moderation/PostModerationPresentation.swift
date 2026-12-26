@@ -16,20 +16,31 @@ struct ModerationCauseKey: Hashable, Sendable {
 
 extension ModerationCause {
   var key: ModerationCauseKey {
-    ModerationCauseKey(labelerDID: labelerDID, uri: label.uri.uriString(), value: label.val, target: target)
+    if let lc = labelCause {
+      return ModerationCauseKey(
+        labelerDID: lc.label.src.didString(),
+        uri: lc.label.uri.uriString(),
+        value: lc.label.val,
+        target: lc.target
+      )
+    }
+    return ModerationCauseKey(labelerDID: "", uri: "", value: type.rawValue, target: .content)
   }
 
   /// The cause blocks reveal because adult content is off, not because the
   /// label itself forbids override (`!hide`).
   var isAdultContentDisabled: Bool {
-    noOverride && !definition.flags.contains(.noOverride)
+    guard let lc = labelCause else { return false }
+    return lc.noOverride && !lc.labelDef.flags.contains(.noOverride)
   }
 
   /// Who or what is responsible for the cause hiding content, for the copy a
   /// hidden row or a locked gate shows.
   var gateReason: ModerationGateReason {
     if isAdultContentDisabled { return .adultContentOff }
-    if !definition.configurable || definition.flags.contains(.noOverride) { return .moderators }
+    if let lc = labelCause, !lc.labelDef.configurable || lc.labelDef.flags.contains(.noOverride) {
+      return .moderators
+    }
     return .userSetting
   }
 }
@@ -216,8 +227,9 @@ struct PostModerationPresentation: Equatable, Sendable {
     let subject = URI(uriString: uri.uriString())
     for value in missing {
       decision.addLabel(
+        .content,
         ComAtprotoLabelDefs.Label(src: author, uri: subject, val: value, cts: createdAt),
-        target: .content, options: options)
+        options: options)
     }
   }
 }
@@ -349,7 +361,7 @@ enum ExternalLinkModeration {
     var decision = ModerationDecision()
     let options = policy.options()
     for label in labels {
-      decision.addLabel(label, target: .content, options: options)
+      decision.addLabel(.content, label, options: options)
     }
     return decision.ui(.contentMedia)
   }
