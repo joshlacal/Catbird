@@ -87,6 +87,128 @@ jobs:
             --conditional-check "workflow-lint" \
             --github-output "$GITHUB_OUTPUT"
 
+      - name: Run entitlement audit
+        run: ./scripts/audit_entitlements.sh
+
+      - name: Run dependency guardrails
+        run: |
+          set -euo pipefail
+          python3 scripts/check_branch_pins.py
+          python3 scripts/generate_open_source_licenses.py --check-metadata
+
+      - name: Install verified osv-scanner
+        env:
+          OSV_SCANNER_VERSION: "v2.7.1"
+          OSV_SCANNER_SHA256: "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8"
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  ${RUNNER_TEMP}/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          "$RUNNER_TEMP/osv-scanner" --version
+
+      - name: Scan committed Package.resolved files and enforce high/critical vulnerability gate
+        run: |
+          set -euo pipefail
+          mapfile -d '' lockfiles < <(
+            find . -name 'Package.resolved' \
+              -not -path './.git/*' \
+              -not -path '*/.build/*' \
+              -not -path '*/DerivedData/*' \
+              -not -path '*/SourcePackages/*' \
+              -print0 | sort -z
+          )
+          if [[ ${#lockfiles[@]} -eq 0 ]]; then
+            echo "::error::No committed Package.resolved files found; refusing to pass without auditing dependencies." >&2
+            exit 1
+          fi
+
+          args=()
+          echo "Scanning ${#lockfiles[@]} Package.resolved file(s):"
+          for lf in "${lockfiles[@]}"; do
+            rel="${lf#./}"
+            echo "  - $rel"
+            args+=("--lockfile=$rel")
+          done
+
+          set +e
+          "$RUNNER_TEMP/osv-scanner" scan source "${args[@]}" \
+            --all-packages --format=json --output-file="$RUNNER_TEMP/osv-results.json"
+          json_status=$?
+          set -e
+
+          if [[ "$json_status" -ne 0 && "$json_status" -ne 1 ]]; then
+            echo "osv-scanner JSON scan failed with exit code $json_status" >&2
+            exit "$json_status"
+          fi
+
+          python3 - <<'PYEOF'
+          import json
+          import os
+          import pathlib
+          import sys
+
+          json_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "osv-results.json"
+          if not json_path.is_file():
+              print("::error::No OSV JSON report generated.")
+              sys.exit(1)
+
+          report = json.loads(json_path.read_text(encoding="utf-8"))
+          results = report.get("results", [])
+          scanned_sources = [r.get("source", {}).get("path", "unknown") for r in results]
+          audited_packages = sum(len(r.get("packages", [])) for r in results)
+
+          print(f"Audited {audited_packages} package(s) across {len(scanned_sources)} lockfile(s).")
+          if audited_packages == 0:
+              print("::error::osv-scanner audited 0 packages; expected at least one audited package.")
+              sys.exit(1)
+
+          high_or_critical = []
+          all_findings = []
+
+          for result in results:
+              source = result.get("source", {}).get("path", "unknown")
+              for pkg_entry in result.get("packages", []):
+                  pkg = pkg_entry.get("package", {})
+                  pkg_name = pkg.get("name", "unknown")
+                  pkg_ver = pkg.get("version", "unknown")
+                  group_max = {}
+                  for group in pkg_entry.get("groups", []):
+                      max_sev = group.get("max_severity", "")
+                      for gid in group.get("ids", []):
+                          group_max[gid] = max_sev
+                  for vuln in pkg_entry.get("vulnerabilities", []):
+                      vid = vuln.get("id", "unknown")
+                      db_sev = str(vuln.get("database_specific", {}).get("severity", "")).upper()
+                      score_str = str(group_max.get(vid, "")).strip()
+                      score = None
+                      try:
+                          score = float(score_str) if score_str else None
+                      except ValueError:
+                          score = None
+                      is_high = db_sev in {"HIGH", "CRITICAL"} or (score is not None and score >= 7.0)
+                      finding = f"{source}: {pkg_name}@{pkg_ver} -> {vid} (severity={db_sev or 'N/A'}, cvss={score_str or 'N/A'})"
+                      all_findings.append(finding)
+                      if is_high:
+                          high_or_critical.append(finding)
+
+          if not all_findings:
+              print("No known vulnerabilities detected by osv-scanner.")
+              sys.exit(0)
+
+          print(f"Found {len(all_findings)} vulnerability finding(s):")
+          for item in all_findings:
+              print(f"  - {item}")
+
+          if high_or_critical:
+              for item in high_or_critical:
+                  print(f"::error::High/Critical advisory: {item}")
+              sys.exit(1)
+
+          print("No High or Critical advisories found.")
+          PYEOF
+
   archive-ios:
     name: Archive & Export iOS
     needs: [release-gate]
