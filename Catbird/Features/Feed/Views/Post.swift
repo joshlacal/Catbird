@@ -46,7 +46,9 @@ struct Post: View, Equatable {
     @Environment(\.adultContentEnabled) private var adultContentEnabled
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
     @Environment(\.catbirdTheme) private var catbirdTheme
-    @State private var bluemojiEnriched: AttributedString?
+  @Environment(\.allowsInlineBluemoji) private var allowsInlineBluemoji
+  @Environment(\.bluemojiRendererOverride) private var rendererOverride
+  @State private var bluemojiEnriched: (key: BluemojiTaskKey, text: AttributedString)?
     // Base styled text is cached in PostStyledTextCache.shared avoiding @State writes and re-renders
     @State private var showLanguageSelection = false
     private let textSize: CGFloat?
@@ -139,7 +141,9 @@ struct Post: View, Equatable {
             PostStyledTextCache.shared.set(built, for: key)
             return built
         }()
-        let displayString = displayAttributedString(base: baseForBody, key: key)
+    let mediaKey = BluemojiTaskKey(
+      styledTextKey: key, adultContentEnabled: adultContentEnabled, allowsInline: allowsInlineBluemoji)
+    let displayString = displayAttributedString(base: baseForBody, key: mediaKey)
 
         VStack(alignment: .leading, spacing: 6) {
             // Main post content with translation inline
@@ -230,14 +234,16 @@ struct Post: View, Equatable {
             showLanguageSelection = false
             bluemojiEnriched = nil
         }
-        .task(id: BluemojiTaskKey(styledTextKey: key, adultContentEnabled: adultContentEnabled)) {
-            let base = PostStyledTextCache.shared.get(for: key) ?? baseForBody
-            if bluemojiEnriched != nil { bluemojiEnriched = nil }
-            guard !post.text.isEmpty, let facets = post.facets, !facets.isEmpty else { return }
-            let enriched = await appState.bluemojiRenderer.enrich(
-                base, text: post.text, facets: facets, allowAdult: adultContentEnabled)
-            guard !Task.isCancelled else { return }
-            if enriched != base { bluemojiEnriched = enriched }
+    .task(id: mediaKey) {
+      if bluemojiEnriched != nil { bluemojiEnriched = nil }
+      guard mediaKey.allowsInline, !Task.isCancelled, !post.text.isEmpty,
+        let facets = post.facets, !facets.isEmpty
+      else { return }
+      let renderer = rendererOverride ?? appState.bluemojiRenderer
+      let enriched = await renderer.enrich(
+        baseForBody, text: post.text, facets: facets, allowAdult: mediaKey.adultContentEnabled)
+      guard !Task.isCancelled, enriched != baseForBody else { return }
+      bluemojiEnriched = (mediaKey, enriched)
         }
         .modifier(TranslationTaskModifier(config: translationConfig) { session in
             if let translationSession = session as? TranslationSession {
@@ -281,17 +287,17 @@ struct Post: View, Equatable {
             .joined(separator: ", ")
     }
 
-  // periphery:ignore:parameters key
-    private func displayAttributedString(
-        base: AttributedString,
-        key: PostStyledTextKey
-    ) -> AttributedString {
+  private func displayAttributedString(
+    base: AttributedString,
+    key: BluemojiTaskKey
+  ) -> AttributedString {
         if showTranslation, let translated = translatedText {
             return AttributedString(translated)
         }
-        if let enriched = bluemojiEnriched {
-            return enriched
-        }
+    // The view can render before the new task clears an old row's result.
+    if key.allowsInline, let enriched = bluemojiEnriched, enriched.key == key {
+      return enriched.text
+    }
         return base
     }
 
@@ -705,13 +711,12 @@ private struct PostStyledTextKey: Hashable, Sendable {
   let textWeight: Font.Weight
 }
 
-/// Task identity for Bluemoji enrichment, combining the facet-styled text key
-/// with the user's adult-content policy preference.
+/// A rendered glyph belongs to one styled post and one set of media permissions.
 private struct BluemojiTaskKey: Hashable, Sendable {
   // periphery:ignore - read only through the synthesized Hashable conformance.
   let styledTextKey: PostStyledTextKey
-  // periphery:ignore - read only through the synthesized Hashable conformance.
   let adultContentEnabled: Bool
+  let allowsInline: Bool
 }
 /// Thread-safe in-memory cache for facet-styled post text (P074 / P278).
 private final class PostStyledTextCache: @unchecked Sendable {

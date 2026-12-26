@@ -25,6 +25,15 @@
         configuration: .init(host: URL(string: "https://127.0.0.1")!), session: URLSession(configuration: config))
     }
 
+    @MainActor
+    static func renderer() -> BluemojiRenderer {
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.protocolClasses = [Stub.self]
+      return BluemojiRenderer(
+        configuration: .init(host: URL(string: "https://127.0.0.1")!), session: URLSession(configuration: configuration)
+      )
+    }
+
     private static func asset(_ name: String) -> String { CID.fromDAGCBOR(Data(name.utf8)).string }
 
     private static func response(_ url: URL) async throws -> Data {
@@ -132,6 +141,7 @@
     let appState: AppState
     @Environment(\.bluemojiCatalog) private var catalog
     @State private var path = CatbirdNavigationPath()
+    @State private var renderer = BluemojiFixture.renderer()
     @State private var posts = [AppBskyFeedDefs.PostView]()
     @State private var failed = false
 
@@ -149,6 +159,7 @@
           CatbirdHairline()
         }
       }
+      .environment(\.bluemojiRendererOverride, renderer)
       .task {
         guard posts.isEmpty else { return }
         do { posts = try await samplePosts() } catch { failed = true }
@@ -162,7 +173,11 @@
       let rocket = try await catalog.item(did: did, name: ":rocket:")
       guard let first = wave.stickerEmbed, let second = rocket.stickerEmbed else { throw BluemojiError.unavailable }
       let now = ATProtocolDate(date: Date())
-      let plain = AppBskyFeedPost(text: "Hello, world!", embed: .unexpected(first), createdAt: now)
+      let prefix = "Hello, world! "
+      let inline = try await catalog.item(did: did, name: ":sprout:")
+      let plain = AppBskyFeedPost(
+        text: prefix + inline.name, facets: [inline.facet(byteStart: prefix.utf8.count)],
+        embed: .unexpected(first), createdAt: now)
       let quoted = AppBskyFeedPost(text: rocket.name, embed: .unexpected(second), createdAt: now)
       let record = AppBskyEmbedRecord.ViewRecord(
         uri: try ATProtocolURI(uriString: "at://did:plc:socialfixtureauthor/app.bsky.feed.post/quoted"),

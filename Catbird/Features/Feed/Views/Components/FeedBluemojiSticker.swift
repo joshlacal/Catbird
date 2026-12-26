@@ -3,6 +3,19 @@ import ImageIO
 import Petrel
 import SwiftUI
 
+extension EnvironmentValues {
+  /// Inline art cannot be uncovered independently of the surrounding text.
+  /// Only the feed and thread can opt into remote media for a known public post.
+  @Entry var allowsInlineBluemoji = false
+  @Entry var bluemojiRendererOverride: BluemojiRenderer?
+}
+
+extension ModerationUI {
+  func allowsInlineBluemoji(in visibility: PostVisibilityContext?) -> Bool {
+    visibility == .public && !filter && !blur && !noOverride
+  }
+}
+
 /// A public post's unverified sticker claim. The AppView can omit this embed
 /// or return an unknown view. Never use that projection to obtain the artwork.
 struct FeedBluemojiSticker: Hashable, Sendable {

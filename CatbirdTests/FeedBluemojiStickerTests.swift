@@ -20,6 +20,22 @@ struct FeedBluemojiStickerTests {
       createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 0)))
   }
 
+  @Test("Inline art loads only in a public post with media allowed")
+  func inlineVisibility() throws {
+    #expect(ModerationUI.empty.allowsInlineBluemoji(in: .public))
+    #expect(!ModerationUI.empty.allowsInlineBluemoji(in: nil))
+    #expect(!ModerationUI.empty.allowsInlineBluemoji(in: .circle(CircleOpenFixtures.circle)))
+    #expect(!ModerationUI(noOverride: true).allowsInlineBluemoji(in: .public))
+    let label = try ModerationFixtures.postLabel("porn", name: "alice")
+    let post = try ModerationFixtures.post(author: ModerationFixtures.profile("alice"), labels: [label])
+    let options = ModerationFixtures.options(adult: true, settings: ["porn": .warn])
+    let decision = ModerationSubjects.decidePost(post, options: options)
+    let media = decision.ui(.contentMedia)
+    #expect(media.blur)
+    #expect(!media.allowsInlineBluemoji(in: .public))
+    #expect(!ModerationUI(filters: media.blurs).allowsInlineBluemoji(in: .public))
+  }
+
   @Test("Only the exact record embed can initiate verification")
   func rawStickerRequired() throws {
     let projection = AppBskyFeedDefs.PostViewEmbedUnion.unexpected(

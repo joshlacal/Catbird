@@ -1256,6 +1256,7 @@ private struct PostModeratedBody: View {
       record: record.value, projected: displayed.value.embed, visibility: visibilityContext)
     if sticker?.replacesText != true {
       PostRecordText(record: record, isSelectable: isSelectable, path: $path)
+        .environment(\.allowsInlineBluemoji, moderation.media.allowsInlineBluemoji(in: visibilityContext))
         .allowsHitTesting(!isReadOnlyPreview)
         .disabled(isReadOnlyPreview)
         .padding(.vertical, PostView.baseUnit)

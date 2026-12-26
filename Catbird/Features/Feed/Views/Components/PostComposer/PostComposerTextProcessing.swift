@@ -33,8 +33,9 @@ extension PostComposerViewModel {
 
     // Parse the text content to get URLs and update mentions
     let addedLinks = manualLinkFacets
+    let automaticText = bluemoji.textForAutomaticFacets(postText, excluding: addedLinks)
     let (parsedFacets, urls) = PostParser.parsePostContent(
-      postText, addedLinks: addedLinks, resolvedProfiles: resolvedProfiles)
+      automaticText, addedLinks: addedLinks, resolvedProfiles: resolvedProfiles)
     logger.trace(
       "PostComposerTextProcessing: Parser results - facets: \(parsedFacets.count), URLs: \(urls.count), added links: \(addedLinks.count)"
     )

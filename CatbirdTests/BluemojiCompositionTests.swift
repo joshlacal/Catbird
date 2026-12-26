@@ -57,8 +57,8 @@ struct BluemojiCompositionTests {
     let (item, _) = try await catalogItems()
     var composition = BluemojiComposition()
     let start = "🌐 :wave: "
-    let text = try #require(
-      composition.insert(item, into: start, replacing: NSRange(location: start.utf16.count, length: 0)))
+    let inserted = composition.insert(item, into: start, replacing: NSRange(location: start.utf16.count, length: 0))
+    let text = try #require(inserted)
     let prefix = "👨‍👧 e\u{301} "
     let edited = prefix + text
     composition.reconcile(from: text, to: edited, caret: prefix.utf16.count)
@@ -75,13 +75,36 @@ struct BluemojiCompositionTests {
   func deleteDuplicate(first: Bool) async throws {
     let (left, right) = try await catalogItems()
     var composition = BluemojiComposition()
-    let one = try #require(composition.insert(left, into: "", replacing: NSRange(location: 0, length: 0)))
-    let two = try #require(
-      composition.insert(right, into: one, replacing: NSRange(location: one.utf16.count, length: 0)))
+    let firstInsert = composition.insert(left, into: "", replacing: NSRange(location: 0, length: 0))
+    let one = try #require(firstInsert)
+    let secondInsert = composition.insert(right, into: one, replacing: NSRange(location: one.utf16.count, length: 0))
+    let two = try #require(secondInsert)
     composition.reconcile(from: two, to: one, caret: first ? 0 : one.utf16.count)
     #expect(composition.placements.count == 1)
     #expect(composition.placements.first?.location == 0)
     #expect(composition.placements.first?.item.did == (first ? right.did : left.did))
+  }
+
+  @Test("A selected alias separates neighboring tags and URLs without adding spaces to the draft")
+  func neighboringFacets() async throws {
+    let (item, _) = try await catalogItems()
+    for prefix in ["🌱 #birding", "🌱 https://example.com/post"] {
+      var selection = BluemojiComposition()
+      let result = selection.insert(
+        item, into: prefix + "#朝", replacing: NSRange(location: prefix.utf16.count, length: 0))
+      let text = try #require(result)
+      let automatic = selection.textForAutomaticFacets(text, excluding: [])
+      #expect(automatic.utf8.count == text.utf8.count)
+      let parsed = PostParser.parsePostContent(automatic, detectLanguage: false)
+      let inline = selection.facets(in: text, excluding: parsed.facets)
+      #expect(text == prefix + item.name + "#朝")
+      #expect(parsed.facets.count == 2)
+      #expect(parsed.facets.contains { $0.index.byteEnd == prefix.utf8.count })
+      #expect(parsed.facets.contains { $0.index.byteStart == (prefix + item.name).utf8.count })
+      #expect(inline.count == 1)
+      #expect(inline.first?.index.byteStart == prefix.utf8.count)
+      #expect(selection.textForAutomaticFacets(text, excluding: inline) == text)
+    }
   }
 
   @Test("Invalid selection ranges cannot split a character or change existing metadata")
@@ -105,8 +128,8 @@ struct BluemojiCompositionTests {
     let oldRecord = try #require(JSONSerialization.jsonObject(with: legacy) as? [String: Any])
     #expect(oldRecord["bluemoji"] == nil)
     #expect(try JSONDecoder().decode(CodableThreadEntry.self, from: legacy).toThreadEntry().bluemoji.isEmpty)
-    entry.text = try #require(
-      entry.bluemoji.insert(item, into: "", replacing: NSRange(location: 0, length: 0)))
+    let inserted = entry.bluemoji.insert(item, into: "", replacing: NSRange(location: 0, length: 0))
+    entry.text = try #require(inserted)
     entry.bluemoji.sticker = sticker
     let archived = try JSONEncoder().encode(CodableThreadEntry(from: entry, parentPost: nil, quotedPost: nil))
     let restored = try JSONDecoder().decode(CodableThreadEntry.self, from: archived).toThreadEntry()

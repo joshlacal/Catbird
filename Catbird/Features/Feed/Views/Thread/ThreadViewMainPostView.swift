@@ -566,6 +566,7 @@ private struct ThreadMainPostLayout: View {
 
             if summary.hasText {
               ThreadMainPostText(post: post, path: $path)
+                .environment(\.allowsInlineBluemoji, moderation.media.allowsInlineBluemoji(in: visibilityContext))
             }
             if let sticker = summary.sticker {
               FeedBluemojiStickerView(sticker: sticker, mediaModeration: moderation.media)

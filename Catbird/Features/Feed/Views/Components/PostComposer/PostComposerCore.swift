@@ -1710,15 +1710,17 @@ extension PostComposerViewModel {
     ) async -> [AppBskyRichtextFacet] {
         // Use the same PostParser logic that's used for real-time parsing to ensure consistency
         logger.debug("PostComposer: processFacets called with text length=\(text.count)")
-    let (facets, _) = PostParser.parsePostContent(text, addedLinks: linkFacets, resolvedProfiles: resolvedProfiles)
+    let automaticText = bluemoji.textForAutomaticFacets(text, excluding: linkFacets)
+    let (facets, _) = PostParser.parsePostContent(
+      automaticText, addedLinks: linkFacets, resolvedProfiles: resolvedProfiles)
 
         // Try to resolve any unresolved mentions for posting
         var enhancedFacets = facets
-        let unresolvedMentions = extractUnresolvedMentions(from: text)
+    let unresolvedMentions = extractUnresolvedMentions(from: automaticText)
 
         if !unresolvedMentions.isEmpty {
             logger.debug("PostComposer: Found \(unresolvedMentions.count) unresolved mentions, attempting to resolve")
-            let resolvedMentionFacets = await resolveAndCreateMentionFacets(for: unresolvedMentions, in: text)
+      let resolvedMentionFacets = await resolveAndCreateMentionFacets(for: unresolvedMentions, in: automaticText)
       enhancedFacets.append(
         contentsOf: resolvedMentionFacets.filter { mention in !linkFacets.contains { $0.covers(mention) } })
         }

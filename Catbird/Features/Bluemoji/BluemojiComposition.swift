@@ -50,6 +50,21 @@ struct BluemojiComposition: Hashable, Codable, Sendable {
     }
   }
 
+  /// Treat each selected item as a word boundary for automatic tag, mention
+  /// and link detection. Offsets still point into the original UTF-8 text,
+  /// including after a non-ASCII alias. Manually authored links take priority.
+  func textForAutomaticFacets(_ text: String, excluding links: [AppBskyRichtextFacet]) -> String {
+    guard !placements.isEmpty else { return text }
+    let inline = facets(in: text, excluding: links)
+    guard !inline.isEmpty else { return text }
+    var bytes = Array(text.utf8)
+    for facet in inline {
+      let range = facet.index.byteStart..<facet.index.byteEnd
+      for index in range { bytes[index] = 0x20 }
+    }
+    return String(decoding: bytes, as: UTF8.self)
+  }
+
   /// Preserve only untouched ranges. The caret disambiguates deleting one of two
   /// adjacent identical aliases, which a common-prefix comparison alone cannot do.
   mutating func reconcile(from old: String, to new: String, caret: Int? = nil) {
