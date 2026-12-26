@@ -159,6 +159,31 @@
       }
     }
 
+    @Test("a composer grows out of the button that asked for it, even next to the page's own")
+    func composerGrowsFromAskingButton() async throws {
+      let harness = try await ModalCoordinatorTestHarness.make()
+      defer { harness.cleanup() }
+
+      let bridge = SceneComposerPresentationBridge.shared
+      let button = UIView()
+      let anchor = ComposeZoomSource.Anchor()
+      anchor.view = button
+      let fromButton = ScenePostComposerRequest()
+      bridge.markZoomTransition(for: fromButton.id, from: anchor)
+      let fromPage = ScenePostComposerRequest()
+      bridge.markZoomTransition(for: fromPage.id)
+      defer { bridge.clear(requestID: fromPage.id) }
+
+      let source = try #require(harness.coordinator.composerZoomSource(for: fromButton.id))
+      #expect(source() === button)
+      // On its way back into the button, the composer asks again after the request is gone.
+      bridge.clear(requestID: fromButton.id)
+      #expect(source() === button)
+
+      #expect(harness.coordinator.composerZoomSource(for: fromPage.id)?() === harness.fabSourceView)
+      #expect(harness.coordinator.composerZoomSource(for: UUID()) == nil)
+    }
+
     @Test(
       "a sheet opened by a link starts at half height",
       arguments: [

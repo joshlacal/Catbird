@@ -119,6 +119,14 @@
       self.appStateManager.appLock.shouldWithholdContent(for: self.appStateManager.lifecycle)
     }
 
+    /// Where a composer grows from and shrinks back to: the button that asked for it, or else the page's own.
+    func composerZoomSource(for requestID: UUID) -> (@MainActor () -> UIView?)? {
+      let bridge = SceneComposerPresentationBridge.shared
+      guard bridge.usesZoomTransition(for: requestID) else { return nil }
+      guard let anchor = bridge.zoomAnchor(for: requestID) else { return self.activeFABZoomSource }
+      return { anchor.view }
+    }
+
     func teardownForDismantle() {
       self.stopObserving()
       self.sceneContext.postComposerRequest = nil

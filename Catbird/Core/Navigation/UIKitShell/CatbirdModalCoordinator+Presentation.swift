@@ -29,15 +29,11 @@
         return
       }
 
-      let zoomProvider: (@MainActor () -> UIView?)? =
-        SceneComposerPresentationBridge.shared.usesZoomTransition(for: request.id)
-        ? self.activeFABZoomSource : nil
-
       if let container = self.presentHostedSheet(
         rootView: self.makeComposerView(for: request),
         detents: request.parentPost == nil ? [.large()] : [.medium(), .large()],
         selectedDetent: .large,
-        zoomSource: zoomProvider,
+        zoomSource: self.composerZoomSource(for: request.id),
         onDismissed: { [weak self] container in
           self?.handleComposerDismissed(container: container, requestID: request.id)
         }

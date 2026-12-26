@@ -671,6 +671,7 @@ final class SceneComposerPresentationBridge {
 
   #if os(iOS)
     private var capturedMediaByRequestID: [UUID: CapturedMedia] = [:]
+    private var zoomAnchorsByRequestID: [UUID: ComposeZoomSource.Anchor] = [:]
   #endif
   private var zoomTransitionRequestIDs: Set<UUID> = []
 
@@ -681,6 +682,16 @@ final class SceneComposerPresentationBridge {
 
     func capturedMedia(for requestID: UUID) -> CapturedMedia? {
       capturedMediaByRequestID[requestID]
+    }
+
+    /// The composer grows out of the button at `anchor`, not out of the page's own compose button.
+    func markZoomTransition(for requestID: UUID, from anchor: ComposeZoomSource.Anchor) {
+      markZoomTransition(for: requestID)
+      zoomAnchorsByRequestID[requestID] = anchor
+    }
+
+    func zoomAnchor(for requestID: UUID) -> ComposeZoomSource.Anchor? {
+      zoomAnchorsByRequestID[requestID]
     }
   #endif
 
@@ -695,6 +706,7 @@ final class SceneComposerPresentationBridge {
   func clear(requestID: UUID) {
     #if os(iOS)
       capturedMediaByRequestID.removeValue(forKey: requestID)
+      zoomAnchorsByRequestID.removeValue(forKey: requestID)
     #endif
     zoomTransitionRequestIDs.remove(requestID)
   }
