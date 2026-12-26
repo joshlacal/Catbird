@@ -316,6 +316,11 @@
       config?.onPhotoPicker?()
     }
 
+    func composerDidTapBluemoji(_ composer: ChatComposerView) {
+      guard owns(composer), composer.capabilities.attachments.contains(.bluemoji) else { return }
+      config?.onBluemojiPicker?()
+    }
+
     func composerDidTapGif(_ composer: ChatComposerView) {
       guard owns(composer) else { return }
       config?.onGifPicker?()

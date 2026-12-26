@@ -22,7 +22,7 @@ struct ChatComposerLogicTests {
   @Test("Encrypted chats offer images, GIFs, posts, voice, edit, and replies")
   func encryptedCapabilities() {
     let caps = ChatComposerCapabilities.encrypted
-    #expect(caps.attachments == [.photo, .gif, .post])
+    #expect(caps.attachments == [.photo, .bluemoji, .gif, .post])
     #expect(caps.allowsVoice)
     #expect(caps.allowsEdit)
     #expect(caps.allowsReply)

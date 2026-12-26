@@ -38,6 +38,7 @@ protocol ChatComposerDelegate: AnyObject {
   func composerDidTapAttach(_ composer: ChatComposerView)
   func composerDidChangeTypingState(_ composer: ChatComposerView, isTyping: Bool)
   func composerDidTapPhoto(_ composer: ChatComposerView)
+  func composerDidTapBluemoji(_ composer: ChatComposerView)
   func composerDidTapGif(_ composer: ChatComposerView)
   func composerDidTapSharePost(_ composer: ChatComposerView)
   func composerDidPasteImage(_ composer: ChatComposerView, data: Data)
@@ -52,5 +53,10 @@ protocol ChatComposerDelegate: AnyObject {
   func composerDidCancelVoiceRecording(_ composer: ChatComposerView)
   func composerDidTapSendVoice(_ composer: ChatComposerView)
   func composerDidTapDiscardVoice(_ composer: ChatComposerView)
+}
+
+// Draft-only delegates have no encrypted conversation to attach images to.
+extension ChatComposerDelegate {
+  func composerDidTapBluemoji(_ composer: ChatComposerView) {}
 }
 #endif

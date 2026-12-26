@@ -121,8 +121,11 @@ extension ChatComposerView {
   }
 
   func pickAttachment(_ kind: ChatComposerAttachmentKind) {
+    // A menu may still be dismissing when the owner changes chats or starts an edit.
+    guard !isEditMode, capabilities.attachments.contains(kind) else { return }
     switch kind {
     case .photo: delegate?.composerDidTapPhoto(self)
+    case .bluemoji: delegate?.composerDidTapBluemoji(self)
     case .gif: delegate?.composerDidTapGif(self)
     case .post: delegate?.composerDidTapSharePost(self)
     case .voice: break

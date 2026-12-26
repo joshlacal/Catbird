@@ -6,6 +6,24 @@
   // MARK: - Pickers & Hosted Sheets
 
   extension MLSConversationViewController {
+    func presentBluemojiPicker() {
+      guard self.isCurrentScene, let source = self.controller.dataSource else { return }
+      let sheet = BluemojiPicker(onImage: { [weak self, weak source] data, alt in
+        guard let self, let source, self.controller.dataSource === source,
+          self.isCurrentScene, self.showsComposer, self.editSession.message == nil
+        else { return }
+        self.attachImage { sender in
+          await sender.processImage(
+            data: data,
+            altText: alt,
+            convoId: self.conversationId,
+            coordinator: self.appState.mlsCoordinator
+          )
+        }
+      })
+      self.presentHostedSheet(sheet)
+    }
+
     func presentGifPicker() {
       let sheet = GifPickerView { [weak self] gif in
         guard let self else { return }

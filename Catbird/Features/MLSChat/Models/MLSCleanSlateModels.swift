@@ -1157,21 +1157,23 @@ final class MLSImageSender {
     }
   }
 
-  /// Image bytes pasted into the composer. They take the same path as a picked
+  /// Pasted and Bluemoji image bytes take the same path as a picked
   /// photo: `prepareImageForUpload` strips EXIF/GPS and enforces the size ceiling.
   @MainActor
   func processImage(
     data: Data,
+    altText: String? = nil,
     convoId: String,
     coordinator overrideCoordinator: MLSClientCoordinator? = nil
   ) async -> MLSImageEmbed? {
-    await processImage(convoId: convoId, coordinator: overrideCoordinator) { data }
+    await processImage(convoId: convoId, coordinator: overrideCoordinator, altText: altText) { data }
   }
 
   @MainActor
   private func processImage(
     convoId: String,
     coordinator overrideCoordinator: MLSClientCoordinator?,
+    altText: String? = nil,
     loadData: () async throws -> Data?
   ) async -> MLSImageEmbed? {
     isUploading = true
@@ -1231,7 +1233,7 @@ final class MLSImageSender {
         size: Int(clamping: uploaded.ciphertextSize),
         width: prepared.width,
         height: prepared.height,
-        altText: nil,
+        altText: altText,
         blurhash: nil
       )
     } catch let prepError as MLSImagePreparationError {
