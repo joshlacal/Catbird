@@ -873,8 +873,6 @@
       "function.method.instance:enableUpdateDiagnostics():unused": 1,
       "function.method.instance:getEffectiveColorScheme():unused": 1,
       "function.method.instance:returnToOfferedReadingPositionForTesting():unused": 1,
-      "function.method.instance:scrollToAbsoluteTop():unused": 1,
-      "function.method.instance:scrollToTop():unused": 1,
       "function.method.instance:scrollToTopAnimatedForTesting():unused": 1,
       "var.instance:accountID:assignOnlyProperty": 1,
       "var.instance:contentSignature:assignOnlyProperty": 1,
@@ -2184,5 +2182,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 1473
+  "totalUnused": 1471
 }
