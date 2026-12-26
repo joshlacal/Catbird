@@ -243,6 +243,57 @@ def _load_json(path: Path | None) -> dict[str, Any] | None:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _render_typecheck_section(typecheck_warnings: dict[str, Any], max_rows: int = 15) -> list[str]:
+    status = str(typecheck_warnings.get("status") or "UNKNOWN")
+    threshold_ms = int(typecheck_warnings.get("thresholdMs", 200))
+    total = int(typecheck_warnings.get("totalWarnings", 0))
+    violation_count = int(typecheck_warnings.get("violationCount", 0))
+    baselined_count = int(typecheck_warnings.get("baselinedCount", 0))
+
+    lines = [
+        f"### Swift Type-Check Warnings: **{status}**",
+        "",
+        (
+            f"Threshold: `{threshold_ms}ms` · "
+            f"**{violation_count}** new/worsened · "
+            f"**{baselined_count}** baselined · "
+            f"**{total}** total"
+        ),
+        "",
+    ]
+
+    if total == 0:
+        lines.extend(
+            [
+                f"_No Swift type-checking warnings exceeded the `{threshold_ms}ms` threshold._",
+                "",
+            ]
+        )
+        return lines
+
+    rows = list(typecheck_warnings.get("violations") or []) + list(
+        typecheck_warnings.get("baselined") or []
+    )
+    lines.extend(
+        [
+            "| Status | Location | Kind / Symbol | Duration | Detail |",
+            "| --- | --- | --- | ---: | --- |",
+        ]
+    )
+    for item in rows[:max_rows]:
+        badge = "FAIL" if item.get("reason") != "baselined" else "BASELINED"
+        location = f"`{item.get('file', '')}:{item.get('line', 0)}`"
+        symbol = str(item.get("symbol") or item.get("kind") or "expression").replace("|", "\\|")
+        duration = item.get("durationMs", 0)
+        detail = str(item.get("detail") or "")
+        lines.append(f"| {badge} | {location} | `{symbol}` | {duration}ms | {detail} |")
+    if len(rows) > max_rows:
+        lines.append("")
+        lines.append(f"_Showing {max_rows} of {len(rows)} warnings._")
+    lines.append("")
+    return lines
+
+
 def build_summary(
     title: str,
     marker: str,
@@ -250,6 +301,7 @@ def build_summary(
     summary_data: dict[str, Any] | list[dict[str, Any]] | None,
     results_data: dict[str, Any] | list[dict[str, Any]] | None,
     shard_manifests: list[dict[str, Any]],
+    typecheck_warnings: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     summary_list = (
         [s for s in summary_data if s is not None]
@@ -272,7 +324,12 @@ def build_summary(
     coverage = _extract_coverage(merged_coverage)
     coverage_aggregated = len(coverage_list) > 1
 
-    status_badge = "PASS" if counts["failed"] == 0 and counts["total"] > 0 else "FAIL"
+    typecheck_failed = bool(
+        typecheck_warnings is not None and typecheck_warnings.get("status") == "FAIL"
+    )
+    status_badge = (
+        "PASS" if counts["failed"] == 0 and counts["total"] > 0 and not typecheck_failed else "FAIL"
+    )
     lines: list[str] = [
         marker,
         f"## {title}",
@@ -308,6 +365,9 @@ def build_summary(
         lines.append("")
     else:
         lines.extend(["### Code Coverage", "", "_No `xccov` coverage report was generated._", ""])
+
+    if typecheck_warnings is not None:
+        lines.extend(_render_typecheck_section(typecheck_warnings))
 
     if shard_manifests:
         lines.extend(
@@ -346,6 +406,9 @@ def build_summary(
         ],
     }
 
+    if typecheck_warnings is not None:
+        report["typecheckWarnings"] = typecheck_warnings
+
     return "\n".join(lines).rstrip() + "\n", report
 
 
@@ -357,6 +420,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--test-summary-json", type=Path, action="append", default=[])
     parser.add_argument("--test-results-json", type=Path, action="append", default=[])
     parser.add_argument("--shard-manifest", type=Path, action="append", default=[])
+    parser.add_argument("--typecheck-warnings-json", type=Path, default=None)
     parser.add_argument("--output-md", type=Path, required=True)
     parser.add_argument("--output-json", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -365,6 +429,7 @@ def main(argv: list[str] | None = None) -> int:
     coverages = [c for p in args.coverage_json if (c := _load_json(p)) is not None]
     summaries = [s for p in args.test_summary_json if (s := _load_json(p)) is not None]
     results = [r for p in args.test_results_json if (r := _load_json(p)) is not None]
+    typecheck_warnings = _load_json(args.typecheck_warnings_json)
     md, report = build_summary(
         title=args.title,
         marker=args.marker,
@@ -372,6 +437,7 @@ def main(argv: list[str] | None = None) -> int:
         summary_data=summaries,
         results_data=results,
         shard_manifests=manifests,
+        typecheck_warnings=typecheck_warnings,
     )
 
     args.output_md.parent.mkdir(parents=True, exist_ok=True)

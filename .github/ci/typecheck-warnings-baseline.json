@@ -1,0 +1,5 @@
+{
+  "thresholdMs": 200,
+  "toleranceMs": 50,
+  "entries": {}
+}
