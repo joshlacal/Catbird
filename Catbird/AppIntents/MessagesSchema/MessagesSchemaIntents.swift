@@ -5,7 +5,7 @@
 //  iOS 27 Messages App Schema intents for Catbird MLS chat.
 //
 
-#if os(iOS) && canImport(GeoToolbox) && compiler(>=6.4)
+#if os(iOS) && canImport(GeoToolbox)
 
 import AppIntents
 import CatbirdMLSCore

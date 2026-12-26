@@ -7,7 +7,7 @@
 //  keys, storage, and recovery state.
 //
 
-#if os(iOS) && canImport(GeoToolbox) && compiler(>=6.4)
+#if os(iOS) && canImport(GeoToolbox)
 
 import AppIntents
 import CatbirdMLSCore

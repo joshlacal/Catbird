@@ -187,12 +187,10 @@ struct ConcentricBannerClip: ViewModifier {
     content
       .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
       .onGeometryChange(for: CGFloat.self) { proxy in
-        #if compiler(>=6.4)
         if #available(anyAppleOS 27.0, *),
           let radii = proxy.concentricCornerRadii {
           return max(radii.topLeading, radii.topTrailing)
         }
-        #endif
         return 0
       } action: { topRadius in
         if topRadius > 0, resolvedTopRadius != topRadius {

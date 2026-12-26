@@ -146,12 +146,10 @@
 
       // Let automatic content inset adjustment handle safe areas since we're edge-to-edge
       collectionView.contentInsetAdjustmentBehavior = .automatic
-      #if compiler(>=6.4)
-        if #available(anyAppleOS 26.0, *) {
-          collectionView.topEdgeEffect.style = .soft
-          collectionView.bottomEdgeEffect.style = .soft
-        }
-      #endif
+      if #available(anyAppleOS 26.0, *) {
+        collectionView.topEdgeEffect.style = .soft
+        collectionView.bottomEdgeEffect.style = .soft
+      }
 
       return collectionView
     }()
@@ -513,14 +511,12 @@
       let composePromptBottom = Self.makeComposePromptBottomConstraint(
         container: composePromptContainer, in: view)
 
-      #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-          let edgeInteraction = UIScrollEdgeElementContainerInteraction()
-          edgeInteraction.scrollView = collectionView
-          edgeInteraction.edge = .bottom
-          composePromptContainer.addInteraction(edgeInteraction)
-        }
-      #endif
+      if #available(iOS 26.0, *) {
+        let edgeInteraction = UIScrollEdgeElementContainerInteraction()
+        edgeInteraction.scrollView = collectionView
+        edgeInteraction.edge = .bottom
+        composePromptContainer.addInteraction(edgeInteraction)
+      }
 
       NSLayoutConstraint.activate([
         collectionView.topAnchor.constraint(equalTo: view.topAnchor),

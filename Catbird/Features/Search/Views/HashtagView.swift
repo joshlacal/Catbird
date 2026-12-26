@@ -154,7 +154,6 @@ struct HashtagView: View {
         if dynamicTypeSize.isAccessibilitySize {
             sortOptions.pickerStyle(.menu)
         } else {
-            #if compiler(>=6.4)
             if #available(anyAppleOS 27.0, *), !reduceTransparency {
                 sortOptions
                     .buttonBorderShape(.capsule)
@@ -162,9 +161,6 @@ struct HashtagView: View {
             } else {
                 sortOptions.pickerStyle(.segmented)
             }
-            #else
-            sortOptions.pickerStyle(.segmented)
-            #endif
         }
     }
 

@@ -50,7 +50,6 @@ private struct BrowseFeedToolbar: ViewModifier {
   }
 
   @ViewBuilder private var button: some View {
-    #if compiler(>=6.2)
     if #available(iOS 26.0, macOS 26.0, *) {
       Button("Browse Feed", action: action)
         .buttonStyle(.glassProminent)
@@ -58,10 +57,6 @@ private struct BrowseFeedToolbar: ViewModifier {
       Button("Browse Feed", action: action)
         .buttonStyle(.catbird(.primary, size: .md))
     }
-    #else
-    Button("Browse Feed", action: action)
-      .buttonStyle(.catbird(.primary, size: .md))
-    #endif
   }
 }
 

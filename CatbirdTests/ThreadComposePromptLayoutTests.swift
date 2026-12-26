@@ -209,16 +209,14 @@
       }
       #expect(hasSafeAreaBottomConstraint)
 
-      #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-          let interaction = threadVC.threadComposePromptContainer.interactions
-            .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
-            .first
-          #expect(interaction != nil)
-          #expect(interaction?.edge == .bottom)
-          #expect(interaction?.scrollView === threadVC.threadCollectionView)
-        }
-      #endif
+      if #available(iOS 26.0, *) {
+        let interaction = threadVC.threadComposePromptContainer.interactions
+          .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
+          .first
+        #expect(interaction != nil)
+        #expect(interaction?.edge == .bottom)
+        #expect(interaction?.scrollView === threadVC.threadCollectionView)
+      }
 
       #expect(container.navigationItem.largeTitleDisplayMode == .never)
       #expect(container.navigationItem.title == "Post")

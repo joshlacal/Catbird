@@ -472,7 +472,6 @@ struct Post: View, Equatable {
         
         Self.logger.debug("Translation status: \(String(describing: status)) for \(String(describing: normalizedSourceLanguage)) -> \(String(describing: normalizedTargetLanguage))")
         
-        #if compiler(>=6.2)
         if case .installed = status, #available(iOS 26.0, macOS 26.0, macCatalyst 26.0, *) {
             // Models already downloaded — translate directly without triggering
             // the .translationTask() modifier (which shows the system download UI).
@@ -481,7 +480,6 @@ struct Post: View, Equatable {
             await performTranslation(session: session)
             return
         }
-        #endif
 
         await MainActor.run {
             switch status {
@@ -567,7 +565,6 @@ struct Post: View, Equatable {
             }
             invalidateFeedRowHeight?()
         } catch {
-            #if compiler(>=6.2)
             // If models aren’t installed, prompt and retry once.
             if #available(iOS 26.0, macOS 26.0, macCatalyst 26.0, *), TranslationError.notInstalled ~= error {
                 Self.logger.debug("Translate threw notInstalled; retrying after prepareTranslation prompt…")
@@ -586,11 +583,9 @@ struct Post: View, Equatable {
                     // Fall through to unified error handling
                 }
             }
-            #endif
 
             Self.logger.debug("Translation error: \(error.localizedDescription)")
             withoutRevealAnimation {
-                #if compiler(>=6.2)
                 if #available(iOS 26.0, macOS 26.0, macCatalyst 26.0, *), TranslationError.notInstalled ~= error {
                     translationError = String(
                         localized: "On‑device translation languages aren’t installed. When prompted, allow the download and try again.",
@@ -619,29 +614,6 @@ struct Post: View, Equatable {
                         )
                     }
                 }
-                #else
-                let rawDescription = error.localizedDescription
-                let nsError = error as NSError
-                let failureReason = nsError.localizedFailureReason ?? ""
-                let fullErrorText = "\(rawDescription) \(failureReason)"
-
-                if fullErrorText.contains("Offline models not available") || fullErrorText.localizedCaseInsensitiveContains("models not available") {
-                    translationError = String(
-                        localized: "On‑device translation languages aren’t installed. Approve the download when prompted, then retry.",
-                        comment: "Error shown when offline translation models are missing"
-                    )
-                } else if fullErrorText.contains("network") || fullErrorText.contains("internet") {
-                    translationError = String(
-                        localized: "Internet connection required to download translation models.",
-                        comment: "Error shown when translation models cannot be downloaded without internet"
-                    )
-                } else {
-                    translationError = String(
-                        localized: "Translation isn’t available right now. Try again later.",
-                        comment: "Fallback error shown when post translation fails"
-                    )
-                }
-                #endif
                 isTranslating = false
             }
             invalidateFeedRowHeight?()

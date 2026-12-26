@@ -44,29 +44,27 @@ final class PostListPinnedHeaderView: UICollectionViewListCell {
         traitCollection: traitCollection
       )
 
-    #if compiler(>=6.2)
-        if #available(iOS 26.0, *), !useOpaque {
-          // Installing the background can deliver a pending trait change. A refresh must see
-          // the new pin state, even when the same header is reused across appearances.
-          self.isPinned = isPinned
-          self.barHeight = barHeight
-          updateEdgeElementContainer(isPinned: isPinned, scrollView: scrollView)
-          backdrop?.alpha = 0
+    if #available(iOS 26.0, *), !useOpaque {
+      // Installing the background can deliver a pending trait change. A refresh must see
+      // the new pin state, even when the same header is reused across appearances.
+      self.isPinned = isPinned
+      self.barHeight = barHeight
+      updateEdgeElementContainer(isPinned: isPinned, scrollView: scrollView)
+      backdrop?.alpha = 0
 
-          var background = UIBackgroundConfiguration.clear()
-          if isPinned {
-            background.backgroundColor = CatbirdUIKitBackdrop.opaqueFillColor(
-              themeManager: themeManager, traitCollection: traitCollection, surface: .canvas
-            )
-          }
-          backgroundConfiguration = background
-          return
-        }
-        if #available(iOS 26.0, *) {
-          backgroundConfiguration = .clear()
-          updateEdgeElementContainer(isPinned: false, scrollView: scrollView)
-        }
-    #endif
+      var background = UIBackgroundConfiguration.clear()
+      if isPinned {
+        background.backgroundColor = CatbirdUIKitBackdrop.opaqueFillColor(
+          themeManager: themeManager, traitCollection: traitCollection, surface: .canvas
+        )
+      }
+      backgroundConfiguration = background
+      return
+    }
+    if #available(iOS 26.0, *) {
+      backgroundConfiguration = .clear()
+      updateEdgeElementContainer(isPinned: false, scrollView: scrollView)
+    }
     updateBackdrop(isPinned: isPinned, barHeight: barHeight)
   }
 
@@ -115,7 +113,6 @@ final class PostListPinnedHeaderView: UICollectionViewListCell {
       return .separator
     }
 
-  #if compiler(>=6.2)
   @available(iOS 26.0, *)
   private func updateEdgeElementContainer(isPinned: Bool, scrollView: UIScrollView) {
     let existing = interactions.filter { $0 is UIScrollEdgeElementContainerInteraction }
@@ -128,7 +125,6 @@ final class PostListPinnedHeaderView: UICollectionViewListCell {
       existing.forEach(removeInteraction)
     }
   }
-  #endif
 
   private func updateBackdrop(isPinned: Bool, barHeight: CGFloat) {
     if barHeight != self.barHeight {

@@ -1188,12 +1188,10 @@ extension PostListCollectionController {
   /// for a header inside the scroll view, so the picker could not be used while pinned. The soft
   /// edge fades out across the header, so the header backs its own translucent controls.
   private func applyPinnedHeaderEdgeStyle() {
-    #if compiler(>=6.2)
     if #available(iOS 26.0, *), let collectionView {
       let style: UIScrollEdgeEffect.Style = pinnedLayout?.pinnedSection != nil ? .soft : .automatic
       if collectionView.topEdgeEffect.style != style { collectionView.topEdgeEffect.style = style }
     }
-    #endif
   }
 }
 

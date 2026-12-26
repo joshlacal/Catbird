@@ -1011,7 +1011,7 @@ extension View {
 
 private struct SoftScrollEdgeEffectModifier: ViewModifier {
   func body(content: Content) -> some View {
-    #if os(macOS) && compiler(>=6.2)
+    #if os(macOS)
       if #available(macOS 26.0, *) {
         content.scrollEdgeEffectStyle(.soft, for: .all)
       } else {
