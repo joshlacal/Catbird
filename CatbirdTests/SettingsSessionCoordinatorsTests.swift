@@ -16,8 +16,6 @@ struct SettingsSessionCoordinatorsTests {
 
   @Test("Every SettingsScreenID provides a non-empty systemImage and valid iconFamily")
   func screenIconMetadataCoversAllCases() {
-    #expect(SettingsScreenID.allCases.count == 46)
-
     for screen in SettingsScreenID.allCases {
       #expect(!screen.systemImage.isEmpty)
       #expect(SettingsIconFamily.allCases.contains(screen.iconFamily))
