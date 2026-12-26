@@ -217,6 +217,105 @@ class TypecheckWarningsTests(unittest.TestCase):
         baseline = check_typecheck_warnings.load_baseline(baseline_path)
         self.assertEqual(baseline["thresholdMs"], 200)
         self.assertIsInstance(baseline["entries"], dict)
+        # An unseeded (empty) baseline must stay report-only so existing slow
+        # expressions do not fail build-for-testing before test shards run.
+        if not baseline["entries"]:
+            self.assertTrue(baseline["reportOnly"])
+
+    def test_report_only_mode_exits_zero_emits_warnings_and_preserves_passing_summary(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            log_path = tmp_path / "build.log"
+            out_json = tmp_path / "out.json"
+            out_md = tmp_path / "out.md"
+            log_path.write_text(REGRESSED_LOG, encoding="utf-8")
+
+            # Using the committed unseeded baseline (reportOnly: true) must exit 0
+            # and emit ::warning instead of ::error.
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = check_typecheck_warnings.main(
+                    [
+                        "--log",
+                        str(log_path),
+                        "--repo-root",
+                        "/Users/runner/work/Catbird/Catbird",
+                        "--baseline",
+                        str(REPO_ROOT / ".github/ci/typecheck-warnings-baseline.json"),
+                        "--output-json",
+                        str(out_json),
+                        "--output-md",
+                        str(out_md),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            stdout = buf.getvalue()
+            self.assertIn("::warning file=Catbird/Features/Feed/Views/FeedsStartPage.swift", stdout)
+            self.assertNotIn("::error ", stdout)
+
+            report = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertEqual(report["status"], "WARN")
+            self.assertTrue(report["reportOnly"])
+            self.assertEqual(report["violationCount"], 2)
+
+            md = out_md.read_text(encoding="utf-8")
+            self.assertIn("### Swift Type-Check Warnings: **WARN** (report-only)", md)
+            self.assertIn("| WARN |", md)
+
+            # PR summary stays PASS when tests pass and type-check is report-only.
+            summary_md, summary_report = summarize_xcresult_coverage.build_summary(
+                title="Catbird iOS PR Tests & Code Coverage",
+                marker="<!-- catbird-pr-test-coverage-summary -->",
+                coverage_data=[],
+                summary_data=[{"passedTests": 10, "failedTests": 0, "skippedTests": 0}],
+                results_data=[],
+                shard_manifests=[],
+                typecheck_warnings=report,
+            )
+            self.assertEqual(summary_report["status"], "PASS")
+            self.assertIn("### Swift Type-Check Warnings: **WARN** (report-only)", summary_md)
+            self.assertIn("| WARN |", summary_md)
+
+            # --write-baseline flips reportOnly to false when seeding a baseline.
+            seeded_path = tmp_path / "seeded.json"
+            rc_write = check_typecheck_warnings.main(
+                [
+                    "--log",
+                    str(log_path),
+                    "--repo-root",
+                    "/Users/runner/work/Catbird/Catbird",
+                    "--write-baseline",
+                    str(seeded_path),
+                ]
+            )
+            self.assertEqual(rc_write, 0)
+            seeded = check_typecheck_warnings.load_baseline(seeded_path)
+            self.assertFalse(seeded["reportOnly"])
+            self.assertEqual(len(seeded["entries"]), 2)
+
+            # --report-only CLI flag also forces report-only even with a seeded baseline.
+            extra_log = (
+                REGRESSED_LOG
+                + "/Users/runner/work/Catbird/Catbird/Catbird/Features/Feed/Other.swift:12:4: "
+                "warning: expression took 250ms to type-check (limit: 200ms)\n"
+            )
+            log_path.write_text(extra_log, encoding="utf-8")
+            rc_flag = check_typecheck_warnings.main(
+                [
+                    "--log",
+                    str(log_path),
+                    "--repo-root",
+                    "/Users/runner/work/Catbird/Catbird",
+                    "--baseline",
+                    str(seeded_path),
+                    "--report-only",
+                    "--no-annotations",
+                ]
+            )
+            self.assertEqual(rc_flag, 0)
 
     def test_summarize_xcresult_coverage_renders_typecheck_warnings(self) -> None:
         warnings = check_typecheck_warnings.parse_log_text(

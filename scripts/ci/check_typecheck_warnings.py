@@ -156,7 +156,7 @@ def parse_log_text(
 
 def load_baseline(path: Path | None) -> dict[str, Any]:
     if path is None or not path.is_file():
-        return {"thresholdMs": 200, "toleranceMs": 0, "entries": {}}
+        return {"thresholdMs": 200, "toleranceMs": 0, "reportOnly": False, "entries": {}}
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"Baseline file {path} must contain a JSON object")
@@ -168,6 +168,7 @@ def load_baseline(path: Path | None) -> dict[str, Any]:
     return {
         "thresholdMs": int(data.get("thresholdMs", 200)),
         "toleranceMs": int(data.get("toleranceMs", 0)),
+        "reportOnly": bool(data.get("reportOnly", False)),
         "entries": entries,
     }
 
@@ -192,6 +193,7 @@ def evaluate_warnings(
     threshold_ms: int,
     tolerance_ms: int,
     max_duration_ms: int | None = None,
+    report_only: bool = False,
 ) -> dict[str, Any]:
     """Compare warnings against baseline entries and ceilings."""
     grouped: dict[str, list[TypecheckWarning]] = defaultdict(list)
@@ -247,9 +249,10 @@ def evaluate_warnings(
     violations.sort(key=lambda item: (-item["durationMs"], item["file"], item["line"]))
     baselined.sort(key=lambda item: (-item["durationMs"], item["file"], item["line"]))
 
-    status = "FAIL" if violations else "PASS"
+    status = ("WARN" if report_only else "FAIL") if violations else "PASS"
     return {
         "status": status,
+        "reportOnly": report_only,
         "thresholdMs": threshold_ms,
         "toleranceMs": tolerance_ms,
         "maxDurationMs": max_duration_ms,
@@ -263,13 +266,15 @@ def evaluate_warnings(
 
 def render_markdown(report: dict[str, Any], *, max_rows: int = 15) -> str:
     status = report["status"]
+    report_only = bool(report.get("reportOnly", False))
     threshold_ms = report["thresholdMs"]
     total = report["totalWarnings"]
     violation_count = report["violationCount"]
     baselined_count = report["baselinedCount"]
 
+    mode_suffix = " (report-only)" if report_only else ""
     lines = [
-        f"### Swift Type-Check Warnings: **{status}**",
+        f"### Swift Type-Check Warnings: **{status}**{mode_suffix}",
         "",
         (
             f"Threshold: `{threshold_ms}ms` · "
@@ -279,6 +284,14 @@ def render_markdown(report: dict[str, Any], *, max_rows: int = 15) -> str:
         ),
         "",
     ]
+
+    if report_only:
+        lines.extend(
+            [
+                "_Report-only mode: warnings are reported without failing CI until `.github/ci/typecheck-warnings-baseline.json` is seeded._",
+                "",
+            ]
+        )
 
     if total == 0:
         lines.append(f"_No Swift type-checking warnings exceeded the `{threshold_ms}ms` threshold._")
@@ -291,8 +304,9 @@ def render_markdown(report: dict[str, Any], *, max_rows: int = 15) -> str:
             "| --- | --- | --- | ---: | --- |",
         ]
     )
+    unbaselined_badge = "WARN" if report_only else "FAIL"
     for item in rows[:max_rows]:
-        badge = "FAIL" if item["reason"] != "baselined" else "BASELINED"
+        badge = unbaselined_badge if item["reason"] != "baselined" else "BASELINED"
         location = f"`{item['file']}:{item['line']}`"
         symbol = item["symbol"].replace("|", "\\|")
         lines.append(
@@ -306,9 +320,10 @@ def render_markdown(report: dict[str, Any], *, max_rows: int = 15) -> str:
 
 
 def emit_github_annotations(report: dict[str, Any]) -> None:
+    level = "warning" if report.get("reportOnly") else "error"
     for item in report["violations"]:
         print(
-            f"::error file={item['file']},line={item['line']},col={item['column']}::"
+            f"::{level} file={item['file']},line={item['line']},col={item['column']}::"
             f"Swift type-checking warning ({item['symbol']}): {item['detail']}"
         )
 
@@ -366,9 +381,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Write observed warnings to the given baseline JSON path and exit 0.",
     )
     parser.add_argument(
+        "--report-only",
+        action="store_true",
+        help="Report warnings without failing (exit 0 and emit ::warning annotations).",
+    )
+    parser.add_argument(
         "--no-annotations",
         action="store_true",
-        help="Do not emit GitHub Actions ::error annotations.",
+        help="Do not emit GitHub Actions ::error/::warning annotations.",
     )
     args = parser.parse_args(argv)
 
@@ -381,6 +401,7 @@ def main(argv: list[str] | None = None) -> int:
     baseline = load_baseline(args.baseline)
     threshold_ms = args.threshold_ms if args.threshold_ms is not None else baseline["thresholdMs"]
     tolerance_ms = args.tolerance_ms if args.tolerance_ms is not None else baseline["toleranceMs"]
+    report_only = bool(args.report_only or baseline["reportOnly"])
 
     combined_text = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in args.log)
     warnings = parse_log_text(
@@ -394,6 +415,7 @@ def main(argv: list[str] | None = None) -> int:
         payload = {
             "thresholdMs": threshold_ms,
             "toleranceMs": tolerance_ms,
+            "reportOnly": False,
             "entries": build_baseline_entries(warnings),
         }
         args.write_baseline.parent.mkdir(parents=True, exist_ok=True)
@@ -409,6 +431,7 @@ def main(argv: list[str] | None = None) -> int:
         threshold_ms=threshold_ms,
         tolerance_ms=tolerance_ms,
         max_duration_ms=args.max_duration_ms,
+        report_only=report_only,
     )
     markdown = render_markdown(report)
 

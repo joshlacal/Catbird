@@ -457,6 +457,14 @@ class WorkflowValidationTests(unittest.TestCase):
     self.assertIn("workflow_dispatch", on_block)
     self.assertIn("main", on_block["push"]["branches"])
 
+    concurrency = data["concurrency"]
+    self.assertIn("github.event.action == 'labeled'", concurrency["group"])
+    self.assertIn("github.event.label.name != 'verify-release'", concurrency["group"])
+    self.assertIn("-label-noop", concurrency["group"])
+    cancel_expr = str(concurrency["cancel-in-progress"])
+    self.assertIn("github.ref != 'refs/heads/main'", cancel_expr)
+    self.assertIn("github.event.action == 'labeled'", cancel_expr)
+
     selector_job = data["jobs"]["select-targets"]
     self.assertEqual(selector_job["runs-on"], "ubuntu-24.04")
     self.assertIn("should_run", selector_job["outputs"])

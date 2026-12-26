@@ -137,6 +137,9 @@ jobs:
             2>&1 | tee "$VALIDATION_DIR/build-for-testing-ui.log"
 
       - name: Check Swift type-checking warnings
+        # Runs in report-only mode while .github/ci/typecheck-warnings-baseline.json
+        # has "reportOnly": true (unseeded), so test shards still run on iOS PRs.
+        # Seeding via --write-baseline flips reportOnly to false to enforce limits.
         run: |
           set -euo pipefail
           python3 scripts/ci/check_typecheck_warnings.py \

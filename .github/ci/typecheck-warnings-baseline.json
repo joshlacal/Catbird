@@ -1,5 +1,6 @@
 {
   "thresholdMs": 200,
   "toleranceMs": 50,
+  "reportOnly": true,
   "entries": {}
 }

@@ -245,13 +245,15 @@ def _load_json(path: Path | None) -> dict[str, Any] | None:
 
 def _render_typecheck_section(typecheck_warnings: dict[str, Any], max_rows: int = 15) -> list[str]:
     status = str(typecheck_warnings.get("status") or "UNKNOWN")
+    report_only = bool(typecheck_warnings.get("reportOnly", False))
     threshold_ms = int(typecheck_warnings.get("thresholdMs", 200))
     total = int(typecheck_warnings.get("totalWarnings", 0))
     violation_count = int(typecheck_warnings.get("violationCount", 0))
     baselined_count = int(typecheck_warnings.get("baselinedCount", 0))
 
+    mode_suffix = " (report-only)" if report_only else ""
     lines = [
-        f"### Swift Type-Check Warnings: **{status}**",
+        f"### Swift Type-Check Warnings: **{status}**{mode_suffix}",
         "",
         (
             f"Threshold: `{threshold_ms}ms` · "
@@ -261,6 +263,14 @@ def _render_typecheck_section(typecheck_warnings: dict[str, Any], max_rows: int 
         ),
         "",
     ]
+
+    if report_only:
+        lines.extend(
+            [
+                "_Report-only mode: warnings are reported without failing CI until `.github/ci/typecheck-warnings-baseline.json` is seeded._",
+                "",
+            ]
+        )
 
     if total == 0:
         lines.extend(
@@ -280,8 +290,9 @@ def _render_typecheck_section(typecheck_warnings: dict[str, Any], max_rows: int 
             "| --- | --- | --- | ---: | --- |",
         ]
     )
+    unbaselined_badge = "WARN" if report_only else "FAIL"
     for item in rows[:max_rows]:
-        badge = "FAIL" if item.get("reason") != "baselined" else "BASELINED"
+        badge = unbaselined_badge if item.get("reason") != "baselined" else "BASELINED"
         location = f"`{item.get('file', '')}:{item.get('line', 0)}`"
         symbol = str(item.get("symbol") or item.get("kind") or "expression").replace("|", "\\|")
         duration = item.get("durationMs", 0)
