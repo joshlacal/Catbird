@@ -68,18 +68,6 @@ final class ListDetailViewModel {
   }
   
   // MARK: - Data Loading
-  
-  private func applyFirstMembersPage(_ page: ListManager.ListPage) {
-    members = page.members
-    memberItemURIs.removeAll()
-    optedOutDIDs.removeAll()
-    for item in page.items {
-      memberItemURIs[item.subject.did.didString()] = item.uri
-      if item.subjectOptedOut == true { optedOutDIDs.insert(item.subject.did) }
-    }
-    membersCursor = page.cursor
-    hasMoreMembers = page.cursor != nil && !page.items.isEmpty
-  }
 
   @MainActor
   func loadInitialData() async {
@@ -320,6 +308,20 @@ final class ListDetailViewModel {
       showingError = true
       return false
     }
+  }
+}
+
+extension ListDetailViewModel {
+  fileprivate func applyFirstMembersPage(_ page: ListManager.ListPage) {
+    members = page.members
+    memberItemURIs.removeAll()
+    optedOutDIDs.removeAll()
+    for item in page.items {
+      memberItemURIs[item.subject.did.didString()] = item.uri
+      if item.subjectOptedOut == true { optedOutDIDs.insert(item.subject.did) }
+    }
+    membersCursor = page.cursor
+    hasMoreMembers = page.cursor != nil && !page.items.isEmpty
   }
 }
 
