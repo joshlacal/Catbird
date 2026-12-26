@@ -201,7 +201,9 @@ struct CatbirdOAuthScopesTests {
     #expect(presented == 1)
   }
 
-  @Test("Fresh sign-in OAuth configurations omit all Spaces and MLS repository scopes (ctl #2)")
+  // Nest adds these scopes itself, and only for servers with Spaces. A direct sign-in has no
+  // way to check the server first, so its request must not carry them.
+  @Test("Direct sign-in configurations leave the Spaces scopes to Nest")
   @MainActor
   func freshSignInOAuthConfigOmitsSpacesScopes() throws {
     let suiteName = "test-auth-fresh-scopes-\(UUID().uuidString)"
