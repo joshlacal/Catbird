@@ -1,8 +1,15 @@
 import Accelerate
+import CoreGraphics
 import Foundation
 import Petrel
 import PetrelCatbird
 import Testing
+
+#if os(iOS)
+  import UIKit
+#elseif os(macOS)
+  import AppKit
+#endif
 
 @testable import Catbird
 
@@ -713,5 +720,166 @@ extension OnboardingTwoPillarTests {
     let pending = try #require(manager.pendingCommitRetryState(for: userDID))
     #expect(pending.failedFollowDIDs.isEmpty)
     #expect(pending.failedPinnedFeedURIs == [feedAlpha, feedBeta])
+  }
+
+  // MARK: - 6. Onboarding Avatar JPEG Preparation & Error Retryability
+
+  @Test("ProfileImagePreparer crops and resizes large landscape and portrait images to 1000x1000 JPEG")
+  func profileImagePreparerCropsLargeLandscapeAndPortraitAvatars() throws {
+    let landscape = try #require(Self.makeSolidTestImage(size: CGSize(width: 2400, height: 1200)))
+    let landscapeData = try #require(
+      ProfileImagePreparer.preparedImageData(
+        landscape,
+        targetSize: ProfileImagePreparer.avatarPixelSize
+      )
+    )
+    #expect(landscapeData.count <= ProfileImagePreparer.maxImageBytes)
+    #expect(Self.isJPEGData(landscapeData))
+    let decodedLandscape = try #require(PlatformImage(data: landscapeData))
+    #expect(decodedLandscape.imageSize == ProfileImagePreparer.avatarPixelSize)
+
+    let portrait = try #require(Self.makeSolidTestImage(size: CGSize(width: 1200, height: 2400)))
+    let portraitData = try #require(
+      ProfileImagePreparer.preparedImageData(
+        portrait,
+        targetSize: ProfileImagePreparer.avatarPixelSize
+      )
+    )
+    #expect(portraitData.count <= ProfileImagePreparer.maxImageBytes)
+    #expect(Self.isJPEGData(portraitData))
+    let decodedPortrait = try #require(PlatformImage(data: portraitData))
+    #expect(decodedPortrait.imageSize == ProfileImagePreparer.avatarPixelSize)
+  }
+
+  @Test("ProfileImagePreparer converts non-JPEG PNG bytes to 1000x1000 JPEG under 976,000 bytes")
+  func profileImagePreparerConvertsPNGBytesToAvatarJPEG() throws {
+    let source = try #require(Self.makeSolidTestImage(size: CGSize(width: 1800, height: 1400)))
+    let pngData = try #require(Self.pngData(from: source))
+    #expect(!Self.isJPEGData(pngData))
+
+    let prepared = try #require(
+      ProfileImagePreparer.preparedImageData(
+        from: pngData,
+        targetSize: ProfileImagePreparer.avatarPixelSize
+      )
+    )
+    #expect(prepared.count <= ProfileImagePreparer.maxImageBytes)
+    #expect(Self.isJPEGData(prepared))
+    let decoded = try #require(PlatformImage(data: prepared))
+    #expect(decoded.imageSize == ProfileImagePreparer.avatarPixelSize)
+  }
+
+  @Test("ProfileImagePreparer downscales when quality 0.3 exceeds budget and rejects invalid bytes")
+  func profileImagePreparerDownscalesAndRejectsInvalidBytes() throws {
+    #expect(
+      ProfileImagePreparer.preparedImageData(
+        from: Data("not-an-image".utf8),
+        targetSize: ProfileImagePreparer.avatarPixelSize
+      ) == nil
+    )
+    #expect(
+      ProfileImagePreparer.preparedImageData(
+        from: Data(),
+        targetSize: ProfileImagePreparer.avatarPixelSize
+      ) == nil
+    )
+
+    let noisy = try #require(Self.makeHighEntropyTestImage(size: CGSize(width: 1000, height: 1000)))
+    let tightBudget = 40_000
+    let downscaled = try #require(
+      ProfileImagePreparer.preparedImageData(
+        noisy,
+        targetSize: ProfileImagePreparer.avatarPixelSize,
+        maxBytes: tightBudget
+      )
+    )
+    #expect(downscaled.count <= tightBudget)
+    #expect(Self.isJPEGData(downscaled))
+    let decoded = try #require(PlatformImage(data: downscaled))
+    #expect(decoded.imageSize.width == decoded.imageSize.height)
+    #expect(decoded.imageSize.width < ProfileImagePreparer.avatarPixelSize.width)
+
+    #expect(
+      ProfileImagePreparer.preparedImageData(
+        noisy,
+        targetSize: ProfileImagePreparer.avatarPixelSize,
+        maxBytes: 10
+      ) == nil
+    )
+  }
+
+  @Test("OnboardingAvatarUploadError marks local image failures non-retryable and network errors retryable")
+  func onboardingAvatarUploadErrorRetryability() {
+    #expect(!OnboardingAvatarUploadError.unreadableImage.isRetryable)
+    #expect(!OnboardingAvatarUploadError.imagePreparationFailed.isRetryable)
+    #expect(OnboardingAvatarUploadError.clientUnavailable.isRetryable)
+    #expect(OnboardingAvatarUploadError.uploadFailed(500).isRetryable)
+    #expect(OnboardingAvatarUploadError.profileDecodeFailed.isRetryable)
+    #expect(OnboardingAvatarUploadError.profileWriteFailed(503).isRetryable)
+  }
+
+  private static func isJPEGData(_ data: Data) -> Bool {
+    data.count >= 2 && data[0] == 0xFF && data[1] == 0xD8
+  }
+
+  private static func pngData(from image: PlatformImage) -> Data? {
+    #if os(iOS)
+      return image.pngData()
+    #elseif os(macOS)
+      return image.pngImageData()
+    #endif
+  }
+
+  private static func makeSolidTestImage(size: CGSize) -> PlatformImage? {
+    #if os(iOS)
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      return UIGraphicsImageRenderer(size: size, format: format).image { context in
+        UIColor.systemTeal.setFill()
+        context.fill(CGRect(origin: .zero, size: size))
+      }
+    #elseif os(macOS)
+      return CrossPlatformImageRenderer(size: size).image { context in
+        context.setFillColor(red: 0.1, green: 0.6, blue: 0.7, alpha: 1.0)
+        context.fill(CGRect(origin: .zero, size: size))
+      }
+    #endif
+  }
+
+  private static func makeHighEntropyTestImage(size: CGSize) -> PlatformImage? {
+    let width = Int(size.width)
+    let height = Int(size.height)
+    guard width > 0, height > 0 else { return nil }
+
+    var pixels = [UInt8](repeating: 255, count: width * height * 4)
+    var state: UInt64 = 0x5EED_CAFE_1234_5678
+    for index in stride(from: 0, to: pixels.count, by: 4) {
+      state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+      pixels[index] = UInt8(truncatingIfNeeded: state >> 16)
+      pixels[index + 1] = UInt8(truncatingIfNeeded: state >> 24)
+      pixels[index + 2] = UInt8(truncatingIfNeeded: state >> 32)
+    }
+
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+    guard
+      let provider = CGDataProvider(data: Data(pixels) as CFData),
+      let cgImage = CGImage(
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bitsPerPixel: 32,
+        bytesPerRow: width * 4,
+        space: colorSpace,
+        bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+        provider: provider,
+        decode: nil,
+        shouldInterpolate: false,
+        intent: .defaultIntent
+      )
+    else {
+      return nil
+    }
+    return PlatformImage.image(from: cgImage)
   }
 }

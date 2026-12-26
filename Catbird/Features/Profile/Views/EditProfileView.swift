@@ -131,10 +131,6 @@ struct EditProfileView: View {
   private let bioCharLimit = 256
   private let displayNameCharLimit = 64
   private let pronounsCharLimit = 20
-  /// Bluesky rejects profile image blobs over 1,000,000 bytes; stay safely below that.
-  private static let maxImageBytes = 976_000
-  private static let avatarPixelSize = CGSize(width: 1000, height: 1000)
-  private static let bannerPixelSize = CGSize(width: 3000, height: 1000)
   /// The size of the avatar on the profile itself.
   private static let avatarSize: CGFloat = 80
 
@@ -554,54 +550,10 @@ struct EditProfileView: View {
     ProfileViewModel.normalizedWebsite(raw)
   }
 
-  /// Center-crops `image` to the aspect ratio of `targetSize`, scales it down to at most
-  /// `targetSize` pixels, and JPEG-encodes it under the profile image size limit.
-  private static func preparedImageData(_ image: PlatformImage, targetSize: CGSize) -> Data? {
-    let sourceSize = image.imageSize
-    guard sourceSize.width > 0, sourceSize.height > 0 else { return nil }
-
-    let aspect = targetSize.width / targetSize.height
-    let cropWidth = min(sourceSize.width, sourceSize.height * aspect)
-    let cropHeight = cropWidth / aspect
-    let outputWidth = min(targetSize.width, cropWidth).rounded()
-    let outputSize = CGSize(width: outputWidth, height: (outputWidth / aspect).rounded())
-    let drawScale = outputSize.width / cropWidth
-    let drawRect = CGRect(
-      x: -((sourceSize.width - cropWidth) / 2) * drawScale,
-      y: -((sourceSize.height - cropHeight) / 2) * drawScale,
-      width: sourceSize.width * drawScale,
-      height: sourceSize.height * drawScale
-    )
-
-    guard let rendered = renderImage(image, in: drawRect, canvasSize: outputSize) else { return nil }
-
-    var quality: CGFloat = 0.85
-    while quality > 0.3 {
-      if let data = rendered.jpegData(compressionQuality: quality), data.count <= maxImageBytes {
-        return data
-      }
-      quality -= 0.15
-    }
-    return rendered.jpegData(compressionQuality: 0.3)
-  }
-
-  private static func renderImage(_ image: PlatformImage, in drawRect: CGRect, canvasSize: CGSize) -> PlatformImage? {
-    #if os(iOS)
-    // Render at 1x so the output's pixel size matches `canvasSize`.
-    let format = UIGraphicsImageRendererFormat()
-    format.scale = 1
-    return UIGraphicsImageRenderer(size: canvasSize, format: format).image { _ in
-      image.draw(in: drawRect)
-    }
-    #else
-    return CrossPlatformImageRenderer(size: canvasSize).image { _ in
-      image.draw(in: drawRect)
-    }
-    #endif
-  }
-
   private func uploadProfileImage(_ image: PlatformImage?, targetSize: CGSize) async throws -> Blob? {
-    guard let image, let data = Self.preparedImageData(image, targetSize: targetSize) else { return nil }
+    guard let image, let data = ProfileImagePreparer.preparedImageData(image, targetSize: targetSize) else {
+      return nil
+    }
     return try await viewModel.uploadImageBlob(data)
   }
 
@@ -618,8 +570,8 @@ struct EditProfileView: View {
       }
 
       do {
-        let avatarBlob = try await uploadProfileImage(avatarImage, targetSize: Self.avatarPixelSize)
-        let bannerBlob = try await uploadProfileImage(bannerImage, targetSize: Self.bannerPixelSize)
+        let avatarBlob = try await uploadProfileImage(avatarImage, targetSize: ProfileImagePreparer.avatarPixelSize)
+        let bannerBlob = try await uploadProfileImage(bannerImage, targetSize: ProfileImagePreparer.bannerPixelSize)
 
         // Preserve newer repository fields when only the links changed. An
         // explicit empty string still clears a field the person edited.
