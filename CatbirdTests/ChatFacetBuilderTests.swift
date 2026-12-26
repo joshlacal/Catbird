@@ -193,9 +193,11 @@ struct ChatFacetBuilderTests {
     #expect(links.first?.uri == inviteURL)
     #expect(tags.map(\.tag) == ["welcome"])
   }
+}
 
-  // MARK: - Helpers
+// MARK: - Helpers
 
+extension ChatFacetBuilderTests {
   private struct MentionFacetInfo {
     let byteStart: Int
     let byteEnd: Int
