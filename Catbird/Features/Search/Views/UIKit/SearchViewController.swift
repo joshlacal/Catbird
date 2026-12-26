@@ -31,7 +31,8 @@
   final class SearchViewController: UIViewController,
     UISearchResultsUpdating,
     UISearchBarDelegate,
-    CatbirdShellChildController
+    CatbirdShellChildController,
+    UIAdaptivePresentationControllerDelegate
   {
     let appState: AppState
     let appStateManager: AppStateManager
@@ -45,7 +46,9 @@
     var hostedContentController: CatbirdHostingController<AnyView>?
     var suggestionsController: CatbirdHostingController<AnyView>?
     var activeContentMode: ContentMode?
+    var settingsAvatarToolbarHost: CatbirdHostingController<SettingsAvatarToolbarButton>?
     var settingsAvatarBarItem: UIBarButtonItem?
+    var activeSheetController: UIViewController?
 
     let bridgeState = SearchUIKitBridgeState()
     let searchLogger = Logger(subsystem: "blue.catbird", category: "SearchViewController")

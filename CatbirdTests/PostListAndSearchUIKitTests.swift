@@ -232,7 +232,7 @@
       return (appState, sceneContext)
     }
 
-    private func makeHostWindow(for controller: UIViewController, size: CGSize) -> UIWindow {
+    func makeHostWindow(for controller: UIViewController, size: CGSize) -> UIWindow {
       let window = UIWindow(frame: CGRect(origin: .zero, size: size))
       window.rootViewController = controller
       window.makeKeyAndVisible()
@@ -259,7 +259,7 @@
       )
     }
 
-    private func resolveSearchViewController(from topVC: UIViewController) -> SearchViewController? {
+    func resolveSearchViewController(from topVC: UIViewController) -> SearchViewController? {
       if let direct = topVC as? SearchViewController {
         return direct
       }

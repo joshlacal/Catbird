@@ -239,7 +239,6 @@
           onSelectSavedSearch: { [weak self] saved in self?.applySavedSearch(saved) },
           onSeeAllSavedSearches: { [weak self] in
             self?.setSearchFieldFocused(false)
-            self?.bridgeState.isShowingAllSavedSearches = true
             self?.presentAllSavedSearchesSheet()
           }
         )
