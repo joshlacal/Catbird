@@ -50,12 +50,22 @@ enum AppLockIntentGuard {
     )
   }
 
-  private static func requireUnlocked(
-    reason: String,
-    lockedError: IntentError,
-    preferenceStore: AppLockPreferenceStore,
-    isCoordinatorUnlocked: (@MainActor () -> Bool)?,
-    authenticate: (@MainActor () async -> Bool)?
+  /// Ensures App Lock requirements are satisfied before any App Intent reads or modifies
+  /// account data.
+  ///
+  /// Reads the shared Keychain preference directly so background or cold-launch intent
+  /// invocations cannot bypass App Lock. If App Lock is enabled and currently locked,
+  /// prompts via `AppLockCoordinator.unlock(reason:)` and fails closed with `lockedError`
+  /// (defaulting to `IntentError.appLocked`) unless unlock succeeds.
+  static func requireUnlocked(
+    reason: String = String(
+      localized: "Unlock Catbird to run this shortcut",
+      comment: "Reason shown in the device unlock prompt when Siri or Shortcuts runs while App Lock is enabled."
+    ),
+    lockedError: IntentError = .appLocked,
+    preferenceStore: AppLockPreferenceStore = .shared,
+    isCoordinatorUnlocked: (@MainActor () -> Bool)? = nil,
+    authenticate: (@MainActor () async -> Bool)? = nil
   ) async throws {
     guard preferenceStore.isEnabled() else { return }
 

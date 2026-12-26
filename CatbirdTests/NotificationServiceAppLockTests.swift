@@ -1,0 +1,184 @@
+import CatbirdMLSCore
+import CatbirdShared
+import CryptoKit
+import Foundation
+import Testing
+import UserNotifications
+import os
+
+@testable import Catbird
+
+private final class StubNSEAppLockKeychain: SharedAppLockKeychainReading, @unchecked Sendable {
+  let enabled: Bool
+
+  init(enabled: Bool) {
+    self.enabled = enabled
+  }
+
+  func read(service: String, account: String, accessGroup: String?) throws -> Data? {
+    Data([enabled ? 1 : 0])
+  }
+}
+
+@Suite("NSE App Lock enforcement")
+struct NotificationServiceAppLockTests {
+  private static let accountDID = "did:plc:nselockaccount00000000000"
+  private static let accountHash = SHA256.hash(data: Data(accountDID.utf8))
+    .map { String(format: "%02x", $0) }
+    .joined()
+
+  private func deliver(
+    _ request: UNNotificationRequest,
+    through service: NotificationService
+  ) async -> UNNotificationContent {
+    let output: UNNotificationContent = await withCheckedContinuation { continuation in
+      service.didReceive(request) { continuation.resume(returning: $0) }
+    }
+    withExtendedLifetime(service) {}
+    return output
+  }
+
+  private func makeMLSWakeRequest() -> UNNotificationRequest {
+    let content = UNMutableNotificationContent()
+    content.title = "Secret Title"
+    content.subtitle = "Secret Subtitle"
+    content.body = "Secret Body"
+    content.userInfo = [
+      "aps": ["mutable-content": 1],
+      "catbird": [
+        "recipientAccountHash": Self.accountHash,
+        "wakeKind": "application",
+        "conversationId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        "generation": 1,
+        "seq": 9,
+        "epoch": 2,
+        "fetchRequired": true
+      ] as [String: Any]
+    ]
+    return UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+  }
+
+  @Test("MLS push wake skips MLSPushExtensionProcessor.process when App Lock is enabled")
+  func mlsWakeSkipsDecryptionWhenAppLockEnabled() async throws {
+    let suite = "NotificationServiceAppLockTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let reader = SharedAppLockReader(
+      keychain: StubNSEAppLockKeychain(enabled: true),
+      accessGroup: nil,
+      legacyDefaults: nil
+    )
+    let processorCalls = OSAllocatedUnfairLock(initialState: 0)
+    let service = NotificationService(
+      appGroupDefaults: defaults,
+      appGroupContainerProvider: { FileManager.default.temporaryDirectory },
+      mlsPushProcessor: { _, _, _, _, _ in
+        processorCalls.withLock { $0 += 1 }
+        return NotificationPreview(
+          conversationId: "convo-1",
+          messageId: "msg-1",
+          senderDid: "did:plc:sender",
+          senderDisplayName: "Alice",
+          groupTitle: nil,
+          body: "Decrypted secret body",
+          fallbackGeneric: false,
+          receiptVerified: true,
+          isOwnSiblingSender: false
+        )
+      },
+      isAppLockEnabled: { reader.isEnabled() }
+    )
+
+    let output = await deliver(makeMLSWakeRequest(), through: service)
+
+    #expect(processorCalls.withLock { $0 } == 0, "MLS processor must not run while App Lock is enabled")
+    #expect(output.title == "Catbird")
+    #expect(output.subtitle.isEmpty)
+    #expect(output.body == MLSPushExtensionProcessor.genericFallbackBody)
+    #expect(output.attachments.isEmpty)
+    #expect(output.userInfo[NotificationService.suppressedForAppLockKey] as? Bool == true)
+  }
+
+  @Test("Bluesky DM strips sender, body, and metadata when App Lock is enabled")
+  func blueskyDMStripsSenderAndBodyWhenAppLockEnabled() async throws {
+    let suite = "NotificationServiceAppLockTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let reader = SharedAppLockReader(
+      keychain: StubNSEAppLockKeychain(enabled: true),
+      accessGroup: nil,
+      legacyDefaults: nil
+    )
+    let service = NotificationService(
+      appGroupDefaults: defaults,
+      isAppLockEnabled: { reader.isEnabled() }
+    )
+
+    let content = UNMutableNotificationContent()
+    content.title = "Alice"
+    content.subtitle = "Private DM"
+    content.body = "Meet me at 5pm"
+    content.sound = .default
+    content.userInfo = [
+      "type": "chat_message",
+      "senderDid": "did:plc:alice0000000000000000000",
+      "convoId": "convo-secret-123",
+      "messageText": "Meet me at 5pm",
+      "recipientDid": Self.accountDID
+    ]
+    let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+    let output = await deliver(request, through: service)
+
+    #expect(output.title == "Catbird")
+    #expect(output.subtitle.isEmpty)
+    #expect(!output.body.contains("Meet me at 5pm"))
+    #expect(!output.title.contains("Alice"))
+    #expect(output.attachments.isEmpty)
+    #expect(output.categoryIdentifier.isEmpty)
+    #expect(!output.threadIdentifier.contains("convo-secret-123"))
+    #expect(output.userInfo["messageText"] == nil)
+    #expect(output.userInfo["senderDid"] == nil)
+    #expect(output.userInfo["convoId"] == nil)
+    #expect(output.userInfo[NotificationService.suppressedForAppLockKey] as? Bool == true)
+  }
+
+  @Test("Device-added security alerts still reach the owner when App Lock is enabled")
+  func deviceAddedAlertPreservedWhenAppLockEnabled() async throws {
+    let suite = "NotificationServiceAppLockTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let reader = SharedAppLockReader(
+      keychain: StubNSEAppLockKeychain(enabled: true),
+      accessGroup: nil,
+      legacyDefaults: nil
+    )
+    let service = NotificationService(
+      appGroupDefaults: defaults,
+      appGroupContainerProvider: { FileManager.default.temporaryDirectory },
+      isAppLockEnabled: { reader.isEnabled() }
+    )
+
+    let content = UNMutableNotificationContent()
+    content.userInfo = [
+      "aps": ["mutable-content": 1],
+      "catbird": [
+        "recipientAccountHash": Self.accountHash,
+        "wakeKind": NotificationService.deviceAddedWakeKind,
+        "conversationId": "device-xyz-123",
+        "generation": 1,
+        "seq": 1,
+        "epoch": 0,
+        "fetchRequired": false
+      ] as [String: Any]
+    ]
+    let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+    let output = await deliver(request, through: service)
+
+    #expect(output.userInfo["type"] as? String == "mls_device_added")
+    #expect(output.threadIdentifier == "mls-device-added")
+    #expect(output.userInfo[NotificationService.suppressedForAppLockKey] == nil)
+  }
+}

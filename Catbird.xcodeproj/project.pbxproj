@@ -186,6 +186,7 @@
 			membershipExceptions = (
 				NSEMemoryHeadroomGate.swift,
 				NotificationImageAttachment.swift,
+				"NotificationService+AppLock.swift",
 				"NotificationService+QuietNotifications.swift",
 				NotificationService.swift,
 				ProfileCacheDatabase.swift,
@@ -1450,6 +1451,7 @@
 					NativeArchiveMockNetwork.swift,
 					JoinedConversationFixture.swift,
 					TestRequirements.swift,
+					MacOSAppLockRelockTests.swift,
 					MacOSFeedTests.swift,
 					MacOSNavigationAndCommandsTests.swift,
 				);
@@ -1479,6 +1481,7 @@
 					NativeArchiveMockNetwork.swift,
 					JoinedConversationFixture.swift,
 					TestRequirements.swift,
+					MacOSAppLockRelockTests.swift,
 					MacOSFeedTests.swift,
 					MacOSNavigationAndCommandsTests.swift,
 				);

@@ -12,28 +12,40 @@ struct WidgetDataReader {
   private static let logger = Logger(subsystem: "blue.catbird", category: "WidgetDataReader")
   private static let defaults = AppGroupConstants.sharedDefaults
 
+    static func isAppLockEnabled(appLockReader: SharedAppLockReader = .shared) -> Bool {
+      appLockReader.isEnabled()
+    }
+
   /// Returns the posts the app saved for `configKey` under `accountDID`, or nil
-  /// when that feed hasn't been loaded in the app for this account. There is
-  /// deliberately no fallback to another feed, so the widget never shows one
+    /// when App Lock is enabled or that feed hasn't been loaded in the app for this account.
+    /// There is deliberately no fallback to another feed, so the widget never shows one
   /// feed's posts under another feed's name.
-  static func feedData(accountDID: String, configKey: String) -> WidgetFeedSnapshot? {
-    guard !accountDID.isEmpty else { return nil }
+    static func feedData(
+      accountDID: String,
+      configKey: String,
+      appLockReader: SharedAppLockReader = .shared
+    ) -> WidgetFeedSnapshot? {
+      guard !appLockReader.isEnabled(), !accountDID.isEmpty else { return nil }
 
     let scopedKey = "\(configKey).\(accountDID)"
     guard let data = defaults?.data(forKey: scopedKey),
-          let decoded = decodeFeedData(data, key: scopedKey) else {
+        let decoded = decodeFeedData(data, key: scopedKey)
+      else {
       return nil
     }
     logger.debug("Loaded from scoped key: \(scopedKey)")
     return decoded
   }
 
-  static func activeAccountDID() -> String? {
-    defaults?.string(forKey: AppGroupConstants.UserDefaultsKeys.activeAccountDID)
+    static func activeAccountDID(appLockReader: SharedAppLockReader = .shared) -> String? {
+      guard !appLockReader.isEnabled() else { return nil }
+      return defaults?.string(forKey: AppGroupConstants.UserDefaultsKeys.activeAccountDID)
   }
 
-  static func allAccounts() -> [WidgetAccount] {
-    guard let data = defaults?.data(forKey: AppGroupConstants.UserDefaultsKeys.widgetAccounts) else {
+    static func allAccounts(appLockReader: SharedAppLockReader = .shared) -> [WidgetAccount] {
+      guard !appLockReader.isEnabled(),
+        let data = defaults?.data(forKey: AppGroupConstants.UserDefaultsKeys.widgetAccounts)
+      else {
       return []
     }
     return SharedIPCSerialization.decode(

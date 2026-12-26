@@ -25,6 +25,7 @@ class NotificationService: UNNotificationServiceExtension {
   let appGroupContainerProvider: @Sendable () -> URL?
   let memoryHeadroomGate: NSEMemoryHeadroomGate
   let mlsPushProcessor: MLSPushProcessor
+  let isAppLockEnabled: @Sendable () -> Bool
   private var contentHandler: ((UNNotificationContent) -> Void)?
   private var bestAttemptContent: UNMutableNotificationContent?
   /// The wake being handled when it is a group change, so the expiry fallback stays quiet too.
@@ -57,6 +58,7 @@ class NotificationService: UNNotificationServiceExtension {
     appGroupContainerProvider = Self.defaultAppGroupContainerURL
     memoryHeadroomGate = .default
     mlsPushProcessor = Self.defaultMLSPushProcessor
+    isAppLockEnabled = { SharedAppLockReader.shared.isEnabled() }
     super.init()
   }
 
@@ -64,12 +66,14 @@ class NotificationService: UNNotificationServiceExtension {
     appGroupDefaults: UserDefaults?,
     appGroupContainerProvider: @escaping @Sendable () -> URL? = NotificationService.defaultAppGroupContainerURL,
     memoryHeadroomGate: NSEMemoryHeadroomGate = .default,
-    mlsPushProcessor: @escaping MLSPushProcessor = NotificationService.defaultMLSPushProcessor
+    mlsPushProcessor: @escaping MLSPushProcessor = NotificationService.defaultMLSPushProcessor,
+    isAppLockEnabled: @escaping @Sendable () -> Bool = { SharedAppLockReader.shared.isEnabled() }
   ) {
     self.appGroupDefaults = appGroupDefaults
     self.appGroupContainerProvider = appGroupContainerProvider
     self.memoryHeadroomGate = memoryHeadroomGate
     self.mlsPushProcessor = mlsPushProcessor
+    self.isAppLockEnabled = isAppLockEnabled
     super.init()
   }
 
@@ -209,6 +213,12 @@ class NotificationService: UNNotificationServiceExtension {
 
     let pushType = rawType ?? rawKind
     if pushType == "chat_message" {
+      if isAppLockEnabled() {
+        contentHandler(
+          Self.appLockedBlueskyChatNotification(mutable, resolvedRecipientDID: resolvedRecipientDID)
+        )
+        return
+      }
       Task {
         await self.enrichBlueskyChatPush(
           mutable,
@@ -229,6 +239,10 @@ class NotificationService: UNNotificationServiceExtension {
       )
       if spamVerdict.isSuppressed {
         contentHandler(Self.suppressedForSpamCloak(mutable, verdict: spamVerdict))
+        return
+      }
+      if isAppLockEnabled() {
+        contentHandler(Self.appLockedSocialNotification(mutable))
         return
       }
       Task {
@@ -291,6 +305,13 @@ class NotificationService: UNNotificationServiceExtension {
     let isControlOnly = Self.isControlOnlyWake(wake)
     if isControlOnly {
       bestAttemptControlWake = wake
+    }
+
+    if isAppLockEnabled() {
+      contentHandler(
+        Self.appLockedChatWakeNotification(base: mutable, wake: wake, isControlOnly: isControlOnly)
+      )
+      return
     }
 
     guard let appGroupRoot = appGroupContainerProvider() else {
