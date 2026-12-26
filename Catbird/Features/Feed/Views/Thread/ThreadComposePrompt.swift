@@ -8,6 +8,34 @@
 import Petrel
 import SwiftUI
 
+/// Preserves in-progress inline thread reply drafts across navigation so leaving
+/// and returning to a thread restores what the reader typed.
+@MainActor
+enum ThreadInlineReplyDraftStore {
+  private static var drafts: [String: String] = [:]
+
+  private static func key(accountDID: String?, postURI: String) -> String {
+    "\(accountDID ?? "")::\(postURI)"
+  }
+
+  static func draft(for postURI: String, accountDID: String?) -> String {
+    drafts[key(accountDID: accountDID, postURI: postURI)] ?? ""
+  }
+
+  static func setDraft(_ text: String, for postURI: String, accountDID: String?) {
+    let storageKey = key(accountDID: accountDID, postURI: postURI)
+    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      drafts.removeValue(forKey: storageKey)
+    } else {
+      drafts[storageKey] = text
+    }
+  }
+
+  static func clearDraft(for postURI: String, accountDID: String?) {
+    drafts.removeValue(forKey: key(accountDID: accountDID, postURI: postURI))
+  }
+}
+
 /// Sticky bottom quick reply bar for threads that expands inline for quick replies
 /// and can promote drafts to the full composer sheet.
 struct ThreadComposePrompt: View {
@@ -27,62 +55,44 @@ struct ThreadComposePrompt: View {
   @State private var sendErrorMessage: String?
   @FocusState private var isTextFieldFocused: Bool
 
-  private var isReplyDisabled: Bool {
-    guard let post else { return true }
-    return post.viewer?.replyDisabled ?? false
+  static let maxCharacterCount = 300
+  private static let counterRevealThreshold = 50
+
+  private var postURIString: String? { post?.uri.uriString() }
+  private var isReplyDisabled: Bool { post?.viewer?.replyDisabled ?? (post == nil) }
+  private var trimmedDraft: String { draftText.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var remainingCharacters: Int { Self.maxCharacterCount - draftText.count }
+  private var isOverCharacterLimit: Bool { draftText.count > Self.maxCharacterCount }
+  private var canSend: Bool {
+    !isReplyDisabled && !isSending && !trimmedDraft.isEmpty && !isOverCharacterLimit && post != nil
   }
 
   private var circleSummary: CircleSummary? {
-    if case .circle(let circle) = visibilityContext {
-      return circle
-    }
+    if case .circle(let circle) = visibilityContext { return circle }
     return nil
   }
 
   private var composerDestination: CircleDestination {
     switch visibilityContext {
-    case .public:
-      return .public
-    case .circle(let circle):
-      return .circle(circle)
+    case .public: return .public
+    case .circle(let circle): return .circle(circle)
     }
-  }
-
-  private var trimmedDraft: String {
-    draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
-  private var canSend: Bool {
-    !isReplyDisabled && !isSending && !trimmedDraft.isEmpty && post != nil
   }
 
   private var placeholderString: String {
     if isReplyDisabled {
-      return String(
-        localized: "Replies to this post are limited",
-        comment: "Thread quick reply placeholder when replies are disabled"
-      )
+      return String(localized: "Replies to this post are limited", comment: "Thread quick reply placeholder when replies are disabled")
     }
     if let circle = circleSummary {
-      return String(
-        localized: "Reply in \(circle.name)",
-        comment: "Thread quick reply placeholder inside a private Circle — variable is the Circle name"
-      )
+      return String(localized: "Reply in \(circle.name)", comment: "Thread quick reply placeholder inside a private Circle — variable is the Circle name")
     }
-    return String(
-      localized: "Write your reply",
-      comment: "Thread quick reply placeholder for public threads"
-    )
+    return String(localized: "Write your reply", comment: "Thread quick reply placeholder for public threads")
   }
 
   private var promptTextColor: Color {
-    if isReplyDisabled {
-      return catbirdTheme.text(.disabled)
-    }
-    if circleSummary != nil {
-      return catbirdTheme.accentText
-    }
-    return catbirdTheme.text(.secondary)
+    if isReplyDisabled { return catbirdTheme.text(.disabled) }
+    if !trimmedDraft.isEmpty { return catbirdTheme.text(.primary) }
+    return circleSummary != nil ? catbirdTheme.accentText : catbirdTheme.text(.secondary)
   }
 
   private var promptAccessibilityLabel: Text {
@@ -96,9 +106,7 @@ struct ThreadComposePrompt: View {
   }
 
   private var promptAccessibilityHint: Text {
-    if isReplyDisabled {
-      return Text(verbatim: "")
-    }
+    if isReplyDisabled { return Text(verbatim: "") }
     if circleSummary != nil {
       return Text("Expands inline reply bar for this private Circle", comment: "Accessibility hint for the thread quick reply button inside a private Circle")
     }
@@ -119,6 +127,9 @@ struct ThreadComposePrompt: View {
     .padding(.horizontal, FloatingBarMetrics.sideMargin)
     .frame(maxWidth: .infinity)
     .padding(.vertical, Space.sm)
+    .onAppear { restoreDraft() }
+    .onChange(of: postURIString) { _, _ in restoreDraft() }
+    .onChange(of: draftText) { _, newValue in persistDraft(newValue) }
     .onChange(of: isTextFieldFocused) { _, focused in
       if !focused && trimmedDraft.isEmpty && !isSending && isExpanded {
         Motion.withAnimation(.quick, reduceMotion: reduceMotion) {
@@ -137,12 +148,13 @@ struct ThreadComposePrompt: View {
       }
     }
   }
+}
 
-  private var collapsedBar: some View {
+private extension ThreadComposePrompt {
+  var collapsedBar: some View {
     Button(action: handleCollapsedTap) {
       HStack(spacing: Space.md) {
         currentUserAvatar
-
         if isReplyDisabled {
           Image(systemName: "lock.fill")
             .appFont(AppTextRole.subheadline)
@@ -155,7 +167,7 @@ struct ThreadComposePrompt: View {
             .accessibilityHidden(true)
         }
 
-        Text(placeholderString)
+        Text(trimmedDraft.isEmpty || isReplyDisabled ? placeholderString : draftText)
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(promptTextColor)
           .lineLimit(1)
@@ -182,11 +194,10 @@ struct ThreadComposePrompt: View {
     .accessibilityIdentifier("thread.composeReply")
   }
 
-  private var expandedBar: some View {
+  var expandedBar: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       HStack(alignment: .top, spacing: Space.md) {
         currentUserAvatar
-
         TextField(placeholderString, text: $draftText, axis: .vertical)
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(catbirdTheme.text(.primary))
@@ -205,50 +216,63 @@ struct ThreadComposePrompt: View {
           .accessibilityIdentifier("thread.inlineReply.error")
       }
 
-      HStack(spacing: Space.sm) {
-        Button(action: promoteToFullComposer) {
-          Image(systemName: "arrow.up.left.and.arrow.down.right")
-            .appFont(AppTextRole.subheadline.weight(.medium))
-            .foregroundStyle(catbirdTheme.text(.secondary))
-            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isSending)
-        .accessibilityLabel(Text("Expand composer", comment: "Accessibility label for promoting an inline reply draft to the full composer"))
-        .accessibilityHint(Text("Opens the full composer with your draft", comment: "Accessibility hint for expanding the inline reply bar"))
-        .accessibilityIdentifier("thread.inlineReply.expand")
-
-        if let circle = circleSummary {
-          HStack(spacing: Space.xs) {
-            Image(systemName: "lock.fill")
-              .appFont(AppTextRole.caption2)
-            Text(circle.name)
-              .appFont(AppTextRole.caption)
-              .lineLimit(1)
-          }
-          .foregroundStyle(catbirdTheme.accentText)
-          .accessibilityElement(children: .combine)
-        }
-
-        Spacer(minLength: Space.sm)
-
-        Button {
-          Task { await sendReply() }
-        } label: {
-          Text("Send", comment: "Button to publish an inline reply in a thread")
-        }
-        .buttonStyle(.catbird(.primary, size: .sm, isLoading: isSending))
-        .disabled(!canSend)
-        .accessibilityIdentifier("thread.inlineReply.send")
-      }
+      expandedToolbar
     }
     .padding(.horizontal, Space.md)
     .padding(.vertical, Space.sm)
     .accessibilityIdentifier("thread.composeReply")
   }
 
-  private var currentUserAvatar: some View {
+  var expandedToolbar: some View {
+    HStack(spacing: Space.sm) {
+      Button(action: promoteToFullComposer) {
+        Image(systemName: "arrow.up.left.and.arrow.down.right")
+          .appFont(AppTextRole.subheadline.weight(.medium))
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .disabled(isSending)
+      .accessibilityLabel(Text("Expand composer", comment: "Accessibility label for promoting an inline reply draft to the full composer"))
+      .accessibilityHint(Text("Opens the full composer with your draft", comment: "Accessibility hint for expanding the inline reply bar"))
+      .accessibilityIdentifier("thread.inlineReply.expand")
+
+      if let circle = circleSummary {
+        HStack(spacing: Space.xs) {
+          Image(systemName: "lock.fill")
+            .appFont(AppTextRole.caption2)
+          Text(circle.name)
+            .appFont(AppTextRole.caption)
+            .lineLimit(1)
+        }
+        .foregroundStyle(catbirdTheme.accentText)
+        .accessibilityElement(children: .combine)
+      }
+
+      Spacer(minLength: Space.sm)
+
+      if remainingCharacters <= Self.counterRevealThreshold {
+        Text(verbatim: "\(remainingCharacters)")
+          .appFont(AppTextRole.caption2.weight(.medium))
+          .monospacedDigit()
+          .foregroundStyle(isOverCharacterLimit ? catbirdTheme.semantic(.danger) : catbirdTheme.text(.tertiary))
+          .accessibilityLabel(Text("\(remainingCharacters) characters remaining", comment: "VoiceOver label for remaining character count in inline thread reply"))
+          .accessibilityIdentifier("thread.inlineReply.counter")
+      }
+
+      Button {
+        Task { await sendReply() }
+      } label: {
+        Text("Send", comment: "Button to publish an inline reply in a thread")
+      }
+      .buttonStyle(.catbird(.primary, size: .sm, isLoading: isSending))
+      .disabled(!canSend)
+      .accessibilityIdentifier("thread.inlineReply.send")
+    }
+  }
+
+  var currentUserAvatar: some View {
     AvatarView(
       did: appState.userDID,
       client: appState.atProtoClient,
@@ -264,7 +288,23 @@ struct ThreadComposePrompt: View {
     .accessibilityHidden(true)
   }
 
-  private func handleCollapsedTap() {
+  func restoreDraft() {
+    guard let postURIString else { return }
+    let saved = ThreadInlineReplyDraftStore.draft(for: postURIString, accountDID: appState.userDID)
+    if saved != draftText { draftText = saved }
+  }
+
+  func persistDraft(_ text: String) {
+    guard let postURIString else { return }
+    ThreadInlineReplyDraftStore.setDraft(text, for: postURIString, accountDID: appState.userDID)
+  }
+
+  func clearSavedDraft() {
+    guard let postURIString else { return }
+    ThreadInlineReplyDraftStore.clearDraft(for: postURIString, accountDID: appState.userDID)
+  }
+
+  func handleCollapsedTap() {
     guard !isReplyDisabled else { return }
     if let onOpenComposer {
       onOpenComposer()
@@ -278,9 +318,11 @@ struct ThreadComposePrompt: View {
     isTextFieldFocused = true
   }
 
-  private func promoteToFullComposer() {
+  func promoteToFullComposer() {
     guard !isReplyDisabled else { return }
     let initialText = trimmedDraft.isEmpty ? nil : draftText
+    clearSavedDraft()
+    draftText = ""
     isTextFieldFocused = false
     Motion.withAnimation(.quick, reduceMotion: reduceMotion) {
       isExpanded = false
@@ -295,7 +337,7 @@ struct ThreadComposePrompt: View {
   }
 
   @MainActor
-  private func sendReply() async {
+  func sendReply() async {
     guard let post, canSend else { return }
     let replyText = trimmedDraft
     isSending = true
@@ -303,47 +345,29 @@ struct ThreadComposePrompt: View {
     defer { isSending = false }
 
     do {
-      try appState.ageAccess.require(.generalContent)
-
-      let languageCode = Locale.current.language.languageCode?.identifier ?? "en"
-      let languages = [LanguageCodeContainer(languageCode: languageCode)]
-
-      switch visibilityContext {
-      case .public:
-        _ = try await appState.postManager.createPost(
-          replyText,
-          languages: languages,
-          parentPost: post,
-          selfLabels: ComAtprotoLabelDefs.SelfLabels(values: []),
-          expectedAccountDID: appState.userDID
+      let composer = PostComposerViewModel(
+        parentPost: post,
+        destination: composerDestination,
+        appState: appState
+      )
+      composer.postText = replyText
+      guard composer.postText.count <= composer.maxCharacterCount else {
+        sendErrorMessage = String(
+          localized: "Reply exceeds the \(composer.maxCharacterCount)-character limit.",
+          comment: "Error shown when an inline thread reply exceeds the maximum character count"
         )
-
-      case .circle(let circle):
-        if circle.isEncrypted {
-          try await appState.circleService.requireEncryptedPostingKey(circle: circle)
-        }
-        let draft = CirclePostDraft(
-          text: replyText,
-          facets: nil,
-          reply: PostManager.createReplyRef(for: post),
-          langs: languages,
-          labels: nil,
-          embed: nil,
-          createdAt: ATProtocolDate(date: Date()),
-          encryptedMedia: []
-        )
-        _ = try await appState.circleService.publish(destination: circle, draft: draft)
-        NotificationCenter.default.post(
-          name: .circlePostPublished,
-          object: nil,
-          userInfo: [
-            "accountDID": appState.userDID,
-            "spaceURI": circle.uri.uriString()
-          ]
-        )
-        CatbirdFeedback.play(.postPublished)
+        return
       }
+      await composer.loadUserLanguagePreference()
+      if replyText.count >= PostComposerViewModel.minimumLanguageDetectionLength,
+        UserDefaults.standard.string(forKey: "defaultComposerLanguage") == nil,
+        let detected = composer.detectLanguage()
+      {
+        composer.selectedLanguages = [detected]
+      }
+      _ = try await composer.createPost()
 
+      clearSavedDraft()
       draftText = ""
       isTextFieldFocused = false
       Motion.withAnimation(.quick, reduceMotion: reduceMotion) {

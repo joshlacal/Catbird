@@ -395,71 +395,47 @@ private struct SwiftUIThreadView: View {
       }
     }
 
+    private func makeThreadRowView(
+      _ row: ThreadRow,
+      threadItem: AppBskyUnspeccedGetPostThreadV2.ThreadItem? = nil,
+      parentAuthor: AppBskyActorDefs.ProfileViewBasic? = nil,
+      isActionLoading: Bool = false,
+      onAction: (() -> Void)? = nil
+    ) -> ThreadRowView {
+      ThreadRowView(
+        row: row,
+        threadItem: threadItem,
+        parentAuthor: parentAuthor,
+        path: $path,
+        appState: appState,
+        visibilityContext: visibilityContext,
+        isActionLoading: isActionLoading,
+        highlightedBranchIDs: highlightedBranchIDs,
+        onAction: onAction,
+        onToggleBranchCollapse: { toggleBranchCollapse($0) },
+        onHighlightBranch: { setHighlightedBranch($0) }
+      )
+    }
+
     @ViewBuilder
     private func rowView(_ row: ThreadRow) -> some View {
       switch row.kind {
       case .anchor:
         anchorView(row)
       case .readMoreUp:
-        ThreadRowView(
-          row: row,
-          threadItem: nil,
-          parentAuthor: nil,
-          path: $path,
-          appState: appState,
-          visibilityContext: visibilityContext,
-          isActionLoading: isLoadingMoreParents,
-          onAction: { loadMoreParents() }
-        )
-        .onAppear { loadMoreParents() }
+        makeThreadRowView(row, isActionLoading: isLoadingMoreParents) { loadMoreParents() }
+          .onAppear { loadMoreParents() }
       case .showOtherReplies:
-        ThreadRowView(
-          row: row,
-          threadItem: nil,
-          parentAuthor: nil,
-          path: $path,
-          appState: appState,
-          visibilityContext: visibilityContext,
-          isActionLoading: isLoadingHiddenReplies,
-          onAction: { loadHiddenReplies() }
-        )
+        makeThreadRowView(row, isActionLoading: isLoadingHiddenReplies) { loadHiddenReplies() }
       case .automatedFunnelDisclosure:
-        ThreadRowView(
-          row: row,
-          threadItem: nil,
-          parentAuthor: nil,
-          path: $path,
-          appState: appState,
-          visibilityContext: visibilityContext,
-          highlightedBranchIDs: highlightedBranchIDs,
-          onAction: { toggleAutomatedFunnelReplies() },
-          onToggleBranchCollapse: { toggleBranchCollapse($0) },
-          onHighlightBranch: { setHighlightedBranch($0) }
-        )
+        makeThreadRowView(row) { toggleAutomatedFunnelReplies() }
       case .collapsedBranch(let parentID, _):
-        ThreadRowView(
-          row: row,
-          threadItem: nil,
-          parentAuthor: nil,
-          path: $path,
-          appState: appState,
-          visibilityContext: visibilityContext,
-          highlightedBranchIDs: highlightedBranchIDs,
-          onAction: { toggleBranchCollapse(parentID) },
-          onToggleBranchCollapse: { toggleBranchCollapse($0) },
-          onHighlightBranch: { setHighlightedBranch($0) }
-        )
+        makeThreadRowView(row) { toggleBranchCollapse(parentID) }
       case .ancestor, .reply, .tombstone, .readMore, .collapsedCycle:
-        ThreadRowView(
-          row: row,
+        makeThreadRowView(
+          row,
           threadItem: threadItemsByID[row.id],
-          parentAuthor: row.parentID.flatMap { threadItemsByID[$0]?.post?.author },
-          path: $path,
-          appState: appState,
-          visibilityContext: visibilityContext,
-          highlightedBranchIDs: highlightedBranchIDs,
-          onToggleBranchCollapse: { toggleBranchCollapse($0) },
-          onHighlightBranch: { setHighlightedBranch($0) }
+          parentAuthor: row.parentID.flatMap { threadItemsByID[$0]?.post?.author }
         )
       }
     }

@@ -273,35 +273,16 @@ struct ThreadRowMetrics: Equatable, Sendable {
     self.topPadding = topPad
     self.bottomPadding = ThreadReplyGeometry.rowSpacing
 
-    let mSize: CGFloat
-    switch row.kind {
-    case .readMore, .readMoreUp, .showOtherReplies:
-      mSize = ThreadReplyGeometry.readMoreHeight
-    case .collapsedBranch:
-      mSize = ThreadReplyGeometry.collapsedBranchHeight
-    case .ancestor, .anchor, .reply, .tombstone, .collapsedCycle, .automatedFunnelDisclosure:
-      mSize = usesTree ? ThreadReplyGeometry.treeAvatarSize : ThreadReplyGeometry.linearAvatarSize
-    }
+    let mSize = Self.resolvedMarkerSize(for: row.kind, usesTree: usesTree)
+    let mLeading = Self.resolvedMarkerLeading(for: row, usesTree: usesTree)
     self.markerSize = mSize
-
-    let mLeading: CGFloat
-    if usesTree {
-      mLeading = ThreadReplyGeometry.rowInset + CGFloat(row.indentLevel) * ThreadReplyGeometry.indentStep
-    } else {
-      switch row.kind {
-      case .readMore, .readMoreUp, .collapsedBranch:
-        mLeading = ThreadReplyGeometry.rowInset + ThreadReplyGeometry.linearAvatarSize
-          + ThreadReplyGeometry.postTextSpacing
-      case .ancestor, .anchor, .reply, .tombstone, .collapsedCycle, .showOtherReplies, .automatedFunnelDisclosure:
-        mLeading = ThreadReplyGeometry.rowInset
-      }
-    }
     self.markerLeading = mLeading
 
-    let mTop = isPost ? topPad + ThreadReplyGeometry.postAvatarTopInset : topPad
+    let avatarScale: PostAvatarScale = usesTree ? .tree : .regular
+    let mTop = isPost ? topPad + avatarScale.columnTopPadding : topPad
     self.markerTop = mTop
     self.markerCenterY = mTop + mSize / 2
-    self.contentLeading = isPost ? mLeading - ThreadReplyGeometry.postAvatarLeadingInset : mLeading
+    self.contentLeading = isPost ? mLeading - avatarScale.avatarLeadingInset : mLeading
     self.outgoingLineX = usesTree
       ? ThreadReplyGeometry.railX(level: row.indentLevel)
       : ThreadReplyGeometry.linearLineX
@@ -310,11 +291,39 @@ struct ThreadRowMetrics: Equatable, Sendable {
       : ThreadReplyGeometry.linearLineX
     self.incomingLineX = inLineX
     self.incomingLineBends = abs(inLineX - (mLeading + mSize / 2)) > 0.5
+    self.isCardRow = Self.isCardKind(row.kind)
+  }
+
+  private static func resolvedMarkerSize(for kind: ThreadRow.Kind, usesTree: Bool) -> CGFloat {
+    switch kind {
+    case .readMore, .readMoreUp, .showOtherReplies:
+      return ThreadReplyGeometry.readMoreHeight
+    case .collapsedBranch:
+      return ThreadReplyGeometry.collapsedBranchHeight
+    case .ancestor, .anchor, .reply, .tombstone, .collapsedCycle, .automatedFunnelDisclosure:
+      return usesTree ? ThreadReplyGeometry.treeAvatarSize : ThreadReplyGeometry.linearAvatarSize
+    }
+  }
+
+  private static func resolvedMarkerLeading(for row: ThreadRow, usesTree: Bool) -> CGFloat {
+    if usesTree {
+      return ThreadReplyGeometry.rowInset + CGFloat(row.indentLevel) * ThreadReplyGeometry.indentStep
+    }
     switch row.kind {
+    case .readMore, .readMoreUp, .collapsedBranch:
+      return ThreadReplyGeometry.rowInset + ThreadReplyGeometry.linearAvatarSize
+        + ThreadReplyGeometry.postTextSpacing
+    case .ancestor, .anchor, .reply, .tombstone, .collapsedCycle, .showOtherReplies, .automatedFunnelDisclosure:
+      return ThreadReplyGeometry.rowInset
+    }
+  }
+
+  private static func isCardKind(_ kind: ThreadRow.Kind) -> Bool {
+    switch kind {
     case .tombstone, .collapsedCycle, .automatedFunnelDisclosure:
-      self.isCardRow = true
+      return true
     default:
-      self.isCardRow = false
+      return false
     }
   }
 

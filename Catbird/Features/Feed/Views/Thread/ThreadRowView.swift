@@ -98,7 +98,8 @@ struct ThreadRowView: View {
       .padding(
         .trailing,
         row.isPost
-          ? ThreadReplyGeometry.rowInset - ThreadReplyGeometry.postAvatarLeadingInset
+          ? ThreadReplyGeometry.rowInset
+            - (row.usesTreeGeometry ? PostAvatarScale.tree : PostAvatarScale.regular).avatarLeadingInset
           : ThreadReplyGeometry.rowInset
       )
       .padding(.top, metrics.topPadding)
@@ -128,7 +129,7 @@ struct ThreadRowView: View {
           isReply: row.kind == .reply,
           usesTreeGeometry: row.usesTreeGeometry,
           indentLevel: row.indentLevel,
-          hasCollapsibleBranch: row.lineOut,
+          hasCollapsibleBranch: row.kind == .reply && row.lineOut,
           hasHighlightableChain: row.lineIn || row.lineOut,
           isHighlighted: highlightedBranchIDs.contains(row.id),
           path: $path,
@@ -404,22 +405,16 @@ private struct ThreadReplyPostRow: View {
         path.append(NavigationDestination.circlePost(itemPost.value.post.uri, circle))
       }
     }
-    .accessibilityAction(named: Text("Collapse replies", comment: "VoiceOver action to collapse replies under a thread post")) {
-      if hasCollapsibleBranch {
-        PlatformHaptics.selection()
-        onToggleBranchCollapse?(rowID)
-      }
-    }
-    .accessibilityAction(
-      named: isHighlighted
-        ? Text("Clear highlighted reply chain", comment: "VoiceOver action to clear ancestor rail highlighting")
-        : Text("Highlight reply chain", comment: "VoiceOver action to highlight ancestor rails up to the anchor post")
-    ) {
-      if hasHighlightableChain {
-        PlatformHaptics.light()
-        onHighlightBranch?(isHighlighted ? nil : rowID)
-      }
-    }
+    .modifier(
+      ThreadRowAccessibilityActions(
+        rowID: rowID,
+        hasCollapsibleBranch: hasCollapsibleBranch,
+        hasHighlightableChain: hasHighlightableChain,
+        isHighlighted: isHighlighted,
+        onToggleBranchCollapse: onToggleBranchCollapse,
+        onHighlightBranch: onHighlightBranch
+      )
+    )
     .accessibilityCustomContent(AccessibilityCustomContentKey("Replying to"), replyingTo, importance: .high)
     .accessibilityCustomContent(AccessibilityCustomContentKey("Reply level"), replyLevel)
   }
@@ -620,12 +615,13 @@ private struct ThreadRowRailHitBands: View {
           let incomingHeight = metrics.incomingLineBends
             ? metrics.markerCenterY + ThreadReplyGeometry.lineGap
             : max(0, metrics.markerTop - ThreadReplyGeometry.lineGap)
+          let canCollapseParent = row.depth > 1
           ThreadRailHitBand(
             ownerID: parentID,
             railX: metrics.incomingLineX,
             topY: 0,
             bandHeight: incomingHeight,
-            onToggleBranchCollapse: onToggleBranchCollapse,
+            onToggleBranchCollapse: canCollapseParent ? onToggleBranchCollapse : nil,
             onHighlightBranch: onHighlightBranch
           )
         }
@@ -633,12 +629,13 @@ private struct ThreadRowRailHitBands: View {
         if row.lineOut {
           let startY = metrics.outgoingLineStartY(rowHeight: height)
           if startY < height {
+            let canCollapseSelf = row.kind == .reply
             ThreadRailHitBand(
               ownerID: row.id,
               railX: metrics.outgoingLineX,
               topY: startY,
               bandHeight: height - startY,
-              onToggleBranchCollapse: onToggleBranchCollapse,
+              onToggleBranchCollapse: canCollapseSelf ? onToggleBranchCollapse : nil,
               onHighlightBranch: onHighlightBranch
             )
           }
@@ -673,26 +670,112 @@ private struct ThreadRailHitBand: View {
       .frame(width: ControlHeight.minHitTarget, height: resolvedHeight)
       .contentShape(Rectangle())
       .position(x: railX, y: topY + resolvedHeight / 2)
-      .onTapGesture {
-        guard let onToggleBranchCollapse else { return }
-        PlatformHaptics.selection()
-        onToggleBranchCollapse(ownerID)
-      }
-      .onLongPressGesture(
+      .modifier(
+        RailTapCollapseModifier(isEnabled: onToggleBranchCollapse != nil) {
+          PlatformHaptics.selection()
+          onToggleBranchCollapse?(ownerID)
+        }
+      )
+      .modifier(
+        RailLongPressHighlightModifier(
+          isEnabled: onHighlightBranch != nil,
+          isHighlighting: $isHighlighting,
+          onHighlight: { highlighted in
+            if highlighted {
+              PlatformHaptics.light()
+              onHighlightBranch?(ownerID)
+            } else {
+              onHighlightBranch?(nil)
+            }
+          }
+        )
+      )
+  }
+}
+
+private struct RailTapCollapseModifier: ViewModifier {
+  let isEnabled: Bool
+  let action: () -> Void
+
+  func body(content: Content) -> some View {
+    if isEnabled {
+      content.onTapGesture(perform: action)
+    } else {
+      content
+    }
+  }
+}
+
+private struct RailLongPressHighlightModifier: ViewModifier {
+  let isEnabled: Bool
+  @Binding var isHighlighting: Bool
+  let onHighlight: (Bool) -> Void
+
+  func body(content: Content) -> some View {
+    if isEnabled {
+      content.onLongPressGesture(
         minimumDuration: 0.3,
         pressing: { isPressing in
           if !isPressing && isHighlighting {
             isHighlighting = false
-            onHighlightBranch?(nil)
+            onHighlight(false)
           }
         },
         perform: {
-          guard let onHighlightBranch else { return }
           isHighlighting = true
-          PlatformHaptics.light()
-          onHighlightBranch(ownerID)
+          onHighlight(true)
         }
       )
+    } else {
+      content
+    }
+  }
+}
+
+private struct ThreadRowAccessibilityActions: ViewModifier {
+  let rowID: String
+  let hasCollapsibleBranch: Bool
+  let hasHighlightableChain: Bool
+  let isHighlighted: Bool
+  let onToggleBranchCollapse: ((String) -> Void)?
+  let onHighlightBranch: ((String?) -> Void)?
+
+  func body(content: Content) -> some View {
+    content
+      .modifier(
+        ConditionalAccessibilityAction(
+          isEnabled: hasCollapsibleBranch && onToggleBranchCollapse != nil,
+          title: Text("Collapse replies", comment: "VoiceOver action to collapse replies under a thread post")
+        ) {
+          PlatformHaptics.selection()
+          onToggleBranchCollapse?(rowID)
+        }
+      )
+      .modifier(
+        ConditionalAccessibilityAction(
+          isEnabled: hasHighlightableChain && onHighlightBranch != nil,
+          title: isHighlighted
+            ? Text("Clear highlighted reply chain", comment: "VoiceOver action to clear ancestor rail highlighting")
+            : Text("Highlight reply chain", comment: "VoiceOver action to highlight ancestor rails up to the anchor post")
+        ) {
+          PlatformHaptics.light()
+          onHighlightBranch?(isHighlighted ? nil : rowID)
+        }
+      )
+  }
+}
+
+private struct ConditionalAccessibilityAction: ViewModifier {
+  let isEnabled: Bool
+  let title: Text
+  let action: () -> Void
+
+  func body(content: Content) -> some View {
+    if isEnabled {
+      content.accessibilityAction(named: title, action)
+    } else {
+      content
+    }
   }
 }
 
@@ -863,13 +946,13 @@ struct ThreadAnchorLineIn: View {
         )
         .allowsHitTesting(false)
 
-        if let parentRowID, onToggleBranchCollapse != nil || onHighlightBranch != nil {
+        if let parentRowID, onHighlightBranch != nil {
           ThreadRailHitBand(
             ownerID: parentRowID,
             railX: ThreadReplyGeometry.linearLineX,
             topY: 0,
             bandHeight: ThreadReplyGeometry.anchorAvatarTop,
-            onToggleBranchCollapse: onToggleBranchCollapse,
+            onToggleBranchCollapse: nil,
             onHighlightBranch: onHighlightBranch
           )
         }

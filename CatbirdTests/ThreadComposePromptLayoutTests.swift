@@ -20,16 +20,17 @@
       #expect(hostingController.safeAreaRegions.isEmpty)
     }
 
-    @Test("Prompt is pinned directly to the view safeAreaLayoutGuide bottom")
+    @Test("Prompt is pinned directly to the view keyboardLayoutGuide top with bottom safe area")
     func promptPinsToSafeAreaLayoutGuideBottom() {
       let view = UIView()
       let container = UIView()
       view.addSubview(container)
       let constraint = ThreadViewController.makeComposePromptBottomConstraint(container: container, in: view)
+      #expect(view.keyboardLayoutGuide.usesBottomSafeArea)
       #expect(constraint.firstItem === container)
       #expect(constraint.firstAttribute == .bottom)
-      #expect(constraint.secondItem === view.safeAreaLayoutGuide)
-      #expect(constraint.secondAttribute == .bottom)
+      #expect(constraint.secondItem === view.keyboardLayoutGuide)
+      #expect(constraint.secondAttribute == .top)
       #expect(constraint.relation == .equal)
     }
 
@@ -164,6 +165,27 @@
       await settle()
       #expect(abs(host.view.frame.height - natural) < 0.5)
     }
+
+    @Test("Inline reply drafts persist across navigation per account and post URI")
+    func inlineReplyDraftStorePersistsAndClears() {
+      let postA = "at://did:plc:author/app.bsky.feed.post/draft-test-a"
+      let postB = "at://did:plc:author/app.bsky.feed.post/draft-test-b"
+      let account1 = "did:plc:viewer1"
+      let account2 = "did:plc:viewer2"
+      defer {
+        ThreadInlineReplyDraftStore.clearDraft(for: postA, accountDID: account1)
+        ThreadInlineReplyDraftStore.clearDraft(for: postA, accountDID: account2)
+        ThreadInlineReplyDraftStore.clearDraft(for: postB, accountDID: account1)
+      }
+
+      ThreadInlineReplyDraftStore.setDraft("Hello @alice.bsky.social", for: postA, accountDID: account1)
+      #expect(ThreadInlineReplyDraftStore.draft(for: postA, accountDID: account1) == "Hello @alice.bsky.social")
+      #expect(ThreadInlineReplyDraftStore.draft(for: postA, accountDID: account2).isEmpty)
+      #expect(ThreadInlineReplyDraftStore.draft(for: postB, accountDID: account1).isEmpty)
+
+      ThreadInlineReplyDraftStore.setDraft("   \n ", for: postA, accountDID: account1)
+      #expect(ThreadInlineReplyDraftStore.draft(for: postA, accountDID: account1).isEmpty)
+    }
   }
 
   extension ThreadComposePromptLayoutTests {
@@ -197,17 +219,18 @@
       #expect(container.contentScrollView(for: .bottom) === threadVC.threadCollectionView)
       #expect(threadVC.contentScrollView(for: .bottom) === threadVC.threadCollectionView)
 
-      let hasSafeAreaBottomConstraint = threadVC.view.constraints.contains { constraint in
+      let hasKeyboardGuideBottomConstraint = threadVC.view.constraints.contains { constraint in
         (constraint.firstItem === threadVC.threadComposePromptContainer
           && constraint.firstAttribute == .bottom
-          && constraint.secondItem === threadVC.view.safeAreaLayoutGuide
-          && constraint.secondAttribute == .bottom)
+          && constraint.secondItem === threadVC.view.keyboardLayoutGuide
+          && constraint.secondAttribute == .top)
           || (constraint.secondItem === threadVC.threadComposePromptContainer
             && constraint.secondAttribute == .bottom
-            && constraint.firstItem === threadVC.view.safeAreaLayoutGuide
-            && constraint.firstAttribute == .bottom)
+            && constraint.firstItem === threadVC.view.keyboardLayoutGuide
+            && constraint.firstAttribute == .top)
       }
-      #expect(hasSafeAreaBottomConstraint)
+      #expect(threadVC.view.keyboardLayoutGuide.usesBottomSafeArea)
+      #expect(hasKeyboardGuideBottomConstraint)
 
       #if compiler(>=6.2)
         if #available(iOS 26.0, *) {

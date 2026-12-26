@@ -97,14 +97,15 @@ struct ThreadPostNumberTests {
 
   @Test("Horizontal drag translation scrubs cleanly across OP post indices")
   func scrubbedIndexMapping() {
-    // 4 posts across 90pt track -> 30pt per step
-    #expect(ThreadPostNumberFormatter.scrubbedIndex(startIndex: 2, translationX: 0, trackWidth: 90, count: 4) == 2)
-    #expect(ThreadPostNumberFormatter.scrubbedIndex(startIndex: 2, translationX: 30, trackWidth: 90, count: 4) == 3)
-    #expect(ThreadPostNumberFormatter.scrubbedIndex(startIndex: 2, translationX: 60, trackWidth: 90, count: 4) == 4)
-    #expect(ThreadPostNumberFormatter.scrubbedIndex(startIndex: 2, translationX: 120, trackWidth: 90, count: 4) == 4)
-    #expect(ThreadPostNumberFormatter.scrubbedIndex(startIndex: 2, translationX: -30, trackWidth: 90, count: 4) == 1)
-    #expect(ThreadPostNumberFormatter.scrubbedIndex(startIndex: 2, translationX: -90, trackWidth: 90, count: 4) == 1)
-    #expect(ThreadPostNumberFormatter.scrubbedIndex(startIndex: 1, translationX: 40, trackWidth: 90, count: 1) == 1)
+    // 4 posts with 30pt per step
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: 0, stepWidth: 30) == 2)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: 30, stepWidth: 30) == 3)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: 60, stepWidth: 30) == 4)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: 120, stepWidth: 30) == 4)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: -30, stepWidth: 30) == 1)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: -90, stepWidth: 30) == 1)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 1, count: 1, translationWidth: 40, stepWidth: 30) == 1)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: 24) == 3)
   }
 
   @Test("Interactive ThreadPostNumberView accepts onSelectIndex callback")

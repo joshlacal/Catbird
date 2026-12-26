@@ -170,7 +170,29 @@ enum PostAvatarScale: Equatable, Sendable {
   }
 
   var containerWidth: CGFloat {
-    avatarSize + Space.xs
+    switch self {
+    case .regular: avatarSize + 6
+    case .tree: avatarSize + Space.xs
+    }
+  }
+
+  var columnHorizontalPadding: CGFloat {
+    switch self {
+    case .regular: PostView.baseUnit
+    case .tree: Space.hairline
+    }
+  }
+
+  var columnTopPadding: CGFloat {
+    switch self {
+    case .regular: PostView.baseUnit
+    case .tree: Space.xs
+    }
+  }
+
+  /// Leading distance from `PostView`'s edge to the avatar's leading edge.
+  var avatarLeadingInset: CGFloat {
+    (containerWidth - avatarSize) / 2 + columnHorizontalPadding
   }
 }
 
@@ -1412,8 +1434,8 @@ struct AuthorAvatarColumn: View {
     }
     .frame(maxHeight: .infinity, alignment: .top)
     .frame(width: avatarContainerWidth)
-    .padding(.horizontal, Space.hairline)
-    .padding(.top, Space.xs)
+    .padding(.horizontal, avatarScale.columnHorizontalPadding)
+    .padding(.top, avatarScale.columnTopPadding)
     .background(parentPostIndicator)
     .modifier(AuthorAvatarAccessibility(
       label: isReadOnlyPreview

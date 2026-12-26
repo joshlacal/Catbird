@@ -438,6 +438,31 @@ struct ThreadReplyLayoutTests {
     #expect(expanded.map(\.id) == ["anchor", "a", "b", "b1", "b2", "c"].map(Self.id))
   }
 
+  @Test("Linear: collapsing a deeper reply hides its descendants behind a collapsed summary row")
+  func linearCollapseAtDeeperLevel() throws {
+    let items = [
+      anchor,
+      post("a", depth: 1, parent: "anchor"),
+      post("b", depth: 2, parent: "a"),
+      post("c", depth: 3, parent: "b"),
+      post("d", depth: 4, parent: "c")
+    ]
+    let collapsed = build(items, mode: .linear, collapsedBranchIDs: [Self.id("b")])
+    #expect(collapsed.map(\.id) == [
+      Self.id("anchor"),
+      Self.id("a"),
+      Self.id("b"),
+      ThreadRowBuilder.collapsedBranchID(for: Self.id("b"))
+    ])
+    let replyB = try row("b", in: collapsed)
+    #expect(replyB.lineIn)
+    #expect(replyB.lineOut)
+    let summary = try #require(collapsed.last)
+    #expect(summary.kind == .collapsedBranch(parentID: Self.id("b"), hiddenCount: 2))
+    #expect(summary.lineIn)
+    #expect(!summary.lineOut)
+  }
+
   @Test("Ancestor chain lookup walks from a nested reply up to the anchor")
   func ancestorChainIDsWalksUpToAnchor() {
     let rows = build(
@@ -465,8 +490,10 @@ struct ThreadReplyLayoutTests {
     #expect(ThreadReplyGeometry.linearLineX == 40)
     #expect(PostAvatarScale.tree.avatarSize == 32)
     #expect(PostAvatarScale.tree.containerWidth == 36)
+    #expect(PostAvatarScale.tree.avatarLeadingInset == 4)
     #expect(PostAvatarScale.regular.avatarSize == 48)
-    #expect(PostAvatarScale.regular.containerWidth == 52)
+    #expect(PostAvatarScale.regular.containerWidth == 54)
+    #expect(PostAvatarScale.regular.avatarLeadingInset == 6)
 
     let rows = build(
       [

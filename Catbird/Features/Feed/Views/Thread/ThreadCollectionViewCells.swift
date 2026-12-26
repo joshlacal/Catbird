@@ -170,12 +170,9 @@ final class MainPostCell: UICollectionViewCell {
     ) {
     let postIdentity = post.uri.uriString()
     let configurationIdentity = Self.configurationIdentity(
-      post: post,
-      sceneContext: sceneContext,
-      opThreadPostIndex: opThreadPostIndex,
-      opThreadPostCount: opThreadPostCount,
-      showsLineFromParent: showsLineFromParent,
-      isParentRailHighlighted: isParentRailHighlighted
+      post: post, sceneContext: sceneContext,
+      opThreadPostIndex: opThreadPostIndex, opThreadPostCount: opThreadPostCount,
+      showsLineFromParent: showsLineFromParent, isParentRailHighlighted: isParentRailHighlighted
     )
 
 #if compiler(>=6.4)
@@ -189,25 +186,17 @@ final class MainPostCell: UICollectionViewCell {
 
     backgroundColor = .clear
     contentView.backgroundColor = .clear
-    
-    let content =
-      WidthLimitedContainer(role: .feed) {
-        ThreadAnchorPostView(
-          post: post,
-          showsLineFromParent: showsLineFromParent,
-          isParentRailHighlighted: isParentRailHighlighted,
-          parentRowID: parentRowID,
-          path: path,
-          appState: appState,
-          visibilityContext: visibilityContext,
-          opThreadPostIndex: opThreadPostIndex,
-          opThreadPostCount: opThreadPostCount,
-          onSelectOPPost: onSelectOPPost,
-          onToggleBranchCollapse: onToggleBranchCollapse,
-          onHighlightBranch: onHighlightBranch
-        )
-      }
-      .id(postIdentity)
+    let content = WidthLimitedContainer(role: .feed) {
+      ThreadAnchorPostView(
+        post: post, showsLineFromParent: showsLineFromParent,
+        isParentRailHighlighted: isParentRailHighlighted, parentRowID: parentRowID,
+        path: path, appState: appState, visibilityContext: visibilityContext,
+        opThreadPostIndex: opThreadPostIndex, opThreadPostCount: opThreadPostCount,
+        onSelectOPPost: onSelectOPPost,
+        onToggleBranchCollapse: onToggleBranchCollapse, onHighlightBranch: onHighlightBranch
+      )
+    }
+    .id(postIdentity)
 
     // Only reconfigure when something shown changed. The content keeps `.id(postIdentity)`,
     // so a new copy of the same post (the thread's copy replacing the tapped feed post, or

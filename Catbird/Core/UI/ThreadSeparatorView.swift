@@ -103,4 +103,3 @@ struct ThreadSeparatorView: View {
   }
 }
 #endif
-

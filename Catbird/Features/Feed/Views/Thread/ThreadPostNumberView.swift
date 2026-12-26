@@ -232,7 +232,7 @@ public struct ThreadPostNumberView: View {
       Image(systemName: systemImage)
         .appFont(AppTextRole.caption2.weight(.semibold))
         .foregroundStyle(isEnabled ? theme.text(.secondary) : theme.text(.disabled))
-        .frame(minWidth: Space.xl, minHeight: ControlHeight.minHitTarget)
+        .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
