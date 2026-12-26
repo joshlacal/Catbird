@@ -8,18 +8,31 @@ struct MLSGroupSmartSplitSnapshot: Equatable, Sendable {
   let viewerDID: String
 }
 
-/// Coordinates Smart Split prefill resolution so tapping Create reuses a matching task.
+/// Coordinates Smart Split prefill resolution so tapping Create reuses a recent, complete task.
 @MainActor
 @Observable
 final class MLSGroupSmartSplitCoordinator {
+  static let defaultMaxResultAge: TimeInterval = 30
+
   typealias ResolveHandler = @Sendable ([String], String) async -> MLSGroupSmartSplitResult
 
   private(set) var result: MLSGroupSmartSplitResult = .empty
   private(set) var isResolving = false
 
+  @ObservationIgnored private let maxResultAge: TimeInterval
+  @ObservationIgnored private let now: @Sendable () -> Date
   @ObservationIgnored private var activeSnapshot: MLSGroupSmartSplitSnapshot?
   @ObservationIgnored private var activeTask: Task<MLSGroupSmartSplitResult, Never>?
   @ObservationIgnored private var completedSnapshot: MLSGroupSmartSplitSnapshot?
+  @ObservationIgnored private var completedAt: Date?
+
+  init(
+    maxResultAge: TimeInterval = MLSGroupSmartSplitCoordinator.defaultMaxResultAge,
+    now: @escaping @Sendable () -> Date = { Date() }
+  ) {
+    self.maxResultAge = maxResultAge
+    self.now = now
+  }
 
   /// Starts or keeps a Smart Split resolution task for `(selectionOrder, viewerDID)`.
   ///
@@ -36,7 +49,7 @@ final class MLSGroupSmartSplitCoordinator {
     }
 
     let snapshot = MLSGroupSmartSplitSnapshot(selectionOrder: selectionOrder, viewerDID: viewerDID)
-    if completedSnapshot == snapshot, activeTask == nil {
+    if hasReusableCompletedResult(for: snapshot) {
       return
     }
     if activeSnapshot == snapshot, activeTask != nil {
@@ -61,7 +74,7 @@ final class MLSGroupSmartSplitCoordinator {
     }
   }
 
-  /// Reuses a matching completed or in-flight Smart Split result, or runs a fresh resolve.
+  /// Reuses a recent complete or matching in-flight Smart Split result, or runs a fresh resolve.
   func resolveForCreation(
     selectionOrder: [String],
     viewerDID: String,
@@ -71,12 +84,13 @@ final class MLSGroupSmartSplitCoordinator {
       await MLSGroupInviteEligibilityResolver.resolve(
         dids: dids,
         viewerDID: viewer,
-        client: client
+        client: client,
+        forceRefresh: true
       )
     }
   }
 
-  /// Reuses a matching completed or in-flight Smart Split result, or runs a fresh resolve.
+  /// Reuses a recent complete or matching in-flight Smart Split result, or runs a fresh resolve.
   func resolveForCreation(
     selectionOrder: [String],
     viewerDID: String,
@@ -88,15 +102,24 @@ final class MLSGroupSmartSplitCoordinator {
     }
 
     let snapshot = MLSGroupSmartSplitSnapshot(selectionOrder: selectionOrder, viewerDID: viewerDID)
-    if completedSnapshot == snapshot, activeTask == nil {
+    if hasReusableCompletedResult(for: snapshot) {
       return result
     }
     if activeSnapshot == snapshot, let inFlight = activeTask {
-      return await inFlight.value
+      let inFlightResult = await inFlight.value
+      if inFlightResult.isComplete || Task.isCancelled {
+        return inFlightResult
+      }
     }
 
     let freshTask = startTask(for: snapshot, resolve: resolve)
     return await freshTask.value
+  }
+
+  /// Clears any cached completed result so a subsequent creation retry resolves fresh eligibility.
+  func invalidateCompletedResult() {
+    completedSnapshot = nil
+    completedAt = nil
   }
 
   /// Cancels any in-flight resolution without discarding an already-completed snapshot.
@@ -113,8 +136,21 @@ final class MLSGroupSmartSplitCoordinator {
     activeTask = nil
     activeSnapshot = nil
     completedSnapshot = nil
+    completedAt = nil
     result = .empty
     isResolving = false
+  }
+
+  private func hasReusableCompletedResult(for snapshot: MLSGroupSmartSplitSnapshot) -> Bool {
+    guard completedSnapshot == snapshot,
+      activeTask == nil,
+      result.isComplete,
+      let completedAt
+    else {
+      return false
+    }
+    let age = now().timeIntervalSince(completedAt)
+    return age >= 0 && age < maxResultAge
   }
 
   @discardableResult
@@ -125,6 +161,7 @@ final class MLSGroupSmartSplitCoordinator {
     activeTask?.cancel()
     activeSnapshot = snapshot
     completedSnapshot = nil
+    completedAt = nil
     isResolving = true
 
     let didsSnapshot = snapshot.selectionOrder
@@ -135,7 +172,13 @@ final class MLSGroupSmartSplitCoordinator {
         return resolved
       }
       self.result = resolved
-      self.completedSnapshot = snapshot
+      if resolved.isComplete {
+        self.completedSnapshot = snapshot
+        self.completedAt = self.now()
+      } else {
+        self.completedSnapshot = nil
+        self.completedAt = nil
+      }
       self.activeTask = nil
       self.isResolving = false
       return resolved

@@ -948,6 +948,7 @@ struct NewConversationView: View {
     // If contacts were selected but every single one was excluded (blocked or allowIncoming == none),
     // explain clearly rather than silently creating an empty group.
     if !selectedOrderSnapshot.isEmpty && resolvedSplit.totalEligibleCount == 0 {
+      smartSplitCoordinator.invalidateCompletedResult()
       errorMessage = String(
         localized: "None of the selected people can be invited to an encrypted group right now based on their privacy or block settings.",
         comment: "Error shown when every selected member was excluded by Smart Split"
@@ -1109,6 +1110,7 @@ struct NewConversationView: View {
       openEncryptedConversation(created.conversationId)
     } catch {
       guard !Task.isCancelled, !(error is CancellationError), AppStateManager.shared.lifecycle.userDID == accountDID else { return }
+      smartSplitCoordinator.invalidateCompletedResult()
       logger.error("Failed to create MLS conversation: \(String(describing: error), privacy: .public)")
       let pending = try? await mlsCoordinator.pendingGroupCreationStatus(conversationId: conversationID)
       if let pending {

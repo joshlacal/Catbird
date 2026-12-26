@@ -45,6 +45,7 @@ struct MLSGroupSmartSplitResult: Equatable, Sendable {
   let excludedAllowIncomingNone: [String]
   let excludedBlocked: [String]
   let bucketByDID: [String: MLSGroupInviteBucket]
+  var isComplete = true
 
   static let empty = MLSGroupSmartSplitResult(
     directNativeInvite: [],
@@ -91,7 +92,8 @@ enum MLSGroupSmartSplit {
     orderedDIDs: [String],
     viewerDID: String? = nil,
     capabilities: [String: MLSChatCapabilityInfo],
-    relationships: [String: MLSContactRelationshipSnapshot]
+    relationships: [String: MLSContactRelationshipSnapshot],
+    isComplete: Bool = true
   ) -> MLSGroupSmartSplitResult {
     let normalizedViewer = viewerDID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     var seen = Set<String>()
@@ -128,7 +130,8 @@ enum MLSGroupSmartSplit {
       scopedInviteLink: scoped,
       excludedAllowIncomingNone: allowNone,
       excludedBlocked: blocked,
-      bucketByDID: byDID
+      bucketByDID: byDID,
+      isComplete: isComplete
     )
   }
 }
@@ -147,23 +150,15 @@ enum MLSGroupInviteEligibilityResolver {
     capabilityResolver: MLSChatCapabilityResolver = .shared,
     forceRefresh: Bool = false
   ) async -> MLSGroupSmartSplitResult {
-    let normalizedViewer = viewerDID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    var seen = Set<String>()
-    let uniqueDIDs = dids
-      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty && $0.lowercased() != normalizedViewer && seen.insert($0.lowercased()).inserted }
-
-    guard !uniqueDIDs.isEmpty else { return .empty }
-
-    async let capabilitiesTask = capabilityResolver.capabilityInfos(for: uniqueDIDs, forceRefresh: forceRefresh)
-    async let relationshipsTask = fetchRelationships(dids: uniqueDIDs, viewerDID: viewerDID, client: client)
-
-    let (capabilities, relationships) = await (capabilitiesTask, relationshipsTask)
-    return MLSGroupSmartSplit.classify(
-      orderedDIDs: uniqueDIDs,
+    await resolve(
+      dids: dids,
       viewerDID: viewerDID,
-      capabilities: capabilities,
-      relationships: relationships
+      fetchCapabilities: { uniqueDIDs in
+        await capabilityResolver.capabilityInfos(for: uniqueDIDs, forceRefresh: forceRefresh)
+      },
+      fetchRelationships: { uniqueDIDs, viewer in
+        await fetchRelationshipsWithStatus(dids: uniqueDIDs, viewerDID: viewer, client: client)
+      }
     )
   }
 }

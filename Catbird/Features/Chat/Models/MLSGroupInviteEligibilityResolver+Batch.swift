@@ -1,6 +1,13 @@
+import CatbirdMLSCore
 import Foundation
 import OSLog
 import Petrel
+
+/// Aggregated relationship snapshots plus whether every batch request succeeded.
+struct MLSRelationshipBatchResult: Equatable, Sendable {
+  let relationships: [String: MLSContactRelationshipSnapshot]
+  let allSucceeded: Bool
+}
 
 extension MLSGroupInviteEligibilityResolver {
   static let maxConcurrentRelationshipBatches = 4
@@ -10,13 +17,95 @@ extension MLSGroupInviteEligibilityResolver {
     _ others: [ATIdentifier]
   ) async throws -> [String: MLSContactRelationshipSnapshot]
 
+  private enum RelationshipBatchError: Error {
+    case unexpectedStatus(Int)
+  }
+
+  private struct RelationshipChunkOutcome: Sendable {
+    let relationships: [String: MLSContactRelationshipSnapshot]
+    let succeeded: Bool
+  }
+
+  static func resolve(
+    dids: [String],
+    viewerDID: String,
+    fetchCapabilities: @escaping @Sendable ([String]) async -> [String: MLSChatCapabilityInfo],
+    fetchRelationships: @escaping @Sendable ([String], String) async -> MLSRelationshipBatchResult
+  ) async -> MLSGroupSmartSplitResult {
+    let normalizedViewer = viewerDID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    var seen = Set<String>()
+    let uniqueDIDs = dids
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty && $0.lowercased() != normalizedViewer && seen.insert($0.lowercased()).inserted }
+
+    guard !uniqueDIDs.isEmpty else { return .empty }
+
+    async let capabilitiesTask = fetchCapabilities(uniqueDIDs)
+    async let relationshipsTask = fetchRelationships(uniqueDIDs, viewerDID)
+
+    let (capabilities, relationshipBatch) = await (capabilitiesTask, relationshipsTask)
+    let isComplete = areCapabilitiesComplete(capabilities, for: uniqueDIDs)
+      && relationshipBatch.allSucceeded
+      && !Task.isCancelled
+
+    return MLSGroupSmartSplit.classify(
+      orderedDIDs: uniqueDIDs,
+      viewerDID: viewerDID,
+      capabilities: capabilities,
+      relationships: relationshipBatch.relationships,
+      isComplete: isComplete
+    )
+  }
+
+  static func areCapabilitiesComplete(
+    _ capabilities: [String: MLSChatCapabilityInfo],
+    for dids: [String]
+  ) -> Bool {
+    dids.allSatisfy { did in
+      guard let info = capabilities[did] ?? capabilities[did.lowercased()] else {
+        return false
+      }
+      if case .unknown = info.capability {
+        return false
+      }
+      return true
+    }
+  }
+
   static func fetchRelationships(
     dids: [String],
     viewerDID: String,
     client: ATProtoClient?
   ) async -> [String: MLSContactRelationshipSnapshot] {
-    guard let client, !dids.isEmpty else { return [:] }
-    return await fetchRelationships(
+    await fetchRelationshipsWithStatus(dids: dids, viewerDID: viewerDID, client: client).relationships
+  }
+
+  static func fetchRelationships(
+    dids: [String],
+    viewerDID: String,
+    maxConcurrentBatches: Int = maxConcurrentRelationshipBatches,
+    fetchChunk: @escaping RelationshipChunkFetcher
+  ) async -> [String: MLSContactRelationshipSnapshot] {
+    await fetchRelationshipsWithStatus(
+      dids: dids,
+      viewerDID: viewerDID,
+      maxConcurrentBatches: maxConcurrentBatches,
+      fetchChunk: fetchChunk
+    ).relationships
+  }
+
+  static func fetchRelationshipsWithStatus(
+    dids: [String],
+    viewerDID: String,
+    client: ATProtoClient?
+  ) async -> MLSRelationshipBatchResult {
+    guard !dids.isEmpty else {
+      return MLSRelationshipBatchResult(relationships: [:], allSucceeded: true)
+    }
+    guard let client else {
+      return MLSRelationshipBatchResult(relationships: [:], allSucceeded: false)
+    }
+    return await fetchRelationshipsWithStatus(
       dids: dids,
       viewerDID: viewerDID,
       maxConcurrentBatches: maxConcurrentRelationshipBatches
@@ -26,7 +115,9 @@ extension MLSGroupInviteEligibilityResolver {
         others: others
       )
       let (code, output) = try await client.app.bsky.graph.getRelationships(input: params)
-      guard (200...299).contains(code), let output else { return [:] }
+      guard (200...299).contains(code), let output else {
+        throw RelationshipBatchError.unexpectedStatus(code)
+      }
       var chunkResults: [String: MLSContactRelationshipSnapshot] = [:]
       chunkResults.reserveCapacity(output.relationships.count)
       for item in output.relationships {
@@ -38,23 +129,31 @@ extension MLSGroupInviteEligibilityResolver {
     }
   }
 
-  static func fetchRelationships(
+  static func fetchRelationshipsWithStatus(
     dids: [String],
     viewerDID: String,
     maxConcurrentBatches: Int = maxConcurrentRelationshipBatches,
     fetchChunk: @escaping RelationshipChunkFetcher
-  ) async -> [String: MLSContactRelationshipSnapshot] {
-    guard !dids.isEmpty, !Task.isCancelled else { return [:] }
-    guard let actorDID = try? DID(didString: viewerDID) else { return [:] }
+  ) async -> MLSRelationshipBatchResult {
+    guard !dids.isEmpty else {
+      return MLSRelationshipBatchResult(relationships: [:], allSucceeded: true)
+    }
+    guard !Task.isCancelled, let actorDID = try? DID(didString: viewerDID) else {
+      return MLSRelationshipBatchResult(relationships: [:], allSucceeded: false)
+    }
 
     let chunks = relationshipChunks(from: dids)
-    guard !chunks.isEmpty else { return [:] }
+    guard !chunks.isEmpty else {
+      return MLSRelationshipBatchResult(relationships: [:], allSucceeded: false)
+    }
 
     let workerCap = max(1, maxConcurrentBatches)
     var iterator = chunks.makeIterator()
     var results: [String: MLSContactRelationshipSnapshot] = [:]
+    var allSucceeded = true
+    var completedChunks = 0
 
-    await withTaskGroup(of: [String: MLSContactRelationshipSnapshot].self) { group in
+    await withTaskGroup(of: RelationshipChunkOutcome.self) { group in
       for _ in 0..<workerCap {
         let scheduled = scheduleRelationshipChunk(
           from: &iterator,
@@ -65,8 +164,12 @@ extension MLSGroupInviteEligibilityResolver {
         guard scheduled else { break }
       }
 
-      while let chunkResults = await group.next() {
-        for (did, snapshot) in chunkResults {
+      while let outcome = await group.next() {
+        completedChunks += 1
+        if !outcome.succeeded {
+          allSucceeded = false
+        }
+        for (did, snapshot) in outcome.relationships {
           results[did] = snapshot
         }
         _ = scheduleRelationshipChunk(
@@ -78,7 +181,10 @@ extension MLSGroupInviteEligibilityResolver {
       }
     }
 
-    return results
+    return MLSRelationshipBatchResult(
+      relationships: results,
+      allSucceeded: allSucceeded && !Task.isCancelled && completedChunks == chunks.count
+    )
   }
 
   private static func relationshipChunks(from dids: [String]) -> [[ATIdentifier]] {
@@ -100,18 +206,21 @@ extension MLSGroupInviteEligibilityResolver {
 
   private static func scheduleRelationshipChunk(
     from iterator: inout IndexingIterator<[[ATIdentifier]]>,
-    in group: inout TaskGroup<[String: MLSContactRelationshipSnapshot]>,
+    in group: inout TaskGroup<RelationshipChunkOutcome>,
     actorDID: DID,
     fetchChunk: @escaping RelationshipChunkFetcher
   ) -> Bool {
     guard !Task.isCancelled, let chunk = iterator.next() else { return false }
     group.addTask {
-      guard !Task.isCancelled else { return [:] }
+      guard !Task.isCancelled else {
+        return RelationshipChunkOutcome(relationships: [:], succeeded: false)
+      }
       do {
-        return try await fetchChunk(actorDID, chunk)
+        let chunkResults = try await fetchChunk(actorDID, chunk)
+        return RelationshipChunkOutcome(relationships: chunkResults, succeeded: true)
       } catch {
         logger.warning("getRelationships batch failed: \(error.localizedDescription, privacy: .public)")
-        return [:]
+        return RelationshipChunkOutcome(relationships: [:], succeeded: false)
       }
     }
     return true

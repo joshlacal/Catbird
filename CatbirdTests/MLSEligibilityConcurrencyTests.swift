@@ -125,17 +125,19 @@ struct MLSEligibilityConcurrencyTests {
     // 99 DIDs split into 4 chunks (30, 30, 30, 9); all 4 must reach the barrier concurrently.
     let tracker = ConcurrentChunkTracker(expectedConcurrent: 4)
 
-    let relationships = await MLSGroupInviteEligibilityResolver.fetchRelationships(
+    let batch = await MLSGroupInviteEligibilityResolver.fetchRelationshipsWithStatus(
       dids: dids,
       viewerDID: Self.viewerDID,
       maxConcurrentBatches: 4
     ) { _, others in
       try await tracker.fetch(others: others)
     }
+    let relationships = batch.relationships
 
     let chunkSizes = await tracker.chunkSizes
     let peakConcurrency = await tracker.maxObservedConcurrency
 
+    #expect(batch.allSucceeded)
     #expect(chunkSizes.count == 4)
     #expect(chunkSizes.allSatisfy { $0 <= MLSGroupSmartSplit.relationshipBatchLimit })
     #expect(chunkSizes.reduce(0, +) == 99)
@@ -154,15 +156,17 @@ struct MLSEligibilityConcurrencyTests {
     // 65 DIDs split into 3 chunks (30, 30, 5); fail the second 30-DID chunk, keep the other 35 DIDs.
     let tracker = ConcurrentChunkTracker(expectedConcurrent: 3, failingDID: dids[30])
 
-    let relationships = await MLSGroupInviteEligibilityResolver.fetchRelationships(
+    let batch = await MLSGroupInviteEligibilityResolver.fetchRelationshipsWithStatus(
       dids: dids,
       viewerDID: Self.viewerDID,
       maxConcurrentBatches: 4
     ) { _, others in
       try await tracker.fetch(others: others)
     }
+    let relationships = batch.relationships
 
     let chunkSizes = await tracker.chunkSizes
+    #expect(!batch.allSucceeded)
     #expect(chunkSizes.count == 3)
     #expect(relationships.count == 35)
     #expect(relationships[dids[0]] != nil)
