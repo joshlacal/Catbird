@@ -209,7 +209,12 @@
             coordinator: self.appState.mlsCoordinator
           )
         }
-        guard let sender = self.imageSender, !sender.isUploading else { return }
+        guard let sender = self.imageSender, !sender.isUploading else {
+          self.presentSimpleAlert(
+            title: String(localized: "Image Upload in Progress"),
+            message: String(localized: "Wait for the current image to finish uploading, then try again."))
+          return
+        }
         // UIKit must disable Send before the sender suspends for the upload.
         sender.isUploading = true
         self.refreshAllUIState()

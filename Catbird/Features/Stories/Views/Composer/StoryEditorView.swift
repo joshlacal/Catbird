@@ -228,7 +228,8 @@
 
     private var label: Text {
       switch layer.content {
-      case .photo: Text("Photo", comment: "A photo layer in the story editor.")
+      case .photo(let photo):
+        if let alt = photo.accessibilityLabel { Text(verbatim: alt) } else { Text("Photo") }
       case .text(let text): Text(verbatim: text.string)
       case .drawing: Text("Drawing", comment: "A drawing layer in the story editor.")
       }

@@ -1027,7 +1027,7 @@ private struct MinimizedDraftRow: View {
     let images = draft.mediaItems + draft.threadEntries.flatMap(\.mediaItems)
     let videos = ([draft.videoItem] + draft.threadEntries.map(\.videoItem)).compactMap { $0 }
     let gifs = ([draft.selectedGif] + draft.threadEntries.map(\.selectedGif)).compactMap { $0 }
-    return images.count + videos.count + gifs.count
+    return images.count + videos.count + gifs.count + draft.stickerCount
   }
 
   private var hasVideo: Bool {

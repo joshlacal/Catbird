@@ -68,7 +68,7 @@ enum ChatComposerAttachmentKind: String, CaseIterable, Sendable {
     case .photo:
       return LocalizedStringResource("Send Image", comment: "Chat attachment menu action to pick and send an image")
     case .bluemoji:
-      return LocalizedStringResource("Add Bluemoji", comment: "Chat attachment menu action to pick a custom emoji image")
+      return LocalizedStringResource("Bluemoji & Stickers", comment: "Chat attachment menu action to pick a custom emoji image")
     case .gif:
       return LocalizedStringResource("Add GIF", comment: "Chat attachment menu action to pick and send a GIF")
     case .post:
@@ -82,7 +82,7 @@ enum ChatComposerAttachmentKind: String, CaseIterable, Sendable {
   var menuHue: CatbirdHue {
     switch self {
     case .photo: return .mulberry
-    case .bluemoji: return .sky
+    case .bluemoji: return .mulberry
     case .gif: return .goldenrod
     case .post: return .pond
     case .voice: return .rosehip

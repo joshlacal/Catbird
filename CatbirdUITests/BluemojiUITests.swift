@@ -1,0 +1,101 @@
+import XCTest
+
+/// Runs against the offline social fixture. The upload test stops at the form.
+@MainActor
+final class BluemojiUITests: XCTestCase {
+  private func open(_ surface: String, largeText: Bool = false) -> XCUIApplication {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["--social-actions-ui-fixture", "-AppleLanguages", "(en)"]
+    if largeText { app.launchArguments.append("--social-large-text") }
+    app.launchEnvironment["CATBIRD_POST_PREVIEW"] = surface
+    app.launch()
+    return app
+  }
+
+  private func capture(_ app: XCUIApplication, _ name: String) {
+    let image = XCTAttachment(screenshot: app.screenshot())
+    image.name = name
+    image.lifetime = .keepAlways
+    add(image)
+  }
+
+  private func tap(_ app: XCUIApplication, _ identifier: String) {
+    let button = app.buttons[identifier].firstMatch
+    XCTAssertTrue(button.waitForExistence(timeout: 20), "Missing \(identifier)")
+    button.tap()
+  }
+
+  func testPublicFeedAndQuotedStickerRender() {
+    let app = open("stickerFeed")
+    let images = app.images.matching(identifier: "feed-bluemoji-sticker")
+    XCTAssertTrue(images.element(boundBy: 1).waitForExistence(timeout: 25))
+    XCTAssertEqual(images.element(boundBy: 0).label, "Waving hand")
+    XCTAssertEqual(images.element(boundBy: 1).label, "Rocket launch")
+    capture(app, "Bluemoji__feed")
+  }
+
+  func testSearchAndSelectInlineOnlyItem() {
+    let app = open("bluemoji")
+    XCTAssertTrue(app.buttons["bluemoji-item-:wave:"].waitForExistence(timeout: 30))
+    capture(app, "Bluemoji__explore")
+    let field = app.searchFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("sprout")
+    XCTAssertTrue(app.buttons["bluemoji-item-:wave:"].waitForNonExistence(timeout: 5))
+    tap(app, "bluemoji-item-:sprout:")
+    XCTAssertTrue(app.buttons["bluemoji-insert"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["bluemoji-add-sticker"].exists)
+    capture(app, "Bluemoji__search")
+  }
+
+  func testPublicUploadIsSeparateFromAddingToADraft() {
+    let app = open("chatImage")
+    tap(app, "My Bluemoji")
+    XCTAssertTrue(app.staticTexts["No Bluemoji yet"].waitForExistence(timeout: 10))
+    capture(app, "Bluemoji__empty")
+    tap(app, "bluemoji-create")
+    XCTAssertTrue(app.buttons["bluemoji-choose-image"].waitForExistence(timeout: 10))
+    let publish = app.buttons["Publish Publicly"]
+    XCTAssertTrue(publish.exists)
+    XCTAssertFalse(publish.isEnabled)
+    capture(app, "Bluemoji__upload")
+  }
+
+  func testStickerInComposerCanBeRemoved() {
+    let app = open("composer")
+    tap(app, "composer-attachments-menu")
+    tap(app, "composer-keyboard-menu-bluemoji")
+    tap(app, "bluemoji-item-:wave:")
+    XCTAssertTrue(app.buttons["bluemoji-insert"].waitForExistence(timeout: 5))
+    capture(app, "Bluemoji__selection")
+    tap(app, "bluemoji-add-sticker")
+    XCTAssertTrue(app.buttons["bluemoji-remove-sticker"].waitForExistence(timeout: 10))
+    capture(app, "Bluemoji__composer")
+    tap(app, "bluemoji-remove-sticker")
+    XCTAssertTrue(app.buttons["bluemoji-remove-sticker"].waitForNonExistence(timeout: 5))
+  }
+
+  func testStoryStickerIsAnUndoableLayer() {
+    let app = open("story")
+    tap(app, "story.tool.sticker")
+    tap(app, "bluemoji-item-:wave:")
+    XCTAssertFalse(app.buttons["bluemoji-insert"].exists)
+    tap(app, "bluemoji-add-image")
+    XCTAssertTrue(app.buttons["story.layer.delete"].waitForExistence(timeout: 10))
+    capture(app, "Bluemoji__story")
+    tap(app, "story.undo")
+    XCTAssertTrue(app.buttons["story.tool.sticker"].waitForExistence(timeout: 10))
+  }
+
+  func testLargeTextSelectionRemainsReachable() {
+    let app = open("bluemoji", largeText: true)
+    tap(app, "bluemoji-item-:wave:")
+    let sticker = app.buttons["bluemoji-add-sticker"]
+    XCTAssertTrue(sticker.waitForExistence(timeout: 10))
+    XCTAssertTrue(sticker.isHittable)
+    XCTAssertTrue(app.buttons["bluemoji-insert"].isHittable)
+    capture(app, "Bluemoji__large")
+  }
+}

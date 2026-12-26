@@ -16,8 +16,12 @@ final class PostComposerViewModel {
   
   // MARK: - Post Content Properties
   
+  var bluemoji = BluemojiComposition()
   var postText: String = "" {
     didSet {
+      if !bluemoji.placements.isEmpty {
+        bluemoji.reconcile(from: oldValue, to: postText, caret: isUpdatingText ? cursorPosition : nil)
+      }
       if !isUpdatingText {
         syncAttributedTextFromPlainText()
         if !isDraftMode {
@@ -271,7 +275,7 @@ final class PostComposerViewModel {
 
   var canAttachPoll: Bool {
     guard isPollFeatureEnabled else { return false }
-    return poll == nil && currentThreadIndex == 0 && destination == .public
+    return poll == nil && bluemoji.isEmpty && currentThreadIndex == 0 && destination == .public
       && unresolvedCircleAudience == nil && !isReply && !isPosting && !isSubmissionActive
       && !hasAttachedMediaForReplacementPrompt && postingQuoteReference() == nil
       && threadEntries.first?.draftQuotedPostURI == nil && selectedEmbedURL == nil
@@ -279,13 +283,14 @@ final class PostComposerViewModel {
   }
 
   var canAddMoreMedia: Bool {
-    guard !isEditingPollPost else { return false }
+    guard !isEditingPollPost, bluemoji.sticker == nil else { return false }
     if case .circle = destination, !appState.circleSupportsImages { return false }
     return videoItem == nil && selectedGif == nil && pendingAudioURL == nil && mediaItems.count < maxImagesAllowed
   }
 
   /// Human-readable reason why photos cannot currently be added, or nil if photos can be added.
   var photosDisabledReason: String? {
+    if bluemoji.sticker != nil { return String(localized: "Remove the sticker to add media.") }
     if isEditingPollPost { return String(localized: "Remove the poll to add media.") }
     if case .circle = destination, !appState.circleSupportsImages {
       return String(localized: "Unavailable in this Circle", comment: "Disabled reason for photos when the selected Circle does not support images")
@@ -307,6 +312,7 @@ final class PostComposerViewModel {
 
   /// Human-readable reason why video/GIF/audio cannot currently be added, or nil if available.
   func incompatibleSingleMediaReason(for targetName: String) -> String? {
+    if bluemoji.sticker != nil { return String(localized: "Remove the sticker to add media.") }
     if isEditingPollPost { return String(localized: "Remove the poll to add media.") }
     if destination != .public {
       return String(localized: "Unavailable in Circles", comment: "Disabled reason for video, GIF, or audio when posting to a Circle")
@@ -375,7 +381,7 @@ final class PostComposerViewModel {
   var allowsThreads: Bool { destination == .public && unresolvedCircleAudience == nil }
 
   var canChangeDestination: Bool {
-    guard poll == nil, !threadEntries.contains(where: { $0.topic != nil }) else { return false }
+    guard bluemoji.isEmpty, poll == nil, !threadEntries.contains(where: { $0.topic != nil }) else { return false }
     guard activeSubmission == nil else { return false }
     guard !isReplyLockedToCircle else { return false }
     return true
@@ -667,7 +673,7 @@ final class PostComposerViewModel {
   }
 
   var hasMeaningfulDraftContent: Bool {
-    if poll != nil { return true }
+    if poll != nil || !bluemoji.isEmpty { return true }
     // SwiftUI reads this during layout. Inspect live state without serializing
     // media or writing the active thread entry back into observable state.
     if !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -679,7 +685,7 @@ final class PostComposerViewModel {
     return threadEntries.enumerated().contains { index, entry in
       if entry.topic != nil || entry.draftQuotedPostURI != nil { return true }
       guard isThreadMode, index != currentThreadIndex else { return false }
-      return !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      return !entry.bluemoji.isEmpty || !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         || !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil
         || entry.quotedPost != nil || !entry.hashtags.isEmpty || !entry.outlineTags.isEmpty
         || entry.selectedEmbedURL != nil || !entry.urlsKeptForEmbed.isEmpty
@@ -828,6 +834,8 @@ final class PostComposerViewModel {
     // periphery:ignore - read only through the synthesized Equatable conformance.
     let gif: TenorGif?
     // periphery:ignore - read only through the synthesized Equatable conformance.
+    let bluemoji: BluemojiComposition
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let languages: [LanguageCodeContainer]
     // periphery:ignore - read only through the synthesized Equatable conformance.
     let labels: Set<ComAtprotoLabelDefs.LabelValue>
@@ -872,7 +880,7 @@ final class PostComposerViewModel {
   func editingContent() -> EditingContent {
     EditingContent(
       text: postText, poll: poll, media: mediaItems.map(EditingContent.Media.init),
-      video: videoItem.map(EditingContent.Media.init), gif: selectedGif,
+      video: videoItem.map(EditingContent.Media.init), gif: selectedGif, bluemoji: bluemoji,
       languages: selectedLanguages, labels: selectedLabels, tags: outlineTags,
       activeLinkFacets: activeLinkFacets,
       threadEntries: threadEntries,
@@ -1231,6 +1239,7 @@ final class PostComposerViewModel {
     selectedLabels = []
     outlineTags = []
     activeLinkFacets = []
+    bluemoji = BluemojiComposition()
     threadEntries = [ThreadEntry()]
     currentThreadIndex = 0
     isThreadMode = false
@@ -1294,6 +1303,7 @@ final class PostComposerViewModel {
       outlineTags = activeEntry.outlineTags
     }
     activeLinkFacets = activeEntry.linkFacets
+    bluemoji = activeEntry.bluemoji
     parentPost = nil
     replyTo = nil
     quotedPost = nil

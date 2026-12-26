@@ -67,6 +67,14 @@ struct ChatComposerKeyboardMenuTests {
     #expect(sends == 0)
     #expect(composer.text == "draft")
 
+    config.isSendBlocked = true
+    host.update(config: config, fontManager: fonts)
+    let blocked = try #require(composer.keyboardMenuSections.first?.entries.first { $0.id == "bluemoji" })
+    #expect(blocked.isDisabled)
+    entry.action()
+    #expect(picks == 1)
+    #expect(composer.text == "draft")
+    config.isSendBlocked = false
     config.isEditMode = true
     host.update(config: config, fontManager: fonts)
     entry.action()

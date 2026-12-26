@@ -12,7 +12,7 @@ private let pcMediaLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "C
 
 extension PostComposerViewUIKit {
   func attachPastedImages(_ providers: [NSItemProvider], to editor: PostComposerViewModel) {
-    guard revision == nil, !editor.isEditingPollPost, !providers.isEmpty, !isSubmitting else { return }
+    guard revision == nil, !editor.isEditingPollPost, editor.bluemoji.sticker == nil, !providers.isEmpty, !isSubmitting else { return }
     pendingPasteCount += 1
     Task { @MainActor in
       defer { pendingPasteCount -= 1 }
@@ -57,6 +57,9 @@ extension PostComposerViewUIKit {
     let hasMedia = hasActiveAttachments(vm: vm)
     VStack(alignment: .leading, spacing: 12) {
       pendingAudioAttachmentSection(vm: vm)
+      if let item = vm.bluemoji.sticker {
+        BluemojiAttachment(item: item, remove: vm.removeSticker)
+      }
       if let gif = vm.selectedGif {
         selectedGifView(gif, vm: vm)
       }

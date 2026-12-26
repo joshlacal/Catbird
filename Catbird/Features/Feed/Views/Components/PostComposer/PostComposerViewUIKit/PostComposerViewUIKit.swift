@@ -84,6 +84,7 @@ struct PostComposerViewUIKit: View {
   @State var showingDismissAlert = false
   @State var showingDrafts = false
   @State var showingGifPicker = false
+  @State var bluemojiTarget: BluemojiTarget?
   @State var showingThreadgate = false
   @State var showingLabelSelector = false
   @State var showingOutlineTagsEditor = false
@@ -689,6 +690,7 @@ struct PostComposerViewUIKit: View {
 
   func hasActiveAttachments(vm: PostComposerViewModel) -> Bool {
     !vm.mediaItems.isEmpty || vm.videoItem != nil || vm.selectedGif != nil || vm.pendingAudioURL != nil
+      || vm.bluemoji.sticker != nil
   }
 
   func editorMinHeight(vm: PostComposerViewModel) -> CGFloat {
@@ -711,7 +713,7 @@ struct PostComposerViewUIKit: View {
       imageCount: vm.mediaItems.count,
       latestImageID: vm.mediaItems.last?.id,
       videoItemID: vm.videoItem?.id,
-      selectedGifID: vm.selectedGif?.id,
+      selectedGifID: vm.selectedGif?.id ?? vm.bluemoji.sticker?.id,
       pendingAudioURL: vm.pendingAudioURL
     )
   }
@@ -771,6 +773,7 @@ struct PostComposerViewUIKit: View {
           onCamera: isCameraAvailable ? { mode in presentCameraCapture(mode, vm: vm) } : nil,
           onVideo: { requestSingleMediaAction(.video, vm: vm) },
           onGif: { requestSingleMediaAction(.gif, vm: vm) },
+          onBluemoji: revision == nil && vm.canPickBluemoji ? { bluemojiTarget = vm.bluemojiTarget() } : nil,
           onAudio: { requestSingleMediaAction(.audio, vm: vm) },
           onLink: { presentLinkCreation(vm: vm) },
           onThreadgate: { showingThreadgate = true },
@@ -808,7 +811,7 @@ struct PostComposerViewUIKit: View {
   }
 
   func writingToolsEnabled(for vm: PostComposerViewModel) -> Bool {
-    ComposerWritingToolsEligibility.canUseWritingTools(
+    vm.bluemoji.isEmpty && ComposerWritingToolsEligibility.canUseWritingTools(
       isCopilotAvailable: CopilotAvailability.isAvailable,
       isSettingEnabled: AskCatbirdSettings.shared.showComposerWritingTools(for: appState.userDID),
       destination: vm.destination,
@@ -839,6 +842,7 @@ struct PostComposerViewUIKit: View {
 
   var hasPendingMediaIntent: Bool {
     photoPickerVisible || videoPickerVisible || activeCameraCaptureMode != nil || showingGifPicker
+      || bluemojiTarget != nil
       || showingAudioRecorder || showingAudioVisualizerPreview
       || !photoPickerItems.isEmpty || !videoPickerItems.isEmpty
       || pendingPasteCount > 0 || viewModel?.isPreparingPendingAudio == true

@@ -31,6 +31,7 @@ struct RecordEmbedView: View {
     }
     /// DID of the post author enclosing this record embed, used for cross-author tile moderation.
     var enclosingAuthorDID: String? = nil
+    var stickerVisibility: PostVisibilityContext? = nil
     /// Quotes from muted accounts stay collapsed until the viewer asks to see them.
     @State private var revealedMutedQuote: [String]?
     @State private var mutedQuoteMeasurement: MutedQuoteMeasurement?
@@ -319,17 +320,20 @@ struct RecordEmbedView: View {
                         Spacer()
                     }
                     ContentLabelView(causes: moderation.chips)
-                    // Text
+                    let sticker = FeedBluemojiSticker(quote: post, visibility: stickerVisibility)
                     if let feedPost = post.value.decoded(AppBskyFeedPost.self),
-                       !feedPost.text.isEmpty {
+                       !feedPost.text.isEmpty, sticker?.replacesText != true {
                         Text(feedPost.text)
                             .appFont(AppTextRole.body)
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, Space.xs)
                     }
-                    // Embeds
-                    embeddedContent(for: post, media: moderation.media)
+                    if let sticker {
+                        FeedBluemojiStickerView(sticker: sticker, mediaModeration: moderation.media)
+                    } else {
+                        embeddedContent(for: post, media: moderation.media)
+                    }
                 }
         .catbirdAccessibleContainerAction(
           CatbirdAccessibilityCopy.openQuotedPost,
@@ -394,15 +398,19 @@ struct RecordEmbedView: View {
 
             // Post content
             if let feedPost = post.value.decoded(AppBskyFeedPost.self) {
-                if !feedPost.text.isEmpty {
+                let sticker = FeedBluemojiSticker(quote: post, visibility: stickerVisibility)
+                if !feedPost.text.isEmpty, sticker?.replacesText != true {
                     Text(feedPost.text)
                         .appFont(AppTextRole.body)
                         .foregroundStyle(.primary)
                         .lineLimit(nil)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                // Add embed content if present
-                embeddedContent(for: post, media: moderation.media)
+                if let sticker {
+                    FeedBluemojiStickerView(sticker: sticker, mediaModeration: moderation.media)
+                } else {
+                    embeddedContent(for: post, media: moderation.media)
+                }
             }
         }
         .padding(quotedPostPadding(for: post))

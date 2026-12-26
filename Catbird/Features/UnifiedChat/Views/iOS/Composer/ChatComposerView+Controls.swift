@@ -113,7 +113,8 @@ extension ChatComposerView {
         id: kind.rawValue,
         title: title,
         systemImage: kind.systemImage,
-          hue: kind.menuHue,
+        hue: kind.menuHue,
+        isDisabled: isSendBlocked && kind == .bluemoji,
         action: { [weak self] in self?.pickAttachment(kind) }
       )
     }
@@ -122,7 +123,8 @@ extension ChatComposerView {
 
   func pickAttachment(_ kind: ChatComposerAttachmentKind) {
     // A menu may still be dismissing when the owner changes chats or starts an edit.
-    guard !isEditMode, capabilities.attachments.contains(kind) else { return }
+    guard !isEditMode, capabilities.attachments.contains(kind),
+          kind != .bluemoji || !isSendBlocked else { return }
     switch kind {
     case .photo: delegate?.composerDidTapPhoto(self)
     case .bluemoji: delegate?.composerDidTapBluemoji(self)

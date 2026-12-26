@@ -159,7 +159,7 @@ extension PostComposerViewUIKit {
       return !vm.postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         || !vm.mediaItems.isEmpty
         || vm.videoItem != nil
-        || vm.selectedGif != nil
+        || vm.selectedGif != nil || vm.bluemoji.sticker != nil
         || vm.quotedPost != nil
         || !vm.outlineTags.isEmpty
         || vm.selectedEmbedURL != nil
@@ -167,7 +167,7 @@ extension PostComposerViewUIKit {
     return !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       || !entry.mediaItems.isEmpty
       || entry.videoItem != nil
-      || entry.selectedGif != nil
+      || entry.selectedGif != nil || entry.bluemoji.sticker != nil
       || entry.quotedPost != nil
       || entry.draftQuotedPostURI != nil
       || !entry.outlineTags.isEmpty

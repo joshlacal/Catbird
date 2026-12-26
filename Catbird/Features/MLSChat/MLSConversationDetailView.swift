@@ -327,7 +327,7 @@ struct MLSOrdinaryConversationDetailView: View {
           )
         }
       })
-      .environment(appState)
+      .applyAppStateEnvironment(appState)
     }
     .sheet(isPresented: $showingGifPicker) {
       GifPickerView { gif in
@@ -774,7 +774,10 @@ struct MLSOrdinaryConversationDetailView: View {
       if imageSender == nil {
         imageSender = MLSImageSender(client: appState.client, coordinator: appState.mlsCoordinator)
       }
-      guard let sender = imageSender, !sender.isUploading else { return }
+      guard let sender = imageSender, !sender.isUploading else {
+        imageAttachmentError = String(localized: "Wait for the current image to finish uploading, then try again.")
+        return
+      }
       let result = await process(sender)
       guard isCurrentScene, showsComposer, controller.dataSource === source else { return }
       if let embed = result {

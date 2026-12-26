@@ -44,6 +44,38 @@ struct StoryEditorModelTests {
     return data as Data
   }
 
+  @Test("A sticker keeps the background, supports transforms and takes one undo step")
+  func stickerLayer() throws {
+    let before = model.document
+    model.addSticker(data: try Self.photo(), alt: "Green leaf")
+    let layer = try #require(model.selectedLayer)
+    #expect(model.document.background == before.background)
+    #expect(layer.center == StoryDocument.canvasSize * 0.5)
+    #expect(layer.bounds.size.x == StoryDocument.canvasSize.x / 3)
+    guard case .photo(let photo) = layer.content else {
+      Issue.record("Expected a sticker image")
+      return
+    }
+    #expect(photo.accessibilityLabel == "Green leaf")
+    model.nudge(layer.id, by: [20, 40])
+    #expect(model.selectedLayer?.center == layer.center + [20, 40])
+    model.undo()
+    #expect(model.document[layer.id] == layer)
+    model.undo()
+    #expect(model.document == before)
+    model.redo()
+    #expect(model.document[layer.id] == layer)
+  }
+
+  @Test("A corrupt sticker leaves the existing story intact")
+  func invalidSticker() throws {
+    _ = try addText("My story")
+    let before = model.document
+    model.addSticker(data: Data(), alt: "Unavailable")
+    #expect(model.document == before)
+    #expect(model.problem == .photoUnreadable)
+  }
+
   @Test("Text shows while it's written and becomes one undo step")
   func textTool() throws {
     model.startText()

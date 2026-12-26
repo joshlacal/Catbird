@@ -1,5 +1,7 @@
 #if DEBUG && os(iOS)
 @testable import Petrel
+import BluemojiKit
+import CatbirdStoryCanvas
 import SwiftData
 import SwiftUI
 
@@ -15,10 +17,12 @@ struct SocialActionsUIFixture: View {
   @State private var inspectingOwnLabels: Bool?
     @State private var preview: Preview?
     private enum Preview: String, Identifiable {
-      case edit, image, history, poll
+      case edit, image, history, poll, bluemoji, composer, story, chatImage, stickerFeed
       var id: String { rawValue }
     }
   @State private var showingDrafts = false
+  @State private var story: StoryEditorModel?
+  @State private var catalog = BluemojiFixture.catalog()
   @State private var fixtureContainer: ModelContainer?
 
   var body: some View {
@@ -92,6 +96,28 @@ struct SocialActionsUIFixture: View {
           .sheet(item: $preview) { target in
             Group {
               switch target {
+              case .stickerFeed:
+                BluemojiFeedFixture(appState: appState)
+              case .bluemoji:
+                BluemojiPicker(allowsSticker: true) { item, _ in
+                  result = item.name
+                  return true
+                }
+              case .chatImage:
+                BluemojiPicker(onImage: { _, alt in result = alt })
+              case .composer:
+                PostComposerViewUIKit(
+                  initialText: "Hello! ", appState: appState, editingSession: sceneContext.composerEditingSession)
+              case .story:
+                if let story {
+                  StoryEditorView(model: story, onClose: { preview = nil }, onFinish: { _ in preview = nil })
+                } else {
+                  ProgressView()
+                    .task {
+                      do { story = StoryEditorModel(renderer: try StoryRenderer()) }
+                      catch { failure = error.localizedDescription; preview = nil }
+                    }
+                }
               case .edit:
                 PostComposerViewUIKit(
                   editing: SocialActionsFixtureData.original, appState: appState,
@@ -108,6 +134,7 @@ struct SocialActionsUIFixture: View {
                 PostRevisionHistory(uri: SocialActionsFixtureData.original.uri)
               }
             }
+            .environment(\.bluemojiCatalog, catalog)
             .applyAppStateEnvironment(appState)
             .environment(sceneContext)
           }

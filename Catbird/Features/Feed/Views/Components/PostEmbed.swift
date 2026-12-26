@@ -185,7 +185,8 @@ struct PostEmbed: View {
                 RecordEmbedView(
                     record: recordView.record,
                     path: $path,
-                    enclosingAuthorDID: authorDID?.didString()
+                    enclosingAuthorDID: authorDID?.didString(),
+                    stickerVisibility: visibilityContext
                 )
 
             case .appBskyEmbedRecordWithMediaView(let recordWithMediaView):
@@ -268,7 +269,8 @@ struct PostEmbed: View {
             RecordEmbedView(
                 record: recordWithMediaView.record.record,
                 path: $path,
-                enclosingAuthorDID: authorDID?.didString()
+                enclosingAuthorDID: authorDID?.didString(),
+                stickerVisibility: visibilityContext
             )
         }
     }

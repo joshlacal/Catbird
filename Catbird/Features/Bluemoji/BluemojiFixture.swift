@@ -1,0 +1,173 @@
+#if DEBUG && os(iOS)
+  import BluemojiKit
+  import Foundation
+  import Petrel
+  import SwiftUI
+  import UIKit
+
+  /// Local catalog for --social-actions-ui-fixture and CATBIRD_POST_PREVIEW
+  /// set to bluemoji, composer, chatImage or story. Its session accepts no writes.
+  enum BluemojiFixture {
+    private static let examples = [
+      ("wave", "👋", "Waving hand"), ("sprout", "🌱", "Sprouting seed"),
+      ("sparkles", "✨", "Bright sparkles"), ("smile", "😊", "Happy face"),
+      ("bubble", "🫧", "Bubbles"), ("cactus", "🌵", "Cactus"),
+      ("teacup", "🍵", "Hot tea"), ("heart", "💚", "Green heart"),
+      ("comet", "☄️", "A passing comet"), ("hibiscus", "🌺", "Hibiscus flower"),
+      ("tulip", "🌷", "Pink tulip"), ("rocket", "🚀", "Rocket launch")
+    ]
+
+    @MainActor
+    static func catalog() -> BluemojiCatalog {
+      let config = URLSessionConfiguration.ephemeral
+      config.protocolClasses = [Stub.self]
+      return BluemojiCatalog(
+        configuration: .init(host: URL(string: "https://127.0.0.1")!), session: URLSession(configuration: config))
+    }
+
+    private static func asset(_ name: String) -> String { CID.fromDAGCBOR(Data(name.utf8)).string }
+
+    private static func response(_ url: URL) async throws -> Data {
+      if url.path.hasPrefix("/img/"),
+        let row = examples.first(where: { asset($0.0) == url.lastPathComponent })
+      {
+        return await drawing(row.1)
+      }
+      let did = "did:plc:w5pfavrjij2ax3ur34tvbkg2"
+      let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+      func query(_ key: String) -> String? { params.first { $0.name == key }?.value }
+      func reference(_ alias: String) -> [String: Any] {
+        ["uri": "at://\(did)/blue.moji.collection.item/\(alias)", "name": ":\(alias):", "cid": asset("ref-\(alias)")]
+      }
+      let records: [[String: Any]] = examples.map { name, _, alt in
+        let blob: [String: Any] = [
+          "$type": "blob", "ref": ["$link": asset(name)], "mimeType": "image/png", "size": 12_000
+        ]
+        var item = reference(name)
+        item["did"] = did
+        item["alt"] = alt
+        item["formats"] = ["$type": "blue.moji.collection.item#formats_v1", "png_128": blob] as [String: Any]
+        if name != "bubble" && name != "sprout" {
+          item["stickerFormats"] =
+            ["$type": "blue.moji.collection.item#stickerFormats_v0", "png_512": blob] as [String: Any]
+        }
+        return item
+      }
+
+      let body: [String: Any]
+      switch url.lastPathComponent {
+      case "blue.moji.feed.getTrending":
+        let ranked: [[String: Any]] = examples.map { name, _, _ in
+          var ref = reference(name)
+          ref["formats"] = ["$type": "blue.moji.richtext.facet#formats_v1", "png_128": asset(name)]
+          return ["count": 3, "emoji": ref]
+        }
+        body = ["period": "week", "items": ranked]
+      case "blue.moji.collection.getItem":
+        guard let name = query("name")?.trimmingCharacters(in: CharacterSet(charactersIn: ":")),
+          let item = records.first(where: { $0["name"] as? String == ":\(name):" })
+        else { throw URLError(.badServerResponse) }
+        body = ["uri": "at://\(did)/blue.moji.collection.item/\(name)", "item": item]
+      case "blue.moji.collection.searchItems":
+        let term = query("q") ?? ""
+        body = ["items": records.filter { ($0["name"] as? String)?.localizedCaseInsensitiveContains(term) == true }]
+      case "blue.moji.collection.listCollection":
+        body = ["items": []]
+      default:
+        throw URLError(.unsupportedURL)
+      }
+      return try JSONSerialization.data(withJSONObject: body)
+    }
+
+    @MainActor
+    private static func drawing(_ mark: String) -> Data {
+      let size = CGSize(width: 112, height: 112)
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      return UIGraphicsImageRenderer(size: size, format: format).pngData { _ in
+        let font = AppUIFont.font(.environmentDefault, size: 88, weight: .regular, textStyle: .largeTitle).withSize(88)
+        let string = NSAttributedString(string: mark, attributes: [.font: font])
+        let bounds = string.size()
+        string.draw(at: CGPoint(x: (size.width - bounds.width) / 2, y: (size.height - bounds.height) / 2))
+      }
+    }
+
+    private final class Stub: URLProtocol, @unchecked Sendable {
+      private var work: Task<Void, Never>?
+      override class func canInit(with request: URLRequest) -> Bool { true }
+      override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+      override func stopLoading() { work?.cancel() }
+
+      override func startLoading() {
+        work = Task {
+          do {
+            guard let url = request.url, url.host == "127.0.0.1", request.httpMethod == "GET",
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+            else { throw URLError(.unsupportedURL) }
+            let data = try await BluemojiFixture.response(url)
+            try Task.checkCancellation()
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+          } catch {
+            if !Task.isCancelled { client?.urlProtocol(self, didFailWithError: error) }
+          }
+        }
+      }
+    }
+  }
+
+  /// Public feed fixtures pass through the actual record and quote renderers.
+  struct BluemojiFeedFixture: View {
+    let appState: AppState
+    @Environment(\.bluemojiCatalog) private var catalog
+    @State private var path = CatbirdNavigationPath()
+    @State private var posts = [AppBskyFeedDefs.PostView]()
+    @State private var failed = false
+
+    var body: some View {
+      ScrollView {
+        if failed {
+          CatbirdNotice(tone: .warning, message: "The sample stickers couldn’t be loaded.")
+        } else if posts.isEmpty {
+          ProgressView()
+        }
+        ForEach(posts, id: \.uri) { post in
+          PostView(
+            post: post, grandparentAuthor: nil, isParentPost: false, isSelectable: false,
+            path: $path, appState: appState)
+          CatbirdHairline()
+        }
+      }
+      .task {
+        guard posts.isEmpty else { return }
+        do { posts = try await samplePosts() } catch { failed = true }
+      }
+    }
+
+    private func samplePosts() async throws -> [AppBskyFeedDefs.PostView] {
+      let sample = SocialActionsFixtureData.post
+      let did = "did:plc:w5pfavrjij2ax3ur34tvbkg2"
+      let wave = try await catalog.item(did: did, name: ":wave:")
+      let rocket = try await catalog.item(did: did, name: ":rocket:")
+      guard let first = wave.stickerEmbed, let second = rocket.stickerEmbed else { throw BluemojiError.unavailable }
+      let now = ATProtocolDate(date: Date())
+      let plain = AppBskyFeedPost(text: "Hello, world!", embed: .unexpected(first), createdAt: now)
+      let quoted = AppBskyFeedPost(text: rocket.name, embed: .unexpected(second), createdAt: now)
+      let record = AppBskyEmbedRecord.ViewRecord(
+        uri: try ATProtocolURI(uriString: "at://did:plc:socialfixtureauthor/app.bsky.feed.post/quoted"),
+        cid: CIDString(CID.fromDAGCBOR(Data("quoted".utf8))), author: sample.author,
+        value: .record(quoted), indexedAt: now)
+      let view = AppBskyEmbedRecord.View(record: .appBskyEmbedRecordViewRecord(record))
+      return [
+        AppBskyFeedDefs.PostView(
+          uri: sample.uri, cid: sample.cid, author: sample.author, record: .record(plain), indexedAt: now),
+        AppBskyFeedDefs.PostView(
+          uri: try ATProtocolURI(uriString: "at://did:plc:socialfixtureauthor/app.bsky.feed.post/outer"),
+          cid: CIDString(CID.fromDAGCBOR(Data("outer".utf8))), author: sample.author,
+          record: .record(AppBskyFeedPost(text: "Ready for liftoff.", createdAt: now)),
+          embed: .appBskyEmbedRecordView(view), indexedAt: now)
+      ]
+    }
+  }
+#endif

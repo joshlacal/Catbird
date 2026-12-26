@@ -127,7 +127,17 @@ extension PostComposerViewUIKit {
         .environment(AppStateManager.shared)
       }
     
-    let otherSheetsContent = audioSheetContent
+    let bluemojiContent = audioSheetContent
+      .sheet(item: $bluemojiTarget) { target in
+        BluemojiPicker(allowsSticker: target.canAttachSticker) { item, sticker in
+          guard viewModel === vm, let result = vm.selectBluemoji(item, sticker: sticker, target: target)
+          else { return false }
+          if case .inline(let caret) = result { pendingSelectionRange = caret }
+          return true
+        }
+        .applyAppStateEnvironment(appState)
+      }
+    let otherSheetsContent = bluemojiContent
       .sheet(isPresented: $showingLanguagePicker) {
         LanguagePickerSheet(selectedLanguages: Binding(
           get: { vm.selectedLanguages },

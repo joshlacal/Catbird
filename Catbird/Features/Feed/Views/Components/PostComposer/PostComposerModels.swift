@@ -61,6 +61,7 @@ struct ThreadEntry: Identifiable, Hashable {
     var urlsKeptForEmbed: Set<String> = []
     var facets: [AppBskyRichtextFacet]?
     var linkFacets: [RichTextFacetUtils.LinkFacet] = []
+    var bluemoji = BluemojiComposition()
     var hashtags: [String] = []
     var selectedLanguages: [LanguageCodeContainer] = []
     var outlineTags: [String] = []
@@ -91,6 +92,7 @@ struct PostComposerSubmitValidationState: Equatable {
     case emptyContent
     case pollDraftOnly
     case topic(ComposerTopicIssue)
+    case bluemoji(BluemojiIssue)
     case overCharacterLimit(current: Int, max: Int)
     case threadPostOverCharacterLimit(postNumber: Int, over: Int)
     case posting
@@ -116,6 +118,8 @@ struct PostComposerSubmitValidationState: Equatable {
 
   var message: String? {
     switch reason {
+    case .bluemoji(let issue):
+      return issue.errorDescription
     case .topic(let issue):
       return issue.errorDescription
     case .pollDraftOnly:
@@ -198,7 +202,7 @@ struct PostComposerSubmitValidationState: Equatable {
 
   var shouldShowInlineMessage: Bool {
     switch reason {
-    case .topic, .overCharacterLimit, .threadPostOverCharacterLimit, .mediaPreparing, .mediaUnavailable,
+    case .bluemoji, .topic, .overCharacterLimit, .threadPostOverCharacterLimit, .mediaPreparing, .mediaUnavailable,
       .videoPreparing, .videoBlocked, .missingAltText, .threadPostMissingAltText, .replyLoading, .replyUnavailable,
       .quoteLoading, .pendingAudio, .circleImagesUnavailable, .circleUnsupportedMedia, .circleEncryptionKeysUnavailable,
       .circleMembersUnconfirmed,
@@ -468,6 +472,7 @@ struct CodableThreadEntry: Codable, Hashable {
   var selectedLanguages: [LanguageCodeContainer]? = nil
   var outlineTags: [String]? = nil
   var linkFacets: [RichTextFacetUtils.LinkFacet]? = nil
+  var bluemoji: BluemojiComposition?
   var topic: AppBskyFeedPost.Topic?
   
   init(
@@ -477,6 +482,7 @@ struct CodableThreadEntry: Codable, Hashable {
   ) {
     self.draftEntryID = threadEntry.id
     self.topic = threadEntry.topic
+    self.bluemoji = threadEntry.bluemoji.isEmpty ? nil : threadEntry.bluemoji
     self.text = threadEntry.text
     self.mediaItems = threadEntry.mediaItems.map(encodeMedia)
     self.videoItem = threadEntry.videoItem.map(encodeMedia)
@@ -500,6 +506,7 @@ struct CodableThreadEntry: Codable, Hashable {
     var entry = ThreadEntry()
     entry.id = draftEntryID ?? UUID()
     entry.topic = topic
+    entry.bluemoji = bluemoji ?? BluemojiComposition()
     entry.text = text
     entry.mediaItems = mediaItems.map { $0.toMediaItem() }
     entry.videoItem = videoItem?.toMediaItem()

@@ -177,6 +177,25 @@ final class StoryEditorModel {
     edit { $0.update(moved) }
   }
 
+  /// Add an independently movable layer, without sampling a new background
+  /// from the sticker or storing a public URL in the story.
+  func addSticker(data: Data, alt: String) {
+    guard mode == .arrange, !isFinishing, !isLoadingPhoto else { return }
+    guard history.document.canAddLayer else {
+      problem = .storyFull
+      return
+    }
+    guard let photo = StoryPhoto(data: data, accessibilityLabel: alt) else {
+      problem = .photoUnreadable
+      return
+    }
+    var layer = StoryLayer(photo: photo)
+    // Start at one third of the canvas width on the longer edge.
+    layer.setScale(StoryDocument.canvasSize.x / (3 * max(layer.baseSize.x, layer.baseSize.y)))
+    edit { $0.add(layer) }
+    selection = layer.id
+  }
+
   /// Adds a photo that someone picked. `load` returns nil when there is no data.
   func addPhoto(_ load: @escaping @Sendable () async throws -> Data?) async {
     guard !isLoadingPhoto else { return }

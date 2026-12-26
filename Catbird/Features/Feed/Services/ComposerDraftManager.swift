@@ -844,7 +844,7 @@ struct DraftPostViewModel: Identifiable {
       let images = draft.mediaItems + entries.flatMap(\.mediaItems)
       let videos = ([draft.videoItem] + entries.map(\.videoItem)).compactMap { $0 }
       let gifs = ([draft.selectedGif] + entries.map(\.selectedGif)).compactMap { $0 }
-      self.mediaCount = images.count + videos.count + gifs.count
+      self.mediaCount = images.count + videos.count + gifs.count + draft.stickerCount
       self.hasVideo = !videos.isEmpty
       self.thumbnailURLs = images
         .compactMap { $0.rawImageURLString.flatMap(URL.init(string:)) }

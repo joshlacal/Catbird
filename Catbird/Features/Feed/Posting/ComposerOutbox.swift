@@ -77,6 +77,7 @@ struct ComposerOutboxItem: Codable, Identifiable, Equatable {
     if draft.selectedGif != nil || draft.threadEntries.contains(where: { $0.selectedGif != nil }) {
       return String(localized: "GIF post", comment: "Fallback preview label for a queued outbox item with only a GIF attachment.")
     }
+    if let sticker = draft.stickerPreview { return sticker }
     return String(localized: "Queued post", comment: "Fallback preview label for a queued outbox item without text.")
   }
 }
