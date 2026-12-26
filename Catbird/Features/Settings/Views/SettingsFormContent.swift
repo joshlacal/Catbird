@@ -1,13 +1,16 @@
 import SwiftUI
 
 /// A Settings screen, or a part of one. Inside it, `Section` means `SettingsSection`, so plain rows,
-/// headers and footers follow the app's text settings instead of staying in the system font.
+/// headers and footers follow the app's text settings instead of staying in the system font. `Form`
+/// and `List` mean `SettingsForm` and `SettingsList`, which take the page color of the app's theme.
 ///
 /// Add new screens to the list below. A private type names this protocol where it is declared.
 protocol SettingsFormContent: View {}
 
 extension SettingsFormContent {
   typealias Section = SettingsSection
+  typealias Form = SettingsForm
+  typealias List = SettingsList
 }
 
 extension AccessibilitySettingsView: SettingsFormContent {}

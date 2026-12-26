@@ -27,15 +27,14 @@ struct PostHeaderViewLineHeightTests {
 
   /// `content` laid out at `width` from the top leading corner of a white canvas with `margin` around it.
   private static func ink<V: View>(_ content: V, fontManager: FontManager, width: CGFloat) throws -> RenderedPixels {
-    let renderer = ImageRenderer(content:
+      let canvas =
       content
         .frame(width: width, alignment: .topLeading)
         .padding(margin)
         .background(Color.white)
         .environment(\.fontManager, fontManager)
-        .environment(\.colorScheme, .light))
-    renderer.scale = scale
-    return try RenderedPixels(image: try #require(renderer.cgImage), scale: scale)
+        .environment(\.colorScheme, .light)
+      return try RenderedPixels(image: drawnImage(of: canvas, scale: scale), scale: scale)
   }
 
   /// The handle as the header draws it, alone.

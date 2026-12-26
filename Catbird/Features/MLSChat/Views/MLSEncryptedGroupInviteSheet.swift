@@ -89,6 +89,7 @@ struct MLSEncryptedGroupInviteSheet: View {
         }
         .padding(Space.screenMargin)
       }
+      .background(theme.surface(.canvas))
       .navigationTitle(Text("Encrypted Group Invite", comment: "Navigation bar title for encrypted group invite sheet"))
       .modifier(InlineTitleDisplayModeModifier())
       .catbirdSheetToolbar(cancelTitle: "Close", onCancel: { dismiss() })
@@ -153,7 +154,7 @@ struct MLSEncryptedGroupInviteSheet: View {
             }
           }
         )
-        .catbirdCard(.panel)
+        .catbirdCard(.embed, radius: .lg)
       } else if isDevicePendingApproval {
         pendingDeviceUnlockSection(preview: preview)
       } else if let convoId = existingMemberConversationId {
@@ -227,7 +228,7 @@ struct MLSEncryptedGroupInviteSheet: View {
 
       CatbirdHairline()
 
-      HStack(spacing: Space.sm) {
+      LabelChipFlowLayout(horizontalSpacing: Space.sm, verticalSpacing: Space.sm) {
         if let memberCount = preview.memberCount {
           CatbirdBadge(
             Text(
@@ -235,7 +236,8 @@ struct MLSEncryptedGroupInviteSheet: View {
               comment: "Member count badge on encrypted group invite sheet"
             ),
             systemImage: "person.2.fill",
-            tone: .neutral
+            tone: .neutral,
+            wraps: true
           )
         }
 
@@ -243,18 +245,15 @@ struct MLSEncryptedGroupInviteSheet: View {
           CatbirdBadge(
             "Requires admin approval",
             systemImage: "person.badge.shield.checkmark",
-            tone: .warning
+            tone: .warning,
+            wraps: true
           )
         } else {
-          CatbirdBadge(
-            "Open invite",
-            systemImage: "lock.open.fill",
-            tone: .success
-          )
+          CatbirdBadge("Open invite", systemImage: "lock.open.fill", tone: .success, wraps: true)
         }
 
         if preview.restrictedByAllowlist {
-          CatbirdBadge("Invite-only", systemImage: "checkmark.seal", tone: .accent)
+          CatbirdBadge("Invite-only", systemImage: "checkmark.seal", tone: .accent, wraps: true)
         }
       }
 
@@ -269,7 +268,7 @@ struct MLSEncryptedGroupInviteSheet: View {
     }
     .padding(Space.lg)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .catbirdCard(.panel)
+    .catbirdCard(.embed, radius: .lg)
     .accessibilityIdentifier("mlsInviteSheet.previewCard")
   }
 
@@ -441,7 +440,7 @@ struct MLSEncryptedGroupInviteSheet: View {
     }
     .padding(Space.xl)
     .frame(maxWidth: .infinity)
-    .catbirdCard(.panel)
+    .catbirdCard(.embed, radius: .lg)
     .accessibilityIdentifier("mlsInviteSheet.unavailable")
   }
 

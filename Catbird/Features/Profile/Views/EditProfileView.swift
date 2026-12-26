@@ -100,7 +100,6 @@ struct EditProfileDraftState: Equatable, Sendable {
 
 struct EditProfileView: View {
   @Environment(AppState.self) private var appState
-  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.catbirdTheme) private var theme
   @State private var displayName: String = ""
   @State private var description: String = ""
@@ -118,6 +117,7 @@ struct EditProfileView: View {
   @State private var showingImagePicker = false
   @State private var showingDiscardAlert = false
   @State private var imagePickerType: ImagePickerType = .avatar
+  @FocusState private var isBioFocused: Bool
   @Binding var isPresented: Bool
   var viewModel: ProfileViewModel
 
@@ -135,6 +135,8 @@ struct EditProfileView: View {
   private static let maxImageBytes = 976_000
   private static let avatarPixelSize = CGSize(width: 1000, height: 1000)
   private static let bannerPixelSize = CGSize(width: 3000, height: 1000)
+  /// The size of the avatar on the profile itself.
+  private static let avatarSize: CGFloat = 80
 
   enum ImagePickerType {
     case avatar, banner
@@ -196,87 +198,23 @@ struct EditProfileView: View {
   var body: some View {
     NavigationStack {
       ScrollView {
-        VStack(spacing: 0) {
-          // Banner + Avatar overlay
-          bannerSection
-
-          // Form fields
-          VStack(spacing: 20) {
-            profileTextField("Display Name", text: $displayName, icon: "person.fill", limit: displayNameCharLimit)
-
-            profileTextField("Pronouns", text: $pronouns, icon: "text.quote", placeholder: "e.g. they/them", limit: pronounsCharLimit)
-
-            VStack(alignment: .leading, spacing: Space.xs) {
-              profileTextField("Website", text: $website, icon: "link", placeholder: "https://example.com")
-                #if os(iOS)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                #endif
-                .autocorrectionDisabled()
-
-              if links?.items.isEmpty == false {
-                Text("Catbird shows this website when there are no profile links.")
-                  .appFont(AppTextRole.caption)
-                  .foregroundStyle(theme.text(.secondary))
-              }
-              if let websiteValidationError {
-                Text(websiteValidationError)
-                  .appFont(AppTextRole.caption)
-                  .foregroundStyle(theme.semantic(.danger))
-              }
-            }
-
-            if canEditLinks {
-              ProfileLinksEditor(viewModel: viewModel, changes: $links)
-                .disabled(isUploading)
-            }
-
-            // Bio
-            VStack(alignment: .leading, spacing: 8) {
-              Label("Bio", systemImage: "text.alignleft")
-                .appFont(AppTextRole.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-
-              TextEditor(text: $description)
-                .frame(minHeight: 100)
-                .padding(8)
-                .background(
-                  RoundedRectangle(cornerRadius: 10)
-                    .fill(Color.systemGray6)
-                )
-                .overlay(
-                  RoundedRectangle(cornerRadius: 10)
-                    .stroke(Color.systemGray4, lineWidth: 0.5)
-                )
-                .scrollContentBackground(.hidden)
-
-              HStack {
-                Spacer()
-                Text(
-                  "\(description.count)/\(bioCharLimit)",
-                  comment: "Character count indicator — %1$lld is the current character count, %2$lld is the maximum allowed."
-                )
-                  .appFont(AppTextRole.caption2)
-                  .foregroundStyle(description.count > bioCharLimit ? .red : .secondary)
-              }
-            }
-          }
-          .padding(.horizontal, 20)
-          .padding(.top, 20)
-          .padding(.bottom, 32)
-
-          // Error
-          if let errorMessage {
-            HStack(spacing: 8) {
-              Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
-              Text(errorMessage)
-                .appFont(AppTextRole.caption)
-                .foregroundStyle(.red)
-            }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 16)
-          }
+        VStack(alignment: .leading, spacing: Space.xl) {
+          photos
+          fields
+        }
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.top, Space.sm)
+        .padding(.bottom, Space.x3l)
+      }
+      .scrollDismissesKeyboard(.interactively)
+      .background(theme.surface(.canvas))
+      // Stays in view wherever the form is scrolled when saving fails.
+      .safeAreaInset(edge: .bottom) {
+        if let errorMessage {
+          CatbirdNotice(tone: .error, message: Text(errorMessage))
+            .background(theme.surface(.canvas), in: Radius.md.shape)
+            .padding(.horizontal, Space.screenMargin)
+            .padding(.bottom, Space.sm)
         }
       }
       .navigationTitle("Edit Profile")
@@ -303,7 +241,7 @@ struct EditProfileView: View {
               ProgressView()
             } else {
               Text("Save")
-                .fontWeight(.semibold)
+                .appFont(AppTextRole.body.weight(.semibold))
             }
           }
           .disabled(isUploading || isOverLimit || !isWebsiteValid || !linksAreValid)
@@ -333,218 +271,227 @@ struct EditProfileView: View {
     .interactiveDismissDisabled(isUploading || hasUnsavedChanges)
   }
 
-  // MARK: - Banner + Avatar Section
+  // MARK: - Photos
 
-  private var bannerSection: some View {
+  /// The banner and avatar as the profile shows them. Each photo is its own button.
+  private var photos: some View {
     ZStack(alignment: .bottomLeading) {
-      // Banner
-      Group {
-        if draftState.hasDisplayedBanner {
-          Menu {
-            Button {
-              imagePickerType = .banner
-              showingImagePicker = true
-            } label: {
-              Label("Choose Photo", systemImage: "photo")
-            }
-
-            Button(role: .destructive) {
-              bannerImage = nil
-              selectedBannerItem = nil
-              removeBanner = hasInitialBanner
-            } label: {
-              Label("Remove Photo", systemImage: "trash")
-            }
-          } label: {
-            bannerOverlayLabel
-          }
-          .buttonStyle(.plain)
-          .disabled(isUploading)
-        } else {
-          Button {
-            imagePickerType = .banner
-            showingImagePicker = true
-          } label: {
-            bannerOverlayLabel
-          }
-          .buttonStyle(.plain)
-          .disabled(isUploading)
-        }
+      photoButton(.banner, hasPhoto: draftState.hasDisplayedBanner) {
+        bannerPreview
       }
       .accessibilityLabel("Change Banner Image")
 
-      // Avatar
-      Group {
-        if draftState.hasDisplayedAvatar {
-          Menu {
-            Button {
-              imagePickerType = .avatar
-              showingImagePicker = true
-            } label: {
-              Label("Choose Photo", systemImage: "photo")
-            }
-
-            Button(role: .destructive) {
-              avatarImage = nil
-              selectedAvatarItem = nil
-              removeAvatar = hasInitialAvatar
-            } label: {
-              Label("Remove Photo", systemImage: "trash")
-            }
-          } label: {
-            avatarOverlayLabel
-          }
-          .buttonStyle(.plain)
-          .disabled(isUploading)
-        } else {
-          Button {
-            imagePickerType = .avatar
-            showingImagePicker = true
-          } label: {
-            avatarOverlayLabel
-          }
-          .buttonStyle(.plain)
-          .disabled(isUploading)
-        }
+      photoButton(.avatar, hasPhoto: draftState.hasDisplayedAvatar) {
+        avatarPreview
       }
       .accessibilityLabel("Change Profile Picture")
-      .offset(x: 20, y: 40)
+      .offset(x: Space.lg, y: Self.avatarSize / 2)
     }
-    .padding(.bottom, 44)
+    .padding(.bottom, Self.avatarSize / 2)
   }
 
-  private var bannerOverlayLabel: some View {
-    ZStack {
-      bannerContent
-        .frame(height: 150)
-        .clipped()
+  /// Opens the photo picker, or a menu when there is a photo to remove.
+  @ViewBuilder
+  private func photoButton<Preview: View>(
+    _ type: ImagePickerType,
+    hasPhoto: Bool,
+    @ViewBuilder preview: () -> Preview
+  ) -> some View {
+    if hasPhoto {
+      Menu {
+        Button {
+          choosePhoto(type)
+        } label: {
+          Label("Choose Photo", systemImage: "photo")
+        }
 
-      // Overlay
-      Color.black.opacity(0.2)
-
-      Image(systemName: "camera.fill")
-        .appFont(AppTextRole.title3)
-        .foregroundStyle(.white)
+        Button(role: .destructive) {
+          removePhoto(type)
+        } label: {
+          Label("Remove Photo", systemImage: "trash")
+        }
+      } label: {
+        preview()
+      }
+      .buttonStyle(.plain)
+      .disabled(isUploading)
+    } else {
+      Button {
+        choosePhoto(type)
+      } label: {
+        preview()
+      }
+      .buttonStyle(.plain)
+      .disabled(isUploading)
     }
-    .frame(height: 150)
   }
 
-  private var avatarOverlayLabel: some View {
-    ZStack {
-      avatarContent
-        .frame(width: 80, height: 80)
-        .clipShape(Circle())
+  private func choosePhoto(_ type: ImagePickerType) {
+    imagePickerType = type
+    showingImagePicker = true
+  }
 
-      Circle()
-        .fill(.black.opacity(0.3))
-        .frame(width: 80, height: 80)
-
-      Image(systemName: "camera.fill")
-        .appFont(AppTextRole.body)
-        .foregroundStyle(.white)
+  private func removePhoto(_ type: ImagePickerType) {
+    switch type {
+    case .avatar:
+      avatarImage = nil
+      selectedAvatarItem = nil
+      removeAvatar = hasInitialAvatar
+    case .banner:
+      bannerImage = nil
+      selectedBannerItem = nil
+      removeBanner = hasInitialBanner
     }
-    .overlay(
-      Circle()
-        .stroke(Color.systemBackground, lineWidth: 3)
-    )
+  }
+
+  /// Cropped to the shape it is saved in.
+  private var bannerPreview: some View {
+    Color.clear
+      .aspectRatio(Self.bannerPixelSize.width / Self.bannerPixelSize.height, contentMode: .fit)
+      .overlay {
+        bannerContent
+      }
+      .overlay(alignment: .bottomTrailing) {
+        ChangePhotoBadge()
+          .padding(Space.md)
+      }
+      .catbirdClip(.lg)
+      .contentShape(Radius.lg.shape)
+  }
+
+  private var avatarPreview: some View {
+    avatarContent
+      .frame(width: Self.avatarSize, height: Self.avatarSize)
+      .clipShape(Circle())
+      .background {
+        Circle()
+          .fill(theme.surface(.canvas))
+          .padding(-Space.xs)
+      }
+      .overlay(alignment: .bottomTrailing) {
+        ChangePhotoBadge()
+          .offset(x: Space.xs, y: Space.xs)
+      }
+      .contentShape(Circle())
   }
 
   @ViewBuilder
   private var bannerContent: some View {
     if let bannerImage {
-      #if os(iOS)
-      Image(uiImage: bannerImage)
+      Image(platformImage: bannerImage)
         .resizable()
-        .aspectRatio(contentMode: .fill)
-      #else
-      Image(nsImage: bannerImage)
-        .resizable()
-        .aspectRatio(contentMode: .fill)
-      #endif
+        .scaledToFill()
     } else if !removeBanner,
-              let bannerURL = viewModel.profile?.banner?.uriString(),
-              let url = URL(string: bannerURL) {
+      let bannerURL = viewModel.profile?.banner?.uriString(),
+      let url = URL(string: bannerURL)
+    {
       LazyImage(url: url) { state in
         if let image = state.image {
-          image.resizable().aspectRatio(contentMode: .fill)
+          image
+            .resizable()
+            .scaledToFill()
         } else {
-          Rectangle().fill(Color.systemGray5)
+          ProfileBannerFallback()
         }
       }
     } else {
-      Rectangle().fill(Color.systemGray5)
+      ProfileBannerFallback()
     }
   }
 
   @ViewBuilder
   private var avatarContent: some View {
     if let avatarImage {
-      #if os(iOS)
-      Image(uiImage: avatarImage)
+      Image(platformImage: avatarImage)
         .resizable()
-        .aspectRatio(contentMode: .fill)
-      #else
-      Image(nsImage: avatarImage)
-        .resizable()
-        .aspectRatio(contentMode: .fill)
-      #endif
+        .scaledToFill()
     } else if !removeAvatar,
-              let avatarURL = viewModel.profile?.avatar?.uriString(),
-              let url = URL(string: avatarURL) {
+      let avatarURL = viewModel.profile?.avatar?.uriString(),
+      let url = URL(string: avatarURL)
+    {
       LazyImage(url: url) { state in
         if let image = state.image {
-          image.resizable().aspectRatio(contentMode: .fill)
+          image
+            .resizable()
+            .scaledToFill()
+        } else if state.error != nil {
+          avatarFallback
         } else {
-          Circle().fill(Color.systemGray4)
+          CatbirdAvatarLoadingFill()
         }
       }
     } else {
-      Circle().fill(Color.systemGray4)
-        .overlay(
-          Image(systemName: "person.fill")
-            .appFont(AppTextRole.title1)
-            .foregroundStyle(.white)
-        )
+      avatarFallback
     }
   }
 
-  // MARK: - Reusable Field
+  /// The letter follows the name as it is typed.
+  private var avatarFallback: some View {
+    CatbirdAvatarFallback(
+      did: viewModel.profile?.did.didString(),
+      displayName: displayName,
+      handle: viewModel.profile?.handle.description,
+      size: Self.avatarSize
+    )
+  }
 
-  private func profileTextField(
-    _ title: LocalizedStringKey,
-    text: Binding<String>,
-    icon: String,
-    placeholder: LocalizedStringKey? = nil,
-    limit: Int? = nil
-  ) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Label(title, systemImage: icon)
-        .appFont(AppTextRole.subheadline.weight(.medium))
-        .foregroundStyle(.secondary)
+  // MARK: - Fields
 
-      TextField(placeholder ?? title, text: text)
-        .padding(12)
-        .background(
-          RoundedRectangle(cornerRadius: 10)
-            .fill(Color.systemGray6)
+  private var fields: some View {
+    VStack(alignment: .leading, spacing: Space.xl) {
+      EditProfileField("Display Name", count: displayName.count, limit: displayNameCharLimit) {
+        CatbirdTextField(
+          text: $displayName,
+          // What people see when the name is left empty.
+          prompt: viewModel.profile?.handle.description ?? String(localized: "Display Name"),
+          label: String(localized: "Display Name")
         )
-        .overlay(
-          RoundedRectangle(cornerRadius: 10)
-            .stroke(Color.systemGray4, lineWidth: 0.5)
-        )
+      }
 
-      if let limit {
-        HStack {
-          Spacer()
-          Text(
-            "\(text.wrappedValue.count)/\(limit)",
-            comment: "Character count indicator — %1$lld is the current character count, %2$lld is the maximum allowed."
-          )
-            .appFont(AppTextRole.caption2)
-            .foregroundStyle(text.wrappedValue.count > limit ? .red : .secondary)
+      EditProfileField("Pronouns", count: pronouns.count, limit: pronounsCharLimit) {
+        CatbirdTextField(
+          text: $pronouns,
+          prompt: String(localized: "e.g. they/them"),
+          label: String(localized: "Pronouns")
+        )
+      }
+
+      EditProfileField("Bio", count: description.count, limit: bioCharLimit) {
+        bioEditor
+      }
+
+      EditProfileField("Website") {
+        ProfileAddressField(
+          text: $website,
+          label: String(localized: "Website"),
+          validationError: websiteValidationError
+        )
+        if links?.items.isEmpty == false {
+          Text("Catbird shows this website when there are no profile links.")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.secondary))
         }
       }
+
+      if canEditLinks {
+        ProfileLinksEditor(viewModel: viewModel, changes: $links)
+          .disabled(isUploading)
+      }
     }
+  }
+
+  private var bioEditor: some View {
+    TextEditor(text: $description)
+      .appFont(AppTextRole.body)
+      .foregroundStyle(theme.text(.primary))
+      .focused($isBioFocused)
+      .scrollContentBackground(.hidden)
+      .scrollDisabled(true)
+      .frame(minHeight: 100)
+      .padding(.horizontal, Space.md)
+      .padding(.vertical, Space.xs)
+      .catbirdTextFieldChrome(isFocused: isBioFocused)
+      .accessibilityLabel("Bio")
   }
 
   private var isOverLimit: Bool {
@@ -710,6 +657,59 @@ struct EditProfileView: View {
         }
       }
     }
+  }
+}
+
+/// A field's name with its character count, above the input.
+private struct EditProfileField<Input: View>: View {
+  let title: LocalizedStringKey
+  let count: Int
+  /// Nil when the field has no limit, which hides the count.
+  let limit: Int?
+  let input: Input
+
+  @Environment(\.catbirdTheme) private var theme
+
+  init(_ title: LocalizedStringKey, count: Int = 0, limit: Int? = nil, @ViewBuilder input: () -> Input) {
+    self.title = title
+    self.count = count
+    self.limit = limit
+    self.input = input()
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+        Text(title)
+          .appFont(AppTextRole.subheadline.weight(.medium))
+          .foregroundStyle(theme.text(.secondary))
+        Spacer(minLength: Space.sm)
+        if let limit {
+          Text(
+            "\(count)/\(limit)",
+            comment: "Character count indicator — %1$lld is the current character count, %2$lld is the maximum allowed."
+          )
+          .appFont(AppTextRole.caption)
+          .monospacedDigit()
+          .foregroundStyle(count > limit ? theme.semantic(.danger) : theme.text(.secondary))
+        }
+      }
+      input
+    }
+  }
+}
+
+/// Marks a photo as one you can change. The whole photo is the button.
+private struct ChangePhotoBadge: View {
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    Image(systemName: "camera.fill")
+      .catbirdSymbol(.inline)
+      .foregroundStyle(theme.text(.primary))
+      .frame(width: ControlHeight.sm, height: ControlHeight.sm)
+      .catbirdGlass(in: Circle())
+      .accessibilityHidden(true)
   }
 }
 

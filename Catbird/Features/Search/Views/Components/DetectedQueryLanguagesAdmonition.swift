@@ -13,9 +13,8 @@ public struct DetectedQueryLanguagesAdmonition: View {
   public let detectedLanguages: [String]
   public let onSelectLanguage: (String) -> Void
 
-  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.locale) private var locale
-  @Environment(AppState.self) private var appState
 
   public init(
     detectedLanguages: [String],
@@ -49,20 +48,43 @@ public struct DetectedQueryLanguagesAdmonition: View {
     return detectedLanguages.filter { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != selected }
   }
 
+  /// Languages worth offering for a query: ones it seems to be written in that the reader has
+  /// neither chosen as a filter nor already reads.
+  static func languagesToOffer(
+    from detectedLanguages: [String], selectedLanguage: String?, contentLanguages: [String], locale: Locale
+  ) -> [String] {
+    let known = Set(
+      (contentLanguages + [locale.language.languageCode?.identifier ?? ""])
+        .map(baseLanguageCode)
+        .filter { !$0.isEmpty }
+    )
+    return unselectedLanguages(from: detectedLanguages, selectedLanguage: selectedLanguage)
+      .filter { !known.contains(baseLanguageCode($0)) }
+  }
+
+  private static func baseLanguageCode(_ code: String) -> String {
+    let normalized = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return String(normalized.prefix { $0 != "-" && $0 != "_" })
+  }
+
   public var body: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
-      HStack(spacing: 6) {
+      HStack(spacing: Space.sm) {
         Image(systemName: "character.bubble")
           .appFont(AppTextRole.subheadline)
-          .foregroundColor(.accentColor)
+          .foregroundStyle(theme.text(.secondary))
+          .accessibilityHidden(true)
 
-        Text("Filter by detected language", comment: "Banner heading offering language filter pills for detected search query languages")
-          .appFont(AppTextRole.subheadline)
-          .foregroundColor(.primary)
+        Text(
+          "Filter by detected language",
+          comment: "Banner heading offering language filter pills for detected search query languages"
+        )
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(theme.text(.primary))
       }
 
       ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
+        HStack(spacing: Space.sm) {
           ForEach(detectedLanguages, id: \.self) { langCode in
             let langName = Self.localizedLanguageName(for: langCode, locale: locale)
             CatbirdChip(title: Text(langName), systemImage: "globe", size: .sm) {
@@ -76,19 +98,20 @@ public struct DetectedQueryLanguagesAdmonition: View {
             )
           }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, Space.hairline)
       }
     }
-    .padding(Space.sm)
-    .background(
-      Radius.sm.shape
-        .fill(Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme))
-    )
-    .overlay(
-      Radius.sm.shape
-        .stroke(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme), lineWidth: 0.5)
-    )
-    .padding(.horizontal)
-    .padding(.vertical, Space.xs)
+    .padding(Space.md)
+    .catbirdCard(.embed)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.vertical, Space.sm)
+  }
+}
+
+extension RefinedSearchViewModel {
+  func languagesToOffer(contentLanguages: [String], locale: Locale) -> [String] {
+    DetectedQueryLanguagesAdmonition.languagesToOffer(
+      from: detectedQueryLanguages, selectedLanguage: filterState.language,
+      contentLanguages: contentLanguages, locale: locale)
   }
 }

@@ -19,6 +19,7 @@ struct NewCircleFields: View {
           "Only people you add can read or reply to posts in this Circle — separate from public Lists and encrypted group chats."
         )
       )
+      .catbirdNoticeRow()
     }
 
     Section("Circle Name") {

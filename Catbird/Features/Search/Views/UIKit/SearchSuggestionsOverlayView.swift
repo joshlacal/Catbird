@@ -181,7 +181,7 @@
             HStack(spacing: Space.md) {
               Image(systemName: "bookmark.fill")
                 .appFont(AppTextRole.body)
-                .foregroundStyle(theme.accentChrome)
+                .foregroundStyle(theme.hue(.thistle).ink)
                 .frame(width: Space.xxl)
                 .accessibilityHidden(true)
 

@@ -49,6 +49,10 @@ final class CircleFeedModel {
   @ObservationIgnored private var deleteObserver: NSObjectProtocol?
   @ObservationIgnored private var accountInvalidatedObserver: NSObjectProtocol?
   @ObservationIgnored private var postPublishedObserver: NSObjectProtocol?
+  @ObservationIgnored private var postDeletedObserver: NSObjectProtocol?
+  /// Posts the account deleted since this model was made. The server's index
+  /// can still list one for a moment, so every page is checked against these.
+  @ObservationIgnored private var deletedPostURIs: Set<String> = []
 
   init(
     service: CircleService,
@@ -132,6 +136,19 @@ final class CircleFeedModel {
         try? await self.load()
       }
     }
+
+    self.postDeletedObserver = NotificationCenter.default.addObserver(
+      forName: .circlePostDeleted,
+      object: nil,
+      queue: nil
+    ) { [weak self] notification in
+      guard let self, notification.userInfo?["accountDID"] as? String == self.accountDID,
+        let postURI = notification.userInfo?["postURI"] as? String
+      else {
+        return
+      }
+      self.removeDeletedPost(postURI)
+    }
   }
 
   deinit {
@@ -146,6 +163,9 @@ final class CircleFeedModel {
     }
     if let postPublishedObserver {
       NotificationCenter.default.removeObserver(postPublishedObserver)
+    }
+    if let postDeletedObserver {
+      NotificationCenter.default.removeObserver(postDeletedObserver)
     }
   }
 
@@ -204,11 +224,7 @@ final class CircleFeedModel {
             requestSpace == self.space else {
         return
       }
-      if space == nil {
-        self.items = cachedPage.items.filter { !($0.circle.muted ?? false) }
-      } else {
-        self.items = cachedPage.items
-      }
+      self.items = visibleItems(cachedPage.items)
       self.cursor = cachedPage.cursor
     }
 
@@ -223,11 +239,7 @@ final class CircleFeedModel {
         return
       }
 
-      if space == nil {
-        self.items = page.items.filter { !($0.circle.muted ?? false) }
-      } else {
-        self.items = page.items
-      }
+      self.items = visibleItems(page.items)
       self.cursor = page.cursor
       self.accessState = .active
       self.error = nil
@@ -287,13 +299,10 @@ final class CircleFeedModel {
       }
 
       let existingURIs = Set(self.items.compactMap { $0.post.postURI?.uriString() })
-      let filteredNewItems: [BlueCatbirdCircleDefs.FeedItem]
-      if space == nil {
-        filteredNewItems = nextPage.items.filter { !($0.circle.muted ?? false) && !existingURIs.contains($0.post.postURI?.uriString() ?? "") }
-      } else {
-        filteredNewItems = nextPage.items.filter { !existingURIs.contains($0.post.postURI?.uriString() ?? "") }
-      }
-      self.items.append(contentsOf: filteredNewItems)
+      self.items.append(
+        contentsOf: visibleItems(nextPage.items)
+          .filter { !existingURIs.contains($0.post.postURI?.uriString() ?? "") }
+      )
       self.cursor = nextPage.cursor
       self.error = nil
       authCoordinator.confirmGrant(for: accountDID)
@@ -389,6 +398,24 @@ final class CircleFeedModel {
 
   private static func author(of item: BlueCatbirdCircleDefs.FeedItem) -> AppBskyActorDefs.ProfileViewBasic? {
     item.post.feedViewPost?.post.author ?? item.post.encryptedPostView?.author
+  }
+
+  /// A served or cached page without the account's deleted posts and, in the
+  /// unified feed, without muted Circles.
+  private func visibleItems(_ page: [BlueCatbirdCircleDefs.FeedItem]) -> [BlueCatbirdCircleDefs.FeedItem] {
+    page.filter { item in
+      if space == nil, item.circle.muted ?? false { return false }
+      guard let uri = item.post.postURI?.uriString() else { return true }
+      return !deletedPostURIs.contains(uri)
+    }
+  }
+
+  private func removeDeletedPost(_ postURI: String) {
+    guard !isInvalidated else { return }
+    deletedPostURIs.insert(postURI)
+    items = visibleItems(items)
+    pruneOpened()
+    cache.purge(accountDID: accountDID, postURI: postURI)
   }
 
   /// Drops opened results whose item is gone.

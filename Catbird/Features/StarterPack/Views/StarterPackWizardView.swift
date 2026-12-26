@@ -461,7 +461,7 @@ public struct StarterPackWizardView: View {
         self.initialDraft = loadedDraft
     }
 
-    private static func basicProfile(from subject: AppBskyActorDefs.ProfileView) -> AppBskyActorDefs.ProfileViewBasic {
+  static func basicProfile(from subject: AppBskyActorDefs.ProfileView) -> AppBskyActorDefs.ProfileViewBasic {
         AppBskyActorDefs.ProfileViewBasic(
             did: subject.did,
             handle: subject.handle,

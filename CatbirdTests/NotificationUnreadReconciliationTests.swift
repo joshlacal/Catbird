@@ -363,12 +363,21 @@ private final class UnreadReconciliationFixture {
     defaults.removePersistentDomain(forName: suiteName)
   }
 
-  func waitUntil(_ condition: () -> Bool) async throws {
-    for _ in 0..<1_000 {
+  func waitUntil(
+    timeout: Duration = .seconds(10),
+    _ condition: () -> Bool
+  ) async throws {
+    for _ in 0..<16 {
       if condition() { return }
       await Task.yield()
     }
-    throw UnreadReconciliationError.didNotSuspend
+    let deadline = ContinuousClock.now + timeout
+    while !condition() {
+      guard ContinuousClock.now < deadline else {
+        throw UnreadReconciliationError.didNotSuspend
+      }
+      try await Task.sleep(for: .milliseconds(5))
+    }
   }
 
   func makeNotification(
@@ -490,12 +499,18 @@ private final class UnreadSuspendedResponse<Value: Sendable> {
     }
   }
 
-  func waitUntilSuspended() async throws {
-    for _ in 0..<1_000 {
+  func waitUntilSuspended(timeout: Duration = .seconds(10)) async throws {
+    for _ in 0..<16 {
       if isSuspended { return }
       await Task.yield()
     }
-    throw UnreadReconciliationError.didNotSuspend
+    let deadline = ContinuousClock.now + timeout
+    while !isSuspended {
+      guard ContinuousClock.now < deadline else {
+        throw UnreadReconciliationError.didNotSuspend
+      }
+      try await Task.sleep(for: .milliseconds(5))
+    }
   }
 
   func resolve(_ result: Result<Value, any Error>) {

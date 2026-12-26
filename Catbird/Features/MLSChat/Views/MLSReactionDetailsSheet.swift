@@ -23,7 +23,7 @@ import SwiftUI
 
     var body: some View {
       NavigationStack {
-        List {
+      SettingsList {
           ForEach(groupedReactions, id: \.emoji) { group in
             Section {
               ForEach(group.reactors, id: \.did) { reactor in

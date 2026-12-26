@@ -244,14 +244,14 @@ struct MLSOrdinaryConversationDetailView: View {
             } label: {
               Label(
                 "Start Group with @\(peer.handle)…",
-                systemImage: "person.3.fill"
+                  systemImage: "person.2.fill"
               )
             }
           }
           Button {
             showingLabyrinthSettings = true
           } label: {
-            Label("Encrypted Chat Backups", systemImage: "key.shield")
+              Label("Encrypted Chat Backups", systemImage: "key.icloud")
           }
           Divider()
           moderationMenuItems
@@ -645,7 +645,7 @@ struct MLSOrdinaryConversationDetailView: View {
           .accessibilityIdentifier("mls-removed-from-group-banner")
         } else if let blockedNotice {
           CatbirdNotice(
-            tone: blockedNotice.offersReset ? .error : .warning,
+              tone: blockedNotice.isError ? .error : .warning,
             title: Text(blockedNotice.title),
             message: Text(blockedNotice.detail)
           )

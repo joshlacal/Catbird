@@ -140,6 +140,10 @@ struct AccountLabelPresentation {
       localized: "Possibly Compromised",
       comment: "Built-in display name for Catbird compromised-account spam label."
     ),
+    "impostor-staff": String(
+      localized: "Unverified Staff Claim",
+      comment: "Built-in display name for Catbird impostor-staff label."
+    ),
     "spam": String(
       localized: "Spam",
       comment: "Built-in display name for generic spam moderation label."
@@ -188,6 +192,12 @@ struct AccountLabelPresentation {
       String(
         localized: "This account shows signs of recent compromise or automated takeover activity.",
         comment: "Description for Catbird compromised-account label in the label details sheet."
+      )
+    case "impostor-staff":
+      String(
+        localized:
+          "This account claims to represent a public figure's management, PR, assistant, or official team without mutual follow-back or verified domain affiliation. Exercise caution with unsolicited messages.",
+        comment: "Description for Catbird impostor-staff label in the label details sheet."
       )
     default:
       nil

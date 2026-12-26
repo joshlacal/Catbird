@@ -91,13 +91,16 @@
         footerState = .hidden
       }
 
-      let headerView = AnyView(
-        SearchPostResultsHeaderView(
-          viewModel: self.viewModel,
-          appState: self.appState,
-          onOpenFilters: { [weak self] in self?.presentFiltersSheet() }
+      var headerView: AnyView?
+      if SearchPostResultsHeaderView.hasContent(viewModel: self.viewModel, appState: self.appState, locale: .current) {
+        headerView = AnyView(
+          SearchPostResultsHeaderView(
+            viewModel: self.viewModel,
+            appState: self.appState,
+            onOpenFilters: { [weak self] in self?.presentFiltersSheet() }
+          )
         )
-      )
+      }
 
       postList.apply(
         entries: entries,

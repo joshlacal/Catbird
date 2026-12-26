@@ -94,6 +94,7 @@ struct InterestPickerSheet: View {
         }
       }
     }
+    .catbirdSheetChrome()
   }
 }
 

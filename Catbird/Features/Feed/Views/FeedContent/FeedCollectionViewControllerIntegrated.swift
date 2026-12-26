@@ -768,10 +768,15 @@ import os
       let horizontalInset = max(0, view.safeAreaInsets.left) + max(0, view.safeAreaInsets.right)
       guard abs(horizontalInset - lastHorizontalSafeAreaInset) > 0.5 else { return }
       lastHorizontalSafeAreaInset = horizontalInset
-      guard !isTransitioningSize, !postsByID.isEmpty else { return }
+      relayoutRows(boundsWidth: collectionView.bounds.width)
+    }
+
+    /// Fits the rows to a new width or new side insets. A size transition does this on its own.
+    private func relayoutRows(boundsWidth: CGFloat) {
       rowHeightCache.removeAll()
+      guard dataSource != nil, !isTransitioningSize, !postsByID.isEmpty else { return }
       nativeRows.invalidateLayouts(includingCellWidths: true)
-      relayoutVisibleNativeRows(boundsWidth: collectionView.bounds.width, horizontalSafeArea: horizontalInset)
+      relayoutVisibleNativeRows(boundsWidth: boundsWidth, horizontalSafeArea: lastHorizontalSafeAreaInset)
       forceCellReconfiguration()
     }
 
@@ -780,7 +785,8 @@ import os
       if let collectionView = collectionView {
         let currentWidth = collectionView.bounds.width
         if lastLayoutWidth > 0 && abs(lastLayoutWidth - currentWidth) > 0.5 {
-          rowHeightCache.removeAll()
+          // A column that opens or closes beside the feed changes its width without a size transition.
+          relayoutRows(boundsWidth: currentWidth)
         }
         lastLayoutWidth = currentWidth
         if postsByID.isEmpty {

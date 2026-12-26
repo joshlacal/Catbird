@@ -118,4 +118,34 @@ struct AutomatedFunnelLabelPolicyTests {
       )
     )
   }
+
+  @Test("impostor-staff surfaces profile callouts at top priority without sinking thread replies")
+  func impostorStaffPolicy() {
+    let impostor = makeLabel(uri: "did:plc:impostor1", val: "impostor-staff", exp: now.addingTimeInterval(86_400))
+    let followSpam = makeLabel(uri: "did:plc:impostor1", val: "follow-spam", exp: now.addingTimeInterval(86_400))
+
+    #expect(AutomatedFunnelLabelPolicy.allCatbirdSpamLabelValues.contains("impostor-staff"))
+    #expect(!AutomatedFunnelLabelPolicy.threadSunkSpamLabelValues.contains("impostor-staff"))
+
+    let callouts = AutomatedFunnelLabelPolicy.activeProfileCalloutSpamLabels(
+      profileDID: "did:plc:impostor1",
+      labels: [followSpam, impostor],
+      viewerDID: "did:plc:viewer",
+      isCurrentUser: false,
+      isFollowedByViewer: false,
+      now: now
+    )
+    #expect(callouts == ["impostor-staff", "follow-spam"])
+
+    #expect(
+      !AutomatedFunnelLabelPolicy.shouldSinkThreadReply(
+        authorDID: "did:plc:impostor1",
+        authorLabels: [impostor],
+        postLabels: [],
+        viewerDID: "did:plc:viewer",
+        isAuthorFollowedByViewer: false,
+        now: now
+      )
+    )
+  }
 }

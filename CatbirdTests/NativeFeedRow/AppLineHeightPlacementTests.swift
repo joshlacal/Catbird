@@ -70,14 +70,12 @@ struct AppLineHeightPlacementTests {
   private static let mixedText = "ÁÉÍ Ágy top line\nmiddle 👩🏽‍💻 line\nمرحبا بالعالم gy\nlast gjpqy"
 
   private static func hostedInk(_ string: String, font: UIFont, width: CGFloat) throws -> RenderedPixels {
-    let renderer = ImageRenderer(content:
-      Text(string).font(Font(font)).foregroundStyle(.black)
+      let text = Text(string).font(Font(font)).foregroundStyle(.black)
         .modifier(AppLineHeightModifier(factor: factor))
         .frame(width: width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(margin))
-    renderer.scale = scale
-    return try RenderedPixels(image: try #require(renderer.cgImage), scale: scale)
+        .padding(margin)
+      return try RenderedPixels(image: drawnImage(of: text, scale: scale), scale: scale)
   }
 
   /// `FeedPostTextView` drawing `text` as the native row does, inside a container with room

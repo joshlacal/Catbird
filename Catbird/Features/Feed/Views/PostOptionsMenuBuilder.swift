@@ -62,67 +62,71 @@
         sections.append([revision])
       }
 
-      if Self.allowsAskCatbird(visibilityContext: visibilityContext, isAvailable: CopilotAvailability.isAvailable) {
-      sections.append([
-        UIAction.postOption(
-          String(localized: "Ask Catbird", comment: "Post options menu item to ask Catbird intelligence about this post"),
-          systemImage: "sparkles"
-        ) {
-          postState.copilotContextToPresent = postState.copilotContext
-          postState.isShowingCopilot = true
+      if visibilityContext == .public {
+        var keeping: [UIMenuElement] = [
+          UIAction.postOption(
+            viewModel.isBookmarked
+              ? String(localized: "Remove Bookmark", comment: "Post options menu item to remove a bookmark")
+              : String(localized: "Bookmark", comment: "Post options menu item to bookmark a post"),
+            systemImage: viewModel.isBookmarked ? "bookmark.fill" : "bookmark"
+          ) {
+            contextMenuViewModel.toggleBookmark()
+          }
+        ]
+        if !postState.isOwnPost {
+          keeping.append(
+            UIAction.postOption(
+              String(
+                localized: "Add Author to List",
+                comment: "Post options menu item to add the post author to a Bluesky list"),
+              systemImage: "list.bullet.rectangle"
+            ) {
+              contextMenuViewModel.addAuthorToList()
+            })
         }
-      ])
-    }
-
-    if visibilityContext == .public, !postState.isOwnPost {
-      sections.append([
-        UIAction.postOption(
-          String(localized: "Add Author to List", comment: "Post options menu item to add the post author to a Bluesky list"),
-          systemImage: "list.bullet.rectangle"
-        ) {
-          contextMenuViewModel.addAuthorToList()
-        }
-      ])
-    }
-
-#if canImport(FoundationModels)
-    if #available(iOS 26.0, macOS 26.0, *),
-       contextMenuViewModel.allowsThreadSummary,
-       Self.allowsAskCatbird(visibilityContext: visibilityContext, isAvailable: CopilotAvailability.isAvailable) {
-      let rootURI: String
-      if let feedPost = post.record.decoded(AppBskyFeedPost.self),
-         let replyRootUri = feedPost.reply?.root.uri.uriString() {
-        rootURI = replyRootUri
-      } else {
-        rootURI = post.uri.uriString()
+        sections.append(keeping)
       }
-      let anchorEvidence = rootURI == post.uri.uriString()
-        ? CopilotPostEvidenceBuilder.build(post)
-        : nil
-      sections.append([
-        UIAction.postOption(
-          String(localized: "Ask Catbird About Thread", comment: "Post options menu item to ask Catbird intelligence about the thread"),
-          systemImage: "sparkles"
-        ) {
-          postState.copilotContextToPresent = .thread(anchorURI: rootURI, evidence: anchorEvidence)
-          postState.isShowingCopilot = true
-        }
-      ])
-    }
-#endif
 
-    if visibilityContext == .public {
-      sections.append([
-        UIAction.postOption(
-          viewModel.isBookmarked
-            ? String(localized: "Remove Bookmark", comment: "Post options menu item to remove a bookmark")
-            : String(localized: "Bookmark", comment: "Post options menu item to bookmark a post"),
-          systemImage: viewModel.isBookmarked ? "bookmark.fill" : "bookmark"
-        ) {
-          contextMenuViewModel.toggleBookmark()
-        }
-      ])
-    }
+      if Self.allowsAskCatbird(visibilityContext: visibilityContext, isAvailable: CopilotAvailability.isAvailable) {
+        var asking: [UIMenuElement] = [
+          UIAction.postOption(
+            String(
+              localized: "Ask Catbird",
+              comment: "Post options menu item to ask Catbird intelligence about this post"),
+            systemImage: "sparkles"
+          ) {
+            postState.copilotContextToPresent = postState.copilotContext
+            postState.isShowingCopilot = true
+          }
+        ]
+        #if canImport(FoundationModels)
+          if #available(iOS 26.0, macOS 26.0, *), contextMenuViewModel.allowsThreadSummary {
+            let rootURI: String
+            if let feedPost = post.record.decoded(AppBskyFeedPost.self),
+              let replyRootUri = feedPost.reply?.root.uri.uriString()
+            {
+              rootURI = replyRootUri
+            } else {
+              rootURI = post.uri.uriString()
+            }
+            let anchorEvidence =
+              rootURI == post.uri.uriString()
+              ? CopilotPostEvidenceBuilder.build(post)
+              : nil
+            asking.append(
+              UIAction.postOption(
+                String(
+                  localized: "Ask Catbird About Thread",
+                  comment: "Post options menu item to ask Catbird intelligence about the thread"),
+                systemImage: "sparkles"
+              ) {
+                postState.copilotContextToPresent = .thread(anchorURI: rootURI, evidence: anchorEvidence)
+                postState.isShowingCopilot = true
+              })
+          }
+        #endif
+        sections.append(asking)
+      }
 
     if let feedInteractionTarget {
       sections.append([
@@ -185,7 +189,7 @@
       } else {
         moderation.append(UIMenu(
           title: String(localized: "Mute Thread", comment: "Post options menu item to mute notifications from this thread"),
-          image: UIImage(systemName: "bubble.left.and.bubble.right.fill"),
+              image: UIImage(systemName: "bell.slash"),
           children: TimedMuteDuration.allCases.map { duration in
             UIAction.postOption(duration.menuTitle, systemImage: duration.systemImage) {
               postState.requestMuteThread(

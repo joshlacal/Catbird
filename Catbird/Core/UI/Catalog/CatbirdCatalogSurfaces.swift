@@ -59,6 +59,8 @@
           BackupCatalogPreviewSurface(showsControls: !config.hideChrome)
         case .devices:
           CatalogDevicesSurface()
+        case .photoCrop:
+          CatalogPhotoCropSurface()
         #if os(iOS)
           case .storyEditor:
             CatalogStoryEditorSurface()

@@ -44,10 +44,12 @@ struct FeedsSearchPresentationTests {
           if stage == "short" {
             shortRowBottom = next.rect.minY
           } else {
+              let start = try #require(receipt.lines.first { $0.text.contains("People") })
             let tail = try #require(receipt.lines.last { $0.text.contains("FINISH") })
             let metadata = try #require(receipt.lines.first { $0.text.contains("posts") })
-            #expect(tail.rect.maxY < metadata.rect.minY, "Metadata must follow the complete rendered description")
-            #expect(metadata.rect.maxY < next.rect.minY, "The next item must follow the expanded row")
+              #expect(
+                metadata.rect.maxY < start.rect.minY, "The numbers must stay with the title, above the description")
+              #expect(tail.rect.maxY < next.rect.minY, "The next item must follow the complete rendered description")
             #expect(next.rect.minY > (try #require(shortRowBottom)) + 40, "Long descriptions must increase intrinsic row height")
           }
         }

@@ -59,13 +59,10 @@ struct LabelsOnMeView: View {
           Section {
             ForEach(activeLabels) { label in labelRow(for: label) }
           } header: {
-            CatbirdSectionHeader(
-              title: Text(
-                "Active Labels (\(activeLabels.count))",
-                comment: "Section header showing count of active moderation labels."
-              )
+            Text(
+              "Active Labels (\(activeLabels.count))",
+              comment: "Section header showing count of active moderation labels."
             )
-            .textCase(nil)
           }
         }
         if sceneContext != nil, isCurrentViewer {
@@ -207,7 +204,7 @@ struct LabelsOnMeView: View {
 }
 
 /// The presented form owns its focus scope; the inspector retains reason and attempt state.
-private struct AppealLabelSheet: View {
+private struct AppealLabelSheet: SettingsFormContent {
   let label: ComAtprotoLabelDefs.Label
   let info: AccountLabelPresentation
   @Binding var presentedLabel: ComAtprotoLabelDefs.Label?

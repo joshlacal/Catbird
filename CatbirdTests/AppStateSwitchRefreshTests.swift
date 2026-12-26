@@ -130,6 +130,7 @@ private final class SwitchRefreshHarness {
     container = try ModelContainer(
       for: AppSettingsModel.self, Preferences.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+    TestSettingsStores.retain(container)
   }
 
   static func uniqueDID(_ name: String) -> String {

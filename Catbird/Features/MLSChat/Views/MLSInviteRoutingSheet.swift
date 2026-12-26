@@ -188,6 +188,7 @@ struct MLSInviteRoutingSheet: View {
       .padding(Space.screenMargin)
     }
     .scrollDismissesKeyboard(.interactively)
+    .background(theme.surface(.canvas))
     .navigationTitle(Text("Send Invite Link", comment: "Navigation bar title for post-creation encrypted group invite routing sheet"))
     .modifier(RoutingInlineTitleModifier())
   }
@@ -200,6 +201,7 @@ struct MLSInviteRoutingSheet: View {
         Image(systemName: "lock.shield.fill")
           .catbirdSymbol(.row, weight: .semibold)
           .foregroundStyle(theme.semantic(.encryptionShield))
+          .accessibilityHidden(true)
         Text(groupTitle)
           .appFont(AppTextRole.headline)
           .foregroundStyle(theme.text(.primary))
@@ -234,7 +236,7 @@ struct MLSInviteRoutingSheet: View {
     }
     .padding(Space.lg)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .catbirdCard(.panel)
+    .catbirdCard(.embed, radius: .lg)
   }
 
   private var linkAccessDescription: String {

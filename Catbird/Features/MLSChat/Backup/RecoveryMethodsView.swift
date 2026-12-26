@@ -288,6 +288,8 @@ struct RecoveryMethodsView: View {
       )
       .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
       .listRowBackground(Color.clear)
+    } footer: {
+      CircleStoryDeviceChangeNotice()
     }
   }
 

@@ -69,13 +69,18 @@ struct DesignConsistencySnapshotTests {
 
   // MARK: - 2. Full Offline Catalog Surface × Trap Profile Matrix
 
-  @Test("Offline catalog surfaces render & emit visual QA receipts across trap profiles")
-  func offlineCatalogSurfacesMatrix() async throws {
-    let surfaces = selectedSurfaces().filter { $0 != .kit }
-    guard !surfaces.isEmpty else { return }
+    private static let offlineCatalogSurfaces: [CatbirdCatalogSurface] =
+      CatbirdCatalogSurface.allCases.filter { $0 != .kit }
+
+    @Test(
+      "Offline catalog surfaces render & emit visual QA receipts across trap profiles",
+      arguments: offlineCatalogSurfaces
+    )
+    func offlineCatalogSurfacesMatrix(surface: CatbirdCatalogSurface) async throws {
+      guard selectedSurfaces().contains(surface) else { return }
 
     let initialConfig = CatbirdCatalogLaunchConfig(
-      surface: surfaces[0],
+        surface: surface,
       profile: .baselineLight,
       inspectorEnabled: false,
       disableAnimations: true,
@@ -90,7 +95,6 @@ struct DesignConsistencySnapshotTests {
     let strictAudit = ProcessInfo.processInfo.environment["CATBIRD_STRICT_DESIGN_AUDIT"] == "1"
     var strictFailures: [String] = []
 
-    for surface in surfaces {
       for profile in selectedProfiles() {
         let result = try await renderAndAudit(
           surface: surface,
@@ -107,7 +111,6 @@ struct DesignConsistencySnapshotTests {
           strictFailures.append("\(stem): \(result.auditReport.counts.total) violation(s)")
         }
       }
-    }
 
     if strictAudit {
       #expect(
@@ -641,6 +644,7 @@ struct DesignConsistencySnapshotTests {
       window.endEditing(true)
       window.isHidden = true
       window.rootViewController = nil
+        window.windowScene = nil
       previousKeyWindow?.makeKey()
     }
 

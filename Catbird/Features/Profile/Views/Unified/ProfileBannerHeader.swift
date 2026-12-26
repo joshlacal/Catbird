@@ -64,23 +64,15 @@ struct ProfileBannerHeader: View {
                 Color.black.opacity(0.15)
               }
               .clipped()
-          } else if state.error != nil {
-            fallbackGradient
           } else {
-            fallbackGradient
-              .overlay(ProgressView().tint(.white))
+            ProfileBannerFallback()
           }
         }
       } else {
-        fallbackGradient
+        ProfileBannerFallback()
       }
     }
     .clipped()
-  }
-
-  private var fallbackGradient: some View {
-    Rectangle()
-      .fill(Color.accentColor.opacity(0.25))
   }
 
   /// Shown in place of a banner the moderation policy blurs.
@@ -92,5 +84,16 @@ struct ProfileBannerHeader: View {
           .appFont(AppTextRole.title2)
           .foregroundStyle(Color.secondary.opacity(0.5))
       }
+  }
+}
+
+/// Stands in for a banner that is missing, still loading or failed to load: a quiet tint of the
+/// accent, so it never looks like a picture someone chose. Opaque, because the drawer is not.
+struct ProfileBannerFallback: View {
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    theme.surface(.canvas)
+      .overlay { theme.accentChrome.opacity(0.25) }
   }
 }

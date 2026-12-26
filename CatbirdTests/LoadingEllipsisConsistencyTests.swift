@@ -13,7 +13,6 @@ struct LoadingEllipsisConsistencyTests {
       "Core/UI/ErrorStateView.swift",
       "Features/Circles/Views/CircleDetailView.swift",
       "Features/Circles/Views/CirclesFeedView.swift",
-      "Features/Feed/Services/ShareToChatActivity.swift",
       "Features/MLSChat/Views/Components/MLSPostPickerView.swift",
       "Features/RepositoryBrowser/Views/ConnectionsView.swift",
       "Features/RepositoryBrowser/Views/RepositoryBrowserView.swift",

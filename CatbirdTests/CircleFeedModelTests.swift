@@ -224,6 +224,38 @@ struct CircleFeedModelTests {
     #expect(model.items.first?.circle.uri == CircleTestFixtures.workURI)
   }
 
+  @Test("A deleted post leaves the feed and the cache, and a late page can't bring it back")
+  func deletedPostLeavesFeedAndCache() async throws {
+    let cache = CircleFeedCache()
+    let accountDID = "did:plc:alice_deletes_post"
+    let first = makeFeedItem(circle: CircleTestFixtures.family, rkey: "p1", text: "Deleted")
+    let second = makeFeedItem(circle: CircleTestFixtures.family, rkey: "p2", text: "Kept")
+    let model = CircleFeedModel(
+      service: CircleService(transport: MockCircleTransport(feedItems: [first, second])),
+      accountDID: accountDID,
+      cache: cache
+    )
+    try await model.load()
+    #expect(model.items.count == 2)
+    let deletedURI = try #require(first.post.postURI?.uriString())
+
+    // Another account's deletion changes nothing here.
+    NotificationCenter.default.post(
+      name: .circlePostDeleted, object: nil,
+      userInfo: ["accountDID": "did:plc:someone_else", "postURI": deletedURI])
+    #expect(model.items.count == 2)
+
+    NotificationCenter.default.post(
+      name: .circlePostDeleted, object: nil, userInfo: ["accountDID": accountDID, "postURI": deletedURI])
+    #expect(model.items.map { $0.post.postURI } == [second.post.postURI])
+    let page = try #require(await cache.page(accountDID: accountDID, space: nil))
+    #expect(page.items.map { $0.post.postURI } == [second.post.postURI])
+
+    // The server still lists the post.
+    try await model.load()
+    #expect(model.items.map { $0.post.postURI } == [second.post.postURI])
+  }
+
   // MARK: - Lifecycle Purge & Generation Guard Tests
 
   @Test("Unified feed synchronously purges deleted Space on lifecycle event and retains siblings")

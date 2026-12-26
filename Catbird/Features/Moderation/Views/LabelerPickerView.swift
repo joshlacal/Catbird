@@ -10,7 +10,7 @@ struct LabelerPickerView: View {
     
     var body: some View {
         NavigationStack {
-            List {
+      SettingsList {
                 ForEach(availableLabelers, id: \.uri) { labeler in
                     Button {
                         selectedLabeler = labeler

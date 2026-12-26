@@ -1555,6 +1555,8 @@ final class BackupHubViewModel {
 
     do {
       let outcome = try await coordinator.removeRecoveryMethod(vdeviceId: vdeviceId)
+      // Circle keys the removed method could open are replaced.
+      if let appState { Task { await appState.resumeOwnedCircles() } }
       // The removal committed. Discard pre-removal reads before asking for updated inventory.
       statusRefreshRevision &+= 1
       recoveryMethods.removeAll { $0.vdeviceId == vdeviceId }

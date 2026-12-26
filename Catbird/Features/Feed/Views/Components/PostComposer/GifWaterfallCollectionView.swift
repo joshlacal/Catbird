@@ -103,7 +103,7 @@ struct GifWaterfallCollectionView: UIViewRepresentable {
         layout.delegate = context.coordinator
 
         let collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
-        collectionView.backgroundColor = .systemBackground
+      collectionView.backgroundColor = .clear
         collectionView.delegate = context.coordinator
         collectionView.dataSource = context.coordinator
         collectionView.register(

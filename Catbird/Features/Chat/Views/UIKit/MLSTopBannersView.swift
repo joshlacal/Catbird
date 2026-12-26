@@ -117,7 +117,7 @@
         .accessibilityIdentifier("mls-removed-from-group-banner")
       } else if let blockedNotice {
         CatbirdNotice(
-          tone: blockedNotice.offersReset ? .error : .warning,
+          tone: blockedNotice.isError ? .error : .warning,
           title: Text(blockedNotice.title),
           message: Text(blockedNotice.detail)
         )

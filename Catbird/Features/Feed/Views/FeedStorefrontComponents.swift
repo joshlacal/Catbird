@@ -1,13 +1,16 @@
 import Petrel
 import SwiftUI
 
-/// Compact App Store "Top Charts" feed row: crisp 46pt icon, 1-line title, 1-line subtitle,
+/// Compact App Store "Top Charts" feed row: crisp 48pt icon, 1-line title, 1-line subtitle,
 /// and instant optimistic `+` / `✓` pill button. Keeps icons small to avoid low-res avatar blowout.
 struct FeedStorefrontRow: View {
   let feed: AppBskyFeedDefs.GeneratorView
   var customSubtitle: String?
   let onSelect: () -> Void
   let onOpen: () -> Void
+
+  /// Where the text starts, so a separator can line up with it.
+  static let textLeading = AvatarSize.lg + Space.md
 
   private var subtitleText: String {
     if let customSubtitle, !customSubtitle.isEmpty {
@@ -40,12 +43,11 @@ struct FeedStorefrontRow: View {
     HStack(alignment: .center, spacing: Space.md) {
       Button(action: onSelect) {
         HStack(alignment: .center, spacing: Space.md) {
-          StorefrontFeedIcon(feed: feed, size: 46)
+          FeedArtwork(feed: feed)
 
           VStack(alignment: .leading, spacing: Space.hairline) {
             Text(feed.displayName)
-              .appFont(AppTextRole.subheadline)
-              .fontWeight(.semibold)
+              .appFont(AppTextRole.subheadline.weight(.semibold))
               .foregroundStyle(.primary)
               .lineLimit(1)
 
@@ -66,49 +68,6 @@ struct FeedStorefrontRow: View {
       FeedLibraryButton(feed: feed, size: .compact, onOpen: onOpen)
     }
     .padding(.vertical, Space.xs)
-  }
-}
-
-/// Crisp small-format feed icon with subtle hairline border and gradient monogram fallback.
-struct StorefrontFeedIcon: View {
-  let feed: AppBskyFeedDefs.GeneratorView
-  let size: CGFloat
-
-  private var cornerRadius: CGFloat {
-    size * 0.22
-  }
-
-  var body: some View {
-    AsyncImage(url: feed.avatar.flatMap { URL(string: $0.uriString()) }) { phase in
-      switch phase {
-      case .success(let image):
-        image
-          .resizable()
-          .scaledToFill()
-      default:
-        monogramPlaceholder
-      }
-    }
-    .frame(width: size, height: size)
-    .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-    )
-    .accessibilityHidden(true)
-  }
-
-  private var monogramPlaceholder: some View {
-    ZStack {
-      LinearGradient(
-        colors: [Color.accentColor.opacity(0.85), Color.accentColor.opacity(0.55)],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-      )
-      Text(String(feed.displayName.prefix(1)).uppercased())
-        .appFont(fixedSize: size * 0.42, weight: .bold)
-        .foregroundStyle(.white)
-    }
   }
 }
 
@@ -140,8 +99,7 @@ struct FeedStorefrontCarousel<Item: Identifiable>: View {
                 onOpen: { self.onOpen(feed) }
               )
               if rowIndex < column.count - 1 {
-                Divider()
-                  .padding(.leading, 58)
+                CatbirdHairline(extent: .leadingInset(FeedStorefrontRow.textLeading))
               }
             }
           }
@@ -165,12 +123,13 @@ struct FeedShelfHeader: View {
   var subtitle: String?
   var onSeeAll: (() -> Void)?
 
+  @Environment(\.catbirdTheme) private var theme
+
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
       VStack(alignment: .leading, spacing: Space.hairline) {
         Text(title)
-          .appFont(AppTextRole.title3)
-          .fontWeight(.bold)
+          .appFont(AppTextRole.sectionHeading)
           .foregroundStyle(.primary)
           .accessibilityAddTraits(.isHeader)
 
@@ -185,15 +144,11 @@ struct FeedShelfHeader: View {
 
       if let onSeeAll {
         Button(action: onSeeAll) {
-          HStack(spacing: Space.hairline) {
-            Text("See All")
-              .appFont(AppTextRole.subheadline)
-            Image(systemName: "chevron.forward")
-              .appFont(AppTextRole.caption)
-              .fontWeight(.semibold)
-          }
-          .foregroundStyle(Color.accentColor)
-          .frame(minHeight: ControlHeight.minHitTarget)
+          Label("See All", systemImage: "chevron.forward")
+            .labelStyle(DisclosureLinkLabelStyle())
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(theme.accentText)
+            .frame(minHeight: ControlHeight.minHitTarget)
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -204,16 +159,9 @@ struct FeedShelfHeader: View {
   }
 }
 
+/// Short counts such as "950", "1K" and "18.6K", abbreviated the way the reader's language does it.
 enum FeedCountFormatter {
-  static func compact(_ count: Int) -> String {
-    if count >= 1_000_000 {
-      let millions = Double(count) / 1_000_000.0
-      return "\(millions.formatted(.number.precision(.fractionLength(1))))M"
-    } else if count >= 1_000 {
-      let thousands = Double(count) / 1_000.0
-      return "\(thousands.formatted(.number.precision(.fractionLength(1))))K"
-    } else {
-      return count.formatted()
-    }
+  static func compact(_ count: Int, locale: Locale = .autoupdatingCurrent) -> String {
+    count.formatted(.number.notation(.compactName).precision(.fractionLength(0...1)).locale(locale))
   }
 }

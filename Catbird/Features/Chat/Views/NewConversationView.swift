@@ -148,31 +148,14 @@ struct NewConversationView: View {
   var body: some View {
     NavigationStack {
       ZStack {
-        if let invitationNotes {
-          MLSGroupInvitationNotesView(batch: invitationNotes) {
-            openEncryptedConversation(invitationNotes.conversationID)
-          }
-        } else {
-          VStack(spacing: 0) {
-            segmentedPicker
-            if let pendingGroupCreation, mode == .catbirdGroup {
-              MLSPendingGroupCreationBanner(
-                status: pendingGroupCreation,
-                isBusy: isMutatingPendingGroup || isCreating,
-                onRetry: { Task { await retryPendingMLSGroup(pendingGroupCreation) } },
-                onCancel: { Task { await cancelPendingMLSGroup(pendingGroupCreation) } }
-              )
-              .padding(.horizontal, 16)
-              .padding(.vertical, 8)
-            }
-            mainContent
-          }
-        }
+        page
+          .accessibilityHidden(isCreating)
 
         if isCreating {
-          creationOverlay
+          GroupCreationProgressView(isEncrypted: mode == .catbirdGroup, progress: creationProgress)
         }
       }
+      .background(theme.surface(pageSurface))
       .sheet(isPresented: $showingIntroduction) {
         MLSIntroSheet(
           onContinue: { respondToIntroduction(session: $0) },
@@ -293,6 +276,7 @@ struct NewConversationView: View {
         groupName = ""
       }
     }
+    .catbirdSheetChrome()
   }
 
   // MARK: - Segmented Picker
@@ -305,11 +289,41 @@ struct NewConversationView: View {
       }
     }
     .pickerStyle(.segmented)
-    .padding(.horizontal)
-    .padding(.vertical, 8)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.vertical, Space.sm)
   }
 
   // MARK: - Main Content
+
+  @ViewBuilder
+  private var page: some View {
+    if let invitationNotes {
+      MLSGroupInvitationNotesView(batch: invitationNotes) {
+        openEncryptedConversation(invitationNotes.conversationID)
+      }
+    } else {
+      VStack(spacing: 0) {
+        segmentedPicker
+        if let pendingGroupCreation, mode == .catbirdGroup {
+          MLSPendingGroupCreationBanner(
+            status: pendingGroupCreation,
+            isBusy: isMutatingPendingGroup || isCreating,
+            onRetry: { Task { await retryPendingMLSGroup(pendingGroupCreation) } },
+            onCancel: { Task { await cancelPendingMLSGroup(pendingGroupCreation) } }
+          )
+          .padding(.horizontal, Space.screenMargin)
+          .padding(.vertical, Space.sm)
+        }
+        mainContent
+      }
+    }
+  }
+
+  /// Lists stand on the plain page and forms on the grouped one. The strip above them matches.
+  private var pageSurface: CatbirdSurface {
+    let isForm = invitationNotes != nil || step == .configureGroup || (mode == .bluesky && kindModel != nil)
+    return isForm ? .grouped : .canvas
+  }
 
   @ViewBuilder
   private var mainContent: some View {
@@ -563,55 +577,6 @@ struct NewConversationView: View {
     }
   }
 
-  // MARK: - Creation Overlay
-
-  @ViewBuilder
-  private var creationOverlay: some View {
-    let isBlueskyGroup = mode == .blueskyGroup
-
-    ZStack {
-      Color.black.opacity(0.4)
-        .ignoresSafeArea()
-
-      VStack(spacing: Space.lg) {
-        ZStack {
-          Circle()
-            .fill((isBlueskyGroup ? Color.accentColor : Color.green).opacity(0.2))
-            .frame(width: 80, height: 80)
-          Image(systemName: isBlueskyGroup ? "person.3.fill" : "lock.shield.fill")
-            .font(.system(size: 36))
-            .foregroundColor(isBlueskyGroup ? .accentColor : .green)
-            .catbirdSymbolPulse()
-        }
-
-        VStack(spacing: Space.sm) {
-          Group {
-            if isBlueskyGroup {
-              Text("Creating Group Chat")
-            } else {
-              Text("Creating Secure Group")
-            }
-          }
-          .appFont(AppTextRole.title3)
-          .fontWeight(.semibold)
-          .foregroundColor(.white)
-          Text(creationProgress)
-            .appFont(AppTextRole.callout)
-            .foregroundColor(.white.opacity(0.8))
-            .multilineTextAlignment(.center)
-        }
-
-        ProgressView()
-          .tint(.white)
-          .scaleEffect(1.2)
-      }
-      .padding(32)
-      .catbirdGlass(.clear, in: Radius.md.shape)
-      .catbirdForcedDarkTheme()
-      .shadow(radius: 20)
-    }
-  }
-
   // MARK: - Bluesky Group Creation
 
   @MainActor
@@ -632,7 +597,7 @@ struct NewConversationView: View {
 
     isCreating = true
     step = .creating
-    creationProgress = String(localized: "Creating group chat…", comment: "Progress message while creating a Bluesky group chat")
+    creationProgress = ""
 
     if let convoId = await appState.chatManager.startGroupConversation(
       memberDIDs: Array(selectedDIDs),

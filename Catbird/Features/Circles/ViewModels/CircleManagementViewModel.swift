@@ -7,9 +7,6 @@ import PetrelCatbird
 
 /// Copy constants for Circle management disclosures and confirmations.
 enum CircleManagementCopy {
-  static var metadataReadFailed: String {
-    String(localized: "Couldn't read this Circle's settings. Try again.", comment: "Error when reading a Circle's metadata settings fails.")
-  }
   static var addMemberDisclosure: String {
     String(localized: "Newly added members will receive the entire Circle history.", comment: "Disclosure explaining that newly added Circle members can view earlier posts.")
   }
@@ -160,18 +157,14 @@ enum CircleManagementCopy {
     )
   }
 
-  /// Badge copy for a pending entry's reason (`CircleKeyManager` reasons; any
-  /// other reason is an FFI exclusion, which may be transient: always retryable).
+  /// Badge copy for a member an earlier wrap had to leave out. `reason` may be
+  /// transient: always retryable.
   static func pendingBadge(reason: String) -> String {
-    if reason.hasPrefix(CircleKeyManager.aclRemoveReason) { return removalPending }
-    if reason == CircleKeyManager.aclAddReason { return accessPending }
-    let lowered = reason.lowercased()
-    if lowered.contains("history") || lowered.contains("rewrap") { return keyRefreshPending }
-    return waitingToRefreshAccess
+    reason.hasPrefix(CircleKeyManager.historyPendingPrefix) ? keyRefreshPending : waitingToRefreshAccess
   }
 }
 
-/// Result of a dry-run wrap over a set of members. A failed check is not
+/// Result of checking a set of members. A failed check is not
 /// "everyone ineligible": nothing may be created or migrated on it.
 enum CircleUpgradeEligibility: Sendable {
   case checked(eligible: [DID], ineligible: [(did: DID, reason: String)])
@@ -228,14 +221,17 @@ final class CircleManagementViewModel {
   var name: String = ""
   var members: [DID] = []
   private(set) var memberPermissions: [CircleMember] = []
+  /// Whether the members were asked for at least once, also when that failed.
+  private(set) var hasLoadedMembers = false
   var validationError: String?
 
   // Encrypted Circles
-  /// §7, stored in the Space's metadata record (owner-written). Off: adds rotate
-  /// and the newcomer gets only the new version (§6 rule 3).
-  var historyForNewMembers: Bool = true
-  /// Pending re-wraps by member DID (ACL prefixes stripped, markers dropped),
-  /// with the stored reason.
+  /// The owner's verified member list; nil until it was read.
+  private(set) var memberList: CircleMemberListState?
+  /// §7, part of the owner's member list. Off: adds rotate and the newcomer
+  /// gets only the new version (§6 rule 3).
+  private(set) var historyForNewMembers: Bool = true
+  /// Members an earlier wrap had to leave out (markers dropped), with the reason.
   private(set) var pendingRewraps: [(did: String, reason: String)] = []
   /// Handles for DIDs the view knows (picker selections, hydrated roster), used
   /// in ineligible-member copy; the DID is shown otherwise.
@@ -331,12 +327,30 @@ final class CircleManagementViewModel {
   func loadMembers() async {
     guard canManageMembers else { return }
     do {
-      let memberList = try await service.listMembers(space: circle.uri)
-      self.memberPermissions = memberList
-      self.members = memberList.map(\.did)
+      let listed = try await service.listMembers(space: circle.uri)
+      self.memberPermissions = listed
+      if !circle.isEncrypted { self.members = listed.map(\.did) }
     } catch {
       // Preserve existing in-memory members on network failure
     }
+    // Encrypted: the rows come from the owner's own list, never the server's.
+    await loadMemberList()
+    hasLoadedMembers = true
+  }
+
+  /// Shows a freshly read list. Someone whose removal has not reached the
+  /// server yet keeps a row, with a badge.
+  func apply(memberList loaded: CircleMemberListState) {
+    memberList = loaded
+    let entries: [CircleRosterMember]
+    switch loaded {
+    case .verified(let roster), .needsConfirmation(let roster):
+      entries = roster.members
+      historyForNewMembers = roster.newMembersSeeHistory
+    case .unverifiable(let lastKnown):
+      entries = lastKnown
+    }
+    members = entries.filter { $0.approved || !$0.settled }.compactMap { try? DID(didString: $0.did) }
   }
 
   /// Whether this Circle is muted by the active member.
@@ -560,8 +574,9 @@ final class CircleManagementViewModel {
 
   private static let activationLogger = Logger(subsystem: "blue.catbird", category: "CircleActivation")
 
-  /// Adds a member to an existing Circle directly via PDS (owner only).
-  func addMember(did: DID) async throws {
+  /// Adds a member to an existing Circle (owner only). `includeMissedPosts`
+  /// matters only for someone removed from an encrypted Circle earlier.
+  func addMember(did: DID, includeMissedPosts: Bool = false) async throws {
     guard canManageMembers else {
       let error = CircleError.notAuthorized
       state = .failed(message: error.userFacingMessage())
@@ -593,35 +608,21 @@ final class CircleManagementViewModel {
       }
     }
 
-    // I4: the history policy is read from the Space at add time and fails
-    // closed. A failed or missing read blocks the add; it never falls back to
-    // history ON (which would hand the new member every earlier post).
-    var historyVisible = false
-    if circle.isEncrypted {
-      guard let metadata = try? await service.metadata(space: circle.uri) else {
-        let message = CircleManagementCopy.metadataReadFailed
-        state = .failed(message: message)
-        throw CircleError.invalidParameter(message)
-      }
-      historyVisible = metadata.historyForNewMembers ?? true
-      historyForNewMembers = historyVisible
-    }
-
     state = .submitting
     do {
-      try await service.addMember(circle: circle, did: did, historyVisible: historyVisible)
+      try await service.addMember(circle: circle, did: did, includeMissedPosts: includeMissedPosts)
       if !members.contains(where: { $0.didString() == did.didString() }) {
         members.append(did)
       }
       state = .complete
-      if circle.isEncrypted { await refreshPendingRewraps() }
+      await refreshOwnerState()
     } catch {
       Self.activationLogger.error("Failed to add Circle member: \(error.localizedDescription, privacy: .public)")
       let cError = circleError(from: error)
       state = .failed(message: cError.userFacingMessage(
         action: String(localized: "add this member", comment: "Action phrase when adding a member to a Circle fails")
       ))
-      if circle.isEncrypted { await refreshPendingRewraps() }
+      await refreshOwnerState()
       throw cError
     }
   }
@@ -640,15 +641,15 @@ final class CircleManagementViewModel {
       members.removeAll(where: { $0.didString() == did.didString() })
       memberPermissions.removeAll(where: { $0.did == did })
       state = .complete
-      if circle.isEncrypted { await refreshPendingRewraps() }
+      await refreshOwnerState()
     } catch {
       Self.activationLogger.error("Failed to remove Circle member: \(error.localizedDescription, privacy: .public)")
       let cError = circleError(from: error)
       state = .failed(message: cError.userFacingMessage(
         action: String(localized: "remove this member", comment: "Action phrase when removing a member from a Circle fails")
       ))
-      // A removal whose rotation landed stays pending (badge + Retry now).
-      if circle.isEncrypted { await refreshPendingRewraps() }
+      // The decision is stored; the row keeps its badge until it is through.
+      await refreshOwnerState()
       throw cError
     }
   }
@@ -723,11 +724,17 @@ final class CircleManagementViewModel {
   /// Whether the active owner can rotate now: never while a removal is
   /// unresolved (its own rotation, then the ACL call, must finish first).
   var canRotateKeyNow: Bool {
-    canManageMembers && !isCreating && circle.isEncrypted && !hasPendingRemoval && state != .submitting
+    canManageMembers && !isCreating && circle.isEncrypted && verifiedRoster != nil
+      && !hasPendingRemoval && state != .submitting
   }
 
   var hasPendingRemoval: Bool {
-    pendingRewraps.contains { $0.reason.hasPrefix(CircleKeyManager.aclRemoveReason) }
+    verifiedRoster?.members.contains { !$0.approved && !$0.settled } ?? false
+  }
+
+  /// Whether a retry has something to do.
+  var hasOpenChanges: Bool {
+    !pendingRewraps.isEmpty || verifiedRoster?.members.contains { !$0.settled } ?? false
   }
 
   /// Whether an upgrade stopped midway and can be resumed.
@@ -759,21 +766,24 @@ final class CircleManagementViewModel {
 
   /// Badge copy for a member row, or nil when the member has nothing pending.
   func pendingBadge(for did: DID) -> String? {
-    pendingRewraps.first { $0.did == did.didString() }.map { CircleManagementCopy.pendingBadge(reason: $0.reason) }
+    if let entry = verifiedRoster?.members.first(where: { $0.did == did.didString() }), !entry.settled {
+      return entry.approved ? CircleManagementCopy.accessPending : CircleManagementCopy.removalPending
+    }
+    return pendingRewraps.first { $0.did == did.didString() }.map {
+      CircleManagementCopy.pendingBadge(reason: $0.reason)
+    }
   }
 
   func ineligibleMessage(for did: DID) -> String {
     CircleManagementCopy.ineligibleMember(handle: knownHandles[did.didString()] ?? did.didString())
   }
 
-  /// Owner only: the history toggle from the metadata record, the pending
+  /// Owner only: the member list with its history switch and the pending
   /// re-wrap list (encrypted), or an unfinished upgrade (plaintext).
   func loadEncryptionState() async {
     guard canManageMembers, !isCreating else { return }
-    if let metadata = try? await service.metadata(space: circle.uri) {
-      historyForNewMembers = metadata.historyForNewMembers ?? true
-    }
     if circle.isEncrypted {
+      if memberList == nil { await loadMemberList() }
       await refreshPendingRewraps()
       return
     }
@@ -784,15 +794,15 @@ final class CircleManagementViewModel {
     }
   }
 
-  /// §7: writes the toggle to the metadata record. Off affects only future adds.
+  /// §7: stores the switch with the member list. Affects only future adds.
   func setHistoryForNewMembers(_ value: Bool) async {
-    guard canManageMembers, !isCreating, !isWritingHistorySetting else { return }
+    guard canManageMembers, !isCreating, !isWritingHistorySetting, verifiedRoster != nil else { return }
     isWritingHistorySetting = true
     defer { isWritingHistorySetting = false }
     let previous = historyForNewMembers
     historyForNewMembers = value
     do {
-      try await service.setHistoryForNewMembers(circle: circle, value)
+      try await service.setNewMembersSeeHistory(circle: circle, value)
     } catch {
       historyForNewMembers = previous
       Self.activationLogger.error("Failed to update Circle history setting: \(error.localizedDescription, privacy: .public)")
@@ -802,14 +812,14 @@ final class CircleManagementViewModel {
     }
   }
 
-  /// §6 rule 7: `rotate(reason: "manualRotation")`. A no-op while a removal is
-  /// pending (rechecked against the store first).
+  /// §6 rule 7. A no-op while a removal is pending (the list is read again
+  /// first).
   func rotateKeyNow() async {
-    await refreshPendingRewraps()
+    await refreshOwnerState()
     guard canRotateKeyNow else { return }
     state = .submitting
     do {
-      try await service.rotateKey(circle: circle, reason: "manualRotation")
+      try await service.rotateKey(circle: circle)
       state = .complete
     } catch {
       Self.activationLogger.error("Failed to rotate Circle key: \(error.localizedDescription, privacy: .public)")
@@ -817,7 +827,7 @@ final class CircleManagementViewModel {
         action: String(localized: "rotate this Circle's key", comment: "Action phrase when rotating a Circle encryption key fails")
       ))
     }
-    await refreshPendingRewraps()
+    await refreshOwnerState()
   }
 
   /// D15 "Retry now": completes pending removals/grants and re-wraps excluded members.
@@ -853,7 +863,7 @@ final class CircleManagementViewModel {
         Logger(subsystem: "blue.catbird", category: "CircleKeys")
           .info("Circles: reconcile on appear failed: \(String(describing: type(of: error)), privacy: .public)")
       }
-      await self?.refreshPendingRewraps()
+      await self?.refreshOwnerState()
     }
   }
 
@@ -868,7 +878,7 @@ final class CircleManagementViewModel {
     return lower.contains("directory") && lower.contains("incomplete")
   }
 
-  /// Dry-run wrap (nothing written). A failed check is `.checkFailed`, never
+  /// Member check (nothing written). A failed check is `.checkFailed`, never
   /// "everyone ineligible". Every failure is logged: the UI copy is generic,
   /// so the log is the only place the underlying error survives.
   func eligibleMembers(_ dids: [DID], flow: CircleEligibilityFlow) async -> CircleUpgradeEligibility {
@@ -880,7 +890,7 @@ final class CircleManagementViewModel {
     flow: CircleEligibilityFlow
   ) async -> (eligibility: CircleUpgradeEligibility, detail: String?) {
     do {
-      let result = try await service.eligibility(circle: circle, dids: dids)
+      let result = try await service.eligibility(dids: dids)
       return (
         .checked(eligible: result.eligible, ineligible: result.ineligible.map { (did: $0.0, reason: $0.reason) }),
         nil
@@ -1033,18 +1043,16 @@ final class CircleManagementViewModel {
     await loadEncryptionState()
   }
 
+  private func refreshOwnerState() async {
+    guard circle.isEncrypted else { return }
+    await loadMemberList()
+    await refreshPendingRewraps()
+  }
+
   private func refreshPendingRewraps() async {
     guard circle.isEncrypted, canManageMembers, !isCreating,
           let raw = try? await service.pendingRewraps(circle: circle)
     else { return }
-    pendingRewraps = raw.compactMap { entry in
-      if entry.did.hasPrefix(CircleKeyManager.aclRemovePrefix) {
-        return (did: String(entry.did.dropFirst(CircleKeyManager.aclRemovePrefix.count)), reason: entry.reason)
-      }
-      if entry.did.hasPrefix(CircleKeyManager.aclAddPrefix) {
-        return (did: String(entry.did.dropFirst(CircleKeyManager.aclAddPrefix.count)), reason: entry.reason)
-      }
-      return entry.did.hasPrefix("__") ? nil : entry
-    }
+    pendingRewraps = raw.filter { !$0.did.hasPrefix("__") }
   }
 }

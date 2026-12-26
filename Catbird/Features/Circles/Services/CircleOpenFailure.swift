@@ -29,7 +29,8 @@ enum CircleOpenFailure: Equatable, Sendable {
         self = .rejected
       case .untrusted(let reason):
         self = Self.isOwnerAuthorityReason(reason) ? .ownerMismatch : .untrusted
-      case .unavailable:
+      case .unavailable, .needsConfirmation, .unrecordedKeyVersion:
+        // The last two are about the owner's member list, not about a record.
         self = .transient
       }
     case CircleError.ownerMismatch:

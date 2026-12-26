@@ -1,358 +1,205 @@
 import SwiftUI
 
+/// The rules for hashtags that travel with a post without showing in its text.
+enum ComposerOutlineTag {
+  /// What the post record allows: this many tags, each of this length.
+  static let maxTags = 8
+  static let maxGraphemes = 64
+  static let maxBytes = 640
+
+  enum Entry: Equatable {
+    case empty
+    case tooLong
+    case alreadyAdded
+    case ready(String)
+  }
+
+  /// What adding the typed text to these tags would do.
+  static func entry(_ text: String, in tags: [String]) -> Entry {
+    let tag = normalized(text)
+    guard tag.unicodeScalars.contains(where: { !$0.properties.isDefaultIgnorableCodePoint }) else {
+      return .empty
+    }
+    guard tag.count <= maxGraphemes, tag.utf8.count <= maxBytes else { return .tooLong }
+    return tags.contains { $0.lowercased() == tag } ? .alreadyAdded : .ready(tag)
+  }
+
+  /// Without the "#", which Japanese keyboards also type at full width, and without spaces.
+  private static func normalized(_ text: String) -> String {
+    text.filter { !$0.isWhitespace && $0 != "#" && $0 != "＃" }.lowercased()
+  }
+}
+
+/// The composer's sheet for hashtags that travel with a post without showing in its text.
 struct OutlineTagsView: View {
+  @Binding var tags: [String]
+
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
-  @Binding var tags: [String]
-  @State private var newTag: String = ""
-  @State private var isAddingTag: Bool
-  @State private var showDuplicateWarning: Bool = false
-  @FocusState private var isTextFieldFocused: Bool
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @FocusState private var isFieldFocused: Bool
+  @State private var newTag = ""
+  @State private var showsDuplicateError = false
+  @State private var rowWidth: CGFloat = .infinity
 
-  private var effectiveReduceMotion: Bool {
+  private var entry: ComposerOutlineTag.Entry { ComposerOutlineTag.entry(newTag, in: tags) }
+  private var isFull: Bool { tags.count >= ComposerOutlineTag.maxTags }
+
+  private var reduceMotion: Bool {
     accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
   }
-  
-  // Compact layout option for tighter UI in constrained spaces
-  var compact: Bool
-  private let startInAddMode: Bool
-  
-  private let maxTagLength = 25
-  private let maxTags = 10
 
-  init(tags: Binding<[String]>, compact: Bool = false, startInAddMode: Bool = false) {
-    self._tags = tags
-    self.compact = compact
-    self.startInAddMode = startInAddMode
-    self._isAddingTag = State(initialValue: startInAddMode)
+  private var fieldError: String? {
+    if entry == .tooLong {
+      return String(
+        localized: "Maximum \(ComposerOutlineTag.maxGraphemes) characters",
+        comment: "Validation message when hashtag exceeds character limit")
+    }
+    if entry == .alreadyAdded, showsDuplicateError {
+      return String(localized: "This hashtag already exists")
+    }
+    return nil
   }
-  
+
   var body: some View {
-    VStack(alignment: .leading, spacing: compact ? 10 : 16) {
-      headerSection
-      
-      if !tags.isEmpty {
-        tagsDisplaySection
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: Space.md) {
+          entryRow
+          explanation
+          if !tags.isEmpty {
+            chips
+          }
+        }
+        .padding(Space.lg)
       }
-      
-      addTagSection
-      
-      if tags.isEmpty && !isAddingTag {
-        emptyStateSection
+      .navigationTitle("Hashtags")
+      .toolbarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Done", action: finish)
+        }
       }
     }
-    .padding(compact ? 12 : 16)
-    .catbirdAnimation(Motion.enter, value: tags.count)
-    .catbirdAnimation(Motion.instant, value: isAddingTag)
     .onAppear {
-      if startInAddMode && isAddingTag {
-        isTextFieldFocused = true
+      // The keyboard waits until the sheet has finished rising.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+        isFieldFocused = !isFull
       }
     }
-  }
-  
-  // MARK: - Header Section
-  
-  private var headerSection: some View {
-    Group {
-      if compact {
-        // Compact header: single line with optional count, no description
-        HStack(alignment: .center, spacing: 8) {
-          Image(systemName: "number")
-            .appFont(size: 14)
-            .foregroundColor(.accentColor)
-          
-          HStack(spacing: 6) {
-            Text("Outline Hashtags")
-              .appFont(AppTextRole.caption)
-              .fontWeight(.semibold)
-              .foregroundColor(.primary)
-            if !tags.isEmpty {
-              Text(verbatim: "\(tags.count.formatted(.number))/\(maxTags.formatted(.number))")
-                .appFont(AppTextRole.caption2)
-                .foregroundColor(.secondary)
-            }
-          }
-          Spacer()
-          Button(action: {
-            Motion.withAnimation(Motion.enter, reduceMotion: effectiveReduceMotion) { toggleAddingTag() }
-          }) {
-            Image(systemName: isAddingTag ? "xmark.circle.fill" : "plus.circle.fill")
-              .appFont(size: 18)
-              .foregroundColor(.accentColor)
-          }
-          .accessibilityLabel(isAddingTag ? Text("Cancel Adding Hashtag") : Text("Add Hashtag"))
-          .disabled(tags.count >= maxTags && !isAddingTag)
-          .opacity(tags.count >= maxTags && !isAddingTag ? 0.5 : 1.0)
-        }
-      } else {
-        // Default header: description + optional count stacked
-        HStack(alignment: .center, spacing: 8) {
-          VStack (alignment: .leading, spacing: 8){
-            Text("These won’t be visible on the Bluesky app but will be indexed by feeds.")
-              .appFont(AppTextRole.caption)
-              .fontWeight(.regular)
-              .foregroundColor(.secondary)
-            
-            if !tags.isEmpty {
-              Text(verbatim: "\(tags.count.formatted(.number))/\(maxTags.formatted(.number))")
-                .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
-            }
-          }
-          Spacer()
-          
-          Button(action: {
-            Motion.withAnimation(Motion.enter, reduceMotion: effectiveReduceMotion) {
-              toggleAddingTag()
-            }
-          }) {
-            Image(systemName: isAddingTag ? "xmark.circle.fill" : "plus.circle.fill")
-              .appFont(size: 20)
-              .foregroundColor(.accentColor)
-              .frame(minWidth: 44, minHeight: 44)
-              .contentShape(Rectangle())
-          }
-          .accessibilityLabel(isAddingTag ? Text("Cancel Adding Hashtag") : Text("Add Hashtag"))
-          .disabled(tags.count >= maxTags && !isAddingTag)
-          .opacity(tags.count >= maxTags && !isAddingTag ? 0.5 : 1.0)
-        }
-      }
+    .onChange(of: newTag) {
+      showsDuplicateError = false
     }
   }
-  
-  // MARK: - Tags Display Section
-  
-  private var tagsDisplaySection: some View {
-    FlowLayout(horizontalSpacing: compact ? 6 : 8, verticalSpacing: compact ? 4 : 8) {
+
+  // MARK: - Adding
+
+  private var entryRow: some View {
+    let layout =
+      dynamicTypeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.sm))
+      : AnyLayout(HStackLayout(alignment: .top, spacing: Space.sm))
+    return layout {
+      field
+        .focused($isFieldFocused)
+      Button("Add", action: add)
+        .buttonStyle(.catbird(.primary, size: .lg))
+        .disabled(isFull || entry == .empty || entry == .tooLong)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.width
+    } action: {
+      rowWidth = $0
+    }
+  }
+
+  @ViewBuilder
+  private var field: some View {
+    let prompt = String(localized: "Add hashtag")
+    #if os(iOS)
+      CatbirdTextField(
+        text: $newTag, prompt: prompt, leadingSystemImage: "number", validationError: fieldError,
+        isDisabled: isFull, autocorrectionDisabled: true, autocapitalization: .never,
+        submitLabel: .return, onSubmit: add
+      )
+    #else
+      CatbirdTextField(
+        text: $newTag, prompt: prompt, leadingSystemImage: "number", validationError: fieldError,
+        isDisabled: isFull, autocorrectionDisabled: true, submitLabel: .return, onSubmit: add
+      )
+    #endif
+  }
+
+  private var explanation: some View {
+    HStack(alignment: .firstTextBaseline, spacing: Space.md) {
+      Group {
+        if isFull {
+          Text(
+            "Maximum \(ComposerOutlineTag.maxTags) hashtags allowed",
+            comment: "Validation message when maximum number of hashtags is reached")
+        } else {
+          Text("These won’t be visible on the Bluesky app but will be indexed by feeds.")
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+
+      if !tags.isEmpty {
+        Text(verbatim: "\(tags.count.formatted(.number))/\(ComposerOutlineTag.maxTags.formatted(.number))")
+          .monospacedDigit()
+          .foregroundStyle(
+            tags.count > ComposerOutlineTag.maxTags ? theme.semantic(.danger) : theme.text(.secondary)
+          )
+          .accessibilityLabel(Text("\(tags.count) of \(ComposerOutlineTag.maxTags)"))
+      }
+    }
+    .appFont(AppTextRole.footnote)
+    .foregroundStyle(theme.text(.secondary))
+  }
+
+  private func add() {
+    addTypedTag()
+    // Return closes the keyboard, but the next hashtag usually follows.
+    isFieldFocused = !isFull
+  }
+
+  /// A hashtag that was typed but not added yet counts too.
+  private func finish() {
+    addTypedTag()
+    dismiss()
+  }
+
+  private func addTypedTag() {
+    switch entry {
+    case .ready(let tag) where !isFull:
+      Motion.withAnimation(MotionIntent.enter, reduceMotion: reduceMotion) { tags.append(tag) }
+      newTag = ""
+    case .alreadyAdded:
+      showsDuplicateError = true
+    case .ready, .empty, .tooLong:
+      break
+    }
+  }
+
+  // MARK: - Added
+
+  private var chips: some View {
+    FlowLayout(horizontalSpacing: Space.sm, verticalSpacing: 0) {
       ForEach(tags, id: \.self) { tag in
-        EnhancedTagChip(
-          tag: tag,
-          compact: compact,
-          onRemove: {
-            Motion.withAnimation(Motion.enter, reduceMotion: effectiveReduceMotion) {
-              removeTag(tag)
-            }
-          }
-        )
+        CatbirdChip(title: Text(verbatim: "#\(tag)"), systemImage: "xmark.circle.fill") {
+          remove(tag)
+        }
+        .frame(maxWidth: rowWidth)
+        .accessibilityLabel(Text("Remove hashtag \(tag)", comment: "Accessibility label to remove a hashtag chip"))
       }
     }
   }
-  
-  // MARK: - Add Tag Section
-  
-  private var addTagSection: some View {
-    Group {
-      if isAddingTag {
-        VStack(alignment: .leading, spacing: compact ? 8 : 12) {
-          HStack(spacing: compact ? 8 : 12) {
-            TextField("Add hashtag", text: $newTag)
-              .focused($isTextFieldFocused)
-              .appFont(compact ? AppTextRole.caption : AppTextRole.body)
-              .padding(.horizontal, compact ? 12 : 16)
-              .padding(.vertical, compact ? 8 : 12)
-              .background(Color.systemGray6)
-              .catbirdClip(compact ? .sm : .md)
-              .onSubmit {
-                addTag()
-              }
-              .onChange(of: newTag) {
-                if showDuplicateWarning {
-                  showDuplicateWarning = false
-                }
-              }
-            
-            Button("Add", action: addTag)
-              .buttonStyle(.catbird(.primary, size: compact ? .sm : .md))
-              .disabled(!canAddTag)
-          }
-          
-          // Helper text and warnings
-          VStack(alignment: .leading, spacing: compact ? 2 : 4) {
-            if showDuplicateWarning {
-              Label("This hashtag already exists", systemImage: "exclamationmark.triangle.fill")
-                .appFont(AppTextRole.caption)
-                .foregroundColor(.orange)
-            } else if newTag.count > maxTagLength {
-              Label {
-                Text("Maximum \(maxTagLength) characters", comment: "Validation message when hashtag exceeds character limit")
-              } icon: {
-                Image(systemName: "exclamationmark.circle.fill")
-              }
-              .appFont(AppTextRole.caption)
-              .foregroundColor(.red)
-            } else if !compact {
-              Text("Enter a hashtag without the # symbol")
-                .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
-            }
-            
-            if tags.count >= maxTags {
-              Label {
-                Text("Maximum \(maxTags) hashtags allowed", comment: "Validation message when maximum number of hashtags is reached")
-              } icon: {
-                Image(systemName: "info.circle.fill")
-              }
-              .appFont(AppTextRole.caption)
-              .foregroundColor(.orange)
-            }
-          }
-        }
-        .onAppear {
-          DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            isTextFieldFocused = true
-          }
-        }
-      }
-    }
-  }
-  
-  // MARK: - Empty State Section
-  
-  private var emptyStateSection: some View {
-    HStack(spacing: compact ? 8 : 12) {
-      Image(systemName: "number.circle")
-        .appFont(size: compact ? 20 : 24)
-        .foregroundColor(.systemGray4)
-      
-      VStack(alignment: .leading, spacing: 2) {
-        Text("No hashtags added")
-          .appFont(compact ? AppTextRole.caption : AppTextRole.subheadline)
-          .foregroundColor(.secondary)
-        
-        if !compact {
-          Text("Tap + to add hashtags to categorize your post")
-            .appFont(AppTextRole.caption)
-            .foregroundColor(.systemGray)
-        }
-      }
-      
-      Spacer()
-    }
-    .padding(.vertical, compact ? 4 : 8)
-  }
-  
-  // MARK: - Helper Properties
-  
-  private var canAddTag: Bool {
-    let trimmedTag = newTag.trimmingCharacters(in: .whitespacesAndNewlines)
-    return !trimmedTag.isEmpty && 
-           trimmedTag.count <= maxTagLength &&
-           tags.count < maxTags &&
-           !tags.contains(cleanedTag(trimmedTag).lowercased())
-  }
-  
-  // MARK: - Helper Methods
-  
-  private func toggleAddingTag() {
-    isAddingTag.toggle()
-    if isAddingTag {
-      isTextFieldFocused = true
-    } else {
-      cancelAddingTag()
-    }
-  }
-  
-  private func addTag() {
-    let trimmedTag = newTag.trimmingCharacters(in: .whitespacesAndNewlines)
-    
-    guard !trimmedTag.isEmpty else { return }
-    guard trimmedTag.count <= maxTagLength else { return }
-    guard tags.count < maxTags else { return }
-    
-    let cleanTag = cleanedTag(trimmedTag)
-    
-    // Check if tag already exists (case insensitive)
-    if tags.contains(where: { $0.lowercased() == cleanTag.lowercased() }) {
-      showDuplicateWarning = true
-      return
-    }
-    
-    // Add the tag
-    tags.append(cleanTag.lowercased())
-    
-    // Keep adding flow active and keyboard open
-    newTag = ""
-    showDuplicateWarning = false
-    isAddingTag = true
-    isTextFieldFocused = true
-  }
-  
-  private func removeTag(_ tag: String) {
-    tags.removeAll { $0 == tag }
-  }
-  
-  private func cancelAddingTag() {
-    newTag = ""
-    isAddingTag = false
-    isTextFieldFocused = false
-    showDuplicateWarning = false
-  }
-  
-  private func cleanedTag(_ tag: String) -> String {
-    var cleaned = tag.hasPrefix("#") ? String(tag.dropFirst()) : tag
-    // Remove any invalid characters
-    cleaned = cleaned.replacingOccurrences(of: " ", with: "")
-    cleaned = cleaned.replacingOccurrences(of: "#", with: "")
-    return cleaned
-  }
-}
 
-// MARK: - Enhanced Tag Chip
-
-struct EnhancedTagChip: View {
-  let tag: String
-  var compact: Bool = false
-  let onRemove: () -> Void
-  @State private var isPressed: Bool = false
-  
-  var body: some View {
-    HStack(spacing: compact ? 6 : 8) {
-      Text(verbatim: "#\(tag)")
-        .appFont(compact ? AppTextRole.caption : AppTextRole.subheadline)
-        .fontWeight(.medium)
-        .foregroundColor(.accentColor)
-        .lineLimit(1)
-      
-      Button(action: onRemove) {
-        Image(systemName: "xmark.circle.fill")
-          .appFont(size: compact ? 14 : 16)
-          .foregroundColor(.systemGray2)
-      }
-      .buttonStyle(PlainButtonStyle())
-      .accessibilityLabel(Text("Remove hashtag \(tag)", comment: "Accessibility label to remove a hashtag chip"))
-    }
-    .padding(.horizontal, compact ? 10 : 14)
-    .padding(.vertical, compact ? 6 : 8)
-    .background(
-      RoundedRectangle(cornerRadius: compact ? 14 : 18)
-        .fill(Color.accentColor.opacity(isPressed ? 0.2 : 0.1))
-        .overlay(
-          RoundedRectangle(cornerRadius: compact ? 14 : 18)
-            .stroke(Color.accentColor.opacity(0.3), lineWidth: 1)
-        )
-    )
-    .scaleEffect(isPressed ? 0.95 : 1.0)
-    .catbirdAnimation(Motion.instant, value: isPressed)
-    .onLongPressGesture(minimumDuration: 0) {
-      // This won't trigger, but the gesture states will
-    } onPressingChanged: { pressing in
-      isPressed = pressing
+  private func remove(_ tag: String) {
+    Motion.withAnimation(MotionIntent.exit, reduceMotion: reduceMotion) {
+      tags.removeAll { $0 == tag }
     }
   }
 }
-
-
-#if DEBUG
-#Preview(traits: .catbirdEnvironment) {
-  @Previewable @State var tags: [String] = ["swift", "ios", "development", "mobile", "app"]
-  
-  return VStack(spacing: 20) {
-    OutlineTagsView(tags: $tags)
-    
-    OutlineTagsView(tags: .constant([]))
-  }
-  .padding()
-  .background(Color.systemGray6)
-}
-#endif

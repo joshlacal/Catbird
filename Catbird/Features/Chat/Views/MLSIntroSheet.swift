@@ -20,7 +20,7 @@ struct MLSIntroSheet: View {
             .foregroundStyle(.tint)
             .accessibilityHidden(true)
           Text("Encrypted Chat")
-            .appFont(AppTextRole.title2.weight(.semibold))
+            .appFont(AppTextRole.prominentHeading)
           Text("Catbird adds end-to-end encrypted conversations next to your Bluesky messages.")
             .appFont(AppTextRole.subheadline)
             .foregroundStyle(.secondary)
@@ -70,6 +70,7 @@ struct MLSIntroSheet: View {
       .padding(Space.xxl)
     }
     .interactiveDismissDisabled()
+    .catbirdSheetChrome(dragIndicator: .hidden)
   }
 
   private func row(systemImage: String, title: LocalizedStringKey, detail: LocalizedStringKey) -> some View {

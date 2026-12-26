@@ -19,16 +19,17 @@
     private(set) var composer: ChatComposerView?
     private(set) var stateBar: ChatComposerStateBar?
     /// `bar.bottom == keyboardLayoutGuide.top`, below required priority, so the
-    /// guide places the bar at rest and carries it through the interactive
-    /// swipe down whenever the floor below allows it.
+    /// guide places the bar at rest and the floor below holds it on the keyboard.
     private(set) var guideConstraint: NSLayoutConstraint?
     /// `bar.bottom <= container.bottom - floor`: the keyboard's top edge, read
     /// from the keyboard's own frame notifications. The keyboard layout guide
     /// has repeatedly been left behind in this app (it stays at the safe area
     /// while the keyboard covers the bar), so the bar never depends on it alone.
     private(set) var keyboardFloorConstraint: NSLayoutConstraint?
-    /// The floor's height above the container's bottom; zero when released.
+    /// The docked keyboard's height above the container's bottom; zero when hidden.
     var keyboardFloor: CGFloat = 0
+    /// The floor under the finger while a transcript drag is in progress.
+    var draggedKeyboardFloor: CGFloat?
     private var config: InlineComposerConfig?
     private var restoredDraftKey: ChatComposerDraftKey?
     /// The stored draft this host put in the field, until the person edits it.
@@ -214,7 +215,7 @@
       guidePull.priority = .defaultHigh
       let floor = view.bottomAnchor.constraint(
         lessThanOrEqualTo: containerView.bottomAnchor,
-        constant: -keyboardFloor
+        constant: -(draggedKeyboardFloor ?? keyboardFloor)
       )
       guideConstraint = guidePull
       keyboardFloorConstraint = floor

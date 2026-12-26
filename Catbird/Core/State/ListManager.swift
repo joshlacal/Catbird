@@ -52,6 +52,17 @@ enum ListError: Error, LocalizedError {
       return .unknown(error)
     }
   }
+
+  /// The reason alone, for under a title that already says what did not load.
+  /// Nil when the load was only cancelled, by leaving the screen for example.
+  static func loadFailureReason(_ error: Error) -> String? {
+    isCancellation(error) ? nil : wrapping(error).errorDescription
+  }
+
+  private static func isCancellation(_ error: Error) -> Bool {
+    if case .unknown(let underlying)? = error as? ListError { return isCancellation(underlying) }
+    return Task.isCancelled || UserFacingError.kind(of: error) == .cancelled
+  }
 }
 
 /// Manages list operations including creation, editing, member management, and discovery

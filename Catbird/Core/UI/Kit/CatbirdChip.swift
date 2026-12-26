@@ -4,7 +4,8 @@
 //
 //  Capsule tonal chip backed by `@Environment(\.catbirdTheme)`.
 //  Selected chips fill with `theme.accentChrome` (deepening automatically under High Contrast)
-//  and `theme.onAccent` foreground; unselected chips use `theme.accentText` on a soft accent wash.
+//  and `theme.onAccent` foreground; unselected chips use `theme.accentText` on a soft accent wash,
+//  or a hue's symbol and wash when the chip picks a kind of thing.
 //  Interactive chips get a real 44pt hit target inside the Button label.
 //
 
@@ -20,6 +21,8 @@ enum CatbirdChipSize: CaseIterable, Sendable {
 struct CatbirdChip: View {
   let title: Text
   var systemImage: String?
+  /// The kind of thing this chip picks. Colors its symbol and wash until it is selected.
+  var hue: CatbirdHue?
   var isSelected = false
   var size: CatbirdChipSize = .md
   var haptic = true
@@ -33,6 +36,7 @@ struct CatbirdChip: View {
   init(
     title: LocalizedStringKey,
     systemImage: String? = nil,
+    hue: CatbirdHue? = nil,
     isSelected: Bool = false,
     size: CatbirdChipSize = .md,
     haptic: Bool = true,
@@ -41,6 +45,7 @@ struct CatbirdChip: View {
     self.init(
       title: Text(title),
       systemImage: systemImage,
+      hue: hue,
       isSelected: isSelected,
       size: size,
       haptic: haptic,
@@ -51,6 +56,7 @@ struct CatbirdChip: View {
   init(
     title: Text,
     systemImage: String? = nil,
+    hue: CatbirdHue? = nil,
     isSelected: Bool = false,
     size: CatbirdChipSize = .md,
     haptic: Bool = true,
@@ -58,6 +64,7 @@ struct CatbirdChip: View {
   ) {
     self.title = title
     self.systemImage = systemImage
+    self.hue = hue
     self.isSelected = isSelected
     self.size = size
     self.haptic = haptic
@@ -91,14 +98,19 @@ struct CatbirdChip: View {
   @ViewBuilder
   private var chip: some View {
     let tonalOpacity = theme.isDark ? (increased ? 0.22 : 0.14) : (increased ? 0.10 : 0.08)
+    let kind = isSelected ? nil : hue.map { theme.hue($0) }
+    // Small text needs more contrast than a hue has on its own wash, so only the symbol takes it.
+    let label = isSelected ? theme.onAccent : (kind == nil ? theme.accentText : theme.text(.primary))
     HStack(spacing: Space.xs) {
       if let systemImage {
-        Image(systemName: systemImage).accessibilityHidden(true)
+        Image(systemName: systemImage)
+          .foregroundStyle(kind?.ink ?? label)
+          .accessibilityHidden(true)
       }
       title.lineLimit(1)
     }
     .appFont(size.textRole)
-    .foregroundStyle(isSelected ? theme.onAccent : theme.accentText)
+    .foregroundStyle(label)
     .padding(.horizontal, size == .sm ? Space.sm : Space.md)
     .frame(minHeight: size.height)
     .background(
@@ -106,13 +118,13 @@ struct CatbirdChip: View {
         .fill(
           isSelected
             ? theme.accentChrome
-            : theme.accentChrome.opacity(tonalOpacity)
+            : (kind?.wash ?? theme.accentChrome.opacity(tonalOpacity))
         )
     )
     .overlay {
       if increased && !isSelected {
         Capsule(style: .continuous)
-          .strokeBorder(theme.accentText.opacity(0.45), lineWidth: 1)
+          .strokeBorder((kind?.ink ?? theme.accentText).opacity(0.45), lineWidth: 1)
       }
     }
     .catbirdAnimation(MotionIntent.instant, value: isSelected)

@@ -1,57 +1,7 @@
 import XCTest
 
 @MainActor
-final class SocialActionsUITests: XCTestCase {
-  private func launch(largeText: Bool = false, contentSizeCategory: String? = nil) -> XCUIApplication {
-    let app = XCUIApplication()
-    app.launchArguments = ["--social-actions-ui-fixture"]
-    if largeText { app.launchArguments.append("--social-large-text") }
-    if let contentSizeCategory {
-      app.launchArguments += ["-UIPreferredContentSizeCategoryName", contentSizeCategory]
-    }
-    app.launch()
-    XCTAssertTrue(app.buttons["shareButton"].waitForExistence(timeout: 15))
-    return app
-  }
-
-  func testShareMenuAndCopyDestination() {
-    let app = launch()
-    app.buttons["shareButton"].tap()
-    XCTAssertTrue(app.buttons["shareToBlueskyChat"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["morePostSharing"].exists)
-    attach(app, name: "share-menu")
-    app.buttons["copyPostLink"].tap()
-    XCTAssertTrue(app.staticTexts["https://bsky.app/profile/river.test/post/3socialfixture"].waitForExistence(timeout: 5))
-    app.buttons["shareButton"].tap()
-    app.buttons["shareToBlueskyChat"].tap()
-    let search = app.textFields["Search people or conversations"]
-    XCTAssertTrue(search.waitForExistence(timeout: 5))
-    search.tap()
-    search.typeText("river")
-    let recipient = app.buttons.containing(.staticText, identifier: "River").firstMatch
-    XCTAssertTrue(recipient.waitForExistence(timeout: 5))
-    attach(app, name: "share-recipients")
-    recipient.tap()
-    XCTAssertTrue(app.staticTexts["Post staged. No message sent."].waitForExistence(timeout: 5))
-    let send = app.buttons["Send message"]
-    XCTAssertTrue(send.exists)
-    XCTAssertFalse(app.staticTexts["Fixture Send tapped 1 time"].exists)
-    attach(app, name: "share-destination")
-    send.tap()
-    XCTAssertTrue(app.staticTexts["Fixture Send tapped 1 time"].waitForExistence(timeout: 5))
-  }
-
-  func testNativeMoreCanBeCancelled() {
-    let app = launch()
-    app.buttons["shareButton"].tap()
-    app.buttons["morePostSharing"].tap()
-    let close = app.buttons["Close"]
-    XCTAssertTrue(close.waitForExistence(timeout: 5))
-    attach(app, name: "native-sharing")
-    close.tap()
-    XCTAssertTrue(app.buttons["shareButton"].waitForExistence(timeout: 5))
-  }
-
+final class SocialActionsUITests: SocialActionsUITestCase {
   func testLabelMetadataAndFailedAppealPreserveReason() {
     let app = launch()
     app.buttons["fixtureOwnLabels"].tap()
@@ -269,12 +219,5 @@ final class SocialActionsUITests: XCTestCase {
     let visible = posts.allElementsBoundByIndex.filter { $0.frame.minY > minimumY && $0.isHittable }
     guard let text = visible.max(by: { $0.frame.minY < $1.frame.minY }) else { return nil }
     return app.staticTexts[text.label]
-  }
-
-  private func attach(_ app: XCUIApplication, name: String) {
-    let attachment = XCTAttachment(screenshot: app.screenshot())
-    attachment.name = name
-    attachment.lifetime = .keepAlways
-    add(attachment)
   }
 }

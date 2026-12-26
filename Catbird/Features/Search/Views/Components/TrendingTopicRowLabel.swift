@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Keep the preview in a fixed slot so a late image never shifts a topic under the pointer.
+/// Keep the preview in a fixed slot so a late image never shifts a topic under the pointer. The slot
+/// is on the trailing side, where a topic without pictures leaves no hole in front of its title.
 struct TrendingTopicRowLabel: View {
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -12,14 +13,10 @@ struct TrendingTopicRowLabel: View {
     Group {
       if dynamicTypeSize.isAccessibilitySize {
         VStack(alignment: .leading, spacing: Space.sm) {
-          #if os(macOS)
-            HStack(spacing: Space.md) {
-              categoryMark
-              artwork
-            }
-          #else
-            topicMedia
-          #endif
+          HStack(spacing: Space.md) {
+            categoryMark
+            artwork
+          }
           topicText(item)
         }
       } else {
@@ -33,10 +30,16 @@ struct TrendingTopicRowLabel: View {
           }
         #else
           HStack(alignment: .top, spacing: Space.md) {
-            topicMedia
-            topicText(item)
-              .frame(maxWidth: .infinity, alignment: .leading)
-            disclosure.padding(.top, Space.xs)
+            categoryMark
+            VStack(alignment: .leading, spacing: Space.sm) {
+              HStack(alignment: .top, spacing: Space.md) {
+                topicSummary(item)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                artwork
+              }
+              topicDescription(item)
+              TrendingTopicParticipants(link: item.previewKey, actors: item.seedActors)
+            }
           }
         #endif
       }
@@ -46,12 +49,14 @@ struct TrendingTopicRowLabel: View {
     .contentShape(Rectangle())
   }
 
-  private var disclosure: some View {
-    Image(systemName: "chevron.forward")
-      .appFont(AppTextRole.caption)
-      .foregroundStyle(catbirdTheme.text(.tertiary))
-      .accessibilityHidden(true)
-  }
+  #if os(macOS)
+    private var disclosure: some View {
+      Image(systemName: "chevron.forward")
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(catbirdTheme.text(.tertiary))
+        .accessibilityHidden(true)
+    }
+  #endif
 
   private var categoryMark: some View {
     TrendingTopicCategoryMark(category: item.category, diameter: AvatarSize.md)
@@ -61,45 +66,36 @@ struct TrendingTopicRowLabel: View {
     TrendingTopicArtwork(link: item.previewKey, actors: item.seedActors, showParticipants: false)
   }
 
-  #if !os(macOS)
-    private var topicMedia: some View {
-      VStack(alignment: .leading, spacing: Space.md) {
-        categoryMark
-        artwork
-      }
-    }
-  #endif
-
   private func topicText(_ item: TrendingTopicDisplayItem) -> some View {
     VStack(alignment: .leading, spacing: Space.sm) {
+      topicSummary(item)
+      topicDescription(item)
+      TrendingTopicParticipants(link: item.previewKey, actors: item.seedActors)
+    }
+  }
+
+  /// The topic's name with its numbers right below, so both are read before the description.
+  private func topicSummary(_ item: TrendingTopicDisplayItem) -> some View {
+    VStack(alignment: .leading, spacing: Space.xs) {
       TrendingTopicHeading(
         title: item.title,
         category: item.category,
         eyebrowOverride: item.eyebrowText,
         showsMark: false
       )
-      if item.isHot {
-        Label("Trending", systemImage: "flame.fill")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(catbirdTheme.semantic(.warning))
-      }
-      topicDetails(item)
-      TrendingTopicParticipants(link: item.previewKey, actors: item.seedActors)
-    }
-  }
-
-  private func topicDetails(_ item: TrendingTopicDisplayItem) -> some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-      if let description = item.description {
-        Text(description)
-          .appFont(AppTextRole.subheadline)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .lineLimit(nil)
-          .fixedSize(horizontal: false, vertical: true)
-      }
       ViewThatFits(in: .horizontal) {
-        HStack(spacing: Space.md) { topicMetadata(item) }
-        VStack(alignment: .leading, spacing: Space.xs) { topicMetadata(item) }
+        HStack(spacing: Space.md) {
+          topicStatus(item)
+          topicNumbers(item)
+        }
+        VStack(alignment: .leading, spacing: Space.xs) {
+          topicStatus(item)
+          HStack(spacing: Space.md) { topicNumbers(item) }
+        }
+        VStack(alignment: .leading, spacing: Space.xs) {
+          topicStatus(item)
+          topicNumbers(item)
+        }
       }
       .appFont(AppTextRole.caption)
       .foregroundStyle(catbirdTheme.text(.secondary))
@@ -107,7 +103,25 @@ struct TrendingTopicRowLabel: View {
   }
 
   @ViewBuilder
-  private func topicMetadata(_ item: TrendingTopicDisplayItem) -> some View {
+  private func topicDescription(_ item: TrendingTopicDisplayItem) -> some View {
+    if let description = item.description {
+      Text(description)
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  @ViewBuilder
+  private func topicStatus(_ item: TrendingTopicDisplayItem) -> some View {
+    if item.isHot {
+      TrendingTopicHotLabel()
+    }
+  }
+
+  @ViewBuilder
+  private func topicNumbers(_ item: TrendingTopicDisplayItem) -> some View {
     if item.isCommunity {
       Text(verbatim: ClusterTrendVelocityFormatter.postsLabel(count: item.postCount, locale: locale))
         .fixedSize()

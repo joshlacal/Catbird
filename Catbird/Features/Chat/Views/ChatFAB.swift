@@ -35,7 +35,7 @@ struct ChatFAB: View {
     }
     .buttonStyle(.plain)
     .clipShape(Circle())
-    .catbirdGlass(.clear, in: Circle(), interactive: true, tinted: true)
+      .catbirdGlass(.regular, in: Circle(), interactive: true, tinted: true)
     .catbirdElevation(.floating)
     .accessibilityLabel("New message")
     .accessibilityHint("Starts a new conversation")

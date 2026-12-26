@@ -146,9 +146,11 @@ public enum InviteURLHelper {
 public struct InviteFriendsView: View {
     @Environment(AppState.self) private var appState
     @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.catbirdTheme) private var catbirdTheme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
-    
+
     @State private var selectedTheme: InviteTheme = .day
     @State private var showScanner: Bool = false
     @State private var copiedToClipboard: Bool = false
@@ -192,19 +194,12 @@ public struct InviteFriendsView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 24) {
-                    // Top Description
-                    VStack(spacing: 6) {
-                        Text("Invite Friends")
-                            .appFont(AppTextRole.title2)
-                            .fontWeight(.bold)
-                        
-                        Text("Share your personal QR code or invite link to connect on Bluesky.")
-                            .appFont(AppTextRole.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
-                    }
-                    .padding(.top, 8)
+          Text("Share your personal QR code or invite link to connect on Bluesky.")
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, Space.xxl)
+            .padding(.top, Space.sm)
                     
                     // Themed QR Card View
                     qrCardView
@@ -212,7 +207,6 @@ public struct InviteFriendsView: View {
                     
                     // Theme Selector Chips
                     themeSelector
-                        .padding(.horizontal, 16)
                     
                     // Action Buttons
                     VStack(spacing: 12) {
@@ -256,7 +250,7 @@ public struct InviteFriendsView: View {
                     .padding(.bottom, 24)
                 }
             }
-            .background(Color(platformColor: .platformSystemGroupedBackground))
+      .background(catbirdTheme.surface(.grouped))
             .navigationTitle("Invite Friends")
             .modifier(InviteFriendsInlineTitleModifier())
             .toolbar {
@@ -275,6 +269,7 @@ public struct InviteFriendsView: View {
                 loadSavedTheme()
             }
         }
+    .catbirdSheetChrome(usesGroupedBackground: true)
     }
     
     /// Closes Invite Friends so the scanned profile isn't hidden behind this sheet.
@@ -330,10 +325,6 @@ public struct InviteFriendsView: View {
                 }
                 
                 Spacer()
-                
-                Image(systemName: "butterfly.fill")
-                    .appFont(AppTextRole.title2)
-                    .foregroundStyle(selectedTheme.foregroundColor.opacity(0.8))
             }
             .padding(.horizontal, 4)
             
@@ -373,9 +364,9 @@ public struct InviteFriendsView: View {
                 endPoint: .bottomTrailing
             )
         )
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    .catbirdClip(.xl)
         .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+      Radius.xl.shape
                 .stroke(selectedTheme.borderColor, lineWidth: 1.5)
         )
         .shadow(color: .black.opacity(0.12), radius: 12, x: 0, y: 6)
@@ -384,22 +375,22 @@ public struct InviteFriendsView: View {
     // MARK: - Theme Selector
     
     private var themeSelector: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: Space.sm) {
             Text("Card Theme", comment: "Section header for choosing a visual theme on the QR invite card.")
-                .appFont(AppTextRole.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
+        .appFont(AppTextRole.footnote.weight(.semibold))
+        .foregroundStyle(catbirdTheme.text(.secondary))
+        .padding(.horizontal, Space.xxl)
             
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+        HStack(spacing: Space.sm) {
                     ForEach(InviteTheme.allCases) { theme in
                         Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
+              Motion.withAnimation(MotionIntent.instant, reduceMotion: reduceMotion) {
                                 selectedTheme = theme
                                 saveTheme(theme)
                             }
                         } label: {
-                            HStack(spacing: 8) {
+              HStack(spacing: Space.sm) {
                                 Circle()
                                     .fill(
                                         LinearGradient(
@@ -408,7 +399,7 @@ public struct InviteFriendsView: View {
                                             endPoint: .bottomTrailing
                                         )
                                     )
-                                    .frame(width: 18, height: 18)
+                  .frame(width: IconSize.sm, height: IconSize.sm)
                                 
                                 Text(theme.displayName)
                             }
@@ -417,11 +408,11 @@ public struct InviteFriendsView: View {
                         .accessibilityAddTraits(selectedTheme == theme ? .isSelected : [])
                     }
                 }
-                .padding(.horizontal, 8)
-            }
+      }
+      .contentMargins(.horizontal, Space.xxl, for: .scrollContent)
         }
     }
-    
+
     // MARK: - Actions
     
     private func handleCopyLink() {

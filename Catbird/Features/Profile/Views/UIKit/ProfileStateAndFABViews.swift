@@ -131,7 +131,7 @@
         actions.compose()
       }
       .clipShape(Circle())
-      .catbirdGlass(.clear, in: Circle(), interactive: true, tinted: true)
+      .catbirdGlass(.regular, in: Circle(), interactive: true, tinted: true)
       .catbirdElevation(.floating)
       .accessibilityLabel(
         session.hasMinimizedDraft

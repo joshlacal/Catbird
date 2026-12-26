@@ -285,7 +285,6 @@ struct DisclosureLinkLabelStyle: LabelStyle {
 
 /// A common discovery heading with a second row when the title and actions need more room.
 struct DiscoverySectionHeader<Actions: View>: View {
-  @Environment(\.fontManager) private var fontManager
   @Environment(\.catbirdTheme) private var catbirdTheme
   private let titleText: Text
   private let subtitleText: Text?
@@ -338,7 +337,7 @@ struct DiscoverySectionHeader<Actions: View>: View {
 
   private var heading: some View {
     titleText
-      .appFont(fontManager.scaledCustomFont(size: 17, weight: .bold, width: 120, relativeTo: .headline))
+      .appFont(AppTextRole.sectionHeading)
       .foregroundStyle(catbirdTheme.text(.primary))
       .fixedSize(horizontal: false, vertical: true)
       .accessibilityAddTraits(.isHeader)

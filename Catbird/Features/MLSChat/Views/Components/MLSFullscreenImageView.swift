@@ -161,13 +161,14 @@ struct MLSFullscreenImageView: View {
 
         if liveTextSupported {
           CatbirdIconButton(
-            systemImage: liveTextEnabled ? "text.viewfinder.fill" : "text.viewfinder",
+            systemImage: "text.viewfinder",
             label: "Toggle Live Text",
             size: .md,
-            style: .glass
+            style: liveTextEnabled ? .glassProminent : .glass
           ) {
             self.liveTextEnabled.toggle()
           }
+          .accessibilityAddTraits(liveTextEnabled ? .isSelected : [])
         }
 
         CatbirdIconButton(

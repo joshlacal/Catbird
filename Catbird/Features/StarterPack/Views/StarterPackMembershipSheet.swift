@@ -73,7 +73,7 @@ struct StarterPackMembershipSheet: View {
 
   var body: some View {
     NavigationStack {
-      List {
+      SettingsList {
         Section {
           ForEach(packs) { pack in row(pack) }
           if loading {

@@ -132,18 +132,21 @@ enum ComposerWritingToolsApplier {
     case .thread(let posts, _):
       guard posts.count >= 2, vm.allowsThreads else { return }
       let languages = vm.selectedLanguages
+      let links = linkFacets(vm.activeLinkFacets, in: posts)
+      let remainder = zip(posts, links).dropFirst().map { text, links -> ThreadEntry in
+        var entry = ThreadEntry()
+        entry.text = text
+        entry.linkFacets = links
+        entry.selectedLanguages = languages
+        return entry
+      }
       if !vm.isThreadMode {
         vm.enterThreadMode()
         vm.updateCurrentThreadEntry()
         guard !vm.threadEntries.isEmpty else { return }
         var first = vm.threadEntries[0]
         first.text = posts[0]
-        let remainder = posts.dropFirst().map { text -> ThreadEntry in
-          var entry = ThreadEntry()
-          entry.text = text
-          entry.selectedLanguages = languages
-          return entry
-        }
+        first.linkFacets = links[0]
         vm.threadEntries = [first] + remainder
         vm.currentThreadIndex = 0
         vm.isThreadMode = true
@@ -154,13 +157,8 @@ enum ComposerWritingToolsApplier {
         let activeIndex = min(max(0, vm.currentThreadIndex), max(0, vm.threadEntries.count - 1))
         guard vm.threadEntries.indices.contains(activeIndex) else { return }
         vm.threadEntries[activeIndex].text = posts[0]
-        let inserted = posts.dropFirst().map { text -> ThreadEntry in
-          var entry = ThreadEntry()
-          entry.text = text
-          entry.selectedLanguages = languages
-          return entry
-        }
-        vm.threadEntries.insert(contentsOf: inserted, at: activeIndex + 1)
+        vm.threadEntries[activeIndex].linkFacets = links[0]
+        vm.threadEntries.insert(contentsOf: remainder, at: activeIndex + 1)
         vm.currentThreadIndex = activeIndex
         vm.isThread = vm.threadEntries.count > 1
         vm.loadEntryState()
@@ -168,6 +166,24 @@ enum ComposerWritingToolsApplier {
     }
 
     registerUndo(snapshot: before, on: vm, undoManager: undoManager)
+  }
+
+  /// The added links of a text that was split, for each post those on its own words. The posts in a row
+  /// read like the old text, so a link finds its words even when another post has the same ones.
+  private static func linkFacets(
+    _ links: [RichTextFacetUtils.LinkFacet],
+    in posts: [String]
+  ) -> [[RichTextFacetUtils.LinkFacet]] {
+    let placed = links.compactMap { $0.placed(in: posts.joined(separator: "\n")) }
+    var start = 0
+    return posts.map { post in
+      let range = NSRange(location: start, length: post.utf16.count)
+      start = NSMaxRange(range) + 1
+      return
+        placed
+        .filter { $0.range.location >= range.location && NSMaxRange($0.range) <= NSMaxRange(range) }
+        .map { $0.moved(by: -range.location) }
+    }
   }
 
   static func restore(

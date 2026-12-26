@@ -183,8 +183,8 @@ struct TrendingInterstitialLayoutTests {
 
   /// The native labels against the hosted views they mirror, at every line spacing: the section
   /// heading against `DiscoverySectionHeader`, the category and title against `TrendingTopicHeading`
-  /// (both pass a `Font` to `appFont`, spaced by the body size's spacing with no tracking), and the
-  /// description, post count and video author against `Text` under the `appFont` the Search
+    /// (whose title passes a `Font` to `appFont`, spaced by the body size's spacing with no tracking),
+    /// and the description, post count and video author against `Text` under the `appFont` the Search
   /// sections give them.
   @Test("Every label is as tall natively as the hosted view draws it", arguments: ["tight", "normal", "relaxed"])
   func labelsMatchHostedViews(setting: String) throws {
@@ -294,4 +294,48 @@ struct TrendingInterstitialLayoutTests {
     #expect(TrendingInterstitialLayoutCache.layout(for: input) == TrendingInterstitialLayoutCache.layout(for: input))
   }
 }
+
+  // MARK: - Widths
+
+  extension TrendingInterstitialLayoutTests {
+    /// The settings that change how wide a line is, which the heights above cannot show.
+    enum ReadingSetting: String, CaseIterable {
+      case standard, looseLetters, boldText, serif, largeText
+
+      @MainActor func apply(to fontManager: FontManager) {
+        switch self {
+        case .standard: break
+        case .looseLetters: fontManager.letterSpacing = "loose"
+        case .boldText: fontManager.effectiveBoldText = true
+        case .serif: fontManager.fontStyle = "serif"
+        case .largeText: fontManager.fontSize = "large"
+        }
+      }
+    }
+
+    @Test("Headings are as wide natively as the hosted views draw them", arguments: ReadingSetting.allCases)
+    func headingWidthsMatchHostedViews(setting: ReadingSetting) {
+      let fontManager = Self.fontManager(lineSpacing: "normal")
+      setting.apply(to: fontManager)
+      let typography = TrendingInterstitialTypography.resolved(
+        fontManager: fontManager,
+        traits: UITraitCollection(preferredContentSizeCategory: UIApplication.shared.preferredContentSizeCategory))
+      func expectMatch(_ label: String, native: NSAttributedString, hosted: some View) {
+        let nativeWidth = TrendingInterstitialText.singleLineSize(native, scale: Self.screenScale).width
+        let host = UIHostingController(rootView: hosted.environment(\.fontManager, fontManager).fixedSize())
+        let hostedWidth = host.sizeThatFits(in: CGSize(width: 1000, height: 1000)).width
+        #expect(
+          abs(nativeWidth - hostedWidth) <= 0.5, "\(setting) \(label): native \(nativeWidth) hosted \(hostedWidth)")
+      }
+
+      let heading = TrendingInterstitialLayoutEngine.topicsHeading
+      expectMatch(
+        "heading", native: TrendingInterstitialLayoutEngine.headingText(heading, typography: typography),
+        hosted: Text(heading).appFont(AppTextRole.sectionHeading))
+      let input = topic(title: "Northern Lights Tonight")
+      expectMatch(
+        "title", native: TrendingInterstitialLayoutEngine.topicTexts(input, typography: typography).title,
+        hosted: TrendingTopicTitle(title: input.title, size: 18))
+    }
+  }
 #endif

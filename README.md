@@ -30,7 +30,8 @@ The app targets iOS and iPadOS 18 or later and macOS 15.6 or later. To match the
    ```
 
    To run interactively, open `Catbird.xcodeproj`, choose the **Catbird** scheme and an installed iPhone, iPad or Mac destination, then choose **Product > Run**.
-4. Verify UI and design-system compliance locally with `./scripts/design_lint.sh` (or `./scripts/design_lint.sh --diff`) and the visual QA catalog runner `./scripts/visual-qa/screen-wall.sh`.
+4. For a Release build at the shipped size, add `-configuration Release -xcconfig ReleaseDeadStrip.xcconfig`. [ReleaseDeadStrip.xcconfig](ReleaseDeadStrip.xcconfig) explains the settings. The GitHub release workflows pass the same argument. Xcode Cloud can't take one, so its workflow needs a custom environment variable: `XCODE_XCCONFIG_FILE` set to `/Volumes/workspace/repository/ReleaseDeadStrip.xcconfig`. The [post-clone hook](ci_scripts/ci_post_clone.sh) warns when the variable is missing and stops the build when it names another file.
+5. Verify UI and design-system compliance locally with `./scripts/design_lint.sh` (or `./scripts/design_lint.sh --diff`) and the visual QA catalog runner `./scripts/visual-qa/screen-wall.sh`.
 
 ## Contributor guides
 

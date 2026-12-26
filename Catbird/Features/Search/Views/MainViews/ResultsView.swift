@@ -18,10 +18,10 @@ struct ResultsView: View {
   /// Clears the search field and returns to Discovery.
   let onReset: () -> Void
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.displayScale) private var displayScale
   @Environment(\.locale) private var locale
-  private let baseUnit: CGFloat = 3
 
   init(
     viewModel: RefinedSearchViewModel,
@@ -47,6 +47,7 @@ struct ResultsView: View {
               }
             )
             .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
             .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
           }
         }
@@ -101,10 +102,7 @@ struct ResultsView: View {
       .background(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
     } else if viewModel.postResults.isEmpty {
       List {
-        Section {
-          emptyResultsView(for: selectedContentType)
-            .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
-        }
+        emptyResultsSection(for: selectedContentType)
       }
       .listStyle(.plain)
       .scrollContentBackground(.hidden)
@@ -112,20 +110,7 @@ struct ResultsView: View {
     } else {
       PostListCollectionView(
         posts: viewModel.postResults,
-        headerView: AnyView(
-          VStack(alignment: .leading, spacing: 0) {
-            detectedLanguagesAdmonitionView
-            Text(
-              selectedContentType == .top
-                ? LocalizedStringResource("Top Posts", comment: "Section header for top post search results")
-                : LocalizedStringResource("Latest Posts", comment: "Section header for latest post search results")
-            )
-              .appFont(AppTextRole.subheadline)
-              .foregroundStyle(.secondary)
-              .padding(.horizontal, baseUnit * 1.5)
-              .padding(.vertical, baseUnit * 2)
-          }
-        ),
+        headerView: detectedLanguagesHeader,
         hasMore: viewModel.postCursor != nil,
         isLoadingMore: viewModel.isLoadingMoreResults,
         footerState: viewModel.loadMoreError != nil ? .failed : (viewModel.postCursor != nil ? (viewModel.isLoadingMoreResults ? .loading : .hidden) : .hidden),
@@ -146,8 +131,7 @@ struct ResultsView: View {
           post: post,
           viewModel: viewModel,
           path: $path,
-          appState: appState,
-          baseUnit: baseUnit
+          appState: appState
         )
       }
     }
@@ -165,30 +149,34 @@ struct ResultsView: View {
     }
   }
 
-  @ViewBuilder
-  private var detectedLanguagesAdmonitionView: some View {
-    let readerLanguages = Set(
-      (appState.appSettings.contentLanguages + [locale.language.languageCode?.identifier ?? ""])
-        .map(Self.baseLanguageCode)
-        .filter { !$0.isEmpty }
-    )
-    let unselected = DetectedQueryLanguagesAdmonition.unselectedLanguages(
-      from: viewModel.detectedQueryLanguages,
-      selectedLanguage: viewModel.filterState.language
-    )
-    .filter { !readerLanguages.contains(Self.baseLanguageCode($0)) }
-    if !unselected.isEmpty {
+  private var detectedLanguagesHeader: AnyView? {
+    let languages = viewModel.languagesToOffer(
+      contentLanguages: appState.appSettings.contentLanguages, locale: locale)
+    guard !languages.isEmpty else { return nil }
+    return AnyView(
       DetectedQueryLanguagesAdmonition(
-        detectedLanguages: unselected,
+        detectedLanguages: languages,
         onSelectLanguage: { langCode in
           if let client = appState.atProtoClient {
             viewModel.selectDetectedLanguage(langCode, client: client)
           }
         }
       )
-      .padding(.horizontal, baseUnit * 1.5)
-      .padding(.vertical, baseUnit * 2)
+    )
+  }
+
+  /// A result with a separator that starts where its text does.
+  private func resultRow(isLast: Bool, @ViewBuilder content: () -> some View) -> some View {
+    VStack(spacing: 0) {
+      content()
+      if !isLast {
+        CatbirdHairline(extent: .leadingInset(Space.screenMargin + AvatarSize.lg + Space.md))
+      }
     }
+    .mainContentFrame()
+    .listRowInsets(EdgeInsets())
+    .listRowSeparator(.hidden)
+    .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
   }
 
   // MARK: - Profile Results Section (People)
@@ -198,10 +186,7 @@ struct ResultsView: View {
       if viewModel.isSearchInFlight && viewModel.profileResults.isEmpty {
         loadingResultsSection
       } else if viewModel.profileResults.isEmpty {
-        Section {
-          emptyResultsView(for: .people)
-            .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
-        }
+        emptyResultsSection(for: .people)
       } else {
         profileSection
         loadMoreSectionIfNeeded(cursor: viewModel.profileCursor)
@@ -213,27 +198,11 @@ struct ResultsView: View {
     let profiles = viewModel.profileResults
     let lastDID = profiles.last?.did
     let prefetchDID = profiles.count >= 3 ? profiles[profiles.count - 3].did : lastDID
-    return Section(header: Text("People", comment: "Section header for profile search results")) {
+    return Section {
       ForEach(profiles, id: \.did) { profile in
-        Button { path.append(NavigationDestination.profile(profile.did.didString())) } label: {
-          VStack(spacing: 0) {
-            ProfileRowView(profile: profile, path: $path)
-              .mainContentFrame()
-              .padding(.horizontal, baseUnit * 1.5)
-              .padding(.top, baseUnit * 3)
-
-            if profile.did != lastDID {
-              Rectangle()
-                .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
-                .frame(height: 0.5)
-                .platformIgnoresSafeArea(.container, edges: .horizontal)
-            }
-          }
+        resultRow(isLast: profile.did == lastDID) {
+          ProfileRowView(profile: profile, path: $path)
         }
-        .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
         .onAppear {
           if profile.did == lastDID || profile.did == prefetchDID {
             triggerLoadMoreIfNeeded()
@@ -250,10 +219,7 @@ struct ResultsView: View {
       if viewModel.isSearchInFlight && viewModel.feedResults.isEmpty {
         loadingResultsSection
       } else if viewModel.feedResults.isEmpty {
-        Section {
-          emptyResultsView(for: .feeds)
-            .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
-        }
+        emptyResultsSection(for: .feeds)
       } else {
         feedSection
         loadMoreSectionIfNeeded(cursor: viewModel.feedCursor)
@@ -264,28 +230,16 @@ struct ResultsView: View {
   private var feedSection: some View {
     let feeds = viewModel.feedResults
     let lastFeedURI = feeds.last?.uri
-    return Section(header: Text("Feeds", comment: "Section header for custom feed search results")) {
+    return Section {
       ForEach(feeds, id: \.uri) { feed in
-        VStack(spacing: 0) {
-          FeedDiscoveryHeaderView(
-            feed: feed,
-            onTap: {
-              appState.feedGeneratorInfoCache.store(feed)
-              path.append(NavigationDestination.feed(feed.uri))
-            }
-          )
-          .mainContentFrame()
-          .padding(.horizontal, baseUnit * 1.5)
-          .padding(.top, baseUnit * 3)
-
-          if feed.uri != lastFeedURI {
-            CatbirdHairline(extent: .fullWidth)
-              .platformIgnoresSafeArea(.container, edges: .horizontal)
+        resultRow(isLast: feed.uri == lastFeedURI) {
+          FeedDiscoveryHeaderView(feed: feed) {
+            appState.feedGeneratorInfoCache.store(feed)
+            path.append(NavigationDestination.feed(feed.uri))
           }
+          .padding(.horizontal, Space.screenMargin)
+          .padding(.vertical, Space.md)
         }
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
         .onAppear {
           if feed.uri == lastFeedURI {
             triggerLoadMoreIfNeeded()
@@ -302,10 +256,7 @@ struct ResultsView: View {
       if viewModel.isSearchInFlight && viewModel.starterPackResults.isEmpty {
         loadingResultsSection
       } else if viewModel.starterPackResults.isEmpty {
-        Section {
-          emptyResultsView(for: .starterPacks)
-            .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
-        }
+        emptyResultsSection(for: .starterPacks)
       } else {
         starterPackSection
         loadMoreSectionIfNeeded(cursor: viewModel.starterPackCursor)
@@ -317,29 +268,17 @@ struct ResultsView: View {
     let packs = viewModel.starterPackResults
     let lastPackURI = packs.last?.uri
     let prefetchPackURI = packs.count >= 3 ? packs[packs.count - 3].uri : lastPackURI
-    return Section(header: Text("Starter Packs", comment: "Section header for starter pack search results")) {
+    return Section {
       ForEach(packs, id: \.uri) { pack in
-        Button {
-          path.append(NavigationDestination.starterPack(pack.uri))
-        } label: {
-          VStack(spacing: 0) {
+        resultRow(isLast: pack.uri == lastPackURI) {
+          Button {
+            path.append(NavigationDestination.starterPack(pack.uri))
+          } label: {
             StarterPackRowView(pack: pack)
-              .mainContentFrame()
-              .padding(.horizontal, baseUnit * 1.5)
-              .padding(.top, baseUnit * 3)
-
-            if pack.uri != lastPackURI {
-              Rectangle()
-                .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
-                .frame(height: 0.5)
-                .platformIgnoresSafeArea(.container, edges: .horizontal)
-            }
+              .contentShape(Rectangle())
           }
+          .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
         .onAppear {
           if pack.uri == lastPackURI || pack.uri == prefetchPackURI {
             triggerLoadMoreIfNeeded()
@@ -355,10 +294,10 @@ struct ResultsView: View {
   private func loadMoreSectionIfNeeded(cursor: String?) -> some View {
     if viewModel.loadMoreError != nil {
       Section {
-        VStack(spacing: 8) {
+        VStack(spacing: Space.sm) {
           Text("Failed to load more results")
             .appFont(AppTextRole.subheadline.weight(.medium))
-            .foregroundColor(.secondary)
+            .foregroundStyle(theme.text(.secondary))
           Button {
             triggerLoadMoreIfNeeded()
           } label: {
@@ -370,42 +309,38 @@ struct ResultsView: View {
           .buttonStyle(.catbird(.tonal, size: .sm))
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
+        .padding(.vertical, Space.lg)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
         .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
       }
     } else if cursor != nil && !viewModel.isLoadingMoreResults {
       Section {
-        HStack {
-          Spacer()
-          VStack(spacing: 8) {
-            ProgressView()
-            Text("Loading more results…")
-              .appFont(AppTextRole.caption)
-              .foregroundColor(.secondary)
-          }
-          Spacer()
+        VStack(spacing: Space.sm) {
+          ProgressView()
+          Text("Loading more results…")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.secondary))
         }
-        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Space.lg)
         .onAppear { triggerLoadMoreIfNeeded() }
         .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
         .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
       }
     } else if viewModel.isLoadingMoreResults {
       Section {
-        HStack {
-          Spacer()
-          VStack(spacing: 8) {
-            ProgressView()
-            Text("Loading…")
-              .appFont(AppTextRole.caption)
-              .foregroundColor(.secondary)
-          }
-          Spacer()
+        VStack(spacing: Space.sm) {
+          ProgressView()
+          Text("Loading…")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.secondary))
         }
-        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Space.lg)
         .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
         .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
       }
     }
@@ -418,47 +353,31 @@ struct ResultsView: View {
 
   // MARK: - Empty State
 
-  private func emptyResultsView(for type: ContentType) -> some View {
-    VStack(spacing: 16) {
-      Image(systemName: type.emptyIcon)
-        .appFont(size: 48)
-        .foregroundColor(.secondary)
-        .padding(.bottom, 8)
-        .catbirdSymbolPulse(options: .repeating)
-
-      Text(emptyResultsTitle(for: type))
-        .appFont(AppTextRole.headline)
-
-      Text(
-        hasActiveFilters
-          ? LocalizedStringResource("Try removing some filters.", comment: "Empty search results subtitle when active filters may be excluding posts")
-          : LocalizedStringResource("Try a different search term or check your spelling.", comment: "Empty search results subtitle suggesting a different query")
-      )
-        .appFont(AppTextRole.subheadline)
-        .foregroundColor(.secondary)
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 32)
-
-      if hasActiveFilters {
-        Button {
-          clearFilters()
-        } label: {
-          Text("Clear Filters")
+  private func emptyResultsSection(for type: ContentType) -> some View {
+    Section {
+      CatbirdEmptyState(emptyResultsTitle(for: type), message: emptyResultsMessage, mood: .curious) {
+        if hasActiveFilters {
+          Button("Clear Filters") { clearFilters() }
+            .buttonStyle(.catbird(.primary, size: .md))
+        } else {
+          Button("Explore Trending Content") { onReset() }
+            .buttonStyle(.catbird(.primary, size: .md))
         }
-        .buttonStyle(.catbird(.primary, size: .md))
-        .padding(.top, 8)
-      } else {
-        Button {
-          onReset()
-        } label: {
-          Text("Explore Trending Content")
-        }
-        .buttonStyle(.catbird(.primary, size: .md))
-        .padding(.top, 8)
       }
+      .listRowInsets(EdgeInsets())
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
     }
-    .frame(maxWidth: .infinity)
-    .padding(.vertical, 60)
+  }
+
+  private var emptyResultsMessage: LocalizedStringResource {
+    hasActiveFilters
+      ? LocalizedStringResource(
+        "Try removing some filters.",
+        comment: "Empty search results subtitle when active filters may be excluding posts")
+      : LocalizedStringResource(
+        "Try a different search term or check your spelling.",
+        comment: "Empty search results subtitle suggesting a different query")
   }
 
   private func emptyResultsTitle(for type: ContentType) -> LocalizedStringResource {
@@ -485,11 +404,6 @@ struct ResultsView: View {
     viewModel.applyFilterState(SearchFilterState(sort: viewModel.filterState.sort), client: client)
   }
 
-  private static func baseLanguageCode(_ code: String) -> String {
-    let normalized = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return normalized.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? normalized
-  }
-
   // MARK: - Helper Methods
 
   private func retrySearch() async {
@@ -507,7 +421,6 @@ private struct SearchPostResultRow: View {
   let viewModel: RefinedSearchViewModel
   @Binding var path: CatbirdNavigationPath
   let appState: AppState
-  let baseUnit: CGFloat
 
   var body: some View {
     let parentDID = RefinedSearchViewModel.replyParentDID(for: post)
@@ -528,8 +441,8 @@ private struct SearchPostResultRow: View {
           isToYou: isToYou
         )
         .mainContentFrame()
-        .padding(.horizontal, baseUnit * 1.5)
-        .padding(.top, baseUnit * 3)
+        .padding(.horizontal, Space.xs)
+        .padding(.top, Space.md)
 
         CatbirdHairline(extent: .fullWidth)
           .platformIgnoresSafeArea(.container, edges: .horizontal)

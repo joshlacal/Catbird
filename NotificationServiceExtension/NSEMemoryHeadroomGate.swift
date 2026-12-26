@@ -113,6 +113,65 @@ struct NSEMemoryHeadroomGate: Sendable {
   }
 }
 
+/// What the kernel charges this process for memory. The system's limit on the extension applies
+/// to this figure, and the kernel keeps the peak for the life of the process, so one log line
+/// per notification shows how close the extension came to being terminated.
+struct NSEMemoryFootprint: Sendable, Equatable {
+  /// Memory charged to the process now.
+  let currentBytes: Int
+  /// The most the process has been charged since it started.
+  let peakBytes: Int
+
+  private static let logger = Logger(subsystem: "blue.catbird", category: "NSEMemoryFootprint")
+
+  /// Reads both figures from the kernel in one call. Returns `nil` if the kernel refuses.
+  static func current() -> NSEMemoryFootprint? {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(
+      MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size
+    )
+    let status = withUnsafeMutablePointer(to: &info) { pointer in
+      pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { words in
+        task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), words, &count)
+      }
+    }
+    guard status == KERN_SUCCESS else { return nil }
+    return NSEMemoryFootprint(
+      currentBytes: Int(info.phys_footprint),
+      peakBytes: Int(info.ledger_phys_footprint_peak)
+    )
+  }
+
+  /// The figures as one log line. `remainingBytes` is what the system says is left before its
+  /// limit, or `0` where it reports none (the simulator and macOS).
+  func summary(remainingBytes: Int) -> String {
+    let figures = "footprint \(currentBytes)B, peak \(peakBytes)B"
+    guard remainingBytes > 0 else { return "\(figures), no limit reported" }
+    return "\(figures), remaining \(remainingBytes)B, limit \(currentBytes + remainingBytes)B"
+  }
+
+  /// Writes the current figures to the device log, at a level the system stores.
+  static func logCurrent() {
+    guard let footprint = current() else { return }
+    let summary = footprint.summary(
+      remainingBytes: NSEMemoryHeadroomGate.systemAvailableMemoryBytes()
+    )
+    logger.notice("NSE memory at delivery: \(summary, privacy: .public)")
+  }
+
+  /// Wraps a notification delivery so memory is reported just before the content is handed to
+  /// the system, which may suspend the extension as soon as it has the content.
+  static func reporting(
+    before handler: @escaping (UNNotificationContent) -> Void,
+    report: @escaping @Sendable () -> Void = logCurrent
+  ) -> (UNNotificationContent) -> Void {
+    { content in
+      report()
+      handler(content)
+    }
+  }
+}
+
 extension NotificationService {
   typealias MLSPushProcessor =
     @Sendable (

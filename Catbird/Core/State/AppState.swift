@@ -1265,6 +1265,8 @@ final class AppState {
     _circleNotificationsModel = nil
     _circleNotificationService = nil
     _circleService = nil
+    circleStoryServiceStorage?.invalidate()
+    circleStoryServiceStorage = nil
     resetModerationInboxModel()
     circleEncryptionCache.reset()
     circleOpenerCache.reset()
@@ -1382,6 +1384,8 @@ final class AppState {
       startMLSIfEnabled()
     }
 
+    resumeCircleStoryWork()
+
     // Setup other components as needed (skip for FaultOrdering)
     startBackgroundPolling()
     setupNotifications()
@@ -1445,6 +1449,8 @@ final class AppState {
     _circleNotificationsModel = nil
     _circleNotificationService = nil
     _circleService = nil
+    circleStoryServiceStorage?.invalidate()
+    circleStoryServiceStorage = nil
     resetModerationInboxModel()
     circleEncryptionCache.reset()
     circleOpenerCache.reset()
@@ -1463,6 +1469,7 @@ final class AppState {
       startMLSIfEnabled()
     }
     ageAccess.startPreflight()
+    resumeCircleStoryWork()
     // Clear old prefetched data and any shadowed interactions
     await prefetchedFeedCache.clear()
     await postShadowManager.clearAll()
@@ -1700,6 +1707,19 @@ final class AppState {
     }
   }
 
+  @ObservationIgnored private var circleStoryServiceStorage: CircleStoryService?
+
+  /// Story service for this account. Reset with `_circleService`.
+  var circleStoryService: CircleStoryService {
+    get {
+      if let circleStoryServiceStorage { return circleStoryServiceStorage }
+      let service = makeCircleStoryService()
+      circleStoryServiceStorage = service
+      return service
+    }
+    set { circleStoryServiceStorage = newValue }
+  }
+
   /// I5: one context (so one `CircleKeyManager` and one `CircleKeyStore`)
   /// per live coordinator, held weakly and matched by identity.
   @ObservationIgnored private let circleEncryptionCache = CircleCoordinatorCache<CircleEncryptionContext>()
@@ -1723,8 +1743,7 @@ final class AppState {
       // this DID (including one a closed coordinator still holds).
       store: CircleKeyStoreRegistry.shared.store(accountDID: userDID) { SystemCircleKeychain() },
       transport: GatewayCircleTransport(client: client),
-      ownerDID: accountDID,
-      ownerStateSync: CoordinatorCircleOwnerStateSync(coordinator: coordinator)
+      ownerDID: accountDID
     )
     let context = CircleEncryptionContext(
       keyManager: manager,
@@ -1741,6 +1760,39 @@ final class AppState {
       }
     )
     return circleEncryptionCache.value(for: coordinator) { context }
+  }
+
+  /// Circles this account owns that wait for the owner (`resumeOwnedCircles`).
+  private(set) var circleAttention: [SpaceRef: CircleAttention] = [:]
+  @ObservationIgnored private var circleResume: Task<Void, Never>?
+
+  /// Finishes open member and key changes in the encrypted Circles this account
+  /// owns, on launch and after a device or recovery method lost access. A call
+  /// while one runs waits for it and then runs again, so a change made meanwhile
+  /// is never missed.
+  @MainActor
+  func resumeOwnedCircles() async {
+    let previous = circleResume
+    let account = userDID
+    let task = Task { @MainActor [weak self] in
+      await previous?.value
+      guard let self, self.userDID == account else { return }
+      let results = await self.circleService.resumeOwnedCircles()
+      guard self.userDID == account else { return }
+      for attention in results { self.noteCircleAttention(attention) }
+    }
+    circleResume = task
+    await task.value
+  }
+
+  /// Updates the row badge of one Circle and raises one alert for accounts that
+  /// appeared in its member list without the owner adding them.
+  @MainActor
+  func noteCircleAttention(_ attention: CircleAttention) {
+    circleAttention[attention.circle.uri] = attention.isNeeded ? attention : nil
+    if let message = attention.alertMessage {
+      toastManager.show(ToastItem(message: message, icon: "person.crop.circle.badge.questionmark"))
+    }
   }
 
   @ObservationIgnored private let circleOpenerCache = CircleCoordinatorCache<CirclePostOpener>()
@@ -1874,6 +1926,10 @@ final class AppState {
         service = CircleService(transport: transport)
       }
       self.circleService = service
+      if E2ECircleStoryFixture.isEnabled {
+        self.circleStoryService = E2ECircleStoryFixture.makeService(
+          accountDID: userDID, transport: transport, circles: service)
+      }
       self.circleNotificationsModel = CircleNotificationsModel(
         service: CircleNotificationService(service: service),
         accountDID: userDID,
@@ -4889,6 +4945,7 @@ final class AppState {
           guard let self else { return }
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
+          self.resumeCircleStoryWork()
           await self.refreshPreferencesIfStale()
           if self.shouldAutoProbeCircleCapabilities || self.circleCapabilityProbeState == .finished {
             await self.probeCircleCapabilities()
@@ -4905,6 +4962,7 @@ final class AppState {
           guard let self else { return }
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
+          self.resumeCircleStoryWork()
           await self.refreshPreferencesIfStale()
           if self.shouldAutoProbeCircleCapabilities || self.circleCapabilityProbeState == .finished {
             await self.probeCircleCapabilities()
@@ -4990,6 +5048,8 @@ final class AppState {
     }
     if consumed > 0 {
       logger.info("MLS: Reconciled \(consumed) pending device retirement marker(s)")
+      // The devices lost access: Circle keys they may hold are replaced now.
+      await resumeOwnedCircles()
     }
   }
 
@@ -5378,6 +5438,7 @@ final class AppState {
         ExperimentalSettings.shared.recordMLSEnrollment(for: userDID)
         logger.info("MLS: Device enrolled with post-quantum credentials (I16)")
         await reconcilePendingMLSDeviceRetirements(using: coordinator)
+        Task { await resumeOwnedCircles() }
       } catch {
         if Self.isDeviceIdentityMismatchError(error) {
           // Claimed before any suspension point: `initializeMLS` has many callers, and

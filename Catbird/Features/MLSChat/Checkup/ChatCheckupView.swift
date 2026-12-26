@@ -52,6 +52,7 @@ struct ChatCheckupView: View {
       .padding(Space.screenMargin)
       .catbirdMeasure(.form)
     }
+    .background(catbirdTheme.surface(.grouped))
     .navigationTitle(String(localized: "Chat Checkup", comment: "Chat Checkup screen title"))
     .modifier(InlineTitleModifier())
     .task {

@@ -110,20 +110,18 @@ struct SuggestedProfilesSheet: View {
         .padding(.horizontal, 16)
     }
     
-    private var emptyStateView: some View {
-        ContentUnavailableView {
-            Label("No Suggestions Right Now", systemImage: "person.2.slash")
-        } description: {
-            Text("Check back later for accounts you might like.")
-        } actions: {
-            Button("Try Again", action: onRefresh)
-                .buttonStyle(.catbird(.primary, size: .md))
-        }
-        .padding(.vertical, 24)
-        .mainContentFrame()
-        .padding(.horizontal, 16)
+  private var emptyStateView: some View {
+    CatbirdEmptyState(
+      "No Suggestions Right Now", message: "Check back later for accounts you might like."
+    ) {
+      Button("Try Again", action: onRefresh)
+        .buttonStyle(.catbird(.primary, size: .md))
     }
-    
+    .padding(.vertical, Space.xxl)
+    .mainContentFrame()
+    .padding(.horizontal, Space.screenMargin)
+  }
+
     private var profilesListView: some View {
         VStack(spacing: 12) {
       ForEach(visibleProfiles, id: \.did) { profile in

@@ -2,143 +2,118 @@ import NukeUI
 import Petrel
 import SwiftUI
 
-/// App Store-style horizontally scrollable stat bar directly beneath the feed product header:
-/// Likes / Saves, live Velocity from preview post timestamps, tappable Creator, and Category.
-struct FeedProductMetadataStrip: View {
-  let feed: AppBskyFeedDefs.GeneratorView
-  let displayedLikeCount: Int
+/// What a feed is like at a glance: how many people like it, how often it posts, and its topic.
+struct FeedProductFacts: View {
+  let likeCount: Int
   let liked: Bool
-  let velocityEstimate: FeedVelocityEstimate?
+  /// Worked out from the preview's posts, so it arrives after them.
+  let pace: FeedVelocityEstimate?
+  let isMeasuringPace: Bool
   let category: FeedDiscoveryCategory?
 
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  private struct Fact: Identifiable {
+    let id: String
+    let systemImage: String
+    let hue: CatbirdHue
+    /// Nothing while it is still being measured.
+    let value: String?
+    let caption: String
+  }
+
+  private var facts: [Fact] {
+    var facts = [
+      Fact(
+        id: "likes",
+        systemImage: liked ? "heart.fill" : "heart",
+        hue: .rosehip,
+        value: FeedCountFormatter.compact(likeCount),
+        caption: String(localized: "Likes", comment: "Caption under the number of likes on a custom feed"))
+    ]
+    if let pace {
+      facts.append(
+        Fact(
+          id: "pace",
+          systemImage: pace.symbolName,
+          hue: .goldenrod,
+          value: pace.shortLabel,
+          caption: pace.detailLabel))
+    } else if isMeasuringPace {
+      facts.append(
+        Fact(
+          id: "pace",
+          systemImage: "clock",
+          hue: .goldenrod,
+          value: nil,
+          caption: String(localized: "Measuring", comment: "Placeholder while calculating feed posting pace")))
+    }
+    if let category {
+      facts.append(
+        Fact(
+          id: "topic",
+          systemImage: category.symbolName,
+          hue: category.hue,
+          value: category.shortTitle,
+          caption: String(localized: "Topic", comment: "Footer under feed category stat tile")))
+    }
+    return facts
+  }
+
+  private var isStacked: Bool { dynamicTypeSize.isAccessibilitySize }
+
   var body: some View {
-    VStack(spacing: 0) {
-      Divider()
-        .padding(.horizontal, 16)
-
-      ScrollView(.horizontal) {
-        HStack(spacing: 0) {
-          metadataTile(
-            header: "LIKES",
-            value: FeedCountFormatter.compact(displayedLikeCount),
-            footer: liked
-              ? String(localized: "Liked", comment: "Footer under feed likes count when liked by the user")
-              : String(localized: "Community", comment: "Footer under feed likes count showing community likes"),
-            symbol: liked ? "heart.fill" : "heart"
-          )
-
-          metadataDivider
-
-          if let velocity = velocityEstimate {
-            metadataTile(
-              header: "VELOCITY",
-              value: velocity.shortLabel,
-              footer: velocity.detailLabel,
-              symbol: velocity.symbolName
-            )
-          } else {
-            VStack(spacing: 4) {
-              Text("VELOCITY", comment: "Feed product page stat header for posting pace")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-              ProgressView()
-                .controlSize(.small)
-                .frame(height: 22)
-              Text("Measuring", comment: "Placeholder while calculating feed posting pace")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+    let facts = facts
+    let layout =
+      isStacked
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.md))
+      : AnyLayout(HStackLayout(spacing: 0))
+    VStack(spacing: Space.md) {
+      CatbirdHairline()
+      layout {
+        ForEach(facts) { fact in
+          factView(fact)
+            .frame(maxWidth: .infinity, alignment: isStacked ? .leading : .center)
+            .overlay(alignment: .trailing) {
+              if !isStacked, fact.id != facts.last?.id {
+                CatbirdHairline(axis: .vertical)
+              }
             }
-            .frame(minWidth: 96)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-          }
-
-          metadataDivider
-
-          NavigationLink(value: NavigationDestination.profile(feed.creator.did.didString())) {
-            VStack(spacing: 4) {
-              Text("CREATOR", comment: "Feed product page stat header for the feed creator")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-              Image(systemName: "person.crop.circle.fill")
-                .font(.title3)
-                .foregroundStyle(Color.accentColor)
-                .frame(height: 22)
-              Text(verbatim: "@\(feed.creator.handle.description)")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .frame(maxWidth: 112)
-            }
-            .frame(minWidth: 100)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(
-            Text(
-              "Creator @\(feed.creator.handle.description), view profile",
-              comment: "Accessibility label for feed creator stat tile — variable is the creator's handle"
-            )
-          )
-          .accessibilityIdentifier("feed.product.stat.creator")
-
-          if let category {
-            metadataDivider
-
-            metadataTile(
-              header: "CATEGORY",
-              value: category.shortTitle,
-              footer: String(localized: "Topic", comment: "Footer under feed category stat tile"),
-              symbol: category.symbolName
-            )
-          }
         }
-        .padding(.horizontal, 6)
       }
-      .scrollIndicators(.hidden)
-      .accessibilityIdentifier("feed.product.metadataStrip")
-
-      Divider()
-        .padding(.horizontal, 16)
+      CatbirdHairline()
     }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("feed.product.metadataStrip")
   }
 
-  private func metadataTile(
-    header: LocalizedStringKey,
-    value: String,
-    footer: String,
-    symbol: String
-  ) -> some View {
-    VStack(spacing: 4) {
-      Text(header)
-        .font(.caption2.weight(.semibold))
-        .foregroundStyle(.secondary)
-
-      HStack(spacing: 4) {
-        Image(systemName: symbol)
-          .font(.caption.weight(.bold))
-          .foregroundStyle(.secondary)
-        Text(value)
-          .font(.subheadline.weight(.bold).monospacedDigit())
-          .foregroundStyle(.primary)
+  private func factView(_ fact: Fact) -> some View {
+    VStack(alignment: isStacked ? .leading : .center, spacing: Space.hairline) {
+      HStack(spacing: Space.xs) {
+        Image(systemName: fact.systemImage)
+          .foregroundStyle(theme.hue(fact.hue).ink)
+          .accessibilityHidden(true)
+        if let value = fact.value {
+          Text(value)
+            .foregroundStyle(theme.text(.primary))
+        } else {
+          ProgressView()
+            .controlSize(.small)
+            .accessibilityHidden(true)
+        }
       }
-      .frame(height: 22)
+      .appFont(AppTextRole.headline)
 
-      Text(footer)
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
+      Text(fact.caption)
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.secondary))
     }
-    .frame(minWidth: 96)
-    .padding(.horizontal, 14)
-    .padding(.vertical, 10)
-  }
-
-  private var metadataDivider: some View {
-    Divider()
-      .frame(height: 36)
+    .lineLimit(1)
+    .minimumScaleFactor(0.75)
+    .padding(.horizontal, isStacked ? 0 : Space.xs)
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("feed.product.stat.\(fact.id)")
   }
 }
 
@@ -153,6 +128,8 @@ struct FeedPreviewScreenshotCard: View {
     let url: URL
     /// width / height
     let aspectRatio: CGFloat
+    /// The author's description, for VoiceOver.
+    var alt = ""
   }
 
   private var feedPost: AppBskyFeedPost? {
@@ -175,7 +152,7 @@ struct FeedPreviewScreenshotCard: View {
 
   private static func images(_ view: AppBskyEmbedImages.View) -> LeadMedia? {
     guard let first = view.images.first, let url = URL(string: first.thumb.uriString()) else { return nil }
-    return LeadMedia(url: url, aspectRatio: ratio(first.aspectRatio, fallback: 1))
+    return LeadMedia(url: url, aspectRatio: ratio(first.aspectRatio, fallback: 1), alt: first.alt)
   }
 
   private var leadMedia: LeadMedia? {
@@ -185,7 +162,10 @@ struct FeedPreviewScreenshotCard: View {
       return Self.images(imagesView)
     case .appBskyEmbedVideoView(let videoView):
       guard let thumb = videoView.thumbnail, let url = URL(string: thumb.uriString()) else { return nil }
-      return LeadMedia(url: url, aspectRatio: Self.ratio(videoView.aspectRatio, fallback: 16.0 / 9.0))
+      return LeadMedia(
+        url: url,
+        aspectRatio: Self.ratio(videoView.aspectRatio, fallback: 16.0 / 9.0),
+        alt: videoView.alt ?? "")
     case .appBskyEmbedExternalView(let externalView):
       guard let thumb = externalView.external.thumb, let url = URL(string: thumb.uriString()) else { return nil }
       return LeadMedia(url: url, aspectRatio: 1.91)
@@ -226,10 +206,10 @@ struct FeedPreviewScreenshotCard: View {
               fallbackText: String(authorDisplayName.prefix(1)).uppercased(),
               size: AvatarSize.xs
             )
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
               Text(authorDisplayName)
-                .appFont(AppTextRole.caption)
-                .fontWeight(.semibold)
+                .appFont(AppTextRole.caption.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
               Text(createdAt, format: .relative(presentation: .named, unitsStyle: .abbreviated))
@@ -240,9 +220,9 @@ struct FeedPreviewScreenshotCard: View {
           }
 
           HStack(spacing: Space.sm) {
-            stat(post.post.replyCount, systemImage: "bubble.right")
-            stat(post.post.repostCount, systemImage: "arrow.2.squarepath")
-            stat(post.post.likeCount, systemImage: "heart")
+            stat(post.post.replyCount, systemImage: "bubble.right") { "\($0) replies" }
+            stat(post.post.repostCount, systemImage: "arrow.2.squarepath") { "\($0) reposts" }
+            stat(post.post.likeCount, systemImage: "heart") { "\($0) likes" }
           }
           .appFont(AppTextRole.caption2)
           .monospacedDigit()
@@ -254,19 +234,21 @@ struct FeedPreviewScreenshotCard: View {
         .padding(.bottom, Space.md)
       }
       .frame(maxWidth: .infinity, alignment: .topLeading)
-      .catbirdCard(.panel)
-      .contentShape(Radius.lg.shape)
+      .catbirdCard(.embed)
+      .contentShape(Radius.md.shape)
     }
     .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
     .accessibilityHint("Opens the post")
   }
 
-  private func stat(_ value: Int?, systemImage: String) -> some View {
+  private func stat(_ value: Int?, systemImage: String, label: (Int) -> LocalizedStringKey) -> some View {
     HStack(spacing: Space.hairline) {
       Image(systemName: systemImage)
       Text(value ?? 0, format: .number.notation(.compactName))
     }
+    .accessibilityElement()
+    .accessibilityLabel(label(value ?? 0))
   }
 
   private func mediaView(_ media: LeadMedia) -> some View {
@@ -285,5 +267,9 @@ struct FeedPreviewScreenshotCard: View {
         }
       }
       .clipped()
+      .accessibilityElement()
+      .accessibilityLabel(Text(verbatim: media.alt))
+      .accessibilityAddTraits(.isImage)
+      .accessibilityHidden(media.alt.isEmpty)
   }
 }

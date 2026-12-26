@@ -50,7 +50,7 @@
         }
         Spacer(minLength: Space.xs)
         if unread > 0 {
-          CatbirdBadge(Text(unread, format: .number), tone: .danger)
+          CatbirdNewCount(count: unread)
         } else {
           MacOSShortcutHint(shortcut: shortcut)
         }

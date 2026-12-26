@@ -199,7 +199,7 @@
         Button {
           onShowLabyrinthSettings()
         } label: {
-          Label("Encrypted Chat Backups", systemImage: "key.shield")
+          Label("Encrypted Chat Backups", systemImage: "key.icloud")
         }
         Button {
           onShowChatCheckup()

@@ -21,8 +21,8 @@ import AppKit
 struct PostComposerAudioRecordingView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
-  @Environment(\.colorScheme) private var colorScheme
-  
+  @Environment(\.catbirdTheme) private var theme
+
   @State private var audioRecorder = AudioRecorderService()
   @State private var recordingStart = ComposerRecordingStart()
   @State private var showingPermissionAlert = false
@@ -30,49 +30,34 @@ struct PostComposerAudioRecordingView: View {
   @State private var showingRerecordAlert = false
   @State private var showingCancelDiscardAlert = false
   @State private var audioPlaybackService = AudioPlaybackService()
-  
+
   let onAudioRecorded: (URL) -> Void
   let onCancel: () -> Void
-  
+
   // MARK: - Body
-  
+
   var body: some View {
     NavigationStack {
-      ZStack {
-        Color.primaryBackground(themeManager: appState.themeManager, currentScheme: colorScheme)
-          .ignoresSafeArea()
-        
-        VStack(spacing: 0) {
-          headerSection
-          
-          Spacer()
-          
-          recordingVisualizationSection
-          
-          Spacer()
-          
-          controlsSection
-            .padding(.bottom, 40)
-        }
-        .padding(.horizontal, 20)
+      ViewThatFits(in: .vertical) {
+        content
+        ScrollView { content }
       }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
       .navigationTitle("Record Audio")
-      .modifier(AudioRecorderInlineTitleModifier())
+      .toolbarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel", systemImage: "xmark") {
             handleCancel()
           }
         }
-        
+
         if recordingPhase == .finished, let url = audioRecorder.currentRecordingURL {
           ToolbarItem(placement: .primaryAction) {
             Button("Next") {
               onAudioRecorded(url)
               dismiss()
             }
-            .foregroundColor(.accentColor)
-            .fontWeight(.semibold)
           }
         }
       }
@@ -132,210 +117,149 @@ struct PostComposerAudioRecordingView: View {
       audioRecorder.stopRecording()
       audioPlaybackService.stop()
     }
+    .catbirdSheetChrome()
   }
-  
+
   // MARK: - View Sections
-  
-  private var headerSection: some View {
-    VStack(spacing: 16) {
-      // User profile info
-      HStack(spacing: 12) {
-        if let profile = appState.currentUserProfile,
-           let avatarURL = profile.avatar {
-          AsyncImage(url: URL(string: avatarURL.description)) { image in
-            image
-              .resizable()
-              .aspectRatio(contentMode: .fill)
-          } placeholder: {
-            Circle()
-              .fill(Color.systemGray5)
-          }
-          .frame(width: 50, height: 50)
-          .clipShape(Circle())
-        } else {
-          Circle()
-            .fill(Color.systemGray5)
-            .frame(width: 50, height: 50)
-        }
-        
-        VStack(alignment: .leading, spacing: 4) {
-          if let profile = appState.currentUserProfile {
-            Text(profile.displayName ?? "")
-              .font(.headline)
-              .foregroundColor(.primary)
-            
-            Text(verbatim: "@\(profile.handle.description)")
-              .font(.subheadline)
-              .foregroundColor(.secondary)
-          }
-        }
-        
-        Spacer()
-      }
-      .padding(.top, 20)
-      
-      // Recording status
-      VStack(spacing: 8) {
-        Text(recordingStatusText)
-          .font(.title2)
-          .fontWeight(.medium)
-          .foregroundColor(.primary)
-        
-        if audioRecorder.isRecording {
-          VStack(spacing: 4) {
-            Text(audioRecorder.getRecordingDurationString())
-              .font(.title2)
-              .fontWeight(.bold)
-              .foregroundColor(.accentColor)
-              .monospacedDigit()
-            
-            Text("\(audioRecorder.getRemainingTimeString()) remaining", comment: "Remaining audio recording time; placeholder is formatted mm:ss")
-              .font(.caption)
-              .foregroundColor(.secondary)
-              .monospacedDigit()
-          }
-          .catbirdAnimation(Motion.instant, value: audioRecorder.recordingDuration)
-        } else if recordingPhase == .finished {
-          Text("Duration: \(audioRecorder.getRecordingDurationString())", comment: "Recorded audio duration; placeholder is formatted mm:ss")
-            .font(.subheadline)
-            .fontWeight(.medium)
-            .foregroundColor(.primary)
-            .monospacedDigit()
-        }
-      }
+
+  private var content: some View {
+    VStack(spacing: Space.xxl) {
+      accountSection
+      Spacer(minLength: 0)
+      recordingSection
+      Spacer(minLength: 0)
+      controlsSection
     }
+    .padding(Space.xl)
   }
-  
-  private var recordingVisualizationSection: some View {
-    VStack(spacing: 20) {
-      // Waveform visualization
+
+  private var accountSection: some View {
+    let profile = appState.currentUserProfile
+    return HStack(spacing: Space.md) {
+      CatbirdAvatar(
+        url: profile?.finalAvatarURL(),
+        displayName: profile?.displayName,
+        handle: profile?.handle.description,
+        size: AvatarSize.lg,
+        did: appState.userDID,
+        labels: profile?.labels
+      )
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        if let name = profile?.displayName, !name.isEmpty {
+          Text(verbatim: name)
+            .appFont(AppTextRole.headline)
+            .foregroundStyle(theme.text(.primary))
+        }
+        if let handle = profile?.handle.description {
+          Text(verbatim: "@\(handle)")
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(theme.text(.secondary))
+        }
+      }
+      .lineLimit(1)
+      Spacer(minLength: 0)
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  private var recordingSection: some View {
+    VStack(spacing: Space.xxl) {
+      VStack(spacing: Space.xs) {
+        Text(recordingStatusText)
+          .appFont(AppTextRole.prominentHeading)
+          .foregroundStyle(theme.text(.primary))
+        Text(verbatim: formatTime(clock.elapsed))
+          .appFont(AppTextRole.largeTitle.monospacedDigits())
+          .foregroundStyle(theme.text(.primary))
+          .accessibilityAddTraits(.updatesFrequently)
+        Text(
+          "\(formatTime(clock.total - clock.elapsed)) remaining",
+          comment: "Remaining audio recording time; placeholder is formatted mm:ss"
+        )
+        .appFont(AppTextRole.subheadline.monospacedDigits())
+        .foregroundStyle(theme.text(.secondary))
+        .opacity(isReviewing ? 0 : 1)
+        .accessibilityHidden(isReviewing)
+      }
+
       WaveformView(
-        samples: audioRecorder.waveformSamples,
+        samples: recordingPhase == .ready ? [] : audioRecorder.waveformSamples,
         currentLevel: audioRecorder.recordingLevel,
         isRecording: audioRecorder.isRecording,
-        accentColor: Color.accentColor
+        accentColor: theme.accentChrome
       )
-      .frame(maxWidth: 300)
-      .catbirdAnimation(Motion.instant, value: audioRecorder.waveformSamples)
-      
-      // Recording level indicator
-      if audioRecorder.isRecording {
-        VStack(spacing: 8) {
-          Text("Recording Level")
-            .font(.caption)
-            .foregroundColor(.secondary)
-          
-          ProgressView(value: audioRecorder.recordingLevel, total: 1.0)
-            .progressViewStyle(LinearProgressViewStyle(tint: Color.accentColor))
-            .frame(width: 200)
-            .catbirdAnimation(Motion.instant, value: audioRecorder.recordingLevel)
-        }
-      }
+      .accessibilityHidden(true)
     }
-    .padding(.vertical, 40)
+    .multilineTextAlignment(.center)
   }
-  
+
   private var controlsSection: some View {
-    VStack(spacing: 30) {
-      // Main record button
-      recordButton
-      
-      // Secondary controls
-      if recordingPhase == .finished {
-        HStack(spacing: 32) {
-          Button(action: {
-            showingRerecordAlert = true
-          }) {
-            VStack(spacing: 6) {
-              Image(systemName: "arrow.clockwise")
-                .font(.title2)
-                .fontWeight(.medium)
-              Text("New Recording")
-                .font(.caption)
-                .fontWeight(.medium)
-            }
-            .foregroundColor(.secondary)
-          }
-          
-          Button(action: {
-            togglePlayback()
-          }) {
-            VStack(spacing: 6) {
-              Image(systemName: audioPlaybackService.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                .font(.title2)
-                .fontWeight(.medium)
-              Text(audioPlaybackService.isPlaying ? "Pause" : "Preview")
-                .font(.caption)
-                .fontWeight(.medium)
-            }
-            .foregroundColor(.accentColor)
-          }
-        }
-        
-        // Playback progress
-        if audioPlaybackService.isPlaying || audioPlaybackService.progress > 0 {
-          VStack(spacing: 8) {
-            ProgressView(
-              value: max(0, min(audioPlaybackService.progress, audioRecorder.recordingDuration)), 
-              total: max(0.1, audioRecorder.recordingDuration)
-            )
-            .progressViewStyle(LinearProgressViewStyle(tint: Color.accentColor))
-              .frame(width: 200)
-            
-            Text(verbatim: "\(formatTime(audioPlaybackService.progress)) / \(audioRecorder.getRecordingDurationString())")
-              .font(.caption)
-              .fontWeight(.medium)
-              .foregroundColor(.secondary)
-              .monospacedDigit()
-          }
-        }
+    VStack(spacing: Space.xxl) {
+      mainButton
+
+      // It keeps its place, so that the button above never moves.
+      Button("New Recording", systemImage: "arrow.clockwise") {
+        showingRerecordAlert = true
       }
-      
+      .buttonStyle(.catbird(.tonal, size: .md))
+      .opacity(recordingPhase == .finished ? 1 : 0)
+      .disabled(recordingPhase != .finished)
+      .accessibilityHidden(recordingPhase != .finished)
     }
   }
-  
-  private var recordButton: some View {
-    Button(action: {
-      handleRecordButtonTap()
-    }) {
+
+  /// Records, stops and then plays the recording. Its ring fills with the time that has passed.
+  private var mainButton: some View {
+    Button(action: handleMainButtonTap) {
       ZStack {
-        // Outer ring
         Circle()
-          .stroke(
-            recordButtonRingColor,
-            lineWidth: audioRecorder.isRecording ? 8 : 4
-          )
-          .frame(width: 120, height: 120)
-          .scaleEffect(audioRecorder.isRecording ? 1.1 : 1.0)
-          .catbirdAnimation(Motion.instant, value: audioRecorder.isRecording)
-        
-        // Inner circle
-        RoundedRectangle(cornerRadius: audioRecorder.isRecording ? 8 : 60)
-          .fill(recordButtonFillColor)
-          .frame(
-            width: audioRecorder.isRecording ? 40 : 80,
-            height: audioRecorder.isRecording ? 40 : 80
-          )
-          .catbirdAnimation(Motion.enter, value: audioRecorder.isRecording)
-        
-        // Icon for finished state
+          .stroke(theme.border(.subtle), lineWidth: Space.xs)
+        Circle()
+          .trim(from: 0, to: recordingPhase == .ready ? 1 : clock.elapsed / max(clock.total, 0.1))
+          .stroke(mainButtonColor, style: StrokeStyle(lineWidth: Space.xs, lineCap: .round))
+          .rotationEffect(.degrees(-90))
+          .catbirdAnimation(Motion.instant, value: clock.elapsed)
+        RoundedRectangle(
+          cornerRadius: recordingPhase == .recording ? Radius.sm.value : AvatarSize.lg, style: .continuous
+        )
+        .fill(mainButtonColor)
+        .padding(recordingPhase == .recording ? Space.x4l : Space.lg)
         if recordingPhase == .finished {
-          Image(systemName: "checkmark")
-            .font(.system(size: 24, weight: .bold))
-            .foregroundColor(.white)
-            .scaleEffect(1.0)
-            .catbirdAnimation(Motion.emphasis, value: recordingPhase)
+          Image(systemName: audioPlaybackService.isPlaying ? "pause.fill" : "play.fill")
+            .catbirdSymbol(.prominent, weight: .semibold)
+            .foregroundStyle(theme.onAccent)
+            .catbirdSymbolReplace()
         }
       }
+      .frame(width: AvatarSize.xxl + Space.lg, height: AvatarSize.xxl + Space.lg)
+      .contentShape(Circle())
+      .catbirdAnimation(Motion.enter, value: recordingPhase)
     }
+    .buttonStyle(.plain)
     .disabled(!audioRecorder.hasPermission || recordingStart.isPending)
-    .opacity(audioRecorder.hasPermission ? 1.0 : 0.5)
-    .accessibilityLabel(accessibilityLabel)
-    .accessibilityHint(accessibilityHint)
+    .accessibilityLabel(Text(mainButtonLabel))
   }
-  
+
   // MARK: - Computed Properties
-  
+
+  /// The time on the clock: how much of the minute is recorded, or how much of the recording has played.
+  private var clock: (elapsed: TimeInterval, total: TimeInterval) {
+    switch recordingPhase {
+    case .ready:
+      return (0, audioRecorder.maxDuration)
+    case .recording:
+      return (min(audioRecorder.recordingDuration, audioRecorder.maxDuration), audioRecorder.maxDuration)
+    case .finished:
+      let length = audioRecorder.recordingDuration
+      return (isReviewing ? length : min(audioPlaybackService.progress, length), length)
+    }
+  }
+
+  /// The recording is finished and not playing.
+  private var isReviewing: Bool {
+    recordingPhase == .finished && !audioPlaybackService.isPlaying
+  }
+
   private var recordingStatusText: LocalizedStringResource {
     if recordingStart.isPending { return "Starting Recording…" }
     switch recordingPhase {
@@ -347,30 +271,13 @@ struct PostComposerAudioRecordingView: View {
       return "Ready to Share"
     }
   }
-  
-  private var recordButtonRingColor: Color {
-    switch recordingPhase {
-    case .ready:
-      return .accentColor
-    case .recording:
-      return .red
-    case .finished:
-      return .green
-    }
+
+  private var mainButtonColor: Color {
+    guard audioRecorder.hasPermission else { return theme.text(.disabled) }
+    return recordingPhase == .recording ? theme.semantic(.danger) : theme.accentChrome
   }
-  
-  private var recordButtonFillColor: Color {
-    switch recordingPhase {
-    case .ready:
-      return .accentColor
-    case .recording:
-      return .red
-    case .finished:
-      return .green
-    }
-  }
-  
-  private var accessibilityLabel: LocalizedStringResource {
+
+  private var mainButtonLabel: LocalizedStringResource {
     if recordingStart.isPending { return "Starting recording" }
     switch recordingPhase {
     case .ready:
@@ -378,36 +285,23 @@ struct PostComposerAudioRecordingView: View {
     case .recording:
       return "Stop recording"
     case .finished:
-      return "Recording complete"
+      return audioPlaybackService.isPlaying ? "Pause" : "Preview"
     }
   }
-  
-  private var accessibilityHint: LocalizedStringResource {
-    switch recordingPhase {
-    case .ready:
-      return "Tap to start recording audio"
-    case .recording:
-      return "Tap to stop recording"
-    case .finished:
-      return "Recording finished successfully"
-    }
-  }
-  
+
   // MARK: - Actions
   
-  private func handleRecordButtonTap() {
+  private func handleMainButtonTap() {
     switch recordingPhase {
     case .ready:
       startRecording()
     case .recording:
       stopRecording()
     case .finished:
-      // Do nothing - checkmark is just for visual confirmation
-      // Users can use "Use Recording" button or start new recording via discard
-      break
+      togglePlayback()
     }
   }
-  
+
   private func startRecording() {
     guard audioRecorder.hasPermission else { 
       showingPermissionAlert = true
@@ -470,18 +364,6 @@ struct PostComposerAudioRecordingView: View {
     if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
       UIApplication.shared.open(settingsURL)
     }
-    #endif
-  }
-}
-
-// MARK: - Platform Chrome
-
-private struct AudioRecorderInlineTitleModifier: ViewModifier {
-  func body(content: Content) -> some View {
-    #if os(iOS)
-    content.navigationBarTitleDisplayMode(.inline)
-    #else
-    content
     #endif
   }
 }

@@ -280,6 +280,67 @@ struct MLSShareConversationLoaderTests {
     #expect(loader.isLoading == false)
     #expect(loader.conversations.isEmpty)
     #expect(loader.participants.isEmpty)
+    #expect(loader.didFail)
+
+    await loader.load(
+      expectedUserDID: accountA,
+      currentUserDID: { self.accountA },
+      isValidOrigin: { true },
+      dependencies: makeDependencies()
+    )
+    #expect(!loader.didFail, "Finding no chats isn't a failure")
+  }
+}
+
+// MARK: - Chats Waiting on a Request
+
+extension MLSShareConversationLoaderTests {
+  @Test("Leaves out chats still waiting on a request")
+  func excludesPendingRequests() async {
+    let accepted = makeRow(id: convoID1, groupByte: 0x01)
+    let pending = makeRow(id: convoID2, groupByte: 0x02)
+    var memberFetchRowIDs: [String] = []
+    let loader = MLSShareConversationLoader(initiallyLoading: true)
+    var dependencies = makeDependencies(
+      listConversations: { _ in [accepted, pending] },
+      cachedOrFetchMembers: { rows in
+        memberFetchRowIDs = rows.map(\.conversationId)
+        return [:]
+      }
+    )
+    dependencies.pendingRequestConversationIDs = { [self.convoID2] }
+
+    await loader.load(
+      expectedUserDID: accountA,
+      currentUserDID: { self.accountA },
+      isValidOrigin: { true },
+      dependencies: dependencies
+    )
+
+    #expect(loader.conversations.map(\.conversationID) == [convoID1])
+    #expect(memberFetchRowIDs == [convoID1])
+  }
+
+  @Test("Offers no chats when the requests can't be read")
+  func unreadableRequests() async {
+    let row = makeRow(id: convoID1, groupByte: 0x01)
+    let loader = MLSShareConversationLoader(initiallyLoading: true)
+    var dependencies = makeDependencies(listConversations: { _ in [row] })
+    dependencies.pendingRequestConversationIDs = { throw URLError(.cannotConnectToHost) }
+    await loader.load(
+      expectedUserDID: accountA, currentUserDID: { self.accountA }, isValidOrigin: { true },
+      dependencies: dependencies)
+    #expect(loader.conversations.isEmpty && loader.didFail)
+  }
+
+  @Test(
+    "Only unanswered, declined and closed requests keep a chat out",
+    arguments: [
+      ("incoming_pending", true), ("incomingPending", true), ("outgoing_pending", true),
+      ("pending", true), ("declined", true), ("closed", true), ("accepted", false), ("", false)
+    ])
+  func requestConsent(_ consent: String, blocks: Bool) {
+    #expect(MLSShareConversationLoader.blocksSending(consent) == blocks)
   }
 }
 

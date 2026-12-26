@@ -225,6 +225,20 @@ struct SearchParityPolicyTests {
     #expect(unselectedAll.isEmpty)
   }
 
+  @Test("only languages the reader does not already use are offered")
+  func offersOnlyUnfamiliarLanguages() {
+    func offered(_ detected: [String], selected: String? = nil, content: [String] = []) -> [String] {
+      DetectedQueryLanguagesAdmonition.languagesToOffer(
+        from: detected, selectedLanguage: selected, contentLanguages: content,
+        locale: Locale(identifier: "en_US"))
+    }
+
+    #expect(offered(["ja", "en", "es"]) == ["ja", "es"], "The app's own language is not offered")
+    #expect(offered(["ja", "pt", "es"], content: ["pt-BR"]) == ["ja", "es"], "Regions do not matter")
+    #expect(offered(["ja", "es"], selected: "ja") == ["es"], "The chosen language is not offered again")
+    #expect(offered(["en"]).isEmpty)
+  }
+
   @Test("stale search generation cannot replace detected languages")
   func staleSearchGenerationCannotReplaceDetectedLanguages() {
     var generation = SearchRequestGeneration()

@@ -162,6 +162,7 @@ enum CatbirdSnapshotOracle {
       window.endEditing(true)
       window.isHidden = true
       window.rootViewController = nil
+        window.windowScene = nil
       previousKeyWindow?.makeKey()
     }
 

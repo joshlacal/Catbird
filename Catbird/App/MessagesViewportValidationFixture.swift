@@ -544,6 +544,17 @@ private final class MessagesViewportFixtureSource: UnifiedChatDataSource {
 
   func configurePresentation(scenario: String) {
     presentationScenario = scenario
+      if scenario == "media-ask" {
+        messages =
+          messages.prefix(1)
+          + MessagesViewportMediaFixture.embeds().enumerated().map { index, embed in
+            MessagesViewportFixtureMessage(
+              id: "media-\(index)", text: "",
+              senderID: "did:plc:localfixturepeer", senderDisplayName: "Local peer",
+              isFromCurrentUser: false, embed: embed)
+          }
+        return
+      }
     let menu = scenario.hasPrefix("menu-")
     if menu { messages = Array(messages.prefix(1)); draftText = "local draft" }
     var message = MessagesViewportFixtureMessage(id: Self.presentationID,
@@ -573,7 +584,9 @@ private final class MessagesViewportFixtureSource: UnifiedChatDataSource {
   }
 
   func preparePresentationRecords() throws {
-    guard let scenario = presentationScenario, !scenario.hasPrefix("menu-") else { return }
+      guard let scenario = presentationScenario, !scenario.hasPrefix("menu-"),
+        scenario != "media-ask"
+      else { return }
     // Supplied decoded records exercise real quote/external views without an
     // authenticated lifecycle or record network request. This is not a network
     // placeholder/loading test. The thumbnail is a local file with known pixel

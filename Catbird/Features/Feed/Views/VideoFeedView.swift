@@ -740,7 +740,7 @@ private struct VideoFeedItemView: View {
 
   private func actionControls(horizontal: Bool) -> some View {
     let canAct = isActive && actions?.accountDID == appState.userDID && actions?.canAct == true
-    let shareURL = ActionButtonViewModel.shareURL(for: item.post)
+    let shareURL = PostSharePolicy.publicLink(for: item.post)
     let isBookmarked = actions?.state.isBookmarked ?? (item.post.viewer?.bookmarked ?? false)
     let isPostHidden = contextMenuViewModel?.isPostHidden ?? false
     return VideoFeedReactionControls(
@@ -761,11 +761,6 @@ private struct VideoFeedItemView: View {
         canQuote: !(item.post.viewer?.embeddingDisabled ?? false) && isValidShareOrigin,
         canSendViaChat: appState.isAuthenticated && isValidShareOrigin,
         shareURL: shareURL,
-        sharePost: { item.post },
-        onShareMessages: {
-          guard let sceneContext, isValidShareOrigin else { return }
-          shareDestination = PostShareDestination(kind: .messages, sceneContext: sceneContext)
-        },
         onSendViaChat: {
           guard let sceneContext, isValidShareOrigin else { return }
           shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
@@ -1094,8 +1089,7 @@ struct VideoFeedSecondaryActions {
   let canQuote: Bool
   let canSendViaChat: Bool
   let shareURL: URL?
-  let sharePost: @MainActor () -> AppBskyFeedDefs.PostView
-  let onShareMessages: @MainActor () -> Void
+  /// Opens the share sheet, where chats come first.
   let onSendViaChat: () -> Void
   let onCopyLink: () -> Void
   let onImageShare: () -> Void
@@ -1186,53 +1180,59 @@ struct VideoFeedReactionControls: View {
 }
 
 private struct VideoFeedShareMenuButton: View {
-  @Environment(AppState.self) private var appState
-  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   let actions: VideoFeedSecondaryActions
 
   var body: some View {
-    Menu {
-      #if os(iOS)
-      Button(action: actions.onSendViaChat) {
-        Label("Send via Chat", systemImage: "bubble.left.and.bubble.right")
-      }
-      .disabled(!actions.canSendViaChat)
-        if let sceneContext, actions.shareURL != nil {
-          PostShareShortcuts(
-            post: actions.sharePost(), appState: appState, scene: sceneContext, showMessages: actions.onShareMessages)
-        }
-      #endif
+    menu
+      .buttonStyle(.plain)
+      .catbirdForcedDarkTheme()
+      .accessibilityLabel(Text("Share video", comment: "Accessibility label for the Share button in the video feed"))
+      .accessibilityIdentifier("videoShare")
+  }
 
-      Button(action: actions.onCopyLink) {
-        Label("Copy Link", systemImage: "link")
-      }
-      .disabled(actions.shareURL == nil)
-
-      #if os(iOS)
+  #if os(iOS)
+    /// A tap opens the share sheet. Touch and hold offers the quick actions.
+    private var menu: some View {
+      Menu {
+        copyLinkButton
         if actions.canShareImage() {
           Button("Share as Image", systemImage: "photo", action: actions.onImageShare)
         }
-      Button(action: actions.onNativeShare) {
-        Label("More…", systemImage: "square.and.arrow.up")
+        Button("More…", systemImage: "square.and.arrow.up", action: actions.onNativeShare)
+      } label: {
+        icon
+      } primaryAction: {
+        if actions.canSendViaChat { actions.onSendViaChat() } else { actions.onNativeShare() }
       }
-      #else
-      if let url = actions.shareURL {
-        ShareLink(item: url) {
-          Label("More…", systemImage: "square.and.arrow.up")
-        }
-      }
-      #endif
-    } label: {
-      Image(systemName: "square.and.arrow.up")
-        .appFont(AppTextRole.title3.weight(.semibold))
-        .foregroundStyle(Color.primary)
-        .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-        .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
-    .catbirdForcedDarkTheme()
-    .accessibilityLabel(Text("Share video", comment: "Accessibility label for the Share button in the video feed"))
-    .accessibilityIdentifier("videoShare")
+  #else
+    private var menu: some View {
+      Menu {
+        copyLinkButton
+        if let url = actions.shareURL {
+          ShareLink(item: url) {
+            Label("More…", systemImage: "square.and.arrow.up")
+          }
+        }
+      } label: {
+        icon
+      }
+    }
+  #endif
+
+  private var copyLinkButton: some View {
+    Button(action: actions.onCopyLink) {
+      Label("Copy Link", systemImage: "link")
+    }
+    .disabled(actions.shareURL == nil)
+  }
+
+  private var icon: some View {
+    Image(systemName: "square.and.arrow.up")
+      .appFont(AppTextRole.title3.weight(.semibold))
+      .foregroundStyle(Color.primary)
+      .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+      .contentShape(Rectangle())
   }
 }
 

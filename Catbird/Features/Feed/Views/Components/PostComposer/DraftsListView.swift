@@ -104,7 +104,7 @@ struct OutboxItemPresentation: Equatable, Sendable {
   }
 }
 
-private struct DraftsListContent: View {
+private struct DraftsListContent: SettingsFormContent {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.catbirdTheme) private var theme
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?

@@ -361,7 +361,7 @@ struct ComposerAccessoryBar: View {
           id: "tighten",
           title: "Tighten to fit",
           systemImage: "arrow.down.right.and.arrow.up.left",
-          tint: .lavender,
+          hue: .slate,
           action: onTightenDraft
         )
       )
@@ -372,7 +372,7 @@ struct ComposerAccessoryBar: View {
           id: "split",
           title: "Split into thread",
           systemImage: "text.line.first.and.arrowtriangle.forward",
-          tint: .twilight,
+          hue: .thistle,
           action: onSplitIntoThread
         )
       )
@@ -383,7 +383,7 @@ struct ComposerAccessoryBar: View {
           id: "summarize-link",
           title: "Summarize attached link",
           systemImage: "doc.text.magnifyingglass",
-          tint: .aurora,
+          hue: .pond,
           action: onSummarizeLink
         )
       )
@@ -397,7 +397,7 @@ struct ComposerAccessoryBar: View {
         id: "threadgate",
         title: interactionSettingsLabel,
         systemImage: "bubble.left.and.bubble.right",
-        tint: .twilight,
+        hue: .goldenrod,
         detail: threadgateValue,
         action: actions.onThreadgate
       )
@@ -406,16 +406,17 @@ struct ComposerAccessoryBar: View {
       id: "language",
       title: "Language",
       systemImage: "globe",
-      tint: .aurora,
+      hue: .pond,
       detail: languageValue,
       action: actions.onLanguage
     )
-    let hashtags = KeyboardMenuEntry(id: "hashtags", title: "Hashtags", systemImage: "number", tint: .catbird, action: actions.onTags)
+    let hashtags = KeyboardMenuEntry(
+      id: "hashtags", title: "Hashtags", systemImage: "number", hue: .sky, action: actions.onTags)
     let labels = KeyboardMenuEntry(
       id: "labels",
       title: "Content Label",
       systemImage: "exclamationmark.triangle",
-      tint: .sunrise,
+      hue: .laurel,
       action: actions.onLabels
     )
 
@@ -431,12 +432,12 @@ struct ComposerAccessoryBar: View {
     }
 
     var attachments: [KeyboardMenuEntry] = [
-      KeyboardMenuEntry(id: "link", title: "Link", systemImage: "link", tint: .aurora, action: actions.onLink),
+      KeyboardMenuEntry(id: "link", title: "Link", systemImage: "link", hue: .pond, action: actions.onLink),
       KeyboardMenuEntry(
         id: "audio",
         title: "Audio",
         systemImage: "mic",
-        tint: .sunrise,
+        hue: .rosehip,
         detail: audioDisabledReason,
         isDisabled: isAudioDisabled,
         action: actions.onAudio
@@ -448,7 +449,7 @@ struct ComposerAccessoryBar: View {
           id: "poll",
           title: "Poll draft",
           systemImage: "chart.bar",
-          tint: .twilight,
+          hue: .laurel,
           detail: String(localized: "Save on this device"),
           action: onPoll
         )
@@ -460,7 +461,7 @@ struct ComposerAccessoryBar: View {
           id: "gif",
           title: "GIF",
           systemImage: "play.rectangle",
-          tint: .lavender,
+          hue: .goldenrod,
           detail: gifDisabledReason,
           isDisabled: isGifDisabled,
           action: actions.onGif
@@ -472,7 +473,7 @@ struct ComposerAccessoryBar: View {
         id: "video",
         title: "Video",
         systemImage: "video",
-        tint: .twilight,
+        hue: .mulberry,
         detail: videoDisabledReason,
         isDisabled: isVideoDisabled,
         action: actions.onVideo
@@ -485,7 +486,7 @@ struct ComposerAccessoryBar: View {
           id: "camera",
           title: "Camera",
           systemImage: "camera",
-          tint: .dusk,
+          hue: .sky,
           detail: cameraRowDetail,
           isDisabled: mode == nil,
           action: { if let mode { onCamera(mode) } }
@@ -497,7 +498,7 @@ struct ComposerAccessoryBar: View {
         id: "photos",
         title: "Photos",
         systemImage: "photo",
-        tint: .catbird,
+        hue: .mulberry,
         detail: photosDisabledReason,
         isDisabled: arePhotosDisabled || photosDisabledReason != nil,
         action: actions.onPhotos

@@ -49,17 +49,21 @@ enum TrendingSymbolCache {
     let weight: UIImage.SymbolWeight
     let scale: UIImage.SymbolScale
     let textStyle: UIFont.TextStyle?
-    let tint: TrendingTopicCategoryStyle.Tint?
+      let tint: CatbirdHue?
     let isTemplate: Bool
   }
 
   private static var images: [Key: UIImage] = [:]
 
-  /// `TrendingTopicCategoryMark`: hierarchical rendering in the category tint.
-  static func categoryMark(_ name: String, pointSize: CGFloat, tint: TrendingTopicCategoryStyle.Tint) -> UIImage? {
-    image(Key(name: name, pointSize: pointSize, font: nil, weight: .semibold, scale: .default, textStyle: nil, tint: tint, isTemplate: false)) {
+    /// `CatbirdKindMark`: the category symbol in its hue's ink.
+    static func categoryMark(_ name: String, pointSize: CGFloat, hue: CatbirdHue) -> UIImage? {
+      image(
+        Key(
+          name: name, pointSize: pointSize, font: nil, weight: .semibold, scale: .default, textStyle: nil, tint: hue,
+          isTemplate: false)
+      ) {
       UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
-        .applying(UIImage.SymbolConfiguration(hierarchicalColor: tint.uiColor))
+          .applying(UIImage.SymbolConfiguration(paletteColors: [hue.uiInk]))
     }
   }
 
@@ -78,11 +82,11 @@ enum TrendingSymbolCache {
   }
 
   /// Every symbol the cell shows, resolved ahead of its first appearance.
-  static func prepare(typography t: TrendingInterstitialTypography, categories: [(String, TrendingTopicCategoryStyle.Tint)]) {
-    for (name, tint) in categories {
-      _ = categoryMark(name, pointSize: t.markIconPointSize, tint: tint)
+    static func prepare(typography: TrendingInterstitialTypography, categories: [(String, CatbirdHue)]) {
+      for (name, hue) in categories {
+        _ = categoryMark(name, pointSize: typography.markIconPointSize, hue: hue)
     }
-    _ = symbol("ellipsis", font: t.optionsGlyph)
+      _ = symbol("ellipsis", font: typography.optionsGlyph)
     _ = symbol("play.rectangle", textStyle: .title2)
     _ = symbol("eye.slash.fill", textStyle: .title2)
     _ = symbol("play.fill", textStyle: .caption1, weight: .semibold)

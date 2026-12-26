@@ -7,7 +7,6 @@ struct ProfileSectionView: View {
     let tab: ProfileTab
   @Binding var path: CatbirdNavigationPath
     @Environment(AppState.self) private var appState
-    @Environment(\.catbirdTheme) private var catbirdTheme
     @State private var isInitialLoading = true
     @State private var hasLoaded = false
     @State private var loadError: Error?
@@ -208,14 +207,16 @@ struct ProfileSectionView: View {
         .frame(maxWidth: .infinity, minHeight: 100)
         .padding()
     } else if viewModel.lists.isEmpty {
-      VStack(spacing: Space.lg) {
-        emptyContentView(
-          "No Lists",
-          viewModel.isCurrentUser
-            ? LocalizedStringResource("You haven’t created any lists yet.", comment: "Empty state message on the user's own Lists profile section.")
-            : LocalizedStringResource("This user hasn’t created any lists yet.", comment: "Empty state message on another user's Lists profile section.")
-        )
-
+      emptyContentView(
+        "No Lists",
+        viewModel.isCurrentUser
+          ? LocalizedStringResource(
+            "You haven’t created any lists yet.",
+            comment: "Empty state message on the user's own Lists profile section.")
+          : LocalizedStringResource(
+            "This user hasn’t created any lists yet.",
+            comment: "Empty state message on another user's Lists profile section.")
+      ) {
         if viewModel.isCurrentUser {
           Button {
             showingCreateList = true
@@ -230,22 +231,10 @@ struct ProfileSectionView: View {
         Button {
           showingCreateList = true
         } label: {
-          HStack(spacing: Space.sm) {
-            Image(systemName: "plus.circle.fill")
-              .foregroundStyle(catbirdTheme.accentChrome)
-            Text("Create List")
-              .appFont(AppTextRole.subheadline.weight(.semibold))
-              .foregroundStyle(catbirdTheme.accentText)
-            Spacer()
-          }
-          .padding(.horizontal, Space.screenMargin)
-          .padding(.vertical, Space.sm)
-          .frame(minHeight: ControlHeight.minHitTarget)
-          .contentShape(Rectangle())
+          SectionCreateRow("Create List")
         }
         .buttonStyle(.plain)
-
-        CatbirdHairline(extent: .fullWidth)
+        .modifier(SectionRowLayout(isFirst: true))
       }
 
       ForEach(viewModel.lists, id: \.uri) { list in
@@ -255,7 +244,7 @@ struct ProfileSectionView: View {
           ListRow(list: list)
         }
         .buttonStyle(.plain)
-        .padding(.vertical, Space.xs)
+        .padding(.vertical, Space.sm)
         .modifier(SectionRowLayout(isFirst: !viewModel.isCurrentUser && list.uri == viewModel.lists.first?.uri))
       }
 
@@ -282,22 +271,21 @@ struct ProfileSectionView: View {
         .frame(maxWidth: .infinity, minHeight: 100)
         .padding()
     } else if viewModel.starterPacks.isEmpty {
-      VStack(spacing: 16) {
-        emptyContentView(
-          "No Starter Packs",
-          viewModel.isCurrentUser
-            ? LocalizedStringResource("You haven’t created any starter packs yet.", comment: "Empty state message on the user's own Starter Packs profile section.")
-            : LocalizedStringResource("This user hasn’t created any starter packs yet.", comment: "Empty state message on another user's Starter Packs profile section.")
-        )
-        
+      emptyContentView(
+        "No Starter Packs",
+        viewModel.isCurrentUser
+          ? LocalizedStringResource(
+            "You haven’t created any starter packs yet.",
+            comment: "Empty state message on the user's own Starter Packs profile section.")
+          : LocalizedStringResource(
+            "This user hasn’t created any starter packs yet.",
+            comment: "Empty state message on another user's Starter Packs profile section.")
+      ) {
         if viewModel.isCurrentUser {
           Button {
             showingCreateStarterPack = true
           } label: {
-            HStack(spacing: 8) {
-              Image(systemName: "plus")
-              Text("Create Starter Pack")
-            }
+            Label("Create Starter Pack", systemImage: "plus")
           }
           .buttonStyle(.catbird(.primary, size: .md))
         }
@@ -307,21 +295,10 @@ struct ProfileSectionView: View {
         Button {
           showingCreateStarterPack = true
         } label: {
-          HStack {
-            Image(systemName: "plus.circle.fill")
-              .foregroundColor(.accentColor)
-            Text("Create Starter Pack")
-              .appFont(AppTextRole.subheadline)
-              .fontWeight(.semibold)
-              .foregroundColor(.accentColor)
-            Spacer()
-          }
-          .padding(.horizontal)
-          .padding(.vertical, 8)
+          SectionCreateRow("Create Starter Pack")
         }
         .buttonStyle(.plain)
-        
-        Divider()
+        .modifier(SectionRowLayout(isFirst: true))
       }
       
       ForEach(viewModel.starterPacks, id: \.uri) { pack in
@@ -330,6 +307,7 @@ struct ProfileSectionView: View {
         } label: {
           StarterPackRowView(pack: pack)
         }
+        .buttonStyle(.plain)
         // The row pads its own sides, so it takes no list inset of its own.
         .modifier(SectionRowLayout(
           isFirst: !viewModel.isCurrentUser && pack.uri == viewModel.starterPacks.first?.uri,
@@ -393,28 +371,15 @@ struct ProfileSectionView: View {
     }
   }
 
-  @ViewBuilder
-  private func emptyContentView(_ title: LocalizedStringResource, _ message: LocalizedStringResource) -> some View {
-    VStack(spacing: 16) {
-      Spacer()
-
-      Image(systemName: tab.systemImage)
-        .appFont(size: 48)
-        .foregroundColor(.secondary)
-
-      Text(title)
-        .appFont(AppTextRole.title3)
-        .fontWeight(.semibold)
-
-      Text(message)
-        .foregroundColor(.secondary)
-        .multilineTextAlignment(.center)
-        .padding(.horizontal)
-
-      Spacer()
-    }
-    .frame(maxWidth: .infinity, minHeight: 300)
-    .listRowSeparator(.hidden)
+  /// A section with nothing in it yet. Failures go to the error screen instead.
+  private func emptyContentView<Actions: View>(
+    _ title: LocalizedStringResource,
+    _ message: LocalizedStringResource,
+    @ViewBuilder actions: () -> Actions = { EmptyView() }
+  ) -> some View {
+    CatbirdEmptyState(title, message: message, actions: actions)
+      .listRowInsets(EdgeInsets())
+      .listRowSeparator(.hidden)
   }
 }
 
@@ -433,6 +398,32 @@ private func sectionLoadFailureTitle(for tab: ProfileTab) -> LocalizedStringReso
     default:
         return LocalizedStringResource("Couldn’t Load Section", comment: "Error title when loading a profile section fails.")
     }
+}
+
+// MARK: - Create Row
+
+/// Starts a new list or starter pack. Its tile takes the place of the artwork in the rows below,
+/// so every title in the section starts at the same edge.
+private struct SectionCreateRow: View {
+  @Environment(\.catbirdTheme) private var theme
+  private let title: LocalizedStringKey
+
+  init(_ title: LocalizedStringKey) {
+    self.title = title
+  }
+
+  var body: some View {
+    HStack(spacing: Space.md) {
+      CatbirdSymbolTile(glyph: .symbol("plus"))
+        .frame(width: AvatarSize.lg, height: AvatarSize.lg)
+      Text(title)
+        .appFont(AppTextRole.headline)
+        .foregroundStyle(theme.accentText)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.vertical, Space.md)
+    .contentShape(Rectangle())
+  }
 }
 
 // MARK: - Row Layout

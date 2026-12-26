@@ -33,8 +33,8 @@ struct NotificationSettingsView: View {
       if let saveFailure {
         Section {
           NotificationSaveFailureNotice(failure: saveFailure) { self.saveFailure = nil }
+            .catbirdNoticeRow()
         }
-        .listRowBackground(Color.clear)
       }
       NotificationPreferencesStatusSection(manager: manager, accountDID: appState.userDID)
       notificationFiltersSection
@@ -339,8 +339,8 @@ private struct NotificationPreferenceEditorView: SettingsFormContent {
       if let saveFailure {
         Section {
           NotificationSaveFailureNotice(failure: saveFailure) { self.saveFailure = nil }
+            .catbirdNoticeRow()
         }
-        .listRowBackground(Color.clear)
       }
       NotificationPreferencesStatusSection(manager: manager, accountDID: accountDID)
       Section {

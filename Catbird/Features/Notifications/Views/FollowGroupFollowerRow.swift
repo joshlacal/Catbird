@@ -20,8 +20,8 @@ struct FollowGroupFollowerRow: View {
   @State private var localIsFollowing: Bool?
   @State private var isUpdatingFollow = false
 
-  /// Lines the avatar up under the group's avatar stack (card leading inset + icon column).
-  static let defaultLeadingIndent = Space.x5l + Space.sm
+  /// Lines the avatar up under the first face of the group.
+  static let defaultLeadingIndent = NotificationRowMetrics.textLeading
   private static let avatarSize = AvatarSize.md
 
   private var contentMaxWidth: CGFloat {

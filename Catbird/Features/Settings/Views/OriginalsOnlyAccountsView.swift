@@ -20,15 +20,6 @@ struct OriginalsOnlyAccountsView: View {
   var body: some View {
     Form {
       Section {
-        VStack(alignment: .leading, spacing: Space.sm) {
-          Label("Hidden Reposts", systemImage: "arrow.2.squarepath")
-            .appFont(AppTextRole.headline.weight(.semibold))
-          Text("Accounts listed here still show their own posts in your feeds, but their reposts are hidden.")
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
-        }
-        .padding(.vertical, Space.xs)
-
         Button {
           isShowingAddAccountSheet = true
         } label: {
@@ -36,17 +27,23 @@ struct OriginalsOnlyAccountsView: View {
             .appFont(AppTextRole.body)
         }
         .accessibilityIdentifier("settings.originalsOnly.addAccount")
+      } footer: {
+        if !sortedDIDs.isEmpty {
+          Text("Accounts listed here still show their own posts in your feeds, but their reposts are hidden.")
+        }
       }
 
-      Section {
-        if sortedDIDs.isEmpty {
+      if sortedDIDs.isEmpty {
+        Section {
           ContentUnavailableView(
             "No Hidden Reposts",
             systemImage: "arrow.2.squarepath",
             description: Text("Add an account above or hide reposts from any profile menu to keep their reposts out of your feeds.")
           )
-          .padding(.vertical, Space.lg)
-        } else {
+          .listRowBackground(Color.clear)
+        }
+      } else {
+        Section {
           if isLoading && profilesByDID.isEmpty {
             HStack {
               Spacer()
@@ -61,12 +58,11 @@ struct OriginalsOnlyAccountsView: View {
             accountRow(for: did)
           }
           .onDelete(perform: removeOffsets)
+        } header: {
+          Text(
+            "Accounts (\(sortedDIDs.count))", comment: "Section header showing count of accounts with reposts hidden.")
         }
-      } header: {
-        Text("Accounts (\(sortedDIDs.count))", comment: "Section header showing count of accounts with reposts hidden.")
-      }
 
-      if !sortedDIDs.isEmpty {
         Section {
           Button(role: .destructive) {
             confirmingClearAll = true
@@ -84,15 +80,6 @@ struct OriginalsOnlyAccountsView: View {
     #if os(iOS)
     .toolbarTitleDisplayMode(.inline)
     #endif
-    .toolbar {
-      ToolbarItem(placement: .primaryAction) {
-        Button {
-          isShowingAddAccountSheet = true
-        } label: {
-          Label("Add Account", systemImage: "plus")
-        }
-      }
-    }
     .sheet(isPresented: $isShowingAddAccountSheet) {
       AddOriginalsOnlyAccountSheet { addedDID in
         Task { await hydrateProfiles(for: [addedDID]) }
@@ -212,6 +199,7 @@ private struct AddOriginalsOnlyAccountSheet: SettingsFormContent {
         if let searchError {
           Section {
             CatbirdNotice(tone: .warning, message: Text(searchError))
+              .catbirdNoticeRow()
           }
         }
 

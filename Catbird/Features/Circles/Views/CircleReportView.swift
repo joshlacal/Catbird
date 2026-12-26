@@ -9,9 +9,10 @@ import PetrelCatbird
 /// the post's URI and CID, the Circle, and a reason category. No post text,
 /// media, keys or free text.
 struct CircleReportView: View {
-  let post: AppBskyFeedDefs.PostView
+  private let subjectURI: ATProtocolURI
+  private let subjectCID: CIDString?
+  private let isStory: Bool
   let circle: CircleSummary
-  var service: CircleService?
 
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
@@ -21,14 +22,35 @@ struct CircleReportView: View {
   @State private var errorMessage: String?
   @State private var isSubmitted: Bool = false
 
+  init(post: AppBskyFeedDefs.PostView, circle: CircleSummary) {
+    subjectURI = post.uri
+    subjectCID = post.cid
+    isStory = false
+    self.circle = circle
+  }
+
+  init(story: CircleStory) {
+    subjectURI = story.uri
+    subjectCID = story.cid
+    isStory = true
+    circle = story.circle
+  }
+
+  private var heading: Text {
+    isStory
+      ? Text(
+        "Report a story in Circle \"\(circle.name)\".",
+        comment: "Heading at the top of the Circle story report sheet — %1$@ is the Circle name.")
+      : Text(
+        "Report a post in Circle \"\(circle.name)\".",
+        comment: "Heading at the top of the Circle post report sheet — %1$@ is the Circle name.")
+  }
+
   var body: some View {
     NavigationStack {
       Form {
         Section {
-          Text(
-            "Report a post in Circle \"\(circle.name)\".",
-            comment: "Heading at the top of the Circle post report sheet — %1$@ is the Circle name."
-          )
+          heading
             .appFont(AppTextRole.subheadline)
           Label(CatbirdModeration.whatIsShared, systemImage: "lock")
             .appFont(AppTextRole.subheadline)
@@ -55,7 +77,7 @@ struct CircleReportView: View {
       }
       .scrollContentBackground(.hidden)
       .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
-      .navigationTitle("Report Circle Post")
+      .navigationTitle(isStory ? Text("Report Story") : Text("Report Circle Post"))
       #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)
       #endif
@@ -92,6 +114,12 @@ struct CircleReportView: View {
     }
   }
 
+  private var notSent: String {
+    String(
+      localized: "Couldn’t send the report. Please try again.",
+      comment: "Error message when submitting a Circle report fails")
+  }
+
   private func submitReport() {
     guard let serviceDID = CatbirdModeration.serviceDID else {
       errorMessage = CatbirdModeration.notConfigured
@@ -104,10 +132,14 @@ struct CircleReportView: View {
       )
       return
     }
+    guard let subjectCID else {
+      errorMessage = notSent
+      return
+    }
     isSubmitting = true
     errorMessage = nil
 
-    let subject = CatbirdModeration.circlePostSubject(uri: post.uri, cid: post.cid)
+    let subject = CatbirdModeration.circlePostSubject(uri: subjectURI, cid: subjectCID)
     let reasonType = CatbirdModeration.reasonType(for: selectedReason)
     let reason = CatbirdModeration.circleReason(space: circle.uri.uriString())
 
@@ -124,10 +156,7 @@ struct CircleReportView: View {
           if sent {
             self.isSubmitted = true
           } else {
-            self.errorMessage = String(
-              localized: "Couldn’t send the report. Please try again.",
-              comment: "Error message when submitting a Circle report fails"
-            )
+            self.errorMessage = notSent
           }
         }
       } catch {

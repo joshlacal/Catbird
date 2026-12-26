@@ -7,6 +7,8 @@ import SwiftUI
 /// first-class search returning compact instant-add rows, and a bridge to Scene Explorer.
 struct FeedDiscoveryStorefrontView: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.catbirdTheme) private var theme
   @Bindable var storefront: FeedStorefrontViewModel
   @Bindable var searchModel: FeedDiscoveryViewModel
 
@@ -47,7 +49,7 @@ struct FeedDiscoveryStorefrontView: View {
 
   private var storefrontBody: some View {
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: 24) {
+      LazyVStack(alignment: .leading, spacing: Space.xxl) {
         if let error = appState.feedLibraryActions.refreshError {
           ErrorStateView(
             message: error,
@@ -56,7 +58,7 @@ struct FeedDiscoveryStorefrontView: View {
               Task { await appState.feedLibraryActions.refresh() }
             }
           )
-          .padding(.horizontal, 16)
+          .padding(.horizontal, Space.screenMargin)
         }
 
         categoryFilterStrip
@@ -67,8 +69,8 @@ struct FeedDiscoveryStorefrontView: View {
           allShelvesContent
         }
       }
-      .padding(.top, 8)
-      .padding(.bottom, 84)
+      .padding(.top, Space.sm)
+      .padding(.bottom, Space.x6l + Space.xl)
     }
     .scrollDismissesKeyboard(.interactively)
     .refreshable { storefront.refresh() }
@@ -76,20 +78,22 @@ struct FeedDiscoveryStorefrontView: View {
 
   private var categoryFilterStrip: some View {
     ScrollView(.horizontal) {
-      HStack(spacing: 8) {
+      HStack(spacing: Space.sm) {
         categoryPill(
           title: String(localized: "All", comment: "Category filter chip showing all feed categories"),
           symbol: "sparkles",
           isSelected: storefront.selectedCategory == nil
         ) {
-          withAnimation(.snappy(duration: 0.2)) { storefront.selectedCategory = nil }
+          Motion.withAnimation(.instant, reduceMotion: reduceMotion) { storefront.selectedCategory = nil }
         }
         .accessibilityIdentifier("feed.storefront.category.all")
 
         ForEach(FeedDiscoveryCategory.allCases) { category in
           let selected = storefront.selectedCategory == category
-          categoryPill(title: category.shortTitle, symbol: category.symbolName, isSelected: selected) {
-            withAnimation(.snappy(duration: 0.2)) {
+          categoryPill(
+            title: category.shortTitle, symbol: category.symbolName, hue: category.hue, isSelected: selected
+          ) {
+            Motion.withAnimation(.instant, reduceMotion: reduceMotion) {
               storefront.selectedCategory = selected ? nil : category
             }
             if !selected { storefront.loadCategoryIfNeeded(category) }
@@ -97,7 +101,7 @@ struct FeedDiscoveryStorefrontView: View {
           .accessibilityIdentifier("feed.storefront.category.\(category.id)")
         }
       }
-      .padding(.horizontal, 16)
+      .padding(.horizontal, Space.screenMargin)
     }
     .scrollIndicators(.hidden)
   }
@@ -105,10 +109,12 @@ struct FeedDiscoveryStorefrontView: View {
   private func categoryPill(
     title: String,
     symbol: String,
+    hue: CatbirdHue? = nil,
     isSelected: Bool,
     action: @escaping () -> Void
   ) -> some View {
-    CatbirdChip(title: Text(verbatim: title), systemImage: symbol, isSelected: isSelected, action: action)
+    CatbirdChip(
+      title: Text(verbatim: title), systemImage: symbol, hue: hue, isSelected: isSelected, action: action)
   }
 
   @ViewBuilder
@@ -116,14 +122,14 @@ struct FeedDiscoveryStorefrontView: View {
     if storefront.isInitialLoading && storefront.popularFeeds.isEmpty {
       ProgressView("Loading feeds…")
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 64)
+        .padding(.vertical, Space.x6l)
     } else if let error = storefront.initialError, storefront.popularFeeds.isEmpty {
       ErrorStateView(message: error, style: .compact, retryAction: { storefront.refresh() })
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Space.screenMargin)
     } else {
       if let error = storefront.refreshError {
         ErrorStateView(message: error, style: .compact, retryAction: { storefront.refresh() })
-          .padding(.horizontal, 16)
+          .padding(.horizontal, Space.screenMargin)
       }
 
       popularShelf
@@ -131,14 +137,14 @@ struct FeedDiscoveryStorefrontView: View {
       catbirdShelf
       categoryShelves
       sceneExplorerCalloutCard
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Space.screenMargin)
     }
   }
 
   @ViewBuilder
   private var popularShelf: some View {
     if !storefront.popularFeeds.isEmpty {
-      VStack(alignment: .leading, spacing: 10) {
+      VStack(alignment: .leading, spacing: Space.sm) {
         FeedShelfHeader(
           title: String(localized: "Popular on Bluesky", comment: "Feed discovery shelf title for popular community feeds"),
           subtitle: String(localized: "Top community feeds right now", comment: "Feed discovery shelf subtitle for popular community feeds"),
@@ -159,7 +165,7 @@ struct FeedDiscoveryStorefrontView: View {
   @ViewBuilder
   private var followLikedShelf: some View {
     if !storefront.followLikedFeeds.isEmpty {
-      VStack(alignment: .leading, spacing: 10) {
+      VStack(alignment: .leading, spacing: Space.sm) {
         FeedShelfHeader(
           title: storefront.followLikedShelfTitle,
           subtitle: storefront.followLikedShelfSubtitle,
@@ -176,14 +182,14 @@ struct FeedDiscoveryStorefrontView: View {
       }
       .accessibilityIdentifier("feed.storefront.shelf.followLiked")
     } else if storefront.isLoadingFollowLiked {
-      VStack(alignment: .leading, spacing: 10) {
+      VStack(alignment: .leading, spacing: Space.sm) {
         FeedShelfHeader(
           title: String(localized: "Liked by People You Follow", comment: "Feed discovery shelf title showing feeds liked by followed accounts"),
           subtitle: String(localized: "Checking feeds across your network…", comment: "Loading subtitle while checking feeds liked by followed accounts")
         )
         ProgressView()
           .controlSize(.small)
-          .padding(.horizontal, 16)
+          .padding(.horizontal, Space.screenMargin)
       }
     }
   }
@@ -191,7 +197,7 @@ struct FeedDiscoveryStorefrontView: View {
   @ViewBuilder
   private var catbirdShelf: some View {
     if !storefront.catbirdFeeds.isEmpty {
-      VStack(alignment: .leading, spacing: 10) {
+      VStack(alignment: .leading, spacing: Space.sm) {
         FeedShelfHeader(
           title: String(localized: "Made by Catbird", comment: "Feed discovery shelf title for official Catbird feeds"),
           subtitle: String(localized: "First-party feeds tuned for discovery", comment: "Feed discovery shelf subtitle for official Catbird feeds")
@@ -214,7 +220,7 @@ extension FeedDiscoveryStorefrontView {
     ForEach(storefront.populatedCategories) { category in
       let categoryFeeds = storefront.feeds(for: category)
       if !categoryFeeds.isEmpty {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Space.sm) {
           FeedShelfHeader(
             title: category.title,
             onSeeAll: {
@@ -237,7 +243,7 @@ extension FeedDiscoveryStorefrontView {
 
   private func selectedCategorySection(_ category: FeedDiscoveryCategory) -> some View {
     let feeds = storefront.feeds(for: category)
-    return VStack(alignment: .leading, spacing: 12) {
+    return VStack(alignment: .leading, spacing: Space.md) {
       FeedShelfHeader(
         title: category.title,
         subtitle: String(localized: "Tap any feed for live posts and posting pace", comment: "Category feed shelf subtitle")
@@ -245,14 +251,12 @@ extension FeedDiscoveryStorefrontView {
       if feeds.isEmpty && storefront.isLoading(category: category) {
         ProgressView("Loading \(category.title)…")
           .frame(maxWidth: .infinity)
-          .padding(.vertical, 48)
+          .padding(.vertical, Space.x5l)
       } else if feeds.isEmpty {
-        ContentUnavailableView(
-          "No \(category.title) feeds yet",
-          systemImage: category.symbolName,
-          description: Text("Try searching directly or pick another category.")
+        CatbirdEmptyState(
+          "No \(category.title) feeds yet", message: "Try searching directly or pick another category."
         )
-        .padding(.vertical, 24)
+        .padding(.vertical, Space.xxl)
       } else {
         LazyVStack(alignment: .leading, spacing: 0) {
           ForEach(Array(feeds.enumerated()), id: \.element.id) { index, feed in
@@ -261,18 +265,18 @@ extension FeedDiscoveryStorefrontView {
               onSelect: { onSelectFeed(feed) },
               onOpen: { onOpenFeed(feed) }
             )
-            .padding(.horizontal, 16)
-            if index < feeds.count - 1 { Divider().padding(.leading, 74) }
+            .padding(.horizontal, Space.screenMargin)
+            if index < feeds.count - 1 { rowSeparator }
           }
         }
         if storefront.isLoading(category: category) {
-          ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
+          ProgressView().frame(maxWidth: .infinity).padding(.vertical, Space.md)
         } else if storefront.categoryCursors[category] != nil {
           Button("Load More \(category.shortTitle) Feeds") {
             storefront.loadCategoryIfNeeded(category, loadMore: true)
           }
           .buttonStyle(.catbird(.tonal, fullWidth: true))
-          .padding(.horizontal, 16)
+          .padding(.horizontal, Space.screenMargin)
         }
       }
     }
@@ -280,29 +284,26 @@ extension FeedDiscoveryStorefrontView {
 
   private var sceneExplorerCalloutCard: some View {
     Button(action: onOpenSceneExplorer) {
-      HStack(spacing: 14) {
-        Image(systemName: "sparkles")
-          .font(.title2.weight(.semibold))
-          .foregroundStyle(Color.accentColor)
-          .frame(width: 46, height: 46)
-          .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        VStack(alignment: .leading, spacing: 3) {
+      HStack(spacing: Space.md) {
+        CatbirdSymbolTile(glyph: .symbol("sparkles"))
+          .frame(width: AvatarSize.lg, height: AvatarSize.lg)
+        VStack(alignment: .leading, spacing: Space.hairline) {
           Text("Explore Scenes with Catbird Intelligence")
-            .appFont(AppTextRole.subheadline)
-            .fontWeight(.semibold)
-            .foregroundStyle(.primary)
+            .appFont(AppTextRole.subheadline.weight(.semibold))
+            .foregroundStyle(theme.text(.primary))
           Text("Map 1,000+ live communities, duel your taste, and build a balanced lineup.")
             .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.leading)
+            .foregroundStyle(theme.text(.secondary))
         }
-        Spacer(minLength: 4)
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         Image(systemName: "chevron.forward")
-          .font(.footnote.weight(.semibold))
-          .foregroundStyle(.tertiary)
+          .appFont(AppTextRole.caption.weight(.semibold))
+          .foregroundStyle(theme.text(.tertiary))
+          .accessibilityHidden(true)
       }
       .padding(Space.md)
-      .catbirdCard(.panel)
+      .catbirdCard(.embed)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -311,16 +312,20 @@ extension FeedDiscoveryStorefrontView {
 }
 
 extension FeedDiscoveryStorefrontView {
+  private var rowSeparator: some View {
+    CatbirdHairline(extent: .leadingInset(Space.screenMargin + FeedStorefrontRow.textLeading))
+  }
+
   fileprivate var searchResultsBody: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 0) {
         if searchModel.isInitialLoading {
           ProgressView("Searching feeds…")
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 64)
+            .padding(.vertical, Space.x6l)
         } else if let error = searchModel.initialError, searchModel.items.isEmpty {
           ErrorStateView(message: error, style: .compact, retryAction: { searchModel.retry() })
-            .padding(16)
+            .padding(Space.lg)
         } else if searchModel.items.isEmpty {
           ContentUnavailableView {
             Label("No matching feeds", systemImage: "magnifyingglass")
@@ -330,17 +335,17 @@ extension FeedDiscoveryStorefrontView {
             Button("Back to Storefront") { searchModel.query = "" }
               .buttonStyle(.catbird(.tonal))
           }
-          .padding(.vertical, 48)
+          .padding(.vertical, Space.x5l)
         } else {
           if searchModel.isRefreshing {
             ProgressView("Updating results…")
               .controlSize(.small)
               .frame(maxWidth: .infinity)
-              .padding(.vertical, 8)
+              .padding(.vertical, Space.sm)
           }
           if let error = searchModel.refreshError {
             ErrorStateView(message: error, style: .compact, retryAction: { searchModel.retry() })
-              .padding(16)
+              .padding(Space.lg)
           }
           ForEach(Array(searchModel.items.enumerated()), id: \.element.id) { index, feed in
             FeedStorefrontRow(
@@ -348,10 +353,10 @@ extension FeedDiscoveryStorefrontView {
               onSelect: { onSelectFeed(feed) },
               onOpen: { onOpenFeed(feed) }
             )
-            .padding(.horizontal, 16)
-            if index < searchModel.items.count - 1 { Divider().padding(.leading, 74) }
+            .padding(.horizontal, Space.screenMargin)
+            if index < searchModel.items.count - 1 { rowSeparator }
           }
-          searchPagingFooter.padding(16)
+          searchPagingFooter.padding(Space.lg)
         }
       }
     }

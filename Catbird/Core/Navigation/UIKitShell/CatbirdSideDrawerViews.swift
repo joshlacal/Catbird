@@ -10,6 +10,7 @@
     var selectedFeed: FetchType
     var currentFeedName: String
     var isDrawerOpen: Bool = false
+    var isSearchingFeeds = false
     var drawerViewportSize: CGSize = .zero
 
     init(selectedFeed: FetchType, currentFeedName: String) {
@@ -39,7 +40,8 @@
             bridge.currentFeedName = $0
             onFeedSelected(bridge.selectedFeed, $0)
           }),
-        isDrawerOpen: Binding(get: { bridge.isDrawerOpen }, set: { onSetOpen($0) })
+        isDrawerOpen: Binding(get: { bridge.isDrawerOpen }, set: { onSetOpen($0) }),
+        isSearchBarVisible: $bridge.isSearchingFeeds
       )
       .id(appState.userDID)
       .environment(\.inSideDrawer, true)
@@ -53,6 +55,16 @@
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
       guard self.shouldAcceptTouches() else { return false }
       return super.point(inside: point, with: event)
+    }
+  }
+
+  extension CatbirdSideDrawerController {
+    /// A button in the drawer's bottom bar.
+    func makeShortcutItem(_ title: LocalizedStringResource, image: String, action: Selector) -> UIBarButtonItem {
+      let title = String(localized: title)
+      let item = UIBarButtonItem(title: title, image: UIImage(systemName: image), target: self, action: action)
+      item.accessibilityLabel = title
+      return item
     }
   }
 #endif

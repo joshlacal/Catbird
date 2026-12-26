@@ -19,11 +19,26 @@ struct CircleFeedItemRow: View {
   let appState: AppState
 
   var body: some View {
-    if let row = PostView.circleRow(item: item, opened: opened, path: $path, appState: appState) {
+    if let row = PostView.circleRow(
+      item: item, opened: opened, path: $path, appState: appState, isSelectable: false
+    ) {
       row
+        .catbirdAccessibleContainerAction(CatbirdAccessibilityCopy.openPost) {
+          openThread()
+        }
     } else {
       CircleEncryptedStatusRow(state: Self.statusState(item: item, opened: opened), ownerHandle: ownerHandle)
     }
+  }
+
+  /// The post with its replies. A row whose post has no address opens nothing.
+  static func threadDestination(for item: BlueCatbirdCircleDefs.FeedItem) -> NavigationDestination? {
+    item.post.postURI.map { .circlePost($0, item.circle) }
+  }
+
+  private func openThread() {
+    guard let destination = Self.threadDestination(for: item) else { return }
+    path.append(destination)
   }
 
   /// The placeholder for a row that is not a renderable post.

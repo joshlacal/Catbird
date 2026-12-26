@@ -17,8 +17,8 @@ struct KeyboardMenuEntry: Identifiable {
   let id: String
   let title: LocalizedStringResource
   let systemImage: String
-  /// Brand palette that colours the row's icon. `nil` is the neutral ink-on-paper icon.
-  var tint: AccentColorOption?
+  /// Says what kind of thing the row adds or sets. `nil` is the neutral ink-on-paper icon.
+  var hue: CatbirdHue?
   var detail: String?
   var isDisabled = false
   let action: () -> Void
@@ -229,7 +229,7 @@ private struct KeyboardMenuRow: View {
       HStack(spacing: Space.md) {
         KeyboardMenuIcon(
           systemImage: entry.systemImage,
-          tint: entry.tint,
+            hue: entry.hue,
           style: iconStyle,
           isDisabled: entry.isDisabled
         )
@@ -259,12 +259,11 @@ private struct KeyboardMenuRow: View {
   }
 }
 
-/// A row's icon, drawn in one of the brand accent palettes resolved for the active
-/// appearance, so the colour holds in Light, Dim and True Black. Outlined, it is a
-/// coloured glyph inside a ring; filled, a glyph on a disc of that colour.
+  /// A row's icon in the hue of its kind, resolved for the active appearance. Outlined, it is a
+  /// coloured glyph inside a ring; filled, a white glyph on a disc of that colour.
 private struct KeyboardMenuIcon: View {
   let systemImage: String
-  let tint: AccentColorOption?
+    let hue: CatbirdHue?
   let style: KeyboardMenuIconStyle
   let isDisabled: Bool
 
@@ -283,37 +282,20 @@ private struct KeyboardMenuIcon: View {
       }
       .overlay {
         if style == .outlined {
-          Circle().strokeBorder(accent, lineWidth: Space.hairline)
+            Circle().strokeBorder(glyph, lineWidth: Space.hairline)
         }
       }
   }
 
-  private var palette: CatbirdThemeColors? {
-    guard let tint, !isDisabled else { return nil }
-    return CatbirdThemeColors(
-      colorScheme: theme.colorScheme,
-      darkThemeMode: theme.darkThemeMode,
-      accentOption: tint,
-      isHighContrast: theme.isHighContrast
-    )
-  }
-
-  private var accent: Color {
-    if isDisabled { return theme.text(.disabled) }
-    return palette?.accentChrome ?? theme.text(.primary)
-  }
-
   private var disc: Color {
-    isDisabled ? theme.surface(.grouped) : accent
+      if isDisabled { return theme.surface(.grouped) }
+      return hue.map { theme.hue($0).fill } ?? theme.text(.primary)
   }
 
   private var glyph: Color {
-    switch style {
-    case .outlined: return accent
-    case .filled:
       if isDisabled { return theme.text(.disabled) }
-      return palette?.onAccent ?? theme.surface(.canvas)
-    }
+      guard style == .filled else { return hue.map { theme.hue($0).ink } ?? theme.text(.primary) }
+      return hue == nil ? theme.surface(.canvas) : CatbirdHue.onFill
   }
 }
 #endif

@@ -140,14 +140,6 @@ struct CircleSpaceUpdate {
     blob.lastRewrapAt = CircleKeyStore.formatDate(date)
   }
 
-  mutating func setJoinedAtVersion(did: String, version: UInt64) {
-    if version == 0 {
-      blob.members.removeValue(forKey: did)
-    } else {
-      blob.members[did] = version
-    }
-  }
-
   mutating func setPendingRewrap(did: String, reason: String) {
     blob.pending[did] = reason
   }
@@ -158,10 +150,6 @@ struct CircleSpaceUpdate {
 
   mutating func clearMigrationPlan() {
     blob.migration = nil
-  }
-
-  mutating func clearAlphaRekey() {
-    blob.alphaRekeyAfterVersion = nil
   }
 }
 
@@ -192,9 +180,9 @@ private final class CircleKeyWipeGenerations: @unchecked Sendable {
 /// `at:space/...` form; alpha-form accounts are moved, or merged, on first read), accessible
 /// after first unlock on this device only, never synced. The item holds a JSON
 /// blob `{ "versions": { "<n>": { key, createdAt, reason, senderEpochHead?,
-/// recordCID? } }, "pending": { "<did>": "<reason>" }, "lastRewrapAt"?, "members": { "<did>": joinedAtVersion },
-/// "migration"?: { eligible: [did], step } }`. The pending list is roster-sensitive,
-/// so it lives in the same encrypted item, never in a cache database.
+/// recordCID? } }, "pending": { "<did>": "<reason>" }, "lastRewrapAt"?,
+/// "announced"?: [did], "migration"?: { eligible: [did], step } }`. These lists are roster-sensitive,
+/// so they live in the same encrypted item, never in a cache database.
 ///
 /// Decoded per-Space blobs are cached in memory for the active session, updated
 /// write-through only after Keychain persistence succeeds, and evicted on
@@ -303,27 +291,17 @@ actor CircleKeyStore {
     try load(spaceURI).lastRewrapAt.flatMap(Self.parseDate)
   }
 
-  // MARK: Per-member history policy
+  // MARK: Unapproved accounts
 
-  /// The first key version `did` may receive (§7 per member): the rotated
-  /// version for a history-hidden add, 0 (every version) otherwise. 0 removes
-  /// the entry; members without an entry count as 0.
-  func setJoinedAtVersion(spaceURI: String, did: String, version: UInt64) async throws {
-    try mutate(spaceURI) { blob in
-      if version == 0 {
-        blob.members.removeValue(forKey: did)
-      } else {
-        blob.members[did] = version
-      }
+  /// Records `dids` (accounts the server lists that the owner did not add) as
+  /// announced and returns those that were not before. An account that left the
+  /// list is forgotten, so it is announced again if it comes back.
+  func announceUnapproved(spaceURI: String, dids: [String]) async throws -> [String] {
+    let announced = try load(spaceURI).announced ?? []
+    if Set(announced) != Set(dids) {
+      try mutate(spaceURI) { $0.announced = dids.isEmpty ? nil : dids.sorted() }
     }
-  }
-
-  func joinedAtVersion(spaceURI: String, did: String) async throws -> UInt64 {
-    try load(spaceURI).members[did] ?? 0
-  }
-
-  func joinedAtVersions(spaceURI: String) async throws -> [String: UInt64] {
-    try load(spaceURI).members
+    return dids.filter { !announced.contains($0) }
   }
 
   // MARK: Pending re-wraps
@@ -355,22 +333,6 @@ actor CircleKeyStore {
 
   func clearMigrationPlan(spaceURI: String) async throws {
     try mutate(spaceURI) { $0.migration = nil }
-  }
-
-  // MARK: Alpha rekey
-
-  /// The newest key version an item saved during the Spaces alpha held, set
-  /// when that item was moved to the current account form. Those versions
-  /// were wrapped under the old `at://{did}/space/...` form, so no device
-  /// opens their records under `at:space/...`; the owner writes one fresh
-  /// version past this one (`CircleKeyManager.rekeyAlphaCircleIfNeeded`).
-  /// Nil when nothing is owed.
-  func alphaRekeyAfterVersion(spaceURI: String) async throws -> UInt64? {
-    try load(spaceURI).alphaRekeyAfterVersion
-  }
-
-  func clearAlphaRekey(spaceURI: String) async throws {
-    try mutate(spaceURI) { $0.alphaRekeyAfterVersion = nil }
   }
 
   // MARK: Cache & Wipe
@@ -463,7 +425,7 @@ actor CircleKeyStore {
       }
       if let legacyData = try keychain.read(service: Self.keychainService, account: legacyAccount) {
         let decoder = JSONDecoder()
-        let legacyBlob = (try? decoder.decode(Blob.self, from: legacyData))?.markedForAlphaRekey()
+        let legacyBlob = try? decoder.decode(Blob.self, from: legacyData)
         var data = try legacyBlob.map { try JSONEncoder().encode($0) } ?? legacyData
         if let currentData = try keychain.read(service: Self.keychainService, account: account(current)) {
           guard let currentBlob = try? decoder.decode(Blob.self, from: currentData), let legacyBlob
@@ -522,10 +484,8 @@ extension CircleKeyStore {
     var versions: [String: Version] = [:]
     var pending: [String: String] = [:]
     var lastRewrapAt: String?
-    var members: [String: UInt64] = [:]
     var migration: Migration?
-    /// See `alphaRekeyAfterVersion(spaceURI:)`.
-    var alphaRekeyAfterVersion: UInt64?
+    var announced: [String]?
 
     init() {}
 
@@ -534,38 +494,25 @@ extension CircleKeyStore {
       versions = try container.decodeIfPresent([String: Version].self, forKey: .versions) ?? [:]
       pending = try container.decodeIfPresent([String: String].self, forKey: .pending) ?? [:]
       lastRewrapAt = try container.decodeIfPresent(String.self, forKey: .lastRewrapAt)
-      members = try container.decodeIfPresent([String: UInt64].self, forKey: .members) ?? [:]
       migration = try container.decodeIfPresent(Migration.self, forKey: .migration)
-      alphaRekeyAfterVersion = try container.decodeIfPresent(UInt64.self, forKey: .alphaRekeyAfterVersion)
-    }
-
-    /// This alpha item, marked as owing a rekey past its newest version.
-    func markedForAlphaRekey() -> Blob {
-      var marked = self
-      if let newest = versions.keys.compactMap(UInt64.init).max() {
-        marked.alphaRekeyAfterVersion = max(alphaRekeyAfterVersion ?? 0, newest)
-      }
-      return marked
+      announced = try container.decodeIfPresent([String].self, forKey: .announced)
     }
 
     /// This item with what only `legacy` holds (alpha-account move): every
-    /// key version and pending re-wrap, and per member the later history
-    /// boundary. Where both hold an entry, this item's wins.
+    /// key version and pending re-wrap. Where both hold an entry, this item's wins.
     func merging(legacy: Blob) -> Blob {
       var merged = self
       merged.versions.merge(legacy.versions) { current, _ in current }
       merged.pending.merge(legacy.pending) { current, _ in current }
-      merged.members.merge(legacy.members) { max($0, $1) }
       merged.lastRewrapAt = lastRewrapAt ?? legacy.lastRewrapAt
       merged.migration = migration ?? legacy.migration
-      let owed = [alphaRekeyAfterVersion, legacy.alphaRekeyAfterVersion].compactMap { $0 }
-      merged.alphaRekeyAfterVersion = owed.max()
+      merged.announced = announced ?? legacy.announced
       return merged
     }
 
     var isEmpty: Bool {
-      versions.isEmpty && pending.isEmpty && members.isEmpty && lastRewrapAt == nil
-        && migration == nil && alphaRekeyAfterVersion == nil
+      versions.isEmpty && pending.isEmpty && lastRewrapAt == nil
+        && migration == nil && announced == nil
     }
   }
 }

@@ -82,9 +82,15 @@ extension View {
   }
 }
 
+extension EnvironmentValues {
+  /// Whether a notice is a row of a list, which cuts its corners rounder than an outline would be.
+  @Entry var isCatbirdNoticeRow = false
+}
+
 private struct CatbirdCardModifier: ViewModifier {
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.isCatbirdNoticeRow) private var isNoticeRow
   let style: CatbirdCardStyle
   let radius: Radius
 
@@ -121,10 +127,12 @@ private struct CatbirdCardModifier: ViewModifier {
         .background(tint.opacity(increased ? 0.2 : 0.12))
         .clipShape(shape)
         .overlay {
-          shape.strokeBorder(
-            tint.opacity(increased ? 0.55 : 0.3),
-            lineWidth: increased ? 1.5 : 1
-          )
+          if !isNoticeRow {
+            shape.strokeBorder(
+              tint.opacity(increased ? 0.55 : 0.3),
+              lineWidth: increased ? 1.5 : 1
+            )
+          }
         }
     }
   }

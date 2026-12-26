@@ -3,10 +3,10 @@ import Foundation
 import OSLog
 import Observation
 
-/// Shared `@MainActor` loader for MLS encrypted share targets in post share sheets.
+/// Shared `@MainActor` loader for MLS encrypted share targets in the post share sheet.
 ///
 /// Reuses `MLSClientCoordinator.cachedOrFetchMembers(for:)` and `MLSProfileEnricher`
-/// so share sheets render immediately from local caches and progressively update
+/// so the share sheet renders immediately from local caches and progressively update
 /// participant profiles in a cancellable background task.
 @MainActor
 @Observable
@@ -18,6 +18,8 @@ final class MLSShareConversationLoader {
     var didsNeedingRefresh: @MainActor @Sendable ([String]) async -> [String]
     var ensureProfiles: @MainActor @Sendable ([String], String) async -> [String: MLSProfileEnricher.ProfileData]
     var makeDeletedForMe: @MainActor @Sendable (String) -> MLSDeletedForMe
+    /// Chats still waiting on a request, in either direction. Nothing can be sent there yet.
+    var pendingRequestConversationIDs: @MainActor @Sendable () async throws -> Set<String> = { [] }
   }
 
   private struct LoadContext {
@@ -33,6 +35,8 @@ final class MLSShareConversationLoader {
   private(set) var conversations: [MLSConversationModel] = []
   private(set) var participants: [String: [MLSParticipantViewModel]] = [:]
   private(set) var isLoading: Bool
+  /// The last load failed, as opposed to finding no chats.
+  private(set) var didFail = false
   private(set) var enrichmentTask: Task<Void, Never>?
 
   private var loadGeneration: UInt64 = 0
@@ -48,42 +52,25 @@ final class MLSShareConversationLoader {
     enrichmentTask = nil
   }
 
-  /// Loads MLS conversations and participant profiles using live `AppState` services.
+  /// Loads from a session that is already open. It never opens one.
   func load(
     appState: AppState,
+    coordinator: MLSClientCoordinator,
     isValidOrigin: @escaping @MainActor @Sendable () -> Bool
   ) async {
-    let context = LoadContext(
-      generation: beginLoad(),
+    await load(
       expectedUserDID: appState.userDID,
       currentUserDID: { appState.userDID },
-      isValidOrigin: isValidOrigin
+      isValidOrigin: isValidOrigin,
+      dependencies: Self.liveDependencies(
+        appState: appState,
+        coordinator: coordinator,
+        isValidOrigin: isValidOrigin
+      )
     )
-    guard isValid(context) else { return }
-
-    isLoading = true
-
-    guard appState.isMLSRuntimeAllowed,
-      let coordinator = await appState.getOrOpenMLSCoordinator()
-    else {
-      if isValid(context) {
-        conversations = []
-        participants = [:]
-        isLoading = false
-      }
-      return
-    }
-    guard isValid(context) else { return }
-
-    let dependencies = Self.liveDependencies(
-      appState: appState,
-      coordinator: coordinator,
-      isValidOrigin: isValidOrigin
-    )
-    await performLoad(context: context, dependencies: dependencies)
   }
 
-  /// Loads MLS conversations using injected dependencies (used directly by unit tests).
+  /// Loads MLS conversations using injected dependencies.
   func load(
     expectedUserDID: String,
     currentUserDID: @escaping @MainActor @Sendable () -> String,
@@ -99,6 +86,7 @@ final class MLSShareConversationLoader {
     guard isValid(context) else { return }
 
     isLoading = true
+    didFail = false
     await performLoad(context: context, dependencies: dependencies)
   }
 
@@ -126,15 +114,14 @@ final class MLSShareConversationLoader {
     }
 
     do {
-      let rows = try await dependencies.listConversations(Self.conversationLimit)
+      let rows = try await Self.acceptedRows(dependencies)
       guard isValid(context) else { return }
 
-      let deletedForMe = dependencies.makeDeletedForMe(context.expectedUserDID)
       guard
         let filtered = filterCanonicalRows(
           rows,
           userDID: context.expectedUserDID,
-          deletedForMe: deletedForMe
+          deletedForMe: dependencies.makeDeletedForMe(context.expectedUserDID)
         )
       else {
         conversations = []
@@ -175,7 +162,17 @@ final class MLSShareConversationLoader {
       logger.error("Failed to load MLS conversations for sharing: \(error.localizedDescription)")
       conversations = []
       participants = [:]
+      didFail = true
     }
+  }
+
+  /// Leaves out chats still waiting on a request, which can't receive a post yet. When the requests
+  /// can't be read the load fails, because any chat could then be one of them.
+  private static func acceptedRows(_ dependencies: Dependencies) async throws -> [MLSConversationRow] {
+    // In this order, a request that arrives in between is still seen as one.
+    let listed = try await dependencies.listConversations(conversationLimit)
+    let pending = try await dependencies.pendingRequestConversationIDs()
+    return listed.filter { !pending.contains($0.conversationId) }
   }
 
   private func startBackgroundEnrichment(
@@ -280,8 +277,23 @@ extension MLSShareConversationLoader {
       makeDeletedForMe: { userDID in
         let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
         return MLSDeletedForMe(accountDID: userDID, defaults: defaults)
-      }
+      },
+      pendingRequestConversationIDs: { try await pendingRequestIDs(coordinator) }
     )
+  }
+
+  /// The chats that are still waiting on a request, or whose request was turned down.
+  static func pendingRequestIDs(_ coordinator: MLSClientCoordinator) async throws -> Set<String> {
+    let requests = try await coordinator.listRequests()
+    return Set(requests.filter { blocksSending($0.consent) }.flatMap { [$0.requestId, $0.conversationId] })
+  }
+
+  /// Whether a message request in this state keeps messages from being sent.
+  static func blocksSending(_ consent: String) -> Bool {
+    switch consent.replacingOccurrences(of: "_", with: "").lowercased() {
+    case "pending", "incomingpending", "outgoingpending", "declined", "closed": true
+    default: false
+    }
   }
 
   private static func collectUniqueDIDs(from membersByConvoID: [String: [String]]) -> [String] {

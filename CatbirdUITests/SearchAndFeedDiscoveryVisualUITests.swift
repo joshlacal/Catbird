@@ -118,28 +118,25 @@ final class SearchAndFeedDiscoveryVisualUITests: XCTestCase {
     XCTAssertTrue(forYouRow.waitForExistence(timeout: 5))
     forYouRow.tap()
 
-    XCTAssertTrue(app.staticTexts["LIKES"].waitForExistence(timeout: 5), "Product page displays Likes stat")
-    XCTAssertTrue(app.staticTexts["VELOCITY"].waitForExistence(timeout: 5), "Product page displays Velocity stat")
-    XCTAssertTrue(app.staticTexts["CREATOR"].waitForExistence(timeout: 5), "Product page displays Creator stat")
+    let facts = app.descendants(matching: .any)
+    XCTAssertTrue(facts["feed.product.stat.likes"].waitForExistence(timeout: 5), "Product page displays likes")
+    XCTAssertTrue(facts["feed.product.stat.pace"].waitForExistence(timeout: 5), "Product page displays posting pace")
+    XCTAssertTrue(
+      app.buttons["feed.product.creatorLink"].waitForExistence(timeout: 5), "Product page names its creator")
     let firstPost = app.staticTexts["last pic in the van! gg"].firstMatch
     XCTAssertTrue(firstPost.waitForExistence(timeout: 10), "Live post preview cards load on Product Page")
-    XCTAssertTrue(app.buttons["feed.discovery.open"].firstMatch.exists)
-    let about = app.staticTexts["About This Feed"].firstMatch
-    XCTAssertTrue(about.exists)
-    XCTAssertLessThan(about.frame.maxY, app.frame.maxY, "A taller offscreen card does not push the description out of view")
+    let open = app.buttons["feed.discovery.open"].firstMatch
+    XCTAssertTrue(open.exists)
+    let description = app.staticTexts["A personalized algorithmic feed based on your likes."].firstMatch
+    XCTAssertTrue(description.exists, "The page says what the feed is for")
+    XCTAssertLessThan(description.frame.maxY, open.frame.minY, "The description comes before the actions and the posts")
     capture("feeds-03-product-page")
 
-    let sheetOrigin = app.coordinate(withNormalizedOffset: .zero)
-    let cardY = firstPost.frame.midY - app.frame.minY
-    let swipeStart = sheetOrigin.withOffset(CGVector(dx: app.frame.width * 0.85, dy: cardY))
-    let swipeEnd = sheetOrigin.withOffset(CGVector(dx: app.frame.width * 0.10, dy: cardY))
-    swipeStart.press(forDuration: 0.05, thenDragTo: swipeEnd)
     let portrait = app.descendants(matching: .any).matching(
       NSPredicate(format: "label == %@", "Portrait feed preview illustration")
     ).firstMatch
-    XCTAssertTrue(portrait.waitForExistence(timeout: 5), "The feed image keeps its alt text in the carousel")
+    XCTAssertTrue(portrait.waitForExistence(timeout: 5), "The picture keeps its description in the preview")
     XCTAssertGreaterThan(portrait.frame.height, portrait.frame.width, "The preview preserves the portrait aspect ratio")
-    capture("feeds-03-product-page-portrait")
 
     // Return to storefront and test category chip filtering.
     app.navigationBars.buttons.firstMatch.tap()

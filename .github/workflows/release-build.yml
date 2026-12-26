@@ -39,7 +39,7 @@ jobs:
   release-build:
     name: Release Build (${{ matrix.label }})
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -96,6 +96,7 @@ jobs:
             -xcconfig ReleaseDeadStrip.xcconfig \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -disableAutomaticPackageResolution -skipPackageUpdates \
+            -jobs 3 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -106,7 +107,17 @@ jobs:
           import re, sys
           from pathlib import Path
 
-          text = Path(sys.argv[1]).read_text(encoding="utf-8")
+          # xcodebuild first echoes the raw -xcconfig values, still unexpanded.
+          # Only the app target's own section holds the values the build uses.
+          output = Path(sys.argv[1]).read_text(encoding="utf-8")
+          section = re.search(
+              r"^Build settings for action build and target Catbird:$(.*?)(?=^Build settings |\Z)",
+              output,
+              re.MULTILINE | re.DOTALL,
+          )
+          if not section:
+              raise SystemExit("No build settings found for target Catbird")
+          text = section.group(1)
           expected = {
               "DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym",
               "SWIFT_COMPILATION_MODE": "wholemodule",
@@ -132,6 +143,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -disableAutomaticPackageResolution -skipPackageUpdates \
+            -jobs 3 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \

@@ -12,6 +12,7 @@ struct LabelSelectorView: View {
   @Binding var selectedLabels: Set<ComAtprotoLabelDefs.LabelValue>
   var lockedLabels: Set<String> = []
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.catbirdTheme) private var theme
 
   /// The self-labels an author can put on a post. All of them are offered whatever the
   /// author's own adult-content setting: they warn other viewers about the post's media.
@@ -43,17 +44,19 @@ struct LabelSelectorView: View {
 
   var body: some View {
     NavigationStack {
-      List {
+      SettingsList {
         Section {
           ForEach(Self.selfLabelOptions, id: \.self) { label in
             Button(action: { toggleLabel(label) }) {
               HStack {
                 Text(displayName(for: label))
-                  .foregroundStyle(.primary)
+                  .foregroundStyle(theme.text(lockedLabels.contains(label.rawValue) ? .disabled : .primary))
                 Spacer()
                 if selectedLabels.contains(label) {
                   Image(systemName: "checkmark")
-                    .foregroundStyle(Color.accentColor)
+                    .catbirdSymbol(.compact, weight: .semibold)
+                    .foregroundStyle(theme.accentChrome)
+                    .accessibilityHidden(true)
                 }
               }
             }
@@ -72,6 +75,7 @@ struct LabelSelectorView: View {
         }
       }
     }
+    .catbirdSheetChrome(usesGroupedBackground: true)
   }
 
   private func toggleLabel(_ label: ComAtprotoLabelDefs.LabelValue) {

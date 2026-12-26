@@ -95,7 +95,7 @@ private enum SealFixtures {
 /// Records every seal call and returns a structurally faithful envelope: the
 /// cleartext header fields the FFI would build, and a "ciphertext" that is a
 /// digest of the payload (so the plaintext can never leak through it).
-actor SealRecordingCrypto: CircleCrypto {
+actor SealRecordingCrypto: ListlessCircleCrypto {
   struct SealCall: Sendable {
     let circleID: String
     let keyVersion: UInt64
@@ -116,13 +116,6 @@ actor SealRecordingCrypto: CircleCrypto {
   func setSealError(_ value: (any Error)?) { sealError = value }
 
   func generateCircleKey() async throws -> Data { Data(repeating: 1, count: 32) }
-
-  func wrapCircleKey(
-    circleID: String, keyVersion: UInt64, spaceURI: String, reason: String,
-    memberDIDs: [String], circleKey: Data, createdAt: Date
-  ) async throws -> CircleKeyWrapOutcome {
-    throw CircleError.invalidResponse
-  }
 
   func openCircleKey(recordJSON: String, spaceURI: String, ownerDID: String) async throws -> OpenedCircleKey? {
     try ScriptedKeyOpen.open(recordJSON: recordJSON, openable: openable)
@@ -176,6 +169,7 @@ actor SealRecordingTransport: CircleTransport {
   var keyEntries: [BlueCatbirdCircleGetKeys.KeyEntry] = []
   var serverLatest: Int?
   private(set) var plaintextPublishes = 0
+  private(set) var deletedPlaintext: [ATProtocolURI] = []
   private(set) var encryptedWrites: [EncryptedWrite] = []
 
   func setKeyEntries(_ value: [BlueCatbirdCircleGetKeys.KeyEntry], serverLatest: Int? = nil) {
@@ -262,7 +256,7 @@ actor SealRecordingTransport: CircleTransport {
   }
   func activateCircle(space: SpaceRef) async throws -> CircleSummary { SealFixtures.circle() }
   func like(post: AppBskyFeedDefs.PostView, circle: CircleSummary) async throws -> ATProtocolURI { throw CircleError.invalidResponse }
-  func deletePost(uri: ATProtocolURI, circle: CircleSummary) async throws {}
+  func deletePost(uri: ATProtocolURI, circle: CircleSummary) async throws { deletedPlaintext.append(uri) }
   func deleteLike(uri: ATProtocolURI, circle: CircleSummary) async throws {}
   func createSpace(skey: String, circleId: String, name: String, memberDIDs: [DID]) async throws -> CircleSummary { SealFixtures.circle() }
   func deleteSpace(space: SpaceRef) async throws {}
@@ -364,6 +358,24 @@ struct CirclePostSealerTests {
     #expect(!result.repostedAfterKeyRefresh)
     #expect(await h.transport.encryptedWrites.count == 1)
     #expect(await h.transport.deletedEncrypted.isEmpty)
+  }
+
+  @Test("Deleting a post names the collection it was written to, whichever form its address has")
+  func deleteUsesThePostsOwnCollection() async throws {
+    let harness = SealHarness()
+    let canonical = try SealFixtures.canonicalURI(rkey: "3l7postaaaaa")
+    let spaceForm = try ATProtocolURI(
+      uriString: "\(SealFixtures.spaceURI.uriString())/did:plc:alice/blue.catbird.circle.post/3l7postbbbbb")
+    let plain = try ATProtocolURI(
+      uriString: "\(SealFixtures.plainSpaceURI.uriString())/did:plc:alice/app.bsky.feed.post/3l7postccccc")
+
+    try await harness.service.deletePost(uri: canonical, circle: SealFixtures.circle())
+    try await harness.service.deletePost(uri: spaceForm, circle: SealFixtures.circle())
+    try await harness.service.deletePost(uri: plain, circle: SealFixtures.circle())
+
+    #expect(
+      await harness.transport.deletedEncrypted == [canonical, try SealFixtures.canonicalURI(rkey: "3l7postbbbbb")])
+    #expect(await harness.transport.deletedPlaintext == [plain])
   }
 
   @Test("I7: the repost is bounded to one retry")

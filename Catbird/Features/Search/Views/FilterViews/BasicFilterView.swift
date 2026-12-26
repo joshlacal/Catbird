@@ -90,16 +90,6 @@ public enum ContentType: String, CaseIterable, Codable, Sendable {
     case .starterPacks: return "rectangle.stack.badge.person.crop"
     }
   }
-
-  public var emptyIcon: String {
-    switch self {
-    case .top: return "text.bubble.slash"
-    case .latest: return "text.bubble.slash"
-    case .people: return "person.slash"
-    case .feeds: return "rectangle.slash"
-    case .starterPacks: return "rectangle.stack.badge.person.crop"
-    }
-  }
 }
 
 /// UI sort modes for post search results.

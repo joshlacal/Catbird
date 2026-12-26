@@ -64,11 +64,11 @@ struct FeedLibraryButtonLabel: View {
     .lineLimit(1)
     .foregroundStyle(theme.accentText)
     .padding(.horizontal, size.buttonSize.horizontalPadding)
-    .frame(minHeight: size.buttonSize.height)
+    .frame(minWidth: ControlHeight.minHitTarget, minHeight: size.buttonSize.height)
     .background(
       Capsule(style: .continuous).fill(theme.accentChrome.opacity(tonalOpacity))
     )
-    .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+    .frame(minHeight: ControlHeight.minHitTarget)
     .contentShape(Rectangle())
   }
 }

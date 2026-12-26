@@ -23,6 +23,7 @@ struct CatbirdDraftMessageSchemaIntent {
     comment: "Messages App Schema intent title for drafting an encrypted Catbird chat message."
   )
   static var supportedModes: IntentModes { .foreground }
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(title: "Destination")
   var destination: CatbirdMessagesDestination?
@@ -467,6 +468,24 @@ struct CatbirdEditSentMessageSchemaIntent {
         )
       )
     }
+      // Everyone in the chat sees the edit, so a misheard message or text must not go out unasked.
+      try await requestConfirmation(
+        actionName: .custom(
+          acceptLabel: LocalizedStringResource(
+            "Edit", comment: "Button that confirms editing a sent Catbird chat message."),
+          acceptAlternatives: [],
+          denyLabel: LocalizedStringResource(
+            "Cancel", comment: "Button that cancels editing or unsending a sent Catbird chat message."),
+          denyAlternatives: []
+        ),
+        dialog: IntentDialog(
+          LocalizedStringResource(
+            "Change your message in \(message.conversation.displayName) to “\(editedText)”?",
+            comment:
+              "Confirmation prompt before editing a sent encrypted chat message; first placeholder is the conversation name, second is the new message text."
+          )
+        )
+      )
     _ = try await coordinator.sendMessage(conversationId: conversationID, text: payloadJSON)
     return .result(
       dialog: IntentDialog(
@@ -497,6 +516,25 @@ struct CatbirdUnsendMessageSchemaIntent {
       message.conversation.id,
       coordinator: coordinator
     )
+      // Unsending removes the message for everyone and cannot be undone.
+      try await requestConfirmation(
+        actionName: .custom(
+          acceptLabel: LocalizedStringResource(
+            "Unsend", comment: "Button that confirms unsending a Catbird chat message."),
+          acceptAlternatives: [],
+          denyLabel: LocalizedStringResource(
+            "Cancel", comment: "Button that cancels editing or unsending a sent Catbird chat message."),
+          denyAlternatives: [],
+          destructive: true
+        ),
+        dialog: IntentDialog(
+          LocalizedStringResource(
+            "Unsend your message in \(message.conversation.displayName)?",
+            comment:
+              "Confirmation prompt before unsending an encrypted chat message; the placeholder is the conversation name."
+          )
+        )
+      )
     _ = try await coordinator.unsendMessage(
       conversationId: conversationID,
       messageId: message.id

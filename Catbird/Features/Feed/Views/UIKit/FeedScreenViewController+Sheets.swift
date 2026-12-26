@@ -30,7 +30,7 @@
     }
 
     func presentQuickFilterSheet() {
-      self.presentHostedSheet(QuickFilterSheet())
+      self.presentHostedSheet(QuickFilterSheet(), opensAtHalfHeight: true)
     }
 
     func presentFeedInfoSheet() {
@@ -108,6 +108,7 @@
 
     private func presentHostedSheet<Content: View>(
       _ rootView: Content,
+      opensAtHalfHeight: Bool = false,
       onDismissed: (@MainActor () -> Void)? = nil
     ) {
       let presenter = self.topMostSheetPresenter()
@@ -121,6 +122,10 @@
       let container = CatbirdModalContainerController(child: hosting) { [weak self] in
         self?.activeSheetController = nil
         onDismissed?()
+      }
+      if opensAtHalfHeight, let sheet = container.sheetPresentationController {
+        sheet.detents = [.medium(), .large()]
+        sheet.prefersGrabberVisible = true
       }
       container.presentationController?.delegate = self
       self.activeSheetController = container

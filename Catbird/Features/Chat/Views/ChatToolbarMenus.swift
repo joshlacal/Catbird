@@ -105,7 +105,7 @@ struct ConversationToolbarMenu: View {
           Button {
             showingStartEncryptedGroup = true
           } label: {
-            Label("Start Encrypted Group", systemImage: "person.3.fill")
+            Label("Start Encrypted Group", systemImage: "person.2.fill")
           }
         }
 
@@ -245,7 +245,6 @@ struct ConversationContextMenu: ViewModifier {
 /// Button to show message requests with badge for unread count
 struct MessageRequestsButton: View {
   @Environment(AppState.self) private var appState
-  @Environment(\.catbirdTheme) private var theme
   @State private var isShowingRequests = false
   @State private var pendingCatbirdCount = 0
   @State private var countGeneration = UUID()
@@ -268,13 +267,7 @@ struct MessageRequestsButton: View {
         
         if requestsCount > 0 {
           // Badge for total requests count
-          Text(requestsCount, format: .number)
-            .appFont(AppTextRole.caption2.weight(.bold))
-            .foregroundStyle(theme.onAccent)
-            .padding(.horizontal, Space.xs)
-            .padding(.vertical, Space.hairline)
-            .background(unreadRequestsCount > 0 ? theme.semantic(.danger) : theme.accentChrome)
-            .catbirdClipCapsule()
+          CatbirdNewCount(count: requestsCount, isNew: unreadRequestsCount > 0)
             .offset(x: 12, y: -8)
         }
       }
@@ -355,15 +348,7 @@ struct MessageRequestsInboxRow: View {
           isShowingRequests = true
         } label: {
           HStack(spacing: Space.md) {
-            ZStack {
-              Circle()
-                .fill((hasUnreadEmphasis ? theme.semantic(.danger) : theme.accentChrome).opacity(0.14))
-                .frame(width: AvatarSize.md, height: AvatarSize.md)
-              Image(systemName: "tray.full.fill")
-                .catbirdSymbol(.row, weight: .semibold)
-                .foregroundStyle(hasUnreadEmphasis ? theme.semantic(.danger) : theme.accentChrome)
-            }
-            .accessibilityHidden(true)
+            CatbirdKindMark(systemImage: "tray.full.fill", hue: .slate)
 
             VStack(alignment: .leading, spacing: Space.hairline) {
               Text("Message Requests (\(requestsCount))", comment: "Pinned row at top of Messages inbox showing total pending requests")
@@ -381,10 +366,7 @@ struct MessageRequestsInboxRow: View {
 
             Spacer(minLength: Space.sm)
 
-            CatbirdBadge(
-              "\(requestsCount)",
-              tone: hasUnreadEmphasis ? .danger : .accent
-            )
+            CatbirdNewCount(count: requestsCount, isNew: hasUnreadEmphasis)
 
             Image(systemName: "chevron.right")
               .catbirdSymbol(.inline, weight: .semibold)

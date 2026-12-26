@@ -183,7 +183,6 @@ struct CircleKeyStoreCacheTests {
       batch.setRecordCID(keyVersion: 2, cid: "bafy-test-cid")
       batch.setSenderEpochHead(keyVersion: 2, head: head)
       batch.setPendingRewrap(did: "did:plc:bob", reason: "offline")
-      batch.setJoinedAtVersion(did: "did:plc:carol", version: 2)
     }
     #expect(spy.writeCount == 1)
 
@@ -193,7 +192,6 @@ struct CircleKeyStoreCacheTests {
       try await store.lookupKey(spaceURI: CacheTestFixtures.space, keyVersion: 3) == .missing(earliest: 2, latest: 2))
     #expect(try await store.recordCID(spaceURI: CacheTestFixtures.space, keyVersion: 2) == "bafy-test-cid")
     #expect(try await store.senderEpochHead(spaceURI: CacheTestFixtures.space, keyVersion: 2) == head)
-    #expect(try await store.joinedAtVersion(spaceURI: CacheTestFixtures.space, did: "did:plc:carol") == 2)
     #expect(spy.readCount == 0)
 
     let reopened = CircleKeyStore(accountDID: "did:plc:alice", keychain: backing)
@@ -322,7 +320,6 @@ struct CircleKeyStoreCacheTests {
     let spy = SpyCircleKeychain(backing)
     let store = CircleKeyStore(accountDID: "did:plc:alice", keychain: spy)
     #expect(try await store.key(spaceURI: CacheTestFixtures.space, keyVersion: 1) == legacyKey)
-    #expect(try await store.alphaRekeyAfterVersion(spaceURI: CacheTestFixtures.space) == 1)
 
     spy.resetCounts()
     #expect(try await store.key(spaceURI: CacheTestFixtures.space, keyVersion: 1) == legacyKey)
@@ -330,6 +327,5 @@ struct CircleKeyStoreCacheTests {
 
     try CircleKeyStore.wipe(accountDID: "did:plc:alice", keychain: spy)
     #expect(try await store.key(spaceURI: CacheTestFixtures.space, keyVersion: 1) == nil)
-    #expect(try await store.alphaRekeyAfterVersion(spaceURI: CacheTestFixtures.space) == nil)
   }
 }

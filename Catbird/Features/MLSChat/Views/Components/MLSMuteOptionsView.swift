@@ -65,7 +65,7 @@ struct MLSMuteOptionsView: View {
 
   var body: some View {
     NavigationStack {
-      List {
+      SettingsList {
         if isMuted {
           Section {
             Button {

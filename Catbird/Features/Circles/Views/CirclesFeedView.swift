@@ -18,7 +18,6 @@ struct CirclesFeedView: View {
 
   @Environment(AppState.self) private var appState
   @Environment(AppStateManager.self) private var appStateManager
-  @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Binding var path: CatbirdNavigationPath
   @State private var model: CircleFeedModel?
@@ -30,6 +29,9 @@ struct CirclesFeedView: View {
   @State private var errorMessage: String?
   @State private var showingCreateCircleSheet = false
   @State private var accessRecovery = CircleAccessRecoveryHelper()
+  @State private var storyRow: CircleStoryRowModel?
+  @State private var storyViewer: CircleStoryViewerRequest?
+  @State private var storyEditor: CircleStoryEditorRequest?
   @AppStorage("circles.explainerDismissed") private var explainerDismissed = false
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   private var authCoordinator: CircleAppViewAuthCoordinator { .shared }
@@ -44,6 +46,11 @@ struct CirclesFeedView: View {
 
   private var joinedCircles: [CircleSummary] {
     circles.filter { $0.owner.didString() != appState.userDID }
+  }
+
+  /// The Circles this account can post to right now.
+  private var postableCircles: [CircleSummary] {
+    model?.accessState == .active ? circles : []
   }
 
   var body: some View {
@@ -68,21 +75,21 @@ struct CirclesFeedView: View {
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .navigationTitle("Circles")
     .modifier(CirclesInlineTitleModifier())
+    .circleComposeButton(for: postableCircles)
     .toolbar {
-      if model?.accessState == .active {
-        if !circles.isEmpty {
-          ToolbarItem(placement: .primaryAction) {
-            composeToolbarButton
-          }
+      // Already while the page loads, so that the title does not flash first.
+      if (model?.accessState ?? .active) == .active {
+        ToolbarItem(placement: .principal) {
+          modePicker
         }
+      }
+      if model?.accessState == .active {
         ToolbarItem(placement: .primaryAction) {
-          Button {
+          CircleCreateControl(storyCircles: postableStoryCircles) {
             showingCreateCircleSheet = true
-          } label: {
-            Image(systemName: "plus")
+          } onNewStory: {
+            storyEditor = CircleStoryEditorRequest(circle: $0)
           }
-          .accessibilityLabel("Create Circle")
-          .accessibilityHint("Opens sheet to create a new named Circle")
         }
       }
     }
@@ -101,6 +108,11 @@ struct CirclesFeedView: View {
       let targetAccountDID = notification.userInfo?["accountDID"] as? String ?? ""
       guard targetAccountDID.isEmpty || targetAccountDID == appState.userDID else { return }
       Task { await loadCircles() }
+    }
+    .circleStoryScreens(viewer: $storyViewer, editor: $storyEditor)
+    .task(id: appState.userDID) {
+      storyRow = CircleStoryRowModel(service: appState.circleStoryService)
+      if model?.accessState == .active { await storyRow?.load() }
     }
     .task(id: appState.userDID) {
       let currentDID = appState.userDID
@@ -156,6 +168,7 @@ struct CirclesFeedView: View {
       guard newModel.accountDID == appState.userDID && !newModel.isInvalidated else { return }
       if newModel.accessState == .active {
         await loadCircles()
+        await storyRow?.load()
       }
       // Keep browser consent on the Authorize action. Merely restoring a
       // previously selected tab must not start another authorization.
@@ -164,60 +177,20 @@ struct CirclesFeedView: View {
 
   // MARK: - Active Content
 
-  @ViewBuilder
-  private func activeCirclesContent(model: CircleFeedModel) -> some View {
-    VStack(spacing: 0) {
-      Picker("Circles View", selection: $selectedMode) {
-        Text("Feed").tag(ViewMode.feed)
-        if circles.isEmpty {
-          Text("My Circles").tag(ViewMode.circles)
-        } else {
-          Text(
-            "My Circles (\(circles.count))",
-            comment: "Segment label for viewing owned and joined Circles — %1$lld is the total number of Circles."
-          )
-          .tag(ViewMode.circles)
-        }
-      }
-      .pickerStyle(.segmented)
-      .padding(.horizontal, Space.screenMargin)
-      .padding(.vertical, Space.sm)
-
-      switch selectedMode {
-      case .feed:
-        feedListView(model: model)
-      case .circles:
-        myCirclesListView(model: model)
-      }
+  private var modePicker: some View {
+    CatbirdBarPicker("Circles View", selection: $selectedMode) {
+      Text("Feed").tag(ViewMode.feed)
+      Text("My Circles", comment: "Shows the Circles this account owns or joined.").tag(ViewMode.circles)
     }
   }
 
-  // MARK: - Compose Toolbar Action
-
   @ViewBuilder
-  private var composeToolbarButton: some View {
-    if circles.count == 1, let singleCircle = circles.first {
-      Button {
-        sceneContext.presentPostComposer(destination: .circle(singleCircle))
-      } label: {
-        Image(systemName: "square.and.pencil")
-      }
-      .accessibilityLabel("New Circle Post")
-      .accessibilityHint("Composes a post for \(singleCircle.name)")
-    } else {
-      Menu {
-        ForEach(circles, id: \.uri) { circle in
-          Button {
-            sceneContext.presentPostComposer(destination: .circle(circle))
-          } label: {
-            Label(circle.name, systemImage: circle.isEncrypted ? "lock.fill" : "person.2.fill")
-          }
-        }
-      } label: {
-        Image(systemName: "square.and.pencil")
-      }
-      .accessibilityLabel("New Circle Post")
-      .accessibilityHint("Choose a Circle to compose a private post")
+  private func activeCirclesContent(model: CircleFeedModel) -> some View {
+    switch selectedMode {
+    case .feed:
+      feedListView(model: model)
+    case .circles:
+      myCirclesListView(model: model)
     }
   }
 
@@ -233,6 +206,8 @@ struct CirclesFeedView: View {
             .padding(.vertical, Space.sm)
         }
 
+        storyStrip
+
         if !circles.isEmpty {
           yourCirclesStrip
           CatbirdHairline()
@@ -246,7 +221,7 @@ struct CirclesFeedView: View {
 
         if model.items.isEmpty && !model.isLoading {
           emptyStateView(model: model)
-            .padding(.top, Space.x4l)
+            .padding(.top, Space.xs)
         } else {
           // A post variant this build cannot read has no URI; key it by position.
           ForEach(Array(model.items.enumerated()), id: \.element.post.feedRowKey) { index, item in
@@ -281,7 +256,28 @@ struct CirclesFeedView: View {
       errorMessage = nil
       async let feedLoad: Void = { _ = try? await model.load() }()
       async let listLoad: Void = loadCircles()
-      _ = await (feedLoad, listLoad)
+      async let storyLoad: Void? = storyRow?.load()
+      _ = await (feedLoad, listLoad, storyLoad)
+    }
+  }
+
+  private var postableStoryCircles: [CircleSummary] {
+    #if os(iOS)
+      storyRow?.isSupported == true ? ownedCircles.filter(\.isEncrypted) : []
+    #else
+      []
+    #endif
+  }
+
+  @ViewBuilder
+  private var storyStrip: some View {
+    if let storyRow, !storyRow.rings.isEmpty || !postableStoryCircles.isEmpty {
+      CircleStoryRow(
+        rings: storyRow.rings,
+        postable: postableStoryCircles,
+        onOpen: { storyViewer = CircleStoryViewerRequest(opening: $0, in: storyRow.rings) },
+        onNew: { storyEditor = CircleStoryEditorRequest(circle: $0) }
+      )
     }
   }
 
@@ -393,7 +389,8 @@ struct CirclesFeedView: View {
           }
         }
       }
-      .padding(Space.screenMargin)
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.vertical, Space.sm)
     }
     .refreshable {
       await loadCircles()
@@ -433,6 +430,10 @@ struct CirclesFeedView: View {
             if circle.muted == true {
               CatbirdBadge("Muted", systemImage: "speaker.slash", tone: .neutral)
             }
+          }
+
+          if isOwner, appState.circleAttention[circle.uri] != nil {
+            CatbirdBadge("Check members", systemImage: "exclamationmark.triangle.fill", tone: .warning)
           }
 
           Text(circleRowSubtitle(for: circle, isOwner: isOwner))
@@ -556,24 +557,9 @@ struct CirclesFeedView: View {
           showingCreateCircleSheet = true
         }
         .buttonStyle(.catbird(.primary, size: .md))
-      } else if circles.count == 1, let singleCircle = circles.first {
-        Button("New Post in \(singleCircle.name)") {
-          sceneContext.presentPostComposer(destination: .circle(singleCircle))
-        }
-        .buttonStyle(.catbird(.primary, size: .md))
       } else {
-        Menu {
-          ForEach(circles, id: \.uri) { circle in
-            Button {
-              sceneContext.presentPostComposer(destination: .circle(circle))
-            } label: {
-              Label(circle.name, systemImage: circle.isEncrypted ? "lock.fill" : "person.2.fill")
-            }
-          }
-        } label: {
-          Text("New Circle Post")
-        }
-        .buttonStyle(.catbird(.primary, size: .md))
+        CircleComposeControl(circles: circles) { circles.newPostTitle }
+          .buttonStyle(.catbird(.primary, size: .md))
       }
       Button("Refresh") {
         Task {
@@ -630,6 +616,7 @@ struct CirclesFeedView: View {
     case .recovered:
       errorMessage = nil
       await loadCircles()
+      await storyRow?.load()
     case .failed(let message):
       errorMessage = message
     case .cancelled, .stale:

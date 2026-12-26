@@ -275,17 +275,6 @@ final class AudioRecorderService: NSObject {
       waveformSamples.removeFirst(waveformSamples.count - maxSamples)
     }
   }
-  
-  // MARK: - Utility Methods
-  
-  func getRecordingDurationString() -> String {
-    Duration.seconds(Int(max(0, recordingDuration))).formatted(.time(pattern: .minuteSecond))
-  }
-  
-  func getRemainingTimeString() -> String {
-    let remaining = max(0, maxDuration - recordingDuration)
-    return Duration.seconds(Int(remaining)).formatted(.time(pattern: .minuteSecond))
-  }
 }
 
 // MARK: - AVAudioRecorderDelegate

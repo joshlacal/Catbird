@@ -58,6 +58,25 @@ actor CatbirdSpamLabelHydrator {
     return entry.labels
   }
 
+  /// The fresh answers for `dids`: an empty list means the service reports no labels, and a
+  /// missing entry means it gave no answer, for example because the lookup failed.
+  func cachedAnswers(for dids: [String]) -> [String: [ComAtprotoLabelDefs.Label]] {
+    var answers: [String: [ComAtprotoLabelDefs.Label]] = [:]
+    for did in Self.normalizedUniqueDIDs(dids) {
+      answers[did] = cachedLabels(for: did)
+    }
+    return answers
+  }
+
+  /// Applies `answers` to labels a view already holds. An empty answer removes the account's
+  /// labels; an account without an answer keeps what it had.
+  static func merging(
+    _ answers: [String: [ComAtprotoLabelDefs.Label]],
+    into current: [String: [ComAtprotoLabelDefs.Label]]
+  ) -> [String: [ComAtprotoLabelDefs.Label]] {
+    current.merging(answers) { _, answer in answer }.filter { !$0.value.isEmpty }
+  }
+
   /// Clears all cached entries (used in unit tests and account reset paths).
   func reset() {
     cache.removeAll()

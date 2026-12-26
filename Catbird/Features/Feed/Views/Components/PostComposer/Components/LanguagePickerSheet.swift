@@ -131,6 +131,7 @@ struct LanguagePickerSheet: View {
         }
       }
     }
+    .catbirdSheetChrome(usesGroupedBackground: true)
   }
 
   private func isSelected(_ code: String) -> Bool {

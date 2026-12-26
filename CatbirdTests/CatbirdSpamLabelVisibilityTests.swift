@@ -143,6 +143,34 @@ struct CatbirdSpamLabelVisibilityTests {
     #expect(recovered[failingDID]?.map(\.val) == ["solicitation-funnel"])
   }
 
+  @Test("A removed label clears a held warning, and a failed lookup keeps it")
+  func answersReplaceHeldLabels() async throws {
+    let clock = MutableClock(Self.referenceNow)
+    let hydrator = CatbirdSpamLabelHydrator(now: { clock.now })
+    let recorder = BatchRecorder()
+    let did = "did:plc:labeledsender"
+    let label = try makeLabel(val: "impostor-staff", uri: did)
+    await recorder.setLabels([did: [label]])
+
+    func refresh(_ held: [String: [ComAtprotoLabelDefs.Label]]) async -> [String: [ComAtprotoLabelDefs.Label]] {
+      _ = await hydrator.getSpamLabels(dids: [did]) { try await recorder.fetch($0) }
+      return CatbirdSpamLabelHydrator.merging(await hydrator.cachedAnswers(for: [did]), into: held)
+    }
+
+    let labeled = await refresh([:])
+    #expect(labeled[did]?.map(\.val) == ["impostor-staff"])
+
+    clock.advance(by: CatbirdSpamLabelHydrator.defaultPositiveTTL + 1)
+    await recorder.setShouldThrow(true)
+    let afterFailure = await refresh(labeled)
+    #expect(afterFailure[did]?.map(\.val) == ["impostor-staff"])
+
+    await recorder.setShouldThrow(false)
+    await recorder.setLabels([:])
+    let afterRemoval = await refresh(afterFailure)
+    #expect(afterRemoval.isEmpty)
+  }
+
   @Test("Decodes blue.catbird.intel.getSpamLabels wire JSON contract and merges without duplicates")
   func wireContractDecodingAndDedupMerge() throws {
     let json = """

@@ -89,6 +89,7 @@ struct GifPickerView: View {
                 searchTask?.cancel()
             }
         }
+    .catbirdSheetChrome()
     }
     
     // MARK: - Search Section
@@ -274,33 +275,34 @@ struct GifPickerView: View {
                             await searchGifs(query: suggestion)
                         }
                     }) {
-                        HStack {
-                            Image(systemName: "magnifyingglass")
-                                .foregroundColor(.secondary)
-                                .font(.system(size: 14))
-                            
-                            Text(suggestion)
-                                .appFont(AppTextRole.body)
-                                .foregroundColor(.primary)
-                            
-                            Spacer()
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .background(Color.clear)
-                    }
-                    .buttonStyle(PlainButtonStyle())
+            HStack(spacing: Space.md) {
+              Image(systemName: "magnifyingglass")
+                .catbirdSymbol(.inline)
+                .foregroundStyle(theme.text(.secondary))
+                .accessibilityHidden(true)
+
+              Text(suggestion)
+                .appFont(AppTextRole.body)
+                .foregroundStyle(theme.text(.primary))
+
+              Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.md)
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
                     
                     if suggestion != suggestions.last {
-                        Divider()
-                            .padding(.leading, 40)
+            CatbirdHairline()
+              .padding(.leading, Space.x4l)
                     }
                 }
             }
         }
-        .background(Color(platformColor: .platformSystemBackground))
     }
-    
+
     // MARK: - Search Results Section
     
     private var searchResultsSection: some View {
@@ -310,8 +312,8 @@ struct GifPickerView: View {
                     ProgressView()
                     Text("Searching GIFs…")
                         .appFont(AppTextRole.caption)
-                        .foregroundColor(.secondary)
-                        .padding(.top, 8)
+            .foregroundStyle(theme.text(.secondary))
+            .padding(.top, Space.sm)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if searchFailed {

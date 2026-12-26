@@ -2,8 +2,8 @@
 //  AppLockIntentGuard.swift
 //  Catbird
 //
-//  Verifies shared Keychain App Lock status before sensitive App Intents (such as
-//  Bluesky direct messages) access credentials or network clients.
+//  Verifies shared Keychain App Lock status before sensitive App Intents (Bluesky
+//  direct messages and encrypted chat) access credentials, storage or network clients.
 //
 
 import Foundation
@@ -20,6 +20,42 @@ enum AppLockIntentGuard {
     preferenceStore: AppLockPreferenceStore = .shared,
     isCoordinatorUnlocked: (@MainActor () -> Bool)? = nil,
     authenticate: (@MainActor () async -> Bool)? = nil
+  ) async throws {
+    try await requireUnlocked(
+      reason: String(localized: "Unlock Catbird to access direct messages"),
+      lockedError: .appLocked,
+      preferenceStore: preferenceStore,
+      isCoordinatorUnlocked: isCoordinatorUnlocked,
+      authenticate: authenticate
+    )
+  }
+
+  /// The same check before an App Intent or entity query reaches encrypted chat. Throws
+  /// `IntentError.encryptedChatLocked` unless App Lock is off, already unlocked, or unlocked now.
+  static func requireUnlockedForEncryptedChat(
+    preferenceStore: AppLockPreferenceStore = .shared,
+    isCoordinatorUnlocked: (@MainActor () -> Bool)? = nil,
+    authenticate: (@MainActor () async -> Bool)? = nil
+  ) async throws {
+    try await requireUnlocked(
+      reason: String(
+        localized: "Unlock Catbird to access encrypted chats",
+        comment:
+          "Reason shown in the device unlock prompt when Siri or Shortcuts needs encrypted chat while App Lock is on."
+      ),
+      lockedError: .encryptedChatLocked,
+      preferenceStore: preferenceStore,
+      isCoordinatorUnlocked: isCoordinatorUnlocked,
+      authenticate: authenticate
+    )
+  }
+
+  private static func requireUnlocked(
+    reason: String,
+    lockedError: IntentError,
+    preferenceStore: AppLockPreferenceStore,
+    isCoordinatorUnlocked: (@MainActor () -> Bool)?,
+    authenticate: (@MainActor () async -> Bool)?
   ) async throws {
     guard preferenceStore.isEnabled() else { return }
 
@@ -39,13 +75,12 @@ enum AppLockIntentGuard {
     if let authenticate {
       didUnlock = await authenticate()
     } else {
-      let reason = String(localized: "Unlock Catbird to access direct messages")
       let appLock = await MainActor.run { AppStateManager.shared.appLock }
       didUnlock = await appLock.unlock(reason: reason)
     }
 
     guard didUnlock else {
-      throw IntentError.appLocked
+      throw lockedError
     }
   }
 }

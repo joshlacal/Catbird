@@ -25,6 +25,14 @@ struct SearchTabReselectionFixture: View {
   static let hashtagArgument = "--search-visual-hashtag"
   static let moderatedHashtagArgument = "--search-visual-hashtag-moderated-page"
   static let profileArgument = "--search-visual-profile"
+    /// Puts posts that share a feed, a list and a starter pack at the top of the viewer's profile.
+    nonisolated static let sharedItemsArgument = "--search-visual-shared-items"
+    /// The viewer joined two days ago through a starter pack, so the profile shows the sprout.
+    nonisolated static let newcomerArgument = "--search-visual-newcomer"
+    /// Reports unread notifications, so the tab shows its count.
+    static let unreadArgument = "--search-visual-unread"
+    /// Saves a few searches of different ages and with different filters.
+    nonisolated static let savedSearchesArgument = "--search-visual-saved-searches"
     static let darkArgument = "--search-visual-dark"
   /// Seeds a `trending.bsky.app` topic, `getFeedGenerator(s)` responses, and local feed posts
   /// so `FeedScreen` mounts `FeedScreenMetadataHeader` above rendered posts without auth.
@@ -53,7 +61,7 @@ struct SearchTabReselectionFixture: View {
           ) {
           MainContentView(selectedTab: $selectedTab)
             .overlay(alignment: .top) {
-              if selectedTab == 1 && !ProcessInfo.processInfo.arguments.contains(Self.hashtagArgument) {
+                if selectedTab == 1 && Self.showsReselectControl {
                 // Exercises the production reselection consumer independently of
                 // iOS 26's compact tab-to-search-field transformation.
                 Button { context.navigationManager.triggerTabReselection(for: 1) } label: {
@@ -83,6 +91,15 @@ struct SearchTabReselectionFixture: View {
     .task { await prepare() }
     .onDisappear { context?.invalidate() }
   }
+
+    /// The control covers part of the toolbar, so it stays off for checks of what is there.
+    private static var showsReselectControl: Bool {
+      Set(ProcessInfo.processInfo.arguments).isDisjoint(with: [hashtagArgument, savedSearchesArgument])
+    }
+
+    private static var sampleUnreadCount: Int {
+      ProcessInfo.processInfo.arguments.contains(unreadArgument) ? 3 : 0
+    }
 
   private func prepare() async {
     guard account == nil else { return }
@@ -118,6 +135,7 @@ struct SearchTabReselectionFixture: View {
       let client = await ATProtoClient(baseURL: URL(string: "https://127.0.0.1")!)
       preparationStage = "app state"
       let state = AppState(userDID: Self.accountDID, client: client, regulatoryChecker: NoAgePrompt())
+        state.notificationManager.unreadCount = Self.sampleUnreadCount
       state.currentUserProfile = try JSONDecoder().decode(AppBskyActorDefs.ProfileViewBasic.self,
         from: Data(#"{"did":"did:plc:searchtabfixtureviewer","handle":"search-viewer.test","displayName":"Local Search Viewer"}"#.utf8))
       preparationStage = "memory storage"
@@ -134,6 +152,7 @@ struct SearchTabReselectionFixture: View {
         state.preferencesManager.updateClient(client)
       }
       state.preferencesManager.setModelContext(memory.mainContext)
+        state.listManager.updateAppState(state)
       preparationStage = "local preferences"
       if hashtag {
         preparationStage = "hashtag preferences"
@@ -320,9 +339,13 @@ private final class SearchTabLocalProtocol: URLProtocol, @unchecked Sendable {
         "postsCount": 32,
         "indexedAt": timestamp
       ]
-      merged["app.bsky.actor.getProfile"] = detailedProfile
-      merged["app.bsky.feed.getAuthorFeed"] = ["feed": feed]
-      merged["app.bsky.graph.getKnownFollowers"] = ["followers": []]
+        merged["app.bsky.actor.getProfile"] = detailedProfile.merging(
+          ProfileCollectionPayloads.newcomer(timestamp: timestamp)
+        ) { $1 }
+        let feeds = SearchVisualPayloads.feedGenerators(timestamp: timestamp)
+        merged.merge(ProfileCollectionPayloads.make(timestamp: timestamp, feeds: feeds)) { $1 }
+        let shared = ProfileCollectionPayloads.sharedPosts(timestamp: timestamp, feed: feeds[2], post: post)
+        merged["app.bsky.feed.getAuthorFeed"] = ["feed": shared + feed]
     }
     let encoded = try merged.mapValues { try JSONSerialization.data(withJSONObject: $0) }
     let hashtagData = hashtag
@@ -438,6 +461,7 @@ private enum SearchVisualHistory {
     let history = SearchHistoryManager()
     history.clearRecentSearches(for: did)
     defaults?.removeObject(forKey: "recentProfileSearches_\(did)")
+      try applySavedSearches(did: did, defaults: defaults)
     guard seeded else { return }
     if let queryCount {
       // These query-only variants isolate row dragging at ordinary and accessibility sizes.
@@ -465,6 +489,37 @@ private enum SearchVisualHistory {
     }
     defaults?.set(try JSONEncoder().encode(profiles), forKey: "recentProfileSearches_\(did)")
   }
+
+    private static func applySavedSearches(did: String, defaults: UserDefaults?) throws {
+      let key = "savedSearches_v2_\(did)"
+      defaults?.removeObject(forKey: key)
+      guard ProcessInfo.processInfo.arguments.contains(SearchTabReselectionFixture.savedSearchesArgument) else {
+        return
+      }
+      var video = SearchFilterState()
+      video.hasVideo = true
+      video.language = "en"
+      var author = SearchFilterState()
+      author.author = "search-author.test"
+      author.sort = .latest
+      author.dateRange = .week
+      let searches = [
+        SavedSearch(name: "Morning birds", query: "birdsong at dawn", filters: video),
+        SavedSearch(name: "Protocol notes", query: "atproto", filters: author, contentType: .latest),
+        SavedSearch(name: "Bakeries", query: "sourdough portland", filters: SearchFilterState()),
+        SavedSearch(name: "Film", query: "film photography", filters: SearchFilterState(), contentType: .people),
+        SavedSearch(name: "Trail reports", query: "columbia gorge trail report", filters: SearchFilterState())
+      ]
+      let hoursSinceUse: [Double] = [2, 20, 75, 400, 1_500]
+      let data = try JSONEncoder().encode(searches)
+      guard var stored = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+      for (index, hours) in hoursSinceUse.enumerated() {
+        let lastUsed = Date().addingTimeInterval(-hours * 3_600)
+        stored[index]["lastUsed"] = lastUsed.timeIntervalSinceReferenceDate
+        stored[index]["createdAt"] = lastUsed.addingTimeInterval(-12 * 86_400).timeIntervalSinceReferenceDate
+      }
+      defaults?.set(try JSONSerialization.data(withJSONObject: stored), forKey: key)
+    }
 }
 
 /// Typeahead profiles, popular feeds, a pinned saved feed and preview posts.

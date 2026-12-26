@@ -67,6 +67,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     let convoID: String
     let text: String
     let isSystemMessage: Bool
+    /// The text is a status line that is shown after the sender's name.
+    let namesSender: Bool
     let senderDID: String
     let sentAt: Date
     let embed: MLSEmbedData?
@@ -172,13 +174,14 @@ struct MLSMessageAdapter: UnifiedChatMessage {
           ) else {
       return nil
     }
-    let text = MLSSystemMessagePresentation.text(payload)
-    let isSystem = MLSSystemMessagePresentation.isSystem(payload)
+    let status = (try? payload.encodeToJSON()).flatMap(MLSStoredStatusLine.init(payloadJSON:))
+    let text = status?.text ?? payload.text ?? ""
     let metadata = MessageMetadata(
       id: messageView.id,
       convoID: messageView.convoId,
       text: text,
-      isSystemMessage: isSystem,
+      isSystemMessage: status != nil,
+      namesSender: status != nil,
       senderDID: senderDID,
       sentAt: messageView.createdAt.date,
       embed: payload.embed,
@@ -220,13 +223,14 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     replyContext: UnifiedMessageReplyContext? = nil,
     sendState: MessageSendState = .sent
   ) {
-    let text = MLSSystemMessagePresentation.text(message.payload)
-    let isSystem = MLSSystemMessagePresentation.isSystem(message.payload)
+    let status = (try? message.payload.encodeToJSON()).flatMap(MLSStoredStatusLine.init(payloadJSON:))
+    let text = status?.text ?? message.payload.text ?? ""
     let metadata = MessageMetadata(
       id: message.id,
       convoID: message.convoId,
       text: text,
-      isSystemMessage: isSystem,
+      isSystemMessage: status != nil,
+      namesSender: status != nil,
       senderDID: message.senderDID,
       sentAt: message.createdAt,
       embed: message.embed,
@@ -270,6 +274,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     currentUserDID: String,
     sentAt: Date,
     isSystemMessage: Bool = false,
+    namesSender: Bool = false,
     isEdited: Bool = false,
     editedAt: Date? = nil,
     isTombstone: Bool = false,
@@ -293,6 +298,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       convoID: convoID,
       text: text,
       isSystemMessage: isSystemMessage,
+      namesSender: namesSender,
       senderDID: senderDID,
       sentAt: sentAt,
       embed: embed,
@@ -404,6 +410,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       convoID: metadata.convoID,
       text: newText,
       isSystemMessage: metadata.isSystemMessage,
+      namesSender: metadata.namesSender,
       senderDID: metadata.senderDID,
       sentAt: metadata.sentAt,
       embed: metadata.embed,
@@ -638,7 +645,20 @@ struct MLSMessageAdapter: UnifiedChatMessage {
   var id: String { metadata.id }
   var conversationID: String { metadata.convoID }
 
-  var text: String { metadata.text }
+  var text: String {
+    guard metadata.namesSender else { return metadata.text }
+    let name =
+      isFromCurrentUser
+      ? String(localized: "You")
+      : senderDisplayName ?? MLSCredentialBinding.credentialRootDID(senderID)
+    return String(
+      localized: "\(name): \(metadata.text)",
+      comment: "Encrypted chat status line. %1$@ is the name of the person it is about, %2$@ is what happened."
+    )
+  }
+
+  /// The text as decoded from the row, without the sender's name a status line is shown with.
+  var storedText: String { metadata.text }
 
   var renderSignature: String {
     backing.renderSignature.withLock { cached in
@@ -728,7 +748,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     switch embed {
     case .link(let link):
       guard let url = URL(string: link.url) else { return nil }
-      let thumbURL = link.thumbnailURL.flatMap { URL(string: $0) }
+      let thumbURL = ChatEmbedMediaPolicy.loadableURL(from: link.thumbnailURL)
       return .link(
         LinkEmbedData(
           url: url,
@@ -739,7 +759,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       )
     case .gif(let gif):
       guard let url = URL(string: gif.mp4URL) else { return nil }
-      let previewURL = gif.thumbnailURL.flatMap { URL(string: $0) }
+      let previewURL = ChatEmbedMediaPolicy.loadableURL(from: gif.thumbnailURL)
       return .gif(
         GIFEmbedData(
           url: url,

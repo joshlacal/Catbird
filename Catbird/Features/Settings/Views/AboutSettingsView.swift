@@ -14,7 +14,7 @@ struct SupportCatbirdSection: View {
     }
 
     var body: some View {
-        Section("Support Catbird") {
+    Section {
             VStack(spacing: Space.lg) {
                 if showsCompanionBird {
                     BirdSpinner(
@@ -34,6 +34,7 @@ struct SupportCatbirdSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity)
+      .listRowSeparator(.hidden)
             .settingsControl(SettingsControlID(rawValue: "support.tipJar"))
 
             ForEach(supportStore.products) { product in

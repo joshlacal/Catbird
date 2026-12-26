@@ -33,12 +33,14 @@ struct AddLabelerView: View {
       if let error = errorMessage {
         Section {
           CatbirdNotice(tone: .danger, message: Text(error))
+            .catbirdNoticeRow()
         }
       }
 
       if let success = successMessage {
         Section {
           CatbirdNotice(tone: .success, message: Text(success))
+            .catbirdNoticeRow()
         }
       }
 

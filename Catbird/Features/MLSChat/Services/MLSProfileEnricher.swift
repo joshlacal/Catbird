@@ -45,19 +45,28 @@ actor MLSProfileEnricher {
     let handle: String
     let displayName: String?
     let avatarURL: URL?
+    let labels: [ComAtprotoLabelDefs.Label]
 
     init(from profile: AppBskyActorDefs.ProfileViewDetailed) {
       self.did = profile.did.didString()
       self.handle = profile.handle.description
       self.displayName = profile.displayName
       self.avatarURL = profile.avatar.flatMap { URL(string: $0.uriString()) }
+      self.labels = profile.labels ?? []
     }
 
-    init(did: String, handle: String, displayName: String?, avatarURL: URL?) {
+    init(
+      did: String,
+      handle: String,
+      displayName: String?,
+      avatarURL: URL?,
+      labels: [ComAtprotoLabelDefs.Label] = []
+    ) {
       self.did = did
       self.handle = handle
       self.displayName = displayName
       self.avatarURL = avatarURL
+      self.labels = labels
     }
 
     /// Whether `newer` should replace `existing` in a view's copy of the profile: any
@@ -69,6 +78,9 @@ actor MLSProfileEnricher {
         return true
       }
       if let newAvatar = newer.avatarURL, newAvatar != existing.avatarURL {
+        return true
+      }
+      if !newer.labels.isEmpty && newer.labels != existing.labels {
         return true
       }
       return false

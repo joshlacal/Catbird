@@ -590,7 +590,7 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
 
     var body: some View {
       NavigationStack {
-        List {
+        SettingsList {
           Section("Error") {
             if let processingError = info.processingError {
               DetailRow(label: "Processing Error", value: processingError)

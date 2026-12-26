@@ -120,6 +120,7 @@ final class PendingChatShareStore {
   private var entries: [Key: PendingChatShare] = [:]
   private(set) var revision = 0
 
+  // periphery:ignore - no caller since the share sheet sends directly; tests cover the readers until they go.
   func stage(_ share: PendingChatShare) {
     guard !share.accountDID.isEmpty, !share.convoId.isEmpty else { return }
     entries[Key(sceneID: share.originSceneID, accountDID: share.accountDID, convoId: share.convoId)] = share

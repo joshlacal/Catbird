@@ -8,136 +8,126 @@
 import SwiftUI
 import Petrel
 
+/// How many people replied to, reposted, liked and quoted a post, and which of them you know,
+/// between two hairlines. It runs edge to edge; the caller sets the margins.
 struct PostStatsView: View {
-    let post: AppBskyFeedDefs.PostView
+  let post: AppBskyFeedDefs.PostView
   @Binding var path: CatbirdNavigationPath
   @Environment(\.moderationPolicy) private var moderationPolicy
-    @Environment(\.locale) private var locale
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.locale) private var locale
 
-    private static let baseUnit: CGFloat = 3
-    
-    // Only display if any stat is available
-    private var hasAnyStats: Bool {
-        (post.replyCount != nil && post.replyCount! > 0) ||
-        (post.repostCount != nil && post.repostCount! > 0) ||
-        (post.likeCount != nil && post.likeCount! > 0) ||
-        (post.quoteCount != nil && post.quoteCount! > 0)
-    }
+  private var hasAnyStats: Bool {
+    [post.replyCount, post.repostCount, post.likeCount, post.quoteCount].contains { ($0 ?? 0) > 0 }
+  }
 
-    var body: some View {
+  var body: some View {
     let likers = PostKnownLikers(post.viewer?.knownLikers, policy: moderationPolicy)
     if hasAnyStats || likers != nil {
-            VStack(alignment: .leading, spacing: 0) {
-                Divider()
-                    .padding(.horizontal, Self.baseUnit * 2)
-                if hasAnyStats {
-                
-                FlowLayout(
-                    horizontalSpacing: Self.baseUnit * 4,
-                    verticalSpacing: Self.baseUnit * 4
-                ) {
-                    // Replies stat
-                    if let replyCount = post.replyCount, replyCount > 0 {
-                        Text(styledStatText(
-                            String(
-                                localized: "\(replyCount) replies",
-                                locale: locale,
-                                comment: "Reply count label in post stats — variable is the number of replies."
-                            ),
-                            count: replyCount
-                        ))
-                    }
-
-                    // Reposts stat with tap gesture
-                    if let repostCount = post.repostCount, repostCount > 0 {
-                        Text(styledStatText(
-                            String(
-                                localized: "\(repostCount) reposts",
-                                locale: locale,
-                                comment: "Repost count label in post stats — variable is the number of reposts."
-                            ),
-                            count: repostCount
-                        ))
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            path.append(NavigationDestination.postReposts(post.uri.uriString()))
-                        }
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityHint("Shows who reposted")
-                    }
-                    
-                    // Likes stat with tap gesture
-                    if let likeCount = post.likeCount, likeCount > 0 {
-                        Text(styledStatText(
-                            String(
-                                localized: "\(likeCount) likes",
-                                locale: locale,
-                                comment: "Like count label in post stats — variable is the number of likes."
-                            ),
-                            count: likeCount
-                        ))
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            path.append(NavigationDestination.postLikes(post.uri.uriString()))
-                        }
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityHint("Shows who liked")
-                    }
-                    
-                    // Quotes stat with tap gesture
-                    if let quoteCount = post.quoteCount, quoteCount > 0 {
-                        Text(styledStatText(
-                            String(
-                                localized: "\(quoteCount) quotes",
-                                locale: locale,
-                                comment: "Quote count label in post stats — variable is the number of quote posts."
-                            ),
-                            count: quoteCount
-                        ))
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            path.append(NavigationDestination.postQuotes(post.uri.uriString()))
-                        }
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityHint("Shows quotes of this post")
-                    }
-                }
-                    .padding(.top, Self.baseUnit * 2)
-                    .padding(.horizontal, Self.baseUnit * 2)
-                    .padding(.vertical, Self.baseUnit * 3)
-                    .appFont(AppTextRole.body)
-                }
+      VStack(alignment: .leading, spacing: 0) {
+        CatbirdHairline()
+        if hasAnyStats {
+          stats
+        }
         if let likers {
           PostKnownLikersView(likers: likers, postURI: post.uri.uriString(), path: $path)
-            .padding(.horizontal, Space.sm)
         }
-                Divider()
-                    .padding(.horizontal, Self.baseUnit * 2)
-                    .padding(.vertical, Self.baseUnit * 2)
-            }
-        } else {
-            // No stats available – render nothing
-            EmptyView()
-        }
+        CatbirdHairline()
+      }
     }
-}
+  }
 
-private extension PostStatsView {
-    /// Styles the locale-formatted count as primary bold while keeping the surrounding label secondary,
-    /// preserving any language's word order without duplicating digits or emitting bare `"%lld"` keys.
-    func styledStatText(_ localizedText: String, count: Int) -> AttributedString {
-        var attributed = AttributedString(localizedText)
-        attributed.foregroundColor = .secondary
-        let formattedCount = count.formatted(.number.locale(locale))
-        if let range = attributed.range(of: formattedCount) {
-            attributed[range].foregroundColor = .primary
-            attributed[range].inlinePresentationIntent = .stronglyEmphasized
-        } else if let fallbackRange = attributed.range(of: String(count)) {
-            attributed[fallbackRange].foregroundColor = .primary
-            attributed[fallbackRange].inlinePresentationIntent = .stronglyEmphasized
+  private var stats: some View {
+    FlowLayout(horizontalSpacing: Space.lg, verticalSpacing: 0) {
+      if let replyCount = post.replyCount, replyCount > 0 {
+        label(
+          String(
+            localized: "\(replyCount) replies",
+            locale: locale,
+            comment: "Reply count label in post stats — variable is the number of replies."
+          ),
+          count: replyCount
+        )
+      }
+
+      if let repostCount = post.repostCount, repostCount > 0 {
+        link(to: .postReposts(post.uri.uriString()), hint: "Shows who reposted") {
+          label(
+            String(
+              localized: "\(repostCount) reposts",
+              locale: locale,
+              comment: "Repost count label in post stats — variable is the number of reposts."
+            ),
+            count: repostCount
+          )
         }
-        return attributed
+      }
+
+      if let likeCount = post.likeCount, likeCount > 0 {
+        link(to: .postLikes(post.uri.uriString()), hint: "Shows who liked") {
+          label(
+            String(
+              localized: "\(likeCount) likes",
+              locale: locale,
+              comment: "Like count label in post stats — variable is the number of likes."
+            ),
+            count: likeCount
+          )
+        }
+      }
+
+      if let quoteCount = post.quoteCount, quoteCount > 0 {
+        link(to: .postQuotes(post.uri.uriString()), hint: "Shows quotes of this post") {
+          label(
+            String(
+              localized: "\(quoteCount) quotes",
+              locale: locale,
+              comment: "Quote count label in post stats — variable is the number of quote posts."
+            ),
+            count: quoteCount
+          )
+        }
+      }
     }
+    .appFont(AppTextRole.body)
+  }
+
+  private func link(
+    to destination: NavigationDestination,
+    hint: LocalizedStringKey,
+    @ViewBuilder label: () -> some View
+  ) -> some View {
+    Button {
+      path.append(destination)
+    } label: {
+      label()
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityHint(hint)
+  }
+
+  /// A count and its noun, as tall as a tap target so that every count in the line sits level.
+  private func label(_ text: String, count: Int) -> some View {
+    Text(styledStatText(text, count: count))
+      .frame(minHeight: ControlHeight.minHitTarget)
+  }
+
+  /// Styles the locale-formatted count as primary bold while keeping the surrounding label secondary,
+  /// preserving any language's word order without duplicating digits or emitting bare `"%lld"` keys.
+  private func styledStatText(_ localizedText: String, count: Int) -> AttributedString {
+    var attributed = AttributedString(localizedText)
+    attributed.foregroundColor = theme.text(.secondary)
+    let formattedCount = count.formatted(.number.locale(locale))
+    if let range = attributed.range(of: formattedCount) {
+      attributed[range].foregroundColor = theme.text(.primary)
+      attributed[range].inlinePresentationIntent = .stronglyEmphasized
+    } else if let fallbackRange = attributed.range(of: String(count)) {
+      attributed[fallbackRange].foregroundColor = theme.text(.primary)
+      attributed[fallbackRange].inlinePresentationIntent = .stronglyEmphasized
+    }
+    return attributed
+  }
 }
 
 /// A layout that arranges views in a horizontal flow, wrapping to the next line when needed.

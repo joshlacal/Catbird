@@ -365,7 +365,7 @@ private final class FixtureOfflineTransport: PlatformTransport, @unchecked Senda
 private struct RealFFI {
   let coordinator: MLSClientCoordinator
   let root: URL
-  let crypto: any CircleCrypto
+  let crypto: any CircleOwnerCrypto
 
   init(accountDID: String) throws {
     root = FileManager.default.temporaryDirectory

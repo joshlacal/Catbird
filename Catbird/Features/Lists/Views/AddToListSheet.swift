@@ -21,6 +21,8 @@ final class AddToListSheetViewModel {
   var isLoading = false
   var errorMessage: String?
   var showingError = false
+  /// Why the first load failed, when it left nothing to show.
+  var loadErrorMessage: String?
   var showingCreateList = false
   
   // Operations
@@ -61,6 +63,7 @@ final class AddToListSheetViewModel {
     
     isLoading = true
     errorMessage = nil
+    loadErrorMessage = nil
     
     do {
       guard let client = appState.atProtoClient else {
@@ -120,24 +123,26 @@ final class AddToListSheetViewModel {
       
       logger.info("Loaded \(self.userLists.count) lists for add-to-list sheet")
     } catch {
-      // Closing the sheet cancels the load; that isn't a failure to report.
-      if !Self.isCancellation(error) {
-        logger.error("Failed to load lists: \(error.localizedDescription)")
-        if let message = UserFacingError.message(
-          for: error,
-          action: String(localized: "load your lists", comment: "Action phrase when loading lists in AddToListSheet fails")
-        ) {
-          errorMessage = message
-          showingError = true
-        }
-      }
+      reportLoadFailure(error)
     }
     
     isLoading = false
   }
-  
-  private static func isCancellation(_ error: Error) -> Bool {
-    Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
+
+  /// An alert when some lists already show, otherwise an error in their place.
+  private func reportLoadFailure(_ error: Error) {
+    guard let reason = ListError.loadFailureReason(error) else { return }
+    logger.error("Failed to load lists: \(error.localizedDescription)")
+    if hasLists {
+      errorMessage = UserFacingError.message(
+        for: error,
+        action: String(
+          localized: "load your lists", comment: "Action phrase when loading lists in AddToListSheet fails")
+      )
+      showingError = true
+    } else {
+      loadErrorMessage = reason
+    }
   }
   
   /// Picks up lists created from this sheet, which `ListManager` adds to its cache.
@@ -295,6 +300,13 @@ struct AddToListSheet: View {
   private func contentView(viewModel: AddToListSheetViewModel) -> some View {
     if viewModel.isLoading {
       loadingView
+    } else if !viewModel.hasLists, let message = viewModel.loadErrorMessage {
+      ErrorStateView(
+        message: message,
+        title: String(localized: "Couldn’t Load Lists"),
+        style: .overlay,
+        retryAction: { Task { await viewModel.loadData() } }
+      )
     } else if !viewModel.hasLists {
       emptyStateView
     } else {
@@ -314,13 +326,12 @@ struct AddToListSheet: View {
   }
   
   private var emptyStateView: some View {
-    ListsStateView(
-      title: String(localized: "No Lists Yet"),
-      description: String(localized: "Create your first list to organize and curate accounts."),
-      systemImage: "list.bullet.rectangle",
-      actionTitle: String(localized: "Create Your First List"),
-      action: { viewModel?.showingCreateList = true }
-    )
+    CatbirdEmptyState("No Lists Yet", message: "Create your first list to organize and curate accounts.") {
+      Button("Create Your First List") {
+        viewModel?.showingCreateList = true
+      }
+      .buttonStyle(.catbird(.primary, size: .md))
+    }
   }
   
   @ViewBuilder

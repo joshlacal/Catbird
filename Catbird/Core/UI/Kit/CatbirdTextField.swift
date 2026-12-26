@@ -44,9 +44,7 @@ struct CatbirdTextField: View {
 
   @FocusState private var isFocused: Bool
   @Environment(\.catbirdTheme) private var theme
-  @Environment(\.colorSchemeContrast) private var contrast
 
-  private var increased: Bool { theme.isHighContrast || contrast == .increased }
   private var hasError: Bool { validationError != nil }
 
   #if os(iOS)
@@ -113,20 +111,6 @@ struct CatbirdTextField: View {
   }
   #endif
 
-  private var borderColor: Color {
-    if hasError {
-      return theme.semantic(.danger)
-    }
-    if isFocused {
-      return theme.accentChrome
-    }
-    return theme.border(.prominent)
-  }
-
-  private var borderWidth: CGFloat {
-    (hasError || isFocused || increased) ? 1.5 : 1
-  }
-
   private var leadingIconColor: Color {
     if hasError {
       return theme.semantic(.danger)
@@ -135,10 +119,6 @@ struct CatbirdTextField: View {
       return theme.accentChrome
     }
     return theme.text(.secondary)
-  }
-
-  private var focusHaloColor: Color {
-    (hasError ? theme.semantic(.danger) : theme.accentChrome).opacity(0.28)
   }
 
   var body: some View {
@@ -184,16 +164,7 @@ struct CatbirdTextField: View {
       .padding(.horizontal, Space.lg)
       .padding(.vertical, Space.md)
       .frame(minHeight: ControlHeight.lg)
-      .modifier(
-        CatbirdTextFieldChromeModifier(
-          shape: shape,
-          fillColor: theme.surface(.elevated),
-          borderColor: borderColor,
-          borderWidth: borderWidth,
-          focusHaloColor: focusHaloColor,
-          isFocused: isFocused
-        )
-      )
+      .modifier(CatbirdTextFieldChromeModifier(shape: shape, isFocused: isFocused, hasError: hasError))
       .catbirdElevation(elevation)
       .opacity(isDisabled ? 0.45 : 1)
       .disabled(isDisabled)
@@ -247,11 +218,31 @@ struct CatbirdTextField: View {
 
 private struct CatbirdTextFieldChromeModifier: ViewModifier {
   let shape: CatbirdTextFieldShape
-  let fillColor: Color
-  let borderColor: Color
-  let borderWidth: CGFloat
-  let focusHaloColor: Color
   let isFocused: Bool
+  let hasError: Bool
+
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  private var increased: Bool { theme.isHighContrast || contrast == .increased }
+
+  private var borderColor: Color {
+    if hasError {
+      return theme.semantic(.danger)
+    }
+    if isFocused {
+      return theme.accentChrome
+    }
+    return theme.border(.prominent)
+  }
+
+  private var borderWidth: CGFloat {
+    (hasError || isFocused || increased) ? 1.5 : 1
+  }
+
+  private var focusHaloColor: Color {
+    (hasError ? theme.semantic(.danger) : theme.accentChrome).opacity(0.28)
+  }
 
   @ViewBuilder
   func body(content: Content) -> some View {
@@ -265,7 +256,7 @@ private struct CatbirdTextFieldChromeModifier: ViewModifier {
 
   private func applyChrome<S: InsettableShape>(to content: Content, using insettableShape: S) -> some View {
     content
-      .background(insettableShape.fill(fillColor))
+      .background(insettableShape.fill(theme.surface(.elevated)))
       .overlay {
         insettableShape.strokeBorder(borderColor, lineWidth: borderWidth)
       }
@@ -276,6 +267,18 @@ private struct CatbirdTextFieldChromeModifier: ViewModifier {
             .padding(-Space.hairline)
         }
       }
+  }
+}
+
+extension View {
+  /// `CatbirdTextField`'s fill, border and focus ring, for an input it cannot hold, such as a
+  /// `TextEditor`.
+  func catbirdTextFieldChrome(isFocused: Bool, hasError: Bool = false) -> some View {
+    modifier(
+      CatbirdTextFieldChromeModifier(shape: .rounded(.lg), isFocused: isFocused, hasError: hasError)
+    )
+    .catbirdAnimation(MotionIntent.instant, value: isFocused)
+    .catbirdAnimation(MotionIntent.instant, value: hasError)
   }
 }
 

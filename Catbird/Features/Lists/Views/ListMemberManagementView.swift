@@ -1,7 +1,6 @@
 import SwiftUI
 import Petrel
 import OSLog
-import NukeUI
 
 @MainActor
 @Observable
@@ -15,7 +14,6 @@ final class ListMemberManagementViewModel {
   // Core data
   var listDetails: AppBskyGraphDefs.ListView?
   var members: [AppBskyActorDefs.ProfileView] = []
-  var searchResults: [AppBskyActorDefs.ProfileView] = []
   private var memberItemURIs: [String: ATProtocolURI] = [:]
   
   // State
@@ -23,31 +21,20 @@ final class ListMemberManagementViewModel {
   var isLoadingMoreMembers = false
   var hasMoreMembers = true
   private var membersCursor: String?
-  var isSearching = false
-  var searchText = ""
   var errorMessage: String?
   var showingError = false
+  /// Why the members did not load, while none show. "No Members Yet" would be a guess.
+  private(set) var loadErrorMessage: String?
   // Operations tracking
   private var operationsInProgress: Set<String> = []
   
-  // Search debounce
-  private var searchTask: Task<Void, Never>?
-  
   // MARK: - Computed Properties
-  
-  var canAddMembers: Bool {
-    guard let listDetails = listDetails else { return false }
-    // Only allow adding members to own lists or lists with appropriate permissions
-    let currentUserDID = appState.userDID
-    return listDetails.creator.did.didString() == currentUserDID
+
+  /// Whether someone is on the list, as far as its loaded pages and the changes made here tell.
+  func isMember(_ userDID: String) -> Bool {
+    memberItemURIs[userDID] != nil || members.contains { $0.did.didString() == userDID }
   }
-  
-  var filteredSearchResults: [AppBskyActorDefs.ProfileView] {
-    // Filter out users who are already members
-    let memberDIDs = Set(members.map { $0.did.didString() })
-    return searchResults.filter { !memberDIDs.contains($0.did.didString()) }
-  }
-  
+
   // MARK: - Initialization
   
   init(listURI: String, appState: AppState) {
@@ -66,7 +53,8 @@ final class ListMemberManagementViewModel {
     
     isLoading = true
     errorMessage = nil
-    
+    loadErrorMessage = nil
+
     do {
       // Wait for client to be available (with timeout)
       var attempts = 0
@@ -103,16 +91,24 @@ final class ListMemberManagementViewModel {
       
     } catch {
       logger.error("Failed to load list data: \(error.localizedDescription)")
-      if let message = UserFacingError.message(
-        for: error,
-        action: String(localized: "load list members", comment: "Action phrase when loading list member management data fails")
-      ) {
-        errorMessage = message
-        showingError = true
-      }
+      reportLoadFailure(
+        error,
+        action: String(
+          localized: "load list members", comment: "Action phrase when loading list member management data fails"))
     }
-    
+
     isLoading = false
+  }
+
+  /// An alert when members already show, otherwise an error in their place.
+  private func reportLoadFailure(_ error: Error, action: String) {
+    guard let reason = ListError.loadFailureReason(error) else { return }
+    if members.isEmpty {
+      loadErrorMessage = reason
+    } else {
+      errorMessage = UserFacingError.message(for: error, action: action)
+      showingError = true
+    }
   }
   
   @MainActor
@@ -156,128 +152,72 @@ final class ListMemberManagementViewModel {
       membersCursor = page.cursor
       hasMoreMembers = page.cursor != nil && !page.items.isEmpty
       
+      loadErrorMessage = nil
       logger.info("Refreshed list data: \(self.members.count) members")
       
     } catch {
       logger.error("Failed to refresh list data: \(error.localizedDescription)")
-      if let message = UserFacingError.message(
-        for: error,
-        action: String(localized: "refresh list members", comment: "Action phrase when refreshing list members fails")
-      ) {
-        errorMessage = message
-        showingError = true
-      }
+      reportLoadFailure(
+        error,
+        action: String(localized: "refresh list members", comment: "Action phrase when refreshing list members fails"))
     }
-  }
-  
-  // MARK: - Search
-  
-  func searchUsers() {
-    // Cancel previous search
-    searchTask?.cancel()
-    
-    let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    
-    // Clear results if query is empty
-    guard !query.isEmpty else {
-      searchResults = []
-      return
-    }
-    
-    // Debounce search
-    searchTask = Task { @MainActor in
-      // Wait for debounce period
-      try? await Task.sleep(nanoseconds: 300_000_000) // 300ms
-      
-      guard !Task.isCancelled else { return }
-      
-      await performSearch(query: query)
-    }
-  }
-  
-  @MainActor
-  private func performSearch(query: String) async {
-    guard let client = appState.atProtoClient else { return }
-    
-    isSearching = true
-    
-    do {
-      let (responseCode, searchData) = try await client.app.bsky.actor.searchActors(
-        input: .init(
-          term: query,
-          limit: 20,
-          cursor: nil
-        )
-      )
-      
-      guard responseCode == 200, let searchData = searchData else {
-        logger.warning("Search returned invalid response")
-        return
-      }
-      
-      searchResults = searchData.actors as [AppBskyActorDefs.ProfileView]
-      logger.debug("Search found \(searchData.actors.count) users for query: \(query)")
-      
-    } catch {
-      logger.error("Search failed: \(error.localizedDescription)")
-    }
-    
-    isSearching = false
   }
   
   // MARK: - Member Management
-  
-  @MainActor
-  func addMember(_ userDID: String) async {
+
+  /// Adds someone the search found, or takes them off the list again.
+  func toggleMember(_ person: AppBskyActorDefs.ProfileView) async {
+    if isMember(person.did.didString()) {
+      await removeMember(person.did.didString())
+    } else {
+      await addMember(person)
+    }
+  }
+
+  private func addMember(_ person: AppBskyActorDefs.ProfileView) async {
+    let userDID = person.did.didString()
     guard !operationsInProgress.contains(userDID) else { return }
-    
+
     operationsInProgress.insert(userDID)
     defer { operationsInProgress.remove(userDID) }
-    
-    let candidate = searchResults.first(where: { $0.did.didString() == userDID })
-    
+
     do {
-      // Search results are filtered against loaded member pages only. With more
-      // pages unloaded, ask the server so a second listitem is never created.
-      if hasMoreMembers, !members.contains(where: { $0.did.didString() == userDID }),
-         let existingURI = try await appState.listManager.existingListItemURI(of: userDID, in: listURI) {
+      // Only the loaded pages are known here. With more to load, ask the server, so that nobody
+      // gets onto the list twice.
+      if hasMoreMembers,
+        let existingURI = try await appState.listManager.existingListItemURI(of: userDID, in: listURI)
+      {
         memberItemURIs[userDID] = existingURI
-        searchResults.removeAll { $0.did.didString() == userDID }
         logger.info("Skipped adding \(userDID): already a member")
         return
       }
-      let createdURI = try await appState.listManager.addMember(userDID: userDID, to: listURI, skipDuplicateCheck: true)
-      
-      // Apply add locally
-      if let createdURI {
-        memberItemURIs[userDID] = createdURI
-      }
-      if let candidate, !members.contains(where: { $0.did.didString() == userDID }) {
-        withAnimation {
-          members.insert(candidate, at: 0)
-        }
+      let createdURI = try await appState.listManager.addMember(
+        userDID: userDID, to: listURI, skipDuplicateCheck: true)
+
+      memberItemURIs[userDID] = createdURI
+      // A page loaded meanwhile may have brought them along, and on a list that did not load, one
+      // person would look like everyone on it.
+      if loadErrorMessage == nil, !members.contains(where: { $0.did.didString() == userDID }) {
+        members.insert(person, at: 0)
       }
       if let count = listDetails?.listItemCount {
         listDetails = listDetails?.updatingListItemCount(count + 1)
       }
-      
-      // Remove from search results
-      searchResults.removeAll { $0.did.didString() == userDID }
-      
       logger.info("Successfully added member: \(userDID)")
-      
+
     } catch {
       logger.error("Failed to add member: \(error.localizedDescription)")
       if let message = UserFacingError.message(
         for: error,
-        action: String(localized: "add this person to the list", comment: "Action phrase when adding a member to a list fails")
+        action: String(
+          localized: "add this person to the list", comment: "Action phrase when adding a member to a list fails")
       ) {
         errorMessage = message
         showingError = true
       }
     }
   }
-  
+
   @MainActor
   func removeMember(_ userDID: String) async {
     guard !operationsInProgress.contains(userDID) else { return }
@@ -339,8 +279,8 @@ struct ListMemberManagementView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.listsUseLocalNavigation) private var usesLocalNavigation
   @State private var viewModel: ListMemberManagementViewModel?
-  @State private var showingMemberOptions = false
-  @State private var selectedMember: AppBskyActorDefs.ProfileView?
+  @State private var searchText = ""
+  @State private var search = PickerSearch<AppBskyActorDefs.ProfileView>()
   @State private var initializationFailed = false
   @State private var errorMessage: String?
   
@@ -355,7 +295,7 @@ struct ListMemberManagementView: View {
     // Always pushed onto an existing stack, so it doesn't wrap itself in a NavigationStack.
     Group {
       if initializationFailed {
-        errorView
+        errorView(message: errorMessage ?? "")
       } else if let viewModel = viewModel {
         contentView(viewModel: viewModel)
       } else {
@@ -365,12 +305,31 @@ struct ListMemberManagementView: View {
     .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
     .navigationTitle("Manage Members")
     .modifier(ManageMembersTitleDisplayModifier())
+    .modifier(MemberSearchModifier(isOffered: isOwnList, text: $searchText))
+    .onChange(of: searchText) {
+      search.update(searchText) { try await findPeople(matching: $0) }
+    }
     .task {
       guard viewModel == nil else { return }
-      await initializeView()
+      // Loads in a task of its own, because covering the page ends this one and nothing would load the rest.
+      Task { await initializeView() }
     }
   }
   
+  /// A list lives in its creator's account, so its address says who can change it before it loads.
+  /// The search field has to know that early: iOS hides one that arrives later until the list is
+  /// pulled down.
+  private var isOwnList: Bool {
+    listURI.hasPrefix("at://\(appState.userDID)/")
+  }
+
+  private func findPeople(matching query: String) async throws -> [AppBskyActorDefs.ProfileView] {
+    guard let client = appState.atProtoClient else { throw Petrel.NetworkError.authenticationRequired }
+    let (code, response) = try await client.app.bsky.actor.searchActors(input: .init(q: query, limit: 20))
+    guard code == 200, let response else { throw Petrel.NetworkError.responseError(statusCode: code) }
+    return response.actors
+  }
+
   @ViewBuilder
   private func contentView(viewModel: ListMemberManagementViewModel) -> some View {
     Group {
@@ -380,7 +339,6 @@ struct ListMemberManagementView: View {
         membersListView
       }
     }
-    .modifier(MemberSearchModifier(viewModel: viewModel))
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
         if !viewModel.members.isEmpty {
@@ -414,9 +372,9 @@ struct ListMemberManagementView: View {
     }
   }
   
-  private var errorView: some View {
+  private func errorView(message: String) -> some View {
     ErrorStateView(
-      message: errorMessage ?? "",
+      message: message,
       title: String(localized: "Couldn’t Load Members", comment: "Error state title when list members fail to load."),
       style: .overlay,
       retryAction: {
@@ -481,74 +439,41 @@ struct ListMemberManagementView: View {
       
       logger.debug("🔵 ListMemberManagementView initialization successful")
       
-    } catch {
+    } catch let error as InitializationError {
       logger.error("ListMemberManagementView initialization failed: \(error.localizedDescription)")
-      if let message = UserFacingError.message(
-        for: error,
-        action: String(localized: "load list members", comment: "Action phrase when initializing list member management fails")
-      ) {
-        initializationFailed = true
-        errorMessage = message
-      }
+      initializationFailed = true
+      errorMessage = error.errorDescription
+    } catch {
+      logger.debug("Left the member screen before it was ready")
     }
   }
-  
-  // MARK: - Members List
-  
+}
+
+// MARK: - Members List
+
+extension ListMemberManagementView {
   @ViewBuilder
   private var membersListView: some View {
     if let viewModel = viewModel {
       List {
-        if viewModel.canAddMembers && !viewModel.filteredSearchResults.isEmpty {
-          Section("Add People") {
-            ForEach(viewModel.filteredSearchResults, id: \.did) { user in
-              SearchResultRow(
-                user: user,
-                isAddingInProgress: viewModel.isOperationInProgress(for: user.did.didString())
+        if !search.isIdle {
+          PickerSearchResults(search: search, id: \.did) { person in
+            row(for: person) {
+              PickerToggleButton(
+                name: person.pickerName,
+                isIncluded: viewModel.isMember(person.did.didString()),
+                isLoading: viewModel.isOperationInProgress(for: person.did.didString())
               ) {
-                Task {
-                  await viewModel.addMember(user.did.didString())
-                }
+                Task { await viewModel.toggleMember(person) }
               }
             }
           }
-        }
-
-        if viewModel.members.isEmpty {
-          emptyStateView
+        } else if viewModel.members.isEmpty {
+          emptyMembers(viewModel: viewModel)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
         } else {
-          Section {
-            ForEach(viewModel.members, id: \.did) { member in
-              MemberRow(
-                member: member,
-                canRemove: viewModel.canAddMembers,
-                isRemovingInProgress: viewModel.isOperationInProgress(for: member.did.didString()),
-                onRemove: {
-                  Task {
-                    await viewModel.removeMember(member.did.didString())
-                  }
-                },
-                // Profiles open in the main app, not inside Settings.
-                onTap: usesLocalNavigation ? nil : {
-                  sceneContext.navigationManager.navigate(to: .profile(member.did.didString()), in: nil)
-                }
-              )
-            }
-            if viewModel.hasMoreMembers {
-              ProgressView()
-                .frame(maxWidth: .infinity)
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .task {
-                  await viewModel.loadMoreMembersIfNeeded()
-                }
-            }
-          } header: {
-            Text(
-              "\(viewModel.listDetails?.listItemCount ?? viewModel.members.count) members",
-              comment: "Section header showing number of members on a user list — %1$lld is the member count."
-            )
-          }
+          membersSection(viewModel: viewModel)
         }
       }
 #if os(iOS)
@@ -558,30 +483,80 @@ struct ListMemberManagementView: View {
 #endif
     }
   }
-  
-  private var emptyStateView: some View {
-    VStack(spacing: 16) {
-      Image(systemName: "person.2")
-        .appFont(size: 48)
-        .foregroundStyle(.secondary)
-      
-      Text("No Members Yet")
-        .appFont(AppTextRole.headline)
-      
-      Group {
-        if viewModel?.canAddMembers == true {
-          Text("Search for people above to add them to this list.")
-        } else {
-          Text("This list doesn’t have anyone on it yet.")
+
+  private func membersSection(viewModel: ListMemberManagementViewModel) -> some View {
+    Section {
+      ForEach(viewModel.members, id: \.did) { member in
+        row(for: member) {
+          if isOwnList {
+            removeButton(for: member, viewModel: viewModel)
+          }
         }
       }
-        .appFont(AppTextRole.subheadline)
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.center)
+      if viewModel.hasMoreMembers {
+        ProgressView()
+          .frame(maxWidth: .infinity)
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.clear)
+          .task {
+            await viewModel.loadMoreMembersIfNeeded()
+          }
+      }
+    } header: {
+      Text(
+        "\(viewModel.listDetails?.listItemCount ?? viewModel.members.count) members",
+        comment: "Section header showing number of members on a user list — %1$lld is the member count."
+      )
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .listRowSeparator(.hidden)
-    .listRowBackground(Color.clear)
+  }
+
+  private func row(
+    for person: AppBskyActorDefs.ProfileView, @ViewBuilder control: () -> some View
+  ) -> some View {
+    PersonPickerRow(
+      person: person,
+      about: person.description,
+      // Profiles open in the main app, not inside Settings.
+      onOpen: usesLocalNavigation
+        ? nil
+        : { sceneContext.navigationManager.navigate(to: .profile(person.did.didString()), in: nil) },
+      control: control
+    )
+  }
+
+  private func removeButton(
+    for member: AppBskyActorDefs.ProfileView, viewModel: ListMemberManagementViewModel
+  ) -> some View {
+    let did = member.did.didString()
+    return CatbirdIconButton(
+      systemImage: "minus",
+      label: Text(
+        "Remove \(member.pickerName)",
+        comment: """
+          Accessibility label for button to remove a member from a list — %1$@ is the member's name or handle.
+          """
+      ),
+      kind: .destructive,
+      size: .sm,
+      isLoading: viewModel.isOperationInProgress(for: did),
+      action: { Task { await viewModel.removeMember(did) } }
+    )
+  }
+
+  /// The bird keeps an empty list company, but not a moderation list or a failed load.
+  @ViewBuilder
+  private func emptyMembers(viewModel: ListMemberManagementViewModel) -> some View {
+    let message: LocalizedStringResource =
+      isOwnList
+      ? "Search for people above to add them to this list."
+      : "This list doesn’t have anyone on it yet."
+    if let loadErrorMessage = viewModel.loadErrorMessage {
+      errorView(message: loadErrorMessage)
+    } else if viewModel.listDetails?.purpose == .appbskygraphdefsmodlist {
+      ContentUnavailableView("No Members Yet", systemImage: "person.2", description: Text(message))
+    } else {
+      CatbirdEmptyState("No Members Yet", message: message)
+    }
   }
   
   private var loadingView: some View {
@@ -597,124 +572,6 @@ struct ListMemberManagementView: View {
   }
 }
 
-// MARK: - Supporting Views
-
-struct SearchResultRow: View {
-  let user: AppBskyActorDefs.ProfileView
-  let isAddingInProgress: Bool
-  let onAdd: () -> Void
-  
-  var body: some View {
-    HStack(spacing: 12) {
-      // Avatar
-        LazyImage(url: user.finalAvatarURL()) { state in
-        if let image = state.image {
-          image
-            .resizable()
-            .scaledToFill()
-        } else {
-          Circle()
-            .fill(.secondary.opacity(0.3))
-        }
-      }
-      .frame(width: 40, height: 40)
-      .clipShape(Circle())
-      
-      // Profile Info
-      VStack(alignment: .leading, spacing: 2) {
-        Text(user.displayName ?? user.handle.description)
-          .appFont(AppTextRole.subheadline)
-          .fontWeight(.medium)
-          .lineLimit(1)
-        
-        Text(verbatim: "@\(user.handle)")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-      }
-      
-      Spacer()
-      
-      // Add Button
-      Button(action: onAdd) {
-        HStack(spacing: 4) {
-          Image(systemName: "plus")
-          Text("Add")
-        }
-      }
-      .buttonStyle(.catbird(.tonal, size: .sm, isLoading: isAddingInProgress))
-    }
-  }
-}
-
-struct MemberRow: View {
-  let member: AppBskyActorDefs.ProfileView
-  let canRemove: Bool
-  let isRemovingInProgress: Bool
-  let onRemove: () -> Void
-  let onTap: (() -> Void)?
-  
-  var body: some View {
-    HStack(spacing: 12) {
-      // Avatar
-      LazyImage(url: member.finalAvatarURL()) { state in
-        if let image = state.image {
-          image
-            .resizable()
-            .scaledToFill()
-        } else {
-          Circle()
-            .fill(.secondary.opacity(0.3))
-        }
-      }
-      .frame(width: 44, height: 44)
-      .clipShape(Circle())
-      
-      // Profile Info
-      VStack(alignment: .leading, spacing: 2) {
-        Text(member.displayName ?? member.handle.description)
-          .appFont(AppTextRole.subheadline)
-          .fontWeight(.medium)
-          .lineLimit(1)
-        
-        Text(verbatim: "@\(member.handle)")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-        
-        if let description = member.description, !description.isEmpty {
-          Text(description)
-            .appFont(AppTextRole.caption2)
-            .foregroundStyle(.secondary)
-            .lineLimit(2)
-            .padding(.top, 1)
-        }
-      }
-      
-      Spacer()
-      
-      // Remove Button
-      if canRemove {
-        CatbirdIconButton(
-          systemImage: "minus",
-          label: Text(
-            "Remove \(member.displayName ?? member.handle.description)",
-            comment: "Accessibility label for button to remove a member from a list — %1$@ is the member's name or handle."
-          ),
-          kind: .destructive,
-          size: .sm,
-          isLoading: isRemovingInProgress,
-          action: onRemove
-        )
-      }
-    }
-    .contentShape(Rectangle())
-    .onTapGesture {
-      onTap?()
-    }
-  }
-}
-
 // MARK: - Modifiers
 
 private struct ManageMembersTitleDisplayModifier: ViewModifier {
@@ -727,29 +584,28 @@ private struct ManageMembersTitleDisplayModifier: ViewModifier {
   }
 }
 
-/// Adds the "search people to add" field for list owners.
+/// Adds the "search people to add" field for list owners. It stays in view, because adding people
+/// is what they come here for.
 private struct MemberSearchModifier: ViewModifier {
-  let viewModel: ListMemberManagementViewModel
+  let isOffered: Bool
+  @Binding var text: String
 
   func body(content: Content) -> some View {
-    if viewModel.canAddMembers {
+    if isOffered {
       content
-        .searchable(
-          text: Binding(
-            get: { viewModel.searchText },
-            set: { newValue in
-              viewModel.searchText = newValue
-              viewModel.searchUsers()
-            }
-          ),
-          prompt: "Search people to add"
-        )
-        .onSubmit(of: .search) {
-          viewModel.searchUsers()
-        }
+        .searchable(text: $text, placement: placement, prompt: "Search people to add")
+        .autocorrectionDisabled()
     } else {
       content
     }
+  }
+
+  private var placement: SearchFieldPlacement {
+    #if os(iOS)
+      .navigationBarDrawer(displayMode: .always)
+    #else
+      .automatic
+    #endif
   }
 }
 

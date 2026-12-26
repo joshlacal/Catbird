@@ -145,86 +145,66 @@ struct NewskieBadge: View {
     }
 }
 
-/// Informational dialog opened when tapping the Newskie badge.
+/// What the sprout beside a new account's handle means: when they joined, and the starter pack
+/// that brought them.
 struct NewskieDialog: View {
-    let profile: AppBskyActorDefs.ProfileViewDetailed
-    let isSelf: Bool
+  let profile: AppBskyActorDefs.ProfileViewDetailed
+  let isSelf: Bool
   @Binding var path: CatbirdNavigationPath
-    
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.locale) private var locale
-    
+
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.locale) private var locale
+  @Environment(\.catbirdTheme) private var theme
+
   var body: some View {
-        NavigationStack {
-            VStack(spacing: 20) {
-                // Sprout Header Icon
-                ZStack {
-                    Circle()
-                        .fill(Color.green.opacity(0.15))
-                        .frame(width: 72, height: 72)
-                    
-                    Image(systemName: "leaf.fill")
-                        .font(.system(size: 36))
-                        .foregroundColor(.green)
-                }
-                .padding(.top, 24)
-                
-                // Title
-                Text("New User", comment: "Heading in the new-account info sheet.")
-                    .appFont(AppTextRole.title2)
-                    .fontWeight(.bold)
-                
-                // Message
-                Text(
-                    NewskieHelper.dialogMessage(
-                        handle: profile.handle.description,
-                        isSelf: isSelf,
-                        createdAt: profile.createdAt?.date,
-                        hasStarterPack: profile.joinedViaStarterPack != nil,
-                        locale: locale
-                    )
-                )
-                .appFont(AppTextRole.subheadline)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-                
-                // Starter Pack Card (if joined via starter pack)
-                if let starterPack = profile.joinedViaStarterPack {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Joined via Starter Pack")
-                            .appFont(AppTextRole.caption)
-                            .foregroundColor(.secondary)
-                            .padding(.horizontal, 4)
-                        
-                        Button {
-                            dismiss()
-                            path.append(NavigationDestination.starterPack(starterPack.uri))
-                        } label: {
-                            StarterPackRowView(pack: starterPack)
-                                .padding(12)
-                                .background(Color.systemGray6)
-                .catbirdClip(.md)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 20)
-                }
-                
-                Spacer()
+    NavigationStack {
+      ScrollView {
+        VStack(spacing: Space.lg) {
+          CatbirdKindMark(systemImage: "leaf.fill", hue: .laurel, size: AvatarSize.xl)
+
+          Text(
+            NewskieHelper.dialogMessage(
+              handle: profile.handle.description,
+              isSelf: isSelf,
+              createdAt: profile.createdAt?.date,
+              hasStarterPack: profile.joinedViaStarterPack != nil,
+              locale: locale
+            )
+          )
+          .appFont(AppTextRole.body)
+          .foregroundStyle(theme.text(.primary))
+          .multilineTextAlignment(.center)
+
+          if let starterPack = profile.joinedViaStarterPack {
+            Button {
+              dismiss()
+              path.append(NavigationDestination.starterPack(starterPack.uri))
+            } label: {
+              StarterPackRowView(pack: starterPack, hasMargins: false)
+                .padding(Space.md)
+                .catbirdCard(.embed)
             }
-            .navigationTitle("New User Info")
-            #if os(iOS)
-            .toolbarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                }
-            }
+            .buttonStyle(.plain)
+          }
         }
-        .presentationDetents([.medium])
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.vertical, Space.lg)
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      .navigationTitle(Text("New User", comment: "Heading in the new-account info sheet."))
+      .modifier(InlineSheetTitle())
+      .catbirdSheetToolbar(cancelTitle: "Done", onCancel: { dismiss() })
     }
+    .catbirdSheetChrome(detents: [.medium, .large])
+  }
+}
+
+private struct InlineSheetTitle: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      content.toolbarTitleDisplayMode(.inline)
+    #else
+      content
+    #endif
+  }
 }

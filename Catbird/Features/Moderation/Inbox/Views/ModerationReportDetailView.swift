@@ -159,7 +159,7 @@ struct ModerationInboxNotificationSettingsView: View {
       userDID: appState.userDID,
       generation: appState.moderationInboxGeneration,
       modelID: model.map(ObjectIdentifier.init))
-    List {
+    SettingsList {
       if let errorMessage {
         Section {
           CatbirdNotice(tone: .warning, message: LocalizedStringKey(errorMessage))

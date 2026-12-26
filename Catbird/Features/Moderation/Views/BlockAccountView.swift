@@ -146,7 +146,7 @@ struct BlockAccountView: View {
     }
     
     private var mutualGroupsSection: some View {
-        Section(header: Text("Mutual Group Chats"), footer: Text("If you share group chats, you can remove them from groups you own or leave the group before blocking.")) {
+    Section {
             if isLoading {
                 HStack {
                     Spacer()
@@ -219,6 +219,10 @@ struct BlockAccountView: View {
                     }
                 }
             }
+    } header: {
+      Text("Mutual Group Chats")
+    } footer: {
+      Text("If you share group chats, you can remove them from groups you own or leave the group before blocking.")
         }
     }
     

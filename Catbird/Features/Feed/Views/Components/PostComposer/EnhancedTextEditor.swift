@@ -158,7 +158,7 @@ struct ModernTextEditor: View {
                     rtLogger.debug("ContextMenu Remove Link tapped")
                     removeSelectedLink()
                 } label: {
-                    Label("Remove Link", systemImage: "link.slash")
+            Label("Remove Link", systemImage: "trash")
                 }
                 .foregroundColor(.red)
                 
@@ -361,7 +361,7 @@ struct ModernTextEditor: View {
                 }
                 
                 CatbirdIconButton(
-                    systemImage: "link.slash",
+            systemImage: "trash",
                     label: "Remove Link",
                     kind: .destructive,
                     size: .sm

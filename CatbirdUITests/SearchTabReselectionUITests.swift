@@ -102,10 +102,46 @@ final class SearchTabReselectionUITests: XCTestCase {
   }
 
   func testHomeComposeButtonKeepsItsLaunchPositionAfterSwitchingTabs() throws {
+    try checkComposeButtonKeepsItsLaunchPosition(look: "light")
+  }
+
+  /// One of the two looks always differs from the system's. The windows then change their look while the app starts,
+  /// and what was laid out before has to follow.
+  func testHomeComposeButtonKeepsItsLaunchPositionInTheDark() throws {
+    app.launchArguments += ["--search-visual-dark", "-CatbirdLaunchAttemptCount", "0"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["search-tabs.probe"].waitForExistence(timeout: 15))
+    try checkComposeButtonKeepsItsLaunchPosition(look: "dark")
+  }
+
+  func testFeedsDrawerSearchOpensAndLeavesWithTheDrawer() throws {
+    let openDrawer = app.buttons["Feed selector"]
+    XCTAssertTrue(openDrawer.waitForExistence(timeout: 10))
+    openDrawer.tap()
+    let search = app.buttons["feeds.search.toggle"]
+    XCTAssertTrue(search.waitForExistence(timeout: 5) && search.isHittable)
+    capture("drawer-search-button")
+
+    search.tap()
+    let field = app.textFields["feeds.search.field"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    field.typeText("no such feed")
+    XCTAssertTrue(app.buttons["Discover more feeds"].waitForExistence(timeout: 5))
+    capture("drawer-search-without-results")
+
+    app.buttons["Close Feeds Menu"].tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    openDrawer.tap()
+    XCTAssertTrue(search.waitForExistence(timeout: 5))
+    XCTAssertFalse(field.exists, "The drawer opens on all feeds again")
+  }
+
+  private func checkComposeButtonKeepsItsLaunchPosition(look: String) throws {
     let composeButton = app.buttons["compose.fab"]
     XCTAssertTrue(composeButton.waitForExistence(timeout: 10))
     let initialFrame = composeButton.frame
-    capture("home-compose-initial-position")
+    capture("home-compose-initial-position-\(look)")
 
     tapTab("search")
     waitForState { $0["selectedTab"] as? Int == 1 }
@@ -116,7 +152,7 @@ final class SearchTabReselectionUITests: XCTestCase {
     XCTAssertEqual(initialFrame.minY, returnedFrame.minY, accuracy: 1,
                    "The compose button must not lose an extra bottom inset after switching tabs")
     XCTAssertEqual(initialFrame.minX, returnedFrame.minX, accuracy: 1)
-    capture("home-compose-returned-position")
+    capture("home-compose-returned-position-\(look)")
   }
 
   func testHomeRetapStillScrollsTheProductionFeedToTop() throws {

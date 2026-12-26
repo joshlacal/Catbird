@@ -240,12 +240,7 @@
 
     func updateInlineTitleTypography(on label: UILabel? = nil) {
       guard let target = label ?? self.inlineTitleLabel else { return }
-      target.font = AppUIFont.font(
-        self.appState.fontManager,
-        size: Typography.Size.headline,
-        weight: .semibold,
-        textStyle: .headline
-      )
+      target.font = NavigationFontConfig.createTitleFont(fontManager: self.appState.fontManager)
       target.textColor = UIColor(self.shellEnvironment.catbirdTheme.text(.primary))
     }
 
@@ -257,7 +252,6 @@
             $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
           } ?? profile.handle.description
         label.text = display
-        label.sizeToFit()
       } else {
         label.text = nil
       }

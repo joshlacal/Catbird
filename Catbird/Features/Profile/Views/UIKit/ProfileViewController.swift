@@ -199,7 +199,8 @@
 
       let titleLabel = self.inlineTitleLabel ?? self.makeInlineTitleLabel()
       self.inlineTitleLabel = titleLabel
-      navigationItem.titleView = titleLabel
+      // The bar sets its title view's opacity to 1 at every layout, so the label that fades sits inside one.
+      navigationItem.titleView = titleLabel.superview ?? UIStackView(arrangedSubviews: [titleLabel])
       self.updateInlineTitleView(animated: false)
 
       var rightItems: [UIBarButtonItem] = []

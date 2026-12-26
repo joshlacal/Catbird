@@ -59,6 +59,8 @@ final class ActivitySubscriptionService {
 
   private(set) var subscriptions: [SubscriptionEntry] = []
   private(set) var isLoading = false
+  /// Whether the list has arrived once: only then does an empty one mean that there is nobody.
+  private(set) var hasLoaded = false
   private(set) var lastError: Error?
   private(set) var pendingUpdates: Set<String> = []
 
@@ -84,6 +86,7 @@ final class ActivitySubscriptionService {
     subscriptionLookup = [:]
     lastError = nil
     isLoading = false
+    hasLoaded = false
     pendingUpdates = []
   }
 
@@ -125,6 +128,7 @@ final class ActivitySubscriptionService {
       subscriptions = entries.sorted {
         $0.profile.displayNameOrHandle.localizedCaseInsensitiveCompare($1.profile.displayNameOrHandle) == .orderedAscending
       }
+      hasLoaded = true
     } catch {
       logger.error("Failed to refresh activity subscriptions: \(error.localizedDescription)")
       lastError = error

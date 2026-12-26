@@ -226,7 +226,13 @@ final class CirclesUITests: XCTestCase {
     let likedState = XCTNSPredicateExpectation(predicate: liked, object: likeButton)
     XCTAssertEqual(XCTWaiter.wait(for: [likedState], timeout: 5), .completed, "Expected the private post to show the unlike action and one like")
 
-    // 6. Open Notifications, tap create-invite row, open settings, add & remove Bob
+    // 6. Tapping the post opens its thread, where the reply can be read
+    updatedTarget.staticTexts["private family update for all members"].firstMatch.tap()
+    XCTAssertTrue(
+      app.staticTexts["reply stays private"].firstMatch.waitForExistence(timeout: 10),
+      "Expected the reply in the thread of the Circle post")
+
+    // 7. Open Notifications, tap create-invite row, open settings, add & remove Bob
     tapTab("Notifications")
     let inviteRow = app.buttons["Alice invited you to UI Family"]
     XCTAssertTrue(inviteRow.waitForExistence(timeout: 5), "Expected create invite notification row")

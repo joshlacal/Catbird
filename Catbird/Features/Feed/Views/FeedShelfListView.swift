@@ -34,15 +34,15 @@ struct FeedShelfListView: View {
           feedRows(storefront.popularFeeds)
           if let error = storefront.pagingError {
             ErrorStateView(message: error, style: .compact, retryAction: { storefront.loadMorePopular() })
-              .padding(16)
+              .padding(Space.lg)
           } else if storefront.isLoadingMorePopular {
             ProgressView("Loading more feeds…")
               .frame(maxWidth: .infinity)
-              .padding(16)
+              .padding(Space.lg)
           } else if storefront.popularCursor != nil {
             Button("Load More Feeds") { storefront.loadMorePopular() }
               .buttonStyle(.catbird(.tonal, fullWidth: true))
-              .padding(16)
+              .padding(Space.lg)
           }
 
         case .followLiked:
@@ -53,10 +53,9 @@ struct FeedShelfListView: View {
               onSelect: { onSelectFeed(item.feed) },
               onOpen: { onOpenFeed(item.feed) }
             )
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Space.screenMargin)
             if index < storefront.followLikedFeeds.count - 1 {
-              Divider()
-                .padding(.leading, 74)
+              rowSeparator
             }
           }
 
@@ -66,18 +65,18 @@ struct FeedShelfListView: View {
           if storefront.isLoading(category: category) {
             ProgressView("Loading \(category.title)…")
               .frame(maxWidth: .infinity)
-              .padding(16)
+              .padding(Space.lg)
           } else if storefront.categoryCursors[category] != nil {
             Button("Load More \(category.shortTitle) Feeds") {
               storefront.loadCategoryIfNeeded(category, loadMore: true)
             }
             .buttonStyle(.catbird(.tonal, fullWidth: true))
-            .padding(16)
+            .padding(Space.lg)
           }
         }
       }
-      .padding(.top, 8)
-      .padding(.bottom, 48)
+      .padding(.top, Space.sm)
+      .padding(.bottom, Space.x5l)
     }
     .navigationTitle(destination == .followLiked ? storefront.followLikedShelfTitle : destination.title)
     .task {
@@ -94,11 +93,14 @@ struct FeedShelfListView: View {
         onSelect: { onSelectFeed(feed) },
         onOpen: { onOpenFeed(feed) }
       )
-      .padding(.horizontal, 16)
+      .padding(.horizontal, Space.screenMargin)
       if index < feeds.count - 1 {
-        Divider()
-          .padding(.leading, 74)
+        rowSeparator
       }
     }
+  }
+
+  private var rowSeparator: some View {
+    CatbirdHairline(extent: .leadingInset(Space.screenMargin + FeedStorefrontRow.textLeading))
   }
 }

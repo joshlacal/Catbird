@@ -399,9 +399,8 @@ struct QuickFilterSheet: View {
 
   private func sectionLabel(_ text: Text) -> some View {
     text
-      .textCase(.uppercase)
-      .appFont(AppTextRole.caption.weight(.semibold))
-      .foregroundStyle(catbirdTheme.text(.secondary))
+      .appFont(AppTextRole.sectionHeading)
+      .foregroundStyle(catbirdTheme.text(.primary))
       .accessibilityAddTraits(.isHeader)
   }
 

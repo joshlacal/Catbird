@@ -167,6 +167,8 @@ struct FeedsStartPage: View {
   }
   @State private var isEditingFeeds = false
   @Binding var isDrawerOpen: Bool
+  /// The search button is in the drawer's bottom bar, which this page doesn't own.
+  @Binding var isSearchBarVisible: Bool
   @State private var viewModel: FeedsStartPageViewModel?
   @Binding var selectedFeed: FetchType
   @Binding var currentFeedName: String
@@ -176,8 +178,6 @@ struct FeedsStartPage: View {
 
   // UI State
   @State private var searchText = ""
-  @State private var isSearchBarVisible = false
-  @FocusState private var isFeedSearchFocused: Bool
   @State private var isLoaded = false
   @State private var isInitialized = false
   @State private var currentUserDID: String?  // Track current account for change detection
@@ -277,11 +277,13 @@ struct FeedsStartPage: View {
     appState: AppState,
     selectedFeed: Binding<FetchType>,
     currentFeedName: Binding<String>,
-    isDrawerOpen: Binding<Bool>
+    isDrawerOpen: Binding<Bool>,
+    isSearchBarVisible: Binding<Bool>
   ) {
     self._selectedFeed = selectedFeed
     self._currentFeedName = currentFeedName
     self._isDrawerOpen = isDrawerOpen
+    self._isSearchBarVisible = isSearchBarVisible
     self._viewModel = State(initialValue: nil)
   }
 
@@ -402,19 +404,10 @@ struct FeedsStartPage: View {
       .contentShape(Rectangle())
   }
 
-  @ViewBuilder
-  private func sectionHeader(title: LocalizedStringKey, systemImage: String) -> some View {
-    HStack(spacing: Space.sm) {
-      Image(systemName: systemImage)
-        .accessibilityHidden(true)
-      Text(title)
-      Spacer()
-    }
-    .appFont(AppTextRole.headline)
-    .foregroundStyle(drawerSecondaryTextColor)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.top, Space.lg)
-    .padding(.bottom, Space.md)
+  private func sectionHeader(_ title: LocalizedStringKey) -> some View {
+    CatbirdSectionHeader(title)
+      .padding(.top, Space.lg)
+      .padding(.bottom, Space.sm)
   }
 
   @ViewBuilder
@@ -1276,40 +1269,15 @@ struct FeedsStartPage: View {
     CatbirdSymbolTile.monogram(for: title)
   }
 
-  /// The feed search toggle lives in the bottom toolbar on iOS; macOS has no bottom bar.
-  private var searchTogglePlacement: ToolbarItemPlacement {
-    #if os(iOS)
-    .bottomBar
-    #else
-    .automatic
-    #endif
-  }
-
   // MARK: - Body
   var body: some View {
     mainContent
-    .toolbar {
-      ToolbarItem(placement: searchTogglePlacement) {
-        Button {
-          if isSearchBarVisible {
-            searchText = ""
-            isSearchBarVisible = false
-            isFeedSearchFocused = false
-          } else {
-            isSearchBarVisible = true
-          }
-        } label: {
-          Label("Search your feeds", systemImage: "magnifyingglass")
-        }
-        .opacity(inSideDrawer && !isDrawerOpen ? 0 : 1)
-        .allowsHitTesting(!inSideDrawer || isDrawerOpen)
-        .accessibilityHidden(inSideDrawer && !isDrawerOpen)
-        .accessibilityIdentifier("feeds.search.toggle")
-      }
-    }
     .task(id: searchText) {
       applySearchFilter()
     }
+      .onChange(of: isSearchBarVisible) { _, isVisible in
+        if !isVisible { searchText = "" }
+      }
     .applyFeedsPageModifiers(
       viewModel: viewModel,
       appState: appState,
@@ -1584,7 +1552,7 @@ struct FeedsStartPage: View {
       : AnyLayout(HStackLayout(spacing: Space.md))
     layout {
         Text("Feeds")
-            .appFont(AppTextRole.title2.weight(.bold))
+        .appFont(AppTextRole.prominentHeading)
             .foregroundStyle(drawerPrimaryTextColor)
             .frame(maxWidth: .infinity, alignment: .leading)
         HStack(spacing: Space.md) {
@@ -1671,42 +1639,22 @@ struct FeedsStartPage: View {
               .padding(.bottom, Space.md)
 
           VStack(spacing: gridSpacing) {
-              if isSearchBarVisible {
-                HStack(spacing: Space.sm) {
-                  Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                  TextField("Search your feeds", text: $searchText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($isFeedSearchFocused)
-                    .submitLabel(.search)
-                    .accessibilityIdentifier("feeds.search.field")
-                  Button {
-                    searchText = ""
-                    isSearchBarVisible = false
-                    isFeedSearchFocused = false
-                  } label: {
-                    Image(systemName: "xmark.circle.fill")
-                      .foregroundStyle(.secondary)
-                  }
-                  .accessibilityLabel("Close feed search")
-                }
-                .padding(Space.md)
-                .catbirdGlass(.regular, in: cardCornerRadius.shape, interactive: true)
-                .task { isFeedSearchFocused = true }
-              }
+        if isSearchBarVisible {
+          FeedsDrawerSearchField(text: $searchText, isPresented: $isSearchBarVisible)
+        }
 
-              if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                 filteredPinnedFeeds.isEmpty, filteredSavedFeeds.isEmpty {
-                  Button {
-                      discoveryInitialQuery = searchText
-                      showAddFeedSheet = true
-                  } label: {
-                      Label("Discover more feeds", systemImage: "magnifyingglass")
-                          .frame(minHeight: ControlHeight.minHitTarget)
-                  }
-                  .accessibilityHint("Search community feeds using your current search")
-              }
+        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          filteredPinnedFeeds.isEmpty, filteredSavedFeeds.isEmpty
+        {
+          Button {
+            discoveryInitialQuery = searchText
+            showAddFeedSheet = true
+          } label: {
+            Label("Discover more feeds", systemImage: "magnifyingglass")
+          }
+          .buttonStyle(.catbird(.glass))
+          .accessibilityHint("Search community feeds using your current search")
+        }
 
               // Big default feed hero paired with optional compact Circles companion tile
               if showDefaultFeedHero {
@@ -1738,7 +1686,7 @@ struct FeedsStartPage: View {
               // Pinned feeds section - hide empty header outside edit mode when only default feed is pinned
               let additionalPinnedFeeds = displayFeeds(filteredPinnedFeeds, category: "pinned")
               if !additionalPinnedFeeds.isEmpty || isEditingFeeds {
-                  sectionHeader(title: "Pinned", systemImage: "pin.fill")
+          sectionHeader("Pinned")
                   if !additionalPinnedFeeds.isEmpty {
                       gridSection(for: filteredPinnedFeeds, category: "pinned")
                   } else {
@@ -1748,7 +1696,7 @@ struct FeedsStartPage: View {
 
               // Saved feeds section
               if !filteredSavedFeeds.isEmpty {
-                  sectionHeader(title: "Saved", systemImage: "bookmark.fill")
+          sectionHeader("Saved")
                   gridSection(for: filteredSavedFeeds, category: "saved")
               }
 
@@ -1844,13 +1792,19 @@ struct FeedsStartPage: View {
           .foregroundStyle(catbirdTheme.text(.tertiary))
           .accessibilityHidden(true)
       }
-      .padding(.horizontal, Space.md)
-      .frame(minHeight: ControlHeight.minHitTarget)
-      .catbirdCard(.panel, radius: .md)
-      .catbirdElevation(.raised)
+      .padding(.horizontal, Space.lg)
+      .frame(minHeight: ControlHeight.lg)
+      .background {
+        if !inSideDrawer {
+          Radius.xl.shape
+            .fill(catbirdTheme.surface(.elevated))
+        }
+      }
+      .modifier(LaunchpadGlassChip(radius: .xl, isEnabled: inSideDrawer))
+      .contentShape(Radius.xl.shape)
     }
     .buttonStyle(.plain)
-    .padding(.top, Space.sm)
+    .padding(.top, Space.md)
     .accessibilityIdentifier("feeds.manageLibrary")
   }
 
@@ -1903,29 +1857,15 @@ struct FeedsStartPage: View {
                   .blendMode(SwiftUI.BlendMode.overlay)
               }
               .clipped()
-          } else if state.error != nil {
-            fallbackGradientBanner
           } else {
-            fallbackGradientBanner
-              .overlay(ProgressView().tint(catbirdTheme.onAccent))
+            ProfileBannerFallback()
           }
         }
       } else {
-        defaultGradientBanner
+        ProfileBannerFallback()
       }
     }
     .clipped()
-  }
-
-  
-  @ViewBuilder
-  private var fallbackGradientBanner: some View {
-    BrandGradientFill()
-  }
-  
-  @ViewBuilder
-  private var defaultGradientBanner: some View {
-    BrandGradientFill()
   }
 }
 
@@ -2596,7 +2536,8 @@ private extension View {
       appState: appState,
       selectedFeed: .constant(.timeline),
       currentFeedName: .constant("Following"),
-      isDrawerOpen: .constant(false)
+        isDrawerOpen: .constant(false),
+        isSearchBarVisible: .constant(false)
     )
   }
 }

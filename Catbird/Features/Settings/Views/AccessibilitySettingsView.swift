@@ -42,14 +42,21 @@ struct AccessibilitySettingsView: View {
           Label("Reduce Motion is on in system settings.", systemImage: "checkmark.circle")
             .foregroundStyle(.secondary)
         }
-        Toggle("Prefer Crossfade Transitions", isOn: bool(\.prefersCrossfade))
-          .disabled(!appState.appSettings.effectiveReduceMotion)
-          .settingsControl(.init(rawValue: "accessibility.crossfade"))
-        if !appState.appSettings.effectiveReduceMotion {
-          Text("Needs Reduce Motion", comment: "Hint under a disabled crossfade toggle: it only applies when Reduce Motion is on.")
-            .appFont(AppTextRole.footnote)
-            .foregroundStyle(.secondary)
+        Toggle(isOn: bool(\.prefersCrossfade)) {
+          VStack(alignment: .leading, spacing: Space.hairline) {
+            Text("Prefer Crossfade Transitions")
+            if !appState.appSettings.effectiveReduceMotion {
+              Text(
+                "Needs Reduce Motion",
+                comment: "Hint under a disabled crossfade toggle: it only applies when Reduce Motion is on."
+              )
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(.secondary)
+            }
+          }
         }
+        .disabled(!appState.appSettings.effectiveReduceMotion)
+        .settingsControl(.init(rawValue: "accessibility.crossfade"))
         if appState.appSettings.systemAccessibility.prefersCrossfade {
           Label("Prefer Cross-Fade Transitions is on in system settings.", systemImage: "checkmark.circle").foregroundStyle(.secondary)
         }

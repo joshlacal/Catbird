@@ -205,3 +205,7 @@ Encrypted stories need photos, text, pens and export inside Catbird. The provisi
 A story document has no `Codable` conformance and the exporter returns bytes in memory. A draft for a private audience should not leave a readable copy on disk. The export is a new picture, so a photo's location and camera details don't travel with it.
 
 Rejected: depending on the FastCanvas package, which would add its fonts and models to the app, and drawing stories with SwiftUI and `ImageRenderer`, which gives the pens and pinched text no control over resolution. This is reversible until the app target links the package. To override it, delete the package and its workflow.
+
+## Share sheet · Chats first, sent from the feed
+Chose: a tap on share opens one sheet of recent chats, with Send in place and Copy Link, Image and More in one row. Because: a chat took four or five taps and moved the reader to Messages. Links to individual apps moved to the system sheet behind More, which already lists the installed ones. Encrypted chats are listed only from a session that is already open, and a tap on their tile opens it, so looking at a share sheet never starts one. Rejected: opening the session with the sheet, and staging the post in the conversation for a second Send.
+Reversible until: merge. Override by: restoring the previous menu and pickers from history; `PendingChatShareStore` and the conversations that read it are unchanged.

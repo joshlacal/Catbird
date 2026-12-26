@@ -28,7 +28,7 @@ final class AudioVisualizerService {
   var generatedVideoURL: URL?
   
   // Configuration - adaptive quality settings
-  private func getVideoSize(for duration: TimeInterval) -> CGSize {
+  func getVideoSize(for duration: TimeInterval) -> CGSize {
     if duration > 120 { // > 2 minutes
       return CGSize(width: 960, height: 540) // Lower resolution for long recordings
     } else if duration > 60 { // > 1 minute  
@@ -61,7 +61,7 @@ final class AudioVisualizerService {
   private var frameGenerationContinuation: CheckedContinuation<Void, Error>?
   
   // Profile image cache
-  private var profileImageCache: CGImage?
+  private(set) var profileImageCache: CGImage?
   private var currentAvatarURL: String?
   
   // Memory management
@@ -205,7 +205,13 @@ final class AudioVisualizerService {
   }
   
   // MARK: - Profile Image Loading
-  
+
+  /// Loads the photo in the middle of the video, for a preview of its frames.
+  func loadAvatar(from address: String?) async {
+    currentAvatarURL = address
+    await loadProfileImage(from: nil)
+  }
+
   private func loadProfileImage(from image: Image?) async {
     // Clear previous cache
     profileImageCache = nil
@@ -711,7 +717,7 @@ final class AudioVisualizerService {
     #endif
   }
   
-  private func renderMemoryEfficientFrameContent(
+  func renderMemoryEfficientFrameContent(
     context: CGContext,
     currentTime: TimeInterval,
     duration: TimeInterval,
@@ -720,11 +726,11 @@ final class AudioVisualizerService {
     accentColor: Color,
     videoSize: CGSize
   ) {
-    // Blue accent background as requested
+    // A background in the accent color, which is blue unless the reader chose another palette
     #if os(iOS)
-    context.setFillColor(UIColor.systemBlue.cgColor)
+      context.setFillColor(UIColor(accentColor).cgColor)
     #else
-    context.setFillColor(NSColor.systemBlue.cgColor)
+      context.setFillColor(NSColor(accentColor).cgColor)
     #endif
     context.fill(CGRect(origin: .zero, size: videoSize))
     
@@ -856,11 +862,11 @@ final class AudioVisualizerService {
     accentColor: Color,
     videoSize: CGSize
   ) {
-    // Blue accent background as requested
+    // A background in the accent color, which is blue unless the reader chose another palette
     #if os(iOS)
-    context.setFillColor(UIColor.systemBlue.cgColor)
+      context.setFillColor(UIColor(accentColor).cgColor)
     #else
-    context.setFillColor(NSColor.systemBlue.cgColor)
+      context.setFillColor(NSColor(accentColor).cgColor)
     #endif
     context.fill(CGRect(origin: .zero, size: videoSize))
     

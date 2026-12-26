@@ -64,6 +64,19 @@ enum FeedDiscoveryCategory: String, CaseIterable, Identifiable, Hashable, Sendab
     }
   }
 
+  /// The same hues as the matching trending categories.
+  var hue: CatbirdHue {
+    switch self {
+    case .art: .mulberry
+    case .science: .pond
+    case .news: .rosehip
+    case .sports: .goldenrod
+    case .dev: .sky
+    case .games: .laurel
+    case .books: .thistle
+    }
+  }
+
   var searchQuery: String {
     switch self {
     case .art: "art"

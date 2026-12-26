@@ -329,24 +329,24 @@ struct CircleFixWave2Tests {
       crypto: ScriptedCircleCrypto(), store: b, transport: KeyRecordingCircleTransport(), ownerDID: Wave2.keyOwner
     )
     try await a.setPendingRewrap(
-      spaceURI: Wave2.keySpace, did: CircleKeyManager.aclRemovePrefix + "did:plc:mallory",
-      reason: CircleKeyManager.aclRemoveReason
+      spaceURI: Wave2.keySpace, did: "did:plc:mallory",
+      reason: "directory unreachable"
     )
     #expect(try await second.pendingRewraps(circle: Wave2.keyCircle).count == 1)
     #expect(try await first.pendingRewraps(circle: Wave2.keyCircle).count == 1)
   }
 
-  @Test("I5: a pending-removal entry survives an interleaved mutation through the shared store")
-  func pendingRemovalSurvivesInterleavedMutation() async throws {
+  @Test("I5: a pending entry survives an interleaved mutation through the shared store")
+  func pendingEntrySurvivesInterleavedMutation() async throws {
     let keychain = InterleavingCircleKeychain()
     let registry = CircleKeyStoreRegistry()
     let oldManagersStore = registry.store(accountDID: "did:plc:alice") { keychain }
     let newManagersStore = registry.store(accountDID: "did:plc:alice") { keychain }
-    let removal = CircleKeyManager.aclRemovePrefix + "did:plc:mallory"
+    let removal = "did:plc:mallory"
 
     keychain.arm()
     async let first: Void = oldManagersStore.setPendingRewrap(
-      spaceURI: Wave2.keySpace, did: removal, reason: CircleKeyManager.aclRemoveReason
+      spaceURI: Wave2.keySpace, did: removal, reason: "directory unreachable"
     )
     try await Task.sleep(nanoseconds: 50_000_000)
     async let second: Void = newManagersStore.setPendingRewrap(
@@ -363,11 +363,11 @@ struct CircleFixWave2Tests {
     let keychain = InterleavingCircleKeychain()
     let oldStore = CircleKeyStore(accountDID: "did:plc:alice", keychain: keychain)
     let newStore = CircleKeyStore(accountDID: "did:plc:alice", keychain: keychain)
-    let removal = CircleKeyManager.aclRemovePrefix + "did:plc:mallory"
+    let removal = "did:plc:mallory"
 
     keychain.arm()
     async let first: Void = oldStore.setPendingRewrap(
-      spaceURI: Wave2.keySpace, did: removal, reason: CircleKeyManager.aclRemoveReason
+      spaceURI: Wave2.keySpace, did: removal, reason: "directory unreachable"
     )
     try await Task.sleep(nanoseconds: 50_000_000)
     async let second: Void = newStore.setPendingRewrap(

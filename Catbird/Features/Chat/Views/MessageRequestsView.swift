@@ -47,6 +47,7 @@ struct UnifiedMessageRequestsView: View {
       store = session
       await session.refresh()
     }
+    .task(id: store?.senderLabelLookup) { await store?.loadSenderLabels() }
     .onDisappear { store?.invalidate() }
   }
 
@@ -653,10 +654,16 @@ struct MessageRequestDetailView: View {
   let onBlock: () -> Void
   let onReport: () -> Void
 
+  @Environment(\.catbirdTheme) private var theme
+
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: Space.xxl) {
         header
+        if let warning = item.moderationWarning {
+          MessageRequestModerationNotice(warning: warning)
+            .accessibilityIdentifier("messageRequests.detail.moderationNotice")
+        }
         messageCard
         if item.participants.count > 1 || item.isGroup {
           participantsSection
@@ -670,6 +677,7 @@ struct MessageRequestDetailView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .catbirdMeasure(.wide)
     }
+    .background(theme.surface(.canvas))
     .safeAreaInset(edge: .bottom) {
       RequestDecisionBar(inFlight: inFlight, onAccept: onAccept, onDecline: onDecline) {
         Text("Accepting moves this chat to your inbox so you can reply.")
@@ -832,9 +840,11 @@ struct MessageRequestDetailView: View {
     HStack(spacing: Space.md) {
       Button(action: onReport) {
         Label("Report", systemImage: "exclamationmark.bubble")
+          .catbirdMinHitTarget()
       }
       Button(role: .destructive, action: onBlock) {
         Label("Block", systemImage: "hand.raised")
+          .catbirdMinHitTarget()
       }
     }
     .buttonStyle(.borderless)

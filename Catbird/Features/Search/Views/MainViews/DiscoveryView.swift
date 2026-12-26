@@ -522,8 +522,12 @@ struct AllTrendingTopicsView: View {
   }
 
   private func filterChipButton(key: String?, title: String) -> some View {
-    CatbirdChip(
+    // Bluesky's categories have their own symbol and hue; a community's name stands for itself.
+    let category = effectiveSource == .global ? key : nil
+    return CatbirdChip(
       title: Text(verbatim: title),
+      systemImage: category.map { TrendingTopicCategoryStyle.symbol(for: $0) },
+      hue: category.map { TrendingTopicCategoryStyle.hue(for: $0) },
       isSelected: selectedFilterKey == key,
       size: .md
     ) {
@@ -581,7 +585,7 @@ struct AllTrendingTopicsView: View {
             eyebrowOverride: item.eyebrowText
           )
           if item.isHot {
-            trendingLabel
+            TrendingTopicHotLabel()
           }
         }
         largeTopicPreview(item)
@@ -619,7 +623,7 @@ struct AllTrendingTopicsView: View {
           size: 20
         )
         if item.isHot {
-          trendingLabel
+          TrendingTopicHotLabel()
         }
         TrendingTopicArtwork(link: item.previewKey, actors: item.seedActors)
         InlineTopicSummaryLine(description: item.description)
@@ -698,12 +702,6 @@ struct AllTrendingTopicsView: View {
       .background(catbirdTheme.surface(.elevated))
       .catbirdClip(.sm)
     }
-  }
-
-  private var trendingLabel: some View {
-    Label("Trending", systemImage: "flame.fill")
-      .appFont(AppTextRole.caption)
-      .foregroundStyle(catbirdTheme.semantic(.warning))
   }
 
   private func formatCompactCount(_ count: Int) -> String {

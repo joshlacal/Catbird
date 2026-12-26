@@ -16,6 +16,7 @@ struct ExternalMediaPreferencesView: View {
                     title: Text("Privacy"),
                     message: Text("When an embedded video or audio player loads, your device connects directly to that company’s servers. They can see your IP address and device details, as described in their own privacy policies.")
                 )
+        .catbirdNoticeRow()
             }
 
             Section {

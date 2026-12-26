@@ -63,8 +63,11 @@ actor MLSSpaceBlobFetcher {
   )
 
   private struct CredentialCacheKey: Hashable, Sendable {
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let accountDID: String
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let spaceURI: String
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let homeDsEndpoint: String
   }
 
@@ -75,7 +78,9 @@ actor MLSSpaceBlobFetcher {
   }
 
   private struct ReadAuthSlotKey: Hashable, Sendable {
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let accountDID: String
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let bareServiceDID: String
   }
 
@@ -145,6 +150,7 @@ actor MLSSpaceBlobFetcher {
     }
   }
 
+  // periphery:ignore - conversation-entry pre-warm entry point; not called from the app yet.
   /// Pre-warms a single-use `relaySpaceRead` service-auth token for conversation entry
   /// using a live `ATProtoClient`.
   func warmReadServiceAuth(

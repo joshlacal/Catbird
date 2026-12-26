@@ -11,11 +11,15 @@
   @MainActor
   protocol CatbirdShellChildController: AnyObject {
     var fabZoomSourceView: UIView? { get }
+    /// The item of a SwiftUI page this controller embeds, where SwiftUI puts that page's toolbar.
+    /// The enclosing `AgeProtectedContainerViewController` shows its buttons in the navigation bar.
+    var hostedToolbarItem: UINavigationItem? { get }
     func configureShellNavigationItem(_ navigationItem: UINavigationItem)
   }
 
   extension CatbirdShellChildController {
     var fabZoomSourceView: UIView? { nil }
+    var hostedToolbarItem: UINavigationItem? { nil }
   }
 
   extension UIViewController {
