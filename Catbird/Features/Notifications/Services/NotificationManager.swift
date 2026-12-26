@@ -3117,6 +3117,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       return
     }
 
+    if (userInfo[NotificationSpamShield.suppressedForSpamCloakKey] as? Bool) == true {
+      handleFoldedSpamNotificationTap(userInfo: userInfo, completionHandler: completionHandler)
+      return
+    }
+
 
     let targetDid = userInfo["did"] as? String
     let uriString = userInfo["uri"] as? String
@@ -3268,6 +3273,46 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     completionHandler()
+  }
+
+  @MainActor
+  private func handleFoldedSpamNotificationTap(
+    userInfo: [AnyHashable: Any],
+    completionHandler: @escaping () -> Void
+  ) {
+    let explicitRecipientDid = (userInfo["recipientDid"] as? String)
+      .flatMap { $0.isEmpty ? nil : $0 }
+    let hasRecipientKey =
+      explicitRecipientDid != nil
+      || (userInfo["recipient_did"] as? String).map { !$0.isEmpty } == true
+      || (userInfo["recipient_account"] as? String).map { !$0.isEmpty } == true
+    let recipientDid = explicitRecipientDid ?? resolveRecipientDID(from: userInfo)
+    if hasRecipientKey && recipientDid == nil {
+      notificationLogger.warning("Folded spam notification rejected: recipient account could not be resolved")
+      completionHandler()
+      return
+    }
+
+    Task { @MainActor in
+      defer { completionHandler() }
+      guard let target = captureNavigationTarget(accountDID: recipientDid) else { return }
+      await ensureActiveAccount(for: target.accountDID)
+      guard case .authenticated(let state) = AppStateManager.shared.lifecycle,
+        state.userDID == target.accountDID
+      else {
+        notificationLogger.warning("Folded spam notification rejected: recipient account is not authenticated")
+        return
+      }
+
+      notificationLogger.info("Folded spam notification tapped - opening Notifications tab")
+      SceneRouteCoordinator.shared.submit(
+        SceneRouteRequest(
+          accountDID: target.accountDID,
+          command: .showTab(2, resetPath: false),
+          preferredSceneID: target.preferredSceneID
+        )
+      )
+    }
   }
   /// The notification extension's `type` for a new device that enrolled on the account.
   nonisolated static let deviceAddedNotificationType = "mls_device_added"

@@ -153,7 +153,7 @@ struct NotificationsView: View {
     }
     .onChange(of: viewModel.error != nil) { _, hasError in
       // A failed refresh keeps the loaded list on screen and reports the problem as a toast.
-      guard hasError, !viewModel.groupedNotifications.isEmpty else { return }
+      guard hasError, viewModel.hasDisplayableNotifications else { return }
       appState.toastManager.show(ToastItem(
         message: String(
           localized: "Couldn’t refresh notifications",
@@ -331,7 +331,7 @@ struct NotificationsView: View {
   @ViewBuilder
   private func notificationContent(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
     if !appState.circlesEnabled {
-      if let error = viewModel.error, viewModel.groupedNotifications.isEmpty {
+      if let error = viewModel.error, !viewModel.hasDisplayableNotifications {
         ErrorStateView(
           error: error,
           title: String(
@@ -340,9 +340,9 @@ struct NotificationsView: View {
           ),
           retryAction: { Task { await retryLoadNotifications() } }
         )
-      } else if (viewModel.isLoading || viewModel.isRefreshing) && viewModel.groupedNotifications.isEmpty {
+      } else if (viewModel.isLoading || viewModel.isRefreshing) && !viewModel.hasDisplayableNotifications {
         loadingView
-      } else if viewModel.groupedNotifications.isEmpty && viewModel.foldedSpamNotifications.isEmpty {
+      } else if !viewModel.hasDisplayableNotifications {
         emptyView
       } else {
         notificationsList(navigationPath: navigationPath)
@@ -446,7 +446,7 @@ struct NotificationsView: View {
             .listSectionSeparator(.hidden, edges: .top)
         }
 
-        if let error = viewModel.error, viewModel.groupedNotifications.isEmpty, appState.circlesEnabled {
+        if let error = viewModel.error, !viewModel.hasDisplayableNotifications, appState.circlesEnabled {
           ErrorStateView(
             error: error,
             title: String(
@@ -459,7 +459,7 @@ struct NotificationsView: View {
           .listRowSeparator(.hidden)
           .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
         } else if (viewModel.isLoading || viewModel.isRefreshing)
-          && viewModel.groupedNotifications.isEmpty && appState.circlesEnabled {
+          && !viewModel.hasDisplayableNotifications && appState.circlesEnabled {
           HStack {
             Spacer()
             ProgressView("Loading notifications")
@@ -468,7 +468,7 @@ struct NotificationsView: View {
           .padding(.vertical, Space.xl)
           .listRowSeparator(.hidden)
           .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-        } else if viewModel.groupedNotifications.isEmpty && viewModel.foldedSpamNotifications.isEmpty && appState.circlesEnabled {
+        } else if !viewModel.hasDisplayableNotifications && appState.circlesEnabled {
           emptyView
             .padding(.vertical, Space.xxl)
             .listRowSeparator(.hidden)
@@ -509,6 +509,10 @@ struct NotificationsView: View {
             .listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
             .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+          }
+
+          if !viewModel.foldedSpamNotifications.isEmpty {
+            foldedSpamSection(navigationPath: navigationPath)
           }
 
           ForEach(indexedGroups) { item in
@@ -578,10 +582,6 @@ struct NotificationsView: View {
                 .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
               }
             }
-          }
-
-          if !viewModel.foldedSpamNotifications.isEmpty {
-            foldedSpamSection(navigationPath: navigationPath)
           }
 
           if viewModel.paginationError != nil {
@@ -757,7 +757,7 @@ struct NotificationsView: View {
   
   private func retryLoadNotifications() async {
     viewModel.clearError()
-    if viewModel.groupedNotifications.isEmpty {
+    if !viewModel.hasDisplayableNotifications {
       await viewModel.loadNotifications()
     } else {
       await viewModel.refreshNotifications()

@@ -222,6 +222,10 @@ private actor FollowRecordCreatedAtCacheActor {
   /// Notifications folded out of the main inbox by Catbird's spam label / reply-cloak shield.
   private(set) var foldedSpamNotifications: [GroupedNotification] = []
 
+  var hasDisplayableNotifications: Bool {
+    !groupedNotifications.isEmpty || !foldedSpamNotifications.isEmpty
+  }
+
   var foldedSpamCount: Int {
     foldedSpamNotifications.reduce(0) { $0 + $1.notifications.count }
   }
