@@ -6,7 +6,7 @@
 
     var body: some View {
       PlatformAgeProtectedContent(operation: .generalContent, identityKey: "tab_notifications_\(appState.userDID)") {
-        NotificationsView(appState: appState, hostsNavigationStack: false)
+        NotificationsView(appState: appState)
           .id(appState.userDID)
           .modifier(NotificationsSoftTopEdgeModifier())
       }

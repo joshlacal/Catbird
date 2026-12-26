@@ -5,14 +5,11 @@
 //  Created on 3/9/25.
 //
 
-import SwiftUI
-import Petrel
 import OSLog
-import TipKit
 import Observation
-#if os(iOS)
-import UIKit
-#endif
+import Petrel
+import SwiftUI
+import TipKit
 
 /// Whether the search page hides its own content behind `.searchSuggestions`, and
 /// whether the native suggestions container is transparent.
@@ -59,138 +56,12 @@ enum SearchSuggestionsOverlayGate {
   }
 }
 
-/// Coordinates recent-search fill-arrow taps so iPadOS search-controller deactivation
-/// during the tap cannot leave the search field unfocused or cleared.
-struct SearchHistoryRefillState: Equatable, Sendable {
-  private(set) var activeToken: UUID?
-  private(set) var targetQuery: String?
-  private(set) var observedFocusLoss = false
-
-  @discardableResult
-  mutating func begin(query: String, isCurrentlyFocused: Bool, token: UUID = UUID()) -> UUID {
-    activeToken = token
-    targetQuery = query
-    observedFocusLoss = !isCurrentlyFocused
-    return token
-  }
-
-  mutating func recordFocusChange(_ isFocused: Bool) {
-    guard activeToken != nil else { return }
-    if !isFocused {
-      observedFocusLoss = true
-    }
-  }
-
-  func isPending(token: UUID) -> Bool {
-    activeToken == token && targetQuery != nil
-  }
-
-  func shouldRestoreFocus(token: UUID, currentText: String, isCurrentlyFocused: Bool) -> Bool {
-    guard activeToken == token, let targetQuery else { return false }
-    let textMatchesOrWasClearedDuringDeactivation =
-      currentText == targetQuery || (currentText.isEmpty && !isCurrentlyFocused)
-    guard textMatchesOrWasClearedDuringDeactivation else { return false }
-    return observedFocusLoss || !isCurrentlyFocused
-  }
-
-  /// Cancels an active refill if the text diverges due to user input, while ignoring
-  /// an empty-string wipe pushed by UIKit while the search bar is unfocused mid-deactivation.
-  @discardableResult
-  mutating func cancelIfTextDiverged(_ newText: String, isFocused: Bool) -> Bool {
-    guard let targetQuery else { return false }
-    if newText == targetQuery { return false }
-    if newText.isEmpty && !isFocused { return false }
-    cancel()
-    return true
-  }
-
-  mutating func complete(token: UUID) {
-    guard activeToken == token else { return }
-    cancel()
-  }
-
-  mutating func cancel() {
-    activeToken = nil
-    targetQuery = nil
-    observedFocusLoss = false
-  }
-}
-
-#if os(iOS)
-@MainActor
-final class SearchHostWindowRef {
-  weak var window: UIWindow?
-}
-
-private struct SearchHostWindowAnchor: UIViewRepresentable {
-  let windowRef: SearchHostWindowRef
-
-  func makeUIView(context: Context) -> ProbeView {
-    let view = ProbeView()
-    view.backgroundColor = .clear
-    view.isUserInteractionEnabled = false
-    view.windowRef = windowRef
-    return view
-  }
-
-  func updateUIView(_ uiView: ProbeView, context: Context) {
-    uiView.windowRef = windowRef
-    if let window = uiView.window {
-      windowRef.window = window
-    }
-  }
-
-  final class ProbeView: UIView {
-    weak var windowRef: SearchHostWindowRef?
-
-    override func didMoveToWindow() {
-      super.didMoveToWindow()
-      windowRef?.window = window
-    }
-  }
-}
-#else
-@MainActor
-final class SearchHostWindowRef {}
-
-private struct SearchHostWindowAnchor: View {
-  let windowRef: SearchHostWindowRef
-  var body: some View { EmptyView() }
-}
-#endif
-
-/// Pure launch payload builder for opening Ask Catbird from Search, ensuring typed
-/// queries preserve `.search(query:)` context and default to prefilling the composer.
-enum AskCatbirdSearchHandoff {
-    struct Launch: Equatable, Sendable {
-        let context: CopilotContext
-        let initialPrompt: String?
-        let autoSend: Bool
-    }
-
-    static func makeLaunch(
-        query: String,
-        prefillPrompt: String? = nil,
-        autoSend: Bool = false
-    ) -> Launch {
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedPrompt = prefillPrompt?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedPrompt = trimmedPrompt.flatMap { $0.isEmpty ? nil : $0 }
-        let contextQuery = trimmedQuery.isEmpty ? (resolvedPrompt ?? "") : trimmedQuery
-        let targetContext: CopilotContext = contextQuery.isEmpty ? .general : .search(query: contextQuery)
-        return Launch(
-            context: targetContext,
-            initialPrompt: resolvedPrompt,
-            autoSend: autoSend
-        )
-    }
-}
-
-/// A modernized search view that leverages iOS 18 features for a better search experience
-struct RefinedSearchView: View {
-  @Environment(SceneNavigationContext.self) private var sceneContext
+#if os(macOS)
+  /// A modernized search view for macOS
+  struct RefinedSearchView: View {
+    @Environment(SceneNavigationContext.self) private var sceneContext
     // MARK: - Properties
-    
+
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var catbirdTheme
     @Environment(\.colorScheme) private var colorScheme
@@ -210,31 +81,23 @@ struct RefinedSearchView: View {
     @FocusState private var isSearchFieldFocused: Bool
     @State private var refillState = SearchHistoryRefillState()
     @State private var refillFocusTask: Task<Void, Never>?
-    @State private var hostWindowRef = SearchHostWindowRef()
     @State private var lastHandledSearchRequestID: UUID?
     @State private var isApplyingPendingSearchRequest = false
 
-  private let hostsNavigationStack: Bool
     private let logger = Logger(subsystem: "blue.catbird", category: "RefinedSearchView")
-    
+
     // MARK: - Initialization
-    
-  init(appState: AppState, hostsNavigationStack: Bool = true) {
-    self.hostsNavigationStack = hostsNavigationStack
-        self._viewModel = State(initialValue: RefinedSearchViewModel(appState: appState))
+
+    init(appState: AppState) {
+      self._viewModel = State(initialValue: RefinedSearchViewModel(appState: appState))
     }
-    
+
     // MARK: - Main Body
-    
+
     var body: some View {
-        navigationStack
-        .background(
-            SearchHostWindowAnchor(windowRef: hostWindowRef)
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
-        )
+      navigationStack
         .onChange(of: sceneContext.navigationManager.reselectionCount(for: 1)) { _, _ in
-            handleTabReselection()
+          handleTabReselection()
         }
         .onChange(of: searchText) { _, newText in
             if refillState.cancelIfTextDiverged(newText, isFocused: isSearchFieldFocused) {
@@ -365,22 +228,13 @@ struct RefinedSearchView: View {
 
     /// Always keep all 5 scopes visible so post filters never silently delete People/Feeds/Packs.
     private var availableScopes: [ContentType] {
-        ContentType.allCases
+      ContentType.allCases
     }
 
-    /// On iPadOS, render search suggestions/history in a SwiftUI overlay instead of UIKit's
-    /// `.searchSuggestions` table so tapping `arrow.up.left` ("Edit <query>") never triggers
-    /// UISearchController deactivation and clears the field (ctl #13).
-    private var usesSwiftUISearchOverlay: Bool {
-        #if os(iOS) && !targetEnvironment(macCatalyst)
-        return UIDevice.current.userInterfaceIdiom == .pad
-        #else
-        return false
-        #endif
-    }
+    private var usesSwiftUISearchOverlay: Bool { false }
 
     private var scopeSelectionBinding: Binding<ContentType> {
-        Binding(
+      Binding(
             get: { viewModel.selectedContentType },
             set: { newScope in
                 handleScopeSelection(newScope)
@@ -399,22 +253,10 @@ struct RefinedSearchView: View {
 
     @ViewBuilder
     private var navigationStack: some View {
-        #if os(iOS)
-      if hostsNavigationStack {
-        AdaptiveDetailNavigationStack(path: navigationPath) { listPath in
-          mainContentContainer(navigationPath: listPath)
-        } destination: { destination, detailPath in
-          destinationView(for: destination, path: detailPath)
-        }
-      } else {
-        mainContentContainer(navigationPath: navigationPath)
-        }
-    #else
       NavigationStack(path: navigationPath) {
         mainContentContainer(navigationPath: navigationPath)
           .modifier(MacOSSearchActions(viewModel: viewModel, focus: $isSearchFieldFocused))
       }
-        #endif
     }
 
     @ViewBuilder
@@ -480,59 +322,16 @@ struct RefinedSearchView: View {
         // Short history must still accept a vertical pan to dismiss the keyboard.
         .scrollDismissesKeyboard(.interactively)
         .scrollBounceBehavior(.always, axes: .vertical)
-        .onSubmit(of: .search) {
-            commitSearch()
-        }
-        #if !targetEnvironment(macCatalyst)
-        .toolbar {
-        #if os(iOS)
-            if canSaveCurrentSearch {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        isShowingSaveSearchSheet = true
-                    } label: {
-                        Image(systemName: isCurrentSearchSaved ? "bookmark.fill" : "bookmark")
-                    }
-                    .accessibilityIdentifier("searchToolbarSaveButton")
-                    .accessibilityLabel(
-                        isCurrentSearchSaved
-                            ? Text("Saved Search", comment: "Toolbar button label when current search is saved")
-                            : Text("Save Search", comment: "Toolbar button label to save current search")
-                    )
-                }
-            }
-            if canAccessFilters {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        isShowingFiltersSheet = true
-                    } label: {
-                        Image(
-                            systemName: viewModel.filterState.activeFilterCount > 0
-                                ? "line.3.horizontal.decrease.circle.fill"
-                                : "line.3.horizontal.decrease.circle"
-                        )
-                    }
-                    .accessibilityIdentifier("searchToolbarFiltersButton")
-                    .accessibilityLabel(
-                        viewModel.filterState.activeFilterCount > 0
-                            ? Text("Filters, \(viewModel.filterState.activeFilterCount) active", comment: "Toolbar button accessibility label showing active search filter count")
-                            : Text("Filters", comment: "Toolbar button accessibility label for search filters")
-                    )
-                }
-            }
-        #endif
+      .onSubmit(of: .search) {
+        commitSearch()
+      }
+      .toolbar {
         ToolbarItem(placement: .primaryAction) { searchMenuButton.platformToolbarMenu() }
-        #if os(iOS)
-          ToolbarItem(placement: .primaryAction) {
-            SettingsAvatarToolbarButton { sceneContext.presentSettings(.home) }
-          }
-        #endif
-        }
-        #endif
-        .sheet(isPresented: $isShowingSuggestedProfiles) {
-            SuggestedProfilesSheet(
-                profiles: viewModel.suggestedProfiles,
-        category: viewModel.selectedSuggestedCategory,
+      }
+      .sheet(isPresented: $isShowingSuggestedProfiles) {
+        SuggestedProfilesSheet(
+          profiles: viewModel.suggestedProfiles,
+          category: viewModel.selectedSuggestedCategory,
                 onSelect: { profile in
                     isShowingSuggestedProfiles = false
                     navigationPath.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))
@@ -1102,99 +901,19 @@ struct RefinedSearchView: View {
         }
 
         if searchText != query {
-            searchText = query
-            await Task.yield()
+        searchText = query
+        await Task.yield()
         }
-        reconcileFocusedSearchFieldText(expected: query)
     }
 
     @MainActor
     private func waitForSearchDeactivationToSettle() async {
-        #if os(iOS)
-        // Allow UIKit's search-controller dismissal transition (if any) to complete.
-        for _ in 0..<8 {
-            guard !Task.isCancelled else { return }
-            if !hasActiveSearchTransitionCoordinator() {
-                break
-            }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        try? await Task.sleep(for: .milliseconds(180))
-        #else
-        await Task.yield()
-        #endif
+      await Task.yield()
     }
-
-    #if os(iOS)
-    @MainActor
-    private func hasActiveSearchTransitionCoordinator() -> Bool {
-        Self.hasActiveSearchTransitionCoordinator(in: hostWindowRef.window)
-    }
-
-    @MainActor
-    static func hasActiveSearchTransitionCoordinator(in window: UIWindow?) -> Bool {
-        guard let window, !window.isHidden else { return false }
-        if let scene = window.windowScene, scene.activationState != .foregroundActive {
-            return false
-        }
-        var cursor: UIViewController? = window.rootViewController
-        while let vc = cursor {
-            if vc.transitionCoordinator != nil {
-                return true
-            }
-            if let nav = vc as? UINavigationController, nav.transitionCoordinator != nil {
-                return true
-            }
-            cursor = vc.presentedViewController
-        }
-        return false
-    }
-
-    @MainActor
-    private func reconcileFocusedSearchFieldText(expected: String) {
-        Self.reconcileFocusedSearchFieldText(expected: expected, in: hostWindowRef.window)
-    }
-
-    @MainActor
-    @discardableResult
-    static func reconcileFocusedSearchFieldText(expected: String, in window: UIWindow?) -> Bool {
-        guard let window, !window.isHidden else { return false }
-        if let scene = window.windowScene, scene.activationState != .foregroundActive {
-            return false
-        }
-        guard let rootView = window.rootViewController?.view,
-              let field = Self.findFocusedSearchTextField(in: rootView) else {
-            return false
-        }
-        if field.text != expected {
-            field.text = expected
-            field.sendActions(for: .editingChanged)
-        }
-        let end = field.endOfDocument
-        field.selectedTextRange = field.textRange(from: end, to: end)
-        return true
-    }
-
-    @MainActor
-    private static func findFocusedSearchTextField(in view: UIView) -> UISearchTextField? {
-        if let field = view as? UISearchTextField, field.isFirstResponder {
-            return field
-        }
-        for subview in view.subviews {
-            if let match = findFocusedSearchTextField(in: subview) {
-                return match
-            }
-        }
-        return nil
-    }
-    #else
-    @MainActor
-    private func reconcileFocusedSearchFieldText(expected _: String) {}
-    #endif
 
     private func profileSuggestionRow(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
-        HStack(spacing: 12) {
-            AsyncProfileImage(
+      HStack(spacing: 12) {
+        AsyncProfileImage(
         url: URL(string: profile.avatar?.uriString() ?? ""),
         displayName: profile.displayName,
         handle: profile.handle.description,
@@ -1242,25 +961,11 @@ struct RefinedSearchView: View {
         .frame(minHeight: 64)
         .accessibilityElement(children: .combine)
     }
-    
+
     // Feeds typeahead row removed
-    
-    // MARK: - Navigation Handling
-    
-    @ViewBuilder
-  private func destinationView(
-    for destination: NavigationDestination,
-    path: Binding<CatbirdNavigationPath>
-  ) -> some View {
-        NavigationHandler.viewForDestination(
-            destination,
-            path: path,
-            appState: appState
-        )
-    }
-    
+
     // MARK: - Helper Methods
-    
+
     private func handleTabReselection() {
         guard isTabVisible else { return }
 
@@ -1451,42 +1156,26 @@ private struct SearchBarScopePlatformModifier: ViewModifier {
     let availableScopes: [ContentType]
 
     func body(content: Content) -> some View {
-        #if os(iOS)
-        content
-            .toolbarTitleDisplayMode(.large)
-            .searchable(
-                text: $searchText,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Profiles, posts, or feeds"
-            )
-            .searchFocused(isSearchFieldFocused)
-            .searchPresentationToolbarBehavior(.avoidHidingContent)
-            .searchScopes($selectedScope) {
-                ForEach(availableScopes, id: \.self) { scope in
-                    Text(scope.localizedScopeTitle).tag(scope)
-                }
-            }
-        #else
-        content
-            .searchable(
-                text: $searchText,
-                prompt: "Profiles, posts, or feeds"
-            )
-            .searchFocused(isSearchFieldFocused)
-            .searchScopes($selectedScope) {
-                ForEach(availableScopes, id: \.self) { scope in
-                    Text(scope.localizedScopeTitle).tag(scope)
-                }
-            }
-        #endif
+      content
+        .searchable(
+          text: $searchText,
+          prompt: "Profiles, posts, or feeds"
+        )
+        .searchFocused(isSearchFieldFocused)
+        .searchScopes($selectedScope) {
+          ForEach(availableScopes, id: \.self) { scope in
+            Text(scope.localizedScopeTitle).tag(scope)
+          }
+        }
     }
-}
-
-// MARK: - Preview
-#if DEBUG
-#Preview {
-  AsyncPreviewContent { appState in
-    RefinedSearchView(appState: appState)
   }
-}
+
+  // MARK: - Preview
+  #if DEBUG
+    #Preview {
+      AsyncPreviewContent { appState in
+        RefinedSearchView(appState: appState)
+      }
+    }
+  #endif
 #endif

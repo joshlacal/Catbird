@@ -75,9 +75,6 @@
     "Catbird/Core/State/ThemeManager.swift" : {
       "raw_color" : 1
     },
-    "Catbird/Core/UI/AdaptiveDetailNavigationStack.swift" : {
-      "raw_transition" : 1
-    },
     "Catbird/Core/UI/AdaptiveGlassEffect.swift" : {
       "raw_color" : 1
     },
@@ -989,10 +986,6 @@
     "Catbird/Features/Settings/Views/OpenSourceLicensesView.swift" : {
       "raw_spacing" : 2
     },
-    "Catbird/Features/Settings/Views/SideDrawer.swift" : {
-      "raw_color" : 3,
-      "raw_spacing" : 3
-    },
     "Catbird/Features/Settings/Views/SystemLogView.swift" : {
       "raw_color" : 1,
       "raw_spacing" : 9
@@ -1057,12 +1050,12 @@
     "deprecated_foreground_color" : 153,
     "off_grid_spacing" : 99,
     "raw_animation" : 39,
-    "raw_color" : 535,
+    "raw_color" : 532,
     "raw_corner_radius" : 76,
     "raw_font" : 173,
-    "raw_spacing" : 806,
+    "raw_spacing" : 803,
     "raw_symbol_effect" : 4,
-    "raw_transition" : 26,
+    "raw_transition" : 25,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 6,
     "swiftlint.no_raw_corner_radius" : 61,
@@ -1072,5 +1065,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 2080
+  "totalViolations" : 2073
 }
