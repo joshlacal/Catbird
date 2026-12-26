@@ -28,26 +28,30 @@ struct PostOptionsMenuBuilderTests {
     CopilotAvailability.isAvailable ? [["Ask Catbird"]] : []
   }
 
+  private var translateSections: [[String]] {
+    PostManualTranslation.isSupported ? [["Translate"]] : []
+  }
+
   @Test("Another author's post offers list, feedback and moderation actions")
   func otherAuthorsPost() async throws {
     let target = FeedInteractionTarget(
       feedURI: "at://did:plc:generator/app.bsky.feed.generator/fixture", generatorDID: "did:plc:generator")
     let sections = try await sectionTitles(viewer: "did:plc:viewer", feedInteractionTarget: target)
-      #expect(
-        sections == [["Bookmark", "Add Author to List"]] + copilotSections + [
-      ["Show More Like This", "Show Less Like This"],
-      ["Hide from Timeline", "Slow Down"],
-      ["Mute User", "Block User", "Mute Thread", "Hide Post", "Report Post"]
-    ])
+    #expect(
+      sections == [["Bookmark", "Add Author to List"]] + translateSections + copilotSections + [
+        ["Show More Like This", "Show Less Like This"],
+        ["Hide from Timeline", "Slow Down"],
+        ["Mute User", "Block User", "Mute Thread", "Hide Post", "Report Post"]
+      ])
   }
 
   @Test("The viewer's own post offers pinning, interaction settings, labels and deletion")
   func ownPost() async throws {
     let sections = try await sectionTitles(viewer: "did:plc:fixture", feedInteractionTarget: nil)
-      #expect(
-        sections == [["Bookmark"]] + copilotSections + [
-      ["Mute Thread", "Pin to Profile", "Edit Interaction Settings", "View Labels", "Delete Post"]
-    ])
+    #expect(
+      sections == [["Bookmark"]] + translateSections + copilotSections + [
+        ["Mute Thread", "Pin to Profile", "Edit Interaction Settings", "View Labels", "Delete Post"]
+      ])
   }
 
   @Test("A muted thread shows Unmute Thread with remaining time and flips back to Mute Thread after unmuting")
@@ -88,7 +92,7 @@ struct PostOptionsMenuBuilderTests {
     let post = try FeedRowTestPosts.cachedPost().feedViewPost.post
     let circle = CircleTestFixtures.family
 
-    // Another author's Circle post: only Mute User, Block User, Report Post
+    // Another author's Circle post: Translate (when supported), Mute User, Block User, Report Post
     let otherAppState = AppState(userDID: "did:plc:viewer", client: client)
     let otherContext = PostOptionsMenuContext(
       postState: PostState(postBox: EquatableBox(post), currentUserDid: "did:plc:viewer"),
@@ -99,9 +103,9 @@ struct PostOptionsMenuBuilderTests {
     let otherSections = PostOptionsMenuBuilder.elements(post: post, context: otherContext).map { section in
       (section as? UIMenu)?.children.map(\.title) ?? []
     }
-    #expect(otherSections == [["Mute User", "Block User", "Report Post"]])
+    #expect(otherSections == translateSections + [["Mute User", "Block User", "Report Post"]])
 
-    // Viewer's own Circle post: only Delete Post
+    // Viewer's own Circle post: Translate (when supported), Delete Post
     let ownAppState = AppState(userDID: "did:plc:fixture", client: client)
     let ownContext = PostOptionsMenuContext(
       postState: PostState(postBox: EquatableBox(post), currentUserDid: "did:plc:fixture"),
@@ -112,7 +116,58 @@ struct PostOptionsMenuBuilderTests {
     let ownSections = PostOptionsMenuBuilder.elements(post: post, context: ownContext).map { section in
       (section as? UIMenu)?.children.map(\.title) ?? []
     }
-    #expect(ownSections == [["Delete Post"]])
+    #expect(ownSections == translateSections + [["Delete Post"]])
+  }
+
+  @Test("Empty, whitespace-only, and non-post records omit Translate")
+  func emptyAndWhitespacePostsOmitTranslate() async throws {
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appState = AppState(userDID: "did:plc:viewer", client: client)
+    let emptyPost = try FeedRowTestPosts.cachedPost(text: "", withImageEmbed: true).feedViewPost.post
+    let whitespacePost = try FeedRowTestPosts.cachedPost(text: "   \n\t  ").feedViewPost.post
+    let foreignPost = try FeedRowTestPosts.cachedPostWithForeignRecord().feedViewPost.post
+
+    for post in [emptyPost, whitespacePost, foreignPost] {
+      #expect(PostManualTranslation.translatableText(for: post) == nil)
+      let context = PostOptionsMenuContext(
+        postState: PostState(postBox: EquatableBox(post), currentUserDid: "did:plc:viewer"),
+        contextMenuViewModel: PostContextMenuViewModel(appState: appState, post: post),
+        viewModel: PostViewModel(post: post, appState: appState),
+        appState: appState, feedInteractionTarget: nil, visibilityContext: .public
+      )
+      let titles = PostOptionsMenuBuilder.elements(post: post, context: context)
+        .compactMap { $0 as? UIMenu }
+        .flatMap { $0.children.map(\.title) }
+      #expect(!titles.contains("Translate"))
+    }
+  }
+
+  @Test("Manual translation updates PostState presentation lifecycle and handles Simulator availability")
+  func manualTranslationPresentationLifecycle() async throws {
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appState = AppState(userDID: "did:plc:viewer", client: client)
+    let post = try FeedRowTestPosts.cachedPost(text: "Bonjour").feedViewPost.post
+    let replacement = try FeedRowTestPosts.cachedPost(text: "Hola", postKey: "two").feedViewPost.post
+    let postState = PostState(postBox: EquatableBox(post), currentUserDid: "did:plc:viewer")
+
+    #expect(PostManualTranslation.translatableText(for: post) == (PostManualTranslation.isSupported ? "Bonjour" : nil))
+    #expect(!postState.hasPresentation)
+
+    postState.showingTranslationSheet = true
+    #expect(postState.hasPresentation)
+
+    postState.reset(for: EquatableBox(replacement), currentUserDid: "did:plc:viewer")
+    #expect(!postState.showingTranslationSheet)
+    #expect(!postState.hasPresentation)
+
+    PostManualTranslation.trigger(postState: postState, appState: appState)
+    #if targetEnvironment(simulator)
+      #expect(!postState.showingTranslationSheet)
+      #expect(appState.toastManager.currentToast?.message == PostManualTranslation.simulatorUnavailableMessage)
+    #else
+      #expect(postState.showingTranslationSheet)
+      #expect(postState.hasPresentation)
+    #endif
   }
 }
 #endif
