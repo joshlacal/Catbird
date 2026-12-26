@@ -10,10 +10,12 @@ private let voicePlayerLogger = Logger(subsystem: "blue.catbird", category: "Voi
 struct VoiceMessagePlayerView: View {
   let audioData: AudioEmbedData
   let isOwnMessage: Bool
-  var conversationID: String? = nil
+  var conversationID: String?
 
   @State private var isPlaying = false
+  @State private var isScrubbing = false
   @State private var progress: Double = 0
+  @State private var playbackRate: VoicePlaybackRate = .one
   @State private var isLoading = false
   @State private var loadError: String?
   @State private var audioPlayer: AVAudioPlayer?
@@ -21,93 +23,220 @@ struct VoiceMessagePlayerView: View {
   @State private var showTranscript = false
 
   @Environment(AppState.self) private var appState
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
+
+  private var totalDurationSeconds: Double {
+    if let player = audioPlayer, player.duration > 0 {
+      return player.duration
+    }
+    return Double(max(audioData.durationMs, 0)) / 1000.0
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
-      HStack(spacing: Space.sm) {
-        Button(action: handleTap) {
-          Group {
-            if isLoading {
-              ProgressView()
-                .scaleEffect(0.8)
-                .frame(width: ControlHeight.sm, height: ControlHeight.sm)
-            } else if loadError != nil {
-              Image(systemName: "arrow.clockwise.circle.fill")
-                .appFont(size: 32, weight: .regular, relativeTo: .title)
-                .foregroundStyle(.red.opacity(0.7))
-            } else {
-              Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                .appFont(size: 32, weight: .regular, relativeTo: .title)
-                .foregroundStyle(isOwnMessage ? .white : Color.accentColor)
-            }
-          }
-          .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isLoading)
-        .accessibilityLabel(
-          isPlaying
-            ? Text("Pause voice message", comment: "Accessibility label to pause voice message playback")
-            : (loadError != nil
-              ? Text("Retry voice message", comment: "Accessibility label to retry loading a voice message")
-              : Text("Play voice message", comment: "Accessibility label to play a voice message"))
-        )
+      HStack(spacing: Space.md) {
+        playPauseButton
 
         VoiceWaveformView(
           waveform: audioData.waveform,
           progress: progress,
-          accentColor: isOwnMessage ? .white : Color.accentColor,
-          trackColor: isOwnMessage ? .white.opacity(0.3) : Color.secondary.opacity(0.3)
+          durationSeconds: totalDurationSeconds,
+          isPlaying: isPlaying,
+          isOwnMessage: isOwnMessage,
+          accentColor: isOwnMessage ? theme.onAccent : theme.accentChrome,
+          trackColor: isOwnMessage ? theme.border(.prominent) : theme.border(.subtle),
+          onScrubBegan: handleScrubBegan,
+          onScrubChanged: handleScrubChanged,
+          onScrubEnded: handleScrubEnded
         )
-        .frame(height: 28)
         .layoutPriority(-1)
 
-        Text(formattedDuration)
-          .appFont(AppTextRole.caption).monospacedDigit()
-          .foregroundStyle(isOwnMessage ? .white.opacity(0.7) : .secondary)
-          .fixedSize()
+        trailingControls
       }
 
       if let error = loadError {
         Text(error)
           .appFont(AppTextRole.caption2)
-          .foregroundStyle(.red.opacity(0.8))
+          .foregroundStyle(isOwnMessage ? theme.onAccent : theme.semantic(.danger))
           .lineLimit(2)
       }
 
       if let transcript = audioData.transcript, !transcript.isEmpty {
-        Button {
-          Motion.withAnimation(Motion.instant, reduceMotion: self.reduceMotion) {
-            self.showTranscript.toggle()
-          }
-        } label: {
-          HStack(spacing: Space.xs) {
-            Image(systemName: "text.quote")
-              .appFont(AppTextRole.caption2)
-            if showTranscript {
-              Text(transcript)
-                .appFont(AppTextRole.caption2)
-                .lineLimit(nil)
-            } else {
-              Text("Show transcript", comment: "Button to reveal the text transcript of a voice message")
-                .appFont(AppTextRole.caption2)
-                .lineLimit(1)
-            }
-          }
-          .foregroundStyle(isOwnMessage ? .white.opacity(0.7) : .secondary)
-          .frame(minHeight: ControlHeight.minHitTarget, alignment: .leading)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        transcriptButton(transcript)
       }
     }
     .padding(.horizontal, Space.md)
     .padding(.vertical, Space.sm)
-    .frame(width: 240)
+    .frame(minWidth: 220, maxWidth: .infinity, alignment: .leading)
     .onDisappear {
       self.stopPlayback()
+    }
+  }
+
+  // MARK: - Subviews
+
+  private var playPauseButton: some View {
+    Button(action: handleTap) {
+      ZStack {
+        Circle()
+          .fill(playButtonFill)
+
+        if isLoading {
+          ProgressView()
+            .tint(isOwnMessage ? theme.onAccent : theme.onAccent)
+        } else if loadError != nil {
+          Image(systemName: "arrow.clockwise")
+            .appFont(AppTextRole.headline)
+            .foregroundStyle(theme.onAccent)
+        } else {
+          Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+            .appFont(AppTextRole.headline)
+            .foregroundStyle(theme.onAccent)
+            .catbirdSymbolReplace()
+        }
+      }
+      .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
+      .contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+    .disabled(isLoading)
+    .accessibilityLabel(playButtonAccessibilityLabel)
+  }
+
+  private var playButtonFill: Color {
+    if loadError != nil {
+      return theme.semantic(.danger)
+    }
+    return isOwnMessage ? theme.accentText : theme.accentChrome
+  }
+
+  private var playButtonAccessibilityLabel: Text {
+    if isPlaying {
+      return Text(
+        "Pause voice message",
+        comment: "Accessibility label to pause voice message playback"
+      )
+    }
+    if loadError != nil {
+      return Text(
+        "Retry voice message",
+        comment: "Accessibility label to retry loading a voice message"
+      )
+    }
+    return Text(
+      "Play voice message",
+      comment: "Accessibility label to play a voice message"
+    )
+  }
+
+  private var trailingControls: some View {
+    VStack(alignment: .trailing, spacing: Space.xs) {
+      Button(action: cyclePlaybackRate) {
+        Text(playbackRate.label)
+          .appFont(AppTextRole.caption2)
+          .monospacedDigit()
+          .foregroundStyle(isOwnMessage ? theme.onAccent : theme.text(.primary))
+          .padding(.horizontal, Space.sm)
+          .padding(.vertical, Space.hairline)
+          .background(
+            Radius.capsule.fill(isOwnMessage ? theme.border(.prominent) : theme.surface(.elevated))
+          )
+          .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(
+        Text(
+          "Playback speed \(playbackRate.label)",
+          comment: "Accessibility label for voice message playback speed toggle"
+        )
+      )
+      .accessibilityHint(
+        Text(
+          "Cycles playback speed between 1x, 1.5x, and 2x",
+          comment: "Accessibility hint for voice message playback speed toggle"
+        )
+      )
+
+      Text(formattedDuration)
+        .appFont(AppTextRole.caption2)
+        .monospacedDigit()
+        .foregroundStyle(isOwnMessage ? theme.onAccent : theme.text(.secondary))
+        .fixedSize()
+    }
+    .fixedSize(horizontal: true, vertical: false)
+  }
+
+  private func transcriptButton(_ transcript: String) -> some View {
+    Button {
+      Motion.withAnimation(Motion.instant, reduceMotion: self.effectiveReduceMotion) {
+        self.showTranscript.toggle()
+      }
+    } label: {
+      VStack(alignment: .leading, spacing: Space.xs) {
+        if showTranscript {
+          Rectangle()
+            .fill(isOwnMessage ? theme.border(.prominent) : theme.border(.subtle))
+            .frame(height: 1)
+          Text(transcript)
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(isOwnMessage ? theme.onAccent : theme.text(.secondary))
+            .lineLimit(nil)
+            .multilineTextAlignment(.leading)
+        } else {
+          HStack(spacing: Space.xs) {
+            Image(systemName: "text.quote")
+              .appFont(AppTextRole.caption2)
+            Text(
+              "Show transcript",
+              comment: "Button to reveal the text transcript of a voice message"
+            )
+            .appFont(AppTextRole.caption2)
+            .lineLimit(1)
+          }
+          .foregroundStyle(isOwnMessage ? theme.onAccent : theme.text(.secondary))
+        }
+      }
+      .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+
+  // MARK: - Scrubbing & Rate Controls
+
+  private func handleScrubBegan() {
+    isScrubbing = true
+    stopProgressTimer()
+  }
+
+  private func handleScrubChanged(_ newProgress: Double) {
+    progress = newProgress
+  }
+
+  private func handleScrubEnded(_ finalProgress: Double) {
+    isScrubbing = false
+    progress = finalProgress
+    if let player = audioPlayer, player.duration > 0 {
+      let targetTime = finalProgress * player.duration
+      player.currentTime = min(max(targetTime, 0), player.duration)
+      if isPlaying {
+        startProgressTimer()
+      }
+    }
+  }
+
+  private func cyclePlaybackRate() {
+    playbackRate = playbackRate.next
+    if let player = audioPlayer {
+      player.enableRate = true
+      player.rate = playbackRate.rawValue
     }
   }
 
@@ -115,7 +244,6 @@ struct VoiceMessagePlayerView: View {
 
   private func handleTap() {
     if loadError != nil {
-      // Reset error and retry
       loadError = nil
       audioPlayer = nil
       Task { await startPlayback() }
@@ -135,8 +263,12 @@ struct VoiceMessagePlayerView: View {
   @MainActor
   private func startPlayback() async {
     if let player = audioPlayer {
-      // Re-activate session for cached player
       configureAudioSession()
+      player.enableRate = true
+      player.rate = playbackRate.rawValue
+      if progress > 0, progress < 1, player.duration > 0 {
+        player.currentTime = progress * player.duration
+      }
       player.play()
       isPlaying = true
       startProgressTimer()
@@ -146,127 +278,48 @@ struct VoiceMessagePlayerView: View {
     isLoading = true
     loadError = nil
 
-    // Step 1: Fetch encrypted blob via Space-credentialed read relay (I14, D1)
-    voicePlayerLogger.info("[play] fetching space blob \(audioData.blobId)")
-    let encryptedData: Data
-    do {
-      let fetchResult = try await MLSSpaceBlobLocator.fetchEncryptedBlob(
-        blobId: audioData.blobId,
-        using: appState.client,
-        actorDeviceId: appState.resolvedMLSDeviceID(),
-        coordinator: appState.mlsCoordinator,
-        conversationID: conversationID,
-        environment: MLSSpaceBlobLocator.mlsEnvironment(for: appState.userDID)
-      )
-      guard !Task.isCancelled else {
-        isLoading = false
-        return
-      }
-      guard (200..<300).contains(fetchResult.responseCode), let data = fetchResult.data else {
-        voicePlayerLogger.error("[play] blob fetch failed: HTTP \(fetchResult.responseCode)")
-        loadError = String(localized: "Couldn’t load audio (HTTP \(fetchResult.responseCode))", comment: "Error when fetching an encrypted voice message fails. %lld is the HTTP status code.")
-        isLoading = false
-        return
-      }
-      encryptedData = data
-      voicePlayerLogger.info("[play] blob fetched: \(encryptedData.count) bytes")
-    } catch is CancellationError {
+    let outcome = await VoiceMessageAudioLoader.loadPlayer(
+      audioData: audioData,
+      conversationID: conversationID,
+      appState: appState
+    )
+    switch outcome {
+    case .loaded(let player):
+      startLoadedPlayer(player)
+    case .cancelled:
       isLoading = false
-      return
-    } catch {
-      guard !Task.isCancelled else {
-        isLoading = false
-        return
-      }
-      voicePlayerLogger.error("[play] blob fetch failed: \(error.localizedDescription, privacy: .public)")
-      loadError = UserFacingError.message(
-        for: error,
-        action: String(localized: "load this voice message", comment: "Action phrase when downloading an encrypted voice message fails")
-      )
+    case .failed(let message):
       isLoading = false
+      loadError = message
+    }
+  }
+
+  @MainActor
+  private func startLoadedPlayer(_ player: AVAudioPlayer) {
+    player.enableRate = true
+    player.rate = playbackRate.rawValue
+    player.prepareToPlay()
+    if progress > 0, progress < 1, player.duration > 0 {
+      player.currentTime = progress * player.duration
+    }
+    voicePlayerLogger.info("[play] player ready: duration=\(player.duration)s")
+
+    configureAudioSession()
+    audioPlayer = player
+    isLoading = false
+
+    guard player.play() else {
+      voicePlayerLogger.error("[play] player.play() returned false")
+      loadError = String(
+        localized: "Playback couldn’t start. Tap to try again.",
+        comment: "Error when audio player refuses to start playback"
+      )
+      audioPlayer = nil
       return
     }
 
-    guard !Task.isCancelled else {
-      isLoading = false
-      return
-    }
-
-    // Step 2: Decrypt blob off @MainActor
-    voicePlayerLogger.info("[play] decrypt: key=\(audioData.key.count)B iv=\(audioData.iv.count)B sha256=\(audioData.sha256.prefix(16))...")
-    let decrypted: Data
-    do {
-      decrypted = try await BlobCrypto.decryptAsync(
-        ciphertext: encryptedData,
-        key: audioData.key,
-        iv: audioData.iv,
-        expectedSHA256: audioData.sha256
-      )
-      guard !Task.isCancelled else {
-        isLoading = false
-        return
-      }
-      voicePlayerLogger.info("[play] decrypted: \(decrypted.count) bytes")
-    } catch is CancellationError {
-      isLoading = false
-      return
-    } catch {
-      voicePlayerLogger.error("[play] decrypt failed: \(error)")
-      loadError = UserFacingError.message(
-        for: error,
-        action: String(localized: "verify this voice message", comment: "Action phrase when decrypting a voice message fails")
-      )
-      isLoading = false
-      return
-    }
-
-    // Step 3: Decode Opus-in-OGG (`audio/ogg; codecs=opus`) to RIFF/WAVE when needed (`FC-09`), then play via AVAudioPlayer
-    do {
-      let lowerMime = audioData.contentType.lowercased()
-      let isOggOpus = lowerMime.contains("opus")
-        || lowerMime.contains("ogg")
-        || decrypted.starts(with: Data("OggS".utf8))
-      let playableData: Data
-      if isOggOpus {
-        playableData = try await MLSClientCoordinator.decodeOpusToWav(opusData: decrypted)
-      } else {
-        playableData = decrypted
-      }
-
-      let player: AVAudioPlayer
-      if let initialized = try? AVAudioPlayer(data: playableData) {
-        player = initialized
-      } else if !isOggOpus {
-        let wavFallback = try await MLSClientCoordinator.decodeOpusToWav(opusData: decrypted)
-        player = try AVAudioPlayer(data: wavFallback)
-      } else {
-        player = try AVAudioPlayer(data: playableData)
-      }
-      player.prepareToPlay()
-      voicePlayerLogger.info("[play] player ready: duration=\(player.duration)s")
-
-      configureAudioSession()
-
-      audioPlayer = player
-      isLoading = false
-
-      guard player.play() else {
-        voicePlayerLogger.error("[play] player.play() returned false")
-        loadError = String(localized: "Playback couldn’t start. Tap to try again.", comment: "Error when audio player refuses to start playback")
-        audioPlayer = nil
-        return
-      }
-
-      isPlaying = true
-      startProgressTimer()
-    } catch {
-      isLoading = false
-      voicePlayerLogger.error("[play] AVAudioPlayer init failed: \(error)")
-      loadError = UserFacingError.message(
-        for: error,
-        action: String(localized: "play this voice message", comment: "Action phrase when playing a voice message fails")
-      )
-    }
+    isPlaying = true
+    startProgressTimer()
   }
 
   private func stopPlayback() {
@@ -277,20 +330,20 @@ struct VoiceMessagePlayerView: View {
 
   private func configureAudioSession() {
     #if os(iOS)
-    do {
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-      try session.setActive(true, options: [])
-    } catch {
-      voicePlayerLogger.warning("[play] audio session config failed: \(error)")
-    }
+      do {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try session.setActive(true, options: [])
+      } catch {
+        voicePlayerLogger.warning("[play] audio session config failed: \(error)")
+      }
     #endif
   }
 
-
   private func startProgressTimer() {
+    stopProgressTimer()
     progressTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
-      guard let player = audioPlayer else { return }
+      guard !isScrubbing, let player = audioPlayer else { return }
       if player.isPlaying {
         progress = player.duration > 0 ? player.currentTime / player.duration : 0
       } else {
@@ -307,81 +360,34 @@ struct VoiceMessagePlayerView: View {
   }
 
   private var formattedDuration: String {
-    let totalSeconds: Int
-    if let player = audioPlayer, isPlaying {
-      totalSeconds = Int(player.duration - player.currentTime)
+    let total = totalDurationSeconds
+    let remaining: Double
+    if isScrubbing || isPlaying || progress > 0 {
+      remaining = max(0, total * (1.0 - progress))
     } else {
-      totalSeconds = Int(audioData.durationMs / 1000)
+      remaining = total
     }
-    return Duration.seconds(max(0, totalSeconds)).formatted(.time(pattern: .minuteSecond))
+    return VoiceWaveformScrubLogic.formattedTime(seconds: remaining)
   }
 }
 
-// MARK: - Voice Waveform View
-
-struct VoiceWaveformView: View {
-  let waveform: [Float]
-  let progress: Double
-  let accentColor: Color
-  let trackColor: Color
-
-  private let barSpacing: CGFloat = 2
-  private let minBarWidth: CGFloat = 2
-
-  var body: some View {
-    GeometryReader { geo in
-      let maxBars = max(1, Int(geo.size.width / (minBarWidth + barSpacing)))
-      let displaySamples = downsample(waveform, to: min(waveform.count, maxBars))
-
-      HStack(spacing: barSpacing) {
-        ForEach(Array(displaySamples.enumerated()), id: \.offset) { index, sample in
-          let barProgress = Double(index) / Double(max(displaySamples.count - 1, 1))
-          let isActive = barProgress <= progress
-
-          Capsule(style: .continuous)
-            .fill(isActive ? accentColor : trackColor)
-            .frame(
-              width: max(
-                minBarWidth,
-                (geo.size.width - CGFloat(displaySamples.count - 1) * barSpacing)
-                  / CGFloat(displaySamples.count)
-              ),
-              height: max(3, CGFloat(sample) * geo.size.height)
-            )
-        }
-      }
-      .frame(maxHeight: .infinity, alignment: .center)
-    }
-    .clipped()
+#if DEBUG
+  #Preview {
+    VoiceMessagePlayerView(
+      audioData: AudioEmbedData(
+        blobId: "test-blob",
+        key: Data(),
+        iv: Data(),
+        sha256: "abc",
+        contentType: "audio/ogg; codecs=opus",
+        size: 5000,
+        durationMs: 42000,
+        waveform: (0..<48).map { _ in Float.random(in: 0.15...1.0) },
+        transcript: "Corners match cleanly now and scrubbing feels crisp."
+      ),
+      isOwnMessage: false
+    )
+    .frame(width: 280)
+    .padding()
   }
-
-  private func downsample(_ samples: [Float], to count: Int) -> [Float] {
-    guard samples.count > count, count > 0 else { return samples }
-    let chunkSize = Double(samples.count) / Double(count)
-    return (0..<count).map { i in
-      let start = Int(Double(i) * chunkSize)
-      let end = min(Int(Double(i + 1) * chunkSize), samples.count)
-      guard start < end else { return 0 }
-      return samples[start..<end].max() ?? 0
-    }
-  }
-}
-
-#Preview {
-  VoiceMessagePlayerView(
-    audioData: AudioEmbedData(
-      blobId: "test-blob",
-      key: Data(),
-      iv: Data(),
-      sha256: "abc",
-      contentType: "audio/ogg; codecs=opus",
-      size: 5000,
-      durationMs: 12500,
-      waveform: (0..<64).map { _ in Float.random(in: 0.1...1.0) },
-      transcript: "Hello, this is a test voice message."
-    ),
-    isOwnMessage: false
-  )
-  .frame(width: 280)
-  .padding()
-}
+#endif
