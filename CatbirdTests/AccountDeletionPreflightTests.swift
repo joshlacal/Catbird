@@ -119,7 +119,7 @@ private enum PreflightTestSupport {
       settings: makeIsolatedExperimentalSettings(),
       pendingStore: PreflightInMemoryPendingErasureStore(),
       recorded: recorded,
-      directClient: PDSDirectDeletionClient(session: mockSession)
+      directClient: AccountDeletionRedirectTestURLProtocol.makeClient(session: mockSession)
     )
     try await body(harness)
   }

@@ -652,7 +652,7 @@ struct HostedAccountDeletionSequenceTests {
       ("", "AB123-CD456", .missingPassword),
       ("password", " \n ", .missingConfirmationToken),
       ("password", "short", .invalidToken(message: nil)),
-      ("password", "AB123-CD45!", .invalidToken(message: nil)),
+      ("password", "AB123-CD45!", .invalidToken(message: nil))
     ]
 
     for (password, token, expected) in cases {
@@ -676,5 +676,95 @@ struct HostedAccountDeletionSequenceTests {
       }
       #expect(!authenticated)
     }
+  }
+}
+
+@Suite("Account deletion endpoint and discovery network hardening", .serialized)
+struct AccountDeletionNetworkHardeningTests {
+  @Test(
+    "isSafeDirectPDSEndpoint and origin(of:) reject loopback, RFC 1918, link-local, and local hosts",
+    arguments: [
+      "https://127.0.0.1", "https://[::1]", "https://localhost",
+      "https://10.0.0.1", "https://192.168.1.1", "https://169.254.169.254", "https://pds.local"
+    ]
+  )
+  func rejectsBlockedHostsInEndpointAndOrigin(rawURL: String) throws {
+    let url = try #require(URL(string: rawURL))
+    #expect(!AccountDeletionFlow.isSafeDirectPDSEndpoint(url))
+    #expect(AccountManagementPageResolver.origin(of: url) == nil)
+  }
+
+  @Test("isSafeDirectPDSEndpoint and origin(of:) keep accepting public HTTPS hosts on custom ports")
+  func acceptsPublicCustomPortHTTPS() throws {
+    let customPortURL = try #require(URL(string: "https://pds.example:8443"))
+    #expect(AccountDeletionFlow.isSafeDirectPDSEndpoint(customPortURL))
+    #expect(AccountManagementPageResolver.origin(of: customPortURL)?.absoluteString == "https://pds.example:8443")
+  }
+
+  @Test(
+    "fetchOverNetwork and probeOverNetwork reject HTTP 307 and 308 redirects with zero second-hop requests",
+    arguments: [307, 308]
+  )
+  func blocksDiscoveryRedirects(statusCode: Int) async throws {
+    let target = try #require(URL(string: "https://attacker.example/second-hop"))
+    let metadataURL = try #require(URL(string: "https://pds.example/.well-known/oauth-protected-resource"))
+    let accountURL = try #require(URL(string: "https://pds.example/account"))
+    let handle = AccountDeletionRedirectTestURLProtocol.makeSession(redirectStatus: statusCode, redirectTarget: target)
+    defer {
+      handle.session.invalidateAndCancel()
+      AccountDeletionRedirectTestURLProtocol.unregister(testID: handle.testID)
+    }
+
+    await #expect(throws: URLError.self) {
+      _ = try await AccountManagementPageResolver.fetchOverNetwork(
+        metadataURL,
+        session: handle.session,
+        addressResolver: AccountDeletionRedirectTestURLProtocol.publicResolver
+      )
+    }
+    let probeRequest = AccountManagementPageResolver.makeNavigationProbeRequest(for: accountURL)
+    let probeResult = await AccountManagementPageResolver.probeOverNetwork(
+      probeRequest,
+      session: handle.session,
+      addressResolver: AccountDeletionRedirectTestURLProtocol.publicResolver
+    )
+    #expect(!probeResult)
+
+    let hosts = handle.recordedURLs.withLock { $0.compactMap(\.host) }
+    #expect(hosts == ["pds.example", "pds.example"])
+    #expect(!hosts.contains("attacker.example"))
+  }
+
+  @Test(
+    "fetchOverNetwork and probeOverNetwork reject DNS-resolved private, loopback, and link-local IPs",
+    arguments: ["127.0.0.1", "10.0.0.1", "192.168.1.1", "169.254.169.254", "::1"]
+  )
+  func rejectsDiscoveryPrivateDNSResolution(ipLiteral: String) async throws {
+    let metadataURL = try #require(URL(string: "https://rebind.example/.well-known/oauth-protected-resource"))
+    let accountURL = try #require(URL(string: "https://rebind.example/account"))
+    let handle = AccountDeletionRedirectTestURLProtocol.makeSession()
+    defer {
+      handle.session.invalidateAndCancel()
+      AccountDeletionRedirectTestURLProtocol.unregister(testID: handle.testID)
+    }
+    let resolved: WebFetchURLPolicy.ResolvedAddress =
+      if let ipv4 = WebFetchURLPolicy.IPv4Address(ipLiteral) {
+        .v4(ipv4)
+      } else {
+        .v6(try #require(WebFetchURLPolicy.IPv6Address(ipLiteral)))
+      }
+    let privateResolver: WebFetchURLPolicy.AddressResolver = { _ in [resolved] }
+
+    await #expect(throws: URLError.self) {
+      _ = try await AccountManagementPageResolver.fetchOverNetwork(
+        metadataURL, session: handle.session, addressResolver: privateResolver
+      )
+    }
+    let probeRequest = AccountManagementPageResolver.makeNavigationProbeRequest(for: accountURL)
+    let probeResult = await AccountManagementPageResolver.probeOverNetwork(
+      probeRequest, session: handle.session, addressResolver: privateResolver
+    )
+    #expect(!probeResult)
+    #expect(handle.recordedURLs.withLock { $0.isEmpty })
   }
 }
