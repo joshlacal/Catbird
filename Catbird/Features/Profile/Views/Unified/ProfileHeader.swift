@@ -848,6 +848,10 @@ struct ProfileHeader: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+      if !isAvatarConcealed && BlockRelationship(viewer: profile.viewer).direction == .unknown {
+        AtmochiProfilePetView(profile: profile, viewModel: viewModel, isConcealed: isAvatarConcealed)
+      }
+
       if let links = profile.links, !links.isEmpty {
         ProfileLinksView(profile: profile).environment(appState)
       } else if let websiteURL = Self.validatedWebsiteURL(from: profile.website?.uriString()) {
