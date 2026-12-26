@@ -1,21 +1,19 @@
 import CatbirdShared
 import Foundation
-import SwiftUI
 import OSLog
-
 
 /// Utility to convert inbound share payloads into a PostComposerDraft.
 enum SharedDraftImporter {
-    private static let logger = Logger(subsystem: "blue.catbird", category: "SharedDraftImporter")
+  private static let logger = Logger(subsystem: "blue.catbird", category: "SharedDraftImporter")
 
-  struct ImportedDraft {
+  struct ImportedDraft: @unchecked Sendable {
     let draft: PostComposerDraft
     /// Incoming media source URLs that were copied into managed composer storage
     /// and can be deleted once the composer accepts the draft.
     let importedIncomingMediaURLs: [URL]
   }
 
-  static func makeDraft(
+  nonisolated static func makeDraft(
     text: String?,
     urls: [URL]?,
     imageURLs: [URL]?,
@@ -31,7 +29,7 @@ enum SharedDraftImporter {
     ).draft
   }
 
-  static func makeDraftWithManagedMedia(
+  nonisolated static func makeDraftWithManagedMedia(
     text: String?,
     urls: [URL]?,
     imageURLs: [URL]?,
@@ -40,8 +38,8 @@ enum SharedDraftImporter {
     managedDraftsDirectory: URL? = CodableMediaItem.draftImagesDirectory,
     fileManager: FileManager = .default
   ) -> ImportedDraft {
+    dispatchPrecondition(condition: .notOnQueue(.main))
     logger.info("🏗️ makeDraft called")
-    logger.debug("  Text: \(text?.prefix(50) ?? "nil"), URLs: \(urls?.count ?? 0), Image URLs: \(imageURLs?.count ?? 0), Image data: \(imagesData?.count ?? 0), Video URLs: \(videoURLs?.count ?? 0)")
 
     var combined = text ?? ""
     var importedIncomingMediaURLs: [URL] = []
@@ -53,24 +51,13 @@ enum SharedDraftImporter {
       logger.debug("  Added \(urls.count) URLs to text")
     }
 
-    let mediaItems: [CodableMediaItem]
-    if let imageURLs = imageURLs, !imageURLs.isEmpty {
-      mediaItems = importImageURLs(
-        imageURLs,
-        managedDraftsDirectory: managedDraftsDirectory,
-        fileManager: fileManager,
-        importedIncomingMediaURLs: &importedIncomingMediaURLs
-      )
-    } else if let imagesData = imagesData, !imagesData.isEmpty {
-      mediaItems = importLegacyImagesData(
-        imagesData,
-        managedDraftsDirectory: managedDraftsDirectory,
-        fileManager: fileManager
-      )
-    } else {
-      mediaItems = []
-    }
-
+    let mediaItems = makeMediaItems(
+      imageURLs: imageURLs,
+      imagesData: imagesData,
+      managedDraftsDirectory: managedDraftsDirectory,
+      fileManager: fileManager,
+      importedIncomingMediaURLs: &importedIncomingMediaURLs
+    )
     let videoDraftItem = importVideoURLs(
       videoURLs,
       managedDraftsDirectory: managedDraftsDirectory,
@@ -100,7 +87,32 @@ enum SharedDraftImporter {
     return ImportedDraft(draft: draft, importedIncomingMediaURLs: importedIncomingMediaURLs)
   }
 
-  private static func importImageURLs(
+  nonisolated private static func makeMediaItems(
+    imageURLs: [URL]?,
+    imagesData: [Data]?,
+    managedDraftsDirectory: URL?,
+    fileManager: FileManager,
+    importedIncomingMediaURLs: inout [URL]
+  ) -> [CodableMediaItem] {
+    if let imageURLs, !imageURLs.isEmpty {
+      return importImageURLs(
+        imageURLs,
+        managedDraftsDirectory: managedDraftsDirectory,
+        fileManager: fileManager,
+        importedIncomingMediaURLs: &importedIncomingMediaURLs
+      )
+    }
+    if let imagesData, !imagesData.isEmpty {
+      return importLegacyImagesData(
+        imagesData,
+        managedDraftsDirectory: managedDraftsDirectory,
+        fileManager: fileManager
+      )
+    }
+    return []
+  }
+
+  nonisolated private static func importImageURLs(
     _ imageURLs: [URL],
     managedDraftsDirectory: URL?,
     fileManager: FileManager,
@@ -110,7 +122,7 @@ enum SharedDraftImporter {
     var mediaItems: [CodableMediaItem] = []
 
     for url in imageURLs.prefix(4) {
-      let item = PostComposerViewModel.MediaItem()
+      guard !Task.isCancelled else { break }
       let rawImageURLString: String
       if let managedDraftsDirectory,
         let rawData = try? Data(contentsOf: url),
@@ -127,10 +139,10 @@ enum SharedDraftImporter {
       }
       mediaItems.append(
         CodableMediaItem(
-          altText: item.altText,
-          aspectRatio: item.aspectRatio,
+          altText: "",
+          aspectRatio: nil,
           isLoading: false,
-          isAudioVisualizerVideo: item.isAudioVisualizerVideo,
+          isAudioVisualizerVideo: false,
           rawVideoURLString: nil,
           rawImageURLString: rawImageURLString
         )
@@ -142,7 +154,7 @@ enum SharedDraftImporter {
     return mediaItems
   }
 
-  private static func importLegacyImagesData(
+  nonisolated private static func importLegacyImagesData(
     _ imagesData: [Data],
     managedDraftsDirectory: URL?,
     fileManager: FileManager
@@ -158,6 +170,7 @@ enum SharedDraftImporter {
 
     var mediaItems: [CodableMediaItem] = []
     for (index, rawData) in imagesData.prefix(4).enumerated() {
+      guard !Task.isCancelled else { break }
       guard
         let write = CodableMediaItem.writeImageData(
           SharedImageAttachmentExtractor.rescuedImageData(from: rawData),
@@ -168,13 +181,12 @@ enum SharedDraftImporter {
         logger.error("  ❌ Failed to write image \(index + 1)")
         continue
       }
-      let item = PostComposerViewModel.MediaItem()
       mediaItems.append(
         CodableMediaItem(
-          altText: item.altText,
-          aspectRatio: item.aspectRatio,
+          altText: "",
+          aspectRatio: nil,
           isLoading: false,
-          isAudioVisualizerVideo: item.isAudioVisualizerVideo,
+          isAudioVisualizerVideo: false,
           rawVideoURLString: nil,
           rawImageURLString: write.urlString
         )
@@ -185,13 +197,13 @@ enum SharedDraftImporter {
     return mediaItems
   }
 
-  private static func importVideoURLs(
+  nonisolated private static func importVideoURLs(
     _ videoURLs: [URL]?,
     managedDraftsDirectory: URL?,
     fileManager: FileManager,
     importedIncomingMediaURLs: inout [URL]
   ) -> CodableMediaItem? {
-    guard let videoURLs = videoURLs, let url = videoURLs.first else {
+    guard !Task.isCancelled, let videoURLs = videoURLs, let url = videoURLs.first else {
       logger.debug("  No video URLs provided")
       return nil
     }
@@ -213,8 +225,15 @@ enum SharedDraftImporter {
       }
     }
 
-    var vmItem = PostComposerViewModel.MediaItem(url: resolvedVideoURL)
-    vmItem.isLoading = false
-    return CodableMediaItem(from: vmItem)
+    var item = CodableMediaItem(
+      altText: "",
+      aspectRatio: nil,
+      isLoading: false,
+      isAudioVisualizerVideo: false,
+      rawVideoURLString: resolvedVideoURL.absoluteString,
+      rawImageURLString: nil
+    )
+    item.attachmentID = UUID()
+    return item
   }
 }

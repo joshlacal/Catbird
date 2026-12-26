@@ -1748,9 +1748,9 @@ private extension CatbirdApp {
       }
     }
 
-    Task(priority: .background) {
-      IncomingSharedDraftHandler.importIfAvailable()
-    }
+    // Materialization and incoming media cleanup run off MainActor inside
+    // IncomingSharedDraftHandler; avoid hopping through a background Task first.
+    IncomingSharedDraftHandler.importIfAvailable()
   }
 
 #if os(iOS)
