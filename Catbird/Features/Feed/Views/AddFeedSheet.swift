@@ -30,9 +30,12 @@ struct AddFeedSheet: View {
           FeedDiscoveryStorefrontView(
             storefront: storefrontModel,
             searchModel: searchModel,
+            preview: previewModel,
             onSelectFeed: { path.append(FeedProductRoute(feed: $0)) },
             onSeeAllShelf: { path.append($0) },
             onOpenFeed: showFeed,
+            onOpenProfile: { path.append(NavigationDestination.profile($0)) },
+            onOpenPost: { path.append(NavigationDestination.post($0)) },
             onOpenSceneExplorer: { isShowingSceneExplorer = true }
           )
           .id(sessionIdentity)
@@ -66,7 +69,12 @@ struct AddFeedSheet: View {
             feed: route.feed,
             preview: previewModel,
             path: $path,
-            onOpen: showFeed
+            onOpen: showFeed,
+            onSelectCategory: { category in
+              storefrontModel?.selectedCategory = category
+              storefrontModel?.loadCategoryIfNeeded(category)
+              path = NavigationPath()
+            }
           )
         }
       }
@@ -196,9 +204,9 @@ struct AddFeedSheet: View {
 private struct DiscoveryNavigationBar: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.navigationBarTitleDisplayMode(.inline)
+      content.navigationBarTitleDisplayMode(.large)
     #else
-    content
+      content
     #endif
   }
 }

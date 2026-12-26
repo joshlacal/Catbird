@@ -1,12 +1,13 @@
-import OSLog
 import Petrel
 import SwiftUI
 
 /// App Store-style Product Page for an ATProto feed generator: its picture, name and creator,
-/// what it is for, the Add, Open and Like actions, a strip of facts (likes, posting pace, topic),
-/// and live posts in a two-column bento waterfall or vertical list.
+/// what it is for, the Add, Open and Like actions, an interactive four-cell metadata strip
+/// (likes, posting pace, creator, category), and live interactive posts in grid or list mode.
 struct FeedProductPageView: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.catbirdTheme) private var theme
 
@@ -14,9 +15,11 @@ struct FeedProductPageView: View {
   let preview: FeedDiscoveryPreviewModel
   @Binding var path: NavigationPath
   let onOpen: (AppBskyFeedDefs.GeneratorView) -> Void
+  var onSelectCategory: ((FeedDiscoveryCategory) -> Void)?
 
   @State private var retryGeneration = 0
   @State private var previewStyle: PreviewDisplayStyle = .grid
+  @State private var isVelocityExpanded = false
   @State private var isLiking = false
   @State private var liked = false
   @State private var likeURI: ATProtocolURI?
@@ -24,7 +27,9 @@ struct FeedProductPageView: View {
   @State private var countIncludesViewerLike = false
   @State private var isShowingReportSheet = false
 
-  private let logger = Logger(subsystem: "blue.catbird", category: "FeedProductPageView")
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: reduceMotion)
+  }
 
   private enum PreviewDisplayStyle: String, CaseIterable, Identifiable {
     case grid, list
@@ -57,6 +62,11 @@ struct FeedProductPageView: View {
     }
   }
 
+  private var postingPaceSummary: FeedPostingPaceSummary {
+    guard isPreviewForThisFeed, preview.state == .loaded else { return .empty }
+    return FeedVelocityEstimator.postingPace(from: preview.posts)
+  }
+
   /// Still waiting for the posts the pace is worked out from.
   private var isMeasuringPace: Bool {
     guard isPreviewForThisFeed else { return true }
@@ -73,14 +83,27 @@ struct FeedProductPageView: View {
           .padding(.horizontal, Space.screenMargin)
           .padding(.top, Space.md)
 
-        FeedProductFacts(
-          likeCount: displayedLikeCount,
-          liked: liked,
-          pace: velocityEstimate,
-          isMeasuringPace: isMeasuringPace,
-          category: category
-        )
+        VStack(alignment: .leading, spacing: Space.md) {
+          FeedProductFacts(
+            likeCount: displayedLikeCount, liked: liked, isLiking: isLiking,
+            pace: velocityEstimate, isMeasuringPace: isMeasuringPace, isVelocityExpanded: isVelocityExpanded,
+            creatorHandle: feed.creator.handle.description, category: category,
+            onToggleLike: toggleLike,
+            onToggleVelocity: {
+              Motion.withAnimation(.enter, reduceMotion: effectiveReduceMotion) { isVelocityExpanded.toggle() }
+            },
+            onSelectCreator: { path.append(NavigationDestination.profile(feed.creator.did.didString())) },
+            onSelectCategory: onSelectCategory
+          )
+          if isVelocityExpanded {
+            FeedPostingPaceChart(summary: postingPaceSummary, isLoading: isMeasuringPace)
+              .padding(Space.md)
+              .catbirdCard(.embed)
+              .catbirdTransition(.opacity)
+          }
+        }
         .padding(.horizontal, Space.screenMargin)
+        .catbirdAnimation(.enter, value: isVelocityExpanded)
 
         livePreviewSection
       }
@@ -89,9 +112,7 @@ struct FeedProductPageView: View {
     }
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .navigationTitle(feed.displayName)
-    #if os(iOS)
-    .navigationBarTitleDisplayMode(.inline)
-    #endif
+    .modifier(FeedProductInlineNavigationBar())
     .toolbar { ToolbarItem(placement: .primaryAction) { moreMenu } }
     .accessibilityIdentifier("feed.product.page.\(feed.id)")
     .task(id: PreviewLoadKey(feedID: feed.id, retry: retryGeneration)) {
@@ -149,7 +170,7 @@ struct FeedProductPageView: View {
           size: .md,
           isLoading: isLiking
         ) {
-          if self.liked { self.unlikeFeed() } else { self.likeFeed() }
+          self.toggleLike()
         }
         .accessibilityIdentifier("feed.product.like")
       }
@@ -194,30 +215,39 @@ struct FeedProductPageView: View {
   }
 
   private var livePreviewSection: some View {
-    VStack(alignment: .leading, spacing: Space.md) {
-      HStack(alignment: .center, spacing: Space.sm) {
+    let headerLayout =
+      dynamicTypeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.sm))
+      : AnyLayout(HStackLayout(alignment: .center, spacing: Space.sm))
+    return VStack(alignment: .leading, spacing: Space.md) {
+      headerLayout {
         Text("Live Preview")
           .appFont(AppTextRole.sectionHeading)
           .accessibilityAddTraits(.isHeader)
 
-        Spacer()
-
-        Picker("Preview Layout", selection: $previewStyle) {
-          Image(systemName: "square.grid.2x2").tag(PreviewDisplayStyle.grid)
-            .accessibilityLabel("Grid")
-          Image(systemName: "list.bullet").tag(PreviewDisplayStyle.list)
-            .accessibilityLabel("List")
+        if !dynamicTypeSize.isAccessibilitySize {
+          Spacer(minLength: Space.sm)
         }
-        .pickerStyle(.segmented)
-        .frame(width: 84)
 
-        CatbirdIconButton(
-          systemImage: "arrow.clockwise",
-          label: "Refresh preview",
-          kind: .quiet,
-          size: .sm
-        ) {
-          self.retryGeneration += 1
+        HStack(spacing: Space.sm) {
+          Picker("Preview Layout", selection: $previewStyle) {
+            Image(systemName: "square.grid.2x2").tag(PreviewDisplayStyle.grid)
+              .accessibilityLabel("Grid")
+            Image(systemName: "list.bullet").tag(PreviewDisplayStyle.list)
+              .accessibilityLabel("List")
+          }
+          .pickerStyle(.segmented)
+          .fixedSize()
+          .accessibilityIdentifier("feed.product.previewLayoutPicker")
+
+          CatbirdIconButton(
+            systemImage: "arrow.clockwise",
+            label: "Refresh preview",
+            kind: .quiet,
+            size: .sm
+          ) {
+            self.retryGeneration += 1
+          }
         }
       }
       .padding(.horizontal, Space.lg)
@@ -270,7 +300,7 @@ extension FeedProductPageView {
                 EnhancedFeedPost(
                   feedViewPost: post,
                   path: CatbirdNavigationPath.bridging(to: $path),
-                  isReadOnly: true
+                  isReadOnly: false
                 )
                 .padding(.horizontal, Space.sm)
                 CatbirdHairline()
@@ -302,7 +332,7 @@ extension FeedProductPageView {
   private var moreMenu: some View {
     Menu {
       Button {
-        if liked { unlikeFeed() } else { likeFeed() }
+        toggleLike()
       } label: {
         Label(liked ? "Unlike Feed" : "Like Feed", systemImage: liked ? "heart.fill" : "heart")
       }
@@ -331,69 +361,34 @@ extension FeedProductPageView {
     didSeedViewerLike = true
   }
 
-  private func likeFeed() {
-    guard !isLiking, !liked else { return }
-    PlatformHaptics.light()
+  private func toggleLike() {
+    guard !isLiking else { return }
     Task { @MainActor in
       isLiking = true
       defer { isLiking = false }
-      do {
-        guard let client = appState.atProtoClient else { return }
-        let record = AppBskyFeedLike(
-          subject: ComAtprotoRepoStrongRef(uri: feed.uri, cid: feed.cid),
-          createdAt: ATProtocolDate(date: Date()),
-          via: nil
-        )
-        let did = try await client.getDid()
-        let input = ComAtprotoRepoCreateRecord.Input(
-          repo: try ATIdentifier(string: did),
-          collection: AppBskyFeedLike.typeNSID,
-          record: .record(record)
-        )
-        let (code, data) = try await client.com.atproto.repo.createRecord(input: input)
-        if code == 200 {
-          liked = true
-          likeURI = data?.uri
-        } else {
-          appState.toastManager.show(ToastItem(
-            message: String(localized: "Couldn’t like this feed. Try again.", comment: "Error toast when liking a feed fails"),
-            icon: "exclamationmark.triangle.fill"
-          ))
+      if liked {
+        guard let existingURI = likeURI else { return }
+        if await FeedLikeService.unlike(likeURI: existingURI, appState: appState) {
+          liked = false
+          likeURI = nil
         }
-      } catch {
-        logger.error("Product page like failed: \(error.localizedDescription)")
-        if let message = UserFacingError.message(for: error, action: "like this feed") {
-          appState.toastManager.show(ToastItem(message: message, icon: "exclamationmark.triangle.fill"))
+      } else {
+        let result = await FeedLikeService.like(feed: feed, appState: appState)
+        if result.succeeded {
+          liked = true
+          likeURI = result.uri
         }
       }
     }
   }
+}
 
-  private func unlikeFeed() {
-    guard !isLiking, liked else { return }
-    PlatformHaptics.light()
-    Task { @MainActor in
-      isLiking = true
-      defer { isLiking = false }
-      do {
-        guard let client = appState.atProtoClient, let likeURI, let rkey = likeURI.recordKey else { return }
-        let did = try await client.getDid()
-        let input = ComAtprotoRepoDeleteRecord.Input(
-          repo: try ATIdentifier(string: did),
-          collection: AppBskyFeedLike.typeNSID,
-          rkey: try RecordKey(keyString: rkey)
-        )
-        let code = try await client.com.atproto.repo.deleteRecord(input: input).responseCode
-        if code == 200 {
-          liked = false
-          self.likeURI = nil
-        }
-      } catch {
-        logger.error("Product page unlike failed: \(error.localizedDescription)")
-        if let message = UserFacingError.message(for: error, action: "remove your like") {
-          appState.toastManager.show(ToastItem(message: message, icon: "exclamationmark.triangle.fill"))
-        }
-      }
-    }
+private struct FeedProductInlineNavigationBar: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      content.navigationBarTitleDisplayMode(.inline)
+    #else
+      content
+    #endif
   }
 }

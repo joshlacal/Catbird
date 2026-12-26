@@ -20,9 +20,72 @@ struct FeedVelocityEstimate: Equatable, Sendable {
   )
 }
 
+/// 24-hour posting-pace distribution binned into 12 two-hour buckets (oldest to newest).
+struct FeedPostingPaceSummary: Equatable, Sendable {
+  static let bucketCount = 12
+
+  let buckets: [Int]
+  let peakPostsPerHour: Int
+
+  var hasActivity: Bool { peakPostsPerHour > 0 }
+
+  /// Normalized bar heights in `0.2...1.0` so quiet intervals remain visually legible.
+  var normalizedHeights: [CGFloat] {
+    let maxBucket = buckets.max() ?? 0
+    guard maxBucket > 0 else {
+      return Array(repeating: 0.2, count: Self.bucketCount)
+    }
+    return buckets.map { count in
+      let ratio = CGFloat(count) / CGFloat(maxBucket)
+      return max(0.2, min(1.0, ratio))
+    }
+  }
+
+  static let empty = FeedPostingPaceSummary(
+    buckets: Array(repeating: 0, count: bucketCount),
+    peakPostsPerHour: 0
+  )
+}
+
 /// Pure velocity calculator over preview posts so the product page immediately communicates
 /// whether a feed is a firehose, active hourly/daily, or quiet.
 enum FeedVelocityEstimator {
+  static func postingPace(
+    from posts: [AppBskyFeedDefs.FeedViewPost],
+    now: Date = Date()
+  ) -> FeedPostingPaceSummary {
+    let timestamps: [Date] = posts.map { item in
+      if let feedPost = item.post.record.decoded(AppBskyFeedPost.self) {
+        return feedPost.createdAt.date
+      }
+      return item.post.indexedAt.date
+    }
+    return postingPace(from: timestamps, now: now)
+  }
+
+  static func postingPace(
+    from timestamps: [Date],
+    now: Date = Date()
+  ) -> FeedPostingPaceSummary {
+    guard !timestamps.isEmpty else { return .empty }
+    let bucketCount = FeedPostingPaceSummary.bucketCount
+    let windowSeconds: TimeInterval = 24 * 3_600
+    let bucketDuration = windowSeconds / Double(bucketCount)
+    var buckets = Array(repeating: 0, count: bucketCount)
+
+    for timestamp in timestamps {
+      let age = now.timeIntervalSince(timestamp)
+      guard age >= 0, age < windowSeconds else { continue }
+      let indexFromNewest = min(bucketCount - 1, Int(age / bucketDuration))
+      let chronologicalIndex = bucketCount - 1 - indexFromNewest
+      buckets[chronologicalIndex] += 1
+    }
+
+    let maxBucketCount = buckets.max() ?? 0
+    let peakPerHour = maxBucketCount > 0 ? max(1, Int((Double(maxBucketCount) / 2.0).rounded(.up))) : 0
+    return FeedPostingPaceSummary(buckets: buckets, peakPostsPerHour: peakPerHour)
+  }
+
   static func estimate(
     from posts: [AppBskyFeedDefs.FeedViewPost],
     now: Date = Date()

@@ -2,82 +2,177 @@ import NukeUI
 import Petrel
 import SwiftUI
 
-/// What a feed is like at a glance: how many people like it, how often it posts, and its topic.
+/// Interactive four-cell metadata strip for a custom feed: Likes toggle, Velocity pace drawer toggle,
+/// Creator profile link, and Category storefront filter.
 struct FeedProductFacts: View {
   let likeCount: Int
   let liked: Bool
-  /// Worked out from the preview's posts, so it arrives after them.
+  var isLiking = false
   let pace: FeedVelocityEstimate?
   let isMeasuringPace: Bool
+  var isVelocityExpanded = false
+  let creatorHandle: String
   let category: FeedDiscoveryCategory?
+  let onToggleLike: () -> Void
+  let onToggleVelocity: () -> Void
+  let onSelectCreator: () -> Void
+  var onSelectCategory: ((FeedDiscoveryCategory) -> Void)?
 
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-  private struct Fact: Identifiable {
+  private struct FactItem: Identifiable {
     let id: String
-    let systemImage: String
-    let hue: CatbirdHue
-    /// Nothing while it is still being measured.
+    let systemImage: String?
+    let tint: Color
     let value: String?
     let caption: String
+    let isActive: Bool
+    let isDisabled: Bool
+    let accessibilityLabel: String
+    let accessibilityValue: String?
+    let accessibilityHint: String
+    let action: () -> Void
   }
 
-  private var facts: [Fact] {
-    var facts = [
-      Fact(
-        id: "likes",
-        systemImage: liked ? "heart.fill" : "heart",
-        hue: .rosehip,
-        value: FeedCountFormatter.compact(likeCount),
-        caption: String(localized: "Likes", comment: "Caption under the number of likes on a custom feed"))
+  private var facts: [FactItem] {
+    var items: [FactItem] = [
+      likesFact,
+      velocityFact,
+      creatorFact
     ]
-    if let pace {
-      facts.append(
-        Fact(
-          id: "pace",
-          systemImage: pace.symbolName,
-          hue: .goldenrod,
-          value: pace.shortLabel,
-          caption: pace.detailLabel))
-    } else if isMeasuringPace {
-      facts.append(
-        Fact(
-          id: "pace",
-          systemImage: "clock",
-          hue: .goldenrod,
-          value: nil,
-          caption: String(localized: "Measuring", comment: "Placeholder while calculating feed posting pace")))
-    }
     if let category {
-      facts.append(
-        Fact(
-          id: "topic",
-          systemImage: category.symbolName,
-          hue: category.hue,
-          value: category.shortTitle,
-          caption: String(localized: "Topic", comment: "Footer under feed category stat tile")))
+      items.append(categoryFact(category))
     }
-    return facts
+    return items
+  }
+
+  private var likesFact: FactItem {
+    let formattedCount = FeedCountFormatter.compact(likeCount)
+    return FactItem(
+      id: "likes",
+      systemImage: liked ? "heart.fill" : "heart",
+      tint: liked ? theme.hue(.rosehip).ink : theme.text(.secondary),
+      value: formattedCount,
+      caption: String(localized: "Likes", comment: "Caption under the number of likes on a custom feed"),
+      isActive: false,
+      isDisabled: isLiking,
+      accessibilityLabel: liked
+        ? String(
+          localized: "Unlike feed, \(formattedCount) likes",
+          comment: "VoiceOver label for liked feed stat button"
+        )
+        : String(
+          localized: "Like feed, \(formattedCount) likes",
+          comment: "VoiceOver label for unliked feed stat button"
+        ),
+      accessibilityValue: nil,
+      accessibilityHint: String(
+        localized: "Toggles your like on this feed",
+        comment: "VoiceOver hint for feed like button"
+      ),
+      action: onToggleLike
+    )
+  }
+
+  private var velocityFact: FactItem {
+    let paceValue: String? =
+      if let pace {
+        pace.shortLabel
+      } else if isMeasuringPace {
+        nil
+      } else {
+        "—"
+      }
+    let paceCaption = String(localized: "Velocity", comment: "Caption under feed posting velocity stat")
+    let spokenValue =
+      pace?.shortLabel
+      ?? String(localized: "Measuring", comment: "Spoken value while measuring feed velocity")
+    return FactItem(
+      id: "pace",
+      systemImage: nil,
+      tint: isVelocityExpanded ? theme.accentText : theme.text(.primary),
+      value: paceValue,
+      caption: paceCaption,
+      isActive: isVelocityExpanded,
+      isDisabled: false,
+      accessibilityLabel: String(
+        localized: "Posting velocity, \(spokenValue)",
+        comment: "VoiceOver label for feed posting velocity stat button"
+      ),
+      accessibilityValue: isVelocityExpanded
+        ? String(localized: "Expanded", comment: "VoiceOver value when velocity drawer is open")
+        : String(localized: "Collapsed", comment: "VoiceOver value when velocity drawer is closed"),
+      accessibilityHint: String(
+        localized: "Shows or hides the 24-hour posting pace and live preview",
+        comment: "VoiceOver hint for feed velocity stat button"
+      ),
+      action: onToggleVelocity
+    )
+  }
+
+  private var creatorFact: FactItem {
+    let compactHandle = "@\(creatorHandle.split(separator: ".").first.map(String.init) ?? creatorHandle)"
+    return FactItem(
+      id: "creator",
+      systemImage: nil,
+      tint: theme.text(.primary),
+      value: compactHandle,
+      caption: String(localized: "Creator", comment: "Caption under feed creator handle stat"),
+      isActive: false,
+      isDisabled: false,
+      accessibilityLabel: String(
+        localized: "View creator @\(creatorHandle)",
+        comment: "VoiceOver label for feed creator stat button"
+      ),
+      accessibilityValue: nil,
+      accessibilityHint: String(
+        localized: "Opens the creator's profile",
+        comment: "VoiceOver hint for creator stat button"
+      ),
+      action: onSelectCreator
+    )
+  }
+
+  private func categoryFact(_ category: FeedDiscoveryCategory) -> FactItem {
+    FactItem(
+      id: "topic",
+      systemImage: nil,
+      tint: theme.text(.primary),
+      value: category.shortTitle,
+      caption: String(localized: "Category", comment: "Footer under feed category stat tile"),
+      isActive: false,
+      isDisabled: onSelectCategory == nil,
+      accessibilityLabel: String(
+        localized: "Category, \(category.shortTitle)",
+        comment: "VoiceOver label for feed category stat button"
+      ),
+      accessibilityValue: nil,
+      accessibilityHint: String(
+        localized: "Filters Discover Feeds to \(category.shortTitle)",
+        comment: "VoiceOver hint for category filter stat button"
+      ),
+      action: { onSelectCategory?(category) }
+    )
   }
 
   private var isStacked: Bool { dynamicTypeSize.isAccessibilitySize }
 
   var body: some View {
-    let facts = facts
+    let items = facts
     let layout =
       isStacked
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.md))
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
       : AnyLayout(HStackLayout(spacing: 0))
-    VStack(spacing: Space.md) {
+    VStack(spacing: 0) {
       CatbirdHairline()
       layout {
-        ForEach(facts) { fact in
-          factView(fact)
+        ForEach(items) { item in
+          factButton(item)
             .frame(maxWidth: .infinity, alignment: isStacked ? .leading : .center)
-            .overlay(alignment: .trailing) {
-              if !isStacked, fact.id != facts.last?.id {
-                CatbirdHairline(axis: .vertical)
+            .overlay(alignment: isStacked ? .bottom : .trailing) {
+              if item.id != items.last?.id {
+                CatbirdHairline(axis: isStacked ? .horizontal : .vertical)
               }
             }
         }
@@ -88,32 +183,45 @@ struct FeedProductFacts: View {
     .accessibilityIdentifier("feed.product.metadataStrip")
   }
 
-  private func factView(_ fact: Fact) -> some View {
-    VStack(alignment: isStacked ? .leading : .center, spacing: Space.hairline) {
-      HStack(spacing: Space.xs) {
-        Image(systemName: fact.systemImage)
-          .foregroundStyle(theme.hue(fact.hue).ink)
-          .accessibilityHidden(true)
-        if let value = fact.value {
-          Text(value)
-            .foregroundStyle(theme.text(.primary))
-        } else {
-          ProgressView()
-            .controlSize(.small)
-            .accessibilityHidden(true)
+  private func factButton(_ item: FactItem) -> some View {
+    Button(action: item.action) {
+      VStack(alignment: isStacked ? .leading : .center, spacing: Space.hairline) {
+        HStack(spacing: Space.xs) {
+          if let systemImage = item.systemImage {
+            Image(systemName: systemImage)
+              .foregroundStyle(item.tint)
+              .accessibilityHidden(true)
+          }
+          if let value = item.value {
+            Text(value)
+              .monospacedDigit()
+              .foregroundStyle(item.isActive ? theme.accentText : theme.text(.primary))
+          } else {
+            ProgressView()
+              .controlSize(.small)
+              .accessibilityHidden(true)
+          }
         }
-      }
-      .appFont(AppTextRole.headline)
+        .appFont(AppTextRole.subheadline.weight(.semibold))
 
-      Text(fact.caption)
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(theme.text(.secondary))
+        Text(item.caption)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(item.isActive ? theme.accentText : theme.text(.secondary))
+      }
+      .lineLimit(1)
+      .minimumScaleFactor(0.8)
+      .padding(.horizontal, Space.xs)
+      .padding(.vertical, Space.sm)
+      .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: isStacked ? .leading : .center)
+      .background(item.isActive ? theme.hue(.sky).wash : Color.clear)
+      .contentShape(Rectangle())
     }
-    .lineLimit(1)
-    .minimumScaleFactor(0.75)
-    .padding(.horizontal, isStacked ? 0 : Space.xs)
-    .accessibilityElement(children: .combine)
-    .accessibilityIdentifier("feed.product.stat.\(fact.id)")
+    .buttonStyle(.plain)
+    .disabled(item.isDisabled)
+    .accessibilityLabel(item.accessibilityLabel)
+    .accessibilityValue(item.accessibilityValue ?? "")
+    .accessibilityHint(item.accessibilityHint)
+    .accessibilityIdentifier("feed.product.stat.\(item.id)")
   }
 }
 

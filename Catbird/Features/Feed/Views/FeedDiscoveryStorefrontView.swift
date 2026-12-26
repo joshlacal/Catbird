@@ -8,14 +8,31 @@ import SwiftUI
 struct FeedDiscoveryStorefrontView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   @Environment(\.catbirdTheme) private var theme
   @Bindable var storefront: FeedStorefrontViewModel
   @Bindable var searchModel: FeedDiscoveryViewModel
+  let preview: FeedDiscoveryPreviewModel
 
   let onSelectFeed: (AppBskyFeedDefs.GeneratorView) -> Void
   let onSeeAllShelf: (FeedShelfDestination) -> Void
   let onOpenFeed: (AppBskyFeedDefs.GeneratorView) -> Void
+  let onOpenProfile: (String) -> Void
+  let onOpenPost: (ATProtocolURI) -> Void
   let onOpenSceneExplorer: () -> Void
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: reduceMotion)
+  }
+
+  private var featuredFeed: AppBskyFeedDefs.GeneratorView? {
+    storefront.feeds(for: .science).first ?? storefront.popularFeeds.first
+  }
+
+  private func selectCategory(_ category: FeedDiscoveryCategory) {
+    Motion.withAnimation(.instant, reduceMotion: effectiveReduceMotion) { storefront.selectedCategory = category }
+    storefront.loadCategoryIfNeeded(category)
+  }
 
   private var isSearching: Bool {
     !searchModel.normalizedQuery.isEmpty
@@ -84,7 +101,7 @@ struct FeedDiscoveryStorefrontView: View {
           symbol: "sparkles",
           isSelected: storefront.selectedCategory == nil
         ) {
-          Motion.withAnimation(.instant, reduceMotion: reduceMotion) { storefront.selectedCategory = nil }
+          Motion.withAnimation(.instant, reduceMotion: effectiveReduceMotion) { storefront.selectedCategory = nil }
         }
         .accessibilityIdentifier("feed.storefront.category.all")
 
@@ -93,10 +110,11 @@ struct FeedDiscoveryStorefrontView: View {
           categoryPill(
             title: category.shortTitle, symbol: category.symbolName, hue: category.hue, isSelected: selected
           ) {
-            Motion.withAnimation(.instant, reduceMotion: reduceMotion) {
-              storefront.selectedCategory = selected ? nil : category
+            if selected {
+              Motion.withAnimation(.instant, reduceMotion: effectiveReduceMotion) { storefront.selectedCategory = nil }
+            } else {
+              selectCategory(category)
             }
-            if !selected { storefront.loadCategoryIfNeeded(category) }
           }
           .accessibilityIdentifier("feed.storefront.category.\(category.id)")
         }
@@ -130,6 +148,15 @@ struct FeedDiscoveryStorefrontView: View {
       if let error = storefront.refreshError {
         ErrorStateView(message: error, style: .compact, retryAction: { storefront.refresh() })
           .padding(.horizontal, Space.screenMargin)
+      }
+
+      if let featuredFeed {
+        FeedDiscoveryFeaturedCard(
+          feed: featuredFeed, preview: preview,
+          onSelectFeed: { onSelectFeed(featuredFeed) }, onOpenFeed: { onOpenFeed(featuredFeed) },
+          onOpenProfile: onOpenProfile, onOpenPost: onOpenPost, onSelectCategory: selectCategory
+        )
+        .padding(.horizontal, Space.screenMargin)
       }
 
       popularShelf
@@ -260,12 +287,8 @@ extension FeedDiscoveryStorefrontView {
       } else {
         LazyVStack(alignment: .leading, spacing: 0) {
           ForEach(Array(feeds.enumerated()), id: \.element.id) { index, feed in
-            FeedStorefrontRow(
-              feed: feed,
-              onSelect: { onSelectFeed(feed) },
-              onOpen: { onOpenFeed(feed) }
-            )
-            .padding(.horizontal, Space.screenMargin)
+            FeedStorefrontRow(feed: feed, onSelect: { onSelectFeed(feed) }, onOpen: { onOpenFeed(feed) })
+              .padding(.horizontal, Space.screenMargin)
             if index < feeds.count - 1 { rowSeparator }
           }
         }
@@ -348,12 +371,8 @@ extension FeedDiscoveryStorefrontView {
               .padding(Space.lg)
           }
           ForEach(Array(searchModel.items.enumerated()), id: \.element.id) { index, feed in
-            FeedStorefrontRow(
-              feed: feed,
-              onSelect: { onSelectFeed(feed) },
-              onOpen: { onOpenFeed(feed) }
-            )
-            .padding(.horizontal, Space.screenMargin)
+            FeedStorefrontRow(feed: feed, onSelect: { onSelectFeed(feed) }, onOpen: { onOpenFeed(feed) })
+              .padding(.horizontal, Space.screenMargin)
             if index < searchModel.items.count - 1 { rowSeparator }
           }
           searchPagingFooter.padding(Space.lg)
