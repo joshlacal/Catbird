@@ -102,6 +102,7 @@ struct GroupedNotificationTests {
       spamLabelFetcher: { _ in [did: [label]] }, useClassicNotifications: false, accountDID: viewer,
       groupedPageLoader: { _, _ in (200, output) })
     await model.loadNotifications()
+    await model.waitForSpamHydration()
     let visible = try #require(model.groupedNotifications.first)
     #expect(visible.reportedCount == nil)
     #expect(visible.displayCount == 1)
@@ -229,6 +230,7 @@ struct GroupedNotificationTests {
       spamLabelFetcher: { _ in [did: [label]] }, useClassicNotifications: false, accountDID: viewer,
       groupedPageLoader: { _, _ in (200, output) })
     await model.loadNotifications()
+    await model.waitForSpamHydration()
     #expect(model.groupedNotifications.isEmpty)
     #expect(model.foldedSpamCount == 1)
   }

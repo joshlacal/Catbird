@@ -7,9 +7,9 @@ import Testing
 
 @Suite("Catbird spam label hydration, visibility, and folding")
 struct CatbirdSpamLabelVisibilityTests {
-  private static let viewerDID = "did:plc:viewer1234567890"
-  private static let intelDID = AutomatedFunnelLabelPolicy.primaryLabelerDID
-  private static let referenceNow = Date(timeIntervalSince1970: 1_800_000_000)
+  static let viewerDID = "did:plc:viewer1234567890"
+  static let intelDID = AutomatedFunnelLabelPolicy.primaryLabelerDID
+  static let referenceNow = Date(timeIntervalSince1970: 1_800_000_000)
 
   private final class MutableClock: @unchecked Sendable {
     private let lock = NSLock()
@@ -39,7 +39,7 @@ struct CatbirdSpamLabelVisibilityTests {
     }
   }
 
-  private func makeLabel(
+  func makeLabel(
     val: String,
     uri: String,
     src: String = intelDID,
@@ -58,7 +58,7 @@ struct CatbirdSpamLabelVisibilityTests {
     )
   }
 
-  private func makeNotification(
+  func makeNotification(
     reason: String,
     token: String,
     authorDID: String = "did:plc:spammer1",
@@ -110,7 +110,7 @@ struct CatbirdSpamLabelVisibilityTests {
     dids.append(contentsOf: [spamDID.uppercased(), "not-a-did", ""])
 
     let first = await hydrator.getSpamLabels(dids: dids) { try await recorder.fetch($0) }
-    #expect(await recorder.batches.map(\.count) == [100, 100, 50])
+    #expect(await recorder.batches.map(\.count).sorted(by: >) == [100, 100, 50])
     #expect(first[spamDID]?.map(\.val) == ["follow-spam"])
     #expect(first[cleanDID] == nil)
 
@@ -363,6 +363,7 @@ extension CatbirdSpamLabelVisibilityTests {
     )
 
     await viewModel.loadNotifications()
+    await viewModel.waitForSpamHydration()
 
     let visibleReasons = viewModel.groupedNotifications.flatMap(\.notifications).map(\.reason).sorted()
     #expect(visibleReasons == ["like", "reply"])

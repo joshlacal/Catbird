@@ -1602,12 +1602,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     var pagesFetched = 0
 
     while pagesFetched < Self.unreadReconciliationPageLimit {
-      try Task.checkCancellation()
-      guard pollingBarrier.isCurrent(pollingTicket, accountDID: accountDID),
-        isCurrentNotificationClient(client, generation: generation, accountDID: accountDID)
-      else {
-        throw CancellationError()
-      }
+      try verifyUnreadReconciliationActive(
+        client: client, pollingTicket: pollingTicket, generation: generation, accountDID: accountDID
+      )
 
       let page = try await preferencesService.listNotifications(
         client,
@@ -1616,22 +1613,25 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       )
       pagesFetched += 1
 
-      try Task.checkCancellation()
-      guard pollingBarrier.isCurrent(pollingTicket, accountDID: accountDID),
-        isCurrentNotificationClient(client, generation: generation, accountDID: accountDID)
-      else {
-        throw CancellationError()
+      try verifyUnreadReconciliationActive(
+        client: client, pollingTicket: pollingTicket, generation: generation, accountDID: accountDID
+      )
+
+      let encounteredReadNotification = page.notifications.contains(where: \.isRead)
+      var unreadNotifications = page.notifications.filter { !$0.isRead }
+
+      if preferences.filterSuspectedSpam, !unreadNotifications.isEmpty {
+        unreadNotifications = try await hydrateUnreadSpamLabels(
+          unreadNotifications,
+          using: client,
+          pollingTicket: pollingTicket,
+          generation: generation,
+          accountDID: accountDID
+        )
       }
 
-      var encounteredReadNotification = false
-      for notification in page.notifications {
-        if notification.isRead {
-          encounteredReadNotification = true
-          continue
-        }
-        if NotificationListVisibilityPolicy.allows(notification, preferences: preferences, accountDID: accountDID) {
-          visibleUnreadCount += 1
-        }
+      visibleUnreadCount += unreadNotifications.count {
+        NotificationListVisibilityPolicy.allows($0, preferences: preferences, accountDID: accountDID)
       }
 
       if encounteredReadNotification {
@@ -1645,6 +1645,38 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     return visibleUnreadCount
+  }
+
+  @MainActor
+  private func verifyUnreadReconciliationActive(
+    client: ATProtoClient,
+    pollingTicket: AccountPollingBarrier.Ticket,
+    generation: UInt64,
+    accountDID: String
+  ) throws {
+    try Task.checkCancellation()
+    guard pollingBarrier.isCurrent(pollingTicket, accountDID: accountDID),
+      isCurrentNotificationClient(client, generation: generation, accountDID: accountDID)
+    else {
+      throw CancellationError()
+    }
+  }
+
+  @MainActor
+  private func hydrateUnreadSpamLabels(
+    _ unreadNotifications: [AppBskyNotificationListNotifications.Notification],
+    using client: ATProtoClient,
+    pollingTicket: AccountPollingBarrier.Ticket,
+    generation: UInt64,
+    accountDID: String
+  ) async throws -> [AppBskyNotificationListNotifications.Notification] {
+    let unreadAuthorDIDs = unreadNotifications.map { $0.author.did.didString() }
+    let spamLabels = await preferencesService.hydrateSpamLabels(client, unreadAuthorDIDs)
+    try verifyUnreadReconciliationActive(
+      client: client, pollingTicket: pollingTicket, generation: generation, accountDID: accountDID
+    )
+    guard !spamLabels.isEmpty else { return unreadNotifications }
+    return CatbirdSpamLabelHydrator.hydrateNotifications(unreadNotifications, labelsByDID: spamLabels)
   }
 
   /// Update unread count after notifications are marked as seen
@@ -3799,7 +3831,11 @@ struct NotificationPreferencesService: Sendable {
     @MainActor @Sendable (ATProtoClient, NotificationPreferencePatch) async throws -> AppBskyNotificationDefs
       .Preferences?
   var unreadCount: @MainActor @Sendable (ATProtoClient) async throws -> Int
+  typealias SpamLabelHydrator =
+    @MainActor @Sendable (ATProtoClient, [String]) async -> [String: [ComAtprotoLabelDefs.Label]]
+
   var listNotifications: @MainActor @Sendable (ATProtoClient, String?, Int) async throws -> AppBskyNotificationListNotifications.Output
+  var hydrateSpamLabels: SpamLabelHydrator
 
   init(
     authenticatedDID: @escaping @MainActor @Sendable (ATProtoClient) async throws -> String,
@@ -3810,13 +3846,15 @@ struct NotificationPreferencesService: Sendable {
     unreadCount: @escaping @MainActor @Sendable (ATProtoClient) async throws -> Int,
     listNotifications: @escaping @MainActor @Sendable (ATProtoClient, String?, Int) async throws -> AppBskyNotificationListNotifications.Output = { _, _, _ in
       AppBskyNotificationListNotifications.Output(cursor: nil, notifications: [])
-    }
+      },
+    hydrateSpamLabels: @escaping SpamLabelHydrator = { _, _ in [:] }
   ) {
     self.authenticatedDID = authenticatedDID
     self.fetch = fetch
     self.save = save
     self.unreadCount = unreadCount
     self.listNotifications = listNotifications
+    self.hydrateSpamLabels = hydrateSpamLabels
   }
 
   static let live = Self(
@@ -3848,16 +3886,11 @@ struct NotificationPreferencesService: Sendable {
           "Couldn’t load unread notifications (HTTP \(code))."
         )
       }
-      let authorDIDs = output.notifications.map { $0.author.did.didString() }
-      let spamLabels = await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: authorDIDs, client: client)
-      guard !spamLabels.isEmpty else { return output }
-      let hydrated = CatbirdSpamLabelHydrator.hydrateNotifications(output.notifications, labelsByDID: spamLabels)
-      return AppBskyNotificationListNotifications.Output(
-        cursor: output.cursor,
-        notifications: hydrated,
-        priority: output.priority,
-        seenAt: output.seenAt
-      )
+      return output
+    },
+    hydrateSpamLabels: { client, dids in
+      guard !dids.isEmpty else { return [:] }
+      return await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: dids, client: client)
     }
   )
 }

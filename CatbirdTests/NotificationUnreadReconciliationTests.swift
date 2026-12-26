@@ -315,7 +315,7 @@ extension NotificationUnreadReconciliationTests {
 }
 
 @MainActor
-private final class UnreadReconciliationFixture {
+final class UnreadReconciliationFixture {
   let didA: String
   let didB: String
   let suiteName: String
@@ -383,19 +383,20 @@ private final class UnreadReconciliationFixture {
   func makeNotification(
     reason: String,
     token: String,
+    authorDID: String = "did:plc:author1",
     viewer: AppBskyActorDefs.ViewerState? = nil,
     labels: [ComAtprotoLabelDefs.Label]? = nil,
     isRead: Bool
   ) throws -> AppBskyNotificationListNotifications.Notification {
     let author = AppBskyActorDefs.ProfileView(
-      did: try DID(didString: "did:plc:author1"),
+      did: try DID(didString: authorDID),
       handle: try Handle(handleString: "author1.bsky.social"),
       displayName: "Author \(token)",
       viewer: viewer,
       labels: labels
     )
     return AppBskyNotificationListNotifications.Notification(
-      uri: try ATProtocolURI(uriString: "at://did:plc:author1/app.bsky.feed.post/\(token)"),
+      uri: try ATProtocolURI(uriString: "at://\(authorDID)/app.bsky.feed.post/\(token)"),
       cid: CIDString(try CID.parse("bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku")),
       author: author,
       reason: reason,
@@ -407,13 +408,13 @@ private final class UnreadReconciliationFixture {
   }
 }
 
-private final class UnreadFixtureAccount {
+final class UnreadFixtureAccount {
   var did: String
   init(did: String) { self.did = did }
 }
 
 @MainActor
-private final class UnreadReconciliationFakeService {
+final class UnreadReconciliationFakeService {
   struct ListRequest {
     let accountDID: String
     let cursor: String?
@@ -427,6 +428,8 @@ private final class UnreadReconciliationFakeService {
   var failingSaveAccounts: Set<String> = []
   var unreadRequests: [String] = []
   var listRequests: [ListRequest] = []
+  var spamLabelRequests: [[String]] = []
+  var spamLabelsByDID: [String: [ComAtprotoLabelDefs.Label]] = [:]
   var heldList: (String, UnreadSuspendedResponse<AppBskyNotificationListNotifications.Output>)?
 
   var operations: NotificationPreferencesService {
@@ -473,6 +476,16 @@ private final class UnreadReconciliationFakeService {
           return try await response.suspend()
         }
         return self.pages[did]?[cursor] ?? .init(cursor: nil, notifications: [])
+      },
+      hydrateSpamLabels: { [self] _, dids in
+        self.spamLabelRequests.append(dids)
+        var result: [String: [ComAtprotoLabelDefs.Label]] = [:]
+        for did in dids {
+          if let labels = self.spamLabelsByDID[did] {
+            result[did] = labels
+          }
+        }
+        return result
       }
     )
   }
