@@ -59,6 +59,7 @@ struct ChatSendDuringAccountSwitchTests {
     let container = try ModelContainer(
       for: AppSettingsModel.self, Preferences.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+    TestSettingsStores.retain(container)
     container.mainContext.insert(AppSettingsModel(accountDID: did))
     let appState = AppState(
       userDID: did, client: client, regulatoryChecker: SwitchSendNoAgePrompt())

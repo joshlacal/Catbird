@@ -86,9 +86,9 @@ struct CatbirdAvatarFallbackTests {
 
     private func picture(of content: some View, at category: UIContentSizeCategory) throws -> Data {
       FontManager.overrideContentSizeCategory = category
-      let renderer = ImageRenderer(
-        content: content.frame(width: AvatarSize.lg, height: AvatarSize.lg).environment(\.fontManager, FontManager()))
-      return try #require(renderer.uiImage?.pngData())
+      let image = try drawnImage(
+        of: content.frame(width: AvatarSize.lg, height: AvatarSize.lg).environment(\.fontManager, FontManager()))
+      return try #require(UIImage(cgImage: image).pngData())
     }
 
     /// Red, green, blue and alpha in whole 8-bit steps.

@@ -634,9 +634,7 @@ struct MLSCleanSlateDataSourceAndGateTests {
           lastActivityDate: Date()),
         currentUserDID: accountDid
       )
-      let renderer = ImageRenderer(content: row.environment(appState).frame(width: 320))
-      renderer.scale = 2
-      let image = try #require(renderer.cgImage)
+        let image = try drawnImage(of: row.environment(appState).frame(width: 320), scale: 2)
       let width = image.width, height = image.height
       var pixels = [UInt8](repeating: 0, count: width * height * 4)
       let context = try #require(CGContext(

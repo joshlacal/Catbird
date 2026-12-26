@@ -23,6 +23,7 @@ struct AppStateAccentChangeTests {
       for: AppSettingsModel.self, Preferences.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
     )
+    TestSettingsStores.retain(container)
     let model = AppSettingsModel(accountDID: accountDID)
     container.mainContext.insert(model)
     try container.mainContext.save()
@@ -57,6 +58,7 @@ struct AppStateAccentChangeTests {
       for: AppSettingsModel.self, Preferences.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
     )
+    TestSettingsStores.retain(container)
     let model = AppSettingsModel(accountDID: accountDID)
     container.mainContext.insert(model)
     try container.mainContext.save()
@@ -101,6 +103,7 @@ struct AppStateAccentChangeTests {
       for: AppSettingsModel.self, Preferences.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
     )
+    TestSettingsStores.retain(container)
     let model = AppSettingsModel(accountDID: accountDID)
     saved(model)
     container.mainContext.insert(model)
@@ -167,6 +170,7 @@ struct AppStateAccentChangeTests {
       for: AppSettingsModel.self, Preferences.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
     )
+    TestSettingsStores.retain(container)
     let model = AppSettingsModel(accountDID: accountDID)
     container.mainContext.insert(model)
     try container.mainContext.save()

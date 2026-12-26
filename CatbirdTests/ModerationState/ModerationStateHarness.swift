@@ -316,6 +316,7 @@ final class ModerationStateHarness {
     container = try ModelContainer(
       for: AppSettingsModel.self, Preferences.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+    TestSettingsStores.retain(container)
   }
 
   /// Ends the accounts' background work and releases their servers.

@@ -454,15 +454,13 @@ struct FeedPaginationFooterCellTests {
         let shift = Int(((textTop - 24) * scale).rounded())
       let text = state == .failed ? "Couldn’t load more posts." : "You’re all caught up"
       let role: AppTextRole = state == .failed ? .subheadline : .footnote
-      let renderer = ImageRenderer(content:
-        Text(text).appFont(role).foregroundStyle(.secondary)
+        let hostedText = Text(text).appFont(role).foregroundStyle(.secondary)
           .multilineTextAlignment(state == .failed ? .center : .leading)
           .frame(width: size.width).padding(.vertical, 24).background(Color.white)
           .environment(\.fontManager, fontManager)
           .environment(\.dynamicTypeSize, .large)
-          .environment(\.colorScheme, .light))
-      renderer.scale = scale
-      let hostedImage = try #require(renderer.cgImage)
+          .environment(\.colorScheme, .light)
+        let hostedImage = try drawnImage(of: hostedText, scale: scale)
       let hosted = try RenderedPixels(image: hostedImage, scale: scale)
         let nativeImage = Self.picture(of: native, scale: scale)
       let drawn = try RenderedPixels(image: try #require(nativeImage.cgImage), scale: scale)

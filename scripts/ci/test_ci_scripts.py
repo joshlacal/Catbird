@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/ci/shard_tests.py, summarize_xcresult_coverage.py, resolve_pr_base.sh and xcodebuild_stall_watchdog.sh."""
+"""Unit tests for scripts/ci/shard_tests.py, summarize_xcresult_coverage.py, resolve_pr_base.sh, select_ios_simulator.sh and xcodebuild_stall_watchdog.sh."""
 
 from __future__ import annotations
 
@@ -508,6 +508,58 @@ class XcodebuildStallWatchdogTest(unittest.TestCase):
             self.assertIn("no watched process running", output)
             self.assertIn("::group::No xcodebuild output", output)
             self.assertIn("::endgroup::", output)
+
+
+class SelectIOSSimulatorTest(unittest.TestCase):
+    SCRIPT = REPO_ROOT / "scripts" / "ci" / "select_ios_simulator.sh"
+    PREFIX = "com.apple.CoreSimulator.SimRuntime."
+
+    def select(self, devices: dict[str, list[tuple[str, str, bool]]]) -> subprocess.CompletedProcess[str]:
+        payload = {
+            "devices": {
+                self.PREFIX + runtime: [
+                    {"udid": udid, "name": name, "isAvailable": available}
+                    for udid, name, available in entries
+                ]
+                for runtime, entries in devices.items()
+            }
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "simulators.json"
+            path.write_text(json.dumps(payload))
+            return subprocess.run(
+                ["bash", str(self.SCRIPT), str(path)], capture_output=True, text=True, check=False
+            )
+
+    def test_prefers_ios_27_2_and_the_same_phone_model(self) -> None:
+        result = self.select(
+            {
+                "iOS-27-0": [("OLD", "iPhone 18 Pro", True)],
+                "iOS-27-2": [
+                    ("PAD", "iPad (A16)", True),
+                    ("MAX", "iPhone 18 Pro Max", True),
+                    ("PRO", "iPhone 18 Pro", True),
+                ],
+                "iOS-27-2-iPhone19-4": [("DUO", "iPhone Duo", True)],
+            }
+        )
+        self.assertEqual((result.returncode, result.stdout), (0, "PRO\n"), result.stderr)
+
+    def test_falls_back_when_the_preferred_choice_is_missing(self) -> None:
+        other_phone = self.select({"iOS-27-2": [("AIR", "iPhone Air", True)]})
+        self.assertEqual((other_phone.returncode, other_phone.stdout), (0, "AIR\n"))
+        older_runtime = self.select(
+            {
+                "iOS-27-2": [("GONE", "iPhone 18 Pro", False), ("PAD", "iPad (A16)", True)],
+                "iOS-27-0": [("OLD", "iPhone 18 Pro", True)],
+            }
+        )
+        self.assertEqual((older_runtime.returncode, older_runtime.stdout), (0, "OLD\n"))
+
+    def test_fails_without_an_iphone(self) -> None:
+        result = self.select({"iOS-27-1": [("DUO", "iPhone Duo", True)]})
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("No available", result.stderr)
 
 
 if __name__ == "__main__":
