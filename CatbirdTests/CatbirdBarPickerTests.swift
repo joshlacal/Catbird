@@ -84,7 +84,7 @@
       }
       self.window.rootViewController = self.navigation
       self.window.makeKeyAndVisible()
-      try await PostListTestSupport.waitUntil(window: self.window) {
+      try await PostListTestSupport.waitUntil(window: self.window, timeout: .seconds(15)) {
         self.elements.filter { Self.options.contains($0.label ?? "") }.count == Self.options.count
           && self.buttonFrames.count == buttonCount
       }

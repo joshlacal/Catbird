@@ -35,12 +35,12 @@ struct ComposeButtonPaintTests {
     CatbirdThemeColors(colorScheme: .dark, darkThemeMode: mode, accentOption: .catbird, isHighContrast: false)
   }
 
-  /// The color between the symbol and the edge of the circle, drawn over white. Without that background,
-  /// `ImageRenderer` returns its previous picture for a view that paints nothing.
+  /// The color between the symbol and the edge of the circle, drawn over white. The dot in the corner, outside the
+  /// circle, shows that the picture was drawn even when the view itself paints nothing.
   private func color(of view: some View, in theme: CatbirdThemeColors) throws -> String {
-    let renderer = ImageRenderer(content: view.environment(\.catbirdTheme, theme).background(.white))
-    renderer.scale = 1
-    let pixels = try RenderedPixels(image: try #require(renderer.cgImage), scale: 1)
+    let canvas = view.environment(\.catbirdTheme, theme).background(.white)
+      .overlay(alignment: .bottomTrailing) { Color.black.frame(width: 2, height: 2) }
+    let pixels = try RenderedPixels(image: drawnImage(of: canvas), scale: 1)
     let color = pixels.color(at: CGPoint(x: FAB.circleSize / 2, y: 4))
     return CatbirdSRGBColor(
       red: Double(color.red) / 255, green: Double(color.green) / 255, blue: Double(color.blue) / 255

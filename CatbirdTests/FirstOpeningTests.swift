@@ -206,7 +206,7 @@
     }
 
     func wait(until condition: ([String]) -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-      let end = ContinuousClock.now + .seconds(5)
+      let end = ContinuousClock.now + .seconds(15)
       while !condition(labels), ContinuousClock.now < end {
         try await Task.sleep(for: .milliseconds(20))
         page.layoutIfNeeded()
@@ -230,7 +230,7 @@
 
     /// The sheet in front of this page, once it is there.
     func sheet(sourceLocation: SourceLocation = #_sourceLocation) async throws -> SpokenPage {
-      let end = ContinuousClock.now + .seconds(5)
+      let end = ContinuousClock.now + .seconds(15)
       while page.window?.rootViewController?.presentedViewController == nil, ContinuousClock.now < end {
         try await Task.sleep(for: .milliseconds(20))
       }

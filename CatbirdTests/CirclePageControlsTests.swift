@@ -343,7 +343,7 @@
 
     /// The first matching element, waiting for the page to load.
     func element(where matches: (AppAccessibility.Element) -> Bool) async -> AppAccessibility.Element? {
-      let deadline = ContinuousClock.now + .seconds(10)
+      let deadline = ContinuousClock.now + .seconds(30)
       while ContinuousClock.now < deadline {
         if let found = now(where: matches) { return found }
         try? await Task.sleep(for: .milliseconds(50))

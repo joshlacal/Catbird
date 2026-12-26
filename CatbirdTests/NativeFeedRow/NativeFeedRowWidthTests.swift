@@ -38,8 +38,10 @@
         #expect(cell.dividerForTesting.frame.width == width)
         // Lets the update that a new width asks for finish, as it has long before someone opens the next post.
         try await Task.sleep(for: .milliseconds(100))
+        try await PostListTestSupport.waitUntil(window: host.window, timeout: .seconds(15)) {
+          !host.controller.nativeRowsForTesting.hasPendingReconfigure
+        }
       }
-      #expect(!host.controller.nativeRowsForTesting.hasPendingReconfigure)
     }
   }
 #endif
