@@ -9,6 +9,7 @@
   @Suite("Search All Trending Topics UIKit", .serialized)
   @MainActor
   struct SearchAllTrendingTopicsUIKitTests {
+    @MainActor
     private struct SearchControllerFixture {
       let appState: AppState
       let sceneContext: SceneNavigationContext
