@@ -343,7 +343,7 @@ struct EditProfileView: View {
   /// Cropped to the shape it is saved in.
   private var bannerPreview: some View {
     Color.clear
-      .aspectRatio(Self.bannerPixelSize.width / Self.bannerPixelSize.height, contentMode: .fit)
+      .aspectRatio(ProfileImagePreparer.bannerAspectRatio, contentMode: .fit)
       .overlay {
         bannerContent
       }

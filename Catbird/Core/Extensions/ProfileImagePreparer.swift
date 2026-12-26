@@ -13,6 +13,7 @@ enum ProfileImagePreparer {
   static let maxImageBytes = 976_000
   static let avatarPixelSize = CGSize(width: 1000, height: 1000)
   static let bannerPixelSize = CGSize(width: 3000, height: 1000)
+  static let bannerAspectRatio = bannerPixelSize.width / bannerPixelSize.height
 
   private static let compressionQualities: [CGFloat] = [0.85, 0.70, 0.55, 0.40, 0.30]
   private static let downscaleFactor: CGFloat = 0.75
@@ -93,7 +94,7 @@ enum ProfileImagePreparer {
     #endif
   }
 
-  static func renderImage(
+  private static func renderImage(
     _ image: PlatformImage,
     in drawRect: CGRect,
     canvasSize: CGSize
@@ -105,10 +106,34 @@ enum ProfileImagePreparer {
       return UIGraphicsImageRenderer(size: canvasSize, format: format).image { _ in
         image.draw(in: drawRect)
       }
-    #else
-      return CrossPlatformImageRenderer(size: canvasSize).image { _ in
-        image.draw(in: drawRect)
+    #elseif os(macOS)
+      // Render into a 1x bitmap so Retina backing scales do not double pixel dimensions.
+      let width = max(1, Int(canvasSize.width.rounded()))
+      let height = max(1, Int(canvasSize.height.rounded()))
+      guard
+        let rep = NSBitmapImageRep(
+          bitmapDataPlanes: nil,
+          pixelsWide: width,
+          pixelsHigh: height,
+          bitsPerSample: 8,
+          samplesPerPixel: 4,
+          hasAlpha: true,
+          isPlanar: false,
+          colorSpaceName: .deviceRGB,
+          bytesPerRow: 0,
+          bitsPerPixel: 0
+        ),
+        let graphicsContext = NSGraphicsContext(bitmapImageRep: rep)
+      else {
+        return nil
       }
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = graphicsContext
+      defer { NSGraphicsContext.restoreGraphicsState() }
+      image.draw(in: drawRect)
+      let rendered = NSImage(size: canvasSize)
+      rendered.addRepresentation(rep)
+      return rendered
     #endif
   }
 }
