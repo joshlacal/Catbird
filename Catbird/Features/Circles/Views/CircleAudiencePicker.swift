@@ -55,6 +55,7 @@ struct CircleAudiencePicker: View {
   var refresh: (CircleSummary) async -> Void = { _ in }
 
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   @State private var loadedCircles: [CircleSummary] = []
 
   /// Every Circle the AppView returns is already membership-scoped server-side,
@@ -105,32 +106,40 @@ struct CircleAudiencePicker: View {
           }
         }
       } label: {
-        HStack(spacing: 6) {
+        HStack(spacing: Space.sm) {
           if needsChoice {
             Image(systemName: "exclamationmark.circle")
+              .foregroundStyle(theme.semantic(.warning))
             Text("Choose Audience")
+              .foregroundStyle(theme.semantic(.warning))
           } else {
             switch selectedDestination {
             case .public:
               Image(systemName: "globe")
+                .foregroundStyle(theme.accentChrome)
               Text("Public")
+                .foregroundStyle(theme.text(.primary))
             case .circle(let circle):
               Image(systemName: circle.isEncrypted ? "lock.fill" : "person.2.fill")
+                .foregroundStyle(theme.accentChrome)
               Text(circle.name)
+                .foregroundStyle(theme.accentText)
             }
           }
 
           if !isReplyLocked && !isSubmitting {
             Image(systemName: "chevron.down")
-              .appFont(size: 10, weight: .semibold)
+              .appFont(AppTextRole.caption2.weight(.semibold))
+              .foregroundStyle(theme.text(.secondary))
           }
         }
-        .appFont(AppTextRole.subheadline)
-        .foregroundStyle(labelColor)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(Color.secondarySystemBackground)
-        .clipShape(Capsule())
+        .appFont(AppTextRole.subheadline.weight(.semibold))
+        .padding(.horizontal, Space.md)
+        .padding(.vertical, Space.sm)
+        .frame(minHeight: ControlHeight.minHitTarget)
+        .background(theme.surface(.card))
+        .catbirdClipCapsule()
+        .contentShape(Radius.capsule)
       }
       .disabled(isReplyLocked || isSubmitting)
       .accessibilityIdentifier("composer.audiencePicker")
@@ -164,8 +173,8 @@ struct CircleAudiencePicker: View {
   }
 
   private var labelColor: Color {
-    if needsChoice { return .orange }
-    return selectedDestination == .public ? .secondary : .accentColor
+    if needsChoice { return theme.semantic(.warning) }
+    return selectedDestination == .public ? theme.text(.primary) : theme.accentText
   }
 
   private var accessibilityLabelText: LocalizedStringResource {

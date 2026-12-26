@@ -15,6 +15,7 @@ import UniformTypeIdentifiers
 public struct VideoCaptionEditorView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.locale) private var locale
+  @Environment(\.catbirdTheme) private var theme
 
   public let initialCaption: VideoCaption?
   public let onSave: (VideoCaption) -> Void
@@ -80,47 +81,75 @@ public struct VideoCaptionEditorView: View {
         // MARK: - File Attachment Section
         Section("WebVTT File (.vtt)") {
           if hasFile {
-            VStack(alignment: .leading, spacing: 6) {
-              HStack {
+            let parsedCues = WebVTTCue.parse(from: vttContent)
+
+            VStack(alignment: .leading, spacing: Space.sm) {
+              HStack(spacing: Space.sm) {
                 Image(systemName: "doc.text.fill")
-                  .foregroundStyle(.tint)
+                  .foregroundStyle(theme.accentChrome)
                 Text(filename)
-                  .font(.subheadline)
-                  .fontWeight(.medium)
+                  .appFont(AppTextRole.subheadline.weight(.medium))
+                  .foregroundStyle(theme.text(.primary))
                   .lineLimit(1)
                   .truncationMode(.middle)
               }
 
-              HStack(spacing: 12) {
+              HStack(spacing: Space.md) {
                 Text("\(byteCount) bytes / \(VideoCaption.maxByteSize) max", comment: "WebVTT caption file size vs maximum bytes; first variable is current bytes, second is max bytes")
-                  .font(.caption)
-                  .foregroundStyle(byteCount > VideoCaption.maxByteSize ? .red : .secondary)
+                  .appFont(AppTextRole.caption.monospacedDigits())
+                  .foregroundStyle(byteCount > VideoCaption.maxByteSize ? theme.semantic(.danger) : theme.text(.secondary))
 
                 Text("\(characterCount) chars", comment: "Character count of imported WebVTT caption file")
-                  .font(.caption)
-                  .foregroundStyle(characterCount > VideoCaption.maxCharacterLength ? .red : .secondary)
+                  .appFont(AppTextRole.caption.monospacedDigits())
+                  .foregroundStyle(characterCount > VideoCaption.maxCharacterLength ? theme.semantic(.danger) : theme.text(.secondary))
               }
 
               if !vttContent.isEmpty {
-                DisclosureGroup("Preview Content") {
-                  ScrollView {
-                    let previewSnippet = vttContent.count > 500
-                      ? "\(vttContent.prefix(500))\n…"
-                      : vttContent
-                    Text(verbatim: previewSnippet)
-                      .font(.system(.caption, design: .monospaced))
-                      .frame(maxWidth: .infinity, alignment: .leading)
-                      .padding(8)
-                      .background(Color(platformColor: .platformSystemGray6))
-                      .catbirdClip(.sm)
+                VStack(alignment: .leading, spacing: Space.sm) {
+                  HStack {
+                    Text("Caption Cues", comment: "Header above the scrollable list of parsed WebVTT caption cues")
+                      .appFont(AppTextRole.caption.weight(.semibold))
+                      .foregroundStyle(theme.text(.secondary))
+                    Spacer(minLength: 0)
+                    Text("\(parsedCues.count) cues", comment: "Count of parsed WebVTT caption cues")
+                      .appFont(AppTextRole.caption2.monospacedDigits())
+                      .foregroundStyle(theme.text(.tertiary))
                   }
-                  .frame(maxHeight: 120)
+
+                  if parsedCues.isEmpty {
+                    Text("No timed cues found in this WebVTT file.", comment: "Empty state shown when a valid WebVTT file contains no cue blocks")
+                      .appFont(AppTextRole.caption)
+                      .foregroundStyle(theme.text(.secondary))
+                      .frame(maxWidth: .infinity, alignment: .leading)
+                      .padding(Space.sm)
+                      .background(theme.surface(.card))
+                      .catbirdClip(.sm)
+                  } else {
+                    ScrollView {
+                      LazyVStack(alignment: .leading, spacing: Space.sm) {
+                        ForEach(parsedCues) { cue in
+                          VStack(alignment: .leading, spacing: Space.xs) {
+                            Text(verbatim: "\(cue.startTime) → \(cue.endTime)")
+                              .appFont(AppTextRole.caption2.monospaced().monospacedDigits())
+                              .foregroundStyle(theme.accentText)
+                            Text(verbatim: cue.text)
+                              .appFont(AppTextRole.footnote)
+                              .foregroundStyle(theme.text(.primary))
+                              .fixedSize(horizontal: false, vertical: true)
+                          }
+                          .frame(maxWidth: .infinity, alignment: .leading)
+                          .padding(Space.sm)
+                          .background(theme.surface(.card))
+                          .catbirdClip(.sm)
+                        }
+                      }
+                    }
+                    .frame(maxHeight: 220)
+                  }
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
               }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, Space.xs)
 
             Button(role: nil) {
               showingFileImporter = true
@@ -139,12 +168,12 @@ public struct VideoCaptionEditorView: View {
         // MARK: - Error Message Section
         if let error = errorMessage {
           Section {
-            HStack(spacing: 8) {
+            HStack(spacing: Space.sm) {
               Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
+                .foregroundStyle(theme.semantic(.danger))
               Text(error)
-                .font(.caption)
-                .foregroundStyle(.red)
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.semantic(.danger))
             }
           }
         }
@@ -157,15 +186,13 @@ public struct VideoCaptionEditorView: View {
               dismiss()
             } label: {
               Label("Remove Captions", systemImage: "trash")
-                .foregroundStyle(.red)
+                .foregroundStyle(theme.semantic(.danger))
             }
           }
         }
       }
       .navigationTitle("Video Captions")
-      #if os(iOS)
-      .navigationBarTitleDisplayMode(.inline)
-      #endif
+      .toolbarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel") {
@@ -266,5 +293,86 @@ public struct VideoCaptionEditorView: View {
         action: String(localized: "save these captions", comment: "Action phrase when saving video captions fails")
       )
     }
+  }
+}
+
+// MARK: - WebVTT Cue Parser
+
+struct WebVTTCue: Identifiable, Hashable, Sendable {
+  let id: Int
+  let startTime: String
+  let endTime: String
+  let text: String
+
+  static func parse(from rawContent: String) -> [WebVTTCue] {
+    var content = rawContent
+    if content.hasPrefix("\u{FEFF}") {
+      content.removeFirst()
+    }
+    let normalized = content
+      .replacingOccurrences(of: "\r\n", with: "\n")
+      .replacingOccurrences(of: "\r", with: "\n")
+
+    let lines = normalized.components(separatedBy: "\n")
+    var cues: [WebVTTCue] = []
+    var index = 0
+
+    while index < lines.count {
+      let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
+
+      if trimmed.isEmpty
+        || trimmed.hasPrefix("WEBVTT")
+        || trimmed.hasPrefix("NOTE")
+        || trimmed.hasPrefix("STYLE")
+        || trimmed.hasPrefix("REGION")
+      {
+        if trimmed.hasPrefix("NOTE") || trimmed.hasPrefix("STYLE") || trimmed.hasPrefix("REGION") {
+          index += 1
+          while index < lines.count && !lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
+            index += 1
+          }
+        } else {
+          index += 1
+        }
+        continue
+      }
+
+      if let timing = parseTimingLine(trimmed) {
+        index += 1
+        var payloadLines: [String] = []
+        while index < lines.count {
+          let line = lines[index]
+          if line.trimmingCharacters(in: .whitespaces).isEmpty {
+            break
+          }
+          payloadLines.append(line)
+          index += 1
+        }
+        let cueText = payloadLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cueText.isEmpty {
+          cues.append(
+            WebVTTCue(
+              id: cues.count,
+              startTime: timing.start,
+              endTime: timing.end,
+              text: cueText
+            )
+          )
+        }
+      } else {
+        index += 1
+      }
+    }
+
+    return cues
+  }
+
+  private static func parseTimingLine(_ line: String) -> (start: String, end: String)? {
+    guard let arrowRange = line.range(of: "-->") else { return nil }
+    let startPart = line[..<arrowRange.lowerBound].trimmingCharacters(in: .whitespaces)
+    let afterArrow = line[arrowRange.upperBound...].trimmingCharacters(in: .whitespaces)
+    let endPart = afterArrow.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
+    guard !startPart.isEmpty, !endPart.isEmpty else { return nil }
+    return (start: startPart, end: endPart)
   }
 }

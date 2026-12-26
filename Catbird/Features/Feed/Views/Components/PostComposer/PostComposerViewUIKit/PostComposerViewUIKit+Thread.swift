@@ -23,7 +23,7 @@ extension PostComposerViewUIKit {
     if vm.isThreadMode && vm.threadEntries.count > 1 {
       VStack(spacing: 0) {
         ForEach(Array(vm.threadEntries.enumerated()), id: \.element.id) { index, entry in
-          VStack(spacing: 6) {
+          VStack(spacing: Space.sm) {
             HStack(alignment: .top, spacing: Space.md) {
               VStack(spacing: Space.xs) {
                 composerAvatarButton(vm: vm, size: Self.composerAvatarSize)
@@ -67,7 +67,7 @@ extension PostComposerViewUIKit {
               ComposerTopicControl(editor: vm)
                 .padding(.horizontal, Space.lg)
               submitValidationMessageView(vm: vm)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Space.lg)
               composerOverflowWritingChips(vm: vm)
                 .padding(.horizontal, Space.lg)
             } else {
@@ -82,17 +82,17 @@ extension PostComposerViewUIKit {
                 .disabled(hasPendingMediaIntent)
                 .accessibilityIdentifier("composer-thread-poll")
               }
-              inactiveEntryMediaSection(entry: entry)
+              inactiveEntryMediaSection(entry: entry, index: index, vm: vm)
               inactiveEntryEmbedSummary(entry: entry)
             }
           }
           .background(alignment: .topLeading) {
             if index < vm.threadEntries.count - 1 {
               Rectangle()
-                .fill(Color.systemGray4)
-                .frame(width: 2)
-                .padding(.top, (index == 0 ? 12 : 4) + Self.composerAvatarSize + 4)
-                .padding(.leading, 16 + (Self.composerAvatarSize - 2) / 2)
+                .fill(catbirdTheme.border(.prominent))
+                .frame(width: Space.hairline)
+                .padding(.top, (index == 0 ? Space.md : Space.xs) + Self.composerAvatarSize + Space.xs)
+                .padding(.leading, Space.lg + (Self.composerAvatarSize - Space.hairline) / 2)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
@@ -271,11 +271,22 @@ extension PostComposerViewUIKit {
         FlowLayout(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) {
           if remaining < 0 {
             let over = -remaining
-            CatbirdBadge(
-              Text("\(over) over", comment: "Compact status badge showing how many characters over the limit a thread post is"),
-              systemImage: "exclamationmark.circle.fill",
-              tone: .danger
-            )
+            Button {
+              guard !hasPendingMediaIntent else { return }
+              vm.switchToThreadPost(at: index)
+              activeEditorFocusID = UUID()
+            } label: {
+              CatbirdBadge(
+                Text("\(over) over", comment: "Compact status badge showing how many characters over the limit a thread post is"),
+                systemImage: "exclamationmark.circle.fill",
+                tone: .danger
+              )
+              .frame(minHeight: ControlHeight.minHitTarget)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(hasPendingMediaIntent)
+            .accessibilityHint("Switches to this post and focuses the text editor.")
           } else if showsCharPill {
             CatbirdBadge(
               Text("\(remaining) left", comment: "Compact status badge showing remaining characters on a thread post near the limit"),
@@ -284,11 +295,20 @@ extension PostComposerViewUIKit {
           }
 
           if isMissingAltText {
-            CatbirdBadge(
-              Text("Alt missing", comment: "Compact status badge on an inactive thread post missing required alt text"),
-              systemImage: "exclamationmark.triangle",
-              tone: .warning
-            )
+            Button {
+              activateThreadEntryForMissingAlt(entry: entry, index: index, vm: vm)
+            } label: {
+              CatbirdBadge(
+                Text("Alt missing", comment: "Compact status badge on an inactive thread post missing required alt text"),
+                systemImage: "exclamationmark.triangle",
+                tone: .warning
+              )
+              .frame(minHeight: ControlHeight.minHitTarget)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(hasPendingMediaIntent)
+            .accessibilityHint("Switches to this post and opens the alt text editor.")
           }
 
           ForEach(entryTags.prefix(3), id: \.self) { tag in
@@ -350,7 +370,7 @@ extension PostComposerViewUIKit {
   /// A compact summary of the quote or link card attached to an entry that isn't being edited.
   @ViewBuilder
   private func inactiveEntryEmbedSummary(entry: ThreadEntry) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       if let quoted = entry.quotedPost {
         Label {
           Text(
@@ -370,46 +390,100 @@ extension PostComposerViewUIKit {
       }
     }
     .appFont(AppTextRole.caption)
-    .foregroundStyle(Color.secondary)
+    .foregroundStyle(catbirdTheme.text(.secondary))
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.leading, 16 + Self.composerAvatarSize + 12)
-    .padding(.trailing, 16)
+    .padding(.leading, Space.lg + Self.composerAvatarSize + Space.md)
+    .padding(.trailing, Space.lg)
+  }
+
+  private func activateThreadEntryForMissingAlt(entry: ThreadEntry, index: Int, vm: PostComposerViewModel) {
+    guard !hasPendingMediaIntent else { return }
+    let missingImageId = entry.mediaItems.first {
+      $0.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }?.id
+    let missingVideoId: UUID? = {
+      guard let video = entry.videoItem,
+            video.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      else {
+        return nil
+      }
+      return video.id
+    }()
+    vm.switchToThreadPost(at: index)
+    if let targetId = missingImageId ?? missingVideoId {
+      vm.beginEditingAltText(for: targetId)
+    } else {
+      activeEditorFocusID = UUID()
+    }
   }
 
   @ViewBuilder
-  private func inactiveEntryMediaSection(entry: ThreadEntry) -> some View {
+  private func inactiveEntryMediaSection(entry: ThreadEntry, index: Int, vm: PostComposerViewModel) -> some View {
     Group {
       if let gif = entry.selectedGif {
-        GifVideoView(gif: gif, onTap: {})
-          .frame(maxHeight: 200)
-          .catbirdClip(.md)
-          .allowsHitTesting(false)
-          .padding(.horizontal)
-          .padding(.vertical, 8)
+        Button {
+          guard !hasPendingMediaIntent else { return }
+          vm.switchToThreadPost(at: index)
+          activeEditorFocusID = UUID()
+        } label: {
+          GifVideoView(gif: gif, onTap: {})
+            .frame(maxHeight: 200)
+            .catbirdClip(.md)
+        }
+        .buttonStyle(.plain)
+        .disabled(hasPendingMediaIntent)
+        .accessibilityLabel("Focus Post \(index + 1) GIF attachment")
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.sm)
       } else if let videoItem = entry.videoItem, let image = videoItem.image {
-        image
-          .resizable()
-          .scaledToFit()
-          .frame(height: 120)
-          .catbirdClip(.md)
-          .padding(.horizontal)
-          .padding(.vertical, 8)
-          .allowsHitTesting(false)
+        Button {
+          guard !hasPendingMediaIntent else { return }
+          vm.switchToThreadPost(at: index)
+          if videoItem.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            vm.beginEditingAltText(for: videoItem.id)
+          } else {
+            activeEditorFocusID = UUID()
+          }
+        } label: {
+          image
+            .resizable()
+            .scaledToFit()
+            .frame(minWidth: ControlHeight.minHitTarget, minHeight: 120, maxHeight: 120)
+            .catbirdClip(.md)
+        }
+        .buttonStyle(.plain)
+        .disabled(hasPendingMediaIntent)
+        .accessibilityLabel("Focus Post \(index + 1) video attachment")
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.sm)
       } else if !entry.mediaItems.isEmpty {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 6)], spacing: 6) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: Space.sm)], spacing: Space.sm) {
           ForEach(entry.mediaItems, id: \.id) { mediaItem in
             if let image = mediaItem.image {
-              image
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .frame(width: 80, height: 80)
-                .clipped()
-                .catbirdClip(.sm)
+              Button {
+                guard !hasPendingMediaIntent else { return }
+                vm.switchToThreadPost(at: index)
+                if mediaItem.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                  vm.beginEditingAltText(for: mediaItem.id)
+                } else {
+                  activeEditorFocusID = UUID()
+                }
+              } label: {
+                image
+                  .resizable()
+                  .aspectRatio(contentMode: .fill)
+                  .frame(width: 80, height: 80)
+                  .clipped()
+                  .catbirdClip(.sm)
+              }
+              .buttonStyle(.plain)
+              .disabled(hasPendingMediaIntent)
+              .accessibilityLabel("Focus Post \(index + 1) photo attachment")
             }
           }
         }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.sm)
       }
     }
   }

@@ -28,88 +28,162 @@ struct MediaGalleryView: View {
     var onReorder: ((Int, Int) -> Void)? = nil
 
     @Environment(\.catbirdTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
     @State private var draggingId: UUID?
-    
-    private let itemSize: CGFloat = 100
+    @State private var dropTargetId: UUID?
+    @State private var selectedMediaId: UUID?
+    @State private var isInlineAltTextExpanded = false
+
+    private let itemHeight: CGFloat = 160
+    private let accessoryTileWidth: CGFloat = 112
     private let spacing: CGFloat = Space.md
-    
+
+    private var effectiveReduceMotion: Bool {
+        accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+    }
+
+    private var activeAltTextItem: PostComposerViewModel.MediaItem? {
+        if let selectedMediaId,
+           let selected = mediaItems.first(where: { $0.id == selectedMediaId }),
+           !selected.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            return selected
+        }
+        return mediaItems.first { !$0.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             // Header with count
             HStack {
                 Text("Media")
                     .appFont(AppTextRole.headline)
-                
-                Spacer()
-                
+                    .foregroundStyle(theme.text(.primary))
+
+                Spacer(minLength: 0)
+
                 Text(verbatim: "\(mediaItems.count.formatted(.number))/\(maxImagesAllowed.formatted(.number))")
-                    .appFont(AppTextRole.subheadline)
-                    .foregroundStyle(.secondary)
+                    .appFont(AppTextRole.subheadline.monospacedDigits())
+                    .foregroundStyle(theme.text(.secondary))
             }
-            .padding(.horizontal)
-            
-            // Image gallery
+            .padding(.horizontal, Space.lg)
+
+            // Aspect-ratio-preserving horizontal photo carousel
             ScrollViewReader { horizontalProxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: spacing) {
-                        // Existing media items
+                    HStack(alignment: .center, spacing: spacing) {
                         ForEach(Array(mediaItems.enumerated()), id: \.element.id) { index, item in
-                            VStack(spacing: Space.xs) {
+                            let isHighlighted = (selectedMediaId ?? activeAltTextItem?.id) == item.id && mediaItems.count > 1
+                            let isDropTargeted = dropTargetId == item.id && draggingId != item.id
+
+                            MediaItemView(
+                                item: item,
+                                onRemove: { removeMediaItem(withId: item.id) },
+                                onEditAlt: {
+                                    selectedMediaId = item.id
+                                    beginEditingAltText(for: item.id)
+                                },
+                                onEditImage: onEditImage.map { edit in { edit(item.id) } },
+                                onRetry: onRetry.map { retry in { retry(item.id) } },
+                                tileHeight: itemHeight,
+                                isSelected: isHighlighted || isDropTargeted,
+                                onSelect: {
+                                    selectedMediaId = item.id
+                                    if item.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                       item.image != nil
+                                    {
+                                        beginEditingAltText(for: item.id)
+                                    }
+                                }
+                            )
+                            .scaleEffect(isDropTargeted ? 0.96 : 1.0)
+                            .catbirdAnimation(MotionIntent.gesture, value: isDropTargeted)
+                            .draggable(item.id.uuidString) {
                                 MediaItemView(
                                     item: item,
-                                    onRemove: { removeMediaItem(withId: item.id) },
-                                    onEditAlt: { beginEditingAltText(for: item.id) },
-                                    onEditImage: onEditImage.map { edit in { edit(item.id) } },
-                                    onRetry: onRetry.map { retry in { retry(item.id) } }
+                                    onRemove: {},
+                                    onEditAlt: {},
+                                    tileHeight: itemHeight
                                 )
-                                .draggable(item.id.uuidString)
-                                .dropDestination(for: String.self) { items, _ in
-                                    guard let idStr = items.first,
-                                          let sourceIndex = mediaItems.firstIndex(where: { $0.id.uuidString == idStr }) else { return false }
-                                    if let onReorder = onReorder {
+                                .onAppear {
+                                    draggingId = item.id
+                                    PlatformHaptics.light()
+                                }
+                            }
+                            .dropDestination(for: String.self) { items, _ in
+                                defer {
+                                    draggingId = nil
+                                    dropTargetId = nil
+                                }
+                                guard let idStr = items.first,
+                                      let sourceIndex = mediaItems.firstIndex(where: { $0.id.uuidString == idStr }),
+                                      sourceIndex != index
+                                else {
+                                    return false
+                                }
+                                Motion.withAnimation(MotionIntent.gesture, reduceMotion: effectiveReduceMotion) {
+                                    if let onReorder {
                                         onReorder(sourceIndex, index)
                                     } else {
                                         reorderLocal(from: sourceIndex, to: index)
                                     }
-                                    return true
                                 }
-                                if mediaItems.count > 1 && (onMoveLeft != nil || onMoveRight != nil) {
-                                    HStack(spacing: Space.xs) {
-                                        if let onMoveLeft {
-                                            Button(action: { onMoveLeft(item.id) }) { galleryControlIcon("arrow.backward") }
-                                                .disabled(index == 0)
-                                                .accessibilityLabel(Text("Move Earlier", comment: "Accessibility label to move an attached photo earlier in the gallery order"))
-                                        }
-                                        if let onMoveRight {
-                                            Button(action: { onMoveRight(item.id) }) { galleryControlIcon("arrow.forward") }
-                                                .disabled(index == mediaItems.count - 1)
-                                                .accessibilityLabel(Text("Move Later", comment: "Accessibility label to move an attached photo later in the gallery order"))
-                                        }
+                                PlatformHaptics.selection()
+                                return true
+                            } isTargeted: { targeted in
+                                Motion.withAnimation(MotionIntent.gesture, reduceMotion: effectiveReduceMotion) {
+                                    if targeted {
+                                        dropTargetId = item.id
+                                    } else if dropTargetId == item.id {
+                                        dropTargetId = nil
                                     }
-                                    .buttonStyle(.borderless)
-                                    .appFont(AppTextRole.caption2)
-                                    .foregroundStyle(theme.text(.secondary))
                                 }
                             }
+                            .modifier(
+                                GalleryReorderAccessibilityModifier(
+                                    canMoveEarlier: mediaItems.count > 1 && index > 0,
+                                    canMoveLater: mediaItems.count > 1 && index < mediaItems.count - 1,
+                                    onMoveEarlier: { moveItemEarlier(item: item, index: index) },
+                                    onMoveLater: { moveItemLater(item: item, index: index) }
+                                )
+                            )
                             .id(item.id)
                         }
-                        
+
                         // Paste button (if clipboard has media and we can add more)
-                        if canAddMoreMedia && hasClipboardMedia, let onPaste = onPaste {
+                        if canAddMoreMedia && hasClipboardMedia, let onPaste {
                             pasteButton(action: onPaste)
                         }
-                        
+
                         // Add more button
                         if canAddMoreMedia {
                             addMoreButton
                         }
                     }
                     .padding(.horizontal, Space.lg)
+                    .padding(.vertical, Space.xs)
                 }
                 .scrollClipDisabled()
                 .onChange(of: mediaItems.count) { oldCount, newCount in
                     guard newCount > oldCount, let latestID = mediaItems.last?.id else { return }
+                    selectedMediaId = latestID
                     horizontalProxy.scrollTo(latestID, anchor: .trailing)
+                }
+            }
+
+            // Inline translucent liquid-glass alt-text preview card beneath active photo
+            if let activeItem = activeAltTextItem {
+                ExpandableAltTextCaption(
+                    text: activeItem.altText,
+                    isExpanded: $isInlineAltTextExpanded,
+                    collapsedLineLimit: 2,
+                    alignment: .leading,
+                    horizontalPadding: 0
+                )
+                .padding(.horizontal, Space.lg)
+                .onChange(of: activeItem.id) { _, _ in
+                    isInlineAltTextExpanded = false
                 }
             }
         }
@@ -118,64 +192,89 @@ struct MediaGalleryView: View {
     /// Button to paste media from clipboard
     private func pasteButton(action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 8) {
+            VStack(spacing: Space.sm) {
                 Image(systemName: "doc.on.clipboard")
-                    .appFont(size: 24)
-                
+                    .catbirdSymbol(.toolbar)
+
                 Text("Paste")
-                    .appFont(AppTextRole.caption)
+                    .appFont(AppTextRole.caption.weight(.medium))
             }
-            .frame(width: itemSize, height: itemSize)
-            .foregroundStyle(Color.accentColor)
-            .background(Color.accentColor.opacity(0.1))
-      .catbirdClip(.md)
+            .frame(width: accessoryTileWidth, height: itemHeight)
+            .foregroundStyle(theme.accentText)
+            .catbirdCard(.notice(.accent), radius: .md)
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Paste media from clipboard")
     }
 
     /// Button to add more media
     private var addMoreButton: some View {
         Button(action: onAddMore) {
-            VStack(spacing: 8) {
+            VStack(spacing: Space.sm) {
                 Image(systemName: "plus.circle")
-                    .appFont(size: 24)
-                
+                    .catbirdSymbol(.toolbar)
+
                 Text("Add Media")
-                    .appFont(AppTextRole.caption)
+                    .appFont(AppTextRole.caption.weight(.medium))
             }
-            .frame(width: itemSize, height: itemSize)
-            .foregroundStyle(Color.accentColor)
-            .background(Color(platformColor: PlatformColor.platformSystemGray6))
-      .catbirdClip(.md)
+            .frame(width: accessoryTileWidth, height: itemHeight)
+            .foregroundStyle(theme.accentText)
+            .catbirdCard(.embed, radius: .md)
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Add more images")
     }
-    
+
     // Helper computed property to check if more media can be added
     private var canAddMoreMedia: Bool {
-        return mediaItems.count < maxImagesAllowed
+        mediaItems.count < maxImagesAllowed
     }
-    
+
     /// Removes through the composer when it supplies `onRemove`, so a load in flight for the
     /// attachment is cancelled and the thread entry and recovery draft see the removal at once.
     func removeMediaItem(withId id: UUID) {
+        if selectedMediaId == id {
+            selectedMediaId = nil
+        }
         if let onRemove {
             onRemove(id)
         } else {
             mediaItems.removeAll(where: { $0.id == id })
         }
     }
-    
+
     // Begin editing alt text for a specific item
     private func beginEditingAltText(for id: UUID) {
         currentEditingMediaId = id
         isAltTextEditorPresented = true
     }
 
-    private func galleryControlIcon(_ systemName: String) -> some View {
-        Image(systemName: systemName)
-            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-            .contentShape(Rectangle())
+    private func moveItemEarlier(item: PostComposerViewModel.MediaItem, index: Int) {
+        guard index > 0 else { return }
+        Motion.withAnimation(MotionIntent.gesture, reduceMotion: effectiveReduceMotion) {
+            if let onMoveLeft {
+                onMoveLeft(item.id)
+            } else if let onReorder {
+                onReorder(index, index - 1)
+            } else {
+                reorderLocal(from: index, to: index - 1)
+            }
+        }
+        PlatformHaptics.selection()
+    }
+
+    private func moveItemLater(item: PostComposerViewModel.MediaItem, index: Int) {
+        guard index < mediaItems.count - 1 else { return }
+        Motion.withAnimation(MotionIntent.gesture, reduceMotion: effectiveReduceMotion) {
+            if let onMoveRight {
+                onMoveRight(item.id)
+            } else if let onReorder {
+                onReorder(index, index + 1)
+            } else {
+                reorderLocal(from: index, to: index + 1)
+            }
+        }
+        PlatformHaptics.selection()
     }
 
     private func reorderLocal(from sourceIndex: Int, to destinationIndex: Int) {
@@ -184,6 +283,46 @@ struct MediaGalleryView: View {
               mediaItems.indices.contains(destinationIndex) else { return }
         let item = mediaItems.remove(at: sourceIndex)
         mediaItems.insert(item, at: destinationIndex)
+    }
+}
+
+private struct GalleryReorderAccessibilityModifier: ViewModifier {
+    let canMoveEarlier: Bool
+    let canMoveLater: Bool
+    let onMoveEarlier: () -> Void
+    let onMoveLater: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(
+                OptionalAccessibilityAction(
+                    enabled: canMoveEarlier,
+                    name: Text("Move Earlier", comment: "Accessibility action to move an attached photo earlier in the gallery order"),
+                    action: onMoveEarlier
+                )
+            )
+            .modifier(
+                OptionalAccessibilityAction(
+                    enabled: canMoveLater,
+                    name: Text("Move Later", comment: "Accessibility action to move an attached photo later in the gallery order"),
+                    action: onMoveLater
+                )
+            )
+    }
+}
+
+private struct OptionalAccessibilityAction: ViewModifier {
+    let enabled: Bool
+    let name: Text
+    let action: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.accessibilityAction(named: name, action)
+        } else {
+            content
+        }
     }
 }
 
