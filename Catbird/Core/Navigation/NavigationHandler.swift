@@ -298,7 +298,7 @@ struct NavigationHandler {
         .id(listURI.uriString())
 
     case .listManager:
-      ListsManagerView()
+      ListsManagerView(path: path)
         .navigationTitle(Text("My Lists", comment: "Navigation bar title for managing the user's lists."))
         #if os(iOS)
         .toolbarTitleDisplayMode(.large)
@@ -306,7 +306,7 @@ struct NavigationHandler {
         .id("listManager")
 
     case .listDiscovery:
-      ListsManagerView()
+      ListsManagerView(path: path)
         .navigationTitle(Text("My Lists", comment: "Navigation bar title for managing the user's lists."))
         .modifier(NavigationBarLargeTitleModifier())
         .id("listDiscovery")
