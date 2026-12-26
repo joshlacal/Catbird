@@ -97,10 +97,31 @@ final class BluemojiUITests: XCTestCase {
     capture(app, "Bluemoji__empty")
     tap(app, "bluemoji-create")
     XCTAssertTrue(app.buttons["bluemoji-choose-image"].waitForExistence(timeout: 10))
-    let publish = app.buttons["Publish Publicly"]
+    XCTAssertTrue(app.buttons["bluemoji-choose-file"].exists)
+    let publish = app.buttons["bluemoji-publish"]
     XCTAssertTrue(publish.exists)
     XCTAssertFalse(publish.isEnabled)
     capture(app, "Bluemoji__upload")
+  }
+
+  func testInsertAtTheCaretAndKeepTyping() throws {
+    let app = open("composer")
+    let editor = app.textViews.firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 20))
+    let draft = try XCTUnwrap(editor.value as? String)
+    XCTAssertTrue(draft.contains("Hello!"))
+    editor.tap()
+    tap(app, "composer-attachments-menu")
+    tap(app, "composer-keyboard-menu-bluemoji")
+    tap(app, "bluemoji-item-:sprout:")
+    tap(app, "bluemoji-insert")
+    XCTAssertTrue(app.buttons["bluemoji-insert"].waitForNonExistence(timeout: 10))
+    let inserted = try XCTUnwrap(editor.value as? String)
+    XCTAssertEqual(inserted.replacingOccurrences(of: ":sprout:", with: ""), draft)
+    XCTAssertTrue(inserted.contains(":sprout:"))
+    editor.typeText("!")
+    XCTAssertEqual(editor.value as? String, inserted.replacingOccurrences(of: ":sprout:", with: ":sprout:!"))
+    capture(app, "Bluemoji__inline")
   }
 
   func testStickerInComposerCanBeRemoved() {

@@ -17,7 +17,7 @@ struct BluemojiResults: View {
   @State private var extra: [BluemojiItem] = []
   @State private var fetched: Set<String> = []
   @State private var next: String?
-  @State private var loading = false
+  @State private var requestedPage: String?
   @State private var failed = false
 
   private var all: [BluemojiItem] {
@@ -74,13 +74,19 @@ struct BluemojiResults: View {
         }
         if let token = nextPage {
           Button {
-            Task { await more(token) }
+            requestedPage = token
           } label: {
-            if loading { ProgressView() } else if failed { Text("Retry loading more") } else { Text("Show more") }
+            if requestedPage != nil {
+              ProgressView()
+            } else if failed {
+              Text("Retry loading more")
+            } else {
+              Text("Show more")
+            }
           }
           .buttonStyle(.catbird(.tonal))
           .accessibilityIdentifier("bluemoji-next-page")
-          .disabled(loading)
+          .disabled(requestedPage != nil)
           .frame(maxWidth: .infinity)
         }
       }
@@ -89,20 +95,22 @@ struct BluemojiResults: View {
     }
     .scrollDismissesKeyboard(.interactively)
     .background(theme.surface(.canvas))
+    .task(id: requestedPage) { [requestedPage] in
+      if let requestedPage { await more(requestedPage) }
+    }
   }
 
   private func more(_ token: String) async {
-    guard !loading else { return }
-    loading = true
-    defer { loading = false }
+    defer { if requestedPage == token { requestedPage = nil } }
     do {
       let page = try await catalog.search(query: query, repo: repo, cursor: token, allowAdult: allowAdult)
+      try Task.checkCancellation()
       fetched.insert(token)
       next = page.cursor
       extra.append(contentsOf: page.items)
       failed = false
     } catch {
-      failed = true
+      if !Task.isCancelled { failed = true }
     }
   }
 }

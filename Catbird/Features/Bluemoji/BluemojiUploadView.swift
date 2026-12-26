@@ -1,8 +1,6 @@
 import AuthenticationServices
 import BluemojiKit
-import ImageIO
 import Petrel
-import PhotosUI
 import SwiftUI
 
 /// Creating an item is a separate public action, even from a private editor.
@@ -14,9 +12,7 @@ struct BluemojiUploadView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-  @State private var photo: PhotosPickerItem?
-  @State private var data: Data?
-  @State private var preview: CGImage?
+  @State private var artwork: BluemojiUploadImage?
   @State private var name = ""
   @State private var alt = ""
   @State private var sticker = true
@@ -27,7 +23,7 @@ struct BluemojiUploadView: View {
   private var alias: String? { try? BluemojiCatalog.alias(name) }
 
   private var canPublish: Bool {
-    !publishing && data != nil && alias != nil
+    !publishing && artwork != nil && alias != nil
       && !alt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !appState.isAccountSwitchSuspended
   }
@@ -36,27 +32,13 @@ struct BluemojiUploadView: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: Space.xl) {
-          PhotosPicker(selection: $photo, matching: .images) {
-            VStack(spacing: Space.md) {
-              if let preview {
-                Image(decorative: preview, scale: 1).resizable().scaledToFit()
-                  .frame(width: AvatarSize.xxl, height: AvatarSize.xxl)
-              }
-              Label(photo == nil ? "Choose Image" : "Change Image", systemImage: "photo")
-                .appFont(AppTextRole.headline)
-            }
-            .frame(maxWidth: .infinity, minHeight: ControlHeight.lg)
-            .padding(.vertical, Space.md)
-            .background(theme.surface(.grouped))
-            .catbirdClip(.lg)
-          }
-          .buttonStyle(.plain)
-          .foregroundStyle(theme.accentText)
-          .accessibilityIdentifier("bluemoji-choose-image")
+          BluemojiUploadSource(artwork: $artwork, notice: $message)
           VStack(alignment: .leading, spacing: Space.sm) {
             CatbirdTextField(
               text: $name, prompt: String(localized: "happy-cat"), label: String(localized: "Short name"),
-              autocorrectionDisabled: true)
+              autocorrectionDisabled: true
+            )
+            .accessibilityIdentifier("bluemoji-new-name")
             if let alias {
               Text(verbatim: ":\(alias):")
                 .appFont(AppTextRole.footnote).foregroundStyle(theme.text(.secondary))
@@ -72,7 +54,9 @@ struct BluemojiUploadView: View {
             }
           }
           CatbirdTextField(
-            text: $alt, prompt: String(localized: "Describe the image"), label: String(localized: "Alt text"))
+            text: $alt, prompt: String(localized: "Describe the image"), label: String(localized: "Alt text")
+          )
+          .accessibilityIdentifier("bluemoji-new-alt")
           Toggle("Also make a full-size sticker", isOn: $sticker)
             .appFont(AppTextRole.body)
           CatbirdNotice(
@@ -89,12 +73,14 @@ struct BluemojiUploadView: View {
             if publishing { ProgressView() } else { Text("Publish Publicly") }
           }
           .buttonStyle(.catbird(.primary))
+          .accessibilityIdentifier("bluemoji-publish")
           .disabled(!canPublish)
           .frame(maxWidth: .infinity)
         }
         .padding(Space.screenMargin)
         .disabled(publishing)
       }
+      .scrollDismissesKeyboard(.interactively)
       .background(theme.surface(.canvas))
       .navigationTitle("New Bluemoji")
       .toolbar {
@@ -110,39 +96,13 @@ struct BluemojiUploadView: View {
       } message: {
         Text("This publishes the image now. Your draft stays unsent.")
       }
-      .task(id: photo) { await loadPreview() }
     }
     .interactiveDismissDisabled(publishing)
     .catbirdSheetChrome()
   }
 
-  private func loadPreview() async {
-    preview = nil
-    data = nil
-    message = nil
-    guard let photo else { return }
-    do {
-      guard let bytes = try await photo.loadTransferable(type: Data.self) else { throw BluemojiError.invalidImage }
-      try Task.checkCancellation()
-      guard bytes.count <= 32_000_000 else { throw BluemojiError.tooLarge }
-      let options: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: 512
-      ]
-      guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-        let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-      else { throw BluemojiError.invalidImage }
-      data = bytes
-      preview = thumbnail
-    } catch {
-      if !Task.isCancelled {
-        message = (error as? BluemojiError)?.errorDescription ?? String(localized: "Couldn’t open this image.")
-      }
-    }
-  }
-
   private func publish() async {
-    guard canPublish, let data, let alias else { return }
+    guard canPublish, let artwork, let alias else { return }
     let did = appState.userDID
     let manager = AppStateManager.shared
     let client = appState.client
@@ -163,7 +123,7 @@ struct BluemojiUploadView: View {
       }
       try appState.ageAccess.require(.generalContent)
       let item = try await catalog.upload(
-        client: client, did: did, name: alias, alt: alt, imageData: data, sticker: sticker)
+        client: client, did: did, name: alias, alt: alt, imageData: artwork.data, sticker: sticker)
       guard manager.allowsPermissionRequest(for: did) else { throw BluemojiError.accountChanged }
       onCreated(item)
       dismiss()
