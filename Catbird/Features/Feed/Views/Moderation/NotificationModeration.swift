@@ -145,8 +145,15 @@ enum NotificationModeration {
     return list.filter
   }
 
-  /// Returns human-readable reason pill titles explaining why `group` was folded as spam
-  /// (e.g. `"Follow Spam"`, `"Automated Promo Funnel"`, `"Solicitation Funnel"`, `"Cloaked Reply"`).
+  static var automatedAccountReasonTitle: String {
+    String(
+      localized: "Automated Account",
+      comment: "Folded notification badge for an account filtered as an automated bot."
+    )
+  }
+
+  /// Returns human-readable reason pill titles explaining why `group` was folded
+  /// (e.g. `"Automated Account"`, `"Follow Spam"`, `"Automated Promo Funnel"`, `"Cloaked Reply"`).
   static func foldedReasonTitles(
     for group: GroupedNotification,
     policy: ModerationPolicy,
@@ -172,6 +179,14 @@ enum NotificationModeration {
     }
 
     for item in group.notifications {
+      if NotificationListVisibilityPolicy.isFilteredAutomatedAccount(
+        item,
+        preferences: preferences,
+        accountDID: accountDID,
+        now: now
+      ) {
+        appendReason(automatedAccountReasonTitle)
+      }
       if let matchedVal = NotificationListVisibilityPolicy.matchedSuspectedSpamLabel(
         item,
         preferences: preferences,

@@ -22,6 +22,7 @@ struct NotificationsView: View {
   /// Grouped notification whose full actor list sheet is open.
   @State private var inspectingActorsGroup: GroupedNotification?
   @State private var isFoldedSpamExpanded = false
+  @State private var activityFilterSaveError: String?
   @State private var capturedCatchUpUnreadCount = 0
   @State private var catchUpRefreshTick = 0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -273,35 +274,51 @@ struct NotificationsView: View {
             navigationPath.wrappedValue.append(NavigationDestination.profile(did))
           }
         }
+      .alert(
+        "Couldn’t Update Activity Filters",
+        isPresented: Binding(
+          get: { activityFilterSaveError != nil },
+          set: { isPresented in
+            if !isPresented { activityFilterSaveError = nil }
+          }
+        ),
+        actions: {
+          Button("OK", role: .cancel) {
+            activityFilterSaveError = nil
+          }
+        },
+        message: {
+          if let message = activityFilterSaveError {
+            Text(message)
+          }
+        }
+      )
   }
 
   @ToolbarContentBuilder
   private func notificationsToolbar(navigationPath: Binding<CatbirdNavigationPath>) -> some ToolbarContent {
     ToolbarItem(placement: notificationsLeadingPlacement) {
-      Menu {
-        Button("Notification Settings", systemImage: "gearshape") {
+      NotificationOptionsMenu(
+        appState: appState,
+        showsAskCatbird: CopilotAvailability.isAvailable
+          && !appState.userDID.isEmpty
+          && appState.ageAccess.allows(.generalContent),
+        onOpenSettings: {
           sceneContext.navigationManager.navigate(to: .settings(.notifications))
-        }
-        Button("Activity Alerts", systemImage: "bell.badge") {
+        },
+        onOpenActivityAlerts: {
           navigationPath.wrappedValue.append(NavigationDestination.activitySubscriptions)
+        },
+        onAskCatbird: {
+          let filterValue = selectedFilter == .mentions ? "mentions" : nil
+          sceneContext.presentCopilot(
+            context: .notifications(filter: filterValue)
+          )
+        },
+        onSaveError: { message in
+          activityFilterSaveError = message
         }
-        if CopilotAvailability.isAvailable,
-           !appState.userDID.isEmpty,
-           appState.ageAccess.allows(.generalContent) {
-          Divider()
-          Button("Ask Catbird", systemImage: "sparkles") {
-            let filterValue = selectedFilter == .mentions ? "mentions" : nil
-            sceneContext.presentCopilot(
-              context: .notifications(filter: filterValue)
-            )
-          }
-        }
-      } label: {
-        Image(systemName: "gearshape").imageScale(.medium).macOSHitTarget()
-      }
-      .platformToolbarMenu()
-      .accessibilityLabel("Notification Options")
-      .nuxNudge(id: .activitySubscriptions)
+      )
     }
 
     if viewModel.useClassicNotifications {
@@ -364,32 +381,21 @@ struct NotificationsView: View {
   }
 
   private var emptyView: some View {
-    let message: LocalizedStringResource =
-      switch selectedFilter {
-      case .all: "Likes, replies, follows, and mentions will show up here."
-      case .mentions: "Replies, mentions, and quotes will show up here."
-      case .followers: "People who follow you will show up here."
-      case .following: "Notifications from people you follow will show up here."
-      case .activity: "Turn on post alerts from a profile to see new posts here."
+    NotificationsEmptyStateView(
+      selectedFilter: selectedFilter,
+      preferences: appState.notificationManager.preferences,
+      hasMoreNotifications: viewModel.hasMoreNotifications,
+      isLoadingMore: viewModel.isLoadingMore,
+      onLoadMore: {
+        Task { await viewModel.loadMoreNotifications() }
+      },
+      onOpenSettings: {
+        sceneContext.navigationManager.navigate(to: .settings(.notifications))
+      },
+      onRefresh: {
+        Task { await viewModel.refreshNotifications() }
       }
-    return CatbirdEmptyState(
-      selectedFilter == .mentions ? "Nothing Mentioned Yet" : "All Quiet Here",
-      message: message,
-      mood: .neutral
-    ) {
-      VStack(spacing: Space.sm) {
-        if viewModel.hasMoreNotifications {
-          loadMoreFilteredNotificationsButton
-        }
-
-        Button("Refresh") {
-          Task {
-            await viewModel.refreshNotifications()
-          }
-        }
-        .buttonStyle(.catbird(.primary, size: .md))
-      }
-    }
+    )
   }
 
   private var eligibleCatchUpUnreadCount: Int? {
@@ -405,21 +411,6 @@ struct NotificationsView: View {
       return nil
     }
     return effectiveCount
-  }
-
-  private var loadMoreFilteredNotificationsButton: some View {
-    Button {
-      Task { await viewModel.loadMoreNotifications() }
-    } label: {
-      if viewModel.isLoadingMore {
-        ProgressView()
-      } else {
-        Text("Load More")
-      }
-    }
-    .buttonStyle(.catbird(.tonal, size: .md))
-    .disabled(viewModel.isLoadingMore)
-    .accessibilityIdentifier("notifications.loadMoreFiltered")
   }
 
   private func notificationSection(index: Int, groups: [IndexedGroupedNotification]) -> LocalizedStringResource? {

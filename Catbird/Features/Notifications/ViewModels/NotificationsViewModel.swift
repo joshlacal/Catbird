@@ -279,7 +279,8 @@ private actor FollowRecordCreatedAtCacheActor {
       currentFilter == .followers
       ? Self.individualFollowers(partitioned.visible) : partitioned.visible
     groupedNotifications = visible
-    foldedSpamNotifications = Self.mergeFoldedSpamGroups(
+    foldedSpamNotifications = Self.mergeFoldedGroups(
+      preferencePartition.filteredAutomated,
       preferencePartition.filteredSpam,
       partitioned.foldedSpam
     )
@@ -310,21 +311,6 @@ private actor FollowRecordCreatedAtCacheActor {
     return rows
   }
 
-  private static func mergeFoldedSpamGroups(
-    _ preferenceFiltered: [GroupedNotification],
-    _ moderationFolded: [GroupedNotification]
-  ) -> [GroupedNotification] {
-    guard !preferenceFiltered.isEmpty else { return moderationFolded }
-    guard !moderationFolded.isEmpty else { return preferenceFiltered }
-    var seen = Set<String>()
-    let combined = (preferenceFiltered + moderationFolded).filter { seen.insert($0.id).inserted }
-    return combined.sorted { lhs, rhs in
-      if lhs.pageNumber != rhs.pageNumber {
-        return lhs.pageNumber < rhs.pageNumber
-      }
-      return lhs.latestNotification.indexedAt.date > rhs.latestNotification.indexedAt.date
-    }
-  }
   private(set) var isLoading = false
   private(set) var isRefreshing = false
   private(set) var isLoadingMore = false
