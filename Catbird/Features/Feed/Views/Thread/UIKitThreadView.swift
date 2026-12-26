@@ -31,6 +31,8 @@
     private var isLoadingHiddenReplies = false  // Loading state for hidden replies
     private var hasLoadedHiddenReplies = false  // Whether hidden replies have been loaded
     private var isAutomatedFunnelRepliesExpanded = false  // Whether sunk automated-funnel replies are revealed inline
+    private var collapsedBranchIDs: Set<String> = []
+    private var highlightedBranchIDs: Set<String> = []
 
     /// The open's ThreadOpen interval (teardown L4), from view load until the positioned
     /// thread is on screen. Nil once it has ended.
@@ -100,6 +102,7 @@
 
     // Bottom quick reply prompt
     private let composePromptContainer = UIView()
+    private var composePromptBottomConstraint: NSLayoutConstraint?
     private var composePromptHostingController: UIHostingController<AnyView>?
     private var renderedComposePromptSignature: ComposePromptSignature?
     private var themeObserver: UIKitStateObserver<ThemeManager>?
@@ -328,6 +331,18 @@
       updateLoadingFonts()
       NotificationCenter.default.addObserver(
         self, selector: #selector(updateLoadingFonts), name: Notification.Name("FontChanged"), object: nil)
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(handleKeyboardWillChangeFrame(_:)),
+        name: UIResponder.keyboardWillChangeFrameNotification,
+        object: nil
+      )
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(handleKeyboardWillHide(_:)),
+        name: UIResponder.keyboardWillHideNotification,
+        object: nil
+      )
 
       collectionView.registerForTraitChanges([
         UITraitPreferredContentSizeCategory.self,
@@ -512,6 +527,7 @@
 
       let composePromptBottom = Self.makeComposePromptBottomConstraint(
         container: composePromptContainer, in: view)
+      composePromptBottomConstraint = composePromptBottom
 
       #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
@@ -688,6 +704,7 @@
             collectionView.dequeueReusableCell(withReuseIdentifier: "MainPostCell", for: indexPath)
             as! MainPostCell
           if let mainPost = self.mainPost {
+            let isParentRailHighlighted = row.parentID.map { self.highlightedBranchIDs.contains($0) } ?? false
             cell.configure(
               post: mainPost,
               appState: self.appState,
@@ -697,6 +714,17 @@
               opThreadPostCount: self.mainPostCount,
               visibilityContext: self.visibilityContext,
               showsLineFromParent: row.lineIn,
+              isParentRailHighlighted: isParentRailHighlighted,
+              parentRowID: row.parentID,
+              onSelectOPPost: { [weak self] index in
+                self?.selectOPPost(at: index)
+              },
+              onToggleBranchCollapse: { [weak self] parentID in
+                self?.toggleBranchCollapse(parentID)
+              },
+              onHighlightBranch: { [weak self] rowID in
+                self?.setHighlightedBranch(rowID)
+              },
               onInvalidateHeight: { [weak self, weak cell] in
                 CollectionViewCellResizeAnchor.performTopAnchoredResize(
                   in: self?.collectionView,
@@ -745,6 +773,8 @@
         action = { [weak self] in self?.loadMoreParents() }
       case .automatedFunnelDisclosure:
         action = { [weak self] in self?.toggleAutomatedFunnelReplies() }
+      case .collapsedBranch(let parentID, _):
+        action = { [weak self] in self?.toggleBranchCollapse(parentID) }
       case .ancestor, .anchor, .reply, .tombstone, .readMore, .collapsedCycle:
         action = nil
       }
@@ -757,7 +787,14 @@
         path: path,
         visibilityContext: visibilityContext,
         isActionLoading: row.kind == .showOtherReplies && isLoadingHiddenReplies,
+        highlightedBranchIDs: highlightedBranchIDs,
         onAction: action,
+        onToggleBranchCollapse: { [weak self] parentID in
+          self?.toggleBranchCollapse(parentID)
+        },
+        onHighlightBranch: { [weak self] rowID in
+          self?.setHighlightedBranch(rowID)
+        },
         onInvalidateHeight: { [weak self, weak cell] in
           CollectionViewCellResizeAnchor.performTopAnchoredResize(
             in: self?.collectionView,
@@ -765,6 +802,91 @@
           )
         }
       )
+    }
+
+    /// Toggles collapse state for a reply branch rooted at `parentID`.
+    private func toggleBranchCollapse(_ parentID: String) {
+      if collapsedBranchIDs.contains(parentID) {
+        collapsedBranchIDs.remove(parentID)
+      } else {
+        collapsedBranchIDs.insert(parentID)
+      }
+      highlightedBranchIDs.removeAll()
+      rebuildRows()
+      updateDataSnapshot()
+    }
+
+    /// Highlights the active ancestor chain for `rowID`, or clears highlighting when `nil`.
+    private func setHighlightedBranch(_ rowID: String?) {
+      let nextHighlighted = rowID.map { ThreadRowBuilder.ancestorChainIDs(for: $0, in: rows) } ?? []
+      guard nextHighlighted != highlightedBranchIDs else { return }
+      let affectedIDs = highlightedBranchIDs.union(nextHighlighted)
+      highlightedBranchIDs = nextHighlighted
+
+      var snapshot = dataSource.snapshot()
+      let itemsToReconfigure = snapshot.itemIdentifiers.filter { item in
+        switch item {
+        case .parentPost(let row), .reply(let row):
+          if affectedIDs.contains(row.id) { return true }
+          if let parentID = row.parentID, affectedIDs.contains(parentID) { return true }
+          return row.railOwnerIDs.contains { affectedIDs.contains($0) }
+        case .mainPost(let row):
+          return affectedIDs.contains(row.id) || (row.parentID.map { affectedIDs.contains($0) } ?? false)
+        case .loadMoreParentsTrigger, .blockedAnchor, .spacer:
+          return false
+        }
+      }
+      guard !itemsToReconfigure.isEmpty else { return }
+      snapshot.reconfigureItems(itemsToReconfigure)
+      applySnapshot(snapshot)
+    }
+
+    /// Scrolls directly to the OP thread post at 1-based `index`.
+    private func selectOPPost(at index: Int) {
+      if mainPostIndex == index, let anchorRow {
+        scrollToItem(.mainPost(anchorRow))
+        return
+      }
+      if let targetRow = rows.first(where: { row in
+        if case .appBskyUnspeccedDefsThreadItemPost(let itemPost) = threadItemsByID[row.id]?.value {
+          return itemPost.opThreadPostIndex == index
+        }
+        return false
+      }) {
+        let item: Item = targetRow.kind == .ancestor ? .parentPost(targetRow) : .reply(targetRow)
+        scrollToItem(item)
+      }
+    }
+
+    private func scrollToItem(_ item: Item) {
+      guard let indexPath = dataSource.indexPath(for: item) else { return }
+      collectionView.scrollToItem(
+        at: indexPath,
+        at: .top,
+        animated: !UIAccessibility.isReduceMotionEnabled
+      )
+    }
+
+    @objc private func handleKeyboardWillChangeFrame(_ notification: Notification) {
+      guard isViewLoaded,
+        let endFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+      else { return }
+      let converted = view.convert(endFrame, from: nil)
+      let safeBottom = view.safeAreaLayoutGuide.layoutFrame.maxY
+      let overlap = max(0, safeBottom - converted.minY)
+      updateComposePromptKeyboardOffset(overlap)
+    }
+
+    @objc private func handleKeyboardWillHide(_ notification: Notification) {
+      updateComposePromptKeyboardOffset(0)
+    }
+
+    private func updateComposePromptKeyboardOffset(_ overlap: CGFloat) {
+      guard let constraint = composePromptBottomConstraint else { return }
+      let targetConstant = -overlap
+      guard abs(constraint.constant - targetConstant) > 0.5 else { return }
+      constraint.constant = targetConstant
+      view.layoutIfNeeded()
     }
 
     /// Toggles inline visibility of sunk `automated-funnel` reply branches.
@@ -1193,7 +1315,8 @@
         maxIndentLevels: ThreadReplyGeometry.maxIndentLevels(
           isRegularWidth: traitCollection.horizontalSizeClass == .regular),
         showsOtherRepliesPrompt: hasOtherReplies && !hasLoadedHiddenReplies,
-        isAutomatedFunnelRepliesExpanded: isAutomatedFunnelRepliesExpanded
+        isAutomatedFunnelRepliesExpanded: isAutomatedFunnelRepliesExpanded,
+        collapsedBranchIDs: collapsedBranchIDs
       )
 
       var newParentRows: [ThreadRow] = []
@@ -1465,7 +1588,10 @@
       let promptView = ThreadComposePrompt(
         post: post,
         appState: appState,
-        visibilityContext: visibilityContext
+        visibilityContext: visibilityContext,
+        onReplySent: { [weak self] in
+          self?.reloadThread()
+        }
       )
       .applyAppStateEnvironment(appState)
       .environment(sceneContext)

@@ -22,6 +22,7 @@ struct ThreadViewMainPostView: View, Equatable {
   @Binding var path: CatbirdNavigationPath
   let opThreadPostIndex: Int?
   let opThreadPostCount: Int?
+  let onSelectOPPost: ((Int) -> Void)?
   @State private var viewModel: PostViewModel
   @State private var contextMenuViewModel: PostContextMenuViewModel
   @State private var postState: PostState
@@ -37,7 +38,8 @@ struct ThreadViewMainPostView: View, Equatable {
     appState: AppState,
     visibilityContext: PostVisibilityContext = .public,
     opThreadPostIndex: Int? = nil,
-    opThreadPostCount: Int? = nil
+    opThreadPostCount: Int? = nil,
+    onSelectOPPost: ((Int) -> Void)? = nil
   ) {
     self.init(
       post: EquatableBox(post),
@@ -46,7 +48,8 @@ struct ThreadViewMainPostView: View, Equatable {
       appState: appState,
       visibilityContext: visibilityContext,
       opThreadPostIndex: opThreadPostIndex,
-      opThreadPostCount: opThreadPostCount
+      opThreadPostCount: opThreadPostCount,
+      onSelectOPPost: onSelectOPPost
     )
   }
 
@@ -59,7 +62,8 @@ struct ThreadViewMainPostView: View, Equatable {
     appState: AppState,
     visibilityContext: PostVisibilityContext = .public,
     opThreadPostIndex: Int? = nil,
-    opThreadPostCount: Int? = nil
+    opThreadPostCount: Int? = nil,
+    onSelectOPPost: ((Int) -> Void)? = nil
   ) {
     self.post = post
     self.showLine = showLine
@@ -68,6 +72,7 @@ struct ThreadViewMainPostView: View, Equatable {
     self.visibilityContext = visibilityContext
     self.opThreadPostIndex = opThreadPostIndex
     self.opThreadPostCount = opThreadPostCount
+    self.onSelectOPPost = onSelectOPPost
     _viewModel = State(initialValue: PostViewModel(post: post.value, appState: appState, visibilityContext: visibilityContext))
     _postState = State(initialValue: PostState(postBox: post, currentUserDid: appState.userDID))
     let actualRootURI = Self.rootURI(of: post.value)
@@ -105,6 +110,7 @@ struct ThreadViewMainPostView: View, Equatable {
       path: $path,
       opThreadPostIndex: opThreadPostIndex,
       opThreadPostCount: opThreadPostCount,
+      onSelectOPPost: onSelectOPPost,
       viewModel: viewModel,
       contextMenuViewModel: contextMenuViewModel,
       postState: postState
@@ -477,6 +483,7 @@ private struct ThreadMainPostLayout: View {
   @Binding var path: CatbirdNavigationPath
   let opThreadPostIndex: Int?
   let opThreadPostCount: Int?
+  let onSelectOPPost: ((Int) -> Void)?
   let viewModel: PostViewModel
   let contextMenuViewModel: PostContextMenuViewModel
   let postState: PostState
@@ -519,6 +526,7 @@ private struct ThreadMainPostLayout: View {
             path: $path,
             opThreadPostIndex: opThreadPostIndex,
             opThreadPostCount: opThreadPostCount,
+            onSelectOPPost: onSelectOPPost,
             viewModel: viewModel,
             contextMenuViewModel: contextMenuViewModel,
             postState: postState,
@@ -619,6 +627,7 @@ private struct ThreadMainPostHeader: View {
   @Binding var path: CatbirdNavigationPath
   let opThreadPostIndex: Int?
   let opThreadPostCount: Int?
+  let onSelectOPPost: ((Int) -> Void)?
   let viewModel: PostViewModel
   let contextMenuViewModel: PostContextMenuViewModel
   let postState: PostState
@@ -648,8 +657,12 @@ private struct ThreadMainPostHeader: View {
       Spacer()
 
       if let opThreadPostIndex, let opThreadPostCount {
-        ThreadPostNumberView(index: opThreadPostIndex, count: opThreadPostCount)
-          .padding(.trailing, Space.sm)
+        ThreadPostNumberView(
+          index: opThreadPostIndex,
+          count: opThreadPostCount,
+          onSelectIndex: onSelectOPPost
+        )
+        .padding(.trailing, Space.sm)
       }
 
       ThreadMainPostOptionsMenu(
@@ -728,7 +741,6 @@ private struct ThreadMainPostHeader: View {
             .appSubheadline()
             .themedText(appState.themeManager, style: .secondary, appSettings: appState.appSettings)
             .lineLimit(1)
-            .opacity(0.9)
             .textScale(.secondary)
             .nameBaselineAnchor()
         }

@@ -43,7 +43,10 @@ final class ThreadRowCell: UICollectionViewCell {
       path: Binding<CatbirdNavigationPath>,
       visibilityContext: PostVisibilityContext = .public,
       isActionLoading: Bool = false,
+      highlightedBranchIDs: Set<String> = [],
       onAction: (() -> Void)? = nil,
+      onToggleBranchCollapse: ((String) -> Void)? = nil,
+      onHighlightBranch: ((String?) -> Void)? = nil,
       onInvalidateHeight: (() -> Void)? = nil
     ) {
     // Responder-level onscreen-context annotation — SwiftUI modifiers inside
@@ -72,7 +75,10 @@ final class ThreadRowCell: UICollectionViewCell {
       visibilityContext: visibilityContext,
       measureRole: .feed,
       isActionLoading: isActionLoading,
-      onAction: onAction
+      highlightedBranchIDs: highlightedBranchIDs,
+      onAction: onAction,
+      onToggleBranchCollapse: onToggleBranchCollapse,
+      onHighlightBranch: onHighlightBranch
     )
 
     // The configuration closure runs once, here: the policy it injects is a
@@ -155,6 +161,11 @@ final class MainPostCell: UICollectionViewCell {
       opThreadPostCount: Int? = nil,
       visibilityContext: PostVisibilityContext = .public,
       showsLineFromParent: Bool = false,
+      isParentRailHighlighted: Bool = false,
+      parentRowID: String? = nil,
+      onSelectOPPost: ((Int) -> Void)? = nil,
+      onToggleBranchCollapse: ((String) -> Void)? = nil,
+      onHighlightBranch: ((String?) -> Void)? = nil,
       onInvalidateHeight: (() -> Void)? = nil
     ) {
     let postIdentity = post.uri.uriString()
@@ -163,7 +174,8 @@ final class MainPostCell: UICollectionViewCell {
       sceneContext: sceneContext,
       opThreadPostIndex: opThreadPostIndex,
       opThreadPostCount: opThreadPostCount,
-      showsLineFromParent: showsLineFromParent
+      showsLineFromParent: showsLineFromParent,
+      isParentRailHighlighted: isParentRailHighlighted
     )
 
 #if compiler(>=6.4)
@@ -183,11 +195,16 @@ final class MainPostCell: UICollectionViewCell {
         ThreadAnchorPostView(
           post: post,
           showsLineFromParent: showsLineFromParent,
+          isParentRailHighlighted: isParentRailHighlighted,
+          parentRowID: parentRowID,
           path: path,
           appState: appState,
           visibilityContext: visibilityContext,
           opThreadPostIndex: opThreadPostIndex,
-          opThreadPostCount: opThreadPostCount
+          opThreadPostCount: opThreadPostCount,
+          onSelectOPPost: onSelectOPPost,
+          onToggleBranchCollapse: onToggleBranchCollapse,
+          onHighlightBranch: onHighlightBranch
         )
       }
       .id(postIdentity)
@@ -235,9 +252,11 @@ final class MainPostCell: UICollectionViewCell {
     sceneContext: SceneNavigationContext,
     opThreadPostIndex: Int?,
     opThreadPostCount: Int?,
-    showsLineFromParent: Bool
+    showsLineFromParent: Bool,
+    isParentRailHighlighted: Bool = false
   ) -> String {
     let lineIn = showsLineFromParent ? "|line-in" : ""
+    let railHighlight = isParentRailHighlighted ? "|rail-hl" : ""
     let number = "\(opThreadPostIndex.map(String.init) ?? "-")/\(opThreadPostCount.map(String.init) ?? "-")"
     let counts = [post.replyCount, post.repostCount, post.likeCount, post.quoteCount, post.bookmarkCount]
       .map { $0.map(String.init) ?? "-" }
@@ -245,7 +264,7 @@ final class MainPostCell: UICollectionViewCell {
     let viewer = [
       post.viewer?.like != nil, post.viewer?.repost != nil, post.viewer?.bookmarked == true
     ].map { $0 ? "1" : "0" }.joined()
-    return post.uri.uriString() + lineIn + "|\(ObjectIdentifier(sceneContext))"
+    return post.uri.uriString() + lineIn + railHighlight + "|\(ObjectIdentifier(sceneContext))"
       + "|op:\(number)|\(post.cid.string)|\(counts)|\(viewer)"
   }
 }

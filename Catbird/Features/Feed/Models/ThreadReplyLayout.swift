@@ -46,44 +46,45 @@ enum ThreadLayoutMode: String, Hashable, Sendable {
 /// across cell boundaries by construction.
 enum ThreadReplyGeometry {
   /// Leading distance from the row edge to a depth-0 avatar.
-  static let rowInset: CGFloat = 12
-  static let lineWidth: CGFloat = 2
+  static let rowInset: CGFloat = Space.lg
+  static let lineWidth: CGFloat = Space.hairline
   /// Gap between a connector's end and the avatar it points at.
-  static let lineGap: CGFloat = 3
+  static let lineGap: CGFloat = Space.xs
   /// Top/bottom padding of a row that neither connects upward nor starts a branch.
-  static let rowSpacing: CGFloat = 8
+  static let rowSpacing: CGFloat = Space.sm
   /// Top padding of a row that connects upward or starts a branch. For a
   /// connected row this is the band the incoming line crosses.
-  static let connectedTopSpacing: CGFloat = 12
+  static let connectedTopSpacing: CGFloat = Space.md
 
-  static let linearAvatarSize: CGFloat = 48
-  static let treeAvatarSize: CGFloat = 28
+  static let linearAvatarSize: CGFloat = AvatarSize.lg
+  static let treeAvatarSize: CGFloat = AvatarSize.sm
   /// Horizontal distance from a parent's rail to its child's avatar edge.
-  static let elbowRun: CGFloat = 14
+  static let elbowRun: CGFloat = AvatarSize.sm / 2
   static let indentStep: CGFloat = treeAvatarSize
-  static let elbowRadius: CGFloat = 6
+  static let elbowRadius: CGFloat = Radius.sm.value
 
   /// Posts shown per linear branch before a "Show more replies" row.
   static let linearBranchPostLimit = 3
   static let compactMaxIndentLevels = 5
   static let regularMaxIndentLevels = 8
 
-  /// `PostView` centres its avatar in a column 6pt wider than the avatar and
-  /// pads that column by 3pt, so the avatar sits 6pt in from the view's edge.
-  static let postAvatarLeadingInset: CGFloat = 6
-  /// `AuthorAvatarColumn` pads its avatar 3pt from the top of `PostView`.
-  static let postAvatarTopInset: CGFloat = 3
+  /// `PostView` centres its avatar in a column `Space.xs` wider than the avatar and
+  /// pads that column by `Space.hairline`, so the avatar sits `Space.xs` (`4pt`) in from the view's edge.
+  static let postAvatarLeadingInset: CGFloat = Space.xs
+  /// `AuthorAvatarColumn` pads its avatar `Space.xs` (`4pt`) from the top of `PostView`.
+  static let postAvatarTopInset: CGFloat = Space.xs
   /// Distance from an avatar's trailing edge to `PostView`'s text column.
-  static let postTextSpacing: CGFloat = 9
-  /// Distance from an avatar's trailing edge to `PostView`'s name and text: the 6pt left in the
-  /// avatar column, the `Space.xs` between the columns and the text's own 3pt inset.
-  static let postNameSpacing: CGFloat = 6 + Space.xs + 3
+  static let postTextSpacing: CGFloat = Space.md
+  /// Distance from an avatar's trailing edge to `PostView`'s name and text.
+  static let postNameSpacing: CGFloat = Space.md
   /// `PostView` pads its header, options button included, by this much on both sides.
-  static let postHeaderInset: CGFloat = 3
+  static let postHeaderInset: CGFloat = Space.xs
   /// Padding around `PostView`'s options glyph.
-  static let postOptionsGlyphPadding: CGFloat = 9
+  static let postOptionsGlyphPadding: CGFloat = Space.sm
   /// Height of the label area in read-more rows.
-  static let readMoreHeight: CGFloat = 28
+  static let readMoreHeight: CGFloat = ControlHeight.sm
+  /// Visual height of a collapsed branch summary strip.
+  static let collapsedBranchHeight: CGFloat = ControlHeight.md
 
   /// x of the vertical line through every linear-mode avatar.
   static var linearLineX: CGFloat { rowInset + linearAvatarSize / 2 }
@@ -131,6 +132,8 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
     case showOtherReplies
     /// Sunk replies from `automated-funnel` accounts, collapsed behind a tappable disclosure row.
     case automatedFunnelDisclosure(count: Int, isExpanded: Bool)
+    /// Descendants of a user-collapsed reply branch, rendered as a single-line summary row.
+    case collapsedBranch(parentID: String, hiddenCount: Int)
   }
 
   let id: String
@@ -144,6 +147,8 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
   /// Tree: one entry per ancestor level; `true` when that level's rail runs
   /// the full height of this row because a later sibling still hangs off it.
   let continuingRails: [Bool]
+  /// Tree: parallel to `continuingRails`; row ID of the ancestor owning each level's rail.
+  let railOwnerIDs: [String]
   /// A connector enters this row from its parent.
   let lineIn: Bool
   /// A connector leaves this row towards the next row.
@@ -161,6 +166,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
     parentID: String?,
     indentLevel: Int,
     continuingRails: [Bool],
+    railOwnerIDs: [String] = [],
     lineIn: Bool,
     lineOut: Bool,
     isLastSibling: Bool,
@@ -173,6 +179,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
     self.parentID = parentID
     self.indentLevel = indentLevel
     self.continuingRails = continuingRails
+    self.railOwnerIDs = railOwnerIDs
     self.lineIn = lineIn
     self.lineOut = lineOut
     self.isLastSibling = isLastSibling
@@ -186,6 +193,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
     hasher.combine(parentID)
     hasher.combine(indentLevel)
     hasher.combine(continuingRails)
+    hasher.combine(railOwnerIDs)
     hasher.combine(lineIn)
     hasher.combine(lineOut)
     hasher.combine(startsBranch)
@@ -196,7 +204,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
   var isPost: Bool {
     switch kind {
     case .ancestor, .anchor, .reply: true
-    case .readMoreUp, .collapsedCycle, .tombstone, .readMore, .showOtherReplies, .automatedFunnelDisclosure: false
+    case .readMoreUp, .collapsedCycle, .tombstone, .readMore, .showOtherReplies, .automatedFunnelDisclosure, .collapsedBranch: false
     }
   }
 
@@ -205,7 +213,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
   var usesTreeGeometry: Bool {
     guard mode == .tree, depth > 0 else { return false }
     switch kind {
-    case .reply, .tombstone, .readMore: return true
+    case .reply, .tombstone, .readMore, .collapsedBranch: return true
     case .readMoreUp, .collapsedCycle, .ancestor, .anchor, .showOtherReplies, .automatedFunnelDisclosure: return false
     }
   }
@@ -218,6 +226,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
     lhs.parentID == rhs.parentID &&
     lhs.indentLevel == rhs.indentLevel &&
     lhs.continuingRails == rhs.continuingRails &&
+    lhs.railOwnerIDs == rhs.railOwnerIDs &&
     lhs.lineIn == rhs.lineIn &&
     lhs.lineOut == rhs.lineOut &&
     lhs.startsBranch == rhs.startsBranch &&
@@ -268,6 +277,8 @@ struct ThreadRowMetrics: Equatable, Sendable {
     switch row.kind {
     case .readMore, .readMoreUp, .showOtherReplies:
       mSize = ThreadReplyGeometry.readMoreHeight
+    case .collapsedBranch:
+      mSize = ThreadReplyGeometry.collapsedBranchHeight
     case .ancestor, .anchor, .reply, .tombstone, .collapsedCycle, .automatedFunnelDisclosure:
       mSize = usesTree ? ThreadReplyGeometry.treeAvatarSize : ThreadReplyGeometry.linearAvatarSize
     }
@@ -278,7 +289,7 @@ struct ThreadRowMetrics: Equatable, Sendable {
       mLeading = ThreadReplyGeometry.rowInset + CGFloat(row.indentLevel) * ThreadReplyGeometry.indentStep
     } else {
       switch row.kind {
-      case .readMore, .readMoreUp:
+      case .readMore, .readMoreUp, .collapsedBranch:
         mLeading = ThreadReplyGeometry.rowInset + ThreadReplyGeometry.linearAvatarSize
           + ThreadReplyGeometry.postTextSpacing
       case .ancestor, .anchor, .reply, .tombstone, .collapsedCycle, .showOtherReplies, .automatedFunnelDisclosure:

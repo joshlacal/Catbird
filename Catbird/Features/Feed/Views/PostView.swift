@@ -170,7 +170,7 @@ enum PostAvatarScale: Equatable, Sendable {
   }
 
   var containerWidth: CGFloat {
-    avatarSize + 6
+    avatarSize + Space.xs
   }
 }
 
@@ -1412,8 +1412,8 @@ struct AuthorAvatarColumn: View {
     }
     .frame(maxHeight: .infinity, alignment: .top)
     .frame(width: avatarContainerWidth)
-    .padding(.horizontal, Self.baseUnit)
-    .padding(.top, Self.baseUnit)
+    .padding(.horizontal, Space.hairline)
+    .padding(.top, Space.xs)
     .background(parentPostIndicator)
     .modifier(AuthorAvatarAccessibility(
       label: isReadOnlyPreview

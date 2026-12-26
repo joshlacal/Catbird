@@ -55,14 +55,16 @@ struct ThreadReplyLayoutTests {
     other: [ThreadRowBuilder.Item] = [],
     mode: ThreadLayoutMode,
     maxIndentLevels: Int = ThreadReplyGeometry.compactMaxIndentLevels,
-    prompt: Bool = false
+    prompt: Bool = false,
+    collapsedBranchIDs: Set<String> = []
   ) -> [ThreadRow] {
     ThreadRowBuilder.build(
       items: items,
       otherItems: other,
       mode: mode,
       maxIndentLevels: maxIndentLevels,
-      showsOtherRepliesPrompt: prompt
+      showsOtherRepliesPrompt: prompt,
+      collapsedBranchIDs: collapsedBranchIDs
     )
   }
 
@@ -403,17 +405,68 @@ struct ThreadReplyLayoutTests {
     #expect(try row("b", in: rows).continuingRails == [true])
   }
 
+  @Test("Tree: collapsing a branch replaces its subtree with a single collapsedBranch summary row")
+  func treeBranchCollapseAndExpand() throws {
+    let items = [
+      anchor,
+      post("a", depth: 1, parent: "anchor"),
+      post("b", depth: 2, parent: "a"),
+      post("b1", depth: 3, parent: "b"),
+      post("b2", depth: 3, parent: "b"),
+      post("c", depth: 2, parent: "a")
+    ]
+
+    let collapsed = build(items, mode: .tree, collapsedBranchIDs: [Self.id("b")])
+    #expect(collapsed.map(\.id) == [
+      Self.id("anchor"),
+      Self.id("a"),
+      Self.id("b"),
+      ThreadRowBuilder.collapsedBranchID(for: Self.id("b")),
+      Self.id("c")
+    ])
+
+    let summary = try #require(collapsed.first { $0.id == ThreadRowBuilder.collapsedBranchID(for: Self.id("b")) })
+    #expect(summary.kind == .collapsedBranch(parentID: Self.id("b"), hiddenCount: 2))
+    #expect(summary.lineIn)
+    #expect(!summary.lineOut)
+    #expect(summary.indentLevel == 2)
+    #expect(summary.parentID == Self.id("b"))
+    #expect(summary.continuingRails == [true, false])
+    #expect(summary.railOwnerIDs == [Self.id("a"), Self.id("b")])
+
+    let expanded = build(items, mode: .tree, collapsedBranchIDs: [])
+    #expect(expanded.map(\.id) == ["anchor", "a", "b", "b1", "b2", "c"].map(Self.id))
+  }
+
+  @Test("Ancestor chain lookup walks from a nested reply up to the anchor")
+  func ancestorChainIDsWalksUpToAnchor() {
+    let rows = build(
+      [
+        anchor,
+        post("a", depth: 1, parent: "anchor"),
+        post("b", depth: 2, parent: "a"),
+        post("b1", depth: 3, parent: "b"),
+        post("c", depth: 2, parent: "a")
+      ],
+      mode: .tree
+    )
+
+    let chain = ThreadRowBuilder.ancestorChainIDs(for: Self.id("b1"), in: rows)
+    #expect(chain == Set(["b1", "b", "a", "anchor"].map(Self.id)))
+    #expect(!chain.contains(Self.id("c")))
+  }
+
   // MARK: Geometry
 
-  @Test("Tree rails sit under 28pt avatars and elbows end short of the child avatar")
+  @Test("Tree rails sit under 32pt avatars on the 4pt grid and elbows end short of the child avatar")
   func treeGeometry() throws {
-    #expect(ThreadReplyGeometry.railX(level: 0) == 26)
-    #expect(ThreadReplyGeometry.railX(level: 1) == 54)
-    #expect(ThreadReplyGeometry.linearLineX == 36)
-    #expect(PostAvatarScale.tree.avatarSize == 28)
-    #expect(PostAvatarScale.tree.containerWidth == 34)
+    #expect(ThreadReplyGeometry.railX(level: 0) == 32)
+    #expect(ThreadReplyGeometry.railX(level: 1) == 64)
+    #expect(ThreadReplyGeometry.linearLineX == 40)
+    #expect(PostAvatarScale.tree.avatarSize == 32)
+    #expect(PostAvatarScale.tree.containerWidth == 36)
     #expect(PostAvatarScale.regular.avatarSize == 48)
-    #expect(PostAvatarScale.regular.containerWidth == 54)
+    #expect(PostAvatarScale.regular.containerWidth == 52)
 
     let rows = build(
       [
@@ -430,15 +483,15 @@ struct ThreadReplyLayoutTests {
     // The depth-1 avatar is centred on the rail its children hang from.
     #expect(a.markerLeading + a.markerSize / 2 == a.outgoingLineX)
     #expect(a.outgoingLineX == ThreadReplyGeometry.railX(level: 0))
-    // Each level moves the avatar a full avatar width.
-    #expect(c.markerLeading == CGFloat(12 + 2 * 28))
-    #expect(c.contentLeading == c.markerLeading - 6)
+    // Each level moves the avatar a full 32pt avatar width.
+    #expect(c.markerLeading == CGFloat(16 + 2 * 32))
+    #expect(c.contentLeading == c.markerLeading - 4)
     #expect(c.incomingLineX == ThreadReplyGeometry.railX(level: 1))
     #expect(c.incomingLineBends)
-    #expect(c.markerTop == ThreadReplyGeometry.connectedTopSpacing + 3)
+    #expect(c.markerTop == ThreadReplyGeometry.connectedTopSpacing + 4)
   }
 
-  @Test("Linear lines run straight through the 48pt avatars")
+  @Test("Linear lines run straight through the 48pt avatars on the 4pt grid")
   func linearGeometry() throws {
     let rows = build(
       [
@@ -452,11 +505,11 @@ struct ThreadReplyLayoutTests {
     #expect(b.markerSize == 48)
     #expect(b.markerLeading + b.markerSize / 2 == ThreadReplyGeometry.linearLineX)
     #expect(!b.incomingLineBends)
-    #expect(b.outgoingLineStartY(rowHeight: 200) == b.markerTop + 48 + 3)
+    #expect(b.outgoingLineStartY(rowHeight: 200) == b.markerTop + 48 + 4)
 
     let readMore = ThreadRowMetrics(row: try #require(rows.last))
     #expect(readMore.incomingLineBends)
-    #expect(readMore.markerLeading == CGFloat(12 + 48 + 9))
+    #expect(readMore.markerLeading == CGFloat(16 + 48 + 12))
   }
 
   @Test("Each layout mode fetches its own reply shape and rows remember their mode")
