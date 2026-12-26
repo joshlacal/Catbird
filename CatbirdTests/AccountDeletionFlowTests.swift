@@ -250,7 +250,7 @@ struct AccountDeletionCoordinatorTests {
       mockSession.invalidateAndCancel()
       DirectPDSMockURLProtocol.unregister(testID: testID)
     }
-    let directClient = AccountDeletionRedirectTestURLProtocol.makeClient(session: mockSession)
+    let directClient = PDSDirectDeletionClient(session: mockSession)
 
     // 1. A3: requestHostedAccountDeletionCode obtains ephemeral Bearer JWT via createSession (bypassing OAuth 403)
     try await AccountDeletionCoordinator.requestHostedAccountDeletionCode(
@@ -441,7 +441,7 @@ struct AccountDeletionCoordinatorTests {
       remoteMLSErasure: { _ in throw URLError(.notConnectedToInternet) },
       localErasureOverride: { _ in localErased = true },
       circleErasureTransport: circleTransport,
-      directClient: AccountDeletionRedirectTestURLProtocol.makeClient(session: session)
+      directClient: PDSDirectDeletionClient(session: session)
     )
 
     #expect(outcome == .completedWithPendingRemoteErasure)
@@ -536,7 +536,7 @@ struct AccountDeletionCoordinatorTests {
       session.invalidateAndCancel()
       DirectPDSMockURLProtocol.unregister(testID: testID)
     }
-    let provider = AccountDeletionRedirectTestURLProtocol.makeClient(session: session)
+    let provider = PDSDirectDeletionClient(session: session)
     var localErasureCount = 0
     func deleteHostedAccount(token: String) async throws -> HostedAccountDeletionOutcome {
       try await AccountDeletionCoordinator.performHostedAccountDeletion(
@@ -786,7 +786,7 @@ struct AccountDeletionCoordinatorTests {
     let bridgedSession = URLSession(configuration: bridgedConfig)
     defer { bridgedSession.finishTasksAndInvalidate() }
 
-    let directClient = AccountDeletionRedirectTestURLProtocol.makeClient(session: bridgedSession)
+    let directClient = PDSDirectDeletionClient(session: bridgedSession)
     let httpsAliasPDSURL = URL(string: "https://live-pds.catbird.test")!
 
     try await AccountDeletionCoordinator.requestHostedAccountDeletionCode(
@@ -845,7 +845,7 @@ struct AccountDeletionCoordinatorTests {
   }
 }
 
-@Suite("PDS direct deletion redirect and private-IP hardening", .serialized)
+@Suite("PDS direct deletion redirect and endpoint hardening", .serialized)
 struct PDSDirectDeletionSecurityTests {
   @Test("HTTP 307 and 308 redirects are blocked with zero replayed credential requests", arguments: [307, 308])
   func blocksCredentialedRedirects(statusCode: Int) async throws {
@@ -856,10 +856,7 @@ struct PDSDirectDeletionSecurityTests {
       handle.session.invalidateAndCancel()
       AccountDeletionRedirectTestURLProtocol.unregister(testID: handle.testID)
     }
-    let client = PDSDirectDeletionClient(
-      session: handle.session,
-      addressResolver: AccountDeletionRedirectTestURLProtocol.publicResolver
-    )
+    let client = PDSDirectDeletionClient(session: handle.session)
     let expectedError = PDSDirectDeletionError.pdsRejected(statusCode: statusCode, errorCode: nil, message: nil)
 
     await #expect(throws: expectedError) {
@@ -896,10 +893,7 @@ struct PDSDirectDeletionSecurityTests {
       handle.session.invalidateAndCancel()
       AccountDeletionRedirectTestURLProtocol.unregister(testID: handle.testID)
     }
-    let client = PDSDirectDeletionClient(
-      session: handle.session,
-      addressResolver: AccountDeletionRedirectTestURLProtocol.publicResolver
-    )
+    let client = PDSDirectDeletionClient(session: handle.session)
 
     await #expect(throws: PDSDirectDeletionError.invalidPDSEndpoint) {
       _ = try await client.createEphemeralSession(pdsURL: pdsURL, identifier: "did:plc:alice", password: "secret")
@@ -915,36 +909,27 @@ struct PDSDirectDeletionSecurityTests {
     #expect(handle.recordedURLs.withLock { $0.isEmpty })
   }
 
-  @Test(
-    "PDSDirectDeletionClient rejects DNS-resolved private, loopback, and link-local IPs without connecting",
-    arguments: ["127.0.0.1", "10.0.0.1", "192.168.1.1", "169.254.169.254", "::1"]
-  )
-  func rejectsDNSResolvedPrivateIPs(ipLiteral: String) async throws {
-    let pdsURL = try #require(URL(string: "https://rebind.example"))
-    let handle = AccountDeletionRedirectTestURLProtocol.makeSession()
+  @Test("PDSDirectDeletionClient skips pre-flight DNS blocking and surfaces transport DNS errors as URLError")
+  func surfacesTransportDNSErrorsAsURLError() async throws {
+    let pdsURL = try #require(URL(string: "https://split-dns-pds.invalid"))
+    let handle = AccountDeletionRedirectTestURLProtocol.makeSession(failureError: URLError(.cannotFindHost))
     defer {
       handle.session.invalidateAndCancel()
       AccountDeletionRedirectTestURLProtocol.unregister(testID: handle.testID)
     }
-    let resolved: WebFetchURLPolicy.ResolvedAddress =
-      if let ipv4 = WebFetchURLPolicy.IPv4Address(ipLiteral) {
-        .v4(ipv4)
-      } else {
-        .v6(try #require(WebFetchURLPolicy.IPv6Address(ipLiteral)))
-      }
-    let client = PDSDirectDeletionClient(session: handle.session, addressResolver: { _ in [resolved] })
+    let client = PDSDirectDeletionClient(session: handle.session)
 
-    await #expect(throws: PDSDirectDeletionError.invalidPDSEndpoint) {
+    await #expect(throws: URLError.self) {
       _ = try await client.createEphemeralSession(pdsURL: pdsURL, identifier: "did:plc:alice", password: "secret")
     }
-    await #expect(throws: PDSDirectDeletionError.invalidPDSEndpoint) {
+    await #expect(throws: URLError.self) {
       try await client.requestAccountDelete(pdsURL: pdsURL, accessJwt: "bearer")
     }
-    await #expect(throws: PDSDirectDeletionError.invalidPDSEndpoint) {
+    await #expect(throws: URLError.self) {
       try await client.deleteAccount(
         pdsURL: pdsURL, did: "did:plc:alice", password: "secret", token: "AB123-CD456", accessJwt: "bearer"
       )
     }
-    #expect(handle.recordedURLs.withLock { $0.isEmpty })
+    #expect(handle.recordedURLs.withLock { $0.count } == 3)
   }
 }

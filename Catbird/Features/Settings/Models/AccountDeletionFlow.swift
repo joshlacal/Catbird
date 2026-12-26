@@ -35,25 +35,14 @@ final class AccountDeletionRedirectBlocker: NSObject, URLSessionTaskDelegate, @u
 struct PDSDirectDeletionClient: Sendable {
   private let sessionOverride: URLSession?
   private let timeoutSeconds: TimeInterval
-  private let addressResolver: WebFetchURLPolicy.AddressResolver
 
-  init(
-    session: URLSession? = nil,
-    timeoutSeconds: TimeInterval = 20.0,
-    addressResolver: @escaping WebFetchURLPolicy.AddressResolver = { try await WebFetchURLPolicy.systemResolve($0) }
-  ) {
+  init(session: URLSession? = nil, timeoutSeconds: TimeInterval = 20.0) {
     self.sessionOverride = session
     self.timeoutSeconds = timeoutSeconds
-    self.addressResolver = addressResolver
   }
 
-  private func validateEndpoint(_ pdsURL: URL) async throws {
-    guard AccountDeletionFlow.isSafeDirectPDSEndpoint(pdsURL) else { throw PDSDirectDeletionError.invalidPDSEndpoint }
-    do {
-      try await WebFetchURLPolicy.validateResolvedAddresses(of: pdsURL, resolver: addressResolver)
-    } catch is CancellationError {
-      throw CancellationError()
-    } catch {
+  private func validateEndpoint(_ pdsURL: URL) throws {
+    guard AccountDeletionFlow.isSafeDirectPDSEndpoint(pdsURL) else {
       throw PDSDirectDeletionError.invalidPDSEndpoint
     }
   }
@@ -87,7 +76,7 @@ struct PDSDirectDeletionClient: Sendable {
     password: String,
     authFactorToken: String? = nil
   ) async throws -> String {
-    try await validateEndpoint(pdsURL)
+    try validateEndpoint(pdsURL)
     guard !password.isEmpty else {
       throw PDSDirectDeletionError.missingPassword
     }
@@ -133,7 +122,7 @@ struct PDSDirectDeletionClient: Sendable {
   }
 
   func requestAccountDelete(pdsURL: URL, accessJwt: String) async throws {
-    try await validateEndpoint(pdsURL)
+    try validateEndpoint(pdsURL)
     let endpoint = pdsURL.appendingPathComponent("xrpc/com.atproto.server.requestAccountDelete")
     var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutSeconds)
     request.httpMethod = "POST"
@@ -154,7 +143,7 @@ struct PDSDirectDeletionClient: Sendable {
     token: String,
     accessJwt: String
   ) async throws {
-    try await validateEndpoint(pdsURL)
+    try validateEndpoint(pdsURL)
     let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedToken.isEmpty else {
       throw PDSDirectDeletionError.missingConfirmationToken

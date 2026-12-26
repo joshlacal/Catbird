@@ -313,7 +313,7 @@ final class MLSTwoHomeRuntimeTests: XCTestCase {
             pdsURL: URL(string: "https://provider-probe.invalid")!,
             appStateOverride: state, clientOverride: sessionClient,
             localErasureOverride: { _ in XCTFail("The provider probe never deletes an account") },
-              directClient: AccountDeletionRedirectTestURLProtocol.makeClient(session: provider)
+            directClient: PDSDirectDeletionClient(session: provider)
           )
           XCTFail("Expected a recoverable peer or provider decision")
         } catch HostedPeerErasureError.pending {

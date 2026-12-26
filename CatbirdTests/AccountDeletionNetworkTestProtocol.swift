@@ -12,6 +12,7 @@ struct AccountDeletionTestSessionHandle: Sendable {
 private struct AccountDeletionTestRouteConfig: Sendable {
   let redirectStatus: Int?
   let redirectTarget: URL?
+  let failureError: URLError?
   let recordedURLs: OSAllocatedUnfairLock<[URL]>
 }
 
@@ -24,19 +25,17 @@ final class AccountDeletionRedirectTestURLProtocol: URLProtocol, @unchecked Send
     [.v4(WebFetchURLPolicy.IPv4Address(bytes: [93, 184, 216, 34]))]
   }
 
-  static func makeClient(session: URLSession) -> PDSDirectDeletionClient {
-    PDSDirectDeletionClient(session: session, addressResolver: publicResolver)
-  }
-
   static func makeSession(
     redirectStatus: Int? = nil,
-    redirectTarget: URL? = nil
+    redirectTarget: URL? = nil,
+    failureError: URLError? = nil
   ) -> AccountDeletionTestSessionHandle {
     let testID = UUID().uuidString
     let recordedURLs = OSAllocatedUnfairLock(initialState: [URL]())
     let config = AccountDeletionTestRouteConfig(
       redirectStatus: redirectStatus,
       redirectTarget: redirectTarget,
+      failureError: failureError,
       recordedURLs: recordedURLs
     )
     configs.withLock { $0[testID] = config }
@@ -70,6 +69,10 @@ final class AccountDeletionRedirectTestURLProtocol: URLProtocol, @unchecked Send
       return
     }
     config.recordedURLs.withLock { $0.append(url) }
+    if let failureError = config.failureError {
+      client?.urlProtocol(self, didFailWithError: failureError)
+      return
+    }
     if let status = config.redirectStatus, let target = config.redirectTarget, url.host != target.host {
       guard
         let response = HTTPURLResponse(
