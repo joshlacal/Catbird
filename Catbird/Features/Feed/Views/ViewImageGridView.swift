@@ -418,19 +418,19 @@ struct ViewImageGridView: View {
 }
 
 struct AltTextPreviewView: View {
+  typealias PresentationMode = AltTextPresentationMode
   let altText: String
+  var presentationMode: PresentationMode = .popover
 
   var body: some View {
     ScrollView {
       Text(altText)
         .appBody()
+        .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
     }
-    .frame(minWidth: 240, idealWidth: 320, maxWidth: 400, minHeight: 80, idealHeight: 160, maxHeight: 320)
-    #if os(iOS)
-    .presentationCompactAdaptation(.popover)
-    #endif
+    .modifier(AltTextPresentationModifier(mode: presentationMode))
     .accessibilityLabel("Alt text")
     .accessibilityValue(altText)
   }

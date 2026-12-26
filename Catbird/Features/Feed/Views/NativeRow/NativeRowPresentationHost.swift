@@ -275,7 +275,7 @@ struct NativeRowPresentationHost: View {
       }
     }
     .sheet(item: $model.altTextItem) { item in
-      AltTextPreviewView(altText: item.altText)
+      AltTextPreviewView(altText: item.altText, presentationMode: .sheet)
         .presentationDetents([.medium, .large])
     }
     .fullScreenCover(item: $model.fullscreenVideo) { request in
