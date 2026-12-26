@@ -421,21 +421,24 @@ struct MainContentView: View {
     )
     .modifier(MainComposeOverlayEnvironmentModifier(actions: composeOverlayActionsIfAvailable))
     .onChange(of: appState.networkMonitor.restorationGeneration) { _, _ in
-      guard appState.networkMonitor.isConnected,
-        ComposerOutbox.shared.hasRetryableItems(for: appState.userDID)
-      else { return }
+      guard appState.networkMonitor.isConnected else { return }
       let capturedAppState = appState
       Task { @MainActor in
+        await ComposerOutbox.shared.ensureLoaded()
+        guard ComposerOutbox.shared.hasRetryableItems(for: capturedAppState.userDID) else { return }
         await ComposerOutbox.shared.processAll(appState: capturedAppState, forceRetry: true)
       }
     }
     .onChange(of: appState.userDID) { _, newDID in
       guard !newDID.isEmpty,
-        appState.networkMonitor.isConnected,
-        ComposerOutbox.shared.hasRetryableItems(for: newDID)
+        appState.networkMonitor.isConnected
       else { return }
       let capturedAppState = appState
       Task { @MainActor in
+        await ComposerOutbox.shared.ensureLoaded()
+        guard capturedAppState.userDID == newDID,
+          ComposerOutbox.shared.hasRetryableItems(for: newDID)
+        else { return }
         await ComposerOutbox.shared.processAll(appState: capturedAppState)
       }
     }
