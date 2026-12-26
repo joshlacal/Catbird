@@ -171,54 +171,22 @@
         controller.dataSource?.addReaction(messageID: messageID, emoji: emoji)
         emojiPickerMessageID = nil
       }
-      .alert("Replace Shared Post?", isPresented: $controller.showingShareReplacementAlert) {
-        Button("Keep Current", role: .cancel) {
-          controller.keepCurrentSharedPost(
-            sceneContext: sceneContext,
-            currentUserDID: appState.userDID
-          )
-        }
-        Button("Replace Post") {
-          controller.confirmReplaceSharedPost(
-            sceneContext: sceneContext,
-            currentUserDID: appState.userDID
-          )
-        }
-      } message: {
-        Text("Your message already has a post attached. Your text and reply will be kept.")
-      }
-      .alert("Delete Message", isPresented: $controller.showingDeleteAlert) {
-        Button("Cancel", role: .cancel) {
-          controller.cancelDeleteMessage()
-        }
-        Button("Delete", role: .destructive) {
-          Task { await controller.confirmDeleteMessage(appState: appState) }
-        }
-      } message: {
-        Text("This will delete the message for you. Others will still be able to see it.")
-      }
-      .sheet(
-        isPresented: $controller.showingReportSheet,
-        onDismiss: { controller.dismissReportMessage() },
-        content: {
-          if let originalMessage = controller.originalMessageToReport(in: chatManager) {
-            ReportChatMessageView(
-              message: originalMessage,
-              convoId: convoId,
-              onDismiss: { controller.dismissReportMessage() }
-            )
-            .environment(appState)
-            .frame(minWidth: 420, minHeight: 460)
-          }
-        }
+      .modifier(
+        MacOSBlueskyAlertsModifier(
+          controller: controller,
+          appState: appState,
+          sceneContext: sceneContext
+        )
       )
-      .sheet(isPresented: $showingPostPicker) {
-        MLSPostPickerView { post in
-          controller.attachPost(post)
-        }
-        .environment(appState)
-        .frame(minWidth: 460, minHeight: 520)
-      }
+      .modifier(
+        MacOSBlueskySheetsModifier(
+          controller: controller,
+          convoId: convoId,
+          chatManager: chatManager,
+          appState: appState,
+          showingPostPicker: $showingPostPicker
+        )
+      )
     }
 
     // MARK: - Transcript States
@@ -279,6 +247,76 @@
     /// Verified badge for a 1:1 conversation header only (single other member).
     private var conversationBadgeKind: VerificationBadgeKind? {
       controller.conversationBadgeKind(in: chatManager, currentUserDID: appState.userDID)
+    }
+  }
+
+  private struct MacOSBlueskyAlertsModifier: ViewModifier {
+    @Bindable var controller: BlueskyConversationDetailController
+    let appState: AppState
+    let sceneContext: SceneNavigationContext
+
+    func body(content: Content) -> some View {
+      content
+        .alert("Replace Shared Post?", isPresented: $controller.showingShareReplacementAlert) {
+          Button("Keep Current", role: .cancel) {
+            controller.keepCurrentSharedPost(
+              sceneContext: sceneContext,
+              currentUserDID: appState.userDID
+            )
+          }
+          Button("Replace Post") {
+            controller.confirmReplaceSharedPost(
+              sceneContext: sceneContext,
+              currentUserDID: appState.userDID
+            )
+          }
+        } message: {
+          Text("Your message already has a post attached. Your text and reply will be kept.")
+        }
+        .alert("Delete Message", isPresented: $controller.showingDeleteAlert) {
+          Button("Cancel", role: .cancel) {
+            controller.cancelDeleteMessage()
+          }
+          Button("Delete", role: .destructive) {
+            Task { await controller.confirmDeleteMessage(appState: appState) }
+          }
+        } message: {
+          Text("This will delete the message for you. Others will still be able to see it.")
+        }
+    }
+  }
+
+  private struct MacOSBlueskySheetsModifier: ViewModifier {
+    @Bindable var controller: BlueskyConversationDetailController
+    let convoId: String
+    let chatManager: ChatManager
+    let appState: AppState
+    @Binding var showingPostPicker: Bool
+
+    func body(content: Content) -> some View {
+      content
+        .sheet(
+          isPresented: $controller.showingReportSheet,
+          onDismiss: { controller.dismissReportMessage() },
+          content: {
+            if let originalMessage = controller.originalMessageToReport(in: chatManager) {
+              ReportChatMessageView(
+                message: originalMessage,
+                convoId: convoId,
+                onDismiss: { controller.dismissReportMessage() }
+              )
+              .environment(appState)
+              .frame(minWidth: 420, minHeight: 460)
+            }
+          }
+        )
+        .sheet(isPresented: $showingPostPicker) {
+          MLSPostPickerView { post in
+            controller.attachPost(post)
+          }
+          .environment(appState)
+          .frame(minWidth: 460, minHeight: 520)
+        }
     }
   }
 #endif

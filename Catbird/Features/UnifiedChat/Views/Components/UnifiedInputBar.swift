@@ -25,7 +25,6 @@ struct UnifiedInputBar: View {
   var mentionSourceID: String?
 
   @Environment(AppState.self) private var appState
-  @Environment(\.catbirdTheme) private var theme
   @Environment(\.colorScheme) private var colorScheme
   @FocusState private var isFocused: Bool
   @State private var mentionSuggester: ChatMentionSuggester?
@@ -92,7 +91,7 @@ struct UnifiedInputBar: View {
         inputRow
 
         if characterBudget.showsCounter, let limit = characterBudget.limit {
-          characterCounterRow(
+          UnifiedInputBarCharacterCounter(
             length: characterBudget.length,
             limit: limit,
             isOverLimit: characterBudget.isOverLimit
@@ -228,64 +227,6 @@ struct UnifiedInputBar: View {
         .accessibilityHint("Type a message or attach an item to send")
       }
     }
-  }
-
-  // MARK: - Character Counter
-
-  private func characterCounterRow(length: Int, limit: Int, isOverLimit: Bool) -> some View {
-    HStack {
-      Spacer(minLength: 0)
-      Text(verbatim: "\(length.formatted())/\(limit.formatted())")
-        .appFont(AppTextRole.caption.monospacedDigits())
-        .foregroundStyle(isOverLimit ? theme.semantic(.danger) : theme.text(.secondary))
-        .accessibilityLabel(
-          isOverLimit
-            ? String(
-              localized: "Message too long. \(length) of \(limit) characters.",
-              comment: "VoiceOver: message exceeds limit (%1$lld = length, %2$lld = limit)"
-            )
-            : String(
-              localized: "\(length) of \(limit) characters",
-              comment: "VoiceOver: character count in composer (%1$lld = length, %2$lld = limit)"
-            )
-        )
-        .accessibilityIdentifier("unifiedInputBarCharacterCounter")
-    }
-    .padding(.horizontal, Space.sm)
-  }
-
-  // MARK: - Attached Embed Preview
-
-  @ViewBuilder
-  private func attachedEmbedPreview(_ embed: UnifiedEmbed) -> some View {
-    HStack(spacing: Space.sm) {
-      VStack(alignment: .leading, spacing: Space.xs) {
-        Text(embedTitle(for: embed))
-          .appFont(AppTextRole.caption)
-          .fontWeight(.medium)
-          .lineLimit(1)
-
-        Text(embedSubtitle(for: embed))
-          .appFont(AppTextRole.caption2)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-      }
-
-      Spacer()
-
-      CatbirdIconButton(
-        systemImage: "xmark.circle.fill",
-        label: "Remove attached item",
-        size: .sm,
-        style: .quiet
-      ) {
-        self.onRemoveEmbed?()
-      }
-      .accessibilityHint("Removes the current attachment")
-    }
-    .padding(.horizontal, Space.md)
-    .padding(.vertical, Space.sm)
-    .catbirdCard(.embed)
   }
 
   // MARK: - Actions

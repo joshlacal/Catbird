@@ -164,33 +164,6 @@
         .fileImporter(isPresented: $showingImageImporter, allowedContentTypes: [.image]) { result in
           handleImportedImage(result)
         }
-        .alert(
-          "Delete for Me?",
-          isPresented: Binding(
-            get: { controller.deleteForMeMessageID != nil },
-            set: { if !$0 { controller.cancelDeleteForMe() } }
-          )
-        ) {
-          Button("Cancel", role: .cancel) { controller.cancelDeleteForMe() }
-          Button("Delete", role: .destructive) {
-            Task { await controller.confirmDeleteForMe() }
-          }
-        } message: {
-          Text(
-            "This erases the message and its attachments from this device. Others in the conversation will still have it."
-          )
-        }
-        .alert(
-          "Attachment Error",
-          isPresented: Binding(
-            get: { attachmentError != nil },
-            set: { if !$0 { attachmentError = nil } }
-          )
-        ) {
-          Button("OK", role: .cancel) { attachmentError = nil }
-        } message: {
-          Text(attachmentError ?? "")
-        }
         .alert("Leave Encrypted Conversation?", isPresented: $showingLeaveConfirmation) {
           Button("Cancel", role: .cancel) {}
           Button("Leave", role: .destructive) {
@@ -215,22 +188,6 @@
           }
         } message: { member in
           Text("Remove \(MacOSMLSConversationInspector.memberDisplayName(member)) from this encrypted group?")
-        }
-        .alert("Replace Shared Post?", isPresented: $controller.showingShareReplacementAlert) {
-          Button("Keep Current", role: .cancel) {
-            controller.keepCurrentSharedPost(
-              sceneContext: sceneContext,
-              currentUserDID: appState.userDID
-            )
-          }
-          Button("Replace Post") {
-            controller.confirmReplaceSharedPost(
-              sceneContext: sceneContext,
-              currentUserDID: appState.userDID
-            )
-          }
-        } message: {
-          Text("Your message already has an attachment. Your typed text will be kept.")
         }
         .task(id: "\(appState.userDID):\(conversationId)") {
           voiceSender.cancelOrDiscard()
@@ -277,22 +234,6 @@
             currentUserDID: appState.userDID
           )
         }
-        .sheet(isPresented: $showingDeviceManagementSheet) {
-          NavigationStack {
-            DeviceManagementView(showsModalDoneButton: true)
-          }
-          .environment(appState)
-          .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
-        }
-        .sheet(item: $peerRepinTarget) { target in
-          MLSPeerRepinSheet(
-            target: target,
-            coordinator: appState.mlsCoordinator
-          ) { repinnedDID in
-            controller.markPeerRepinned(repinnedDID)
-          }
-          .environment(appState)
-        }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSOpenConversationInfo"))) { note in
           if let targetID = note.object as? String, targetID == conversationId {
             showingGroupInfo = true
@@ -316,6 +257,16 @@
           controller.dataSource?.addReaction(messageID: messageID, emoji: emoji)
           emojiPickerMessageID = nil
         }
+        .modifier(
+          MacOSMLSShareAndSecurityModifier(
+            controller: controller,
+            appState: appState,
+            sceneContext: sceneContext,
+            attachmentError: $attachmentError,
+            showingDeviceManagementSheet: $showingDeviceManagementSheet,
+            peerRepinTarget: $peerRepinTarget
+          )
+        )
     }
   }
 
