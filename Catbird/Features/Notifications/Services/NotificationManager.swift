@@ -340,6 +340,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
   @ObservationIgnored private let preferencesService: NotificationPreferencesService
   @ObservationIgnored private let accountDIDProvider: (() -> String?)?
+  @ObservationIgnored private let moderationPolicyProvider: (@MainActor () -> ModerationPolicy)?
   @ObservationIgnored private var failedPreferencesMutation: FailedPreferencesMutation?
 
   private struct FailedPreferencesMutation {
@@ -626,6 +627,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
   /// Current count of unread notifications
   var unreadCount: Int = 0
+  /// Distinguishes a mark-as-seen reset from a reconciled zero count so Catch-Up stays visible on open.
+  @ObservationIgnored private(set) var isUnreadCountResetByMarkSeen = false
 
   /// Timer for checking unread notifications
   private var unreadCheckTimer: Timer?
@@ -724,12 +727,14 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     notificationDefaults: UserDefaults? = AppGroupConstants.sharedDefaults,
     preferencesService: NotificationPreferencesService = .live,
     accountDIDProvider: (() -> String?)? = nil,
+    moderationPolicyProvider: (@MainActor () -> ModerationPolicy)? = nil,
     seedsDebugWidgetData: Bool = true
   ) {
     self.notificationServiceDIDString = notificationServiceDIDString
     self.notificationDefaults = notificationDefaults
     self.preferencesService = preferencesService
     self.accountDIDProvider = accountDIDProvider
+    self.moderationPolicyProvider = moderationPolicyProvider
     super.init()
 
     // Chat notification preference will be enabled after initial load in updateClient
@@ -754,6 +759,42 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         object: nil
       )
     #endif
+
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleModerationPolicyDidChange(_:)),
+      name: .moderationPolicyDidChange,
+      object: nil
+    )
+  }
+
+  @MainActor
+  private func activeModerationPolicy(for accountDID: String) -> ModerationPolicy {
+    if let moderationPolicyProvider {
+      return moderationPolicyProvider()
+    }
+    if let policy = appState?.moderationPolicy, policy.accountDID == accountDID {
+      return policy
+    }
+    return ModerationPolicy(
+      accountDID: accountDID,
+      serverAdultContentEnabled: false,
+      contentLabelPrefs: [],
+      labelerDIDs: [],
+      labelerDefinitions: [:],
+      isConfirmed: false
+    )
+  }
+
+  @objc private func handleModerationPolicyDidChange(_ notification: Notification) {
+    let changedAccountDID = notification.userInfo?["accountDID"] as? String
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      if let changedAccountDID, let currentDID = self.currentAccountDID, changedAccountDID != currentDID {
+        return
+      }
+      self.reconcileUnreadCountForPreferenceChange()
+    }
   }
 
   /// Configure with app state reference for navigation
@@ -790,6 +831,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     unreadCheckTask?.cancel()
     unreadCheckTask = nil
     lastUnreadCheckAt = nil
+    isUnreadCountResetByMarkSeen = false
     activePreferenceMutationTask?.cancel()
     activePreferenceMutationTask = nil
     activePreferenceLoadTask?.cancel()
@@ -1475,6 +1517,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     // Reset state
     status = .unknown
     notificationsEnabled = false
+    isUnreadCountResetByMarkSeen = false
     unreadCount = 0
     preferences = NotificationPreferences()
     preferencesState = .unavailable
@@ -1530,11 +1573,16 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       else { return }
 
       let activePreferences = preferences
+      let activePolicy = activeModerationPolicy(for: did)
+      let filterContext = UnreadFilterContext(
+        preferences: activePreferences,
+        moderationPolicy: activePolicy
+      )
       let count: Int
-      if rawCount > 0, activePreferences.hasInAppVisibilityRestrictions {
+      if rawCount > 0 {
         count = try await countVisibleUnreadNotifications(
           using: client,
-          preferences: activePreferences,
+          filterContext: filterContext,
           pollingTicket: pollingTicket,
           generation: generation,
           accountDID: did
@@ -1547,11 +1595,12 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         pollingBarrier.isCurrent(pollingTicket, accountDID: did),
         isCurrentNotificationClient(client, generation: generation, accountDID: did)
       else { return }
-      guard activePreferences == preferences else {
+      guard activePreferences == preferences, activePolicy == activeModerationPolicy(for: did) else {
         scheduleUnreadCheck(ignoringThrottle: true)
         return
       }
       lastUnreadCheckAt = Date()
+      isUnreadCountResetByMarkSeen = false
       if count != unreadCount {
         unreadCount = count
 
@@ -1587,12 +1636,18 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
+  private struct UnreadFilterContext {
+    let preferences: NotificationPreferences
+    let moderationPolicy: ModerationPolicy
+  }
+
   /// Scans bounded unread pages from `listNotifications` and counts unread items allowed by
-  /// `NotificationListVisibilityPolicy` without altering upstream read state.
+  /// `NotificationListVisibilityPolicy` and `NotificationModeration` without altering upstream
+  /// read state.
   @MainActor
   private func countVisibleUnreadNotifications(
     using client: ATProtoClient,
-    preferences: NotificationPreferences,
+    filterContext: UnreadFilterContext,
     pollingTicket: AccountPollingBarrier.Ticket,
     generation: UInt64,
     accountDID: String
@@ -1629,7 +1684,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
           encounteredReadNotification = true
           continue
         }
-        if NotificationListVisibilityPolicy.allows(notification, preferences: preferences, accountDID: accountDID) {
+        if NotificationListVisibilityPolicy.allows(
+          notification,
+          preferences: filterContext.preferences,
+          accountDID: accountDID
+        ), !NotificationModeration.isListFiltered(notification, policy: filterContext.moderationPolicy) {
           visibleUnreadCount += 1
         }
       }
@@ -1655,6 +1714,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       guard !pollingBarrier.isSuspended, clientGeneration == generation, currentAccountDID == accountDID else { return }
       // The badge can be non-zero while unreadCount is already 0 (a push set it
       // while the app was suspended), so the badge reset must not be skipped.
+      isUnreadCountResetByMarkSeen = true
       if unreadCount != 0 { unreadCount = 0 }
 
       // Update app badge
