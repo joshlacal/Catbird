@@ -248,6 +248,20 @@
       }
     }
 
+    func handleClusterTrendSelection(_ trend: ClusterTrendItem) {
+      if let uri = self.appState.seedClusterTrendFeedPlaceholder(for: trend) {
+        self.sceneContext.navigationManager.navigate(to: .feed(uri), in: 1)
+        return
+      }
+      if let client = self.appState.atProtoClient {
+        let term = trend.resolvedDisplayName
+        self.setSearchBarText(term)
+        self.bridgeState.searchText = term
+        self.viewModel.searchQuery = term
+        self.viewModel.commitSearch(client: client)
+      }
+    }
+
     // MARK: - Sheet Presentations
 
     func presentAskCatbirdFromSearch(
@@ -305,17 +319,29 @@
       )
     }
 
-    func presentAllTrendingTopicsSheet() {
-      self.presentHostedSheet(
-        AllTrendingTopicsView(
-          topics: self.viewModel.trendingTopics,
-          onSelect: { [weak self] topic in
-            self?.presentedViewController?.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled) {
-              self?.handleTopicSelection(topic)
-            }
+    func makeAllTrendingTopicsView() -> AllTrendingTopicsView {
+      AllTrendingTopicsView(
+        topics: self.viewModel.trendingTopics,
+        clusterTrends: self.viewModel.clusterTrends,
+        selectedSource: self.viewModel.effectiveTrendingSource,
+        onSelect: { [weak self] topic in
+          self?.presentedViewController?.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled) {
+            self?.handleTopicSelection(topic)
           }
-        )
+        },
+        onSelectClusterTrend: { [weak self] trend in
+          self?.presentedViewController?.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled) {
+            self?.handleClusterTrendSelection(trend)
+          }
+        },
+        onSelectSource: { [weak self] source in
+          self?.viewModel.selectedTrendSource = source
+        }
       )
+    }
+
+    func presentAllTrendingTopicsSheet() {
+      self.presentHostedSheet(self.makeAllTrendingTopicsView())
     }
 
     func presentAllSavedSearchesSheet() {
