@@ -25,18 +25,22 @@
       }
     }
 
-    private var hasActiveFilters: Bool {
+    var hasActiveFilters: Bool {
       FeedScreenCoordinator.hasActiveFilters(
         appState: self.appState,
         syncedFeedViewPref: self.syncedFeedViewPref
       )
     }
 
-    private var hasOverflowMenuItems: Bool {
-      FeedScreenCoordinator.hasOverflowMenuItems(
+    var overflowMenuDescriptor: FeedMenuDescriptor {
+      FeedScreenCoordinator.overflowMenuDescriptor(
         metadata: self.metadata,
         hasShowInHome: self.onShowInHome != nil
       )
+    }
+
+    private var hasOverflowMenuItems: Bool {
+      !self.overflowMenuDescriptor.isEmpty
     }
 
     func configureRightBarButtonItems(on navigationItem: UINavigationItem) {
@@ -177,16 +181,12 @@
     }
 
     private func buildOverflowMenu() -> UIMenu {
-      let descriptor = FeedScreenCoordinator.overflowMenuDescriptor(
-        metadata: self.metadata,
-        hasShowInHome: self.onShowInHome != nil
-      )
-      return descriptor.makeUIMenu { [weak self] actionID in
+      self.overflowMenuDescriptor.makeUIMenu { [weak self] actionID in
         self?.handleOverflowMenuAction(actionID)
       }
     }
 
-    private func handleOverflowMenuAction(_ actionID: FeedMenuActionID) {
+    func handleOverflowMenuAction(_ actionID: FeedMenuActionID) {
       switch actionID {
       case .showInHome:
         self.onShowInHome?()

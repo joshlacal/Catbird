@@ -119,77 +119,75 @@ import SwiftUI
   }
 #endif
 
-// MARK: - macOS SwiftUI Menu Renderer
+// MARK: - SwiftUI Menu Renderer
 
-#if os(macOS)
-  struct ProfileMenuContent: View {
-    let descriptor: ProfileMenuDescriptor
-    let onAction: @MainActor (ProfileMenuActionID) -> Void
+struct ProfileMenuContent: View {
+  let descriptor: ProfileMenuDescriptor
+  let onAction: @MainActor (ProfileMenuActionID) -> Void
 
-    var body: some View {
-      ForEach(Array(descriptor.sections.enumerated()), id: \.element.id) { index, section in
-        if index > 0 {
-          Divider()
-        }
-        ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
-          self.itemView(for: item)
-        }
+  var body: some View {
+    ForEach(Array(self.descriptor.sections.enumerated()), id: \.element.id) { index, section in
+      if index > 0 {
+        Divider()
       }
-    }
-
-    @ViewBuilder
-    private func itemView(for item: ProfileMenuItem) -> some View {
-      switch item {
-      case .action(let action):
-        self.actionButton(for: action)
-      case .shareLink(let url, let title, let systemImage):
-        ShareLink(item: url) {
-          Label(title, systemImage: systemImage)
-        }
-      case .timelineAuthorChoices(let did, let handle):
-        TimelineAuthorChoiceMenuItems(did: did, handle: handle)
-      case .muteSubmenu(let title, let systemImage, let durations):
-        Menu {
-          ForEach(durations) { duration in
-            Button {
-              onAction(.muteUser(duration))
-            } label: {
-              Label(duration.menuTitle, systemImage: duration.systemImage)
-            }
-          }
-        } label: {
-          Label(title, systemImage: systemImage)
-        }
-      }
-    }
-
-    @ViewBuilder
-    private func actionButton(for action: ProfileMenuAction) -> some View {
-      let button = Button(role: action.isDestructive ? .destructive : nil) {
-        onAction(action.id)
-      } label: {
-        self.actionLabel(for: action)
-      }
-      .disabled(action.isDisabled)
-
-      if let hint = action.accessibilityHint {
-        button.accessibilityHint(hint)
-      } else {
-        button
-      }
-    }
-
-    @ViewBuilder
-    private func actionLabel(for action: ProfileMenuAction) -> some View {
-      switch action.image {
-      case .system(let name):
-        Label(action.title, systemImage: name)
-      case .asset(let name):
-        Label(action.title, image: name)
-      }
-      if let subtitle = action.subtitle {
-        Text(subtitle)
+      ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
+        self.itemView(for: item)
       }
     }
   }
-#endif
+
+  @ViewBuilder
+  private func itemView(for item: ProfileMenuItem) -> some View {
+    switch item {
+    case .action(let action):
+      self.actionButton(for: action)
+    case .shareLink(let url, let title, let systemImage):
+      ShareLink(item: url) {
+        Label(title, systemImage: systemImage)
+      }
+    case .timelineAuthorChoices(let did, let handle):
+      TimelineAuthorChoiceMenuItems(did: did, handle: handle)
+    case .muteSubmenu(let title, let systemImage, let durations):
+      Menu {
+        ForEach(durations) { duration in
+          Button {
+            self.onAction(.muteUser(duration))
+          } label: {
+            Label(duration.menuTitle, systemImage: duration.systemImage)
+          }
+        }
+      } label: {
+        Label(title, systemImage: systemImage)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func actionButton(for action: ProfileMenuAction) -> some View {
+    let button = Button(role: action.isDestructive ? .destructive : nil) {
+      self.onAction(action.id)
+    } label: {
+      self.actionLabel(for: action)
+    }
+    .disabled(action.isDisabled)
+
+    if let hint = action.accessibilityHint {
+      button.accessibilityHint(hint)
+    } else {
+      button
+    }
+  }
+
+  @ViewBuilder
+  private func actionLabel(for action: ProfileMenuAction) -> some View {
+    switch action.image {
+    case .system(let name):
+      Label(action.title, systemImage: name)
+    case .asset(let name):
+      Label(action.title, image: name)
+    }
+    if let subtitle = action.subtitle {
+      Text(subtitle)
+    }
+  }
+}

@@ -238,45 +238,43 @@ struct FeedMenuDescriptor: Equatable, Sendable {
   }
 #endif
 
-// MARK: - macOS SwiftUI Menu Renderer
+// MARK: - SwiftUI Menu Renderer
 
-#if os(macOS)
-  struct FeedOverflowMenuContent: View {
-    let descriptor: FeedMenuDescriptor
-    let onAction: @MainActor (FeedMenuActionID) -> Void
+struct FeedOverflowMenuContent: View {
+  let descriptor: FeedMenuDescriptor
+  let onAction: @MainActor (FeedMenuActionID) -> Void
 
-    var body: some View {
-      ForEach(Array(descriptor.sections.enumerated()), id: \.element.id) { index, section in
-        if index > 0 {
-          Divider()
-        }
-        ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
-          self.itemView(for: item)
-        }
+  var body: some View {
+    ForEach(Array(self.descriptor.sections.enumerated()), id: \.element.id) { index, section in
+      if index > 0 {
+        Divider()
       }
-    }
-
-    @ViewBuilder
-    private func itemView(for item: FeedMenuItem) -> some View {
-      switch item {
-      case .action(let action):
-        let button = Button(role: action.isDestructive ? .destructive : nil) {
-          onAction(action.id)
-        } label: {
-          Label(action.title, systemImage: action.systemImage)
-        }
-        .disabled(action.isDisabled)
-
-        if let identifier = action.accessibilityIdentifier {
-          button.accessibilityIdentifier(identifier)
-        } else {
-          button
-        }
-      case .shareLink(let url, let title, let systemImage):
-        ShareLink(item: url) {
-          Label(title, systemImage: systemImage)
-        }
+      ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
+        self.itemView(for: item)
       }
     }
   }
-#endif
+
+  @ViewBuilder
+  private func itemView(for item: FeedMenuItem) -> some View {
+    switch item {
+    case .action(let action):
+      let button = Button(role: action.isDestructive ? .destructive : nil) {
+        self.onAction(action.id)
+      } label: {
+        Label(action.title, systemImage: action.systemImage)
+      }
+      .disabled(action.isDisabled)
+
+      if let identifier = action.accessibilityIdentifier {
+        button.accessibilityIdentifier(identifier)
+      } else {
+        button
+      }
+    case .shareLink(let url, let title, let systemImage):
+      ShareLink(item: url) {
+        Label(title, systemImage: systemImage)
+      }
+    }
+  }
+}

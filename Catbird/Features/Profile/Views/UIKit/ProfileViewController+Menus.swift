@@ -43,7 +43,30 @@
       )
     }
 
-    private func handleProfileMenuAction(
+    func swiftUIMenuDescriptor() -> ProfileMenuDescriptor? {
+      guard let profile = self.loadedProfile else { return nil }
+      if self.viewModel.isCurrentUser {
+        return ProfileScreenCoordinator.currentUserMenuDescriptor(
+          profile: profile,
+          appState: self.appState,
+          isSignOutBusy: self.signOutPreflight.isBusy
+        )
+      }
+      return ProfileScreenCoordinator.otherUserMenuDescriptor(
+        input: ProfileScreenCoordinator.OtherUserMenuInput(
+          profile: profile,
+          viewModel: self.viewModel,
+          appState: self.appState,
+          hasGermAction: self.germAction(for: profile) != nil,
+          verificationAction: ProfileVerificationAction.available(for: profile, in: self.appState),
+          isMuting: self.isMuting,
+          muteRemainingDescription: self.muteRemainingDescription,
+          isBlocking: self.isBlocking
+        )
+      )
+    }
+
+    func handleProfileMenuAction(
       _ actionID: ProfileMenuActionID,
       profile: AppBskyActorDefs.ProfileViewDetailed?
     ) {

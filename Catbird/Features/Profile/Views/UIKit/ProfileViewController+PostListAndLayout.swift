@@ -244,24 +244,25 @@
       target.textColor = UIColor(self.shellEnvironment.catbirdTheme.text(.primary))
     }
 
-    func updateInlineTitleView(animated: Bool) {
-      guard let label = self.inlineTitleLabel else { return }
-      if let profile = self.loadedProfile {
-        let display =
-          profile.displayName.flatMap {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
-          } ?? profile.handle.description
-        label.text = display
-      } else {
-        label.text = nil
-      }
+    var resolvedInlineTitle: String? {
+      guard let profile = self.loadedProfile else { return nil }
+      return profile.displayName.flatMap {
+        $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+      } ?? profile.handle.description
+    }
 
-      let targetAlpha: CGFloat = self.isHeaderScrolledPast && self.loadedProfile != nil ? 1 : 0
-      label.isAccessibilityElement = targetAlpha > 0.5
-      guard abs(label.alpha - targetAlpha) > 0.01 else { return }
-      CatbirdUIMotion.animate(.instant, animated: animated) {
-        label.alpha = targetAlpha
+    func updateInlineTitleView(animated: Bool) {
+      if let label = self.inlineTitleLabel {
+        label.text = self.resolvedInlineTitle
+        let targetAlpha: CGFloat = self.isHeaderScrolledPast && self.loadedProfile != nil ? 1 : 0
+        label.isAccessibilityElement = targetAlpha > 0.5
+        if abs(label.alpha - targetAlpha) > 0.01 {
+          CatbirdUIMotion.animate(.instant, animated: animated) {
+            label.alpha = targetAlpha
+          }
+        }
       }
+      self.onNavigationChromeChange?(self)
     }
   }
 #endif

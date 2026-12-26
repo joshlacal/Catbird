@@ -4,6 +4,7 @@ import Testing
 @testable import Catbird
 
 #if os(iOS)
+  import SwiftUI
   import UIKit
 #endif
 
@@ -211,6 +212,89 @@ struct ScreenCoordinatorMenuDescriptorTests {
         }
       }
       #expect(renderedTitles == expectedTitles)
+    }
+
+    @Test("FeedScreenSwiftUIChromeState initializes title and overflow descriptor for Discover Feeds preview")
+    func feedSwiftUIChromeStateInitializesFromGenerator() throws {
+      let uri = try ATProtocolURI(uriString: "at://did:plc:alice/app.bsky.feed.generator/cats")
+      let creator = AppBskyActorDefs.ProfileView(
+        did: try DID(didString: "did:plc:alice"),
+        handle: try Handle(handleString: "alice.bsky.social"),
+        displayName: "Alice"
+      )
+      let generator = AppBskyFeedDefs.GeneratorView(
+        uri: uri,
+        cid: CIDString(CID.fromBlob(Data("cat-feed-fixture".utf8))),
+        did: try DID(didString: "did:plc:alice"),
+        creator: creator,
+        displayName: "Cat Photos",
+        description: "Daily cats",
+        descriptionFacets: nil,
+        avatar: nil,
+        likeCount: 12,
+        acceptsInteractions: nil,
+        labels: nil,
+        viewer: nil,
+        contentMode: nil,
+        indexedAt: ATProtocolDate(date: Date())
+      )
+
+      let chrome = FeedScreenSwiftUIChromeState(
+        uri: uri,
+        initialGenerator: generator,
+        initialTitle: nil,
+        hasShowInHome: true
+      )
+      #expect(chrome.title == "Cat Photos")
+      let actionIDs = chrome.overflowMenuDescriptor.flattenedActionIDs
+      #expect(actionIDs.contains(.showInHome))
+      #expect(actionIDs.contains(.toggleLike))
+      #expect(actionIDs.contains(.likedBy(feedURI: uri.uriString())))
+      #expect(actionIDs.contains(.reportFeed))
+      #expect(
+        actionIDs.contains(where: { actionID in
+          if case .shareFeed = actionID { return true }
+          return false
+        })
+      )
+    }
+
+    @Test("ProfileScreenSwiftUIChromeState mirrors ProfileViewController title, scroll state, and moderation menu")
+    func profileSwiftUIChromeStateSyncsFromController() async throws {
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let appState = AppState(userDID: "did:plc:viewer", client: client)
+      defer { appState.cleanup() }
+      let sceneContext = SceneNavigationContext(appState: appState)
+      var path = CatbirdNavigationPath()
+      let pathBinding = Binding(get: { path }, set: { path = $0 })
+
+      let controller = ProfileViewController(
+        did: "did:plc:otheruser",
+        isProfileTabRoot: false,
+        appState: appState,
+        appStateManager: AppStateManager.shared,
+        sceneContext: sceneContext,
+        shellEnvironment: CatbirdShellEnvironment(),
+        pathBinding: pathBinding
+      )
+      controller.viewModel.profile = try AppBskyActorDefs.ProfileViewDetailed(
+        did: DID(didString: "did:plc:otheruser"),
+        handle: Handle(handleString: "other.bsky.social"),
+        displayName: "Other User"
+      )
+      controller.isHeaderScrolledPast = true
+
+      let chrome = ProfileScreenSwiftUIChromeState()
+      chrome.sync(from: controller)
+
+      #expect(chrome.inlineTitle == "Other User")
+      #expect(chrome.isHeaderScrolledPast)
+      #expect(chrome.loadedProfileDID == "did:plc:otheruser")
+      let descriptor = try #require(chrome.menuDescriptor)
+      let actionIDs = descriptor.flattenedActionIDs
+      #expect(actionIDs.contains(.reportProfile))
+      #expect(actionIDs.contains(.toggleBlock))
+      #expect(actionIDs.contains(.muteUser(.indefinite)))
     }
 
     private static func flattenedUIActionTitles(in menu: UIMenu) -> [String] {
