@@ -179,7 +179,13 @@ struct BlueskyConversationDetailControllerTests {
 
     #expect(prompt.title == String(localized: "Delete for Me?", comment: "Alert title confirming local message delete"))
     #expect(prompt.message.contains("removed for you"))
-    #expect(prompt.confirmButtonTitle == String(localized: "Delete", comment: "Destructive action confirming local message deletion"))
-    #expect(prompt.cancelButtonTitle == String(localized: "Cancel", comment: "Cancel action dismissing local message deletion alert"))
+    #expect(
+      prompt.confirmButtonTitle
+        == String(localized: "Delete", comment: "Destructive action confirming local message deletion")
+    )
+    #expect(
+      prompt.cancelButtonTitle
+        == String(localized: "Cancel", comment: "Cancel action dismissing local message deletion alert")
+    )
   }
 }

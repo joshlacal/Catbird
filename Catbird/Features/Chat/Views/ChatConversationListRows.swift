@@ -1,0 +1,256 @@
+#if os(iOS)
+  import CatbirdMLSCore
+  import Petrel
+  import SwiftUI
+
+  // MARK: - Conversation List Rows
+
+  extension ChatConversationListView {
+    @ViewBuilder
+    func selectableConversationRow<Content: View>(
+      id: String,
+      @ViewBuilder content: () -> Content
+    ) -> some View {
+      if self.isSplitActive {
+        content()
+          .tag(id)
+      } else {
+        Button {
+          self.onSelectConversation(id)
+        } label: {
+          content()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+      }
+    }
+
+    @ViewBuilder
+    func unifiedRow(for item: UnifiedConversation) -> some View {
+      switch item {
+      case .bluesky(let convo):
+        self.blueskyRow(id: item.id, conversation: convo)
+
+      case .mls(let convo, let participants, let unreadCount, let lastMessage, let memberChange, _):
+        self.mlsRow(
+          id: item.id,
+          conversation: convo,
+          participants: participants,
+          unreadCount: unreadCount,
+          lastMessage: lastMessage,
+          memberChange: memberChange
+        )
+      }
+    }
+
+    private func blueskyRow(id: String, conversation: ChatBskyConvoDefs.ConvoView) -> some View {
+      self.selectableConversationRow(id: id) {
+        ConversationRow(convo: conversation, currentUserDID: self.appState.userDID)
+      }
+      .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
+      .modifier(
+        BlueskySwipeActions(
+          conversation: conversation,
+          onRequestLeave: { convo, isOwnedGroup in
+            self.inboxPrompt = .leaveBluesky(convo, isOwnedGroup: isOwnedGroup)
+          }
+        )
+      )
+      .modifier(
+        ConversationContextMenu(
+          conversation: conversation,
+          onRequestLeave: { convo, isOwnedGroup in
+            self.inboxPrompt = .leaveBluesky(convo, isOwnedGroup: isOwnedGroup)
+          }
+        )
+      )
+    }
+
+    private func mlsRow(
+      id: String,
+      conversation: MLSConversationModel,
+      participants: [MLSParticipantViewModel],
+      unreadCount: Int,
+      lastMessage: MLSLastMessagePreview?,
+      memberChange: MLSRecentMemberChange?
+    ) -> some View {
+      self.selectableConversationRow(id: id) {
+        MLSConversationRowView(
+          conversation: conversation,
+          participants: participants,
+          recentMemberChange: memberChange,
+          unreadCount: unreadCount,
+          lastMessage: lastMessage
+        )
+      }
+      .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
+      .modifier(
+        MLSConversationSwipeActions(
+          conversation: conversation,
+          onDeleteForMe: {
+            self.inboxPrompt = .deleteMLSForMe(conversation, targetDID: self.appState.userDID)
+          },
+          onLeave: { self.inboxPrompt = .leaveMLS(conversation) },
+          onToggleMute: { self.toggleMLSMute(conversation) }
+        )
+      )
+      .modifier(
+        MLSConversationContextMenu(
+          conversation: conversation,
+          unreadCount: unreadCount,
+          onMarkAsRead: { self.markMLSConversationAsRead(conversation) },
+          onToggleMute: { self.toggleMLSMute(conversation) },
+          onOpenInfo: { self.openMLSConversationInfo(conversation.conversationID) },
+          onDeleteForMe: {
+            self.inboxPrompt = .deleteMLSForMe(conversation, targetDID: self.appState.userDID)
+          },
+          onLeave: { self.inboxPrompt = .leaveMLS(conversation) }
+        )
+      )
+    }
+
+    @ViewBuilder
+    func contactRow(
+      for profileBasic: ChatBskyActorDefs.ProfileViewBasic,
+      isDisabled: Bool
+    ) -> some View {
+      Button {
+        self.startConversation(with: profileBasic)
+      } label: {
+        HStack {
+          ChatProfileAvatarView(profile: profileBasic, size: AvatarSize.md)
+          VStack(alignment: .leading) {
+            Text(profileBasic.chatDisplayName)
+              .appFont(AppTextRole.headline)
+              .foregroundStyle(self.theme.text(.primary))
+            Text(verbatim: "@\(profileBasic.handle.description)")
+              .appFont(AppTextRole.subheadline)
+              .foregroundStyle(self.theme.text(.secondary))
+            if isDisabled {
+              Text("Can’t be messaged")
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(self.theme.text(.secondary))
+            }
+          }
+        }
+        .padding(.vertical, Space.sm)
+      }
+      .buttonStyle(.plain)
+      .disabled(isDisabled)
+      .opacity(isDisabled ? 0.5 : 1)
+      .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
+    }
+  }
+
+  // MARK: - Row Action Modifiers
+
+  private struct BlueskySwipeActions: ViewModifier {
+    @Environment(AppState.self) private var appState
+    @Environment(\.catbirdTheme) private var theme
+
+    let conversation: ChatBskyConvoDefs.ConvoView
+    let onRequestLeave: (ChatBskyConvoDefs.ConvoView, Bool) -> Void
+
+    func body(content: Content) -> some View {
+      content
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+          Button(role: .destructive) {
+            let isOwnedGroup = self.conversation.isOwnedGroupConversation(
+              currentUserDID: self.appState.userDID
+            )
+            self.onRequestLeave(self.conversation, isOwnedGroup)
+          } label: {
+            Label("Leave", systemImage: "rectangle.portrait.and.arrow.right")
+          }
+
+          Button {
+            if self.conversation.muted {
+              Task { await self.appState.chatManager.unmuteConversation(convoId: self.conversation.id) }
+            } else {
+              Task { await self.appState.chatManager.muteConversation(convoId: self.conversation.id) }
+            }
+          } label: {
+            if self.conversation.muted {
+              Label("Unmute", systemImage: "bell")
+            } else {
+              Label("Mute", systemImage: "bell.slash")
+            }
+          }
+          .tint(self.conversation.muted ? self.theme.accentChrome : self.theme.semantic(.warning))
+        }
+    }
+  }
+
+  private struct MLSConversationSwipeActions: ViewModifier {
+    @Environment(\.catbirdTheme) private var theme
+
+    let conversation: MLSConversationModel
+    let onDeleteForMe: () -> Void
+    let onLeave: () -> Void
+    let onToggleMute: () -> Void
+
+    func body(content: Content) -> some View {
+      content
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+          Button(role: .destructive, action: self.onDeleteForMe) {
+            Label("Delete for Me", systemImage: "trash")
+          }
+          Button(role: .destructive, action: self.onLeave) {
+            Label("Leave", systemImage: "rectangle.portrait.and.arrow.right")
+          }
+          Button(action: self.onToggleMute) {
+            if self.conversation.isMuted {
+              Label("Unmute", systemImage: "bell")
+            } else {
+              Label("Mute", systemImage: "bell.slash")
+            }
+          }
+          .tint(self.conversation.isMuted ? self.theme.accentChrome : self.theme.semantic(.warning))
+        }
+    }
+  }
+
+  private struct MLSConversationContextMenu: ViewModifier {
+    let conversation: MLSConversationModel
+    let unreadCount: Int
+    let onMarkAsRead: () -> Void
+    let onToggleMute: () -> Void
+    let onOpenInfo: () -> Void
+    let onDeleteForMe: () -> Void
+    let onLeave: () -> Void
+
+    func body(content: Content) -> some View {
+      content
+        .contextMenu {
+          Button(action: self.onMarkAsRead) {
+            Label("Mark as Read", systemImage: "envelope.open")
+          }
+          .disabled(self.unreadCount == 0)
+
+          Button(action: self.onToggleMute) {
+            if self.conversation.isMuted {
+              Label("Unmute", systemImage: "bell")
+            } else {
+              Label("Mute", systemImage: "bell.slash")
+            }
+          }
+
+          Divider()
+
+          Button(action: self.onOpenInfo) {
+            Label("Chat Info", systemImage: "info.circle")
+          }
+
+          Divider()
+
+          Button(role: .destructive, action: self.onDeleteForMe) {
+            Label("Delete for Me", systemImage: "trash")
+          }
+
+          Button(role: .destructive, action: self.onLeave) {
+            Label("Leave Conversation", systemImage: "rectangle.portrait.and.arrow.right")
+          }
+        }
+    }
+  }
+#endif

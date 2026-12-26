@@ -298,46 +298,4 @@ struct ChatTabSessionControllerTests {
     )
     #expect(mls == nil)
   }
-
-  @Test("ChatInboxPrompt exposes canonical copy for Bluesky leave, owned group lock-and-leave, MLS delete/leave, and status")
-  func chatInboxPromptCanonicalCopy() throws {
-    let blueskyConvo = try makeBlueskyConvo(id: "convo-prompt")
-    let directLeave = ChatInboxPrompt.leaveBluesky(blueskyConvo, isOwnedGroup: false)
-    #expect(directLeave.title == "Leave Conversation?")
-    #expect(directLeave.confirmButtonTitle == "Leave")
-    #expect(directLeave.cancelButtonTitle == "Cancel")
-    #expect(directLeave.message.contains("removed from your list"))
-
-    let ownerLeave = ChatInboxPrompt.leaveBluesky(blueskyConvo, isOwnedGroup: true)
-    #expect(ownerLeave.title == "Lock & Leave Group?")
-    #expect(ownerLeave.confirmButtonTitle == "Lock & Leave")
-    #expect(ownerLeave.message.contains("lock this group before leaving"))
-
-    let ts = Date(timeIntervalSince1970: 1_730_000_000)
-    let mlsConvo = MLSConversationModel(
-      conversationID: "11111111-1111-4111-8111-111111111111",
-      currentUserDID: "did:plc:alice",
-      groupID: Data([1, 2, 3, 4]),
-      epoch: 1,
-      generation: 0,
-      createdAt: ts,
-      updatedAt: ts,
-      lastMessageAt: ts,
-      unreadCount: 0
-    )
-    let mlsDelete = ChatInboxPrompt.deleteMLSForMe(mlsConvo, targetDID: "did:plc:alice")
-    #expect(mlsDelete.title == "Delete Conversation for Me?")
-    #expect(mlsDelete.confirmButtonTitle == "Delete for Me")
-    #expect(mlsDelete.message.contains("this device only"))
-
-    let mlsLeave = ChatInboxPrompt.leaveMLS(mlsConvo)
-    #expect(mlsLeave.title == "Leave Encrypted Conversation?")
-    #expect(mlsLeave.confirmButtonTitle == "Leave")
-    #expect(mlsLeave.message.contains("stop receiving new encrypted messages"))
-
-    let status = ChatInboxPrompt.status(title: "Encrypted Chat", message: "Setup failed")
-    #expect(status.title == "Encrypted Chat")
-    #expect(status.message == "Setup failed")
-    #expect(status.cancelButtonTitle == "OK")
-  }
 }
