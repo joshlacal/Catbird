@@ -1849,8 +1849,6 @@ private extension CatbirdApp {
         if let activeAppState = appStateManager.lifecycle.appState,
            activeAppState.networkMonitor.isConnected {
           Task { @MainActor in
-            await ComposerOutbox.shared.ensureLoaded()
-            guard ComposerOutbox.shared.hasRetryableItems(for: activeAppState.userDID) else { return }
             await ComposerOutbox.shared.processAll(appState: activeAppState)
           }
         }

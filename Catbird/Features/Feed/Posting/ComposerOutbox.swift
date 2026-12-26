@@ -293,6 +293,11 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     items.contains { $0.status != .paused }
   }
 
+  /// True when in-memory state has mutations not yet durably written to disk.
+  var hasUnpersistedChanges: Bool {
+    persistedRevision < persistenceRevision
+  }
+
   /// Draft photo/video URLs currently held by queued outbox items, protecting them from
   /// `DraftImageFileJanitor` while in memory.
   var heldDraftMediaURLStrings: [String] {
@@ -352,14 +357,19 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   }
 
   /// Suspends until initial hydration and all pending background disk writes have completed.
-  /// Returns `true` if the most recent persistence write succeeded (or no write was needed).
+  /// Retries any unpersisted changes if a previous write failed.
+  /// Returns `true` if all changes are durably persisted on disk.
   @discardableResult
   func flushPersistence() async -> Bool {
     await ensureLoaded()
+    retryPendingPersistIfNeeded()
     while let task = persistTask {
-      _ = await task.value
+      let succeeded = await task.value
+      if !succeeded {
+        return false
+      }
     }
-    return lastPersistSucceeded
+    return !hasUnpersistedChanges && lastPersistSucceeded
   }
 
   /// Flushes pending persistence on any live `ComposerOutbox` backed by `queueURL` without
@@ -421,27 +431,17 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       resolvedKeys = generated
     }
 
-    guard let item = enqueuePrepared(draft: draft, accountDID: accountDID, recordKeys: resolvedKeys)
-    else { return nil }
-
-    let persisted = await flushPersistence()
-    guard persisted else {
-      if let index = items.firstIndex(where: { $0.id == item.id }) {
-        items.remove(at: index)
-        LiveDraftMediaReferences.recordMutation()
-      }
-      return nil
-    }
-    return item
+    return await enqueuePrepared(draft: draft, accountDID: accountDID, recordKeys: resolvedKeys)
   }
 
-  /// Synchronous so the editor can verify ownership and transfer the original
-  /// submission in one main-actor turn, without a second account-switch window.
+  /// Appends a prepared draft to the outbox and awaits durable disk persistence.
+  /// Rolls back the in-memory item and returns `nil` if the write fails.
+  @discardableResult
   func enqueuePrepared(
     draft: PostComposerDraft,
     accountDID: String,
     recordKeys: [String]
-  ) -> ComposerOutboxItem? {
+  ) async -> ComposerOutboxItem? {
     guard !accountDID.isEmpty, !recordKeys.isEmpty, draft.poll == nil,
       draft.circleDestination == nil
     else { return nil }
@@ -456,8 +456,26 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       status: .pending,
       lastErrorMessage: nil
     )
+    let hadUnpersistedChangesBefore = hasUnpersistedChanges
     items.append(item)
     recordMutationAndSchedulePersist()
+    let enqueuedRevision = persistenceRevision
+
+    let persisted = await flushPersistence()
+    guard persisted else {
+      if let index = items.firstIndex(where: { $0.id == item.id }) {
+        items.remove(at: index)
+        LiveDraftMediaReferences.recordMutation()
+        if !hadUnpersistedChangesBefore && persistenceRevision == enqueuedRevision {
+          persistenceRevision = persistedRevision
+          lastPersistSucceeded = true
+        } else {
+          recordMutationAndSchedulePersist()
+        }
+      }
+      return nil
+    }
+
     logger.info(
       "Outbox: enqueued \(item.isThread ? "thread" : "post") id=\(item.id.uuidString) rkeys=\(recordKeys.count)")
     return item
@@ -624,6 +642,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     }
 
     await ensureLoaded()
+    retryPendingPersistIfNeeded()
 
     var effectiveForceRetry = forceRetry
     var effectiveTargetItemID = targetItemID
@@ -788,6 +807,12 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     }
   }
 
+  private func retryPendingPersistIfNeeded() {
+    if persistTask == nil && hasUnpersistedChanges {
+      schedulePersist()
+    }
+  }
+
   private func runPersistLoop() async -> Bool {
     var overallResult = true
     while persistedRevision < persistenceRevision {
@@ -795,14 +820,15 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       let snapshot = items
       let succeeded = await store.save(snapshot, revision: targetRevision)
       overallResult = succeeded
-      persistedRevision = max(persistedRevision, targetRevision)
-      if !succeeded {
+      if succeeded {
+        persistedRevision = max(persistedRevision, targetRevision)
+      } else {
         break
       }
     }
     lastPersistSucceeded = overallResult
     persistTask = nil
-    if persistedRevision < persistenceRevision {
+    if overallResult && persistedRevision < persistenceRevision {
       schedulePersist()
     }
     return overallResult
