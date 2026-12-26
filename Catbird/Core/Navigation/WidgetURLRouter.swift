@@ -1,0 +1,93 @@
+import CatbirdShared
+import Foundation
+import Petrel
+
+/// Resolved routing decision for an incoming widget custom-scheme URL.
+struct WidgetRouteResolution: Equatable, Sendable {
+  let targetDID: String
+  let command: SceneRouteCommand
+  let opensComposer: Bool
+}
+
+/// Pure resolver for widget deep links (`compose`, `feed`, `profile`, `post`).
+///
+/// Cross-account switching is permitted only when the incoming URL carries an
+/// unexpired `WidgetHandoffStore` token registered in the shared App Group for
+/// the matching route host. Raw `?account=<did>` parameters and untrusted
+/// `feed?url=` web links are ignored.
+enum WidgetURLRouter {
+  static func resolve(
+    components: URLComponents,
+    host: String,
+    activeAccountDID: String,
+    defaults: UserDefaults? = AppGroupConstants.sharedDefaults,
+    now: Date = Date()
+  ) -> WidgetRouteResolution {
+    let queryItems = components.queryItems ?? []
+    let token = queryItems.first(where: { $0.name == "token" })?.value
+    let authenticatedDID = token.flatMap {
+      WidgetHandoffStore.resolveAccountDID(
+        forToken: $0,
+        expectedHost: host,
+        defaults: defaults,
+        now: now
+      )
+    }
+    let targetDID = authenticatedDID ?? activeAccountDID
+
+    switch host.lowercased() {
+    case "compose":
+      return WidgetRouteResolution(
+        targetDID: targetDID,
+        command: .showTab(0, resetPath: false),
+        opensComposer: true
+      )
+    case "profile":
+      let actor = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+      let command: SceneRouteCommand =
+        actor.isEmpty
+        ? .showTab(0, resetPath: false)
+        : .navigate(.profile(actor), tabIndex: 0)
+      return WidgetRouteResolution(targetDID: targetDID, command: command, opensComposer: false)
+    case "post":
+      if let rawURI = queryItems.first(where: { $0.name == "uri" })?.value,
+        let uri = try? ATProtocolURI(uriString: rawURI)
+      {
+        return WidgetRouteResolution(
+          targetDID: targetDID,
+          command: .navigate(.post(uri), tabIndex: 0),
+          opensComposer: false
+        )
+      }
+      return WidgetRouteResolution(
+        targetDID: targetDID,
+        command: .showTab(0, resetPath: false),
+        opensComposer: false
+      )
+    default:
+      return WidgetRouteResolution(
+        targetDID: targetDID,
+        command: resolveFeedCommand(queryItems: queryItems),
+        opensComposer: false
+      )
+    }
+  }
+
+  private static func resolveFeedCommand(queryItems: [URLQueryItem]) -> SceneRouteCommand {
+    guard let rawFeed = queryItems.first(where: { $0.name == "url" })?.value,
+      !rawFeed.isEmpty,
+      let uri = try? ATProtocolURI(uriString: rawFeed)
+    else {
+      return .showTab(0, resetPath: true)
+    }
+
+    switch uri.collection {
+    case "app.bsky.feed.generator":
+      return .navigate(.feed(uri), tabIndex: 0)
+    case "app.bsky.graph.list":
+      return .navigate(.listFeed(uri), tabIndex: 0)
+    default:
+      return .showTab(0, resetPath: true)
+    }
+  }
+}
