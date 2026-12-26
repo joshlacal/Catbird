@@ -45,6 +45,20 @@
       }
     }
 
+    @Test("Editing a standalone post preserves eligibility when its first reply arrives")
+    func editedPost() async throws {
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let state = AppState(userDID: "did:plc:viewer", client: client)
+      let menu = PostContextMenuViewModel(appState: state, post: try post(replyCount: 0), allowsThreadSummary: true)
+      #expect(!menu.allowsThreadSummary)
+      for count in [0, 1] {
+        menu.configure(
+          appState: state, post: try post(replyCount: count), allowsThreadSummary: menu.threadSummaryRequested,
+          visibilityContext: menu.visibilityContext)
+        #expect(menu.allowsThreadSummary == (count > 0))
+      }
+    }
+
     @Test("Reusing a menu reevaluates the post, visibility and caller preference")
     func reconfiguration() async throws {
       let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)

@@ -10,7 +10,7 @@ import OSLog
 final class PostContextMenuViewModel {
     private(set) var appState: AppState
     private(set) var post: AppBskyFeedDefs.PostView
-  private var threadSummaryRequested: Bool
+  private(set) var threadSummaryRequested: Bool
     private(set) var visibilityContext: PostVisibilityContext
     
     private let logger = Logger(subsystem: "blue.catbird", category: "PostContextMenu")
