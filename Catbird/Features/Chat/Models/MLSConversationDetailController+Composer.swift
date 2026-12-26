@@ -160,6 +160,109 @@ extension MLSConversationDetailController {
     dataSource?.attachedEmbed = nil
   }
 
+  // MARK: - Pending Share Handoff
+
+  /// Peeks for a pending shared post scoped to `sceneContext` and `currentUserDID`.
+  /// Applies it immediately if no attachment is staged; otherwise stages
+  /// `shareAwaitingReplacement` and returns `true` so the view can present confirmation.
+  @discardableResult
+  func consumePendingShareIfNeeded(
+    sceneContext: SceneNavigationContext,
+    currentUserDID: String,
+    store: PendingChatShareStore = .shared,
+    onApplied: (() -> Void)? = nil
+  ) -> Bool {
+    guard !sceneContext.isInvalidated,
+      sceneContext.accountDID == currentUserDID,
+      let dataSource,
+      let pending = store.peek(
+        sceneID: sceneContext.sceneID,
+        accountDID: sceneContext.accountDID,
+        convoId: conversationId
+      )
+    else {
+      return false
+    }
+    if dataSource.attachedEmbed != nil {
+      shareAwaitingReplacement = pending
+      showingShareReplacementAlert = true
+      return true
+    }
+    applyPendingShare(
+      pending,
+      sceneContext: sceneContext,
+      currentUserDID: currentUserDID,
+      store: store,
+      onApplied: onApplied
+    )
+    return false
+  }
+
+  func applyPendingShare(
+    _ pending: PendingChatShare,
+    sceneContext: SceneNavigationContext,
+    currentUserDID: String,
+    store: PendingChatShareStore = .shared,
+    onApplied: (() -> Void)? = nil
+  ) {
+    guard !sceneContext.isInvalidated,
+      sceneContext.accountDID == currentUserDID,
+      let dataSource,
+      let owned = store.consume(
+        sceneID: sceneContext.sceneID,
+        accountDID: sceneContext.accountDID,
+        convoId: conversationId,
+        expectedID: pending.id
+      )
+    else {
+      return
+    }
+    dataSource.attachedEmbed = .post(owned.resolvedMLSPostEmbed())
+    onApplied?()
+  }
+
+  func keepCurrentSharedPost(
+    sceneContext: SceneNavigationContext,
+    currentUserDID: String,
+    store: PendingChatShareStore = .shared
+  ) {
+    if !sceneContext.isInvalidated,
+      sceneContext.accountDID == currentUserDID,
+      let pending = shareAwaitingReplacement
+    {
+      store.consume(
+        sceneID: sceneContext.sceneID,
+        accountDID: sceneContext.accountDID,
+        convoId: conversationId,
+        expectedID: pending.id
+      )
+    }
+    clearShareReplacementPrompt()
+  }
+
+  func confirmReplaceSharedPost(
+    sceneContext: SceneNavigationContext,
+    currentUserDID: String,
+    store: PendingChatShareStore = .shared,
+    onApplied: (() -> Void)? = nil
+  ) {
+    if let pending = shareAwaitingReplacement {
+      applyPendingShare(
+        pending,
+        sceneContext: sceneContext,
+        currentUserDID: currentUserDID,
+        store: store,
+        onApplied: onApplied
+      )
+    }
+    clearShareReplacementPrompt()
+  }
+
+  func clearShareReplacementPrompt() {
+    shareAwaitingReplacement = nil
+    showingShareReplacementAlert = false
+  }
+
   /// Validates file size and reads raw image bytes off `@MainActor` with balanced
   /// security-scoped resource access.
   nonisolated static func readImageFileData(

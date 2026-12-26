@@ -20,10 +20,12 @@ struct UnifiedInputBar: View {
   var isDisabled: Bool = false
   var showsInputBackground: Bool = true
   var clearsDraftOnSend: Bool = true
+  var characterLimit: Int?
   var mentionSource: ChatMentionSource?
   var mentionSourceID: String?
 
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.colorScheme) private var colorScheme
   @FocusState private var isFocused: Bool
   @State private var mentionSuggester: ChatMentionSuggester?
@@ -31,8 +33,16 @@ struct UnifiedInputBar: View {
   @State private var isApplyingMentionSelection = false
   @State private var blurDismissTask: Task<Void, Never>?
 
+  private var characterBudget: ChatComposerCharacterBudget {
+    ChatComposerCharacterBudget(text: text, limit: characterLimit)
+  }
+
+  private var hasSendableContent: Bool {
+    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachedEmbed != nil
+  }
+
   private var canSend: Bool {
-    !isDisabled && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachedEmbed != nil)
+    !isDisabled && !characterBudget.isOverLimit && hasSendableContent
   }
 
   private var isMentionPopupOpen: Bool {
@@ -80,6 +90,14 @@ struct UnifiedInputBar: View {
 
         // Input row
         inputRow
+
+        if characterBudget.showsCounter, let limit = characterBudget.limit {
+          characterCounterRow(
+            length: characterBudget.length,
+            limit: limit,
+            isOverLimit: characterBudget.isOverLimit
+          )
+        }
       }
       .padding(.horizontal, Space.lg)
       .padding(.vertical, Space.sm)
@@ -187,7 +205,7 @@ struct UnifiedInputBar: View {
         }
         .catbirdAnimation(MotionIntent.instant, value: canSend)
         .accessibilityHint("Sends the current message")
-      } else if let onMic = onMicTapped {
+      } else if let onMic = onMicTapped, !hasSendableContent {
         CatbirdIconButton(
           systemImage: "mic.fill",
           label: "Record voice message",
@@ -210,6 +228,30 @@ struct UnifiedInputBar: View {
         .accessibilityHint("Type a message or attach an item to send")
       }
     }
+  }
+
+  // MARK: - Character Counter
+
+  private func characterCounterRow(length: Int, limit: Int, isOverLimit: Bool) -> some View {
+    HStack {
+      Spacer(minLength: 0)
+      Text(verbatim: "\(length.formatted())/\(limit.formatted())")
+        .appFont(AppTextRole.caption.monospacedDigits())
+        .foregroundStyle(isOverLimit ? theme.semantic(.danger) : theme.text(.secondary))
+        .accessibilityLabel(
+          isOverLimit
+            ? String(
+              localized: "Message too long. \(length) of \(limit) characters.",
+              comment: "VoiceOver: message exceeds limit (%1$lld = length, %2$lld = limit)"
+            )
+            : String(
+              localized: "\(length) of \(limit) characters",
+              comment: "VoiceOver: character count in composer (%1$lld = length, %2$lld = limit)"
+            )
+        )
+        .accessibilityIdentifier("unifiedInputBarCharacterCounter")
+    }
+    .padding(.horizontal, Space.sm)
   }
 
   // MARK: - Attached Embed Preview

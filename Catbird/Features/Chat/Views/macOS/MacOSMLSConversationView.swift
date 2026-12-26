@@ -216,13 +216,48 @@
         } message: { member in
           Text("Remove \(MacOSMLSConversationInspector.memberDisplayName(member)) from this encrypted group?")
         }
+        .alert("Replace Shared Post?", isPresented: $controller.showingShareReplacementAlert) {
+          Button("Keep Current", role: .cancel) {
+            controller.keepCurrentSharedPost(
+              sceneContext: sceneContext,
+              currentUserDID: appState.userDID
+            )
+          }
+          Button("Replace Post") {
+            controller.confirmReplaceSharedPost(
+              sceneContext: sceneContext,
+              currentUserDID: appState.userDID
+            )
+          }
+        } message: {
+          Text("Your message already has an attachment. Your typed text will be kept.")
+        }
         .task(id: "\(appState.userDID):\(conversationId)") {
           voiceSender.cancelOrDiscard()
           await controller.initializeConversation(appState: appState)
+          controller.consumePendingShareIfNeeded(
+            sceneContext: sceneContext,
+            currentUserDID: appState.userDID
+          )
         }
         .onAppear {
           controller.handleOnAppear(isChatTabActive: true)
+          controller.consumePendingShareIfNeeded(
+            sceneContext: sceneContext,
+            currentUserDID: appState.userDID
+          )
           consumePendingInspectorRequest()
+        }
+        .onChange(of: PendingChatShareStore.shared.revision) { _, _ in
+          controller.consumePendingShareIfNeeded(
+            sceneContext: sceneContext,
+            currentUserDID: appState.userDID
+          )
+        }
+        .onChange(of: sceneContext.isInvalidated) { _, isInvalidated in
+          if isInvalidated {
+            controller.clearShareReplacementPrompt()
+          }
         }
         .onChange(of: pendingInspectorConvoId) { _, _ in
           consumePendingInspectorRequest()

@@ -20,8 +20,6 @@ struct ConversationView: View {
   @State private var controller: BlueskyConversationDetailController
   @State private var draftAccountDID: String?
   @State private var draftSceneID: UUID?
-  @State private var shareAwaitingReplacement: PendingChatShare?
-  @State private var showShareReplacement = false
     private var chatNavigationPath: Binding<CatbirdNavigationPath> {
     sceneContext.navigationManager.pathBinding(for: AppNavigationManager.chatTabIndex)
   }
@@ -66,30 +64,11 @@ struct ConversationView: View {
   private func consumePendingShareIfNeeded() {
     guard isCurrentScene,
           draftAccountDID == sceneContext.accountDID,
-          draftSceneID == sceneContext.sceneID,
-          let pending = PendingChatShareStore.shared.peek(
-            sceneID: sceneContext.sceneID, accountDID: sceneContext.accountDID, convoId: convoId
-          ),
-          let draft = controller.dataSource?.draft else { return }
-    if let existing = draft.value.postRef, existing != pending.postRef {
-      shareAwaitingReplacement = pending
-      showShareReplacement = true
-      return
-    }
-    applyPendingShare(pending)
-  }
-
-  @MainActor
-  private func applyPendingShare(_ pending: PendingChatShare) {
-    guard isCurrentScene,
-          draftAccountDID == sceneContext.accountDID,
-          draftSceneID == sceneContext.sceneID,
-          let draft = controller.dataSource?.draft,
-          let owned = PendingChatShareStore.shared.consume(
-            sceneID: sceneContext.sceneID, accountDID: sceneContext.accountDID,
-            convoId: convoId, expectedID: pending.id
-          ) else { return }
-    owned.apply(to: &draft.value)
+          draftSceneID == sceneContext.sceneID else { return }
+    controller.consumePendingShareIfNeeded(
+      sceneContext: sceneContext,
+      currentUserDID: appState.userDID
+    )
   }
 
   /// Stages a post picked from the composer's plus menu, keeping text and reply.
@@ -170,23 +149,21 @@ struct ConversationView: View {
     }
     .onChange(of: sceneContext.isInvalidated) { _, isInvalidated in
       if isInvalidated {
-        shareAwaitingReplacement = nil
-        showShareReplacement = false
+        controller.clearShareReplacementPrompt()
       }
     }
-    .alert("Replace Shared Post?", isPresented: $showShareReplacement) {
+    .alert("Replace Shared Post?", isPresented: $controller.showingShareReplacementAlert) {
       Button("Keep Current", role: .cancel) {
-        if isCurrentScene, let pending = shareAwaitingReplacement {
-          PendingChatShareStore.shared.consume(
-            sceneID: sceneContext.sceneID, accountDID: sceneContext.accountDID,
-            convoId: convoId, expectedID: pending.id
-          )
-        }
-        shareAwaitingReplacement = nil
+        controller.keepCurrentSharedPost(
+          sceneContext: sceneContext,
+          currentUserDID: appState.userDID
+        )
       }
       Button("Replace Post") {
-        if let pending = shareAwaitingReplacement { applyPendingShare(pending) }
-        shareAwaitingReplacement = nil
+        controller.confirmReplaceSharedPost(
+          sceneContext: sceneContext,
+          currentUserDID: appState.userDID
+        )
       }
     } message: {
       Text("Your message already has a post attached. Your text and reply will be kept.")

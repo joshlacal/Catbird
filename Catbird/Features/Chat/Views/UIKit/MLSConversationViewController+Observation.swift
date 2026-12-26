@@ -95,7 +95,7 @@
         onChange: { [weak self] context in
           guard let self else { return }
           if context.isInvalidated {
-            self.shareAwaitingReplacement = nil
+            self.controller.clearShareReplacementPrompt()
           }
           self.controller.handleChatTabActiveChange(self.isChatTabActive)
         }

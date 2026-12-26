@@ -26,10 +26,12 @@ final class BlueskyConversationDetailController {
   var messageToDelete: String?
   var showingReportSheet: Bool = false
   var messageToReport: String?
+  var shareAwaitingReplacement: PendingChatShare?
+  var showingShareReplacementAlert: Bool = false
 
   private var readGate = ChatReadGate()
   private var readSettleTask: Task<Void, Never>?
-  private var boundAccountDID: String?
+  private(set) var boundAccountDID: String?
   private let settleDelay: Duration
   private let logger = Logger(subsystem: "blue.catbird", category: "BlueskyConversationDetail")
 
@@ -67,6 +69,7 @@ final class BlueskyConversationDetailController {
     cancelReadGate()
     cancelDeleteMessage()
     dismissReportMessage()
+    clearShareReplacementPrompt()
     boundAccountDID = currentDID
     isInitialized = false
     dataSource = BlueskyConversationDataSource(

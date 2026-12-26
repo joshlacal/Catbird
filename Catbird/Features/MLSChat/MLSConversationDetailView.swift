@@ -69,8 +69,6 @@ struct MLSOrdinaryConversationDetailView: View {
   @State private var showingGifPicker = false
   @State private var showingPostPicker = false
   @State private var pendingDraftText: String?
-  @State private var shareAwaitingReplacement: PendingChatShare?
-  @State private var showShareReplacement = false
 
   // In-conversation moderation & group admin sheets
   @State private var reportTarget: MLSModerationTarget?
@@ -489,23 +487,20 @@ struct MLSOrdinaryConversationDetailView: View {
     } message: {
       Text(voiceSendError ?? "")
     }
-    .alert("Replace Shared Post?", isPresented: $showShareReplacement) {
+    .alert("Replace Shared Post?", isPresented: $controller.showingShareReplacementAlert) {
       Button("Keep Current", role: .cancel) {
-        if isCurrentScene, let pending = shareAwaitingReplacement {
-          PendingChatShareStore.shared.consume(
-            sceneID: sceneContext.sceneID,
-            accountDID: sceneContext.accountDID,
-            convoId: conversationId,
-            expectedID: pending.id
-          )
-        }
-        shareAwaitingReplacement = nil
+        controller.keepCurrentSharedPost(
+          sceneContext: sceneContext,
+          currentUserDID: appState.userDID
+        )
       }
       Button("Replace Post") {
-        if let pending = shareAwaitingReplacement {
-          applyPendingShare(pending)
+        controller.confirmReplaceSharedPost(
+          sceneContext: sceneContext,
+          currentUserDID: appState.userDID
+        ) {
+          embedPreviewUIImage = nil
         }
-        shareAwaitingReplacement = nil
       }
     } message: {
       Text("Your message already has an attachment. Your typed text will be kept.")
@@ -518,8 +513,7 @@ struct MLSOrdinaryConversationDetailView: View {
     }
     .onChange(of: sceneContext.isInvalidated) { _, isInvalidated in
       if isInvalidated {
-        shareAwaitingReplacement = nil
-        showShareReplacement = false
+        controller.clearShareReplacementPrompt()
       }
     }
     .onChange(of: showsComposer) { _, isShown in
@@ -1130,35 +1124,12 @@ struct MLSOrdinaryConversationDetailView: View {
 
   @MainActor
   private func consumePendingShareIfNeeded() {
-    guard isCurrentScene,
-      let dataSource = controller.dataSource,
-      let pending = PendingChatShareStore.shared.peek(
-        sceneID: sceneContext.sceneID,
-        accountDID: sceneContext.accountDID,
-        convoId: conversationId
-      )
-    else { return }
-    if dataSource.attachedEmbed != nil {
-      shareAwaitingReplacement = pending
-      showShareReplacement = true
-      return
+    controller.consumePendingShareIfNeeded(
+      sceneContext: sceneContext,
+      currentUserDID: appState.userDID
+    ) {
+      embedPreviewUIImage = nil
     }
-    applyPendingShare(pending)
-  }
-
-  @MainActor
-  private func applyPendingShare(_ pending: PendingChatShare) {
-    guard isCurrentScene,
-      let dataSource = controller.dataSource,
-      let owned = PendingChatShareStore.shared.consume(
-        sceneID: sceneContext.sceneID,
-        accountDID: sceneContext.accountDID,
-        convoId: conversationId,
-        expectedID: pending.id
-      )
-    else { return }
-    dataSource.attachedEmbed = .post(owned.resolvedMLSPostEmbed())
-    embedPreviewUIImage = nil
   }
 
   @MainActor

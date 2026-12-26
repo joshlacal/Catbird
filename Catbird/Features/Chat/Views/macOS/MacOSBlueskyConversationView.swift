@@ -79,6 +79,7 @@
             },
             isOtherMemberDeleted: isOtherMemberDeleted,
             unavailableComposerReason: unavailableComposerReason,
+            characterLimit: ChatManager.maxMessageGraphemes,
             mentionSource: dataSource.makeMentionSource(),
             mentionSourceID: "bluesky:\(appState.userDID):\(convoId)"
           )
@@ -113,16 +114,40 @@
         }
       }
       .task(id: "\(appState.userDID):\(convoId)") {
+        controller.ensureDataSource(appState: appState)
+        controller.consumePendingShareIfNeeded(
+          sceneContext: sceneContext,
+          currentUserDID: appState.userDID
+        )
         await controller.loadInitialMessages(appState: appState)
+        controller.consumePendingShareIfNeeded(
+          sceneContext: sceneContext,
+          currentUserDID: appState.userDID
+        )
       }
       .onAppear {
         isOnScreen = true
         controller.handleOnAppear(appState: appState, isChatTabSelection: true)
+        controller.consumePendingShareIfNeeded(
+          sceneContext: sceneContext,
+          currentUserDID: appState.userDID
+        )
         controller.updateReadGate(
           isOnScreen: true,
           isAtBottom: true,
           isSceneActive: scenePhase == .active
         )
+      }
+      .onChange(of: PendingChatShareStore.shared.revision) { _, _ in
+        controller.consumePendingShareIfNeeded(
+          sceneContext: sceneContext,
+          currentUserDID: appState.userDID
+        )
+      }
+      .onChange(of: sceneContext.isInvalidated) { _, isInvalidated in
+        if isInvalidated {
+          controller.clearShareReplacementPrompt()
+        }
       }
       .onChange(of: scenePhase) { _, phase in
         controller.updateReadGate(
@@ -145,6 +170,22 @@
         guard let messageID = emojiPickerMessageID else { return }
         controller.dataSource?.addReaction(messageID: messageID, emoji: emoji)
         emojiPickerMessageID = nil
+      }
+      .alert("Replace Shared Post?", isPresented: $controller.showingShareReplacementAlert) {
+        Button("Keep Current", role: .cancel) {
+          controller.keepCurrentSharedPost(
+            sceneContext: sceneContext,
+            currentUserDID: appState.userDID
+          )
+        }
+        Button("Replace Post") {
+          controller.confirmReplaceSharedPost(
+            sceneContext: sceneContext,
+            currentUserDID: appState.userDID
+          )
+        }
+      } message: {
+        Text("Your message already has a post attached. Your text and reply will be kept.")
       }
       .alert("Delete Message", isPresented: $controller.showingDeleteAlert) {
         Button("Cancel", role: .cancel) {

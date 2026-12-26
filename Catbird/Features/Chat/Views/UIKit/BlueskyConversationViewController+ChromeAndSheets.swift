@@ -269,24 +269,19 @@
       alert.addAction(
         UIAlertAction(title: String(localized: "Keep Current"), style: .cancel) { [weak self] _ in
           guard let self else { return }
-          if self.isCurrentScene, let pending = self.shareAwaitingReplacement {
-            PendingChatShareStore.shared.consume(
-              sceneID: self.sceneContext.sceneID,
-              accountDID: self.sceneContext.accountDID,
-              convoId: self.convoId,
-              expectedID: pending.id
-            )
-          }
-          self.shareAwaitingReplacement = nil
+          self.controller.keepCurrentSharedPost(
+            sceneContext: self.sceneContext,
+            currentUserDID: self.appState.userDID
+          )
         }
       )
       alert.addAction(
         UIAlertAction(title: String(localized: "Replace Post"), style: .default) { [weak self] _ in
           guard let self else { return }
-          if let pending = self.shareAwaitingReplacement {
-            self.applyPendingShare(pending)
-          }
-          self.shareAwaitingReplacement = nil
+          self.controller.confirmReplaceSharedPost(
+            sceneContext: self.sceneContext,
+            currentUserDID: self.appState.userDID
+          )
         }
       )
       self.present(alert, animated: !CatbirdUIMotion.isReduceMotionEnabled)

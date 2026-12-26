@@ -265,6 +265,9 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   ) async -> Bool {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty || embed != nil else { return false }
+    guard !ChatComposerCharacterBudget(text: trimmed, limit: ChatManager.maxMessageGraphemes).isOverLimit else {
+      return false
+    }
     CatbirdFeedback.play(.messageSent)
     // Explicit payloads do not own the editor draft, even when their text matches.
     let pendingID = beginPendingSend(
@@ -293,6 +296,10 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   }
 
   func submitDraft() {
+    guard !ChatComposerCharacterBudget(
+      text: draft.value.text,
+      limit: ChatManager.maxMessageGraphemes
+    ).isOverLimit else { return }
     guard let submission = draft.beginSend() else { return }
     CatbirdFeedback.play(.messageSent)
     draft.finishSend(submission, succeeded: true)

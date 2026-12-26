@@ -279,6 +279,251 @@ struct MacOSChatParityTests {
     }
   }
 
+  // MARK: - Grapheme Budget Guard
+
+  @Test("BlueskyConversationDataSource blocks over-limit submitDraft and sendMessage without clearing draft")
+  func blueskyOverLimitGuardPreservesDraft() async {
+    let appState = await makeAppState(userDID: "did:plc:alice")
+    var sendCallCount = 0
+    let dataSource = BlueskyConversationDataSource(
+      chatManager: appState.chatManager,
+      convoID: "convo-limit",
+      currentUserDID: appState.userDID,
+      appState: nil,
+      messageSender: { _, _, _, _, _ in
+        sendCallCount += 1
+        return true
+      }
+    )
+
+    let overLimitText = String(repeating: "a", count: ChatManager.maxMessageGraphemes + 1)
+    dataSource.draftText = overLimitText
+    dataSource.submitDraft()
+
+    #expect(dataSource.draftText == overLimitText)
+    #expect(dataSource.pendingSends.isEmpty)
+    #expect(sendCallCount == 0)
+
+    let sent = await dataSource.sendMessage(text: overLimitText, embed: nil, replyTo: nil)
+    #expect(!sent)
+    #expect(dataSource.pendingSends.isEmpty)
+    #expect(sendCallCount == 0)
+
+    // Surrounding whitespace that trims to the exact limit is still allowed.
+    let exactLimitWithPadding = "  \(String(repeating: "b", count: ChatManager.maxMessageGraphemes))  "
+    let allowed = await dataSource.sendMessage(text: exactLimitWithPadding, embed: nil, replyTo: nil)
+    #expect(allowed)
+    #expect(sendCallCount == 1)
+  }
+
+  // MARK: - Shared Pending Share Handoff
+
+  private func makePendingShare(
+    sceneID: UUID,
+    accountDID: String,
+    convoId: String,
+    rkey: String,
+    text: String
+  ) throws -> PendingChatShare {
+    let post = PublicPostTestFixtures.makePostView(
+      uri: try ATProtocolURI(uriString: "at://did:plc:author/app.bsky.feed.post/\(rkey)"),
+      authorDID: try DID(didString: "did:plc:author"),
+      text: text
+    )
+    return PendingChatShare(
+      originSceneID: sceneID,
+      accountDID: accountDID,
+      convoId: convoId,
+      postRef: ComAtprotoRepoStrongRef(uri: post.uri, cid: post.cid),
+      previewEmbed: PendingChatShare.makePreviewEmbed(from: post),
+      mlsPostEmbed: PendingChatShare.makeMLSPostEmbed(from: post)
+    )
+  }
+
+  @Test("Bluesky controller consumes pending share, prompts on replacement, and enforces scene isolation")
+  func blueskyControllerPendingShareHandoff() async throws {
+    let appState = await makeAppState(userDID: "did:plc:alice")
+    let sceneA = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let sceneB = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let store = PendingChatShareStore()
+
+    let controller = BlueskyConversationDetailController(convoId: "convo-share")
+    controller.ensureDataSource(appState: appState)
+    controller.dataSource?.draftText = "Keep my typed text"
+
+    let firstShare = try makePendingShare(
+      sceneID: sceneA.sceneID,
+      accountDID: appState.userDID,
+      convoId: "convo-share",
+      rkey: "3kfirst",
+      text: "First post"
+    )
+    store.stage(firstShare)
+
+    // Another window cannot consume sceneA's pending share.
+    let consumedByOther = controller.consumePendingShareIfNeeded(
+      sceneContext: sceneB,
+      currentUserDID: appState.userDID,
+      store: store
+    )
+    #expect(!consumedByOther)
+    #expect(controller.stagedPostEmbed == nil)
+    let stillPending = store.peek(
+      sceneID: sceneA.sceneID,
+      accountDID: appState.userDID,
+      convoId: "convo-share"
+    )
+    #expect(stillPending?.id == firstShare.id)
+
+    // Owning scene applies the share immediately and preserves typed text.
+    let promptedFirst = controller.consumePendingShareIfNeeded(
+      sceneContext: sceneA,
+      currentUserDID: appState.userDID,
+      store: store
+    )
+    #expect(!promptedFirst)
+    #expect(controller.dataSource?.draftText == "Keep my typed text")
+    #expect(controller.dataSource?.draft.value.postRef == firstShare.postRef)
+    #expect(store.peek(sceneID: sceneA.sceneID, accountDID: appState.userDID, convoId: "convo-share") == nil)
+
+    // Sharing a second distinct post prompts for replacement.
+    let secondShare = try makePendingShare(
+      sceneID: sceneA.sceneID,
+      accountDID: appState.userDID,
+      convoId: "convo-share",
+      rkey: "3ksecond",
+      text: "Second post"
+    )
+    store.stage(secondShare)
+    let prompted = controller.consumePendingShareIfNeeded(
+      sceneContext: sceneA,
+      currentUserDID: appState.userDID,
+      store: store
+    )
+    #expect(prompted)
+    #expect(controller.showingShareReplacementAlert)
+    #expect(controller.shareAwaitingReplacement?.id == secondShare.id)
+
+    // Keeping current discards the pending share and retains the first post.
+    controller.keepCurrentSharedPost(sceneContext: sceneA, currentUserDID: appState.userDID, store: store)
+    #expect(!controller.showingShareReplacementAlert)
+    #expect(controller.shareAwaitingReplacement == nil)
+    #expect(controller.dataSource?.draft.value.postRef == firstShare.postRef)
+    #expect(store.peek(sceneID: sceneA.sceneID, accountDID: appState.userDID, convoId: "convo-share") == nil)
+
+    // Confirming replacement swaps the attached post while keeping typed text intact.
+    let thirdShare = try makePendingShare(
+      sceneID: sceneA.sceneID,
+      accountDID: appState.userDID,
+      convoId: "convo-share",
+      rkey: "3kthird",
+      text: "Third post"
+    )
+    store.stage(thirdShare)
+    let promptedThird = controller.consumePendingShareIfNeeded(
+      sceneContext: sceneA,
+      currentUserDID: appState.userDID,
+      store: store
+    )
+    #expect(promptedThird)
+    controller.confirmReplaceSharedPost(sceneContext: sceneA, currentUserDID: appState.userDID, store: store)
+    #expect(!controller.showingShareReplacementAlert)
+    #expect(controller.dataSource?.draft.value.postRef == thirdShare.postRef)
+    #expect(controller.dataSource?.draftText == "Keep my typed text")
+  }
+
+  @Test("MLSConversationDetailController consumes pending share, prompts on replacement, and enforces scene isolation")
+  func mlsControllerPendingShareHandoff() async throws {
+    let appState = await makeAppState(userDID: "did:plc:alice")
+    let sceneA = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let sceneB = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let store = PendingChatShareStore()
+
+    let controller = MLSConversationDetailController(
+      conversationId: convoID,
+      operations: makeNoopOperations()
+    )
+    let dataSource = MLSConversationDataSource(
+      conversationId: convoID,
+      currentUserDID: appState.userDID,
+      appState: nil,
+      actionPerformer: MLSMessageActionPerformer(
+        edit: { _, _, _ in }, unsend: { _, _ in }, deleteForMe: { _, _ in }
+      )
+    )
+    dataSource.draftText = "Encrypted thoughts"
+    controller.dataSource = dataSource
+
+    let firstShare = try makePendingShare(
+      sceneID: sceneA.sceneID,
+      accountDID: appState.userDID,
+      convoId: convoID,
+      rkey: "3kmls1",
+      text: "First MLS post"
+    )
+    store.stage(firstShare)
+
+    // Another window cannot consume sceneA's pending share.
+    let consumedByOther = controller.consumePendingShareIfNeeded(
+      sceneContext: sceneB,
+      currentUserDID: appState.userDID,
+      store: store
+    )
+    #expect(!consumedByOther)
+    #expect(dataSource.attachedEmbed == nil)
+
+    // Owning scene applies the share immediately and preserves typed text.
+    var appliedCount = 0
+    #expect(
+      !controller.consumePendingShareIfNeeded(
+        sceneContext: sceneA,
+        currentUserDID: appState.userDID,
+        store: store,
+        onApplied: { appliedCount += 1 }
+      )
+    )
+    #expect(appliedCount == 1)
+    #expect(dataSource.draftText == "Encrypted thoughts")
+    if case .post(let embed) = dataSource.attachedEmbed {
+      #expect(embed.uri == firstShare.postRef.uri.uriString())
+    } else {
+      Issue.record("Expected staged MLS post embed")
+    }
+
+    // Sharing a second post while an attachment exists prompts for replacement.
+    let secondShare = try makePendingShare(
+      sceneID: sceneA.sceneID,
+      accountDID: appState.userDID,
+      convoId: convoID,
+      rkey: "3kmls2",
+      text: "Second MLS post"
+    )
+    store.stage(secondShare)
+    let promptedSecond = controller.consumePendingShareIfNeeded(
+      sceneContext: sceneA,
+      currentUserDID: appState.userDID,
+      store: store
+    )
+    #expect(promptedSecond)
+    #expect(controller.showingShareReplacementAlert)
+
+    // Confirming replacement swaps the embed and preserves typed text.
+    controller.confirmReplaceSharedPost(
+      sceneContext: sceneA,
+      currentUserDID: appState.userDID,
+      store: store,
+      onApplied: { appliedCount += 1 }
+    )
+    #expect(appliedCount == 2)
+    #expect(!controller.showingShareReplacementAlert)
+    #expect(dataSource.draftText == "Encrypted thoughts")
+    if case .post(let embed) = dataSource.attachedEmbed {
+      #expect(embed.uri == secondShare.postRef.uri.uriString())
+    } else {
+      Issue.record("Expected replaced MLS post embed")
+    }
+  }
+
   // MARK: - MLS & Chat Notification Deep-Link Routing
 }
 

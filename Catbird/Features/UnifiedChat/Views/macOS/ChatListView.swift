@@ -34,6 +34,7 @@
     var onDeleteMessageForMe: ((String) -> Void)?
     var isOtherMemberDeleted: Bool = false
     var unavailableComposerReason: String?
+    var characterLimit: Int?
     var mentionSource: ChatMentionSource?
     var mentionSourceID: String?
 
@@ -224,6 +225,7 @@
               ?? String(localized: "Message", comment: "Placeholder text in the chat message input bar"),
             isDisabled: isComposerDisabled,
             clearsDraftOnSend: false,
+            characterLimit: characterLimit,
             mentionSource: mentionSource,
             mentionSourceID: mentionSourceID
           )
