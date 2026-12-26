@@ -30,13 +30,15 @@ permissions:
 
 jobs:
   macros-tests:
-    # Standard macOS runner: `swift test` needs no iOS simulator or Xcode 27 beta.
-    runs-on: macos-latest
+    # Versioned macOS runner with pinned Xcode: `swift test` needs no iOS simulator or Xcode 27 beta.
+    runs-on: macos-26
     timeout-minutes: 20
     defaults:
       run:
         shell: bash
         working-directory: Packages/CatbirdMacros
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 
     steps:
       - name: Checkout Catbird

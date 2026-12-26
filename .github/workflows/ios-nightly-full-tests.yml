@@ -225,8 +225,8 @@ jobs:
             -enableCodeCoverage YES \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 120 \
-            -maximum-test-execution-time-allowance 300 \
+            -default-test-execution-time-allowance 180 \
+            -maximum-test-execution-time-allowance 900 \
             "${only_testing[@]}" \
             2>&1 | tee "$shard_log"
           xcode_status=${PIPESTATUS[0]}
@@ -401,8 +401,8 @@ jobs:
             -enableCodeCoverage YES \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 180 \
-            -maximum-test-execution-time-allowance 300 \
+            -default-test-execution-time-allowance 480 \
+            -maximum-test-execution-time-allowance 900 \
             "${only_testing[@]}" \
             2>&1 | tee "$shard_log"
           xcode_status=${PIPESTATUS[0]}

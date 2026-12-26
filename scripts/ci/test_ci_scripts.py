@@ -783,30 +783,42 @@ class WorkflowParityAndContentionTest(unittest.TestCase):
         self.assertIn("--timing-profile .github/ci/ios-test-timings.json", text)
         self.assertIn("--general-shards 4", text)
         self.assertIn("timeout-minutes: 115", text)
-        self.assertIn("-default-test-execution-time-allowance", text)
-        self.assertIn("-maximum-test-execution-time-allowance 300", text)
+        self.assertIn("-default-test-execution-time-allowance 180", text)
+        self.assertIn("-default-test-execution-time-allowance 480", text)
+        self.assertIn("-maximum-test-execution-time-allowance 900", text)
 
     def test_pr_workflow_isolates_ui_smoke_and_uses_duration_sharding(self) -> None:
         text = (self.WORKFLOWS / "ios-keychain-tests.yml").read_text(encoding="utf-8")
         self.assertIn("pr-ui-smoke-tests:", text)
         self.assertNotIn("Run PR UI smoke tests (critical shard)", text)
         self.assertIn("--timing-profile .github/ci/ios-test-timings.json", text)
-        self.assertIn("-default-test-execution-time-allowance 120", text)
-        self.assertIn("-maximum-test-execution-time-allowance 300", text)
-        # Ensure duplicate push trigger on main was removed.
+        self.assertIn("-default-test-execution-time-allowance 180", text)
+        self.assertIn("-default-test-execution-time-allowance 480", text)
+        self.assertIn("-maximum-test-execution-time-allowance 900", text)
+        # Keep push trigger on main/staging intact.
         on_section = text.split("concurrency:", 1)[0]
-        self.assertNotIn("\n  push:", on_section)
+        self.assertIn("\n  push:", on_section)
 
-    def test_non_simulator_workflows_moved_off_xcode_27_and_periphery_off_pr(self) -> None:
+    def test_non_simulator_workflows_moved_off_xcode_27_and_periphery_pr_guard_on_linux(self) -> None:
         for wf_name in ("swift-lint-format.yml", "design-lint.yml", "catbird-macros-tests.yml"):
             text = (self.WORKFLOWS / wf_name).read_text(encoding="utf-8")
             self.assertNotIn("runs-on: xcode-27", text, f"{wf_name} should not target xcode-27")
-            self.assertIn("runs-on: macos-latest", text, f"{wf_name} should target macos-latest")
+            self.assertNotIn("runs-on: macos-latest", text, f"{wf_name} should use a versioned macOS image")
+            self.assertIn("runs-on: macos-26", text, f"{wf_name} should target macos-26")
+            self.assertIn(
+                "DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer",
+                text,
+                f"{wf_name} should pin DEVELOPER_DIR",
+            )
 
         periphery_text = (self.WORKFLOWS / "periphery-dead-code.yml").read_text(encoding="utf-8")
         on_section = periphery_text.split("concurrency:", 1)[0]
-        self.assertNotIn("pull_request:", on_section)
+        self.assertIn("pull_request:", on_section)
         self.assertIn("schedule:", on_section)
+        self.assertIn("periphery-baseline-guard:", periphery_text)
+        self.assertIn("runs-on: ubuntu-24.04", periphery_text)
+        self.assertIn("--diff-budgets", periphery_text)
+        self.assertIn("if: github.event_name != 'pull_request'", periphery_text)
 
 
 if __name__ == "__main__":

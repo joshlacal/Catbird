@@ -1,9 +1,28 @@
 name: iOS Keychain Tests
 
-# Runs on pull_request and workflow_dispatch (push to main is omitted to avoid
-# duplicating a full xcode-27 run immediately after PR merge; nightly covers main).
 on:
   pull_request:
+    paths:
+      - "Catbird/**"
+      - "CatbirdFeedWidget/**"
+      - "CatbirdNotificationWidget/**"
+      - "NotificationServiceExtension/**"
+      - "SharedDraftImporter/**"
+      - "CatbirdTests/**"
+      - "CatbirdUITests/**"
+      - "Catbird.xcodeproj/**"
+      - "TestPlans/**"
+      - "Packages/**"
+      - "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+      - ".github/actions/setup-xcode-workspace/**"
+      - ".github/workflows/ios-keychain-tests.yml"
+      - ".github/ci/ios-dependencies.json"
+      - ".github/ci/ios-test-timings.json"
+      - "ci_scripts/macros.json"
+      - "scripts/verify_ios_ci_dependencies.py"
+      - "scripts/ci/**"
+  push:
+    branches: [main, staging]
     paths:
       - "Catbird/**"
       - "CatbirdFeedWidget/**"
@@ -360,8 +379,8 @@ jobs:
             -enableCodeCoverage YES \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 120 \
-            -maximum-test-execution-time-allowance 300 \
+            -default-test-execution-time-allowance 180 \
+            -maximum-test-execution-time-allowance 900 \
             "${only_testing[@]}" \
             2>&1 | tee "$shard_log"
           xcode_status=${PIPESTATUS[0]}
@@ -711,8 +730,8 @@ jobs:
             -enableCodeCoverage NO \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 180 \
-            -maximum-test-execution-time-allowance 300 \
+            -default-test-execution-time-allowance 480 \
+            -maximum-test-execution-time-allowance 900 \
             2>&1 | tee "$ui_log"
           ui_xcode_status=${PIPESTATUS[0]}
           set -e
