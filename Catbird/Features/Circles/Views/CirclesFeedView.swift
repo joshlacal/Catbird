@@ -55,21 +55,26 @@ struct CirclesFeedView: View {
         storyRow = nil
       },
       onActiveReady: { _ in
+        let row = CircleStoryRowModel(service: appState.circleStoryService)
+        storyRow = row
         await loadCircles()
-        await storyRow?.load()
+        await row.load()
       },
       content: { model, actions in
         activeCirclesContent(model: model, actions: actions)
       },
-      activeToolbar: { _, _ in
+      toolbar: { model, _ in
+        // Already while the page loads, so that the title does not flash first.
         ToolbarItem(placement: .principal) {
           modePicker
         }
-        ToolbarItem(placement: .primaryAction) {
-          CircleCreateControl(storyCircles: postableStoryCircles) {
-            showingCreateCircleSheet = true
-          } onNewStory: {
-            storyEditor = CircleStoryEditorRequest(circle: $0)
+        if model != nil {
+          ToolbarItem(placement: .primaryAction) {
+            CircleCreateControl(storyCircles: postableStoryCircles) {
+              showingCreateCircleSheet = true
+            } onNewStory: {
+              storyEditor = CircleStoryEditorRequest(circle: $0)
+            }
           }
         }
       }
@@ -93,13 +98,6 @@ struct CirclesFeedView: View {
       Task { await loadCircles() }
     }
     .circleStoryScreens(viewer: $storyViewer, editor: $storyEditor)
-    .task(id: appState.userDID) {
-      guard !appState.userDID.isEmpty else {
-        storyRow = nil
-        return
-      }
-      storyRow = CircleStoryRowModel(service: appState.circleStoryService)
-    }
   }
 
   // MARK: - Active Content

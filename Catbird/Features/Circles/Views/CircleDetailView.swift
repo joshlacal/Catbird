@@ -40,42 +40,49 @@ struct CircleDetailView: View {
         encryptedGroupPrefill = nil
         pendingOverflowPrefill = nil
       },
+      onActiveReady: { _ in
+        let row = CircleStoryRowModel(service: appState.circleStoryService)
+        storyRow = row
+        await row.load()
+      },
       content: { model, actions in
         feedContent(model: model, actions: actions)
       },
-      activeToolbar: { _, actions in
-        ToolbarItem(placement: .primaryAction) {
-          Menu {
-            #if os(iOS)
-              if circle.owner.didString() == appState.userDID, circle.isEncrypted,
-                storyRow?.isSupported == true
-              {
-                Button {
-                  storyEditor = CircleStoryEditorRequest(circle: circle)
-                } label: {
-                  Label("New Story", systemImage: "plus.circle")
+      toolbar: { _, actions in
+        if let actions {
+          ToolbarItem(placement: .primaryAction) {
+            Menu {
+              #if os(iOS)
+                if circle.owner.didString() == appState.userDID, circle.isEncrypted,
+                  storyRow?.isSupported == true
+                {
+                  Button {
+                    storyEditor = CircleStoryEditorRequest(circle: circle)
+                  } label: {
+                    Label("New Story", systemImage: "plus.circle")
+                  }
                 }
+              #endif
+              if circle.owner.didString() == appState.userDID {
+                Button {
+                  Task { await prepareEncryptedGroupFromCircle(setError: actions.setErrorMessage) }
+                } label: {
+                  Label("Start Encrypted Group", systemImage: "lock.shield.fill")
+                }
+                .disabled(isPreparingEncryptedGroup)
               }
-            #endif
-            if circle.owner.didString() == appState.userDID {
-              Button {
-                Task { await prepareEncryptedGroupFromCircle(setError: actions.setErrorMessage) }
-              } label: {
-                Label("Start Encrypted Group", systemImage: "lock.shield.fill")
-              }
-              .disabled(isPreparingEncryptedGroup)
-            }
 
-            Button {
-              showingManagementSheet = true
+              Button {
+                showingManagementSheet = true
+              } label: {
+                Label("Circle Settings & Members", systemImage: "gearshape")
+              }
             } label: {
-              Label("Circle Settings & Members", systemImage: "gearshape")
+              Image(systemName: "ellipsis.circle")
             }
-          } label: {
-            Image(systemName: "ellipsis.circle")
+            .accessibilityLabel("Circle actions and settings")
+            .accessibilityHint("Start an encrypted group or open Circle settings and member controls")
           }
-          .accessibilityLabel("Circle actions and settings")
-          .accessibilityHint("Start an encrypted group or open Circle settings and member controls")
         }
       }
     )
@@ -91,15 +98,6 @@ struct CircleDetailView: View {
       pendingOverflow: $pendingOverflowPrefill
     )
     .circleStoryScreens(viewer: $storyViewer, editor: $storyEditor)
-    .task(id: appState.userDID) {
-      guard !appState.userDID.isEmpty else {
-        storyRow = nil
-        return
-      }
-      let row = CircleStoryRowModel(service: appState.circleStoryService)
-      storyRow = row
-      await row.load()
-    }
     .task(id: "\(appState.userDID):\(circle.owner.didString())") {
       guard !appState.userDID.isEmpty else {
         ownerHandle = nil

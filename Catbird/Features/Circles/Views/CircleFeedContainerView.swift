@@ -99,7 +99,7 @@ private struct CircleFeedErrorBanner: View {
 
 /// Composable container owning account-scoped `CircleFeedModel` lifecycle,
 /// sign-out cleanup, active-model gating, error mapping, and recovery views.
-struct CircleFeedContainerView<Content: View, ActiveToolbar: ToolbarContent>: View {
+struct CircleFeedContainerView<Content: View, Toolbar: ToolbarContent>: View {
   var space: SpaceRef?
   let configuration: CircleFeedContainerConfiguration
   var reloadTrigger: Int = 0
@@ -107,7 +107,7 @@ struct CircleFeedContainerView<Content: View, ActiveToolbar: ToolbarContent>: Vi
   let onReset: @MainActor () -> Void
   var onActiveReady: @MainActor (CircleFeedModel) async -> Void = { _ in }
   @ViewBuilder let content: (CircleFeedModel, CircleFeedActions) -> Content
-  @ToolbarContentBuilder let activeToolbar: (CircleFeedModel, CircleFeedActions) -> ActiveToolbar
+  @ToolbarContentBuilder let toolbar: (CircleFeedModel?, CircleFeedActions?) -> Toolbar
 
   @Environment(AppState.self) private var appState
   @Environment(AppStateManager.self) private var appStateManager
@@ -159,8 +159,8 @@ struct CircleFeedContainerView<Content: View, ActiveToolbar: ToolbarContent>: Vi
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .circleComposeButton(for: activeModel.map { composeCircles($0) } ?? [])
     .toolbar {
-      if let model = activeModel {
-        activeToolbar(model, actions(for: model))
+      if (validModel?.accessState ?? .active) == .active {
+        toolbar(activeModel, activeModel.map { actions(for: $0) })
       }
     }
     .task(id: appState.userDID) {
@@ -184,7 +184,7 @@ struct CircleFeedContainerView<Content: View, ActiveToolbar: ToolbarContent>: Vi
       return
     }
 
-    if model?.accountDID != currentDID || model?.isInvalidated == true {
+    if let existingModel = model, existingModel.accountDID != currentDID || existingModel.isInvalidated {
       model = nil
       errorMessage = nil
       onReset()

@@ -17,6 +17,12 @@ struct CircleViewLifecycleTests {
     #expect(source.contains("model.accountDID == appState.userDID && !model.isInvalidated"))
     #expect(source.contains("model.accessState == .active"))
     #expect(source.contains("guard !currentDID.isEmpty else"))
+    #expect(
+      source.contains(
+        "if let existingModel = model, existingModel.accountDID != currentDID || existingModel.isInvalidated"
+      )
+    )
+    #expect(source.contains("(validModel?.accessState ?? .active) == .active"))
     #expect(source.contains("onReset()"))
     #expect(source.contains("circles.authorizeAppView"))
     #expect(!source.contains("try? await model.load()"))
@@ -33,6 +39,7 @@ struct CircleViewLifecycleTests {
     #expect(source.contains("CircleOwnerSubtitleHelper."))
     #expect(source.contains(".platformInlineNavigationTitle()"))
     #expect(!source.contains("CircleDetailInlineTitleModifier"))
+    #expect(!source.contains(".task(id: appState.userDID)"))
     #expect(!source.contains("try? await model.load()"))
   }
 
@@ -42,7 +49,10 @@ struct CircleViewLifecycleTests {
     #expect(source.contains("CircleFeedContainerView("))
     #expect(source.contains("CircleFeedItemsList("))
     #expect(source.contains(".platformInlineNavigationTitle()"))
+    #expect(source.contains("ToolbarItem(placement: .principal)"))
+    #expect(source.contains("if model != nil"))
     #expect(!source.contains("CirclesInlineTitleModifier"))
+    #expect(!source.contains(".task(id: appState.userDID)"))
     #expect(!source.contains("try? await model.load()"))
     #expect(!source.contains("try? await model?.load()"))
   }
