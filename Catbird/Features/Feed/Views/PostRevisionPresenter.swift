@@ -6,10 +6,6 @@ enum PostRevisionSheet: String, Identifiable {
   var id: String { rawValue }
 }
 
-extension Notification.Name {
-  static let confirmedPostEdit = Notification.Name("Catbird.confirmedPostEdit")
-}
-
 struct PostRevisionPresenter: ViewModifier {
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext
@@ -33,7 +29,8 @@ struct PostRevisionPresenter: ViewModifier {
               rootPostURI: menu.rootPostURI, rootAuthorDID: menu.rootAuthorDID,
               isReplyHiddenByThreadgate: menu.isReplyHiddenByThreadgate)
           }
-          NotificationCenter.default.post(name: .confirmedPostEdit, object: updated)
+          ThreadManager.patchPrefillPost(updated, userDID: appState.userDID)
+          appState.stateInvalidationBus.notifyPostEdited(updated)
         }
       case .history:
         PostRevisionHistory(uri: state.currentPost.uri)

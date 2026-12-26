@@ -2485,7 +2485,7 @@
 
     nonisolated func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
       switch event {
-      case .replyCreated, .threadUpdated:
+      case .replyCreated, .threadUpdated, .postEdited:
         return true
       default:
         return false
@@ -2497,6 +2497,9 @@
       controllerLogger.debug("Thread handling state invalidation event: \(String(describing: event))")
 
       switch event {
+      case .postEdited(let updated):
+        applyPostEdit(updated)
+
       case .replyCreated(let reply, let parentUri):
         // Check if this reply is for our thread
         let currentPostUri = postURI.uriString()
@@ -2524,6 +2527,42 @@
       default:
         // Ignore other events
         break
+      }
+    }
+
+    @MainActor
+    private func applyPostEdit(_ updated: AppBskyFeedDefs.PostView) {
+      guard updated.author.did.didString() == appState.userDID else { return }
+
+      let managerChanged =
+        threadManager?.applyPostEdit(updated)
+        ?? ThreadManager.patchPrefillPost(updated, userDID: appState.userDID)
+
+      var optimisticChanged = false
+      for index in optimisticReplies.indices {
+        let patched = PostEditPatcher.patch(optimisticReplies[index].threadItem, with: updated)
+        if patched.changed {
+          optimisticReplies[index] = OptimisticReply(
+            threadItem: patched.value,
+            parentID: optimisticReplies[index].parentID
+          )
+          optimisticChanged = true
+        }
+      }
+
+      if let currentMain = mainPost, currentMain.uri == updated.uri, currentMain.cid != updated.cid {
+        mainPost = updated
+        anchorNeedsReconfigure = true
+      }
+
+      if let threadData = threadManager?.threadData {
+        guard managerChanged || optimisticChanged || anchorNeedsReconfigure else { return }
+        let parentItems = threadData.thread.filter { $0.depth < 0 }.sorted { $0.depth < $1.depth }
+        parentPosts = collectParentPostsV2(from: parentItems)
+        rebuildRows()
+        updateDataSnapshot()
+      } else if anchorNeedsReconfigure {
+        updateDataSnapshot()
       }
     }
 

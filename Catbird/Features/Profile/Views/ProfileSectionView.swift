@@ -477,7 +477,8 @@ struct ProfileSectionHostView: View {
                 ?? ProfileViewModel(
                     client: appState.atProtoClient,
                     userDID: did,
-                    currentUserDID: appState.userDID
+                    currentUserDID: appState.userDID,
+                    stateInvalidationBus: appState.stateInvalidationBus
                 ))
     }
 

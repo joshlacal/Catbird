@@ -2533,6 +2533,19 @@ extension FeedStateManager {
                     cleanupViewModels()
                 }
             }
+        case .postEdited(let post):
+            await feedModel.handleStateInvalidation(.postEdited(post))
+            let modelPosts = feedModel.posts
+            if !Self.samePosts(posts, modelPosts) {
+                posts = modelPosts
+                cleanupViewModels()
+            }
+            for cached in posts {
+                if let existing = viewModelCache[cached.id],
+                   !Self.viewModelMatchesUnchangedPost(existing, post: cached) {
+                    existing.updatePost(cached)
+                }
+            }
         case .replyCreated:
             break
         default:
@@ -2544,7 +2557,8 @@ extension FeedStateManager {
     /// Check if this feed state manager is interested in specific events
     nonisolated func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
         switch event {
-        case .feedUpdated, .feedListChanged, .accountSwitched, .authenticationCompleted, .postCreated, .replyCreated:
+        case .feedUpdated, .feedListChanged, .accountSwitched, .authenticationCompleted,
+            .postCreated, .postEdited, .replyCreated:
             return true
         default:
             return false

@@ -370,14 +370,6 @@ final class FeedModel: StateInvalidationSubscriber {
       MainActor.assumeIsolated { self?.handleModerationPolicyChange(originDID: originDID) }
     })
 
-    settingsObservers.append(
-      NotificationCenter.default.addObserver(
-        forName: .confirmedPostEdit, object: nil, queue: .main
-      ) { [weak self] notification in
-        guard let updated = notification.object as? AppBskyFeedDefs.PostView else { return }
-        MainActor.assumeIsolated { self?.applyConfirmedEdit(updated) }
-      })
-
     // Subscribe to post visibility changes (hide/unhide) to re-filter immediately (P0)
     let visibilityToken = NotificationCenter.default.addObserver(
       forName: Notification.Name.feedPostVisibilityChanged,
@@ -1235,24 +1227,15 @@ final class FeedModel: StateInvalidationSubscriber {
     return result
   }
 
-  /// Keep the feed generator context and ordering while replacing the old CID.
+  /// Keep the feed generator context and ordering while replacing the old CID across
+  /// top-level posts, nested reply parents/roots, and thread slice items.
   @MainActor
   private func applyConfirmedEdit(_ updated: AppBskyFeedDefs.PostView) {
     guard updated.author.did.didString() == appState.userDID else { return }
-    let uri = updated.uri.uriString()
     var refreshed = posts
     var changed = false
-    for (index, cached) in posts.enumerated() where cached.postURIString == uri {
-      guard let old = try? cached.feedViewPost, old.post.cid != updated.cid else { continue }
-      let entry = AppBskyFeedDefs.FeedViewPost(
-        post: updated, reply: old.reply, opThreadPostIndex: old.opThreadPostIndex,
-        opThreadPostCount: old.opThreadPostCount, reason: old.reason,
-        feedContext: old.feedContext, reqId: old.reqId, extraFields: old.extraFields)
-      guard
-        let replacement = CachedFeedViewPost(
-          from: entry, cursor: cached.cursor, feedType: cached.feedType, feedOrder: cached.feedOrder
-        )
-      else { continue }
+    for (index, cached) in posts.enumerated() {
+      guard let replacement = cached.applyingPostEdit(updated) else { continue }
       refreshed[index] = replacement
       changed = true
     }
@@ -1491,6 +1474,9 @@ final class FeedModel: StateInvalidationSubscriber {
       if lastFeedType == .timeline {
         await addPostOptimistically(post)
       }
+
+    case .postEdited(let updated):
+      applyConfirmedEdit(updated)
       
     case .replyCreated(_, let parentUri):
       // For timeline feeds, we might want to show the reply
