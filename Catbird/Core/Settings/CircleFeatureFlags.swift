@@ -14,11 +14,3 @@ enum CircleCapabilityProbeState: Sendable, Equatable {
   case running
   case finished
 }
-
-/// Compatibility accessor for surfaces migrating to the account-owned gate.
-@MainActor
-enum CircleFeatureFlags {
-  static var isEnabled: Bool {
-    AppStateManager.shared.lifecycle.appState?.circlesEnabled ?? false
-  }
-}

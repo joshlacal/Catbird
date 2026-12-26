@@ -138,6 +138,56 @@ class PeripheryBaselineTests(unittest.TestCase):
         self.assertEqual(len(errs), 1)
         self.assertIn("ceiling increased", errs[0])
 
+    def test_diff_baselines_allows_newly_included_scope_but_blocks_existing_scope(self) -> None:
+        base_cfg = "report_include:\n  - Catbird/Features/**\n"
+        head_cfg = "report_include:\n  - Catbird/Features/**\n  - Catbird/Core/**\n  - Catbird/App/**\n"
+        added = cpb.newly_included_prefixes(base_cfg, head_cfg)
+        self.assertEqual(added, ("Catbird/Core/", "Catbird/App/"))
+        self.assertEqual(cpb.newly_included_prefixes(head_cfg, head_cfg), ())
+
+        base = {
+            "files": {"Catbird/Features/A.swift": {"struct:Old:unused": 1}},
+            "initialized": True,
+            "schemaVersion": 1,
+            "totalUnused": 1,
+        }
+        head_expanded = {
+            "files": {
+                "Catbird/Features/A.swift": {"struct:Old:unused": 1},
+                "Catbird/Core/B.swift": {"struct:CoreDead:unused": 1},
+                "Catbird/App/C.swift": {"struct:AppDead:unused": 1},
+            },
+            "initialized": True,
+            "schemaVersion": 1,
+            "totalUnused": 3,
+        }
+        # Without scope expansion, Core/App additions are blocked.
+        self.assertEqual(len(cpb.diff_baselines(base, head_expanded)), 2)
+        # With newly added report_include prefixes, initial seeding of Core/App is allowed.
+        self.assertEqual(cpb.diff_baselines(base, head_expanded, allowed_new_prefixes=added), [])
+
+        # Existing Features/ scope still strictly blocks any ceiling increase during scope expansion.
+        head_with_feature_regression = {
+            "files": {
+                "Catbird/Features/A.swift": {"struct:Old:unused": 2},
+                "Catbird/Core/B.swift": {"struct:CoreDead:unused": 1},
+            },
+            "initialized": True,
+            "schemaVersion": 1,
+            "totalUnused": 3,
+        }
+        errs = cpb.diff_baselines(base, head_with_feature_regression, allowed_new_prefixes=added)
+        self.assertEqual(len(errs), 1)
+        self.assertIn("Catbird/Features/A.swift", errs[0])
+
+    def test_periphery_config_includes_features_core_and_app_only(self) -> None:
+        cfg_text = (REPO_ROOT / ".periphery.yml").read_text(encoding="utf-8")
+        prefixes = cpb.extract_report_include_prefixes(cfg_text)
+        self.assertEqual(prefixes, ["Catbird/Features/", "Catbird/Core/", "Catbird/App/"])
+        self.assertNotIn("Catbird/AppIntents/", prefixes)
+        self.assertIn("retain_public: true", cfg_text)
+        self.assertIn("retain_swift_ui_previews: true", cfg_text)
+
     def test_cli_write_and_check_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = pathlib.Path(tmp)

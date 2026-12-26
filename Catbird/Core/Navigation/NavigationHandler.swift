@@ -395,69 +395,6 @@ struct NavigationHandler {
     }
   }
 
-  /// Returns the icon name for a navigation destination
-  public static func iconForDestination(_ destination: NavigationDestination) -> String {
-    switch destination {
-    case .profile:
-      return "person.circle"
-    case .post:
-      return "doc.text"
-    case .hashtag, .topic:
-      return "number"
-    case .timeline:
-      return "clock"
-    case .feed:
-      return "newspaper"
-    case .list:
-      return "list.bullet"
-    case .starterPack, .starterPackShort:
-      return "person.3.sequence"
-    case .postLikes:
-      return "heart"
-    case .postReposts:
-      return "arrow.2.squarepath"
-    case .postQuotes:
-      return "quote.bubble"
-    case .bookmarks:
-      return "bookmark"
-    case .activitySubscriptions:
-      return "bell.badge"
-    case .circlePost:
-      return "person.2.circle"
-    case .circlesFeed:
-      return "person.2.circle.fill"
-    case .circleDetail:
-      return "person.2.circle"
-    case .notificationActivity:
-      return "bell"
-    case .videoFeed, .videoFeedStartingAt, .videoFeedZoom:
-      return "play.rectangle"
-    case .settings:
-      return "gear"
-    case .conversation:
-      return "bubble.left.and.bubble.right"
-    case .mlsConversation:
-      return "lock.bubble"
-    #if os(iOS)
-    case .chatTab:
-      return "message"
-    #endif
-
-    case .createList:
-      return "plus.circle"
-    case .editList:
-      return "pencil.circle"
-    case .listManager:
-      return "list.bullet.rectangle"
-    case .listDiscovery:
-      return "magnifyingglass.circle"
-    case .listFeed:
-      return "text.badge.plus"
-    case .listMembers:
-      return "person.2.circle"
-    }
-  }
-
   /// Returns the associated NuxID for a navigation destination, if one exists
   public static func nuxIDForDestination(_ destination: NavigationDestination) -> NuxID? {
     switch destination {
