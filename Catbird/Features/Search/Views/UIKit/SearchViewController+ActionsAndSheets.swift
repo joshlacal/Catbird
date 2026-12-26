@@ -107,11 +107,11 @@
 
       if self.viewModel.isCommittedSearch && !currentQuery.isEmpty && (trimmed.isEmpty || trimmed == currentQuery) {
         self.setSearchFieldFocused(false)
-        self.deactivateSearchController(preservingQuery: currentQuery)
+        self.searchController.searchBar.resignFirstResponder()
         self.viewModel.setScope(newScope, client: client)
       } else if !trimmed.isEmpty {
         self.setSearchFieldFocused(false)
-        self.deactivateSearchController(preservingQuery: trimmed)
+        self.searchController.searchBar.resignFirstResponder()
         self.viewModel.selectedContentType = newScope
         self.viewModel.searchQuery = trimmed
         self.viewModel.commitSearch(client: client)
@@ -126,7 +126,7 @@
       let trimmed = self.trimmedSearchText
       guard !trimmed.isEmpty else { return }
       self.setSearchFieldFocused(false)
-      self.deactivateSearchController(preservingQuery: trimmed)
+      self.searchController.searchBar.resignFirstResponder()
       self.viewModel.searchQuery = trimmed
       if let client = self.appState.atProtoClient {
         self.viewModel.commitSearch(client: client)
@@ -207,7 +207,7 @@
       self.cancelPendingRefill()
       guard let client = self.appState.atProtoClient else { return }
       self.setSearchFieldFocused(false)
-      self.deactivateSearchController(preservingQuery: entry.query)
+      self.searchController.searchBar.resignFirstResponder()
       self.viewModel.applyRecentSearchEntry(
         entry,
         client: client,
@@ -221,7 +221,7 @@
     func applySavedSearch(_ savedSearch: SavedSearch) {
       guard let client = self.appState.atProtoClient else { return }
       self.setSearchFieldFocused(false)
-      self.deactivateSearchController(preservingQuery: savedSearch.query)
+      self.searchController.searchBar.resignFirstResponder()
       self.viewModel.loadAndApplySavedSearch(
         savedSearch,
         client: client,

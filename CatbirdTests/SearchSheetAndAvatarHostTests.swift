@@ -47,8 +47,8 @@
       )
     }
 
-    @Test("Search actions deactivate UISearchController while preserving committed query")
-    func searchActionsDeactivateSearchControllerAndPreserveQuery() async throws {
+    @Test("Search actions keep UISearchController active for scope bar and reset deactivates it")
+    func searchActionsPreserveActiveScopeBarAndResetDeactivatesController() async throws {
       let harness = try await self.makeSearchTabHarness(didSuffix: "searchdeactivate")
       defer { harness.tearDown() }
       let searchVC = harness.searchVC
@@ -57,27 +57,27 @@
       searchVC.setSearchBarText("catbird")
       searchVC.bridgeState.searchText = "catbird"
       searchVC.commitSearch()
-      #expect(!searchVC.searchController.isActive)
+      #expect(searchVC.searchController.isActive)
+      #expect(!searchVC.searchController.searchBar.isFirstResponder)
       #expect(searchVC.searchController.searchBar.text == "catbird")
       #expect(searchVC.viewModel.searchQuery == "catbird")
 
-      searchVC.searchController.isActive = true
       searchVC.handleScopeSelection(.latest)
-      #expect(!searchVC.searchController.isActive)
+      #expect(searchVC.searchController.isActive)
+      #expect(!searchVC.searchController.searchBar.isFirstResponder)
       #expect(searchVC.searchController.searchBar.text == "catbird")
 
-      searchVC.searchController.isActive = true
       searchVC.applyRecentSearch(RecentSearchEntry(query: "atproto", timestamp: Date()))
-      #expect(!searchVC.searchController.isActive)
+      #expect(searchVC.searchController.isActive)
+      #expect(!searchVC.searchController.searchBar.isFirstResponder)
       #expect(searchVC.searchController.searchBar.text == "atproto")
 
-      searchVC.searchController.isActive = true
       let saved = SavedSearch(name: "Saved", query: "bluesky", filters: SearchFilterState(), contentType: .top)
       searchVC.applySavedSearch(saved)
-      #expect(!searchVC.searchController.isActive)
+      #expect(searchVC.searchController.isActive)
+      #expect(!searchVC.searchController.searchBar.isFirstResponder)
       #expect(searchVC.searchController.searchBar.text == "bluesky")
 
-      searchVC.searchController.isActive = true
       searchVC.reset()
       #expect(!searchVC.searchController.isActive)
       #expect((searchVC.searchController.searchBar.text ?? "").isEmpty)
