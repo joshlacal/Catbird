@@ -615,7 +615,7 @@ final class AuthenticationManager: AuthProgressDelegate {
   private(set) var biometricType: LABiometryType = .none
   private(set) var lastBiometricError: LAError?
 
-  // OAuth configuration (centralized in CatbirdOAuthScopes; Nest adds the Spaces scopes at sign-in)
+  // OAuth configuration (centralized in CatbirdOAuthScopes; Spaces & Labyrinth scopes are requested progressively when opted in)
   internal let oauthConfig = CatbirdOAuthScopes.makeConfiguration()
 
   // MARK: - Progressive Gateway Permissions

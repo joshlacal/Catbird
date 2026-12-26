@@ -45,7 +45,7 @@ public enum CatbirdOAuthScopes: Sendable {
   public static let legacySignInScopes: [String] = [
     "atproto",
     "transition:generic",
-    "transition:chat.bsky",
+    "transition:chat.bsky"
   ]
 
   /// Granular sign-in scopes replacing `transition:generic` and `transition:chat.bsky`
@@ -88,7 +88,7 @@ public enum CatbirdOAuthScopes: Sendable {
     "rpc:*?aud=did:web:chat.catbird.blue%23atproto_mls",
     "rpc:*?aud=did:web:circles.catbird.blue%23atproto_circles",
     "rpc:*?aud=did:web:intel.catbird.blue%23catbird_intel",
-    "repo:blue.catbird.chat.declaration",
+    "repo:blue.catbird.chat.declaration"
   ]
 
   /// Canonical ATProto Spaces personal mailbox scope (`3a`), including
@@ -125,8 +125,10 @@ public enum CatbirdOAuthScopes: Sendable {
     defaults: UserDefaults = .standard,
     environment: [String: String] = ProcessInfo.processInfo.environment
   ) -> SignInProfile {
-    if let rawEnv = environment[granularScopesEnvironmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-       !rawEnv.isEmpty {
+    if let rawEnv = environment[granularScopesEnvironmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased(),
+      !rawEnv.isEmpty
+    {
       if rawEnv == "1" || rawEnv == "true" || rawEnv == "yes" {
         return .granular
       }
@@ -147,12 +149,13 @@ public enum CatbirdOAuthScopes: Sendable {
     for profile: SignInProfile = activeSignInProfile(),
     includeSpaces: Bool = false
   ) -> [String] {
-    let base: [String] = switch profile {
-    case .legacy:
-      legacySignInScopes
-    case .granular:
-      granularSignInScopes
-    }
+    let base: [String] =
+      switch profile {
+      case .legacy:
+        legacySignInScopes
+      case .granular:
+        granularSignInScopes
+      }
     guard includeSpaces else {
       return base
     }

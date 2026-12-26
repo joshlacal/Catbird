@@ -1665,8 +1665,7 @@ final class AppState {
   private(set) var circleSupportsImages = false
   var circlesEnabled: Bool { circleCapability == .supported }
   /// The account's sign-in never granted the Circle Spaces permission, so its PDS
-  /// could not be asked. A new sign-in requests it on servers with Spaces; an older
-  /// session, or one whose server refused it, grants it on request.
+  /// could not be asked. Sign-in does not request it; the user grants it on request.
   private(set) var circlePermissionNeeded = false
   /// Circles entry points show when Circles work, or when only the permission is missing,
   /// so the user can grant it where they look for Circles.
