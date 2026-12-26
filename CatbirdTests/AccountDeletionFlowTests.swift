@@ -1,12 +1,11 @@
 import CatbirdMLS
 import CatbirdMLSCore
 import Foundation
-import Petrel
 import SwiftData
 import Testing
 import os
 @testable import Catbird
-
+@testable import Petrel
 
 @Suite("Account deletion Catbird data erasure", .serialized)
 struct AccountDeletionCoordinatorTests {
@@ -842,5 +841,35 @@ struct AccountDeletionCoordinatorTests {
     ])
     let (_, postDeleteResp) = try await rawHTTP.data(for: postDeleteLogin)
     #expect((postDeleteResp as? HTTPURLResponse)?.statusCode == 401)
+  }
+
+  @Test("resolveAuthTokensForRevocation retrieves stored gateway session via KeychainStorage and deduplicates tokens")
+  @MainActor
+  func resolveAuthTokensForRevocationUsesKeychainStorageGatewaySession() async throws {
+    let namespace = "blue.catbird.test.account-deletion-tokens.\(UUID().uuidString)"
+    let did = "did:plc:gatewayrevocationtest01"
+    let gatewayToken = "gw-session-token-\(UUID().uuidString)"
+    let explicitToken = "explicit-token-\(UUID().uuidString)"
+
+    defer {
+      #expect(KeychainManager.nukeAllKeychainItems(forNamespace: namespace))
+    }
+
+    let storage = KeychainStorage(namespace: namespace)
+    try await storage.saveGatewaySession(gatewayToken, for: did)
+
+    let tokens = await AccountDeletionCoordinator.resolveAuthTokensForRevocation(
+      forDID: did,
+      explicitToken: explicitToken,
+      storageOverride: storage
+    )
+    #expect(tokens == [explicitToken, gatewayToken])
+
+    let deduplicated = await AccountDeletionCoordinator.resolveAuthTokensForRevocation(
+      forDID: did,
+      explicitToken: "  \(gatewayToken)  ",
+      storageOverride: storage
+    )
+    #expect(deduplicated == [gatewayToken])
   }
 }
