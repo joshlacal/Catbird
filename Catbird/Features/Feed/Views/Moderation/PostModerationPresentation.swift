@@ -16,12 +16,12 @@ struct ModerationCauseKey: Hashable, Sendable {
 
 extension ModerationCause {
   var key: ModerationCauseKey {
-    if let lc = labelCause {
+    if let labelCause {
       return ModerationCauseKey(
-        labelerDID: lc.label.src.didString(),
-        uri: lc.label.uri.uriString(),
-        value: lc.label.val,
-        target: lc.target
+        labelerDID: labelCause.label.src.didString(),
+        uri: labelCause.label.uri.uriString(),
+        value: labelCause.label.val,
+        target: labelCause.target
       )
     }
     return ModerationCauseKey(labelerDID: "", uri: "", value: type.rawValue, target: .content)
@@ -30,15 +30,15 @@ extension ModerationCause {
   /// The cause blocks reveal because adult content is off, not because the
   /// label itself forbids override (`!hide`).
   var isAdultContentDisabled: Bool {
-    guard let lc = labelCause else { return false }
-    return lc.noOverride && !lc.labelDef.flags.contains(.noOverride)
+    guard let labelCause else { return false }
+    return labelCause.noOverride && !labelCause.labelDef.flags.contains(.noOverride)
   }
 
   /// Who or what is responsible for the cause hiding content, for the copy a
   /// hidden row or a locked gate shows.
   var gateReason: ModerationGateReason {
     if isAdultContentDisabled { return .adultContentOff }
-    if let lc = labelCause, !lc.labelDef.configurable || lc.labelDef.flags.contains(.noOverride) {
+    if let labelCause, !labelCause.labelDef.configurable || labelCause.labelDef.flags.contains(.noOverride) {
       return .moderators
     }
     return .userSetting

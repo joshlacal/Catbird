@@ -143,7 +143,9 @@ struct ModerationImperativeLabelTests {
   @Test("A nil user DID counts as logged out; any other DID counts as signed in")
   func missingUserDIDIsLoggedOut() throws {
     let author = try ModerationFixtures.profile("alice", labels: [try ModerationFixtures.accountLabel("!no-unauthenticated", name: "alice")])
-    let prefs = ModerationPrefs(adultContentEnabled: false, labels: [:], labelers: [ModerationPrefsLabeler(did: try DID(didString: ModerationFixtures.labelerDID))])
+    let prefs = ModerationPrefs(
+      adultContentEnabled: false, labels: [:],
+      labelers: [ModerationPrefsLabeler(did: try DID(didString: ModerationFixtures.labelerDID))])
     let loggedOut = ModerationOptions(userDid: nil, prefs: prefs)
     #expect(loggedOut.userDid == nil)
     #expect(Moderation.moderateProfile(author, options: loggedOut).ui(.profileList).filter)

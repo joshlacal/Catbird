@@ -53,7 +53,8 @@ extension ModerationPolicy {
     let opts = options()
     var decision = ModerationDecision(did: nil)
     for label in subject.moderationLabels ?? [] {
-      let target: LabelTarget = label.uri.uriString().hasSuffix("/app.bsky.actor.profile/self")
+      let target: LabelTarget =
+        label.uri.uriString().hasSuffix("/app.bsky.actor.profile/self")
         ? .profile
         : .account
       decision.addLabel(target, label, options: opts)

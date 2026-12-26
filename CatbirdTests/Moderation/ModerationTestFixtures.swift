@@ -146,12 +146,20 @@ enum ModerationFixtures {
 
   // MARK: Options
 
+  private static func parsedDID(_ string: String) -> DID {
+    do {
+      return try DID(didString: string)
+    } catch {
+      preconditionFailure("Invalid fixture DID: \(string) (\(error))")
+    }
+  }
+
   /// Options the way `ModerationBehaviorSuiteRunner.moderationOpts` builds them.
   static func options(
     authed: Bool = true,
     adult: Bool = false,
     settings: [String: LabelPreference] = [:],
-    labelers: [ModerationPrefsLabeler] = [ModerationPrefsLabeler(did: try! DID(didString: labelerDID))],
+    labelers: [ModerationPrefsLabeler] = [ModerationPrefsLabeler(did: parsedDID(labelerDID))],
     definitions: [DID: [InterpretedLabelValueDefinition]] = [:],
     now: Date = Date()
   ) -> ModerationOptions {
@@ -178,7 +186,7 @@ enum ModerationFixtures {
 
   /// Options for a labeler that defines `custom` and has the user set to `hide`.
   static func customOptions(blurs: String, severity: String) -> ModerationOptions {
-    let labelerDID = try! DID(didString: customLabelerDID)
+    let labelerDID = parsedDID(customLabelerDID)
     return ModerationOptions(
       userDid: try? DID(didString: "did:web:alice.test"),
       prefs: ModerationPrefs(

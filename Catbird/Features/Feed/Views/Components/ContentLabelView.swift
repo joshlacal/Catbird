@@ -113,7 +113,7 @@ struct ModerationCauseDetailsView: View {
             List(causes, id: \.key) { cause in
                 VStack(alignment: .leading, spacing: 8) {
                     Text(ModerationPresentation.title(for: cause)).appFont(AppTextRole.headline)
-                    let description = ModerationPresentation.description(for: cause)
+          let description = ModerationPresentation.description(for: cause)
                     if !description.isEmpty {
                         Text(description).appFont(AppTextRole.body)
                     }
@@ -139,34 +139,34 @@ struct ModerationCauseDetailsView: View {
         }
     }
 
-    private func attribution(for cause: ModerationCause) -> String {
-        switch cause.source {
-        case .user:
-            return String(
-                localized: "Self-applied by the author",
-                comment: "Label attribution when the post's author applied the content label themselves"
-            )
-        case .labeler(let did):
-            let didString = did.didString()
-            if let creator = services[didString]?.creator {
-                let name = creator.displayName.flatMap { $0.isEmpty ? nil : $0 }
-                let issuer = name.map { "\($0) (@\(creator.handle))" } ?? "@\(creator.handle)"
-                return String(
-                    localized: "Issued by \(issuer)",
-                    comment: "Label attribution naming the moderation service — variable is the labeler name or handle"
-                )
-            }
-            return String(
-                localized: "Issued by \(didString)",
-                comment: "Label attribution naming the moderation service — variable is the labeler name or DID"
-            )
-        case .list(let list):
-            return String(
-                localized: "From list \(list.name)",
-                comment: "Label attribution naming the moderation list — variable is the list name"
-            )
-        }
+  private func attribution(for cause: ModerationCause) -> String {
+    switch cause.source {
+    case .user:
+      return String(
+        localized: "Self-applied by the author",
+        comment: "Label attribution when the post's author applied the content label themselves"
+      )
+    case .labeler(let did):
+      let didString = did.didString()
+      if let creator = services[didString]?.creator {
+        let name = creator.displayName.flatMap { $0.isEmpty ? nil : $0 }
+        let issuer = name.map { "\($0) (@\(creator.handle))" } ?? "@\(creator.handle)"
+        return String(
+          localized: "Issued by \(issuer)",
+          comment: "Label attribution naming the moderation service — variable is the labeler name or handle"
+        )
+      }
+      return String(
+        localized: "Issued by \(didString)",
+        comment: "Label attribution naming the moderation service — variable is the labeler name or DID"
+      )
+    case .list(let list):
+      return String(
+        localized: "From list \(list.name)",
+        comment: "Label attribution naming the moderation list — variable is the list name"
+      )
     }
+  }
 
     @MainActor
     private func loadIssuerNames() async {

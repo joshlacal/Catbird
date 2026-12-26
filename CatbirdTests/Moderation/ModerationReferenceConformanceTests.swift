@@ -82,10 +82,15 @@ private enum Conformance {
 
 private extension ModerationCause {
   var contextKey: GoldenCauseKey {
-    guard let lc = labelCause else {
+    guard let labelCause else {
       return GoldenCauseKey(val: type.rawValue, src: "", target: "", priority: priority)
     }
-    return GoldenCauseKey(val: lc.label.val, src: lc.label.src.didString(), target: lc.target.rawValue, priority: priority)
+    return GoldenCauseKey(
+      val: labelCause.label.val,
+      src: labelCause.label.src.didString(),
+      target: labelCause.target.rawValue,
+      priority: priority
+    )
   }
 }
 
@@ -106,18 +111,18 @@ private struct CauseSummary: Equatable, CustomStringConvertible {
   }
 
   init(_ cause: ModerationCause) {
-    let lc = cause.labelCause
-    val = lc?.label.val ?? ""
-    src = lc?.label.src.didString() ?? ""
-    target = lc?.target.rawValue ?? ""
-    setting = lc?.setting.rawValue ?? ""
+    let labelCause = cause.labelCause
+    val = labelCause?.label.val ?? ""
+    src = labelCause?.label.src.didString() ?? ""
+    target = labelCause?.target.rawValue ?? ""
+    setting = labelCause?.setting.rawValue ?? ""
     priority = cause.priority
     switch cause.source {
     case .user: source = "user"
     case .labeler: source = "labeler"
     case .list: source = "list"
     }
-    noOverride = lc?.noOverride ?? false
+    noOverride = labelCause?.noOverride ?? false
     downgraded = cause.downgraded
   }
 
@@ -180,9 +185,10 @@ private func expectDefinition(
   #expect(actual.blurs == golden.blurs, "\(name): blurs", sourceLocation: sourceLocation)
   #expect(actual.severity == golden.severity, "\(name): severity", sourceLocation: sourceLocation)
   #expect(actual.definedBy?.didString() == golden.definedBy, "\(name): definedBy", sourceLocation: sourceLocation)
-  #expect(
-    actual.locales.map { GoldenLocale(lang: $0.lang.languageTag, name: $0.name, description: $0.description) } == golden.locales,
-    "\(name): locales", sourceLocation: sourceLocation)
+  let actualLocales = actual.locales.map {
+    GoldenLocale(lang: $0.lang.languageTag, name: $0.name, description: $0.description)
+  }
+  #expect(actualLocales == golden.locales, "\(name): locales", sourceLocation: sourceLocation)
 
   for target in LabelTarget.allCases {
     let wanted = golden.behaviors[target.rawValue] ?? [:]

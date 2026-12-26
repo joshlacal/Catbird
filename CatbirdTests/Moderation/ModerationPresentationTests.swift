@@ -100,11 +100,12 @@ struct ModerationPresentationTests {
       adult: adult, settings: settings,
       labelers: [
         ModerationPrefsLabeler(did: try DID(didString: ModerationFixtures.labelerDID)),
-        ModerationPrefsLabeler(did: srcDID, labels: ["spoiler": .warn]),
+        ModerationPrefsLabeler(did: srcDID, labels: ["spoiler": .warn])
       ],
       definitions: [srcDID: [spoiler]])
     let list = try labels.map { try ModerationFixtures.postLabel($0.0, name: "alice", src: $0.1) }
-    return Moderation.moderatePost(try ModerationFixtures.post(author: try ModerationFixtures.profile("alice"), labels: list), options: options)
+    let post = try ModerationFixtures.post(author: try ModerationFixtures.profile("alice"), labels: list)
+    return Moderation.moderatePost(post, options: options)
   }
 
   @Test("The title names the highest-priority blur cause")
@@ -136,9 +137,9 @@ struct ModerationPresentationTests {
       labelers: [ModerationPrefsLabeler(did: srcDID, labels: ["heads-up": .warn])], definitions: [srcDID: [alertOnly]])
     let label = try ModerationFixtures.postLabel("heads-up", name: "alice", src: src)
     let post = try ModerationFixtures.post(author: try ModerationFixtures.profile("alice"), labels: [label])
-    let ui = Moderation.moderatePost(post, options: options).ui(.contentView)
-    #expect(ui.alert && !ui.blur)
-    #expect(ModerationPresentation.title(for: ui) == "heads-up")
+    let viewUI = Moderation.moderatePost(post, options: options).ui(.contentView)
+    #expect(viewUI.alert && !viewUI.blur)
+    #expect(ModerationPresentation.title(for: viewUI) == "heads-up")
   }
 
   @Test("With nothing to name, the title is a generic content warning")

@@ -209,7 +209,7 @@ struct ChatProfileRowView: View {
 
     
     private func extractLabels(from profile: any ProfileDisplayable) -> [ComAtprotoLabelDefs.Label]? {
-        (profile as? any ModerationSubjectProfile)?.labels
+    (profile as? any ModerationSubjectProfile)?.labels
     }
 }
 

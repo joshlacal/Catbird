@@ -71,11 +71,11 @@ struct ModerationPrefsGoldenTests {
 
     #expect(prefs.adultContentEnabled == expected.adultContentEnabled, "\(id): adultContentEnabled")
     #expect(prefs.labels == expectedGlobal(expected.labels), "\(id): global labels")
-    #expect(
-      prefs.labelers == expected.labelers.compactMap { labeler in
-        (try? DID(didString: labeler.did)).map { ModerationPrefsLabeler(did: $0, labels: expectedScoped(labeler.labels)) }
-      },
-      "\(id): labelers")
+    let expectedLabelers = expected.labelers.compactMap { labeler -> ModerationPrefsLabeler? in
+      guard let did = try? DID(didString: labeler.did) else { return nil }
+      return ModerationPrefsLabeler(did: did, labels: expectedScoped(labeler.labels))
+    }
+    #expect(prefs.labelers == expectedLabelers, "\(id): labelers")
   }
 
   @Test("Only the private-key family differs from the SDK, and only where the fallback applies")

@@ -126,7 +126,14 @@ enum ModerationPresentation {
     strings(for: definition, preferredLanguages: preferredLanguages).name
   }
 
-  static func description(for definition: InterpretedLabelValueDefinition, preferredLanguages: [String]? = nil) -> String {
+  static func builtinDefinition(for identifier: String) -> InterpretedLabelValueDefinition? {
+    KnownLabels.definitions[identifier]
+  }
+
+  static func description(
+    for definition: InterpretedLabelValueDefinition,
+    preferredLanguages: [String]? = nil
+  ) -> String {
     strings(for: definition, preferredLanguages: preferredLanguages).description
   }
 

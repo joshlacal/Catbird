@@ -93,18 +93,18 @@ struct ModerationPolicyTests {
   // MARK: Definitions
 
   @Test("Only subscribed labelers' definitions are kept, and rejected definitions are dropped")
-  func definitionsFiltered() {
+  func definitionsFiltered() throws {
     let result = policy(
       labelers: [labelerA],
       definitions: [
         labelerA: [definition("spoiler"), definition("porn"), definition("!hide")],
         labelerB: [definition("other")],
         bluesky: [definition("bsky-custom")],
-        "did:plc:nobody": [definition("ghost")],
+        "did:plc:nobody": [definition("ghost")]
       ])
     #expect(Set(result.labelDefinitions.keys.map { $0.didString() }) == [labelerA, bluesky])
-    let didA = try! DID(didString: labelerA)
-    let didBluesky = try! DID(didString: bluesky)
+    let didA = try DID(didString: labelerA)
+    let didBluesky = try DID(didString: bluesky)
     #expect(result.labelDefinitions[didA]?.map(\.identifier) == ["spoiler"])
     #expect(result.labelDefinitions[didA]?.first?.definedBy == didA)
     #expect(result.labelDefinitions[didBluesky]?.map(\.identifier) == ["bsky-custom"])

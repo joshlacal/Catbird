@@ -191,9 +191,10 @@ enum LabelerLabelSettings {
     preferredLanguages: [String]? = nil
   ) -> [LabelerLabelRow] {
     let parsedLabelerDID = try? DID(didString: labelerDID)
-    let custom = parsedLabelerDID.map { did in
-      definitions.map { Moderation.interpretLabelValueDefinition($0, definedBy: did) }
-    } ?? []
+    let custom =
+      parsedLabelerDID.map { did in
+        definitions.map { Moderation.interpretLabelValueDefinition($0, definedBy: did) }
+      } ?? []
     let labelerPrefs = prefs.labelers.first { $0.did.didString() == labelerDID }
     var seen: Set<String> = []
     var rows: [LabelerLabelRow] = []
@@ -219,7 +220,9 @@ enum LabelerLabelSettings {
   /// `lookupLabelValueDefinition` in social-app: the service's own definition,
   /// else the builtin. Catbird refuses service definitions for builtin and `!`
   /// identifiers, and shows the deprecated `gore` as `graphic-media`.
-  private static func definition(for value: String, custom: [InterpretedLabelValueDefinition]) -> InterpretedLabelValueDefinition? {
+  private static func definition(
+    for value: String, custom: [InterpretedLabelValueDefinition]
+  ) -> InterpretedLabelValueDefinition? {
     if !value.hasPrefix("!"), KnownLabels.definitions[value] == nil,
       let own = custom.first(where: { $0.identifier == value })
     {

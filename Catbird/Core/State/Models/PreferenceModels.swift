@@ -40,42 +40,6 @@ struct MutedWord: Codable, Hashable, Identifiable {
   let targets: [String]  // "content", "tag"
   let actorTarget: String?
   let expiresAt: Date?
-
-  private static let hashCharacterSet = CharacterSet(charactersIn: "#")
-
-  /// Converts this local preference into a Petrel `AppBskyActorDefs.MutedWord`
-  /// for evaluation by `Petrel.Moderation`, dropping empty values or targetless rules.
-  func toPetrelMutedWord() -> AppBskyActorDefs.MutedWord? {
-    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return nil }
-
-    let mappedTargets = targets.compactMap { target -> AppBskyActorDefs.MutedWordTarget? in
-      switch target {
-      case "content": .content
-      case "tag": .tag
-      default: nil
-      }
-    }
-    guard !mappedTargets.isEmpty else { return nil }
-
-    let targetsContent = mappedTargets.contains { $0.rawValue == "content" }
-    let normalizedValue = targetsContent ? trimmed : trimmed.trimmingCharacters(in: Self.hashCharacterSet)
-    guard !normalizedValue.isEmpty else { return nil }
-
-    return AppBskyActorDefs.MutedWord(
-      id: id,
-      value: normalizedValue,
-      targets: mappedTargets,
-      actorTarget: actorTarget,
-      expiresAt: expiresAt.map { ATProtocolDate(date: $0) }
-    )
-  }
-}
-
-extension Collection where Element == MutedWord {
-  func toPetrelMutedWords() -> [AppBskyActorDefs.MutedWord] {
-    compactMap { $0.toPetrelMutedWord() }
-  }
 }
 
 /// Represents a labeler preference

@@ -8,10 +8,10 @@ import Petrel
 struct FeedTunerSettings {
   var mutedWords: [MutedWord] = [] {
     didSet {
-      petrelMutedWords = mutedWords.toPetrelMutedWords()
+      compiledMutedWords = MutedWordMatcher.Compiled(words: mutedWords)
     }
   }
-  private(set) var petrelMutedWords: [AppBskyActorDefs.MutedWord]
+  private(set) var compiledMutedWords: MutedWordMatcher.Compiled
 
   // Server-synced FeedViewPref settings
   let hideReplies: Bool
@@ -76,7 +76,7 @@ struct FeedTunerSettings {
     moderationPolicy: ModerationPolicy = .failClosed
   ) {
     self.mutedWords = mutedWords
-    self.petrelMutedWords = mutedWords.toPetrelMutedWords()
+    self.compiledMutedWords = MutedWordMatcher.Compiled(words: mutedWords)
     self.hideReplies = hideReplies
     self.hideRepliesByUnfollowed = hideRepliesByUnfollowed
     self.hideRepliesByLikeCount = hideRepliesByLikeCount
@@ -115,37 +115,6 @@ struct FeedTunerSettings {
     hiddenPosts: [],
     currentUserDid: nil
   )
-
-  /// Returns true when `post` (including its text, tags, alt text, link card, and quoted post)
-  /// matches any active muted word in `petrelMutedWords`.
-  func matchesMutedWords(post: AppBskyFeedDefs.PostView, now: Date = Date()) -> Bool {
-    guard !petrelMutedWords.isEmpty else { return false }
-    let userDid = currentUserDid.flatMap { $0.isEmpty ? nil : (try? DID(didString: $0)) }
-    let options = ModerationOptions(
-      userDid: userDid,
-      prefs: ModerationPrefs(
-        adultContentEnabled: true,
-        labels: [:],
-        labelers: [],
-        mutedWords: petrelMutedWords,
-        hiddenPosts: []
-      ),
-      now: now
-    )
-    return Moderation.moderatePost(post, options: options, now: now).causes.contains { $0.type == .muteWord }
-  }
-
-  /// Returns true when the feed post or its hydrated reply parent matches any active muted word.
-  func matchesMutedWords(feedPost: AppBskyFeedDefs.FeedViewPost, now: Date = Date()) -> Bool {
-    guard !petrelMutedWords.isEmpty else { return false }
-    if matchesMutedWords(post: feedPost.post, now: now) { return true }
-    if case .appBskyFeedDefsPostView(let parent) = feedPost.reply?.parent,
-      matchesMutedWords(post: parent, now: now)
-    {
-      return true
-    }
-    return false
-  }
 }
 
 // MARK: - Feed Slice Data Structures
@@ -401,7 +370,7 @@ actor FeedTuner {
     }
 
     // If no quick filters or muted words are active, return original slice
-    if !settings.hideLinks && !settings.onlyTextPosts && !settings.onlyMediaPosts && settings.petrelMutedWords.isEmpty {
+    if !settings.hideLinks && !settings.onlyTextPosts && !settings.onlyMediaPosts && settings.compiledMutedWords.isEmpty {
       return slice
     }
 
@@ -409,7 +378,7 @@ actor FeedTuner {
     filteredItems.reserveCapacity(slice.items.count)
 
     for item in slice.items {
-      if settings.matchesMutedWords(post: item.post) { continue }
+      if settings.compiledMutedWords.matches(post: item.post) { continue }
       var shouldInclude = true
 
       if settings.hideLinks {

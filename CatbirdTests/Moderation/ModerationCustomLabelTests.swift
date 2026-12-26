@@ -160,8 +160,8 @@ struct ModerationCustomLabelTests {
     let labelers = [ModerationPrefsLabeler(did: srcDID, labels: ["custom": .warn])]
 
     // Adult content on: the user's "warn" applies and can be revealed.
-    let on = ModerationFixtures.options(adult: true, labelers: labelers, definitions: [srcDID: [definition]])
-    let warned = Moderation.moderatePost(post, options: on)
+    let adultOn = ModerationFixtures.options(adult: true, labelers: labelers, definitions: [srcDID: [definition]])
+    let warned = Moderation.moderatePost(post, options: adultOn)
     expectModeration(warned, [.contentList: blur, .contentView: blur], "adultOnly with adult on")
 
     // Adult content off: forced hide, and the blur has no reveal.
@@ -222,7 +222,9 @@ struct ModerationCustomLabelTests {
     }
     let options = ModerationFixtures.options(
       adult: true,
-      labelers: [ModerationPrefsLabeler(did: srcDID, labels: ["BadLabel": .hide, "bad/label": .hide, "good-label": .hide])],
+      labelers: [
+        ModerationPrefsLabeler(did: srcDID, labels: ["BadLabel": .hide, "bad/label": .hide, "good-label": .hide])
+      ],
       definitions: [srcDID: [forged("BadLabel"), forged("bad/label"), forged("good-label")]])
 
     let invalid = try ["BadLabel", "bad/label"].map { try ModerationFixtures.postLabel($0, name: "bob", src: src) }
@@ -245,7 +247,8 @@ struct ModerationCustomLabelTests {
   func adultOnlyDefinitionWithoutBlur(_ scenario: AdultOnlyScenario) throws {
     let src = ModerationFixtures.customLabelerDID
     let srcDID = try DID(didString: src)
-    let definition = ModerationFixtures.customDefinition(blurs: scenario.blurs, severity: scenario.severity, adultOnly: true)
+    let definition = ModerationFixtures.customDefinition(
+      blurs: scenario.blurs, severity: scenario.severity, adultOnly: true)
     #expect(definition.flags.contains(.adult))
     let labelers = [ModerationPrefsLabeler(did: srcDID, labels: ["custom": .warn])]
     let label = try ModerationFixtures.postLabel("custom", name: "bob", src: src)
@@ -258,7 +261,7 @@ struct ModerationCustomLabelTests {
     expectModeration(hidden, scenario.adultOff, "adult-only, adult content off, \(scenario.testDescription)")
 
     // With adult content on the user's warn applies and nothing is filtered.
-    let on = ModerationFixtures.options(adult: true, labelers: labelers, definitions: [srcDID: [definition]])
-    #expect(!Moderation.moderatePost(post, options: on).ui(.contentList).filter)
+    let adultOn = ModerationFixtures.options(adult: true, labelers: labelers, definitions: [srcDID: [definition]])
+    #expect(!Moderation.moderatePost(post, options: adultOn).ui(.contentList).filter)
   }
 }

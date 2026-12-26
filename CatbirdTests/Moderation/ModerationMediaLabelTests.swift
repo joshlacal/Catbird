@@ -136,7 +136,7 @@ struct ModerationMediaLabelTests {
   }
 
   @Test("A self-applied porn label on a profile follows the global preference (moderation.test.ts)", arguments: [
-    LabelPreference.hide, .warn, .ignore,
+      LabelPreference.hide, .warn, .ignore
   ])
   func selfLabelOnProfile(_ preference: LabelPreference) throws {
     // No labelers at all: the author's own label is trusted without a subscription.
@@ -186,7 +186,8 @@ struct ModerationMediaLabelTests {
     let author = try ModerationFixtures.profile("alice")
     for value in adultLabelValues {
       let label = try ModerationFixtures.postLabel(value, name: "alice", src: ModerationPrefs.blueskyModerationDID)
-      let decision = Moderation.moderatePost(try ModerationFixtures.post(author: author, labels: [label]), options: options)
+      let post = try ModerationFixtures.post(author: author, labels: [label])
+      let decision = Moderation.moderatePost(post, options: options)
       expectModeration(decision, [.contentList: filter, .contentMedia: [.blur, .noOverride]], "\(value) with adult off")
     }
   }

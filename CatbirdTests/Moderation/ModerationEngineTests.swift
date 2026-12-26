@@ -64,7 +64,8 @@ struct ModerationEngineTests {
     let src = ModerationFixtures.customLabelerDID
     let srcDID = try DID(didString: src)
     let definition = ModerationFixtures.customDefinition(blurs: "content", severity: "alert")
-    let options = ModerationFixtures.options(labelers: [ModerationPrefsLabeler(did: srcDID)], definitions: [srcDID: [definition]])
+    let options = ModerationFixtures.options(
+      labelers: [ModerationPrefsLabeler(did: srcDID)], definitions: [srcDID: [definition]])
     let selfApplied = try ModerationFixtures.postLabel("custom", name: author, src: "did:web:alice.test")
     #expect(try causes([selfApplied], options: options).isEmpty)
   }
@@ -137,7 +138,9 @@ struct ModerationEngineTests {
 
     let decision = Moderation.moderateProfile(
       try ModerationFixtures.profile("bob", labels: [account, profileRecord]), options: loggedOut)
-    #expect(decision.causes.filter { $0.labelCause?.target == .account }.count == 2, "both URIs are labels on the account")
+    #expect(
+      decision.causes.filter { $0.labelCause?.target == .account }.count == 2,
+      "both URIs are labels on the account")
     #expect(decision.causes.filter { $0.labelCause?.target == .profile }.count == 1)
 
     // Control: the account label repeated verbatim still collapses.
@@ -151,7 +154,7 @@ struct ModerationEngineTests {
     let other = "did:plc:other-labeler"
     let options = ModerationFixtures.options(labelers: [
       ModerationPrefsLabeler(did: try DID(didString: ModerationFixtures.labelerDID)),
-      ModerationPrefsLabeler(did: try DID(didString: other)),
+      ModerationPrefsLabeler(did: try DID(didString: other))
     ])
     let labels = [
       try ModerationFixtures.postLabel("!warn", name: author),
@@ -164,7 +167,7 @@ struct ModerationEngineTests {
   // MARK: Definition hardening
 
   @Test("A labeler can never define a builtin, an alias, or a system label", arguments: [
-    "porn", "sexual", "nudity", "graphic-media", "gore", "!hide", "!warn", "!no-unauthenticated", "!anything",
+      "porn", "sexual", "nudity", "graphic-media", "gore", "!hide", "!warn", "!no-unauthenticated", "!anything"
   ])
   func reservedIdentifiersRejected(identifier: String) throws {
     let definition = ComAtprotoLabelDefs.LabelValueDefinition(
@@ -176,7 +179,7 @@ struct ModerationEngineTests {
   @Test("Identifiers must match ^[a-z-]+$ and fit the lexicon length", arguments: [
     ("", false), ("custom", true), ("x-custom", true), ("-", true), ("Custom", false), ("custom1", false),
     ("custom_value", false), ("custom value", false), ("café", false), (String(repeating: "a", count: 100), true),
-    (String(repeating: "a", count: 101), false),
+      (String(repeating: "a", count: 101), false)
   ])
   func identifierSyntax(identifier: String, valid: Bool) throws {
     let definition = ComAtprotoLabelDefs.LabelValueDefinition(
@@ -207,7 +210,8 @@ struct ModerationEngineTests {
       identifier: "porn", severity: "none", blurs: "none", defaultSetting: .ignore, adultOnly: false,
       locales: [], definedBy: srcDID, configurable: true, flags: [], behaviors: .init())
     let options = ModerationFixtures.options(
-      adult: true, settings: ["porn": .hide], labelers: [ModerationPrefsLabeler(did: srcDID)], definitions: [srcDID: [forged]])
+      adult: true, settings: ["porn": .hide],
+      labelers: [ModerationPrefsLabeler(did: srcDID)], definitions: [srcDID: [forged]])
     let label = try ModerationFixtures.postLabel("porn", name: author, src: src)
     let found = try causes([label], options: options)
     let cause = try #require(found.first?.labelCause)
@@ -267,7 +271,7 @@ struct ModerationEngineTests {
       settings: ["porn": .warn],
       labelers: [
         ModerationPrefsLabeler(did: try DID(didString: ModerationFixtures.labelerDID)),
-        ModerationPrefsLabeler(did: srcDID, labels: ["view": .warn, "media": .warn, "alert": .warn]),
+        ModerationPrefsLabeler(did: srcDID, labels: ["view": .warn, "media": .warn, "alert": .warn])
       ],
       definitions: [srcDID: [alertContent, mediaOnly, alertOnly]])
 
@@ -298,19 +302,22 @@ struct ModerationEngineTests {
       adult: true, settings: ["nudity": .hide, "porn": .warn],
       labelers: [
         ModerationPrefsLabeler(did: try DID(didString: ModerationFixtures.labelerDID)),
-        ModerationPrefsLabeler(did: try DID(didString: other)),
+        ModerationPrefsLabeler(did: try DID(didString: other))
       ])
     let labels = [
       try ModerationFixtures.postLabel("porn", name: author),  // warn: priority 7
       try ModerationFixtures.postLabel("nudity", name: author),  // hide: priority 2
       try ModerationFixtures.postLabel("nudity", name: author, src: other),  // hide: priority 2, later
-      try ModerationFixtures.postLabel("!hide", name: author),  // priority 1
+      try ModerationFixtures.postLabel("!hide", name: author)  // priority 1
     ]
     let post = try ModerationFixtures.post(author: try ModerationFixtures.profile(author), labels: labels)
-    let ui = Moderation.moderatePost(post, options: options).ui(.contentMedia)
-    #expect(ui.blurs.map(\.priority) == [2, 2, 7])
-    #expect(ui.blurs.compactMap { $0.labelCause?.label.val } == ["nudity", "nudity", "porn"])
-    #expect(ui.blurs.compactMap { $0.labelCause?.label.src.didString() } == [ModerationFixtures.labelerDID, other, ModerationFixtures.labelerDID])
+    let mediaUI = Moderation.moderatePost(post, options: options).ui(.contentMedia)
+    #expect(mediaUI.blurs.map(\.priority) == [2, 2, 7])
+    #expect(mediaUI.blurs.compactMap { $0.labelCause?.label.val } == ["nudity", "nudity", "porn"])
+    #expect(
+      mediaUI.blurs.compactMap { $0.labelCause?.label.src.didString() } == [
+        ModerationFixtures.labelerDID, other, ModerationFixtures.labelerDID
+      ])
     let list = Moderation.moderatePost(post, options: options).ui(.contentList)
     #expect(list.filters.map(\.priority) == [1, 2, 2])
   }

@@ -64,13 +64,15 @@ struct LabelerLabelSettingsTests {
     #expect(row.control == .selectable(.hide, canWarn: true, source: .service))
 
     let serviceDID = try DID(didString: service)
-    let interpreted = InterpretedLabelValueDefinition.interpretAllValidated([definition("nsfw", blurs: "none", severity: "alert")], definedBy: serviceDID)
+    let interpreted = InterpretedLabelValueDefinition.interpretAllValidated(
+      [definition("nsfw", blurs: "none", severity: "alert")], definedBy: serviceDID)
     let label = ComAtprotoLabelDefs.Label(
       src: serviceDID, uri: URI(uriString: "at://did:plc:author/app.bsky.feed.post/1"),
       val: "nsfw", cts: ATProtocolDate(date: Date()))
     var decision = ModerationDecision(did: try DID(didString: "did:plc:author"))
-    decision.addLabel(label, target: .content, options: ModerationOptions(
-      userDid: try DID(didString: "did:plc:viewer"), prefs: prefs, labelDefs: [serviceDID: interpreted]))
+    let options = ModerationOptions(
+      userDid: try DID(didString: "did:plc:viewer"), prefs: prefs, labelDefs: [serviceDID: interpreted])
+    decision.addLabel(.content, label, options: options)
     #expect(decision.ui(.contentList).filter)
   }
 
@@ -147,7 +149,8 @@ struct LabelerLabelSettingsTests {
       src: try DID(didString: service), uri: URI(uriString: "at://did:plc:author/app.bsky.feed.post/1"),
       val: "nudity", cts: ATProtocolDate(date: Date()))
     var decision = ModerationDecision(did: try DID(didString: "did:plc:author"))
-    decision.addLabel(label, target: .content, options: ModerationOptions(userDid: try DID(didString: "did:plc:viewer"), prefs: prefs(stored)))
+    let options = ModerationOptions(userDid: try DID(didString: "did:plc:viewer"), prefs: prefs(stored))
+    decision.addLabel(.content, label, options: options)
     #expect(decision.ui(.contentList).filter)
   }
 

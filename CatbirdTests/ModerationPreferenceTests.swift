@@ -551,52 +551,25 @@ struct ModerationPreferenceTests {
     }
 
     @Test("Muted words honor targets, expiry, following exclusions, and alt text")
-    func completeMutedWordRules() throws {
+    func completeMutedWordRules() {
         let now = Date(timeIntervalSince1970: 100)
         func word(_ value: String = "cafe", targets: [String] = ["content"],
-                  actor: String? = nil, expiry: Date? = nil) -> AppBskyActorDefs.MutedWord {
-            AppBskyActorDefs.MutedWord(
-                id: "word",
-                value: value,
-                targets: targets.map { AppBskyActorDefs.MutedWordTarget(rawValue: $0) },
-                actorTarget: actor,
-                expiresAt: expiry.map { ATProtocolDate(date: $0) }
-            )
+                  actor: String? = nil, expiry: Date? = nil) -> MutedWord {
+            .init(id: "word", value: value, targets: targets, actorTarget: actor, expiresAt: expiry)
         }
-        let followedAuthor = try AppBskyActorDefs.ProfileViewBasic(
-            did: DID(didString: "did:plc:followed"),
-            handle: Handle(handleString: "followed.bsky.social"),
-            viewer: AppBskyActorDefs.ViewerState(
-                following: ATProtocolURI(uriString: "at://did:plc:me/app.bsky.graph.follow/1")
-            )
-        )
-        let unfollowedAuthor = try AppBskyActorDefs.ProfileViewBasic(
-            did: DID(didString: "did:plc:stranger"),
-            handle: Handle(handleString: "stranger.bsky.social"),
-            viewer: AppBskyActorDefs.ViewerState()
-        )
-        func matches(_ rule: AppBskyActorDefs.MutedWord, text: String = "", tags: [String] = [],
+        func matches(_ rule: MutedWord, text: String = "", tags: [String] = [],
                      alt: String = "", followed: Bool = false) -> Bool {
-            let actor: any ModerationSubjectProfile = followed ? followedAuthor : unfollowedAuthor
-            if !Moderation.matchMuteWords(
-                mutedWords: [rule], text: text, outlineTags: tags, actor: actor, now: now
-            ).isEmpty {
-                return true
-            }
-            if !alt.isEmpty, !Moderation.matchMuteWords(
-                mutedWords: [rule], text: alt, actor: actor, now: now
-            ).isEmpty {
-                return true
-            }
-            return false
+            MutedWordMatcher.matches(text: text, tags: tags, altText: alt,
+                                     authorIsFollowed: followed, words: [rule], now: now)
         }
-        #expect(matches(word(), text: "A CAFE"))
+        #expect(matches(word(), text: "A CAFÉ"))
         #expect(matches(word(), alt: "A cafe table"))
         #expect(!matches(word(targets: ["tag"]), text: "cafe", alt: "cafe"))
-        #expect(matches(word("cafe", targets: ["tag"]), tags: ["CAFE"]))
+        #expect(matches(word("#cafe", targets: ["tag"]), tags: ["CAFÉ"]))
         #expect(!matches(word("cafe", targets: ["tag"]), tags: ["cafeteria"]))
         #expect(!matches(word(actor: "exclude-following"), text: "cafe", followed: true))
         #expect(matches(word(actor: "exclude-following"), text: "cafe", followed: false))
+        #expect(!matches(word(expiry: now), text: "cafe"))
         #expect(!matches(word(expiry: now.addingTimeInterval(-1)), text: "cafe"))
         #expect(matches(word(expiry: now.addingTimeInterval(1)), text: "cafe"))
         #expect(!matches(word("  "), text: "anything"))

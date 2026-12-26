@@ -57,10 +57,10 @@ struct ModerationPreferencesTests {
   // MARK: Defaults
 
   @Test("Empty preferences seed the builtin defaults and the Bluesky labeler")
-  func defaults() {
+  func defaults() throws {
     let result = prefs()
     #expect(result.labels == ["porn": .hide, "sexual": .warn, "nudity": .ignore, "graphic-media": .warn])
-    #expect(result.labelers == [ModerationPrefsLabeler(did: try! DID(didString: bluesky))])
+    #expect(result.labelers == [ModerationPrefsLabeler(did: try DID(didString: bluesky))])
     #expect(result.adultContentEnabled == false)
     #expect(ModerationPrefs.builtinDefaultLabels == result.labels)
   }
@@ -186,7 +186,7 @@ struct ModerationPreferencesTests {
     let result = prefs(
       [
         try pref("porn", "block", labeler: bluesky), try pref("nudity", "hide"), try pref("nudity", "", labeler: bluesky),
-        try pref("sexual", "hide", labeler: bluesky), try pref("sexual", "", labeler: bluesky),
+        try pref("sexual", "hide", labeler: bluesky), try pref("sexual", "", labeler: bluesky)
       ])
     #expect(result.labelers.first?.labels == ["porn": .warn])
   }
@@ -197,7 +197,9 @@ struct ModerationPreferencesTests {
   func labelerOrder() {
     #expect(prefs(labelers: []).labelers.map { $0.did.didString() } == [bluesky])
     #expect(prefs(labelers: [otherLabeler]).labelers.map { $0.did.didString() } == [bluesky, otherLabeler])
-    #expect(prefs(labelers: [otherLabeler, bluesky, otherLabeler, "did:plc:third"]).labelers.map { $0.did.didString() } == [bluesky, otherLabeler, "did:plc:third"])
+    #expect(
+      prefs(labelers: [otherLabeler, bluesky, otherLabeler, "did:plc:third"]).labelers.map { $0.did.didString() }
+        == [bluesky, otherLabeler, "did:plc:third"])
   }
 
   @Test("Global and labeler-scoped preferences are stored separately")
@@ -206,7 +208,7 @@ struct ModerationPreferencesTests {
       [
         try pref("porn", "ignore"),
         try pref("porn", "hide", labeler: otherLabeler),
-        try pref("x-custom", "warn", labeler: otherLabeler),
+        try pref("x-custom", "warn", labeler: otherLabeler)
       ], labelers: [otherLabeler])
     #expect(result.labels["porn"] == .ignore)
     let other = result.labelers.first { $0.did.didString() == otherLabeler }
