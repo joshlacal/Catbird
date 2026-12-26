@@ -735,8 +735,8 @@ extension PostComposerViewModel {
     if let issue = bluemojiIssue { throw issue }
   }
 
-    @discardableResult
-    func createThread(recordKeys: [String]? = nil, playFeedback: Bool = true) async throws -> Bool {
+  @discardableResult
+  func createThread(recordKeys: [String]? = nil, playFeedback: Bool = true) async throws -> Bool {
     try validatePublication()
         let submitSignpost = PerformanceSignposts.beginInterval("ComposerSubmit")
         defer { PerformanceSignposts.endInterval("ComposerSubmit", submitSignpost) }
