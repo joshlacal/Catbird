@@ -236,7 +236,8 @@ struct MLSEncryptedGroupInviteSheet: View {
               comment: "Member count badge on encrypted group invite sheet"
             ),
             systemImage: "person.2.fill",
-            tone: .neutral
+            tone: .neutral,
+            wraps: true
           )
         }
 
@@ -244,18 +245,15 @@ struct MLSEncryptedGroupInviteSheet: View {
           CatbirdBadge(
             "Requires admin approval",
             systemImage: "person.badge.shield.checkmark",
-            tone: .warning
+            tone: .warning,
+            wraps: true
           )
         } else {
-          CatbirdBadge(
-            "Open invite",
-            systemImage: "lock.open.fill",
-            tone: .success
-          )
+          CatbirdBadge("Open invite", systemImage: "lock.open.fill", tone: .success, wraps: true)
         }
 
         if preview.restrictedByAllowlist {
-          CatbirdBadge("Invite-only", systemImage: "checkmark.seal", tone: .accent)
+          CatbirdBadge("Invite-only", systemImage: "checkmark.seal", tone: .accent, wraps: true)
         }
       }
 
