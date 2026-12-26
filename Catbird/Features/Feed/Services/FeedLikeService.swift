@@ -1,6 +1,6 @@
+import Foundation
 import OSLog
 import Petrel
-import SwiftUI
 
 /// Shared ATProto like/unlike operations for custom feed generators.
 @MainActor
@@ -65,65 +65,5 @@ enum FeedLikeService {
       }
       return false
     }
-  }
-}
-
-/// 24-hour posting-pace bar rhythm displayed inside the expandable Velocity drawer.
-struct FeedPostingPaceChart: View {
-  let summary: FeedPostingPaceSummary
-  let isLoading: Bool
-
-  @Environment(\.catbirdTheme) private var theme
-
-  private var peakLabel: String {
-    if isLoading {
-      return String(localized: "Measuring pace…", comment: "Placeholder while measuring 24-hour posting pace")
-    }
-    if summary.hasActivity {
-      return String(
-        localized: "Peak \(summary.peakPostsPerHour) posts/hr",
-        comment: "Peak hourly posting rate in 24-hour feed velocity chart"
-      )
-    }
-    return String(localized: "Quiet past 24h", comment: "Label when feed has no posts in the last 24 hours")
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-      HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-        Text("Posting Pace (24h)")
-          .textCase(.uppercase)
-          .appFont(AppTextRole.caption2.weight(.semibold))
-          .foregroundStyle(theme.text(.secondary))
-
-        Spacer(minLength: Space.sm)
-
-        Text(peakLabel)
-          .appFont(AppTextRole.caption2.weight(.semibold))
-          .monospacedDigit()
-          .foregroundStyle(theme.accentText)
-      }
-
-      HStack(alignment: .bottom, spacing: Space.xs) {
-        ForEach(Array(summary.normalizedHeights.enumerated()), id: \.offset) { _, ratio in
-          let barHeight = max(Space.sm, Space.x3l * ratio)
-          let isElevated = summary.hasActivity && ratio >= 0.6
-          Radius.xs.shape
-            .fill(isElevated ? theme.accentChrome : theme.hue(.sky).wash)
-            .frame(maxWidth: .infinity)
-            .frame(height: barHeight)
-        }
-      }
-      .frame(height: Space.x3l, alignment: .bottom)
-      .accessibilityHidden(true)
-    }
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(
-      String(
-        localized: "Posting pace over the last 24 hours: \(peakLabel)",
-        comment: "VoiceOver summary for the 24-hour posting pace bar chart"
-      )
-    )
-    .accessibilityIdentifier("feed.product.velocityChart")
   }
 }

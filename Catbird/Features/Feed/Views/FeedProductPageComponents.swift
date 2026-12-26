@@ -2,7 +2,7 @@ import NukeUI
 import Petrel
 import SwiftUI
 
-/// Interactive four-cell metadata strip for a custom feed: Likes toggle, Velocity pace drawer toggle,
+/// Interactive four-cell metadata strip for a custom feed: Likes toggle, Velocity pace,
 /// Creator profile link, and Category storefront filter.
 struct FeedProductFacts: View {
   let likeCount: Int
@@ -14,7 +14,7 @@ struct FeedProductFacts: View {
   let creatorHandle: String
   let category: FeedDiscoveryCategory?
   let onToggleLike: () -> Void
-  let onToggleVelocity: () -> Void
+  var onToggleVelocity: (() -> Void)?
   let onSelectCreator: () -> Void
   var onSelectCategory: ((FeedDiscoveryCategory) -> Void)?
 
@@ -31,8 +31,8 @@ struct FeedProductFacts: View {
     let isDisabled: Bool
     let accessibilityLabel: String
     let accessibilityValue: String?
-    let accessibilityHint: String
-    let action: () -> Void
+    let accessibilityHint: String?
+    let action: (() -> Void)?
   }
 
   private var facts: [FactItem] {
@@ -50,63 +50,41 @@ struct FeedProductFacts: View {
   private var likesFact: FactItem {
     let formattedCount = FeedCountFormatter.compact(likeCount)
     return FactItem(
-      id: "likes",
-      systemImage: liked ? "heart.fill" : "heart",
+      id: "likes", systemImage: liked ? "heart.fill" : "heart",
       tint: liked ? theme.hue(.rosehip).ink : theme.text(.secondary),
       value: formattedCount,
       caption: String(localized: "Likes", comment: "Caption under the number of likes on a custom feed"),
-      isActive: false,
-      isDisabled: isLiking,
+      isActive: false, isDisabled: isLiking,
       accessibilityLabel: liked
-        ? String(
-          localized: "Unlike feed, \(formattedCount) likes",
-          comment: "VoiceOver label for liked feed stat button"
-        )
-        : String(
-          localized: "Like feed, \(formattedCount) likes",
-          comment: "VoiceOver label for unliked feed stat button"
-        ),
+        ? String(localized: "Unlike feed, \(formattedCount) likes", comment: "VoiceOver label for liked feed")
+        : String(localized: "Like feed, \(formattedCount) likes", comment: "VoiceOver label for unliked feed"),
       accessibilityValue: nil,
-      accessibilityHint: String(
-        localized: "Toggles your like on this feed",
-        comment: "VoiceOver hint for feed like button"
-      ),
+      accessibilityHint: String(localized: "Toggles your like on this feed", comment: "VoiceOver hint for feed like"),
       action: onToggleLike
     )
   }
 
   private var velocityFact: FactItem {
-    let paceValue: String? =
-      if let pace {
-        pace.shortLabel
-      } else if isMeasuringPace {
-        nil
-      } else {
-        "—"
-      }
-    let paceCaption = String(localized: "Velocity", comment: "Caption under feed posting velocity stat")
-    let spokenValue =
-      pace?.shortLabel
-      ?? String(localized: "Measuring", comment: "Spoken value while measuring feed velocity")
+    let paceValue: String? = pace?.shortLabel ?? (isMeasuringPace ? nil : "—")
+    let spokenValue = pace?.shortLabel ?? String(localized: "Measuring", comment: "Spoken value while measuring")
+    let isInteractive = onToggleVelocity != nil
+    let active = isInteractive && isVelocityExpanded
     return FactItem(
-      id: "pace",
-      systemImage: nil,
-      tint: isVelocityExpanded ? theme.accentText : theme.text(.primary),
+      id: "pace", systemImage: nil,
+      tint: active ? theme.accentText : theme.text(.primary),
       value: paceValue,
-      caption: paceCaption,
-      isActive: isVelocityExpanded,
-      isDisabled: false,
+      caption: String(localized: "Velocity", comment: "Caption under feed posting velocity stat"),
+      isActive: active, isDisabled: false,
       accessibilityLabel: String(
-        localized: "Posting velocity, \(spokenValue)",
-        comment: "VoiceOver label for feed posting velocity stat button"
-      ),
-      accessibilityValue: isVelocityExpanded
-        ? String(localized: "Expanded", comment: "VoiceOver value when velocity drawer is open")
-        : String(localized: "Collapsed", comment: "VoiceOver value when velocity drawer is closed"),
-      accessibilityHint: String(
-        localized: "Shows or hides the 24-hour posting pace and live preview",
-        comment: "VoiceOver hint for feed velocity stat button"
-      ),
+        localized: "Posting velocity, \(spokenValue)", comment: "VoiceOver label for feed velocity stat"),
+      accessibilityValue: isInteractive
+        ? (active
+          ? String(localized: "Expanded", comment: "VoiceOver value when velocity drawer is open")
+          : String(localized: "Collapsed", comment: "VoiceOver value when velocity drawer is closed"))
+        : nil,
+      accessibilityHint: isInteractive
+        ? String(localized: "Shows or hides live sample posts", comment: "VoiceOver hint for feed velocity stat button")
+        : nil,
       action: onToggleVelocity
     )
   }
@@ -114,45 +92,30 @@ struct FeedProductFacts: View {
   private var creatorFact: FactItem {
     let compactHandle = "@\(creatorHandle.split(separator: ".").first.map(String.init) ?? creatorHandle)"
     return FactItem(
-      id: "creator",
-      systemImage: nil,
-      tint: theme.text(.primary),
-      value: compactHandle,
+      id: "creator", systemImage: nil, tint: theme.text(.primary), value: compactHandle,
       caption: String(localized: "Creator", comment: "Caption under feed creator handle stat"),
-      isActive: false,
-      isDisabled: false,
+      isActive: false, isDisabled: false,
       accessibilityLabel: String(
-        localized: "View creator @\(creatorHandle)",
-        comment: "VoiceOver label for feed creator stat button"
-      ),
+        localized: "View creator @\(creatorHandle)", comment: "VoiceOver label for feed creator stat"),
       accessibilityValue: nil,
-      accessibilityHint: String(
-        localized: "Opens the creator's profile",
-        comment: "VoiceOver hint for creator stat button"
-      ),
+      accessibilityHint: String(localized: "Opens the creator's profile", comment: "VoiceOver hint for creator stat"),
       action: onSelectCreator
     )
   }
 
   private func categoryFact(_ category: FeedDiscoveryCategory) -> FactItem {
     FactItem(
-      id: "topic",
-      systemImage: nil,
-      tint: theme.text(.primary),
-      value: category.shortTitle,
+      id: "topic", systemImage: nil, tint: theme.text(.primary), value: category.shortTitle,
       caption: String(localized: "Category", comment: "Footer under feed category stat tile"),
-      isActive: false,
-      isDisabled: onSelectCategory == nil,
+      isActive: false, isDisabled: onSelectCategory == nil,
       accessibilityLabel: String(
-        localized: "Category, \(category.shortTitle)",
-        comment: "VoiceOver label for feed category stat button"
-      ),
+        localized: "Category, \(category.shortTitle)", comment: "VoiceOver label for feed category stat"),
       accessibilityValue: nil,
-      accessibilityHint: String(
-        localized: "Filters Discover Feeds to \(category.shortTitle)",
-        comment: "VoiceOver hint for category filter stat button"
-      ),
-      action: { onSelectCategory?(category) }
+      accessibilityHint: onSelectCategory == nil
+        ? nil
+        : String(
+          localized: "Filters Discover Feeds to \(category.shortTitle)", comment: "VoiceOver hint for category filter"),
+      action: onSelectCategory.map { callback in { callback(category) } }
     )
   }
 
@@ -183,45 +146,57 @@ struct FeedProductFacts: View {
     .accessibilityIdentifier("feed.product.metadataStrip")
   }
 
+  @ViewBuilder
   private func factButton(_ item: FactItem) -> some View {
-    Button(action: item.action) {
-      VStack(alignment: isStacked ? .leading : .center, spacing: Space.hairline) {
-        HStack(spacing: Space.xs) {
-          if let systemImage = item.systemImage {
-            Image(systemName: systemImage)
-              .foregroundStyle(item.tint)
-              .accessibilityHidden(true)
-          }
-          if let value = item.value {
-            Text(value)
-              .monospacedDigit()
-              .foregroundStyle(item.isActive ? theme.accentText : theme.text(.primary))
-          } else {
-            ProgressView()
-              .controlSize(.small)
-              .accessibilityHidden(true)
-          }
-        }
-        .appFont(AppTextRole.subheadline.weight(.semibold))
-
-        Text(item.caption)
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(item.isActive ? theme.accentText : theme.text(.secondary))
+    if let action = item.action {
+      Button(action: action) {
+        factContent(item)
       }
-      .lineLimit(1)
-      .minimumScaleFactor(0.8)
-      .padding(.horizontal, Space.xs)
-      .padding(.vertical, Space.sm)
-      .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: isStacked ? .leading : .center)
-      .background(item.isActive ? theme.hue(.sky).wash : Color.clear)
-      .contentShape(Rectangle())
+      .buttonStyle(.plain)
+      .disabled(item.isDisabled)
+      .accessibilityLabel(item.accessibilityLabel)
+      .accessibilityValue(item.accessibilityValue ?? "")
+      .accessibilityHint(item.accessibilityHint ?? "")
+      .accessibilityIdentifier("feed.product.stat.\(item.id)")
+    } else {
+      factContent(item)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(item.accessibilityLabel)
+        .accessibilityIdentifier("feed.product.stat.\(item.id)")
     }
-    .buttonStyle(.plain)
-    .disabled(item.isDisabled)
-    .accessibilityLabel(item.accessibilityLabel)
-    .accessibilityValue(item.accessibilityValue ?? "")
-    .accessibilityHint(item.accessibilityHint)
-    .accessibilityIdentifier("feed.product.stat.\(item.id)")
+  }
+
+  private func factContent(_ item: FactItem) -> some View {
+    VStack(alignment: isStacked ? .leading : .center, spacing: Space.hairline) {
+      HStack(spacing: Space.xs) {
+        if let systemImage = item.systemImage {
+          Image(systemName: systemImage)
+            .foregroundStyle(item.tint)
+            .accessibilityHidden(true)
+        }
+        if let value = item.value {
+          Text(value)
+            .monospacedDigit()
+            .foregroundStyle(item.isActive ? theme.accentText : theme.text(.primary))
+        } else {
+          ProgressView()
+            .controlSize(.small)
+            .accessibilityHidden(true)
+        }
+      }
+      .appFont(AppTextRole.subheadline.weight(.semibold))
+
+      Text(item.caption)
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(item.isActive ? theme.accentText : theme.text(.secondary))
+    }
+    .lineLimit(1)
+    .minimumScaleFactor(0.8)
+    .padding(.horizontal, Space.xs)
+    .padding(.vertical, Space.sm)
+    .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: isStacked ? .leading : .center)
+    .background(item.isActive ? theme.hue(.sky).wash : Color.clear)
+    .contentShape(Rectangle())
   }
 }
 

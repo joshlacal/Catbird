@@ -6,8 +6,6 @@ import SwiftUI
 /// (likes, posting pace, creator, category), and live interactive posts in grid or list mode.
 struct FeedProductPageView: View {
   @Environment(AppState.self) private var appState
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.catbirdTheme) private var theme
 
@@ -19,17 +17,12 @@ struct FeedProductPageView: View {
 
   @State private var retryGeneration = 0
   @State private var previewStyle: PreviewDisplayStyle = .grid
-  @State private var isVelocityExpanded = false
   @State private var isLiking = false
   @State private var liked = false
   @State private var likeURI: ATProtocolURI?
   @State private var didSeedViewerLike = false
   @State private var countIncludesViewerLike = false
   @State private var isShowingReportSheet = false
-
-  private var effectiveReduceMotion: Bool {
-    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: reduceMotion)
-  }
 
   private enum PreviewDisplayStyle: String, CaseIterable, Identifiable {
     case grid, list
@@ -62,11 +55,6 @@ struct FeedProductPageView: View {
     }
   }
 
-  private var postingPaceSummary: FeedPostingPaceSummary {
-    guard isPreviewForThisFeed, preview.state == .loaded else { return .empty }
-    return FeedVelocityEstimator.postingPace(from: preview.posts)
-  }
-
   /// Still waiting for the posts the pace is worked out from.
   private var isMeasuringPace: Bool {
     guard isPreviewForThisFeed else { return true }
@@ -83,27 +71,15 @@ struct FeedProductPageView: View {
           .padding(.horizontal, Space.screenMargin)
           .padding(.top, Space.md)
 
-        VStack(alignment: .leading, spacing: Space.md) {
-          FeedProductFacts(
-            likeCount: displayedLikeCount, liked: liked, isLiking: isLiking,
-            pace: velocityEstimate, isMeasuringPace: isMeasuringPace, isVelocityExpanded: isVelocityExpanded,
-            creatorHandle: feed.creator.handle.description, category: category,
-            onToggleLike: toggleLike,
-            onToggleVelocity: {
-              Motion.withAnimation(.enter, reduceMotion: effectiveReduceMotion) { isVelocityExpanded.toggle() }
-            },
-            onSelectCreator: { path.append(NavigationDestination.profile(feed.creator.did.didString())) },
-            onSelectCategory: onSelectCategory
-          )
-          if isVelocityExpanded {
-            FeedPostingPaceChart(summary: postingPaceSummary, isLoading: isMeasuringPace)
-              .padding(Space.md)
-              .catbirdCard(.embed)
-              .catbirdTransition(.opacity)
-          }
-        }
+        FeedProductFacts(
+          likeCount: displayedLikeCount, liked: liked, isLiking: isLiking,
+          pace: velocityEstimate, isMeasuringPace: isMeasuringPace,
+          creatorHandle: feed.creator.handle.description, category: category,
+          onToggleLike: toggleLike,
+          onSelectCreator: { path.append(NavigationDestination.profile(feed.creator.did.didString())) },
+          onSelectCategory: onSelectCategory
+        )
         .padding(.horizontal, Space.screenMargin)
-        .catbirdAnimation(.enter, value: isVelocityExpanded)
 
         livePreviewSection
       }

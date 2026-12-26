@@ -82,30 +82,6 @@ struct FeedStorefrontTests {
     #expect(FeedVelocityEstimator.estimate(from: stale, now: now) == .quiet)
   }
 
-  @Test func postingPaceBinsLast24HoursIntoTwelveBucketsAndComputesPeak() {
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-
-    #expect(FeedVelocityEstimator.postingPace(from: [Date](), now: now) == .empty)
-
-    // 4 posts in the newest 2-hour bucket (index 11) and 1 post 5 hours ago (index 9), plus 1 post >24h ago (ignored).
-    let timestamps = [
-      now.addingTimeInterval(-10 * 60),
-      now.addingTimeInterval(-25 * 60),
-      now.addingTimeInterval(-40 * 60),
-      now.addingTimeInterval(-55 * 60),
-      now.addingTimeInterval(-5 * 3_600),
-      now.addingTimeInterval(-30 * 3_600)
-    ]
-    let summary = FeedVelocityEstimator.postingPace(from: timestamps, now: now)
-    #expect(summary.buckets.count == FeedPostingPaceSummary.bucketCount)
-    #expect(summary.buckets[11] == 4)
-    #expect(summary.buckets[9] == 1)
-    #expect(summary.peakPostsPerHour == 2)
-    #expect(summary.hasActivity)
-    #expect(summary.normalizedHeights[11] == 1.0)
-    #expect(summary.normalizedHeights[0] == 0.2)
-  }
-
   // MARK: - Follow-Liked Ranking & Social Proof Copy
 
   @Test func followLikedSocialProofFormattingAndRanking() throws {

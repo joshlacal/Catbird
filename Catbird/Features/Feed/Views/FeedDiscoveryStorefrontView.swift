@@ -156,6 +156,7 @@ struct FeedDiscoveryStorefrontView: View {
           onSelectFeed: { onSelectFeed(featuredFeed) }, onOpenFeed: { onOpenFeed(featuredFeed) },
           onOpenProfile: onOpenProfile, onOpenPost: onOpenPost, onSelectCategory: selectCategory
         )
+        .id(featuredFeed.id)
         .padding(.horizontal, Space.screenMargin)
       }
 

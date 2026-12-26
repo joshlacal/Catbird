@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Editorial featured feed card for the Discover Feeds storefront:
 /// header with squircle icon and instant Add action, four interactive hairline-divided stats,
-/// and an expandable inline Velocity drawer with a 24-hour posting-pace bar rhythm and live sample posts.
+/// and an expandable inline Velocity drawer with recent activity and live sample posts.
 struct FeedDiscoveryFeaturedCard: View {
   @Environment(AppState.self) private var appState
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -23,7 +23,7 @@ struct FeedDiscoveryFeaturedCard: View {
   @State private var isLiking = false
   @State private var liked = false
   @State private var likeURI: ATProtocolURI?
-  @State private var didSeedViewerLike = false
+  @State private var seededFeedID: String?
   @State private var countIncludesViewerLike = false
 
   private var effectiveReduceMotion: Bool {
@@ -53,11 +53,6 @@ struct FeedDiscoveryFeaturedCard: View {
     case .idle, .loading, .failed:
       return nil
     }
-  }
-
-  private var postingPaceSummary: FeedPostingPaceSummary {
-    guard isPreviewForThisFeed, preview.state == .loaded else { return .empty }
-    return FeedVelocityEstimator.postingPace(from: preview.posts)
   }
 
   private var isMeasuringPace: Bool {
@@ -153,7 +148,16 @@ struct FeedDiscoveryFeaturedCard: View {
 
   private var velocityDrawer: some View {
     VStack(alignment: .leading, spacing: Space.lg) {
-      FeedPostingPaceChart(summary: postingPaceSummary, isLoading: isMeasuringPace)
+      if let estimate = velocityEstimate {
+        HStack(spacing: Space.xs) {
+          Image(systemName: estimate.symbolName)
+            .foregroundStyle(theme.accentText)
+            .accessibilityHidden(true)
+          Text(estimate.detailLabel)
+            .appFont(AppTextRole.caption.weight(.semibold))
+            .foregroundStyle(theme.text(.secondary))
+        }
+      }
 
       drawerSamplePosts
 
@@ -199,13 +203,17 @@ struct FeedDiscoveryFeaturedCard: View {
   }
 
   private func seedViewerLike() {
-    guard !didSeedViewerLike else { return }
+    guard seededFeedID != feed.id else { return }
     if let uri = feed.viewer?.like {
       liked = true
       likeURI = uri
       countIncludesViewerLike = true
+    } else {
+      liked = false
+      likeURI = nil
+      countIncludesViewerLike = false
     }
-    didSeedViewerLike = true
+    seededFeedID = feed.id
   }
 
   private func toggleLike() {
