@@ -187,6 +187,62 @@ struct CircleStoryListingReviewTests {
     #expect(await harness.service.snapshot().stories.map(\.id) == [story.id])
   }
 
+  @Test("A pull whose gesture is cancelled still shows what it fetched")
+  @MainActor
+  func cancelledPull() async throws {
+    let harness = StoryHarness()
+    let story = StoryFixtures.story("3a")
+    await harness.transport.setListed([story])
+    await harness.transport.holdNextList()
+    let model = CircleStoryRowModel(service: harness.service, notifications: harness.notifications)
+    let pull = Task { await model.load() }
+    await until { await harness.transport.isHoldingList }
+    try #require(await harness.transport.isHoldingList)
+    pull.cancel()
+    await harness.transport.releaseList()
+    await pull.value
+    #expect(model.rings.flatMap(\.stories).map(\.id) == [story.id])
+  }
+
+  @Test("A new story appears once the service lists it, without a refresh")
+  @MainActor
+  func listedLate() async throws {
+    let harness = StoryHarness()
+    let posted = StoryFixtures.story("3kstory1")
+    await harness.transport.setListed([posted])
+    await harness.transport.listNothing(times: 3)
+    let row = CircleStoryRowModel(service: harness.service, notifications: harness.notifications)
+    let model = CircleStoryPostingModel(service: harness.service)
+    model.post(jpeg: StoryFixtures.jpeg, width: 4, height: 8, to: StoryFixtures.circle)
+    await model.settle()
+    #expect(model.state == .posted)
+    await until { @MainActor in !row.rings.isEmpty }
+    #expect(row.rings.flatMap(\.stories).map(\.id) == [posted.id])
+    #expect(await harness.transport.count(.list) == 4)
+  }
+
+  @Test("Only the account that posted a story looks for it")
+  func switchedBeforeListed() async {
+    let harness = StoryHarness()
+    let posted = StoryFixtures.story("3kstory1").uri
+    let token = harness.service.currentGeneration
+    harness.service.invalidate()
+    await harness.service.lookFor(posted, since: token)
+    #expect(await harness.transport.count(.list) == 0)
+    await harness.service.lookFor(posted, since: harness.service.currentGeneration)
+    #expect(await harness.transport.count(.list) > 0)
+  }
+
+  @Test("A story deleted before it was ever listed is not looked for again")
+  func deletedBeforeListed() async throws {
+    let harness = StoryHarness()
+    let posted = StoryFixtures.story("3kstory1")
+    await harness.transport.setListed([posted])
+    try await harness.service.delete(posted)
+    await harness.service.lookFor(posted.uri, since: harness.service.currentGeneration)
+    #expect(await harness.transport.count(.list) == 0)
+  }
+
   @Test("A ring goes when its story ends, without a refresh")
   @MainActor
   func endedRing() async throws {

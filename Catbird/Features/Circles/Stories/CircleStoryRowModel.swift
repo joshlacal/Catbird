@@ -91,7 +91,9 @@ final class CircleStoryRowModel {
 
   /// Fetches from the service. A failure keeps what is shown.
   func load() async {
-    _ = try? await service.refresh()
+    // SwiftUI cancels a pull-to-refresh whose view is redrawn while it runs,
+    // which would throw away a listing the service had already answered.
+    await Task { [service] in _ = try? await service.refresh() }.value
     await reload()
   }
 
