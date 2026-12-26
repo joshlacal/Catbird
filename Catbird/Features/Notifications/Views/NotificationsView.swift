@@ -5,7 +5,6 @@ import SwiftUI
 struct NotificationsView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState: AppState
-  @Environment(\.horizontalSizeClass) private var hSizeClass
   @Environment(\.scenePhase) private var scenePhase
   @State private var viewModel: NotificationsViewModel
   @State private var isTabVisible = false
@@ -320,33 +319,13 @@ struct NotificationsView: View {
     #endif
   }
 
-  @ViewBuilder
   private var filterPicker: some View {
-    #if compiler(>=6.4)
-    if #available(anyAppleOS 27.0, *) {
-      Picker("Filter", selection: $selectedFilter) {
-        Text("All", comment: "Notifications filter tab showing all activity").tag(NotificationsViewModel.NotificationFilter.all)
-        Text("Mentions", comment: "Notifications filter tab showing only mentions, replies, and quotes").tag(NotificationsViewModel.NotificationFilter.mentions)
-      }
-      .buttonBorderShape(.capsule)
-      .pickerStyle(.tabs)
-      .frame(width: hSizeClass == .compact ? 220 : 280, height: 32)
-    } else {
-      Picker("Filter", selection: $selectedFilter) {
-        Text("All").tag(NotificationsViewModel.NotificationFilter.all)
-        Text("Mentions").tag(NotificationsViewModel.NotificationFilter.mentions)
-      }
-      .pickerStyle(.segmented)
-      .frame(width: hSizeClass == .compact ? 220 : 280, height: 32)
+    CatbirdBarPicker("Filter", selection: $selectedFilter) {
+      Text("All", comment: "Notifications filter tab showing all activity")
+        .tag(NotificationsViewModel.NotificationFilter.all)
+      Text("Mentions", comment: "Notifications filter tab showing only mentions, replies, and quotes")
+        .tag(NotificationsViewModel.NotificationFilter.mentions)
     }
-    #else
-    Picker("Filter", selection: $selectedFilter) {
-      Text("All").tag(NotificationsViewModel.NotificationFilter.all)
-      Text("Mentions").tag(NotificationsViewModel.NotificationFilter.mentions)
-    }
-    .pickerStyle(.segmented)
-    .frame(width: hSizeClass == .compact ? 220 : 280, height: 32)
-    #endif
   }
 
   @ViewBuilder

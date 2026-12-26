@@ -33,13 +33,15 @@ struct GroupInviteCard: View {
           Text(
             "\(preview.memberCount) members",
             comment: "Member count in a group chat invite preview — variable is member count."),
-          systemImage: "person.2.fill"
+          systemImage: "person.2.fill",
+          wraps: true
         )
         if preview.requireApproval {
           CatbirdBadge(
             Text("Approval Required", comment: "Badge indicating joining a group chat requires admin approval."),
             systemImage: "person.badge.shield.checkmark",
-            tone: .warning
+            tone: .warning,
+            wraps: true
           )
         }
       }

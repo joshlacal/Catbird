@@ -91,12 +91,12 @@ final class ModerationStateServer: @unchecked Sendable {
   }
 
   /// A labeler that defines `identifier` as a content-blurring alert with a `warn` default.
-  func publishLabeler(did: String, identifier: String = ModerationStateFixtures.customLabelValue) {
+  func publishLabeler(did: String, name: String? = nil, identifier: String = ModerationStateFixtures.customLabelValue) {
     let view: [String: Any] = [
       "$type": "app.bsky.labeler.defs#labelerViewDetailed",
       "uri": "at://\(did)/app.bsky.labeler.service/self",
       "cid": CID.fromDAGCBOR(Data("state-fixture-labeler-\(did)".utf8)).string,
-      "creator": ["did": did, "handle": "labeler.state.test", "displayName": "State Fixture Labeler"],
+      "creator": ["did": did, "handle": "labeler.state.test", "displayName": name ?? "State Fixture Labeler"],
       "policies": [
         "labelValues": [identifier],
         "labelValueDefinitions": [[

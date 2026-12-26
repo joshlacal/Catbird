@@ -13,6 +13,7 @@ import UIKit
 struct SheetPageColorTests {
   enum Page: String, CaseIterable, CustomTestStringConvertible {
     case newMessage, groupInvite, encryptedGroupInvite, verifyEmail, chatCheckup, safetyKey, upgradeChat, sendInvite
+    case messageRequest
     var testDescription: String { rawValue }
   }
 
@@ -75,6 +76,10 @@ struct SheetPageColorTests {
     case .sendInvite:
       MLSInviteRoutingSheet(
         groupTitle: "Dawn chorus", inviteLink: try inviteLink(), directMembers: [], recipients: [], onOpenGroup: {})
+    case .messageRequest:
+      MessageRequestsScreen(
+        store: FixtureMessageRequestsStore(empty: false), initialRoutes: [.detail("bsky:maya")],
+        onAccepted: { _ in }, onClose: {})
     }
   }
 

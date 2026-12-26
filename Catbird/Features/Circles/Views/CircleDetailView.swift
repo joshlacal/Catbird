@@ -35,6 +35,12 @@ struct CircleDetailView: View {
     self._path = path
   }
 
+  /// This account reads and writes here, so the page offers its controls.
+  private var isActive: Bool {
+    guard let model, model.accountDID == appState.userDID, !model.isInvalidated else { return false }
+    return model.accessState == .active
+  }
+
   var body: some View {
     Group {
       if let model, model.accountDID == appState.userDID && !model.isInvalidated {
@@ -57,20 +63,9 @@ struct CircleDetailView: View {
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
     .navigationTitle(circle.name)
     .modifier(CircleDetailInlineTitleModifier())
+    .circleComposeButton(for: isActive ? [circle] : [])
     .toolbar {
-      if let model, model.accountDID == appState.userDID && !model.isInvalidated,
-        model.accessState == .active
-      {
-        ToolbarItem(placement: .primaryAction) {
-          Button {
-            sceneContext.presentPostComposer(destination: .circle(circle))
-          } label: {
-            Image(systemName: "square.and.pencil")
-          }
-          .accessibilityLabel("New Post in \(circle.name)")
-          .accessibilityHint("Composes a private post for this Circle")
-        }
-
+      if isActive {
         ToolbarItem(placement: .primaryAction) {
           Menu {
             #if os(iOS)
