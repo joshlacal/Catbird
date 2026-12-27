@@ -30,11 +30,11 @@ struct MediaGalleryView: View {
     @Environment(\.catbirdTheme) private var theme
     @State private var draggingId: UUID?
     
-    private let itemSize: CGFloat = 100
+  var thumbnail = ComposerThumbnailSize()
     private let spacing: CGFloat = Space.md
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: Space.sm) {
             // Header with count
             HStack {
                 Text("Media")
@@ -118,16 +118,20 @@ struct MediaGalleryView: View {
     /// Button to paste media from clipboard
     private func pasteButton(action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 8) {
+      VStack(spacing: Space.sm) {
                 Image(systemName: "doc.on.clipboard")
-                    .appFont(size: 24)
+          .catbirdSymbol(.toolbar)
                 
                 Text("Paste")
                     .appFont(AppTextRole.caption)
             }
-            .frame(width: itemSize, height: itemSize)
-            .foregroundStyle(Color.accentColor)
-            .background(Color.accentColor.opacity(0.1))
+      .multilineTextAlignment(.center)
+      .padding(.horizontal, Space.xs)
+      .frame(width: thumbnail.side)
+      .frame(minHeight: thumbnail.side)
+      .contentShape(Rectangle())
+      .foregroundStyle(theme.accentText)
+      .background(theme.accentChrome.opacity(0.1))
       .catbirdClip(.md)
         }
         .accessibilityLabel("Paste media from clipboard")
@@ -136,16 +140,20 @@ struct MediaGalleryView: View {
     /// Button to add more media
     private var addMoreButton: some View {
         Button(action: onAddMore) {
-            VStack(spacing: 8) {
+      VStack(spacing: Space.sm) {
                 Image(systemName: "plus.circle")
-                    .appFont(size: 24)
+          .catbirdSymbol(.toolbar)
                 
                 Text("Add Media")
                     .appFont(AppTextRole.caption)
             }
-            .frame(width: itemSize, height: itemSize)
-            .foregroundStyle(Color.accentColor)
-            .background(Color(platformColor: PlatformColor.platformSystemGray6))
+      .multilineTextAlignment(.center)
+      .padding(.horizontal, Space.xs)
+      .frame(width: thumbnail.side)
+      .frame(minHeight: thumbnail.side)
+      .contentShape(Rectangle())
+      .foregroundStyle(theme.accentText)
+      .background(theme.surface(.grouped))
       .catbirdClip(.md)
         }
         .accessibilityLabel("Add more images")

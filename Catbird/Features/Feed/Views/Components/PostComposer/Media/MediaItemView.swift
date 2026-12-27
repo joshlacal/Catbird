@@ -8,6 +8,17 @@
 import SwiftUI
 import PhotosUI
 
+/// Keep the familiar 100-point thumbnail, growing with captions up to the
+/// same scaling limit as the Kit's circular controls.
+struct ComposerThumbnailSize: DynamicProperty {
+  private static let base: CGFloat = 100
+  @ScaledMetric(relativeTo: .caption) private var scaled: CGFloat = ComposerThumbnailSize.base
+
+  init() {}
+
+  var side: CGFloat { min(max(scaled, Self.base), Self.base * 1.5) }
+}
+
 /// A view representing a single media item in the composer
 struct MediaItemView: View {
     @Environment(\.catbirdTheme) private var catbirdTheme
@@ -19,8 +30,7 @@ struct MediaItemView: View {
     let isVideo: Bool
     let onRetry: (() -> Void)?
 
-    // Dimensions for thumbnails
-    private let size: CGFloat = 100
+  private var thumbnail = ComposerThumbnailSize()
 
     init(
       item: PostComposerViewModel.MediaItem,
@@ -39,116 +49,119 @@ struct MediaItemView: View {
     }
     
     var body: some View {
+    Group {
+      if let image = item.image {
         ZStack {
-            // Image or loading state
-            Group {
-                if let image = item.image {
-                    ZStack {
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-
-                        // Video play indicator if this is a video
-                        if isVideo {
-                            Image(systemName: "play.circle.fill")
-                                .appFont(size: 28)
-                                .foregroundStyle(.white)
-                                .shadow(radius: 2)
-                        }
-                    }
-                } else if item.isLoading {
-                    ProgressView()
-                        .accessibilityLabel("Loading media")
-                } else {
-                    VStack(spacing: 4) {
-                        Image(systemName: "exclamationmark.triangle")
-                        Text("Preview unavailable")
-                            .appFont(AppTextRole.caption2)
-                            .multilineTextAlignment(.center)
-                        if item.canRetryLoading, let onRetry {
-                            Button("Retry", action: onRetry)
-                                .appFont(AppTextRole.caption)
-                        }
-                    }
-                    .padding(.horizontal, 6)
-                }
+          image
+            .resizable()
+            .scaledToFill()
+            .frame(width: thumbnail.side, height: thumbnail.side)
+            .catbirdClip(.md)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onEditAlt)
+            .accessibilityHidden(true)
+          if isVideo {
+            Image(systemName: "play.circle.fill")
+              .catbirdSymbol(.prominent)
+              .foregroundStyle(catbirdTheme.text(.primary))
+              .catbirdGlass(.regular, in: Circle())
+              .allowsHitTesting(false)
+              .accessibilityHidden(true)
             }
-            .frame(width: size, height: size)
-            .background(Color(platformColor: PlatformColor.platformSystemGray5))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-
-            // Top-left: Edit image button (only for images, not videos)
-            if !isVideo, item.image != nil, !item.isLoading, let onEditImage = onEditImage {
-                VStack {
-                    HStack {
-                        Button(action: onEditImage) {
-                            Image(systemName: "slider.horizontal.3")
-                                .appFont(size: 14)
-                                .foregroundStyle(catbirdTheme.text(.primary))
-                                .padding(Space.sm)
-                        }
-                        .buttonStyle(.plain)
-                        .catbirdGlass(.regular, in: Circle(), interactive: true)
-                        .accessibilityLabel("Edit Image")
-                        Spacer()
-                    }
-                    Spacer()
-                }
-                .padding(Space.xs)
-            }
-
-            // Top-right: Remove button
-            VStack {
-                HStack {
-                    Spacer()
-                    Button(action: onRemove) {
-                        ComposerAttachmentRemoveLabel()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isVideo ? Text("Remove Video") : Text("Remove Image"))
-                }
-                Spacer()
-            }
-            .padding(4)
-            
-            if item.image != nil {
-            // Alt text status indicator
-            VStack {
-                Spacer()
-                
-                HStack {
-                    Spacer()
-                    
-                    Button(action: onEditAlt) {
-                        HStack(spacing: 4) {
-                            Image(systemName: item.altText.isEmpty ? "text.badge.plus" : "text.badge.checkmark")
-                                .appFont(AppTextRole.caption)
-                            
-                            if item.altText.isEmpty {
-                                Text("Add alt", comment: "Badge button on attached media to add alt text description")
-                                    .appFont(AppTextRole.caption)
-                            } else {
-                                Text("Edit alt", comment: "Badge button on attached media to edit alt text description")
-                                    .appFont(AppTextRole.caption)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .modifier(MediaAltBadgeBackground())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.altText.isEmpty ? Text("Add description") : Text("Edit description"))
-                }
-                .padding(6)
-            }
+          // Keep the entire lower part of the photo tappable without
+          // extending the description button under either corner button.
+          VStack(spacing: .zero) {
+            topControls
+            altButton
             }
         }
-        .frame(width: size, height: size)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            // Tap on the image opens the alt text editor
-            if item.image != nil { onEditAlt() }
+        .frame(width: thumbnail.side, height: thumbnail.side)
+      } else if item.isLoading {
+        ZStack(alignment: .top) {
+          ProgressView()
+            .accessibilityLabel("Loading media")
+            .frame(width: thumbnail.side, height: thumbnail.side)
+          topControls
         }
+        .frame(width: thumbnail.side)
+      } else {
+        VStack(spacing: Space.xs) {
+          topControls
+          Text("Preview unavailable")
+            .appFont(AppTextRole.caption2)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, Space.sm)
+          if item.canRetryLoading, let onRetry {
+            Button("Retry", action: onRetry)
+              .buttonStyle(.catbird(.quiet, size: .sm, fullWidth: true, haptic: false))
+            }
+        }
+        .padding(.bottom, Space.xs)
+        .frame(width: thumbnail.side)
+        .frame(minHeight: thumbnail.side, alignment: .top)
+        }
+    }
+    .background(catbirdTheme.surface(.grouped), in: Radius.md.shape)
+  }
+
+  private var topControls: some View {
+    HStack(spacing: .zero) {
+      if !isVideo, item.image != nil, !item.isLoading, let onEditImage {
+        CatbirdIconButton(
+          systemImage: "slider.horizontal.3", label: "Edit Image",
+          size: .sm, style: .glass, haptic: false, action: onEditImage
+        )
+      } else if item.image == nil, !item.isLoading {
+        Image(systemName: "exclamationmark.triangle")
+          .catbirdSymbol(.compact)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .padding(.leading, Space.md)
+          .accessibilityHidden(true)
+        }
+      Spacer(minLength: Space.xs)
+      CatbirdIconButton(
+        systemImage: "xmark", label: isVideo ? Text("Remove Video") : Text("Remove Image"),
+        size: .sm, style: .glass, haptic: false, action: onRemove
+      )
+    }
+  }
+
+  private var altButton: some View {
+    Button(action: onEditAlt) {
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: Space.xs) {
+          altIcon
+          altTitle
+        }
+        .fixedSize()
+        altTitle.fixedSize()
+        altIcon
+      }
+      .appFont(AppTextRole.caption)
+      .padding(.horizontal, Space.sm)
+      .padding(.vertical, Space.xs)
+      .modifier(MediaAltBadgeBackground())
+      .padding([.horizontal, .bottom], Space.sm)
+      .frame(
+        minWidth: ControlHeight.minHitTarget, maxWidth: .infinity,
+        minHeight: ControlHeight.minHitTarget, maxHeight: .infinity,
+        alignment: .bottomTrailing
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(item.altText.isEmpty ? Text("Add description") : Text("Edit description"))
+  }
+
+  private var altTitle: Text {
+    item.altText.isEmpty
+      ? Text("Add alt", comment: "Badge button on attached media to add alt text description")
+      : Text("Edit alt", comment: "Badge button on attached media to edit alt text description")
+  }
+
+  private var altIcon: some View {
+    Image(systemName: item.altText.isEmpty ? "text.badge.plus" : "text.badge.checkmark")
     }
 }
 
