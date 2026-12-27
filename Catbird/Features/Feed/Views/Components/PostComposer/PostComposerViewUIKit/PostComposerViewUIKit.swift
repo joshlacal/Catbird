@@ -482,6 +482,33 @@ struct PostComposerViewUIKit: View {
   }
   
   @ViewBuilder
+  private func composerAudience(model: PostComposerViewModel) -> some View {
+    if model.destination == .public && model.unresolvedCircleAudience == nil && !model.bluemoji.isEmpty {
+      if appState.circlesOffered {
+        CatbirdNotice(
+          title: "Public post",
+          message: "Remove Bluemoji and stickers to choose a Circle."
+        )
+      }
+    } else if appState.circlesEnabled || model.destination != .public || model.unresolvedCircleAudience != nil {
+      CircleAudiencePicker(
+        selectedDestination: Binding(
+          get: { model.destination },
+          set: { model.selectDestination($0) }
+        ),
+        needsChoice: model.unresolvedCircleAudience != nil,
+        isReplyLocked: model.isReplyLockedToCircle,
+        isSubmitting: isSubmitting || model.activeSubmission != nil || model.mediaItems.contains { $0.isLoading },
+        rowState: { model.audienceRowState(for: $0) },
+        evaluate: { await model.evaluateEncryptedPostingReadiness(for: $0) },
+        refresh: { await model.refreshEncryptedKeys(circle: $0) }
+      )
+    } else if appState.circleSetupOffered {
+      EnableCirclesButton()
+    }
+  }
+
+  @ViewBuilder
   private func mainContent(vm: PostComposerViewModel) -> some View {
     let compactReply = usesCompactReplyLayout(vm: vm)
     let initialPosition = ReplyEditorPosition(claim: vm.editingClaim, sourceURI: vm.parentPost?.uri.uriString())
@@ -522,24 +549,8 @@ struct PostComposerViewUIKit: View {
                   revisionDetails(revision)
                     .disabled(!revision.readable || revision.unconfirmed)
                 } else if !vm.isThreadMode {
-                  if vm.poll == nil && vm.selectedTopic == nil
-                    && (appState.circlesEnabled || vm.destination != .public || vm.unresolvedCircleAudience != nil)
-                  {
-                    CircleAudiencePicker(
-                      selectedDestination: Binding(
-                        get: { vm.destination },
-                        set: { vm.selectDestination($0) }
-                      ),
-                      needsChoice: vm.unresolvedCircleAudience != nil,
-                      isReplyLocked: vm.isReplyLockedToCircle,
-                      isSubmitting: isSubmitting || vm.activeSubmission != nil || vm.mediaItems.contains { $0.isLoading },
-                      rowState: { vm.audienceRowState(for: $0) },
-                      evaluate: { await vm.evaluateEncryptedPostingReadiness(for: $0) },
-                      refresh: { await vm.refreshEncryptedKeys(circle: $0) }
-                    )
-                    .padding(.horizontal, 16)
-                  } else if vm.poll == nil && vm.selectedTopic == nil && appState.circleSetupOffered {
-                    EnableCirclesButton()
+                  if vm.poll == nil && vm.selectedTopic == nil {
+                    composerAudience(model: vm)
                       .padding(.horizontal, Space.lg)
                   }
                   composerEditorSection(vm: vm)

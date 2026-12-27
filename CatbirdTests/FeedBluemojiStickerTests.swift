@@ -38,10 +38,16 @@ struct FeedBluemojiStickerTests {
     #expect(!ModerationUI(filters: media.blurs).allowsInlineBluemoji(in: .public))
   }
 
+  private func stickerView(_ extra: [String: ATProtoData] = [:]) -> ATProtocolUnknown {
+    var fields = extra
+    fields["name"] = .string(":cat:")
+    fields["fullsize"] = .string("https://example.invalid/untrusted")
+    return .data(.object(["$type": .string("blue.moji.embed.sticker#view"), "sticker": .object(fields)]))
+  }
+
   @Test("Only the exact record embed can initiate verification")
   func rawStickerRequired() throws {
-    let projection = AppBskyFeedDefs.PostViewEmbedUnion.unexpected(
-      .data(.object(["$type": .string("blue.moji.embed.sticker#view")])))
+    let projection = AppBskyFeedDefs.PostViewEmbedUnion.unexpected(stickerView())
     for type in ["blue.moji.embed.sticker#view", "blue.moji.richtext.facet", "example.test.unknown"] {
       #expect(FeedBluemojiSticker(record: record(type: type), projected: projection, visibility: .public) == nil)
     }
@@ -51,6 +57,23 @@ struct FeedBluemojiStickerTests {
     #expect(projected == omitted)
     #expect(projected.embed.typeIdentifier == "blue.moji.embed.sticker")
     #expect(FeedBluemojiSticker(record: raw, projected: nil, visibility: .circle(CircleOpenFixtures.circle)) == nil)
+  }
+
+  @Test("The raw sticker cannot bypass warnings on a public projection")
+  func projectedWarnings() throws {
+    let post = record()
+    let original = try #require(FeedBluemojiSticker(record: post, projected: nil, visibility: .public))
+    let clean = stickerView(["labels": .array([]), "adultOnly": .bool(false)])
+    #expect(FeedBluemojiSticker(record: post, projected: .unexpected(clean), visibility: .public) == original)
+    for blocked in [
+      stickerView(["labels": .array([.object(["val": .string("sensitive")])])]),
+      stickerView(["labels": .string("invalid")]),
+      stickerView(["adultOnly": .bool(true)]),
+      stickerView(["adultOnly": .integer(0)]),
+      .data(.object(["$type": .string("blue.moji.embed.sticker#view")]))
+    ] {
+      #expect(FeedBluemojiSticker(record: post, projected: .unexpected(blocked), visibility: .public) == nil)
+    }
   }
 
   @Test("Sticker-only posts keep a single alias on failure and never replace a caption")
@@ -89,6 +112,22 @@ struct FeedBluemojiStickerTests {
       #expect(!NativeFeedRowSupport.supportsQuoteRecord(.appBskyEmbedRecordViewRecord(view), policy: nil))
       #expect(FeedBluemojiSticker(quote: view, visibility: nil) == nil)
       #expect(FeedBluemojiSticker(quote: view, visibility: .circle(CircleOpenFixtures.circle)) == nil)
+    }
+
+    @MainActor
+    @Test("A warning in any quoted sticker projection preserves the text fallback")
+    func quotedWarnings() throws {
+      let original = try FeedRowTestPosts.cachedPost().feedViewPost.post
+      func quoted(_ projection: ATProtocolUnknown) -> AppBskyEmbedRecord.ViewRecord {
+        AppBskyEmbedRecord.ViewRecord(
+          uri: original.uri, cid: original.cid, author: original.author,
+          value: .record(record()), embeds: [.unexpected(stickerView()), .unexpected(projection)],
+          indexedAt: original.indexedAt)
+      }
+      let warning = stickerView(["labels": .array([.object(["val": .string("sensitive")])])])
+      #expect(FeedBluemojiSticker(quote: quoted(warning), visibility: .public) == nil)
+      let clear = stickerView(["labels": .array([])])
+      #expect(FeedBluemojiSticker(quote: quoted(clear), visibility: .public)?.replacesText == true)
     }
 
     @MainActor

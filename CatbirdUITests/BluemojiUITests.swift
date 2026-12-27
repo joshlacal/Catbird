@@ -7,6 +7,7 @@ final class BluemojiUITests: XCTestCase {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["--social-actions-ui-fixture", "-AppleLanguages", "(en)"]
+    if surface == "composer" { app.launchArguments.append("--social-fixture-circles") }
     if largeText {
       app.launchArguments += [
         "--social-large-text", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"
@@ -181,11 +182,15 @@ final class BluemojiUITests: XCTestCase {
     XCTAssertTrue(inserted.contains(":sprout:"))
     editor.typeText("!")
     XCTAssertEqual(editor.value as? String, inserted.replacingOccurrences(of: ":sprout:", with: ":sprout:!"))
+    XCTAssertTrue(app.staticTexts["Public post"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["composer.audiencePicker"].exists)
     capture(app, "Bluemoji__inline")
   }
 
   func testStickerInComposerCanBeRemoved() {
     let app = open("composer")
+    let audience = app.buttons["composer.audiencePicker"]
+    XCTAssertTrue(audience.waitForExistence(timeout: 20))
     tap(app, "composer-attachments-menu")
     tap(app, "composer-keyboard-menu-bluemoji")
     tap(app, "bluemoji-item-:wave:")
@@ -193,6 +198,9 @@ final class BluemojiUITests: XCTestCase {
     capture(app, "Bluemoji__selection")
     tap(app, "bluemoji-add-sticker")
     XCTAssertTrue(app.buttons["bluemoji-remove-sticker"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["Public post"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Remove Bluemoji and stickers to choose a Circle."].exists)
+    XCTAssertFalse(audience.exists)
     capture(app, "Bluemoji__composer")
     tap(app, "composer-attachments-menu")
     tap(app, "composer-keyboard-menu-bluemoji")
@@ -204,6 +212,9 @@ final class BluemojiUITests: XCTestCase {
     tap(app, "bluemoji-cancel")
     tap(app, "bluemoji-remove-sticker")
     XCTAssertTrue(app.buttons["bluemoji-remove-sticker"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(audience.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["Public post"].exists)
+    capture(app, "Bluemoji__audience")
   }
 
   func testStoryStickerIsAnUndoableLayer() {

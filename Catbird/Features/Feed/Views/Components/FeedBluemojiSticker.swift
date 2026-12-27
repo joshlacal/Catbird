@@ -30,12 +30,25 @@ struct FeedBluemojiSticker: Hashable, Sendable {
     return raw
   }
 
+  /// A sticker projection can restrict display, but it never supplies artwork
+  /// or replaces the record we verify. Keep the post text when a warning is present.
+  private static func permitsArtwork(_ projection: ATProtocolUnknown) -> Bool {
+    guard
+      projection.typeIdentifier == "blue.moji.embed.sticker#view"
+        || projection.typeIdentifier == "blue.moji.embed.sticker"
+    else { return true }
+    guard let fields = try? projection.toData()["sticker"]?.objectValue else { return false }
+    if let labels = fields["labels"], labels.arrayValue?.isEmpty != true { return false }
+    if let flag = fields["adultOnly"], flag.boolValue != false { return false }
+    return true
+  }
+
   /// Only a known public feed context may resolve a quoted sticker. Private chat
   /// and unscoped preview call sites keep their ordinary text fallback.
   init?(quote: AppBskyEmbedRecord.ViewRecord, visibility: PostVisibilityContext?) {
     guard visibility == .public, let post = quote.value.decoded(AppBskyFeedPost.self),
       quote.embeds?.allSatisfy({ embed in
-        if case .unexpected = embed { return true }
+        if case .unexpected(let projection) = embed { return Self.permitsArtwork(projection) }
         return false
       }) != false
     else { return nil }
@@ -48,7 +61,9 @@ struct FeedBluemojiSticker: Hashable, Sendable {
   ) {
     guard case .public = visibility, let raw = Self.claim(in: record) else { return nil }
     switch projected {
-    case nil, .unexpected: break
+    case nil: break
+    case .unexpected(let projection):
+      guard Self.permitsArtwork(projection) else { return nil }
     default: return nil  // A supported embed already has its own renderer.
     }
 

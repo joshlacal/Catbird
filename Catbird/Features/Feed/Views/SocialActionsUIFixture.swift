@@ -208,6 +208,9 @@ struct SocialActionsUIFixture: View {
         let client = await ATProtoClient(baseURL: URL(string: "https://127.0.0.1")!)
         let state = AppState(userDID: SocialActionsFixtureData.viewerDID, client: client)
         state.currentUserProfile = SocialActionsFixtureData.viewer
+        if ProcessInfo.processInfo.arguments.contains("--social-fixture-circles") {
+          state.circleCapability = .supported
+        }
         AppStateManager.shared.setLifecycleForTesting(.authenticated(state))
         do {
           let container = try ModelContainer(

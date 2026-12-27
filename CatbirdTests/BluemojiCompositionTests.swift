@@ -216,6 +216,30 @@ extension BluemojiCompositionTests {
       model.urlCardDebounceTask?.cancel()
     }
 
+    @Test("Bluemoji lock a public audience only until removal", arguments: [false, true])
+    func publicAudience(sticker: Bool) async throws {
+      let (item, _) = try await catalogItems()
+      let (model, session) = try await editor()
+      #expect(model.canChangeDestination)
+      let target = try #require(model.bluemojiTarget())
+      let inserted = model.selectBluemoji(item, sticker: sticker, target: target)
+      #expect(inserted != nil)
+      #expect(!model.canChangeDestination)
+      model.selectDestination(.circle(CircleTestFixtures.family))
+      #expect(model.destination == .public)
+      if sticker {
+        model.removeSticker()
+      } else {
+        model.updateFromAttributedText(NSAttributedString(string: ""), cursorPosition: 0)
+      }
+      #expect(model.bluemoji.isEmpty)
+      #expect(model.canChangeDestination)
+      model.selectDestination(.circle(CircleTestFixtures.family))
+      #expect(model.destination == .circle(CircleTestFixtures.family))
+      #expect(model.bluemojiTarget() == nil)
+      withExtendedLifetime(session) {}
+    }
+
     @Test("Picking a second sticker never silently replaces the first")
     func stickerOwnership() async throws {
       let (first, second) = try await catalogItems()
