@@ -82,6 +82,9 @@
         systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
         pointSize: Self.glyphPointSize * next.scale,
         weight: .semibold)
+      // Glass buttons draw symbols at the large scale unless told otherwise.
+      configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
+        pointSize: Self.glyphPointSize * next.scale, weight: .semibold, scale: .medium)
       configuration.baseForegroundColor = colors.mediaBadgeForeground
       configuration.contentInsets = .zero
       configuration.cornerStyle = .capsule

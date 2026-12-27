@@ -35,6 +35,24 @@
       #expect(button.configuration?.image == muted)
     }
 
+    @Test("The glyph is drawn at the size the SwiftUI button uses")
+    func glyphSize() throws {
+      let button = FeedPostMuteButton()
+      button.apply(isMuted: true, colors: .fallback)
+      button.frame = CGRect(x: 0, y: 0, width: button.diameter, height: button.diameter)
+      button.layoutIfNeeded()
+      let expected = try #require(
+        UIImage(
+          systemName: "speaker.slash.fill",
+          withConfiguration: UIImage.SymbolConfiguration(
+            pointSize: CatbirdButtonSize.sm.iconGlyphSize * button.diameter / ControlHeight.sm,
+            weight: .semibold,
+            scale: .medium)))
+      let drawn = try #require(button.imageView)
+      #expect(abs(drawn.bounds.width - expected.size.width) <= 1)
+      #expect(abs(drawn.bounds.height - expected.size.height) <= 1)
+    }
+
     @Test("Touches count across a 44pt square around the 32pt circle")
     func hitTarget() {
       let button = FeedPostMuteButton()
