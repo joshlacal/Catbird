@@ -72,6 +72,9 @@ private final class NetGuardCallerStubProtocol: URLProtocol, @unchecked Sendable
         next.setValue(auth, forHTTPHeaderField: "Authorization")
       }
       client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
+      // A refused redirect ends with the 3xx itself, as it does against a real server.
+      client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocolDidFinishLoading(self)
     case nil:
       client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
     }
@@ -240,15 +243,16 @@ struct NetGuardCallersTests {
       urlPrefix: "https://gateway.catbird.example/xrpc/blue.catbird.mlsChat.retireDevice",
       plan: .body(data: Data(repeating: 0x33, count: 2 * 1_024 * 1_024 + 1))
     )
-    await #expect(throws: (any Error).self) {
-      _ = try await Task.detached {
-        try transport.executeHttp(request: request)
-      }.value
-    }
+    // The transport reports failures as a synthetic error response, not by throwing.
+    let oversized = try await Task.detached {
+      try transport.executeHttp(request: request)
+    }.value
+    #expect(oversized.status >= 400)
+    #expect(oversized.body.count < 1_024)
   }
 
   @Test("Secondary gateway transport blocks private IP origins")
-  func secondaryGatewayTransportBlocksPrivateIP() async {
+  func secondaryGatewayTransportBlocksPrivateIP() async throws {
     NetGuardCallerStubProtocol.reset()
     let privateContext = AppState.SecondaryAccountGatewayContext(
       bearerToken: "secondary-secret-token",
@@ -267,11 +271,10 @@ struct NetGuardCallersTests {
       headers: [],
       body: Data()
     )
-    await #expect(throws: (any Error).self) {
-      _ = try await Task.detached {
-        try privateTransport.executeHttp(request: privateReq)
-      }.value
-    }
+    let refused = try await Task.detached {
+      try privateTransport.executeHttp(request: privateReq)
+    }.value
+    #expect(refused.status >= 400)
     #expect(NetGuardCallerStubProtocol.recordedRequests().isEmpty)
   }
 
