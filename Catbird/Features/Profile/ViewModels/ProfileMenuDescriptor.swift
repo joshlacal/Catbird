@@ -98,23 +98,6 @@ struct ProfileOtherUserMenuContext: Sendable {
 struct ProfileMenuDescriptor: Equatable, Sendable {
   let sections: [ProfileMenuSection]
 
-  var flattenedActionIDs: [ProfileMenuActionID] {
-    self.sections.flatMap { section in
-      section.items.flatMap { item -> [ProfileMenuActionID] in
-        switch item {
-        case .action(let action):
-          return [action.id]
-        case .shareLink(let url, _, _):
-          return [.shareProfile(url)]
-        case .timelineAuthorChoices:
-          return []
-        case .muteSubmenu(_, _, let durations):
-          return durations.map { .muteUser($0) }
-        }
-      }
-    }
-  }
-
   static func verificationMenuAction(for action: ProfileVerificationAction) -> ProfileMenuAction {
     ProfileMenuAction(
       id: .verification(action),

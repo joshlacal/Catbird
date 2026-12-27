@@ -117,14 +117,15 @@ final class SettingsDepartureCoordinator<Action> {
     )
   }
 
+  @discardableResult
   func resolveDeparture(
     save: Bool,
     draftGuard: SettingsDraftGuard,
     pendingStore: SettingsDeparturePendingStore,
     onComplete: @escaping @MainActor (Action) -> Void
-  ) {
-    guard let context = beginResolution() else { return }
-    Task { @MainActor in
+  ) -> Task<Void, Never>? {
+    guard let context = beginResolution() else { return nil }
+    return Task { @MainActor in
       await finishResolution(
         context,
         save: save,
@@ -133,22 +134,6 @@ final class SettingsDepartureCoordinator<Action> {
         onComplete: onComplete
       )
     }
-  }
-
-  func resolveDeparture(
-    save: Bool,
-    draftGuard: SettingsDraftGuard,
-    pendingStore: SettingsDeparturePendingStore,
-    onComplete: @MainActor (Action) -> Void
-  ) async {
-    guard let context = beginResolution() else { return }
-    await finishResolution(
-      context,
-      save: save,
-      draftGuard: draftGuard,
-      pendingStore: pendingStore,
-      onComplete: onComplete
-    )
   }
 
   // MARK: - Private Resolution Helpers

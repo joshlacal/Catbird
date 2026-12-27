@@ -1481,6 +1481,7 @@ import AppKit
 
   #if DEBUG
     struct TestingPostSeed {
+      var profile: AppBskyActorDefs.ProfileViewDetailed?
       var posts: [AppBskyFeedDefs.FeedViewPost] = []
       var replies: [AppBskyFeedDefs.FeedViewPost] = []
       var media: [AppBskyFeedDefs.FeedViewPost] = []
@@ -1491,6 +1492,9 @@ import AppKit
 
     @MainActor
     func seedPostsForTesting(_ seed: TestingPostSeed) {
+      if let profile = seed.profile {
+        self.profile = profile
+      }
       boxedPosts = seed.posts.map(EquatableBox.init)
       boxedReplies = seed.replies.map(EquatableBox.init)
       boxedPostsWithMedia = seed.media.map(EquatableBox.init)
