@@ -176,6 +176,8 @@ final class StreamplaceService {
   private static let thumbnailInitSegmentMaxBytes = 2 * 1_024 * 1_024
   private static let thumbnailMediaSegmentMaxBytes = 8 * 1_024 * 1_024
   private static let thumbnailFetchTimeout: TimeInterval = 15
+  /// CDNs redirect. Every hop is checked again, so a redirect to a private address fails.
+  private static let thumbnailMaxRedirects = 3
 
   private struct HLSSegment {
     let url: URL
@@ -229,7 +231,7 @@ final class StreamplaceService {
 
     let playlistPolicy = HardenedFetchPolicy(
       allowedSchemes: ["https"],
-      maximumRedirects: 0,
+      maximumRedirects: thumbnailMaxRedirects,
       maximumBytes: thumbnailPlaylistMaxBytes,
       oversizeBehavior: .fail,
       totalTimeout: thumbnailFetchTimeout
@@ -247,7 +249,7 @@ final class StreamplaceService {
 
     let initPolicy = HardenedFetchPolicy(
       allowedSchemes: ["https"],
-      maximumRedirects: 0,
+      maximumRedirects: thumbnailMaxRedirects,
       maximumBytes: thumbnailInitSegmentMaxBytes,
       oversizeBehavior: .fail,
       totalTimeout: thumbnailFetchTimeout
@@ -256,7 +258,7 @@ final class StreamplaceService {
 
     let segmentPolicy = HardenedFetchPolicy(
       allowedSchemes: ["https"],
-      maximumRedirects: 0,
+      maximumRedirects: thumbnailMaxRedirects,
       maximumBytes: thumbnailMediaSegmentMaxBytes,
       oversizeBehavior: .fail,
       totalTimeout: thumbnailFetchTimeout,

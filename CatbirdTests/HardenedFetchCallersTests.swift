@@ -185,20 +185,64 @@ struct HardenedFetchCallersTests {
     }
   }
 
-  @Test("StreamplaceService rejects redirects and oversize playlists")
-  func streamplaceRejectsRedirectAndOversize() async {
+  @Test("StreamplaceService follows a public redirect and refuses a private or endless one")
+  func streamplaceRedirects() async throws {
+    let playlist = """
+      #EXTM3U
+      #EXT-X-BYTERANGE:1@0
+      https://cdn.streamplace.example/seg.mp4
+      """
     HardenedCallerStubProtocol.reset()
     HardenedCallerStubProtocol.install(
       urlPrefix: "https://vod-beta.stream.place/xrpc/place.stream.playback.getVideoPlaylist",
-      plan: .redirect(location: "https://evil.example/playlist.m3u8")
+      plan: .body(data: Data(playlist.utf8))
     )
-    await #expect(throws: HardenedFetchError.tooManyRedirects) {
+    HardenedCallerStubProtocol.install(
+      urlPrefix: "https://vod-beta.stream.place/xrpc/place.stream.playback.getInitSegment",
+      plan: .body(data: Data([0x01]))
+    )
+    HardenedCallerStubProtocol.install(
+      urlPrefix: "https://cdn.streamplace.example/seg.mp4",
+      plan: .redirect(location: "https://edge.streamplace.example/seg.mp4")
+    )
+    HardenedCallerStubProtocol.install(
+      urlPrefix: "https://edge.streamplace.example/seg.mp4",
+      plan: .body(status: 206, data: Data([0x02]))
+    )
+    let fragment = try await StreamplaceService.fetchThumbnailFragment(
+      forURI: "at://did:plc:alice/place.stream.video/redirect",
+      fetcher: makeStubFetcher()
+    )
+    #expect(fragment == Data([0x01, 0x02]))
+
+    HardenedCallerStubProtocol.install(
+      urlPrefix: "https://edge.streamplace.example/seg.mp4",
+      plan: .body(data: Data([0x03])),
+      host: "edge.streamplace.example",
+      resolvesTo: "10.0.0.5"
+    )
+    await #expect(throws: HardenedFetchError.rejected(.blockedHost)) {
       _ = try await StreamplaceService.fetchThumbnailFragment(
-        forURI: "at://did:plc:alice/place.stream.video/redirect",
+        forURI: "at://did:plc:alice/place.stream.video/private-redirect",
         fetcher: makeStubFetcher()
       )
     }
 
+    HardenedCallerStubProtocol.reset()
+    HardenedCallerStubProtocol.install(
+      urlPrefix: "https://vod-beta.stream.place/xrpc/place.stream.playback.getVideoPlaylist",
+      plan: .redirect(location: "https://vod-beta.stream.place/xrpc/place.stream.playback.getVideoPlaylist")
+    )
+    await #expect(throws: HardenedFetchError.tooManyRedirects) {
+      _ = try await StreamplaceService.fetchThumbnailFragment(
+        forURI: "at://did:plc:alice/place.stream.video/loop",
+        fetcher: makeStubFetcher()
+      )
+    }
+  }
+
+  @Test("StreamplaceService rejects oversize playlists")
+  func streamplaceRejectsOversize() async {
     HardenedCallerStubProtocol.reset()
     let hugePlaylist = Data(repeating: 0x41, count: 4 * 1_024 * 1_024 + 1)
     HardenedCallerStubProtocol.install(
@@ -353,5 +397,53 @@ struct HardenedFetchCallersTests {
         fetcher: makeStubFetcher()
       )
     }
+  }
+}
+
+/// Answers slowly but steadily, so only a limit on the whole transfer can cut it off.
+private final class SlowUploadProtocol: URLProtocol, @unchecked Sendable {
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  override func startLoading() {
+    guard let url = request.url,
+      let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])
+    else { return }
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    Task.detached { [self] in
+      for _ in 0..<6 {
+        try? await Task.sleep(for: .milliseconds(500))
+        client?.urlProtocol(self, didLoad: Data([0x41]))
+      }
+      client?.urlProtocolDidFinishLoading(self)
+    }
+  }
+
+  override func stopLoading() {}
+}
+
+@Suite("Legacy video upload time limit")
+struct LegacyVideoUploadTimeoutTests {
+  private func client(totalTimeout: TimeInterval?) -> URLSessionVideoHTTPClient {
+    URLSessionVideoHTTPClient(totalTimeout: totalTimeout) {
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.protocolClasses = [SlowUploadProtocol.self]
+      return configuration
+    }
+  }
+
+  @Test("A steady transfer may outlast the idle timeout when the total allows it")
+  func steadyTransferOutlastsIdleTimeout() async throws {
+    var request = URLRequest(url: try #require(URL(string: "https://video.example/upload")))
+    request.timeoutInterval = 2
+
+    let (data, response) = try await client(totalTimeout: 60).perform(request, fileURL: nil, onProgress: nil)
+    #expect(response.statusCode == 200)
+    #expect(data.count == 6)
+
+    await #expect(throws: URLError.self) {
+      _ = try await client(totalTimeout: nil).perform(request, fileURL: nil, onProgress: nil)
+    }
+    #expect(MediaUploadManager.legacyUploadTotalTimeout >= 3600)
   }
 }

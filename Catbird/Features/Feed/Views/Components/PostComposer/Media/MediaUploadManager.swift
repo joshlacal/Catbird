@@ -25,6 +25,9 @@ final class MediaUploadManager {
 
   private let client: ATProtoClient
   private let videoHTTPClient: any VideoMultipartHTTPClient
+  /// The single-request upload sends the whole file, which takes hours on a slow link.
+  /// Its idle timeout, set on the request, still stops a stalled transfer.
+  nonisolated static let legacyUploadTotalTimeout: TimeInterval = 6 * 60 * 60
   private let videoBaseURL = "https://video.bsky.app/xrpc"
   private let logger = Logger(subsystem: "blue.catbird", category: "MediaUploadManager")
 
@@ -79,7 +82,8 @@ final class MediaUploadManager {
 
   init(
     client: ATProtoClient,
-    videoHTTPClient: any VideoMultipartHTTPClient = URLSessionVideoHTTPClient()
+    videoHTTPClient: any VideoMultipartHTTPClient = URLSessionVideoHTTPClient(
+      totalTimeout: MediaUploadManager.legacyUploadTotalTimeout)
   ) {
     self.client = client
     self.videoHTTPClient = videoHTTPClient
