@@ -88,12 +88,12 @@ extension BlueskyConversationDetailController {
   func consumePendingShareIfNeeded(
     sceneContext: SceneNavigationContext,
     currentUserDID: String,
-    store: PendingChatShareStore = .shared
+    store: PendingChatShareStore? = nil
   ) -> Bool {
     guard !sceneContext.isInvalidated,
       sceneContext.accountDID == currentUserDID,
       boundAccountDID == currentUserDID,
-      let pending = store.peek(
+      let pending = (store ?? .shared).peek(
         sceneID: sceneContext.sceneID,
         accountDID: sceneContext.accountDID,
         convoId: convoId
@@ -120,13 +120,13 @@ extension BlueskyConversationDetailController {
     _ pending: PendingChatShare,
     sceneContext: SceneNavigationContext,
     currentUserDID: String,
-    store: PendingChatShareStore = .shared
+    store: PendingChatShareStore? = nil
   ) {
     guard !sceneContext.isInvalidated,
       sceneContext.accountDID == currentUserDID,
       boundAccountDID == currentUserDID,
       let draft = dataSource?.draft,
-      let owned = store.consume(
+      let owned = (store ?? .shared).consume(
         sceneID: sceneContext.sceneID,
         accountDID: sceneContext.accountDID,
         convoId: convoId,
@@ -141,13 +141,13 @@ extension BlueskyConversationDetailController {
   func keepCurrentSharedPost(
     sceneContext: SceneNavigationContext,
     currentUserDID: String,
-    store: PendingChatShareStore = .shared
+    store: PendingChatShareStore? = nil
   ) {
     if !sceneContext.isInvalidated,
       sceneContext.accountDID == currentUserDID,
       let pending = shareAwaitingReplacement
     {
-      store.consume(
+      (store ?? .shared).consume(
         sceneID: sceneContext.sceneID,
         accountDID: sceneContext.accountDID,
         convoId: convoId,
@@ -160,7 +160,7 @@ extension BlueskyConversationDetailController {
   func confirmReplaceSharedPost(
     sceneContext: SceneNavigationContext,
     currentUserDID: String,
-    store: PendingChatShareStore = .shared
+    store: PendingChatShareStore? = nil
   ) {
     if let pending = shareAwaitingReplacement {
       applyPendingShare(

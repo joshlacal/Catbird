@@ -76,10 +76,10 @@ struct ComposerOutboxBannerModifier: ViewModifier {
   let onReviewQueue: () -> Void
 
   init(
-    outbox: ComposerOutbox = .shared,
+    outbox: ComposerOutbox? = nil,
     onReviewQueue: @escaping () -> Void
   ) {
-    self.outbox = outbox
+    self.outbox = outbox ?? .shared
     self.onReviewQueue = onReviewQueue
   }
 
@@ -146,10 +146,10 @@ struct ComposerOutboxBannerModifier: ViewModifier {
     let onReviewQueue: () -> Void
 
     init(
-      outbox: ComposerOutbox = .shared,
+      outbox: ComposerOutbox? = nil,
       onReviewQueue: @escaping () -> Void
     ) {
-      self.outbox = outbox
+      self.outbox = outbox ?? .shared
       self.onReviewQueue = onReviewQueue
     }
 

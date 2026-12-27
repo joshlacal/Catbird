@@ -12,7 +12,7 @@ struct MLSGroupSmartSplitSnapshot: Equatable, Sendable {
 @MainActor
 @Observable
 final class MLSGroupSmartSplitCoordinator {
-  static let defaultMaxResultAge: TimeInterval = 30
+  nonisolated static let defaultMaxResultAge: TimeInterval = 30
 
   typealias ResolveHandler = @Sendable ([String], String) async -> MLSGroupSmartSplitResult
 

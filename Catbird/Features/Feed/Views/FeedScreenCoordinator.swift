@@ -111,7 +111,7 @@ enum FeedScreenCoordinator {
     }
   }
 
-  private static func generatorFailureMessage(_ error: Error) -> String {
+  private static func generatorFailureMessage(_ error: Error) -> String? {
     if case FeedGeneratorFetchError.invalidResponse = error {
       return String(
         localized: "Couldn’t load this feed’s details. Try again.",

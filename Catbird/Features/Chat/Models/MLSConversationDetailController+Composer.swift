@@ -275,13 +275,13 @@ extension MLSConversationDetailController {
   func consumePendingShareIfNeeded(
     sceneContext: SceneNavigationContext,
     currentUserDID: String,
-    store: PendingChatShareStore = .shared,
+    store: PendingChatShareStore? = nil,
     onApplied: (() -> Void)? = nil
   ) -> Bool {
     guard !sceneContext.isInvalidated,
       sceneContext.accountDID == currentUserDID,
       let dataSource, dataSource.currentUserDID == currentUserDID, dataSource.conversationId == conversationId,
-      let pending = store.peek(
+      let pending = (store ?? .shared).peek(
         sceneID: sceneContext.sceneID,
         accountDID: sceneContext.accountDID,
         convoId: conversationId
@@ -308,13 +308,13 @@ extension MLSConversationDetailController {
     _ pending: PendingChatShare,
     sceneContext: SceneNavigationContext,
     currentUserDID: String,
-    store: PendingChatShareStore = .shared,
+    store: PendingChatShareStore? = nil,
     onApplied: (() -> Void)? = nil
   ) {
     guard !sceneContext.isInvalidated,
       sceneContext.accountDID == currentUserDID,
       let dataSource, dataSource.currentUserDID == currentUserDID, dataSource.conversationId == conversationId,
-      let owned = store.consume(
+      let owned = (store ?? .shared).consume(
         sceneID: sceneContext.sceneID,
         accountDID: sceneContext.accountDID,
         convoId: conversationId,
@@ -330,14 +330,14 @@ extension MLSConversationDetailController {
   func keepCurrentSharedPost(
     sceneContext: SceneNavigationContext,
     currentUserDID: String,
-    store: PendingChatShareStore = .shared
+    store: PendingChatShareStore? = nil
   ) {
     if !sceneContext.isInvalidated,
       sceneContext.accountDID == currentUserDID,
       dataSource?.currentUserDID == currentUserDID, dataSource?.conversationId == conversationId,
       let pending = shareAwaitingReplacement
     {
-      store.consume(
+      (store ?? .shared).consume(
         sceneID: sceneContext.sceneID,
         accountDID: sceneContext.accountDID,
         convoId: conversationId,
@@ -350,7 +350,7 @@ extension MLSConversationDetailController {
   func confirmReplaceSharedPost(
     sceneContext: SceneNavigationContext,
     currentUserDID: String,
-    store: PendingChatShareStore = .shared,
+    store: PendingChatShareStore? = nil,
     onApplied: (() -> Void)? = nil
   ) {
     if let pending = shareAwaitingReplacement {

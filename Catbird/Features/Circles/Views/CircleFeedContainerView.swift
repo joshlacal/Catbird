@@ -3,6 +3,7 @@
 //  Catbird
 //
 
+import AuthenticationServices
 import OSLog
 import Petrel
 import PetrelCatbird

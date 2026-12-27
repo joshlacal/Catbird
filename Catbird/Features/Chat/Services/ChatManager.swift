@@ -367,7 +367,9 @@ final class ChatManager: StateInvalidationSubscriber {
       try await client.chat.bsky.convo.getMessages(input: parameters)
     },
     appliedAcceptLabelers: (@MainActor () -> [String]?)? = nil,
-    mentionHandleResolver: @escaping MentionHandleResolver = ChatManager.defaultResolveMentionHandle
+    mentionHandleResolver: @escaping MentionHandleResolver = { client, handle in
+      await ChatManager.defaultResolveMentionHandle(client: client, handle: handle)
+    }
   ) {
     self.messagePageLoader = messagePageLoader
     self.appliedAcceptLabelersReader = appliedAcceptLabelers

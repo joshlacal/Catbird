@@ -8,10 +8,10 @@ import Petrel
 /// during Settings departure. Exposed so `SettingsDepartureCoordinator` can be tested
 /// deterministically without a full live `AppState`.
 struct SettingsDeparturePendingStore: Sendable {
-  let currentUserDID: @MainActor () -> String
-  let pendingAccountDID: @MainActor () -> String?
-  let hasPendingChanges: @MainActor () -> Bool
-  let resolvePendingChanges: @MainActor (String, AppSettings.PendingDecision) async -> AppSettings.PendingResolution
+  let currentUserDID: @MainActor @Sendable () -> String
+  let pendingAccountDID: @MainActor @Sendable () -> String?
+  let hasPendingChanges: @MainActor @Sendable () -> Bool
+  let resolvePendingChanges: @MainActor @Sendable (String, AppSettings.PendingDecision) async -> AppSettings.PendingResolution
 
   @MainActor
   static func live(appState: AppState) -> SettingsDeparturePendingStore {
@@ -60,14 +60,14 @@ final class SettingsDepartureCoordinator<Action> {
     _ action: Action,
     draftGuard: SettingsDraftGuard,
     appState: AppState,
-    appStateManager: AppStateManager = .shared,
+    appStateManager: AppStateManager? = nil,
     onComplete: @MainActor (Action) -> Void
   ) {
     requestDeparture(
       action,
       draftGuard: draftGuard,
       pendingStore: .live(appState: appState),
-      revision: appStateManager.settingsAccountContextRevision,
+      revision: (appStateManager ?? .shared).settingsAccountContextRevision,
       onComplete: onComplete
     )
   }
@@ -245,7 +245,7 @@ final class SettingsProfileLoader {
   struct AccountContext: Sendable {
     let did: String
     let revision: UInt64
-    let currentUserDID: @MainActor () -> String
+    let currentUserDID: @MainActor @Sendable () -> String
   }
 
   private(set) var profile: AppBskyActorDefs.ProfileViewDetailed?
@@ -271,8 +271,9 @@ final class SettingsProfileLoader {
   func loadProfile(
     for did: String,
     appState: AppState,
-    appStateManager: AppStateManager = .shared
+    appStateManager: AppStateManager? = nil
   ) async {
+    let appStateManager = appStateManager ?? .shared
     let revision = appStateManager.settingsAccountContextRevision
     guard isAccountCurrent(did, revision),
       let client = appState.atProtoClient
