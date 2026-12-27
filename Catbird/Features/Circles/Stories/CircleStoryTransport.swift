@@ -38,6 +38,13 @@ extension CircleTransport {
     throw storiesUnsupported
   }
 
+  func deleteStoryRecords(space: SpaceRef, stories: [ATProtocolURI]) async throws {
+    for story in stories {
+      try Task.checkCancellation()
+      try await deleteStoryRecord(space: space, story: story)
+    }
+  }
+
   func storyMedia(space: SpaceRef, authorDID: DID, cid: CID) async throws -> Data {
     throw storiesUnsupported
   }

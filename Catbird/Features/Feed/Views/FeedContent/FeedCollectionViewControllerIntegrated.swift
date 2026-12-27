@@ -2575,6 +2575,7 @@ import os
         ErrorStateView(
           error: error,
           title: String(localized: "Couldn’t Load Feed", comment: "Error state title when loading a feed fails"),
+          serverTarget: .appView,
           retryAction: retry
         )
         .background(Color.clear)

@@ -254,4 +254,21 @@ struct StoryEditorModelTests {
     // Large type needs 3 to 1.
     #expect(contrast >= 3)
   }
+
+  @Test("Alt text trims whitespace, caps at 1,000 characters, and marks unsaved work")
+  func altTextState() {
+    #expect(model.trimmedAltText == nil)
+    #expect(!model.hasUnsavedWork)
+
+    model.altText = "   \n  "
+    #expect(model.trimmedAltText == nil)
+    #expect(!model.hasUnsavedWork)
+
+    model.altText = "  Sunlit ridge trail  "
+    #expect(model.trimmedAltText == "Sunlit ridge trail")
+    #expect(model.hasUnsavedWork)
+
+    model.altText = String(repeating: "a", count: StoryEditorModel.maxAltTextLength + 50)
+    #expect(model.trimmedAltText?.count == StoryEditorModel.maxAltTextLength)
+  }
 }
