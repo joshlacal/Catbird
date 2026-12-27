@@ -7,6 +7,88 @@
   @testable import Catbird
 
   extension BluemojiCompositionTests {
+    private func hidePreview(_ url: String, in model: PostComposerViewModel) {
+      model.postText = url
+      model.detectedURLs = [url]
+      model.selectedEmbedURL = url
+      model.urlCards[url] = URLCardResponse(
+        error: "", likelyType: "html", url: url, title: "Birds", description: "A list", image: "")
+      model.changePreviewText(.hide, for: url, entryID: model.currentThreadEntry.id)
+      model.textProcessingDebounceTask?.cancel()
+      model.urlCardDebounceTask?.cancel()
+    }
+
+    @Test("A hidden URL still gets a record key and a link card, even next to a quote")
+    func publishHiddenPreviewInThread() async throws {
+      let (model, session) = try await editor()
+      defer { withExtendedLifetime(session) {} }
+      let first = "https://example.org/shorebirds"
+      let second = "https://example.org/songbirds"
+      let source = try FeedRowTestPosts.cachedPost().feedViewPost.post
+      let sourceURI = source.uri.uriString()
+      hidePreview(first, in: model)
+      #expect(model.postText.isEmpty && model.hasContent)
+      #expect(model.submitValidationState.canSubmit)
+      model.quotedPost = source
+      model.enterThreadMode()
+      model.addNewThreadEntry()
+      hidePreview(second, in: model)
+      #expect(model.postText.isEmpty)
+      model.switchToThreadPost(at: 0)
+      let keys = await model.preassignRecordKeys()
+      #expect(keys.count == 2)
+      model.threadSubmitForTesting = { texts, _, embeds in
+        #expect(texts == ["", ""])
+        try #require(embeds.count == 2)
+        guard case .appBskyEmbedRecordWithMedia(let quoted)? = embeds[0],
+          case .appBskyEmbedExternal(let card) = quoted.media,
+          case .appBskyEmbedExternal(let plain)? = embeds[1]
+        else {
+          Issue.record("The first card belongs with the quote and the second stands alone")
+          return
+        }
+        #expect(quoted.record.record.uri.uriString() == sourceURI)
+        #expect(card.external.uri.uriString() == first)
+        #expect(plain.external.uri.uriString() == second)
+      }
+      #expect(try await model.createThread(recordKeys: keys, playFeedback: false))
+    }
+
+    @Test("A photo displacing a hidden URL requires a choice in the editor and on retry")
+    func recoverLinkBeforePublishingMedia() async throws {
+      let (model, session) = try await editor()
+      defer { withExtendedLifetime(session) {} }
+      let url = "https://example.org/photo"
+      hidePreview(url, in: model)
+      model.mediaItems = [PostComposerViewModel.MediaItem()]
+      let conflict = ComposerPreviewConflict(postNumber: nil)
+      #expect(model.submitValidationState.reason == .linkPreview(conflict))
+      #expect(model.submitValidationState.shouldShowInlineMessage)
+      do {
+        try await model.createPost(playFeedback: false)
+        Issue.record("The retry bypassed the URL conflict")
+      } catch let issue as ComposerPreviewConflict {
+        #expect(issue == conflict)
+      }
+      model.enterThreadMode()
+      model.addNewThreadEntry()
+      model.postText = "More birds"
+      let firstPost = ComposerPreviewConflict(postNumber: 1)
+      #expect(model.submitValidationState.reason == .linkPreview(firstPost))
+      do {
+        try await model.createThread(playFeedback: false)
+        Issue.record("The other post's hidden link was ignored")
+      } catch let issue as ComposerPreviewConflict {
+        #expect(issue == firstPost)
+      }
+      model.switchToThreadPost(at: 0)
+      model.changePreviewText(.append, for: url, entryID: model.currentThreadEntry.id)
+      #expect(model.postText == url)
+      #expect(model.previewConflict == nil)
+      #expect(model.previewTextAction(for: url) == nil)
+      #expect(model.mediaItems.count == 1)
+    }
+
     @Test("Hiding a URL preserves the selected alias in a restored draft and its outbox copy", arguments: [false, true])
     func hideURLAfterRestoringBluemoji(adjacent: Bool) async throws {
       let (item, _) = try await catalogItems()

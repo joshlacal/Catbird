@@ -64,7 +64,7 @@ struct ComposeURLCardView: View {
         )
       }
 
-      if !willBeUsedAsEmbed {
+      if !willBeUsedAsEmbed, editor.droppedLinkCardNotice == nil {
         Text("Link previews aren’t posted with photos, videos or GIFs.")
           .appFont(AppTextRole.caption)
           .foregroundStyle(theme.text(.secondary))
@@ -73,17 +73,27 @@ struct ComposeURLCardView: View {
   }
 
   private var cardPreview: some View {
-    let external = card.toViewExternal()
-
     return ZStack(alignment: .topTrailing) {
-      ExternalEmbedView(
-        external: external,
-        shouldBlur: false,
-        postID: card.id
-      )
-      .allowsHitTesting(false)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel("Link preview")
+      Group {
+        if card.isSyncedDraftPlaceholder {
+          Label {
+            Text(verbatim: embedURL)
+              .appFont(AppTextRole.body)
+              .foregroundStyle(theme.text(.primary))
+          } icon: {
+            Image(systemName: "link")
+          }
+          .padding(.trailing, ControlHeight.minHitTarget + Space.sm)
+          .padding(Space.md)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+          ExternalEmbedView(external: card.toViewExternal(), shouldBlur: false, postID: card.id)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Link preview")
+            .accessibilityValue(Text(verbatim: card.title.isEmpty ? embedURL : card.title))
+        }
+      }
       .opacity(willBeUsedAsEmbed ? 1 : 0.5)
 
       CatbirdIconButton(

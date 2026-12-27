@@ -92,6 +92,7 @@ struct PostComposerSubmitValidationState: Equatable {
     case emptyContent
     case pollDraftOnly
     case topic(ComposerTopicIssue)
+    case linkPreview(ComposerPreviewConflict)
     case bluemoji(BluemojiIssue)
     case overCharacterLimit(current: Int, max: Int)
     case threadPostOverCharacterLimit(postNumber: Int, over: Int)
@@ -121,6 +122,8 @@ struct PostComposerSubmitValidationState: Equatable {
     case .bluemoji(let issue):
       return issue.errorDescription
     case .topic(let issue):
+      return issue.errorDescription
+    case .linkPreview(let issue):
       return issue.errorDescription
     case .pollDraftOnly:
       return CatbirdPollDraft.PublicationError.draftOnly.errorDescription
@@ -202,7 +205,8 @@ struct PostComposerSubmitValidationState: Equatable {
 
   var shouldShowInlineMessage: Bool {
     switch reason {
-    case .bluemoji, .topic, .overCharacterLimit, .threadPostOverCharacterLimit, .mediaPreparing, .mediaUnavailable,
+    case .bluemoji, .topic, .linkPreview, .overCharacterLimit, .threadPostOverCharacterLimit, .mediaPreparing,
+      .mediaUnavailable,
       .videoPreparing, .videoBlocked, .missingAltText, .threadPostMissingAltText, .replyLoading, .replyUnavailable,
       .quoteLoading, .pendingAudio, .circleImagesUnavailable, .circleUnsupportedMedia, .circleEncryptionKeysUnavailable,
       .circleMembersUnconfirmed,

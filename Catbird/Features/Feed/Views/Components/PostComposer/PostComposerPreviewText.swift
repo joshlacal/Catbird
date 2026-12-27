@@ -1,10 +1,40 @@
 import Foundation
 import Petrel
 
+struct ComposerPreviewConflict: LocalizedError, Equatable {
+  let postNumber: Int?
+
+  var errorDescription: String? {
+    if let postNumber {
+      return String(localized: "Post \(postNumber) would lose its link. Add the URL to the text or remove the preview.")
+    }
+    return String(localized: "This post would lose its link. Add the URL to the text or remove the preview.")
+  }
+}
+
 extension PostComposerViewModel {
   enum PreviewTextAction: Equatable {
     case hide
     case append
+  }
+
+  /// The live entry has not necessarily been copied back into the thread yet.
+  /// Only block when the displaced preview is the sole remaining copy of a link.
+  var previewConflict: ComposerPreviewConflict? {
+    if let url = selectedEmbedURL, urlCards[url] != nil, urlsKeptForEmbed.contains(url),
+      !detectedURLs.contains(url), !willBeUsedAsEmbed(for: url)
+    {
+      return ComposerPreviewConflict(postNumber: isThreadMode ? currentThreadIndex + 1 : nil)
+    }
+    guard isThreadMode else { return nil }
+    for (index, entry) in threadEntries.enumerated() where index != currentThreadIndex {
+      guard let url = entry.selectedEmbedURL, entry.urlCards[url] != nil,
+        entry.urlsKeptForEmbed.contains(url), !entry.detectedURLs.contains(url),
+        !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil || entry.bluemoji.sticker != nil
+      else { continue }
+      return ComposerPreviewConflict(postNumber: index + 1)
+    }
+    return nil
   }
 
   func previewTextAction(for url: String) -> PreviewTextAction? {
@@ -12,7 +42,10 @@ extension PostComposerViewModel {
       !appState.isAccountSwitchSuspended, editingSession == nil || ownsEditingDraft
     else { return nil }
     if detectedURLs.contains(url) {
-      return willBeUsedAsEmbed(for: url) ? .hide : nil
+      guard willBeUsedAsEmbed(for: url),
+        ComposerLinkEdit.hiddenAddressRange(url, in: postText, bluemoji: bluemoji, links: manualLinkFacets) != nil
+      else { return nil }
+      return .hide
     }
     // A photo or video displaces the card. The link can still go in the caption.
     return urlsKeptForEmbed.contains(url) && Self.isEligibleForURLCard(url) ? .append : nil

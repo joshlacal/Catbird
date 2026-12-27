@@ -125,18 +125,23 @@ extension PostComposerViewModel {
     !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       || !mediaItems.isEmpty || videoItem != nil || selectedGif != nil
       || bluemoji.sticker != nil || postingQuoteReference() != nil
+      || selectedEmbedURL.map { willBeUsedAsEmbed(for: $0) } == true
   }
 
   /// Validation, preassigned keys and actual submission must agree on which entries count.
-  private func hasContent(in entry: ThreadEntry) -> Bool {
+  func hasContent(in entry: ThreadEntry) -> Bool {
     !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       || !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil
       || entry.bluemoji.sticker != nil || postingQuoteReference(for: entry) != nil
+      || entry.selectedEmbedURL.flatMap { entry.urlCards[$0] } != nil
   }
 
     var submitValidationState: PostComposerSubmitValidationState {
     if let issue = bluemojiIssue {
       return PostComposerSubmitValidationState(canSubmit: false, reason: .bluemoji(issue))
+    }
+    if let issue = previewConflict {
+      return PostComposerSubmitValidationState(canSubmit: false, reason: .linkPreview(issue))
     }
     if let issue = topicIssue {
       return PostComposerSubmitValidationState(canSubmit: false, reason: .topic(issue))
@@ -274,8 +279,9 @@ extension PostComposerViewModel {
     }
 
     func willBeUsedAsEmbed(for url: String) -> Bool {
-        // A link card is only published when the post has no media attached.
-    guard mediaItems.isEmpty, videoItem == nil, selectedGif == nil, bluemoji.sticker == nil else { return false }
+    guard mediaItems.isEmpty, videoItem == nil, selectedGif == nil, bluemoji.sticker == nil,
+      droppedLinkCardNotice == nil
+    else { return false }
         return selectedEmbedURL == url && urlCards[url] != nil
     }
 
@@ -699,6 +705,7 @@ extension PostComposerViewModel {
     guard poll == nil else { throw CatbirdPollDraft.PublicationError.draftOnly }
     if let issue = topicIssue { throw issue }
     if let issue = bluemojiIssue { throw issue }
+    if let issue = previewConflict { throw issue }
   }
 
   @discardableResult
@@ -771,10 +778,10 @@ extension PostComposerViewModel {
             } else if entry.videoItem != nil {
                 // Video uploads share MediaUploadManager's single active slot and run serially below.
                 embedKind = .videoDeferred
+      } else if let embedURL = entry.selectedEmbedURL, let urlCard = entry.urlCards[embedURL] {
+        embedKind = .external(urlCard, quoteRef: quoteRef)
             } else if let quoteRef {
                 embedKind = .quoteOnly(quoteRef)
-            } else if let embedURL = entry.selectedEmbedURL, let urlCard = entry.urlCards[embedURL] {
-                embedKind = .external(urlCard)
             } else {
                 embedKind = .none
             }
@@ -923,7 +930,7 @@ extension PostComposerViewModel {
       case sticker(ATProtocolUnknown)
             case gif(TenorGif, quoteRef: ComAtprotoRepoStrongRef?)
             case images([PreparedImageUploadInput], quoteRef: ComAtprotoRepoStrongRef?)
-            case external(URLCardResponse)
+      case external(URLCardResponse, quoteRef: ComAtprotoRepoStrongRef?)
             case videoDeferred
         }
 
@@ -959,8 +966,8 @@ extension PostComposerViewModel {
         return .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
       }
       return imagesEmbed
-    case .external(let urlCard):
-      return await createExternalEmbedWithThumbnail(urlCard)
+    case .external(let urlCard, let quoteRef):
+      return await createExternalEmbedWithThumbnail(urlCard, quoting: quoteRef)
     }
   }
 
@@ -1089,6 +1096,8 @@ extension PostComposerViewModel {
                     let media = AppBskyEmbedRecordWithMedia.AppBskyEmbedRecordWithMediaMediaUnion.appBskyEmbedVideo(video)
                     embed = .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
                 }
+      } else if let url = selectedEmbedURL, let card = urlCards[url] {
+        embed = await createExternalEmbedWithThumbnail(card, quoting: strongRef)
             } else {
                 logger.debug("Creating quote post embed")
                 embed = .appBskyEmbedRecord(record)
@@ -1103,7 +1112,7 @@ extension PostComposerViewModel {
             logger.debug("Creating video embed")
             embed = try await createVideoEmbed()
         } else if let embedURL = selectedEmbedURL, let urlCard = urlCards[embedURL] {
-            logger.debug("Creating external link embed for selected URL: \(embedURL)")
+      logger.debug("Creating external link embed for the selected URL")
             embed = await createExternalEmbedWithThumbnail(urlCard)
         } else {
             logger.debug("No embed needed")
@@ -1501,7 +1510,9 @@ extension PostComposerViewModel {
 
     /// Create external embed with synchronous thumbnail if available
     @MainActor
-    private func createExternalEmbedWithThumbnail(_ urlCard: URLCardResponse) async -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+  private func createExternalEmbedWithThumbnail(
+    _ urlCard: URLCardResponse, quoting quote: ComAtprotoRepoStrongRef? = nil
+  ) async -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion {
         // Check for existing thumbnail
         let cacheKey = urlCard.resolvedURL
         var thumbBlob = destination == .public ? (urlCard.thumbnailBlob ?? thumbnailCache[cacheKey]) : nil
@@ -1521,7 +1532,11 @@ extension PostComposerViewModel {
             associatedRefs: urlCard.associatedRefs
         )
 
-        return .appBskyEmbedExternal(AppBskyEmbedExternal(external: external))
+    let preview = AppBskyEmbedExternal(external: external)
+    guard let quote else { return .appBskyEmbedExternal(preview) }
+    return .appBskyEmbedRecordWithMedia(
+      AppBskyEmbedRecordWithMedia(record: AppBskyEmbedRecord(record: quote), media: .appBskyEmbedExternal(preview))
+    )
     }
 
     /// Uploads thumbnail for external embed and caches the blob reference

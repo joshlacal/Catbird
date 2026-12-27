@@ -18,6 +18,13 @@ import UIKit
 
 // MARK: - Translation (pure, unit-testable)
 
+extension URLCardResponse {
+  fileprivate static let syncedDraftType = "catbird-draft-url"
+
+  /// Show the address as plain text, without starting a provider or media lookup.
+  var isSyncedDraftPlaceholder: Bool { likelyType == Self.syncedDraftType }
+}
+
 /// Pure translation functions between the local PostComposerDraft shape and
 /// the AppView's app.bsky.draft.defs record shape.
 enum DraftSyncTranslator {
@@ -314,17 +321,30 @@ enum DraftSyncTranslator {
       }
     }
 
-    let externalURLs = (post.embedExternals ?? []).map { $0.uri.uriString() }
+    // The remote external stores only a URI. It may have been removed from
+    // the caption deliberately, even when it is the entry's only content.
+    let selectedURL = post.embedExternals?.first?.uri.uriString()
+    let detectedURLs = selectedURL == nil ? [] : PostParser.parsePostContent(post.text, detectLanguage: false).urls
+    var cards: [String: URLCardResponse] = [:]
+    var kept: Set<String> = []
+    if let selectedURL, !detectedURLs.contains(selectedURL),
+      PostComposerViewModel.isEligibleForURLCard(selectedURL)
+    {
+      kept.insert(selectedURL)
+      cards[selectedURL] = URLCardResponse(
+        error: "", likelyType: URLCardResponse.syncedDraftType, url: selectedURL,
+        title: selectedURL, description: "", image: "")
+    }
 
     return CodableThreadEntry(
       text: post.text,
       mediaItems: mediaItems,
       videoItem: videoItem,
       selectedGif: nil,
-      detectedURLs: externalURLs,
-      urlCards: [:],
-      selectedEmbedURL: externalURLs.first,
-      urlsKeptForEmbed: [],
+      detectedURLs: detectedURLs,
+      urlCards: cards,
+      selectedEmbedURL: selectedURL,
+      urlsKeptForEmbed: kept,
       hashtags: [],
       parentPostURI: nil,
       quotedPostURI: post.embedRecords?.first?.record.uri.uriString(),

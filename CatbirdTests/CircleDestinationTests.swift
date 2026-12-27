@@ -1297,6 +1297,33 @@ extension CircleDestinationTests {
   }
 
   @MainActor
+  @Test("Switching to an encrypted Circle cannot silently drop a hidden address")
+  func encryptedCirclePreservesHiddenAddress() async throws {
+    let harness = await EncryptedComposerHarness()
+    let model = await composer(destination: .circle(EncryptedComposerHarness.circle), circleService: harness.service)
+    let url = "https://example.org/article"
+    model.postText = "Look at this"
+    model.selectedEmbedURL = url
+    model.urlCards[url] = URLCardResponse(
+      error: "", likelyType: "html", url: url, title: "Article", description: "", image: "")
+    model.urlsKeptForEmbed = [url]
+    model.markDroppedLinkCardNoticeShown()
+    let issue = ComposerPreviewConflict(postNumber: nil)
+    #expect(model.submitValidationState.reason == .linkPreview(issue))
+    do {
+      try await model.createPost(playFeedback: false)
+      Issue.record("Acknowledging a dropped preview cannot discard the address")
+    } catch let error as ComposerPreviewConflict {
+      #expect(error == issue)
+    }
+    #expect(await harness.transport.encryptedWrites.isEmpty)
+    model.changePreviewText(.append, for: url, entryID: model.currentThreadEntry.id)
+    #expect(model.postText == "Look at this " + url)
+    #expect(model.previewTextAction(for: url) == nil)
+    #expect(model.previewConflict == nil)
+  }
+
+  @MainActor
   @Test("A link card selected for an encrypted Circle is surfaced before posting without it")
   func encryptedCircleSurfacesDroppedLinkCard() async throws {
     let encrypted = EncryptedComposerHarness.circle
