@@ -91,7 +91,7 @@ jobs:
     name: Archive & Export iOS
     needs: [release-gate]
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 350
     environment: release
     defaults:
       run:
@@ -335,7 +335,7 @@ jobs:
     name: Archive, Sign & Notarize macOS
     needs: [release-gate]
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 350
     environment: release
     defaults:
       run:
