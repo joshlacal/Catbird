@@ -11,13 +11,17 @@ set -euo pipefail
 #      com.apple.security.hardened-process.checked-allocations.soft-mode) are
 #      declared in non-Debug *.entitlements files (permitted only in
 #      Catbird/Catbird-Debug.entitlements).
-#   4. No Release XCBuildConfiguration in Catbird.xcodeproj/project.pbxproj
-#      enables any RUNTIME_EXCEPTION_* build setting.
-#   5. No non-Debug *.xcconfig file enables any RUNTIME_EXCEPTION_* build setting.
-# Run from repo root: ./scripts/audit_entitlements.sh
+#   4. Every non-Debug *.entitlements file declares all six required Enhanced
+#      Security (com.apple.security.hardened-process*) keys with expected values
+#      (Catbird/Catbird-Debug.entitlements is exempt for local macOS debugging).
+#   5. No Release XCBuildConfiguration in Catbird.xcodeproj/project.pbxproj
+#      enables any RUNTIME_EXCEPTION_* build setting, and every non-test
+#      Release target sets ENABLE_HARDENED_RUNTIME = YES.
+#   6. No non-Debug *.xcconfig file enables any RUNTIME_EXCEPTION_* build setting.
+# Run from repo root: ./scripts/audit_entitlements.sh [repo_root]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+REPO_ROOT="${1:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 python3 - "$REPO_ROOT" <<'PYEOF'
 import os
@@ -47,6 +51,21 @@ ALLOWED_HARDENED_PROCESS_KEYS_BY_FILE = {
     "Catbird/Catbird-Debug.entitlements": {
         "com.apple.security.hardened-process.checked-allocations.soft-mode",
     },
+}
+REQUIRED_HARDENED_PROCESS_ENTITLEMENTS = {
+    "com.apple.security.hardened-process": True,
+    "com.apple.security.hardened-process.checked-allocations": True,
+    "com.apple.security.hardened-process.dyld-ro": True,
+    "com.apple.security.hardened-process.enhanced-security-version-string": "2",
+    "com.apple.security.hardened-process.hardened-heap": True,
+    "com.apple.security.hardened-process.platform-restrictions-string": "2",
+}
+HARDENED_PROCESS_EXEMPT_FILES = {
+    "Catbird/Catbird-Debug.entitlements",
+}
+TEST_PRODUCT_TYPES = {
+    "com.apple.product-type.bundle.unit-test",
+    "com.apple.product-type.bundle.ui-testing",
 }
 
 SKIP_DIRS = {".git", ".build", "DerivedData", "SourcePackages"}
@@ -132,6 +151,25 @@ def audit_entitlements():
                     print(f"  FORBIDDEN hardened-process entitlement in {rel_path}: {key}")
                     errors += 1
 
+        # 5. Check required Enhanced Security (hardened-process) entitlements
+        if rel_path in HARDENED_PROCESS_EXEMPT_FILES:
+            print(f"  Exempt Debug file (hardened-process parity skipped): {rel_path}")
+        else:
+            for key, expected in REQUIRED_HARDENED_PROCESS_ENTITLEMENTS.items():
+                if key not in plist:
+                    print(f"  MISSING required hardened-process entitlement in {rel_path}: {key}")
+                    errors += 1
+                else:
+                    actual = plist[key]
+                    if type(actual) is not type(expected) or actual != expected:
+                        print(
+                            f"  INVALID hardened-process entitlement in {rel_path}: "
+                            f"{key} = {actual!r} (expected {expected!r})"
+                        )
+                        errors += 1
+                    else:
+                        print(f"  Required hardened-process entitlement ok: {key} = {actual!r}")
+
 
 def find_matching_brace(text: str, open_idx: int) -> int:
     """Return index of '}' matching '{' at open_idx, ignoring strings and comments."""
@@ -211,6 +249,97 @@ def strip_pbxproj_comments(text: str) -> str:
     return "".join(out)
 
 
+def extract_pbxproj_section(text: str, section_name: str):
+    match = re.search(
+        rf"/\*\s*Begin {re.escape(section_name)} section\s*\*/(.*?)/\*\s*End {re.escape(section_name)} section\s*\*/",
+        text,
+        re.S,
+    )
+    return match.group(1) if match else None
+
+
+def parse_native_targets(text: str) -> dict:
+    """Return mapping of buildConfigurationList ID -> (target_name, product_type)."""
+    section = extract_pbxproj_section(text, "PBXNativeTarget")
+    if not section:
+        return {}
+
+    entry_re = re.compile(r"([A-F0-9]{24})\s*(?:/\*.*?\*/\s*)?=\s*\{", re.S)
+    targets = {}
+    pos = 0
+    while True:
+        match = entry_re.search(section, pos)
+        if not match:
+            break
+        brace_open = match.end() - 1
+        brace_close = find_matching_brace(section, brace_open)
+        if brace_close == -1:
+            break
+        block = section[brace_open + 1 : brace_close]
+        pos = brace_close + 1
+
+        clean = strip_pbxproj_comments(block)
+        if not re.search(r"\bisa\s*=\s*PBXNativeTarget\s*;", clean):
+            continue
+        list_match = re.search(r"\bbuildConfigurationList\s*=\s*([A-F0-9]{24})\s*;", clean)
+        name_match = re.search(r'\bname\s*=\s*"?([^";\n]+?)"?\s*;', clean)
+        ptype_match = re.search(r'\bproductType\s*=\s*"?([^";\n]+?)"?\s*;', clean)
+        if list_match and name_match:
+            targets[list_match.group(1)] = (
+                name_match.group(1).strip(),
+                ptype_match.group(1).strip() if ptype_match else "",
+            )
+    return targets
+
+
+def parse_config_list_targets(text: str, native_targets: dict):
+    """Return mapping of XCBuildConfiguration ID -> (target_name, product_type) for native targets."""
+    section = extract_pbxproj_section(text, "XCConfigurationList")
+    if not section:
+        return None
+
+    entry_re = re.compile(r"([A-F0-9]{24})\s*(/\*.*?\*/)?\s*=\s*\{", re.S)
+    comment_target_re = re.compile(r'Build configuration list for PBXNativeTarget "([^"]+)"')
+    config_to_target = {}
+    pos = 0
+    while True:
+        match = entry_re.search(section, pos)
+        if not match:
+            break
+        list_id = match.group(1)
+        comment = match.group(2) or ""
+        brace_open = match.end() - 1
+        brace_close = find_matching_brace(section, brace_open)
+        if brace_close == -1:
+            break
+        block = section[brace_open + 1 : brace_close]
+        pos = brace_close + 1
+
+        clean = strip_pbxproj_comments(block)
+        if not re.search(r"\bisa\s*=\s*XCConfigurationList\s*;", clean):
+            continue
+
+        if list_id in native_targets:
+            target_info = native_targets[list_id]
+        else:
+            comment_match = comment_target_re.search(comment)
+            if not comment_match:
+                continue
+            target_info = (comment_match.group(1).strip(), "")
+
+        configs_match = re.search(r"\bbuildConfigurations\s*=\s*\((.*?)\)\s*;", clean, re.S)
+        if not configs_match:
+            continue
+        for config_id in re.findall(r"\b([A-F0-9]{24})\b", configs_match.group(1)):
+            config_to_target[config_id] = target_info
+
+    return config_to_target
+
+
+def is_test_target(target_name: str, product_type: str) -> bool:
+    return product_type in TEST_PRODUCT_TYPES or target_name.endswith("Tests")
+
+
 def audit_pbxproj():
     global errors
     pbxproj_path = repo_root / "Catbird.xcodeproj" / "project.pbxproj"
@@ -223,24 +352,35 @@ def audit_pbxproj():
         return
 
     text = pbxproj_path.read_text(encoding="utf-8")
-    section_match = re.search(
-        r"/\*\s*Begin XCBuildConfiguration section\s*\*/(.*?)/\*\s*End XCBuildConfiguration section\s*\*/",
-        text,
-        re.S,
-    )
-    if not section_match:
+    section = extract_pbxproj_section(text, "XCBuildConfiguration")
+    if section is None:
         print(f"  ERROR: Could not locate XCBuildConfiguration section in {rel_path}")
         errors += 1
         return
 
-    section = section_match.group(1)
+    native_targets = parse_native_targets(text)
+    config_to_target = parse_config_list_targets(text, native_targets)
+    if config_to_target is None:
+        print(f"  ERROR: Could not locate XCConfigurationList section in {rel_path}")
+        errors += 1
+        return
+
+    expected_non_test_targets = {
+        name for name, ptype in config_to_target.values() if not is_test_target(name, ptype)
+    }
+
     config_header_re = re.compile(r"([A-F0-9]{24})\s*(?:/\*.*?\*/\s*)?=\s*\{", re.S)
     runtime_exception_re = re.compile(
         r'(?:^|[;\n])\s*"?(RUNTIME_EXCEPTION_[A-Z0-9_]+(?:\[[^\]]+\])?)"?\s*=\s*"?([^";\n]+?)"?\s*;',
         re.M,
     )
+    hardened_runtime_re = re.compile(
+        r'(?:^|[;\n])\s*"?(ENABLE_HARDENED_RUNTIME(?:\[[^\]]+\])?)"?\s*=\s*"?([^";\n]+?)"?\s*;',
+        re.M,
+    )
 
     release_configs_checked = 0
+    checked_hardened_runtime_targets = set()
     pos = 0
     while True:
         match = config_header_re.search(section, pos)
@@ -296,11 +436,63 @@ def audit_pbxproj():
             else:
                 print(f"  Release build setting ok ({config_id}): {key} = {val}")
 
+        if config_id in config_to_target:
+            target_name, product_type = config_to_target[config_id]
+            if not is_test_target(target_name, product_type):
+                checked_hardened_runtime_targets.add(target_name)
+                base_values = []
+                conditional_values = []
+                for hr_match in hardened_runtime_re.finditer(clean_settings):
+                    hr_key = hr_match.group(1).strip()
+                    hr_val = hr_match.group(2).strip()
+                    if hr_key == "ENABLE_HARDENED_RUNTIME":
+                        base_values.append(hr_val)
+                    else:
+                        conditional_values.append((hr_key, hr_val))
+
+                if not base_values:
+                    print(
+                        f"  MISSING ENABLE_HARDENED_RUNTIME = YES in {rel_path} "
+                        f"(target {target_name} / {config_id} / {config_name})"
+                    )
+                    errors += 1
+                elif base_values[-1].upper() != "YES":
+                    print(
+                        f"  INVALID ENABLE_HARDENED_RUNTIME in {rel_path} "
+                        f"(target {target_name} / {config_id} / {config_name}): "
+                        f"{base_values[-1]} (expected YES)"
+                    )
+                    errors += 1
+                else:
+                    print(f"  Release ENABLE_HARDENED_RUNTIME ok ({target_name} / {config_id}): YES")
+
+                for cond_key, cond_val in conditional_values:
+                    if cond_val.upper() != "YES":
+                        print(
+                            f"  INVALID conditional {cond_key} in {rel_path} "
+                            f"(target {target_name} / {config_id} / {config_name}): "
+                            f"{cond_val} (expected YES)"
+                        )
+                        errors += 1
+
     if release_configs_checked == 0:
         print(f"  ERROR: No Release XCBuildConfiguration blocks found in {rel_path}")
         errors += 1
     else:
         print(f"  Checked {release_configs_checked} Release XCBuildConfiguration block(s)")
+
+    if not expected_non_test_targets or not checked_hardened_runtime_targets:
+        print(f"  ERROR: No non-test Release targets found in {rel_path}")
+        errors += 1
+    else:
+        missing_release_targets = sorted(expected_non_test_targets - checked_hardened_runtime_targets)
+        for target_name in missing_release_targets:
+            print(f"  ERROR: Missing Release XCBuildConfiguration for non-test target {target_name} in {rel_path}")
+            errors += 1
+        print(
+            f"  Checked ENABLE_HARDENED_RUNTIME on {len(checked_hardened_runtime_targets)} "
+            f"non-test Release target(s): {', '.join(sorted(checked_hardened_runtime_targets))}"
+        )
 
 
 def audit_xcconfigs():

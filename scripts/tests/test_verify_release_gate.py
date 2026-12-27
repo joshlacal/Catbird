@@ -12,10 +12,33 @@ import tempfile
 import threading
 import unittest
 
+try:
+  import yaml as _pyyaml
+except ImportError:
+  _pyyaml = None
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GATE_SCRIPT = REPO_ROOT / "scripts/verify_release_gate.py"
 REAL_PBXPROJ = REPO_ROOT / "Catbird.xcodeproj/project.pbxproj"
+WORKFLOW_LINT_WORKFLOW = REPO_ROOT / ".github/workflows/workflow-lint.yml"
 FAKE_TOKEN = "a" * 40
+
+
+def load_yaml(path: Path) -> dict:
+  if _pyyaml is not None:
+    return _pyyaml.safe_load(path.read_text(encoding="utf-8"))
+  out = subprocess.check_output(
+      [
+          "ruby",
+          "-ryaml",
+          "-rjson",
+          "-e",
+          "puts JSON.generate(YAML.safe_load(File.read(ARGV[0]), aliases: true))",
+          str(path),
+      ],
+      text=True,
+  )
+  return json.loads(out)
 
 
 def make_pbxproj(
@@ -178,6 +201,7 @@ class ReleaseGateTests(unittest.TestCase):
                         {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
                         {"id": 2, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
                         {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                        {"id": 4, "name": "workflow-lint", "status": "completed", "conclusion": "success"},
                     ]
                 },
             )
@@ -223,6 +247,7 @@ class ReleaseGateTests(unittest.TestCase):
                         {"id": 10, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
                         {"id": 11, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
                         {"id": 12, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                        {"id": 13, "name": "workflow-lint", "status": "completed", "conclusion": "success"},
                     ]
                 },
             )
@@ -311,6 +336,7 @@ class ReleaseGateTests(unittest.TestCase):
                         {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
                         {"id": 2, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
                         {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                        {"id": 4, "name": "workflow-lint", "status": "completed", "conclusion": "success"},
                     ]
                 },
             )
@@ -525,6 +551,7 @@ class ReleaseGateTests(unittest.TestCase):
                     "check_runs": [
                         {"id": 20, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
                         {"id": 21, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                        {"id": 22, "name": "workflow-lint", "status": "completed", "conclusion": "success"},
                     ]
                 },
             ),
@@ -624,6 +651,215 @@ class ReleaseGateTests(unittest.TestCase):
         proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("workflow-lint", proc.stderr)
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_workflow_lint_paths_match_workflow_lint_yaml(self):
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    try:
+      import verify_release_gate as vrg
+
+      wf = load_yaml(WORKFLOW_LINT_WORKFLOW)
+      on_block = wf.get("on", wf.get(True, wf.get("true")))
+      pr_paths = on_block["pull_request"]["paths"]
+      push_paths = on_block["push"]["paths"]
+      self.assertEqual(pr_paths, push_paths)
+      self.assertEqual(
+          set(vrg.WORKFLOW_LINT_PATHS),
+          set(pr_paths),
+          msg="WORKFLOW_LINT_PATHS in verify_release_gate.py must match workflow-lint.yml paths",
+      )
+
+      for watched in (
+          ".github/actions/setup-xcode-workspace/action.yml",
+          ".github/workflows/release-cd.yml",
+          ".github/actionlint.yaml",
+          "scripts/check_workflow_guardrails.py",
+          "scripts/verify_release_gate.py",
+          "scripts/tests/test_verify_release_gate.py",
+          "scripts/ci/local_checks.sh",
+          "ci_scripts/ci_post_clone.sh",
+          "Catbird.xcodeproj/project.pbxproj",
+      ):
+        self.assertTrue(
+            vrg.matches_workflow_lint_path(watched),
+            msg=f"Expected {watched!r} to match WORKFLOW_LINT_PATHS",
+        )
+
+      for unwatched in (
+          "README.md",
+          "Catbird/App/CatbirdApp.swift",
+          "scripts2/foo.py",
+          "other/scripts/foo.py",
+          "Catbird/Catbird.entitlements",
+      ):
+        self.assertFalse(
+            vrg.matches_workflow_lint_path(unwatched),
+            msg=f"Expected {unwatched!r} NOT to match WORKFLOW_LINT_PATHS",
+        )
+    finally:
+      if str(REPO_ROOT / "scripts") in sys.path:
+        sys.path.remove(str(REPO_ROOT / "scripts"))
+
+  def test_commit_touches_workflow_lint_paths_handles_merge_and_non_merge_commits(self):
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    try:
+      import verify_release_gate as vrg
+
+      with tempfile.TemporaryDirectory() as tmp:
+        repo = init_test_repo(Path(tmp))
+
+        # 1. Non-merge commit touching only an unwatched file -> False
+        (repo / "README.md").write_text("hello\n", encoding="utf-8")
+        git(repo, "add", "README.md")
+        git(repo, "commit", "-m", "Update README")
+        readme_sha = git(repo, "rev-parse", "HEAD")
+        self.assertFalse(vrg.commit_touches_workflow_lint_paths(repo, readme_sha))
+
+        # 2. Non-merge commit touching scripts/tests/** -> True
+        test_file = repo / "scripts/tests/example_test.py"
+        test_file.parent.mkdir(parents=True, exist_ok=True)
+        test_file.write_text("# test\n", encoding="utf-8")
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Add script test")
+        script_sha = git(repo, "rev-parse", "HEAD")
+        self.assertTrue(vrg.commit_touches_workflow_lint_paths(repo, script_sha))
+
+        # 3. True 2-parent merge commit whose PR branch modified .github/workflows/release-cd.yml -> True
+        git(repo, "checkout", "-b", "pr/workflow-edit")
+        wf = repo / ".github/workflows/release-cd.yml"
+        wf.parent.mkdir(parents=True, exist_ok=True)
+        wf.write_text("name: Release CD\n", encoding="utf-8")
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Edit release-cd workflow")
+
+        git(repo, "checkout", "main")
+        (repo / "NOTES.txt").write_text("main commit\n", encoding="utf-8")
+        git(repo, "add", "NOTES.txt")
+        git(repo, "commit", "-m", "Main branch advance")
+        git(repo, "merge", "--no-ff", "pr/workflow-edit", "-m", "Merge PR modifying workflow")
+        merge_wf_sha = git(repo, "rev-parse", "HEAD")
+        self.assertTrue(vrg.commit_touches_workflow_lint_paths(repo, merge_wf_sha))
+
+        # 4. True 2-parent merge commit whose PR branch modified only an unwatched file
+        # while main advanced with a watched file -> False (--first-parent diffs against main)
+        git(repo, "checkout", "-b", "pr/docs-only")
+        (repo / "README.md").write_text("docs update\n", encoding="utf-8")
+        git(repo, "add", "README.md")
+        git(repo, "commit", "-m", "Docs only change")
+
+        git(repo, "checkout", "main")
+        action = repo / ".github/actions/setup/action.yml"
+        action.parent.mkdir(parents=True, exist_ok=True)
+        action.write_text("name: setup\n", encoding="utf-8")
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Main edits action")
+        git(repo, "merge", "--no-ff", "pr/docs-only", "-m", "Merge docs-only PR")
+        merge_docs_sha = git(repo, "rev-parse", "HEAD")
+        self.assertFalse(vrg.commit_touches_workflow_lint_paths(repo, merge_docs_sha))
+    finally:
+      if str(REPO_ROOT / "scripts") in sys.path:
+        sys.path.remove(str(REPO_ROOT / "scripts"))
+
+  def test_workflow_lint_required_on_merge_commit_modifying_workflow(self):
+    missing_lint_server, _ = start_mock_github_server(
+        [
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 2, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                    ]
+                },
+            )
+        ]
+    )
+    passing_lint_server, _ = start_mock_github_server(
+        [
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 2, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                        {"id": 4, "name": "workflow-lint", "status": "completed", "conclusion": "success"},
+                    ]
+                },
+            )
+        ]
+    )
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        repo = init_test_repo(Path(tmp))
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            make_pbxproj(app_version="1.2.0", app_build="416"),
+            encoding="utf-8",
+        )
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Bump version on main")
+
+        git(repo, "checkout", "-b", "pr/release-cd")
+        wf = repo / ".github/workflows/release-cd.yml"
+        wf.parent.mkdir(parents=True, exist_ok=True)
+        wf.write_text("name: Release CD\n", encoding="utf-8")
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Update release-cd.yml")
+
+        git(repo, "checkout", "main")
+        git(repo, "merge", "--no-ff", "pr/release-cd", "-m", "Merge PR #999")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "v1.2.0")
+
+        failed = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{missing_lint_server.server_port}")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("workflow-lint", failed.stderr)
+
+        passed = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{passing_lint_server.server_port}")
+        self.assertEqual(passed.returncode, 0, msg=passed.stderr)
+    finally:
+      missing_lint_server.shutdown()
+      missing_lint_server.server_close()
+      passing_lint_server.shutdown()
+      passing_lint_server.server_close()
+
+  def test_workflow_lint_not_required_when_only_unwatched_file_modified(self):
+    server, _ = start_mock_github_server(
+        [
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 2, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+                        {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                    ]
+                },
+            )
+        ]
+    )
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        repo = init_test_repo(Path(tmp))
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            make_pbxproj(app_version="1.2.0", app_build="416"),
+            encoding="utf-8",
+        )
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Bump version")
+        (repo / "README.md").write_text("Release notes\n", encoding="utf-8")
+        git(repo, "add", "README.md")
+        git(repo, "commit", "-m", "Update README before tagging")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "v1.2.0")
+
+        proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
     finally:
       server.shutdown()
       server.server_close()

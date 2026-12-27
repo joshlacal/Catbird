@@ -17,6 +17,7 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
+      - ".github/ci/typecheck-warnings-baseline.json"
       - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
       - "scripts/ci/**"
@@ -37,6 +38,7 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
+      - ".github/ci/typecheck-warnings-baseline.json"
       - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
       - "scripts/ci/**"
@@ -133,6 +135,20 @@ jobs:
             CODE_SIGNING_REQUIRED=YES \
             DEBUG_INFORMATION_FORMAT=dwarf \
             2>&1 | tee "$VALIDATION_DIR/build-for-testing-ui.log"
+
+      - name: Check Swift type-checking warnings
+        # Runs in report-only mode while .github/ci/typecheck-warnings-baseline.json
+        # has "reportOnly": true (unseeded), so test shards still run on iOS PRs.
+        # Seeding via --write-baseline flips reportOnly to false to enforce limits.
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/check_typecheck_warnings.py \
+            --log "$VALIDATION_DIR/build-for-testing.log" \
+            --log "$VALIDATION_DIR/build-for-testing-ui.log" \
+            --repo-root "$PWD" \
+            --baseline .github/ci/typecheck-warnings-baseline.json \
+            --output-json "$VALIDATION_DIR/typecheck-warnings.json" \
+            --output-md "$VALIDATION_DIR/typecheck-warnings.md"
 
       - name: Enumerate tests and compute balanced shard manifest
         run: |
@@ -752,7 +768,7 @@ jobs:
   coverage-and-summary:
     name: Merge Coverage & PR Summary
     needs: [build-for-testing, test-shards]
-    if: always()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -798,8 +814,10 @@ jobs:
           coverage_files=("$RUNNER_TEMP/downloaded-reports"/*-coverage.json)
           shopt -u nullglob
 
-          if [[ "${#summary_files[@]}" -eq 0 && "${#tests_files[@]}" -eq 0 ]]; then
-            echo "No shard test reports were produced." >&2
+          typecheck_json="$RUNNER_TEMP/build-validation/typecheck-warnings.json"
+
+          if [[ "${#summary_files[@]}" -eq 0 && "${#tests_files[@]}" -eq 0 && ! -f "$typecheck_json" ]]; then
+            echo "No shard test reports or type-check reports were produced." >&2
             exit 0
           fi
 
@@ -815,6 +833,9 @@ jobs:
           done
           if [[ -f "$RUNNER_TEMP/build-validation/shards.json" ]]; then
             args+=(--shard-manifest "$RUNNER_TEMP/build-validation/shards.json")
+          fi
+          if [[ -f "$typecheck_json" ]]; then
+            args+=(--typecheck-warnings-json "$typecheck_json")
           fi
 
           python3 scripts/ci/summarize_xcresult_coverage.py \
@@ -838,6 +859,7 @@ jobs:
       - name: Post or update PR coverage comment
         if: >-
           always() &&
+          !cancelled() &&
           github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
