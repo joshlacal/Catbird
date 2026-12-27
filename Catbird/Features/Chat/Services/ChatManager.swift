@@ -571,7 +571,7 @@ final class ChatManager: StateInvalidationSubscriber {
         }
       }
       
-    case .postCreated, .replyCreated, .threadUpdated:
+    case .postCreated, .postEdited, .replyCreated, .threadUpdated:
       // These don't affect chat content
       break
       
