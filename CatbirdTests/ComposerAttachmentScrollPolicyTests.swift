@@ -164,6 +164,45 @@ struct ComposerAttachmentScrollPolicyTests {
     )
   }
 
+  @Test("A late keyboard or media layout can request a reveal without a second attachment")
+  func lateLayout() throws {
+    typealias Policy = ComposerAttachmentScrollPolicy
+    let request = try #require(
+      Policy.scrollRequest(from: snapshot(), to: snapshot(imageCount: 1, latestImageID: UUID()), nextRevision: 1)
+    )
+    let row = CGRect(x: 0, y: 456, width: 370, height: 112)
+    func measure(_ frame: CGRect, bottom: CGFloat) -> Policy.MeasuredReveal? {
+      Policy.MeasuredReveal(request: request, preview: frame, visibleMinY: 70, visibleMaxY: bottom)
+    }
+
+    #expect(measure(.zero, bottom: 368) == nil)
+    #expect(measure(row, bottom: 812) == nil)
+    let behindKeyboard = try #require(measure(row, bottom: 368))
+    #expect(behindKeyboard.anchor == .bottom)
+    #expect(measure(row.offsetBy(dx: 0, dy: -20), bottom: 368) == behindKeyboard)
+    #expect(measure(row, bottom: 310) != behindKeyboard)
+    #expect(measure(row.insetBy(dx: 0, dy: -10), bottom: 368) != behindKeyboard)
+    #expect(measure(row.offsetBy(dx: 0, dy: -200), bottom: 368) == nil)
+    #expect(Policy.MeasuredReveal(request: nil, preview: row, visibleMinY: 70, visibleMaxY: 368) == nil)
+  }
+
+  @Test("An oversized preview stops moving once it covers the visible area")
+  func oversizedPreview() {
+    let request = ComposerAttachmentScrollPolicy.ScrollRequest(
+      revision: 2, verticalAnchor: "preview", horizontalImageID: nil
+    )
+    func anchor(_ originY: CGFloat) -> ComposerAttachmentScrollPolicy.RevealAnchor? {
+      ComposerAttachmentScrollPolicy.MeasuredReveal(
+        request: request, preview: CGRect(x: 0, y: originY, width: 220, height: 240),
+        visibleMinY: 70, visibleMaxY: 200
+      )?.anchor
+    }
+    #expect(anchor(190) == .bottom)
+    #expect(anchor(-40) == nil)
+    #expect(anchor(70) == nil)
+    #expect(anchor(-150) == .top)
+  }
+
   @Test("Editor minimum height compacts once media is attached")
   func editorMinHeightCompaction() {
     #expect(ComposerAttachmentScrollPolicy.editorMinHeight(hasAttachments: false, isCompactReply: false) == 120)

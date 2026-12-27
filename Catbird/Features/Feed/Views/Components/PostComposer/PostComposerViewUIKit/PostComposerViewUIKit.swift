@@ -598,6 +598,7 @@ struct PostComposerViewUIKit: View {
           .onScrollPhaseChange { _, phase in
             if phase == .tracking || phase == .interacting || phase == .decelerating {
               userScrolledReplyClaim = vm.editingClaim
+              pendingAttachmentScroll = nil
             }
           }
           .task(id: initialPosition) {
@@ -614,17 +615,25 @@ struct PostComposerViewUIKit: View {
             if vm.isThreadMode { scrollToReplyEditor(proxy, vm: vm) }
           }
           .onChange(of: attachmentSnapshot(vm: vm)) { previous, current in
-            if let request = ComposerAttachmentScrollPolicy.scrollRequest(
+            let request = ComposerAttachmentScrollPolicy.scrollRequest(
               from: previous,
               to: current,
               nextRevision: attachmentScrollRevision + 1
-            ) {
-              attachmentScrollRevision = request.revision
-              pendingAttachmentScroll = request
-            }
+            )
+            if let request { attachmentScrollRevision = request.revision }
+            // Removal, account changes and switching thread entries invalidate the old anchor.
+            pendingAttachmentScroll = request
+          }
+          .task(id: measuredAttachmentReveal) {
+            await scrollToAttachmentIfNeeded(proxy)
           }
           .task(id: pendingAttachmentScroll) {
-            await scrollToAttachmentIfNeeded(proxy)
+            // Listen only while the new row and keyboard settle. Subsequent typing or
+            // rotation should never pull the user back to an older attachment.
+            guard let request = pendingAttachmentScroll else { return }
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, pendingAttachmentScroll == request else { return }
+            pendingAttachmentScroll = nil
           }
         }
       }
@@ -659,23 +668,23 @@ struct PostComposerViewUIKit: View {
     )
   }
 
-  private func scrollToAttachmentIfNeeded(_ proxy: ScrollViewProxy) async {
-    guard let request = pendingAttachmentScroll else { return }
-    // Let SwiftUI + UIKit commit the new media row height before scrolling it into view
-    // above the software keyboard and composer accessory bar.
-    await Task.yield()
-    try? await Task.sleep(for: .milliseconds(60))
-    guard !Task.isCancelled, pendingAttachmentScroll == request else { return }
-    let reveal = ComposerAttachmentScrollPolicy.revealAnchor(
-      targetMinY: attachmentContainerFrame.minY,
-      targetMaxY: attachmentContainerFrame.maxY,
+  private var measuredAttachmentReveal: ComposerAttachmentScrollPolicy.MeasuredReveal? {
+    guard let request = pendingAttachmentScroll else { return nil }
+    return ComposerAttachmentScrollPolicy.MeasuredReveal(
+      request: request,
+      preview: attachmentContainerFrame,
       visibleMinY: scrollVisibleMinY,
       visibleMaxY: scrollVisibleMaxY
     )
-    guard let reveal else { return }
-    let anchor: UnitPoint = reveal == .top ? .top : .bottom
+  }
+
+  private func scrollToAttachmentIfNeeded(_ proxy: ScrollViewProxy) async {
+    guard let reveal = measuredAttachmentReveal else { return }
+    await Task.yield()
+    guard !Task.isCancelled, measuredAttachmentReveal == reveal else { return }
+    let anchor: UnitPoint = reveal.anchor == .top ? .top : .bottom
     Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
-      proxy.scrollTo(request.verticalAnchor, anchor: anchor)
+      proxy.scrollTo(reveal.request.verticalAnchor, anchor: anchor)
     }
   }
 

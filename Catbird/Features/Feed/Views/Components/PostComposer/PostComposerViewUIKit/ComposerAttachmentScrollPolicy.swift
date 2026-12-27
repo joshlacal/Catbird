@@ -49,6 +49,31 @@ enum ComposerAttachmentScrollPolicy {
     case bottom
   }
 
+  /// This is the identity of the pending scroll task. A changing keyboard inset or
+  /// media height needs a new measurement. The animation's intermediate y offsets do not.
+  struct MeasuredReveal: Equatable, Sendable {
+    let request: ScrollRequest
+    let anchor: RevealAnchor
+    let previewHeight: CGFloat
+    let visibleMinY: CGFloat
+    let visibleMaxY: CGFloat
+
+    init?(request: ScrollRequest?, preview: CGRect, visibleMinY: CGFloat, visibleMaxY: CGFloat) {
+      guard let request, preview.minY.isFinite, preview.maxY.isFinite, preview.height > 0,
+        visibleMinY.isFinite, visibleMaxY.isFinite, visibleMaxY > visibleMinY,
+        let anchor = revealAnchor(
+          targetMinY: preview.minY, targetMaxY: preview.maxY,
+          visibleMinY: visibleMinY, visibleMaxY: visibleMaxY
+        )
+      else { return nil }
+      self.request = request
+      self.anchor = anchor
+      self.previewHeight = preview.height
+      self.visibleMinY = visibleMinY
+      self.visibleMaxY = visibleMaxY
+    }
+  }
+
   /// Decides whether the scroll view needs to scroll to reveal an attachment container whose
   /// vertical bounds in the scroll view's coordinate space are `[targetMinY, targetMaxY]`.
   ///
@@ -68,6 +93,13 @@ enum ComposerAttachmentScrollPolicy {
           targetMaxY > targetMinY,
           visibleMaxY > visibleMinY else {
       return .bottom
+    }
+    // A preview taller than the available space cannot expose both edges at once.
+    // Stop as soon as it spans the viewport, instead of chasing the opposite edge.
+    if targetMaxY - targetMinY > visibleMaxY - visibleMinY + tolerance,
+      targetMinY <= visibleMinY + tolerance, targetMaxY >= visibleMaxY - tolerance
+    {
+      return nil
     }
     if targetMaxY > visibleMaxY + tolerance {
       return .bottom
