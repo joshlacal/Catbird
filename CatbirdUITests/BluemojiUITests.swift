@@ -94,6 +94,28 @@ final class BluemojiUITests: XCTestCase {
     XCTAssertFalse(app.buttons["bluemoji-next-page"].exists)
   }
 
+  func testClearingLargeTextPreviewKeepsTheSecondPage() {
+    let app = open("bluemoji", largeText: true)
+    tap(app, "bluemoji-filter-stickers")
+    let field = app.searchFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    field.tap()
+    field.typeText("garden")
+    tap(app, "bluemoji-next-page")
+    let cactus = app.buttons["bluemoji-item-:cactus:"]
+    XCTAssertTrue(cactus.waitForExistence(timeout: 10))
+    cactus.tap()
+    XCTAssertTrue(app.buttons["bluemoji-add-sticker"].waitForExistence(timeout: 10))
+    XCTAssertFalse(cactus.exists)
+    tap(app, "Clear selection")
+    XCTAssertTrue(cactus.waitForExistence(timeout: 5))
+    XCTAssertTrue(cactus.isHittable)
+    XCTAssertEqual(field.value as? String, "garden")
+    XCTAssertFalse(app.buttons["bluemoji-next-page"].exists)
+    XCTAssertFalse(app.buttons["bluemoji-item-:sprout:"].exists)
+    capture(app, "Bluemoji__restored")
+  }
+
   func testPublicUploadIsSeparateFromAddingToADraft() {
     let app = open("chatImage")
     tap(app, "My Bluemoji")
@@ -118,7 +140,13 @@ final class BluemojiUITests: XCTestCase {
     field.tap()
     field.typeText(description)
     tap(app, "bluemoji-cancel-creation")
+    let prompt = app.alerts["Discard this Bluemoji?"]
+    XCTAssertTrue(prompt.waitForExistence(timeout: 10))
+    XCTAssertTrue(prompt.buttons["Keep Editing"].isHittable)
+    XCTAssertTrue(prompt.buttons["Discard Bluemoji"].isHittable)
+    capture(app, "Bluemoji__discard")
     tap(app, "Keep Editing")
+    XCTAssertTrue(prompt.waitForNonExistence(timeout: 5))
     XCTAssertEqual(field.value as? String, description)
     XCTAssertFalse(app.buttons["bluemoji-publish"].isEnabled)
     tap(app, "bluemoji-cancel-creation")

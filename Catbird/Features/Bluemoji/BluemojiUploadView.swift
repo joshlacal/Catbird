@@ -114,15 +114,13 @@ struct BluemojiUploadView: View {
           .disabled(publishing)
         }
       }
-      .confirmationDialog(
-        "Discard this Bluemoji?", isPresented: $discarding, titleVisibility: .visible
-      ) {
+      .alert("Discard this Bluemoji?", isPresented: $discarding) {
         Button("Discard Bluemoji", role: .destructive) { dismiss() }
         Button("Keep Editing", role: .cancel) {}
       } message: {
         Text("The image, name and description will be removed from this form. Your draft will stay open.")
       }
-      .confirmationDialog("Publish to your public collection?", isPresented: $confirmed, titleVisibility: .visible) {
+      .alert("Publish to your public collection?", isPresented: $confirmed) {
         Button("Publish Publicly") {
           Task { await publish() }
         }

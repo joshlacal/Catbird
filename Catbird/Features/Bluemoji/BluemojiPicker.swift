@@ -77,14 +77,7 @@ struct BluemojiPicker: View {
   var body: some View {
     NavigationStack {
       VStack(spacing: Space.md) {
-        if let selection, typeSize.isAccessibilitySize || height == .compact {
-          ScrollView { selected(selection) }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-          results
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-          if let selection { selected(selection) }
-        }
+        selectionContent
         if selection == nil {
           Text("Searches and image requests go to moji.blue.")
             .appFont(AppTextRole.footnote)
@@ -167,6 +160,25 @@ struct BluemojiPicker: View {
       }
     }
     .catbirdSheetChrome()
+  }
+
+  /// Keep the grid mounted behind the larger preview. Removing it would
+  /// discard the user's scroll position and the pages loaded by Show more.
+  @ViewBuilder
+  private var selectionContent: some View {
+    let previewOnly = selection != nil && (typeSize.isAccessibilitySize || height == .compact)
+    ZStack {
+      results
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .opacity(previewOnly ? 0 : 1)
+        .accessibilityHidden(previewOnly)
+        .allowsHitTesting(!previewOnly)
+      if let selection, previewOnly {
+        ScrollView { selected(selection) }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
+    if let selection, !previewOnly { selected(selection) }
   }
 
   /// One lookup per term or collection change. A search leaves the browse
