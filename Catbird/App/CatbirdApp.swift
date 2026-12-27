@@ -71,7 +71,7 @@ private var isSocialActionsUIFixture: Bool {
 
 private var isSceneRuntimeUIFixture: Bool {
   #if DEBUG && os(iOS)
-  ProcessInfo.processInfo.arguments.contains(SceneRuntimeFixture.launchArgument)
+    SceneRuntimeFixture.isRequested
   #else
   false
   #endif
@@ -204,7 +204,7 @@ private var isSettingsUIFixture: Bool {
 /// Hosted local StoreKit tests configure their session before opening the app's StoreKit connection.
 private var shouldDeferSupportTipStartupForLocalTesting: Bool {
   #if DEBUG && os(iOS) && targetEnvironment(simulator)
-  ProcessInfo.processInfo.arguments.contains("--support-tip-storekit-test")
+    OutboxUIFixture.isRequested || ProcessInfo.processInfo.arguments.contains("--support-tip-storekit-test")
   #else
   false
   #endif
