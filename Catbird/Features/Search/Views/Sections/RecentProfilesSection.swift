@@ -19,21 +19,21 @@ struct RecentProfilesSection: View {
     private var itemWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 96 : 68 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: Space.sm) {
             SearchHistoryHeader(title: "Recently Viewed", clearLabel: "Clear recently viewed profiles",
                                 onClear: onClear)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: Space.sm) {
                     ForEach(profiles.prefix(10)) { profile in
                         profileButton(profile)
                     }
                 }
             }
-            .contentMargins(.horizontal, 16, for: .scrollContent)
+      .contentMargins(.horizontal, Space.lg, for: .scrollContent)
             .accessibilityIdentifier("search.history.profiles")
         }
-        .padding(.vertical, 8)
+    .padding(.vertical, Space.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -42,7 +42,7 @@ struct RecentProfilesSection: View {
         return Button {
             onSelect(profile)
         } label: {
-            VStack(spacing: 6) {
+      VStack(spacing: Space.sm) {
         AsyncProfileImage(
           url: URL(string: profile.avatarURL ?? ""),
           displayName: profile.displayName,
@@ -78,11 +78,10 @@ struct SearchHistoryHeader: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .appFont(AppTextRole.subheadline)
-                .fontWeight(.semibold)
+        .appFont(AppTextRole.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 12)
+      Spacer(minLength: Space.md)
             Button(action: onClear) {
                 Text("Clear", comment: "Button to clear recent search history items")
             }
@@ -90,7 +89,7 @@ struct SearchHistoryHeader: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel(clearLabel)
         }
-        .padding(.horizontal, 16)
+    .padding(.horizontal, Space.lg)
     }
 }
 

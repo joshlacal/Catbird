@@ -66,6 +66,7 @@ final class ChatComposerView: UIView {
       guard oldValue != isEditMode else { return }
       textView.isImagePasteSuspended = isEditMode
       if !isEditMode {
+          editErrorMessage = nil
         textView.text = ""
         textDidChange(fromUser: false)
       }
@@ -74,6 +75,13 @@ final class ChatComposerView: UIView {
       updateControls(animated: true)
     }
   }
+
+    var editErrorMessage: String? {
+      didSet {
+        guard oldValue != editErrorMessage else { return }
+        updateRows(animated: true)
+      }
+    }
 
   /// Change through `setMode(_:animated:)`, which also swaps the visible panel.
   internal(set) var mode: ComposerMode = .compose

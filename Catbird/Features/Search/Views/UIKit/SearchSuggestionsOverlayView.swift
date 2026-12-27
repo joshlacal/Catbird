@@ -63,7 +63,11 @@
         }
       }
       .listStyle(.plain)
-      .scrollContentBackground(.hidden)
+      .scrollContentBackground(
+        SearchSuggestionsOverlayGate.suggestionsBackground(
+          suggestionsFillPage: SearchSuggestionsOverlayGate.suggestionsFillPage
+        )
+      )
       .background(theme.surface(.canvas))
       .scrollDismissesKeyboard(.interactively)
       .accessibilityIdentifier("search.suggestionsOverlay")

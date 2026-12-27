@@ -18,10 +18,10 @@ struct ExternalEmbedLabelGate<Content: View>: View {
       case .hide:
         Label("Link hidden by moderation", systemImage: "eye.slash")
           .appFont(AppTextRole.subheadline)
-          .padding(16)
+          .padding(Space.lg)
           .frame(maxWidth: .infinity, alignment: .leading)
       case .warn where !revealed:
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.sm) {
           Label("Link warning", systemImage: "exclamationmark.triangle")
           Button("Show link preview") {
             withoutRevealAnimation {
@@ -29,10 +29,11 @@ struct ExternalEmbedLabelGate<Content: View>: View {
             }
             invalidateFeedRowHeight?()
           }
-          .frame(minHeight: 44)
+          .buttonStyle(.catbird(.muted, size: .sm))
+          .frame(minHeight: ControlHeight.minHitTarget)
         }
         .appFont(AppTextRole.subheadline)
-        .padding(16)
+        .padding(Space.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
       default:
         ModerationMediaGate(ui: ExternalLinkModeration.mediaUI(labels: labels, policy: moderationPolicy)) {
@@ -49,8 +50,33 @@ struct ExternalEmbedLabelGate<Content: View>: View {
   }
 }
 
+private struct StandardSiteTactileButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    StandardSiteTactileButtonBody(configuration: configuration)
+  }
+}
+
+private struct StandardSiteTactileButtonBody: View {
+  let configuration: ButtonStyleConfiguration
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
+
+  var body: some View {
+    let pressed = configuration.isPressed
+    configuration.label
+      .scaleEffect(pressed && !effectiveReduceMotion ? 0.985 : 1.0)
+      .opacity(pressed ? 0.88 : 1.0)
+      .catbirdAnimation(.instant, value: pressed)
+  }
+}
+
 struct StandardSiteEmbedView: View {
   let card: StandardSiteCard
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.colorSchemeContrast) private var colorSchemeContrast
   @Environment(\.displayScale) private var displayScale
   @Environment(\.embedCornerRadius) private var embedCornerRadius
@@ -66,15 +92,15 @@ struct StandardSiteEmbedView: View {
           article
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StandardSiteTactileButtonStyle())
         .accessibilityLabel(Text("Open article: \(card.external.title)"))
         .accessibilityValue(articleAccessibilityValue)
       }
       if let publicationURL = card.publicationURL {
-        if !card.isPublicationOnly { Divider() }
+        if !card.isPublicationOnly { CatbirdHairline() }
         publication(url: publicationURL)
       } else {
-        metadata.padding([.horizontal, .bottom], 12)
+        metadata.padding([.horizontal, .bottom], Space.md)
       }
     }
     .feedEmbedCardStyle()
@@ -82,11 +108,11 @@ struct StandardSiteEmbedView: View {
   }
 
   private var article: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       if let thumbnailURL = card.thumbnailURL {
         // The image and its loading/error state occupy identical geometry.
         Rectangle()
-          .fill(Color.gray.opacity(0.12))
+          .fill(theme.surface(.elevated))
           .aspectRatio(1.91, contentMode: .fit)
           .overlay {
             LazyImage(url: thumbnailURL) { state in
@@ -98,100 +124,128 @@ struct StandardSiteEmbedView: View {
           .clipped()
           .accessibilityHidden(true)
       }
-      VStack(alignment: .leading, spacing: 6) {
+      VStack(alignment: .leading, spacing: Space.xs) {
         if !card.external.title.isEmpty {
           Text(card.external.title)
             .appFont(AppTextRole.headline)
-            .foregroundStyle(.primary)
+            .foregroundStyle(theme.text(.primary))
             .lineLimit(3)
         }
         if !card.external.description.isEmpty {
           Text(card.external.description)
             .appFont(AppTextRole.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(theme.text(.secondary))
             .lineLimit(card.thumbnailURL == nil ? 4 : 2)
         }
-        HStack(spacing: 8) {
-          if let date = card.external.createdAt?.date {
-            Text(date, format: .dateTime.month(.abbreviated).day().year())
-          }
-          if let minutes = card.readingMinutes {
-            Text(
-              "\(minutes) min read",
-              comment: "Estimated reading time badge on a post — variable is the number of minutes"
-            )
-          }
-        }
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(.secondary)
+        articleBylineRow
       }
-      .padding(12)
+      .padding(Space.md)
+    }
+  }
+
+  @ViewBuilder
+  private var articleBylineRow: some View {
+    let date = card.external.createdAt?.date
+    let minutes = card.readingMinutes
+    if date != nil || minutes != nil {
+      HStack(spacing: Space.xs) {
+        if let date {
+          Text(date, format: .dateTime.month(.abbreviated).day().year())
+        }
+        if date != nil && minutes != nil {
+          Text("·")
+            .accessibilityHidden(true)
+        }
+        if let minutes {
+          Text(
+            "\(minutes) min read",
+            comment: "Estimated reading time badge on a post — variable is the number of minutes"
+          )
+        }
+      }
+      .appFont(AppTextRole.caption)
+      .monospacedDigit()
+      .foregroundStyle(theme.text(.secondary))
     }
   }
 
   private func publication(url: URL) -> some View {
-    VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: Space.md) {
       Link(destination: url) {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: Space.md) {
           publicationIcon
-          VStack(alignment: .leading, spacing: 4) {
+          VStack(alignment: .leading, spacing: Space.xs) {
             Text(card.publicationTitle)
               .appFont(AppTextRole.headline)
-              .foregroundStyle(.primary)
+              .foregroundStyle(theme.text(.primary))
               .lineLimit(2)
             if card.isPublicationOnly, !card.external.description.isEmpty {
               Text(card.external.description)
                 .appFont(AppTextRole.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.text(.secondary))
                 .lineLimit(4)
             }
             metadata
           }
           .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(minHeight: ControlHeight.minHitTarget)
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel(Text("Open publication: \(card.publicationTitle)"))
+      .buttonStyle(StandardSiteTactileButtonStyle())
+      .accessibilityElement(children: .combine)
+      .accessibilityLabel(Text(card.publicationTitle))
       .accessibilityValue(publicationAccessibilityValue)
 
-      Link(destination: url) {
-        Group {
-          if let publisher = card.publisher {
-            Text("Subscribe on \(publisher)")
-          } else {
-            Text("View publication")
-          }
-        }
-        .appFont(AppTextRole.subheadline.weight(.semibold))
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget)
-        .padding(.horizontal, Space.sm)
-        .foregroundStyle(buttonForeground)
-        .background(buttonBackground, in: innerControlRadius.shape)
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(
-        card.publisher.map { publisher in
-          Text(
-            "Subscribe to \(card.publicationTitle) on \(publisher)",
-            comment: "Accessibility label for standard site subscribe button — first variable is publication title, second is publisher platform"
-          )
-        } ?? Text(
-          "View publication: \(card.publicationTitle)",
-          comment: "Accessibility label for standard site publication button — variable is publication title"
-        )
-      )
+      publicationCTAButton(url: url)
     }
     .padding(Space.md)
   }
 
+  private func publicationCTAButton(url: URL) -> some View {
+    Link(destination: url) {
+      Group {
+        if let publisher = card.publisher {
+          Text("Subscribe on \(publisher)")
+        } else {
+          Text("View publication")
+        }
+      }
+      .appFont(AppTextRole.subheadline.weight(.semibold))
+      .multilineTextAlignment(.center)
+      .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget)
+      .padding(.horizontal, Space.sm)
+      .foregroundStyle(buttonForeground)
+      .background(buttonBackground, in: Radius.capsule)
+      .overlay {
+        if card.buttonColors == nil || colorSchemeContrast == .increased {
+          Radius.capsule.strokeBorder(theme.border(.subtle), lineWidth: 1)
+        }
+      }
+    }
+    .buttonStyle(StandardSiteTactileButtonStyle())
+    .accessibilityLabel(
+      card.publisher.map { publisher in
+        Text(
+          "Subscribe to \(card.publicationTitle) on \(publisher)",
+          comment:
+            "Accessibility label for standard site subscribe button — first variable is publication title, second is publisher platform"
+        )
+      }
+        ?? Text(
+          "View publication: \(card.publicationTitle)",
+          comment:
+            "Accessibility label for standard site publication button — variable is publication title"
+        )
+    )
+  }
+
   private var publicationIcon: some View {
     ZStack {
-      innerControlRadius.shape.fill(Color.gray.opacity(0.15))
+      innerControlRadius.shape.fill(theme.surface(.elevated))
       Text(String(card.publicationTitle.prefix(1)).uppercased())
         .appFont(AppTextRole.title2)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(theme.text(.secondary))
       if let iconURL = card.iconURL {
         LazyImage(request: ImageRequestFactory.image(iconURL, pointSize: CGSize(width: 44, height: 44), scale: displayScale)) { state in
           if let image = state.image { image.resizable().scaledToFill() }
@@ -204,20 +258,20 @@ struct StandardSiteEmbedView: View {
   }
 
   private var metadata: some View {
-    VStack(alignment: .leading, spacing: 2) {
+    VStack(alignment: .leading, spacing: Space.hairline) {
       if let handle = card.authorHandle {
         Text("by @\(handle)", comment: "Publication owner attribution — variable is the author's handle")
       }
       if let domain = card.displayDomain { Text(domain) }
     }
     .appFont(AppTextRole.caption)
-    .foregroundStyle(.secondary)
+    .foregroundStyle(theme.text(.secondary))
     .lineLimit(1)
   }
 
   private var buttonBackground: Color {
     guard colorSchemeContrast != .increased, let colors = card.buttonColors else {
-      return Color.primary.opacity(0.08)
+      return theme.surface(.elevated)
     }
     return color(colors.background)
   }
@@ -261,11 +315,17 @@ struct StandardSiteEmbedView: View {
   }
 
   private var buttonForeground: Color {
-    guard colorSchemeContrast != .increased, let colors = card.buttonColors else { return .primary }
+    guard colorSchemeContrast != .increased, let colors = card.buttonColors else {
+      return theme.text(.primary)
+    }
     return color(colors.foreground)
   }
 
   private func color(_ value: AppBskyEmbedExternal.ColorRGB) -> Color {
-    Color(.sRGB, red: Double(value.r) / 255, green: Double(value.g) / 255, blue: Double(value.b) / 255, opacity: 1)
+    CatbirdSRGBColor(
+      red: Double(value.r) / 255,
+      green: Double(value.g) / 255,
+      blue: Double(value.b) / 255
+    ).swiftUIColor
   }
 }

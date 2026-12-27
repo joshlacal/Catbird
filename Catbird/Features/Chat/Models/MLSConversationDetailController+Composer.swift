@@ -43,6 +43,40 @@ extension MLSConversationDetailController {
     )
   }
 
+  func shouldShowEmptyCompanion(for dataSource: MLSConversationDataSource, syncIncomplete: Bool) -> Bool {
+    dataSource.messages.isEmpty
+      && dataSource.transcriptLoadState == .loaded
+      && !dataSource.isLoading
+      && !dataSource.isPendingRequest
+      && dataSource.hasResolvedConsent
+      && hasLocalConversationRow
+      && !MLSAwaitingWelcomeBannerStore.shared.isAwaitingWelcome(conversationId)
+      && pendingCreationStatus == nil
+      && !syncIncomplete
+      && !SendBlockedNotice.hidesComposer(
+        for: dataSource.conversationRecoveryState,
+        leave: dataSource.leavePresentation
+      )
+      && MLSSoloGroupInviteBannerStore.shared.link(for: conversationId) == nil
+  }
+
+  func transcriptOverlayState(
+    for dataSource: MLSConversationDataSource,
+    syncIncomplete: Bool
+  ) -> TranscriptOverlayState {
+    guard dataSource.messages.isEmpty else { return .none }
+    switch dataSource.transcriptLoadState {
+    case .failed(let message):
+      return .failed(message: message)
+    case .interrupted:
+      return .interrupted
+    case .loaded:
+      return shouldShowEmptyCompanion(for: dataSource, syncIncomplete: syncIncomplete) ? .empty : .none
+    case .idle, .loading:
+      return .none
+    }
+  }
+
   func resolvedImageSender(for appState: AppState) -> MLSImageSender {
     let currentDID = appState.userDID
     let currentCoordinator = appState.mlsCoordinator
@@ -83,13 +117,82 @@ extension MLSConversationDetailController {
         messageID: messageToEdit.id,
         newText: text
       )
-      editSession.finish(succeeded: succeeded)
+      let failureMessage: String? =
+        succeeded
+        ? nil
+        : dataSource.error.map { ChatFailureMessage.text(for: $0, context: .editMessage) }
+          ?? ChatFailureMessage.genericText(for: .editMessage)
+      editSession.finish(succeeded: succeeded, failureMessage: failureMessage)
       if succeeded {
         dataSource.draftText = ""
       }
     } else {
       await dataSource.sendMessage(text: text)
     }
+  }
+
+  struct DeleteForMePrompt: Equatable, Sendable {
+    let title: String
+    let message: String
+    let confirmButtonTitle: String
+    let cancelButtonTitle: String
+  }
+
+  struct LeaveConversationPrompt: Equatable, Sendable {
+    let title: String
+    let message: String
+    let confirmButtonTitle: String
+    let cancelButtonTitle: String
+  }
+
+  var deleteForMePrompt: DeleteForMePrompt {
+    let explanation: String =
+      if historyBackupEnabled == false {
+        String(
+          localized:
+            "This erases the message and its attachments from this device. Others in the conversation will still have it.",
+          comment: "Delete for Me confirmation body when history backup is off"
+        )
+      } else {
+        String(
+          localized:
+            "This erases the message and its attachments from all your devices. Others in the conversation will still have it.",
+          comment: "Delete for Me confirmation body when history backup is on"
+        )
+      }
+    return DeleteForMePrompt(
+      title: String(localized: "Delete for Me?", comment: "Alert title confirming MLS local delete"),
+      message: explanation,
+      confirmButtonTitle: String(
+        localized: "Delete",
+        comment: "Destructive action confirming MLS local delete"
+      ),
+      cancelButtonTitle: String(
+        localized: "Cancel",
+        comment: "Cancel action dismissing MLS local delete alert"
+      )
+    )
+  }
+
+  var leaveConversationPrompt: LeaveConversationPrompt {
+    LeaveConversationPrompt(
+      title: String(
+        localized: "Leave Encrypted Conversation?",
+        comment: "Alert title confirming leaving an encrypted conversation"
+      ),
+      message: String(
+        localized: "You will stop receiving new encrypted messages in this conversation on this account.",
+        comment: "Alert body confirming leaving an encrypted conversation"
+      ),
+      confirmButtonTitle: String(
+        localized: "Leave",
+        comment: "Destructive action confirming leaving an encrypted conversation"
+      ),
+      cancelButtonTitle: String(
+        localized: "Cancel",
+        comment: "Cancel action dismissing leave encrypted conversation alert"
+      )
+    )
   }
 
   func requestDeleteForMe(_ message: MLSMessageAdapter) {
@@ -158,6 +261,109 @@ extension MLSConversationDetailController {
 
   func removeAttachedEmbed() {
     dataSource?.attachedEmbed = nil
+  }
+
+  // MARK: - Pending Share Handoff
+
+  /// A controller can briefly retain its previous data source across an account change.
+  /// Return true when replacing an existing attachment requires confirmation.
+  @discardableResult
+  func consumePendingShareIfNeeded(
+    sceneContext: SceneNavigationContext,
+    currentUserDID: String,
+    store: PendingChatShareStore? = nil,
+    onApplied: (() -> Void)? = nil
+  ) -> Bool {
+    guard !sceneContext.isInvalidated,
+      sceneContext.accountDID == currentUserDID,
+      let dataSource, dataSource.currentUserDID == currentUserDID, dataSource.conversationId == conversationId,
+      let pending = (store ?? .shared).peek(
+        sceneID: sceneContext.sceneID,
+        accountDID: sceneContext.accountDID,
+        convoId: conversationId
+      )
+    else {
+      return false
+    }
+    if dataSource.attachedEmbed != nil {
+      shareAwaitingReplacement = pending
+      showingShareReplacementAlert = true
+      return true
+    }
+    applyPendingShare(
+      pending,
+      sceneContext: sceneContext,
+      currentUserDID: currentUserDID,
+      store: store,
+      onApplied: onApplied
+    )
+    return false
+  }
+
+  func applyPendingShare(
+    _ pending: PendingChatShare,
+    sceneContext: SceneNavigationContext,
+    currentUserDID: String,
+    store: PendingChatShareStore? = nil,
+    onApplied: (() -> Void)? = nil
+  ) {
+    guard !sceneContext.isInvalidated,
+      sceneContext.accountDID == currentUserDID,
+      let dataSource, dataSource.currentUserDID == currentUserDID, dataSource.conversationId == conversationId,
+      let owned = (store ?? .shared).consume(
+        sceneID: sceneContext.sceneID,
+        accountDID: sceneContext.accountDID,
+        convoId: conversationId,
+        expectedID: pending.id
+      )
+    else {
+      return
+    }
+    dataSource.attachedEmbed = .post(owned.resolvedMLSPostEmbed())
+    onApplied?()
+  }
+
+  func keepCurrentSharedPost(
+    sceneContext: SceneNavigationContext,
+    currentUserDID: String,
+    store: PendingChatShareStore? = nil
+  ) {
+    if !sceneContext.isInvalidated,
+      sceneContext.accountDID == currentUserDID,
+      dataSource?.currentUserDID == currentUserDID, dataSource?.conversationId == conversationId,
+      let pending = shareAwaitingReplacement
+    {
+      (store ?? .shared).consume(
+        sceneID: sceneContext.sceneID,
+        accountDID: sceneContext.accountDID,
+        convoId: conversationId,
+        expectedID: pending.id
+      )
+    }
+    clearShareReplacementPrompt()
+  }
+
+  func confirmReplaceSharedPost(
+    sceneContext: SceneNavigationContext,
+    currentUserDID: String,
+    store: PendingChatShareStore? = nil,
+    onApplied: (() -> Void)? = nil
+  ) {
+    if let pending = shareAwaitingReplacement {
+      applyPendingShare(
+        pending,
+        sceneContext: sceneContext,
+        currentUserDID: currentUserDID,
+        store: store,
+        onApplied: onApplied
+      )
+    }
+    clearShareReplacementPrompt()
+  }
+
+  func clearShareReplacementPrompt() {
+    shareAwaitingReplacement = nil
+    showingShareReplacementAlert = false
   }
 
   /// Validates file size and reads raw image bytes off `@MainActor` with balanced
