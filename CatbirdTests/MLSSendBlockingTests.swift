@@ -12,6 +12,41 @@ import UIKit
 // WS-6.5: send-blocking semantics derived from ConversationRecoveryState.
 @Suite("MLSSendBlocking")
 struct MLSSendBlockingTests {
+  @MainActor
+  @Test func imageUploadRespectsNewerAttachmentsAndConversationClosure() {
+    let source = MLSConversationDataSource(
+      conversationId: "550e8400-e29b-41d4-a716-446655440000", currentUserDID: "did:plc:composerfixture", appState: nil)
+    let image = MLSImageEmbed(
+      blobId: "sticker", key: Data(), iv: Data(), sha256: "", contentType: "image/png",
+      size: 10, width: 1, height: 1, altText: "A wave", blurhash: nil)
+    let gif = MLSEmbedData.gif(
+      MLSGIFEmbed(
+        tenorURL: "https://example.com/wave", mp4URL: "https://example.com/wave.mp4",
+        title: nil, thumbnailURL: nil, width: nil, height: nil))
+
+    // Replay the exact order of events without relying on network or task scheduling.
+    let pending = source.attachmentRevision
+    source.attachedEmbed = gif
+    #expect(!source.finishImageUpload(image, startedAt: pending))
+    #expect(source.attachedEmbed == gif)
+    source.attachedEmbed = nil
+    #expect(!source.finishImageUpload(image, startedAt: pending))
+    #expect(source.attachedEmbed == nil)
+
+    let beforeClose = source.attachmentRevision
+    source.stopObserving()
+    #expect(!source.finishImageUpload(image, startedAt: beforeClose))
+    #expect(!source.finishImageUpload(nil, startedAt: beforeClose))
+    #expect(source.attachedEmbed == nil)
+
+    let current = source.attachmentRevision
+    source.draftText = "Still typing"
+    #expect(source.finishImageUpload(image, startedAt: current))
+    #expect(source.attachedEmbed == .image(image))
+    #expect(source.draftText == "Still typing")
+    #expect(source.finishImageUpload(nil, startedAt: source.attachmentRevision))
+    #expect(source.attachedEmbed == .image(image))
+  }
 
   #if os(iOS)
   @MainActor

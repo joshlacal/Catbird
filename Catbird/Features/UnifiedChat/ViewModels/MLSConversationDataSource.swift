@@ -257,7 +257,19 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private(set) var isGroupConversation = false
 
   var draftText = ""
-  var attachedEmbed: MLSEmbedData?
+  // A replacement followed by removal can return the slot to nil during an upload.
+  @ObservationIgnored private(set) var attachmentRevision = UUID()
+  var attachedEmbed: MLSEmbedData? {
+    didSet { attachmentRevision = UUID() }
+  }
+
+  /// Ignore stale successes and failures. A current failure keeps the previous attachment.
+  func finishImageUpload(_ image: MLSImageEmbed?, startedAt revision: UUID) -> Bool {
+    guard revision == attachmentRevision else { return false }
+    if let image { attachedEmbed = .image(image) }
+    return true
+  }
+
   var replyTarget: MLSMessageAdapter?
   @ObservationIgnored private var deletedMessageIDs: Set<String> = []
 
@@ -485,6 +497,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   }
 
   func stopObserving() {
+    attachmentRevision = UUID()
     if queuedRemoteReadAck != nil {
       Task { @MainActor [self] in await self.flushQueuedRemoteReadAck(force: true) }
     }

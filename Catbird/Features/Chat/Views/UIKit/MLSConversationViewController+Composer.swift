@@ -199,9 +199,11 @@
     }
 
     func attachImage(_ process: @escaping @MainActor (MLSImageSender) async -> MLSImageEmbed?) {
+      guard let source = self.controller.dataSource else { return }
+      let revision = source.attachmentRevision
       Task { @MainActor [weak self] in
         guard let self, self.isCurrentScene, self.showsComposer,
-          let source = self.controller.dataSource
+          self.controller.dataSource === source, source.attachmentRevision == revision
         else { return }
         if self.imageSender == nil {
           self.imageSender = MLSImageSender(
@@ -220,9 +222,10 @@
         self.refreshAllUIState()
         defer { self.refreshAllUIState() }
         let result = await process(sender)
-        guard self.isCurrentScene, self.showsComposer, self.controller.dataSource === source else { return }
-        if let embed = result {
-          source.attachedEmbed = .image(embed)
+        guard self.isCurrentScene, self.showsComposer, self.controller.dataSource === source,
+          source.finishImageUpload(result, startedAt: revision)
+        else { return }
+        if result != nil {
           self.embedPreviewUIImage = sender.lastPreviewImage
         } else {
           let message =
@@ -253,13 +256,14 @@
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
       picker.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled)
-      guard let provider = results.first?.itemProvider,
+      guard let source = self.controller.dataSource, let provider = results.first?.itemProvider,
         provider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
       else { return }
+      let revision = source.attachmentRevision
       provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] data, _ in
         guard let data else { return }
         Task { @MainActor [weak self] in
-          guard let self else { return }
+          guard let self, self.controller.dataSource === source, source.attachmentRevision == revision else { return }
           self.attachImage { sender in
             await sender.processImage(
               data: data,

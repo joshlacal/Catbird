@@ -769,8 +769,12 @@ struct MLSOrdinaryConversationDetailView: View {
 
   /// Encrypts and uploads an image (picked or pasted) and stages it in the composer.
   private func attachImage(_ process: @escaping @MainActor (MLSImageSender) async -> MLSImageEmbed?) {
+      guard let source = controller.dataSource else { return }
+      let revision = source.attachmentRevision
     Task { @MainActor in
-        guard isCurrentScene, showsComposer, let source = controller.dataSource else { return }
+        guard isCurrentScene, showsComposer, controller.dataSource === source,
+          source.attachmentRevision == revision
+        else { return }
       if imageSender == nil {
         imageSender = MLSImageSender(client: appState.client, coordinator: appState.mlsCoordinator)
       }
@@ -779,9 +783,10 @@ struct MLSOrdinaryConversationDetailView: View {
           return
         }
         let result = await process(sender)
-        guard isCurrentScene, showsComposer, controller.dataSource === source else { return }
-        if let embed = result {
-          source.attachedEmbed = .image(embed)
+        guard isCurrentScene, showsComposer, controller.dataSource === source,
+          source.finishImageUpload(result, startedAt: revision)
+        else { return }
+        if result != nil {
         embedPreviewUIImage = sender.lastPreviewImage
       } else {
         imageAttachmentError = sender.uploadError
