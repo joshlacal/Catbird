@@ -156,6 +156,28 @@ final class AppStateManager {
       guard lifecycle != oldValue else { return }
       let newDID = lifecycle.userDID
       Self.activeUserDIDBox.withLock { $0 = newDID }
+      if let newDID {
+        let cachedScopes = MLSGrantedScopeCache.load(for: newDID, defaults: AppState.grantDefaults)
+        CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+          accountDID: newDID,
+          grantedScopes: cachedScopes.map(Set.init)
+        )
+        if let client = lifecycle.appState?.atProtoClient {
+          Task { @MainActor in
+            if let account = await client.getCurrentAccount(), account.did == newDID,
+               self.lifecycle.userDID == newDID
+            {
+              CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+                accountDID: newDID,
+                appViewDID: account.bskyAppViewDID,
+                chatDID: account.bskyChatDID
+              )
+            }
+          }
+        }
+      } else {
+        CatbirdOAuthScopes.clearActiveServerAuthorizationContext()
+      }
       publishPushPresence()
       syncAppLockRoutingState()
     }

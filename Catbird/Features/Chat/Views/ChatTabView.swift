@@ -492,7 +492,31 @@ struct ChatTabView: View {
         } message: { prompt in
           Text(prompt.message)
         }
-        .alert(isPresented: $session.isShowingErrorAlert, content: createErrorAlert)
+        .alert("Messages", isPresented: $session.isShowingErrorAlert) {
+          if session.isCustomServerUnauthorizedError {
+            Button("Reset to Bluesky") {
+              session.dismissErrorAlert(appState: appState)
+              Task { @MainActor in
+                if await appState.resetServersToBlueskyDefaults() {
+                  await session.refreshAllConversations(appState: appState)
+                }
+              }
+            }
+            Button("Open Servers Settings") {
+              session.dismissErrorAlert(appState: appState)
+              sceneContext.presentSettings(.servers)
+            }
+          }
+          Button("OK", role: .cancel) {
+            session.dismissErrorAlert(appState: appState)
+          }
+        } message: {
+          if let lastErrorMessage = session.lastErrorMessage {
+            Text(lastErrorMessage)
+          } else {
+            Text("Something went wrong. Try again.")
+          }
+        }
     }
 
     @ViewBuilder
@@ -631,6 +655,17 @@ struct ChatTabView: View {
       case .loading:
         ProgressView()
       case .fullFailure(let message):
+        if appState.chatManager.errorState == .customServerUnauthorized
+          || CatbirdOAuthScopes.activeServerAuthorizationMismatch()?.chatUnsupported == true
+        {
+          ErrorStateView(
+            error: ChatManager.ChatError.customServerUnauthorized,
+            title: String(
+              localized: "Couldn’t Load Messages", comment: "Error state title when messages fail to load."),
+            style: .overlay,
+            retryAction: { Task { await session.refreshAllConversations(appState: appState) } }
+          )
+        } else {
           ErrorStateView(
             message: message,
             title: String(
@@ -639,6 +674,7 @@ struct ChatTabView: View {
             style: .overlay,
             retryAction: { Task { await session.refreshAllConversations(appState: appState) } }
           )
+        }
       case .empty:
         CatbirdEmptyState(
           "It’s Quiet in Here",
@@ -823,21 +859,6 @@ struct ChatTabView: View {
           await appState.chatManager.loadConversations(refresh: false)
         }
       }
-  }
-
-  private func createErrorAlert() -> Alert {
-    let messageView: Text = if let lastErrorMessage = session.lastErrorMessage {
-      Text(lastErrorMessage)
-    } else {
-      Text("Something went wrong. Try again.")
-    }
-    return Alert(
-      title: Text("Messages"),
-      message: messageView,
-      dismissButton: .default(Text("OK")) {
-        session.dismissErrorAlert(appState: appState)
-      }
-    )
   }
 
   private func startConversation(with profile: ChatBskyActorDefs.ProfileViewBasic) {

@@ -2381,7 +2381,7 @@ final class AppState {
     #endif
   }
 
-  private static var grantDefaults: UserDefaults {
+  static var grantDefaults: UserDefaults {
     UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
   }
 
@@ -2393,6 +2393,7 @@ final class AppState {
       account.spacesEligibility = nil
     }
     MLSGrantedScopeCache.remove(for: did, defaults: grantDefaults)
+    CatbirdOAuthScopes.clearActiveServerAuthorizationContext(for: did)
   }
 
   /// Every successful gateway upgrade replaces this session's complete grant.
@@ -2400,6 +2401,12 @@ final class AppState {
   func recordGrantedOAuthScopes(_ granted: Set<String>) {
     grantedScopeResolver.record(granted)
     MLSGrantedScopeCache.store(granted, for: userDID, defaults: Self.grantDefaults)
+    if AppStateManager.shared.lifecycle.userDID == userDID {
+      CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+        accountDID: userDID,
+        grantedScopes: granted
+      )
+    }
   }
 
   /// The last gateway answer for this account is usable while offline. With no
@@ -2423,12 +2430,60 @@ final class AppState {
     if let scopes {
       guard !scopes.isEmpty else {
         MLSGrantedScopeCache.remove(for: did, defaults: Self.grantDefaults)
+        if AppStateManager.shared.lifecycle.userDID == did {
+          CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+            accountDID: did,
+            grantedScopes: []
+          )
+        }
         return []
       }
-      MLSGrantedScopeCache.store(Set(scopes), for: did, defaults: Self.grantDefaults)
+      let grantedSet = Set(scopes)
+      MLSGrantedScopeCache.store(grantedSet, for: did, defaults: Self.grantDefaults)
+      if AppStateManager.shared.lifecycle.userDID == did {
+        CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+          accountDID: did,
+          grantedScopes: grantedSet
+        )
+      }
       return scopes
     }
-    return MLSGrantedScopeCache.load(for: did, defaults: Self.grantDefaults) ?? []
+    let cached = MLSGrantedScopeCache.load(for: did, defaults: Self.grantDefaults) ?? []
+    if !cached.isEmpty, AppStateManager.shared.lifecycle.userDID == did {
+      CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+        accountDID: did,
+        grantedScopes: Set(cached)
+      )
+    }
+    return cached
+  }
+
+  /// Resets the active account's AppView and chat service DIDs back to Bluesky defaults
+  /// and persists the change to the SDK account store.
+  @MainActor
+  @discardableResult
+  func resetServersToBlueskyDefaults() async -> Bool {
+    guard let client = atProtoClient else { return false }
+    let did = userDID
+    let defaultAppView = CatbirdOAuthScopes.defaultBlueskyAppViewDID
+    let defaultChat = CatbirdOAuthScopes.defaultBlueskyChatDID
+    do {
+      try await client.updateAndPersistServiceDIDs(
+        bskyAppViewDID: defaultAppView,
+        bskyChatDID: defaultChat
+      )
+      if AppStateManager.shared.lifecycle.userDID == did {
+        CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+          accountDID: did,
+          appViewDID: defaultAppView,
+          chatDID: defaultChat
+        )
+      }
+      return true
+    } catch {
+      logger.error("Failed to reset servers to Bluesky defaults: \(error.localizedDescription)")
+      return false
+    }
   }
 
   /// Read-only preflight for automatic member previews. Only a user action may start OAuth.

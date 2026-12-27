@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Determines which recovery actions an error view should display.
 enum ErrorRecoveryActionMode: Equatable {
+  case customServerRecovery
   case signInAndRetry
   case signInOnly
   case retryOnly
@@ -11,8 +12,12 @@ enum ErrorRecoveryActionMode: Equatable {
   static func resolve(
     for error: Error,
     canSignIn: Bool,
-    hasRetry: Bool
+    hasRetry: Bool,
+    customServerMismatch: Bool = false
   ) -> ErrorRecoveryActionMode {
+    if customServerMismatch {
+      return .customServerRecovery
+    }
     if UserFacingError.kind(of: error) == .signInRequired, canSignIn {
       return hasRetry ? .signInAndRetry : .signInOnly
     }
@@ -34,8 +39,10 @@ struct ErrorStateView: View {
 
   @Environment(\.catbirdTheme) private var theme
   @Environment(AppStateManager.self) private var appStateManager: AppStateManager?
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @State private var isSigningIn = false
+  @State private var isResettingServers = false
   let error: Error?
   let title: String?
   let action: String?
@@ -143,7 +150,8 @@ struct ErrorStateView: View {
       return ErrorRecoveryActionMode.resolve(
         for: error,
         canSignIn: signInAction != nil || appStateManager != nil,
-        hasRetry: retryAction != nil
+        hasRetry: retryAction != nil,
+        customServerMismatch: UserFacingError.isCustomServerAuthorizationError(error)
       )
     }
     return retryAction != nil ? .retryOnly : .none
@@ -156,6 +164,17 @@ struct ErrorStateView: View {
 
   private var compactActionTitle: String? {
     switch actionMode {
+    case .customServerRecovery:
+      if sceneContext != nil {
+        return String(
+          localized: "Open Servers Settings",
+          comment: "Primary recovery button in compact error banner when a custom server is unauthorized."
+        )
+      }
+      return String(
+        localized: "Reset to Bluesky",
+        comment: "Fallback recovery button in compact error banner when a custom server is unauthorized."
+      )
     case .signInAndRetry, .signInOnly:
       return String(
         localized: "Sign In Again", comment: "Primary recovery button in compact error banner when sign-in is required."
@@ -169,6 +188,15 @@ struct ErrorStateView: View {
 
   private var compactAction: (() -> Void)? {
     switch actionMode {
+    case .customServerRecovery:
+      if sceneContext != nil {
+        return { openServersSettings() }
+      }
+      return {
+        Task { @MainActor in
+          performResetServersToBluesky()
+        }
+      }
     case .signInAndRetry, .signInOnly:
       return {
         Task { @MainActor in
@@ -185,6 +213,22 @@ struct ErrorStateView: View {
   @ViewBuilder
   private var actionButtons: some View {
     switch actionMode {
+    case .customServerRecovery:
+      VStack(spacing: Space.sm) {
+        Button("Reset to Bluesky") {
+          performResetServersToBluesky()
+        }
+        .disabled(isResettingServers)
+        .buttonStyle(.catbird(.primary, size: .md, isLoading: isResettingServers))
+
+        if sceneContext != nil {
+          Button("Open Servers Settings") {
+            openServersSettings()
+          }
+          .disabled(isResettingServers)
+          .buttonStyle(.catbird(.tonal, size: .md))
+        }
+      }
     case .signInAndRetry:
       VStack(spacing: Space.sm) {
         Button("Sign In Again") {
@@ -216,6 +260,27 @@ struct ErrorStateView: View {
       }
     case .none:
       EmptyView()
+    }
+  }
+
+  @MainActor
+  private func openServersSettings() {
+    sceneContext?.navigationManager.settingsPresenter?(.servers)
+  }
+
+  @MainActor
+  private func performResetServersToBluesky() {
+    guard !isResettingServers, let appState = appStateManager?.lifecycle.appState else {
+      openServersSettings()
+      return
+    }
+    isResettingServers = true
+    Task { @MainActor in
+      defer { self.isResettingServers = false }
+      let didReset = await appState.resetServersToBlueskyDefaults()
+      if didReset {
+        self.retryAction?()
+      }
     }
   }
 
@@ -277,6 +342,9 @@ struct ErrorStateView: View {
     // Errors that carry copy written for people keep it, as they do when an action is named.
     if let description = (error as? any UserFacingLocalizedError)?.errorDescription, !description.isEmpty {
       return description
+    }
+    if UserFacingError.isCustomServerAuthorizationError(error) {
+      return UserFacingError.customServerRecoveryMessage()
     }
     switch UserFacingError.kind(of: error) {
     case .offline:

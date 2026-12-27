@@ -37,6 +37,7 @@ final class ChatTabSessionController {
   var isTabVisible: Bool = false
   var isShowingErrorAlert: Bool = false
   var lastErrorMessage: String?
+  var isCustomServerUnauthorizedError: Bool = false
   var dismissedSpacesNoticeKey: String?
 
   let userDefaults: UserDefaults

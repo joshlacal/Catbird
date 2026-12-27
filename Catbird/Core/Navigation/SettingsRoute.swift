@@ -29,6 +29,7 @@ public struct SettingsRoute: RawRepresentable, Hashable, Sendable, CaseIterable 
     public static let savedFeeds = SettingsRoute(target: .init(screen: .feedLibrary))
     public static let interests = SettingsRoute(target: .init(screen: .interests))
     public static let appIcon = SettingsRoute(target: .init(screen: .appIcon))
+    public static let servers = SettingsRoute(target: .init(screen: .providers))
   public static let appPasswords = SettingsRoute(
     target: .init(screen: .accountSecurity, control: .init(rawValue: "account.appPasswords"))
   )

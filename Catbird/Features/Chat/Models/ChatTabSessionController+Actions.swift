@@ -57,8 +57,9 @@ extension ChatTabSessionController {
     }
   }
 
-  func presentError(_ message: String) {
+  func presentError(_ message: String, isCustomServerUnauthorized: Bool = false) {
     lastErrorMessage = message
+    isCustomServerUnauthorizedError = isCustomServerUnauthorized
     isShowingErrorAlert = true
   }
 
@@ -69,18 +70,21 @@ extension ChatTabSessionController {
     _ = oldError
     if let error = newError, !isShowingErrorAlert {
       let errorMessage = error.localizedDescription
-      if lastErrorMessage != errorMessage {
-        presentError(errorMessage)
+      let isCustomServerUnauthorized = error == .customServerUnauthorized
+      if lastErrorMessage != errorMessage || isCustomServerUnauthorizedError != isCustomServerUnauthorized {
+        presentError(errorMessage, isCustomServerUnauthorized: isCustomServerUnauthorized)
       }
     } else if newError == nil {
       isShowingErrorAlert = false
       lastErrorMessage = nil
+      isCustomServerUnauthorizedError = false
     }
   }
 
   func dismissErrorAlert(appState: AppState) {
     appState.chatManager.errorState = nil
     lastErrorMessage = nil
+    isCustomServerUnauthorizedError = false
     isShowingErrorAlert = false
   }
 

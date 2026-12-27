@@ -185,4 +185,67 @@ struct ErrorViewSignInRecoveryTests {
     }
     #expect(ErrorStateView(error: WrittenError()).resolvedDescription == "This list is private.")
   }
+
+  // MARK: - Custom Server Authorization Recovery
+
+  @Test("HTTP 401 and 403 surface custom-server recovery copy when an uncovered custom server is active")
+  func customServerMismatchOverrides401And403Copy() {
+    let mismatch = CatbirdOAuthScopes.CustomServerAuthorizationMismatch(
+      appViewUnsupported: true,
+      chatUnsupported: false
+    )
+    let authErrors: [Error] = [
+      Petrel.NetworkError.responseError(statusCode: 401),
+      Petrel.NetworkError.responseError(statusCode: 403),
+      ATProtoXRPCError(error: "AuthRequired", statusCode: 401),
+      ATProtoXRPCError(error: "Forbidden", statusCode: 403),
+    ]
+
+    for error in authErrors {
+      #expect(UserFacingError.isCustomServerAuthorizationError(error, mismatch: mismatch))
+      let message = UserFacingError.message(for: error, action: "load your timeline", mismatch: mismatch)
+      #expect(message != nil)
+      #expect(message?.contains("custom server") == true)
+      #expect(message?.contains("Servers") == true)
+      #expect(message?.contains("401") == false)
+      #expect(message?.contains("403") == false)
+      #expect(message?.contains("transition:") == false)
+      #expect(
+        ErrorRecoveryActionMode.resolve(
+          for: error,
+          canSignIn: true,
+          hasRetry: true,
+          customServerMismatch: true
+        ) == .customServerRecovery
+      )
+    }
+
+    // Non-auth errors (e.g. 503 or offline) never trigger custom-server recovery.
+    let serverError = Petrel.NetworkError.responseError(statusCode: 503)
+    #expect(!UserFacingError.isCustomServerAuthorizationError(serverError, mismatch: mismatch))
+    let serverMessage = UserFacingError.message(for: serverError, action: "load your timeline", mismatch: mismatch)
+    #expect(serverMessage?.contains("custom server") == false)
+  }
+
+  @Test("ChatManager maps HTTP 401/403 to customServerUnauthorized when custom chat server is uncovered")
+  @MainActor
+  func chatManagerMaps401And403ToCustomServerUnauthorized() {
+    let chatManager = ChatManager()
+    let chatMismatch = CatbirdOAuthScopes.CustomServerAuthorizationMismatch(
+      appViewUnsupported: false,
+      chatUnsupported: true
+    )
+
+    #expect(chatManager.chatAuthorizationError(forStatusCode: 401, mismatch: chatMismatch) == .customServerUnauthorized)
+    #expect(chatManager.chatAuthorizationError(forStatusCode: 403, mismatch: chatMismatch) == .customServerUnauthorized)
+    #expect(chatManager.chatAuthorizationError(forStatusCode: 500, mismatch: chatMismatch) == .networkError(code: 500))
+    #expect(chatManager.chatAuthorizationError(forStatusCode: 401, mismatch: nil) == .networkError(code: 401))
+    #expect(chatManager.chatAuthorizationError(forStatusCode: 403, mismatch: nil) == .networkError(code: 403))
+
+    let description = ChatManager.ChatError.customServerUnauthorized.errorDescription ?? ""
+    #expect(description.contains("custom chat server"))
+    #expect(description.contains("Servers"))
+    #expect(!description.contains("401"))
+    #expect(!description.contains("403"))
+  }
 }
