@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "defaultSecondsPerTest": 0.5,
+  "suites": {
+    "CatbirdTests/AccountDeletionCoordinatorTests": 1200.0,
+    "CatbirdTests/InactiveAccountRemovalTests": 897.0,
+    "CatbirdTests/AccountDeletionPreflightExecutionTests": 564.0,
+    "CatbirdTests/SensitiveClipboardAndInviteCacheTests": 315.0,
+    "CatbirdTests/MediaAndImagePerformanceTests": 240.0
+  }
+}

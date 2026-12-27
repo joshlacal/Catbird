@@ -122,11 +122,12 @@
             appStateManager: dependencies.appStateManager,
             sceneContext: dependencies.sceneContext,
             shellEnvironment: dependencies.shellEnvironment,
-            rootView: NavigationHandler.viewForRoute(
-              route,
-              path: pathBinding,
-              appState: dependencies.appState
-            )
+            rootView: AnyView(
+              NavigationHandler.viewForRoute(
+                route,
+                path: pathBinding,
+                appState: dependencies.appState
+              ))
           )
           hosted.hidesBottomBarWhenPushed = hidesBottomBar
           return hosted

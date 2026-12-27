@@ -23,20 +23,17 @@ enum NotificationModeration {
     visible.reserveCapacity(groups.count)
 
     for group in groups {
-      let subjectForPost: AppBskyFeedDefs.PostView?
-      switch group.type {
-      case .reply, .mention, .quote:
-        subjectForPost = group.subjectPost
-      default:
-        subjectForPost = nil
-      }
+      let subjectForPost = subjectPostForModeration(in: group)
 
       if let post = subjectForPost, policy.listFilter(post: post) {
         let postReason = group.notifications.first?.reason
-        if hasSpamLabel(in: post.labels, reason: postReason, policy: policy, now: now)
-          || hasSpamLabel(in: post.author.labels, reason: postReason, policy: policy, now: now)
+        if !hasNonSpamPolicyFilter(for: post, reason: postReason, policy: policy),
+          hasSpamLabel(in: post.labels, reason: postReason, policy: policy, now: now)
+            || hasSpamLabel(in: post.author.labels, reason: postReason, policy: policy, now: now)
         {
-          foldedSpam.append(group)
+          if let surviving = keepingNonHardDroppedNotifications(in: group, policy: policy) {
+            foldedSpam.append(surviving)
+          }
         }
         continue
       }
@@ -46,6 +43,9 @@ enum NotificationModeration {
       kept.reserveCapacity(group.notifications.count)
 
       for item in group.notifications {
+        if isHardDroppedByPolicy(item, policy: policy) {
+          continue
+        }
         if spamSignal(for: item, subjectPost: subjectForPost, policy: policy, now: now) != nil {
           folded.append(item)
         } else if !isPolicyListFiltered(item, policy: policy) {
@@ -145,8 +145,15 @@ enum NotificationModeration {
     return list.filter
   }
 
-  /// Returns human-readable reason pill titles explaining why `group` was folded as spam
-  /// (e.g. `"Follow Spam"`, `"Automated Promo Funnel"`, `"Solicitation Funnel"`, `"Cloaked Reply"`).
+  static var automatedAccountReasonTitle: String {
+    String(
+      localized: "Automated Account",
+      comment: "Folded notification badge for an account filtered as an automated bot."
+    )
+  }
+
+  /// Returns human-readable reason pill titles explaining why `group` was folded
+  /// (e.g. `"Automated Account"`, `"Follow Spam"`, `"Automated Promo Funnel"`, `"Cloaked Reply"`).
   static func foldedReasonTitles(
     for group: GroupedNotification,
     policy: ModerationPolicy,
@@ -172,6 +179,14 @@ enum NotificationModeration {
     }
 
     for item in group.notifications {
+      if NotificationListVisibilityPolicy.isFilteredAutomatedAccount(
+        item,
+        preferences: preferences,
+        accountDID: accountDID,
+        now: now
+      ) {
+        appendReason(automatedAccountReasonTitle)
+      }
       if let matchedVal = NotificationListVisibilityPolicy.matchedSuspectedSpamLabel(
         item,
         preferences: preferences,
@@ -285,5 +300,78 @@ enum NotificationModeration {
   /// the neutral placeholder and never requested.
   static func concealsAvatar(of author: AppBskyActorDefs.ProfileView, policy: ModerationPolicy) -> Bool {
     policy.decide(profile: author).ui(.avatar).blur
+  }
+}
+
+extension NotificationModeration {
+  /// Removes groups and notifications that must be completely dropped by `ModerationPolicy`
+  /// (such as `!hide`, adult-off, or non-spam label hides) before activity-filtered groups
+  /// are placed in the inspectable Filtered drawer.
+  static func filterPolicyDroppedGroups(
+    _ groups: [GroupedNotification],
+    policy: ModerationPolicy
+  ) -> [GroupedNotification] {
+    var surviving: [GroupedNotification] = []
+    surviving.reserveCapacity(groups.count)
+
+    for group in groups {
+      if let post = subjectPostForModeration(in: group),
+        hasNonSpamPolicyFilter(for: post, reason: group.notifications.first?.reason, policy: policy)
+      {
+        continue
+      }
+
+      if let filtered = keepingNonHardDroppedNotifications(in: group, policy: policy) {
+        surviving.append(filtered)
+      }
+    }
+
+    return surviving
+  }
+
+  private static func subjectPostForModeration(in group: GroupedNotification) -> AppBskyFeedDefs.PostView? {
+    switch group.type {
+    case .reply, .mention, .quote:
+      return group.subjectPost
+    default:
+      return nil
+    }
+  }
+
+  private static func keepingNonHardDroppedNotifications(
+    in group: GroupedNotification,
+    policy: ModerationPolicy
+  ) -> GroupedNotification? {
+    let kept = group.notifications.filter { !isHardDroppedByPolicy($0, policy: policy) }
+    guard !kept.isEmpty else { return nil }
+    if kept.count == group.notifications.count {
+      return group
+    }
+    return GroupedNotification(
+      id: group.id, type: group.type, notifications: kept,
+      subjectPost: group.subjectPost, parentPost: group.parentPost, pageNumber: group.pageNumber)
+  }
+
+  private static func hasNonSpamPolicyFilter(
+    for post: AppBskyFeedDefs.PostView,
+    reason: String?,
+    policy: ModerationPolicy
+  ) -> Bool {
+    guard policy.listFilter(post: post) else { return false }
+    let filters = policy.decide(post: post).ui(.contentList).filters
+    return filters.contains { !isFoldableSpamFilterCause($0, reason: reason) }
+  }
+
+  private static func isHardDroppedByPolicy(_ notification: Notification, policy: ModerationPolicy) -> Bool {
+    let list = decision(for: notification, policy: policy).ui(.contentList)
+    if list.filters.contains(where: { $0.definition.identifier == "!hide" }) { return true }
+    if notification.author.viewer?.following != nil { return false }
+    return list.filters.contains { !isFoldableSpamFilterCause($0, reason: notification.reason) }
+  }
+
+  private static func isFoldableSpamFilterCause(_ cause: ModerationCause, reason: String?) -> Bool {
+    let identifier = cause.definition.identifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return identifier == AutomatedFunnelLabelPolicy.labelValue
+      || NotificationSpamShield.spamLabelApplies(identifier, toNotificationReason: reason)
   }
 }

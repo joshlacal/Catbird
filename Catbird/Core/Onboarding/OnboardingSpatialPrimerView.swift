@@ -17,7 +17,7 @@ public struct OnboardingSpatialPrimerView: View {
   @State private var selectedPhotoItem: PhotosPickerItem?
   @State private var avatarPreviewImage: Image?
   @State private var isUploadingAvatar = false
-  @State private var avatarUploadError: String?
+  @State private var avatarUploadFailure: OnboardingAvatarUploadFailure?
   @Namespace private var glassUnionNamespace
 
   private var shieldGreen: Color { catbirdTheme.semantic(.encryptionShield) }
@@ -49,13 +49,14 @@ public struct OnboardingSpatialPrimerView: View {
         .padding(.top, Space.sm)
         .padding(.bottom, Space.sm)
 
-      if let avatarUploadError {
+      if let avatarUploadFailure {
+        let retryItem = avatarUploadFailure.canRetry ? selectedPhotoItem : nil
         CatbirdNotice(
           tone: .error,
-          message: Text(verbatim: avatarUploadError),
-          onDismiss: { self.avatarUploadError = nil },
-          actionTitle: selectedPhotoItem == nil ? nil : Text("Retry"),
-          action: selectedPhotoItem.map { item in
+          message: Text(verbatim: avatarUploadFailure.message),
+          onDismiss: { self.avatarUploadFailure = nil },
+          actionTitle: retryItem == nil ? nil : Text("Retry"),
+          action: retryItem.map { item in
             { Task { await uploadInlineAvatar(from: item) } }
           }
         )
@@ -535,25 +536,25 @@ public struct OnboardingSpatialPrimerView: View {
 
   @MainActor
   private func uploadInlineAvatar(from item: PhotosPickerItem) async {
-    avatarUploadError = nil
+    avatarUploadFailure = nil
     isUploadingAvatar = true
     defer { isUploadingAvatar = false }
 
     let previousPreview = avatarPreviewImage
     do {
-      guard let data = try await item.loadTransferable(type: Data.self) else {
-        throw OnboardingAvatarUploadError.unreadableImage
+      guard let rawData = try await item.loadTransferable(type: Data.self) else {
+        throw ProfileImagePreparation.PreparationError.unreadableImage
       }
-      if let preview = Self.previewImage(from: data) {
+      let preparedData = try await ProfileImagePreparation.prepareAvatarData(from: rawData)
+      if let preview = Self.previewImage(from: preparedData) {
         avatarPreviewImage = preview
       }
       guard let client = appState.atProtoClient, !appState.userDID.isEmpty else {
         throw OnboardingAvatarUploadError.clientUnavailable
       }
-      let mimeType = ImageMetadataStripper.detectMIMEType(from: data)
       let (uploadCode, blobOutput) = try await client.com.atproto.repo.uploadBlob(
-        data: data,
-        mimeType: mimeType,
+        data: preparedData,
+        mimeType: ProfileImagePreparation.jpegMIMEType,
         stripMetadata: true
       )
       guard uploadCode == 200, let blob = blobOutput?.blob else {
@@ -563,10 +564,7 @@ public struct OnboardingSpatialPrimerView: View {
       await appState.refreshCurrentUserProfile()
     } catch {
       avatarPreviewImage = previousPreview
-      avatarUploadError = String(
-        localized: "Couldn’t save your profile photo. Check your connection and try again.",
-        comment: "Inline error shown when uploading a profile photo during onboarding fails."
-      )
+      avatarUploadFailure = OnboardingAvatarUploadFailure(error: error)
     }
   }
 
@@ -659,7 +657,6 @@ public struct OnboardingSpatialPrimerView: View {
 }
 
 private enum OnboardingAvatarUploadError: Error {
-  case unreadableImage
   case clientUnavailable
   case uploadFailed(Int)
   case profileDecodeFailed

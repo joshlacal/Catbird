@@ -23,11 +23,16 @@
     @State private var images: [String: UIImage] = [:]
     @State private var preview: UIImage?
     @State private var loaded = false
-    @State private var failed = false
+    @State private var failure: Failure?
     @State private var retry = 0
     @State private var saving = false
     @State private var notice: String?
     @State private var destination: Destination?
+
+    private enum Failure: Equatable {
+      case downloadFailed
+      case overflow(PostImageFormat?)
+    }
 
     private enum Destination: Identifiable {
       case share(UIImage)
@@ -94,11 +99,27 @@
           .frame(maxHeight: 390)
           .catbirdClip(.lg)
           .accessibilityLabel(Text(post.record.decoded(AppBskyFeedPost.self)?.text ?? ""))
-      } else if failed {
-        ContentUnavailableView {
-          Label("Couldn’t prepare this image", systemImage: "photo")
-        } actions: {
-          Button("Try again") { retry += 1 }.buttonStyle(.catbird(.tonal))
+      } else if let failure {
+        switch failure {
+        case .downloadFailed:
+          ContentUnavailableView {
+            Label("Couldn’t prepare this image", systemImage: "photo")
+          } actions: {
+            Button("Try again") { retry += 1 }.buttonStyle(.catbird(.tonal))
+          }
+        case .overflow(let suggested):
+          ContentUnavailableView {
+            Label("Post is too tall for this format", systemImage: "text.alignleft")
+          } description: {
+            Text(
+              suggested == nil
+                ? "This post is too long to export as an image."
+                : "Try a taller format to fit the entire post.")
+          } actions: {
+            if let suggested {
+              Button(suggested.switchTitle) { format = suggested }.buttonStyle(.catbird(.tonal))
+            }
+          }
         }
       } else {
         ProgressView("Preparing image…").frame(height: 300)
@@ -154,15 +175,6 @@
       }
     }
 
-    static var instagramURL: URL? {
-      guard let id = Bundle.main.object(forInfoDictionaryKey: "FacebookAppID") as? String,
-        !id.isEmpty, id.allSatisfy(\.isNumber),
-        let url = URL(string: "instagram-stories://share?source_application=\(id)"),
-        UIApplication.shared.canOpenURL(url)
-      else { return nil }
-      return url
-    }
-
     private func save(_ image: UIImage) {
       saving = true
       Task {
@@ -184,11 +196,14 @@
 
     private func prepare() async {
       loaded = false
-      failed = false
-      var media = PostImageMedia(post.embed).photos
+      failure = nil
+      preview = nil
+      let postMedia = PostImageMedia(post.embed)
+      var media = postMedia.requiredPhotos + postMedia.optionalThumbnails
       var avatars = [post.author.avatar]
       if let quote = PostModerationPresentation.quotedRecord(in: post) {
-        media += PostImageMedia(quote).photos
+        let quoteMedia = PostImageMedia(quote)
+        media += quoteMedia.requiredPhotos + quoteMedia.optionalThumbnails
         avatars.append(quote.author.avatar)
       }
       for uri in media + avatars.compactMap({ $0 }) {
@@ -203,20 +218,71 @@
         images[key] = try? await ImageLoadingManager.shared.pipeline.image(for: request)
       }
       guard !Task.isCancelled, allowed else { return }
-      guard media.allSatisfy({ images[$0.uriString()] != nil }) else {
-        failed = true
+      guard Self.hasRequiredMedia(for: post, in: images) else {
+        failure = .downloadFailed
         return
       }
       loaded = true
-      render()
+      render(allowTallerFallback: true)
     }
 
-    private func render() {
+    private func render(allowTallerFallback: Bool = false) {
       guard loaded else { return }
       notice = nil
-      preview = Self.renderImage(
-        post: post, images: images, format: format, gradient: gradient, style: (theme, fontManager))
-      failed = preview == nil
+      let style = (theme, fontManager)
+      if let image = Self.renderImage(
+        post: post, images: images, format: format, gradient: gradient, style: style)
+      {
+        preview = image
+        failure = nil
+        return
+      }
+      let fallback = Self.firstFittingTallerFormat(
+        post: post, images: images, after: format, gradient: gradient, style: style)
+      if allowTallerFallback, let fallback {
+        format = fallback.format
+        preview = fallback.image
+        failure = nil
+      } else {
+        preview = nil
+        failure = .overflow(fallback?.format)
+      }
+    }
+  }
+
+  extension PostImageShareSheet {
+    static var instagramURL: URL? {
+      guard let id = Bundle.main.object(forInfoDictionaryKey: "FacebookAppID") as? String,
+        !id.isEmpty, id.allSatisfy(\.isNumber),
+        let url = URL(string: "instagram-stories://share?source_application=\(id)"),
+        UIApplication.shared.canOpenURL(url)
+      else { return nil }
+      return url
+    }
+
+    static func hasRequiredMedia(
+      for post: AppBskyFeedDefs.PostView, in images: [String: UIImage]
+    ) -> Bool {
+      var required = PostImageMedia(post.embed).requiredPhotos
+      if let quote = PostModerationPresentation.quotedRecord(in: post) {
+        required += PostImageMedia(quote).requiredPhotos
+      }
+      return required.allSatisfy { images[$0.uriString()] != nil }
+    }
+
+    /// Finds the first taller format that fits when the requested format overflows.
+    static func firstFittingTallerFormat(
+      post: AppBskyFeedDefs.PostView, images: [String: UIImage], after format: PostImageFormat,
+      gradient: Bool, style: (CatbirdThemeColors, FontManager)
+    ) -> (format: PostImageFormat, image: UIImage)? {
+      for candidate in format.tallerFormats {
+        if let image = renderImage(
+          post: post, images: images, format: candidate, gradient: gradient, style: style)
+        {
+          return (candidate, image)
+        }
+      }
+      return nil
     }
 
     /// Increase the layout width for unusually tall posts. Keep the output at the
@@ -250,107 +316,6 @@
         return renderer.uiImage
       }
       return nil
-    }
-  }
-
-  private struct PostImageCard: View {
-    let post: AppBskyFeedDefs.PostView
-    let images: [String: UIImage]
-    @Environment(\.catbirdTheme) private var theme
-
-    var body: some View {
-      VStack(alignment: .leading, spacing: Space.md) {
-        author(post.author)
-        if let record = post.record.decoded(AppBskyFeedPost.self), !record.text.isEmpty {
-          Text(verbatim: record.text)
-            .appFont(AppTextRole.title3)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        attachments(PostImageMedia(post.embed))
-        if let quote = PostModerationPresentation.quotedRecord(in: post) {
-          VStack(alignment: .leading, spacing: Space.sm) {
-            author(quote.author)
-            if let record = quote.value.decoded(AppBskyFeedPost.self), !record.text.isEmpty {
-              Text(verbatim: record.text)
-                .appFont(AppTextRole.body)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            attachments(PostImageMedia(quote))
-          }
-          .padding(Space.md)
-          .background(theme.surface(.grouped))
-          .catbirdClip(.md)
-        }
-        HStack(spacing: Space.sm) {
-          Text(post.indexedAt.date, format: .dateTime.month().day().year())
-          if post.editedAt != nil { Text("Edited") }
-          Spacer(minLength: Space.xs)
-          Label("Catbird", systemImage: "bird.fill")
-            .foregroundStyle(theme.accentText)
-        }
-        .foregroundStyle(theme.text(.secondary))
-        .appFont(AppTextRole.caption)
-      }
-      .foregroundStyle(theme.text(.primary))
-      .padding(Space.lg)
-      .background(theme.surface(.card))
-      .catbirdClip(.xl)
-    }
-
-    private func author(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
-      HStack(spacing: Space.sm) {
-        if let key = profile.avatar?.uriString(), let avatar = images[key] {
-          Image(uiImage: avatar)
-            .resizable().scaledToFill()
-            .frame(width: AvatarSize.md, height: AvatarSize.md)
-            .clipShape(Circle())
-        }
-        VStack(alignment: .leading, spacing: Space.hairline) {
-          Text(verbatim: profile.displayName ?? profile.handle.description)
-            .appFont(AppTextRole.headline).lineLimit(1)
-          Text(verbatim: "@\(profile.handle.description)")
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(theme.text(.secondary))
-        }
-        Spacer(minLength: 0)
-      }
-    }
-
-    @ViewBuilder private func attachments(_ media: PostImageMedia) -> some View {
-      let photos = media.photos.compactMap { images[$0.uriString()] }
-      if photos.count == 1, let first = photos.first {
-        Image(uiImage: first)
-          .resizable().scaledToFit()
-          .frame(maxWidth: .infinity, maxHeight: 200)
-          .catbirdClip(.md)
-      } else if photos.count > 1 {
-        let columns = photos.count > 4 ? 3 : 2
-        let rows = (photos.count + columns - 1) / columns
-        VStack(spacing: Space.xs) {
-          ForEach(0..<rows, id: \.self) { row in
-            HStack(spacing: Space.xs) {
-              ForEach(0..<columns, id: \.self) { column in
-                let index = row * columns + column
-                if index < photos.count {
-                  theme.surface(.grouped)
-                    .frame(height: 200 / CGFloat(rows))
-                    .overlay { Image(uiImage: photos[index]).resizable().scaledToFill() }
-                    .clipped()
-                }
-              }
-            }
-          }
-        }
-        .catbirdClip(.md)
-      }
-      if media.video {
-        Label("Video", systemImage: "play.circle").appFont(AppTextRole.caption)
-      }
-      if let link = media.external {
-        Label(link.title.isEmpty ? link.uri.uriString() : link.title, systemImage: "link")
-          .appFont(AppTextRole.subheadline)
-          .lineLimit(2)
-      }
     }
   }
 

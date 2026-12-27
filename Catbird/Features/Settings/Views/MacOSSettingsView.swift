@@ -29,7 +29,7 @@ enum MacOSSettingsPane: Hashable, Sendable {
   var systemImage: String {
     switch self {
     case .screen(let id):
-      return Self.symbol(for: id)
+        return id.systemImage
     case .dataBackup:
       return "externaldrive.fill"
     }
@@ -38,7 +38,7 @@ enum MacOSSettingsPane: Hashable, Sendable {
   var iconFamily: SettingsIconFamily {
     switch self {
     case .screen(let id):
-      return Self.family(for: id)
+        return id.iconFamily
     case .dataBackup:
       return .advanced
     }
@@ -88,42 +88,6 @@ enum MacOSSettingsPane: Hashable, Sendable {
         entry.target.screen != .appIcon
       }
     }
-
-  static func symbol(for screen: SettingsScreenID) -> String {
-    if screen == .messages { return "bubble.left.and.bubble.right" }
-    if screen == .askCatbird { return "sparkles" }
-    if screen == .supportCatbird { return "heart.fill" }
-    switch family(for: screen) {
-    case .account: return "person.fill"
-    case .privacy: return "hand.raised.fill"
-    case .notifications: return "bell.fill"
-    case .feeds: return "rectangle.stack.fill"
-    case .moderation: return "shield.fill"
-    case .media: return "play.rectangle.fill"
-    case .language: return "character.bubble.fill"
-    case .appearance: return "paintbrush.fill"
-    case .accessibility: return "accessibility"
-    case .support: return "questionmark.circle.fill"
-    case .advanced: return "gearshape.2.fill"
-    }
-  }
-
-  static func family(for screen: SettingsScreenID) -> SettingsIconFamily {
-    switch screen {
-    case .accountSecurity, .accountDetails, .automationLabel: return .account
-    case .privacyInteractions, .visibility, .activityPrivacy, .messages, .defaultPostInteractions: return .privacy
-    case .notifications, .activitySubscriptions: return .notifications
-    case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
-         .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification, .askCatbird: return .feeds
-    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .mutedThreads, .blockedAccounts: return .moderation
-    case .mediaLinks, .externalMedia: return .media
-    case .language: return .language
-    case .appearance, .appIcon: return .appearance
-    case .accessibility, .textReadability: return .accessibility
-    case .helpAbout, .supportCatbird, .help, .blueskyHelpCenter, .about, .licenses, .home: return .support
-    case .advanced, .providers, .systemLogs, .cache, .troubleshooting: return .advanced
-    }
-  }
 }
 
 // MARK: - Native macOS Settings View
@@ -138,15 +102,9 @@ struct MacOSSettingsView: View {
   @State private var detailPath: [SettingsTarget] = []
   @State private var searchQuery = ""
   @State private var draftGuard = SettingsDraftGuard()
-  @State private var profile: AppBskyActorDefs.ProfileViewDetailed?
-  @State private var isLoadingProfile = false
+    @State private var profileLoader = SettingsProfileLoader()
   @State private var showingAccounts = false
-  @State private var showingDeparture = false
-  @State private var pendingAction: PendingDeparture?
-  @State private var pendingAccountRevision: UInt64?
-  @State private var pendingAccountDID: String?
-  @State private var resolvingDeparture = false
-  @State private var departureError: String?
+    @State private var departureCoordinator = SettingsDepartureCoordinator<PendingDeparture>()
   @State private var loadedDID: String?
 
   private enum PendingDeparture {
@@ -195,27 +153,13 @@ struct MacOSSettingsView: View {
       AccountSwitcherView()
         .environment(appStateManager)
     }
-    .confirmationDialog("Unsaved Settings", isPresented: $showingDeparture, titleVisibility: .visible) {
-      Button("Save") { resolveDeparture(save: true) }
-      Button("Discard Changes", role: .destructive) { resolveDeparture(save: false) }
-      Button("Stay", role: .cancel) {
-        pendingAction = nil
-        pendingAccountDID = nil
-      }
-    } message: {
-      Text("Save or discard changes for this account before leaving this section.")
-    }
-    .alert(
-      "Settings Couldn’t Be Saved",
-      isPresented: Binding(
-        get: { departureError != nil },
-        set: { if !$0 { departureError = nil } }
+      .modifier(
+        SettingsDepartureAlertsModifier(
+          coordinator: departureCoordinator,
+          dialogMessage: "Save or discard changes for this account before leaving this section.",
+          onResolve: resolveDeparture(save:)
+        )
       )
-    ) {
-      Button("OK", role: .cancel) { departureError = nil }
-    } message: {
-      Text(departureError ?? "")
-    }
     .onAppear {
       consumePendingDeepLinkIfNeeded()
     }
@@ -228,8 +172,12 @@ struct MacOSSettingsView: View {
         activeControlFocus = nil
       }
       loadedDID = appState.userDID
-      profile = nil
-      await loadProfile(for: appState.userDID)
+        profileLoader.reset()
+        await profileLoader.loadProfile(
+          for: appState.userDID,
+          appState: appState,
+          appStateManager: appStateManager
+        )
     }
   }
 
@@ -273,6 +221,7 @@ struct MacOSSettingsView: View {
 
   private var accountHeaderButton: some View {
     let cached = appStateManager.authentication.getCachedProfileData(for: appState.userDID)
+      let profile = profileLoader.profile
     let handle = profile?.handle.description ?? appState.currentUserProfile?.handle.description ?? cached?.handle
     let rawDisplayName = profile?.displayName ?? appState.currentUserProfile?.displayName ?? cached?.displayName
     let displayName = rawDisplayName.flatMap { value in
@@ -311,7 +260,7 @@ struct MacOSSettingsView: View {
               .foregroundStyle(theme.text(.secondary))
               .lineLimit(1)
               .truncationMode(.tail)
-          } else if isLoadingProfile && handle == nil {
+            } else if profileLoader.isLoadingProfile && handle == nil {
             Text("Loading account…")
               .appFont(AppTextRole.caption)
               .foregroundStyle(theme.text(.secondary))
@@ -321,6 +270,13 @@ struct MacOSSettingsView: View {
               .foregroundStyle(theme.text(.secondary))
               .lineLimit(1)
           }
+
+            if let profileError = profileLoader.profileError {
+              Text(profileError)
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.text(.secondary))
+                .lineLimit(2)
+            }
         }
 
         Spacer(minLength: 0)
@@ -380,8 +336,8 @@ struct MacOSSettingsView: View {
           } label: {
             HStack(spacing: Space.sm) {
               SettingsCategoryIcon(
-                systemImage: MacOSSettingsPane.symbol(for: entry.target.screen),
-                family: MacOSSettingsPane.family(for: entry.target.screen)
+                  systemImage: entry.target.screen.systemImage,
+                  family: entry.target.screen.iconFamily
               )
               .scaleEffect(0.75)
               .frame(width: IconSize.lg, height: IconSize.lg)
@@ -454,89 +410,24 @@ struct MacOSSettingsView: View {
     requestDeparture(.switchPane(root, target))
   }
 
-  private func requestDeparture(_ action: PendingDeparture) {
-    pendingAccountRevision = appStateManager.settingsAccountContextRevision
-    if draftGuard.hasChanges, let did = draftGuard.accountDID {
-      pendingAccountDID = did
-      pendingAction = action
-      showingDeparture = true
-    } else if let pending = appState.appSettings.pendingChangesSummary {
-      pendingAccountDID = pending.accountDID
-      pendingAction = action
-      showingDeparture = true
-    } else {
-      performDeparture(action)
-    }
-  }
-
-  private func resolveDeparture(save: Bool) {
-    guard let did = pendingAccountDID,
-          let revision = pendingAccountRevision,
-          let action = pendingAction,
-          SettingsAccountBoundary.isCurrent(did, revision: revision) else {
-      pendingAction = nil
-      pendingAccountDID = nil
-      showingDeparture = false
-      return
-    }
-    pendingAction = nil
-    showingDeparture = false
-    resolvingDeparture = true
-
-    Task { @MainActor in
-      if draftGuard.hasChanges {
-        guard draftGuard.accountDID == did,
-              let resolve = draftGuard.resolve,
-              await resolve(save) else {
-          resolvingDeparture = false
-          departureError = String(
-            localized: "The staged changes could not be saved. Stay in Settings and review them.",
-            comment: "Error alert when staged settings changes fail to save on macOS."
-          )
-          return
-        }
-      }
-
-      guard appState.userDID == did,
-            SettingsAccountBoundary.isCurrent(did, revision: revision) else {
-        resolvingDeparture = false
-        departureError = String(
-          localized: "The originating account has changed. Review the current account before leaving.",
-          comment: "Error alert when active account changes while saving settings on macOS."
-        )
-        return
-      }
-
-      guard appState.appSettings.hasPendingChanges else {
-        resolvingDeparture = false
-        pendingAccountDID = nil
-        performDeparture(action)
-        return
-      }
-
-      let result = await appState.appSettings.resolvePendingChanges(
-        for: did,
-        decision: save ? .save : .discard
+    private func requestDeparture(_ action: PendingDeparture) {
+      departureCoordinator.requestDeparture(
+        action,
+        draftGuard: draftGuard,
+        appState: appState,
+        appStateManager: appStateManager,
+        onComplete: performDeparture
       )
-      resolvingDeparture = false
-      pendingAccountDID = nil
-
-      switch result {
-      case .resolved:
-        performDeparture(action)
-      case .saveFailed:
-        departureError = String(
-          localized: "Your changes are still pending. Try saving again or discard them to continue.",
-          comment: "Error alert when pending settings changes fail to save on macOS."
-        )
-      case .accountChanged, .unavailable:
-        departureError = String(
-          localized: "The originating account is no longer available. Stay in Settings and review the current account.",
-          comment: "Error alert when originating account becomes unavailable on macOS."
-        )
-      }
     }
-  }
+
+    private func resolveDeparture(save: Bool) {
+      departureCoordinator.resolveDeparture(
+        save: save,
+        draftGuard: draftGuard,
+        appState: appState,
+        onComplete: performDeparture
+      )
+    }
 
   private func performDeparture(_ action: PendingDeparture) {
     switch action {
@@ -560,49 +451,6 @@ struct MacOSSettingsView: View {
     } else {
       activeControlFocus = nil
       detailPath = []
-    }
-  }
-
-  // MARK: - Profile Loading
-
-  @MainActor
-  private func loadProfile(for did: String) async {
-    let revision = appStateManager.settingsAccountContextRevision
-    guard SettingsAccountBoundary.isCurrent(did, revision: revision),
-          let client = appState.atProtoClient else {
-      return
-    }
-    isLoadingProfile = true
-    defer {
-      if SettingsAccountBoundary.isCurrent(did, revision: revision) {
-        isLoadingProfile = false
-      }
-    }
-    do {
-      let originatingAppState = appState
-      try await originatingAppState.performSettingsAccountOperation {
-        try Task.checkCancellation()
-        let parameters = try AppBskyActorGetProfile.Parameters(actor: ATIdentifier(string: did))
-        let (_, fetched) = try await client.app.bsky.actor.getProfile(input: parameters)
-        try Task.checkCancellation()
-        guard appState.userDID == did,
-              SettingsAccountBoundary.isCurrent(did, revision: revision) else {
-          return
-        }
-        profile = fetched
-        if let fetched {
-          appStateManager.authentication.cacheProfileData(
-            for: did,
-            handle: fetched.handle.description,
-            displayName: fetched.displayName,
-            avatarURL: fetched.finalAvatarURL()
-          )
-        }
-      }
-    } catch is CancellationError {
-      return
-    } catch {
-      return
     }
   }
 }

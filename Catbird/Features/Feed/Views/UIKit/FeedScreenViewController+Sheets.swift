@@ -13,13 +13,12 @@
       self.sceneContext.presentCopilot(
         context: .feed(uri: feedURI, name: feedName),
         onConfirmedAction: { [appState = self.appState] proposal in
-          try await CopilotProposalCoordinator.executeConfirmed(
+          try await FeedScreenCoordinator.executeCopilotConfirmedProposal(
             proposal,
-            context: .feed(uri: feedURI, name: feedName),
-            expectedAccountDID: appState.userDID,
+            feedURI: feedURI,
+            feedName: feedName,
             appState: appState
           )
-          await appState.feedLibraryActions.refresh()
         },
         onDedicatedAction: { [weak self] proposal in
           if case .preparePostDraft(let text) = proposal {

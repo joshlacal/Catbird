@@ -269,7 +269,7 @@
         Button {
           windowActions?.openDrafts()
         } label: {
-          Text("Drafts…", comment: "macOS File menu item to open saved drafts and queued posts.")
+          Text("Drafts and Outbox…", comment: "macOS File menu item to open saved drafts and queued outbox posts.")
         }
         .keyboardShortcut("d", modifiers: [.command, .shift])
         .disabled(!isAuthenticated || windowActions == nil)

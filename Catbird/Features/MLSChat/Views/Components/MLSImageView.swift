@@ -14,6 +14,9 @@ struct MLSImageView: View {
   let conversationID: String?
 
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   @State private var image: PlatformImage?
   @State private var loadState: LoadState = .idle
   @State private var analysisResult: ImageAnalysisResult = .notAvailable
@@ -47,9 +50,6 @@ struct MLSImageView: View {
   private let maxImageHeight: CGFloat = 400
   /// Maximum pixel dimension for decoded chat thumbnail bitmaps in memory.
   private let thumbnailMaxPixelSize: CGFloat = 800
-  /// Corner radius matches the bubble in `UnifiedMessageBubble` so the image
-  /// surface IS the bubble surface (no padding ring).
-  private let bubbleCornerRadius: CGFloat = 18
   /// Placeholder dimensions derived from (clamped) metadata.
   private var placeholderSize: CGSize {
     fittedSize(forAspectRatio: metadataAspectRatio)
@@ -114,7 +114,7 @@ struct MLSImageView: View {
   @ViewBuilder
   private var placeholder: some View {
     let size = placeholderSize
-    RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous)
+    Radius.lg.shape
       .fill(.quaternary)
       .frame(width: size.width, height: size.height)
   }
@@ -146,8 +146,8 @@ struct MLSImageView: View {
     } label: {
       tappableImageContent(platformImg)
         .frame(width: size.width, height: size.height)
-        .clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
+        .catbirdClip(.lg)
+        .contentShape(Radius.lg.shape)
     }
     .buttonStyle(.plain)
     .accessibilityLabel(imageAccessibilityLabel)
@@ -157,7 +157,7 @@ struct MLSImageView: View {
     ))
     .accessibilityIdentifier("chat.image")
     .matchedTransitionSource(id: imageEmbed.blobId, in: imageTransition) { source in
-      source.clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
+      source.clipShape(Radius.lg.shape)
     }
     .modifier(MLSImageViewerFallbackPresentation(
       isPresented: $showFullscreen,
@@ -263,29 +263,34 @@ struct MLSImageView: View {
   @ViewBuilder
   private func sensitiveBlurView(_ platformImg: PlatformImage) -> some View {
     let size = loadedDisplaySize(for: platformImg)
+    let effectiveReduceMotion = accessibilityPolicy.effectiveReduceMotion(
+      systemReduceMotion: systemReduceMotion
+    )
     ZStack {
       platformSwiftUIImage(platformImg)
         .resizable()
         .scaledToFill()
         .frame(width: size.width, height: size.height)
-        .clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
+        .catbirdClip(.lg)
         .blur(radius: 30)
 
-      VStack(spacing: 8) {
+      VStack(spacing: Space.sm) {
         Image(systemName: "eye.slash.fill")
           .appFont(AppTextRole.title2)
         Text("This may contain sensitive content")
           .appFont(AppTextRole.caption)
         if canRevealSensitiveContent {
           Button("Show") {
-            withAnimation { isRevealed = true }
+            Motion.withAnimation(.enter, reduceMotion: effectiveReduceMotion) {
+              isRevealed = true
+            }
           }
           .buttonStyle(.catbird(.primary, size: .sm))
         }
       }
-      .foregroundStyle(.white)
+      .foregroundStyle(theme.onAccent)
     }
-    .contentShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
+    .contentShape(Radius.lg.shape)
   }
 
   // MARK: - Sensitive Content (Descriptive Interventions)
@@ -296,7 +301,7 @@ struct MLSImageView: View {
     Button {
       showSensitiveModal = true
     } label: {
-      VStack(spacing: 8) {
+      VStack(spacing: Space.sm) {
         Image(systemName: "eye.slash.fill")
           .appFont(AppTextRole.title2)
         Text("This image may not be appropriate")
@@ -306,7 +311,7 @@ struct MLSImageView: View {
           .foregroundStyle(.secondary)
       }
       .frame(width: size.width, height: size.height)
-      .background(.quaternary, in: RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
+      .background(.quaternary, in: Radius.lg.shape)
     }
     .sheet(isPresented: $showSensitiveModal) {
       SensitiveContentModalView(
@@ -323,7 +328,7 @@ struct MLSImageView: View {
   @ViewBuilder
   private var expiredView: some View {
     let size = placeholderSize
-    VStack(spacing: 4) {
+    VStack(spacing: Space.xs) {
       Image(systemName: "photo.badge.exclamationmark")
         .appFont(AppTextRole.title2)
         .foregroundStyle(.secondary)
@@ -337,7 +342,7 @@ struct MLSImageView: View {
       }
     }
     .frame(width: size.width, height: size.height)
-    .background(.quaternary, in: RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
+    .background(.quaternary, in: Radius.lg.shape)
   }
 
   // MARK: - Error
@@ -348,7 +353,7 @@ struct MLSImageView: View {
     Button {
       Task { await loadImage() }
     } label: {
-      VStack(spacing: 4) {
+      VStack(spacing: Space.xs) {
         Image(systemName: "exclamationmark.triangle")
           .appFont(AppTextRole.title2)
           .foregroundStyle(.secondary)
@@ -361,7 +366,7 @@ struct MLSImageView: View {
           .foregroundStyle(.tertiary)
       }
       .frame(width: size.width, height: size.height)
-      .background(.quaternary, in: RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
+      .background(.quaternary, in: Radius.lg.shape)
     }
     .buttonStyle(.plain)
   }
