@@ -845,7 +845,10 @@ struct MLSChatPerformanceTests {
   func accountInventoryIsWiredOnlyToManualChatListRefresh() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       let chat = root.appendingPathComponent("Catbird/Features/Chat")
-      let source = try String(contentsOf: chat.appendingPathComponent("Views/ChatConversationListView.swift"), encoding: .utf8)
+      let source = try String(
+        contentsOf: chat.appendingPathComponent("Views/ChatConversationListView.swift"),
+        encoding: .utf8
+      )
       let controller = chat.appendingPathComponent("Models/ChatTabSessionController.swift")
       let session = try String(contentsOf: controller, encoding: .utf8)
     let refresh = try #require(source.range(of: ".refreshable {"))

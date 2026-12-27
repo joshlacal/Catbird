@@ -20,7 +20,7 @@ struct MacOSChatSidebar: View {
   var onMLSError: (String) -> Void = { _ in }
   @State private var deviceApproval = DeviceApprovalModel()
   @State private var preselectedRecipient: NewConversationRecipient?
-  @State private var inboxPrompt: ChatInboxPrompt?
+    @State private var inboxPrompt: ChatInboxPrompt?
 
   private var coordinator: UnifiedChatCoordinator {
     session.coordinator
@@ -37,11 +37,11 @@ struct MacOSChatSidebar: View {
         if !session.searchText.isEmpty {
           searchResultsContent
         } else {
-          ChatInboxNoticeBanners(
-            session: session,
-            deviceApproval: deviceApproval,
-            onRetryPartialFailure: onRefresh
-          )
+            ChatInboxNoticeBanners(
+              session: session,
+              deviceApproval: deviceApproval,
+              onRetryPartialFailure: onRefresh
+            )
           conversationListContent
         }
       }
@@ -90,31 +90,31 @@ struct MacOSChatSidebar: View {
       }
       .frame(minWidth: 460, minHeight: 500)
     }
-    .alert(
-      inboxPrompt?.title ?? "",
-      isPresented: Binding(
-        get: { inboxPrompt != nil },
-        set: { if !$0 { inboxPrompt = nil } }
-      ),
-      presenting: inboxPrompt
-    ) { prompt in
-      switch prompt.kind {
-      case .confirmLeaveBluesky, .confirmDeleteMLSForMe, .confirmLeaveMLS:
-        Button(prompt.cancelButtonTitle, role: .cancel) {
-          inboxPrompt = nil
+      .alert(
+        inboxPrompt?.title ?? "",
+        isPresented: Binding(
+          get: { inboxPrompt != nil },
+          set: { if !$0 { inboxPrompt = nil } }
+        ),
+        presenting: inboxPrompt
+      ) { prompt in
+        switch prompt.kind {
+        case .confirmLeaveBluesky, .confirmDeleteMLSForMe, .confirmLeaveMLS:
+          Button(prompt.cancelButtonTitle, role: .cancel) {
+            inboxPrompt = nil
+          }
+          Button(prompt.confirmButtonTitle, role: .destructive) {
+            inboxPrompt = nil
+            performPromptAction(prompt)
+          }
+        case .status:
+          Button(prompt.cancelButtonTitle, role: .cancel) {
+            inboxPrompt = nil
+          }
         }
-        Button(prompt.confirmButtonTitle, role: .destructive) {
-          inboxPrompt = nil
-          performPromptAction(prompt)
-        }
-      case .status:
-        Button(prompt.cancelButtonTitle, role: .cancel) {
-          inboxPrompt = nil
-        }
+      } message: { prompt in
+        Text(verbatim: prompt.message)
       }
-    } message: { prompt in
-      Text(verbatim: prompt.message)
-    }
   }
 
   // MARK: - Column Header & Search
@@ -222,74 +222,74 @@ struct MacOSChatSidebar: View {
 
   @ViewBuilder
   private var searchResultsContent: some View {
-    ChatInboxSearchSections(
-      session: session,
-      contactRow: { profile, isDisabled in
-        Button {
-          startConversation(with: profile)
-        } label: {
-          HStack(spacing: Space.sm) {
-            CatbirdAvatar(
-              url: profile.avatar.flatMap { URL(string: $0.description) },
-              displayName: profile.displayName,
-              handle: profile.handle.description,
-              size: AvatarSize.sm,
-              did: profile.did.didString()
-            )
-            VStack(alignment: .leading, spacing: Space.hairline) {
-              HStack(spacing: Space.xs) {
-                Text(verbatim: profile.displayName.macOSNonEmpty ?? profile.handle.description)
-                  .appFont(AppTextRole.body)
-                  .foregroundStyle(theme.text(.primary))
-                  .lineLimit(1)
-                  .truncationMode(.tail)
-                if let badgeKind = VerificationBadge.kind(
-                  for: profile.verification,
-                  did: profile.did
-                ) {
-                  VerificationBadgeView(kind: badgeKind)
-                    .appFont(AppTextRole.caption)
+      ChatInboxSearchSections(
+        session: session,
+        contactRow: { profile, isDisabled in
+          Button {
+            startConversation(with: profile)
+          } label: {
+            HStack(spacing: Space.sm) {
+              CatbirdAvatar(
+                url: profile.avatar.flatMap { URL(string: $0.description) },
+                displayName: profile.displayName,
+                handle: profile.handle.description,
+                size: AvatarSize.sm,
+                did: profile.did.didString()
+              )
+              VStack(alignment: .leading, spacing: Space.hairline) {
+                HStack(spacing: Space.xs) {
+                  Text(verbatim: profile.displayName.macOSNonEmpty ?? profile.handle.description)
+                    .appFont(AppTextRole.body)
+                    .foregroundStyle(theme.text(.primary))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                  if let badgeKind = VerificationBadge.kind(
+                    for: profile.verification,
+                    did: profile.did
+                  ) {
+                    VerificationBadgeView(kind: badgeKind)
+                      .appFont(AppTextRole.caption)
+                  }
                 }
-              }
-              Text(verbatim: "@\(profile.handle.description)")
-                .appFont(AppTextRole.caption)
-                .foregroundStyle(theme.text(.secondary))
-                .lineLimit(1)
-              if isDisabled {
-                Text("Can’t be messaged")
+                Text(verbatim: "@\(profile.handle.description)")
                   .appFont(AppTextRole.caption)
                   .foregroundStyle(theme.text(.secondary))
+                  .lineLimit(1)
+                if isDisabled {
+                  Text("Can’t be messaged")
+                    .appFont(AppTextRole.caption)
+                    .foregroundStyle(theme.text(.secondary))
+                }
               }
+              Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
           }
-          .frame(minHeight: ControlHeight.minHitTarget)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .opacity(isDisabled ? 0.5 : 1)
-        .listRowBackground(Color.clear)
-      },
-      conversationRow: { item in
-        MacOSUnifiedConversationRow(
-          item: item,
-          currentUserDID: appState.userDID
-        )
-        .tag(item.id)
-        .listRowBackground(session.selectedConvoId == item.id ? theme.surface(.elevated) : Color.clear)
-        .contextMenu {
-          conversationContextMenu(for: item)
-        }
-      },
-      emptyResults: {
-        Text("No matching conversations or contacts")
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(theme.text(.secondary))
-          .padding(.vertical, Space.md)
+          .buttonStyle(.plain)
+          .disabled(isDisabled)
+          .opacity(isDisabled ? 0.5 : 1)
           .listRowBackground(Color.clear)
+        },
+        conversationRow: { item in
+          MacOSUnifiedConversationRow(
+            item: item,
+            currentUserDID: appState.userDID
+          )
+          .tag(item.id)
+          .listRowBackground(session.selectedConvoId == item.id ? theme.surface(.elevated) : Color.clear)
+          .contextMenu {
+            conversationContextMenu(for: item)
+        }
+        },
+        emptyResults: {
+          Text("No matching conversations or contacts")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(theme.text(.secondary))
+            .padding(.vertical, Space.md)
+            .listRowBackground(Color.clear)
       }
-    )
+      )
   }
 
   // MARK: - Context Menus
@@ -313,7 +313,7 @@ struct MacOSChatSidebar: View {
       Divider()
       let isOwnedGroup = convo.isOwnedGroupConversation(currentUserDID: appState.userDID)
       Button(isOwnedGroup ? "Lock & Leave Group…" : "Leave Conversation…", role: .destructive) {
-        inboxPrompt = .leaveBluesky(convo, isOwnedGroup: isOwnedGroup)
+          inboxPrompt = .leaveBluesky(convo, isOwnedGroup: isOwnedGroup)
       }
 
     case .mls(let convo, _, let unreadCount, _, _, _):
@@ -341,11 +341,11 @@ struct MacOSChatSidebar: View {
       Divider()
 
       Button("Delete for Me…", role: .destructive) {
-        inboxPrompt = .deleteMLSForMe(convo, targetDID: appState.userDID)
+          inboxPrompt = .deleteMLSForMe(convo, targetDID: appState.userDID)
       }
 
       Button("Leave Conversation…", role: .destructive) {
-        inboxPrompt = .leaveMLS(convo)
+          inboxPrompt = .leaveMLS(convo)
       }
     }
   }
@@ -366,24 +366,24 @@ struct MacOSChatSidebar: View {
     }
   }
 
-  private func performPromptAction(_ prompt: ChatInboxPrompt) {
-    switch prompt.kind {
-    case .confirmLeaveBluesky(let convo, let isOwnedGroup):
-      Task {
-        await session.leaveBlueskyConversation(
-          convo,
-          isOwnedGroup: isOwnedGroup,
-          appState: appState
-        )
+    private func performPromptAction(_ prompt: ChatInboxPrompt) {
+      switch prompt.kind {
+      case .confirmLeaveBluesky(let convo, let isOwnedGroup):
+        Task {
+          await session.leaveBlueskyConversation(
+            convo,
+            isOwnedGroup: isOwnedGroup,
+            appState: appState
+          )
+        }
+      case .confirmLeaveMLS(let convo):
+        leaveMLSConversation(convo)
+      case .confirmDeleteMLSForMe(let convo, let targetDID):
+        session.deleteMLSConversationForMe(convo, targetDID: targetDID, appState: appState)
+      case .status:
+        break
       }
-    case .confirmLeaveMLS(let convo):
-      leaveMLSConversation(convo)
-    case .confirmDeleteMLSForMe(let convo, let targetDID):
-      session.deleteMLSConversationForMe(convo, targetDID: targetDID, appState: appState)
-    case .status:
-      break
     }
-  }
 
   private func markMLSConversationAsRead(_ conversation: MLSConversationModel) {
     Task {
