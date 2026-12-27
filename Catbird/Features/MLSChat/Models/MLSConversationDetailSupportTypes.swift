@@ -72,6 +72,16 @@ struct MLSConversationModerationTarget: Identifiable, Equatable, Sendable {
   let displayName: String?
   let messageId: String?
 
+  var reportDisplayName: String {
+    if let name = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+      return name
+    }
+    if let handle = handle?.trimmingCharacters(in: .whitespacesAndNewlines), !handle.isEmpty {
+      return handle.hasPrefix("@") ? handle : "@\(handle)"
+    }
+    return did
+  }
+
   init(
     id: UUID = UUID(),
     did: String,

@@ -119,7 +119,7 @@
           MLSReportSpamSheet(
             conversationId: conversationId,
             reportedDid: target.did,
-            reportedDisplayName: target.displayName.macOSNonEmpty ?? target.handle.map { "@\($0)" } ?? target.did,
+            reportedDisplayName: target.reportDisplayName,
             messageId: target.messageId
           )
           .environment(appState)

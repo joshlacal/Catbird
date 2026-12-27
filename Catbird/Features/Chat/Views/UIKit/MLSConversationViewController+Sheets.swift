@@ -233,7 +233,7 @@
       self.presentReportSheet(
         did: target.did,
         handle: target.handle,
-        displayName: target.displayName,
+        displayName: target.reportDisplayName,
         messageId: target.messageId
       )
     }
