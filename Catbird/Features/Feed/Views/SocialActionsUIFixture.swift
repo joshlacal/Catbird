@@ -1,9 +1,9 @@
 #if DEBUG && os(iOS)
-@testable import Petrel
   import BluemojiKit
   import CatbirdStoryCanvas
-import SwiftData
-import SwiftUI
+  @testable import Petrel
+  import SwiftData
+  import SwiftUI
 
 /// Offline presentation entry point. No account bootstrap or authenticated
 /// transport is available; individual action destinations are injected below,
@@ -147,9 +147,12 @@ struct SocialActionsUIFixture: View {
             .environment(sceneContext)
           }
           .sheet(isPresented: $showingDrafts) {
-            DraftsListView(appState: appState) { draft in
+            DraftsListView(
+              appState: appState,
+              onSelectDraft: { draft in
               result = "Selected draft: \(draft.previewText)"
-            }
+              }
+            )
             .environment(appState)
             .environment(sceneContext)
           }

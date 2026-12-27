@@ -1,6 +1,7 @@
 #if os(iOS)
-import SwiftUI
-import UIKit
+  import Petrel
+  import SwiftUI
+  import UIKit
 
 /// Configuration for the chat composer hosted inside ChatCollectionViewController.
 /// Pass `nil` to omit the composer (pending requests, chats whose owner shows

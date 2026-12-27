@@ -365,50 +365,50 @@ struct PostComposerViewUIKit: View {
   @ViewBuilder
   private func navigationContainer(vm: PostComposerViewModel) -> some View {
     #if os(iOS)
-    NavigationStack(path: $replySourcePath) {
-      mainContent(vm: vm)
-        .navigationTitle(getNavigationTitle(vm: vm))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          // Leading: X button with confirmation dialog
-          ToolbarItem(placement: .topBarLeading) {
-              CatbirdIconButton(systemImage: "xmark", label: "Cancel", style: .glass, haptic: false) {
-              cancelAction(vm: vm)
-            }
-            .accessibilityIdentifier("composer-close")
-            .confirmationDialog(
-              dismissDialogTitle,
-              isPresented: $showingDismissAlert,
-              titleVisibility: .visible
-            ) {
-              dismissDialogActions(vm: vm)
-            } message: {
-              Text(dismissDialogMessage)
-            }
-          }
-
-          if shouldShowDraftsButton {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, macOS 26.0, *) {
-              ToolbarSpacer(.fixed, placement: .topBarLeading)
-            }
-            #endif
+      NavigationStack(path: $replySourcePath) {
+        mainContent(vm: vm)
+          .navigationTitle(getNavigationTitle(vm: vm))
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            // Leading: X button with confirmation dialog
             ToolbarItem(placement: .topBarLeading) {
-                CatbirdIconButton(systemImage: "doc.text", label: "Open Drafts", style: .glass, haptic: false) {
-                showingDrafts = true
+              CatbirdIconButton(systemImage: "xmark", label: "Cancel", style: .glass, haptic: false) {
+                cancelAction(vm: vm)
               }
-              .accessibilityIdentifier("composer-drafts")
-              .disabled(hasPendingMediaIntent)
-              .help("Open saved drafts and queued posts")
-              .nuxNudge(id: .draftsAnnouncement)
+              .accessibilityIdentifier("composer-close")
+              .confirmationDialog(
+                dismissDialogTitle,
+                isPresented: $showingDismissAlert,
+                titleVisibility: .visible
+              ) {
+                dismissDialogActions(vm: vm)
+              } message: {
+                Text(dismissDialogMessage)
+              }
+            }
+
+            if shouldShowDraftsButton {
+              #if compiler(>=6.2)
+                if #available(iOS 26.0, macOS 26.0, *) {
+                  ToolbarSpacer(.fixed, placement: .topBarLeading)
+                }
+              #endif
+              ToolbarItem(placement: .topBarLeading) {
+                CatbirdIconButton(systemImage: "doc.text", label: "Open Drafts", style: .glass, haptic: false) {
+                  showingDrafts = true
+                }
+                .accessibilityIdentifier("composer-drafts")
+                .disabled(hasPendingMediaIntent)
+                .help("Open saved drafts and queued posts")
+                .nuxNudge(id: .draftsAnnouncement)
+              }
+            }
+
+            // Trailing: Post button with glass effect
+            ToolbarItem(placement: .primaryAction) {
+              composerSubmitButton(vm: vm)
             }
           }
-
-          // Trailing: Post button with glass effect
-          ToolbarItem(placement: .primaryAction) {
-              composerSubmitButton(vm: vm)
-          }
-        }
           .modifier(
             CatbirdRouteDestinationModifier(
               appState: appState,
@@ -416,7 +416,7 @@ struct PostComposerViewUIKit: View {
               selectedTab: $replySourceSelectedTab
             )
           )
-    }
+      }
     #else
     NavigationStack(path: $replySourcePath) {
       mainContent(vm: vm)

@@ -5,6 +5,7 @@
 //  Created by Josh LaCalamito on 6/29/24.
 //
 
+import BluemojiKit
 import SwiftUI
 import Petrel
 import Translation
@@ -95,12 +96,12 @@ struct Post: View, Equatable {
         locale.language
     }
     
-    private var userReadableLanguageCodes: Set<String> {
-        var codes = Set(appState.appSettings.contentLanguages.map { $0.lowercased() })
-        let targetBase = targetLanguage.baseLanguageCode?.lowercased() ?? "en"
-        codes.insert(targetBase)
-        return codes
-    }
+  private var userReadableLanguageCodes: Set<String> {
+    let preferences: [String] = appState.appSettings.contentLanguages
+    var codes: Set<String> = [targetLanguage.baseLanguageCode?.lowercased() ?? "en"]
+    for code in preferences { codes.insert(code.lowercased()) }
+    return codes
+  }
 
     private var resolvedTranslationSourceCode: String? {
     translationDecision.sourceLanguage
