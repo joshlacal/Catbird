@@ -1,12 +1,12 @@
 # Catbird
 
-Catbird is a Bluesky and AT Protocol client for iPhone, iPad and Mac. It supports custom feeds, threads, multi-account switching and standard Bluesky direct messages. On accounts whose Personal Data Server (PDS) supports AT Protocol Spaces, Catbird also provides opt-in end-to-end encrypted Messaging Layer Security (MLS) conversations, group invite links, private encrypted Circles and encrypted message-history backups.
+Catbird is a Bluesky and AT Protocol client for iPhone, iPad and Mac. It supports custom feeds, threads, multi-account switching and standard Bluesky direct messages. On accounts whose Personal Data Server (PDS) supports AT Protocol Spaces, Catbird also provides end-to-end encrypted Messaging Layer Security (MLS) conversations, group invite links, private encrypted Circles and encrypted message-history backups.
 
 ## Features and architecture highlights
 
 - **Feeds, discovery and appearance**: Choose topics and feeds during onboarding, preview feeds before pinning them, and switch among Light, Dim and True Black themes with Dynamic Type and user font controls. A 3D RealityKit Gray Catbird mascot appears on sign-in and loading surfaces alongside selectable 3D app icon styles.
 - **End-to-end encrypted chat and Partridge backups**: Encrypted conversations run on `CatbirdMLSCore` (Rust `catbird-mls` via UniFFI, OpenMLS `0.10.0-rc.1` hybrid post-quantum ciphersuite `0x0010` `MLKEM768X25519`) with per-account SQLCipher storage. Encrypted MLS conversations and standard Bluesky direct messages remain strictly separate; Catbird never silently falls back or cross-routes messages between them. Signing out retains per-account encrypted chat databases on device rather than wiping local history. Accounts with a Partridge backup (`blue.catbird.partridge.*`, Catbird's encrypted message-history archive protocol, formerly Labyrinth) can pair additional devices over a post-OAuth hybrid post-quantum QR handoff or restore history with a configured recovery method.
-- **Private encrypted Circles**: Limit a post's audience to an invited group on Spaces-capable accounts after explicit Circle authorization (`blue.catbird.circle`). Catbird also renders sandboxed Web Tiles in feeds, quotes and chat.
+- **Private encrypted Circles**: Limit a post's audience to an invited group on Spaces-capable accounts that granted the Circle permission (`blue.catbird.circle`), which a new sign-in requests. Catbird also renders sandboxed Web Tiles in feeds, quotes and chat.
 - **Anti-spam and thread integrity**: Hydrates and surfaces Catbird anti-spam labels across profiles, notifications and threads, shields notifications against automated-funnel and spam-labeled activity before presentation, and guards thread assembly against self-URI cycles.
 
 ## Build the Apple app

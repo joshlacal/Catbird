@@ -33,6 +33,7 @@ import SwiftUI
   @ObservationIgnored var initialLoadComplete = false
   var postError: PostViewError?  // Error state tracking
   var revisionSheet: PostRevisionSheet?
+  var showingTranslationSheet = false
   var showDeleteConfirmation = false
   var showBlockConfirmation = false
   var showMuteUserConfirmation = false
@@ -64,6 +65,7 @@ import SwiftUI
     self.isAvatarLoaded = false
     self.initialLoadComplete = false
     self.revisionSheet = nil
+    self.showingTranslationSheet = false
     self.postError = nil
     self.copilotContextToPresent = nil
     self.pendingDedicatedProposal = nil
@@ -111,7 +113,7 @@ import SwiftUI
   /// Whether any of the post's sheets or alerts is requested; `PostView` installs its
   /// presentations only while this is true.
   var hasPresentation: Bool {
-    revisionSheet != nil || showingReportView || showingAddToListSheet
+    revisionSheet != nil || showingTranslationSheet || showingReportView || showingAddToListSheet
       || showingInteractionSettings || showingLabelsOnPost || isShowingCopilot
       || showDeleteConfirmation || showBlockConfirmation || showMuteUserConfirmation
       || showMuteThreadConfirmation
@@ -959,6 +961,8 @@ private struct PostContentLayout: View {
 
         Divider()
       }
+
+      PostTranslationMenuButton(post: displayed.value, postState: postState, appState: appState)
 
       if visibilityContext == .public, CopilotAvailability.isAvailable {
         Button {
