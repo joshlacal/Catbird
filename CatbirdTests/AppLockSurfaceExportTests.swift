@@ -56,6 +56,30 @@ struct AppLockSurfaceExportTests {
     #expect(defaults.data(forKey: AppGroupConstants.UserDefaultsKeys.notificationWidgetData) == nil)
   }
 
+  @Test("The notification widget export check follows App Lock as soon as it is switched")
+  func notificationWidgetGateFollowsTheSetting() async throws {
+    let suite = "AppLockSurfaceExportTests.follow.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = AppLockPreferenceStore(
+      keychain: FakeAppLockKeychain(),
+      accessGroup: "test.blue.catbird.shared",
+      legacyDefaults: defaults
+    )
+    store.setEnabled(false)
+    let lock = AppLockCoordinator(
+      preferenceStore: store,
+      authenticator: FakeAppLockAuthenticator(outcomes: [.success, .success])
+    )
+    #expect(!NotificationManager.isAppLockBlockingWidgetExport(preferenceStore: store))
+
+    #expect(await lock.setEnabled(true))
+    #expect(NotificationManager.isAppLockBlockingWidgetExport(preferenceStore: store))
+
+    #expect(await lock.setEnabled(false))
+    #expect(!NotificationManager.isAppLockBlockingWidgetExport(preferenceStore: store))
+  }
+
   @Test("SpotlightEntityDonator blocks exports when App Lock is enabled and purges entity stores on removeAll")
   func spotlightDonatorBlocksAndPurgesWhenLocked() async {
     await SpotlightEntityDonator.$isAppLockEnabledOverride.withValue(

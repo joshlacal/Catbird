@@ -8,11 +8,13 @@ extension NotificationManager {
   nonisolated(unsafe) static var isAppLockEnabledOverride: (() -> Bool)?
 
   /// Reads the saved preference, which any thread may, so publishing needs no actor.
-  static func isAppLockBlockingWidgetExport() -> Bool {
+  static func isAppLockBlockingWidgetExport(
+    preferenceStore: AppLockPreferenceStore = .shared
+  ) -> Bool {
     if let override = isAppLockEnabledOverride {
       return override()
     }
-    return AppLockPreferenceStore.shared.isEnabled()
+    return preferenceStore.isEnabled()
   }
 
   /// Checks whether notification widget exports are allowed; when App Lock is enabled,
