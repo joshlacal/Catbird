@@ -40,4 +40,11 @@ opening_brace:
   ignore_multiline_function_signatures: true
   ignore_multiline_type_headers: true
 
+custom_rules:
+  obsolete_compiler_guard:
+    name: "Obsolete Compiler Guard"
+    regex: '^[ \t]*#(?:else)?if\b[^\n]*compiler\(\s*(?:>=|<)\s*6\.[24]\s*\)'
+    message: "Obsolete Swift 6.2/6.4 compiler guard; use runtime #available checks instead."
+    severity: error
+
 reporter: "xcode"

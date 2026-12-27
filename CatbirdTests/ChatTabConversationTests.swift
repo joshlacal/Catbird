@@ -500,7 +500,7 @@ struct ChatTabConversationTests {
   @Test("The tab publishes its selection only while that Bluesky conversation is on screen")
   func shownConversationIsTheVisibleBlueskySelection() {
     func shown(_ selection: String?, visible: Bool = true, pushed: Bool = false) -> String? {
-      ChatTabView.shownConversation(
+      ChatTabSessionController.shownConversation(
         selection: selection, isTabVisible: visible, hasPushedDestination: pushed, isMLS: { $0 == "mls" }
       )
     }
@@ -565,7 +565,7 @@ struct ChatTabConversationTests {
   /// Publishes what ChatTabView publishes for `selection` while its tab is visible.
   private func publish(_ selection: String, pushed: Bool, to manager: ChatManager) {
     manager.setChatTabConversation(
-      ChatTabView.shownConversation(
+      ChatTabSessionController.shownConversation(
         selection: selection, isTabVisible: true, hasPushedDestination: pushed, isMLS: { _ in false }
       )
     )

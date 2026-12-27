@@ -350,8 +350,11 @@ final class CircleFeedModel {
     activeAccountCheck: (@MainActor () -> String?)?
   ) async {
     guard !isInvalidated, generation == currentGeneration else { return }
-    let targets = items.filter { $0.post.isEncrypted && $0.post.postURI != nil }
+    let targets = items.filter(\.requiresEncryptedOpening)
     guard !targets.isEmpty else { return }
+    for uri in targets.compactMap(\.unencryptedURIInEncryptedCircle) {
+      opened[uri] = .unverifiable(uri: uri)
+    }
     // No opener yet (the MLS client is still starting): the items stay
     // unopened ("Opening…") and are opened by the next load.
     guard let opener = openerProvider?() else { return }
@@ -400,10 +403,11 @@ final class CircleFeedModel {
     item.post.feedViewPost?.post.author ?? item.post.encryptedPostView?.author
   }
 
-  /// A served or cached page without the account's deleted posts and, in the
-  /// unified feed, without muted Circles.
+  /// Keep served and cached items within the selected Circle before trusting their
+  /// encryption mode. The unified feed may contain multiple unmuted Circles.
   private func visibleItems(_ page: [BlueCatbirdCircleDefs.FeedItem]) -> [BlueCatbirdCircleDefs.FeedItem] {
     page.filter { item in
+      if let space, item.circle.uri != space { return false }
       if space == nil, item.circle.muted ?? false { return false }
       guard let uri = item.post.postURI?.uriString() else { return true }
       return !deletedPostURIs.contains(uri)

@@ -288,7 +288,7 @@ struct DiscoveryToolsSection: View {
                     .foregroundStyle(.tertiary)
             }
             .multilineTextAlignment(.leading)
-            .padding(.horizontal, 16)
+      .padding(.horizontal, Space.screenMargin)
             .padding(.vertical, Space.md)
             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
             .contentShape(Rectangle())
@@ -654,7 +654,7 @@ struct AllTrendingTopicsView: View {
       .catbirdClip(.md)
       .catbirdElevation(.raised)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(TrendingTopicRowButtonStyle())
   }
 
   private func topicContributors(previewKey: String) -> some View {

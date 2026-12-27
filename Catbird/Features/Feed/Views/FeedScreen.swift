@@ -3,6 +3,7 @@ import Petrel
 import OSLog
 import Observation
 
+#if os(macOS)
 /// A screen wrapper for viewing a specific feed URI outside the main feeds interface.
 /// Shows feed details and shared library actions, retaining metadata during refresh.
 struct FeedScreen: View {
@@ -45,11 +46,14 @@ struct FeedScreen: View {
   }
 
   private var hasOverflowMenuItems: Bool {
-    metadata.generator != nil || onShowInHome != nil || CopilotAvailability.isAvailable
+      FeedScreenCoordinator.hasOverflowMenuItems(
+        metadata: metadata,
+        hasShowInHome: onShowInHome != nil
+      )
   }
 
   private var hasActiveFilters: Bool {
-    QuickFilterSheet.hasAnyActiveFeedFilters(
+      FeedScreenCoordinator.hasActiveFilters(
       appState: appState,
       syncedFeedViewPref: syncedFeedViewPref
     )
@@ -122,13 +126,12 @@ struct FeedScreen: View {
       CatbirdCopilotSheet(
         context: .feed(uri: feedURI, name: feedName),
         onConfirmedAction: { proposal in
-          try await CopilotProposalCoordinator.executeConfirmed(
+            try await FeedScreenCoordinator.executeCopilotConfirmedProposal(
             proposal,
-            context: .feed(uri: feedURI, name: feedName),
-            expectedAccountDID: appState.userDID,
+              feedURI: feedURI,
+              feedName: feedName,
             appState: appState
           )
-          await appState.feedLibraryActions.refresh()
         },
         onDedicatedAction: { proposal in
           pendingDedicatedProposal = proposal
@@ -162,60 +165,13 @@ struct FeedScreen: View {
   // MARK: - Toolbar Controls
 
   private var overflowMenu: some View {
-    Menu {
-      if let onShowInHome {
-        Button {
-          onShowInHome()
-        } label: {
-          Label("Show in Home", systemImage: "house")
-        }
-        .accessibilityIdentifier("feed.discovery.showInHome")
-
-        if CopilotAvailability.isAvailable || metadata.generator != nil {
-          Divider()
-        }
-      }
-
-      if CopilotAvailability.isAvailable {
-        Button {
-          isShowingCopilot = true
-        } label: {
-          Label("Ask Catbird", systemImage: "sparkles")
-        }
-      }
-
-      if let generator = metadata.generator {
-        Button {
-          Task {
-            await metadata.toggleLike(uri: uri, appState: appState, logger: logger)
-          }
-        } label: {
-          Label(metadata.likeMenuTitle, systemImage: metadata.isLiked ? "heart.fill" : "heart")
-        }
-        .disabled(metadata.isLiking)
-
-        if metadata.displayedLikeCount > 0 {
-          Button {
-            path.append(NavigationDestination.postLikes(generator.uri.uriString()))
-          } label: {
-            Label("Liked By", systemImage: "person.2")
-          }
-        }
-
-        if let shareURL = metadata.shareURL {
-          ShareLink(item: shareURL) {
-            Label("Share Feed", systemImage: "square.and.arrow.up")
-          }
-        }
-
-        Divider()
-
-        Button(role: .destructive) {
-          PlatformHaptics.light()
-          isShowingReportSheet = true
-        } label: {
-          Label("Report Feed", systemImage: "exclamationmark.circle")
-        }
+      let descriptor = FeedScreenCoordinator.overflowMenuDescriptor(
+        metadata: metadata,
+        hasShowInHome: onShowInHome != nil
+      )
+      return Menu {
+        FeedOverflowMenuContent(descriptor: descriptor) { actionID in
+          handleOverflowMenuAction(actionID)
       }
     } label: {
       Image(systemName: "ellipsis")
@@ -223,7 +179,27 @@ struct FeedScreen: View {
     }
   }
 
-  // The UIKit header host retains this child. Read observable metadata in the
+    private func handleOverflowMenuAction(_ actionID: FeedMenuActionID) {
+      switch actionID {
+      case .showInHome:
+        onShowInHome?()
+      case .askCatbird:
+        isShowingCopilot = true
+      case .toggleLike:
+        Task {
+          await metadata.toggleLike(uri: uri, appState: appState, logger: logger)
+        }
+      case .likedBy(let feedURI):
+        path.append(NavigationDestination.postLikes(feedURI))
+      case .shareFeed:
+        break
+      case .reportFeed:
+        PlatformHaptics.light()
+        isShowingReportSheet = true
+      }
+    }
+
+    // The UIKit header host retains this child. Read observable metadata in the
   // child body so updates do not depend on replacing the AnyView configuration.
   private var headerAnyView: AnyView? {
     AnyView(FeedScreenMetadataHeader(
@@ -239,65 +215,21 @@ struct FeedScreen: View {
   // MARK: - Data
 
   private func loadGenerator() async {
-    guard !metadata.isLoading else { return }
-    if let trendId = ClusterTrendItem.parseTrendFeedURI(uri.uriString()) {
-      metadata.error = nil
-      guard metadata.initialTitle == nil, let client = appState.atProtoClient else { return }
-      metadata.isLoading = true
-      defer { metadata.isLoading = false }
-      let service = LiveCatbirdIntelligenceService(appState: appState, client: client)
-      if let output = try? await service.getClusterTrendFeed(trendId: trendId, limit: 1, cursor: nil),
-         let trend = output.trend {
-        let desc = TrendingTopicPresentation.description(for: trend)
-        metadata.applyClusterTrendPlaceholder(title: trend.resolvedDisplayName, description: desc)
-        _ = appState.seedClusterTrendFeedPlaceholder(for: trend)
-      }
-      return
-    }
-    metadata.isLoading = true
-    metadata.error = nil
-    let likeGenerationBeforeFetch = metadata.likeMutationGeneration
-    defer { metadata.isLoading = false }
-
-    do {
-      guard let client = appState.atProtoClient else {
-        if metadata.generator == nil {
-          metadata.error = String(
-            localized: "Couldn’t load this feed’s details. Sign in again and try again.",
-            comment: "Error message when feed details fail to load due to missing session"
-          )
-        }
-        return
-      }
-      let response = try await client.app.bsky.feed.getFeedGenerator(input: .init(feed: uri))
-      try Task.checkCancellation()
-      guard response.responseCode == 200, let data = response.data else {
-        if metadata.generator == nil {
-          metadata.error = String(
-            localized: "Couldn’t load this feed’s details. Try again.",
-            comment: "Error message when loading feed details fails"
-          )
-        }
-        return
-      }
-      metadata.applyGenerator(data.view, expectedLikeGeneration: likeGenerationBeforeFetch)
-      appState.feedGeneratorInfoCache.store(data.view, forFeedURI: uri.uriString())
-      if metadata.likeMutationGeneration != likeGenerationBeforeFetch {
-        appState.feedGeneratorInfoCache.updateLikeState(
-          forFeedURI: uri.uriString(),
-          likeURI: metadata.likeRecordURI,
-          likeCount: metadata.displayedLikeCount
-        )
-      }
-    } catch {
-      guard !Task.isCancelled, !(error is CancellationError) else { return }
-      if metadata.generator == nil {
-        metadata.error = UserFacingError.message(for: error, action: "load this feed’s details")
-      }
-      logger.error("Failed to load generator for uri=\(self.uri.uriString()): \(error.localizedDescription)")
+      await FeedScreenCoordinator.loadGenerator(
+        uri: uri,
+        metadata: metadata,
+        appState: appState,
+        logger: logger
+      )
     }
   }
+
+  private struct FeedScreenTitleDisplayMode: ViewModifier {
+    func body(content: Content) -> some View {
+      content.toolbarTitleDisplayMode(.inline)
+  }
 }
+#endif
 
 /// Shared by the screen and its independently hosted collection header.
 @MainActor @Observable
@@ -635,33 +567,22 @@ struct FeedScreenMetadataHeader: View {
   }
 }
 
-/// The feed name is a large title on iOS, matching subscribed feeds on Home.
-private struct FeedScreenTitleDisplayMode: ViewModifier {
-  func body(content: Content) -> some View {
-    #if os(iOS)
-    content.toolbarTitleDisplayMode(.large)
-    #else
-    content.toolbarTitleDisplayMode(.inline)
-    #endif
+#if os(macOS)
+  private struct FeedHeaderInjector: ViewModifier {
+    let header: AnyView?
+
+    func body(content: Content) -> some View {
+      content
+        .environment(\.feedHeaderView, header)
+    }
   }
-}
-
-// MARK: - FeedHeaderInjector
-
-struct FeedHeaderInjector: ViewModifier {
-  let header: AnyView?
-
-  func body(content: Content) -> some View {
-    content
-      .environment(\.feedHeaderView, header)
-  }
-}
+#endif
 
 extension EnvironmentValues {
   @Entry var feedHeaderView: AnyView? = nil
 }
 
-#if DEBUG
+#if os(macOS) && DEBUG
 #Preview("FeedScreen") {
     @Previewable @State var path = CatbirdNavigationPath()
   NavigationStack(path: $path) {

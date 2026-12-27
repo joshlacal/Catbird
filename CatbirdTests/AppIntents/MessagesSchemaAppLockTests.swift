@@ -17,7 +17,7 @@ import os
 
 @testable import Catbird
 
-#if os(iOS) && canImport(GeoToolbox) && compiler(>=6.4)
+#if os(iOS) && canImport(GeoToolbox)
   @Suite("Messages schema App Lock")
   struct MessagesSchemaAppLockTests {
     /// Thrown in place of opening the chat service, so reaching it is observable.

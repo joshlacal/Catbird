@@ -42,84 +42,12 @@
     }
 
     private func loadGenerator(uri: ATProtocolURI) async {
-      guard !self.metadata.isLoading else { return }
-      if let trendId = ClusterTrendItem.parseTrendFeedURI(uri.uriString()) {
-        await self.loadClusterTrendPlaceholder(trendId: trendId)
-        return
-      }
-
-      self.metadata.isLoading = true
-      self.metadata.error = nil
-      let likeGenerationBeforeFetch = self.metadata.likeMutationGeneration
-      defer { self.metadata.isLoading = false }
-
-      guard let client = self.appState.atProtoClient else {
-        self.setGeneratorLoadErrorIfUnpopulated(
-          String(
-            localized: "Couldn’t load this feed’s details. Sign in again and try again.",
-            comment: "Error message when feed details fail to load due to missing session"
-          )
-        )
-        return
-      }
-
-      do {
-        let response = try await client.app.bsky.feed.getFeedGenerator(input: .init(feed: uri))
-        try Task.checkCancellation()
-        guard response.responseCode == 200, let data = response.data else {
-          self.setGeneratorLoadErrorIfUnpopulated(
-            String(
-              localized: "Couldn’t load this feed’s details. Try again.",
-              comment: "Error message when loading feed details fails"
-            )
-          )
-          return
-        }
-        self.applyLoadedGenerator(data.view, uri: uri, likeGenerationBeforeFetch: likeGenerationBeforeFetch)
-      } catch {
-        guard !Task.isCancelled, !(error is CancellationError) else { return }
-        self.setGeneratorLoadErrorIfUnpopulated(
-          UserFacingError.message(for: error, action: "load this feed’s details")
-        )
-        Self.logger.error("Failed to load generator for uri=\(uri.uriString()): \(error.localizedDescription)")
-      }
-    }
-
-    private func loadClusterTrendPlaceholder(trendId: String) async {
-      self.metadata.error = nil
-      guard self.metadata.initialTitle == nil, let client = self.appState.atProtoClient else { return }
-      self.metadata.isLoading = true
-      defer { self.metadata.isLoading = false }
-      let service = LiveCatbirdIntelligenceService(appState: self.appState, client: client)
-      if let output = try? await service.getClusterTrendFeed(trendId: trendId, limit: 1, cursor: nil),
-        let trend = output.trend
-      {
-        let desc = TrendingTopicPresentation.description(for: trend)
-        self.metadata.applyClusterTrendPlaceholder(title: trend.resolvedDisplayName, description: desc)
-        _ = self.appState.seedClusterTrendFeedPlaceholder(for: trend)
-      }
-    }
-
-    private func setGeneratorLoadErrorIfUnpopulated(_ message: String?) {
-      if self.metadata.generator == nil {
-        self.metadata.error = message
-      }
-    }
-
-    private func applyLoadedGenerator(
-      _ generatorView: AppBskyFeedDefs.GeneratorView,
-      uri: ATProtocolURI,
-      likeGenerationBeforeFetch: Int
-    ) {
-      self.metadata.applyGenerator(generatorView, expectedLikeGeneration: likeGenerationBeforeFetch)
-      self.appState.feedGeneratorInfoCache.store(generatorView, forFeedURI: uri.uriString())
-      if self.metadata.likeMutationGeneration != likeGenerationBeforeFetch {
-        self.appState.feedGeneratorInfoCache.updateLikeState(
-          forFeedURI: uri.uriString(),
-          likeURI: self.metadata.likeRecordURI,
-          likeCount: self.metadata.displayedLikeCount
-        )
-      }
+      await FeedScreenCoordinator.loadGenerator(
+        uri: uri,
+        metadata: self.metadata,
+        appState: self.appState,
+        logger: Self.logger
+      )
     }
 
     func scheduleTrendingLoadIfNeeded() {

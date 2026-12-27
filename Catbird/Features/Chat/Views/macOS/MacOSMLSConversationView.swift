@@ -119,7 +119,7 @@
           MLSReportSpamSheet(
             conversationId: conversationId,
             reportedDid: target.did,
-            reportedDisplayName: target.displayName.macOSNonEmpty ?? target.handle.map { "@\($0)" } ?? target.did,
+            reportedDisplayName: target.reportDisplayName,
             messageId: target.messageId
           )
           .environment(appState)
@@ -164,36 +164,9 @@
         .fileImporter(isPresented: $showingImageImporter, allowedContentTypes: [.image]) { result in
           handleImportedImage(result)
         }
-        .alert(
-          "Delete for Me?",
-          isPresented: Binding(
-            get: { controller.deleteForMeMessageID != nil },
-            set: { if !$0 { controller.cancelDeleteForMe() } }
-          )
-        ) {
-          Button("Cancel", role: .cancel) { controller.cancelDeleteForMe() }
-          Button("Delete", role: .destructive) {
-            Task { await controller.confirmDeleteForMe() }
-          }
-        } message: {
-          Text(
-            "This erases the message and its attachments from this device. Others in the conversation will still have it."
-          )
-        }
-        .alert(
-          "Attachment Error",
-          isPresented: Binding(
-            get: { attachmentError != nil },
-            set: { if !$0 { attachmentError = nil } }
-          )
-        ) {
-          Button("OK", role: .cancel) { attachmentError = nil }
-        } message: {
-          Text(attachmentError ?? "")
-        }
-        .alert("Leave Encrypted Conversation?", isPresented: $showingLeaveConfirmation) {
-          Button("Cancel", role: .cancel) {}
-          Button("Leave", role: .destructive) {
+        .alert(controller.leaveConversationPrompt.title, isPresented: $showingLeaveConfirmation) {
+          Button(controller.leaveConversationPrompt.cancelButtonTitle, role: .cancel) {}
+          Button(controller.leaveConversationPrompt.confirmButtonTitle, role: .destructive) {
             Task {
               if await controller.leaveCurrentConversation(appState: appState) {
                 showingGroupInfo = false
@@ -201,7 +174,7 @@
             }
           }
         } message: {
-          Text("You will stop receiving new encrypted messages in this conversation on this account.")
+          Text(verbatim: controller.leaveConversationPrompt.message)
         }
         .alert(
           "Remove from Group?",
@@ -219,10 +192,29 @@
         .task(id: "\(appState.userDID):\(conversationId)") {
           voiceSender.cancelOrDiscard()
           await controller.initializeConversation(appState: appState)
+          controller.consumePendingShareIfNeeded(
+            sceneContext: sceneContext,
+            currentUserDID: appState.userDID
+          )
         }
         .onAppear {
           controller.handleOnAppear(isChatTabActive: true)
+          controller.consumePendingShareIfNeeded(
+            sceneContext: sceneContext,
+            currentUserDID: appState.userDID
+          )
           consumePendingInspectorRequest()
+        }
+        .onChange(of: PendingChatShareStore.shared.revision) { _, _ in
+          controller.consumePendingShareIfNeeded(
+            sceneContext: sceneContext,
+            currentUserDID: appState.userDID
+          )
+        }
+        .onChange(of: sceneContext.isInvalidated) { _, isInvalidated in
+          if isInvalidated {
+            controller.clearShareReplacementPrompt()
+          }
         }
         .onChange(of: pendingInspectorConvoId) { _, _ in
           consumePendingInspectorRequest()
@@ -241,22 +233,6 @@
             from: appState.mlsCoordinator,
             currentUserDID: appState.userDID
           )
-        }
-        .sheet(isPresented: $showingDeviceManagementSheet) {
-          NavigationStack {
-            DeviceManagementView(showsModalDoneButton: true)
-          }
-          .environment(appState)
-          .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
-        }
-        .sheet(item: $peerRepinTarget) { target in
-          MLSPeerRepinSheet(
-            target: target,
-            coordinator: appState.mlsCoordinator
-          ) { repinnedDID in
-            controller.markPeerRepinned(repinnedDID)
-          }
-          .environment(appState)
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSOpenConversationInfo"))) { note in
           if let targetID = note.object as? String, targetID == conversationId {
@@ -281,6 +257,16 @@
           controller.dataSource?.addReaction(messageID: messageID, emoji: emoji)
           emojiPickerMessageID = nil
         }
+        .modifier(
+          MacOSMLSShareAndSecurityModifier(
+            controller: controller,
+            appState: appState,
+            sceneContext: sceneContext,
+            attachmentError: $attachmentError,
+            showingDeviceManagementSheet: $showingDeviceManagementSheet,
+            peerRepinTarget: $peerRepinTarget
+          )
+        )
     }
   }
 

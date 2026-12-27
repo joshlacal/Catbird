@@ -7,6 +7,7 @@
 
 import AVFoundation
 import SwiftUI
+import Synchronization
 import CoreGraphics
 import Observation
 import os.log
@@ -20,12 +21,10 @@ import AppKit
 @MainActor @Observable
 final class AudioVisualizerService {
   private let logger = Logger(subsystem: "blue.catbird", category: "AudioVisualizerService")
-  private let waveformAnalyzer = AudioWaveformAnalyzer()
   
   // Observable properties
   var isGenerating: Bool = false
   var progress: Double = 0.0
-  var generatedVideoURL: URL?
   
   // Configuration - adaptive quality settings
   func getVideoSize(for duration: TimeInterval) -> CGSize {
@@ -57,13 +56,10 @@ final class AudioVisualizerService {
   // Video generation queue for proper threading
   private let videoQueue = DispatchQueue(label: "blue.catbird.video-generation", qos: .userInitiated)
   
-  // Frame generation state
-  private var frameGenerationContinuation: CheckedContinuation<Void, Error>?
-  
-  // Profile image cache
+  // Only previews use this cache. An export owns its avatar for its entire lifetime.
   private(set) var profileImageCache: CGImage?
-  private var currentAvatarURL: String?
-  
+  private var previewRequestID = 0
+
   // Memory management
   private var pixelBufferPool: CVPixelBufferPool?
   
@@ -75,14 +71,15 @@ final class AudioVisualizerService {
   
   /// Executes a task with exponential backoff retry logic
   private func withRetry<T>(
-    operation: @escaping () async throws -> T,
+    operation: @MainActor () async throws -> T,
     context: String
   ) async throws -> T {
     var lastError: Error?
     
     for attempt in 1...maxRetryAttempts {
       do {
-          logger.debug("\(context) - Attempt \(attempt)/\(self.maxRetryAttempts)")
+        try Task.checkCancellation()
+        logger.debug("\(context) - Attempt \(attempt)/\(self.maxRetryAttempts)")
         
         // Check system resources before attempting
         try checkSystemResources()
@@ -96,6 +93,7 @@ final class AudioVisualizerService {
         return result
         
       } catch let error {
+        try Task.checkCancellation()
         lastError = error
         logger.debug("\(context) - Attempt \(attempt) failed: \(error)")
         
@@ -194,9 +192,6 @@ final class AudioVisualizerService {
   
   /// Cleans up resources between retry attempts
   private func cleanupResourcesForRetry() async {
-    // Clear any cached profile images to free memory
-    profileImageCache = nil
-    
     // Force garbage collection
     autoreleasepool { }
     
@@ -208,57 +203,32 @@ final class AudioVisualizerService {
 
   /// Loads the photo in the middle of the video, for a preview of its frames.
   func loadAvatar(from address: String?) async {
-    currentAvatarURL = address
-    await loadProfileImage(from: nil)
+    await self.loadAvatar(from: address, using: self.loadImageFromURL)
   }
 
-  private func loadProfileImage(from image: Image?) async {
-    // Clear previous cache
-    profileImageCache = nil
-    
-    // Try to load from URL if we have one
-    if let urlString = await getUserAvatarURL() {
-      logger.debug("Loading profile image from URL: \(urlString)")
-      await loadImageFromURL(urlString)
-    } else {
-      logger.debug("No avatar URL available, will use placeholder")
-    }
+  func loadAvatar(from address: String?, using load: @MainActor (String) async -> CGImage?) async {
+    guard !Task.isCancelled else { return }
+    self.previewRequestID += 1
+    let requestID = self.previewRequestID
+    self.profileImageCache = nil
+    guard let address else { return }
+    let image = await load(address)
+    guard !Task.isCancelled, self.previewRequestID == requestID else { return }
+    self.profileImageCache = image
   }
-  
-  private func getUserAvatarURL() async -> String? {
-    return currentAvatarURL
-  }
-  
-  private func loadImageFromURL(_ urlString: String) async {
-    guard let url = URL(string: urlString) else {
-      logger.debug("Invalid avatar URL: \(urlString)")
-      return
-    }
-    
+
+  private func loadImageFromURL(_ urlString: String) async -> CGImage? {
+    guard let url = URL(string: urlString) else { return nil }
     do {
       let (data, response) = try await URLSession.shared.data(from: url)
-      
-      guard let httpResponse = response as? HTTPURLResponse,
-            httpResponse.statusCode == 200 else {
-        logger.debug("Failed to fetch avatar image: invalid response")
-        return
-      }
-      
-      guard let cgImage = createCGImage(from: data) else {
-        logger.debug("Failed to create CGImage from downloaded data")
-        return
-      }
-      
-      // Cache the loaded image
-      profileImageCache = cgImage
-      logger.debug("Successfully cached profile image")
-      
+      guard !Task.isCancelled, (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+      return self.createCGImage(from: data)
     } catch {
-      logger.debug("Failed to download avatar image: \(error)")
-      // Note: We don't throw here to allow video generation to continue with placeholder
+      // A failed avatar request falls back to the placeholder.
+      return nil
     }
   }
-  
+
   private func createCGImage(from data: Data) -> CGImage? {
     #if os(iOS)
     guard let uiImage = UIImage(data: data) else { return nil }
@@ -281,11 +251,13 @@ final class AudioVisualizerService {
   /// Generates a video from an audio recording with waveform visualization
   func generateVisualizerVideo(
     audioURL: URL,
-    profileImage: Image?,
+    profileImage _: Image?,
     username: String,
     accentColor: Color,
     duration: TimeInterval,
-    avatarURL: String? = nil
+    avatarURL: String? = nil,
+    showProfileOverlay: Bool = true,
+    foregroundColor: Color = .white
   ) async throws -> URL {
     
     // Safety check: limit duration to prevent excessive processing
@@ -296,9 +268,11 @@ final class AudioVisualizerService {
       logger.debug("Duration clamped from \(duration)s to \(clampedDuration)s for performance")
     }
     
-    // Store avatar URL for profile image loading
-    currentAvatarURL = avatarURL
-    
+    let style = AudioVisualizerExportStyle(
+      username: username, accentColor: accentColor, foregroundColor: foregroundColor,
+      showProfileOverlay: showProfileOverlay, avatarURL: avatarURL
+    )
+
     isGenerating = true
     progress = 0.0
     defer {
@@ -313,29 +287,27 @@ final class AudioVisualizerService {
     }
     defer { timeoutTask.cancel() }
     
-    return try await withTaskCancellationHandler(operation: {
-      try await withRetry(
-        operation: {
-          try await self.performVideoGeneration(
-            audioURL: audioURL,
-            profileImage: profileImage,
-            username: username,
-            accentColor: accentColor,
-            duration: clampedDuration
-          )
-        },
-        context: "Video Generation"
-      )
-    }, onCancel: {
-      timeoutTask.cancel()
-    })
+    return try await withTaskCancellationHandler(
+      operation: {
+        try await self.withRetry(
+          operation: {
+            try await self.performVideoGeneration(
+              audioURL: audioURL,
+              style: style,
+              duration: clampedDuration
+            )
+          },
+          context: "Video Generation"
+        )
+      },
+      onCancel: {
+        timeoutTask.cancel()
+      })
   }
-  
+
   private func performVideoGeneration(
     audioURL: URL,
-    profileImage: Image?,
-    username: String,
-    accentColor: Color,
+    style: AudioVisualizerExportStyle,
     duration: TimeInterval
   ) async throws -> URL {
     
@@ -346,7 +318,7 @@ final class AudioVisualizerService {
     let analysisStart = Date()
     let waveformData: WaveformData
     do {
-      waveformData = try await waveformAnalyzer.analyzeAudioFile(at: audioURL)
+      waveformData = try await AudioWaveformAnalyzer().analyzeAudioFile(at: audioURL)
     } catch {
       throw VisualizerError.audioAnalysisFailed(underlying: error)
     }
@@ -363,7 +335,10 @@ final class AudioVisualizerService {
     // Step 1.5: Load profile image (20% progress)
     logger.debug("Loading profile image")
     let profileImageStart = Date()
-    await loadProfileImage(from: profileImage)
+    let frame = try await style.prepareFrame(
+      duration: duration, waveformPoints: waveformData.waveformPoints, videoSize: adaptiveVideoSize,
+      loadAvatar: self.loadImageFromURL
+    )
     let profileImageTime = Date().timeIntervalSince(profileImageStart)
     logger.debug("Profile image loaded in \(profileImageTime)s")
     progress = 0.2
@@ -372,7 +347,7 @@ final class AudioVisualizerService {
     logger.debug("Setting up video writer")
     let setupStart = Date()
     let outputURL = generateOutputURL()
-    let assetWriter = try setupAssetWriter(outputURL: outputURL)
+    let assetWriter = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
     let videoInput = try setupVideoInput(size: adaptiveVideoSize, fps: adaptiveFPS, bitRate: adaptiveBitRate)
     let audioInput = try setupAudioInput()
     
@@ -397,6 +372,10 @@ final class AudioVisualizerService {
       throw VisualizerError.writerSetupFailed(underlying: assetWriter.error)
     }
     
+    defer {
+      if assetWriter.status == .writing { assetWriter.cancelWriting() }
+    }
+
     assetWriter.startSession(atSourceTime: .zero)
     let sessionTime = Date().timeIntervalSince(sessionStart)
     logger.debug("Asset writer session started in \(sessionTime)s")
@@ -405,16 +384,8 @@ final class AudioVisualizerService {
     // Step 5: Generate video frames (40% to 80% progress)
     logger.debug("Starting video frame generation")
     let frameGenerationStart = Date()
-    try await generateVideoFrames(
-      pixelBufferAdaptor: pixelBufferAdaptor,
-      waveformData: waveformData,
-      profileImage: profileImage,
-      username: username,
-      accentColor: accentColor,
-      duration: duration,
-      videoSize: adaptiveVideoSize,
-      fps: adaptiveFPS
-    )
+    try await self.generateVideoFrames(pixelBufferAdaptor: pixelBufferAdaptor, frame: frame, fps: adaptiveFPS)
+    try Task.checkCancellation()
     let frameGenerationTime = Date().timeIntervalSince(frameGenerationStart)
     logger.debug("Video frame generation completed in \(frameGenerationTime)s")
     progress = 0.8
@@ -446,22 +417,12 @@ final class AudioVisualizerService {
       throw VisualizerError.writingFailed(underlying: assetWriter.error)
     }
     
-    generatedVideoURL = outputURL
     let totalTime = Date().timeIntervalSince(startTime)
     logger.debug("Video generation completed in \(totalTime)s total: \(outputURL)")
     return outputURL
   }
   
   // MARK: - Video Writer Setup
-  
-  private func setupAssetWriter(outputURL: URL) throws -> AVAssetWriter {
-    // Remove existing file if it exists
-    if FileManager.default.fileExists(atPath: outputURL.path) {
-      try FileManager.default.removeItem(at: outputURL)
-    }
-    
-    return try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
-  }
   
   private func setupVideoInput(size: CGSize, fps: Int32, bitRate: Int) throws -> AVAssetWriterInput {
     let videoSettings: [String: Any] = [
@@ -517,1248 +478,92 @@ final class AudioVisualizerService {
   
   // MARK: - Frame Generation
   
+  private struct FrameWriterState {
+    let adaptor: AVAssetWriterInputPixelBufferAdaptor
+    var index = 0
+    var completed = false
+  }
+
   private func generateVideoFrames(
-    pixelBufferAdaptor: AVAssetWriterInputPixelBufferAdaptor,
-    waveformData: WaveformData,
-    profileImage: Image?,
-    username: String,
-    accentColor: Color,
-    duration: TimeInterval,
-    videoSize: CGSize,
+    pixelBufferAdaptor: sending AVAssetWriterInputPixelBufferAdaptor,
+    frame: AudioVisualizerStudioFrame,
     fps: Int32
   ) async throws {
-    
-    let totalFrames = Int(duration * Double(fps))
-    let frameProgressIncrement = 0.4 / Double(totalFrames) // 40% of total progress
-    
-      logger.debug("Starting frame generation: \(totalFrames) frames at \(fps) FPS")
-    
-    // Pre-calculate values to avoid repeated calculations
-    let waveformPoints = waveformData.waveformPoints
-    let frameTimeInterval = 1.0 / Double(fps)
-    
-    logger.debug("Starting on-demand frame generation...")
-    if let memStart = currentMemoryUsageMB() {
+    let totalFrames = Int(frame.spec.duration * Double(fps))
+    let writer = Mutex(FrameWriterState(adaptor: pixelBufferAdaptor))
+    let logger = self.logger
+    if let memStart = self.currentMemoryUsageMB() {
       logger.debug("Memory at start of frame gen: \(memStart)MB")
     }
-    
-    // Use proper AVAssetWriter pattern with requestMediaDataWhenReady
+
+    // The adaptor and cursor belong to this export alone. AVFoundation invokes the
+    // callback on videoQueue, including repeated calls as back pressure clears.
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      frameGenerationContinuation = continuation
-      
-      var currentFrameIndex = 0
-      var isCompleted = false // Flag to prevent multiple completion calls
-      
-      videoQueue.async { [weak self] in
-        guard let self = self else {
-          if !isCompleted {
-            isCompleted = true
-            continuation.resume(throwing: VisualizerError.generationTimeout)
-          }
-          return
-        }
-        
-        pixelBufferAdaptor.assetWriterInput.requestMediaDataWhenReady(on: self.videoQueue) {
-          // Check if already completed to prevent duplicate execution
-          guard !isCompleted else { return }
-
-          while pixelBufferAdaptor.assetWriterInput.isReadyForMoreMediaData && currentFrameIndex < totalFrames && !isCompleted {
-            // Drain autoreleased UIKit/CoreGraphics objects every frame
-            autoreleasepool {
-              let currentTime = Double(currentFrameIndex) * frameTimeInterval
-              let presentationTime = CMTime(value: Int64(currentFrameIndex), timescale: fps)
-
-              // Generate frame on-demand to minimize memory usage
-              do {
-                // Draw directly into pooled CVPixelBuffer at 1x (P091)
-                guard let pixelBufferPool = pixelBufferAdaptor.pixelBufferPool else {
-                  self.logger.debug("Failed to get pixel buffer pool for frame \(currentFrameIndex)")
-                  currentFrameIndex += 1
-                  return
-                }
-
-                var pixelBuffer: CVPixelBuffer?
-                let status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pixelBufferPool, &pixelBuffer)
-                guard status == kCVReturnSuccess, let buffer = pixelBuffer else {
-                  self.logger.debug("Failed to create pixel buffer for frame \(currentFrameIndex)")
-                  currentFrameIndex += 1
-                  return
-                }
-
-                CVPixelBufferLockBaseAddress(buffer, [])
-                if let baseAddress = CVPixelBufferGetBaseAddress(buffer) {
-                  let width = CVPixelBufferGetWidth(buffer)
-                  let height = CVPixelBufferGetHeight(buffer)
-                  let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
-                  let colorSpace = CGColorSpaceCreateDeviceRGB()
-                  if let context = CGContext(
-                    data: baseAddress,
-                    width: width,
-                    height: height,
-                    bitsPerComponent: 8,
-                    bytesPerRow: bytesPerRow,
-                    space: colorSpace,
-                    bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
-                  ) {
-                    #if os(iOS)
-                    context.translateBy(x: 0, y: CGFloat(height))
-                    context.scaleBy(x: 1, y: -1)
-                    UIGraphicsPushContext(context)
-                    #endif
-
-                    self.renderMemoryEfficientFrameContent(
-                      context: context,
-                      currentTime: currentTime,
-                      duration: duration,
-                      waveformPoints: waveformPoints,
-                      username: username,
-                      accentColor: accentColor,
-                      videoSize: videoSize
-                    )
-
-                    #if os(iOS)
-                    UIGraphicsPopContext()
-                    #endif
-                  }
-                }
-                CVPixelBufferUnlockBaseAddress(buffer, [])
-
-                // Append the frame
-                let success = pixelBufferAdaptor.append(buffer, withPresentationTime: presentationTime)
-                if !success {
-                  self.logger.debug("Failed to append frame \(currentFrameIndex)")
-                }
-
-                currentFrameIndex += 1
-
-                // Throttle progress updates to main to every 15 frames or at the end (P091)
-                if currentFrameIndex % 15 == 0 || currentFrameIndex == totalFrames {
-                  let progressFraction = Double(currentFrameIndex) / Double(totalFrames)
-                  DispatchQueue.main.async {
-                    self.progress = progressFraction
-                  }
-                }
-                if currentFrameIndex % 30 == 0 {
-                  self.logger.debug("Encoded frame \(currentFrameIndex)/\(totalFrames)")
-                }
-              } catch {
-                self.logger.error("Failed to generate frame \(currentFrameIndex): \(error)")
-                if !isCompleted {
-                  isCompleted = true
-                  continuation.resume(throwing: error)
-                }
+      writer.withLock { state in
+        state.adaptor.assetWriterInput.requestMediaDataWhenReady(on: self.videoQueue) {
+          writer.withLock { current in
+            guard !current.completed else { return }
+            while current.index < totalFrames && current.adaptor.assetWriterInput.isReadyForMoreMediaData {
+              let index = current.index
+              let appended = autoreleasepool {
+                Self.appendFrame(frame, at: index, fps: fps, to: current.adaptor)
+              }
+              guard appended else {
+                current.completed = true
+                continuation.resume(throwing: VisualizerError.frameAppendFailed(underlying: nil))
                 return
               }
+              current.index += 1
+              if current.index % 15 == 0 || current.index == totalFrames {
+                let fraction = Double(current.index) / Double(totalFrames)
+                DispatchQueue.main.async {
+                  self.progress = fraction
+                }
+              }
             }
-
-            // Check if we're done and haven't already completed
-            if currentFrameIndex >= totalFrames && !isCompleted {
-              isCompleted = true
-              self.logger.debug("All frames encoded successfully")
+            if current.index >= totalFrames {
+              current.completed = true
               continuation.resume()
             }
           }
         }
       }
     }
-    
-    logger.debug("Completed frame generation")
-  }
-  
-  // MARK: - Frame Rendering
-  
-  // Memory-efficient frame rendering optimized for on-demand generation
-  private func renderMemoryEfficientFrame(
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    waveformPoints: [WaveformPoint],
-    username: String,
-    accentColor: Color,
-    videoSize: CGSize
-  ) async throws -> CGImage {
-    
-    #if os(iOS)
-    let renderer = UIGraphicsImageRenderer(size: videoSize)
-    let image = renderer.image { context in
-      renderMemoryEfficientFrameContent(
-        context: context.cgContext,
-        currentTime: currentTime,
-        duration: duration,
-        waveformPoints: waveformPoints,
-        username: username,
-        accentColor: accentColor,
-        videoSize: videoSize
-      )
-    }
-    return image.cgImage!
-    #else
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-    let context = CGContext(
-      data: nil,
-      width: Int(videoSize.width),
-      height: Int(videoSize.height),
-      bitsPerComponent: 8,
-      bytesPerRow: 0,
-      space: colorSpace,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    )!
-    
-    renderMemoryEfficientFrameContent(
-      context: context,
-      currentTime: currentTime,
-      duration: duration,
-      waveformPoints: waveformPoints,
-      username: username,
-      accentColor: accentColor,
-      videoSize: videoSize
-    )
-    
-    return context.makeImage()!
-    #endif
-  }
-  
-  func renderMemoryEfficientFrameContent(
-    context: CGContext,
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    waveformPoints: [WaveformPoint],
-    username: String,
-    accentColor: Color,
-    videoSize: CGSize
-  ) {
-    // A background in the accent color, which is blue unless the reader chose another palette
-    #if os(iOS)
-      context.setFillColor(UIColor(accentColor).cgColor)
-    #else
-      context.setFillColor(NSColor(accentColor).cgColor)
-    #endif
-    context.fill(CGRect(origin: .zero, size: videoSize))
-    
-    // Enhanced waveform visualization (colorful and prominent)
-    drawSimpleWaveform(
-      context: context,
-      waveformPoints: waveformPoints,
-      currentTime: currentTime,
-      duration: duration,
-      videoSize: videoSize
-    )
-    
-    // Profile picture with cached image or simple placeholder
-    drawProfileImage(context: context, cachedImage: profileImageCache, videoSize: videoSize)
-    
-    // Timer and username with bright text for visibility
-    let timeRemaining = duration - currentTime
-    let timerText = formatTime(timeRemaining)
-    drawSimpleText(context: context, text: timerText, position: .topLeft, size: 32, videoSize: videoSize)
-    drawSimpleText(context: context, text: "@\(username)", position: .topRight, size: 32, videoSize: videoSize)
-  }
-  
-  // Synchronous memory-efficient frame rendering for on-demand generation
-  private func renderMemoryEfficientFrameSync(
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    waveformPoints: [WaveformPoint],
-    username: String,
-    accentColor: Color,
-    videoSize: CGSize
-  ) throws -> CGImage {
-    
-    #if os(iOS)
-    let renderer = UIGraphicsImageRenderer(size: videoSize)
-    let image = renderer.image { context in
-      renderMemoryEfficientFrameContent(
-        context: context.cgContext,
-        currentTime: currentTime,
-        duration: duration,
-        waveformPoints: waveformPoints,
-        username: username,
-        accentColor: accentColor,
-        videoSize: videoSize
-      )
-    }
-    return image.cgImage!
-    #else
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-    let context = CGContext(
-      data: nil,
-      width: Int(videoSize.width),
-      height: Int(videoSize.height),
-      bitsPerComponent: 8,
-      bytesPerRow: 0,
-      space: colorSpace,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    )!
-    
-    renderMemoryEfficientFrameContent(
-      context: context,
-      currentTime: currentTime,
-      duration: duration,
-      waveformPoints: waveformPoints,
-      username: username,
-      accentColor: accentColor,
-      videoSize: videoSize
-    )
-    
-    return context.makeImage()!
-    #endif
   }
 
-  // High-quality frame rendering with beautiful waveform visualization
-  private func renderHighQualityFrame(
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    waveformPoints: [WaveformPoint],
-    username: String,
-    accentColor: Color,
-    videoSize: CGSize
-  ) async throws -> CGImage {
-    
-    #if os(iOS)
-    let renderer = UIGraphicsImageRenderer(size: videoSize)
-    let image = renderer.image { context in
-      renderHighQualityFrameContent(
-        context: context.cgContext,
-        currentTime: currentTime,
-        duration: duration,
-        waveformPoints: waveformPoints,
-        username: username,
-        accentColor: accentColor,
-        videoSize: videoSize
-      )
-    }
-    return image.cgImage!
-    #else
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-    let context = CGContext(
-      data: nil,
-      width: Int(videoSize.width),
-      height: Int(videoSize.height),
-      bitsPerComponent: 8,
-      bytesPerRow: 0,
-      space: colorSpace,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    )!
-    
-    renderHighQualityFrameContent(
-      context: context,
-      currentTime: currentTime,
-      duration: duration,
-      waveformPoints: waveformPoints,
-      username: username,
-      accentColor: accentColor,
-      videoSize: videoSize
-    )
-    
-    return context.makeImage()!
-    #endif
-  }
-  
-  private func renderHighQualityFrameContent(
-    context: CGContext,
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    waveformPoints: [WaveformPoint],
-    username: String,
-    accentColor: Color,
-    videoSize: CGSize
-  ) {
-    // A background in the accent color, which is blue unless the reader chose another palette
-    #if os(iOS)
-      context.setFillColor(UIColor(accentColor).cgColor)
-    #else
-      context.setFillColor(NSColor(accentColor).cgColor)
-    #endif
-    context.fill(CGRect(origin: .zero, size: videoSize))
-    
-    // Beautiful waveform visualization (now stands out against dark background)
-    drawAdvancedWaveform(
-      context: context,
-      waveformPoints: waveformPoints,
-      currentTime: currentTime,
-      duration: duration,
-      videoSize: videoSize
-    )
-    
-    // Profile picture with enhanced styling
-    drawProfileImage(context: context, cachedImage: profileImageCache, videoSize: videoSize)
-    
-    // Timer and username with bright text for visibility
-    let timeRemaining = duration - currentTime
-    let timerText = formatTime(timeRemaining)
-    drawStyledText(context: context, text: timerText, position: .topLeft, size: 42, videoSize: videoSize)
-    drawStyledText(context: context, text: "@\(username)", position: .topRight, size: 42, videoSize: videoSize)
-  }
-  
-  private func drawAdvancedWaveform(
-    context: CGContext,
-    waveformPoints: [WaveformPoint],
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    videoSize: CGSize
-  ) {
-    guard !waveformPoints.isEmpty else { 
-      // Draw placeholder animated bars if no waveform data
-      drawAnimatedPlaceholderWaveform(context: context, currentTime: currentTime, videoSize: videoSize)
-      return 
-    }
-    
-    let waveformRect = CGRect(
-      x: 60,
-      y: videoSize.height * 0.25,
-      width: videoSize.width - 120,
-      height: videoSize.height * 0.5
-    )
-    
-    let centerY = waveformRect.midY
-    let maxHeight = waveformRect.height * 0.45
-    
-    // Many more bars for smooth, colorful visualization
-    let barCount = 120
-    let barWidth = waveformRect.width / CGFloat(barCount)
-    let progress = currentTime / duration
-    
-    for i in 0..<barCount {
-      let x = waveformRect.minX + CGFloat(i) * barWidth
-      let barProgress = Double(i) / Double(barCount)
-      
-      // Map to waveform point
-      let pointIndex = Int(barProgress * Double(waveformPoints.count - 1))
-      let safeIndex = min(pointIndex, waveformPoints.count - 1)
-      let amplitude = CGFloat(waveformPoints[safeIndex].amplitude)
-      let peak = CGFloat(waveformPoints[safeIndex].peak)
-      
-      // Enhanced height calculation with minimum visibility
-      let normalizedAmplitude = max(amplitude, 0.15) // Ensure minimum visibility
-      let height = normalizedAmplitude * maxHeight + 30 // Minimum height of 30
-      
-      // Simple white waveform as requested
-      let alpha: CGFloat = barProgress <= progress ? 1.0 : 0.5 // Played vs unplayed
-      
+  private nonisolated static func appendFrame(
+    _ frame: AudioVisualizerStudioFrame, at index: Int, fps: Int32, to adaptor: AVAssetWriterInputPixelBufferAdaptor
+  ) -> Bool {
+    guard let pool = adaptor.pixelBufferPool else { return false }
+    var pixelBuffer: CVPixelBuffer?
+    guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixelBuffer) == kCVReturnSuccess,
+      let buffer = pixelBuffer,
+      CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess
+    else { return false }
+    do {
+      defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+      guard let baseAddress = CVPixelBufferGetBaseAddress(buffer),
+        let context = CGContext(
+          data: baseAddress,
+          width: CVPixelBufferGetWidth(buffer),
+          height: CVPixelBufferGetHeight(buffer),
+          bitsPerComponent: 8,
+          bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+          space: CGColorSpaceCreateDeviceRGB(),
+          bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
+        )
+      else { return false }
       #if os(iOS)
-      context.setFillColor(UIColor.white.withAlphaComponent(alpha).cgColor)
-      #else
-      context.setFillColor(NSColor.white.withAlphaComponent(alpha).cgColor)
+        context.translateBy(x: 0, y: CGFloat(CVPixelBufferGetHeight(buffer)))
+        context.scaleBy(x: 1, y: -1)
       #endif
-      
-      // Draw simple white bar
-      let barRect = CGRect(
-        x: x + 1, 
-        y: centerY - height/2, 
-        width: max(2, barWidth - 2), 
-        height: height
-      )
-      
-      let roundedPath = CGPath(
-        roundedRect: barRect,
-        cornerWidth: 3,
-        cornerHeight: 3,
-        transform: nil
-      )
-      
-      context.addPath(roundedPath)
-      context.fillPath()
-    }
-  }
-  
-  private func drawAnimatedPlaceholderWaveform(context: CGContext, currentTime: TimeInterval, videoSize: CGSize) {
-    let waveformRect = CGRect(
-      x: 60,
-      y: videoSize.height * 0.35,
-      width: videoSize.width - 120,
-      height: videoSize.height * 0.3
-    )
-    
-    let centerY = waveformRect.midY
-    let maxHeight = waveformRect.height * 0.4
-    
-    let barCount = 60
-    let barWidth = waveformRect.width / CGFloat(barCount)
-    
-    for i in 0..<barCount {
-      let x = waveformRect.minX + CGFloat(i) * barWidth
-      
-      // Animated height based on time and position
-      let phase = currentTime * 3 + Double(i) * 0.15
-      let amplitude = sin(phase) * 0.4 + 0.6
-      let height = CGFloat(amplitude) * maxHeight + 20
-      
-      // Simple white animated bars
-      let alpha = 0.7 + sin(phase * 0.5) * 0.3 // Animated opacity
-      
-      #if os(iOS)
-      context.setFillColor(UIColor.white.withAlphaComponent(alpha).cgColor)
-      #else
-      context.setFillColor(NSColor.white.withAlphaComponent(alpha).cgColor)
-      #endif
-      
-      let barRect = CGRect(
-        x: x + 1,
-        y: centerY - height/2,
-        width: max(2, barWidth - 2),
-        height: height
-      )
-      
-      let roundedPath = CGPath(
-        roundedRect: barRect,
-        cornerWidth: 2,
-        cornerHeight: 2,
-        transform: nil
-      )
-      
-      context.addPath(roundedPath)
-      context.fillPath()
-    }
-  }
-  
-  private func drawProfileImage(context: CGContext, cachedImage: CGImage?, videoSize: CGSize) {
-    let size: CGFloat = 160
-    let rect = CGRect(
-      x: (videoSize.width - size) / 2,
-      y: (videoSize.height - size) / 2, // Center vertically
-      width: size,
-      height: size
-    )
-    
-    // Save context state
-    context.saveGState()
-    
-    // Add shadow for depth
-    #if os(iOS)
-    context.setShadow(offset: CGSize(width: 0, height: 4), blur: 8, color: UIColor.black.withAlphaComponent(0.3).cgColor)
-    #else
-    context.setShadow(offset: CGSize(width: 0, height: 4), blur: 8, color: NSColor.black.withAlphaComponent(0.3).cgColor)
-    #endif
-    
-    // Create circular clipping path
-    context.addEllipse(in: rect)
-    context.clip()
-    
-    if let profileImage = cachedImage {
-      // Flip the context to fix upside-down image
-      context.translateBy(x: 0, y: rect.maxY)
-      context.scaleBy(x: 1, y: -1)
-      
-      // Draw the actual profile image
-      let flippedRect = CGRect(x: rect.minX, y: 0, width: rect.width, height: rect.height)
-      context.draw(profileImage, in: flippedRect)
-      
-      // Restore the flip transformation
-      context.scaleBy(x: 1, y: -1)
-      context.translateBy(x: 0, y: -rect.maxY)
-    } else {
-      // Draw placeholder background
-      #if os(iOS)
-      context.setFillColor(UIColor.white.withAlphaComponent(0.15).cgColor)
-      #else
-      context.setFillColor(NSColor.white.withAlphaComponent(0.15).cgColor)
-      #endif
-      context.fillEllipse(in: rect)
-      
-      // Draw placeholder icon (person silhouette)
-      let iconSize: CGFloat = size * 0.5
-      let iconRect = CGRect(
-        x: rect.midX - iconSize/2,
-        y: rect.midY - iconSize/2 + 10,
-        width: iconSize,
-        height: iconSize
-      )
-      
-      #if os(iOS)
-      context.setFillColor(UIColor.white.withAlphaComponent(0.6).cgColor)
-      #else
-      context.setFillColor(NSColor.white.withAlphaComponent(0.6).cgColor)
-      #endif
-      
-      // Simple person silhouette shape
-      let headSize = iconSize * 0.3
-      let headRect = CGRect(x: iconRect.midX - headSize/2, y: iconRect.minY, width: headSize, height: headSize)
-      context.fillEllipse(in: headRect)
-      
-      let bodyRect = CGRect(x: iconRect.midX - iconSize*0.4/2, y: iconRect.minY + headSize + 5, width: iconSize*0.4, height: iconSize*0.5)
-      context.fill(bodyRect.insetBy(dx: 0, dy: -bodyRect.height*0.2))
-    }
-    
-    // Restore context and add white border
-    context.restoreGState()
-    
-    #if os(iOS)
-    context.setStrokeColor(UIColor.white.cgColor)
-    #else
-    context.setStrokeColor(NSColor.white.cgColor)
-    #endif
-    context.setLineWidth(4)
-    context.strokeEllipse(in: rect)
-  }
-  
-  private func drawStyledText(context: CGContext, text: String, position: TextPosition, size: CGFloat, videoSize: CGSize) {
-    #if os(iOS)
-      let font = UIFont.systemFont(ofSize: size, weight: UIFont.Weight.bold)
-    let textColor = UIColor.white
-    #else
-      let font = NSFont.systemFont(ofSize: size, weight: NSFont.Weight.bold)
-    let textColor = NSColor.white
-    #endif
-    
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: font,
-      .foregroundColor: textColor
-    ]
-    
-    let attributedString = NSAttributedString(string: text, attributes: attributes)
-    let textSize = attributedString.size()
-    
-    var textRect: CGRect
-    let margin: CGFloat = 80
-    
-    switch position {
-    case .topLeft:
-      textRect = CGRect(x: margin, y: margin, width: textSize.width, height: textSize.height)
-    case .topRight:
-      textRect = CGRect(
-        x: videoSize.width - textSize.width - margin,
-        y: margin,
-        width: textSize.width,
-        height: textSize.height
-      )
-    case .bottomLeft:
-      textRect = CGRect(
-        x: margin,
-        y: videoSize.height - textSize.height - margin,
-        width: textSize.width,
-        height: textSize.height
-      )
-    case .bottomRight:
-      textRect = CGRect(
-        x: videoSize.width - textSize.width - margin,
-        y: videoSize.height - textSize.height - margin,
-        width: textSize.width,
-        height: textSize.height
-      )
-    }
-    
-    // Draw text shadow
-    context.saveGState()
-    #if os(iOS)
-    context.setShadow(offset: CGSize(width: 2, height: 2), blur: 6, color: UIColor.black.withAlphaComponent(0.5).cgColor)
-    #else
-    context.setShadow(offset: CGSize(width: 2, height: 2), blur: 6, color: NSColor.black.withAlphaComponent(0.5).cgColor)
-    #endif
-    attributedString.draw(in: textRect)
-    context.restoreGState()
-  }
-  
-  // Ultra-simplified frame rendering for maximum speed
-  private func renderUltraSimplifiedFrame(
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    waveformPoints: [WaveformPoint],
-    username: String,
-    accentColor: Color,
-    videoSize: CGSize
-  ) async throws -> CGImage {
-    
-    #if os(iOS)
-    let renderer = UIGraphicsImageRenderer(size: videoSize)
-    let image = renderer.image { context in
-      renderUltraSimplifiedFrameContent(
-        context: context.cgContext,
-        currentTime: currentTime,
-        duration: duration,
-        waveformPoints: waveformPoints,
-        username: username,
-        accentColor: accentColor,
-        videoSize: videoSize
-      )
-    }
-    return image.cgImage!
-    #else
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-    let context = CGContext(
-      data: nil,
-      width: Int(videoSize.width),
-      height: Int(videoSize.height),
-      bitsPerComponent: 8,
-      bytesPerRow: 0,
-      space: colorSpace,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    )!
-    
-    renderUltraSimplifiedFrameContent(
-      context: context,
-      currentTime: currentTime,
-      duration: duration,
-      waveformPoints: waveformPoints,
-      username: username,
-      accentColor: accentColor,
-      videoSize: videoSize
-    )
-    
-    return context.makeImage()!
-    #endif
-  }
-  
-  private func renderUltraSimplifiedFrameContent(
-    context: CGContext,
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    waveformPoints: [WaveformPoint],
-    username: String,
-    accentColor: Color,
-    videoSize: CGSize
-  ) {
-    // Background - solid color
-    #if os(iOS)
-    context.setFillColor(UIColor(accentColor).cgColor)
-    #else
-    context.setFillColor(NSColor(accentColor).cgColor)
-    #endif
-    context.fill(CGRect(origin: .zero, size: videoSize))
-    
-    // Ultra-simple waveform - just 5 bars
-    let progress = currentTime / duration
-    let barCount = 5
-    let barWidth = videoSize.width / CGFloat(barCount + 1)
-    let centerY = videoSize.height / 2
-    
-    #if os(iOS)
-    context.setFillColor(UIColor.white.withAlphaComponent(0.8).cgColor)
-    #else
-    context.setFillColor(NSColor.white.withAlphaComponent(0.8).cgColor)
-    #endif
-    
-    for i in 0..<barCount {
-      let x = CGFloat(i + 1) * barWidth - barWidth/4
-      let heightMultiplier: CGFloat = i < Int(progress * Double(barCount)) ? 1.0 : 0.3
-      let height: CGFloat = 40 * heightMultiplier
-      
-      context.fill(CGRect(
-        x: x,
-        y: centerY - height/2,
-        width: barWidth/2,
-        height: height
-      ))
-    }
-    
-    // Simple profile circle
-    let circleSize: CGFloat = 60
-    let circleRect = CGRect(
-      x: (videoSize.width - circleSize) / 2,
-      y: (videoSize.height - circleSize) / 2,
-      width: circleSize,
-      height: circleSize
-    )
-    
-    #if os(iOS)
-    context.setFillColor(UIColor.white.withAlphaComponent(0.2).cgColor)
-    context.setStrokeColor(UIColor.white.cgColor)
-    #else
-    context.setFillColor(NSColor.white.withAlphaComponent(0.2).cgColor)
-    context.setStrokeColor(NSColor.white.cgColor)
-    #endif
-    context.fillEllipse(in: circleRect)
-    context.setLineWidth(2)
-    context.strokeEllipse(in: circleRect)
-    
-    // Simple timer text - just at top
-    let timeRemaining = duration - currentTime
-    let timerText = formatTime(timeRemaining)
-    drawUltraSimpleText(context: context, text: timerText, atTop: true, videoSize: videoSize)
-    drawUltraSimpleText(context: context, text: "@\(username)", atTop: false, videoSize: videoSize)
-  }
-  
-  private func drawUltraSimpleText(context: CGContext, text: String, atTop: Bool, videoSize: CGSize) {
-      #if os(iOS)
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: UIFont.systemFont(ofSize: 18, weight: UIFont.Weight.medium),
-      .foregroundColor: UIColor.white
-    ]
-      #elseif os(macOS)
-    let attributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 18, weight: NSFont.Weight.medium),
-            .foregroundColor: NSColor.white
-                                 ]
-      #endif
-    let attributedString = NSAttributedString(string: text, attributes: attributes)
-    let textSize = attributedString.size()
-    
-    let y: CGFloat = atTop ? 10 : videoSize.height - textSize.height - 10
-    let x: CGFloat = (videoSize.width - textSize.width) / 2
-    
-    let rect = CGRect(x: x, y: y, width: textSize.width, height: textSize.height)
-    attributedString.draw(in: rect)
-  }
-  
-  // Simplified frame rendering for better performance
-  private func renderSimplifiedFrame(
-    frameNumber: Int,
-    totalFrames: Int,
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    waveformPoints: [WaveformPoint],
-    username: String,
-    accentColor: Color,
-    videoSize: CGSize
-  ) async throws -> CGImage {
-    
-    #if os(iOS)
-    let renderer = UIGraphicsImageRenderer(size: videoSize)
-    let image = renderer.image { context in
-      renderSimplifiedFrameContent(
-        context: context.cgContext,
-        currentTime: currentTime,
-        duration: duration,
-        waveformPoints: waveformPoints,
-        username: username,
-        accentColor: accentColor,
-        videoSize: videoSize
-      )
-    }
-    return image.cgImage!
-    #else
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-    let context = CGContext(
-      data: nil,
-      width: Int(videoSize.width),
-      height: Int(videoSize.height),
-      bitsPerComponent: 8,
-      bytesPerRow: 0,
-      space: colorSpace,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    )!
-    
-    renderSimplifiedFrameContent(
-      context: context,
-      currentTime: currentTime,
-      duration: duration,
-      waveformPoints: waveformPoints,
-      username: username,
-      accentColor: accentColor,
-      videoSize: videoSize
-    )
-    
-    return context.makeImage()!
-    #endif
-  }
-  
-  private func renderSimplifiedFrameContent(
-    context: CGContext,
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    waveformPoints: [WaveformPoint],
-    username: String,
-    accentColor: Color,
-    videoSize: CGSize
-  ) {
-    // Background
-    #if os(iOS)
-    context.setFillColor(UIColor(accentColor).cgColor)
-    #else
-    context.setFillColor(NSColor(accentColor).cgColor)
-    #endif
-    context.fill(CGRect(origin: .zero, size: videoSize))
-    
-    // Simple waveform (just bars, no complex scrolling)
-    drawSimpleWaveform(
-      context: context,
-      waveformPoints: waveformPoints,
-      currentTime: currentTime,
-      duration: duration,
-      videoSize: videoSize
-    )
-    
-    // Simple profile circle (just a placeholder circle)
-    drawSimpleProfileCircle(context: context, videoSize: videoSize)
-    
-    // Timer and username
-    let timeRemaining = duration - currentTime
-    let timerText = formatTime(timeRemaining)
-    drawSimpleText(context: context, text: timerText, position: .topLeft, size: 24, videoSize: videoSize)
-    drawSimpleText(context: context, text: "@\(username)", position: .topRight, size: 24, videoSize: videoSize)
-  }
-  
-  private func drawSimpleWaveform(
-    context: CGContext,
-    waveformPoints: [WaveformPoint],
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    videoSize: CGSize
-  ) {
-    guard !waveformPoints.isEmpty else { 
-      // Draw animated placeholder if no waveform data
-      drawAnimatedPlaceholderWaveform(context: context, currentTime: currentTime, videoSize: videoSize)
-      return 
-    }
-    
-    let waveformRect = CGRect(
-      x: 50,
-      y: videoSize.height * 0.35,
-      width: videoSize.width - 100,
-      height: videoSize.height * 0.3
-    )
-    
-    let centerY = waveformRect.midY
-    let maxHeight = waveformRect.height * 0.45
-    
-    // More bars for better visualization
-    let barCount = 80
-    let barWidth = waveformRect.width / CGFloat(barCount)
-    let progress = currentTime / duration
-    
-    for i in 0..<barCount {
-      let x = waveformRect.minX + CGFloat(i) * barWidth
-      let barProgress = Double(i) / Double(barCount)
-      let pointIndex = Int(barProgress * Double(waveformPoints.count - 1))
-      let safeIndex = min(pointIndex, waveformPoints.count - 1)
-      let amplitude = CGFloat(waveformPoints[safeIndex].amplitude)
-      
-      // Enhanced height with minimum visibility
-      let normalizedAmplitude = max(amplitude, 0.2) // Ensure bars are visible
-      let height = normalizedAmplitude * maxHeight + 25 // Minimum height
-      
-      // Simple white waveform as requested
-      let alpha: CGFloat = barProgress <= progress ? 1.0 : 0.5 // Played vs unplayed
-      
-      #if os(iOS)
-      context.setFillColor(UIColor.white.withAlphaComponent(alpha).cgColor)
-      #else
-      context.setFillColor(NSColor.white.withAlphaComponent(alpha).cgColor)
-      #endif
-      
-      // Draw simple white bar
-      let barRect = CGRect(
-        x: x + 1, 
-        y: centerY - height/2, 
-        width: max(3, barWidth - 2), 
-        height: height
-      )
-      
-      let roundedPath = CGPath(
-        roundedRect: barRect,
-        cornerWidth: 2,
-        cornerHeight: 2,
-        transform: nil
-      )
-      
-      context.addPath(roundedPath)
-      context.fillPath()
-    }
-  }
-  
-  private func drawSimpleProfileCircle(context: CGContext, videoSize: CGSize) {
-    let size: CGFloat = 100
-    let rect = CGRect(
-      x: (videoSize.width - size) / 2,
-      y: (videoSize.height - size) / 2,
-      width: size,
-      height: size
-    )
-    
-    // Simple gray circle
-    #if os(iOS)
-    context.setFillColor(UIColor.white.withAlphaComponent(0.2).cgColor)
-    context.setStrokeColor(UIColor.white.cgColor)
-    #else
-    context.setFillColor(NSColor.white.withAlphaComponent(0.2).cgColor)
-    context.setStrokeColor(NSColor.white.cgColor)
-    #endif
-    context.fillEllipse(in: rect)
-    context.setLineWidth(3)
-    context.strokeEllipse(in: rect)
-  }
-  
-  private func drawSimpleText(context: CGContext, text: String, position: TextPosition, size: CGFloat, videoSize: CGSize) {
-    #if os(iOS)
-      let font = UIFont.systemFont(ofSize: size, weight: UIFont.Weight.bold)
-    let textColor = UIColor.white
-    #else
-      let font = NSFont.systemFont(ofSize: size, weight: NSFont.Weight.bold)
-    let textColor = NSColor.white
-    #endif
-    
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: font,
-      .foregroundColor: textColor,
-      .strokeColor: textColor.withAlphaComponent(0.8),
-      .strokeWidth: -2.0 // Negative value for fill + stroke
-    ]
-    
-    let attributedString = NSAttributedString(string: text, attributes: attributes)
-    let textSize = attributedString.size()
-    
-    var rect: CGRect
-    let margin: CGFloat = 30
-    
-    switch position {
-    case .topLeft:
-      rect = CGRect(x: margin, y: margin, width: textSize.width, height: textSize.height)
-    case .topRight:
-      rect = CGRect(
-        x: videoSize.width - textSize.width - margin,
-        y: margin,
-        width: textSize.width,
-        height: textSize.height
-      )
-    case .bottomLeft:
-      rect = CGRect(
-        x: margin,
-        y: videoSize.height - textSize.height - margin,
-        width: textSize.width,
-        height: textSize.height
-      )
-    case .bottomRight:
-      rect = CGRect(
-        x: videoSize.width - textSize.width - margin,
-        y: videoSize.height - textSize.height - margin,
-        width: textSize.width,
-        height: textSize.height
-      )
-    }
-    
-    // Draw text with shadow for better visibility
-    context.saveGState()
-    #if os(iOS)
-    context.setShadow(offset: CGSize(width: 2, height: 2), blur: 4, color: UIColor.black.withAlphaComponent(0.6).cgColor)
-    #else
-    context.setShadow(offset: CGSize(width: 2, height: 2), blur: 4, color: NSColor.black.withAlphaComponent(0.6).cgColor)
-    #endif
-    attributedString.draw(in: rect)
-    context.restoreGState()
-  }
-  
-  private func renderFrame(
-    frameNumber: Int,
-    totalFrames: Int,
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    waveformData: WaveformData,
-    profileImage: Image?,
-    username: String,
-    accentColor: Color,
-    videoSize: CGSize
-  ) async throws -> CGImage {
-    
-    #if os(iOS)
-    let renderer = UIGraphicsImageRenderer(size: videoSize)
-    let image = renderer.image { context in
-      renderFrameContent(
-        context: context.cgContext,
-        currentTime: currentTime,
-        duration: duration,
-        waveformData: waveformData,
-        profileImage: profileImage,
-        username: username,
-        accentColor: accentColor,
-        videoSize: videoSize
-      )
-    }
-    return image.cgImage!
-    #else
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-    let context = CGContext(
-      data: nil,
-      width: Int(videoSize.width),
-      height: Int(videoSize.height),
-      bitsPerComponent: 8,
-      bytesPerRow: 0,
-      space: colorSpace,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    )!
-    
-    renderFrameContent(
-      context: context,
-      currentTime: currentTime,
-      duration: duration,
-      waveformData: waveformData,
-      profileImage: profileImage,
-      username: username,
-      accentColor: accentColor,
-      videoSize: videoSize
-    )
-    
-    return context.makeImage()!
-    #endif
-  }
-  
-  private func renderFrameContent(
-    context: CGContext,
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    waveformData: WaveformData,
-    profileImage: Image?,
-    username: String,
-    accentColor: Color,
-    videoSize: CGSize
-  ) {
-    // Background
-    #if os(iOS)
-    context.setFillColor(UIColor(accentColor).cgColor)
-    #else
-    context.setFillColor(NSColor(accentColor).cgColor)
-    #endif
-    context.fill(CGRect(origin: .zero, size: videoSize))
-    
-    // Waveform
-    drawWaveform(
-      context: context,
-      waveformData: waveformData,
-      currentTime: currentTime,
-      duration: duration,
-      videoSize: videoSize
-    )
-    
-    // Profile picture (circular)
-    if let profileImage = profileImage {
-      drawProfileImage(context: context, image: profileImage, videoSize: videoSize)
-    }
-    
-    // Timer (remaining time)
-    let timeRemaining = duration - currentTime
-    let timerText = formatTime(timeRemaining)
-    drawText(context: context, text: timerText, position: .topLeft, size: 40, videoSize: videoSize)
-    
-    // Username
-    drawText(context: context, text: "@\(username)", position: .topRight, size: 40, videoSize: videoSize)
-  }
-  
-  private func drawWaveform(
-    context: CGContext,
-    waveformData: WaveformData,
-    currentTime: TimeInterval,
-    duration: TimeInterval,
-    videoSize: CGSize
-  ) {
-    let waveformRect = CGRect(
-      x: 0,
-      y: videoSize.height * 0.3,
-      width: videoSize.width,
-      height: videoSize.height * 0.4
-    )
-    
-    let centerY = waveformRect.midY
-    let maxAmplitude = waveformRect.height * 0.4
-    
-    // Draw waveform with scrolling effect
-    #if os(iOS)
-    context.setStrokeColor(UIColor.white.withAlphaComponent(0.8).cgColor)
-    #else
-    context.setStrokeColor(NSColor.white.withAlphaComponent(0.8).cgColor)
-    #endif
-    context.setLineWidth(3)
-    
-    let pointsToShow = 100 // Number of waveform points visible at once
-    let progressRatio = currentTime / duration
-    let startIndex = max(0, Int(Double(waveformData.waveformPoints.count) * progressRatio) - pointsToShow/2)
-    let endIndex = min(waveformData.waveformPoints.count, startIndex + pointsToShow)
-    
-    if startIndex < endIndex {
-      let visiblePoints = Array(waveformData.waveformPoints[startIndex..<endIndex])
-      let xStep = waveformRect.width / CGFloat(pointsToShow)
-      
-      context.beginPath()
-      for (index, point) in visiblePoints.enumerated() {
-        let x = waveformRect.minX + CGFloat(index) * xStep
-        let amplitude = CGFloat(point.amplitude) * maxAmplitude
-        let y = centerY + amplitude * (index % 2 == 0 ? 1 : -1) // Alternating pattern
-        
-        if index == 0 {
-          context.move(to: CGPoint(x: x, y: centerY))
-        }
-        context.addLine(to: CGPoint(x: x, y: y))
-        context.addLine(to: CGPoint(x: x, y: centerY - amplitude * (index % 2 == 0 ? 1 : -1)))
+      context.drawText {
+        frame.draw(in: context, at: Double(index) / Double(fps))
       }
-      context.strokePath()
     }
+    return adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(index), timescale: fps))
   }
-  
-  private func drawProfileImage(context: CGContext, image: Image, videoSize: CGSize) {
-    // For now, draw a placeholder circle
-    // In a full implementation, we'd convert the SwiftUI Image to CGImage
-    let profileSize: CGFloat = 200
-    let profileRect = CGRect(
-      x: (videoSize.width - profileSize) / 2,
-      y: (videoSize.height - profileSize) / 2,
-      width: profileSize,
-      height: profileSize
-    )
-    
-    // Draw circular background
-    #if os(iOS)
-    context.setFillColor(UIColor.systemGray3.cgColor)
-    #else
-    context.setFillColor(NSColor.systemGray.cgColor)
-    #endif
-    context.fillEllipse(in: profileRect)
-    
-    // Add border
-    #if os(iOS)
-    context.setStrokeColor(UIColor.white.cgColor)
-    #else
-    context.setStrokeColor(NSColor.white.cgColor)
-    #endif
-    context.setLineWidth(4)
-    context.strokeEllipse(in: profileRect)
-  }
-  
-  private func drawText(context: CGContext, text: String, position: TextPosition, size: CGFloat, videoSize: CGSize) {
-    #if os(iOS)
-    let font = UIFont.systemFont(ofSize: size, weight: UIFont.Weight.medium)
-    #else
-    let font = NSFont.systemFont(ofSize: size, weight: NSFont.Weight.medium)
-    #endif
-    #if os(iOS)
-    let textColor = UIColor.white.withAlphaComponent(0.9)
-    #else
-    let textColor = NSColor.white.withAlphaComponent(0.9)
-    #endif
-    
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: font,
-      .foregroundColor: textColor
-    ]
-    
-    let attributedString = NSAttributedString(string: text, attributes: attributes)
-    let textSize = attributedString.size()
-    
-    var textRect: CGRect
-    let margin: CGFloat = 40
-    
-    switch position {
-    case .topLeft:
-      textRect = CGRect(x: margin, y: margin, width: textSize.width, height: textSize.height)
-    case .topRight:
-      textRect = CGRect(
-        x: videoSize.width - textSize.width - margin,
-        y: margin,
-        width: textSize.width,
-        height: textSize.height
-      )
-    case .bottomLeft:
-      textRect = CGRect(
-        x: margin,
-        y: videoSize.height - textSize.height - margin,
-        width: textSize.width,
-        height: textSize.height
-      )
-    case .bottomRight:
-      textRect = CGRect(
-        x: videoSize.width - textSize.width - margin,
-        y: videoSize.height - textSize.height - margin,
-        width: textSize.width,
-        height: textSize.height
-      )
-    }
-    
-    // Draw text shadow
-    context.saveGState()
-    #if os(iOS)
-    context.setShadow(offset: CGSize(width: 2, height: 2), blur: 4, color: UIColor.black.withAlphaComponent(0.5).cgColor)
-    #else
-    context.setShadow(offset: CGSize(width: 2, height: 2), blur: 4, color: NSColor.black.withAlphaComponent(0.5).cgColor)
-    #endif
-    attributedString.draw(in: textRect)
-    context.restoreGState()
-  }
-  
+
   // MARK: - Audio Track Addition
   
   private func addAudioTrack(audioInput: AVAssetWriterInput, audioURL: URL, duration: TimeInterval) async throws {
@@ -1803,11 +608,7 @@ final class AudioVisualizerService {
     // The composer copies the finished video into its draft storage, so this render is
     // only an intermediate file: keep it out of Documents (and device backups).
     FileManager.default.temporaryDirectory
-      .appendingPathComponent("audio_visualizer_\(Date().timeIntervalSince1970).mp4")
-  }
-  
-  private func formatTime(_ timeInterval: TimeInterval) -> String {
-    Duration.seconds(Int(max(0, timeInterval))).formatted(.time(pattern: .minuteSecond))
+      .appendingPathComponent("audio_visualizer_\(UUID().uuidString).mp4")
   }
   
   private func createPixelBuffer(from cgImage: CGImage, adaptor: AVAssetWriterInputPixelBufferAdaptor) -> CVPixelBuffer? {
