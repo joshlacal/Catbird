@@ -777,7 +777,6 @@
       "function.method.instance:updateWithExistingFacets(_:):unused": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/ComposerAttachmentScrollPolicy.swift": {
-      "var.instance:hasAttachments:unused": 1,
       "var.instance:horizontalImageID:assignOnlyProperty": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Actions.swift": {
@@ -2182,5 +2181,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 1471
+  "totalUnused": 1470
 }
