@@ -477,7 +477,7 @@ jobs:
   nightly-merge-and-report:
     name: Merge Nightly Results & Coverage
     needs: [build-nightly, nightly-unit-and-mls-tests, nightly-ui-tests]
-    if: always()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
