@@ -2527,10 +2527,12 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
 
   @discardableResult
   func unsendMessage(messageID: String) async -> Bool {
-    guard hasResolvedConsent, !isPendingRequest, directRequestCapabilities?.canSend != false else {
+    guard hasResolvedConsent, !isPendingRequest, directRequestCapabilities?.canSend != false,
+      let target = message(for: messageID), target.canUnsend
+    else {
+      actionStatus = ChatActionStatus(message: ChatFailureMessage.genericText(for: .unsendMessage), tone: .failure)
       return false
     }
-    guard let target = message(for: messageID), target.canUnsend else { return false }
     let resolvedMessageID = target.id
 
     do {

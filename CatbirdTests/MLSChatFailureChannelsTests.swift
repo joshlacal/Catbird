@@ -213,6 +213,28 @@ struct MLSChatActionFailureChannelsTests {
     #expect(dataSource.actionStatus == nil)
   }
 
+  @Test func rejectedUnsendPublishesFailureWithoutDispatchingOrErasing() async throws {
+    var dispatches = 0
+    let dataSource = MLSConversationDataSource(
+      conversationId: "convo-1",
+      currentUserDID: "did:plc:tester",
+      appState: nil,
+      actionPerformer: MLSMessageActionPerformer(edit: { _, _, _ in }, unsend: { _, _ in dispatches += 1 })
+    )
+    dataSource.ingestConfirmedMessageForTesting(makeOwnMessage())
+    for (resolved, pending, target) in [(false, false, "msg-1"), (true, true, "msg-1"), (true, false, "missing")] {
+      dataSource.setActionConsentForTesting(resolved: resolved, pending: pending)
+      let succeeded = await dataSource.unsendMessage(messageID: target)
+      #expect(!succeeded)
+      let status = try #require(dataSource.actionStatus)
+      #expect(status.tone == .failure)
+      #expect(status.message == ChatFailureMessage.genericText(for: .unsendMessage))
+      dataSource.dismissActionStatus()
+    }
+    #expect(dispatches == 0)
+    #expect(dataSource.message(for: "msg-1") != nil)
+  }
+
   @Test func unsendAndDeleteForMePublishSanitizedActionStatus() async throws {
     let rawError = MlsError.InvalidState(message: "rust_unsend_internal_panic")
     var shouldFailUnsend = true

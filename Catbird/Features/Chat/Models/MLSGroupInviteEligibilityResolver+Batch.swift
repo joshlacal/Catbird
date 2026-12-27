@@ -81,28 +81,6 @@ extension MLSGroupInviteEligibilityResolver {
     }
   }
 
-  static func fetchRelationships(
-    dids: [String],
-    viewerDID: String,
-    client: ATProtoClient?
-  ) async -> [String: MLSContactRelationshipSnapshot] {
-    await fetchRelationshipsWithStatus(dids: dids, viewerDID: viewerDID, client: client).relationships
-  }
-
-  static func fetchRelationships(
-    dids: [String],
-    viewerDID: String,
-    maxConcurrentBatches: Int = maxConcurrentRelationshipBatches,
-    fetchChunk: @escaping RelationshipChunkFetcher
-  ) async -> [String: MLSContactRelationshipSnapshot] {
-    await fetchRelationshipsWithStatus(
-      dids: dids,
-      viewerDID: viewerDID,
-      maxConcurrentBatches: maxConcurrentBatches,
-      fetchChunk: fetchChunk
-    ).relationships
-  }
-
   static func fetchRelationshipsWithStatus(
     dids: [String],
     viewerDID: String,

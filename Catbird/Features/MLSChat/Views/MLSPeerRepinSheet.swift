@@ -1,23 +1,6 @@
 import CatbirdMLSCore
-import CoreGraphics
 import Foundation
 import SwiftUI
-
-private enum MLSVerificationMode: String, CaseIterable, Identifiable {
-  case compareNumbers
-  case showQR
-
-  var id: String { rawValue }
-
-  var title: String {
-    switch self {
-    case .compareNumbers:
-      return String(localized: "Compare Numbers", comment: "Segmented tab to verify safety key digits")
-    case .showQR:
-      return String(localized: "Show QR", comment: "Segmented tab to verify safety key via QR fingerprint")
-    }
-  }
-}
 
 @MainActor
 struct MLSPeerRepinSheet: View {
@@ -31,12 +14,10 @@ struct MLSPeerRepinSheet: View {
   @Environment(\.dismiss) private var dismiss
 
   @State private var proposal: PeerRepinProposalInfo?
-  @State var cachedQRImage: CGImage?
   @State private var reviewingCoordinatorID: ObjectIdentifier?
   @State private var isLoading = true
   @State private var isConfirming = false
   @State private var errorMessage: String?
-  @State private var verificationMode: MLSVerificationMode = .compareNumbers
   @State var comparedBlockIndices: Set<Int> = []
   @State var showPreviousNumber = false
 
@@ -157,25 +138,7 @@ struct MLSPeerRepinSheet: View {
 
   @ViewBuilder
   private func proposalDetails(_ proposal: PeerRepinProposalInfo) -> some View {
-    Picker(
-      String(localized: "Verification Method", comment: "Accessibility label for Compare Numbers / Show QR toggle"),
-      selection: $verificationMode
-    ) {
-      ForEach(MLSVerificationMode.allCases) { mode in
-        Text(mode.title).tag(mode)
-      }
-    }
-    .pickerStyle(.segmented)
-    .labelsHidden()
-    .accessibilityIdentifier("mls-peer-repin-mode-picker")
-    .onChange(of: verificationMode) { _, _ in showPreviousNumber = false }
-
-    switch verificationMode {
-    case .compareNumbers:
-      compareNumbersCard(proposal)
-    case .showQR:
-      qrFingerprintCard(proposal)
-    }
+    compareNumbersCard(proposal)
 
     if proposal.holdRemainingMs > 0 {
       TimelineView(.periodic(from: .now, by: 30)) { timeline in
@@ -233,7 +196,6 @@ struct MLSPeerRepinSheet: View {
     }
     isLoading = true
     errorMessage = nil
-    cachedQRImage = nil
     comparedBlockIndices = []
     showPreviousNumber = false
     defer { isLoading = false }
@@ -246,12 +208,6 @@ struct MLSPeerRepinSheet: View {
       }
       reviewingCoordinatorID = ObjectIdentifier(coordinator)
       proposal = loaded
-      let payload = MLSPeerRepinFormatting.qrFingerprintPayload(
-        peerDID: target.peerDID,
-        offeredSeq: loaded.offeredSeq,
-        offeredHeadHex: loaded.offeredHeadHex
-      )
-      cachedQRImage = MLSPeerRepinFormatting.generateQRCode(from: payload)
     } catch {
       errorMessage =
         UserFacingError.message(

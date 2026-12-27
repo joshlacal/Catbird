@@ -1,6 +1,4 @@
 import CatbirdMLSCore
-import CoreImage
-import CoreImage.CIFilterBuiltins
 import Foundation
 import SwiftUI
 
@@ -9,8 +7,6 @@ import SwiftUI
 enum MLSPeerRepinFormatting {
   /// Standard 72-hour chain-reset hold duration in milliseconds.
   static let holdDurationMs: Int64 = 72 * 3_600 * 1_000
-
-  private static let qrContext = CIContext()
 
   /// Parses a 64-character hexadecimal SHA-256 head into 32 raw bytes.
   static func decodeHeadHex(_ hex: String) -> Data? {
@@ -89,6 +85,7 @@ enum MLSPeerRepinFormatting {
     for proposal: PeerRepinProposalInfo, peerDID: String, showingPrevious: Bool, now: Date = Date()
   ) -> Data? {
     guard !showingPrevious, !peerDID.isEmpty, proposal.did == peerDID,
+      !safetyNumberBlocks(from: proposal.safetyNumber).isEmpty,
       liveHoldRemainingMs(for: proposal, now: now) == 0
     else { return nil }
     return decodeHeadHex(proposal.offeredHeadHex)
@@ -161,30 +158,6 @@ enum MLSPeerRepinFormatting {
       localized: "Unlocks \(fullText)",
       comment: "Unlock timestamp when the 72-hour safety key hold ends on a future date"
     )
-  }
-
-  /// Encodes the offered peer safety key head into a structured QR fingerprint payload.
-  static func qrFingerprintPayload(peerDID: String, offeredSeq: UInt64, offeredHeadHex: String) -> String {
-    let trimmedHead = offeredHeadHex.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    var components = URLComponents()
-    components.scheme = "catbird-mls-key"
-    components.host = "v1"
-    components.queryItems = [
-      URLQueryItem(name: "did", value: peerDID),
-      URLQueryItem(name: "seq", value: String(offeredSeq)),
-      URLQueryItem(name: "head", value: trimmedHead)
-    ]
-    return components.string ?? "catbird-mls-key://v1?did=\(peerDID)&seq=\(offeredSeq)&head=\(trimmedHead)"
-  }
-
-  /// Generates a crisp QR code image from the given safety key fingerprint payload.
-  static func generateQRCode(from payload: String) -> CGImage? {
-    let filter = CIFilter.qrCodeGenerator()
-    filter.message = Data(payload.utf8)
-    filter.correctionLevel = "M"
-    guard let output = filter.outputImage else { return nil }
-    let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
-    return qrContext.createCGImage(scaled, from: scaled.extent)
   }
 }
 
