@@ -24,6 +24,8 @@ struct TileWebView: View {
   var bridge: TileProtocolBridge?
   var onLinkRequest: ((TilePendingLinkRequest) -> Void)?
   var onSizeChange: ((TileSize) -> Void)?
+  /// The tile reached for something Lockdown Mode removes.
+  var onRestrictedFeature: (() -> Void)?
   var onTitleChange: ((String) -> Void)?
   var onLoadStateChange: ((TileWebViewLoadState) -> Void)?
   var onBridgeReady: ((TileProtocolBridge) -> Void)?
@@ -136,11 +138,13 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
     self.onBridgeReady = config.onBridgeReady; self.onWebViewCreated = config.onWebViewCreated
     super.init()
     self.bridge.onLinkRequest = config.onLinkRequest; self.bridge.onSizeChange = config.onSizeChange
+    self.bridge.onRestrictedFeature = config.onRestrictedFeature
   }
 
   func makeConfiguration() -> WKWebViewConfiguration {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
+    configuration.applyTileIsolation()
     configuration.defaultWebpagePreferences.allowsContentJavaScript = true
     configuration.suppressesIncrementalRendering = false
     let scriptSource = TileRuntimeScripts.documentStartHardeningScript(
@@ -187,6 +191,7 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
   func update(from config: TileWebView) {
     onTitleChange = config.onTitleChange; onLoadStateChange = config.onLoadStateChange
     onBridgeReady = config.onBridgeReady; onWebViewCreated = config.onWebViewCreated
+    bridge.onRestrictedFeature = config.onRestrictedFeature
     bridge.onLinkRequest = config.onLinkRequest; bridge.onSizeChange = config.onSizeChange
     if config.limits != lastLimits { lastLimits = config.limits; bridge.updateHostLimits(config.limits) }
   }

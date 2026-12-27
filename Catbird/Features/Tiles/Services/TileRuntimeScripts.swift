@@ -89,6 +89,7 @@ enum TileRuntimeScripts {
         var BRIDGE_SYM = Symbol.for(BRIDGE_TOKEN);
         if (globalThis[BRIDGE_SYM]) { return; }
         \(hardeningPrimitivesAndLockdownJS)
+        \(restrictedFeatureReportJS)
         \(hardeningActivationAndClicksJS)
         \(hardeningFitAndBridgeBusJS)
         if ((\(fitW) || \(fitH)) && window === window.top) { startFitContent({ width: \(fitW), height: \(fitH) }); }

@@ -348,6 +348,8 @@ private actor FollowRecordCreatedAtCacheActor {
   @ObservationIgnored private let pageLoader: PageLoader?
   @ObservationIgnored private let spamLabelFetcher: SpamLabelFetcher?
   @ObservationIgnored private let seenUpdater: SeenUpdater?
+  /// The list stays mounted under the lock screen, where nobody sees it.
+  @ObservationIgnored var isCoveredByAppLock: () -> Bool = { AppStateManager.shared.appLock.isLocked }
   private let logger = Logger(subsystem: "blue.catbird", category: "NotificationsViewModel")
 
   enum NotificationFilter: String, CaseIterable {
@@ -502,7 +504,9 @@ private actor FollowRecordCreatedAtCacheActor {
 
   /// Marks notifications as seen
   func markNotificationsAsSeen(force: Bool = false) async throws {
-    guard !Task.isCancelled, useClassicNotifications || (hasLoadedOnce && error == nil) else { return }
+    guard !Task.isCancelled, useClassicNotifications || (hasLoadedOnce && error == nil),
+      !isCoveredByAppLock()
+    else { return }
     guard seenUpdater != nil || client != nil else {
       logger.error("Client is nil in markNotificationsAsSeen")
       return

@@ -7,16 +7,6 @@ import UIKit
 import AppKit
 #endif
 
-// MARK: - TileProtocolCapabilities
-
-/// Declares which optional DASL Web Tiles host protocols are exposed in this context.
-struct TileProtocolCapabilities: Equatable, Sendable {
-  var supportsData: Bool = false
-
-  /// Standalone feed, thread, quote, and chat embed mode (`tp-data` returns HTTP 404).
-  static let standalone = TileProtocolCapabilities(supportsData: false)
-}
-
 // MARK: - TilePendingLinkRequest
 
 /// Pending `tp-link` confirmation request presented natively outside the WebView.
@@ -105,12 +95,15 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
 
   var onLinkRequest: ((TilePendingLinkRequest) -> Void)?
   var onSizeChange: ((TileSize) -> Void)?
+  var onRestrictedFeature: (() -> Void)?
 
   private weak var webView: WKWebView?
   private let evaluateJS: ((String) -> Void)?
   private let linkTimeoutDuration: Duration
   private var linkTimeoutTask: Task<Void, Never>?
   private var linkActivationGate: TileLinkActivationGate
+  /// VoiceOver and Switch Control activate links without a touch the host can observe.
+  private let activatesWithoutTouch: () -> Bool
 
   init(
     expectedScheme: String,
@@ -122,6 +115,7 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
     sizeCoalesceDuration: Duration = .milliseconds(150),
     linkTimeoutDuration: Duration = TileProtocolBridge.defaultLinkTimeout,
     linkActivationGate: TileLinkActivationGate = TileLinkActivationGate(),
+    activatesWithoutTouch: @escaping () -> Bool = TileProtocolBridge.isAssistiveActivationRunning,
     evaluateJS: ((String) -> Void)? = nil
   ) {
     self.expectedScheme = expectedScheme
@@ -129,6 +123,7 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
     self.bridgeToken = bridgeToken
     self.linkTimeoutDuration = linkTimeoutDuration
     self.linkActivationGate = linkActivationGate
+    self.activatesWithoutTouch = activatesWithoutTouch
     self.evaluateJS = evaluateJS
     self.sizeNegotiator = TileSizeNegotiator(
       sizing: sizing,
@@ -160,6 +155,10 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
     linkActivationGate.reset()
     sizeNegotiator.cancel()
     webView = nil
+  }
+
+  private func consumeLinkActivation() -> Bool {
+    linkActivationGate.consumeGestureIfAllowed(requiringGesture: !activatesWithoutTouch())
   }
 
   /// Records a genuine native touch, pointer, or keyboard interaction on the host WebView.
@@ -201,7 +200,7 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
   /// Fallback entry point for main-frame `.linkActivated` navigations not intercepted in JS.
   func submitNavigationLinkRequest(_ url: URL) {
     guard TileExternalLinkOpener.isAllowedExternalURL(url) else { return }
-    guard pendingLinkRequest == nil, linkActivationGate.consumeGestureIfAllowed() else { return }
+    guard pendingLinkRequest == nil, consumeLinkActivation() else { return }
     enqueuePendingLink(url: url, requestID: nil)
   }
 
@@ -254,6 +253,8 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
       handleLinkMessage(kind: kind, dict: dict)
     case "size":
       handleSizeMessage(kind: kind, dict: dict)
+    case "restricted":
+      onRestrictedFeature?()
     default:
       break
     }
@@ -269,7 +270,7 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
       let rawURL = dict["url"] as? String,
       let validatedURL = parseAllowedExternalURL(rawURL),
       pendingLinkRequest == nil,
-      linkActivationGate.consumeGestureIfAllowed()
+      consumeLinkActivation()
     else {
       if let requestID { deliverLinkDecision(id: requestID, opened: false) }
       return

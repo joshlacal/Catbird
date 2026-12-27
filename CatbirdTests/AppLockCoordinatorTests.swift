@@ -264,7 +264,7 @@ final class AppLockCoordinatorTests {
     #expect(!lock.isLocked)
 
     lock.appDidBecomeInactive()
-    clock.advance(AppLockCoordinator.relockInterval + 1)
+    clock.advance(lock.timeout.interval + 1)
     lock.appWillBecomeActive()
     #expect(lock.isLocked)
   }
@@ -277,7 +277,7 @@ final class AppLockCoordinatorTests {
     await lock.unlock()
 
     lock.appDidBecomeInactive()
-    clock.advance(AppLockCoordinator.relockInterval - 1)
+    clock.advance(lock.timeout.interval - 1)
     lock.appWillBecomeActive()
     #expect(!lock.isLocked)
   }
@@ -303,7 +303,7 @@ final class AppLockCoordinatorTests {
     await lock.unlock()
 
     lock.appDidBecomeInactive()
-    clock.advance(AppLockCoordinator.relockInterval)
+    clock.advance(lock.timeout.interval)
     lock.appDidBecomeInactive()
     clock.advance(2)
     lock.appWillBecomeActive()
@@ -315,7 +315,7 @@ final class AppLockCoordinatorTests {
     let clock = AppLockTestClock()
     let (lock, _) = makeCoordinator(enabled: false, authenticator: FakeAppLockAuthenticator(), clock: clock)
     lock.appDidBecomeInactive()
-    clock.advance(AppLockCoordinator.relockInterval * 10)
+    clock.advance(AppLockTimeout.defaultTimeout.interval * 10)
     lock.appWillBecomeActive()
     #expect(!lock.isLocked)
   }
@@ -342,7 +342,7 @@ extension AppLockCoordinatorTests {
     #expect(auth.promptCount == 1, "Privacy shield must never prompt biometrics")
 
     lock.appDidBecomeInactive()
-    clock.advance(AppLockCoordinator.relockInterval - 10)
+    clock.advance(lock.timeout.interval - 10)
     lock.appWillBecomeActive()
     lock.appDidBecomeActive()
     #expect(!lock.isPrivacyShieldActive)
@@ -359,7 +359,7 @@ extension AppLockCoordinatorTests {
 
     lock.appWillResignActive()
     lock.appDidBecomeInactive()
-    clock.advance(AppLockCoordinator.relockInterval + 5)
+    clock.advance(lock.timeout.interval + 5)
     lock.appWillBecomeActive()
     lock.appDidBecomeActive()
 
@@ -557,4 +557,288 @@ extension AppLockCoordinatorTests {
       #expect(!hostWindow.accessibilityElementsHidden)
     }
   #endif
+}
+
+extension AppLockCoordinatorTests {
+  // MARK: - Configurable Timeout & Manual Lock
+
+  @Test("Timeout defaults to 5 minutes and persists in Keychain across restarts")
+  func timeoutDefaultsAndPersistsInKeychain() async {
+    let keychain = FakeAppLockKeychain()
+    let (store, _, _) = makeStore(enabled: true, keychain: keychain)
+
+    let owner = FakeAppLockAuthenticator(outcomes: [.success])
+    let first = AppLockCoordinator(preferenceStore: store, authenticator: owner)
+    #expect(first.timeout == .fiveMinutes)
+
+    #expect(await first.setTimeout(.fifteenMinutes))
+    #expect(owner.promptCount == 1, "A longer timeout needs the owner")
+    #expect(first.timeout == .fifteenMinutes)
+    #expect(store.timeout() == .fifteenMinutes)
+    #expect(keychain.lastAccessibility == (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String))
+
+    let restarted = AppLockCoordinator(preferenceStore: store, authenticator: FakeAppLockAuthenticator())
+    #expect(restarted.timeout == .fifteenMinutes)
+  }
+
+  @Test("Corrupted or unreadable timeout Keychain item fails closed to immediately")
+  func timeoutKeychainErrorFailsClosed() throws {
+    let keychain = FakeAppLockKeychain()
+    try keychain.write(
+      service: AppLockPreferenceStore.keychainService,
+      account: AppLockPreferenceStore.timeoutKeychainAccount,
+      accessGroup: "test.blue.catbird.shared",
+      data: Data("corrupted".utf8),
+      accessibility: AppLockPreferenceStore.accessibility
+    )
+    let (store, _, _) = makeStore(enabled: true, keychain: keychain)
+    #expect(store.timeout() == .immediately)
+
+    keychain.readError = AppLockKeychainError.unexpectedStatus(errSecInteractionNotAllowed)
+    #expect(store.timeout() == .immediately)
+  }
+
+  @Test("Immediate timeout locks synchronously on return even after zero elapsed time")
+  func immediateTimeoutRelocksImmediately() async {
+    let clock = AppLockTestClock()
+    let auth = FakeAppLockAuthenticator(outcomes: [.success])
+    let (lock, _) = makeCoordinator(enabled: true, authenticator: auth, clock: clock)
+    #expect(await lock.unlock())
+    #expect(await lock.setTimeout(.immediately))
+
+    lock.appDidBecomeInactive()
+    lock.appWillBecomeActive()
+    #expect(lock.isLocked)
+    #expect(lock.shouldAutoPromptUnlock)
+  }
+
+  @Test("Custom timeout respects selected interval before locking")
+  func customTimeoutRespectsSelectedInterval() async {
+    let clock = AppLockTestClock()
+    let auth = FakeAppLockAuthenticator(outcomes: [.success])
+    let (lock, _) = makeCoordinator(enabled: true, authenticator: auth, clock: clock)
+    #expect(await lock.unlock())
+    #expect(await lock.setTimeout(.oneMinute))
+
+    lock.appDidBecomeInactive()
+    clock.advance(59)
+    lock.appWillBecomeActive()
+    #expect(!lock.isLocked)
+
+    lock.appDidBecomeInactive()
+    clock.advance(61)
+    lock.appWillBecomeActive()
+    #expect(lock.isLocked)
+  }
+
+  @Test("lockNow immediately locks when enabled, clears inactiveSince, and suppresses auto-prompt")
+  func lockNowLocksWhenEnabled() async {
+    let clock = AppLockTestClock()
+    let auth = FakeAppLockAuthenticator(outcomes: [.success])
+    let (lock, _) = makeCoordinator(enabled: true, authenticator: auth, clock: clock)
+    #expect(await lock.unlock())
+    #expect(!lock.isLocked)
+
+    lock.appDidBecomeInactive()
+    lock.lockNow()
+    #expect(lock.isLocked)
+    #expect(!lock.isPrivacyShieldActive)
+    #expect(!lock.shouldAutoPromptUnlock)
+    #expect(lock.lastFailure == nil)
+  }
+
+  @Test("lockNow is a no-op when App Lock is disabled")
+  func lockNowIgnoredWhenDisabled() {
+    let (lock, _) = makeCoordinator(enabled: false, authenticator: FakeAppLockAuthenticator())
+    lock.lockNow()
+    #expect(!lock.isLocked)
+  }
+
+  @Test("Starting a new unlock attempt clears lastFailure before authentication finishes")
+  func unlockClearsPreviousFailureWhenRetrying() async {
+    let auth = FakeAppLockAuthenticator(outcomes: [.failed])
+    let (lock, _) = makeCoordinator(enabled: true, authenticator: auth)
+    #expect(await lock.unlock() == false)
+    #expect(lock.lastFailure == .failed)
+
+    auth.holdsPrompt = true
+    let retryTask = Task { await lock.unlock() }
+    while auth.promptCount < 2 { await Task.yield() }
+    #expect(lock.lastFailure == nil)
+
+    auth.finishHeldPrompts(with: .success)
+    #expect(await retryTask.value)
+    #expect(lock.lastFailure == nil)
+    #expect(!lock.isLocked)
+  }
+
+  @Test("AppLockOverlay maps failure outcomes to concise inline messages")
+  func overlayFailureMessages() {
+    #expect(AppLockOverlay.failureMessage(for: .cancelled) != nil)
+    #expect(AppLockOverlay.failureMessage(for: .failed) != nil)
+    #expect(AppLockOverlay.failureMessage(for: .notConfigured) != nil)
+    #expect(AppLockOverlay.failureMessage(for: .success) == nil)
+    #expect(AppLockOverlay.failureMessage(for: nil) == nil)
+  }
+}
+
+extension AppLockCoordinatorTests {
+  // MARK: - Weakening the lock & time away
+
+  private func makeUnlocked(
+    authenticator: FakeAppLockAuthenticator,
+    clock: AppLockTestClock = AppLockTestClock(),
+    isAppActive: @escaping @MainActor () -> Bool = { true },
+    isAppAway: @escaping @MainActor () -> Bool = { false },
+    authPromptDeactivatesApp: Bool = false,
+    sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { _ in
+      try await Task.sleep(for: .seconds(3600))
+    }
+  ) async -> AppLockCoordinator {
+    let (store, _, _) = makeStore(enabled: true)
+    let lock = AppLockCoordinator(
+      preferenceStore: store,
+      authenticator: authenticator,
+      now: { clock.current },
+      sleep: sleep,
+      isAppActive: isAppActive,
+      isAppAway: isAppAway,
+      authPromptDeactivatesApp: authPromptDeactivatesApp
+    )
+    authenticator.outcomes.insert(.success, at: 0)
+    await lock.unlock()
+    return lock
+  }
+
+  @Test("A longer timeout is refused without the owner; a shorter one needs no prompt")
+  func lengtheningTimeoutNeedsOwner() async {
+    let auth = FakeAppLockAuthenticator(outcomes: [.cancelled])
+    let lock = await makeUnlocked(authenticator: auth)
+
+    #expect(await lock.setTimeout(.oneHour) == false)
+    #expect(lock.timeout == .fiveMinutes)
+    #expect(lock.lastFailure == .cancelled)
+    #expect(auth.promptCount == 2)
+
+    #expect(await lock.setTimeout(.immediately))
+    #expect(lock.timeout == .immediately)
+    #expect(auth.promptCount == 2)
+  }
+
+  @Test("A new lock drops the earlier failure so the lock screen prompts again")
+  func relockClearsLastFailure() async {
+    let clock = AppLockTestClock()
+    let auth = FakeAppLockAuthenticator(outcomes: [.cancelled])
+    let lock = await makeUnlocked(authenticator: auth, clock: clock)
+    #expect(await lock.setEnabled(false) == false)
+    #expect(lock.lastFailure == .cancelled)
+
+    lock.appDidBecomeInactive()
+    clock.advance(lock.timeout.interval + 1)
+    lock.appWillBecomeActive()
+
+    #expect(lock.isLocked)
+    #expect(lock.lastFailure == nil)
+    #expect(lock.shouldAutoPromptUnlock)
+  }
+
+  @Test("A backgrounded app past its timeout is locked for shortcuts before it returns")
+  func timedOutInBackgroundIsLocked() async {
+    let clock = AppLockTestClock()
+    let lock = await makeUnlocked(authenticator: FakeAppLockAuthenticator(), clock: clock)
+
+    lock.appDidBecomeInactive()
+    clock.advance(lock.timeout.interval - 1)
+    #expect(lock.isUnlockedNow())
+    clock.advance(2)
+    #expect(!lock.isUnlockedNow())
+    #expect(lock.isLocked)
+  }
+
+  @Test("An unlock made while the app is away starts a new time away")
+  func unlockWhileAwayStillTimesOut() async {
+    let clock = AppLockTestClock()
+    let auth = FakeAppLockAuthenticator(outcomes: [.success])
+    var away = false
+    let lock = await makeUnlocked(authenticator: auth, clock: clock, isAppAway: { away })
+
+    away = true
+    lock.appDidBecomeInactive()
+    clock.advance(lock.timeout.interval + 1)
+    #expect(!lock.isUnlockedNow())
+    #expect(await lock.unlock())
+    #expect(lock.isUnlockedNow())
+
+    clock.advance(lock.timeout.interval + 1)
+    #expect(!lock.isUnlockedNow())
+  }
+
+  @Test("The system prompt resigning the app does not relock it")
+  func authPromptDoesNotRelock() async {
+    let auth = FakeAppLockAuthenticator()
+    var active = true
+    let lock = await makeUnlocked(
+      authenticator: auth, isAppActive: { active }, authPromptDeactivatesApp: true)
+    #expect(await lock.setTimeout(.immediately))
+
+    auth.holdsPrompt = true
+    let change = Task { await lock.setTimeout(.oneHour) }
+    while auth.promptCount < 2 { await Task.yield() }
+    active = false
+    lock.appDidBecomeInactive()
+    #expect(!lock.isLocked)
+    #expect(lock.isUnlockedNow())
+    auth.finishHeldPrompts(with: .success)
+    #expect(await change.value)
+
+    active = true
+    lock.appWillBecomeActive()
+    #expect(!lock.isLocked)
+  }
+
+  @Test("Leaving during a prompt and not coming back still counts as time away")
+  func leavingDuringPromptCountsAsAway() async {
+    let auth = FakeAppLockAuthenticator()
+    var active = true
+    let lock = await makeUnlocked(
+      authenticator: auth, isAppActive: { active }, authPromptDeactivatesApp: true,
+      sleep: { duration in
+        // The grace period passes at once; any later inactivity timer never fires.
+        if duration > AppLockCoordinator.promptReturnGrace {
+          try await Task.sleep(for: .seconds(3600))
+        }
+      })
+    #expect(await lock.setTimeout(.immediately))
+
+    auth.holdsPrompt = true
+    let change = Task { await lock.setTimeout(.oneHour) }
+    while auth.promptCount < 2 { await Task.yield() }
+    active = false
+    lock.appDidBecomeInactive()
+    auth.finishHeldPrompts(with: .cancelled)
+    #expect(await change.value == false)
+    for _ in 0..<50 { await Task.yield() }
+
+    #expect(!lock.isUnlockedNow())
+  }
+}
+
+extension AppLockCoordinatorTests {
+  @Test("A foreground message banner stays generic while the app is locked")
+  func foregroundMessageStaysHiddenWhileLocked() async {
+    let clock = AppLockTestClock()
+    let auth = FakeAppLockAuthenticator(outcomes: [.success])
+    let (lock, _) = makeCoordinator(enabled: true, authenticator: auth, clock: clock)
+    #expect(NotificationManager.hidesMessageContent(appLock: lock))
+
+    #expect(await lock.unlock())
+    #expect(!NotificationManager.hidesMessageContent(appLock: lock))
+
+    lock.appDidBecomeInactive()
+    clock.advance(lock.timeout.interval + 1)
+    #expect(NotificationManager.hidesMessageContent(appLock: lock))
+
+    let (off, _) = makeCoordinator(enabled: false, authenticator: FakeAppLockAuthenticator())
+    #expect(!NotificationManager.hidesMessageContent(appLock: off))
+  }
 }

@@ -184,7 +184,7 @@ struct MacOSNavigationAndCommandsTests {
     }
   }
 
-  @Test("MacOSSettingsPane search omits iOS-only App Icon and respects biometric availability")
+    @Test("MacOSSettingsPane search omits iOS-only App Icon and keeps App Lock without biometrics")
   func macOSSettingsSearchFiltering() {
     let iconResults = MacOSSettingsPane.filteredSearchResults(for: "App Icon", supportsBiometrics: true)
     #expect(iconResults.allSatisfy { $0.target.screen != .appIcon })
@@ -193,7 +193,7 @@ struct MacOSNavigationAndCommandsTests {
       for: "Require App Unlock",
       supportsBiometrics: false
     )
-    #expect(lockWithoutBiometrics.allSatisfy { $0.target.control?.rawValue != "account.appLock" })
+      #expect(lockWithoutBiometrics.contains { $0.target.control?.rawValue == "account.appLock" })
 
     let lockWithBiometrics = MacOSSettingsPane.filteredSearchResults(
       for: "Require App Unlock",

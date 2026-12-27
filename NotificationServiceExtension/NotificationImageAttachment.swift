@@ -16,6 +16,7 @@
 //  Compiled into the notification extension and the tests.
 //
 
+import CatbirdNetGuard
 import Foundation
 import UserNotifications
 
@@ -78,34 +79,65 @@ enum NotificationImageAttachment {
     }
   }
 
-  static func downloadData(from rawURL: String?, timeout: TimeInterval = 3) async -> Data? {
+  static func downloadData(
+    from rawURL: String?,
+    timeout: TimeInterval = 3,
+    session: NetGuardBoundedSession? = nil
+  ) async -> Data? {
     guard let rawURL,
-          let url = imageURL(from: [userInfoKey: rawURL]),
-          let data = await download(url, timeout: timeout),
-          !data.isEmpty,
-          data.count <= maxAvatarBytes,
-          fileExtension(for: data) != nil
+      let url = imageURL(from: [userInfoKey: rawURL]),
+      let data = await download(url, maxBytes: maxAvatarBytes, timeout: timeout, session: session),
+      !data.isEmpty,
+      data.count <= maxAvatarBytes,
+      fileExtension(for: data) != nil
     else { return nil }
     return data
   }
 
-  private static func download(_ url: URL, timeout: TimeInterval = Self.timeout) async -> Data? {
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.timeoutIntervalForRequest = timeout
-    configuration.timeoutIntervalForResource = timeout
-    configuration.httpCookieStorage = nil
-    configuration.httpShouldSetCookies = false
-    configuration.urlCache = nil
-    let session = URLSession(configuration: configuration)
-    defer { session.finishTasksAndInvalidate() }
-    guard let (data, response) = try? await session.data(from: url),
-          let http = response as? HTTPURLResponse,
-          http.statusCode == 200,
-          // A redirect off the CDN is not followed into the notification.
-          let finalHost = http.url?.host,
-          allowedHosts.contains(finalHost)
+  private static func download(
+    _ url: URL,
+    maxBytes: Int,
+    timeout: TimeInterval = Self.timeout,
+    session: NetGuardBoundedSession? = nil
+  ) async -> Data? {
+    let boundedSession: NetGuardBoundedSession
+    let ownsSession: Bool
+    if let session {
+      boundedSession = session
+      ownsSession = false
+    } else {
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.timeoutIntervalForRequest = timeout
+      configuration.timeoutIntervalForResource = timeout
+      configuration.waitsForConnectivity = false
+      boundedSession = NetGuardBoundedSession(configuration: configuration, guards: .system)
+      ownsSession = true
+    }
+    defer {
+      if ownsSession {
+        boundedSession.invalidateAndCancel()
+      }
+    }
+
+    var request = URLRequest(url: url)
+    request.httpMethod = "GET"
+    request.httpShouldHandleCookies = false
+    request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+    request.timeoutInterval = timeout
+
+    let policy = NetGuardHTTPRequestPolicy(
+      maximumBytes: maxBytes,
+      oversizeBehavior: .fail,
+      redirectPolicy: .stopAndReturnResponse,
+      requireSuccessStatus: true,
+      totalTimeout: timeout
+    )
+    guard let result = try? await boundedSession.perform(request, policy: policy),
+      result.response.statusCode == 200,
+      let finalHost = result.finalURL.host?.lowercased(),
+      allowedHosts.contains(finalHost)
     else { return nil }
-    return data
+    return result.data
   }
 
   /// Downloads the push's picture and attaches it to `content`. Does nothing when the push
@@ -113,12 +145,13 @@ enum NotificationImageAttachment {
   static func attach(
     to content: UNMutableNotificationContent,
     userInfo: [AnyHashable: Any],
-    directory: URL = FileManager.default.temporaryDirectory
+    directory: URL = FileManager.default.temporaryDirectory,
+    session: NetGuardBoundedSession? = nil
   ) async {
     guard let url = imageURL(from: userInfo),
-          let data = await download(url),
-          let file = writeImage(data, to: directory),
-          let attachment = try? UNNotificationAttachment(identifier: "picture", url: file, options: nil)
+      let data = await download(url, maxBytes: maxBytes, timeout: Self.timeout, session: session),
+      let file = writeImage(data, to: directory),
+      let attachment = try? UNNotificationAttachment(identifier: "picture", url: file, options: nil)
     else { return }
     content.attachments = [attachment]
   }
