@@ -95,36 +95,38 @@ struct ComposerOutboxBannerModifier: ViewModifier {
 
   func body(content: Content) -> some View {
     #if os(iOS)
-      content
-        .overlay(alignment: .top) {
-          if shouldShowBanner {
-            ComposerOutboxBanner(
-              outbox: outbox,
-              onReviewQueue: onReviewQueue,
-              onDismiss: {
-                Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
-                  dismissalState.dismiss(for: appState.userDID)
-                }
+      // The UIKit shell extends under the system bars. Reserve real layout space
+      // so neither its navigation buttons nor its Review toast sit behind the banner.
+      VStack(spacing: 0) {
+        if shouldShowBanner {
+          ComposerOutboxBanner(
+            outbox: outbox,
+            onReviewQueue: onReviewQueue,
+            onDismiss: {
+              Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
+                dismissalState.dismiss(for: appState.userDID)
               }
-            )
-            .padding(Space.xs)
-            .background(theme.surface(.elevated), in: Radius.md.shape)
-            .catbirdElevation(.floating)
-            .catbirdMeasure(.form)
-            .padding(.horizontal, Space.screenMargin)
-            .padding(.top, Space.sm)
-            .catbirdTransition(.move(edge: .top).combined(with: .opacity))
-            .accessibilityIdentifier("outbox.root.banner")
-          }
+            }
+          )
+          .padding(Space.xs)
+          .background(theme.surface(.elevated), in: Radius.md.shape)
+          .catbirdElevation(.floating)
+          .catbirdMeasure(.form)
+          .padding(.horizontal, Space.screenMargin)
+          .padding(.vertical, Space.sm)
+          .catbirdTransition(.move(edge: .top).combined(with: .opacity))
+          .accessibilityIdentifier("outbox.root.banner")
         }
-        .catbirdAnimation(Motion.enter, value: shouldShowBanner)
-        .onChange(of: outbox.lastPauseEvent) { _, event in
-          guard let event else { return }
-          dismissalState.handlePauseEvent(event)
-        }
-        .onChange(of: hasActiveAccountItems) { _, hasItems in
-          dismissalState.reconcile(accountDID: appState.userDID, hasItems: hasItems)
-        }
+        content
+      }
+      .catbirdAnimation(Motion.enter, value: shouldShowBanner)
+      .onChange(of: outbox.lastPauseEvent) { _, event in
+        guard let event else { return }
+        dismissalState.handlePauseEvent(event)
+      }
+      .onChange(of: hasActiveAccountItems) { _, hasItems in
+        dismissalState.reconcile(accountDID: appState.userDID, hasItems: hasItems)
+      }
     #else
       content
     #endif

@@ -67,6 +67,7 @@ struct CircleFeedActions {
   let reload: @MainActor () async -> Void
   let setErrorMessage: @MainActor (String?) -> Void
 
+  @MainActor
   @ViewBuilder
   func errorBanner(for model: CircleFeedModel) -> some View {
     if let error = model.error {

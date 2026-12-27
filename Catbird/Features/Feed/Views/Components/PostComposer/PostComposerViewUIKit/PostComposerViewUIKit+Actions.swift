@@ -213,7 +213,7 @@ extension PostComposerViewUIKit {
           }
           return
         }
-        enqueueToOutboxAndDismiss(vm: vm, snapshot: snapshot, content: content, recordKeys: preassignedRKeys)
+        await enqueueToOutboxAndDismiss(vm: vm, snapshot: snapshot, content: content, recordKeys: preassignedRKeys)
         return
       }
 
