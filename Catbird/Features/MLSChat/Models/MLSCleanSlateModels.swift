@@ -1170,38 +1170,7 @@ final class MLSImageSender {
         return nil
       }
 
-      let activeDID = activeCoordinator.accountDid
-      let cacheRevision = await MLSImageCache.shared.revision(for: activeDID)
-      let uploaded = try await activeCoordinator.uploadConversationAttachment(
-        conversationId: convoId,
-        plaintext: prepared.data,
-        mimeType: prepared.contentType
-      )
-      logger.info(
-        "Uploaded Space-encrypted image attachment \(uploaded.locator, privacy: .public) mime=\(uploaded.mimeType, privacy: .public) plaintext=\(prepared.data.count)B ciphertext=\(uploaded.ciphertextSize)B"
-      )
-
-      await MLSImageCache.shared.put(
-        blobId: uploaded.locator,
-        userDID: activeDID,
-        imageData: prepared.data,
-        expectedRevision: cacheRevision
-      )
-
-      lastPreviewImage = Self.makePreviewThumbnail(from: prepared.data, maxPixelSize: 128)
-
-      return MLSImageEmbed(
-        blobId: uploaded.locator,
-        key: uploaded.symmetricKey,
-        iv: uploaded.iv,
-        sha256: uploaded.ciphertextSha256.hexEncodedString(),
-        contentType: uploaded.mimeType,
-        size: Int(clamping: uploaded.ciphertextSize),
-        width: prepared.width,
-        height: prepared.height,
-        altText: nil,
-        blurhash: nil
-      )
+      return try await uploadPreparedImage(prepared, to: convoId, using: activeCoordinator)
     } catch let prepError as MLSImagePreparationError {
       logger.error("Image preparation error: \(prepError.localizedDescription, privacy: .public)")
       uploadError = UserFacingError.message(for: prepError)
@@ -1214,6 +1183,44 @@ final class MLSImageSender {
       )
       return nil
     }
+  }
+
+  @MainActor
+  private func uploadPreparedImage(
+    _ prepared: PreparedImage,
+    to convoId: String,
+    using activeCoordinator: MLSClientCoordinator
+  ) async throws -> MLSImageEmbed {
+    let activeDID = activeCoordinator.accountDid
+    let cacheRevision = await MLSImageCache.shared.revision(for: activeDID)
+    let uploaded = try await activeCoordinator.uploadConversationAttachment(
+      conversationId: convoId,
+      plaintext: prepared.data,
+      mimeType: prepared.contentType
+    )
+    logger.info("Uploaded encrypted image attachment (\(uploaded.ciphertextSize) bytes)")
+
+    await MLSImageCache.shared.put(
+      blobId: uploaded.locator,
+      userDID: activeDID,
+      imageData: prepared.data,
+      expectedRevision: cacheRevision
+    )
+
+    lastPreviewImage = Self.makePreviewThumbnail(from: prepared.data, maxPixelSize: 128)
+
+    return MLSImageEmbed(
+      blobId: uploaded.locator,
+      key: uploaded.symmetricKey,
+      iv: uploaded.iv,
+      sha256: uploaded.ciphertextSha256.hexEncodedString(),
+      contentType: uploaded.mimeType,
+      size: Int(clamping: uploaded.ciphertextSize),
+      width: prepared.width,
+      height: prepared.height,
+      altText: nil,
+      blurhash: nil
+    )
   }
 
   /// Normalizes picked image bytes for cross-platform encrypted MLS attachments:
