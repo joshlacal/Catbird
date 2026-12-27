@@ -43,18 +43,21 @@ struct MediaGalleryView: View {
     accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
   }
 
-  private var activeAltTextItem: PostComposerViewModel.MediaItem? {
-    if let selectedMediaId,
-      let selected = mediaItems.first(where: { $0.id == selectedMediaId }),
-      !selected.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    {
-      return selected
+  /// Before selection the first described photo is highlighted. Once selected,
+  /// a photo with no description must never borrow another photo's caption.
+  static func activeAltTextItem(
+    in items: [PostComposerViewModel.MediaItem], selectedID: UUID?
+  ) -> PostComposerViewModel.MediaItem? {
+    items.first { item in
+      (selectedID == nil || item.id == selectedID)
+        && !item.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    return mediaItems.first { !$0.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   }
 
-    var body: some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
+  var body: some View {
+    let activeItem = Self.activeAltTextItem(in: mediaItems, selectedID: selectedMediaId)
+    let highlightedID = selectedMediaId ?? activeItem?.id
+    return VStack(alignment: .leading, spacing: Space.sm) {
             // Header with count
             HStack {
                 Text("Media")
@@ -74,7 +77,7 @@ struct MediaGalleryView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
           HStack(alignment: .center, spacing: spacing) {
                         ForEach(Array(mediaItems.enumerated()), id: \.element.id) { index, item in
-              let isHighlighted = (selectedMediaId ?? activeAltTextItem?.id) == item.id && mediaItems.count > 1
+              let isHighlighted = highlightedID == item.id && mediaItems.count > 1
               let isDropTargeted = dropTargetId == item.id && draggingId != item.id
 
               MediaItemView(
@@ -173,7 +176,7 @@ struct MediaGalleryView: View {
             }
 
       // Inline translucent liquid-glass alt-text preview card beneath active photo
-      if let activeItem = activeAltTextItem {
+      if let activeItem {
         ExpandableAltTextCaption(
           text: activeItem.altText,
           isExpanded: $isInlineAltTextExpanded,
@@ -182,12 +185,12 @@ struct MediaGalleryView: View {
           horizontalPadding: 0
         )
         .padding(.horizontal, Space.lg)
-        .onChange(of: activeItem.id) { _, _ in
-          isInlineAltTextExpanded = false
-        }
       }
-        }
     }
+    .onChange(of: activeItem?.id) { _, _ in
+      isInlineAltTextExpanded = false
+    }
+  }
 
     /// Button to paste media from clipboard
     private func pasteButton(action: @escaping () -> Void) -> some View {
