@@ -20,7 +20,10 @@
 
       let scope = "\(self.appState.userDID):\(profile.did.didString())"
       let key = "\(scope):\(builtViewModel.selectedProfileTab.rawValue)"
-      self.postListController.updateScrollPosition(key: key, scope: scope, requestID: self.scrollToTopRequestID)
+      self.postListController.updateScrollPosition(
+        key: key, scope: scope, requestID: self.scrollToTopRequestID,
+        pinnedHeaderRequestID: self.scrollToPinnedHeaderRequestID
+      )
 
       let resolvedBinding = self.effectiveNavigationBinding()
       let header = self.makeHeaderSlotView(profile: profile, viewModel: builtViewModel, navigationPath: resolvedBinding)
@@ -80,11 +83,14 @@
     }
 
     func selectPostsTabAndScrollToFeedHeader() {
-      if self.viewModel.selectedProfileTab != .posts {
-        self.viewModel.selectedProfileTab = .posts
-        self.syncPostListFromViewModel()
+      guard self.viewModel.selectedProfileTab != .posts else {
+        self.postListController.scrollToPinnedHeader(animated: !UIAccessibility.isReduceMotionEnabled)
+        return
       }
-      self.postListController.scrollToPinnedHeader(animated: !UIAccessibility.isReduceMotionEnabled)
+      // Apply the explicit pin with the Posts snapshot so tab restoration cannot undo it.
+      self.scrollToPinnedHeaderRequestID += 1
+      self.viewModel.selectedProfileTab = .posts
+      self.syncPostListFromViewModel()
     }
 
     private func makeTabListSlice(for builtViewModel: ProfileViewModel) -> ProfileTabListSlice {
