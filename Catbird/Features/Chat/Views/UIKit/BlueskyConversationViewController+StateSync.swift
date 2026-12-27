@@ -87,7 +87,7 @@
       self.dataSourceObserver = UIKitStateObserver(
         observing: dataSource,
         tracking: { source in
-          _ = (source.messages.count, source.messageLoadState)
+          _ = (source.messages.count, source.messageLoadState, source.actionStatus)
         },
         onChange: { [weak self] _ in
           self?.refreshAllUIState()
@@ -127,6 +127,7 @@
       case .none, .loading, .empty:
         self.stateOverlayHostController?.view.isUserInteractionEnabled = false
       }
+      self.syncActionStatus(self.controller.dataSource?.actionStatus)
       self.updateComposer()
       self.updateUnavailableFooter()
     }

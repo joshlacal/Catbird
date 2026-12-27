@@ -96,9 +96,9 @@ struct MLSGroupSmartSplitCoordinatorTests {
   private static let blockedDID = "did:plc:blocked000000000000001"
   private static let followerOnlyDID = "did:plc:follow0000000000000002"
 
-  @Test("Failed relationship batch in prefill is not reused and Create resolves again")
+  @Test("A failed or partial 2xx relationship prefill triggers a new lookup on Create", arguments: [false, true])
   @MainActor
-  func failedRelationshipBatchInPrefillCausesCreateToResolveAgain() async {
+  func failedRelationshipBatchInPrefillCausesCreateToResolveAgain(partialResponse: Bool) async {
     let coordinator = MLSGroupSmartSplitCoordinator()
     let counter = FailingThenSucceedingBatchCounter(failFirstRelationshipBatch: true)
     let members = [Self.blockedDID, Self.followerOnlyDID]
@@ -120,7 +120,13 @@ struct MLSGroupSmartSplitCoordinatorTests {
             viewerDID: viewerDID
           ) { _, _ in
             if shouldFail {
-              throw SmartSplitTestBatchFailure()
+              guard partialResponse else { throw SmartSplitTestBatchFailure() }
+              // Simulate a successful batch missing one selected person. An unrelated
+              // row keeps the count unchanged to ensure coverage is checked by DID.
+              return [
+                Self.followerOnlyDID: .neutral,
+                "did:plc:unrelated": .neutral
+              ]
             }
             return [
               Self.blockedDID: MLSContactRelationshipSnapshot(targetFollowsViewer: false, isBlocked: true),
@@ -136,7 +142,6 @@ struct MLSGroupSmartSplitCoordinatorTests {
       await Task.yield()
     }
 
-    // Prefill finished with a failed relationship batch, so its partial result must not be reused.
     #expect(!coordinator.result.isComplete)
     #expect(await counter.relationshipAttempts == 1)
 

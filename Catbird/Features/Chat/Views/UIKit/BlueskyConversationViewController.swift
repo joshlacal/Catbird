@@ -25,10 +25,14 @@
     var collectionViewController: ChatCollectionViewController<BlueskyConversationDataSource>?
     var headerHostController: UIHostingController<CatbirdLeafRootView<AnyView>>?
     var stateOverlayHostController: CatbirdHostingController<BlueskyTranscriptStateOverlayView>?
+    var actionStatusHostController: UIHostingController<CatbirdLeafRootView<ChatActionStatusBannerHostView>>?
     var footerHostController: UIHostingController<CatbirdLeafRootView<AnyView>>?
     private let overhangTapView = UIView()
 
     let overlayState = BlueskyOverlayUIState()
+    let actionStatusState = ChatActionStatusUIState()
+    var lastObservedActionStatusID: UUID?
+    var actionStatusDismissTask: Task<Void, Never>?
     var draftAccountDID: String?
     var draftSceneID: UUID?
     private var loadTask: Task<Void, Never>?
@@ -69,6 +73,7 @@
 
     isolated deinit {
       self.loadTask?.cancel()
+      self.actionStatusDismissTask?.cancel()
       self.stopObservers()
       if let draftHandoffToken = self.draftHandoffToken {
         NotificationCenter.default.removeObserver(draftHandoffToken)
@@ -83,6 +88,7 @@
       self.applyThemeBackground(self.shellEnvironment.catbirdTheme)
       self.ensureUnifiedDataSource()
       self.setupCollectionViewControllerIfNeeded()
+      self.setupActionStatusBannerHostIfNeeded()
       self.setupOverhangTapTarget()
       self.configureShellNavigationItem(self.shellNavigationItem)
       self.startObserving()
@@ -112,6 +118,7 @@
     override func viewWillDisappear(_ animated: Bool) {
       super.viewWillDisappear(animated)
       if self.isMovingFromParent || self.isBeingDismissed {
+        self.cancelActionStatusDismissTimer()
         self.controller.handleOnDisappear(appState: self.appState)
       }
     }
@@ -119,6 +126,7 @@
     override func viewDidDisappear(_ animated: Bool) {
       super.viewDidDisappear(animated)
       if !self.isMovingFromParent && !self.isBeingDismissed {
+        self.cancelActionStatusDismissTimer()
         self.controller.handleOnDisappear(appState: self.appState)
       }
     }
@@ -208,6 +216,10 @@
       chatVC.didMove(toParent: self)
       self.setShellContentScrollView(chatVC.collectionView, for: .all)
       self.setupStateOverlayHost(in: chatVC)
+      self.setupActionStatusBannerHostIfNeeded()
+      if self.overhangTapView.superview === self.view {
+        self.view.bringSubviewToFront(self.overhangTapView)
+      }
       self.observeDataSource(dataSource)
     }
 
@@ -273,6 +285,72 @@
 
     func applyThemeBackground(_ theme: CatbirdThemeColors) {
       self.view.backgroundColor = UIColor(theme.surface(.canvas))
+    }
+  }
+
+  extension BlueskyConversationViewController {
+    func setupActionStatusBannerHostIfNeeded() {
+      if let existing = self.actionStatusHostController {
+        self.view.bringSubviewToFront(existing.view)
+        return
+      }
+      let bannerView = ChatActionStatusBannerHostView(state: self.actionStatusState) { [weak self] in
+        self?.dismissActionStatus()
+      }
+      let wrapped = CatbirdLeafRootView(
+        appState: self.appState,
+        appStateManager: self.appStateManager,
+        sceneContext: self.sceneContext,
+        shellEnvironment: self.shellEnvironment,
+        content: bannerView
+      )
+      let host = UIHostingController(rootView: wrapped)
+      host.safeAreaRegions = []
+      host.sizingOptions = .intrinsicContentSize
+      host.view.translatesAutoresizingMaskIntoConstraints = false
+      host.view.backgroundColor = .clear
+      self.actionStatusHostController = host
+      self.addChild(host)
+      self.view.addSubview(host.view)
+      NSLayoutConstraint.activate([
+        host.view.topAnchor.constraint(
+          equalTo: self.view.safeAreaLayoutGuide.topAnchor,
+          constant: ChatConversationHeaderMetrics.overhang + Space.sm
+        ),
+        host.view.centerXAnchor.constraint(equalTo: self.view.centerXAnchor),
+        host.view.leadingAnchor.constraint(greaterThanOrEqualTo: self.view.leadingAnchor, constant: Space.md),
+        host.view.trailingAnchor.constraint(lessThanOrEqualTo: self.view.trailingAnchor, constant: -Space.md)
+      ])
+      host.didMove(toParent: self)
+    }
+
+    func syncActionStatus(_ status: ChatActionStatus?) {
+      self.actionStatusState.status = status
+      let newID = status?.id
+      guard newID != self.lastObservedActionStatusID else { return }
+      self.lastObservedActionStatusID = newID
+      self.actionStatusDismissTask?.cancel()
+      self.actionStatusDismissTask = nil
+      guard let newID else { return }
+      self.actionStatusDismissTask = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(3.5))
+        guard let self, !Task.isCancelled, self.controller.dataSource?.actionStatus?.id == newID else {
+          return
+        }
+        self.controller.dataSource?.dismissActionStatus()
+      }
+    }
+
+    func dismissActionStatus() {
+      self.cancelActionStatusDismissTimer()
+      self.actionStatusState.status = nil
+      self.controller.dataSource?.dismissActionStatus()
+    }
+
+    func cancelActionStatusDismissTimer() {
+      self.actionStatusDismissTask?.cancel()
+      self.actionStatusDismissTask = nil
+      self.lastObservedActionStatusID = nil
     }
   }
 #endif

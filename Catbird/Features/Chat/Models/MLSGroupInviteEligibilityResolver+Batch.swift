@@ -46,9 +46,15 @@ extension MLSGroupInviteEligibilityResolver {
     async let relationshipsTask = fetchRelationships(uniqueDIDs, viewerDID)
 
     let (capabilities, relationshipBatch) = await (capabilitiesTask, relationshipsTask)
+    // A 2xx response can omit a DID or return notFoundActor. Neither supplies a
+    // relationship, so Create must recheck instead of reusing the preview.
+    let hasAllRelationships = uniqueDIDs.allSatisfy { did in
+      relationshipBatch.relationships[did] != nil || relationshipBatch.relationships[did.lowercased()] != nil
+    }
     let isComplete =
       areCapabilitiesComplete(capabilities, for: uniqueDIDs)
       && relationshipBatch.allSucceeded
+      && hasAllRelationships
       && !Task.isCancelled
 
     return MLSGroupSmartSplit.classify(
