@@ -100,7 +100,7 @@ struct MediaItemView: View {
         .padding(.bottom, Space.xs)
         .frame(width: thumbnail.side)
         .frame(minHeight: thumbnail.side, alignment: .top)
-        }
+      }
     }
     .background(catbirdTheme.surface(.grouped), in: Radius.md.shape)
   }
@@ -118,7 +118,7 @@ struct MediaItemView: View {
           .foregroundStyle(catbirdTheme.text(.secondary))
           .padding(.leading, Space.md)
           .accessibilityHidden(true)
-        }
+      }
       Spacer(minLength: Space.xs)
       CatbirdIconButton(
         systemImage: "xmark", label: isVideo ? Text("Remove Video") : Text("Remove Image"),
@@ -162,7 +162,7 @@ struct MediaItemView: View {
 
   private var altIcon: some View {
     Image(systemName: item.altText.isEmpty ? "text.badge.plus" : "text.badge.checkmark")
-    }
+  }
 }
 
 /// The remove control drawn over composer media, matching the glass edit button on iOS 26.

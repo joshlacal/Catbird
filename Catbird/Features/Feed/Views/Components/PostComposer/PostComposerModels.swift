@@ -517,6 +517,11 @@ struct CodableThreadEntry: Codable, Hashable {
     entry.selectedGif = selectedGif
     entry.detectedURLs = detectedURLs
     entry.urlCards = urlCards
+    // Provider responses omit sourceURL when encoded. Restore the user's exact
+    // address (including fragments) from our local key, never provider JSON.
+    for address in urlCards.keys where PostComposerViewModel.isEligibleForURLCard(address) {
+      entry.urlCards[address]?.sourceURL = address
+    }
     entry.selectedEmbedURL = selectedEmbedURL
     entry.urlsKeptForEmbed = urlsKeptForEmbed
     let restoredTags = (outlineTags?.isEmpty == false ? outlineTags : nil) ?? hashtags

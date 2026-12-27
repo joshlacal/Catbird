@@ -153,6 +153,7 @@ struct StandardSiteComposerMetadataTests {
     entry.urlCards = [originalURL: card]
     let threadData = try JSONEncoder().encode(CodableThreadEntry(from: entry, parentPost: nil, quotedPost: nil))
     let restoredEntry = try JSONDecoder().decode(CodableThreadEntry.self, from: threadData).toThreadEntry()
+    #expect(restoredEntry.urlCards[originalURL]?.resolvedURL == originalURL)
     #expect(restoredEntry.urlCards[originalURL]?.associatedRefs == card.associatedRefs)
     #expect(restoredEntry.urlCards[originalURL]?.externalView == card.externalView)
   }

@@ -18,21 +18,36 @@ extension PostComposerViewModel {
     case append
   }
 
+  /// A thread switch can cancel the last URL scan. Use the actual outgoing
+  /// text and links, including links whose label is a word rather than a URL.
+  private static func includesLink(
+    _ url: String, in text: String, bluemoji: BluemojiComposition, links: [AppBskyRichtextFacet]
+  ) -> Bool {
+    for facet in links {
+      for case .appBskyRichtextFacetLink(let link) in facet.features where link.uri.uriString() == url {
+        return true
+      }
+    }
+    return ComposerLinkEdit.hiddenAddressRange(url, in: text, bluemoji: bluemoji, links: links) != nil
+  }
+
   /// The live entry has not necessarily been copied back into the thread yet.
   /// Only block when the displaced preview is the sole remaining copy of a link.
   var previewConflict: ComposerPreviewConflict? {
-    if let url = selectedEmbedURL, urlCards[url] != nil, urlsKeptForEmbed.contains(url),
-      !detectedURLs.contains(url), !willBeUsedAsEmbed(for: url)
+    if let url = selectedEmbedURL, urlCards[url] != nil, !willBeUsedAsEmbed(for: url),
+      !Self.includesLink(url, in: postText, bluemoji: bluemoji, links: manualLinkFacets)
     {
       return ComposerPreviewConflict(postNumber: isThreadMode ? currentThreadIndex + 1 : nil)
     }
     guard isThreadMode else { return nil }
     for (index, entry) in threadEntries.enumerated() where index != currentThreadIndex {
       guard let url = entry.selectedEmbedURL, entry.urlCards[url] != nil,
-        entry.urlsKeptForEmbed.contains(url), !entry.detectedURLs.contains(url),
         !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil || entry.bluemoji.sticker != nil
       else { continue }
-      return ComposerPreviewConflict(postNumber: index + 1)
+      let links = RichTextFacetUtils.createFacets(from: entry.linkFacets, in: entry.text)
+      if !Self.includesLink(url, in: entry.text, bluemoji: entry.bluemoji, links: links) {
+        return ComposerPreviewConflict(postNumber: index + 1)
+      }
     }
     return nil
   }
@@ -41,14 +56,11 @@ extension PostComposerViewModel {
     guard selectedEmbedURL == url, urlCards[url] != nil, !isPosting, !isSubmissionActive,
       !appState.isAccountSwitchSuspended, editingSession == nil || ownsEditingDraft
     else { return nil }
-    if detectedURLs.contains(url) {
-      guard willBeUsedAsEmbed(for: url),
-        ComposerLinkEdit.hiddenAddressRange(url, in: postText, bluemoji: bluemoji, links: manualLinkFacets) != nil
-      else { return nil }
-      return .hide
+    if ComposerLinkEdit.hiddenAddressRange(url, in: postText, bluemoji: bluemoji, links: manualLinkFacets) != nil {
+      return willBeUsedAsEmbed(for: url) ? .hide : nil
     }
     // A photo or video displaces the card. The link can still go in the caption.
-    return urlsKeptForEmbed.contains(url) && Self.isEligibleForURLCard(url) ? .append : nil
+    return Self.isEligibleForURLCard(url) ? .append : nil
   }
 
   func changePreviewText(_ action: PreviewTextAction, for url: String, entryID: UUID) {
@@ -76,8 +88,8 @@ extension PostComposerViewModel {
   }
 
   func removeURLFromText(for url: String) {
-    guard detectedURLs.contains(url),
-      let removal = ComposerLinkEdit.hiddenAddressRange(url, in: postText, bluemoji: bluemoji, links: manualLinkFacets)
+    guard let removal = ComposerLinkEdit.hiddenAddressRange(
+      url, in: postText, bluemoji: bluemoji, links: manualLinkFacets)
     else {
       return
     }

@@ -89,6 +89,47 @@
       #expect(model.mediaItems.count == 1)
     }
 
+    @Test("Switching entries immediately after a cut cannot bypass link recovery")
+    func switchBeforeURLScan() async throws {
+      let (model, session) = try await editor()
+      defer { withExtendedLifetime(session) {} }
+      let url = "https://example.org/notes"
+      hidePreview(url, in: model)
+      model.mediaItems = [PostComposerViewModel.MediaItem()]
+      model.changePreviewText(.append, for: url, entryID: model.currentThreadEntry.id)
+      #expect(model.previewConflict == nil)
+      model.enterThreadMode()
+      model.postText = "A different link " + url + "/more"
+      model.addNewThreadEntry()
+      model.postText = "Second entry"
+      #expect(model.previewConflict == ComposerPreviewConflict(postNumber: 1))
+      model.switchToThreadPost(at: 0)
+      #expect(model.previewTextAction(for: url) == .append)
+      model.changePreviewText(.append, for: url, entryID: model.currentThreadEntry.id)
+      #expect(model.postText == "A different link " + url + "/more " + url)
+      #expect(model.previewConflict == nil)
+    }
+
+    @Test("A word linked to the preview address survives even when the photo replaces the card")
+    func manuallyLinkedCaption() async throws {
+      let (model, session) = try await editor()
+      defer { withExtendedLifetime(session) {} }
+      let address = try #require(URL(string: "https://example.org/report"))
+      hidePreview(address.absoluteString, in: model)
+      model.mediaItems = [PostComposerViewModel.MediaItem()]
+      model.postText = "Read it here"
+      let range = (model.postText as NSString).range(of: "here")
+      model.updateManualLinkFacets(from: [.init(range: range, url: address, displayText: "here")])
+      #expect(model.manualLinkFacets.count == 1)
+      #expect(model.previewConflict == nil)
+      model.enterThreadMode()
+      model.addNewThreadEntry()
+      #expect(model.previewConflict == nil)
+      model.switchToThreadPost(at: 0)
+      model.updateManualLinkFacets(from: [])
+      #expect(model.previewConflict == ComposerPreviewConflict(postNumber: 1))
+    }
+
     @Test("Hiding a URL preserves the selected alias in a restored draft and its outbox copy", arguments: [false, true])
     func hideURLAfterRestoringBluemoji(adjacent: Bool) async throws {
       let (item, _) = try await catalogItems()
