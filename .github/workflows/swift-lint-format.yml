@@ -14,9 +14,12 @@ on:
       - ".swift-format"
       - ".swiftlint.yml"
       - ".swiftlint-baseline.json"
+      - "scripts/check_swift_format.sh"
       - "scripts/check_swiftlint_baseline.py"
+      - "scripts/check_swiftlint_baseline_hook.sh"
       - "scripts/filter_swift_format_diff.py"
       - ".github/workflows/swift-lint-format.yml"
+      - "scripts/ci/install_swiftlint.sh"
       - "scripts/ci/resolve_pr_base.sh"
   push:
     branches: [main, staging]
@@ -25,9 +28,12 @@ on:
       - ".swift-format"
       - ".swiftlint.yml"
       - ".swiftlint-baseline.json"
+      - "scripts/check_swift_format.sh"
       - "scripts/check_swiftlint_baseline.py"
+      - "scripts/check_swiftlint_baseline_hook.sh"
       - "scripts/filter_swift_format_diff.py"
       - ".github/workflows/swift-lint-format.yml"
+      - "scripts/ci/install_swiftlint.sh"
       - "scripts/ci/resolve_pr_base.sh"
   workflow_dispatch:
 
@@ -67,12 +73,11 @@ jobs:
           fi
           echo "PR_BASE_SHA=${pr_base}" >> "$GITHUB_ENV"
 
-      - name: Ensure SwiftLint is installed
+      - name: Install checksum-pinned SwiftLint
         run: |
-          if ! command -v swiftlint >/dev/null 2>&1; then
-            brew install swiftlint
-          fi
-          swiftlint version
+          set -euo pipefail
+          swiftlint_dir="$(scripts/ci/install_swiftlint.sh --print-dir)"
+          echo "$swiftlint_dir" >> "$GITHUB_PATH"
 
       - name: Check Swift formatting
         env:
@@ -83,17 +88,6 @@ jobs:
         run: |
           set -euo pipefail
           ZERO_SHA="0000000000000000000000000000000000000000"
-          ADDED_SWIFT_FILES=()
-          MODIFIED_SWIFT_FILES=()
-
-          is_excluded_format_file() {
-            case "$1" in
-              _trash/*|*/_trash/*|Pods/*|*/Pods/*|DerivedData/*|*/DerivedData/*|build/*|*/build/*|.build/*|*/.build/*|Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift)
-                return 0
-                ;;
-            esac
-            return 1
-          }
 
           DIFF_RANGE=""
           if [[ "$EVENT_NAME" == "pull_request" && -n "$BASE_SHA" ]]; then
@@ -105,44 +99,7 @@ jobs:
             exit 0
           fi
 
-          while IFS= read -r -d '' file; do
-            if is_excluded_format_file "$file"; then
-              continue
-            fi
-            if [[ -f "$file" ]]; then
-              ADDED_SWIFT_FILES+=("$file")
-            fi
-          done < <(git diff -z --name-only --diff-filter=A "$DIFF_RANGE" -- '*.swift')
-
-          while IFS= read -r -d '' file; do
-            if is_excluded_format_file "$file"; then
-              continue
-            fi
-            if [[ -f "$file" ]]; then
-              MODIFIED_SWIFT_FILES+=("$file")
-            fi
-          done < <(git diff -z --name-only --diff-filter=CMR "$DIFF_RANGE" -- '*.swift')
-
-          if [[ ${#ADDED_SWIFT_FILES[@]} -eq 0 && ${#MODIFIED_SWIFT_FILES[@]} -eq 0 ]]; then
-            echo "No Swift files to format-check."
-            exit 0
-          fi
-
-          STATUS=0
-          if [[ ${#ADDED_SWIFT_FILES[@]} -gt 0 ]]; then
-            echo "Checking ${#ADDED_SWIFT_FILES[@]} newly added Swift file(s) with full-file swift format lint..."
-            xcrun swift format lint --strict --configuration .swift-format "${ADDED_SWIFT_FILES[@]}" || STATUS=1
-          fi
-
-          if [[ ${#MODIFIED_SWIFT_FILES[@]} -gt 0 ]]; then
-            echo "Checking changed lines in ${#MODIFIED_SWIFT_FILES[@]} modified Swift file(s) with swift format lint..."
-            python3 scripts/filter_swift_format_diff.py \
-              --diff-range "$DIFF_RANGE" \
-              --configuration .swift-format \
-              -- "${MODIFIED_SWIFT_FILES[@]}" || STATUS=1
-          fi
-
-          exit "$STATUS"
+          ./scripts/check_swift_format.sh --diff-range "$DIFF_RANGE"
 
       - name: Check SwiftLint baseline ratchet
         env:
@@ -152,8 +109,6 @@ jobs:
         run: |
           set -euo pipefail
           ZERO_SHA="0000000000000000000000000000000000000000"
-          BASE_BASELINE="$(mktemp)"
-          trap 'rm -f "$BASE_BASELINE"' EXIT
 
           BASE_REF=""
           if [[ "$EVENT_NAME" == "pull_request" && -n "$BASE_SHA" ]]; then
@@ -162,20 +117,7 @@ jobs:
             BASE_REF="$BEFORE_SHA"
           fi
 
-          if [[ -n "$BASE_REF" ]]; then
-            if git cat-file -e "${BASE_REF}:.swiftlint-baseline.json" 2>/dev/null; then
-              git show "${BASE_REF}:.swiftlint-baseline.json" > "$BASE_BASELINE"
-            else
-              echo "[]" > "$BASE_BASELINE"
-            fi
-            python3 scripts/check_swiftlint_baseline.py \
-              --base "$BASE_BASELINE" \
-              --head .swiftlint-baseline.json
-          else
-            python3 scripts/check_swiftlint_baseline.py \
-              --base .swiftlint-baseline.json \
-              --head .swiftlint-baseline.json
-          fi
+          ./scripts/check_swiftlint_baseline_hook.sh --base-ref "$BASE_REF"
 
       - name: Run general SwiftLint against baseline
         env:
