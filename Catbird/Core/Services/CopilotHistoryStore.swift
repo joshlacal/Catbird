@@ -359,6 +359,29 @@ actor CopilotHistoryStore {
     }
   }
 
+  /// Records that a conversation has read private account data. It stays marked until the
+  /// conversation is deleted; only a new conversation starts clean.
+  func markPrivateRead(conversationID: UUID, accountDID: String) throws {
+    guard !accountDID.isEmpty else { return }
+    try openPool(for: accountDID).write { database in
+      try database.execute(
+        sql: "INSERT OR IGNORE INTO copilot_private_reads (conversation_id) VALUES (?)",
+        arguments: [conversationID.uuidString]
+      )
+    }
+  }
+
+  func hasReadPrivateData(conversationID: UUID, accountDID: String) throws -> Bool {
+    guard !accountDID.isEmpty else { return false }
+    return try openPool(for: accountDID).read { database in
+      try Int.fetchOne(
+        database,
+        sql: "SELECT 1 FROM copilot_private_reads WHERE conversation_id = ?",
+        arguments: [conversationID.uuidString]
+      ) != nil
+    }
+  }
+
   func delete(conversationID: UUID, accountDID: String) async throws {
     guard !accountDID.isEmpty else { return }
     try await migrateV1IfNeeded(for: accountDID)
@@ -372,6 +395,10 @@ actor CopilotHistoryStore {
       try db.execute(
         sql: "DELETE FROM copilot_conversations WHERE id = ? AND account_did = ?",
         arguments: [idString, accountDID]
+      )
+      try db.execute(
+        sql: "DELETE FROM copilot_private_reads WHERE conversation_id = ?",
+        arguments: [idString]
       )
     }
   }
@@ -489,6 +516,11 @@ actor CopilotHistoryStore {
     """
     CREATE INDEX IF NOT EXISTS idx_copilot_conversations_account_context
     ON copilot_conversations(account_did, context_kind, context_key, updated_at DESC)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS copilot_private_reads (
+        conversation_id TEXT PRIMARY KEY NOT NULL
+    )
     """,
     """
     CREATE TABLE IF NOT EXISTS copilot_turns (
@@ -739,6 +771,10 @@ actor CopilotHistoryStore {
       )
       try db.execute(
         sql: "DELETE FROM copilot_conversations WHERE id = ?",
+        arguments: [id]
+      )
+      try db.execute(
+        sql: "DELETE FROM copilot_private_reads WHERE conversation_id = ?",
         arguments: [id]
       )
     }

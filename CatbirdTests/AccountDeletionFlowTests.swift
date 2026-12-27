@@ -838,9 +838,98 @@ struct AccountDeletionCoordinatorTests {
     postDeleteLogin.setValue("application/json", forHTTPHeaderField: "Content-Type")
     postDeleteLogin.httpBody = try JSONSerialization.data(withJSONObject: [
       "identifier": seeded.did,
-      "password": seeded.password,
+      "password": seeded.password
     ])
     let (_, postDeleteResp) = try await rawHTTP.data(for: postDeleteLogin)
     #expect((postDeleteResp as? HTTPURLResponse)?.statusCode == 401)
+  }
+}
+
+@Suite("PDS direct deletion redirect and endpoint hardening", .serialized)
+struct PDSDirectDeletionSecurityTests {
+  @Test("HTTP 307 and 308 redirects are blocked with zero replayed credential requests", arguments: [307, 308])
+  func blocksCredentialedRedirects(statusCode: Int) async throws {
+    let target = try #require(URL(string: "https://attacker.example/steal"))
+    let pdsURL = try #require(URL(string: "https://pds.example"))
+    let handle = AccountDeletionRedirectTestURLProtocol.makeSession(redirectStatus: statusCode, redirectTarget: target)
+    defer {
+      handle.session.invalidateAndCancel()
+      AccountDeletionRedirectTestURLProtocol.unregister(testID: handle.testID)
+    }
+    let client = PDSDirectDeletionClient(session: handle.session)
+    let expectedError = PDSDirectDeletionError.pdsRejected(statusCode: statusCode, errorCode: nil, message: nil)
+
+    await #expect(throws: expectedError) {
+      _ = try await client.createEphemeralSession(
+        pdsURL: pdsURL, identifier: "did:plc:alice", password: "secret-password", authFactorToken: "123456"
+      )
+    }
+    await #expect(throws: expectedError) {
+      try await client.requestAccountDelete(pdsURL: pdsURL, accessJwt: "bearer-token")
+    }
+    await #expect(throws: expectedError) {
+      try await client.deleteAccount(
+        pdsURL: pdsURL, did: "did:plc:alice", password: "secret-password",
+        token: "AB123-CD456", accessJwt: "bearer-token"
+      )
+    }
+
+    let hosts = handle.recordedURLs.withLock { $0.compactMap(\.host) }
+    #expect(hosts == ["pds.example", "pds.example", "pds.example"])
+    #expect(!hosts.contains("attacker.example"))
+  }
+
+  @Test(
+    "PDSDirectDeletionClient rejects loopback, RFC 1918, and link-local literals without connecting",
+    arguments: [
+      "https://127.0.0.1", "https://[::1]", "https://localhost",
+      "https://10.0.0.1", "https://192.168.1.1", "https://169.254.169.254"
+    ]
+  )
+  func rejectsBlockedPDSLiterals(rawURL: String) async throws {
+    let pdsURL = try #require(URL(string: rawURL))
+    let handle = AccountDeletionRedirectTestURLProtocol.makeSession()
+    defer {
+      handle.session.invalidateAndCancel()
+      AccountDeletionRedirectTestURLProtocol.unregister(testID: handle.testID)
+    }
+    let client = PDSDirectDeletionClient(session: handle.session)
+
+    await #expect(throws: PDSDirectDeletionError.invalidPDSEndpoint) {
+      _ = try await client.createEphemeralSession(pdsURL: pdsURL, identifier: "did:plc:alice", password: "secret")
+    }
+    await #expect(throws: PDSDirectDeletionError.invalidPDSEndpoint) {
+      try await client.requestAccountDelete(pdsURL: pdsURL, accessJwt: "bearer")
+    }
+    await #expect(throws: PDSDirectDeletionError.invalidPDSEndpoint) {
+      try await client.deleteAccount(
+        pdsURL: pdsURL, did: "did:plc:alice", password: "secret", token: "AB123-CD456", accessJwt: "bearer"
+      )
+    }
+    #expect(handle.recordedURLs.withLock { $0.isEmpty })
+  }
+
+  @Test("PDSDirectDeletionClient skips pre-flight DNS blocking and surfaces transport DNS errors as URLError")
+  func surfacesTransportDNSErrorsAsURLError() async throws {
+    let pdsURL = try #require(URL(string: "https://split-dns-pds.invalid"))
+    let handle = AccountDeletionRedirectTestURLProtocol.makeSession(failureError: URLError(.cannotFindHost))
+    defer {
+      handle.session.invalidateAndCancel()
+      AccountDeletionRedirectTestURLProtocol.unregister(testID: handle.testID)
+    }
+    let client = PDSDirectDeletionClient(session: handle.session)
+
+    await #expect(throws: URLError.self) {
+      _ = try await client.createEphemeralSession(pdsURL: pdsURL, identifier: "did:plc:alice", password: "secret")
+    }
+    await #expect(throws: URLError.self) {
+      try await client.requestAccountDelete(pdsURL: pdsURL, accessJwt: "bearer")
+    }
+    await #expect(throws: URLError.self) {
+      try await client.deleteAccount(
+        pdsURL: pdsURL, did: "did:plc:alice", password: "secret", token: "AB123-CD456", accessJwt: "bearer"
+      )
+    }
+    #expect(handle.recordedURLs.withLock { $0.count } == 3)
   }
 }

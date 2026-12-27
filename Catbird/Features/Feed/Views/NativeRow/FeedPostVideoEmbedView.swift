@@ -27,7 +27,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
 
   private let posterImageView = UIImageView()
   private var playerContainer: PlayerContainer?
-  private var muteButton: UIButton?
+    private var muteButton: FeedPostMuteButton?
   private var playOverlayView: UIView?
   private var playGlyphView: UIImageView?
   private var gifBadgeLabel: UILabel?
@@ -335,18 +335,8 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
       }
     }
     if let muteButton, !muteButton.isHidden {
-      let buttonSide = ControlHeight.minHitTarget
-      let inset = Space.sm
-      let target = CGRect(
-        x: max(inset, bounds.width - inset - buttonSide),
-        y: max(inset, bounds.height - inset - buttonSide),
-        width: buttonSide,
-        height: buttonSide
-      )
-      if muteButton.frame != target {
-        muteButton.frame = target
-        muteButton.applyCatbirdCapsuleRadius()
-      }
+        let target = muteButton.frame(inVideo: bounds)
+        if muteButton.frame != target { muteButton.frame = target }
     }
     if let badge = gifBadgeLabel, !badge.isHidden {
       let padH: CGFloat = largerBadges ? Space.sm : Space.xs
@@ -617,11 +607,9 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     return container
   }
 
-  private func ensureMuteButton() -> UIButton {
+    private func ensureMuteButton() -> FeedPostMuteButton {
     if let muteButton { return muteButton }
-    let button = UIButton(type: .system)
-    button.tintColor = currentColors.mediaBadgeForeground
-    button.backgroundColor = currentColors.mediaBadgeBackground
+      let button = FeedPostMuteButton()
     button.isHidden = true
     button.addTarget(self, action: #selector(handleMuteToggle), for: .touchUpInside)
     addSubview(button)
@@ -631,11 +619,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
 
   private func updateMuteButtonAppearance() {
     guard let muteButton, let model = videoModel else { return }
-    let symbolName = model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"
-    let image = NativeRowSymbolCache.image(systemName: symbolName, pointSize: IconSize.sm)
-    muteButton.setImage(image, for: .normal)
-    muteButton.tintColor = currentColors.mediaBadgeForeground
-    muteButton.backgroundColor = currentColors.mediaBadgeBackground
+      muteButton.apply(isMuted: model.isMuted, colors: currentColors)
     let muteActionTitle = model.isMuted
       ? String(localized: "Unmute", comment: "Accessibility label for button to unmute video audio")
       : String(localized: "Mute", comment: "Accessibility label for button to mute video audio")
