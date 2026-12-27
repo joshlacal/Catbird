@@ -765,60 +765,85 @@ struct ComposerOutboxTests {
     #expect(cancelCount == 3)
   }
 
-  @Test("processAll emits lastPauseEvent on terminal failure and transient retry exhaustion without AppState")
-  func processAllEmitsPauseEvents() async throws {
-    let (dir, queueURL) = try makeTempQueueURL()
-    defer { try? FileManager.default.removeItem(at: dir) }
+    @Test("processAll ignores cancellation and emits lastPauseEvent on terminal failure without AppState")
+    func processAllEmitsPauseEventOnTerminalFailure() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
 
-    var fakeNow = Date(timeIntervalSince1970: 1_750_000_000)
-    let outbox = ComposerOutbox(
-      queueURL: queueURL,
-      now: { fakeNow },
-      isConnectedProvider: { true },
-      feedbackHandler: {}
-    )
-
-    let terminalItem = try #require(
-      await outbox.enqueue(
-        draft: sampleDraft(text: "Terminal failure post"),
-        accountDID: "did:plc:alice",
-        recordKeys: ["3lterm0000001"]
+      let outbox = ComposerOutbox(
+        queueURL: queueURL,
+        isConnectedProvider: { true },
+        feedbackHandler: {}
       )
-    )
-    let transientItem = try #require(
-      await outbox.enqueue(
-        draft: sampleDraft(text: "Transient failure thread", isThread: true),
-        accountDID: "did:plc:alice",
-        recordKeys: ["3ltran0000001", "3ltran0000002"]
+
+      let terminalItem = try #require(
+        await outbox.enqueue(
+          draft: sampleDraft(text: "Terminal failure post"),
+          accountDID: "did:plc:alice",
+          recordKeys: ["3lterm0000001"]
+        )
       )
-    )
 
-    #expect(outbox.lastPauseEvent == nil)
+      #expect(outbox.lastPauseEvent == nil)
 
-    // Cancellation must NOT emit a pause event.
-    await outbox.processAll(
-      accountDID: "did:plc:alice",
-      targetItemID: terminalItem.id,
-      publish: { _ in throw CancellationError() },
-      cleanupMedia: { _ in }
-    )
-    #expect(outbox.lastPauseEvent == nil)
+      // Cancellation must NOT emit a pause event.
+      await outbox.processAll(
+        accountDID: "did:plc:alice",
+        targetItemID: terminalItem.id,
+        publish: { _ in throw CancellationError() },
+        cleanupMedia: { _ in }
+      )
+      #expect(outbox.lastPauseEvent == nil)
 
-    // Terminal error immediately pauses and emits a pause event.
-    await outbox.processAll(
-      accountDID: "did:plc:alice",
-      targetItemID: terminalItem.id,
-      publish: { _ in throw Catbird.AuthError.badResponse(400) },
-      cleanupMedia: { _ in }
-    )
-    let firstEvent = try #require(outbox.lastPauseEvent)
-    #expect(firstEvent.itemID == terminalItem.id)
-    #expect(firstEvent.accountDID == "did:plc:alice")
-    #expect(!firstEvent.isThread)
-    #expect(firstEvent.errorMessage != nil)
+      // Terminal error immediately pauses and emits a pause event.
+      await outbox.processAll(
+        accountDID: "did:plc:alice",
+        targetItemID: terminalItem.id,
+        publish: { _ in throw Catbird.AuthError.badResponse(400) },
+        cleanupMedia: { _ in }
+      )
+      let firstEvent = try #require(outbox.lastPauseEvent)
+      #expect(firstEvent.itemID == terminalItem.id)
+      #expect(firstEvent.accountDID == "did:plc:alice")
+      #expect(!firstEvent.isThread)
+      #expect(firstEvent.errorMessage != nil)
+    }
 
-    // Transient failures below maxRetryAttempts must NOT emit a new pause event.
-    for attempt in 1..<ComposerOutbox.maxRetryAttempts {
+    @Test("processAll emits lastPauseEvent only after transient retry exhaustion without AppState")
+    func processAllEmitsPauseEventOnTransientRetryExhaustion() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+
+      var fakeNow = Date(timeIntervalSince1970: 1_750_000_000)
+      let outbox = ComposerOutbox(
+        queueURL: queueURL,
+        now: { fakeNow },
+        isConnectedProvider: { true },
+        feedbackHandler: {}
+      )
+
+      let transientItem = try #require(
+        await outbox.enqueue(
+          draft: sampleDraft(text: "Transient failure thread", isThread: true),
+          accountDID: "did:plc:alice",
+          recordKeys: ["3ltran0000001", "3ltran0000002"]
+        )
+      )
+
+      // Transient failures below maxRetryAttempts must NOT emit a pause event.
+      for attempt in 1..<ComposerOutbox.maxRetryAttempts {
+        await outbox.processAll(
+          accountDID: "did:plc:alice",
+          targetItemID: transientItem.id,
+          forceRetry: true,
+          publish: { _ in throw URLError(.timedOut) },
+          cleanupMedia: { _ in }
+        )
+        #expect(outbox.lastPauseEvent == nil, "Attempt \(attempt) should not emit a pause event")
+        fakeNow = fakeNow.addingTimeInterval(ComposerOutbox.maxBackoffSeconds + 1)
+      }
+
+      // Final transient attempt pauses the thread and emits a pause event.
       await outbox.processAll(
         accountDID: "did:plc:alice",
         targetItemID: transientItem.id,
@@ -826,164 +851,151 @@ struct ComposerOutboxTests {
         publish: { _ in throw URLError(.timedOut) },
         cleanupMedia: { _ in }
       )
-      #expect(outbox.lastPauseEvent == firstEvent, "Attempt \(attempt) should not emit a pause event")
-      fakeNow = fakeNow.addingTimeInterval(ComposerOutbox.maxBackoffSeconds + 1)
+      let secondEvent = try #require(outbox.lastPauseEvent)
+      #expect(secondEvent.itemID == transientItem.id)
+      #expect(secondEvent.accountDID == "did:plc:alice")
+      #expect(secondEvent.isThread)
     }
 
-    // Final transient attempt pauses the thread and emits a distinct pause event.
-    await outbox.processAll(
-      accountDID: "did:plc:alice",
-      targetItemID: transientItem.id,
-      forceRetry: true,
-      publish: { _ in throw URLError(.timedOut) },
-      cleanupMedia: { _ in }
-    )
-    let secondEvent = try #require(outbox.lastPauseEvent)
-    #expect(secondEvent.eventID != firstEvent.eventID)
-    #expect(secondEvent.itemID == transientItem.id)
-    #expect(secondEvent.accountDID == "did:plc:alice")
-    #expect(secondEvent.isThread)
-  }
+    @Test("Account-scoped pendingItemCount and pausedItemCount isolate accounts strictly")
+    func accountScopedPendingAndPausedCounts() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
 
-  @Test("Account-scoped pendingItemCount and pausedItemCount isolate accounts strictly")
-  func accountScopedPendingAndPausedCounts() async throws {
-    let (dir, queueURL) = try makeTempQueueURL()
-    defer { try? FileManager.default.removeItem(at: dir) }
-
-    let outbox = ComposerOutbox(
-      queueURL: queueURL,
-      isConnectedProvider: { true },
-      feedbackHandler: {}
-    )
-
-    let alicePaused = try #require(
-      await outbox.enqueue(
-        draft: sampleDraft(text: "Alice paused"),
-        accountDID: "did:plc:alice",
-        recordKeys: ["3lalice0000001"]
+      let outbox = ComposerOutbox(
+        queueURL: queueURL,
+        isConnectedProvider: { true },
+        feedbackHandler: {}
       )
-    )
-    _ = await outbox.enqueue(
-      draft: sampleDraft(text: "Alice pending"),
-      accountDID: "did:plc:alice",
-      recordKeys: ["3lalice0000002"]
-    )
-    _ = await outbox.enqueue(
-      draft: sampleDraft(text: "Bob pending"),
-      accountDID: "did:plc:bob",
-      recordKeys: ["3lbob00000001"]
-    )
 
-    await outbox.processAll(
-      accountDID: "did:plc:alice",
-      targetItemID: alicePaused.id,
-      publish: { _ in throw Catbird.AuthError.badResponse(400) },
-      cleanupMedia: { _ in }
-    )
-
-    #expect(outbox.pausedItemCount(for: "did:plc:alice") == 1)
-    #expect(outbox.pendingItemCount(for: "did:plc:alice") == 1)
-    #expect(outbox.pausedItemCount(for: "did:plc:bob") == 0)
-    #expect(outbox.pendingItemCount(for: "did:plc:bob") == 1)
-    #expect(outbox.pausedItemCount(for: "") == 0)
-    #expect(outbox.pendingItemCount(for: "") == 0)
-  }
-
-  @Test("ComposerOutboxBannerDismissalState dismisses per account and re-shows on new pause or queue empty")
-  func bannerDismissalStateLifecycle() {
-    var state = ComposerOutboxBannerDismissalState()
-    #expect(!state.isDismissed(for: "did:plc:alice"))
-    #expect(!state.isDismissed(for: "did:plc:bob"))
-
-    state.dismiss(for: "did:plc:alice")
-    #expect(state.isDismissed(for: "did:plc:alice"))
-    #expect(!state.isDismissed(for: "did:plc:bob"))
-
-    // Pause event for another account does not un-dismiss Alice.
-    state.handlePauseEvent(
-      ComposerOutboxPauseEvent(
-        itemID: UUID(),
+      let alicePaused = try #require(
+        await outbox.enqueue(
+          draft: sampleDraft(text: "Alice paused"),
+          accountDID: "did:plc:alice",
+          recordKeys: ["3lalice0000001"]
+        )
+      )
+      _ = await outbox.enqueue(
+        draft: sampleDraft(text: "Alice pending"),
+        accountDID: "did:plc:alice",
+        recordKeys: ["3lalice0000002"]
+      )
+      _ = await outbox.enqueue(
+        draft: sampleDraft(text: "Bob pending"),
         accountDID: "did:plc:bob",
-        isThread: false,
-        errorMessage: nil
+        recordKeys: ["3lbob00000001"]
       )
-    )
-    #expect(state.isDismissed(for: "did:plc:alice"))
 
-    // Pause event for Alice re-shows Alice's banner.
-    state.handlePauseEvent(
-      ComposerOutboxPauseEvent(
+      await outbox.processAll(
+        accountDID: "did:plc:alice",
+        targetItemID: alicePaused.id,
+        publish: { _ in throw Catbird.AuthError.badResponse(400) },
+        cleanupMedia: { _ in }
+      )
+
+      #expect(outbox.pausedItemCount(for: "did:plc:alice") == 1)
+      #expect(outbox.pendingItemCount(for: "did:plc:alice") == 1)
+      #expect(outbox.pausedItemCount(for: "did:plc:bob") == 0)
+      #expect(outbox.pendingItemCount(for: "did:plc:bob") == 1)
+      #expect(outbox.pausedItemCount(for: "") == 0)
+      #expect(outbox.pendingItemCount(for: "") == 0)
+    }
+
+    @Test("ComposerOutboxBannerDismissalState dismisses per account and re-shows on new pause or queue empty")
+    func bannerDismissalStateLifecycle() {
+      var state = ComposerOutboxBannerDismissalState()
+      #expect(!state.isDismissed(for: "did:plc:alice"))
+      #expect(!state.isDismissed(for: "did:plc:bob"))
+
+      state.dismiss(for: "did:plc:alice")
+      #expect(state.isDismissed(for: "did:plc:alice"))
+      #expect(!state.isDismissed(for: "did:plc:bob"))
+
+      // Pause event for another account does not un-dismiss Alice.
+      state.handlePauseEvent(
+        ComposerOutboxPauseEvent(
+          itemID: UUID(),
+          accountDID: "did:plc:bob",
+          isThread: false,
+          errorMessage: nil
+        )
+      )
+      #expect(state.isDismissed(for: "did:plc:alice"))
+
+      // Pause event for Alice re-shows Alice's banner.
+      state.handlePauseEvent(
+        ComposerOutboxPauseEvent(
+          itemID: UUID(),
+          accountDID: "did:plc:alice",
+          isThread: false,
+          errorMessage: nil
+        )
+      )
+      #expect(!state.isDismissed(for: "did:plc:alice"))
+
+      // Dismissing again and then emptying the queue resets dismissal for future items.
+      state.dismiss(for: "did:plc:alice")
+      state.reconcile(accountDID: "did:plc:alice", hasItems: true)
+      #expect(state.isDismissed(for: "did:plc:alice"))
+      state.reconcile(accountDID: "did:plc:alice", hasItems: false)
+      #expect(!state.isDismissed(for: "did:plc:alice"))
+    }
+
+    @Test("ComposerOutboxPauseToast scopes strictly to active account and wires Review action")
+    func pauseToastScopingAndAction() {
+      let event = ComposerOutboxPauseEvent(
         itemID: UUID(),
         accountDID: "did:plc:alice",
         isThread: false,
-        errorMessage: nil
+        errorMessage: "Rejected"
       )
-    )
-    #expect(!state.isDismissed(for: "did:plc:alice"))
+      var reviewTapped = false
 
-    // Dismissing again and then emptying the queue resets dismissal for future items.
-    state.dismiss(for: "did:plc:alice")
-    state.reconcile(accountDID: "did:plc:alice", hasItems: true)
-    #expect(state.isDismissed(for: "did:plc:alice"))
-    state.reconcile(accountDID: "did:plc:alice", hasItems: false)
-    #expect(!state.isDismissed(for: "did:plc:alice"))
-  }
+      // Non-active account receives no toast.
+      let wrongAccountToast = ComposerOutboxPauseToast.makeToast(
+        for: event,
+        activeAccountDID: "did:plc:bob",
+        onReview: { reviewTapped = true }
+      )
+      #expect(wrongAccountToast == nil)
 
-  @Test("ComposerOutboxPauseToast scopes strictly to active account and wires Review action")
-  func pauseToastScopingAndAction() {
-    let event = ComposerOutboxPauseEvent(
-      itemID: UUID(),
-      accountDID: "did:plc:alice",
-      isThread: false,
-      errorMessage: "Rejected"
-    )
-    var reviewTapped = false
+      // Active account receives actionable warning toast.
+      let toast = ComposerOutboxPauseToast.makeToast(
+        for: event,
+        activeAccountDID: "did:plc:alice",
+        onReview: { reviewTapped = true }
+      )
+      #expect(toast != nil)
+      #expect(toast?.icon == "exclamationmark.triangle.fill")
+      #expect(toast?.actionTitle == "Review")
+      toast?.action?()
+      #expect(reviewTapped)
+    }
 
-    // Non-active account receives no toast.
-    let wrongAccountToast = ComposerOutboxPauseToast.makeToast(
-      for: event,
-      activeAccountDID: "did:plc:bob",
-      onReview: { reviewTapped = true }
-    )
-    #expect(wrongAccountToast == nil)
+    @Test("ComposeButtonOutboxBadge prioritizes paused over pending and FAB announces outbox counts")
+    func composeBadgeResolutionAndAccessibility() {
+      #expect(ComposeButtonOutboxBadge.resolve(pendingCount: 0, pausedCount: 0) == .none)
+      #expect(ComposeButtonOutboxBadge.resolve(pendingCount: 2, pausedCount: 0) == .pending(2))
+      #expect(ComposeButtonOutboxBadge.resolve(pendingCount: 2, pausedCount: 1) == .paused(1))
+      #expect(ComposeButtonOutboxBadge.resolve(pendingCount: 0, pausedCount: 3) == .paused(3))
 
-    // Active account receives actionable warning toast.
-    let toast = ComposerOutboxPauseToast.makeToast(
-      for: event,
-      activeAccountDID: "did:plc:alice",
-      onReview: { reviewTapped = true }
-    )
-    #expect(toast != nil)
-    #expect(toast?.icon == "exclamationmark.triangle.fill")
-    #expect(toast?.actionTitle == "Review")
-    toast?.action?()
-    #expect(reviewTapped)
-  }
-
-  @Test("ComposeButtonOutboxBadge prioritizes paused over pending and FAB announces outbox counts")
-  func composeBadgeResolutionAndAccessibility() {
-    #expect(ComposeButtonOutboxBadge.resolve(pendingCount: 0, pausedCount: 0) == .none)
-    #expect(ComposeButtonOutboxBadge.resolve(pendingCount: 2, pausedCount: 0) == .pending(2))
-    #expect(ComposeButtonOutboxBadge.resolve(pendingCount: 2, pausedCount: 1) == .paused(1))
-    #expect(ComposeButtonOutboxBadge.resolve(pendingCount: 0, pausedCount: 3) == .paused(3))
-
-    #expect(FAB.composeAccessibilityLabel(hasMinimizedComposer: false) == "Compose post")
-    #expect(FAB.composeAccessibilityLabel(hasMinimizedComposer: true) == "Resume draft")
-    #expect(
-      FAB.composeAccessibilityLabel(
-        hasMinimizedComposer: false,
-        outboxPendingCount: 1,
-        outboxPausedCount: 0
-      ).contains("waiting to send")
-    )
-    #expect(
-      FAB.composeAccessibilityLabel(
-        hasMinimizedComposer: false,
-        outboxPendingCount: 1,
-        outboxPausedCount: 2
-      ).contains("2 queued posts paused")
-    )
-  }
+      #expect(FAB.composeAccessibilityLabel(hasMinimizedComposer: false) == "Compose post")
+      #expect(FAB.composeAccessibilityLabel(hasMinimizedComposer: true) == "Resume draft")
+      #expect(
+        FAB.composeAccessibilityLabel(
+          hasMinimizedComposer: false,
+          outboxPendingCount: 1,
+          outboxPausedCount: 0
+        ).contains("waiting to send")
+      )
+      #expect(
+        FAB.composeAccessibilityLabel(
+          hasMinimizedComposer: false,
+          outboxPendingCount: 1,
+          outboxPausedCount: 2
+        ).contains("2 queued posts paused")
+      )
+    }
 }
 
 @Suite("Post composer drafts button visibility")

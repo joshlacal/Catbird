@@ -10,7 +10,6 @@
     @Environment(SceneNavigationContext.self) var sceneContext
     @Environment(\.openWindow) private var openWindow
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // AppKit positions the toolbar divider using the system title bar, which can
     // differ from Catbird’s language. Only the split follows the window chrome.
@@ -28,7 +27,6 @@
     @State private var showingAccountSwitcher = false
     @State private var showingQuickFilters = false
     @State var showingDrafts = false
-    @State private var outboxBannerDismissal = ComposerOutboxBannerDismissalState()
     @State private var searchCommand: MacOSSearchCommand?
 
     init(initialSelection: SidebarItem = .feed(.timeline)) {
@@ -71,27 +69,8 @@
                 onDismiss: { appState.onboardingManager.dismissResumableLensPill(for: appState.userDID) }
               )
             }
-            if shouldShowOutboxBanner {
-              ComposerOutboxBanner(
-                onReviewQueue: { openDrafts() },
-                onDismiss: {
-                  Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
-                    outboxBannerDismissal.dismiss(for: appState.userDID)
-                  }
-                }
-              )
-              .padding(.horizontal, Space.screenMargin)
-              .padding(.vertical, Space.sm)
-              .accessibilityIdentifier("macos.outbox.banner")
-            }
+            MacOSOutboxBannerSection(onReviewQueue: { openDrafts() })
           }
-        }
-        .onChange(of: ComposerOutbox.shared.lastPauseEvent) { _, event in
-          guard let event else { return }
-          outboxBannerDismissal.handlePauseEvent(event)
-        }
-        .onChange(of: hasActiveOutboxItems) { _, hasItems in
-          outboxBannerDismissal.reconcile(accountDID: appState.userDID, hasItems: hasItems)
         }
         .sheet(isPresented: $showingResumableLensTuner) {
           NavigationStack {
@@ -183,8 +162,8 @@
           MacOSMainToolbar(
             actions: windowActions,
             openFeedFilters: openFeedFilters,
-            outboxPendingCount: outboxPendingCount,
-            outboxPausedCount: outboxPausedCount
+            outboxPendingCount: ComposerOutbox.shared.pendingItemCount(for: appState.userDID),
+            outboxPausedCount: ComposerOutbox.shared.pausedItemCount(for: appState.userDID)
           )
         }
       }
@@ -218,24 +197,6 @@
         .inspectorColumnWidth(min: 340, ideal: 380, max: 480)
       }
       .environment(\.layoutDirection, Self.splitDirection)
-    }
-
-    private var hasActiveOutboxItems: Bool {
-      ComposerOutbox.shared.hasPendingItems(for: appState.userDID)
-    }
-
-    private var outboxPendingCount: Int {
-      ComposerOutbox.shared.pendingItemCount(for: appState.userDID)
-    }
-
-    private var outboxPausedCount: Int {
-      ComposerOutbox.shared.pausedItemCount(for: appState.userDID)
-    }
-
-    private var shouldShowOutboxBanner: Bool {
-      !appState.userDID.isEmpty
-        && hasActiveOutboxItems
-        && !outboxBannerDismissal.isDismissed(for: appState.userDID)
     }
 
     private var canUseAskCatbird: Bool {

@@ -27,7 +27,8 @@
       if outboxPausedCount > 1 {
         return String(
           localized: "New Post, \(outboxPausedCount) queued posts paused",
-          comment: "Accessibility label for macOS compose toolbar button when multiple queued posts are paused; variable is count."
+          comment:
+            "Accessibility label for macOS compose toolbar button when multiple queued posts are paused; variable is count."
         )
       }
       if outboxPendingCount == 1 {
@@ -39,7 +40,8 @@
       if outboxPendingCount > 1 {
         return String(
           localized: "New Post, \(outboxPendingCount) posts waiting to send",
-          comment: "Accessibility label for macOS compose toolbar button when multiple queued posts are waiting to send; variable is count."
+          comment:
+            "Accessibility label for macOS compose toolbar button when multiple queued posts are waiting to send; variable is count."
         )
       }
       return String(localized: "New Post", comment: "Accessibility label for the macOS toolbar compose button.")

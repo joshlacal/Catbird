@@ -503,6 +503,7 @@ struct MainContentView: View {
       PlatformAgeProtectedContent(operation: .generalContent, identityKey: "macos_main_\(appState.userDID)") {
         MacOSMainView()
           .id(appState.userDID)
+          .toastContainer(using: appState.toastManager)
           .onAppear {
             Task {
               if !hasInitializedFeed {

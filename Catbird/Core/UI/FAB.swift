@@ -352,31 +352,39 @@ struct FAB: View {
     outboxPendingCount: Int = 0,
     outboxPausedCount: Int = 0
   ) -> String {
-    let base = hasMinimizedComposer
-      ? String(localized: "Resume draft", comment: "Accessibility label on compose floating button when a minimized draft is waiting.")
+    let base =
+      hasMinimizedComposer
+      ? String(
+        localized: "Resume draft",
+        comment: "Accessibility label on compose floating button when a minimized draft is waiting."
+      )
       : String(localized: "Compose post", comment: "Accessibility label on compose floating button.")
     if outboxPausedCount == 1 {
       return String(
         localized: "\(base), 1 queued post paused",
-        comment: "Accessibility label on compose button when one queued post is paused; variable is base label."
+        comment:
+          "Accessibility label on compose button when one queued post is paused; variable is base label."
       )
     }
     if outboxPausedCount > 1 {
       return String(
         localized: "\(base), \(outboxPausedCount) queued posts paused",
-        comment: "Accessibility label on compose button when multiple queued posts are paused; variables are base label and count."
+        comment:
+          "Accessibility label on compose button when multiple queued posts are paused; variables are base label and count."
       )
     }
     if outboxPendingCount == 1 {
       return String(
         localized: "\(base), 1 post waiting to send",
-        comment: "Accessibility label on compose button when one queued post is waiting to send; variable is base label."
+        comment:
+          "Accessibility label on compose button when one queued post is waiting to send; variable is base label."
       )
     }
     if outboxPendingCount > 1 {
       return String(
         localized: "\(base), \(outboxPendingCount) posts waiting to send",
-        comment: "Accessibility label on compose button when multiple queued posts are waiting to send; variables are base label and count."
+        comment:
+          "Accessibility label on compose button when multiple queued posts are waiting to send; variables are base label and count."
       )
     }
     return base

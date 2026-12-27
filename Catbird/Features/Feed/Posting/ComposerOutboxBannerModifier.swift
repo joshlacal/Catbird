@@ -40,7 +40,8 @@ enum ComposerOutboxPauseToast {
     guard !activeAccountDID.isEmpty, event.accountDID == activeAccountDID else {
       return nil
     }
-    let message = event.isThread
+    let message =
+      event.isThread
       ? String(
         localized: "Queued thread paused",
         comment: "Warning toast shown when a queued thread pauses after errors."
@@ -112,7 +113,7 @@ struct ComposerOutboxBannerModifier: ViewModifier {
             .catbirdMeasure(.form)
             .padding(.horizontal, Space.screenMargin)
             .padding(.top, Space.sm)
-            .transition(.move(edge: .top).combined(with: .opacity))
+            .catbirdTransition(.move(edge: .top).combined(with: .opacity))
             .accessibilityIdentifier("outbox.root.banner")
           }
         }
@@ -129,3 +130,61 @@ struct ComposerOutboxBannerModifier: ViewModifier {
     #endif
   }
 }
+
+#if os(macOS)
+  /// Hosts the macOS `ComposerOutboxBanner` inside `MacOSMainView`'s top safe-area inset while
+  /// keeping dismissal and pause-event observation active even while the banner is hidden.
+  struct MacOSOutboxBannerSection: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var dismissalState = ComposerOutboxBannerDismissalState()
+
+    let outbox: ComposerOutbox
+    let onReviewQueue: () -> Void
+
+    init(
+      outbox: ComposerOutbox = .shared,
+      onReviewQueue: @escaping () -> Void
+    ) {
+      self.outbox = outbox
+      self.onReviewQueue = onReviewQueue
+    }
+
+    private var hasActiveAccountItems: Bool {
+      outbox.hasPendingItems(for: appState.userDID)
+    }
+
+    private var shouldShowBanner: Bool {
+      !appState.userDID.isEmpty
+        && hasActiveAccountItems
+        && !dismissalState.isDismissed(for: appState.userDID)
+    }
+
+    var body: some View {
+      VStack(spacing: 0) {
+        if shouldShowBanner {
+          ComposerOutboxBanner(
+            outbox: outbox,
+            onReviewQueue: onReviewQueue,
+            onDismiss: {
+              Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
+                dismissalState.dismiss(for: appState.userDID)
+              }
+            }
+          )
+          .padding(.horizontal, Space.screenMargin)
+          .padding(.vertical, Space.sm)
+          .accessibilityIdentifier("macos.outbox.banner")
+        }
+      }
+      .onChange(of: outbox.lastPauseEvent) { _, event in
+        guard let event else { return }
+        dismissalState.handlePauseEvent(event)
+      }
+      .onChange(of: hasActiveAccountItems) { _, hasItems in
+        dismissalState.reconcile(accountDID: appState.userDID, hasItems: hasItems)
+      }
+    }
+  }
+#endif
