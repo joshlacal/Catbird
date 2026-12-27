@@ -278,6 +278,111 @@ class CLITests(unittest.TestCase):
         self.assertEqual(code, 0, msg=err)
         self.assertIn("skipping swift format lint", out)
 
+    def _init_git_repo(self, root: pathlib.Path) -> None:
+        import subprocess
+
+        for cmd in (
+            ["git", "init"],
+            ["git", "config", "user.email", "test@example.com"],
+            ["git", "config", "user.name", "Test User"],
+        ):
+            subprocess.run(cmd, cwd=root, check=True, capture_output=True)
+
+    def test_cli_staged_mode_passes_on_untouched_legacy_violations_and_fails_on_changed_line(
+        self,
+    ) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = pathlib.Path(tmpdir)
+            self._init_git_repo(root)
+            swift_file = root / "Catbird" / "Legacy.swift"
+            swift_file.parent.mkdir(parents=True)
+            swift_file.write_text(
+                "import Foundation\n    let legacyIndent = 1\nlet keep = 2\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "add", "Catbird/Legacy.swift"], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=root, check=True, capture_output=True)
+
+            # Edit line 3 (clean) while line 2 has a pre-existing violation.
+            swift_file.write_text(
+                "import Foundation\n    let legacyIndent = 1\nlet updated = 3\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "add", "Catbird/Legacy.swift"], cwd=root, check=True)
+
+            mock_lint_untouched = [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; "
+                    "print('Catbird/Legacy.swift:2:1: warning: [Indentation] indent by 2 spaces', file=sys.stderr); "
+                    "sys.exit(1)"
+                ),
+            ]
+            code, out, err = self._run_main(
+                [
+                    "--staged",
+                    "--repo-root",
+                    str(root),
+                    "--",
+                    "Catbird/Legacy.swift",
+                ],
+                lint_cmd=mock_lint_untouched,
+            )
+            self.assertEqual(code, 0, msg=err)
+            self.assertIn("1 pre-existing diagnostic(s) on untouched lines ignored", out)
+
+            mock_lint_changed = [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; "
+                    "print('Catbird/Legacy.swift:2:1: warning: [Indentation] indent by 2 spaces', file=sys.stderr); "
+                    "print('Catbird/Legacy.swift:3:16: warning: [DoNotUseSemicolons] remove ;', file=sys.stderr); "
+                    "sys.exit(1)"
+                ),
+            ]
+            code2, _, err2 = self._run_main(
+                [
+                    "--staged",
+                    "--repo-root",
+                    str(root),
+                    "--",
+                    "Catbird/Legacy.swift",
+                ],
+                lint_cmd=mock_lint_changed,
+            )
+            self.assertEqual(code2, 1)
+            self.assertIn("Catbird/Legacy.swift:3:16", err2)
+            self.assertNotIn("Catbird/Legacy.swift:2:1", err2)
+
+    def test_cli_staged_mode_handles_no_head_commit_and_empty_files(self) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = pathlib.Path(tmpdir)
+            self._init_git_repo(root)
+            swift_file = root / "Catbird" / "New.swift"
+            swift_file.parent.mkdir(parents=True)
+            swift_file.write_text("let x = 1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "Catbird/New.swift"], cwd=root, check=True)
+
+            # Empty files list returns 0 cleanly.
+            code0, out0, err0 = self._run_main(["--staged", "--repo-root", str(root)])
+            self.assertEqual(code0, 0, msg=err0)
+            self.assertIn("No modified Swift files", out0)
+
+            # With a staged file and no HEAD commit, git diff --cached works cleanly.
+            mock_lint_clean = [sys.executable, "-c", "import sys; sys.exit(0)"]
+            code1, out1, err1 = self._run_main(
+                ["--staged", "--repo-root", str(root), "--", "Catbird/New.swift"],
+                lint_cmd=mock_lint_clean,
+            )
+            self.assertEqual(code1, 0, msg=err1)
+            self.assertIn("passed on changed lines", out1)
+
 
 if __name__ == "__main__":
     unittest.main()
