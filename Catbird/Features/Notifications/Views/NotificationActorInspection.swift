@@ -67,8 +67,16 @@ enum NotificationActorInspection {
   }
 
   /// Truthful truncation footer shown in `NotificationActorsSheet` when only a subset is loaded.
-  static func truncationFooterText(loadedCount: Int, totalCount: Int) -> String? {
+  static func truncationFooterText(for group: GroupedNotification, actorCount: Int) -> String? {
+    let loadedCount = group.notifications.count
+    let totalCount = group.displayCount
     guard totalCount > loadedCount else { return nil }
+    if actorCount < loadedCount {
+      return String(
+        localized: "Showing people from \(loadedCount) of \(totalCount) notifications",
+        comment: "A partial notification group includes multiple events from the same person"
+      )
+    }
     return String(
       localized: "Showing \(loadedCount) of \(totalCount) people",
       comment: "Footer in the notification actors sheet when only a subset of actors is loaded"
@@ -175,8 +183,8 @@ struct NotificationActorsSheet: View {
         }
 
         if let truncationText = NotificationActorInspection.truncationFooterText(
-          loadedCount: uniqueNotifications.count,
-          totalCount: group.displayCount
+          for: group,
+          actorCount: uniqueNotifications.count
         ) {
           Text(truncationText)
             .appFont(AppTextRole.footnote)
