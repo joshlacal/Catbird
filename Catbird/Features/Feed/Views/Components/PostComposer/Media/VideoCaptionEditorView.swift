@@ -93,13 +93,28 @@ public struct VideoCaptionEditorView: View {
               }
 
               HStack(spacing: Space.md) {
-                Text("\(byteCount) bytes / \(VideoCaption.maxByteSize) max", comment: "WebVTT caption file size vs maximum bytes; first variable is current bytes, second is max bytes")
-                  .appFont(AppTextRole.caption.monospacedDigits())
-                  .foregroundStyle(byteCount > VideoCaption.maxByteSize ? theme.semantic(.danger) : theme.text(.secondary))
+                Text(
+                  "\(byteCount) bytes / \(VideoCaption.maxByteSize) max",
+                  comment:
+                    "WebVTT caption file size vs maximum bytes; first variable is current bytes, second is max bytes"
+                )
+                .appFont(AppTextRole.caption.monospacedDigits())
+                .foregroundStyle(
+                  byteCount > VideoCaption.maxByteSize
+                    ? theme.semantic(.danger)
+                    : theme.text(.secondary)
+                )
 
-                Text("\(characterCount) chars", comment: "Character count of imported WebVTT caption file")
-                  .appFont(AppTextRole.caption.monospacedDigits())
-                  .foregroundStyle(characterCount > VideoCaption.maxCharacterLength ? theme.semantic(.danger) : theme.text(.secondary))
+                Text(
+                  "\(characterCount) chars",
+                  comment: "Character count of imported WebVTT caption file"
+                )
+                .appFont(AppTextRole.caption.monospacedDigits())
+                .foregroundStyle(
+                  characterCount > VideoCaption.maxCharacterLength
+                    ? theme.semantic(.danger)
+                    : theme.text(.secondary)
+                )
               }
 
               if !vttContent.isEmpty {

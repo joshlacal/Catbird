@@ -259,13 +259,15 @@ extension PostComposerViewUIKit {
       }
       if showsCharPill || isMissingAltText || !entryTags.isEmpty || !entry.selectedLanguages.isEmpty {
         inactiveThreadBadges(
-          entry: entry,
-          index: index,
-          viewModel: vm,
-          remaining: remaining,
-          showsCharPill: showsCharPill,
-          isMissingAltText: isMissingAltText,
-          entryTags: entryTags
+          InactiveThreadBadgeContext(
+            entry: entry,
+            index: index,
+            viewModel: vm,
+            remaining: remaining,
+            showsCharPill: showsCharPill,
+            isMissingAltText: isMissingAltText,
+            entryTags: entryTags
+          )
         )
       }
     }
@@ -291,27 +293,33 @@ extension PostComposerViewUIKit {
     }
   }
 
+  private struct InactiveThreadBadgeContext {
+    let entry: ThreadEntry
+    let index: Int
+    let viewModel: PostComposerViewModel
+    let remaining: Int
+    let showsCharPill: Bool
+    let isMissingAltText: Bool
+    let entryTags: [String]
+  }
+
   @ViewBuilder
-  private func inactiveThreadBadges(
-    entry: ThreadEntry,
-    index: Int,
-    viewModel: PostComposerViewModel,
-    remaining: Int,
-    showsCharPill: Bool,
-    isMissingAltText: Bool,
-    entryTags: [String]
-  ) -> some View {
+  private func inactiveThreadBadges(_ context: InactiveThreadBadgeContext) -> some View {
     FlowLayout(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) {
       inactiveThreadCharacterBadge(
-        index: index,
-        viewModel: viewModel,
-        remaining: remaining,
-        showsCharPill: showsCharPill
+        index: context.index,
+        viewModel: context.viewModel,
+        remaining: context.remaining,
+        showsCharPill: context.showsCharPill
       )
 
-      if isMissingAltText {
+      if context.isMissingAltText {
         Button {
-          activateThreadEntryForMissingAlt(entry: entry, index: index, viewModel: viewModel)
+          activateThreadEntryForMissingAlt(
+            entry: context.entry,
+            index: context.index,
+            viewModel: context.viewModel
+          )
         } label: {
           CatbirdBadge(
             Text(
@@ -329,11 +337,11 @@ extension PostComposerViewUIKit {
         .accessibilityHint("Switches to this post and opens the alt text editor.")
       }
 
-      ForEach(entryTags.prefix(3), id: \.self) { tag in
+      ForEach(context.entryTags.prefix(3), id: \.self) { tag in
         CatbirdBadge(Text(verbatim: "#\(tag)"), tone: .neutral)
       }
 
-      ForEach(entry.selectedLanguages, id: \.self) { lang in
+      ForEach(context.entry.selectedLanguages, id: \.self) { lang in
         CatbirdBadge(
           Text(ComposerChipsStrip.languageDisplayName(lang, locale: locale)),
           systemImage: "globe",

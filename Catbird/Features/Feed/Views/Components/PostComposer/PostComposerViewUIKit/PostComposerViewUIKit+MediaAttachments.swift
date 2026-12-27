@@ -79,7 +79,9 @@ extension PostComposerViewUIKit {
       attachmentContainerFrame = frame
     }
     .onAppear {
-      pcMediaLogger.debug("PostComposerMedia: Rendering media attachments - images: \(vm.mediaItems.count), video: \(vm.videoItem != nil), gif: \(vm.selectedGif != nil)")
+      pcMediaLogger.debug(
+        "PostComposerMedia: Rendering media attachments - images: \(vm.mediaItems.count), video: \(vm.videoItem != nil), gif: \(vm.selectedGif != nil)"
+      )
     }
   }
 
