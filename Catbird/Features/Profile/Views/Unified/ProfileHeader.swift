@@ -20,8 +20,8 @@ struct ProfileHeader: View {
   // periphery:ignore - part of the initializer every profile screen passes.
     let screenWidth: CGFloat
     let hideAvatar: Bool
-    var requestUnblock: (@MainActor () -> Void)? = nil
-    var onSuggestedFollowsLoaded: (@MainActor ([AppBskyActorDefs.ProfileView]) -> Void)? = nil
+  var requestUnblock: (@MainActor () -> Void)?
+  var onSuggestedFollowsLoaded: (@MainActor ([AppBskyActorDefs.ProfileView]) -> Void)?
   var onSelectPostsTab: (@MainActor () -> Void)?
     
     @Environment(\.colorScheme) private var colorScheme
@@ -892,33 +892,37 @@ struct ProfileHeader: View {
     }
 
   private func followingStatisticButton(isHorizontal: Bool) -> some View {
-    Button {
-      path.append(ProfileNavigationDestination.following(profile.did.didString()))
-    } label: {
-      profileStatistic(
-        count: profile.followsCount ?? 0,
+        Button {
+            path.append(ProfileNavigationDestination.following(profile.did.didString()))
+        } label: {
+            profileStatistic(
+                count: profile.followsCount ?? 0,
         title: LocalizedStringResource(
-          "Following", comment: "Profile statistic label for the number of accounts this user follows."),
+          "Following",
+          comment: "Profile statistic label for the number of accounts this user follows."
+        ),
         isHighlighted: false,
         isHorizontal: isHorizontal
-      )
-    }
-    .buttonStyle(.plain)
+            )
+        }
+        .buttonStyle(.plain)
   }
 
   private func followersStatisticButton(isHorizontal: Bool) -> some View {
-    Button {
-      path.append(ProfileNavigationDestination.followers(profile.did.didString()))
-    } label: {
-      profileStatistic(
-        count: profile.followersCount ?? 0,
+        Button {
+            path.append(ProfileNavigationDestination.followers(profile.did.didString()))
+        } label: {
+            profileStatistic(
+                count: profile.followersCount ?? 0,
         title: LocalizedStringResource(
-          "Followers", comment: "Profile statistic label for the number of accounts following this user."),
+          "Followers",
+          comment: "Profile statistic label for the number of accounts following this user."
+        ),
         isHighlighted: false,
         isHorizontal: isHorizontal
-      )
-    }
-    .buttonStyle(.plain)
+            )
+        }
+        .buttonStyle(.plain)
   }
 
   private func postsStatisticButton(count: Int, isHorizontal: Bool) -> some View {
@@ -930,13 +934,15 @@ struct ProfileHeader: View {
         viewModel.selectedProfileTab = .posts
       }
     } label: {
-      profileStatistic(
+            profileStatistic(
         count: count,
         title: LocalizedStringResource(
-          "Posts", comment: "Profile statistic label for the number of posts published by this user."),
+          "Posts",
+          comment: "Profile statistic label for the number of posts published by this user."
+        ),
         isHighlighted: isPostsSelected,
         isHorizontal: isHorizontal
-      )
+            )
       .overlay(alignment: .bottom) {
         if isHorizontal && isPostsSelected {
           Radius.capsule
