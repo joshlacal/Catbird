@@ -2613,7 +2613,6 @@ extension NativeFeedRowCoordinator {
 
       let videoCanvasBg = UIColor(darkTheme.surface(.canvas))
       let scrimBg = videoCanvasBg.withAlphaComponent(0.72)
-      let scrimFg = UIColor(darkTheme.text(.primary))
 
       cardColors = NativeFeedRowCardColors(
         text: text,
@@ -2623,7 +2622,7 @@ extension NativeFeedRowCoordinator {
         cardBorderWidth: increaseContrast ? 1.5 : 1,
         mediaPlaceholder: mediaPlaceholder,
         mediaBadgeBackground: scrimBg,
-        mediaBadgeForeground: scrimFg,
+        mediaBadgeForeground: UIColor(darkTheme.text(.primary)),
         mediaControlSurface: UIColor(darkTheme.surface(.elevated)),
         mediaControlBorder: UIColor(darkTheme.border(.prominent)),
         usesOpaqueMediaControls: darkTheme.isTrueBlack,
