@@ -526,8 +526,8 @@ struct SurfacesPerformanceTests {
         let elapsed = clock.measure {
           // 240 frames at 120Hz = 2 seconds of scrolling down from y=0 to y=1200 (crosses 200pt once)
           for frame in 1...240 {
-            let y = CGFloat(frame) * 5.0
-            collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+            let offset = CGFloat(frame) * 5.0
+            collectionView.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
           }
           // And scroll back to y=0 (crosses 200pt once back to false)
           collectionView.setContentOffset(.zero, animated: false)
