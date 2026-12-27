@@ -12,13 +12,6 @@ struct AccountSwitcherError: Equatable, Sendable {
   enum RetryTarget: Equatable, Sendable {
     case switchAccount(did: String)
     case reauthenticate(did: String)
-
-    var accountDID: String {
-      switch self {
-      case .switchAccount(let did), .reauthenticate(let did):
-        return did
-      }
-    }
   }
 
   let message: String
