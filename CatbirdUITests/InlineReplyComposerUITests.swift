@@ -337,8 +337,11 @@ final class InlineReplyComposerUITests: XCTestCase {
   private func assertToolbar(_ app: XCUIApplication) {
     let close = app.buttons["composer-close"]
     let drafts = app.buttons["composer-drafts"]
-    XCTAssertTrue(close.isHittable)
-    XCTAssertTrue(drafts.isHittable)
+    for button in [close, drafts] {
+      XCTAssertTrue(button.isHittable)
+      XCTAssertGreaterThanOrEqual(button.frame.width, 44, button.identifier)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44, button.identifier)
+    }
     XCTAssertFalse(close.frame.intersects(drafts.frame))
     XCTAssertGreaterThanOrEqual(abs(close.frame.midX - drafts.frame.midX), 44)
   }

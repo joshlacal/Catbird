@@ -372,12 +372,9 @@ struct PostComposerViewUIKit: View {
         .toolbar {
           // Leading: X button with confirmation dialog
           ToolbarItem(placement: .topBarLeading) {
-            Button(action: {
+              CatbirdIconButton(systemImage: "xmark", label: "Cancel", style: .glass, haptic: false) {
               cancelAction(vm: vm)
-            }) {
-              Image(systemName: "xmark")
             }
-            .accessibilityLabel("Cancel")
             .accessibilityIdentifier("composer-close")
             .confirmationDialog(
               dismissDialogTitle,
@@ -397,12 +394,9 @@ struct PostComposerViewUIKit: View {
             }
             #endif
             ToolbarItem(placement: .topBarLeading) {
-              Button(action: {
+                CatbirdIconButton(systemImage: "doc.text", label: "Open Drafts", style: .glass, haptic: false) {
                 showingDrafts = true
-              }) {
-                Image(systemName: "doc.text")
               }
-              .accessibilityLabel("Open Drafts")
               .accessibilityIdentifier("composer-drafts")
               .disabled(hasPendingMediaIntent)
               .help("Open saved drafts")
