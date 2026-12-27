@@ -216,7 +216,7 @@ public struct TrendingVideosSection: View {
   /// neutral fill, with no media and no play badge.
   private func coveredThumbnail(title: String) -> some View {
     Rectangle()
-      .fill(theme.surface(.elevated))
+      .fill(theme.surface(.grouped))
       .overlay {
         VStack(spacing: Space.xs) {
           Image(systemName: "eye.slash.fill")
@@ -258,7 +258,7 @@ public struct TrendingVideosSection: View {
 
   private var fallbackThumbnail: some View {
     Rectangle()
-      .fill(theme.surface(.elevated))
+      .fill(theme.surface(.grouped))
       .overlay {
         Image(systemName: "play.rectangle")
           .appFont(AppTextRole.title2)
