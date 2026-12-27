@@ -625,6 +625,17 @@ struct PostComposerSceneEditingTests {
       #expect(throws: ComposerEditingError.self) { _ = try session.stash(failed) }
       #expect(!model.minimizeEditingDraft())
       #expect(!session.isMinimized)
+      let switches = ComposerAccountSwitchQueue()
+      let admission = switches.begin(
+        to: "did:plc:another", transfer: failed, authenticatedAccountDID: session.accountDID, isTransitioning: false
+      )
+      guard case .rejected(.failed(let message)) = admission else {
+        Issue.record("Switching accounts must not retire an editor with an unsaved photo")
+        return
+      }
+      #expect(message == ComposerEditingError.photoWriteFailed.localizedDescription)
+      #expect(!switches.isSwitching)
+      #expect(switches.revision == 0)
       #expect(!model.detachEditingDraftForTransfer(failed))
       #expect(throws: ComposerEditingError.self) { _ = try session.beginNew() }
       #expect(model.ownsEditingDraft)
@@ -658,6 +669,7 @@ struct PostComposerSceneEditingTests {
       let cached = try #require(model.captureEditingSnapshot())
       let source = try #require(cached.draft.mediaItems.first?.rawImageURLString.flatMap(URL.init(string:)))
       try FileManager.default.moveItem(at: source, to: directory.appendingPathComponent("moved.jpg"))
+      #expect(model.hasUnwrittenPhotoEdits)
       model.draftImageWriter = { _ in nil }
       let missing = try #require(model.captureEditingSnapshot())
       #expect(missing.draft.mediaItems.first?.rawImageURLString == nil)
@@ -666,6 +678,31 @@ struct PostComposerSceneEditingTests {
       #expect(model.hasUnwrittenPhotoEdits)
       #expect(model.mediaItems.first?.rawData == edited)
       #expect(model.ownsEditingDraft)
+    }
+
+    @Test("A saved draft with a missing photo can reopen through the scene for repair")
+    func repairMissingPhotoInSavedRow() async throws {
+      let (model, session, _, store) = try await makeModel()
+      defer { session.invalidate() }
+      var placeholder = PostComposerViewModel.MediaItem()
+      placeholder.isLoading = false
+      model.postText = "A caption worth keeping"
+      model.mediaItems = [placeholder]
+      let incomplete = model.saveDraftState()
+      #expect(incomplete.hasUnwrittenPhotos)
+      let id = try store.saveDraft(incomplete, accountDID: session.accountDID)
+      let row = try #require(try store.fetchDraftModel(id: id))
+      let claim = try session.restoreSaved(DraftPostViewModel(draftPost: row))
+      try model.startEditing(claim: claim)
+      #expect(model.ownsEditingDraft)
+      #expect(model.mediaItems.count == 1)
+      model.mediaItems.removeAll()
+      let corrected = try #require(model.captureEditingSnapshot())
+      #expect(!corrected.draft.hasUnwrittenPhotos)
+      #expect(try session.stash(corrected) == id)
+      let saved = try #require(try store.fetchDraftModel(id: id)?.decodeDraft())
+      #expect(saved.postText == "A caption worth keeping")
+      #expect(saved.mediaItems.isEmpty)
     }
 
     @Test("Queueing never substitutes an original for an unsaved photo edit", arguments: [false, true])

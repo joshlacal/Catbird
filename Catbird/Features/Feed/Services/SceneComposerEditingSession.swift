@@ -347,6 +347,13 @@ final class SceneComposerEditingSession {
     guard owns(claim), !Task.isCancelled else { return false }
     flushLiveDraftProvider()
     guard owns(claim) else { return false }
+    // A legacy saved row can arrive through a scene claim. It has no live
+    // editor to protect yet. Let the first editor remove or replace the photo.
+    if currentDraft?.hasUnwrittenPhotos == true {
+      guard activeEditorID == nil else { return false }
+      isMinimized = false
+      return true
+    }
     isMinimized = false
     return persistRecoveryReportingFailure()
   }

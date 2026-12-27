@@ -79,6 +79,15 @@ final class ComposerAccountSwitchQueue {
     if let transfer, transfer.claim.accountDID != authenticatedAccountDID {
       return .rejected(.failed("The composer account changed. Please reopen the account picker."))
     }
+    // The handoff contains file references only. Reject before retiring the source
+    // account or clearing pending handoffs that belong to another scene.
+    if let transfer {
+      do {
+        try transfer.requireWrittenPhotos()
+      } catch {
+        return .rejected(.failed(error.localizedDescription))
+      }
+    }
 
     let reopen = transfer.map {
       PendingComposerReopen(

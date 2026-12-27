@@ -864,12 +864,7 @@ struct PostComposerViewUIKit: View {
   @ViewBuilder
   func composerAvatarButton(vm: PostComposerViewModel, size: CGFloat) -> some View {
     Button(action: {
-      pcUIKitLogger.info("PostComposerViewUIKit: Avatar tapped - opening account switcher")
-      if hasContent(vm: vm) {
-        vm.saveDraftIfNeeded()
-      }
-      accountSwitchSnapshot = vm.captureEditingSnapshot()
-      showingAccountSwitcher = accountSwitchSnapshot != nil
+      presentComposerAccountSwitcher(from: vm)
     }) {
       ZStack(alignment: .bottomTrailing) {
         CatbirdAvatar(

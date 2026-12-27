@@ -31,9 +31,9 @@ extension PostComposerViewUIKit {
 
   /// The UIKit delegate deliberately leaves marked text out of the draft until
   /// the keyboard confirms it. Never send or stash the previous value instead.
-  private func inputIsCommitted(_ vm: PostComposerViewModel) -> Bool {
+  func inputIsCommitted(_ model: PostComposerViewModel) -> Bool {
     #if os(iOS)
-      if vm.activeRichTextView?.markedTextRange != nil {
+      if model.activeRichTextView?.markedTextRange != nil {
         appState.toastManager.show(
           ToastItem(
             message: String(localized: "Confirm the text on your keyboard first."),

@@ -644,7 +644,8 @@ final class PostComposerViewModel {
   var hasUnwrittenPhotoEdits: Bool {
     func needsWrite(_ item: MediaItem) -> Bool {
       guard let data = item.rawData else { return false }
-      return draftImageFiles[item.id]?.data != data
+      guard let file = draftImageFiles[item.id], file.data == data else { return true }
+      return !file.exists
     }
     if mediaItems.contains(where: { needsWrite($0) }) { return true }
     return isThreadMode
