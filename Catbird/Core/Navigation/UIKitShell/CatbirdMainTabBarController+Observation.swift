@@ -47,16 +47,20 @@
         },
         onChange: { [weak self] _ in self?.syncBadgesSynchronously() }
       )
+      self.messageUnreadObserver = UIKitStateObserver(
+        observing: self.appState,
+        tracking: { _ = $0.totalMessagesUnreadCount },
+        onChange: { [weak self] _ in self?.syncBadgesSynchronously() }
+      )
       self.appStateObserver = UIKitStateObserver(
         observing: self.appState,
-        tracking: { _ = ($0.totalMessagesUnreadCount, $0.circlesEnabled, $0.userDID) },
+        tracking: { _ = ($0.circlesEnabled, $0.userDID) },
         onChange: { [weak self] state in
           guard let self else { return }
           if state.userDID != self.trackedUserDID {
             self.applyAccountSwitch(appState: state, sceneContext: self.sceneContext)
             return
           }
-          self.syncBadgesSynchronously()
           self.rebuildLibraryAndSidebarTabs()
         }
       )
@@ -96,12 +100,14 @@
 
     func stopObservingState() {
       self.notificationUnreadObserver?.stopObserving()
+      self.messageUnreadObserver?.stopObserving()
       self.appStateObserver?.stopObserving()
       self.sidebarFeedObserver?.stopObserving()
       self.navigationObserver?.stopObserving()
       self.feedSelectionObserver?.stopObserving()
       self.shellEnvObserver?.stopObserving()
-      (self.notificationUnreadObserver, self.appStateObserver, self.sidebarFeedObserver) = (nil, nil, nil)
+      (self.notificationUnreadObserver, self.messageUnreadObserver) = (nil, nil)
+      (self.appStateObserver, self.sidebarFeedObserver) = (nil, nil)
       (self.navigationObserver, self.feedSelectionObserver, self.shellEnvObserver) = (nil, nil, nil)
     }
 
