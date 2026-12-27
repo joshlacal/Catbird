@@ -2252,6 +2252,63 @@ final class AppState {
     return created
   }
 
+  /// Binds a provisional canonical lowercase UUIDv4 device ID from a P2 QR rendezvous handoff
+  /// before `resolveOrCreateMLSDeviceID` mints a random ID for a newly signed-in account.
+  /// Never overwrites an existing Keychain device ID or an account with an existing local DB.
+  @discardableResult
+  nonisolated static func bindProvisionalMLSDeviceIDIfUnbound(
+    _ provisionalDeviceId: String,
+    for accountDid: String,
+    in defaults: UserDefaults,
+    keystore: KeychainPlatformKeyStore = KeychainPlatformKeyStore(),
+    storageRoot: URL? = nil
+  ) -> Bool {
+    guard QRDeviceRendezvousDeviceIdentity.isCanonicalLowercaseUUIDv4(provisionalDeviceId) else {
+      return false
+    }
+    let trimmed = accountDid.trimmingCharacters(in: .whitespacesAndNewlines)
+    let canonical = ((try? MLSAppGroupStorage.canonicalizeAccountDid(trimmed)) ?? trimmed)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+    guard let didHash = try? MLSAppGroupStorage.accountDidHash(for: trimmed) else {
+      return false
+    }
+
+    mlsDeviceIDLock.lock()
+    defer { mlsDeviceIDLock.unlock() }
+
+    do {
+      if try keystore.loadDeviceId(accountDidHash: didHash) != nil {
+        return false
+      }
+    } catch {
+      return false
+    }
+
+    let root = storageRoot ?? (try? MLSAppGroupStorage.defaultStorageRoot())
+    if let root {
+      let fileManager = FileManager.default
+      let directURL = root.appendingPathComponent("\(didHash).db")
+      let canonicalURL = try? MLSAppGroupStorage.databaseURL(storageRoot: root, accountDid: canonical)
+      if fileManager.fileExists(atPath: directURL.path)
+        || (canonicalURL.map { fileManager.fileExists(atPath: $0.path) } ?? false)
+      {
+        return false
+      }
+    }
+
+    do {
+      try keystore.storeDeviceId(provisionalDeviceId, accountDidHash: didHash)
+    } catch {
+      Logger(subsystem: "blue.catbird", category: "MLS").warning(
+        "MLS: Failed binding provisional QR device-id: \(error.localizedDescription, privacy: .public)"
+      )
+      return false
+    }
+    defaults.set(provisionalDeviceId, forKey: mlsDeviceIDDefaultsKey(for: canonical))
+    return true
+  }
+
   /// Reads an already-persisted installation `deviceId` UUIDv4 for `accountDid` without minting a new one.
   /// Checks `ThisDeviceOnly` Keychain (`device-id:<didHash>`) first before falling back to App Group `UserDefaults`.
   nonisolated static func existingMLSDeviceID(
@@ -2509,6 +2566,17 @@ final class AppState {
       return nil
     }
 
+    if let pendingHandoff = PendingPartridgeHandoffStore.shared.peek(forDID: userDID),
+      let provisional = pendingHandoff.provisionalIdentity
+    {
+      let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
+      Self.bindProvisionalMLSDeviceIDIfUnbound(
+        provisional.deviceId,
+        for: userDID,
+        in: defaults
+      )
+    }
+
     let deviceId = resolvedMLSDeviceID()
     guard deviceId != Self.unpersistedLockedDeviceID else { return nil }
     mlsServiceState.status = .initializing
@@ -2572,10 +2640,17 @@ final class AppState {
           try? await coordinator.setWitnessEndpoint(witnessEndpoint)
         }
         // Apply any in-memory P2 QR rendezvous sibling leaf admission proof handed off during sign-in.
-        if let handoff = PendingPartridgeHandoffStore.shared.take(forDID: targetUserDID) {
-          let proofJson = handoff.siblingLeafCertJson.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let pendingHandoff = PendingPartridgeHandoffStore.shared.takeEntry(forDID: targetUserDID) {
+          let proofJson = pendingHandoff.appHandoff.siblingLeafCertJson
+            .trimmingCharacters(in: .whitespacesAndNewlines)
           if !proofJson.isEmpty {
-            try? await coordinator.storeOwnAdmissionProof(proofJson: proofJson)
+            do {
+              try await coordinator.storeOwnAdmissionProof(proofJson: proofJson)
+            } catch {
+              self.logger.error(
+                "MLS: Failed storing staged Partridge admission proof: \(error.localizedDescription, privacy: .public)"
+              )
+            }
           }
         }
         // An open that was cancelled, or that a reset overtook, must not be installed:

@@ -21,6 +21,7 @@ final class QRDeviceRendezvousInitiatorController {
     case showingCheckCode(checkCode: String, expiresAt: Date)
     case completingHandoff
     case readyForStandardSignIn(did: String)
+    case cancelledOrRejected
     case expired
     case failed(String)
   }
@@ -30,6 +31,7 @@ final class QRDeviceRendezvousInitiatorController {
     let channelURL: URL
     let expiresAt: Date
     let initiator: QrRendezvousInitiatorHandle
+    let provisionalIdentity: ProvisionalMLSDeviceIdentity
     var lastETag: String
     var acceptedKemReply: Bool = false
   }
@@ -63,14 +65,24 @@ final class QRDeviceRendezvousInitiatorController {
     phase = .creatingChannel
 
     do {
+      let provisionalIdentity = ProvisionalMLSDeviceIdentity.generate()
       let bindingNonce = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
+      let boundJkt = QRDeviceRendezvousOfferCodec.boundJkt(
+        bindingNonce: bindingNonce,
+        deviceIdentity: provisionalIdentity.offerDeviceIdentity
+      )
       let label = QRDeviceRendezvousConfig.currentDeviceLabel()
       let initiator = try QrRendezvousInitiatorHandle.start(
-        jktNew: bindingNonce,
+        jktNew: boundJkt,
         clientId: CatbirdOAuthScopes.clientID,
         deviceLabel: label
       )
-      let offerBytes = try initiator.offerBytes()
+      let rawOfferBytes = try initiator.offerBytes()
+      let offerBytes = try QRDeviceRendezvousOfferCodec.encode(
+        offerBytes: rawOfferBytes,
+        deviceIdentity: provisionalIdentity.offerDeviceIdentity,
+        bindingNonce: bindingNonce
+      )
       let created = try await relay.createChannel(
         relayBaseURL: relayBaseURL,
         offerBytes: offerBytes
@@ -91,6 +103,7 @@ final class QRDeviceRendezvousInitiatorController {
         channelURL: created.url,
         expiresAt: expiresAt,
         initiator: initiator,
+        provisionalIdentity: provisionalIdentity,
         lastETag: created.etag
       )
       startPolling(session)
@@ -162,7 +175,12 @@ final class QRDeviceRendezvousInitiatorController {
     case .notModified:
       return true
     case .notFound:
-      phase = .expired
+      activeChannelURL = nil
+      if session.acceptedKemReply && Date() < session.expiresAt {
+        phase = .cancelledOrRejected
+      } else {
+        phase = .expired
+      }
       return false
     case .payload(let frameBody, let frameETag, _):
       if let frameETag, frameETag == session.lastETag {
@@ -191,7 +209,11 @@ final class QRDeviceRendezvousInitiatorController {
     activeChannelURL = nil
 
     if let appHandoff = bundle.appHandoff {
-      PendingPartridgeHandoffStore.shared.store(appHandoff, forDID: bundle.did)
+      PendingPartridgeHandoffStore.shared.store(
+        appHandoff,
+        provisionalIdentity: session.provisionalIdentity,
+        forDID: bundle.did
+      )
     }
     guard sessionGeneration == session.generation else { return false }
     phase = .readyForStandardSignIn(did: bundle.did)

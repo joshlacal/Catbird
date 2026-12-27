@@ -220,24 +220,47 @@ enum QRDeviceRendezvousConfig {
 
 // MARK: - In-Memory Pending Partridge Handoff Store
 
-/// Holds a P2 QR rendezvous `PartridgeAppHandoff` in memory across the login transition until
-/// `AppState.getOrOpenMLSCoordinator()` opens the account's coordinator and applies the
-/// sibling leaf admission proof. Never writes secret material to disk or `UserDefaults`.
+/// In-memory handoff entry staged across the OAuth sign-in transition.
+struct PendingPartridgeHandoff: Equatable, Sendable {
+  let appHandoff: PartridgeAppHandoff
+  let provisionalIdentity: ProvisionalMLSDeviceIdentity?
+}
+
+/// Holds a P2 QR rendezvous `PartridgeAppHandoff` and provisional MLS device identity in memory
+/// across the login transition until `AppState.getOrOpenMLSCoordinator()` opens the account's
+/// coordinator and applies the sibling leaf admission proof. Never writes secret material to disk
+/// or `UserDefaults`.
 @MainActor
 final class PendingPartridgeHandoffStore {
   static let shared = PendingPartridgeHandoffStore()
 
-  private var pendingByCanonicalDID: [String: PartridgeAppHandoff] = [:]
+  private var pendingByCanonicalDID: [String: PendingPartridgeHandoff] = [:]
 
-  func store(_ handoff: PartridgeAppHandoff, forDID did: String) {
+  func store(
+    _ handoff: PartridgeAppHandoff,
+    provisionalIdentity: ProvisionalMLSDeviceIdentity? = nil,
+    forDID did: String
+  ) {
     let key = did.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     guard !key.isEmpty else { return }
-    pendingByCanonicalDID[key] = handoff
+    pendingByCanonicalDID[key] = PendingPartridgeHandoff(
+      appHandoff: handoff,
+      provisionalIdentity: provisionalIdentity
+    )
+  }
+
+  func peek(forDID did: String) -> PendingPartridgeHandoff? {
+    let key = did.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return pendingByCanonicalDID[key]
+  }
+
+  func takeEntry(forDID did: String) -> PendingPartridgeHandoff? {
+    let key = did.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return pendingByCanonicalDID.removeValue(forKey: key)
   }
 
   func take(forDID did: String) -> PartridgeAppHandoff? {
-    let key = did.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return pendingByCanonicalDID.removeValue(forKey: key)
+    takeEntry(forDID: did)?.appHandoff
   }
 
   func clearAll() {

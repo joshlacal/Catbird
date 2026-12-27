@@ -63,14 +63,24 @@ extension PartridgeAlertsAndQRLoginTests {
   @Test("QRDeviceRendezvousApprover blocks sealing Stage 3 when biometric approval fails")
   @MainActor
   func qrRendezvousApproverBiometricFailureBlocksSealing() async throws {
-    let relay = InMemoryRendezvousRelay()
-    let setup = try await makeStage2Channel(
+    let relay = InMemoryQRLoginRendezvousRelay()
+    let setup = try await makeQRLoginStage2Channel(
       relay: relay,
       deviceLabel: "iPad Pro (iPadOS)",
-      biometricError: QRDeviceRendezvousError.biometricFailed("denied")
+      biometricError: QRDeviceRendezvousError.biometricFailed("denied"),
+      includeProvisionalIdentity: true
     )
 
-    await setup.approver.confirmAndSeal(enteredCheckCode: setup.checkCode, accountDID: "did:plc:alice")
+    var builderCalled = false
+    await setup.approver.confirmAndSeal(
+      enteredCheckCode: setup.checkCode,
+      accountDID: "did:plc:alice",
+      handoffBuilder: { _ in
+        builderCalled = true
+        return nil
+      }
+    )
+    #expect(!builderCalled)
     if case .failed(let msg) = setup.approver.phase {
       #expect(msg.contains("denied"))
     } else {
@@ -88,11 +98,24 @@ extension PartridgeAlertsAndQRLoginTests {
   @Test("QRDeviceRendezvousApprover aborts and deletes relay channel on check-code mismatch")
   @MainActor
   func qrRendezvousApproverCheckCodeMismatchDeletesChannel() async throws {
-    let relay = InMemoryRendezvousRelay()
-    let setup = try await makeStage2Channel(relay: relay, deviceLabel: "New Mac (macOS)")
+    let relay = InMemoryQRLoginRendezvousRelay()
+    let setup = try await makeQRLoginStage2Channel(
+      relay: relay,
+      deviceLabel: "New Mac (macOS)",
+      includeProvisionalIdentity: true
+    )
     let wrongCode = setup.checkCode == "99" ? "98" : "99"
 
-    await setup.approver.confirmAndSeal(enteredCheckCode: wrongCode, accountDID: "did:plc:alice")
+    var builderCalled = false
+    await setup.approver.confirmAndSeal(
+      enteredCheckCode: wrongCode,
+      accountDID: "did:plc:alice",
+      handoffBuilder: { _ in
+        builderCalled = true
+        return nil
+      }
+    )
+    #expect(!builderCalled)
     if case .failed(let msg) = setup.approver.phase {
       #expect(msg.contains("check code"))
     } else {
@@ -106,8 +129,8 @@ extension PartridgeAlertsAndQRLoginTests {
     "QRDeviceRendezvousApprover seals Partridge handoff without AS delegation and preserves Stage 3 on dismiss")
   @MainActor
   func qrRendezvousApproverSealsPartridgeHandoffWithoutDelegation() async throws {
-    let relay = InMemoryRendezvousRelay()
-    let setup = try await makeStage2Channel(relay: relay, deviceLabel: "Work Mac (macOS)")
+    let relay = InMemoryQRLoginRendezvousRelay()
+    let setup = try await makeQRLoginStage2Channel(relay: relay, deviceLabel: "Work Mac (macOS)")
     let sampleHandoff = PartridgeAppHandoff(
       partridgeEpochRoot: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       siblingApproveSig: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
@@ -148,20 +171,20 @@ extension PartridgeAlertsAndQRLoginTests {
   @Test("QRDeviceRendezvousApprover immediately deletes relay channel when dismissed before approval")
   @MainActor
   func qrRendezvousApproverDismissBeforeApprovalDeletesChannel() async throws {
-    let relay = InMemoryRendezvousRelay()
-    let setup = try await makeStage2Channel(relay: relay, deviceLabel: "Swipe Dismissed iPad")
+    let relay = InMemoryQRLoginRendezvousRelay()
+    let setup = try await makeQRLoginStage2Channel(relay: relay, deviceLabel: "Swipe Dismissed iPad")
     await setup.approver.cancelAndDeleteChannel()
     let deletedAfterSwipe = await relay.deletedURLs
     #expect(deletedAfterSwipe.contains(setup.channelURL))
   }
 
-  @Test("QRDeviceRendezvousInitiatorController stages Partridge handoff and routes cleanly to standard OAuth")
+  @Test("QRDeviceRendezvousInitiatorController stages Partridge handoff and provisional identity")
   @MainActor
   func qrRendezvousInitiatorStagesPartridgeHandoffAndDeletesChannel() async throws {
     PendingPartridgeHandoffStore.shared.clearAll()
     defer { PendingPartridgeHandoffStore.shared.clearAll() }
 
-    let relay = InMemoryRendezvousRelay()
+    let relay = InMemoryQRLoginRendezvousRelay()
     let initiatorController = QRDeviceRendezvousInitiatorController(
       relay: relay,
       relayBaseURL: URL(string: "https://chat.catbird.blue")!,
@@ -178,155 +201,140 @@ extension PartridgeAlertsAndQRLoginTests {
 
     let approver = QRDeviceRendezvousApprover(
       relay: relay,
-      biometricGate: StubBiometricGate(errorToThrow: nil)
+      biometricGate: StubQRLoginBiometricGate(errorToThrow: nil)
     )
     await approver.beginResponding(rawQRJSON: qrJSON, payload: payload)
+    let verifiedTarget = try #require(approver.targetDeviceIdentity)
+    #expect(verifiedTarget.isValid)
 
-    let checkCode = try #require(await waitForCheckCode(on: initiatorController))
+    let checkCode = try #require(await waitForQRLoginCheckCode(on: initiatorController))
     #expect(checkCode.count == 2)
 
-    let expectedHandoff = PartridgeAppHandoff(
-      partridgeEpochRoot: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
-      siblingApproveSig: "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
-      siblingLeafCertJson: "{\"deviceId\":\"initiator-dev-9\"}"
-    )
+    let rawSig = Data(repeating: 0x5A, count: 64)
+    let certJSON =
+      #"{"$type":"blue.catbird.chat.defs#siblingLeafApproval","deviceId":"\#(verifiedTarget.deviceId)","signature":{"$bytes":"\#(rawSig.base64EncodedString())"}}"#
+    let expectedHandoff = try QRDevicePartridgeHandoffBuilder.assemble(siblingLeafCertJson: certJSON)
+    #expect(expectedHandoff.siblingApproveSig.count == 86)
+
+    var receivedTarget: QRDeviceRendezvousDeviceIdentity?
     await approver.confirmAndSeal(
       enteredCheckCode: checkCode,
       accountDID: "did:plc:alice",
-      appHandoff: expectedHandoff
+      handoffBuilder: { target in
+        receivedTarget = target
+        return try QRDevicePartridgeHandoffBuilder.assemble(siblingLeafCertJson: certJSON)
+      }
     )
-    try await waitForReadyForStandardSignIn(on: initiatorController)
+    #expect(receivedTarget == verifiedTarget)
+    if case .completed(let message) = approver.phase {
+      #expect(message.localizedCaseInsensitiveContains("encrypted chat"))
+    } else {
+      Issue.record("Expected .completed, got \(approver.phase)")
+    }
+
+    try await waitForQRLoginPhase(on: initiatorController) {
+      if case .readyForStandardSignIn = $0 { return true }
+      return false
+    }
 
     #expect(initiatorController.phase == .readyForStandardSignIn(did: "did:plc:alice"))
     let deleted = await relay.deletedURLs
     #expect(deleted.contains(channelURL))
-    #expect(PendingPartridgeHandoffStore.shared.take(forDID: "did:plc:alice") == expectedHandoff)
+    let staged = try #require(PendingPartridgeHandoffStore.shared.takeEntry(forDID: "did:plc:alice"))
+    #expect(staged.appHandoff == expectedHandoff)
+    #expect(staged.provisionalIdentity?.deviceId == verifiedTarget.deviceId)
+    #expect(staged.provisionalIdentity?.signaturePublicKeyRaw == verifiedTarget.signaturePublicKey)
   }
-}
 
-// MARK: - QR Rendezvous Test Helpers & Doubles
+  @Test("QRDeviceRendezvousApprover falls back cleanly when no active MLS coordinator exists")
+  @MainActor
+  func qrRendezvousApproverNilCoordinatorFallbackAdjustsCopy() async throws {
+    let relay = InMemoryQRLoginRendezvousRelay()
+    let setup = try await makeQRLoginStage2Channel(
+      relay: relay,
+      deviceLabel: "Travel iPad (iPadOS)",
+      includeProvisionalIdentity: true
+    )
 
-private struct Stage2Setup {
-  let initiator: QrRendezvousInitiatorHandle
-  let approver: QRDeviceRendezvousApprover
-  let channelURL: URL
-  let stage2ETag: String?
-  let checkCode: String
-}
+    await setup.approver.confirmAndSeal(
+      enteredCheckCode: setup.checkCode,
+      accountDID: "did:plc:alice",
+      handoffBuilder: { target in
+        try await QRDevicePartridgeHandoffBuilder.build(using: nil, for: target)
+      }
+    )
 
-@MainActor
-private func makeStage2Channel(
-  relay: InMemoryRendezvousRelay,
-  deviceLabel: String,
-  biometricError: Error? = nil
-) async throws -> Stage2Setup {
-  let relayBase = URL(string: "https://chat.catbird.blue")!
-  let initiator = try QrRendezvousInitiatorHandle.start(
-    jktNew: QRDeviceRendezvousConfig.generateBindingNonceBase64URL(),
-    clientId: CatbirdOAuthScopes.clientID,
-    deviceLabel: deviceLabel
-  )
-  let created = try await relay.createChannel(relayBaseURL: relayBase, offerBytes: try initiator.offerBytes())
-  let qrJSON = try initiator.qrPayloadJson(channelUrl: created.url.absoluteString)
-  let payload = try MLSClientCoordinator.parseQrRendezvousPayload(qrJSON)
-
-  let approver = QRDeviceRendezvousApprover(
-    relay: relay,
-    biometricGate: StubBiometricGate(errorToThrow: biometricError)
-  )
-  await approver.beginResponding(rawQRJSON: qrJSON, payload: payload)
-  #expect(approver.phase == .awaitingConfirmation(deviceLabel: deviceLabel))
-
-  guard
-    case .payload(let stage2Body, let stage2ETag, _) = try await relay.fetchChannel(
-      url: created.url, ifNoneMatch: created.etag)
-  else {
-    throw QRDeviceRendezvousError.expired
-  }
-  let checkCode = try initiator.acceptKemReply(kemAcceptBytes: stage2Body)
-  return Stage2Setup(
-    initiator: initiator,
-    approver: approver,
-    channelURL: created.url,
-    stage2ETag: stage2ETag,
-    checkCode: checkCode
-  )
-}
-
-@MainActor
-private func waitForCheckCode(on controller: QRDeviceRendezvousInitiatorController) async throws -> String? {
-  for _ in 0..<40 {
-    if case .showingCheckCode(let code, _) = controller.phase {
-      return code
+    if case .completed(let message) = setup.approver.phase {
+      #expect(!message.localizedCaseInsensitiveContains("encrypted chat"))
+      #expect(message.localizedCaseInsensitiveContains("signing in"))
+    } else {
+      Issue.record("Expected .completed for nil-coordinator fallback, got \(setup.approver.phase)")
     }
-    try await Task.sleep(for: .milliseconds(25))
-  }
-  return nil
-}
 
-@MainActor
-private func waitForReadyForStandardSignIn(on controller: QRDeviceRendezvousInitiatorController) async throws {
-  for _ in 0..<40 {
-    if case .readyForStandardSignIn = controller.phase {
+    guard
+      case .payload(let stage3Body, _, _) = try await relay.fetchChannel(
+        url: setup.channelURL, ifNoneMatch: setup.stage2ETag)
+    else {
+      Issue.record("Expected Stage 3 frame for nil-coordinator fallback")
       return
     }
-    try await Task.sleep(for: .milliseconds(25))
-  }
-}
-
-private actor InMemoryRendezvousRelay: QrRendezvousRelayTransport {
-  private var frames: [URL: (etag: String, body: Data)] = [:]
-  private(set) var deletedURLs: [URL] = []
-
-  func createChannel(
-    relayBaseURL: URL,
-    offerBytes: Data
-  ) async throws -> MLSQrRendezvousClient.CreatedChannel {
-    let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-    let url = relayBaseURL.appendingPathComponent("rendezvous/\(id)")
-    frames[url] = (etag: "\"1\"", body: offerBytes)
-    return MLSQrRendezvousClient.CreatedChannel(id: id, url: url, expiresIn: 180, etag: "\"1\"")
+    let opened = try setup.initiator.finishHandoff(handoffFrameBytes: stage3Body)
+    #expect(opened.did == "did:plc:alice")
+    #expect(opened.appHandoff == nil)
+    #expect(opened.delegatedAuthCode == nil)
   }
 
-  func fetchChannel(
-    url channelURL: URL,
-    ifNoneMatch: String?
-  ) async throws -> MLSQrRendezvousClient.FetchOutcome {
-    guard let entry = frames[channelURL] else {
-      return .notFound
+  @Test("QRDeviceRendezvousInitiatorController maps post-Stage-2 channel deletion to .cancelledOrRejected")
+  @MainActor
+  func qrRendezvousInitiatorMapsPostStage2NotFoundToCancelledOrRejected() async throws {
+    let relay = InMemoryQRLoginRendezvousRelay()
+    let initiatorController = QRDeviceRendezvousInitiatorController(
+      relay: relay,
+      relayBaseURL: URL(string: "https://chat.catbird.blue")!,
+      pollInterval: .milliseconds(25)
+    )
+    await initiatorController.start()
+
+    guard case .showingQR(let qrJSON, _) = initiatorController.phase else {
+      Issue.record("Expected .showingQR, got \(initiatorController.phase)")
+      return
     }
-    if let ifNoneMatch, ifNoneMatch == entry.etag {
-      return .notModified(etag: entry.etag, expiresIn: 180)
-    }
-    return .payload(data: entry.body, etag: entry.etag, expiresIn: 180)
+    let payload = try MLSClientCoordinator.parseQrRendezvousPayload(qrJSON)
+
+    let approver = QRDeviceRendezvousApprover(
+      relay: relay,
+      biometricGate: StubQRLoginBiometricGate(errorToThrow: nil)
+    )
+    await approver.beginResponding(rawQRJSON: qrJSON, payload: payload)
+
+    let checkCode = try #require(await waitForQRLoginCheckCode(on: initiatorController))
+    let wrongCode = checkCode == "99" ? "98" : "99"
+    await approver.confirmAndSeal(enteredCheckCode: wrongCode, accountDID: "did:plc:alice")
+
+    try await waitForQRLoginPhase(on: initiatorController) { $0 == .cancelledOrRejected }
+    #expect(initiatorController.phase == .cancelledOrRejected)
   }
 
-  func putChannel(
-    url channelURL: URL,
-    payload: Data,
-    ifMatch: String?
-  ) async throws -> MLSQrRendezvousClient.PutOutcome {
-    guard let entry = frames[channelURL] else {
-      throw MLSQrRendezvousClient.RelayError.httpStatus(404)
-    }
-    if let ifMatch, entry.etag != ifMatch {
-      throw MLSQrRendezvousClient.RelayError.preconditionFailed
-    }
-    let nextNum = (Int(entry.etag.trimmingCharacters(in: CharacterSet(charactersIn: "\""))) ?? 1) + 1
-    let nextETag = "\"\(nextNum)\""
-    frames[channelURL] = (etag: nextETag, body: payload)
-    return MLSQrRendezvousClient.PutOutcome(etag: nextETag, expiresIn: 180)
-  }
+  @Test("QRDeviceRendezvousInitiatorController keeps pre-Stage-2 .notFound mapped to .expired")
+  @MainActor
+  func qrRendezvousInitiatorMapsPreStage2NotFoundToExpired() async throws {
+    let relay = InMemoryQRLoginRendezvousRelay()
+    let initiatorController = QRDeviceRendezvousInitiatorController(
+      relay: relay,
+      relayBaseURL: URL(string: "https://chat.catbird.blue")!,
+      pollInterval: .milliseconds(25)
+    )
+    await initiatorController.start()
 
-  func deleteChannel(url channelURL: URL) async {
-    frames.removeValue(forKey: channelURL)
-    deletedURLs.append(channelURL)
-  }
-}
+    guard case .showingQR(let qrJSON, _) = initiatorController.phase else {
+      Issue.record("Expected .showingQR, got \(initiatorController.phase)")
+      return
+    }
+    let payload = try MLSClientCoordinator.parseQrRendezvousPayload(qrJSON)
+    let channelURL = try #require(URL(string: payload.r))
+    await relay.deleteChannel(url: channelURL)
 
-private struct StubBiometricGate: QRDeviceApprovalBiometricGate {
-  let errorToThrow: Error?
-  func evaluateApproval(reason: String) async throws {
-    if let errorToThrow { throw errorToThrow }
+    try await waitForQRLoginPhase(on: initiatorController) { $0 == .expired }
+    #expect(initiatorController.phase == .expired)
   }
 }

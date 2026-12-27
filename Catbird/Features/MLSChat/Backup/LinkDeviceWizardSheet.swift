@@ -973,6 +973,7 @@ private struct LinkAuthorizedDeviceStepView: View {
         payload: scan.payload,
         rawJSON: scan.rawJSON,
         accountDID: appState?.userDID ?? viewModel.coordinator?.accountDid ?? "",
+        coordinator: viewModel.coordinator,
         onCompleted: { message in
           viewModel.statusBanner = message
           onApproved(message)
@@ -1134,6 +1135,7 @@ private struct P2RendezvousApproveSheet: View {
   let payload: QrRendezvousQrPayload
   let rawJSON: String
   let accountDID: String
+  let coordinator: MLSClientCoordinator?
   var onCompleted: (String) -> Void
 
   @Environment(\.catbirdTheme) private var catbirdTheme
@@ -1285,9 +1287,16 @@ private struct P2RendezvousApproveSheet: View {
   }
 
   private func approve(code: String) async {
+    let activeCoordinator = coordinator
     await approver.confirmAndSeal(
       enteredCheckCode: code,
-      accountDID: accountDID
+      accountDID: accountDID,
+      handoffBuilder: { targetIdentity in
+        try await QRDevicePartridgeHandoffBuilder.build(
+          using: activeCoordinator,
+          for: targetIdentity
+        )
+      }
     )
     if case .completed(let message) = approver.phase {
       onCompleted(message)
