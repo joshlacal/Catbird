@@ -289,7 +289,7 @@ private struct DraftsListContent: SettingsFormContent {
         presenting: outboxItemToDiscard
       ) { item in
         Button(ComposerOutboxDiscardCopy.confirmButtonTitle, role: .destructive) {
-          outbox.discard(id: item.id, appState: appState)
+          Task { @MainActor in await outbox.discard(id: item.id, appState: appState) }
           outboxItemToDiscard = nil
         }
         Button(ComposerOutboxDiscardCopy.cancelButtonTitle, role: .cancel) {}
@@ -461,7 +461,7 @@ private struct DraftsListContent: SettingsFormContent {
             OutboxItemRow(
               item: item,
               onRetry: { retryOutboxItem(item) },
-              onEdit: { editOutboxItem(item) },
+              onEdit: { Task { @MainActor in await editOutboxItem(item) } },
               onDiscard: { outboxItemToDiscard = item }
             )
             .alignmentGuide(.listRowSeparatorLeading) { dimensions in
@@ -725,15 +725,16 @@ private struct DraftsListContent: SettingsFormContent {
     }
   }
 
-  private func editOutboxItem(_ item: ComposerOutboxItem) {
-    guard let session = activeSession, let sceneContext, !sceneContext.isInvalidated else {
-      return
-    }
+  private func editOutboxItem(_ item: ComposerOutboxItem) async {
+    guard !appState.isAccountSwitchSuspended, let session = activeSession,
+      let sceneContext, !sceneContext.isInvalidated, sceneContext.accountDID == appState.userDID,
+      session.accountDID == appState.userDID,
+      let item = outbox.actionableItem(id: item.id, for: appState.userDID)
+    else { return }
     do {
-      // Install into the live editing session first so LiveDraftMediaReferences keeps
-      // protecting the draft's photos before removing the item from the outbox.
-      let claim = try session.beginNew(draft: item.draft)
-      _ = outbox.takeForEditing(id: item.id)
+      guard let claim = try await outbox.moveToEditor(item, session: session, appState: appState),
+        !sceneContext.isInvalidated
+      else { return }
       dismiss()
       Task { @MainActor in
         // Allow the Drafts sheet dismissal to finish before presenting the composer.

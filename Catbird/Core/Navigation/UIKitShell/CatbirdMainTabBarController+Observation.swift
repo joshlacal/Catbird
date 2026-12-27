@@ -298,6 +298,13 @@
 
     private func resolveCustomFeedName(uri: ATProtocolURI, feed: FetchType) {
       guard Self.isPlaceholderFeedName(self.feedSelectionState.currentFeedName) else { return }
+      let feedURI = uri.uriString()
+      if let cachedGenerator = self.appState.feedGeneratorInfoCache.generator(for: feedURI),
+        !cachedGenerator.displayName.isEmpty
+      {
+        self.feedSelectionState.currentFeedName = cachedGenerator.displayName
+        return
+      }
       if let cached = FetchType.lookupCachedGeneratorName(for: uri) {
         self.feedSelectionState.currentFeedName = cached
         return
@@ -305,11 +312,11 @@
       let targetState = self.appState
       self.feedNameResolutionTask = Task { @MainActor [weak self] in
         guard let client = targetState.atProtoClient,
-          let result = try? await client.app.bsky.feed.getFeedGenerator(input: .init(feed: uri)),
-          result.responseCode == 200, let data = result.data,
+          let view = try? await targetState.feedGeneratorInfoCache.generator(for: uri, client: client),
           !Task.isCancelled, let self, self.feedSelectionState.selectedFeed == feed
         else { return }
-        self.feedSelectionState.currentFeedName = data.view.displayName ?? HomeFeedShellState.fallbackFeedTitle
+        self.feedSelectionState.currentFeedName =
+          view.displayName.isEmpty ? HomeFeedShellState.fallbackFeedTitle : view.displayName
       }
     }
 

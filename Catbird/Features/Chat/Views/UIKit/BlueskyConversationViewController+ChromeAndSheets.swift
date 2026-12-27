@@ -211,13 +211,17 @@
     }
 
     func presentReportSheet(messageID: String) {
-      guard !self.convoId.isEmpty,
-        let originalMessage = self.appState.chatManager.originalMessagesMap[self.convoId]?[messageID]
-      else { return }
+      self.controller.requestReportMessage(id: messageID)
+      guard let originalMessage = self.controller.originalMessageToReport(in: self.appState.chatManager)
+      else {
+        self.controller.dismissReportMessage()
+        return
+      }
       let sheet = ReportChatMessageView(
         message: originalMessage,
         convoId: self.convoId,
         onDismiss: { [weak self] in
+          self?.controller.dismissReportMessage()
           self?.presentedViewController?.dismiss(animated: true)
         }
       )
@@ -233,21 +237,19 @@
 
     func presentDeleteAlert(messageID: String) {
       self.controller.requestDeleteMessage(id: messageID)
+      let prompt = self.controller.deleteMessagePrompt
       let alert = UIAlertController(
-        title: String(localized: "Delete for Me?", comment: "Alert title confirming local message delete"),
-        message: String(
-          localized: "The message will be removed for you. Others in the conversation will still see it.",
-          comment: "Alert message explaining local DM deletion"
-        ),
+        title: prompt.title,
+        message: prompt.message,
         preferredStyle: .alert
       )
       alert.addAction(
-        UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [weak self] _ in
+        UIAlertAction(title: prompt.cancelButtonTitle, style: .cancel) { [weak self] _ in
           self?.controller.cancelDeleteMessage()
         }
       )
       alert.addAction(
-        UIAlertAction(title: String(localized: "Delete"), style: .destructive) { [weak self] _ in
+        UIAlertAction(title: prompt.confirmButtonTitle, style: .destructive) { [weak self] _ in
           guard let self else { return }
           Task { @MainActor in
             await self.controller.confirmDeleteMessage(appState: self.appState)
@@ -269,24 +271,19 @@
       alert.addAction(
         UIAlertAction(title: String(localized: "Keep Current"), style: .cancel) { [weak self] _ in
           guard let self else { return }
-          if self.isCurrentScene, let pending = self.shareAwaitingReplacement {
-            PendingChatShareStore.shared.consume(
-              sceneID: self.sceneContext.sceneID,
-              accountDID: self.sceneContext.accountDID,
-              convoId: self.convoId,
-              expectedID: pending.id
-            )
-          }
-          self.shareAwaitingReplacement = nil
+          self.controller.keepCurrentSharedPost(
+            sceneContext: self.sceneContext,
+            currentUserDID: self.appState.userDID
+          )
         }
       )
       alert.addAction(
         UIAlertAction(title: String(localized: "Replace Post"), style: .default) { [weak self] _ in
           guard let self else { return }
-          if let pending = self.shareAwaitingReplacement {
-            self.applyPendingShare(pending)
-          }
-          self.shareAwaitingReplacement = nil
+          self.controller.confirmReplaceSharedPost(
+            sceneContext: self.sceneContext,
+            currentUserDID: self.appState.userDID
+          )
         }
       )
       self.present(alert, animated: !CatbirdUIMotion.isReduceMotionEnabled)
@@ -312,58 +309,7 @@
     }
   }
 
-  // MARK: - Supporting Views & State
-
-  @MainActor
-  @Observable
-  final class BlueskyOverlayUIState {
-    var overlay: BlueskyConversationDetailController.TranscriptOverlayState = .none
-  }
-
-  struct BlueskyTranscriptStateOverlayView: View {
-    let state: BlueskyOverlayUIState
-    let onRetry: () -> Void
-
-    var body: some View {
-      switch self.state.overlay {
-      case .none:
-        EmptyView()
-      case .loading:
-        ProgressView()
-          .accessibilityLabel("Loading…")
-          .allowsHitTesting(false)
-          .fixedSize(horizontal: false, vertical: true)
-      case .empty:
-        CatbirdEmptyState(
-          "Say Hello",
-          message: "This conversation is brand new. The first message is yours.",
-          mood: .curious
-        )
-        .fixedSize(horizontal: false, vertical: true)
-      case .interrupted:
-        ErrorStateView(
-          message: String(
-            localized: "Try again to load this conversation.",
-            comment: "Error state message when a conversation stopped loading before it finished."),
-          title: String(
-            localized: "Messages Not Loaded",
-            comment: "Error state title when a conversation stopped loading before it finished."),
-          style: .overlay,
-          retryAction: self.onRetry
-        )
-        .fixedSize(horizontal: false, vertical: true)
-      case .failed(let message):
-        ErrorStateView(
-          message: message,
-          title: String(localized: "Couldn’t Load Messages", comment: "Error state title when messages fail to load."),
-          systemImage: "wifi.exclamationmark",
-          style: .overlay,
-          retryAction: self.onRetry
-        )
-        .fixedSize(horizontal: false, vertical: true)
-      }
-    }
-  }
+  // MARK: - Supporting Views
 
   struct BlueskyConversationBanner: View {
     @Environment(\.catbirdTheme) private var theme

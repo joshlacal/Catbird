@@ -71,7 +71,7 @@ private var isSocialActionsUIFixture: Bool {
 
 private var isSceneRuntimeUIFixture: Bool {
   #if DEBUG && os(iOS)
-  ProcessInfo.processInfo.arguments.contains(SceneRuntimeFixture.launchArgument)
+    SceneRuntimeFixture.isRequested
   #else
   false
   #endif
@@ -204,7 +204,7 @@ private var isSettingsUIFixture: Bool {
 /// Hosted local StoreKit tests configure their session before opening the app's StoreKit connection.
 private var shouldDeferSupportTipStartupForLocalTesting: Bool {
   #if DEBUG && os(iOS) && targetEnvironment(simulator)
-  ProcessInfo.processInfo.arguments.contains("--support-tip-storekit-test")
+    OutboxUIFixture.isRequested || ProcessInfo.processInfo.arguments.contains("--support-tip-storekit-test")
   #else
   false
   #endif
@@ -745,6 +745,7 @@ struct CatbirdApp: App {
       // (BGTask handlers were already registered synchronously above before launch completes).
       Task { @MainActor in
         try? await Task.sleep(for: .seconds(1))
+          await ComposerOutbox.shared.ensureLoaded()
         BGTaskSchedulerManager.schedule()
         ChatBackgroundRefreshManager.schedule()
         BackgroundCacheRefreshManager.schedule()
@@ -1721,9 +1722,9 @@ private extension CatbirdApp {
       }
     }
 
-    Task(priority: .background) {
-      IncomingSharedDraftHandler.importIfAvailable()
-    }
+    // Materialization and incoming media cleanup run off MainActor inside
+    // IncomingSharedDraftHandler; avoid hopping through a background Task first.
+    IncomingSharedDraftHandler.importIfAvailable()
   }
 
 #if os(iOS)
@@ -1819,8 +1820,8 @@ private extension CatbirdApp {
       } else if newPhase == .active && oldPhase != .active {
         await resumeMLSAfterReturningToForeground(transitionToken: sceneTransitionToken)
         if let activeAppState = appStateManager.lifecycle.appState,
-           activeAppState.networkMonitor.isConnected,
-           ComposerOutbox.shared.hasRetryableItems(for: activeAppState.userDID) {
+          activeAppState.networkMonitor.isConnected
+        {
           Task { @MainActor in
             await ComposerOutbox.shared.processAll(appState: activeAppState)
           }
@@ -1839,6 +1840,7 @@ private extension CatbirdApp {
         if !otherScenesActive {
           ChatBackgroundRefreshManager.schedule()
           BackgroundCacheRefreshManager.schedule()
+            await ComposerOutbox.shared.flushPersistence()
           BGTaskSchedulerManager.schedule()
           logger.info("Background work scheduled after MLS SQLite checkpoint and close")
         }

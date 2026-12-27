@@ -20,10 +20,8 @@ enum ProfileNavigationDestination: Hashable {
   }
 }
 
-/// Registers `ProfileNavigationDestination` routes on a `NavigationStack`.
-/// Shared between `UnifiedProfileView` and the detail pane of `MainProfileTab`'s
-/// `AdaptiveDetailNavigationStack` so Followers, Following, Known Followers, and
-/// More sections resolve identically whether pushed in-place or beside the root.
+/// Registers `ProfileNavigationDestination` routes on a `NavigationStack` so
+/// Followers, Following, Known Followers, and More sections resolve identically.
 struct ProfileNavigationDestinationModifier: ViewModifier {
   let appState: AppState
   let path: Binding<CatbirdNavigationPath>
