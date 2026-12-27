@@ -88,8 +88,9 @@ extension PostComposerViewModel {
   }
 
   func removeURLFromText(for url: String) {
-    guard let removal = ComposerLinkEdit.hiddenAddressRange(
-      url, in: postText, bluemoji: bluemoji, links: manualLinkFacets)
+    guard
+      let removal = ComposerLinkEdit.hiddenAddressRange(
+        url, in: postText, bluemoji: bluemoji, links: manualLinkFacets)
     else {
       return
     }
