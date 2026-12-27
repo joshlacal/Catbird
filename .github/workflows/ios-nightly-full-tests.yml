@@ -183,9 +183,12 @@ jobs:
           # Write keyboard preferences into the simulator's preference files while
           # it is shut down, then let xcodebuild boot it. Booting with `simctl`
           # on these runners stalls for over an hour.
-          if xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
+          echo "Checking simulator state at $(date -u +%H:%M:%SZ)"
+          if bounded 120 xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
             '[.devices[][] | select(.udid == $id and .state != "Shutdown")] | length > 0' >/dev/null; then
-            xcrun simctl shutdown "$simulator_id"
+            echo "Shutting down simulator $simulator_id at $(date -u +%H:%M:%SZ)"
+            bounded 300 xcrun simctl shutdown "$simulator_id"
           fi
           simulator_preferences="$HOME/Library/Developer/CoreSimulator/Devices/$simulator_id/data/Library/Preferences"
           mkdir -p "$simulator_preferences"
@@ -359,9 +362,12 @@ jobs:
           # Stabilize simulator keyboard offline while the simulator is shut down
           # and let xcodebuild boot it: pre-booting or spawning defaults inside a
           # booted simulator on these runners stalls for over an hour.
-          if xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
+          echo "Checking simulator state at $(date -u +%H:%M:%SZ)"
+          if bounded 120 xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
             '[.devices[][] | select(.udid == $id and .state != "Shutdown")] | length > 0' >/dev/null; then
-            xcrun simctl shutdown "$simulator_id"
+            echo "Shutting down simulator $simulator_id at $(date -u +%H:%M:%SZ)"
+            bounded 300 xcrun simctl shutdown "$simulator_id"
           fi
           simulator_preferences="$HOME/Library/Developer/CoreSimulator/Devices/$simulator_id/data/Library/Preferences"
           mkdir -p "$simulator_preferences"
