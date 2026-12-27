@@ -55,12 +55,7 @@
         },
         onReport: { [weak self] member in
           self?.dismissPresentedThen {
-            self?.presentReportSheet(
-              did: member.id,
-              handle: member.handle,
-              displayName: MLSConversationInfoSheet<EmptyView>.name(of: member),
-              messageId: nil
-            )
+            self?.reportMember(member)
           }
         },
         onBlock: { [weak self] member in
@@ -70,6 +65,11 @@
               handle: member.handle,
               displayName: MLSConversationInfoSheet<EmptyView>.name(of: member)
             )
+          }
+        },
+        onVerifyMember: { [weak self] member in
+          self?.dismissPresentedThen {
+            self?.presentPeerRepinSheet(peerDID: member.id)
           }
         },
         onLeave: { [weak self] in
@@ -82,6 +82,15 @@
         }
       )
       self.presentHostedSheet(sheet)
+    }
+
+    private func reportMember(_ member: MLSParticipantViewModel) {
+      self.presentReportSheet(
+        did: member.id,
+        handle: member.handle,
+        displayName: MLSConversationInfoSheet<EmptyView>.name(of: member),
+        messageId: nil
+      )
     }
 
     private func dismissPresentedThen(_ action: @escaping @MainActor () -> Void) {
@@ -194,32 +203,38 @@
       self.presentHostedSheet(sheet)
     }
 
-    func presentPeerRepinSheet(peerDID: String) {
+    func presentPeerRepinSheet(peerDID rawDID: String) {
+      let peerDID = MLSProfileEnricher.canonicalDID(rawDID)
+      guard self.isCurrentScene, self.controller.hasPendingPeerKeyChange(peerDID) else { return }
+      let coordinator = self.appState.mlsCoordinator
       let target = MLSPeerRepinTarget(
         peerDID: peerDID,
-        displayName: self.controller.peerDisplayName(for: peerDID)
+        displayName: self.controller.peerDisplayName(for: peerDID),
+        handle: self.controller.peerHandle(for: peerDID)
       )
       let sheet = MLSPeerRepinSheet(
         target: target,
-        coordinator: self.appState.mlsCoordinator
-      ) { [weak self] repinnedDID in
-        self?.controller.markPeerRepinned(repinnedDID)
-      }
+        coordinator: coordinator,
+        isReviewCurrent: { [weak self] in
+          guard let self, self.isCurrentScene, !self.appState.isAccountSwitchSuspended,
+            self.appState.mlsCoordinator === coordinator, coordinator?.accountDid == self.appState.userDID
+          else { return false }
+          return self.controller.hasPendingPeerKeyChange(peerDID)
+        },
+        onConfirmed: { [weak self] repinnedDID in self?.controller.markPeerRepinned(repinnedDID) }
+      )
       self.presentHostedSheet(sheet)
     }
 
     func handleReportMessage(_ message: MLSMessageAdapter) {
-      let rootDID = MLSCredentialBinding.credentialRootDID(message.senderID)
-      let resolvedDID = rootDID.isEmpty ? message.senderID : rootDID
-      guard !MLSCredentialBinding.isSameAccount(resolvedDID, as: self.appState.userDID) else { return }
-      let profile = self.controller.dataSource?.enrichedProfilesSnapshot[
-        MLSProfileEnricher.canonicalDID(resolvedDID)
-      ]
+      self.controller.requestReportMessage(message, currentUserDID: self.appState.userDID)
+      guard let target = self.controller.reportTarget else { return }
+      self.controller.reportTarget = nil
       self.presentReportSheet(
-        did: resolvedDID,
-        handle: profile?.handle,
-        displayName: message.senderDisplayName ?? profile?.displayName ?? resolvedDID,
-        messageId: message.id
+        did: target.did,
+        handle: target.handle,
+        displayName: target.reportDisplayName,
+        messageId: target.messageId
       )
     }
 

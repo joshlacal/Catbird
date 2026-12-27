@@ -381,22 +381,47 @@ def build_summary(
         lines.extend(_render_typecheck_section(typecheck_warnings))
 
     if shard_manifests:
-        lines.extend(
-            [
-                "### Shard Distribution",
-                "",
-                "| Target | Shard | Suites | Estimated Tests | Discovery |",
-                "| --- | --- | ---: | ---: | --- |",
-            ]
+        has_durations = any(
+            "estimatedDurationSeconds" in stats
+            for manifest in shard_manifests
+            for stats in (manifest.get("shardStats") or {}).values()
         )
-        for manifest in shard_manifests:
-            target = manifest.get("target", "Unknown")
-            source = manifest.get("discoverySource", "unknown")
-            for shard_name, stats in (manifest.get("shardStats") or {}).items():
-                lines.append(
-                    f"| `{target}` | `{shard_name}` | {stats.get('suites', 0)} | "
-                    f"{stats.get('estimatedTests', 0)} | `{source}` |"
-                )
+        if has_durations:
+            lines.extend(
+                [
+                    "### Shard Distribution",
+                    "",
+                    "| Target | Shard | Suites | Estimated Tests | Est. Duration | Discovery |",
+                    "| --- | --- | ---: | ---: | ---: | --- |",
+                ]
+            )
+            for manifest in shard_manifests:
+                target = manifest.get("target", "Unknown")
+                source = manifest.get("discoverySource", "unknown")
+                for shard_name, stats in (manifest.get("shardStats") or {}).items():
+                    dur_val = stats.get("estimatedDurationSeconds")
+                    dur_str = f"{dur_val:.1f}s" if isinstance(dur_val, (int, float)) else "-"
+                    lines.append(
+                        f"| `{target}` | `{shard_name}` | {stats.get('suites', 0)} | "
+                        f"{stats.get('estimatedTests', 0)} | {dur_str} | `{source}` |"
+                    )
+        else:
+            lines.extend(
+                [
+                    "### Shard Distribution",
+                    "",
+                    "| Target | Shard | Suites | Estimated Tests | Discovery |",
+                    "| --- | --- | ---: | ---: | --- |",
+                ]
+            )
+            for manifest in shard_manifests:
+                target = manifest.get("target", "Unknown")
+                source = manifest.get("discoverySource", "unknown")
+                for shard_name, stats in (manifest.get("shardStats") or {}).items():
+                    lines.append(
+                        f"| `{target}` | `{shard_name}` | {stats.get('suites', 0)} | "
+                        f"{stats.get('estimatedTests', 0)} | `{source}` |"
+                    )
         lines.append("")
 
     report = {
@@ -423,6 +448,24 @@ def build_summary(
     return "\n".join(lines).rstrip() + "\n", report
 
 
+def build_timing_profile(results_reports: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate per-suite durations from xcresult test-results JSON payloads."""
+    from shard_tests import extract_suite_durations_from_xcresult
+
+    suites: dict[str, float] = {}
+    for report in results_reports:
+        extracted = extract_suite_durations_from_xcresult(report, target=None)
+        for suite_id, dur in extracted.items():
+            suites[suite_id] = round(max(suites.get(suite_id, 0.0), dur), 3)
+
+    sorted_suites = dict(sorted(suites.items(), key=lambda item: (-item[1], item[0])))
+    return {
+        "version": 1,
+        "defaultSecondsPerTest": 0.5,
+        "suites": sorted_suites,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--title", default="Catbird iOS Test & Coverage Summary")
@@ -434,6 +477,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--typecheck-warnings-json", type=Path, default=None)
     parser.add_argument("--output-md", type=Path, required=True)
     parser.add_argument("--output-json", type=Path, required=True)
+    parser.add_argument(
+        "--output-timings-json",
+        type=Path,
+        default=None,
+        help="Optional output path for aggregated per-suite historical timing profile JSON",
+    )
     args = parser.parse_args(argv)
 
     manifests = [m for p in args.shard_manifest if (m := _load_json(p)) is not None]
@@ -455,6 +504,11 @@ def main(argv: list[str] | None = None) -> int:
     args.output_md.write_text(md, encoding="utf-8")
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
     args.output_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+    if args.output_timings_json is not None:
+        timings = build_timing_profile(results)
+        args.output_timings_json.parent.mkdir(parents=True, exist_ok=True)
+        args.output_timings_json.write_text(json.dumps(timings, indent=2) + "\n", encoding="utf-8")
     return 0
 
 

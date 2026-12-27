@@ -456,7 +456,6 @@ private final class MessagesViewportFixtureSource: UnifiedChatDataSource {
     messages[index].reactions.append(.init(messageID: messageID, emoji: emoji,
       senderDID: "did:plc:messagesviewportfixture", isFromCurrentUser: true, reactedAt: nil))
   }
-  func deleteMessage(messageID: String) async {}
 
   // MARK: Bubbles scenario
 

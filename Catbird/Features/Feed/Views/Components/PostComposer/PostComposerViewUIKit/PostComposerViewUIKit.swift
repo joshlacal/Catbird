@@ -388,11 +388,9 @@ struct PostComposerViewUIKit: View {
           }
 
           if shouldShowDraftsButton {
-            #if compiler(>=6.2)
             if #available(iOS 26.0, macOS 26.0, *) {
               ToolbarSpacer(.fixed, placement: .topBarLeading)
             }
-            #endif
             ToolbarItem(placement: .topBarLeading) {
               Button(action: {
                 showingDrafts = true
@@ -1015,7 +1013,6 @@ struct ComposerPostToolbarButton: View {
   }
 
   var body: some View {
-    #if compiler(>=6.2)
     if #available(iOS 26.0, macOS 26.0, *) {
       Button(action: action) {
         if isSubmitting {
@@ -1055,26 +1052,6 @@ struct ComposerPostToolbarButton: View {
           : Text(LocalizedStringResource("composer.publish.button", defaultValue: "Post", comment: "Button to publish a post (a verb, not the noun)."))
       )
     }
-    #else
-    Button(action: action) {
-      if isSubmitting {
-        ProgressView()
-          .progressViewStyle(.circular)
-          .tint(.white)
-      } else {
-        Image(systemName: "arrow.up")
-      }
-    }
-    .disabled(!canSubmitPost || isSubmitting)
-    .opacity(isSubmitting ? 0.7 : 1)
-    .buttonStyle(.catbird(.primary, size: .md))
-    .keyboardShortcut(.return, modifiers: .command)
-    .accessibilityLabel(
-      vm.isThreadMode
-        ? Text("Post All", comment: "Accessibility label for button that publishes all posts in a thread")
-        : Text(LocalizedStringResource("composer.publish.button", defaultValue: "Post", comment: "Button to publish a post (a verb, not the noun)."))
-    )
-    #endif
   }
 }
 

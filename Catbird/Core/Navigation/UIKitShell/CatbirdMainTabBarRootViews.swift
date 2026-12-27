@@ -6,7 +6,7 @@
 
     var body: some View {
       PlatformAgeProtectedContent(operation: .generalContent, identityKey: "tab_notifications_\(appState.userDID)") {
-        NotificationsView(appState: appState, hostsNavigationStack: false)
+        NotificationsView(appState: appState)
           .id(appState.userDID)
           .modifier(NotificationsSoftTopEdgeModifier())
       }
@@ -45,7 +45,7 @@
             .navigationTitle(Text("Bookmarks", comment: "Navigation bar title for saved bookmarks."))
             .toolbarTitleDisplayMode(.large)
         case .lists:
-          ListsManagerView()
+          ListsManagerView(path: $slot.path)
             .navigationTitle(
               Text("Lists & Packs", comment: "Navigation bar title for managing lists and starter packs.")
             )

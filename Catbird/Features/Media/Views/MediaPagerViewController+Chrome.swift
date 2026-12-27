@@ -265,10 +265,27 @@
       announceCurrentPageForVoiceOver()
     }
 
+    func shareActivityItems(for index: Int) -> [Any] {
+      guard items.indices.contains(index) else { return [] }
+      let item = items[index]
+      if let image = pageCache[index]?.shareableImage {
+        return [image]
+      }
+      if let cachedFull = imageLoader.cachedImage(item.fullURL) {
+        return [cachedFull]
+      }
+      if let thumbURL = item.thumbnailURL, let cachedThumb = imageLoader.cachedImage(thumbURL) {
+        return [cachedThumb]
+      }
+      if let placeholder = placeholderImages[item.id] {
+        return [placeholder]
+      }
+      return [item.fullURL]
+    }
+
     @objc func didTapShare() {
-      guard items.indices.contains(currentIndex) else { return }
-      let item = items[currentIndex]
-      let payload: [Any] = if let image = pageCache[currentIndex]?.loadedImage { [image] } else { [item.fullURL] }
+      let payload = shareActivityItems(for: currentIndex)
+      guard !payload.isEmpty else { return }
       let activity = UIActivityViewController(activityItems: payload, applicationActivities: nil)
       activity.popoverPresentationController?.sourceView = shareButton
       activity.popoverPresentationController?.sourceRect = shareButton.bounds
@@ -309,49 +326,6 @@
       }
       host.presentationController?.traitOverrides.userInterfaceStyle = .dark
       return host
-    }
-  }
-
-  private final class DarkAltTextHostingController<Content: View>: UIHostingController<Content> {
-    override func viewWillAppear(_ animated: Bool) {
-      super.viewWillAppear(animated)
-      // Ensure UIKit's sheet/popover chrome (including the drag grabber) uses dark mode
-      // even when the underlying app window is in Light Mode.
-      overrideUserInterfaceStyle = .dark
-      presentationController?.traitOverrides.userInterfaceStyle = .dark
-      presentationController?.containerView?.overrideUserInterfaceStyle = .dark
-    }
-  }
-
-  private struct DarkAltTextSheetView: View {
-    let altText: String
-    let isPad: Bool
-    @Environment(\.catbirdTheme) private var theme
-
-    var body: some View {
-      if isPad {
-        AltTextPreviewView(altText: altText)
-          .foregroundStyle(theme.text(.primary))
-          .background(theme.surface(.elevated))
-      } else {
-        VStack(alignment: .leading, spacing: Space.xs) {
-          Text(
-            String(
-              localized: "Image Description",
-              comment: "Section heading in the fullscreen viewer's alt-text sheet"
-            )
-          )
-          .appFont(AppTextRole.subheadline.weight(.semibold))
-          .foregroundStyle(theme.text(.secondary))
-          .padding(.horizontal, Space.lg)
-          .padding(.top, Space.xxl)
-
-          AltTextPreviewView(altText: altText)
-            .foregroundStyle(theme.text(.primary))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(theme.surface(.elevated))
-      }
     }
   }
 

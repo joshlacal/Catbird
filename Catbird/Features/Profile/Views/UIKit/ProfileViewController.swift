@@ -62,6 +62,7 @@
     var isHeaderScrolledPast = false
     var lastReportedScrolledPast: Bool?
     var scrollToTopRequestID = 0
+    var scrollToPinnedHeaderRequestID = 0
     var isBlocking = false
     var isMuting = false
     var isShowingCopilot = false
@@ -72,6 +73,7 @@
     var lastObservedProfileTab: ProfileTab?
     var appearanceTask: Task<Void, Never>?
     var copilotBridgeTask: Task<Void, Never>?
+    var onNavigationChromeChange: (@MainActor (ProfileViewController) -> Void)?
 
     var targetDID: String {
       self.requestedDID ?? self.appState.userDID
@@ -237,6 +239,7 @@
       #endif
 
       navigationItem.rightBarButtonItems = rightItems
+      self.onNavigationChromeChange?(self)
     }
 
     func scrollToTop() {

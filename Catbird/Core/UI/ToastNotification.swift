@@ -26,10 +26,13 @@ final class ToastManager {
   @ObservationIgnored private var dismissTask: Task<Void, Never>?
 
   func show(_ toast: ToastItem) {
-    // Re-showing the toast that is already visible just restarts its timer.
+    // Only plain notifications are interchangeable. Identical retry labels can
+    // refer to different posts, drafts or conversations.
     if let current = currentToast,
-       current.message == toast.message,
-       current.icon == toast.icon {
+      current.action == nil, toast.action == nil,
+      current.message == toast.message,
+      current.icon == toast.icon
+    {
       logger.debug("🍞 Extending duplicate toast: \(toast.message)")
       scheduleDismiss(for: current)
       return
@@ -56,6 +59,14 @@ final class ToastManager {
     currentToast = nil
   }
 
+  /// A transitioning view may still receive a tap or a swipe after replacement.
+  /// Consume only its own notification, before an action can show another one.
+  func dismiss(ifCurrent id: UUID) -> ToastItem? {
+    guard let toast = currentToast, toast.id == id else { return nil }
+    dismiss()
+    return toast
+  }
+
   func registerContainer(_ id: UUID) {
     guard containerStack.last != id else { return }
     containerStack.removeAll { $0 == id }
@@ -75,9 +86,8 @@ final class ToastManager {
     dismissTask?.cancel()
     dismissTask = Task { @MainActor in
       // A cancelled sleep means a newer toast (or a manual dismiss) took over.
-      guard (try? await Task.sleep(for: .seconds(item.duration))) != nil else { return }
-      if self.currentToast?.id == item.id {
-        self.currentToast = nil
+      guard (try? await Task.sleep(for: .seconds(item.duration))) != nil, !Task.isCancelled else { return }
+      if self.dismiss(ifCurrent: item.id) != nil {
         self.logger.debug("🍞 Toast auto-dismissed")
       }
     }
@@ -127,7 +137,7 @@ struct ToastItem: Identifiable, Equatable {
 
 struct ToastView: View {
   let toast: ToastItem
-  let onDismiss: () -> Void
+  let onDismiss: () -> ToastItem?
   @State private var dragOffset: CGFloat = 0
   @Environment(\.catbirdTheme) private var theme
 
@@ -135,6 +145,10 @@ struct ToastView: View {
 
   private var hasAction: Bool {
     toast.actionTitle != nil && toast.action != nil
+  }
+
+  func performAction() {
+    onDismiss()?.action?()
   }
 
   var body: some View {
@@ -151,13 +165,10 @@ struct ToastView: View {
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
 
-      if let actionTitle = toast.actionTitle, let action = toast.action {
-        Button(actionTitle) {
-          action()
-          self.onDismiss()
-        }
-        .buttonStyle(.catbird(.onAccent, size: .sm))
-        .frame(minHeight: ControlHeight.minHitTarget)
+      if let actionTitle = toast.actionTitle, toast.action != nil {
+        Button(actionTitle, action: performAction)
+          .buttonStyle(.catbird(.onAccent, size: .sm))
+          .frame(minHeight: ControlHeight.minHitTarget)
       }
     }
     .padding(.horizontal, Space.xl)
@@ -170,10 +181,10 @@ struct ToastView: View {
     .accessibilityElement(children: hasAction ? .contain : .combine)
     .accessibilityAddTraits(hasAction ? [] : .isStaticText)
     .accessibilityAction(named: Text("Dismiss", comment: "Accessibility action to dismiss a toast banner.")) {
-      self.onDismiss()
+      _ = self.onDismiss()
     }
     .onTapGesture {
-      self.onDismiss()
+      _ = self.onDismiss()
     }
     .gesture(
       DragGesture()
@@ -184,7 +195,7 @@ struct ToastView: View {
         }
         .onEnded { value in
           if value.translation.height < -30 || value.predictedEndTranslation.height < -80 {
-            self.onDismiss()
+            _ = self.onDismiss()
           } else {
             self.dragOffset = 0
           }
@@ -212,7 +223,7 @@ struct ToastContainerModifier: ViewModifier {
         if let toast = toastManager.currentToast, toastManager.isActiveContainer(containerID) {
           ToastView(toast: toast) {
             Motion.withAnimation(MotionIntent.exit, reduceMotion: self.reduceMotion) {
-              self.toastManager.dismiss()
+              self.toastManager.dismiss(ifCurrent: toast.id)
             }
           }
           .padding(.horizontal, Space.screenMargin)
@@ -274,7 +285,7 @@ private let toastPreviewBackgroundColor = Color(.windowBackgroundColor)
     toastPreviewBackgroundColor.ignoresSafeArea()
     ToastView(
       toast: ToastItem(message: "Post published successfully"),
-      onDismiss: {}
+      onDismiss: { nil }
     )
   }
 }
@@ -284,7 +295,7 @@ private let toastPreviewBackgroundColor = Color(.windowBackgroundColor)
     toastPreviewBackgroundColor.ignoresSafeArea()
     ToastView(
       toast: ToastItem(message: "Connection lost", icon: "wifi.slash"),
-      onDismiss: {}
+      onDismiss: { nil }
     )
   }
 }

@@ -3,7 +3,6 @@
 //  Catbird
 //
 
-import AVFoundation
 import Petrel
 import SwiftUI
 import os
@@ -55,22 +54,22 @@ extension PostComposerViewUIKit {
   @ViewBuilder
   func mediaAttachmentsSection(vm: PostComposerViewModel) -> some View {
     let hasMedia = hasActiveAttachments(vm: vm)
-    VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: Space.md) {
       pendingAudioAttachmentSection(vm: vm)
       if let gif = vm.selectedGif {
         selectedGifView(gif, vm: vm)
       }
-      
+
       if !vm.mediaItems.isEmpty {
         unifiedMediaGalleryView(vm: vm)
       }
-      
+
       if let videoItem = vm.videoItem {
         videoAttachmentView(videoItem: videoItem, vm: vm)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 16)
+    .padding(.horizontal, Space.lg)
     .padding(.bottom, hasMedia ? Space.md : .zero)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier(ComposerAttachmentScrollPolicy.Anchor.singlePost)
@@ -80,32 +79,25 @@ extension PostComposerViewUIKit {
       attachmentContainerFrame = frame
     }
     .onAppear {
-        pcMediaLogger.debug("PostComposerMedia: Rendering media attachments - images: \(vm.mediaItems.count), video: \(vm.videoItem != nil), gif: \(vm.selectedGif != nil)")
-
+      pcMediaLogger.debug(
+        "PostComposerMedia: Rendering media attachments - images: \(vm.mediaItems.count), video: \(vm.videoItem != nil), gif: \(vm.selectedGif != nil)"
+      )
     }
   }
 
   @ViewBuilder
   func pendingAudioAttachmentSection(vm: PostComposerViewModel) -> some View {
-    if vm.pendingAudioURL != nil {
-      HStack {
-        Button {
+    if let audioURL = vm.pendingAudioURL {
+      ComposerPendingAudioCard(
+        audioURL: audioURL,
+        isDisabled: vm.isPreparingPendingAudio,
+        onFinish: {
           showingAudioVisualizerPreview = true
-        } label: {
-          Label("Finish Audio Attachment", systemImage: "waveform")
-            .multilineTextAlignment(.leading)
-        }
-        .accessibilityHint("Opens your saved recording to create a video attachment.")
-        Spacer(minLength: 8)
-        Button {
+        },
+        onRemove: {
           vm.removePendingAudio()
-        } label: {
-          Image(systemName: "xmark.circle.fill")
-            .frame(minWidth: 44, minHeight: 44)
         }
-        .accessibilityLabel("Remove Audio Attachment")
-      }
-      .disabled(vm.isPreparingPendingAudio)
+      )
     }
   }
   
@@ -151,18 +143,18 @@ extension PostComposerViewUIKit {
   
   @ViewBuilder
   func selectedGifView(_ gif: TenorGif, vm: PostComposerViewModel) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       ZStack(alignment: .topTrailing) {
         GifVideoView(gif: gif, onTap: {})
           .frame(maxHeight: 200)
-          .clipShape(RoundedRectangle(cornerRadius: 12))
+          .catbirdClip(.md)
 
         Button(action: {
           pcMediaLogger.info("PostComposerMedia: Removing GIF attachment")
           vm.removeSelectedGif()
         }) {
           ComposerAttachmentRemoveLabel()
-            .frame(minWidth: 44, minHeight: 44)
+            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(PlainButtonStyle())

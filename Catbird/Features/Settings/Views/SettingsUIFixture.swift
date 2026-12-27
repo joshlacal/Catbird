@@ -100,7 +100,7 @@ struct SettingsUIFixture: View {
                 .accessibilityIdentifier("timelineFixture.feeds")
               NavigationLink("Notification Settings") { NotificationSettingsView() }
                 .accessibilityIdentifier("timelineFixture.settings")
-              NavigationLink("Notifications") { NotificationsView(appState: appState, hostsNavigationStack: false) }
+              NavigationLink("Notifications") { NotificationsView(appState: appState) }
                 .accessibilityIdentifier("timelineFixture.inbox")
               NavigationLink("Atmosphere") { AtmosphereView() }
                 .accessibilityIdentifier("timelineFixture.atmosphere")

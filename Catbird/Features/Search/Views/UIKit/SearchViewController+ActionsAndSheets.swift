@@ -14,11 +14,7 @@
     func fillRecentSearch(_ entry: RecentSearchEntry) {
       let query = entry.query
       self.refillTask?.cancel()
-      self.isApplyingHistoryRefill = true
-      let token = self.refillState.begin(
-        query: query,
-        isCurrentlyFocused: self.bridgeState.isSearchFieldFocused
-      )
+      let token = self.refillState.begin(query: query, isCurrentlyFocused: self.bridgeState.isSearchFieldFocused)
 
       self.setSearchBarText(query)
       self.applySearchTextChange(query)
@@ -29,18 +25,27 @@
 
       self.refillTask = Task { @MainActor [weak self] in
         defer {
-          self?.isApplyingHistoryRefill = false
-          self?.refillState.complete(token: token)
+          if let self, self.refillState.isPending(token: token) {
+            self.refillState.complete(token: token)
+            self.refillTask = nil
+          }
         }
         try? await Task.sleep(for: .milliseconds(50))
         guard !Task.isCancelled, let self else { return }
-        if self.searchController.searchBar.text != query {
+        let searchBar = self.searchController.searchBar
+        let focused = searchBar.searchTextField.isFirstResponder
+        guard
+          self.refillState.shouldRestoreFocus(
+            token: token, currentText: searchBar.text ?? "", isCurrentlyFocused: focused
+          )
+        else { return }
+        if searchBar.text != query {
           self.setSearchBarText(query)
           self.applySearchTextChange(query)
         }
-        if !self.searchController.searchBar.isFirstResponder {
+        if !focused {
           self.searchController.isActive = true
-          self.searchController.searchBar.becomeFirstResponder()
+          searchBar.becomeFirstResponder()
         }
         self.moveCaretToEndIfFocused()
       }
@@ -49,7 +54,6 @@
     func cancelPendingRefill() {
       self.refillTask?.cancel()
       self.refillTask = nil
-      self.isApplyingHistoryRefill = false
       self.refillState.cancel()
     }
 
@@ -57,6 +61,19 @@
       self.isUpdatingSearchBarProgrammatically = true
       self.searchController.searchBar.text = text
       self.isUpdatingSearchBarProgrammatically = false
+    }
+
+    func deactivateSearchController(preservingQuery query: String? = nil) {
+      let queryToPreserve = query ?? self.searchController.searchBar.text ?? ""
+      self.isUpdatingSearchBarProgrammatically = true
+      defer { self.isUpdatingSearchBarProgrammatically = false }
+      if self.searchController.isActive {
+        self.searchController.isActive = false
+      }
+      self.searchController.searchBar.resignFirstResponder()
+      if self.searchController.searchBar.text != queryToPreserve {
+        self.searchController.searchBar.text = queryToPreserve
+      }
     }
 
     private func moveCaretToEndIfFocused() {
@@ -94,9 +111,11 @@
 
       if self.viewModel.isCommittedSearch && !currentQuery.isEmpty && (trimmed.isEmpty || trimmed == currentQuery) {
         self.setSearchFieldFocused(false)
+        self.searchController.searchBar.resignFirstResponder()
         self.viewModel.setScope(newScope, client: client)
       } else if !trimmed.isEmpty {
         self.setSearchFieldFocused(false)
+        self.searchController.searchBar.resignFirstResponder()
         self.viewModel.selectedContentType = newScope
         self.viewModel.searchQuery = trimmed
         self.viewModel.commitSearch(client: client)
@@ -121,7 +140,7 @@
 
     func reset() {
       self.cancelPendingRefill()
-      self.setSearchBarText("")
+      self.deactivateSearchController(preservingQuery: "")
       self.bridgeState.searchText = ""
       self.setSearchFieldFocused(false)
       self.viewModel.resetSearch()
@@ -248,6 +267,20 @@
       }
     }
 
+    func handleClusterTrendSelection(_ trend: ClusterTrendItem) {
+      if let uri = self.appState.seedClusterTrendFeedPlaceholder(for: trend) {
+        self.sceneContext.navigationManager.navigate(to: .feed(uri), in: 1)
+        return
+      }
+      if let client = self.appState.atProtoClient {
+        let term = trend.resolvedDisplayName
+        self.setSearchBarText(term)
+        self.bridgeState.searchText = term
+        self.viewModel.searchQuery = term
+        self.viewModel.commitSearch(client: client)
+      }
+    }
+
     // MARK: - Sheet Presentations
 
     func presentAskCatbirdFromSearch(
@@ -305,17 +338,29 @@
       )
     }
 
-    func presentAllTrendingTopicsSheet() {
-      self.presentHostedSheet(
-        AllTrendingTopicsView(
-          topics: self.viewModel.trendingTopics,
-          onSelect: { [weak self] topic in
-            self?.presentedViewController?.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled) {
-              self?.handleTopicSelection(topic)
-            }
+    func makeAllTrendingTopicsView() -> AllTrendingTopicsView {
+      AllTrendingTopicsView(
+        topics: self.viewModel.trendingTopics,
+        clusterTrends: self.viewModel.clusterTrends,
+        selectedSource: self.viewModel.effectiveTrendingSource,
+        onSelect: { [weak self] topic in
+          self?.dismissActiveSheet {
+            self?.handleTopicSelection(topic)
           }
-        )
+        },
+        onSelectClusterTrend: { [weak self] trend in
+          self?.dismissActiveSheet {
+            self?.handleClusterTrendSelection(trend)
+          }
+        },
+        onSelectSource: { [weak self] source in
+          self?.viewModel.selectedTrendSource = source
+        }
       )
+    }
+
+    func presentAllTrendingTopicsSheet() {
+      self.presentHostedSheet(self.makeAllTrendingTopicsView())
     }
 
     func presentAllSavedSearchesSheet() {
@@ -323,7 +368,7 @@
         AllSavedSearchesView(
           savedSearches: self.viewModel.savedSearches,
           onSelect: { [weak self] savedSearch in
-            self?.presentedViewController?.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled) {
+            self?.dismissActiveSheet {
               self?.applySavedSearch(savedSearch)
             }
           },
@@ -340,7 +385,7 @@
           profiles: self.viewModel.suggestedProfiles,
           category: self.viewModel.selectedSuggestedCategory,
           onSelect: { [weak self] profile in
-            self?.presentedViewController?.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled) {
+            self?.dismissActiveSheet {
               self?.pathBinding.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))
             }
           }
@@ -350,21 +395,6 @@
 
     func presentAddFeedSheet() {
       self.presentHostedSheet(AddFeedSheet())
-    }
-
-    private func presentHostedSheet<Content: View>(_ rootView: Content) {
-      let hosting = CatbirdHostingController(
-        appState: self.appState,
-        appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext,
-        shellEnvironment: self.shellEnvironment,
-        rootView: rootView
-      )
-      if let sheet = hosting.sheetPresentationController {
-        sheet.detents = [.large()]
-        sheet.prefersGrabberVisible = true
-      }
-      self.present(hosting, animated: !CatbirdUIMotion.isReduceMotionEnabled)
     }
   }
 #endif

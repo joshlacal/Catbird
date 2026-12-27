@@ -1,5 +1,985 @@
 {
   "files": {
+    "Catbird/App/CatbirdApp.swift": {
+      "function.method.instance:registerBackgroundTasks():unused": 1,
+      "function.method.static:makeContainer(at:):unused": 1,
+      "var.instance:restorationIdentifier:unused": 1,
+      "var.parameter:e2eLogger:unused": 2,
+      "var.parameter:params:unused": 1,
+      "var.static:swiftDataStoreURL:unused": 1
+    },
+    "Catbird/App/ContentView.swift": {
+      "function.method.instance:loadDefaultFeed():unused": 1,
+      "function.method.instance:restoreLastFeedForAccount():unused": 1,
+      "function.method.instance:saveLastFeedForAccount():unused": 1,
+      "function.method.instance:seedSavedFeedSynchronouslyIfAvailable():unused": 1,
+      "var.instance:appState:assignOnlyProperty": 1,
+      "var.instance:currentFeedName:unused": 1,
+      "var.instance:hasInitializedFeed:unused": 1,
+      "var.instance:horizontalSizeClass:unused": 1,
+      "var.instance:isRestoringFeed:unused": 1,
+      "var.instance:logger:unused": 1,
+      "var.instance:modelContext:unused": 1,
+      "var.instance:navigationManager:unused": 1,
+      "var.instance:newConversationRecipient:unused": 1,
+      "var.instance:onComposeIntent:assignOnlyProperty": 1,
+      "var.instance:onRefresh:assignOnlyProperty": 1,
+      "var.instance:openComposerResumingDraft:assignOnlyProperty": 1,
+      "var.instance:openWindow:unused": 1,
+      "var.instance:pendingSelectedDraft:unused": 1,
+      "var.instance:sceneContext:unused": 1,
+      "var.instance:selectedTab:unused": 1,
+      "var.instance:showingEncryptedGroupInviteFragment:unused": 1,
+      "var.instance:showingGroupChatCode:unused": 1,
+      "var.instance:showingNewMessageSheet:unused": 1,
+      "var.instance:showingVerifyEmailCode:unused": 1,
+      "var.static:fallbackFeedTitle:unused": 1,
+      "var.static:fallbackListTitle:unused": 1
+    },
+    "Catbird/App/FeedPerformanceFixture.swift": {
+      "var.instance:client:assignOnlyProperty": 1,
+      "var.instance:displayLink:assignOnlyProperty": 1,
+      "var.instance:path:unused": 1
+    },
+    "Catbird/App/MessagesViewportValidationFixture.swift": {
+      "function.method.instance:sendMessage(text:):unused": 1,
+      "var.instance:error:unused": 1,
+      "var.static:composerID:unused": 1
+    },
+    "Catbird/App/ModerationUIFixture.swift": {
+      "var.instance:client:assignOnlyProperty": 1,
+      "var.instance:path:unused": 1
+    },
+    "Catbird/App/SceneFeedActivityRegistration.swift": {
+      "function.method.instance:waitForPendingUpdates():unused": 1
+    },
+    "Catbird/App/SceneWindowHost.swift": {
+      "function.method.instance:updatePrivacyShieldWindow(visible:theme:):unused": 1,
+      "var.instance:composerDetent:unused": 1,
+      "var.instance:hasModalPresentationForAppLock:unused": 1
+    },
+    "Catbird/Core/AppModelStore.swift": {
+      "function.method.instance:deleteDraft(id:):unused": 1,
+      "function.method.instance:fetchDrafts(for:):unused": 1,
+      "function.method.instance:loadAppSettings(accountDID:):unused": 1,
+      "function.method.instance:saveDraft(_:accountDID:):unused": 1,
+      "function.method.instance:updateAppSettings(accountDID:_:):unused": 1,
+      "var.instance:log:unused": 1
+    },
+    "Catbird/Core/Configuration/CatbirdGatewayConfiguration.swift": {
+      "function.operator.infix:!=(_:_:):unused": 2
+    },
+    "Catbird/Core/Extensions/Bundle+Distribution.swift": {
+      "var.instance:isTestFlightBuild:unused": 1
+    },
+    "Catbird/Core/Extensions/CrossPlatformImage.swift": {
+      "function.method.instance:drawInRect(_:):unused": 1,
+      "function.method.instance:resized(to:):unused": 1,
+      "function.method.static:systemImage(named:):unused": 1,
+      "struct:CrossPlatformGraphicsContext:unused": 1,
+      "var.global:crossPlatformImageLogger:unused": 1
+    },
+    "Catbird/Core/Extensions/ModelContext+Upsert.swift": {
+      "function.method.instance:batchUpsert(_:existingModels:uniqueKeyPath:update:):unused": 1,
+      "function.method.instance:upsert(_:existingModel:update:):unused": 1
+    },
+    "Catbird/Core/Extensions/ProfileViewBasic+Extensions.swift": {
+      "function.method.instance:finalAvatarURL():unused": 1,
+      "function.method.instance:uniqued(by:):unused": 1
+    },
+    "Catbird/Core/Extensions/StringSanitization.swift": {
+      "function.method.instance:isValidUTF8():unused": 1,
+      "function.method.instance:toSanitizedString():unused": 1,
+      "var.instance:containsProblematicCharacters:unused": 1
+    },
+    "Catbird/Core/Extensions/Typography.swift": {
+      "enum:Design:unused": 1,
+      "enum:LineHeight:unused": 1,
+      "enum:Weight:unused": 1,
+      "function.method.instance:accessibilityStyledText(appState:):unused": 1,
+      "function.method.instance:accessibleText(appState:):unused": 1,
+      "function.method.instance:customKerning(pairs:):unused": 1,
+      "function.method.instance:customScaledFont(size:weight:width:relativeTo:design:):unused": 1,
+      "function.method.instance:customTextScale(_:):unused": 1,
+      "function.method.instance:openTypeFeatures(_:):unused": 1,
+      "function.method.static:sfPro(size:weight:):unused": 1,
+      "function.method.static:sfProDisplay(size:weight:):unused": 1,
+      "function.method.static:sfProRounded(size:weight:):unused": 1,
+      "function.method.static:sfProText(size:weight:):unused": 1,
+      "function.method.static:sfProWidth(size:weight:width:):unused": 1,
+      "struct:AccessibleTextModifier:unused": 1,
+      "struct:ComprehensiveAccessibilityModifier:unused": 1,
+      "struct:CustomFontModifier:unused": 1,
+      "struct:FontManagerCustomFontModifier:unused": 1,
+      "var.static:normal:unused": 1,
+      "var.static:tight:unused": 1,
+      "var.static:tighter:unused": 1,
+      "var.static:wider:unused": 1
+    },
+    "Catbird/Core/Extensions/View+Extensions.swift": {
+      "function.method.instance:accessibleOffset(x:y:appState:):unused": 1,
+      "function.method.instance:accessibleRotationEffect(_:anchor:appState:):unused": 1,
+      "function.method.instance:accessibleTransition(_:appState:):unused": 1,
+      "function.method.instance:accessibleWithAnimation(_:appState:_:):unused": 1,
+      "function.method.instance:globalBackgroundColor(_:):unused": 1,
+      "function.method.instance:shimmering():unused": 1,
+      "function.method.static:secondaryBackground(themeManager:currentScheme:):unused": 1
+    },
+    "Catbird/Core/Extensions/View+Shake.swift": {
+      "var.instance:cycles:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Models/CopilotContracts.swift": {
+      "function.method.static:pccSafetyFallbackStarted(id:):unused": 1,
+      "var.instance:lastRoute:assignOnlyProperty": 1,
+      "var.instance:turnCount:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Models/RepositoryModels.swift": {
+      "function.constructor:init(id:repositoryRecordID:recordKey:mediaType:mimeType:size:blobCID:altText:aspectRatio:rawCBORData:parseSuccessful:parseErrorMessage:parseConfidence:discoveredAt:):unused": 1,
+      "function.constructor:init(id:repositoryRecordID:recordKey:recordType:rawCBORData:recordCID:parseAttemptError:discoveredAt:):unused": 1,
+      "function.method.instance:getATProtocolRecord():unused": 1,
+      "function.method.instance:getRecord():unused": 1,
+      "var.instance:formattedDataSize:unused": 1,
+      "var.instance:isParsingReliable:unused": 1
+    },
+    "Catbird/Core/Moderation/AutomatedFunnelLabelPolicy+Catbird.swift": {
+      "function.method.static:hasActiveLabel(in:policy:now:):unused": 1,
+      "function.method.static:shouldShowProfileBioCallout(profile:policy:viewerDID:isCurrentUser:isFollowedByViewer:now:):unused": 1
+    },
+    "Catbird/Core/Moderation/CatbirdSpamLabelHydrator+Models.swift": {
+      "var.instance:cid:assignOnlyProperty": 1,
+      "var.instance:neg:assignOnlyProperty": 1,
+      "var.instance:src:assignOnlyProperty": 1,
+      "var.instance:uri:assignOnlyProperty": 1,
+      "var.instance:val:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Moderation/CatbirdSpamLabelHydrator.swift": {
+      "function.method.instance:reset():unused": 1,
+      "module:CatbirdShared:unused": 1
+    },
+    "Catbird/Core/Moderation/ModerationDecision.swift": {
+      "var.instance:inform:unused": 1,
+      "var.instance:isEmpty:unused": 1
+    },
+    "Catbird/Core/Moderation/ModerationLabelDefinition.swift": {
+      "var.instance:isEmpty:unused": 1
+    },
+    "Catbird/Core/Moderation/ModerationPolicy.swift": {
+      "function.constructor:init(authorDID:postLabels:authorLabels:selfLabels:quoteAuthorDID:quoteLabels:quoteAuthorLabels:quoteSelfLabels:blockedAuthorDID:):unused": 1,
+      "function.method.instance:decide(account:):unused": 1,
+      "function.method.instance:decision(uri:cid:generation:):unused": 1,
+      "function.method.instance:invalidate():unused": 1,
+      "function.method.instance:invalidate(generation:):unused": 1,
+      "function.method.instance:setDecision(_:uri:cid:generation:):unused": 1,
+      "var.instance:authorDID:assignOnlyProperty": 1,
+      "var.instance:blockedAuthorDID:assignOnlyProperty": 1,
+      "var.instance:count:unused": 1,
+      "var.instance:fingerprint:assignOnlyProperty": 1,
+      "var.instance:quoteAuthorDID:assignOnlyProperty": 1,
+      "var.instance:quoteSelfLabels:assignOnlyProperty": 1,
+      "var.instance:selfLabels:assignOnlyProperty": 1,
+      "var.static:empty:unused": 1
+    },
+    "Catbird/Core/Navigation/MLSConversationIdentityBoundary.swift": {
+      "function.method.static:canonicalize(_:):unused": 1,
+      "function.method.static:canonicalizeLiveList(conversations:membersByConvoID:rawUnreadCounts:lastMessages:latestActivityByConvo:):unused": 1,
+      "function.method.static:record(for:):unused": 1,
+      "function.method.static:stableID(_:):unused": 1,
+      "struct:LiveListTransformationResult:unused": 1,
+      "typealias:MLSConversationIdentityError:unused": 1
+    },
+    "Catbird/Core/Navigation/SceneRouteCoordinator.swift": {
+      "function.constructor:init(id:accountDID:destination:tabIndex:preferredSceneID:):unused": 1,
+      "function.method.instance:discardPending(forAccountDID:):unused": 1,
+      "var.instance:pendingRequestCount:unused": 1,
+      "var.instance:registeredSceneCount:unused": 1
+    },
+    "Catbird/Core/Navigation/UIKitShell/CatbirdAdaptiveSplitController.swift": {
+      "function.method.instance:navigateInDetail(_:animated:):unused": 1,
+      "var.instance:currentPrimaryWidth:assignOnlyProperty": 1,
+      "var.instance:currentSeparatorWidth:assignOnlyProperty": 1,
+      "var.instance:traitRegistration:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Navigation/UIKitShell/CatbirdInspectorColumnController.swift": {
+      "function.method.instance:updateWidth(_:):unused": 1,
+      "var.instance:traitRegistration:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Navigation/UIKitShell/CatbirdMainTabBarController.swift": {
+      "var.instance:traitRegistration:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Navigation/UIKitShell/CatbirdRootShellViewController.swift": {
+      "var.instance:traitRegistration:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Navigation/UIKitShell/CatbirdSideDrawerController.swift": {
+      "var.instance:panCoordinator:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Networking/BlueskyTopicsHeader.swift": {
+      "function.method.static:resetForTesting():unused": 1
+    },
+    "Catbird/Core/Networking/HardenedURLFetcher.swift": {
+      "function.method.instance:accepts(mimeType:):unused": 1,
+      "function.method.static:remainingBudget(total:elapsedNanoseconds:):unused": 1,
+      "function.method.static:withinDeadline(_:_:):unused": 1,
+      "var.instance:metricsTimeout:assignOnlyProperty": 1,
+      "var.instance:peerObserver:assignOnlyProperty": 1,
+      "var.instance:session:unused": 1
+    },
+    "Catbird/Core/Networking/URLHandler.swift": {
+      "function.method.instance:registerPresentationWindow(_:):unused": 1
+    },
+    "Catbird/Core/Onboarding/FirstInstallBackupStep.swift": {
+      "var.instance:catbirdTheme:unused": 1
+    },
+    "Catbird/Core/Onboarding/Intelligence/CatbirdIntelligenceService.swift": {
+      "function.method.instance:cachedFeed(for:):unused": 1,
+      "function.method.instance:cachedPost(for:):unused": 1,
+      "function.method.instance:cachedProfile(for:):unused": 1,
+      "function.method.instance:cachedStarterPack(for:):unused": 1
+    },
+    "Catbird/Core/Onboarding/Intelligence/OnboardingQueryExpander.swift": {
+      "var.static:isAvailable:unused": 1
+    },
+    "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift": {
+      "var.instance:canCommitSetup:unused": 1,
+      "var.parameter:userDID:unused": 1
+    },
+    "Catbird/Core/Onboarding/Intelligence/Views/UnifiedFocusPreviewBeatView.swift": {
+      "var.instance:displayScale:unused": 1
+    },
+    "Catbird/Core/Onboarding/NuxNudge.swift": {
+      "function.method.instance:nuxNudge(for:):unused": 1
+    },
+    "Catbird/Core/Onboarding/OnboardingSpatialPrimerView.swift": {
+      "var.instance:onSkipToTimeline:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Onboarding/StarterPackOnboardingContext.swift": {
+      "function.method.instance:matches(flowID:accountDID:):unused": 1,
+      "var.instance:updatedProfile:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Onboarding/StartupPresentationCoordinator.swift": {
+      "var.instance:accountDID:assignOnlyProperty": 1,
+      "var.instance:activeNuxAnnouncement:assignOnlyProperty": 1,
+      "var.instance:allowsGeneralContent:assignOnlyProperty": 1,
+      "var.instance:circleSetupOffered:assignOnlyProperty": 1,
+      "var.instance:circlesEnabled:assignOnlyProperty": 1,
+      "var.instance:evaluationRevision:assignOnlyProperty": 1,
+      "var.instance:hasActiveComposer:assignOnlyProperty": 1,
+      "var.instance:hasActiveSettings:assignOnlyProperty": 1,
+      "var.instance:hasCompletedWelcome:assignOnlyProperty": 1,
+      "var.instance:isAccountSwitcherPresented:assignOnlyProperty": 1,
+      "var.instance:isBlockedByOtherModal:assignOnlyProperty": 1,
+      "var.instance:isCircleProbeFinished:assignOnlyProperty": 1,
+      "var.instance:isTransitioningAccounts:assignOnlyProperty": 1,
+      "var.instance:showWelcomeSheet:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Preview/FixtureGalleryView.swift": {
+      "var.instance:path:unused": 1
+    },
+    "Catbird/Core/Preview/OfflineFixtureURLProtocol.swift": {
+      "function.method.static:reset(clearCustomResponses:):unused": 1,
+      "function.method.static:setResponse(_:forXRPCMethod:):unused": 1,
+      "var.instance:method:assignOnlyProperty": 1,
+      "var.instance:reason:assignOnlyProperty": 1,
+      "var.instance:url:assignOnlyProperty": 1,
+      "var.static:recordedRequests:unused": 1,
+      "var.static:unhandledRequests:unused": 1
+    },
+    "Catbird/Core/Preview/PreviewContainer.swift": {
+      "var.instance:appStateManager:unused": 1,
+      "var.instance:authManager:unused": 1
+    },
+    "Catbird/Core/Preview/PreviewDataHelpers.swift": {
+      "function.method.static:fallbackNotifications():unused": 1,
+      "function.method.static:fixturePost(_:):unused": 1,
+      "function.method.static:fixtureTimeline():unused": 1,
+      "function.method.static:notifications(from:):unused": 1,
+      "var.static:cachedNotifications:unused": 1
+    },
+    "Catbird/Core/Preview/PreviewFixtures.swift": {
+      "var.static:authorFeedVideos:unused": 1,
+      "var.static:bookmarks:unused": 1,
+      "var.static:chatMessages:unused": 1,
+      "var.static:discoverFeed:unused": 1,
+      "var.static:firstFeedViewPost:unused": 1,
+      "var.static:followers:unused": 1,
+      "var.static:follows:unused": 1,
+      "var.static:labelerServices:unused": 1,
+      "var.static:likes:unused": 1,
+      "var.static:list:unused": 1,
+      "var.static:lists:unused": 1,
+      "var.static:popularFeedGenerators:unused": 1,
+      "var.static:preferences:unused": 1,
+      "var.static:profiles:unused": 1,
+      "var.static:quotes:unused": 1,
+      "var.static:repostedBy:unused": 1,
+      "var.static:searchPosts:unused": 1,
+      "var.static:searchPostsMedia:unused": 1,
+      "var.static:starterPack:unused": 1,
+      "var.static:taggedSuggestions:unused": 1,
+      "var.static:threadClassic:unused": 1,
+      "var.static:threadV2:unused": 1,
+      "var.static:trendingTopics:unused": 1
+    },
+    "Catbird/Core/Preview/PreviewHelpers.swift": {
+      "var.instance:isConfigured:unused": 1,
+      "var.instance:manager:unused": 1
+    },
+    "Catbird/Core/Preview/PreviewModifiers.swift": {
+      "function.method.static:catbirdEnvironment(mode:):unused": 1
+    },
+    "Catbird/Core/Services/AgePolicy.swift": {
+      "enum:Reason:unused": 1,
+      "enumelement:custom(_:):unused": 1,
+      "function.constructor:init(provider:operation:reason:handoff:):unused": 1,
+      "function.constructor:init(url:isProviderOwned:):unused": 1,
+      "typealias:Context:unused": 1,
+      "var.instance:provider:assignOnlyProperty": 1,
+      "var.instance:reason:assignOnlyProperty": 1,
+      "var.instance:url:assignOnlyProperty": 1,
+      "var.static:adult:unused": 1,
+      "var.static:teen:unused": 1,
+      "var.static:under13:unused": 1
+    },
+    "Catbird/Core/Services/AskCatbirdTools/AskCatbirdLinkRegistry.swift": {
+      "var.instance:isEmpty:unused": 1
+    },
+    "Catbird/Core/Services/AskCatbirdTools/AskCatbirdPostRefs.swift": {
+      "function.method.instance:finish(_:):unused": 1,
+      "function.method.instance:next(_:):unused": 1
+    },
+    "Catbird/Core/Services/AskCatbirdTools/BlueskyPersonalReadTools.swift": {
+      "function.method.instance:fetch(arguments:):unused": 9
+    },
+    "Catbird/Core/Services/AskCatbirdTools/BlueskyReadTools.swift": {
+      "function.method.instance:fetch(arguments:):unused": 7
+    },
+    "Catbird/Core/Services/AskCatbirdTools/CatbirdGroupsTool.swift": {
+      "function.method.instance:fetch(arguments:):unused": 1
+    },
+    "Catbird/Core/Services/AskCatbirdTools/WebFetchURLPolicy.swift": {
+      "function.method.static:isBlocked(_:):unused": 1,
+      "function.method.static:isBlocked(ipv4:):unused": 1,
+      "function.method.static:isBlocked(ipv6:):unused": 1,
+      "function.method.static:isBlockedAddressString(_:):unused": 1,
+      "typealias:DNSResolutionCache:unused": 1,
+      "typealias:IPv4Address:unused": 1,
+      "typealias:IPv6Address:unused": 1
+    },
+    "Catbird/Core/Services/AskCatbirdTools/WebPageFetchTool.swift": {
+      "function.method.instance:fetch(arguments:):unused": 1
+    },
+    "Catbird/Core/Services/BackgroundCacheRefreshManager.swift": {
+      "function.method.static:cancel():unused": 1
+    },
+    "Catbird/Core/Services/BackupManager.swift": {
+      "function.method.instance:isRunningOnMainThread():unused": 1,
+      "function.method.instance:updateBackupConfiguration(_:):unused": 1,
+      "var.instance:fileURL:assignOnlyProperty": 1,
+      "var.instance:modelContainer:assignOnlyProperty": 1,
+      "var.parameter:isAutomatic:unused": 1
+    },
+    "Catbird/Core/Services/BackupModelActor.swift": {
+      "function.method.instance:updateBackupRecord(_:updates:):unused": 1
+    },
+    "Catbird/Core/Services/BlueskyIntelligenceAgent.swift": {
+      "function.method.instance:buildFallbackCarryover():unused": 1,
+      "function.method.instance:compileSmartFilterProposal(_:accountDID:targetActorDID:):unused": 1,
+      "function.method.instance:ensureSession(using:):unused": 1,
+      "function.method.instance:fetch(arguments:):unused": 1,
+      "function.method.instance:flattenThreadForSummary(_:):unused": 1,
+      "function.method.instance:makeSummarizationSession():unused": 1,
+      "function.method.instance:markDeltaEmitted():unused": 1,
+      "function.method.instance:polishSummaryStreaming(_:maxSentences:continuation:):unused": 1,
+      "function.method.instance:read(_:bounded:operation:):unused": 1,
+      "function.method.instance:resetContext():unused": 1,
+      "function.method.instance:respond(to:temperature:maxResponseTokens:):unused": 1,
+      "function.method.instance:streamResponse(to:temperature:maxResponseTokens:):unused": 1,
+      "function.method.instance:streamThreadSummary(at:maxSentences:):unused": 1,
+      "function.method.instance:summarizeBatch(posts:context:phase:):unused": 1,
+      "function.method.instance:summarizeThread(at:maxSentences:):unused": 1,
+      "function.method.static:hasMeaningfulThreadContext(_:):unused": 1,
+      "struct:FormattedThreadPost:unused": 1,
+      "var.instance:allowedActions:assignOnlyProperty": 1,
+      "var.instance:omittedCount:assignOnlyProperty": 1,
+      "var.instance:partialTextPrefix:assignOnlyProperty": 1,
+      "var.instance:targetScope:assignOnlyProperty": 1,
+      "var.instance:toolKinds:assignOnlyProperty": 1,
+      "var.instance:toolResultReserve:unused": 1,
+      "var.parameter:conversationID:unused": 1,
+      "var.static:historyHeader:unused": 1,
+      "var.static:maxCarryoverEvidenceCharacters:unused": 1,
+      "var.static:maxCarryoverEvidenceItems:unused": 1,
+      "var.static:maxCarryoverSources:unused": 1,
+      "var.static:summarizationInstructionsText:unused": 1
+    },
+    "Catbird/Core/Services/BookmarksManager.swift": {
+      "function.method.instance:clearCache():unused": 1,
+      "function.method.instance:createBookmark(postUri:postCid:client:):unused": 1,
+      "function.method.instance:getBookmarkUri(for:):unused": 1,
+      "function.method.instance:updateBookmarkState(postUri:isBookmarked:bookmarkUri:):unused": 1
+    },
+    "Catbird/Core/Services/CopilotCloudAvailability.swift": {
+      "function.method.static:isContextLimitError(_:):unused": 1,
+      "function.method.static:isSafetyError(_:):unused": 1,
+      "var.instance:isSafetyBlocked:unused": 1
+    },
+    "Catbird/Core/Services/CopilotContextBudget.swift": {
+      "var.instance:fits:assignOnlyProperty": 1,
+      "var.instance:tokenLimit:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Services/CopilotHistoryStore.swift": {
+      "function.method.instance:conversations(for:):unused": 1
+    },
+    "Catbird/Core/Services/CopilotImageModeration.swift": {
+      "function.constructor:init(permits:):unused": 1,
+      "var.instance:accountRevision:assignOnlyProperty": 1,
+      "var.instance:clientID:assignOnlyProperty": 1,
+      "var.instance:policy:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Services/CopilotImageSupport.swift": {
+      "function.method.static:fitPrompt(content:preparedImage:window:reserves:promptTokens:):unused": 1,
+      "function.method.static:prepare(selectedImageID:context:unavailableReason:authorize:load:):unused": 1,
+      "function.method.static:supportsVision(for:):unused": 1,
+      "function.method.static:unavailableReason(for:):unused": 1,
+      "struct:CopilotPreparedImage:unused": 1
+    },
+    "Catbird/Core/Services/CopilotPromptFitter.swift": {
+      "var.instance:promptTokens:assignOnlyProperty": 1,
+      "var.instance:tokenLimit:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Services/CopilotProposalCoordinator.swift": {
+      "function.method.static:draftPreviewText(for:):unused": 1
+    },
+    "Catbird/Core/Services/CopilotRoutePreference.swift": {
+      "function.method.instance:route(for:):unused": 1
+    },
+    "Catbird/Core/Services/CopilotTurnPlan.swift": {
+      "function.method.instance:consume():unused": 1,
+      "typealias:CopilotToolKind:unused": 1
+    },
+    "Catbird/Core/Services/CopilotTurnRuntime.swift": {
+      "function.constructor:init(contextSize:reservedTokenCount:countsFullPrompt:imageUnavailableReason:tokenCount:stream:):unused": 1,
+      "function.constructor:init(evidence:proposal:):unused": 1,
+      "function.constructor:init(runtime:cloudRuntime:onDeviceAvailable:read:loadImage:onToolContext:cloudQuota:):unused": 1,
+      "var.instance:attachmentCount:unused": 1,
+      "var.instance:image:unused": 1,
+      "var.instance:selectedImageID:unused": 1
+    },
+    "Catbird/Core/Services/DiagnosticsBundleBuilder.swift": {
+      "function.method.instance:buildBundle(for:):unused": 1,
+      "var.instance:generatedAt:assignOnlyProperty": 1,
+      "var.instance:summaryText:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Services/LocalCacheFileProtection.swift": {
+      "function.method.static:isExcludedFromBackup(_:):unused": 1
+    },
+    "Catbird/Core/Services/PlatformAgeAccess.swift": {
+      "function.method.instance:resume():unused": 1,
+      "function.method.instance:retry():unused": 1,
+      "var.instance:ordinaryAllowed:assignOnlyProperty": 1,
+      "var.instance:requiresCheck:assignOnlyProperty": 1,
+      "var.instance:restrictsMatureContent:assignOnlyProperty": 1
+    },
+    "Catbird/Core/Services/ProfileCacheDatabase.swift": {
+      "function.method.instance:write(accountDID:did:handle:displayName:avatarURL:):unused": 1
+    },
+    "Catbird/Core/Services/RepositoryModelActor.swift": {
+      "function.method.instance:deleteAllParsedRecords(for:):unused": 1,
+      "function.method.instance:loadAllBackupRecords():unused": 1,
+      "function.method.instance:saveBackupRecord(_:):unused": 1,
+      "function.method.instance:saveParsedRecords(repositoryRecordID:atProtocolRecords:posts:profiles:connections:media:unknownRecords:):unused": 1,
+      "function.method.instance:saveRepositoryRecord(_:):unused": 1,
+      "var.instance:logger:unused": 1
+    },
+    "Catbird/Core/Services/RepositoryParsingService.swift": {
+      "function.method.instance:debugConnectionRecords(for:):unused": 1,
+      "function.method.instance:deleteRepositoryData(for:):unused": 1,
+      "function.method.instance:getParsedConnections(for:):unused": 1,
+      "function.method.instance:getParsedMedia(for:):unused": 1,
+      "function.method.instance:getParsedPosts(for:):unused": 1,
+      "function.method.instance:getParsedProfile(for:):unused": 1,
+      "function.method.instance:getParsedUnknownRecords(for:):unused": 1,
+      "function.method.instance:reparseRepository(for:):unused": 1,
+      "var.instance:color:unused": 1,
+      "var.instance:displayName:unused": 1,
+      "var.instance:duration:unused": 1,
+      "var.instance:experimentalParsingEnabled:unused": 1,
+      "var.instance:formattedDuration:unused": 1,
+      "var.instance:systemImage:unused": 1,
+      "var.parameter:fileSize:unused": 1
+    },
+    "Catbird/Core/Services/SensitiveTempFileStore.swift": {
+      "function.method.static:purgeDiagnosticBundles():unused": 1
+    },
+    "Catbird/Core/Services/SystemLogService.swift": {
+      "var.static:catbirdSubsystems:unused": 1
+    },
+    "Catbird/Core/Settings/ExperimentalSettings.swift": {
+      "function.method.instance:resetMLSSettings(for:):unused": 1
+    },
+    "Catbird/Core/Settings/MLSAccountPreferenceKeys.swift": {
+      "function.method.static:accountDirectory(forAccountDID:container:):unused": 1,
+      "function.method.static:fileURL(forDID:accountDID:container:):unused": 1
+    },
+    "Catbird/Core/Sharing/SharedDraftImporter.swift": {
+      "function.method.static:makeDraft(text:urls:imageURLs:imagesData:videoURLs:):unused": 1
+    },
+    "Catbird/Core/State/AppContext.swift": {
+      "function.method.instance:createClient():unused": 1,
+      "var.instance:graphManager:assignOnlyProperty": 1,
+      "var.instance:userHandle:assignOnlyProperty": 1
+    },
+    "Catbird/Core/State/AppLockCoordinator.swift": {
+      "function.method.instance:removeLockStateObserver(_:):unused": 1,
+      "function.method.instance:shouldConcealContent(for:):unused": 1,
+      "var.static:preferenceKey:unused": 1
+    },
+    "Catbird/Core/State/AppLockPreferenceStore.swift": {
+      "function.method.instance:delete(service:account:accessGroup:):unused": 2
+    },
+    "Catbird/Core/State/AppState.swift": {
+      "function.constructor:init(recoveryGeneration:rekeyedPasskeyCount:accountDidHash:recordedAtEpochSeconds:):unused": 1,
+      "function.method.instance:addAccount(handle:):unused": 1,
+      "function.method.instance:awaitModerationDefinitionsLoad():unused": 1,
+      "function.method.instance:clearRetainedPasskeyRekeyReceipt():unused": 1,
+      "function.method.instance:createNewPost(_:languages:metadata:hashtags:facets:parentPost:selfLabels:embed:threadgateAllowRules:):unused": 1,
+      "function.method.instance:createThread(posts:languages:selfLabels:hashtags:facets:embeds:parentPost:threadgateAllowRules:):unused": 1,
+      "function.method.instance:flushMLSStorageForSuspension():unused": 1,
+      "function.method.instance:forceUpdateAuthState(_:):unused": 1,
+      "function.method.instance:handleMLSMessageReceived(conversationID:):unused": 1,
+      "function.method.instance:makeFilterSettings(preferences:localFilters:feedType:):unused": 1,
+      "function.method.instance:notifyAccountSwitched():unused": 1,
+      "function.method.instance:notifyAuthenticationCompleted():unused": 1,
+      "function.method.instance:notifyFeedUpdated(_:):unused": 1,
+      "function.method.instance:notifyPostCreated(_:):unused": 1,
+      "function.method.instance:notifyReplyCreated(_:parentUri:):unused": 1,
+      "function.method.instance:notifyThreadUpdated(_:):unused": 1,
+      "function.method.instance:reloadMLSStateFromDisk():unused": 1,
+      "function.method.instance:removeAccount(did:erasingChats:):unused": 1,
+      "function.method.instance:retryMLSInitialization():unused": 1,
+      "function.method.instance:syncNotificationData():unused": 1,
+      "function.method.instance:updatePostManagerClient():unused": 1,
+      "var.instance:client:assignOnlyProperty": 1,
+      "var.instance:containerID:assignOnlyProperty": 1,
+      "var.instance:databaseRetryCooldown:unused": 1,
+      "var.instance:id:assignOnlyProperty": 1,
+      "var.instance:imagePipeline:unused": 1,
+      "var.instance:isAuthManagerInitialized:unused": 1,
+      "var.instance:isInDatabaseCooldown:unused": 1,
+      "var.instance:lastError:assignOnlyProperty": 1,
+      "var.instance:maxRetries:unused": 1,
+      "var.instance:originProfileDID:assignOnlyProperty": 1,
+      "var.instance:platformAgeSignal:unused": 1,
+      "var.instance:shouldStopPolling:unused": 1,
+      "var.instance:task:assignOnlyProperty": 1,
+      "var.instance:userDID:assignOnlyProperty": 1
+    },
+    "Catbird/Core/State/AppStateManager.swift": {
+      "function.method.instance:checkAccountStatus(for:):unused": 1,
+      "function.method.instance:clearInactiveAccounts():unused": 1,
+      "function.method.instance:hasState(for:):unused": 1,
+      "function.method.instance:isUserUnderStorageMaintenance(_:):unused": 1,
+      "function.method.instance:retireSessionEndedAccountForTesting(_:):unused": 1,
+      "function.method.instance:scheduleEvictLRUIfNeeded():unused": 1,
+      "function.method.instance:setPushPresenceDefaultsForTesting(_:):unused": 1,
+      "function.method.instance:setRegisteredAccountDIDsForTesting(_:):unused": 1,
+      "function.method.instance:writeAccountsToAppGroupForTesting(in:):unused": 1,
+      "var.instance:isDegraded:unused": 1,
+      "var.instance:stats:unused": 1,
+      "var.parameter:targetDID:unused": 1
+    },
+    "Catbird/Core/State/AuthManager.swift": {
+      "class:GatewayRejectionTransition:unused": 1,
+      "function.method.instance:addAccount(handle:):unused": 1,
+      "function.method.instance:attemptRecoveryFromNetworkIssues():unused": 1,
+      "function.method.instance:authenticateWithBiometrics(reason:policy:):unused": 1,
+      "function.method.instance:critical(_:):unused": 1,
+      "function.method.instance:getCurrentAccountInfo():unused": 1,
+      "function.method.instance:handleGatewaySessionRejection(_:):unused": 1,
+      "function.method.instance:recordCurrentHandleChange(_:for:):unused": 1,
+      "function.method.instance:refreshTokenWithRetry(client:):unused": 1,
+      "function.method.instance:resetDebounceForTesting():unused": 1,
+      "function.method.instance:setActiveOAuthFlowForTesting(_:):unused": 1,
+      "function.method.instance:setAuthenticatedForTesting(did:client:):unused": 1,
+      "var.instance:authenticationTimeout:unused": 1,
+      "var.instance:caseLabel:unused": 1,
+      "var.instance:description:unused": 1,
+      "var.instance:errorMessage:unused": 1,
+      "var.instance:gatewaySessionFailureValidationDeliveryHook:unused": 1,
+      "var.instance:hasActiveOAuthFlowForTesting:unused": 1,
+      "var.instance:isAuthenticated:unused": 1,
+      "var.parameter:did:unused": 1,
+      "var.parameter:error:unused": 1,
+      "var.parameter:reason:unused": 1,
+      "var.parameter:source:unused": 1
+    },
+    "Catbird/Core/State/AuthStateBroadcast.swift": {
+      "var.instance:subscriberCount:unused": 1
+    },
+    "Catbird/Core/State/CatbirdOAuthScopes.swift": {
+      "module:CatbirdMLSCore:unused": 1
+    },
+    "Catbird/Core/State/E2ECircleStoryFixture.swift": {
+      "var.parameter:space:unused": 1
+    },
+    "Catbird/Core/State/E2ECircleTransport.swift": {
+      "function.method.instance:report(post:circle:reason:details:):unused": 1,
+      "function.method.instance:report(userDID:post:circle:reason:details:):unused": 1,
+      "var.instance:cid:assignOnlyProperty": 1,
+      "var.instance:publicEndpointCallCount:unused": 1,
+      "var.parameter:circle:unused": 2,
+      "var.parameter:cursor:unused": 3,
+      "var.parameter:uri:unused": 1,
+      "var.parameter:userDID:unused": 2,
+      "var.static:publicAlicePostText:unused": 1,
+      "var.static:publicAlicePostURI:unused": 1
+    },
+    "Catbird/Core/State/E2EEncryptedCircleFixture.swift": {
+      "var.instance:seeded:assignOnlyProperty": 1
+    },
+    "Catbird/Core/State/FontManager.swift": {
+      "enum:SystemFontCall:unused": 1,
+      "function.free:system(_:design:):unused": 1,
+      "function.free:system(size:weight:design:):unused": 1,
+      "function.method.instance:accessibleFont(size:weight:relativeTo:):unused": 1,
+      "function.method.instance:appFont(_:):unused": 1,
+      "function.method.instance:scaledSize(_:for:):unused": 1,
+      "function.method.instance:sizeScale(for:):unused": 1,
+      "function.method.static:appSystem(_:design:weight:):unused": 1,
+      "function.method.static:appSystem(size:weight:design:):unused": 1,
+      "struct:SystemFontBuilder:unused": 1,
+      "var.instance:baseSizeBits:assignOnlyProperty": 1,
+      "var.instance:isAccessibilitySize:unused": 1,
+      "var.instance:maxContentSizeCategory:unused": 1,
+      "var.instance:packedFlags:assignOnlyProperty": 1,
+      "var.instance:readingBodySizeScale:unused": 1,
+      "var.instance:sizeScaleBits:assignOnlyProperty": 1,
+      "var.instance:weight:assignOnlyProperty": 1,
+      "var.instance:widthBits:assignOnlyProperty": 1,
+      "var.parameter:notification:unused": 1,
+      "var.static:macOSChromeScale:unused": 1,
+      "var.static:macOSReadingBodyScale:unused": 1
+    },
+    "Catbird/Core/State/ListManager.swift": {
+      "var.instance:cachedUserLists:unused": 1,
+      "var.parameter:skipDuplicateCheck:unused": 1
+    },
+    "Catbird/Core/State/Models/Preferences.swift": {
+      "function.method.instance:addLabeler(_:):unused": 1,
+      "function.method.instance:allUniqueFeeds():unused": 1,
+      "function.method.instance:ensureTimelineFeed():unused": 1,
+      "function.method.instance:hidePost(_:):unused": 1,
+      "function.method.instance:removeLabeler(_:):unused": 1,
+      "function.method.instance:removeMutedWord(id:):unused": 1,
+      "function.method.instance:setContentLabelVisibility(for:visibility:labelerDid:):unused": 1,
+      "function.method.instance:unhidePost(_:):unused": 1
+    },
+    "Catbird/Core/State/NetworkMonitor.swift": {
+      "var.instance:isConnected:unused": 1
+    },
+    "Catbird/Core/State/OnboardingManager.swift": {
+      "function.method.instance:forceShowSettingsTip():unused": 1,
+      "function.method.instance:hasPendingWelcomeReplay(for:):unused": 1,
+      "function.method.instance:isEditorialCalmLandingActive(for:):unused": 1,
+      "function.method.instance:markSettingsTipAsSeen():unused": 1,
+      "function.method.instance:presentWelcomeOnboardingNow(for:startingAtStep:):unused": 1,
+      "var.instance:hasCompletedAllOnboarding:unused": 1
+    },
+    "Catbird/Core/State/PreferencesManager.swift": {
+      "function.method.instance:addInterest(_:):unused": 1,
+      "function.method.instance:backupPreferences(to:):unused": 1,
+      "function.method.instance:clearAllPreferences():unused": 1,
+      "function.method.instance:originalsOnlyDIDs(for:):unused": 1,
+      "function.method.instance:removeInterest(_:):unused": 1,
+      "function.method.instance:restorePreferences(from:):unused": 1,
+      "function.method.instance:setActiveProgressGuide(_:):unused": 1,
+      "function.method.instance:setAdultContentEnabled(_:expectedAccountDID:):unused": 1,
+      "function.method.instance:setContentLabelVisibility(label:visibility:labelerDid:expectedAccountDID:):unused": 1,
+      "function.method.instance:updateFeedViewPreference(_:):unused": 1,
+      "function.method.instance:updateLanguagePreferences(appLanguage:primaryLanguage:contentLanguages:):unused": 1,
+      "function.method.instance:updatePreference(_:update:):unused": 1,
+      "function.method.instance:updatePreferences(savedFeeds:pinnedFeeds:):unused": 1,
+      "function.method.instance:validatePreferences(_:):unused": 1,
+      "var.instance:originalsOnlyDIDs:unused": 1
+    },
+    "Catbird/Core/State/StateInvalidationBus.swift": {
+      "function.method.instance:clearHistory():unused": 1,
+      "function.method.instance:clearThrottleCache():unused": 1,
+      "function.method.instance:generateDebugReport():unused": 1,
+      "function.method.instance:getEventHistory():unused": 1,
+      "function.method.instance:notifyAccountSwitched():unused": 1,
+      "function.method.instance:notifyAuthenticationCompleted():unused": 1,
+      "function.method.instance:notifyPostCreated(_:):unused": 1,
+      "function.method.instance:notifyReplyCreated(_:parentUri:):unused": 1,
+      "function.method.instance:notifyThreadUpdated(_:):unused": 1,
+      "var.instance:subscriberCount:unused": 1
+    },
+    "Catbird/Core/State/ThemeManager.swift": {
+      "function.free:brandColor(fromHex:):unused": 1,
+      "function.method.instance:activeOnAccent(for:contrast:):unused": 1,
+      "function.method.instance:applyTheme(to:):unused": 2,
+      "function.method.instance:chromeSRGB(for:isHighContrast:):unused": 1,
+      "function.method.instance:configureToolbarAppearance(_:isDark:):unused": 1,
+      "function.method.instance:forceUpdateAllNavigationBarInstances(in:):unused": 1,
+      "function.method.instance:forceUpdateNavigationBars():unused": 1,
+      "function.method.instance:onAccentSRGB(for:isHighContrast:):unused": 1,
+      "function.method.instance:performLegacyForceUpdate():unused": 1,
+      "function.method.instance:tabBarBackgroundColor(for:):unused": 1,
+      "function.method.instance:textAccentSRGB(for:):unused": 1,
+      "function.method.instance:updateNavigationBarsRecursively(in:):unused": 1,
+      "var.instance:color:unused": 1,
+      "var.instance:darkColor:unused": 1,
+      "var.instance:dimBackgroundColor:unused": 1,
+      "var.instance:effectiveColorScheme:unused": 1,
+      "var.instance:tabBarBackgroundColor:unused": 1,
+      "var.instance:uiColor:unused": 1,
+      "var.instance:uiDarkColor:unused": 1,
+      "var.parameter:newScheme:unused": 1
+    },
+    "Catbird/Core/Telemetry/MetricKitManager.swift": {
+      "function.method.instance:stop():unused": 1
+    },
+    "Catbird/Core/Telemetry/PerformanceSignposts.swift": {
+      "var.parameter:postId:unused": 1
+    },
+    "Catbird/Core/Telemetry/SentryService.swift": {
+      "function.method.static:captureMessage(_:level:category:):unused": 1
+    },
+    "Catbird/Core/UI/AdaptiveDetailNavigationStack.swift": {
+      "function.constructor:init(width:division:):unused": 1
+    },
+    "Catbird/Core/UI/AppUIFont.swift": {
+      "function.method.static:clearCache():unused": 1,
+      "var.instance:baseSizeBits:assignOnlyProperty": 1,
+      "var.instance:customTextStyle:assignOnlyProperty": 1,
+      "var.instance:packedFlags:assignOnlyProperty": 1,
+      "var.instance:weightBits:assignOnlyProperty": 1
+    },
+    "Catbird/Core/UI/CameraCaptureView.swift": {
+      "var.instance:pendingActionTask:assignOnlyProperty": 1
+    },
+    "Catbird/Core/UI/CapturedMedia.swift": {
+      "enumelement:unmanagedURL:unused": 1,
+      "function.method.instance:owns(_:):unused": 1,
+      "function.method.instance:removeVideoIfOwned(_:):unused": 1
+    },
+    "Catbird/Core/UI/Catalog/CatbirdCatalogAuxSurfaces.swift": {
+      "var.instance:path:unused": 1
+    },
+    "Catbird/Core/UI/Catalog/CatbirdCatalogProfiles.swift": {
+      "var.instance:uiContentSizeCategory:unused": 1,
+      "var.instance:uiSafeAreaInsets:unused": 1,
+      "var.instance:viewportSize:unused": 1
+    },
+    "Catbird/Core/UI/Catalog/CatbirdCatalogSecondarySurfaces.swift": {
+      "var.instance:colorScheme:unused": 1
+    },
+    "Catbird/Core/UI/Catalog/CatbirdCatalogSurfaces.swift": {
+      "var.instance:path:unused": 4,
+      "var.instance:query:unused": 1
+    },
+    "Catbird/Core/UI/Debug/CatbirdDesignInspector.swift": {
+      "function.constructor:init(identifier:label:isInteractive:frame:):unused": 1,
+      "function.constructor:init(x:y:width:height:):unused": 1,
+      "function.method.instance:write(to:):unused": 1
+    },
+    "Catbird/Core/UI/Debug/CatbirdDesignInspectorOverlay.swift": {
+      "var.instance:isExpanded:unused": 1
+    },
+    "Catbird/Core/UI/Drag/FeedDropDelegate.swift": {
+      "var.instance:items:assignOnlyProperty": 1
+    },
+    "Catbird/Core/UI/ErrorStateView.swift": {
+      "function.method.static:authenticationError(retryAction:signInAction:):unused": 1
+    },
+    "Catbird/Core/UI/FAB.swift": {
+      "var.instance:colorScheme:unused": 1,
+      "var.instance:hasScheduledProbe:unused": 1,
+      "var.instance:title:unused": 1
+    },
+    "Catbird/Core/UI/FlexibleHeaderGeometry.swift": {
+      "function.method.instance:flexibleHeaderScrollView():unused": 1
+    },
+    "Catbird/Core/UI/HomeView.swift": {
+      "var.instance:catbirdTheme:unused": 1
+    },
+    "Catbird/Core/UI/KeyboardOverlay/KeyboardMenu.swift": {
+      "var.instance:isPresented:unused": 1
+    },
+    "Catbird/Core/UI/KeyboardOverlay/KeyboardOverlayKeyboardTracker.swift": {
+      "var.parameter:notification:unused": 1
+    },
+    "Catbird/Core/UI/KeyboardOverlay/KeyboardOverlayLayout.swift": {
+      "var.static:zero:unused": 1
+    },
+    "Catbird/Core/UI/Kit/BirdMotionCore.swift": {
+      "var.instance:enteredPetting:assignOnlyProperty": 1,
+      "var.instance:exitedPetting:assignOnlyProperty": 1,
+      "var.instance:isArriving:unused": 1,
+      "var.static:center:unused": 1
+    },
+    "Catbird/Core/UI/Kit/BirdRig.swift": {
+      "var.instance:name:assignOnlyProperty": 1
+    },
+    "Catbird/Core/UI/Kit/BirdSpinner.swift": {
+      "var.instance:isEnabled:assignOnlyProperty": 1,
+      "var.instance:onHover:assignOnlyProperty": 1,
+      "var.instance:onHoverEnded:assignOnlyProperty": 1,
+      "var.instance:showInspector:unused": 1,
+      "var.instance:viewSize:assignOnlyProperty": 1,
+      "var.parameter:bird:unused": 1
+    },
+    "Catbird/Core/UI/Kit/CatbirdAccessibilityPolicy.swift": {
+      "function.method.static:reset():unused": 1,
+      "var.static:currentPolicy:unused": 1
+    },
+    "Catbird/Core/UI/Kit/CatbirdBadge.swift": {
+      "function.constructor:init(systemImage:accessibilityLabel:tone:):unused": 1
+    },
+    "Catbird/Core/UI/Kit/CatbirdButtonStyle.swift": {
+      "typealias:CatbirdIconButtonKind:unused": 1
+    },
+    "Catbird/Core/UI/Kit/CatbirdHue.swift": {
+      "var.instance:fillSRGB:assignOnlyProperty": 1,
+      "var.instance:inkSRGB:assignOnlyProperty": 1
+    },
+    "Catbird/Core/UI/Kit/CatbirdKitGallery.swift": {
+      "var.instance:errorText:unused": 1,
+      "var.instance:sampleText:unused": 1,
+      "var.instance:simulateReduceTransparency:unused": 1
+    },
+    "Catbird/Core/UI/Kit/CatbirdSegmentedControl.swift": {
+      "var.instance:boldText:assignOnlyProperty": 1,
+      "var.instance:contentSizeCategory:assignOnlyProperty": 1,
+      "var.instance:designOrdinal:assignOnlyProperty": 1,
+      "var.instance:dynamicTypeEnabled:assignOnlyProperty": 1,
+      "var.instance:dynamicTypeLimitOrdinal:assignOnlyProperty": 1,
+      "var.instance:generation:assignOnlyProperty": 1,
+      "var.instance:managerID:assignOnlyProperty": 1,
+      "var.instance:sizeScale:assignOnlyProperty": 1
+    },
+    "Catbird/Core/UI/Kit/CatbirdTokens.swift": {
+      "function.method.static:colors(for:scheme:isHighContrast:):unused": 1,
+      "function.method.static:current(themeManager:scheme:):unused": 1,
+      "function.method.static:srgbStops(for:scheme:isHighContrast:):unused": 1,
+      "function.method.static:width(for:fontManager:contentSize:):unused": 1,
+      "function.method.static:width(for:fontManager:dynamicTypeSize:):unused": 1,
+      "var.static:endPoint:unused": 1,
+      "var.static:fallback:unused": 1,
+      "var.static:startPoint:unused": 1
+    },
+    "Catbird/Core/UI/Kit/CatbirdUIMotion.swift": {
+      "function.method.static:resetAccessibilityPolicy():unused": 1,
+      "var.static:prefersCrossfade:unused": 1
+    },
+    "Catbird/Core/UI/Kit/CompactPostCard.swift": {
+      "function.constructor:init(post:lineLimit:showsChrome:):unused": 1
+    },
+    "Catbird/Core/UI/MacOSWindowChrome.swift": {
+      "var.instance:theme:unused": 1,
+      "var.instance:tone:assignOnlyProperty": 1
+    },
+    "Catbird/Core/UI/NavigationFontConfig.swift": {
+      "function.method.static:applyFonts(to:):unused": 1,
+      "function.method.static:createLargeTitleFont():unused": 1,
+      "function.method.static:createTitleFont():unused": 1,
+      "function.method.static:forceApplyToAllNavigationBars():unused": 1,
+      "function.method.static:forceUpdateNavigationBarsRecursively(in:):unused": 1,
+      "function.method.static:performFontUpdate():unused": 1
+    },
+    "Catbird/Core/UI/PlatformAgeAccessView.swift": {
+      "var.instance:openWindow:unused": 1
+    },
+    "Catbird/Core/UI/ThemeColors.swift": {
+      "function.method.instance:borderSRGB(_:):unused": 1,
+      "function.method.instance:color(for:generator:):unused": 1,
+      "function.method.instance:semanticSRGB(_:):unused": 1,
+      "function.method.instance:surfaceSRGB(_:):unused": 1,
+      "function.method.instance:textSRGB(_:):unused": 1,
+      "function.method.static:adaptiveBorder(appState:):unused": 1,
+      "function.method.static:adaptiveBorder(appState:themeManager:isProminent:currentScheme:):unused": 1,
+      "function.method.static:adaptiveForeground(appState:defaultColor:):unused": 1,
+      "function.method.static:adaptiveSeparator(appState:themeManager:currentScheme:):unused": 1,
+      "function.method.static:adaptiveText(appSettings:themeManager:style:currentScheme:):unused": 1,
+      "function.method.static:dynamicSeparator(_:currentScheme:increaseContrast:):unused": 1,
+      "function.method.static:dynamicShadow(_:currentScheme:):unused": 1,
+      "function.method.static:dynamicThemed(light:dark:):unused": 1,
+      "function.method.static:glassOverlay(_:intensity:currentScheme:):unused": 1,
+      "function.method.static:themed(_:with:):unused": 1,
+      "var.instance:accentChromeSRGB:unused": 1,
+      "var.instance:accentTextSRGB:unused": 1,
+      "var.instance:hexString:unused": 1,
+      "var.instance:isDim:unused": 1,
+      "var.instance:onAccentSRGB:unused": 1,
+      "var.static:label:unused": 1,
+      "var.static:opaqueSeparator:unused": 1,
+      "var.static:quaternaryLabel:unused": 1,
+      "var.static:quaternarySystemFill:unused": 1,
+      "var.static:secondaryLabel:unused": 1,
+      "var.static:systemBlue:unused": 1,
+      "var.static:systemBrown:unused": 1,
+      "var.static:systemGray2:unused": 1,
+      "var.static:systemGray:unused": 1,
+      "var.static:systemGreen:unused": 1,
+      "var.static:systemIndigo:unused": 1,
+      "var.static:systemOrange:unused": 1,
+      "var.static:systemPink:unused": 1,
+      "var.static:systemPurple:unused": 1,
+      "var.static:systemRed:unused": 1,
+      "var.static:systemTeal:unused": 1,
+      "var.static:systemYellow:unused": 1,
+      "var.static:tertiaryLabel:unused": 1
+    },
+    "Catbird/Core/UI/ThemedViewModifiers.swift": {
+      "enum:GlassIntensity:unused": 1,
+      "var.instance:themeManager:assignOnlyProperty": 1,
+      "var.parameter:appSettings:unused": 1
+    },
+    "Catbird/Core/UI/ThreadSeparatorView.swift": {
+      "var.instance:hiddenPostCount:assignOnlyProperty": 1
+    },
+    "Catbird/Core/UI/ToastNotification.swift": {
+      "function.method.instance:if(_:transform:):unused": 1,
+      "function.method.instance:toastContainer():unused": 1
+    },
+    "Catbird/Core/UI/VerificationBadgeView.swift": {
+      "function.constructor:init(verification:did:action:):unused": 1
+    },
+    "Catbird/Core/Utilities/AVAssetLogger.swift": {
+      "function.method.static:logPreferredTransformAccess(file:line:function:):unused": 1,
+      "var.static:logger:unused": 1
+    },
+    "Catbird/Core/Utilities/AlertItem.swift": {
+      "function.constructor:init(title:message:):unused": 1
+    },
+    "Catbird/Core/Utilities/CatbirdBackgroundTask.swift": {
+      "function.method.static:perform(named:operation:):unused": 1
+    },
+    "Catbird/Core/Utilities/LanguageDetector.swift": {
+      "function.constructor:init(contentLanguages:isEnabled:):unused": 1,
+      "function.method.instance:analyzeLanguageDistribution(_:textExtractor:):unused": 1,
+      "function.method.instance:detectLanguages(for:maxLanguages:):unused": 1,
+      "function.method.instance:filterPosts(_:textExtractor:):unused": 1,
+      "function.method.instance:shouldShowPost(_:):unused": 1,
+      "function.method.instance:update(contentLanguages:isEnabled:):unused": 1,
+      "function.method.static:displayName(for:in:):unused": 1,
+      "function.method.static:nativeName(for:):unused": 1,
+      "struct:LanguageStatistics:unused": 1,
+      "var.instance:detector:unused": 1,
+      "var.instance:logger:unused": 1
+    },
+    "Catbird/Core/Utilities/LoggingConfiguration.swift": {
+      "function.method.instance:logError(_:context:additionalInfo:):unused": 1
+    },
+    "Catbird/Core/Utilities/NukeAVFoundationMonitor.swift": {
+      "var.static:logger:unused": 1
+    },
+    "Catbird/Core/Utilities/PlatformHaptics.swift": {
+      "function.method.static:from(_:):unused": 1,
+      "function.method.static:performHaptic(_:):unused": 1
+    },
+    "Catbird/Core/Utilities/PlatformScreenInfo.swift": {
+      "var.global:screenInfoLogger:unused": 1
+    },
     "Catbird/Features/Atmosphere/AtmosphereView.swift": {
       "var.instance:tab:assignOnlyProperty": 1
     },
@@ -208,8 +1188,7 @@
       "function.method.instance:setOnPageFetch(_:):unused": 1,
       "function.method.instance:storeOpened(_:accountDID:space:uri:cid:generation:):unused": 1,
       "var.instance:cid:assignOnlyProperty": 1,
-      "var.instance:spaceURI:assignOnlyProperty": 1,
-      "var.instance:uri:assignOnlyProperty": 1
+      "var.instance:spaceURI:assignOnlyProperty": 1
     },
     "Catbird/Features/Circles/Services/CircleKeyManager.swift": {
       "function.method.instance:earliestLocalVersion(circle:):unused": 1,
@@ -270,9 +1249,6 @@
     "Catbird/Features/Circles/Views/CircleMediaView.swift": {
       "function.constructor:init(space:authorDID:cid:altText:aspectRatio:contentMode:cornerRadius:shouldBlur:):unused": 1,
       "var.instance:shouldBlur:assignOnlyProperty": 1
-    },
-    "Catbird/Features/Circles/Views/CircleReportView.swift": {
-      "var.instance:service:assignOnlyProperty": 1
     },
     "Catbird/Features/Circles/Views/CirclesFeedView.swift": {
       "var.parameter:model:unused": 1
@@ -500,9 +1476,6 @@
       "function.method.instance:stopPrefetching(requests:):unused": 1,
       "function.method.instance:stopPrefetching(urls:):unused": 1
     },
-    "Catbird/Features/Feed/Services/MLSShareConversationLoader.swift": {
-      "function.method.instance:load(expectedUserDID:currentUserDID:isValidOrigin:dependencies:):unused": 1
-    },
     "Catbird/Features/Feed/Services/PersistentFeedStateManager.swift": {
       "function.constructor:init(feedIdentifier:hasNewContent:lastKnownTopPostId:newPostCount:gapDetected:):unused": 1,
       "function.constructor:init(postId:offsetFromPost:feedIdentifier:):unused": 1,
@@ -548,9 +1521,6 @@
     },
     "Catbird/Features/Feed/Services/SettingsFeedRefreshGate.swift": {
       "function.method.instance:cancel():unused": 1
-    },
-    "Catbird/Features/Feed/Services/ShareToChatActivity.swift": {
-      "var.instance:isEncrypted:unused": 1
     },
     "Catbird/Features/Feed/Services/SmartFeedRefreshCoordinator.swift": {
       "enum:RefreshPriority:unused": 1,
@@ -960,11 +1930,6 @@
       "var.instance:accountDID:assignOnlyProperty": 1,
       "var.instance:feedIdentifier:assignOnlyProperty": 1
     },
-    "Catbird/Features/Feed/Views/FeedDiscoveryHeaderView.swift": {
-      "function.method.instance:formatCount(_:):unused": 1,
-      "function.method.instance:seedViewerLikeState():unused": 1,
-      "var.instance:themeManager:unused": 1
-    },
     "Catbird/Features/Feed/Views/FeedProductPageView.swift": {
       "var.instance:feedID:assignOnlyProperty": 1,
       "var.instance:retry:assignOnlyProperty": 1
@@ -1227,7 +2192,6 @@
       "var.instance:onSummarizeThread:unused": 1
     },
     "Catbird/Features/Feed/Views/SocialActionsUIFixture.swift": {
-      "var.instance:message:unused": 1,
       "var.instance:name:unused": 1,
       "var.instance:path:unused": 1
     },
@@ -1347,9 +2311,7 @@
       "var.instance:viewer:assignOnlyProperty": 1
     },
     "Catbird/Features/Lists/Views/ListMemberManagementView.swift": {
-      "var.instance:dismiss:unused": 1,
-      "var.instance:selectedMember:unused": 1,
-      "var.instance:showingMemberOptions:unused": 1
+      "var.instance:dismiss:unused": 1
     },
     "Catbird/Features/Lists/Views/ListsLocalNavigation.swift": {
       "var.instance:unusedPath:unused": 1
@@ -1596,14 +2558,12 @@
       "function.method.instance:renderSimplifiedFrameContent(context:currentTime:duration:waveformPoints:username:accentColor:videoSize:):unused": 1,
       "function.method.instance:renderUltraSimplifiedFrame(currentTime:duration:waveformPoints:username:accentColor:videoSize:):unused": 1,
       "function.method.instance:renderUltraSimplifiedFrameContent(context:currentTime:duration:waveformPoints:username:accentColor:videoSize:):unused": 1,
-      "var.parameter:accentColor:unused": 1,
       "var.parameter:duration:unused": 1,
       "var.parameter:image:unused": 1,
       "var.parameter:profileImage:unused": 1
     },
     "Catbird/Features/Media/Services/AudioWaveformAnalyzer.swift": {
       "function.method.instance:generateFrequencyVisualization(from:binCount:):unused": 1,
-      "function.method.instance:generateSimplifiedWaveformPoints(from:duration:):unused": 1,
       "function.method.instance:performFFTAnalysis(on:):unused": 1,
       "var.instance:duration:assignOnlyProperty": 1,
       "var.instance:fftSize:unused": 1,
@@ -1783,8 +2743,7 @@
       "function.method.instance:stagePickedAvatar():unused": 1,
       "function.method.instance:stagePickedBanner():unused": 1,
       "function.method.instance:stageRemoveAvatar():unused": 1,
-      "function.method.instance:stageRemoveBanner():unused": 1,
-      "var.instance:colorScheme:unused": 1
+      "function.method.instance:stageRemoveBanner():unused": 1
     },
     "Catbird/Features/Profile/Views/UIKit/ProfileSlotViews.swift": {
       "var.instance:appState:assignOnlyProperty": 1,
@@ -1889,10 +2848,6 @@
       "var.instance:isShowingAddFeedSheet:unused": 1,
       "var.instance:isShowingAllTrendingTopics:unused": 1
     },
-    "Catbird/Features/Search/Views/Sections/SavedSearchesSection.swift": {
-      "function.method.instance:applySavedSearchesGlassEffectIfAvailable():unused": 1,
-      "struct:SavedSearchesGlassEffectModifier:unused": 1
-    },
     "Catbird/Features/Search/Views/Sections/SuggestedProfilesSheet.swift": {
       "var.instance:logger:unused": 1
     },
@@ -1984,9 +2939,6 @@
     "Catbird/Features/Settings/Views/PrivacySecuritySettingsView.swift": {
       "function.method.instance:shouldWriteChange(to:):unused": 1,
       "protocol:ProfileBasicInfo:unused": 1
-    },
-    "Catbird/Features/StarterPack/Views/StarterPackProfilesStep.swift": {
-      "var.instance:searchError:unused": 1
     },
     "Catbird/Features/Stories/Views/Composer/StoryTouchSurface.swift": {
       "var.instance:model:assignOnlyProperty": 1
@@ -2181,5 +3133,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 1470
+  "totalUnused": 2153
 }
