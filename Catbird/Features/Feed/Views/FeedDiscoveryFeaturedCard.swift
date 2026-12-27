@@ -20,6 +20,7 @@ struct FeedDiscoveryFeaturedCard: View {
   let onSelectCategory: (FeedDiscoveryCategory) -> Void
 
   @State private var isVelocityExpanded = false
+  @State private var velocityReloadToken = 0
   @State private var isLiking = false
   @State private var liked = false
   @State private var likeURI: ATProtocolURI?
@@ -37,6 +38,10 @@ struct FeedDiscoveryFeaturedCard: View {
   private var displayedLikeCount: Int {
     let base = max(0, (feed.likeCount ?? 0) - (countIncludesViewerLike ? 1 : 0))
     return base + (liked ? 1 : 0)
+  }
+
+  private var velocityTaskID: String {
+    isVelocityExpanded ? "\(feed.id)#\(velocityReloadToken)" : ""
   }
 
   private var isPreviewForThisFeed: Bool {
@@ -98,10 +103,20 @@ struct FeedDiscoveryFeaturedCard: View {
     .task(id: feed.id) {
       seedViewerLike()
     }
-    .task(id: isVelocityExpanded ? feed.id : "") {
+    .task(id: velocityTaskID) {
       guard isVelocityExpanded else { return }
       if !isPreviewForThisFeed || preview.state == .idle {
         await preview.load(feed: feed)
+      }
+    }
+    .onChange(of: preview.selectedFeedURI) { _, newURI in
+      if isVelocityExpanded && newURI != feed.id {
+        velocityReloadToken += 1
+      }
+    }
+    .onChange(of: preview.state == .idle) { _, isIdle in
+      if isVelocityExpanded && isIdle {
+        velocityReloadToken += 1
       }
     }
   }

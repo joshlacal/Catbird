@@ -7,6 +7,7 @@ struct AddFeedSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var storefrontModel: FeedStorefrontViewModel?
   @State private var searchModel: FeedDiscoveryViewModel?
+  @State private var featuredPreviewModel: FeedDiscoveryPreviewModel?
   @State private var previewModel: FeedDiscoveryPreviewModel?
   @State private var path = NavigationPath()
   @State private var selectedTab = 0
@@ -23,14 +24,15 @@ struct AddFeedSheet: View {
   var body: some View {
     NavigationStack(path: $path) {
       Group {
-        if let storefrontModel, let searchModel, let previewModel,
-           storefrontModel.accountDID == appState.userDID,
-           searchModel.accountDID == appState.userDID,
-           previewModel.matchesSession(appState: appState) {
+        if let storefrontModel, let searchModel, let featuredPreviewModel,
+          storefrontModel.accountDID == appState.userDID,
+          searchModel.accountDID == appState.userDID,
+          featuredPreviewModel.matchesSession(appState: appState)
+        {
           FeedDiscoveryStorefrontView(
             storefront: storefrontModel,
             searchModel: searchModel,
-            preview: previewModel,
+            preview: featuredPreviewModel,
             onSelectFeed: { path.append(FeedProductRoute(feed: $0)) },
             onSeeAllShelf: { path.append($0) },
             onOpenFeed: showFeed,
@@ -134,12 +136,18 @@ struct AddFeedSheet: View {
       guard let client = appState.atProtoClient else {
         storefrontModel?.cancel()
         searchModel?.cancel()
+        featuredPreviewModel?.cancel()
         previewModel?.cancel()
         storefrontModel = nil
         searchModel = nil
+        featuredPreviewModel = nil
         previewModel = nil
         path = NavigationPath()
         return
+      }
+      if featuredPreviewModel?.matchesSession(appState: appState) != true {
+        featuredPreviewModel?.cancel()
+        featuredPreviewModel = FeedDiscoveryPreviewModel(appState: appState)
       }
       if previewModel?.matchesSession(appState: appState) != true {
         previewModel?.cancel()
@@ -171,6 +179,7 @@ struct AddFeedSheet: View {
     .onDisappear {
       storefrontModel?.cancel()
       searchModel?.cancel()
+      featuredPreviewModel?.cancel()
       previewModel?.cancel()
     }
   }
