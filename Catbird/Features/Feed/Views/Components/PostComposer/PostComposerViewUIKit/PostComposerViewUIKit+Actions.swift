@@ -284,9 +284,7 @@ extension PostComposerViewUIKit {
       return
     }
     guard
-      let item = ComposerOutbox.shared.enqueuePrepared(
-        draft: snapshot.draft, accountDID: snapshot.claim.accountDID, recordKeys: recordKeys
-      )
+      let item = vm.enqueueSubmission(snapshot, recordKeys: recordKeys, outbox: .shared)
     else {
       isSubmitting = false
       vm.saveDraftIfNeeded()

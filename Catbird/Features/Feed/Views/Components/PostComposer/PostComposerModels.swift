@@ -311,11 +311,11 @@ struct CodableMediaItem: Codable, Hashable {
   let caption: VideoCaption?
 
   init(from mediaItem: PostComposerViewModel.MediaItem) {
-    self.init(from: mediaItem, persistedImageURLString: nil)
+    self.init(from: mediaItem, persistedImageURLString: mediaItem.rawData.flatMap(Self.persistImageData))
   }
 
   /// `persistedImageURLString` is a draft file already written for `mediaItem.rawData`.
-  /// Without one, the bytes are hashed and written here.
+  /// A failed write must not substitute the original photo for an edited one.
   init(from mediaItem: PostComposerViewModel.MediaItem, persistedImageURLString: String?) {
     self.attachmentID = mediaItem.id
     self.altText = mediaItem.altText
@@ -325,14 +325,7 @@ struct CodableMediaItem: Codable, Hashable {
     self.isGifConversion = mediaItem.isGifConversion
     self.rawVideoURLString = mediaItem.rawVideoURL?.absoluteString
     self.caption = mediaItem.caption
-    // Persist image data to a temp file so it survives draft serialization (e.g. account switch)
-    if let rawData = mediaItem.rawData {
-      self.rawImageURLString = persistedImageURLString
-        ?? CodableMediaItem.persistImageData(rawData)
-        ?? mediaItem.rawImageURL?.absoluteString
-    } else {
-      self.rawImageURLString = mediaItem.rawImageURL?.absoluteString
-    }
+    self.rawImageURLString = mediaItem.rawData == nil ? mediaItem.rawImageURL?.absoluteString : persistedImageURLString
   }
 
   /// Write image data to a file in the shared drafts directory, returning the file URL string.

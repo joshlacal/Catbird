@@ -239,6 +239,7 @@ final class PostComposerViewModel {
   /// The draft file written for each image attachment's current bytes. Autosaves reuse it
   /// instead of hashing and writing every image again.
   @ObservationIgnored private var draftImageFiles: [UUID: DraftImageFile] = [:]
+  @ObservationIgnored var draftImageWriter: (Data) -> DraftImageWrite? = { CodableMediaItem.writeImageData($0) }
   /// Draft files this editor created before its composition had a claim (the first save of a
   /// new editor). They join the composition's files once it is claimed.
   @ObservationIgnored private var unclaimedDraftImageFiles: Set<String> = []
@@ -633,8 +634,28 @@ final class PostComposerViewModel {
   }
 
   private func cacheSerializedDraft(_ draft: PostComposerDraft) {
-    serializedEditingContent = editingContent()
+    // A failed photo write is retryable even when the user makes no further edits.
+    let photos = draft.mediaItems + draft.threadEntries.flatMap(\.mediaItems)
+    serializedEditingContent = photos.contains { $0.rawImageURLString == nil } ? nil : editingContent()
     serializedEditingDraft = draft
+  }
+
+  /// The outbox owns only file references. Never dismiss an editor that still holds
+  /// the only copy of a photo, including one on an inactive thread entry.
+  func enqueueSubmission(
+    _ snapshot: ComposerEditingSnapshot, recordKeys: [String], outbox: ComposerOutbox
+  ) -> ComposerOutboxItem? {
+    let draft = snapshot.draft
+    let photos = draft.mediaItems + draft.threadEntries.flatMap(\.mediaItems)
+    for photo in photos {
+      guard let url = photo.rawImageURLString.flatMap(URL.init(string:)), url.isFileURL,
+        FileManager.default.isReadableFile(atPath: url.path)
+      else {
+        serializedEditingContent = nil
+        return nil
+      }
+    }
+    return outbox.enqueuePrepared(draft: draft, accountDID: snapshot.claim.accountDID, recordKeys: recordKeys)
   }
 
   /// Keep identical media references when the editor body has not changed.
@@ -642,8 +663,7 @@ final class PostComposerViewModel {
     let content = editingContent()
     if content == serializedEditingContent, let draft = serializedEditingDraft { return draft }
     let draft = saveDraftState()
-    serializedEditingContent = editingContent()
-    serializedEditingDraft = draft
+    cacheSerializedDraft(draft)
     return draft
   }
 
@@ -1168,7 +1188,7 @@ final class PostComposerViewModel {
   private func draftImageURLString(for item: MediaItem) -> String? {
     guard let data = item.rawData else { return nil }
     if let file = draftImageFiles[item.id], file.data == data, file.exists { return file.urlString }
-    guard let file = CodableMediaItem.writeImageData(data) else { return nil }
+    guard let file = draftImageWriter(data) else { return nil }
     rememberDraftImageFile(file, for: item.id, data: data, claim: editingClaim)
     return file.urlString
   }

@@ -563,18 +563,90 @@ struct PostComposerSceneEditingTests {
   }
 
   #if canImport(UIKit)
-  /// ThreadEntry's `==` compares its MediaItems, which since the attachment tile fix includes
+    private func jpeg(_ color: UIColor) throws -> Data {
+      let size = CGSize(width: 40, height: 30)
+      return try #require(
+        UIGraphicsImageRenderer(size: size).image { context in
+          color.setFill()
+          context.fill(CGRect(origin: .zero, size: size))
+        }.jpegData(compressionQuality: 0.8))
+    }
+
+    private func prepareUnsavedEdit(
+      in model: PostComposerViewModel, directory: URL, threaded: Bool
+    ) throws -> (originalURL: URL, edited: Data) {
+      let original = try jpeg(.systemIndigo)
+      let edited = try jpeg(.systemOrange)
+      model.draftImageWriter = { CodableMediaItem.writeImageData($0, directory: directory) }
+      var photo = PostComposerViewModel.MediaItem()
+      photo.rawData = original
+      photo.isLoading = false
+      model.mediaItems = [photo]
+      model.postText = "Photo"
+      let draft = model.saveDraftState()
+      try model.startEditing(restoring: draft)
+      let originalURL = try #require(model.mediaItems.first?.rawImageURL)
+      #expect(try Data(contentsOf: originalURL) == original)
+
+      // An edited attachment retains its source URL. Only the JPEG bytes have changed.
+      model.draftImageWriter = { _ in nil }
+      model.mediaItems[0].rawData = edited
+      model.mediaItems[0].applyPreview(try #require(ComposerImagePreparation.makePreviewSynchronously(from: edited)))
+      if threaded {
+        model.enterThreadMode()
+        model.addNewThreadEntry()
+        model.postText = "Second"
+      }
+      return (originalURL, edited)
+    }
+
+    @Test("Queueing never substitutes an original for an unsaved photo edit", arguments: [false, true])
+    func queueEditedPhotoAfterWriteFailure(threaded: Bool) async throws {
+      let (model, session, _, _) = try await makeModel()
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      defer {
+        session.invalidate()
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let outbox = ComposerOutbox(queueURL: directory.appendingPathComponent("queue.json"))
+      let (originalURL, edited) = try prepareUnsavedEdit(in: model, directory: directory, threaded: threaded)
+      let keys = threaded ? ["first", "second"] : ["first"]
+      model.saveDraftIfNeeded()
+      let failed = try #require(model.captureEditingSnapshot())
+      #expect(failed.draft.threadEntries.first?.mediaItems.first?.rawImageURLString == nil)
+      #expect(model.enqueueSubmission(failed, recordKeys: keys, outbox: outbox) == nil)
+      #expect(!outbox.hasPendingItems)
+      #expect(model.ownsEditingDraft)
+      #expect(model.threadEntries.first?.mediaItems.first?.rawData == edited)
+      model.saveDraftIfNeeded()
+
+      // Retrying without another edit must attempt persistence again.
+      model.draftImageWriter = { CodableMediaItem.writeImageData($0, directory: directory) }
+      let saved = try #require(model.captureEditingSnapshot())
+      let path = try #require(saved.draft.threadEntries.first?.mediaItems.first?.rawImageURLString)
+      let file = try #require(URL(string: path))
+      #expect(file != originalURL)
+      try FileManager.default.moveItem(at: file, to: directory.appendingPathComponent("moved.jpg"))
+      #expect(model.enqueueSubmission(saved, recordKeys: keys, outbox: outbox) == nil)
+      #expect(!outbox.hasPendingItems)
+      #expect(model.ownsEditingDraft)
+
+      let retry = try #require(model.captureEditingSnapshot())
+      let queued = try #require(model.enqueueSubmission(retry, recordKeys: keys, outbox: outbox))
+      #expect(outbox.items.count == 1)
+      #expect(queued.draft.threadEntries.first?.mediaItems.first?.toMediaItem().rawData == edited)
+      if !threaded { #expect(queued.draft.mediaItems.first?.toMediaItem().rawData == edited) }
+    }
+
+    /// ThreadEntry's `==` compares its MediaItems, which since the attachment tile fix includes
   /// their preview revisions. A thread whose photo had decoded before the submission was captured
   /// must still count as unchanged when the post succeeds, or the composer stays open and says
   /// newer changes were kept.
   @Test("A thread whose photo decoded before posting completes its submission")
   func decodedPhotoThreadCompletes() async throws {
     let (model, session, _, _) = try await makeModel()
-    let size = CGSize(width: 40, height: 30)
-    let bytes = try #require(UIGraphicsImageRenderer(size: size).image { context in
-      UIColor.systemIndigo.setFill()
-      context.fill(CGRect(origin: .zero, size: size))
-    }.jpegData(compressionQuality: 0.8))
+      let bytes = try jpeg(.systemIndigo)
     let draftFile = try #require(CodableMediaItem.persistImageData(bytes).flatMap(URL.init(string:)))
     defer { try? FileManager.default.removeItem(at: draftFile) }
     var photo = PostComposerViewModel.MediaItem()
