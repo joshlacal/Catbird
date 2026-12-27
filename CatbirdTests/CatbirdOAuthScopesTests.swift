@@ -542,4 +542,38 @@ struct CatbirdOAuthScopesTests {
       ) == .chat
     )
   }
+
+  @Test("A grant for one narrow method does not authorize a whole server")
+  func narrowRPCGrantIsNotServerCoverage() {
+    let appView = "did:web:custom.example.org#bsky_appview"
+    let narrow: Set<String> = [
+      "atproto",
+      "rpc?aud=did:web:custom.example.org%23bsky_appview&lxm=app.bsky.feed.getFeedSkeleton",
+      "rpc:app.bsky.actor.getProfile?aud=did:web:custom.example.org%23bsky_appview"
+    ]
+    #expect(CatbirdOAuthScopes.appViewCoverage(forServiceDID: appView, grantedScopes: narrow) == .unsupported)
+    #expect(
+      CatbirdOAuthScopes.chatCoverage(
+        forServiceDID: "did:web:chat.example.org#bsky_chat",
+        grantedScopes: ["rpc?aud=did:web:chat.example.org%23bsky_chat&lxm=chat.bsky.actor.exportAccountData"]
+      ) == .unsupported
+    )
+    #expect(!GatewayPermission.blackskyAppView.isGranted(by: [
+      "rpc?aud=did:web:api.blacksky.community%23bsky_appview&lxm=app.bsky.actor.getProfile"
+    ]))
+  }
+
+  @Test("Default servers written without a service fragment, or left blank, are not custom")
+  func bareDefaultDIDsAreDefault() {
+    let grants: Set<String> = ["atproto"]
+    for (appView, chat) in [("did:web:api.bsky.app", "did:web:api.bsky.chat"), ("", " ")] {
+      #expect(CatbirdOAuthScopes.isDefaultBlueskyServer(appView, kind: .appView))
+      #expect(CatbirdOAuthScopes.isDefaultBlueskyServer(chat, kind: .chat))
+      #expect(
+        CatbirdOAuthScopes.customServerMismatch(appViewDID: appView, chatDID: chat, grantedScopes: grants) == nil
+      )
+    }
+    #expect(!CatbirdOAuthScopes.isDefaultBlueskyServer("did:web:api.bsky.app#other", kind: .appView))
+  }
 }
+
