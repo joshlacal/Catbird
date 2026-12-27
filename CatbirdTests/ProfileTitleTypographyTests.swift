@@ -1,4 +1,4 @@
-#if os(iOS) && compiler(>=6.2)
+#if os(iOS)
 import CoreText
 import SwiftUI
 import Testing

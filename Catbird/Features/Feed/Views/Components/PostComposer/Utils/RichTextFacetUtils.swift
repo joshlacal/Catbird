@@ -24,7 +24,7 @@ struct RichTextFacetUtils {
   private static let logger = Logger(subsystem: "blue.catbird", category: "RichText.Utils")
   
   /// Represents a link facet with its range and URL
-  struct LinkFacet: Identifiable, Hashable, Codable {
+  struct LinkFacet: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     let range: NSRange
     let url: URL

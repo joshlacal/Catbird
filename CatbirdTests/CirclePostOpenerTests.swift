@@ -542,8 +542,16 @@ struct CirclePostOpenerTests {
     let plain = CircleTestFixtures.makePostView(
       uri: try ATProtocolURI(uriString: "at://did:plc:alice/app.bsky.feed.post/3l7plainaaaaa"), text: "plain"
     )
-    let passed = await harness.opener.open(postView: plain, circle: CircleOpenFixtures.circle)
+    let passed = await harness.opener.open(postView: plain, circle: CircleTestFixtures.family)
     #expect(postText(passed) == "plain")
+
+    // In an encrypted Circle a plaintext post fails closed (#622).
+    let refused = await harness.opener.open(postView: plain, circle: CircleOpenFixtures.circle)
+    guard case .unverifiable(let refusedURI) = refused else {
+      Issue.record("Expected a plaintext post in an encrypted Circle to be unverifiable")
+      return
+    }
+    #expect(refusedURI == plain.uri)
   }
 
   @Test("The media loader decrypts a ciphertext blob with the key ref and verifies its digest")

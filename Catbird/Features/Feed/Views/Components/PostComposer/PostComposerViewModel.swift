@@ -1573,13 +1573,13 @@ final class PostComposerViewModel {
     return Task { [weak self] in
       do {
         let page = try await service.getPostThread(uri: uri, space: circle.uri)
+        let verified = await self?.verifiedRestoredCircleParent(page: page, uriString: uriString, circle: circle)
         guard !Task.isCancelled, let self,
               self.draftRestorationGeneration == generation,
               self.appState.userDID == accountDID,
               AppStateManager.shared.lifecycle.userDID == activeAccountDID,
               self.pendingParentPostURI == uriString else { return }
-        let post = page.thread.post
-        guard post.uri.uriString() == uriString else {
+        guard let post = verified else {
           self.markParentRestoreFailed(uriString, entryID: nil)
           return
         }

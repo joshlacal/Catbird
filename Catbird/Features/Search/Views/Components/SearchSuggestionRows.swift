@@ -9,10 +9,9 @@ struct SearchSuggestionRow<Title: View>: View {
   @ViewBuilder let title: () -> Title
 
   var body: some View {
-    HStack(spacing: 14) {
+    HStack(spacing: Space.md) {
       Image(systemName: systemImage)
-        .appFont(AppTextRole.body)
-        .fontWeight(.medium)
+        .appFont(AppTextRole.body.weight(.medium))
         .foregroundStyle(tint)
         .frame(width: 28)
         .accessibilityHidden(true)
@@ -22,9 +21,9 @@ struct SearchSuggestionRow<Title: View>: View {
         .truncationMode(.middle)
       Spacer(minLength: 0)
     }
-    .padding(.horizontal, 16)
+    .padding(.horizontal, Space.screenMargin)
     .frame(minHeight: 52)
-    .padding(.vertical, 6)
+    .padding(.vertical, Space.sm)
     .contentShape(Rectangle())
   }
 }
@@ -48,7 +47,7 @@ struct SearchSuggestionRowModifier: ViewModifier {
 /// Shown while the field is focused with no query and no search history yet.
 struct SearchHistoryEmptyHint: View {
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       Text("Search Bluesky")
         .appFont(AppTextRole.headline)
       Text("Find people, posts, and feeds. Try a name, a #hashtag, or from:handle.")
@@ -59,10 +58,10 @@ struct SearchHistoryEmptyHint: View {
         .appFont(AppTextRole.footnote)
         .foregroundStyle(.tertiary)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.top, 6)
+        .padding(.top, Space.sm)
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 16)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.vertical, Space.lg)
     .accessibilityElement(children: .combine)
     .accessibilityIdentifier("search.history.empty")
   }

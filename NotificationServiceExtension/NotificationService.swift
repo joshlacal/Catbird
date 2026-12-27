@@ -98,6 +98,7 @@ class NotificationService: UNNotificationServiceExtension {
   static func suppressedForSpamCloak(
     _ original: UNMutableNotificationContent,
     verdict: NotificationSpamVerdict,
+    recipientDID: String? = nil,
     hasFilteringEntitlement: Bool = NotificationService.hasManagedNotificationFilteringEntitlement
   ) -> UNNotificationContent {
     if hasFilteringEntitlement {
@@ -131,6 +132,17 @@ class NotificationService: UNNotificationServiceExtension {
     }
     if let reason = original.userInfo["reason"] as? String { userInfo["reason"] = reason }
     if let type = original.userInfo["type"] as? String { userInfo["type"] = type }
+    if let resolvedRecipient = Self.nonEmpty(recipientDID)
+      ?? Self.nonEmpty(original.userInfo["recipientDid"] as? String)
+    {
+      userInfo["recipientDid"] = resolvedRecipient
+    }
+    if let recipientDidSnake = Self.nonEmpty(original.userInfo["recipient_did"] as? String) {
+      userInfo["recipient_did"] = recipientDidSnake
+    }
+    if let recipientAccount = Self.nonEmpty(original.userInfo["recipient_account"] as? String) {
+      userInfo["recipient_account"] = recipientAccount
+    }
     content.userInfo = userInfo
     return content
   }
@@ -228,7 +240,7 @@ class NotificationService: UNNotificationServiceExtension {
         recipientDID: resolvedRecipientDID
       )
       if spamVerdict.isSuppressed {
-        contentHandler(Self.suppressedForSpamCloak(mutable, verdict: spamVerdict))
+        contentHandler(Self.suppressedForSpamCloak(mutable, verdict: spamVerdict, recipientDID: resolvedRecipientDID))
         return
       }
       Task {

@@ -73,6 +73,11 @@ enum Radius: CGFloat, CaseIterable, Sendable {
     if target >= Radius.sm.rawValue { return .sm }
     return .xs
   }
+
+  /// Snaps an arbitrary point radius to the nearest canonical continuous `Radius` token.
+  static func nearest(to points: CGFloat) -> Radius {
+    allCases.min { abs($0.rawValue - points) < abs($1.rawValue - points) } ?? .md
+  }
 }
 
 extension View {
@@ -736,6 +741,71 @@ extension View {
   func catbirdGlow(_ glow: Glow = .active, isActive: Bool = true) -> some View {
     modifier(CatbirdGlowModifier(glow: glow, isActive: isActive))
   }
+
+  /// Apply a semantic reaction glow (e.g. coral-red Like or emerald-green Repost) over dark glass.
+  func catbirdReactionGlow(color: Color, isActive: Bool) -> some View {
+    let metrics = Glow.active.metrics
+    return shadow(
+      color: isActive ? color.opacity(metrics.opacity) : .clear,
+      radius: metrics.radius,
+      x: 0,
+      y: metrics.y
+    )
+  }
+}
+
+// MARK: - Cinema Scrims & Media Overlay Tokens
+
+/// Canonical dark-cinema backdrop, atmospheric scrims, and ink tokens for full-screen media players.
+enum CatbirdScrim {
+  /// True full-bleed dark cinema backdrop behind video frames.
+  static let backdrop = Color.black
+
+  /// Subtle downward dark atmospheric scrim behind floating top navigation controls.
+  static let topGradient = LinearGradient(
+    colors: [
+      Color.black.opacity(0.75),
+      Color.black.opacity(0.28),
+      Color.clear
+    ],
+    startPoint: .top,
+    endPoint: .bottom
+  )
+
+  /// Gentle upward dark atmospheric scrim keeping lower video metadata and controls legible.
+  static let bottomGradient = LinearGradient(
+    colors: [
+      Color.clear,
+      Color.black.opacity(0.28),
+      Color.black.opacity(0.88)
+    ],
+    startPoint: .center,
+    endPoint: .bottom
+  )
+
+  /// Soft translucent dark backdrop behind expanded inline captions.
+  static let captionBackdrop = Color.black.opacity(0.50)
+
+  /// Translucent dark card surface for playback loading and error overlays.
+  static let statusBackdrop = Color.black.opacity(0.68)
+
+  /// Crisp white primary ink over dark cinema media.
+  static let inkPrimary = Color.white
+
+  /// Muted translucent white secondary ink for handles and subtitles over media.
+  static let inkSecondary = Color.white.opacity(0.82)
+
+  /// Subtle translucent white ink for empty-state glyphs and placeholders over media.
+  static let inkMuted = Color.white.opacity(0.60)
+
+  /// Scrubber inactive track fill over dark video.
+  static let scrubberTrack = Color.white.opacity(0.25)
+
+  /// Scrubber buffered range fill over dark video.
+  static let scrubberBuffered = Color.white.opacity(0.45)
+
+  /// Scrubber active elapsed fill and thumb over dark video.
+  static let scrubberFill = Color.white
 }
 
 // MARK: - Brand gradient

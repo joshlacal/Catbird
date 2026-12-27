@@ -66,7 +66,7 @@ struct SheetPageColorTests {
     case .safetyKey:
       MLSPeerRepinSheet(
         target: MLSPeerRepinTarget(peerDID: "did:plc:wren", displayName: "Wren"), coordinator: nil,
-        onConfirmed: { _ in })
+        isReviewCurrent: { false }, onConfirmed: { _ in })
     case .upgradeChat:
       UpgradeBlueskyChatSheet(
         conversation: ChatBskyConvoDefs.ConvoView(

@@ -48,21 +48,24 @@
 
     var body: some View {
       VStack(alignment: .leading, spacing: 0) {
-        if viewModel.filterState.activeFilterCount > 0 {
-          SearchFilterBar(
-            filterState: viewModel.filterState,
-            locale: locale,
-            onFiltersTap: onOpenFilters,
-            onResetFilters: {
-              if let client = appState.atProtoClient {
-                viewModel.applyFilterState(
-                  SearchFilterState(sort: viewModel.filterState.sort),
-                  client: client
-                )
-              }
+        SearchFilterBar(
+          filterState: viewModel.filterState,
+          locale: locale,
+          onUpdateFilters: { updated in
+            if let client = appState.atProtoClient {
+              viewModel.applyFilterState(updated, client: client)
             }
-          )
-        }
+          },
+          onFiltersTap: onOpenFilters,
+          onResetFilters: {
+            if let client = appState.atProtoClient {
+              viewModel.applyFilterState(
+                SearchFilterState(sort: viewModel.filterState.sort),
+                client: client
+              )
+            }
+          }
+        )
 
         let languages = viewModel.languagesToOffer(
           contentLanguages: appState.appSettings.contentLanguages, locale: locale)
@@ -79,9 +82,11 @@
       }
     }
 
-    /// The list keeps room for a header even when it is empty, so it only gets one with something in it.
+    /// Keep the filter header mounted for Top and Latest post results so header height remains stable.
     static func hasContent(viewModel: RefinedSearchViewModel, appState: AppState, locale: Locale) -> Bool {
-      viewModel.filterState.activeFilterCount > 0
+      viewModel.selectedContentType == .top
+        || viewModel.selectedContentType == .latest
+        || viewModel.filterState.activeFilterCount > 0
         || !viewModel.languagesToOffer(
           contentLanguages: appState.appSettings.contentLanguages, locale: locale
         ).isEmpty
@@ -92,6 +97,7 @@
     let viewModel: RefinedSearchViewModel
     @Bindable var bridgeState: SearchUIKitBridgeState
     @Binding var path: CatbirdNavigationPath
+    let onOpenFilters: @MainActor () -> Void
     let onQueryLoaded: @MainActor (String) -> Void
     let onSelectTopic: @MainActor (AppBskyUnspeccedDefs.TrendView) -> Void
     let onSelectScope: @MainActor (ContentType) -> Void
@@ -100,6 +106,11 @@
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var theme
     @Environment(\.locale) private var locale
+
+    private var shouldShowInlineFilterBar: Bool {
+      (viewModel.searchState == .results || (viewModel.searchState == .loading && viewModel.isCommittedSearch))
+        && (viewModel.selectedContentType == .top || viewModel.selectedContentType == .latest)
+    }
 
     private var shouldShowPostFiltersScopeNote: Bool {
       viewModel.searchState == .results
@@ -110,7 +121,26 @@
 
     var body: some View {
       VStack(spacing: 0) {
-        if shouldShowPostFiltersScopeNote {
+        if shouldShowInlineFilterBar {
+          SearchFilterBar(
+            filterState: viewModel.filterState,
+            locale: locale,
+            onUpdateFilters: { updated in
+              if let client = appState.atProtoClient {
+                viewModel.applyFilterState(updated, client: client)
+              }
+            },
+            onFiltersTap: onOpenFilters,
+            onResetFilters: {
+              if let client = appState.atProtoClient {
+                viewModel.applyFilterState(
+                  SearchFilterState(sort: viewModel.filterState.sort),
+                  client: client
+                )
+              }
+            }
+          )
+        } else if shouldShowPostFiltersScopeNote {
           HStack(spacing: Space.sm) {
             Image(systemName: "line.3.horizontal.decrease.circle")
               .foregroundStyle(theme.text(.secondary))
