@@ -12,10 +12,11 @@ struct MLSRelationshipBatchResult: Equatable, Sendable {
 extension MLSGroupInviteEligibilityResolver {
   static let maxConcurrentRelationshipBatches = 4
 
-  typealias RelationshipChunkFetcher = @Sendable (
-    _ actorDID: DID,
-    _ others: [ATIdentifier]
-  ) async throws -> [String: MLSContactRelationshipSnapshot]
+  typealias RelationshipChunkFetcher =
+    @Sendable (
+      _ actorDID: DID,
+      _ others: [ATIdentifier]
+    ) async throws -> [String: MLSContactRelationshipSnapshot]
 
   private enum RelationshipBatchError: Error {
     case unexpectedStatus(Int)
@@ -34,7 +35,8 @@ extension MLSGroupInviteEligibilityResolver {
   ) async -> MLSGroupSmartSplitResult {
     let normalizedViewer = viewerDID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     var seen = Set<String>()
-    let uniqueDIDs = dids
+    let uniqueDIDs =
+      dids
       .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
       .filter { !$0.isEmpty && $0.lowercased() != normalizedViewer && seen.insert($0.lowercased()).inserted }
 
@@ -44,7 +46,8 @@ extension MLSGroupInviteEligibilityResolver {
     async let relationshipsTask = fetchRelationships(uniqueDIDs, viewerDID)
 
     let (capabilities, relationshipBatch) = await (capabilitiesTask, relationshipsTask)
-    let isComplete = areCapabilitiesComplete(capabilities, for: uniqueDIDs)
+    let isComplete =
+      areCapabilitiesComplete(capabilities, for: uniqueDIDs)
       && relationshipBatch.allSucceeded
       && !Task.isCancelled
 
