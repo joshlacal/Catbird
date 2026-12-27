@@ -87,6 +87,10 @@
         sections.append(keeping)
       }
 
+      if let translate = context.translateAction(for: post) {
+        sections.append([translate])
+      }
+
       if Self.allowsAskCatbird(visibilityContext: visibilityContext, isAvailable: CopilotAvailability.isAvailable) {
         var asking: [UIMenuElement] = [
           UIAction.postOption(
