@@ -344,6 +344,17 @@ class TypecheckWarningsTests(unittest.TestCase):
         self.assertIn("FeedsStartPage.swift:120", md)
         self.assertIn("accountHeaderView()", md)
 
+    def test_ios_keychain_coverage_summary_skips_cancelled_runs(self) -> None:
+        workflow_path = REPO_ROOT / ".github" / "workflows" / "ios-keychain-tests.yml"
+        text = workflow_path.read_text(encoding="utf-8")
+        marker = "  coverage-and-summary:\n"
+        self.assertIn(marker, text)
+        job_block = text.split(marker, 1)[1].split("\n    steps:\n", 1)[0]
+        if_lines = [line.strip() for line in job_block.splitlines() if line.strip().startswith("if:")]
+        self.assertEqual(len(if_lines), 1, f"Expected single job-level if: in coverage-and-summary, got {if_lines}")
+        self.assertIn("always()", if_lines[0])
+        self.assertIn("!cancelled()", if_lines[0])
+
 
 if __name__ == "__main__":
     unittest.main()

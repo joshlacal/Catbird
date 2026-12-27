@@ -768,7 +768,7 @@ jobs:
   coverage-and-summary:
     name: Merge Coverage & PR Summary
     needs: [build-for-testing, test-shards]
-    if: always()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
