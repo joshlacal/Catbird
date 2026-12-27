@@ -57,27 +57,39 @@ enum CatbirdModeration {
   static var restrictedTitle: String {
     String(
       localized: "Your account is restricted",
-      comment: "Title of the notice shown when Catbird's moderators restricted the account from encrypted chat and Circles."
+      comment: """
+        Title of the notice shown when Catbird's moderators restricted the account from encrypted chat and \
+        Circles.
+        """
     )
   }
 
   static var restrictedMessage: String {
     String(
-      localized: "Catbird’s moderators restricted this account, so it can’t use encrypted chat or Circles. Your Bluesky account isn’t affected.",
+      localized: """
+        Catbird’s moderators restricted this account, so it can’t use encrypted chat or Circles. Your Bluesky \
+        account isn’t affected.
+        """,
       comment: "Notice shown when Catbird's moderators restricted the account from encrypted chat and Circles."
     )
   }
 
   static var appealExplanation: String {
     String(
-      localized: "Your appeal goes to Catbird’s moderators with your account name. If they lift the restriction, encrypted chat and Circles work again.",
+      localized: """
+        Your appeal goes to Catbird’s moderators with your account name. If they lift the restriction, \
+        encrypted chat and Circles work again.
+        """,
       comment: "Footer on the appeal sheet for an account restricted by Catbird's moderators."
     )
   }
 
   static var appealSent: String {
     String(
-      localized: "Catbird’s moderators will review your appeal. If they lift the restriction, encrypted chat and Circles work again.",
+      localized: """
+        Catbird’s moderators will review your appeal. If they lift the restriction, encrypted chat and Circles \
+        work again.
+        """,
       comment: "Confirmation after an appeal to Catbird's moderators is sent."
     )
   }

@@ -680,7 +680,10 @@ enum ChatFailureMessage {
       )
     case "AccountTakedown":
       return String(
-        localized: "Catbird’s moderators restricted this account, so it can’t use encrypted chat. Your Bluesky account isn’t affected.",
+        localized: """
+          Catbird’s moderators restricted this account, so it can’t use encrypted chat. Your Bluesky account \
+          isn’t affected.
+          """,
         comment: "Error when Catbird's moderators took the account down and it cannot use encrypted chat"
       )
     case "BlockedRelationship":

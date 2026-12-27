@@ -432,7 +432,10 @@ public enum CircleError: Error, LocalizedError, Equatable {
       )
     case .accountRestricted:
       return String(
-        localized: "Catbird’s moderators restricted this account, so it can’t use Circles. Your Bluesky account isn’t affected.",
+        localized: """
+          Catbird’s moderators restricted this account, so it can’t use Circles. Your Bluesky account isn’t \
+          affected.
+          """,
         comment: "Error when Catbird's moderators took the account down and the Circle service refuses it."
       )
     }
@@ -714,7 +717,8 @@ func circleError(from error: any Error) -> CircleError {
 /// in Ozone: `403 Forbidden` with the fixed message "Account unavailable", or a
 /// later `AccountTakedown` error name matching mls-ds.
 func isAccountRestrictedRefusal(_ error: any Error) -> Bool {
-  let name = (error as? any CircleResponseError)?.circleErrorName
+  let name =
+    (error as? any CircleResponseError)?.circleErrorName
     ?? (error as? any ATProtoErrorType)?.errorName
     ?? (error as? ATProtoXRPCError)?.error
   if name == "AccountTakedown" {
