@@ -19,6 +19,8 @@ enum IncomingSharedDraftHandler {
     let stagedAt: TimeInterval
     let materializationTask: Task<SharedDraftImporter.ImportedDraft, Never>
     let completionTask: Task<Void, Never>
+    let sharedDraftsDirectory: URL?
+    let fileManager: FileManager
     var imported: SharedDraftImporter.ImportedDraft?
 
     func cancel() {
@@ -37,38 +39,6 @@ enum IncomingSharedDraftHandler {
   }
 
   private static var pendingImport: PendingImport?
-
-  nonisolated static func defaultSharedDraftsDirectory(fileManager: FileManager = .default) -> URL? {
-    fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroupSuiteName)?
-      .appendingPathComponent("SharedDrafts", isDirectory: true)
-  }
-
-  static func sanitizedAccountDirectoryName(for accountDID: String) -> String? {
-    let trimmed = accountDID.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, trimmed != ".", trimmed != ".." else { return nil }
-    let sanitized = trimmed
-      .replacingOccurrences(of: ":", with: "_")
-      .replacingOccurrences(of: "/", with: "_")
-      .replacingOccurrences(of: "\\", with: "_")
-      .replacingOccurrences(of: "#", with: "_")
-      .replacingOccurrences(of: "?", with: "_")
-      .replacingOccurrences(of: "\0", with: "_")
-    guard !sanitized.isEmpty, sanitized != ".", sanitized != ".." else { return nil }
-    return sanitized
-  }
-
-  static func incomingMediaRootDirectory(sharedDraftsDirectory: URL? = defaultSharedDraftsDirectory()) -> URL? {
-    sharedDraftsDirectory?.appendingPathComponent(incomingMediaSubdirectory, isDirectory: true)
-  }
-
-  static func incomingMediaDirectory(
-    for accountDID: String, sharedDraftsDirectory: URL? = defaultSharedDraftsDirectory()
-  ) -> URL? {
-    guard let incomingRoot = incomingMediaRootDirectory(sharedDraftsDirectory: sharedDraftsDirectory),
-      let dirName = sanitizedAccountDirectoryName(for: accountDID)
-    else { return nil }
-    return incomingRoot.appendingPathComponent(dirName, isDirectory: true)
-  }
 
   @discardableResult
   static func importIfAvailable(preferredSceneID: UUID? = nil) -> Task<Void, Never>? {
@@ -97,11 +67,12 @@ enum IncomingSharedDraftHandler {
     guard let ownerDID = decoded.ownerDID else {
       // Legacy unscoped payload: discard so it cannot leak into an active account.
       logger.info("Discarding legacy unscoped incoming shared draft")
-      clearMatchingSlot(matching: data, defaults: defaults)
-      return scheduleCleanup(
+      let videoCleanup = clearMatchingSlot(matching: data, defaults: defaults)
+      let incomingCleanup = scheduleCleanup(
         files: decoded.referencedMediaURLs, accountDir: nil,
         sharedDraftsDirectory: sharedDraftsDirectory, fileManager: fileManager
       )
+      return joinCleanupTasks(videoCleanup, incomingCleanup)
     }
 
     if ownerDID != accountDID {
@@ -146,11 +117,11 @@ enum IncomingSharedDraftHandler {
     let trimmedDID = accountDID.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedDID.isEmpty else { return nil }
 
+    var videoCleanup: Task<Void, Never>?
     if let existingPending = pendingImport {
       let pendingOwner = decodePayload(existingPending.data)?.ownerDID
       if existingPending.request.accountDID == trimmedDID || pendingOwner == trimmedDID || pendingOwner == nil {
-        existingPending.cancel()
-        pendingImport = nil
+        videoCleanup = discardPendingImport(existingPending)
       }
     }
 
@@ -158,7 +129,7 @@ enum IncomingSharedDraftHandler {
     if let defaults, let data = defaults.data(forKey: payloadKey) {
       if let decoded = decodePayload(data) {
         if decoded.ownerDID == trimmedDID || decoded.ownerDID == nil {
-          clearMatchingSlot(matching: data, defaults: defaults)
+          videoCleanup = joinCleanupTasks(videoCleanup, clearMatchingSlot(matching: data, defaults: defaults))
           filesToRemove = decoded.referencedMediaURLs
         }
       } else {
@@ -166,11 +137,12 @@ enum IncomingSharedDraftHandler {
       }
     }
 
-    return scheduleCleanup(
+    let incomingCleanup = scheduleCleanup(
       files: filesToRemove,
       accountDir: incomingMediaDirectory(for: trimmedDID, sharedDraftsDirectory: sharedDraftsDirectory),
       sharedDraftsDirectory: sharedDraftsDirectory, fileManager: fileManager
     )
+    return joinCleanupTasks(videoCleanup, incomingCleanup)
   }
 }
 
@@ -232,16 +204,21 @@ extension IncomingSharedDraftHandler {
   private static func stageImport(
     context: ImportContext, decoded: DecodedPayload, stagedAt: TimeInterval
   ) -> Task<Void, Never> {
-    pendingImport?.cancel()
+    let priorCleanup = pendingImport.flatMap { discardPendingImport($0) }
     nonisolated(unsafe) let workerFileManager = context.fileManager
     let draftsDir = context.sharedDraftsDirectory
     let task = Task.detached(priority: .userInitiated) {
       decoded.materializeDraft(managedDraftsDirectory: draftsDir, fileManager: workerFileManager)
     }
-    let completionTask = Task { @MainActor in await finishMaterializedImport(context: context, task: task) }
+    let completionTask = Task { @MainActor in
+      await finishMaterializedImport(context: context, task: task)
+      if let priorCleanup { await priorCleanup.value }
+    }
     pendingImport = PendingImport(
       data: context.data, request: context.request, stagedAt: stagedAt,
-      materializationTask: task, completionTask: completionTask, imported: nil
+      materializationTask: task, completionTask: completionTask,
+      sharedDraftsDirectory: context.sharedDraftsDirectory, fileManager: context.fileManager,
+      imported: nil
     )
     return completionTask
   }
@@ -252,7 +229,15 @@ extension IncomingSharedDraftHandler {
     let imported = await task.value
     guard !Task.isCancelled, pendingImport?.request.id == context.request.id,
       context.defaults.data(forKey: payloadKey) == context.data
-    else { return }
+    else {
+      if let videoCleanup = scheduleCopiedVideoCleanup(
+        files: imported.copiedManagedVideoURLs,
+        sharedDraftsDirectory: context.sharedDraftsDirectory, fileManager: context.fileManager
+      ) {
+        await videoCleanup.value
+      }
+      return
+    }
     pendingImport?.imported = imported
     let (_, cleanupTask) = submitMaterialized(imported, context: context)
     if let cleanupTask { await cleanupTask.value }
@@ -262,10 +247,11 @@ extension IncomingSharedDraftHandler {
     existing: PendingImport, imported: SharedDraftImporter.ImportedDraft,
     context: ImportContext, fallbackPreferredSceneID: UUID?, stagedAt: TimeInterval
   ) -> Task<Void, Never>? {
-    let (result, cleanupTask) = submitMaterialized(imported, context: context)
-    guard case .dropped(reason: .sceneDisconnected) = result,
-      fallbackPreferredSceneID != existing.request.preferredSceneID
-    else { return cleanupTask }
+    let canRetryOnFallback = fallbackPreferredSceneID != existing.request.preferredSceneID
+    let (result, cleanupTask) = submitMaterialized(
+      imported, context: context, retainVideosOnDisconnectedDrop: canRetryOnFallback
+    )
+    guard case .dropped(reason: .sceneDisconnected) = result, canRetryOnFallback else { return cleanupTask }
     let retryRequest = SceneRouteRequest(
       accountDID: context.request.accountDID, command: .showTab(0, resetPath: false),
       preferredSceneID: fallbackPreferredSceneID
@@ -276,13 +262,27 @@ extension IncomingSharedDraftHandler {
     )
     pendingImport = PendingImport(
       data: existing.data, request: retryRequest, stagedAt: stagedAt,
-      materializationTask: existing.materializationTask, completionTask: existing.completionTask, imported: imported
+      materializationTask: existing.materializationTask, completionTask: existing.completionTask,
+      sharedDraftsDirectory: existing.sharedDraftsDirectory, fileManager: existing.fileManager,
+      imported: imported
     )
     return submitMaterialized(imported, context: retryContext).1
   }
 
-  private static func submitMaterialized(
+  private static func failSubmission(
     _ imported: SharedDraftImporter.ImportedDraft, context: ImportContext
+  ) -> Task<Void, Never>? {
+    guard pendingImport?.request.id == context.request.id else { return nil }
+    pendingImport = nil
+    return scheduleCopiedVideoCleanup(
+      files: imported.copiedManagedVideoURLs,
+      sharedDraftsDirectory: context.sharedDraftsDirectory, fileManager: context.fileManager
+    )
+  }
+
+  private static func submitMaterialized(
+    _ imported: SharedDraftImporter.ImportedDraft, context: ImportContext,
+    retainVideosOnDisconnectedDrop: Bool = false
   ) -> (SceneRouteCoordinator.DeliveryResult, Task<Void, Never>?) {
     var cleanupTask: Task<Void, Never>?
     let result = context.coordinator.submit(context.request) { sceneContext in
@@ -290,11 +290,14 @@ extension IncomingSharedDraftHandler {
       guard pendingImport?.request.id == context.request.id,
         context.defaults.data(forKey: payloadKey) == context.data,
         !sceneContext.isInvalidated, sceneContext.accountDID == context.request.accountDID
-      else { return false }
+      else {
+        cleanupTask = failSubmission(imported, context: context)
+        return false
+      }
       do {
         let claim = try sceneContext.composerEditingSession.beginNew(draft: imported.draft)
         guard !sceneContext.isInvalidated else {
-          if pendingImport?.request.id == context.request.id { pendingImport = nil }
+          cleanupTask = failSubmission(imported, context: context)
           return false
         }
         sceneContext.presentImportedPostComposer(editingClaim: claim)
@@ -309,12 +312,20 @@ extension IncomingSharedDraftHandler {
         return true
       } catch {
         // Keep the incoming payload on storage or lifecycle failure so it can be retried.
-        if pendingImport?.request.id == context.request.id { pendingImport = nil }
+        cleanupTask = failSubmission(imported, context: context)
         logger.error("Unable to accept shared draft into the receiving scene")
         return false
       }
     }
-    if case .dropped = result, pendingImport?.request.id == context.request.id { pendingImport = nil }
+    if case .dropped(let reason) = result {
+      if pendingImport?.request.id == context.request.id { pendingImport = nil }
+      if cleanupTask == nil, !(retainVideosOnDisconnectedDrop && reason == .sceneDisconnected) {
+        cleanupTask = scheduleCopiedVideoCleanup(
+          files: imported.copiedManagedVideoURLs,
+          sharedDraftsDirectory: context.sharedDraftsDirectory, fileManager: context.fileManager
+        )
+      }
+    }
     return (result, cleanupTask)
   }
 
@@ -328,19 +339,19 @@ extension IncomingSharedDraftHandler {
       if let existing = pendingImport,
         existing.request.accountDID == activeAccountDID || existing.request.accountDID == ownerDID
       {
-        existing.cancel()
-        pendingImport = nil
+        return discardPendingImport(existing)
       }
       return nil
     }
     // Owner is no longer signed in; discard payload and remove its incoming media.
     logger.info("Discarding incoming shared draft for signed-out account")
-    clearMatchingSlot(matching: slot.data, defaults: slot.defaults)
-    return scheduleCleanup(
+    let videoCleanup = clearMatchingSlot(matching: slot.data, defaults: slot.defaults)
+    let incomingCleanup = scheduleCleanup(
       files: slot.decoded.referencedMediaURLs,
       accountDir: incomingMediaDirectory(for: ownerDID, sharedDraftsDirectory: sharedDraftsDirectory),
       sharedDraftsDirectory: sharedDraftsDirectory, fileManager: fileManager
     )
+    return joinCleanupTasks(videoCleanup, incomingCleanup)
   }
 
   private static func decodePayload(_ data: Data) -> DecodedPayload? {
@@ -358,43 +369,20 @@ extension IncomingSharedDraftHandler {
     return nil
   }
 
-  private static func clearMatchingSlot(matching data: Data, defaults: UserDefaults) {
+  @discardableResult
+  private static func clearMatchingSlot(matching data: Data, defaults: UserDefaults) -> Task<Void, Never>? {
     if defaults.data(forKey: payloadKey) == data { defaults.removeObject(forKey: payloadKey) }
-    if let existing = pendingImport, existing.data == data {
-      existing.cancel()
-      pendingImport = nil
-    }
+    if let existing = pendingImport, existing.data == data { return discardPendingImport(existing) }
+    return nil
   }
 
-  private static func scheduleCleanup(
-    files: [URL], accountDir: URL?, sharedDraftsDirectory: URL?, fileManager: FileManager
-  ) -> Task<Void, Never>? {
-    let incomingRoot = incomingMediaRootDirectory(sharedDraftsDirectory: sharedDraftsDirectory)
-    let fileURLs = incomingRoot != nil ? files.filter(\.isFileURL) : []
-    guard !fileURLs.isEmpty || accountDir != nil else { return nil }
-    nonisolated(unsafe) let workerFileManager = fileManager
-    return Task.detached(priority: .utility) {
-      if let incomingRoot, !fileURLs.isEmpty {
-        performRemoveIncomingMediaFiles(fileURLs, incomingRoot: incomingRoot, fileManager: workerFileManager)
-      }
-      if let accountDir { performRemoveIncomingMediaDirectory(accountDir, fileManager: workerFileManager) }
-    }
-  }
-
-  nonisolated private static func performRemoveIncomingMediaFiles(
-    _ urls: [URL], incomingRoot: URL, fileManager: FileManager
-  ) {
-    dispatchPrecondition(condition: .notOnQueue(.main))
-    let rootPath = incomingRoot.standardizedFileURL.path
-    let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-    for url in urls where url.isFileURL {
-      guard url.standardizedFileURL.path.hasPrefix(rootPrefix) else { continue }
-      try? fileManager.removeItem(at: url)
-    }
-  }
-
-  nonisolated private static func performRemoveIncomingMediaDirectory(_ accountDir: URL, fileManager: FileManager) {
-    dispatchPrecondition(condition: .notOnQueue(.main))
-    if fileManager.fileExists(atPath: accountDir.path) { try? fileManager.removeItem(at: accountDir) }
+  private static func discardPendingImport(_ existing: PendingImport) -> Task<Void, Never>? {
+    existing.cancel()
+    if pendingImport?.request.id == existing.request.id { pendingImport = nil }
+    guard let imported = existing.imported else { return nil }
+    return scheduleCopiedVideoCleanup(
+      files: imported.copiedManagedVideoURLs,
+      sharedDraftsDirectory: existing.sharedDraftsDirectory, fileManager: existing.fileManager
+    )
   }
 }

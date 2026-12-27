@@ -11,6 +11,19 @@ enum SharedDraftImporter {
     /// Incoming media source URLs that were copied into managed composer storage
     /// and can be deleted once the composer accepts the draft.
     let importedIncomingMediaURLs: [URL]
+    /// Managed `SharedDrafts/CapturedMedia/` video copies created during import
+    /// that must be removed if the import is cancelled, superseded, or dropped.
+    let copiedManagedVideoURLs: [URL]
+
+    init(
+      draft: PostComposerDraft,
+      importedIncomingMediaURLs: [URL],
+      copiedManagedVideoURLs: [URL] = []
+    ) {
+      self.draft = draft
+      self.importedIncomingMediaURLs = importedIncomingMediaURLs
+      self.copiedManagedVideoURLs = copiedManagedVideoURLs
+    }
   }
 
   nonisolated static func makeDraft(
@@ -43,6 +56,7 @@ enum SharedDraftImporter {
 
     var combined = text ?? ""
     var importedIncomingMediaURLs: [URL] = []
+    var copiedManagedVideoURLs: [URL] = []
 
     // Safely append URLs if present
     if let urls = urls, !urls.isEmpty {
@@ -62,7 +76,8 @@ enum SharedDraftImporter {
       videoURLs,
       managedDraftsDirectory: managedDraftsDirectory,
       fileManager: fileManager,
-      importedIncomingMediaURLs: &importedIncomingMediaURLs
+      importedIncomingMediaURLs: &importedIncomingMediaURLs,
+      copiedManagedVideoURLs: &copiedManagedVideoURLs
     )
 
     let draft = PostComposerDraft(
@@ -84,7 +99,11 @@ enum SharedDraftImporter {
       "✅ Draft created - Post text length: \(draft.postText.count), Media items: \(draft.mediaItems.count), Has video: \(draft.videoItem != nil)"
     )
 
-    return ImportedDraft(draft: draft, importedIncomingMediaURLs: importedIncomingMediaURLs)
+    return ImportedDraft(
+      draft: draft,
+      importedIncomingMediaURLs: importedIncomingMediaURLs,
+      copiedManagedVideoURLs: copiedManagedVideoURLs
+    )
   }
 
   nonisolated private static func makeMediaItems(
@@ -201,7 +220,8 @@ enum SharedDraftImporter {
     _ videoURLs: [URL]?,
     managedDraftsDirectory: URL?,
     fileManager: FileManager,
-    importedIncomingMediaURLs: inout [URL]
+    importedIncomingMediaURLs: inout [URL],
+    copiedManagedVideoURLs: inout [URL]
   ) -> CodableMediaItem? {
     guard !Task.isCancelled, let videoURLs = videoURLs, let url = videoURLs.first else {
       logger.debug("  No video URLs provided")
@@ -218,8 +238,13 @@ enum SharedDraftImporter {
       do {
         try fileManager.createDirectory(at: capturedDir, withIntermediateDirectories: true)
         try fileManager.copyItem(at: url, to: destinationURL)
+        if Task.isCancelled {
+          try? fileManager.removeItem(at: destinationURL)
+          return nil
+        }
         resolvedVideoURL = destinationURL
         importedIncomingMediaURLs.append(url)
+        copiedManagedVideoURLs.append(destinationURL)
       } catch {
         logger.error("  ❌ Failed to copy incoming video to managed storage: \(error.localizedDescription)")
       }
@@ -235,5 +260,24 @@ enum SharedDraftImporter {
     )
     item.attachmentID = UUID()
     return item
+  }
+
+  /// Removes managed video copies strictly scoped to `<sharedDraftsDirectory>/CapturedMedia/`.
+  nonisolated static func removeCopiedManagedVideos(
+    _ urls: [URL],
+    sharedDraftsDirectory: URL?,
+    fileManager: FileManager = .default
+  ) {
+    dispatchPrecondition(condition: .notOnQueue(.main))
+    guard let sharedDraftsDirectory, !urls.isEmpty else { return }
+    let capturedDir =
+      sharedDraftsDirectory
+      .appendingPathComponent("CapturedMedia", isDirectory: true)
+      .standardizedFileURL
+    let prefix = capturedDir.path.hasSuffix("/") ? capturedDir.path : capturedDir.path + "/"
+    for url in urls where url.isFileURL {
+      guard url.standardizedFileURL.path.hasPrefix(prefix) else { continue }
+      try? fileManager.removeItem(at: url)
+    }
   }
 }
