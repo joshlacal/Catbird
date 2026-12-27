@@ -128,57 +128,36 @@ extension AccountSwitcherView {
 
         Text(activeError.message)
           .appFont(AppTextRole.callout)
-          .foregroundStyle(.secondary)
-
-        errorActions(for: activeError)
+          .foregroundStyle(theme.text(.secondary))
       }
-      .padding(.vertical, Space.sm)
-    }
-  }
+      .padding(.vertical, Space.xs)
 
-  @ViewBuilder
-  private func errorActions(for activeError: AccountSwitcherError) -> some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(spacing: Space.sm) {
-        primaryErrorButtons(for: activeError)
-        Spacer(minLength: Space.xs)
-        dismissErrorButton
-      }
-      VStack(alignment: .leading, spacing: Space.sm) {
-        primaryErrorButtons(for: activeError)
-        dismissErrorButton
-      }
-    }
-    .padding(.top, Space.xs)
-  }
-
-  @ViewBuilder
-  private func primaryErrorButtons(for activeError: AccountSwitcherError) -> some View {
-    if let retryTarget = activeError.retryTarget {
-      Button("Try Again") {
-        Task {
-          await retryError(retryTarget)
+      if let retryTarget = activeError.retryTarget {
+        Button {
+          Task {
+            await retryError(retryTarget)
+          }
+        } label: {
+          Label("Try Again", systemImage: "arrow.clockwise")
         }
+        .disabled(isInteractionLocked)
+        .accessibilityIdentifier("accountSwitcher.error.tryAgain")
       }
-      .buttonStyle(.catbird(.tonal, size: .sm))
+
+      Button {
+        presentSupportSheet(initialContext: activeError.message)
+      } label: {
+        Label("Report a Problem", systemImage: "exclamationmark.bubble")
+      }
       .disabled(isInteractionLocked)
-      .accessibilityIdentifier("accountSwitcher.error.tryAgain")
-    }
+      .accessibilityIdentifier("accountSwitcher.error.reportProblem")
 
-    Button("Report a Problem") {
-      presentSupportSheet(initialContext: activeError.message)
+      Button("Dismiss") {
+        error = nil
+      }
+      .foregroundStyle(theme.text(.secondary))
+      .accessibilityIdentifier("accountSwitcher.error.dismiss")
     }
-    .buttonStyle(.catbird(.quiet, size: .sm))
-    .disabled(isInteractionLocked)
-    .accessibilityIdentifier("accountSwitcher.error.reportProblem")
-  }
-
-  private var dismissErrorButton: some View {
-    Button("Dismiss") {
-      error = nil
-    }
-    .buttonStyle(.catbird(.muted, size: .sm))
-    .accessibilityIdentifier("accountSwitcher.error.dismiss")
   }
 
   @MainActor
