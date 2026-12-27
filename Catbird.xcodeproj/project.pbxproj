@@ -1447,6 +1447,7 @@
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
 					ChatMentionSuggestionsTests.swift,
 					MLSCleanSlateDataSourceAndGateTests.swift,
+					DrawnImage.swift,
 					NativeArchiveMockNetwork.swift,
 					JoinedConversationFixture.swift,
 					TestRequirements.swift,
@@ -1476,6 +1477,7 @@
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
 					ChatMentionSuggestionsTests.swift,
 					MLSCleanSlateDataSourceAndGateTests.swift,
+					DrawnImage.swift,
 					NativeArchiveMockNetwork.swift,
 					JoinedConversationFixture.swift,
 					TestRequirements.swift,
