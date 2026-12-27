@@ -247,7 +247,7 @@ struct NetGuardCallersTests {
     let oversized = try await Task.detached {
       try transport.executeHttp(request: request)
     }.value
-    #expect(oversized.status >= 400)
+    #expect(oversized.status == 503)
     #expect(oversized.body.count < 1_024)
   }
 
@@ -274,7 +274,7 @@ struct NetGuardCallersTests {
     let refused = try await Task.detached {
       try privateTransport.executeHttp(request: privateReq)
     }.value
-    #expect(refused.status >= 400)
+    #expect(refused.status == 503)
     #expect(NetGuardCallerStubProtocol.recordedRequests().isEmpty)
   }
 
