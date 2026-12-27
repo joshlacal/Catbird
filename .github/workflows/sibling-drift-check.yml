@@ -1,9 +1,10 @@
 name: Sibling Dependency Drift Check
 
-# Weekly Linux check comparing .github/ci/ios-dependencies.json and
-# CatbirdMLSCore/Package.swift against upstream commits and CatbirdMLSFFI
-# releases. Reports drift in the job summary without mutating files or
-# automating CatbirdMLSFFI checksum changes.
+# Weekly Linux check comparing .github/ci/ios-dependencies.json,
+# CatbirdMLSCore/Package.swift, and direct Swift packages in
+# Packages/CatbirdDependencies/Package.swift and Packages/CatbirdMacros/Package.swift
+# against upstream commits, CatbirdMLSFFI releases, and SemVer tags. Reports drift
+# in the job summary without mutating files or automating lockfile/checksum changes.
 
 on:
   schedule:
@@ -19,7 +20,7 @@ permissions:
 
 jobs:
   drift-check:
-    name: Check sibling and FFI drift
+    name: Check sibling, FFI, and Swift package drift
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -28,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Compare sibling pins and CatbirdMLSFFI release against upstream
+      - name: Compare sibling pins, CatbirdMLSFFI, and direct Swift packages against upstream
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

@@ -2,6 +2,7 @@ import CatbirdMLSCore
 import Foundation
 import Petrel
 import Testing
+
 @testable import Catbird
 
 @Suite("Catbird OAuth Scopes Tests")
@@ -12,7 +13,7 @@ struct CatbirdOAuthScopesTests {
       CatbirdOAuthScopes.signInScopes(for: .legacy) == [
         "atproto",
         "transition:generic",
-        "transition:chat.bsky",
+        "transition:chat.bsky"
       ]
     )
     #expect(
@@ -49,7 +50,7 @@ struct CatbirdOAuthScopesTests {
         "rpc:*?aud=did:web:chat.catbird.blue%23atproto_mls",
         "rpc:*?aud=did:web:circles.catbird.blue%23atproto_circles",
         "rpc:*?aud=did:web:intel.catbird.blue%23catbird_intel",
-        "repo:blue.catbird.chat.declaration",
+        "repo:blue.catbird.chat.declaration"
       ]
     )
     #expect(!scopes.contains("transition:generic"))
@@ -183,7 +184,7 @@ struct CatbirdOAuthScopesTests {
       "atproto",
       "rpc?aud=did:web:api.bsky.app%23bsky_appview&lxm=app.bsky.actor.getProfile&lxm=app.bsky.feed.getTimeline",
       "repo?collection=app.bsky.feed.post&collection=app.bsky.graph.follow",
-      "blob:*/*",
+      "blob:*/*"
     ]
     authManager.fetchGrantedScopesHook = { _ in expandedBaseGrant }
     authManager.startGatewayScopeUpgradeHook = { requested, _, _ in
@@ -201,7 +202,9 @@ struct CatbirdOAuthScopesTests {
     #expect(presented == 1)
   }
 
-  @Test("Fresh sign-in OAuth configurations omit all Spaces and MLS repository scopes (ctl #2)")
+  // Nest adds these scopes itself, and only for servers with Spaces. A direct sign-in has no
+  // way to check the server first, so its request must not carry them.
+  @Test("Direct sign-in configurations leave the Spaces scopes to Nest")
   @MainActor
   func freshSignInOAuthConfigOmitsSpacesScopes() throws {
     let suiteName = "test-auth-fresh-scopes-\(UUID().uuidString)"
@@ -213,13 +216,13 @@ struct CatbirdOAuthScopesTests {
       CatbirdOAuthScopes.makeConfiguration(),
       CatbirdOAuthScopes.makeConfiguration(profile: .legacy),
       CatbirdOAuthScopes.makeConfiguration(profile: .granular),
-      authManager.oauthConfig,
+      authManager.oauthConfig
     ]
     let spacesOnlyScopes = Set(MLSAppGroupStorage.requiredSpacesScopes)
       .subtracting(["atproto", "blob:*/*"])
       .union([
         GatewayPermission.circleSpaces.rawValue,
-        GatewayPermission.circleEncryptedSpaces.rawValue,
+        GatewayPermission.circleEncryptedSpaces.rawValue
       ])
 
     for config in configs {
