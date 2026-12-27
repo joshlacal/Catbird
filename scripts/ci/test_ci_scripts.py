@@ -860,6 +860,16 @@ class DurationShardingGuardrailsTest(unittest.TestCase):
                 self.assertIn("--min-suites 20", text)
                 self.assertIn('--dedicated-shard "mls-lifecycle:', text)
 
+    def test_local_and_hosted_periphery_compare_the_same_scope(self) -> None:
+        for path in (REPO_ROOT / "scripts/ci/local_checks.sh", self.WORKFLOWS / "periphery-dead-code.yml"):
+            with self.subTest(path=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertRegex(text, r'git show "\$\{?BASE(?:_SHA)?\}?:\.periphery\.yml"')
+                self.assertIn("--diff-budgets", text)
+                self.assertIn("--base-config", text)
+                self.assertIn("--head-config .periphery.yml", text)
+                self.assertIn("--check", text)
+
     def test_pinned_xcode_and_pull_request_periphery_scan_remain_enabled(self) -> None:
         for name in ("swift-lint-format.yml", "design-lint.yml", "catbird-macros-tests.yml", "periphery-dead-code.yml"):
             text = (self.WORKFLOWS / name).read_text(encoding="utf-8")

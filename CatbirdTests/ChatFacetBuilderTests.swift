@@ -193,6 +193,26 @@ struct ChatFacetBuilderTests {
     #expect(links.first?.uri == inviteURL)
     #expect(tags.map(\.tag) == ["welcome"])
   }
+
+  @Test("sendMessage enforces requireMessagingAccess before remote mention lookup")
+  func sendMessageVerifiesAccessBeforeMentionResolution() async {
+    let recorder = MentionLookupRecorder()
+    let client = await ATProtoClient(baseURL: URL(string: "https://chat-facets.invalid")!)
+    let appState = AppState(userDID: "did:plc:viewer1234567890123456", client: client)
+    defer { appState.cleanup() }
+    let manager = ChatManager(
+      client: client,
+      appState: appState,
+      mentionHandleResolver: { _, handle in
+        await recorder.record(handle)
+        return nil
+      }
+    )
+
+    let sent = await manager.sendMessage(convoId: Self.convoID, text: "Hello @someone.bsky.social")
+    #expect(!sent)
+    #expect(await recorder.recordedHandles().isEmpty)
+  }
 }
 
 // MARK: - Helpers

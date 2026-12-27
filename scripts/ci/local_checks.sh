@@ -115,8 +115,10 @@ run_dead() {
       git show "$BASE:.periphery.yml" >"$LOGS/base-periphery.yml" &&
       python3 scripts/check_periphery_baseline.py --root "$PWD" --report "$json" \
         --baseline .periphery-baseline.json --check &&
+      git show "$BASE:.periphery.yml" >"$LOGS/base-periphery.yml" &&
       python3 scripts/check_periphery_baseline.py \
         --diff-budgets "$LOGS/base-periphery.json" .periphery-baseline.json \
+        --base-config "$LOGS/base-periphery.yml" --head-config .periphery.yml \
         --base-config "$LOGS/base-periphery.yml" --head-config .periphery.yml
   } >"$LOGS/dead.log" 2>&1
   report "unused code" $? "$LOGS/dead.log"
