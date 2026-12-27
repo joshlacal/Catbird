@@ -226,6 +226,130 @@ jobs:
       errors = guardrails.check_workflow(wf_path, root=Path(tmp))
     self.assertEqual(errors, [])
 
+  def test_job_if_always_without_not_cancelled_fails(self):
+    workflow = f"""\
+name: Unguarded Always Job
+on:
+  workflow_dispatch:
+concurrency:
+  group: test-${{{{ github.ref }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  summary:
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "unguarded.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(len(errors), 1, msg=errors)
+    self.assertIn("line=11", errors[0])
+    self.assertIn("without '!cancelled()'", errors[0])
+
+  def test_job_multiline_if_always_without_not_cancelled_fails(self):
+    workflow = f"""\
+name: Unguarded Multiline Always Job
+on:
+  workflow_dispatch:
+concurrency:
+  group: test-${{{{ github.ref }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  summary:
+    if: >-
+      always() &&
+      github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "unguarded-multiline.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(len(errors), 1, msg=errors)
+    self.assertIn("line=11", errors[0])
+    self.assertIn("without '!cancelled()'", errors[0])
+
+  def test_job_if_always_with_not_cancelled_passes(self):
+    workflow = f"""\
+name: Guarded Always Jobs
+on:
+  workflow_dispatch:
+concurrency:
+  group: test-${{{{ github.ref }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  summary-single:
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+  summary-multiline:
+    if: >-
+      always() &&
+      !cancelled() &&
+      github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "guarded.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(errors, [])
+
+  def test_step_if_always_without_not_cancelled_is_allowed(self):
+    workflow = f"""\
+name: Step Always Cleanup
+on:
+  workflow_dispatch:
+concurrency:
+  group: test-${{{{ github.ref }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cleanup
+        if: always()
+        run: echo "cleanup"
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "step-always.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(errors, [])
+
   def test_workflow_lint_covers_all_script_test_directories(self):
     workflow_lint = (REPO_ROOT / ".github" / "workflows" / "workflow-lint.yml").read_text(encoding="utf-8")
     self.assertIn('"scripts/**"', workflow_lint)
