@@ -35,8 +35,11 @@ struct AppLockSettingsControls: View {
         selection: Binding(
           get: { appLock.timeout },
           set: { selected in
-            if !appLock.setTimeout(selected) {
-              onTimeoutSaveFailed()
+            Task { @MainActor in
+              // A cancelled or failed prompt leaves the old value; only a failed save is an error.
+              if await !appLock.setTimeout(selected), appLock.lastFailure == nil {
+                onTimeoutSaveFailed()
+              }
             }
           }
         )

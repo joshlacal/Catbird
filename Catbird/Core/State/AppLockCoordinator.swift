@@ -37,6 +37,12 @@ final class AppLockCoordinator {
   var isLocked: Bool {
     didSet {
       if oldValue != isLocked {
+        // A new lock starts clean: an error left over from an earlier prompt must not
+        // stop the lock screen from prompting again.
+        if isLocked {
+          lastFailure = nil
+          shouldAutoPromptUnlock = true
+        }
         notifyLockStateChanged()
       }
     }
@@ -61,6 +67,15 @@ final class AppLockCoordinator {
   @ObservationIgnored let now: () -> Date
   @ObservationIgnored let sleep: @Sendable (TimeInterval) async throws -> Void
   @ObservationIgnored let isAppActive: @MainActor () -> Bool
+  /// Whether the app is away right now (iOS: in the background; macOS: not active).
+  @ObservationIgnored private let isAppAway: @MainActor () -> Bool
+  /// macOS resigns active while the system's authentication dialog is up.
+  @ObservationIgnored private let authPromptDeactivatesApp: Bool
+  /// The app resigned active because of our own prompt; not yet counted as time away.
+  @ObservationIgnored private var deactivatedByAuthPrompt = false
+  @ObservationIgnored private var promptReturnTask: Task<Void, Never>?
+  /// How long macOS may take to reactivate the app after a prompt closes.
+  static let promptReturnGrace: TimeInterval = 2
   @ObservationIgnored var inactiveSince: Date?
   @ObservationIgnored var pendingAutoPromptOnActivation = false
   @ObservationIgnored var isDisplayAsleep = false
@@ -82,6 +97,8 @@ final class AppLockCoordinator {
       try await Task.sleep(for: .seconds($0))
     },
     isAppActive: @escaping @MainActor () -> Bool = AppLockCoordinator.defaultIsAppActive,
+    isAppAway: @escaping @MainActor () -> Bool = AppLockCoordinator.defaultIsAppAway,
+    authPromptDeactivatesApp: Bool = AppLockCoordinator.defaultAuthPromptDeactivatesApp,
     observeLifecycle: Bool = false,
     honorsSavedPreference: Bool = true
   ) {
@@ -90,6 +107,8 @@ final class AppLockCoordinator {
     self.now = now
     self.sleep = sleep
     self.isAppActive = isAppActive
+    self.isAppAway = isAppAway
+    self.authPromptDeactivatesApp = authPromptDeactivatesApp
     // Synchronous read: the very first frame already knows whether to lock.
     let enabled = honorsSavedPreference && preferenceStore.isEnabled()
     self.isEnabled = enabled
@@ -159,7 +178,7 @@ final class AppLockCoordinator {
     pendingAutoPromptOnActivation = false
     isAuthenticating = true
     lastFailure = nil
-    defer { isAuthenticating = false }
+    defer { endAuthentication() }
 
     if await authenticator.deviceAuthAvailability() == .notConfigured {
       // Without a passcode no prompt can ever succeed, and the device itself is open.
@@ -183,11 +202,42 @@ final class AppLockCoordinator {
     cancelInactivityRelockTimer()
     lastFailure = nil
     shouldAutoPromptUnlock = true
-    inactiveSince = nil
+    // An unlock while the app is away (a shortcut, say) starts a new time away.
+    inactiveSince = !deactivatedByAuthPrompt && isAppAway() ? now() : nil
     isPrivacyShieldActive = false
     isLocked = false
     hasUnlockedThisProcess = true
     return true
+  }
+
+  private func endAuthentication() {
+    isAuthenticating = false
+    guard deactivatedByAuthPrompt else {
+      if inactiveSince != nil, !isAppActive() {
+        #if os(macOS)
+          scheduleInactivityRelockTimerIfNeeded()
+        #endif
+      }
+      return
+    }
+    if isAppActive() {
+      deactivatedByAuthPrompt = false
+      return
+    }
+    // macOS usually reactivates the app a moment after the dialog closes. If it doesn't,
+    // the person left during the prompt and that counts as time away.
+    let sleeper = sleep
+    promptReturnTask?.cancel()
+    promptReturnTask = Task { @MainActor [weak self] in
+      do {
+        try await sleeper(AppLockCoordinator.promptReturnGrace)
+      } catch {
+        return
+      }
+      guard let self, !Task.isCancelled, self.deactivatedByAuthPrompt else { return }
+      self.deactivatedByAuthPrompt = false
+      self.appDidBecomeInactive()
+    }
   }
 
   // MARK: - Preference
@@ -199,7 +249,7 @@ final class AppLockCoordinator {
     guard enabled != isEnabled else { return true }
     guard !isAuthenticating else { return false }
     isAuthenticating = true
-    defer { isAuthenticating = false }
+    defer { endAuthentication() }
 
     let reason = enabled
       ? String(localized: "Turn on App Lock for Catbird")
@@ -238,10 +288,27 @@ final class AppLockCoordinator {
     return true
   }
 
-  /// Persists the selected Auto-Lock timeout in Keychain storage.
+  /// Persists the selected Auto-Lock timeout in Keychain storage. A longer timeout weakens
+  /// the lock, so while the lock is on it requires device-owner authentication first.
+  /// A rejected prompt sets `lastFailure`; a failed save does not.
   @discardableResult
-  func setTimeout(_ timeout: AppLockTimeout) -> Bool {
+  func setTimeout(_ timeout: AppLockTimeout) async -> Bool {
     guard timeout != self.timeout else { return true }
+    guard !isAuthenticating else { return false }
+    lastFailure = nil
+    if isEnabled, timeout.interval > self.timeout.interval {
+      isAuthenticating = true
+      defer { endAuthentication() }
+      if await authenticator.deviceAuthAvailability() != .notConfigured {
+        let outcome = await authenticator.authenticate(
+          reason: String(localized: "Change how soon Catbird locks"))
+        guard outcome == .success else {
+          lastFailure = outcome
+          logger.info("App Lock timeout change rejected: authentication did not succeed")
+          return false
+        }
+      }
+    }
     guard preferenceStore.setTimeout(timeout) else {
       logger.error("App Lock timeout preference could not be saved to Keychain")
       return false
@@ -255,11 +322,30 @@ final class AppLockCoordinator {
   /// Immediately locks all open windows when App Lock is enabled.
   func lockNow() {
     guard isEnabled else { return }
+    cancelInactivityRelockTimer()
+    pendingAutoPromptOnActivation = false
     inactiveSince = nil
     isPrivacyShieldActive = false
+    isLocked = true
     lastFailure = nil
     shouldAutoPromptUnlock = false
-    isLocked = true
+  }
+
+  /// Whether account data may be used right now, for callers that run without the app
+  /// coming to the foreground (App Intents). Locks first if the timeout has passed while
+  /// the app was away, which `appWillBecomeActive` would otherwise only notice on return.
+  func isUnlockedNow() -> Bool {
+    if isEnabled, let inactiveSince, hasTimedOut(since: inactiveSince) {
+      isLocked = true
+    }
+    return !isLocked
+  }
+
+  private func hasTimedOut(since start: Date) -> Bool {
+    if timeout == .immediately { return true }
+    let elapsed = now().timeIntervalSince(start)
+    // A clock moved backwards cannot prove the user was away briefly: lock.
+    return elapsed > timeout.interval || elapsed < 0
   }
 
   /// iOS: app is about to resign active (App Switcher, screen lock, Control Center).
@@ -281,6 +367,10 @@ final class AppLockCoordinator {
 
   /// iOS: entered background. macOS: app resigned active.
   func appDidBecomeInactive() {
+    if authPromptDeactivatesApp, isAuthenticating {
+      deactivatedByAuthPrompt = true
+      return
+    }
     if inactiveSince == nil {
       inactiveSince = now()
     }
@@ -293,19 +383,11 @@ final class AppLockCoordinator {
   /// before any window redraws, when the app was away longer than `timeout`.
   func appWillBecomeActive() {
     cancelInactivityRelockTimer()
+    deactivatedByAuthPrompt = false
+    promptReturnTask?.cancel()
     defer { inactiveSince = nil }
-    guard isEnabled, let inactiveSince else { return }
-    if timeout == .immediately {
-      shouldAutoPromptUnlock = true
-      isLocked = true
-      return
-    }
-    let elapsed = now().timeIntervalSince(inactiveSince)
-    // A clock moved backwards cannot prove the user was away briefly: lock.
-    if elapsed > timeout.interval || elapsed < 0 {
-      shouldAutoPromptUnlock = true
-      isLocked = true
-    }
+    guard isEnabled, let inactiveSince, hasTimedOut(since: inactiveSince) else { return }
+    isLocked = true
   }
 
   private func startObservingLifecycle() {

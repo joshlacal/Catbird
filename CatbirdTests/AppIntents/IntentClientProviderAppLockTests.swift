@@ -131,4 +131,28 @@ struct IntentClientProviderAppLockTests {
       authenticate: { false }
     )
   }
+
+  @MainActor
+  @Test("A shortcut does not run when the app timed out in the background")
+  func guardEvaluatesTimeAway() async throws {
+    let fixture = try makePreferenceStore(enabled: true)
+    defer { fixture.cleanup() }
+
+    let clock = AppLockTestClock()
+    let auth = FakeAppLockAuthenticator(outcomes: [.success, .cancelled])
+    let lock = AppLockCoordinator(
+      preferenceStore: fixture.store,
+      authenticator: auth,
+      now: { clock.current },
+      isAppAway: { false }
+    )
+    #expect(await lock.unlock())
+    lock.appDidBecomeInactive()
+    clock.advance(lock.timeout.interval + 1)
+
+    await #expect(throws: IntentError.self) {
+      try await AppLockIntentGuard.requireUnlocked(preferenceStore: fixture.store, coordinator: lock)
+    }
+    #expect(auth.promptCount == 2, "The shortcut must ask for the owner again")
+  }
 }

@@ -2,6 +2,8 @@ import Foundation
 
 #if os(macOS)
   import AppKit
+#else
+  import UIKit
 #endif
 
 extension AppLockCoordinator {
@@ -22,6 +24,22 @@ extension AppLockCoordinator {
     for observer in enabledStateObservers.values {
       observer(enabled)
     }
+  }
+
+  static var defaultAuthPromptDeactivatesApp: Bool {
+    #if os(macOS)
+      return true
+    #else
+      return false
+    #endif
+  }
+
+  static func defaultIsAppAway() -> Bool {
+    #if os(macOS)
+      return !NSApplication.shared.isActive
+    #else
+      return UIApplication.shared.applicationState == .background
+    #endif
   }
 
   static func defaultIsAppActive() -> Bool {
@@ -83,7 +101,7 @@ extension AppLockCoordinator {
   func scheduleInactivityRelockTimerIfNeeded() {
     guard isEnabled, !isLocked, inactivityRelockTask == nil else { return }
     let elapsed = inactiveSince.map { now().timeIntervalSince($0) } ?? 0
-    if elapsed > timeout.interval || elapsed < 0 {
+    if timeout == .immediately || elapsed > timeout.interval || elapsed < 0 {
       if !isAppActive() || isDisplayAsleep {
         pendingAutoPromptOnActivation = true
       }
@@ -100,7 +118,8 @@ extension AppLockCoordinator {
       }
       guard let self, !Task.isCancelled else { return }
       self.inactivityRelockTask = nil
-      guard self.isEnabled, self.inactiveSince != nil else { return }
+      // Never lock underneath a system prompt; `endAuthentication` starts the timer again.
+      guard self.isEnabled, self.inactiveSince != nil, !self.isAuthenticating else { return }
       if !self.isAppActive() || self.isDisplayAsleep {
         self.pendingAutoPromptOnActivation = true
       }
