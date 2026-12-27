@@ -54,21 +54,22 @@ enum ComposerAttachmentScrollPolicy {
   struct MeasuredReveal: Equatable, Sendable {
     let request: ScrollRequest
     let anchor: RevealAnchor
-    let previewHeight: CGFloat
-    let containerHeight: CGFloat
+    private let previewHeight: CGFloat
+    private let containerHeight: CGFloat
 
     init?(request: ScrollRequest?, preview: CGRect, containerHeight: CGFloat) {
-      guard let request, preview.minY.isFinite, preview.maxY.isFinite, preview.height > 0,
-        containerHeight.isFinite, containerHeight > 0,
-        let anchor = revealAnchor(
-          targetMinY: preview.minY, targetMaxY: preview.maxY,
-          visibleMinY: 0, visibleMaxY: containerHeight
-        )
-      else { return nil }
+      guard let request else { return nil }
       self.request = request
-      self.anchor = anchor
       self.previewHeight = preview.height
       self.containerHeight = containerHeight
+      guard preview.minY.isFinite, preview.maxY.isFinite, previewHeight > 0,
+        self.containerHeight.isFinite, self.containerHeight > 0,
+        let anchor = revealAnchor(
+          targetMinY: preview.minY, targetMaxY: preview.maxY,
+          visibleMinY: 0, visibleMaxY: self.containerHeight
+        )
+      else { return nil }
+      self.anchor = anchor
     }
   }
 
