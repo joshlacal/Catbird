@@ -120,6 +120,10 @@
               )
           }
 
+          if self.statePlacement == .row {
+            self.inboxState.modifier(ChatInboxStateRowStyle())
+          }
+
           if self.session.shouldShowPagination(for: self.appState.chatManager) {
             self.paginationView
           }
@@ -143,25 +147,36 @@
         {
           ContentUnavailableView.search(text: self.session.searchText)
         }
-      } else {
-        switch self.coordinator.inboxLoadStatus {
-        case .loading:
-          ProgressView()
-        case .fullFailure(let message):
-          self.fullFailureView(message: message)
-        case .empty:
-          CatbirdEmptyState(
-            "It’s Quiet in Here",
-            message: "Start a chat and it will show up here."
-          ) {
-            Button("New Message") {
-              self.onNewMessage()
-            }
-            .buttonStyle(.catbird(.primary, size: .md))
+      } else if self.statePlacement == .overlay {
+        self.inboxState
+      }
+    }
+
+    private var statePlacement: ChatInboxStatePlacement {
+      let notices = ChatInboxNotice.visible(
+        appState: self.appState, session: self.session, deviceApproval: self.deviceApproval)
+      return .of(self.coordinator.inboxLoadStatus, hasNotices: !notices.isEmpty)
+    }
+
+    @ViewBuilder
+    private var inboxState: some View {
+      switch self.coordinator.inboxLoadStatus {
+      case .loading:
+        ProgressView()
+      case .fullFailure(let message):
+        self.fullFailureView(message: message)
+      case .empty:
+        CatbirdEmptyState(
+          "It’s Quiet in Here",
+          message: "Start a chat and it will show up here."
+        ) {
+          Button("New Message") {
+            self.onNewMessage()
           }
-        case .partialFailure, .ready:
-          EmptyView()
+          .buttonStyle(.catbird(.primary, size: .md))
         }
+      case .partialFailure, .ready:
+        EmptyView()
       }
     }
 
