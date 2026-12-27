@@ -41,6 +41,7 @@ TELEMETRY_SCRIPT = REPO_ROOT / "scripts/generate_telemetry_xcconfig.py"
 VERIFY_SCRIPT = REPO_ROOT / "scripts/verify_glitchtip_symbols.py"
 RELEASE_BUILD_WORKFLOW = REPO_ROOT / ".github/workflows/release-build.yml"
 RELEASE_CD_WORKFLOW = REPO_ROOT / ".github/workflows/release-cd.yml"
+ENTITLEMENT_AUDIT_WORKFLOW = REPO_ROOT / ".github/workflows/entitlement-audit.yml"
 
 VALID_TOKEN = "a" * 64
 VALID_UUID = "12345678-1234-1234-1234-1234567890ab"
@@ -465,10 +466,23 @@ class WorkflowValidationTests(unittest.TestCase):
       self.assertIn(job_name, jobs)
       self.assertEqual(jobs[job_name]["environment"], "release")
 
-    # release-gate must have checks: read and export is_prerelease + version outputs
+    # release-gate must have checks: read, export is_prerelease + version outputs,
+    # stay within 10 minutes on Linux, and run inline entitlement, dependency, and OSV audits
+    self.assertEqual(jobs["release-gate"]["runs-on"], "ubuntu-24.04")
+    self.assertLessEqual(jobs["release-gate"]["timeout-minutes"], 10)
     self.assertEqual(jobs["release-gate"]["permissions"]["checks"], "read")
     for output_key in ("tag", "commit_sha", "marketing_version", "build_number", "is_prerelease"):
       self.assertIn(output_key, jobs["release-gate"]["outputs"])
+
+    gate_runs = "\n".join(s.get("run", "") for s in jobs["release-gate"]["steps"])
+    self.assertIn("./scripts/audit_entitlements.sh", gate_runs)
+    self.assertIn("python3 scripts/check_branch_pins.py", gate_runs)
+    self.assertIn("python3 scripts/generate_open_source_licenses.py --check-metadata", gate_runs)
+    self.assertIn("osv-scanner", gate_runs)
+    self.assertIn("Package.resolved", gate_runs)
+    self.assertIn("High/Critical advisory", gate_runs)
+    self.assertIn("release-gate", jobs["archive-ios"]["needs"])
+    self.assertIn("release-gate", jobs["archive-macos"]["needs"])
 
     # archive-ios must NOT upload to TestFlight directly, must encrypt IPA before upload,
     # and must keep manageAppVersionAndBuildNumber=false
@@ -546,6 +560,13 @@ class WorkflowValidationTests(unittest.TestCase):
       ]
       self.assertEqual(len(cleanup_steps), 1, msg=f"{archive_job} must clean up in if: always()")
       self.assertIn("security delete-keychain", cleanup_steps[0]["run"])
+
+  def test_entitlement_audit_workflow_runs_on_linux(self):
+    data = self._check_workflow_shell_steps(ENTITLEMENT_AUDIT_WORKFLOW)
+    job = data["jobs"]["entitlement-audit"]
+    self.assertEqual(job["runs-on"], "ubuntu-24.04")
+    runs = "\n".join(s.get("run", "") for s in job["steps"])
+    self.assertIn("./scripts/audit_entitlements.sh", runs)
 
 
 if __name__ == "__main__":

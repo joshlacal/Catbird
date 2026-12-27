@@ -39,7 +39,8 @@ jobs:
   release-build:
     name: Release Build (${{ matrix.label }})
     runs-on: xcode-27
-    timeout-minutes: 180
+    # Hosted Macs need more than three hours for the universal macOS build.
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
