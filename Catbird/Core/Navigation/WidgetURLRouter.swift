@@ -7,6 +7,8 @@ struct WidgetRouteResolution: Equatable, Sendable {
   let targetDID: String
   let command: SceneRouteCommand
   let opensComposer: Bool
+  /// A compose tap that names an account we cannot confirm. The composer stays closed.
+  var isRefusedCompose = false
 }
 
 /// Pure resolver for widget deep links (`compose`, `feed`, `profile`, `post`).
@@ -37,11 +39,9 @@ enum WidgetURLRouter {
 
     switch host.lowercased() {
     case "compose":
-      return WidgetRouteResolution(
-        targetDID: targetDID,
-        command: .showTab(0, resetPath: false),
-        opensComposer: true
-      )
+      return composeResolution(
+        queryItems: queryItems, hasToken: token != nil, authenticatedDID: authenticatedDID,
+        activeAccountDID: activeAccountDID)
     case "profile":
       let actor = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
       let command: SceneRouteCommand =
@@ -71,6 +71,21 @@ enum WidgetURLRouter {
         opensComposer: false
       )
     }
+  }
+
+  private static func composeResolution(
+    queryItems: [URLQueryItem], hasToken: Bool, authenticatedDID: String?, activeAccountDID: String
+  ) -> WidgetRouteResolution {
+    // Widgets from before handoff tokens named the account in `account=`.
+    let legacyDID = queryItems.first(where: { $0.name == "account" })?.value
+    let namesAnotherAccount =
+      hasToken ? authenticatedDID == nil : legacyDID != nil && legacyDID != activeAccountDID
+    return WidgetRouteResolution(
+      targetDID: namesAnotherAccount ? activeAccountDID : authenticatedDID ?? activeAccountDID,
+      command: .showTab(0, resetPath: false),
+      opensComposer: !namesAnotherAccount,
+      isRefusedCompose: namesAnotherAccount
+    )
   }
 
   private static func resolveFeedCommand(queryItems: [URLQueryItem]) -> SceneRouteCommand {

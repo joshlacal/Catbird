@@ -71,7 +71,11 @@ struct CircleFeedActions {
   @MainActor
   @ViewBuilder
   func errorBanner(for model: CircleFeedModel) -> some View {
-    if let error = model.error {
+    if model.error == .accountRestricted {
+      CatbirdAccountRestrictedNotice()
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.top, Space.sm)
+    } else if let error = model.error {
       CircleFeedErrorBanner(message: error.userFacingMessage(), onRetry: reload)
     } else if let errorMessage {
       CircleFeedErrorBanner(message: errorMessage, onRetry: reload)
@@ -217,9 +221,18 @@ struct CircleFeedContainerView<Content: View, Toolbar: ToolbarContent>: View {
     errorMessage = nil
     do {
       try await model.load()
+      // `load` also returns without reading when another load is running or the
+      // account changed; only a finished, successful read lifts the restriction.
+      guard model.accountDID == appState.userDID && !model.isInvalidated else { return }
+      if appState.isCatbirdAccountRestricted, !model.isLoading, model.error == nil {
+        appState.isCatbirdAccountRestricted = false
+      }
     } catch {
       guard model.accountDID == appState.userDID && !model.isInvalidated else { return }
       let typed = error as? CircleError
+      if typed == .accountRestricted {
+        appState.isCatbirdAccountRestricted = true
+      }
       if model.accessState == .needsAuthorization || model.accessState == .expired {
         if typed == .authRequired || typed == .notAuthorized || typed == .accessExpired,
           !model.accountDID.isEmpty,

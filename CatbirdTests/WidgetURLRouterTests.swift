@@ -45,7 +45,8 @@ struct WidgetURLRouterTests {
 
     #expect(resolution.targetDID == "did:plc:active")
     #expect(resolution.command == .showTab(0, resetPath: false))
-    #expect(resolution.opensComposer)
+    #expect(!resolution.opensComposer)
+    #expect(resolution.isRefusedCompose)
   }
 
   @Test("Valid ComposeWidget handoff token switches to the target DID and opens the composer")
@@ -183,5 +184,66 @@ struct WidgetURLRouterTests {
       defaults: defaults
     )
     #expect(timelineRes.command == .showTab(0, resetPath: true))
+  }
+
+  @Test("An expired or unknown token never opens the composer as the active account")
+  func unresolvedTokenRefusesCompose() throws {
+    let (defaults, suiteName) = try makeIsolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let now = Date(timeIntervalSince1970: 1_760_000_000)
+    let token = try #require(
+      WidgetHandoffStore.registerToken(
+        forAccountDID: "did:plc:secondary", host: "compose", slotKey: "compose:active",
+        defaults: defaults, now: now))
+
+    for url in ["blue.catbird://compose?token=\(token)", "blue.catbird://compose?token=unavailable"] {
+      let resolution = try resolve(
+        url, defaults: defaults, now: now.addingTimeInterval(WidgetHandoffStore.tokenTTL + 1))
+      #expect(!resolution.opensComposer)
+      #expect(resolution.isRefusedCompose)
+    }
+    #expect(try resolve("blue.catbird://compose", defaults: defaults).opensComposer)
+  }
+
+  @Test("Two widgets for one account keep working after either one refreshes")
+  func twoWidgetsForOneAccount() throws {
+    let (defaults, suiteName) = try makeIsolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let now = Date(timeIntervalSince1970: 1_760_000_000)
+    let accounts = [
+      WidgetAccount(did: "did:plc:secondary", handle: "b.example", displayName: "B", avatarURL: nil)
+    ]
+    let urls = (0..<2).compactMap { index in
+      ComposeWidgetHandoff.resolve(
+        configuredAccountID: "did:plc:secondary", accounts: accounts,
+        activeAccountDID: "did:plc:active", isAppLockEnabled: false,
+        defaults: defaults, now: now.addingTimeInterval(TimeInterval(index))
+      ).url
+    }
+    #expect(urls.count == 2)
+    for url in urls {
+      let resolution = try resolve(url.absoluteString, defaults: defaults, now: now.addingTimeInterval(5))
+      #expect(resolution.targetDID == "did:plc:secondary")
+      #expect(resolution.opensComposer)
+    }
+  }
+
+  @Test("Under App Lock a widget configured for an account still composes as that account")
+  func lockedWidgetKeepsItsAccount() throws {
+    let (defaults, suiteName) = try makeIsolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let now = Date(timeIntervalSince1970: 1_760_000_000)
+    let handoff = ComposeWidgetHandoff.resolve(
+      configuredAccountID: "did:plc:secondary", accounts: [], activeAccountDID: nil,
+      isAppLockEnabled: true, defaults: defaults, now: now)
+    #expect(handoff.displayName == nil && handoff.handle == nil)
+    #expect(handoff.isSignedIn)
+
+    let url = try #require(handoff.url)
+    let resolution = try resolve(url.absoluteString, defaults: defaults, now: now)
+    #expect(resolution.targetDID == "did:plc:secondary")
   }
 }
