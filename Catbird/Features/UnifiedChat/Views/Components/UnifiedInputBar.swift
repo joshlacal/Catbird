@@ -15,11 +15,13 @@ struct UnifiedInputBar: View {
   var onCancelReply: (() -> Void)?
   var isEditing: Bool = false
   var editingPreviewText: String?
+  var editingErrorMessage: String?
   var onCancelEdit: (() -> Void)?
   var placeholder: String = String(localized: "Message", comment: "Placeholder text in the chat message input bar")
   var isDisabled: Bool = false
   var showsInputBackground: Bool = true
   var clearsDraftOnSend: Bool = true
+  var characterLimit: Int?
   var mentionSource: ChatMentionSource?
   var mentionSourceID: String?
 
@@ -31,8 +33,16 @@ struct UnifiedInputBar: View {
   @State private var isApplyingMentionSelection = false
   @State private var blurDismissTask: Task<Void, Never>?
 
+  private var characterBudget: ChatComposerCharacterBudget {
+    ChatComposerCharacterBudget(text: text, limit: characterLimit)
+  }
+
+  private var hasSendableContent: Bool {
+    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachedEmbed != nil
+  }
+
   private var canSend: Bool {
-    !isDisabled && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachedEmbed != nil)
+    !isDisabled && !characterBudget.isOverLimit && hasSendableContent
   }
 
   private var isMentionPopupOpen: Bool {
@@ -56,9 +66,10 @@ struct UnifiedInputBar: View {
       VStack(spacing: Space.sm) {
         if isEditing {
           UnifiedInputModeBanner(
-            systemImage: "pencil",
+            systemImage: editingErrorMessage == nil ? "pencil" : "exclamationmark.triangle.fill",
             title: String(localized: "Editing message", comment: "Banner title while editing a sent chat message"),
             previewText: editingPreviewText,
+            errorMessage: editingErrorMessage,
             cancelLabel: "Cancel editing",
             onCancel: { onCancelEdit?() }
           )
@@ -80,6 +91,14 @@ struct UnifiedInputBar: View {
 
         // Input row
         inputRow
+
+        if characterBudget.showsCounter, let limit = characterBudget.limit {
+          UnifiedInputBarCharacterCounter(
+            length: characterBudget.length,
+            limit: limit,
+            isOverLimit: characterBudget.isOverLimit
+          )
+        }
       }
       .padding(.horizontal, Space.lg)
       .padding(.vertical, Space.sm)
@@ -187,7 +206,7 @@ struct UnifiedInputBar: View {
         }
         .catbirdAnimation(MotionIntent.instant, value: canSend)
         .accessibilityHint("Sends the current message")
-      } else if let onMic = onMicTapped {
+      } else if let onMic = onMicTapped, !hasSendableContent {
         CatbirdIconButton(
           systemImage: "mic.fill",
           label: "Record voice message",
@@ -210,40 +229,6 @@ struct UnifiedInputBar: View {
         .accessibilityHint("Type a message or attach an item to send")
       }
     }
-  }
-
-  // MARK: - Attached Embed Preview
-
-  @ViewBuilder
-  private func attachedEmbedPreview(_ embed: UnifiedEmbed) -> some View {
-    HStack(spacing: Space.sm) {
-      VStack(alignment: .leading, spacing: Space.xs) {
-        Text(embedTitle(for: embed))
-          .appFont(AppTextRole.caption)
-          .fontWeight(.medium)
-          .lineLimit(1)
-
-        Text(embedSubtitle(for: embed))
-          .appFont(AppTextRole.caption2)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-      }
-
-      Spacer()
-
-      CatbirdIconButton(
-        systemImage: "xmark.circle.fill",
-        label: "Remove attached item",
-        size: .sm,
-        style: .quiet
-      ) {
-        self.onRemoveEmbed?()
-      }
-      .accessibilityHint("Removes the current attachment")
-    }
-    .padding(.horizontal, Space.md)
-    .padding(.vertical, Space.sm)
-    .catbirdCard(.embed)
   }
 
   // MARK: - Actions

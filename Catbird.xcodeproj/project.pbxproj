@@ -1453,6 +1453,8 @@
 					TestRequirements.swift,
 					MacOSFeedTests.swift,
 					MacOSNavigationAndCommandsTests.swift,
+					ProfileMuteStateTests.swift,
+					ScreenCoordinatorMenuDescriptorTests.swift,
 				);
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.0;
@@ -1483,6 +1485,8 @@
 					TestRequirements.swift,
 					MacOSFeedTests.swift,
 					MacOSNavigationAndCommandsTests.swift,
+					ProfileMuteStateTests.swift,
+					ScreenCoordinatorMenuDescriptorTests.swift,
 				);
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.0;

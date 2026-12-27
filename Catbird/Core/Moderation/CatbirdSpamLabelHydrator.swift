@@ -19,6 +19,7 @@ actor CatbirdSpamLabelHydrator {
   static let shared = CatbirdSpamLabelHydrator()
   static let endpoint = "blue.catbird.intel.getSpamLabels"
   static let maxBatchSize = 100
+  static let maxConcurrentBatches = 4
   static let defaultPositiveTTL: TimeInterval = 600
   static let defaultNegativeTTL: TimeInterval = 300
   static let maxCacheEntries = 4_000
@@ -29,11 +30,19 @@ actor CatbirdSpamLabelHydrator {
     let insertedAt: Date
   }
 
+  private struct InFlightBatch: Sendable {
+    let id: UUID
+    let task: Task<[String: [ComAtprotoLabelDefs.Label]], Never>
+  }
+
   private let positiveTTL: TimeInterval
   private let negativeTTL: TimeInterval
   private let nowProvider: @Sendable () -> Date
   private let logger = Logger(subsystem: "blue.catbird", category: "CatbirdSpamLabelHydrator")
   private var cache: [String: CacheEntry] = [:]
+  private var inFlight: [String: InFlightBatch] = [:]
+  private var activeBatchCount = 0
+  private var batchSlotWaiters: [CheckedContinuation<Void, Never>] = []
 
   init(
     positiveTTL: TimeInterval = defaultPositiveTTL,
@@ -80,6 +89,7 @@ actor CatbirdSpamLabelHydrator {
   /// Clears all cached entries (used in unit tests and account reset paths).
   func reset() {
     cache.removeAll()
+    inFlight.removeAll()
   }
 
   /// Batch-fetches Catbird spam labels via `blue.catbird.intel.getSpamLabels` through the
@@ -95,6 +105,7 @@ actor CatbirdSpamLabelHydrator {
   }
 
   /// Batch-fetches Catbird spam labels using an injectable batch fetcher (used by tests and live calls).
+  /// Coalesces concurrent requests per canonical DID and runs 100-DID batches in parallel with bounded concurrency.
   func getSpamLabels(
     dids: [String],
     fetcher: @escaping BatchFetcher
@@ -103,19 +114,130 @@ actor CatbirdSpamLabelHydrator {
     guard !normalizedDIDs.isEmpty else { return [:] }
 
     var (result, missing) = collectCacheHitsAndMisses(for: normalizedDIDs, now: nowProvider())
-    guard !missing.isEmpty else { return result }
+    guard !missing.isEmpty, !Task.isCancelled else { return result }
 
-    for batch in Self.chunk(missing, size: Self.maxBatchSize) {
-      if Task.isCancelled { break }
-      let fetched = await fetchAndCacheBatch(batch, fetcher: fetcher)
-      for (did, labels) in fetched {
-        result[did] = labels
+    let pendingBatches = registerOrJoinBatches(for: missing, fetcher: fetcher)
+    let fetchedByBatch = await awaitBatches(pendingBatches)
+    for (requestedDIDs, batchLabels) in fetchedByBatch {
+      for did in requestedDIDs {
+        if let labels = batchLabels[did], !labels.isEmpty {
+          result[did] = labels
+        }
       }
     }
 
     return result
   }
 
+  private func registerOrJoinBatches(
+    for missing: [String],
+    fetcher: @escaping BatchFetcher
+  ) -> [(task: Task<[String: [ComAtprotoLabelDefs.Label]], Never>, dids: [String])] {
+    var joinedOrder: [UUID] = []
+    var joinedByID: [UUID: (task: Task<[String: [ComAtprotoLabelDefs.Label]], Never>, dids: [String])] = [:]
+    var unclaimed: [String] = []
+    unclaimed.reserveCapacity(missing.count)
+
+    for did in missing {
+      if let existing = inFlight[did] {
+        if var entry = joinedByID[existing.id] {
+          entry.dids.append(did)
+          joinedByID[existing.id] = entry
+        } else {
+          joinedOrder.append(existing.id)
+          joinedByID[existing.id] = (task: existing.task, dids: [did])
+        }
+      } else {
+        unclaimed.append(did)
+      }
+    }
+
+    var pending: [(task: Task<[String: [ComAtprotoLabelDefs.Label]], Never>, dids: [String])] =
+      joinedOrder.compactMap { joinedByID[$0] }
+
+    for batch in Self.chunk(unclaimed, size: Self.maxBatchSize) {
+      let batchID = UUID()
+      let task = Task<[String: [ComAtprotoLabelDefs.Label]], Never> {
+        await self.runBatch(batch, batchID: batchID, fetcher: fetcher)
+      }
+      let entry = InFlightBatch(id: batchID, task: task)
+      for did in batch {
+        inFlight[did] = entry
+      }
+      pending.append((task: task, dids: batch))
+    }
+
+    return pending
+  }
+
+  private nonisolated func awaitBatches(
+    _ pending: [(task: Task<[String: [ComAtprotoLabelDefs.Label]], Never>, dids: [String])]
+  ) async -> [(dids: [String], labels: [String: [ComAtprotoLabelDefs.Label]])] {
+    if pending.count == 1, let only = pending.first {
+      let labels = await only.task.value
+      return [(dids: only.dids, labels: labels)]
+    }
+    return await withTaskGroup(
+      of: (dids: [String], labels: [String: [ComAtprotoLabelDefs.Label]]).self
+    ) { group in
+      for entry in pending {
+        let task = entry.task
+        let dids = entry.dids
+        group.addTask {
+          let labels = await task.value
+          return (dids: dids, labels: labels)
+        }
+      }
+      var collected: [(dids: [String], labels: [String: [ComAtprotoLabelDefs.Label]])] = []
+      collected.reserveCapacity(pending.count)
+      for await item in group {
+        collected.append(item)
+      }
+      return collected
+    }
+  }
+
+  private func runBatch(
+    _ batch: [String],
+    batchID: UUID,
+    fetcher: @escaping BatchFetcher
+  ) async -> [String: [ComAtprotoLabelDefs.Label]] {
+    await acquireBatchSlot()
+    let fetched = await fetchAndCacheBatch(batch, fetcher: fetcher)
+    releaseBatchSlot()
+    clearInFlight(for: batch, batchID: batchID)
+    return fetched
+  }
+
+  private func acquireBatchSlot() async {
+    if activeBatchCount < Self.maxConcurrentBatches {
+      activeBatchCount += 1
+      return
+    }
+    await withCheckedContinuation { continuation in
+      batchSlotWaiters.append(continuation)
+    }
+  }
+
+  private func releaseBatchSlot() {
+    if !batchSlotWaiters.isEmpty {
+      let next = batchSlotWaiters.removeFirst()
+      next.resume()
+    } else {
+      activeBatchCount = max(0, activeBatchCount - 1)
+    }
+  }
+
+  private func clearInFlight(for batch: [String], batchID: UUID) {
+    for did in batch where inFlight[did]?.id == batchID {
+      inFlight.removeValue(forKey: did)
+    }
+  }
+}
+
+// MARK: - Cache Storage & Live XRPC Transport
+
+extension CatbirdSpamLabelHydrator {
   private func collectCacheHitsAndMisses(
     for dids: [String],
     now: Date

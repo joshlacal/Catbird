@@ -233,7 +233,7 @@ extension PlatformImage {
 
 // MARK: - Draft State Management
 
-struct PostComposerDraft: Codable, Hashable {
+struct PostComposerDraft: Codable, Hashable, Sendable {
   let postText: String
   let mediaItems: [CodableMediaItem]
   let videoItem: CodableMediaItem?
@@ -287,7 +287,7 @@ struct DraftImageFile {
   }
 }
 
-struct CodableMediaItem: Codable, Hashable {
+struct CodableMediaItem: Codable, Hashable, Sendable {
   // Optional for compatibility with drafts saved before attachment IDs were persisted.
   var attachmentID: UUID? = nil
   let altText: String
@@ -451,7 +451,7 @@ extension CodableMediaItem {
   }
 }
 
-struct CodableThreadEntry: Codable, Hashable {
+struct CodableThreadEntry: Codable, Hashable, Sendable {
   let text: String
   let mediaItems: [CodableMediaItem]
   let videoItem: CodableMediaItem?

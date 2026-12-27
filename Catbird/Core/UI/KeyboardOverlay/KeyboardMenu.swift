@@ -186,15 +186,11 @@ struct KeyboardMenuPanel: View {
 /// Fades rows out at the panel's edges where the list scrolls.
 private struct KeyboardMenuScrollEdges: ViewModifier {
   func body(content: Content) -> some View {
-    #if compiler(>=6.2)
     if #available(iOS 26.0, macOS 26.0, *) {
       content.scrollEdgeEffectStyle(.soft, for: .all)
     } else {
       content
     }
-    #else
-    content
-    #endif
   }
 }
 

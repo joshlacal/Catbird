@@ -3,9 +3,10 @@
   import UIKit
 
   extension CatbirdDestinationViewControllerFactory {
-    /// Returns a direct UIKit `UIViewController` for `route` when handled by Phase 6
-    /// unwrapped collection screens (`ProfileViewController` and the 8 secondary screens),
-    /// or `nil` to fall back to other factory branches / `CatbirdHostingController`.
+    /// Returns a direct UIKit `UIViewController` for `route` when handled by unwrapped
+    /// collection screens (`ProfileViewController`, `ProfileSectionViewController`,
+    /// `ListDetailViewController`, and `StarterPackViewController`), or `nil` to fall back
+    /// to other factory branches / `CatbirdHostingController`.
     func makePostListScreenContentController(
       for route: CatbirdRoute,
       pathBinding: Binding<CatbirdNavigationPath>,
@@ -37,65 +38,6 @@
         return ProfileViewController(
           did: did,
           isProfileTabRoot: false,
-          appState: dependencies.appState,
-          appStateManager: dependencies.appStateManager,
-          sceneContext: dependencies.sceneContext,
-          shellEnvironment: dependencies.shellEnvironment,
-          pathBinding: pathBinding
-        )
-      case .bookmarks:
-        return BookmarksViewController(
-          appState: dependencies.appState,
-          appStateManager: dependencies.appStateManager,
-          sceneContext: dependencies.sceneContext,
-          shellEnvironment: dependencies.shellEnvironment,
-          pathBinding: pathBinding
-        )
-      case .hashtag(let tag):
-        return HashtagViewController(
-          tag: tag,
-          appState: dependencies.appState,
-          appStateManager: dependencies.appStateManager,
-          sceneContext: dependencies.sceneContext,
-          shellEnvironment: dependencies.shellEnvironment,
-          pathBinding: pathBinding
-        )
-      case .topic(let topic):
-        return TopicFeedViewController(
-          topic: topic,
-          appState: dependencies.appState,
-          appStateManager: dependencies.appStateManager,
-          sceneContext: dependencies.sceneContext,
-          shellEnvironment: dependencies.shellEnvironment,
-          pathBinding: pathBinding
-        )
-      default:
-        return self.makeSecondaryPostListController(
-          for: destination,
-          pathBinding: pathBinding,
-          dependencies: dependencies
-        )
-      }
-    }
-
-    private func makeSecondaryPostListController(
-      for destination: NavigationDestination,
-      pathBinding: Binding<CatbirdNavigationPath>,
-      dependencies: DestinationDependencies
-    ) -> UIViewController? {
-      switch destination {
-      case .postQuotes(let postURI):
-        return QuotesViewController(
-          postURI: postURI,
-          appState: dependencies.appState,
-          appStateManager: dependencies.appStateManager,
-          sceneContext: dependencies.sceneContext,
-          shellEnvironment: dependencies.shellEnvironment,
-          pathBinding: pathBinding
-        )
-      case .notificationActivity(let postURIs):
-        return NotificationsActivityListViewController(
-          postURIs: postURIs,
           appState: dependencies.appState,
           appStateManager: dependencies.appStateManager,
           sceneContext: dependencies.sceneContext,

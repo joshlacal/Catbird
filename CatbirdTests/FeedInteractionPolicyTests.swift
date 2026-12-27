@@ -13,7 +13,7 @@ import Testing
 struct FeedInteractionPolicyTests {
   private static let discoverURI = "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot"
   private static let videoURI = "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/thevids"
-  private static let thirdPartyURI = "at://did:plc:creator123/app.bsky.feed.generator/cats"
+  fileprivate static let thirdPartyURI = "at://did:plc:creator123/app.bsky.feed.generator/cats"
 
   private func feed(_ uri: String) throws -> FetchType {
     .feed(try ATProtocolURI(uriString: uri))
@@ -72,7 +72,7 @@ struct FeedInteractionPolicyTests {
     }
   }
 
-  private func makeGeneratorView(
+  fileprivate func makeGeneratorView(
     uri: String = thirdPartyURI,
     displayName: String = "Cats",
     description: String? = "Feline posts",
@@ -225,6 +225,249 @@ struct FeedInteractionPolicyTests {
   }
 }
 
+@Suite("FeedGeneratorInfoCache single-flight")
+@MainActor
+struct FeedGeneratorInfoCacheSingleFlightTests {
+  private static let thirdPartyURI = FeedInteractionPolicyTests.thirdPartyURI
+
+  private func makeGeneratorView(
+    uri: String = thirdPartyURI,
+    displayName: String = "Cats",
+    description: String? = "Feline posts",
+    likeCount: Int? = 42,
+    likeURI: ATProtocolURI? = nil,
+    acceptsInteractions: Bool? = true,
+    indexedAt: Date = Date(timeIntervalSinceReferenceDate: 1_000_000)
+  ) -> AppBskyFeedDefs.GeneratorView {
+    FeedInteractionPolicyTests().makeGeneratorView(
+      uri: uri,
+      displayName: displayName,
+      description: description,
+      likeCount: likeCount,
+      likeURI: likeURI,
+      acceptsInteractions: acceptsInteractions,
+      indexedAt: indexedAt
+    )
+  }
+
+  @MainActor
+  private final class SingleFlightGate {
+    var continuation: CheckedContinuation<AppBskyFeedDefs.GeneratorView, Error>?
+    var loaderCalls = 0
+    var loaderSawCancellation = false
+
+    func waitForRelease() async throws -> AppBskyFeedDefs.GeneratorView {
+      loaderCalls += 1
+      let view = try await withCheckedThrowingContinuation { continuation in
+        MainActor.assumeIsolated {
+          self.continuation = continuation
+        }
+      }
+      loaderSawCancellation = Task.isCancelled
+      return view
+    }
+
+    func resume(returning view: AppBskyFeedDefs.GeneratorView) {
+      let pending = continuation
+      continuation = nil
+      pending?.resume(returning: view)
+    }
+  }
+
+  @Test("Concurrent cold-cache requests for one feed URI execute one loader and return the same view")
+  @MainActor
+  func singleFlightCoalescesConcurrentColdRequests() async throws {
+    let cache = FeedGeneratorInfoCache()
+    let expected = makeGeneratorView(displayName: "Cats", description: "Feline posts", likeCount: 42)
+    let gate = SingleFlightGate()
+
+    let task1 = Task { @MainActor in
+      try await cache.generator(for: Self.thirdPartyURI) {
+        try await gate.waitForRelease()
+      }
+    }
+    let task2 = Task { @MainActor in
+      try await cache.generator(for: Self.thirdPartyURI) {
+        gate.loaderCalls += 1
+        return expected
+      }
+    }
+    let task3 = Task { @MainActor in
+      try await cache.generator(for: Self.thirdPartyURI) {
+        gate.loaderCalls += 1
+        return expected
+      }
+    }
+
+    while gate.continuation == nil {
+      await Task.yield()
+    }
+    for _ in 0..<5 {
+      await Task.yield()
+    }
+    gate.resume(returning: expected)
+
+    let (view1, view2, view3) = try await (task1.value, task2.value, task3.value)
+    #expect(gate.loaderCalls == 1)
+    #expect(view1.uri == expected.uri)
+    #expect(view1.displayName == expected.displayName)
+    #expect(view2.uri == expected.uri)
+    #expect(view2.displayName == expected.displayName)
+    #expect(view3.uri == expected.uri)
+    #expect(view3.displayName == expected.displayName)
+    #expect(cache.generator(for: Self.thirdPartyURI)?.displayName == expected.displayName)
+  }
+
+  @Test("Warm-cache requests skip the loader while forceRefresh bypasses the cache")
+  @MainActor
+  func warmCacheSkipsLoaderAndForceRefreshBypassesCache() async throws {
+    var now = Date(timeIntervalSinceReferenceDate: 1_000_000)
+    let cache = FeedGeneratorInfoCache(now: { now })
+    var loaderCalls = 0
+    let initial = makeGeneratorView(displayName: "Cats", likeCount: 10, indexedAt: now)
+    let refreshed = makeGeneratorView(displayName: "Updated Cats", likeCount: 25, indexedAt: now)
+
+    let first = try await cache.generator(for: Self.thirdPartyURI) {
+      loaderCalls += 1
+      return initial
+    }
+    #expect(loaderCalls == 1)
+    #expect(first.displayName == "Cats")
+
+    let warm = try await cache.generator(for: Self.thirdPartyURI) {
+      loaderCalls += 1
+      return refreshed
+    }
+    #expect(loaderCalls == 1)
+    #expect(warm.displayName == "Cats")
+
+    let forced = try await cache.generator(for: Self.thirdPartyURI, forceRefresh: true) {
+      loaderCalls += 1
+      return refreshed
+    }
+    #expect(loaderCalls == 2)
+    #expect(forced.displayName == "Updated Cats")
+    #expect(cache.generator(for: Self.thirdPartyURI)?.displayName == "Updated Cats")
+
+    now = now.addingTimeInterval(FeedGeneratorInfoCache.timeToLive + 1)
+    let afterExpiry = try await cache.generator(for: Self.thirdPartyURI) {
+      loaderCalls += 1
+      return initial
+    }
+    #expect(loaderCalls == 3)
+    #expect(afterExpiry.displayName == "Cats")
+  }
+
+  @Test("Failed fetch clears its in-flight entry so the next call retries cleanly")
+  @MainActor
+  func failedFetchClearsInFlightAndAllowsCleanRetry() async throws {
+    struct StubError: Error, Equatable {}
+
+    let cache = FeedGeneratorInfoCache()
+    var loaderCalls = 0
+    let expected = makeGeneratorView(displayName: "Recovered Cats")
+
+    await #expect(throws: StubError.self) {
+      _ = try await cache.generator(for: Self.thirdPartyURI) {
+        loaderCalls += 1
+        throw StubError()
+      }
+    }
+    #expect(loaderCalls == 1)
+    #expect(cache.generator(for: Self.thirdPartyURI) == nil)
+
+    let retried = try await cache.generator(for: Self.thirdPartyURI) {
+      loaderCalls += 1
+      return expected
+    }
+    #expect(loaderCalls == 2)
+    #expect(retried.displayName == "Recovered Cats")
+    #expect(cache.generator(for: Self.thirdPartyURI)?.displayName == "Recovered Cats")
+  }
+
+  @Test("Cancelling one caller does not abort another concurrent caller")
+  @MainActor
+  func cancellingOneCallerDoesNotAbortConcurrentCaller() async throws {
+    let cache = FeedGeneratorInfoCache()
+    let expected = makeGeneratorView(displayName: "Shared Cats")
+    let gate = SingleFlightGate()
+
+    let task1 = Task { @MainActor in
+      try await cache.generator(for: Self.thirdPartyURI) {
+        try await gate.waitForRelease()
+      }
+    }
+    let task2 = Task { @MainActor in
+      try await cache.generator(for: Self.thirdPartyURI) {
+        gate.loaderCalls += 1
+        return expected
+      }
+    }
+
+    while gate.continuation == nil {
+      await Task.yield()
+    }
+    for _ in 0..<5 {
+      await Task.yield()
+    }
+
+    task1.cancel()
+    let firstResult = await task1.result
+    if case .failure(let error) = firstResult {
+      #expect(error is CancellationError)
+    } else {
+      Issue.record("Expected cancelled first caller to throw CancellationError")
+    }
+
+    gate.resume(returning: expected)
+    let secondView = try await task2.value
+    #expect(gate.loaderCalls == 1)
+    #expect(!gate.loaderSawCancellation)
+    #expect(secondView.displayName == "Shared Cats")
+    #expect(cache.generator(for: Self.thirdPartyURI)?.displayName == "Shared Cats")
+  }
+
+  @Test("Cancelling the final caller cancels the in-flight fetch and clears state for retries")
+  @MainActor
+  func cancellingSoleCallerClearsInFlightForRetry() async throws {
+    let cache = FeedGeneratorInfoCache()
+    let expected = makeGeneratorView(displayName: "Fresh Cats")
+    let gate = SingleFlightGate()
+
+    let task1 = Task { @MainActor in
+      try await cache.generator(for: Self.thirdPartyURI) {
+        try await gate.waitForRelease()
+      }
+    }
+
+    while gate.continuation == nil {
+      await Task.yield()
+    }
+
+    task1.cancel()
+    let firstResult = await task1.result
+    if case .failure(let error) = firstResult {
+      #expect(error is CancellationError)
+    } else {
+      Issue.record("Expected cancelled sole caller to throw CancellationError")
+    }
+
+    gate.resume(returning: makeGeneratorView(displayName: "Stale Cats"))
+    for _ in 0..<5 {
+      await Task.yield()
+    }
+    #expect(cache.generator(for: Self.thirdPartyURI) == nil)
+
+    let retried = try await cache.generator(for: Self.thirdPartyURI) {
+      gate.loaderCalls += 1
+      return expected
+    }
+    #expect(gate.loaderCalls == 2)
+    #expect(retried.displayName == "Fresh Cats")
+    #expect(cache.generator(for: Self.thirdPartyURI)?.displayName == "Fresh Cats")
+  }
+}
+
 @Suite("Custom feed metadata loading", .serialized)
 @MainActor
 struct CustomFeedMetadataLoadingTests {
@@ -321,6 +564,45 @@ struct CustomFeedMetadataLoadingTests {
     #expect(appState.feedGeneratorInfoCache.info(for: Self.feedAURI) == nil)
   }
 
+  @Test("Concurrent FeedModel and HomeFeedContextModel loads share one getFeedGenerator request")
+  func concurrentFeedModelAndHomeContextShareSingleGeneratorRequest() async throws {
+    let server = CustomFeedMetadataStubProtocol.makeServer()
+    defer {
+      server.releaseHeldGeneratorRequests()
+      CustomFeedMetadataStubProtocol.release(server)
+    }
+    server.configureGenerator(uri: Self.feedAURI, status: 200, acceptsInteractions: true, isHeld: true)
+
+    let (appState, model) = try await makeModel(server: server, did: "did:plc:customfeedsharedfetch")
+    defer { appState.cleanup() }
+
+    let uriA = try ATProtocolURI(uriString: Self.feedAURI)
+    let homeContext = HomeFeedContextModel()
+
+    let homeTask = Task { @MainActor in
+      await homeContext.loadMetadata(for: .feed(uriA), appState: appState)
+    }
+    await model.loadFeed(fetch: .feed(uriA), forceRefresh: true)
+
+    try await Self.waitUntil("getFeedGenerator to reach the stub server") {
+      server.heldGeneratorRequestCount == 1
+    }
+    server.releaseHeldGeneratorRequests()
+
+    await homeTask.value
+    try await Self.waitUntil("generatorInteractionInfo to resolve") {
+      model.generatorInteractionInfo?.feedURI == Self.feedAURI
+    }
+
+    #expect(server.generatorRequestCount(for: Self.feedAURI) == 1)
+    #expect(homeContext.generator?.uri == uriA)
+    #expect(model.generatorInteractionInfo?.acceptsInteractions == true)
+
+    // Repeat warm-cache load issues zero additional getFeedGenerator requests.
+    await homeContext.loadMetadata(for: .feed(uriA), appState: appState)
+    #expect(server.generatorRequestCount(for: Self.feedAURI) == 1)
+  }
+
   // MARK: - Helpers
 
   private func makeModel(
@@ -378,6 +660,7 @@ private final class CustomFeedMetadataStubServer: @unchecked Sendable {
   let port: Int
   private let lock = NSLock()
   private var generatorConfigs: [String: GeneratorConfig] = [:]
+  private var generatorRequestCounts: [String: Int] = [:]
   private var heldReplies: [@Sendable () -> Void] = []
   private var heldGeneratorRequests = 0
 
@@ -385,6 +668,7 @@ private final class CustomFeedMetadataStubServer: @unchecked Sendable {
 
   var baseURL: URL { URL(string: "https://127.0.0.1:\(port)")! }
   var heldGeneratorRequestCount: Int { lock.withLock { heldGeneratorRequests } }
+  func generatorRequestCount(for uri: String) -> Int { lock.withLock { generatorRequestCounts[uri, default: 0] } }
 
   func configureGenerator(uri: String, status: Int, acceptsInteractions: Bool, isHeld: Bool) {
     lock.withLock {
@@ -407,7 +691,8 @@ private final class CustomFeedMetadataStubServer: @unchecked Sendable {
       let feedURI = URLComponents(url: url, resolvingAgainstBaseURL: false)?
         .queryItems?.first(where: { $0.name == "feed" })?.value ?? ""
       let config = lock.withLock {
-        generatorConfigs[feedURI] ?? GeneratorConfig(status: 200, acceptsInteractions: true, isHeld: false)
+        generatorRequestCounts[feedURI, default: 0] += 1
+        return generatorConfigs[feedURI] ?? GeneratorConfig(status: 200, acceptsInteractions: true, isHeld: false)
       }
       guard config.status == 200 else {
         return Reply(

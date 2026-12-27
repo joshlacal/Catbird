@@ -50,9 +50,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: Packages/CatbirdMacros/.build
-          key: catbird-macros-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Packages/CatbirdMacros/Package.swift', 'Packages/CatbirdMacros/Package.resolved', 'Packages/CatbirdMacros/Sources/**') }}
+          key: catbird-macros-${{ runner.os }}-${{ runner.arch }}-xcode27.1-${{ hashFiles('Packages/CatbirdMacros/Package.swift', 'Packages/CatbirdMacros/Package.resolved', 'Packages/CatbirdMacros/Sources/**') }}
           restore-keys: |
-            catbird-macros-${{ runner.os }}-${{ runner.arch }}-
+            catbird-macros-${{ runner.os }}-${{ runner.arch }}-xcode27.1-
 
       - name: Run CatbirdMacros tests
         # --disable-automatic-resolution fails instead of silently re-resolving
@@ -71,9 +71,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: Packages/CatbirdShared/.build
-          key: catbird-shared-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Packages/CatbirdShared/Package.swift', 'Packages/CatbirdShared/Sources/**') }}
+          key: catbird-shared-${{ runner.os }}-${{ runner.arch }}-xcode27.1-${{ hashFiles('Packages/CatbirdShared/Package.swift', 'Packages/CatbirdShared/Sources/**') }}
           restore-keys: |
-            catbird-shared-${{ runner.os }}-${{ runner.arch }}-
+            catbird-shared-${{ runner.os }}-${{ runner.arch }}-xcode27.1-
 
       - name: Run CatbirdShared tests
         working-directory: Packages/CatbirdShared

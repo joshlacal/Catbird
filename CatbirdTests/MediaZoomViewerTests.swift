@@ -1,57 +1,9 @@
 #if os(iOS)
   import AVFoundation
   import Foundation
-  import Petrel
   import Testing
   import UIKit
   @testable import Catbird
-
-  @MainActor
-  private enum MediaZoomTestFactory {
-    static func makeImage(size: CGSize) -> UIImage {
-      let format = UIGraphicsImageRendererFormat()
-      format.scale = 1
-      let renderer = UIGraphicsImageRenderer(size: size, format: format)
-      return renderer.image { ctx in
-        UIColor.systemTeal.setFill()
-        ctx.fill(CGRect(origin: .zero, size: size))
-      }
-    }
-
-    static func makeWindowHost() throws -> (UIWindow, UIViewController) {
-      let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-      let window = UIWindow(windowScene: scene)
-      let controller = UIViewController()
-      controller.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
-      window.rootViewController = controller
-      window.isHidden = false
-      window.layoutIfNeeded()
-      return (window, controller)
-    }
-
-    static func makeMultiItems() throws -> [MediaViewerItem] {
-      [
-        MediaViewerItem(
-          id: "post-multi#0",
-          fullURL: try #require(URL(string: "https://cdn.bsky.app/img/m0.jpg")),
-          aspectRatio: CGSize(width: 1200, height: 900),
-          altText: "First photo description"
-        ),
-        MediaViewerItem(
-          id: "post-multi#1",
-          fullURL: try #require(URL(string: "https://cdn.bsky.app/img/m1.jpg")),
-          aspectRatio: CGSize(width: 1200, height: 900),
-          altText: nil
-        ),
-        MediaViewerItem(
-          id: "post-multi#2",
-          fullURL: try #require(URL(string: "https://cdn.bsky.app/img/m2.jpg")),
-          aspectRatio: CGSize(width: 1200, height: 900),
-          altText: "Third photo description"
-        )
-      ]
-    }
-  }
 
   @MainActor
   @Suite("MediaZoomViewer layout & gestures", .serialized)
@@ -196,170 +148,149 @@
   }
 
   @MainActor
-  @Suite("MediaZoomCoordinator presentation & safety", .serialized)
-  struct MediaZoomCoordinatorTests {
-    @Test("Coordinator presents multi-image pager, tracks dynamic return ID and ALT pill")
-    func coordinatorPresentationAndDynamicReturn() async throws {
-      let (window, controller) = try MediaZoomTestFactory.makeWindowHost()
-      defer {
-        window.isHidden = true
-        window.rootViewController = nil
-      }
+  @Suite("MediaZoomViewer recovery, share & alt-text", .serialized)
+  struct MediaZoomRecoveryAndAltTextTests {
+    @Test("Failed load without placeholder clears loadTask, shows Retry UI, and recovers on retry")
+    func failedLoadWithoutPlaceholderRecoversOnRetry() async throws {
+      let fullImage = MediaZoomTestFactory.makeImage(size: CGSize(width: 1600, height: 900))
+      let url = try #require(URL(string: "https://cdn.bsky.app/img/retry-empty.jpg"))
+      let item = MediaViewerItem(id: "retry#0", fullURL: url, aspectRatio: CGSize(width: 1600, height: 900))
 
-      let image = MediaZoomTestFactory.makeImage(size: CGSize(width: 1200, height: 900))
+      var attempts = 0
+      let loader = MediaImageLoader(
+        cachedImage: { _ in nil },
+        loadImage: { _ in
+          attempts += 1
+          if attempts == 1 { throw MediaZoomTestFactory.StubLoadError() }
+          return fullImage
+        }
+      )
+
+      let page = ZoomableMediaPageViewController(index: 0, item: item, imageLoader: loader, spinnerColor: .white)
+      let viewport = CGRect(x: 0, y: 0, width: 393, height: 852)
+      page.loadViewIfNeeded()
+      page.view.frame = viewport
+      page.view.layoutIfNeeded()
+
+      await MediaZoomTestFactory.waitUntil { page.loadState == .failed && !page.isLoadTaskActive }
+      #expect(attempts == 1)
+      #expect(!page.spinner.isAnimating)
+      #expect(!page.errorContainerView.isHidden)
+      #expect(page.compactRetryButton.isHidden)
+      #expect(page.retryButton.isEnabled)
+
+      page.retryButton.sendActions(for: .touchUpInside)
+      await MediaZoomTestFactory.waitUntil { page.loadState == .loaded && !page.isLoadTaskActive }
+      #expect(attempts == 2)
+      #expect(page.loadedImage === fullImage)
+      #expect(page.errorContainerView.isHidden)
+      #expect(page.scrollViewForTesting.contentInsetAdjustmentBehavior == .never)
+      let expected = AVMakeRect(aspectRatio: CGSize(width: 1600, height: 900), insideRect: viewport)
+      #expect(abs(page.imageViewForTesting.frame.width - expected.width) < 0.05)
+    }
+
+    @Test("Failed load with placeholder shows compact Retry pill and recovers via preloadImageIfNeeded")
+    func failedLoadWithPlaceholderRecoversViaPreload() async throws {
+      let placeholder = MediaZoomTestFactory.makeImage(size: CGSize(width: 400, height: 300))
+      let fullImage = MediaZoomTestFactory.makeImage(size: CGSize(width: 1200, height: 900))
+      let url = try #require(URL(string: "https://cdn.bsky.app/img/retry-placeholder.jpg"))
+      let item = MediaViewerItem(id: "retry#1", fullURL: url, aspectRatio: CGSize(width: 1200, height: 900))
+
+      var attempts = 0
+      let loader = MediaImageLoader(
+        cachedImage: { _ in nil },
+        loadImage: { _ in
+          attempts += 1
+          if attempts == 1 { throw MediaZoomTestFactory.StubLoadError() }
+          return fullImage
+        }
+      )
+
+      let page = ZoomableMediaPageViewController(
+        index: 0, item: item, placeholderImage: placeholder, imageLoader: loader, spinnerColor: .white
+      )
+      page.loadViewIfNeeded()
+      page.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+      page.view.layoutIfNeeded()
+
+      await MediaZoomTestFactory.waitUntil { page.loadState == .failed && !page.isLoadTaskActive }
+      #expect(page.imageViewForTesting.image === placeholder)
+      #expect(page.errorContainerView.isHidden)
+      #expect(!page.compactRetryButton.isHidden)
+
+      page.preloadImageIfNeeded()
+      await MediaZoomTestFactory.waitUntil { page.loadState == .loaded && !page.isLoadTaskActive }
+      #expect(attempts == 2)
+      #expect(page.loadedImage === fullImage)
+      #expect(page.compactRetryButton.isHidden)
+    }
+
+    @Test("Share payload prefers loaded image, falls back to placeholder/cache, then fullURL")
+    func sharePayloadResolutionFallbackOrder() throws {
+      let placeholder = MediaZoomTestFactory.makeImage(size: CGSize(width: 300, height: 200))
+      let fullImage = MediaZoomTestFactory.makeImage(size: CGSize(width: 1200, height: 800))
+      let urlA = try #require(URL(string: "https://cdn.bsky.app/img/share-a.jpg"))
+      let urlB = try #require(URL(string: "https://cdn.bsky.app/img/share-b.jpg"))
+      let itemA = MediaViewerItem(id: "share#0", fullURL: urlA, aspectRatio: placeholder.size)
+      let itemB = MediaViewerItem(id: "share#1", fullURL: urlB, aspectRatio: placeholder.size)
+
+      let pendingLoader = MediaImageLoader(
+        cachedImage: { _ in nil },
+        loadImage: { _ in
+          try await Task.sleep(for: .seconds(60))
+          throw CancellationError()
+        }
+      )
+      let viewerWithPlaceholder = MediaPagerViewController(
+        items: [itemA, itemB],
+        initialIndex: 0,
+        imageLoader: pendingLoader,
+        placeholderImages: [itemA.id: placeholder],
+        fontManager: .environmentDefault,
+        theme: MediaZoomCoordinator.defaultDarkViewerTheme(),
+        onDidDismiss: nil
+      )
+      viewerWithPlaceholder.loadViewIfNeeded()
+
+      let page0 = try #require(viewerWithPlaceholder.currentPageForTesting)
+      #expect(page0.loadedImage == nil)
+      #expect(page0.shareableImage === placeholder)
+      #expect((viewerWithPlaceholder.shareActivityItems(for: 0).first as? UIImage) === placeholder)
+      #expect((viewerWithPlaceholder.shareActivityItems(for: 1).first as? URL) == urlB)
+
+      let cachedLoader = MediaImageLoader(cachedImage: { _ in fullImage }, loadImage: { _ in fullImage })
+      let cachedViewer = MediaPagerViewController(items: [itemA], initialIndex: 0, imageLoader: cachedLoader)
+      cachedViewer.loadViewIfNeeded()
+      #expect((cachedViewer.shareActivityItems(for: 0).first as? UIImage) === fullImage)
+    }
+
+    @Test("Alt-text preview supports popover vs sheet mode, fills tall iPhone sheet, and copies to pasteboard")
+    func altTextSheetSizingAndCopy() throws {
+      let longAlt = Array(repeating: "Detailed twilight alleyway description.", count: 25).joined(separator: " ")
+      #expect(AltTextPreviewView(altText: longAlt).presentationMode == .popover)
+      #expect(AltTextPreviewView(altText: longAlt, presentationMode: .sheet).presentationMode == .sheet)
+
+      let url = try #require(URL(string: "https://cdn.bsky.app/img/alt-sheet.jpg"))
+      let item = MediaViewerItem(id: "alt#0", fullURL: url, altText: longAlt)
+      let image = MediaZoomTestFactory.makeImage(size: CGSize(width: 800, height: 600))
       let loader = MediaImageLoader(cachedImage: { _ in image }, loadImage: { _ in image })
-      let coordinator = MediaZoomCoordinator(imageLoader: loader)
-      let items = try MediaZoomTestFactory.makeMultiItems()
+      let viewer = MediaPagerViewController(items: [item], initialIndex: 0, imageLoader: loader)
+      viewer.loadViewIfNeeded()
 
-      for (index, item) in items.enumerated() {
-        let cell = UIView(frame: CGRect(x: 16, y: 120 + CGFloat(index) * 130, width: 170, height: 120))
-        controller.view.addSubview(cell)
-        coordinator.registerSourceView(cell, for: item.id)
+      let sheetController = viewer.makeAltTextSheetController(for: longAlt)
+      if viewer.traitCollection.userInterfaceIdiom == .phone {
+        #expect(sheetController.modalPresentationStyle == .pageSheet)
+        let detents = try #require(sheetController.sheetPresentationController?.detents)
+        #expect(detents.count == 2)
+        sheetController.view.frame = CGRect(x: 0, y: 0, width: 393, height: 700)
+        sheetController.view.layoutIfNeeded()
+        #expect(sheetController.view.bounds.height > 320)
       }
 
-      var didDismiss = false
-      let viewer = try #require(
-        coordinator.presentViewer(
-          items: items, initialIndex: 0, from: controller, reduceMotion: false, animated: false,
-          onDidDismiss: { didDismiss = true }
-        )
-      )
-      #expect(viewer.modalPresentationStyle == .fullScreen)
-      #expect(viewer.preferredTransition != nil)
-      #expect(viewer.currentMediaID == "post-multi#0")
-      #expect(!viewer.counterHiddenForTesting)
-      #expect(viewer.counterTextForTesting == "1 of 3")
-      #expect(!viewer.altTextPillHiddenForTesting)
-
-      viewer.setCurrentIndexForTesting(1)
-      #expect(viewer.currentMediaID == "post-multi#1")
-      #expect(viewer.counterTextForTesting == "2 of 3")
-      #expect(viewer.altTextPillHiddenForTesting)
-
-      viewer.setCurrentIndexForTesting(2)
-      #expect(viewer.currentMediaID == "post-multi#2")
-      #expect(viewer.counterTextForTesting == "3 of 3")
-      #expect(!viewer.altTextPillHiddenForTesting)
-
-      await withCheckedContinuation { continuation in
-        viewer.dismiss(animated: false) { continuation.resume() }
-      }
-      try await Task.sleep(for: .milliseconds(50))
-      #expect(didDismiss)
-      #expect(coordinator.activeViewerController == nil)
-    }
-
-    @Test("Coordinator respects Reduce Motion by omitting zoom transition and using crossDissolve")
-    func coordinatorReduceMotionFallback() async throws {
-      let (window, controller) = try MediaZoomTestFactory.makeWindowHost()
-      defer {
-        window.isHidden = true
-        window.rootViewController = nil
-      }
-
-      let image = MediaZoomTestFactory.makeImage(size: CGSize(width: 1200, height: 900))
-      let coordinator = MediaZoomCoordinator(
-        imageLoader: MediaImageLoader(cachedImage: { _ in image }, loadImage: { _ in image })
-      )
-      let items = try MediaZoomTestFactory.makeMultiItems()
-      let cell = UIView(frame: CGRect(x: 16, y: 120, width: 170, height: 120))
-      controller.view.addSubview(cell)
-      coordinator.registerSourceView(cell, for: items[1].id)
-
-      let viewer = try #require(
-        coordinator.presentViewer(
-          items: items, initialIndex: 1, from: controller, reduceMotion: true, animated: false
-        )
-      )
-      #expect(viewer.preferredTransition == nil)
-      #expect(viewer.modalTransitionStyle == .crossDissolve)
-
-      await withCheckedContinuation { continuation in
-        viewer.dismiss(animated: false) { continuation.resume() }
-      }
-    }
-
-    @Test("Source view validation rejects detached, hidden, or offscreen recycled cells")
-    func recycleSafetyValidation() throws {
-      let (window, controller) = try MediaZoomTestFactory.makeWindowHost()
-      defer {
-        window.isHidden = true
-        window.rootViewController = nil
-      }
-
-      let visible = UIView(frame: CGRect(x: 16, y: 100, width: 200, height: 150))
-      controller.view.addSubview(visible)
-      #expect(MediaZoomCoordinator.validatedVisibleSourceView(visible) === visible)
-
-      visible.isHidden = true
-      #expect(MediaZoomCoordinator.validatedVisibleSourceView(visible) == nil)
-      visible.isHidden = false
-
-      visible.frame = CGRect(x: 16, y: -500, width: 200, height: 150)
-      #expect(MediaZoomCoordinator.validatedVisibleSourceView(visible) == nil)
-
-      visible.frame = CGRect(x: 16, y: 100, width: 200, height: 150)
-      visible.removeFromSuperview()
-      #expect(MediaZoomCoordinator.validatedVisibleSourceView(visible) == nil)
-    }
-
-    @Test("MediaViewerItem.makeItems scopes IDs so reposts of identical URLs never collide")
-    func scopedItemIDsAvoidRepostCollisions() {
-      let uri = URI(uriString: "https://cdn.bsky.app/img/repost-same.jpg")
-      let viewImage = AppBskyEmbedImages.ViewImage(
-        thumb: uri,
-        fullsize: uri,
-        alt: "Same image",
-        aspectRatio: AppBskyEmbedDefs.AspectRatio(width: 1600, height: 900)
-      )
-
-      let originalItems = MediaViewerItem.makeItems(from: [viewImage], scopeID: "post-original")
-      let repostItems = MediaViewerItem.makeItems(from: [viewImage], scopeID: "post-repost")
-
-      #expect(originalItems.count == 1)
-      #expect(repostItems.count == 1)
-      #expect(originalItems[0].id != repostItems[0].id)
-      #expect(originalItems[0].aspectRatio == CGSize(width: 1600, height: 900))
-      #expect(originalItems[0].altText == "Same image")
-    }
-
-    @Test("Single-image viewer hides counter label and styles ALT sheet in forced dark mode")
-    func singleImageHidesCounterAndAltSheetUsesDarkAppearance() async throws {
-      let (window, controller) = try MediaZoomTestFactory.makeWindowHost()
-      defer {
-        window.isHidden = true
-        window.rootViewController = nil
-      }
-
-      let image = MediaZoomTestFactory.makeImage(size: CGSize(width: 1600, height: 900))
-      let coordinator = MediaZoomCoordinator(
-        imageLoader: MediaImageLoader(cachedImage: { _ in image }, loadImage: { _ in image })
-      )
-      let url = try #require(URL(string: "https://cdn.bsky.app/img/single.jpg"))
-      let item = MediaViewerItem(
-        id: "post-single#0",
-        fullURL: url,
-        aspectRatio: CGSize(width: 1600, height: 900),
-        altText: "Single panoramic sunset"
-      )
-
-      let viewer = try #require(
-        coordinator.presentViewer(
-          items: [item], initialIndex: 0, from: controller, reduceMotion: true, animated: false
-        )
-      )
-      #expect(viewer.counterHiddenForTesting)
-      #expect(viewer.counterTextForTesting == nil)
-      #expect(!viewer.altTextPillHiddenForTesting)
-
-      let altSheet = viewer.makeAltTextSheetController(for: "Single panoramic sunset")
-      #expect(altSheet.overrideUserInterfaceStyle == .dark)
-      #expect(altSheet.presentationController?.traitOverrides.userInterfaceStyle == .dark)
-      #expect(altSheet.view.backgroundColor == UIColor(viewer.resolvedViewerTheme().surface(.elevated)))
-
-      await withCheckedContinuation { continuation in
-        viewer.dismiss(animated: false) { continuation.resume() }
-      }
+      let previousPasteboard = UIPasteboard.general.string
+      defer { UIPasteboard.general.string = previousPasteboard }
+      DarkAltTextSheetView.copyAltTextToPasteboard(longAlt)
+      #expect(UIPasteboard.general.string == longAlt)
     }
   }
 #endif

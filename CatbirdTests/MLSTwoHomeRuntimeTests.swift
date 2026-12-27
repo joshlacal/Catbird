@@ -353,7 +353,7 @@ final class MLSTwoHomeRuntimeTests: XCTestCase {
     whileMounted: (@MainActor (UIWindow) async throws -> Void)? = nil
   ) async throws {
     let view = NavigationStack {
-      MLSOrdinaryConversationDetailView(conversationId: command.conversation)
+        MLSConversationRepresentable(conversationId: command.conversation)
     }.environment(state).environment(SceneNavigationContext(appState: state, sceneID: UUID()))
     try await capture(view, command: command, in: directory, whileMounted: whileMounted)
   }

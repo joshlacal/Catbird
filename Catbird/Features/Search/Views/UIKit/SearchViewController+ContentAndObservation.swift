@@ -150,6 +150,9 @@
           viewModel: self.viewModel,
           bridgeState: self.bridgeState,
           path: self.pathBinding,
+          onOpenFilters: { [weak self] in
+            self?.presentFiltersSheet()
+          },
           onQueryLoaded: { [weak self] query in
             self?.setSearchBarText(query)
             self?.bridgeState.searchText = query
@@ -188,10 +191,14 @@
     func reconcileSuggestionsOverlay() {
       // The suggestions cover the result controller. Keep the search field accessible
       // and update the underlying child even if it was replaced while the field had focus.
-      let showingSuggestions = self.bridgeState.isSearchFieldFocused
-      self.hostedContentController?.view.accessibilityElementsHidden = showingSuggestions
-      self.activePostListController?.view.accessibilityElementsHidden = showingSuggestions
-      guard showingSuggestions else {
+      let focused = self.bridgeState.isSearchFieldFocused
+      let hidesResults = SearchSuggestionsOverlayGate.hidesPageContent(
+        suggestionsFillPage: SearchSuggestionsOverlayGate.suggestionsFillPage,
+        isSearchFieldFocused: focused
+      )
+      self.hostedContentController?.view.accessibilityElementsHidden = hidesResults
+      self.activePostListController?.view.accessibilityElementsHidden = hidesResults
+      guard focused else {
         if let overlay = self.suggestionsController {
           overlay.willMove(toParent: nil)
           overlay.view.removeFromSuperview()
@@ -239,7 +246,6 @@
           onSelectSavedSearch: { [weak self] saved in self?.applySavedSearch(saved) },
           onSeeAllSavedSearches: { [weak self] in
             self?.setSearchFieldFocused(false)
-            self?.bridgeState.isShowingAllSavedSearches = true
             self?.presentAllSavedSearchesSheet()
           }
         )
