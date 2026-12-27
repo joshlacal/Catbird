@@ -1412,8 +1412,6 @@ struct LoginView: View {
         guard showAppViewAdvancedOptions else { return false }
         return advancedAppViewFormatError != nil
             || advancedChatFormatError != nil
-            || isAdvancedAppViewUnsupported
-            || isAdvancedChatUnsupported
     }
 
     private func appViewAdvancedFields(geometry: GeometryProxy) -> some View {
@@ -1477,8 +1475,8 @@ struct LoginView: View {
                 if isAdvancedAppViewUnsupported {
                     CatbirdNotice(
                         tone: .warning,
-                        title: "Not supported with current sign-in",
-                        message: "Sign-in only authorizes Bluesky, Blacksky, and Eurosky app servers. Choose a preset above to continue."
+                        title: "Custom server may not work with this sign-in",
+                        message: "Standard sign-in only authorizes Bluesky, Blacksky, and Eurosky app servers. You can still continue, or choose a preset above."
                     )
                 }
             }
@@ -1523,8 +1521,8 @@ struct LoginView: View {
                 if isAdvancedChatUnsupported {
                     CatbirdNotice(
                         tone: .warning,
-                        title: "Not supported with current sign-in",
-                        message: "Sign-in only authorizes Bluesky’s chat server. Reset to Bluesky to continue."
+                        title: "Custom chat server may not work with this sign-in",
+                        message: "Standard sign-in only authorizes Bluesky’s chat server. You can still continue, or reset to Bluesky."
                     )
                 }
             }

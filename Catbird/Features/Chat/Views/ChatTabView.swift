@@ -655,13 +655,12 @@ struct ChatTabView: View {
       case .loading:
         ProgressView()
       case .fullFailure(let message):
-        if appState.chatManager.errorState == .customServerUnauthorized
-          || CatbirdOAuthScopes.activeServerAuthorizationMismatch()?.chatUnsupported == true
-        {
+        if appState.chatManager.errorState == .customServerUnauthorized {
           ErrorStateView(
             error: ChatManager.ChatError.customServerUnauthorized,
             title: String(
               localized: "Couldn’t Load Messages", comment: "Error state title when messages fail to load."),
+            serverTarget: .chat,
             style: .overlay,
             retryAction: { Task { await session.refreshAllConversations(appState: appState) } }
           )

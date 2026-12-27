@@ -64,7 +64,6 @@ enum UserFacingError {
   }
 
   enum ServerTarget: Equatable, Sendable {
-    case any
     case appView
     case chat
   }
@@ -75,8 +74,6 @@ enum UserFacingError {
   ) -> Bool {
     guard let mismatch, mismatch.hasMismatch else { return false }
     switch target {
-    case .any:
-      return true
     case .appView:
       return mismatch.appViewUnsupported
     case .chat:
@@ -84,15 +81,21 @@ enum UserFacingError {
     }
   }
 
-  /// Returns `true` when `error` is an authorization failure (HTTP 401 or 403) while the active
-  /// account has an uncovered custom server DID matching `target`.
+  /// Returns `true` when `error` is an authorization failure (HTTP 401 or 403) from the server
+  /// identified by `target` and that server has an uncovered custom server DID mismatch.
   static func isCustomServerAuthorizationError(
     _ error: Error,
-    target: ServerTarget = .any,
+    target: ServerTarget? = nil,
     mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch? = CatbirdOAuthScopes.activeServerAuthorizationMismatch()
   ) -> Bool {
     if case ChatManager.ChatError.customServerUnauthorized = error {
-      return true
+      return target == nil || target == .chat
+    }
+    if case AuthenticationError.sessionExpired = error {
+      return false
+    }
+    guard let target else {
+      return false
     }
     let errorKind = kind(of: error)
     guard errorKind == .signInRequired || errorKind == .notAllowed else {
@@ -104,10 +107,11 @@ enum UserFacingError {
   /// Plain-language recovery copy when an uncovered custom server DID triggers an authorization error.
   static func customServerRecoveryMessage(
     action: String? = nil,
-    target: ServerTarget = .any,
+    target: ServerTarget? = nil,
     mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch? = CatbirdOAuthScopes.activeServerAuthorizationMismatch()
   ) -> String {
-    let isChatOnly = target == .chat || (mismatch?.chatUnsupported == true && mismatch?.appViewUnsupported == false)
+    let isChatOnly = target == .chat
+      || (target == nil && mismatch?.chatUnsupported == true && mismatch?.appViewUnsupported == false)
     if let action, !action.isEmpty {
       if isChatOnly {
         return String(
@@ -134,10 +138,15 @@ enum UserFacingError {
 
   /// A complete sentence for `action`, phrased to follow "Couldn't", e.g. `"load this post"`.
   /// Returns `nil` for cancellations, which should not be reported to the user.
-  static func message(for error: Error, action: String) -> String? {
+  static func message(
+    for error: Error,
+    action: String,
+    serverTarget: ServerTarget? = nil
+  ) -> String? {
     message(
       for: error,
       action: action,
+      serverTarget: serverTarget,
       mismatch: CatbirdOAuthScopes.activeServerAuthorizationMismatch()
     )
   }
@@ -146,6 +155,7 @@ enum UserFacingError {
   static func message(
     for error: Error,
     action: String,
+    serverTarget: ServerTarget? = nil,
     mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch?
   ) -> String? {
     let errorKind = kind(of: error)
@@ -158,10 +168,8 @@ enum UserFacingError {
     {
       return description
     }
-    if (errorKind == .signInRequired || errorKind == .notAllowed),
-       let mismatch, mismatch.hasMismatch
-    {
-      return customServerRecoveryMessage(action: action, mismatch: mismatch)
+    if isCustomServerAuthorizationError(error, target: serverTarget, mismatch: mismatch) {
+      return customServerRecoveryMessage(action: action, target: serverTarget, mismatch: mismatch)
     }
     switch errorKind {
     case .offline:

@@ -325,16 +325,33 @@ public enum CatbirdOAuthScopes: Sendable {
     }
   }
 
+  /// Returns `true` when `did` is Bluesky's canonical default server for `kind`.
+  public static func isDefaultBlueskyServer(
+    _ did: String,
+    kind: ServerAudienceKind
+  ) -> Bool {
+    let audience = did.trimmingCharacters(in: .whitespacesAndNewlines)
+    switch kind {
+    case .appView:
+      return audience == defaultBlueskyAppViewDID
+    case .chat:
+      return audience == defaultBlueskyChatDID
+    }
+  }
+
   /// Returns a mismatch descriptor when `grantedScopes` is known (non-empty) and fails
-  /// to cover the configured AppView or chat DID (excluding upgradeable presets).
+  /// to cover a configured custom AppView or chat DID (excluding default Bluesky servers
+  /// and upgradeable presets).
   public static func customServerMismatch(
     appViewDID: String,
     chatDID: String,
     grantedScopes: Set<String>
   ) -> CustomServerAuthorizationMismatch? {
     guard !grantedScopes.isEmpty else { return nil }
-    let appViewUnsupported = appViewCoverage(forServiceDID: appViewDID, grantedScopes: grantedScopes) == .unsupported
-    let chatUnsupported = chatCoverage(forServiceDID: chatDID, grantedScopes: grantedScopes) == .unsupported
+    let appViewUnsupported = !isDefaultBlueskyServer(appViewDID, kind: .appView)
+      && appViewCoverage(forServiceDID: appViewDID, grantedScopes: grantedScopes) == .unsupported
+    let chatUnsupported = !isDefaultBlueskyServer(chatDID, kind: .chat)
+      && chatCoverage(forServiceDID: chatDID, grantedScopes: grantedScopes) == .unsupported
     guard appViewUnsupported || chatUnsupported else { return nil }
     return CustomServerAuthorizationMismatch(
       appViewUnsupported: appViewUnsupported,
@@ -420,6 +437,14 @@ public enum CatbirdOAuthScopes: Sendable {
       } else {
         snapshot = nil
       }
+    }
+  }
+
+  /// Returns the active account's `(accountDID, chatDID)` pair from the server authorization snapshot, if set.
+  public static func activeChatServerIdentity() -> (accountDID: String, chatDID: String)? {
+    activeServerAuthBox.withLock { snapshot in
+      guard let snapshot else { return nil }
+      return (snapshot.accountDID, snapshot.chatDID)
     }
   }
 

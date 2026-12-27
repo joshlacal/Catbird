@@ -115,10 +115,30 @@ struct AdvancedSettingsView: View {
   private var chatAddressError: String? {
     selectedChatOption == .custom ? Self.serverAddressError(customChatDID) : nil
   }
+  /// Returns the kind of custom server blocked from saving under `grantedScopes`, if any.
+  /// Default Bluesky app and chat servers are never treated as a custom server mismatch.
+  nonisolated static func unsupportedCustomServerKind(
+    appViewDID: String,
+    chatDID: String,
+    grantedScopes: Set<String>?
+  ) -> CatbirdOAuthScopes.ServerAudienceKind? {
+    guard let grantedScopes,
+          let mismatch = CatbirdOAuthScopes.customServerMismatch(
+            appViewDID: appViewDID,
+            chatDID: chatDID,
+            grantedScopes: grantedScopes
+          )
+    else { return nil }
+    if mismatch.appViewUnsupported { return .appView }
+    if mismatch.chatUnsupported { return .chat }
+    return nil
+  }
+
   private var isAppViewScopeUnsupported: Bool {
     guard selectedAppViewOption == .custom,
           let grantedScopes,
-          appViewAddressError == nil
+          appViewAddressError == nil,
+          !CatbirdOAuthScopes.isDefaultBlueskyServer(customAppViewDID, kind: .appView)
     else { return false }
     return CatbirdOAuthScopes.appViewCoverage(
       forServiceDID: customAppViewDID,
@@ -128,7 +148,8 @@ struct AdvancedSettingsView: View {
   private var isChatScopeUnsupported: Bool {
     guard selectedChatOption == .custom,
           let grantedScopes,
-          chatAddressError == nil
+          chatAddressError == nil,
+          !CatbirdOAuthScopes.isDefaultBlueskyServer(customChatDID, kind: .chat)
     else { return false }
     return CatbirdOAuthScopes.chatCoverage(
       forServiceDID: customChatDID,
@@ -610,33 +631,37 @@ struct AdvancedSettingsView: View {
       return false
     }
 
-    if let grantedScopes {
-      if CatbirdOAuthScopes.appViewCoverage(forServiceDID: finalAppViewDID, grantedScopes: grantedScopes) == .unsupported {
-        error = NSError(
-          domain: "AdvancedSettings",
-          code: -6,
-          userInfo: [
-            NSLocalizedDescriptionKey: String(
-              localized: "This sign-in session only authorizes Bluesky, Blacksky, and Eurosky app servers. Choose a preset above to save.",
-              comment: "Error when attempting to save an unauthorized custom AppView DID on a granular session."
-            )
-          ]
-        )
-        return false
-      }
-      if CatbirdOAuthScopes.chatCoverage(forServiceDID: finalChatDID, grantedScopes: grantedScopes) == .unsupported {
-        error = NSError(
-          domain: "AdvancedSettings",
-          code: -7,
-          userInfo: [
-            NSLocalizedDescriptionKey: String(
-              localized: "This sign-in session only authorizes Bluesky’s chat server. Choose Bluesky PBC above to save.",
-              comment: "Error when attempting to save an unauthorized custom chat DID on a granular session."
-            )
-          ]
-        )
-        return false
-      }
+    switch Self.unsupportedCustomServerKind(
+      appViewDID: finalAppViewDID,
+      chatDID: finalChatDID,
+      grantedScopes: grantedScopes
+    ) {
+    case .appView:
+      error = NSError(
+        domain: "AdvancedSettings",
+        code: -6,
+        userInfo: [
+          NSLocalizedDescriptionKey: String(
+            localized: "This sign-in session only authorizes Bluesky, Blacksky, and Eurosky app servers. Choose a preset above to save.",
+            comment: "Error when attempting to save an unauthorized custom AppView DID on a granular session."
+          )
+        ]
+      )
+      return false
+    case .chat:
+      error = NSError(
+        domain: "AdvancedSettings",
+        code: -7,
+        userInfo: [
+          NSLocalizedDescriptionKey: String(
+            localized: "This sign-in session only authorizes Bluesky’s chat server. Choose Bluesky PBC above to save.",
+            comment: "Error when attempting to save an unauthorized custom chat DID on a granular session."
+          )
+        ]
+      )
+      return false
+    case nil:
+      break
     }
     
     // A session signed in with granular permissions holds Bluesky app access for the

@@ -492,4 +492,54 @@ struct CatbirdOAuthScopesTests {
     )
     #expect(chatOnly == .init(appViewUnsupported: false, chatUnsupported: true))
   }
+
+  @Test("Default Bluesky app and chat servers are never a custom server mismatch even without chat permission")
+  func defaultServersNeverMismatchWithoutChatPermission() {
+    let granularWithoutChat: Set<String> = [
+      "atproto",
+      "include:app.bsky.authFullApp?aud=did:web:api.bsky.app%23bsky_appview"
+    ]
+    let legacyWithoutChat: Set<String> = ["atproto", "transition:generic"]
+    let minimalScopes: Set<String> = ["atproto"]
+    let customChat = "did:web:chat.example.org#bsky_chat"
+
+    for scopes in [granularWithoutChat, legacyWithoutChat, minimalScopes] {
+      #expect(
+        CatbirdOAuthScopes.chatCoverage(
+          forServiceDID: CatbirdOAuthScopes.defaultBlueskyChatDID,
+          grantedScopes: scopes
+        ) == .unsupported
+      )
+      #expect(
+        CatbirdOAuthScopes.customServerMismatch(
+          appViewDID: CatbirdOAuthScopes.defaultBlueskyAppViewDID,
+          chatDID: CatbirdOAuthScopes.defaultBlueskyChatDID,
+          grantedScopes: scopes
+        ) == nil
+      )
+      #expect(
+        AdvancedSettingsView.unsupportedCustomServerKind(
+          appViewDID: CatbirdOAuthScopes.defaultBlueskyAppViewDID,
+          chatDID: CatbirdOAuthScopes.defaultBlueskyChatDID,
+          grantedScopes: scopes
+        ) == nil
+      )
+    }
+
+    // A non-default custom chat server is still flagged when the session lacks chat permission.
+    #expect(
+      CatbirdOAuthScopes.customServerMismatch(
+        appViewDID: CatbirdOAuthScopes.defaultBlueskyAppViewDID,
+        chatDID: customChat,
+        grantedScopes: granularWithoutChat
+      ) == .init(appViewUnsupported: false, chatUnsupported: true)
+    )
+    #expect(
+      AdvancedSettingsView.unsupportedCustomServerKind(
+        appViewDID: CatbirdOAuthScopes.defaultBlueskyAppViewDID,
+        chatDID: customChat,
+        grantedScopes: granularWithoutChat
+      ) == .chat
+    )
+  }
 }
