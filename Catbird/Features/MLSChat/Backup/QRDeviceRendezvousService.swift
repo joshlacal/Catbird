@@ -26,6 +26,10 @@ enum QRDeviceRendezvousError: UserFacingLocalizedError, Equatable, Sendable {
   case expired
   case cancelled
   case missingSession
+  case encryptedChatUnavailable
+  case missingTargetDeviceIdentity
+  case invalidOfferIntegrity
+  case handoffBuildFailed(String)
 
   var userMessage: String {
     switch self {
@@ -57,6 +61,29 @@ enum QRDeviceRendezvousError: UserFacingLocalizedError, Equatable, Sendable {
       return String(localized: "Device sign-in was cancelled.")
     case .missingSession:
       return String(localized: "Sign in on this device before approving another device.")
+    case .encryptedChatUnavailable:
+      return String(
+        localized:
+          "Encrypted chat isn’t active on this device. Open Messages to finish setting up encrypted chat before approving another device.",
+        comment: "Error when an existing device lacks an active MLS coordinator during QR device approval"
+      )
+    case .missingTargetDeviceIdentity:
+      return String(
+        localized:
+          "Your new device didn’t send its encrypted chat identity. Update Catbird on your new device and generate a fresh QR code.",
+        comment: "Error when a scanned QR rendezvous offer omits the new device identity"
+      )
+    case .invalidOfferIntegrity:
+      return String(
+        localized:
+          "The pairing offer couldn’t be verified. Generate a fresh QR code on your new device and try again.",
+        comment: "Error when the Stage 1 offer device identity fails transcript integrity verification"
+      )
+    case .handoffBuildFailed(let detail):
+      return String(
+        localized: "Couldn’t prepare the encrypted chat handoff (\(detail)). Try again.",
+        comment: "Error when building PartridgeAppHandoff fails during QR device approval"
+      )
     }
   }
 
@@ -218,6 +245,28 @@ enum QRDeviceRendezvousConfig {
   }
 }
 
+// MARK: - In-Memory Pre-Staged New Device Identity
+
+/// Ephemeral in-memory device identity (`deviceId` + Ed25519 signing keypair) staged on the New
+/// Device before starting QR rendezvous. Never written to `UserDefaults` or unencrypted disk.
+struct QRDeviceRendezvousPreStagedIdentity: Sendable {
+  let deviceIdentity: MLSQrRendezvousDeviceIdentity
+  let signingKey: Curve25519.Signing.PrivateKey
+
+  static func generate(
+    deviceId: String = UUID().uuidString.lowercased(),
+    authGeneration: Int64 = 1
+  ) -> QRDeviceRendezvousPreStagedIdentity {
+    let key = Curve25519.Signing.PrivateKey()
+    let identity = MLSQrRendezvousDeviceIdentity(
+      deviceId: deviceId,
+      signaturePublicKey: key.publicKey.rawRepresentation,
+      authGeneration: authGeneration
+    )
+    return QRDeviceRendezvousPreStagedIdentity(deviceIdentity: identity, signingKey: key)
+  }
+}
+
 // MARK: - In-Memory Pending Partridge Handoff Store
 
 /// Holds a P2 QR rendezvous `PartridgeAppHandoff` in memory across the login transition until
@@ -228,20 +277,77 @@ final class PendingPartridgeHandoffStore {
   static let shared = PendingPartridgeHandoffStore()
 
   private var pendingByCanonicalDID: [String: PartridgeAppHandoff] = [:]
+  private var stagedDeviceIDByCanonicalDID: [String: String] = [:]
 
-  func store(_ handoff: PartridgeAppHandoff, forDID did: String) {
-    let key = did.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  func store(
+    _ handoff: PartridgeAppHandoff,
+    deviceId: String? = nil,
+    forDID did: String
+  ) {
+    let key = canonicalKey(for: did)
     guard !key.isEmpty else { return }
     pendingByCanonicalDID[key] = handoff
+    if let deviceId {
+      let trimmedDeviceID = deviceId.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trimmedDeviceID.isEmpty {
+        stagedDeviceIDByCanonicalDID[key] = trimmedDeviceID
+      }
+    }
+  }
+
+  func stagedDeviceID(forDID did: String) -> String? {
+    let key = canonicalKey(for: did)
+    return stagedDeviceIDByCanonicalDID[key]
   }
 
   func take(forDID did: String) -> PartridgeAppHandoff? {
-    let key = did.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let key = canonicalKey(for: did)
     return pendingByCanonicalDID.removeValue(forKey: key)
+  }
+
+  func clearStagedDeviceID(forDID did: String) {
+    let key = canonicalKey(for: did)
+    stagedDeviceIDByCanonicalDID.removeValue(forKey: key)
   }
 
   func clearAll() {
     pendingByCanonicalDID.removeAll()
+    stagedDeviceIDByCanonicalDID.removeAll()
+  }
+
+  private func canonicalKey(for did: String) -> String {
+    did.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  }
+}
+
+/// In-memory retryable notice store for post-OAuth `PartridgeAppHandoff` admission proof failures.
+@MainActor
+@Observable
+final class PartridgeHandoffRecoveryNoticeStore {
+  static let shared = PartridgeHandoffRecoveryNoticeStore()
+
+  private var noticesByCanonicalDID: [String: String] = [:]
+
+  func notice(forDID did: String) -> String? {
+    noticesByCanonicalDID[canonicalKey(for: did)]
+  }
+
+  func recordFailure(message: String, forDID did: String) {
+    let key = canonicalKey(for: did)
+    guard !key.isEmpty else { return }
+    noticesByCanonicalDID[key] = message
+  }
+
+  func clear(forDID did: String) {
+    noticesByCanonicalDID.removeValue(forKey: canonicalKey(for: did))
+  }
+
+  func clearAll() {
+    noticesByCanonicalDID.removeAll()
+  }
+
+  private func canonicalKey(for did: String) -> String {
+    did.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
   }
 }
 

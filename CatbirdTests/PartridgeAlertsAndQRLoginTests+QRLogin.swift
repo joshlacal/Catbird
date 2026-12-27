@@ -70,7 +70,11 @@ extension PartridgeAlertsAndQRLoginTests {
       biometricError: QRDeviceRendezvousError.biometricFailed("denied")
     )
 
-    await setup.approver.confirmAndSeal(enteredCheckCode: setup.checkCode, accountDID: "did:plc:alice")
+    await setup.approver.confirmAndSeal(
+      enteredCheckCode: setup.checkCode,
+      accountDID: "did:plc:alice",
+      appHandoff: makeSampleHandoff()
+    )
     if case .failed(let msg) = setup.approver.phase {
       #expect(msg.contains("denied"))
     } else {
@@ -92,7 +96,11 @@ extension PartridgeAlertsAndQRLoginTests {
     let setup = try await makeStage2Channel(relay: relay, deviceLabel: "New Mac (macOS)")
     let wrongCode = setup.checkCode == "99" ? "98" : "99"
 
-    await setup.approver.confirmAndSeal(enteredCheckCode: wrongCode, accountDID: "did:plc:alice")
+    await setup.approver.confirmAndSeal(
+      enteredCheckCode: wrongCode,
+      accountDID: "did:plc:alice",
+      appHandoff: makeSampleHandoff()
+    )
     if case .failed(let msg) = setup.approver.phase {
       #expect(msg.contains("check code"))
     } else {
@@ -162,10 +170,14 @@ extension PartridgeAlertsAndQRLoginTests {
     defer { PendingPartridgeHandoffStore.shared.clearAll() }
 
     let relay = InMemoryRendezvousRelay()
+    let stagedIdentity = QRDeviceRendezvousPreStagedIdentity.generate(
+      deviceId: "12345678-1234-4123-8123-123456789abc"
+    )
     let initiatorController = QRDeviceRendezvousInitiatorController(
       relay: relay,
       relayBaseURL: URL(string: "https://chat.catbird.blue")!,
-      pollInterval: .milliseconds(25)
+      pollInterval: .milliseconds(25),
+      identityProvider: { stagedIdentity }
     )
     await initiatorController.start()
 
@@ -181,6 +193,7 @@ extension PartridgeAlertsAndQRLoginTests {
       biometricGate: StubBiometricGate(errorToThrow: nil)
     )
     await approver.beginResponding(rawQRJSON: qrJSON, payload: payload)
+    #expect(approver.targetDeviceIdentity == stagedIdentity.deviceIdentity)
 
     let checkCode = try #require(await waitForCheckCode(on: initiatorController))
     #expect(checkCode.count == 2)
@@ -188,20 +201,37 @@ extension PartridgeAlertsAndQRLoginTests {
     let expectedHandoff = PartridgeAppHandoff(
       partridgeEpochRoot: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
       siblingApproveSig: "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
-      siblingLeafCertJson: "{\"deviceId\":\"initiator-dev-9\"}"
+      siblingLeafCertJson: "{\"deviceId\":\"12345678-1234-4123-8123-123456789abc\"}"
     )
+    var receivedIdentity: MLSQrRendezvousDeviceIdentity?
     await approver.confirmAndSeal(
       enteredCheckCode: checkCode,
-      accountDID: "did:plc:alice",
-      appHandoff: expectedHandoff
-    )
+      accountDID: "did:plc:alice"
+    ) { targetIdentity in
+      receivedIdentity = targetIdentity
+      return expectedHandoff
+    }
     try await waitForReadyForStandardSignIn(on: initiatorController)
 
-    #expect(initiatorController.phase == .readyForStandardSignIn(did: "did:plc:alice"))
+    #expect(receivedIdentity == stagedIdentity.deviceIdentity)
+    #expect(
+      initiatorController.phase
+        == .readyForStandardSignIn(did: "did:plc:alice", hasEncryptedChatHandoff: true)
+    )
     let deleted = await relay.deletedURLs
     #expect(deleted.contains(channelURL))
+    let stagedDeviceID = PendingPartridgeHandoffStore.shared.stagedDeviceID(forDID: "did:plc:alice")
+    #expect(stagedDeviceID == stagedIdentity.deviceIdentity.deviceId)
     #expect(PendingPartridgeHandoffStore.shared.take(forDID: "did:plc:alice") == expectedHandoff)
   }
+}
+
+private func makeSampleHandoff() -> PartridgeAppHandoff {
+  PartridgeAppHandoff(
+    partridgeEpochRoot: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    siblingApproveSig: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+    siblingLeafCertJson: "{\"deviceId\":\"sample-device-1\"}"
+  )
 }
 
 // MARK: - QR Rendezvous Test Helpers & Doubles

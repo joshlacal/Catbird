@@ -5,9 +5,10 @@ import OSLog
 // MARK: - New Device Initiator (`QrRendezvousInitiatorHandle`)
 
 /// Drives the New Device side of hybrid-PQ QR Partridge handoff:
-/// 1. Generates a fresh 32-byte random base64url binding nonce (`jkt_new`).
-/// 2. Posts Stage 1 hybrid-PQ offer (`ML-KEM-768 + X25519`) to the stateless relay and emits
-///    the compact QR payload JSON (`{"v":1,"r":"...","k":"..."}`).
+/// 1. Pre-stages a local `deviceId` and Ed25519 signature public key in memory and derives a
+///    transcript-bound `jkt_new` from a 32-byte CSPRNG binding nonce.
+/// 2. Posts Stage 1 versioned hybrid-PQ offer (`ML-KEM-768 + X25519` + device identity) to the
+///    stateless relay and emits the compact QR payload JSON (`{"v":1,"r":"...","k":"..."}`).
 /// 3. Polls with `If-None-Match` until Stage 2 (`kem_accept`), derives and displays the
 ///    **2-digit check code**, then polls until Stage 3 (`handoff_bundle`), decrypts the
 ///    `RendezvousHandoffBundle`, stages any `PartridgeAppHandoff`, and cleans up the channel with `DELETE`.
@@ -20,7 +21,7 @@ final class QRDeviceRendezvousInitiatorController {
     case showingQR(qrJSON: String, expiresAt: Date)
     case showingCheckCode(checkCode: String, expiresAt: Date)
     case completingHandoff
-    case readyForStandardSignIn(did: String)
+    case readyForStandardSignIn(did: String, hasEncryptedChatHandoff: Bool)
     case expired
     case failed(String)
   }
@@ -30,6 +31,7 @@ final class QRDeviceRendezvousInitiatorController {
     let channelURL: URL
     let expiresAt: Date
     let initiator: QrRendezvousInitiatorHandle
+    let stagedDeviceID: String
     var lastETag: String
     var acceptedKemReply: Bool = false
   }
@@ -39,21 +41,27 @@ final class QRDeviceRendezvousInitiatorController {
   private let relay: any QrRendezvousRelayTransport
   private let relayBaseURL: URL
   private let pollInterval: Duration
+  private let identityProvider: @MainActor () -> QRDeviceRendezvousPreStagedIdentity
   private let logger = Logger(subsystem: "blue.catbird", category: "QRDeviceRendezvousInitiator")
 
   @ObservationIgnored private var pollTask: Task<Void, Never>?
   @ObservationIgnored private var activeChannelURL: URL?
   @ObservationIgnored private var activeInitiator: QrRendezvousInitiatorHandle?
+  @ObservationIgnored private var preStagedIdentity: QRDeviceRendezvousPreStagedIdentity?
   @ObservationIgnored private var sessionGeneration: UInt64 = 0
 
   init(
     relay: any QrRendezvousRelayTransport = MLSQrRendezvousClient(),
     relayBaseURL: URL = QRDeviceRendezvousConfig.relayBaseURL(),
-    pollInterval: Duration = .milliseconds(1500)
+    pollInterval: Duration = .milliseconds(1500),
+    identityProvider: @escaping @MainActor () -> QRDeviceRendezvousPreStagedIdentity = {
+      QRDeviceRendezvousPreStagedIdentity.generate()
+    }
   ) {
     self.relay = relay
     self.relayBaseURL = relayBaseURL
     self.pollInterval = pollInterval
+    self.identityProvider = identityProvider
   }
 
   func start() async {
@@ -63,17 +71,27 @@ final class QRDeviceRendezvousInitiatorController {
     phase = .creatingChannel
 
     do {
+      let stagedIdentity = resolvePreStagedIdentity()
       let bindingNonce = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
+      let boundJkt = MLSQrRendezvousOfferPayload.boundJkt(
+        bindingNonce: bindingNonce,
+        deviceIdentity: stagedIdentity.deviceIdentity
+      )
       let label = QRDeviceRendezvousConfig.currentDeviceLabel()
       let initiator = try QrRendezvousInitiatorHandle.start(
-        jktNew: bindingNonce,
+        jktNew: boundJkt,
         clientId: CatbirdOAuthScopes.clientID,
         deviceLabel: label
       )
-      let offerBytes = try initiator.offerBytes()
+      let rawOfferBytes = try initiator.offerBytes()
+      let framedOfferBytes = try MLSQrRendezvousOfferPayload.encode(
+        offerBytes: rawOfferBytes,
+        deviceIdentity: stagedIdentity.deviceIdentity,
+        bindingNonce: bindingNonce
+      )
       let created = try await relay.createChannel(
         relayBaseURL: relayBaseURL,
-        offerBytes: offerBytes
+        offerBytes: framedOfferBytes
       )
       guard !Task.isCancelled, sessionGeneration == generation else {
         await relay.deleteChannel(url: created.url)
@@ -91,6 +109,7 @@ final class QRDeviceRendezvousInitiatorController {
         channelURL: created.url,
         expiresAt: expiresAt,
         initiator: initiator,
+        stagedDeviceID: stagedIdentity.deviceIdentity.deviceId,
         lastETag: created.etag
       )
       startPolling(session)
@@ -102,6 +121,15 @@ final class QRDeviceRendezvousInitiatorController {
           ?? String(localized: "Couldn’t start QR sign-in. Check your connection and try again.")
       )
     }
+  }
+
+  private func resolvePreStagedIdentity() -> QRDeviceRendezvousPreStagedIdentity {
+    if let existing = preStagedIdentity {
+      return existing
+    }
+    let created = identityProvider()
+    preStagedIdentity = created
+    return created
   }
 
   func cancel() async {
@@ -190,11 +218,22 @@ final class QRDeviceRendezvousInitiatorController {
     await relay.deleteChannel(url: session.channelURL)
     activeChannelURL = nil
 
+    let hasEncryptedChatHandoff: Bool
     if let appHandoff = bundle.appHandoff {
-      PendingPartridgeHandoffStore.shared.store(appHandoff, forDID: bundle.did)
+      PendingPartridgeHandoffStore.shared.store(
+        appHandoff,
+        deviceId: session.stagedDeviceID,
+        forDID: bundle.did
+      )
+      hasEncryptedChatHandoff = true
+    } else {
+      hasEncryptedChatHandoff = false
     }
     guard sessionGeneration == session.generation else { return false }
-    phase = .readyForStandardSignIn(did: bundle.did)
+    phase = .readyForStandardSignIn(
+      did: bundle.did,
+      hasEncryptedChatHandoff: hasEncryptedChatHandoff
+    )
     return false
   }
 

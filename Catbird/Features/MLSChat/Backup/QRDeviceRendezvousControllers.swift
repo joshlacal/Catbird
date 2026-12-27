@@ -40,6 +40,11 @@ final class QRDeviceRendezvousApprover {
   @ObservationIgnored private var activeChannelURL: URL?
   @ObservationIgnored private var activeKemETag: String?
   @ObservationIgnored private var activeDeviceLabel: String = "New Catbird Device"
+  @ObservationIgnored private var activeDeviceIdentity: MLSQrRendezvousDeviceIdentity?
+
+  var targetDeviceIdentity: MLSQrRendezvousDeviceIdentity? {
+    activeDeviceIdentity
+  }
 
   init(
     relay: any QrRendezvousRelayTransport = MLSQrRendezvousClient(),
@@ -65,14 +70,25 @@ final class QRDeviceRendezvousApprover {
     phase = .loadingOffer
     do {
       let outcome = try await relay.fetchChannel(url: channelURL, ifNoneMatch: nil)
-      guard case .payload(let offerBytes, let offerETag, _) = outcome else {
+      guard case .payload(let rawOfferBytes, let offerETag, _) = outcome else {
         throw QRDeviceRendezvousError.expired
       }
 
+      let decodedOffer = try decodeStage1Offer(rawOfferBytes)
       let responder = try QrRendezvousResponderHandle.acceptOffer(
         qrJson: rawQRJSON,
-        offerBytes: offerBytes
+        offerBytes: decodedOffer.offerBytes
       )
+      do {
+        try MLSQrRendezvousOfferPayload.verifyIntegrity(
+          decoded: decodedOffer,
+          requestedJkt: try responder.requestedJkt()
+        )
+      } catch {
+        await relay.deleteChannel(url: channelURL)
+        throw QRDeviceRendezvousError.invalidOfferIntegrity
+      }
+
       let kemAcceptBytes = try responder.kemAcceptBytes()
       let putOutcome = try await relay.putChannel(
         url: channelURL,
@@ -87,7 +103,10 @@ final class QRDeviceRendezvousApprover {
       activeChannelURL = channelURL
       activeKemETag = putOutcome.etag
       activeDeviceLabel = resolvedLabel
+      activeDeviceIdentity = decodedOffer.deviceIdentity
       phase = .awaitingConfirmation(deviceLabel: resolvedLabel)
+    } catch let rendezvousError as QRDeviceRendezvousError {
+      phase = .failed(rendezvousError.userMessage)
     } catch {
       logger.error("Failed to open QR rendezvous channel: \(error.localizedDescription, privacy: .public)")
       phase = .failed(
@@ -97,46 +116,65 @@ final class QRDeviceRendezvousApprover {
     }
   }
 
+  /// Verifies OS biometrics and the 2-digit check code, then invokes `handoffBuilder` to sign a
+  /// `PartridgeAppHandoff` and seals Stage 3. Fails closed if `handoffBuilder` throws.
   func confirmAndSeal(
     enteredCheckCode: String,
     accountDID: String,
-    appHandoff: PartridgeAppHandoff? = nil
+    handoffBuilder: @MainActor (MLSQrRendezvousDeviceIdentity?) async throws -> PartridgeAppHandoff
   ) async {
-    guard let responder = activeResponder,
-      let channelURL = activeChannelURL,
-      let kemETag = activeKemETag
-    else {
-      phase = .failed(QRDeviceRendezvousError.expired.userMessage)
-      return
-    }
-    guard let normalizedCode = QRDeviceRendezvousConfig.normalizedTwoDigitCheckCode(enteredCheckCode) else {
-      phase = .failed(QRDeviceRendezvousError.invalidCheckCodeFormat.userMessage)
-      return
-    }
+    guard let channel = validatedActiveChannel(enteredCheckCode: enteredCheckCode) else { return }
+    let normalizedCode = channel.normalizedCode
+    let targetIdentity = activeDeviceIdentity
 
-    let channel = ActiveChannel(responder: responder, channelURL: channelURL, kemETag: kemETag)
     phase = .approving
     do {
-      try await biometricGate.evaluateApproval(
-        reason: String(
-          localized: "Approve “\(activeDeviceLabel)” to link to your Catbird account",
-          comment: "Biometric authentication prompt before approving a new device over QR"
-        )
+      try await evaluateBiometricsAndCheckCode(channel: channel.active, normalizedCode: normalizedCode)
+      let appHandoff = try await buildHandoffOrFailClosed(
+        channelURL: channel.active.channelURL,
+        targetIdentity: targetIdentity,
+        handoffBuilder: handoffBuilder
       )
-
-      let expectedCode = try channel.responder.checkCode()
-      guard QRDeviceRendezvousConfig.constantTimeEquals(normalizedCode, expectedCode) else {
-        await relay.deleteChannel(url: channel.channelURL)
-        clearActiveHandle()
-        phase = .failed(QRDeviceRendezvousError.checkCodeMismatch.userMessage)
-        return
-      }
-
       try await publishSealedHandoff(
-        channel: channel,
+        channel: channel.active,
         normalizedCode: normalizedCode,
         accountDID: accountDID,
         appHandoff: appHandoff
+      )
+    } catch {
+      handleApprovalFailure(error)
+    }
+  }
+
+  /// Verifies OS biometrics and the 2-digit check code, then seals Stage 3 with a pre-built
+  /// non-nil `PartridgeAppHandoff`.
+  func confirmAndSeal(
+    enteredCheckCode: String,
+    accountDID: String,
+    appHandoff: PartridgeAppHandoff
+  ) async {
+    await confirmAndSeal(
+      enteredCheckCode: enteredCheckCode,
+      accountDID: accountDID
+    ) { _ in
+      appHandoff
+    }
+  }
+
+  /// Explicit DID-only sign-in approval without an encrypted chat handoff.
+  func confirmAndSealDIDOnly(
+    enteredCheckCode: String,
+    accountDID: String
+  ) async {
+    guard let channel = validatedActiveChannel(enteredCheckCode: enteredCheckCode) else { return }
+    phase = .approving
+    do {
+      try await evaluateBiometricsAndCheckCode(channel: channel.active, normalizedCode: channel.normalizedCode)
+      try await publishSealedHandoff(
+        channel: channel.active,
+        normalizedCode: channel.normalizedCode,
+        accountDID: accountDID,
+        appHandoff: nil
       )
     } catch {
       handleApprovalFailure(error)
@@ -148,6 +186,73 @@ final class QRDeviceRendezvousApprover {
       await relay.deleteChannel(url: channelURL)
     }
     resetState()
+  }
+}
+
+extension QRDeviceRendezvousApprover {
+  private func decodeStage1Offer(_ rawBytes: Data) throws -> MLSQrRendezvousOfferPayload.DecodedOffer {
+    do {
+      return try MLSQrRendezvousOfferPayload.decode(rawBytes)
+    } catch {
+      throw QRDeviceRendezvousError.invalidOfferIntegrity
+    }
+  }
+
+  private func validatedActiveChannel(
+    enteredCheckCode: String
+  ) -> (active: ActiveChannel, normalizedCode: String)? {
+    guard let responder = activeResponder,
+      let channelURL = activeChannelURL,
+      let kemETag = activeKemETag
+    else {
+      phase = .failed(QRDeviceRendezvousError.expired.userMessage)
+      return nil
+    }
+    guard let normalizedCode = QRDeviceRendezvousConfig.normalizedTwoDigitCheckCode(enteredCheckCode) else {
+      phase = .failed(QRDeviceRendezvousError.invalidCheckCodeFormat.userMessage)
+      return nil
+    }
+    return (
+      active: ActiveChannel(responder: responder, channelURL: channelURL, kemETag: kemETag),
+      normalizedCode: normalizedCode
+    )
+  }
+
+  private func evaluateBiometricsAndCheckCode(
+    channel: ActiveChannel,
+    normalizedCode: String
+  ) async throws {
+    try await biometricGate.evaluateApproval(
+      reason: String(
+        localized: "Approve “\(activeDeviceLabel)” to link to your Catbird account",
+        comment: "Biometric authentication prompt before approving a new device over QR"
+      )
+    )
+
+    let expectedCode = try channel.responder.checkCode()
+    guard QRDeviceRendezvousConfig.constantTimeEquals(normalizedCode, expectedCode) else {
+      await relay.deleteChannel(url: channel.channelURL)
+      clearActiveHandle()
+      throw QRDeviceRendezvousError.checkCodeMismatch
+    }
+  }
+
+  private func buildHandoffOrFailClosed(
+    channelURL: URL,
+    targetIdentity: MLSQrRendezvousDeviceIdentity?,
+    handoffBuilder: @MainActor (MLSQrRendezvousDeviceIdentity?) async throws -> PartridgeAppHandoff
+  ) async throws -> PartridgeAppHandoff {
+    do {
+      return try await handoffBuilder(targetIdentity)
+    } catch let rendezvousError as QRDeviceRendezvousError {
+      await relay.deleteChannel(url: channelURL)
+      clearActiveHandle()
+      throw rendezvousError
+    } catch {
+      await relay.deleteChannel(url: channelURL)
+      clearActiveHandle()
+      throw QRDeviceRendezvousError.handoffBuildFailed(error.localizedDescription)
+    }
   }
 
   private func publishSealedHandoff(
@@ -175,11 +280,20 @@ final class QRDeviceRendezvousApprover {
       ifMatch: channel.kemETag
     )
     clearActiveHandle()
-    let message = String(
-      localized:
-        "Approved “\(activeDeviceLabel)”. Continue signing in on your new device to finish setting up encrypted chat.",
-      comment: "Success message after approving a new device over QR rendezvous"
-    )
+    let message: String
+    if appHandoff != nil {
+      message = String(
+        localized:
+          "Approved “\(activeDeviceLabel)” for sign-in and encrypted chat. Continue signing in on your new device.",
+        comment: "Success message after approving a new device with PartridgeAppHandoff over QR rendezvous"
+      )
+    } else {
+      message = String(
+        localized:
+          "Approved “\(activeDeviceLabel)” for sign-in only (encrypted chat handoff wasn’t included).",
+        comment: "Success message after approving a new device for DID-only sign-in over QR rendezvous"
+      )
+    }
     phase = .completed(message: message)
   }
 
@@ -203,6 +317,7 @@ final class QRDeviceRendezvousApprover {
     activeResponder = nil
     activeChannelURL = nil
     activeKemETag = nil
+    activeDeviceIdentity = nil
   }
 
   private func resetState() {
