@@ -285,9 +285,11 @@ private struct CircleStoryContent: View {
             .buttonStyle(.catbird(.muted, size: .sm))
             .padding(Space.md)
             .accessibilityLabel(
-              Text("Alt text available", comment: "VoiceOver label for ALT badge button on a story."))
+              Text("Alt text available", comment: "VoiceOver label for ALT badge button on a story.")
+            )
             .accessibilityHint(
-              Text("Double tap to view description", comment: "VoiceOver hint for ALT badge button on a story."))
+              Text("Double tap to view description", comment: "VoiceOver hint for ALT badge button on a story.")
+            )
             .accessibilityIdentifier("circles.story.alt")
           }
         }

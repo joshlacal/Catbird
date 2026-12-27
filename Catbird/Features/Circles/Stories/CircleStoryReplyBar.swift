@@ -1,6 +1,6 @@
 import CatbirdMLSCore
-import Observation
 import OSLog
+import Observation
 import Petrel
 import SwiftUI
 
@@ -44,7 +44,8 @@ enum CircleStoryReplyFormatter {
     }
     let duration = Duration.seconds(elapsed).formatted(
       .units(allowed: [.hours, .minutes], width: .narrow, maximumUnitCount: 1))
-    return String(localized: "\(duration) ago", comment: "Relative time since a story was posted — %@ is a short duration.")
+    return String(
+      localized: "\(duration) ago", comment: "Relative time since a story was posted — %@ is a short duration.")
   }
 
   /// Formats a text reply referencing the Circle name and relative story time.
@@ -66,7 +67,8 @@ enum CircleStoryReplyFormatter {
     if let relative = relativeTime(createdAt: createdAt, now: now) {
       return String(
         localized: "Reacted \(emoji) to your story in \(circleName) (\(relative))",
-        comment: "Encrypted DM text when sending a quick reaction to a Circle Story with Circle name and relative time.")
+        comment: "Encrypted DM text when sending a quick reaction to a Circle Story with Circle name and relative time."
+      )
     }
     return String(
       localized: "Reacted \(emoji) to your story in \(circleName)",
@@ -81,9 +83,10 @@ struct CircleStoryReplyDelivery: Sendable, Equatable {
 }
 
 /// Dispatches an encrypted 1:1 story reply or reaction to a verified recipient DID.
-typealias CircleStoryReplySender = @MainActor @Sendable (
-  _ recipientDID: String, _ text: String
-) async throws -> CircleStoryReplyDelivery
+typealias CircleStoryReplySender =
+  @MainActor @Sendable (
+    _ recipientDID: String, _ text: String
+  ) async throws -> CircleStoryReplyDelivery
 
 /// State and dispatch logic for replying to a single Circle Story.
 ///
@@ -353,7 +356,7 @@ struct CircleStoryReplyBar: View {
       serverNow: serverNow,
       sender: makeSender(),
       onDelivered: { CatbirdFeedback.play(.messageSent) },
-      animate: { changes in Motion.withAnimation(.standard, reduceMotion: reduceMotion, changes) }
+      animate: { changes in Motion.withAnimation(.instant, reduceMotion: reduceMotion, changes) }
     )
   }
 
@@ -366,7 +369,7 @@ struct CircleStoryReplyBar: View {
       serverNow: serverNow,
       sender: makeSender(),
       onDelivered: { CatbirdFeedback.play(.messageSent) },
-      animate: { changes in Motion.withAnimation(.standard, reduceMotion: reduceMotion, changes) }
+      animate: { changes in Motion.withAnimation(.instant, reduceMotion: reduceMotion, changes) }
     )
   }
 
