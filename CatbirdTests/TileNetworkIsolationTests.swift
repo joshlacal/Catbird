@@ -261,20 +261,20 @@
     private let descriptor: Int32
 
     init() throws {
-      let fd = socket(AF_INET, SOCK_DGRAM, 0)
-      descriptor = fd
+      let socketHandle = socket(AF_INET, SOCK_DGRAM, 0)
+      descriptor = socketHandle
       var address = sockaddr_in()
       address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
       address.sin_family = sa_family_t(AF_INET)
       address.sin_addr.s_addr = inet_addr("127.0.0.1")
       let size = socklen_t(MemoryLayout<sockaddr_in>.size)
       let bound = withUnsafeMutablePointer(to: &address) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, size) }
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socketHandle, $0, size) }
       }
-      guard fd >= 0, bound == 0 else { throw POSIXError(.EADDRNOTAVAIL) }
+      guard socketHandle >= 0, bound == 0 else { throw POSIXError(.EADDRNOTAVAIL) }
       var length = size
       _ = withUnsafeMutablePointer(to: &address) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socketHandle, $0, &length) }
       }
       port = UInt16(bigEndian: address.sin_port)
     }
@@ -283,7 +283,7 @@
     func waitForPacket(seconds: Int) async -> Bool {
       let descriptor = descriptor
       return await Task.detached {
-        var poller = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+        var poller = pollfd(socketHandle: descriptor, events: Int16(POLLIN), revents: 0)
         return poll(&poller, 1, Int32(seconds * 1000)) > 0
       }.value
     }

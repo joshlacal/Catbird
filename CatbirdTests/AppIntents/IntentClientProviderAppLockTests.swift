@@ -1,10 +1,11 @@
 import Foundation
 import Testing
-#if canImport(UIKit)
-import UIKit
-#endif
 
 @testable import Catbird
+
+#if canImport(UIKit)
+  import UIKit
+#endif
 
 private actor RecordingAgeChecker: AgeRegulatoryChecking {
   private(set) var callCount = 0
@@ -20,11 +21,11 @@ private actor RecordingAgeChecker: AgeRegulatoryChecking {
   }
 
   #if canImport(UIKit)
-  @MainActor
-  func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? {
-    Issue.record("A background intent must never raise the age prompt")
-    return nil
-  }
+    @MainActor
+    func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? {
+      Issue.record("A background intent must never raise the age prompt")
+      return nil
+    }
   #endif
 }
 
