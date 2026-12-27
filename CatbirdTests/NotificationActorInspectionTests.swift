@@ -157,9 +157,31 @@ struct NotificationActorInspectionTests {
     #expect(NotificationActorInspection.route(for: completeLikes) == .sheet)
     #expect(
       NotificationActorInspection.truncationFooterText(
-        loadedCount: 5,
-        totalCount: completeLikes.displayCount
+        for: completeLikes,
+        actorCount: 5
       ) == nil
+    )
+  }
+
+  @Test func repeatedActorsDoNotMakeACompleteGroupLookTruncated() throws {
+    let actors = [1, 2, 3, 4, 1]
+    let notifications = try actors.map { try makeNotification(index: $0, reason: "like") }
+    func group(reportedCount: Int) -> GroupedNotification {
+      GroupedNotification(
+        id: "repeated-actor",
+        type: .like,
+        notifications: notifications,
+        subjectPost: nil,
+        parentPost: nil,
+        pageNumber: 0,
+        reportedCount: reportedCount
+      )
+    }
+
+    #expect(NotificationActorInspection.truncationFooterText(for: group(reportedCount: 5), actorCount: 4) == nil)
+    #expect(
+      NotificationActorInspection.truncationFooterText(for: group(reportedCount: 8), actorCount: 4)
+        == "Showing people from 5 of 8 notifications"
     )
   }
 
@@ -175,8 +197,8 @@ struct NotificationActorInspectionTests {
     #expect(NotificationActorInspection.route(for: starterPackGroup) == .sheet)
     #expect(
       NotificationActorInspection.truncationFooterText(
-        loadedCount: starterPackGroup.notifications.count,
-        totalCount: starterPackGroup.displayCount
+        for: starterPackGroup,
+        actorCount: 3
       ) == "Showing 3 of 15 people"
     )
   }
