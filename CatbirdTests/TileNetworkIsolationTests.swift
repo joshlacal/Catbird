@@ -283,7 +283,7 @@
     func waitForPacket(seconds: Int) async -> Bool {
       let descriptor = descriptor
       return await Task.detached {
-        var poller = pollfd(socketHandle: descriptor, events: Int16(POLLIN), revents: 0)
+        var poller = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
         return poll(&poller, 1, Int32(seconds * 1000)) > 0
       }.value
     }
