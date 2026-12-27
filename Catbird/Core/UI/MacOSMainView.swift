@@ -5,9 +5,9 @@
   /// Top-level macOS view replacing TabView. Uses NavigationSplitView with a unified
   /// sidebar (functional items + feeds) and a detail pane routed by SidebarItem selection.
   struct MacOSMainView: View {
-    @Environment(AppState.self) private var appState
+    @Environment(AppState.self) var appState
     @Environment(AppStateManager.self) private var appStateManager
-    @Environment(SceneNavigationContext.self) private var sceneContext
+    @Environment(SceneNavigationContext.self) var sceneContext
     @Environment(\.openWindow) private var openWindow
     @Environment(\.layoutDirection) private var layoutDirection
 
@@ -26,6 +26,7 @@
     @State private var showingNewConversationSheet = false
     @State private var showingAccountSwitcher = false
     @State private var showingQuickFilters = false
+    @State var showingDrafts = false
     @State private var searchCommand: MacOSSearchCommand?
 
     init(initialSelection: SidebarItem = .feed(.timeline)) {
@@ -67,6 +68,11 @@
                 onOpen: { showingResumableLensTuner = true },
                 onDismiss: { appState.onboardingManager.dismissResumableLensPill(for: appState.userDID) }
               )
+            }
+            if ComposerOutbox.shared.hasPendingItems(for: appState.userDID) {
+              ComposerOutboxBanner(onReviewQueue: { openDrafts() })
+                .padding(.horizontal, Space.screenMargin)
+                .padding(.vertical, Space.sm)
             }
           }
         }
@@ -123,6 +129,14 @@
           AccountSwitcherView()
             .environment(appStateManager)
             .environment(sceneContext)
+        }
+        .sheet(isPresented: $showingDrafts) {
+          DraftsListView(appState: appState, editingSession: sceneContext.composerEditingSession) { draft in
+            openComposerRestoring(draft)
+          }
+          .frame(minWidth: 520, minHeight: 460)
+          .applyAppStateEnvironment(appState)
+          .environment(sceneContext)
         }
     }
 
@@ -260,6 +274,9 @@
           selectedItem = .chat
           showingNewConversationSheet = true
         },
+        openDrafts: {
+          openDrafts()
+        },
         openAccountSwitcher: {
           showingAccountSwitcher = true
         },
@@ -361,7 +378,7 @@
       }
     }
 
-    private var isContentConcealedByAppLock: Bool {
+    var isContentConcealedByAppLock: Bool {
       appStateManager.appLock.shouldConcealContent(for: appStateManager.lifecycle)
     }
 
@@ -375,25 +392,6 @@
         return .handled
       }
       return .ignored
-    }
-  }
-
-  private struct MacOSDeepLinkHandlers: ViewModifier {
-    @Environment(SceneNavigationContext.self) private var sceneContext
-    @Binding var selectedItem: SidebarItem?
-
-    func body(content: Content) -> some View {
-      content
-        .onChange(of: sceneContext.navigationManager.targetConversationId) { _, newValue in
-          if newValue != nil {
-            selectedItem = .chat
-          }
-        }
-        .onChange(of: sceneContext.navigationManager.targetMLSConversationId) { _, newValue in
-          if newValue != nil {
-            selectedItem = .chat
-          }
-        }
     }
   }
 #endif
