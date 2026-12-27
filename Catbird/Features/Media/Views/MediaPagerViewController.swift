@@ -7,8 +7,8 @@
   @MainActor
   public final class MediaPagerViewController: UIViewController {
     let items: [MediaViewerItem]
-    private let imageLoader: MediaImageLoader
-    private let placeholderImages: [String: UIImage]
+    let imageLoader: MediaImageLoader
+    let placeholderImages: [String: UIImage]
     private let fontManager: FontManager
     private let viewerTheme: CatbirdThemeColors
     private var onDidDismiss: (@MainActor () -> Void)?
@@ -220,7 +220,9 @@
         item: item,
         placeholderImage: placeholderImages[item.id],
         imageLoader: imageLoader,
-        spinnerColor: foregroundColor
+        spinnerColor: foregroundColor,
+        fontManager: fontManager,
+        theme: viewerTheme
       )
       page.onSingleTap = { [weak self] in self?.toggleChrome() }
       page.onZoomChanged = { [weak self] scale in
@@ -343,6 +345,9 @@
         (prev as? ZoomableMediaPageViewController)?.resetZoom(animated: false)
       }
       updateCurrentIndex(visible.pageIndex)
+      if visible.loadState == .failed {
+        visible.preloadImageIfNeeded()
+      }
       pagingScrollView?.isScrollEnabled = (items.count > 1) && (visible.zoomScale <= 1.01)
       updateChromeForCurrentPage()
       preloadNeighbors(around: currentIndex)

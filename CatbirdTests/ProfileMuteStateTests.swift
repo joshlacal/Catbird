@@ -12,7 +12,7 @@ struct ProfileMuteStateTests {
   @Test("A directly muted profile says Unmute without a lookup")
   func directMuteNeedsNoLookup() async {
     var lookups = 0
-    let state = await UnifiedProfileView.directMuteState(muted: true, isListMuted: false) {
+    let state = await ProfileScreenCoordinator.directMuteState(muted: true, isListMuted: false) {
       lookups += 1
       return false
     }
@@ -23,7 +23,7 @@ struct ProfileMuteStateTests {
   @Test("A profile with no mute says Mute without a lookup")
   func unmutedNeedsNoLookup() async {
     var lookups = 0
-    let state = await UnifiedProfileView.directMuteState(muted: nil, isListMuted: false) {
+    let state = await ProfileScreenCoordinator.directMuteState(muted: nil, isListMuted: false) {
       lookups += 1
       return true
     }
@@ -35,7 +35,7 @@ struct ProfileMuteStateTests {
   func listMuteAsksTheGraph() async {
     for direct in [true, false] {
       var lookups = 0
-      let state = await UnifiedProfileView.directMuteState(muted: true, isListMuted: true) {
+      let state = await ProfileScreenCoordinator.directMuteState(muted: true, isListMuted: true) {
         lookups += 1
         return direct
       }

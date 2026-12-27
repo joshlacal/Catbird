@@ -137,7 +137,6 @@ struct PendingChatShareOwnershipTests {
   }
 }
 
-#if os(iOS)
 @MainActor
 private final class SuspendedShareResult<Value> {
   private var continuation: CheckedContinuation<Value, Error>?
@@ -301,4 +300,3 @@ struct ShareRecipientSelectionTests {
     #expect(!ShareRecipientSelectionModel.canMessage(try profile("blocked", viewer: ["blockedBy": true])))
   }
 }
-#endif

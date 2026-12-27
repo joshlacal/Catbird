@@ -188,7 +188,73 @@ def evaluate_against_baseline(
     return len(messages) == 0, messages
 
 
-def diff_baselines(base: dict[str, Any], head: dict[str, Any]) -> list[str]:
+def _normalize_report_include_prefix(pattern: str) -> str:
+    """Convert a `.periphery.yml` `report_include` glob into a relative directory prefix."""
+    cleaned = pattern.strip().strip("\"'").replace("\\", "/").lstrip("./")
+    for wildcard in ("/**", "/*"):
+        if cleaned.endswith(wildcard):
+            cleaned = cleaned[: -len(wildcard)]
+            break
+    if cleaned and not cleaned.endswith("/"):
+        cleaned += "/"
+    return cleaned
+
+
+def extract_report_include_prefixes(config_text: str) -> list[str]:
+    """Parse `report_include` entries from a `.periphery.yml` file using stdlib only."""
+    prefixes: list[str] = []
+    in_report_include = False
+    section_indent: int | None = None
+
+    for raw_line in config_text.splitlines():
+        line_no_comment = raw_line.split("#", 1)[0].rstrip()
+        stripped = line_no_comment.strip()
+        if not stripped:
+            continue
+        indent = len(line_no_comment) - len(line_no_comment.lstrip(" "))
+
+        if in_report_include:
+            if stripped.startswith("-"):
+                item = stripped[1:].strip()
+                if item:
+                    prefix = _normalize_report_include_prefix(item)
+                    if prefix and prefix not in prefixes:
+                        prefixes.append(prefix)
+                continue
+            if section_indent is not None and indent <= section_indent:
+                in_report_include = False
+
+        if stripped.startswith("report_include:"):
+            in_report_include = True
+            section_indent = indent
+            inline_val = stripped[len("report_include:") :].strip()
+            if inline_val.startswith("[") and inline_val.endswith("]"):
+                for part in inline_val[1:-1].split(","):
+                    prefix = _normalize_report_include_prefix(part)
+                    if prefix and prefix not in prefixes:
+                        prefixes.append(prefix)
+                in_report_include = False
+
+    return prefixes
+
+
+def newly_included_prefixes(base_config_text: str, head_config_text: str) -> tuple[str, ...]:
+    """Return `report_include` prefixes present in head config that were not covered by base config."""
+    base_prefixes = extract_report_include_prefixes(base_config_text)
+    head_prefixes = extract_report_include_prefixes(head_config_text)
+    added: list[str] = []
+    for head_prefix in head_prefixes:
+        if any(head_prefix.startswith(bp) for bp in base_prefixes):
+            continue
+        added.append(head_prefix)
+    return tuple(added)
+
+
+def diff_baselines(
+    base: dict[str, Any],
+    head: dict[str, Any],
+    allowed_new_prefixes: tuple[str, ...] = (),
+) -> list[str]:
     """Return errors for any `(file, symbol_key)` ceiling increase from base to head."""
     if not base.get("initialized", False) and head.get("initialized", False):
         return []
@@ -197,6 +263,12 @@ def diff_baselines(base: dict[str, Any], head: dict[str, Any]) -> list[str]:
     head_files: dict[str, dict[str, int]] = head.get("files", {})
     errors: list[str] = []
     for rel_file in sorted(head_files.keys()):
+        if (
+            allowed_new_prefixes
+            and rel_file not in base_files
+            and any(rel_file.startswith(prefix) for prefix in allowed_new_prefixes)
+        ):
+            continue
         b_syms = base_files.get(rel_file, {})
         h_syms = head_files[rel_file]
         for sym_key in sorted(h_syms.keys()):
@@ -227,6 +299,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--check-ratchet", action="store_true", help="Also fail on unratcheted drops")
     parser.add_argument("--write-baseline", type=pathlib.Path, help="Write baseline JSON from --report")
     parser.add_argument("--diff-budgets", nargs=2, metavar=("BASE", "HEAD"), help="Fail on baseline ceiling increases")
+    parser.add_argument("--base-config", type=pathlib.Path, help="Base .periphery.yml for --diff-budgets scope checks")
+    parser.add_argument("--head-config", type=pathlib.Path, help="Head .periphery.yml for --diff-budgets scope checks")
 
     args = parser.parse_args(argv)
     root = args.root.resolve()
@@ -234,7 +308,13 @@ def main(argv: list[str]) -> int:
     if args.diff_budgets:
         base_data = load_json(pathlib.Path(args.diff_budgets[0]))
         head_data = load_json(pathlib.Path(args.diff_budgets[1]))
-        errors = diff_baselines(base_data, head_data)
+        allowed_prefixes: tuple[str, ...] = ()
+        if args.base_config and args.head_config and args.base_config.exists() and args.head_config.exists():
+            allowed_prefixes = newly_included_prefixes(
+                args.base_config.read_text(encoding="utf-8"),
+                args.head_config.read_text(encoding="utf-8"),
+            )
+        errors = diff_baselines(base_data, head_data, allowed_new_prefixes=allowed_prefixes)
         for err in errors:
             print(err)
         if errors:

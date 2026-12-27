@@ -8,58 +8,30 @@
 
   extension ProfileViewController {
     func searchPostsForProfile(_ profile: AppBskyActorDefs.ProfileViewDetailed) {
-      let queryHandle = "from:\(profile.handle.description) "
-      self.sceneContext.navigationManager.clearPath(for: 1)
-      if let selectTab = self.sceneContext.navigationManager.tabSelection {
-        selectTab(1)
-      } else {
-        self.sceneContext.navigationManager.updateCurrentTab(1)
-      }
-      self.sceneContext.pendingSearchRequest = AppState.SearchRequest(
-        query: queryHandle,
-        focus: .posts,
-        originProfileDID: profile.did.didString()
-      )
+      ProfileScreenCoordinator.searchPostsForProfile(profile, sceneContext: self.sceneContext)
     }
 
     func toggleLabelerSubscription(wasSubscribed: Bool) {
       Task { @MainActor [weak self] in
         guard let self else { return }
-        do {
-          if wasSubscribed {
-            try await self.viewModel.unsubscribeFromLabeler()
-          } else {
-            try await self.viewModel.subscribeToLabeler()
-          }
+        let succeeded = await ProfileScreenCoordinator.toggleLabelerSubscription(
+          viewModel: self.viewModel,
+          wasSubscribed: wasSubscribed,
+          appState: self.appState,
+          logger: self.profileLogger
+        )
+        if succeeded {
           self.configureShellNavigationItem(self.shellNavigationItem)
-        } catch {
-          self.profileLogger.error("Error toggling labeler subscription: \(error.localizedDescription)")
-          self.appState.toastManager.showError(
-            error,
-            action: wasSubscribed
-              ? String(localized: "unsubscribe", comment: "Action phrase when unsubscribing fails.")
-              : String(localized: "subscribe", comment: "Action phrase when subscribing fails.")
-          )
         }
       }
     }
 
     func toggleMutedReposts(for did: String, handle: String, currentlyMuted: Bool) {
-      let nextMuted = !currentlyMuted
-      self.appState.feedFilterSettings.setRepostMuted(nextMuted, for: did)
-      self.appState.toastManager.show(
-        ToastItem(
-          message: nextMuted
-            ? String(
-              localized: "Hiding reposts from @\(handle)",
-              comment: "Toast shown when hiding reposts from an account."
-            )
-            : String(
-              localized: "Showing reposts from @\(handle)",
-              comment: "Toast shown when showing reposts from an account."
-            ),
-          icon: "arrow.2.squarepath"
-        )
+      ProfileScreenCoordinator.toggleMutedReposts(
+        for: did,
+        handle: handle,
+        currentlyMuted: currentlyMuted,
+        appState: self.appState
       )
       self.configureShellNavigationItem(self.shellNavigationItem)
     }
@@ -111,26 +83,15 @@
     }
 
     func presentLabelsOnMe() {
-      guard let profile = self.loadedProfile, let client = self.appState.atProtoClient else { return }
-      let reportingService = ReportingService(client: client)
-      let subscribed =
-        Set((try? self.appState.preferencesManager.getLocalPreferences())?.labelers.map { $0.did.didString() } ?? [])
-        .union([ReportingService.officialBlueskyDID])
-        .union(AutomatedFunnelLabelPolicy.defaultTrustedLabelerDIDs)
-      let labels = AccountLabelPresentation.accountLabels(
-        profile.labels ?? [],
-        subjectDID: profile.did.didString(),
-        subscribedIssuers: subscribed
-      )
+      guard let profile = self.loadedProfile,
+        let data = ProfileScreenCoordinator.labelsOnMeData(for: profile, appState: self.appState)
+      else { return }
       self.presentHostedSheet(
         LabelsOnMeView(
-          labels: labels,
-          targetDescription: String(
-            localized: "Account @\(profile.handle.description)",
-            comment: "Target description in account moderation labels sheet."
-          ),
-          viewerDID: self.appState.userDID,
-          reportingService: reportingService
+          labels: data.labels,
+          targetDescription: data.targetDescription,
+          viewerDID: data.viewerDID,
+          reportingService: data.reportingService
         )
       )
     }

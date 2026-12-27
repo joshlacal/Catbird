@@ -10,7 +10,7 @@ struct MLSGroupInvitationCard: View {
   let reference: MLSGroupInvitationReference
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       Label("Group invitation", systemImage: "person.2.fill").appFont(AppTextRole.headline)
       Text("This invitation is separate from the message conversation. Opening it does not join the group.")
         .appFont(AppTextRole.caption).foregroundStyle(.secondary)
