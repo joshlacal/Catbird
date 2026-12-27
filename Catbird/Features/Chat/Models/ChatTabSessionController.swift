@@ -16,9 +16,11 @@ enum ChatContactRouteOutcome: Equatable, Sendable {
 struct ChatTabSessionBehavior: Equatable, Sendable {
   var userInitiatedBlueskyLoad: Bool = true
   var reloadBeforeMLSFallbackPoll: Bool = false
-  /// Ask the server for every conversation when the account changes. When false, the list shows
-  /// what is stored and full discovery waits for pull to refresh.
-  var reloadMLSOnAccountChange: Bool = false
+  #if os(macOS)
+    /// Ask the server for every conversation when the account changes. When false, the list shows
+    /// what is stored and full discovery waits for pull to refresh.
+    var reloadMLSOnAccountChange: Bool = false
+  #endif
   var clearStaleMLSSelection: Bool = false
 }
 
@@ -190,42 +192,44 @@ extension ChatTabSessionController {
     mlsController.stopPolling()
   }
 
-  func handleAccountContextChanged(
-    appState: AppState,
-    behavior: ChatTabSessionBehavior = ChatTabSessionBehavior(),
-    onAccountReset: (() -> Void)? = nil,
-    onSelectionCleared: (() -> Void)? = nil
-  ) {
-    mlsController.stopPolling()
-    let expectedUserDID = appState.userDID
-    Task { @MainActor [weak self] in
-      guard let self, appState.userDID == expectedUserDID else { return }
-      self.resetUnifiedListForCurrentAccountIfNeeded(appState: appState, onReset: onAccountReset)
-      if let convoId = self.selectedConvoId,
-        !self.coordinator.conversations.contains(where: { $0.id == convoId })
-      {
-        self.selectedConvoId = nil
-        onSelectionCleared?()
-      }
-      guard self.isTabVisible else { return }
-      await appState.chatManager.loadConversations(refresh: true)
-      guard self.isTabVisible, appState.userDID == expectedUserDID else { return }
-      self.coordinator.blueskyConversations = appState.chatManager.acceptedConversations
-      self.syncBlueskyLoadState(from: appState)
-      if appState.isMLSRuntimeAllowed {
-        if behavior.reloadMLSOnAccountChange {
-          await appState.reloadMLSConversations()
-          guard self.isTabVisible, appState.userDID == expectedUserDID else { return }
+  #if os(macOS)
+    func handleAccountContextChanged(
+      appState: AppState,
+      behavior: ChatTabSessionBehavior = ChatTabSessionBehavior(),
+      onAccountReset: (() -> Void)? = nil,
+      onSelectionCleared: (() -> Void)? = nil
+    ) {
+      mlsController.stopPolling()
+      let expectedUserDID = appState.userDID
+      Task { @MainActor [weak self] in
+        guard let self, appState.userDID == expectedUserDID else { return }
+        self.resetUnifiedListForCurrentAccountIfNeeded(appState: appState, onReset: onAccountReset)
+        if let convoId = self.selectedConvoId,
+          !self.coordinator.conversations.contains(where: { $0.id == convoId })
+        {
+          self.selectedConvoId = nil
+          onSelectionCleared?()
         }
-        await self.loadMLSConversations(
-          appState: appState,
-          clearStaleSelection: behavior.clearStaleMLSSelection
-        )
+        guard self.isTabVisible else { return }
+        await appState.chatManager.loadConversations(refresh: true)
         guard self.isTabVisible, appState.userDID == expectedUserDID else { return }
-        self.startMLSPolling(appState: appState, behavior: behavior)
+        self.coordinator.blueskyConversations = appState.chatManager.acceptedConversations
+        self.syncBlueskyLoadState(from: appState)
+        if appState.isMLSRuntimeAllowed {
+          if behavior.reloadMLSOnAccountChange {
+            await appState.reloadMLSConversations()
+            guard self.isTabVisible, appState.userDID == expectedUserDID else { return }
+          }
+          await self.loadMLSConversations(
+            appState: appState,
+            clearStaleSelection: behavior.clearStaleMLSSelection
+          )
+          guard self.isTabVisible, appState.userDID == expectedUserDID else { return }
+          self.startMLSPolling(appState: appState, behavior: behavior)
+        }
       }
     }
-  }
+  #endif
 
   func refreshAllConversations(appState: AppState, clearStaleSelection: Bool = false) async {
     let expectedUserDID = appState.userDID

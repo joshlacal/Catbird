@@ -25,9 +25,23 @@ struct ViewImageGridView: View {
   let viewImages: [AppBskyEmbedImages.ViewImage]
   let shouldBlur: Bool
   @State private var isBlurred: Bool
+  @GestureState private var isPeeking = false
   @Environment(AppState.self) private var appState
   @Environment(\.embedCornerRadius) private var embedCornerRadius
-  @State private var altTextPreviewImage: AppBskyEmbedImages.ViewImage?
+  @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
+  @Environment(\.postID) private var postID
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  @State private var expandedAltImage: AppBskyEmbedImages.ViewImage?
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
+
+  private var effectiveIsBlurred: Bool {
+    isBlurred && !isPeeking
+  }
   #if os(iOS)
   @Environment(MediaZoomCoordinator.self) private var environmentMediaZoom: MediaZoomCoordinator?
   @State private var instanceScopeID = UUID().uuidString
@@ -102,14 +116,20 @@ struct ViewImageGridView: View {
         .aspectRatio(Self.layoutAspectRatio(for: viewImages), contentMode: .fit)
         .catbirdClip(embedCornerRadius)
       }
+
+      if let altImage = expandedAltImage {
+        AltTextInlineDrawer(altText: altImage.alt) {
+          dismissAltDrawer()
+        }
+        .padding(.top, Space.sm)
+      }
     }
     // Use fixed sizing to prevent layout jumps
     .fixedSize(horizontal: false, vertical: true)
     .modifier(macOSImageViewerSheetModifier)
-    .deferredPresentations(when: altTextPreviewImage != nil) { anchor in
-      anchor.popover(item: $altTextPreviewImage) { image in
-        AltTextPreviewView(altText: image.alt)
-      }
+    .onChange(of: postID) { _, _ in
+      expandedAltImage = nil
+      isBlurred = shouldBlur
     }
   }
 
@@ -129,21 +149,73 @@ struct ViewImageGridView: View {
     #endif
   }
 
+  private func toggleAltDrawer(for image: AppBskyEmbedImages.ViewImage) {
+    let isClosing = expandedAltImage?.id == image.id
+    withoutRevealAnimation {
+      expandedAltImage = isClosing ? nil : image
+    }
+    invalidateFeedRowHeight?()
+  }
+
+  private func dismissAltDrawer() {
+    withoutRevealAnimation {
+      expandedAltImage = nil
+    }
+    invalidateFeedRowHeight?()
+  }
+
+  private func toggleSensitiveBlur() {
+    Motion.withAnimation(.enter, reduceMotion: effectiveReduceMotion) {
+      isBlurred.toggle()
+    }
+  }
+
+  private var holdToPeekGesture: some Gesture {
+    LongPressGesture(minimumDuration: 0.25, maximumDistance: 12)
+      .sequenced(before: DragGesture(minimumDistance: 0))
+      .updating($isPeeking) { value, state, _ in
+        guard shouldBlur && isBlurred else {
+          state = false
+          return
+        }
+        switch value {
+        case .second(true, _):
+          if !state {
+            PlatformHaptics.light()
+          }
+          state = true
+        default:
+          state = false
+        }
+      }
+  }
+
   @ViewBuilder
   private func altBadge(for image: AppBskyEmbedImages.ViewImage) -> some View {
     if !image.alt.isEmpty {
       let isLarge = appState.appSettings.largerAltTextBadges
+      let isExpanded = expandedAltImage?.id == image.id
       Button {
-        altTextPreviewImage = image
+        toggleAltDrawer(for: image)
       } label: {
         MediaBadgeLabel(
           text: String(localized: "ALT", comment: "Short badge on an image indicating an alt-text description is available"),
           isLarge: isLarge
         )
+        .frame(
+          minWidth: ControlHeight.minHitTarget,
+          minHeight: ControlHeight.minHitTarget,
+          alignment: .bottomTrailing
+        )
+        .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .accessibilityLabel("Alt text available")
-      .accessibilityHint("Double tap to view description")
+      .accessibilityHint(
+        isExpanded
+          ? "Double tap to hide description"
+          : "Double tap to view description"
+      )
     }
   }
 
@@ -192,7 +264,7 @@ struct ViewImageGridView: View {
 
     ZStack {
       Rectangle()
-        .fill(Color.gray.opacity(0.1))
+        .fill(theme.surface(.card))
         .frame(width: safeWidth, height: safeHeight)
 
       let thumbURL = URL(string: viewImage.thumb.uriString()) ?? URL(string: "about:blank")!
@@ -204,7 +276,7 @@ struct ViewImageGridView: View {
           .aspectRatio(contentMode: .fill)
           .frame(width: safeWidth, height: safeHeight)
           .clipped()
-          .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: nil))
+          .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: nil, isPeeking: isPeeking))
           .contentShape(Rectangle())
       } else {
         LazyImage(request: request) { state in
@@ -214,13 +286,13 @@ struct ViewImageGridView: View {
               .aspectRatio(contentMode: .fill)
               .frame(width: safeWidth, height: safeHeight)
               .clipped()
-              .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: nil))
+              .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: nil, isPeeking: isPeeking))
               .contentShape(Rectangle())
           } else if state.error != nil {
             Image(systemName: "photo")
               .aspectRatio(contentMode: .fit)
               .frame(width: safeWidth * 0.3, height: safeHeight * 0.3)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(theme.text(.secondary))
           }
         }
         .pipeline(ImageLoadingManager.shared.pipeline)
@@ -229,7 +301,7 @@ struct ViewImageGridView: View {
     .frame(width: safeWidth, height: safeHeight)
     .modifier(zoomSourceModifier(forIndex: index, isSingleImage: false))
     .overlay(alignment: .bottomTrailing) {
-      if !isBlurred {
+      if !effectiveIsBlurred {
         altBadge(for: viewImage)
           .padding(Space.xs)
       }
@@ -237,9 +309,10 @@ struct ViewImageGridView: View {
     .imagePreviewContextMenu(viewImage, isEnabled: !isBlurred) {
       openViewer(for: viewImage, index: index, targetSize: slotSize)
     }
+    .simultaneousGesture(holdToPeekGesture, isEnabled: shouldBlur && isBlurred)
     .onTapGesture {
       if shouldBlur {
-        isBlurred.toggle()
+        toggleSensitiveBlur()
       } else {
         openViewer(for: viewImage, index: index, targetSize: slotSize)
       }
@@ -290,7 +363,7 @@ struct ViewImageGridView: View {
 
       ZStack {
         embedCornerRadius.shape
-          .fill(Color.gray.opacity(0.1))
+          .fill(theme.surface(.card))
           .frame(maxWidth: .infinity)
           .frame(height: height)
 
@@ -304,7 +377,11 @@ struct ViewImageGridView: View {
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .catbirdClip(embedCornerRadius)
-            .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: embedCornerRadius))
+            .modifier(
+              StrongBlurOverlayModifier(
+                isBlurred: isBlurred, cornerRadius: embedCornerRadius, isPeeking: isPeeking
+              )
+            )
             .contentShape(Rectangle())
         } else {
           LazyImage(request: request) { state in
@@ -315,13 +392,17 @@ struct ViewImageGridView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
                 .catbirdClip(embedCornerRadius)
-                .modifier(StrongBlurOverlayModifier(isBlurred: isBlurred, cornerRadius: embedCornerRadius))
+                .modifier(
+                  StrongBlurOverlayModifier(
+                    isBlurred: isBlurred, cornerRadius: embedCornerRadius, isPeeking: isPeeking
+                  )
+                )
                 .contentShape(Rectangle())
             } else if state.error != nil {
               Image(systemName: "photo")
                 .aspectRatio(contentMode: .fit)
                 .frame(width: safeWidth * 0.3, height: height * 0.3)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.text(.secondary))
             }
           }
           .pipeline(ImageLoadingManager.shared.pipeline)
@@ -331,7 +412,7 @@ struct ViewImageGridView: View {
       .frame(height: height)
       .modifier(zoomSourceModifier(forIndex: 0, isSingleImage: true))
       .overlay(alignment: .bottomTrailing) {
-        if !isBlurred {
+        if !effectiveIsBlurred {
           altBadge(for: viewImage)
             .padding(Space.sm)
         }
@@ -339,9 +420,10 @@ struct ViewImageGridView: View {
       .imagePreviewContextMenu(viewImage, isEnabled: !isBlurred) {
         openViewer(for: viewImage, index: 0, targetSize: slotSize)
       }
+      .simultaneousGesture(holdToPeekGesture, isEnabled: shouldBlur && isBlurred)
       .onTapGesture {
         if shouldBlur {
-          isBlurred.toggle()
+          toggleSensitiveBlur()
         } else {
           openViewer(for: viewImage, index: 0, targetSize: slotSize)
         }
@@ -417,22 +499,159 @@ struct ViewImageGridView: View {
   }
 }
 
-struct AltTextPreviewView: View {
+@MainActor
+private func copyAltTextToPasteboard(_ text: String) {
+  #if os(iOS)
+    UIPasteboard.general.string = text
+  #elseif os(macOS)
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+  #endif
+}
+
+struct AltTextInlineDrawer: View {
   let altText: String
+  let onClose: () -> Void
+
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.embedCornerRadius) private var embedCornerRadius
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  @State private var didCopy = false
+  @State private var copyResetTask: Task<Void, Never>?
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
 
   var body: some View {
-    ScrollView {
-      Text(altText)
-        .appBody()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(alignment: .top, spacing: Space.sm) {
+        Text(altText)
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(theme.text(.primary))
+          .textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+
+        Button {
+          onClose()
+        } label: {
+          Image(systemName: "xmark")
+            .appFont(AppTextRole.footnote.weight(.semibold))
+            .foregroundStyle(theme.text(.secondary))
+            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Close ALT text")
+      }
+
+      HStack(spacing: Space.sm) {
+        Text("Image description")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.tertiary))
+
+        Spacer()
+
+        Button {
+          copyDescription()
+        } label: {
+          Label(
+            didCopy ? "Copied" : "Copy",
+            systemImage: didCopy ? "checkmark" : "doc.on.doc"
+          )
+        }
+        .buttonStyle(.catbird(.muted, size: .sm))
+        .frame(minHeight: ControlHeight.minHitTarget)
+        .accessibilityLabel(didCopy ? "Copied image description" : "Copy image description")
+      }
     }
-    .frame(minWidth: 240, idealWidth: 320, maxWidth: 400, minHeight: 80, idealHeight: 160, maxHeight: 320)
-    #if os(iOS)
-    .presentationCompactAdaptation(.popover)
-    #endif
-    .accessibilityLabel("Alt text")
-    .accessibilityValue(altText)
+    .padding(Space.md)
+    .background(theme.surface(.elevated), in: embedCornerRadius.shape)
+    .overlay {
+      embedCornerRadius.shape.strokeBorder(theme.border(.subtle), lineWidth: 1)
+    }
+    .onDisappear {
+      copyResetTask?.cancel()
+      copyResetTask = nil
+    }
+    .accessibilityElement(children: .contain)
+  }
+
+  private func copyDescription() {
+    copyAltTextToPasteboard(altText)
+    PlatformHaptics.success()
+    Motion.withAnimation(.instant, reduceMotion: effectiveReduceMotion) {
+      didCopy = true
+    }
+    copyResetTask?.cancel()
+    copyResetTask = Task {
+      try? await Task.sleep(for: .seconds(1.5))
+      guard !Task.isCancelled else { return }
+      Motion.withAnimation(.instant, reduceMotion: effectiveReduceMotion) {
+        didCopy = false
+      }
+    }
+  }
+}
+
+struct AltTextPreviewView: View {
+  typealias PresentationMode = AltTextPresentationMode
+  let altText: String
+  var presentationMode: PresentationMode = .popover
+  var showsCopyAction = true
+
+  @Environment(\.catbirdTheme) private var theme
+  @State private var didCopy = false
+  @State private var copyResetTask: Task<Void, Never>?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      ScrollView {
+        Text(altText)
+          .appFont(AppTextRole.body)
+          .textSelection(.enabled)
+          .accessibilityLabel("Alt text")
+          .accessibilityValue(altText)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+
+      if showsCopyAction {
+        HStack {
+          Text("Image description")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.tertiary))
+
+          Spacer()
+
+          Button {
+            copyAltTextToPasteboard(altText)
+            PlatformHaptics.success()
+            didCopy = true
+            copyResetTask?.cancel()
+            copyResetTask = Task {
+              try? await Task.sleep(for: .seconds(1.5))
+              guard !Task.isCancelled else { return }
+              didCopy = false
+            }
+          } label: {
+            Label(
+              didCopy ? "Copied" : "Copy",
+              systemImage: didCopy ? "checkmark" : "doc.on.doc"
+            )
+          }
+          .buttonStyle(.catbird(.muted, size: .sm))
+          .frame(minHeight: ControlHeight.minHitTarget)
+        }
+      }
+    }
+    .padding(Space.md)
+    .modifier(AltTextPresentationModifier(mode: presentationMode))
+    .background(theme.surface(.elevated))
+    .onDisappear {
+      copyResetTask?.cancel()
+      copyResetTask = nil
+    }
   }
 }
 
@@ -552,7 +771,7 @@ struct ImageViewerItemView: View {
           .clipped()
       case .failure(_):
         Image(systemName: "photo")
-          .foregroundColor(.gray)
+            .foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       @unknown default:
         EmptyView()
@@ -609,7 +828,7 @@ struct EnhancedImageViewer: View {
   var body: some View {
     GeometryReader { _ in
       ZStack {
-        Color.black
+          CatbirdScrim.backdrop
           .opacity(opacity)
           .ignoresSafeArea()
 
@@ -645,7 +864,7 @@ struct EnhancedImageViewer: View {
                 "\(currentIndex + 1) of \(images.count)",
                 comment: "Image viewer header counter — first variable is current image number, second is total images"
               )
-              .foregroundStyle(.white)
+                .foregroundStyle(CatbirdScrim.inkPrimary)
               .padding(.leading)
 
               Spacer()
@@ -654,7 +873,7 @@ struct EnhancedImageViewer: View {
                 self.isPresented = false
               } label: {
                 Image(systemName: "xmark")
-                  .foregroundStyle(.white)
+                    .foregroundStyle(CatbirdScrim.inkPrimary)
                   .appFont(AppTextRole.title2)
                   .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
                   .contentShape(Rectangle())
@@ -664,7 +883,7 @@ struct EnhancedImageViewer: View {
             }
             .background(
               LinearGradient(
-                colors: [.black.opacity(0.6), .clear],
+                  colors: [CatbirdScrim.backdrop, .clear],
                 startPoint: .top,
                 endPoint: .bottom
               )
@@ -683,12 +902,13 @@ struct EnhancedImageViewer: View {
               isExpanded: $isAltTextExpanded
             )
             .opacity(opacity)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+              .catbirdTransition(.move(edge: .bottom).combined(with: .opacity))
             .padding(.bottom, Space.lg)
           }
         }
       }
-      .background(Color.black)
+        .background(CatbirdScrim.backdrop)
+        .catbirdForcedDarkTheme()
       .task {
         let urls = images.compactMap { $0.fullsize.url }
         await ImageLoadingManager.shared.prefetchImages(urls: urls)
@@ -702,45 +922,57 @@ struct EnhancedImageViewer: View {
 
 struct BlurOverlayModifier: ViewModifier {
   let isBlurred: Bool
+  @Environment(\.catbirdTheme) private var theme
 
   func body(content: Content) -> some View {
-    content.overlay(
-      Group {
-        if isBlurred {
-          Text("Sensitive Content")
-            .foregroundColor(.white)
-            .padding(Space.xs)
-            .background(Color.black.opacity(0.7), in: Radius.sm.shape)
-        }
+    content.overlay {
+      if isBlurred {
+        Text("Sensitive Content")
+          .appFont(AppTextRole.caption.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          .padding(.horizontal, Space.sm)
+          .padding(.vertical, Space.xs)
+          .catbirdGlass(.regular, in: Radius.sm.shape)
       }
-    )
+    }
   }
 }
 
 struct StrongBlurOverlayModifier: ViewModifier {
   let isBlurred: Bool
   let cornerRadius: Radius?
-  
-  func body(content: Content) -> some View {
-    content.overlay(
-      Group {
-        if isBlurred {
-          blurOverlay(for: content)
-        }
-      }
-    )
+  var isPeeking: Bool = false
+
+  @Environment(\.catbirdTheme) private var theme
+
+  private var showsShutter: Bool {
+    isBlurred && !isPeeking
   }
-  
+
+  func body(content: Content) -> some View {
+    content.overlay {
+      if isBlurred {
+        blurOverlay(for: content)
+          .opacity(showsShutter ? 1 : 0)
+          .catbirdAnimation(.instant, value: showsShutter)
+      }
+    }
+    .catbirdAnimation(.enter, value: isBlurred)
+  }
+
   private func blurOverlay(for content: Content) -> some View {
     let blurredBackground = content
       .blur(radius: 50)
       .scaleEffect(1.2)
       .clipped()
-    
+
     let overlayBase = Rectangle()
       .fill(Color.clear)
       .background(blurredBackground)
-      .overlay { Color.black.opacity(0.3) }
+      .overlay {
+        Color.clear
+          .catbirdGlass(.regular, in: Rectangle())
+      }
 
     return Group {
       if let cornerRadius {
@@ -749,25 +981,29 @@ struct StrongBlurOverlayModifier: ViewModifier {
         overlayBase.clipped()
       }
     }
-    .overlay(
-      VStack {
+    .overlay {
+      VStack(spacing: Space.xs) {
         Image(systemName: "eye.slash.fill")
-          .font(.title2)
-          .foregroundColor(.white)
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          .frame(width: ControlHeight.sm, height: ControlHeight.sm)
+          .catbirdGlass(.clear, in: Circle())
+
         Text("Sensitive Content")
-          .font(.caption)
-          .fontWeight(.medium)
-          .foregroundColor(.white)
-        Text("Tap to reveal")
-          .font(.caption2)
-          .foregroundColor(.white.opacity(0.8))
+          .appFont(AppTextRole.caption.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          .multilineTextAlignment(.center)
+
+        Text("Hold to peek · Tap to show")
+          .appFont(AppTextRole.caption2)
+          .foregroundStyle(theme.text(.secondary))
+          .multilineTextAlignment(.center)
+          .padding(.horizontal, Space.sm)
+          .padding(.vertical, Space.xs)
+          .catbirdGlass(.regular)
       }
       .padding(Space.sm)
-      .background(
-        Radius.sm.shape
-          .fill(Color.black.opacity(0.6))
-      )
-    )
+    }
   }
 }
 

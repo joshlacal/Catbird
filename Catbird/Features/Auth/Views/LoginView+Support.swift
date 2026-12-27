@@ -8,23 +8,14 @@
 import SwiftUI
 
 extension LoginView {
-  struct SupportSheetRequest: Identifiable {
-    let id = UUID()
-    let initialNotes: String
-  }
+  typealias SupportSheetRequest = AuthSupportSheetRequest
 
   func presentSupportSheet(initialContext: String? = nil) {
-    let trimmed = initialContext?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let redacted = trimmed.isEmpty ? "" : DiagnosticBundleRedactor.redact(trimmed)
-    supportSheetRequest = SupportSheetRequest(initialNotes: redacted)
+    supportSheetRequest = AuthSupportSheetRequest(initialContext: initialContext)
   }
 
   func supportReportSheet(for request: SupportSheetRequest) -> some View {
-    SupportReportSheet(
-      mlsRuntimeAllowed: false,
-      initialCategory: .account,
-      initialNotes: request.initialNotes
-    )
+    request.makeSupportReportSheet(mlsRuntimeAllowed: false)
   }
 
   @ViewBuilder

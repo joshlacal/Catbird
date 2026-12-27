@@ -2284,15 +2284,11 @@ private struct AskCatbirdSheetSurfaceModifier: ViewModifier {
 
 private struct AskCatbirdSoftScrollEdgeModifier: ViewModifier {
   func body(content: Content) -> some View {
-    #if compiler(>=6.2)
-      if #available(iOS 26.0, macOS 26.0, *) {
-        content.scrollEdgeEffectStyle(.soft, for: .all)
-      } else {
-        content
-      }
-    #else
+    if #available(iOS 26.0, macOS 26.0, *) {
+      content.scrollEdgeEffectStyle(.soft, for: .all)
+    } else {
       content
-    #endif
+    }
   }
 }
 
@@ -2310,15 +2306,11 @@ struct AskCatbirdEdgeBar<Bar: View>: ViewModifier {
   }
 
   func body(content: Content) -> some View {
-    #if compiler(>=6.2)
-      if #available(iOS 26.0, macOS 26.0, *) {
-        content.safeAreaBar(edge: edge, spacing: 0) { chrome }
-      } else {
-        content.safeAreaInset(edge: edge, spacing: 0) { chrome }
-      }
-    #else
+    if #available(iOS 26.0, macOS 26.0, *) {
+      content.safeAreaBar(edge: edge, spacing: 0) { chrome }
+    } else {
       content.safeAreaInset(edge: edge, spacing: 0) { chrome }
-    #endif
+    }
   }
 }
 

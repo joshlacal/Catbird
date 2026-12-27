@@ -14,7 +14,7 @@
       let did = profile.did.didString()
       if let viewer = profile.viewer {
         self.isBlocking = viewer.blocking != nil
-        self.isMuting = await UnifiedProfileView.directMuteState(
+        self.isMuting = await ProfileScreenCoordinator.directMuteState(
           muted: viewer.muted,
           isListMuted: viewer.mutedByList != nil
         ) {
@@ -228,21 +228,11 @@
     }
 
     func germAction(for profile: AppBskyActorDefs.ProfileViewDetailed) -> GermProfileAction? {
-      guard !self.sceneContext.isInvalidated,
-        self.sceneContext.accountDID == self.appState.userDID,
-        AppStateManager.shared.lifecycle.appState === self.appState,
-        !AppStateManager.shared.authentication.isSwitchingAccount,
-        self.viewModel.currentUserDID == self.appState.userDID
-      else { return nil }
-      return GermProfileAction.make(
-        metadata: profile.associated?.germ,
-        profileDID: profile.did.didString(),
-        viewerDID: self.appState.userDID,
+      ProfileScreenCoordinator.germAction(
+        for: profile,
         loadedForViewerDID: self.viewModel.currentUserDID,
-        profileFollowsViewer: profile.viewer?.followedBy != nil,
-        isBlocked: profile.viewer?.blocking != nil
-          || profile.viewer?.blockedBy == true
-          || profile.viewer?.blockingByList != nil,
+        appState: self.appState,
+        sceneContext: self.sceneContext,
         platform: "iOS"
       )
     }

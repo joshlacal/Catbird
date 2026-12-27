@@ -16,6 +16,7 @@ public struct ExploreInterestsCard: View {
 
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.fontManager) private var fontManager
+  @Environment(\.catbirdTheme) private var theme
   @Environment(AppState.self) private var appState
 
   public init(
@@ -34,16 +35,16 @@ public struct ExploreInterestsCard: View {
         VStack(alignment: .leading, spacing: Space.xs) {
           HStack(spacing: Space.sm) {
             Image(systemName: "sparkles")
-              .foregroundColor(.accentColor)
+              .foregroundStyle(theme.accentText)
               .appFont(AppTextRole.subheadline)
             Text("Your Interests")
               .appFont(fontManager.scaledCustomFont(size: 17, weight: .bold, width: 120, relativeTo: .headline))
-              .foregroundColor(.primary)
+              .foregroundStyle(theme.text(.primary))
           }
 
           Text("Choose the topics you love to shape your recommendations.")
             .appFont(AppTextRole.subheadline)
-            .foregroundColor(.secondary)
+            .foregroundStyle(theme.text(.secondary))
             .fixedSize(horizontal: false, vertical: true)
         }
 

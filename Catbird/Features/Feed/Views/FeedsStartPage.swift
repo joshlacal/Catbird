@@ -2547,30 +2547,22 @@ private extension View {
 private extension View {
   @ViewBuilder
   func feedLegacyDragAndDrop<Legacy: View>(@ViewBuilder legacy: (Self) -> Legacy) -> some View {
-    #if compiler(>=6.4)
     if #available(iOS 27.0, macOS 27.0, *) {
       self
     } else {
       legacy(self)
     }
-    #else
-    legacy(self)
-    #endif
   }
 }
 
 private extension DynamicViewContent {
   @ViewBuilder
   func feedReorderable(collectionID: String) -> some View {
-    #if compiler(>=6.4)
     if #available(iOS 27.0, macOS 27.0, *) {
       self.reorderable(collectionID: collectionID)
     } else {
       self
     }
-    #else
-    self
-    #endif
   }
 }
 
@@ -2628,7 +2620,6 @@ private struct FeedNativeReorderContainer: ViewModifier {
 
   @ViewBuilder
   func body(content: Content) -> some View {
-    #if compiler(>=6.4)
     if #available(iOS 27.0, macOS 27.0, *) {
       content.reorderContainer(for: String.self, itemID: \.self, in: String.self) { difference in
         let before: String?
@@ -2641,8 +2632,5 @@ private struct FeedNativeReorderContainer: ViewModifier {
     } else {
       content
     }
-    #else
-    content
-    #endif
   }
 }

@@ -60,6 +60,11 @@ struct FeedGeneratorPlaceholder: Sendable, Equatable {
   let description: String?
 }
 
+/// Errors thrown when fetching a feed generator through `FeedGeneratorInfoCache`.
+enum FeedGeneratorFetchError: Error, Sendable, Equatable {
+  case invalidResponse(statusCode: Int)
+}
+
 /// Recently fetched feed generator metadata and interaction info, so revisiting or
 /// opening a prefetched feed knows its title, description, like state, and feedback
 /// capability immediately without waiting for the network.
@@ -77,8 +82,42 @@ final class FeedGeneratorInfoCache {
     let seededAt: Date
   }
 
+  @MainActor
+  private final class InFlightFetch {
+    let id = UUID()
+    var task: Task<Void, Never>?
+    var waiters: [UUID: CheckedContinuation<AppBskyFeedDefs.GeneratorView, Error>] = [:]
+    var cancelledWaiterIDs: Set<UUID> = []
+    var result: Result<AppBskyFeedDefs.GeneratorView, Error>?
+
+    func finish(with result: Result<AppBskyFeedDefs.GeneratorView, Error>) {
+      guard self.result == nil else { return }
+      self.result = result
+      self.task = nil
+      let pending = self.waiters
+      self.waiters.removeAll()
+      self.cancelledWaiterIDs.removeAll()
+      for continuation in pending.values {
+        continuation.resume(with: result)
+      }
+    }
+
+    func cancelWaiter(id waiterID: UUID) {
+      if let continuation = self.waiters.removeValue(forKey: waiterID) {
+        continuation.resume(throwing: CancellationError())
+      } else if self.result == nil {
+        self.cancelledWaiterIDs.insert(waiterID)
+      }
+      if self.waiters.isEmpty, self.result == nil {
+        self.task?.cancel()
+        self.task = nil
+      }
+    }
+  }
+
   private var entries: [String: Entry] = [:]
   private var placeholders: [String: CachedPlaceholder] = [:]
+  private var inFlight: [String: InFlightFetch] = [:]
   private let now: () -> Date
 
   init(now: @escaping () -> Date = Date.init) {
@@ -103,6 +142,68 @@ final class FeedGeneratorInfoCache {
       return nil
     }
     return entry.generator
+  }
+
+  /// Returns a fresh cached `GeneratorView` within the TTL when `forceRefresh` is `false`,
+  /// or coalesces concurrent fetches for the same feed URI into a single in-flight request.
+  /// Cancelling one caller does not cancel the shared fetch while other callers still await it;
+  /// cancelling the final caller cancels the shared fetch and clears its in-flight state.
+  func generator(
+    for feedURI: String,
+    forceRefresh: Bool = false,
+    loader: @escaping @MainActor () async throws -> AppBskyFeedDefs.GeneratorView
+  ) async throws -> AppBskyFeedDefs.GeneratorView {
+    try Task.checkCancellation()
+    if !forceRefresh, let cached = generator(for: feedURI) {
+      return cached
+    }
+
+    let entry: InFlightFetch
+    if let existing = inFlight[feedURI] {
+      entry = existing
+    } else {
+      let created = InFlightFetch()
+      inFlight[feedURI] = created
+      entry = created
+    }
+
+    let waiterID = UUID()
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        MainActor.assumeIsolated {
+          self.registerWaiter(
+            continuation,
+            waiterID: waiterID,
+            for: feedURI,
+            entry: entry,
+            loader: loader
+          )
+        }
+      }
+    } onCancel: {
+      Task { @MainActor [weak self, weak entry] in
+        guard let entry else { return }
+        entry.cancelWaiter(id: waiterID)
+        self?.clearInFlightIfEmpty(entry, for: feedURI)
+      }
+    }
+  }
+
+  /// Fetches a feed generator via `app.bsky.feed.getFeedGenerator` using single-flight deduplication
+  /// and the 60-minute cache TTL.
+  func generator(
+    for uri: ATProtocolURI,
+    client: ATProtoClient,
+    forceRefresh: Bool = false
+  ) async throws -> AppBskyFeedDefs.GeneratorView {
+    try await generator(for: uri.uriString(), forceRefresh: forceRefresh) {
+      let response = try await client.app.bsky.feed.getFeedGenerator(input: .init(feed: uri))
+      try Task.checkCancellation()
+      guard response.responseCode == 200, let data = response.data else {
+        throw FeedGeneratorFetchError.invalidResponse(statusCode: response.responseCode)
+      }
+      return data.view
+    }
   }
 
   /// Records a generator view under the feed URI it was requested with.
@@ -204,6 +305,68 @@ final class FeedGeneratorInfoCache {
       extraFields: existing.extraFields
     )
     entries[feedURI] = entry
+  }
+}
+
+extension FeedGeneratorInfoCache {
+  private func registerWaiter(
+    _ continuation: CheckedContinuation<AppBskyFeedDefs.GeneratorView, Error>,
+    waiterID: UUID,
+    for feedURI: String,
+    entry: InFlightFetch,
+    loader: @escaping @MainActor () async throws -> AppBskyFeedDefs.GeneratorView
+  ) {
+    if let result = entry.result {
+      continuation.resume(with: result)
+      return
+    }
+    if Task.isCancelled || entry.cancelledWaiterIDs.remove(waiterID) != nil {
+      continuation.resume(throwing: CancellationError())
+      if entry.waiters.isEmpty, entry.result == nil {
+        entry.task?.cancel()
+        entry.task = nil
+        clearInFlightIfEmpty(entry, for: feedURI)
+      }
+      return
+    }
+
+    entry.waiters[waiterID] = continuation
+    if entry.task == nil {
+      startInFlightTask(for: feedURI, entry: entry, loader: loader)
+    }
+  }
+
+  private func startInFlightTask(
+    for feedURI: String,
+    entry: InFlightFetch,
+    loader: @escaping @MainActor () async throws -> AppBskyFeedDefs.GeneratorView
+  ) {
+    entry.task = Task { @MainActor [weak self] in
+      do {
+        let view = try await loader()
+        try Task.checkCancellation()
+        guard let self else {
+          entry.finish(with: .failure(CancellationError()))
+          return
+        }
+        self.store(view, forFeedURI: feedURI)
+        if self.inFlight[feedURI]?.id == entry.id {
+          self.inFlight[feedURI] = nil
+        }
+        entry.finish(with: .success(view))
+      } catch {
+        if let self, self.inFlight[feedURI]?.id == entry.id {
+          self.inFlight[feedURI] = nil
+        }
+        entry.finish(with: .failure(error))
+      }
+    }
+  }
+
+  private func clearInFlightIfEmpty(_ entry: InFlightFetch, for feedURI: String) {
+    if entry.waiters.isEmpty, entry.result == nil, inFlight[feedURI]?.id == entry.id {
+      inFlight[feedURI] = nil
+    }
   }
 }
 
