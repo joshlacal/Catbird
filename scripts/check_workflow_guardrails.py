@@ -19,6 +19,8 @@ and fails if any of the following guardrails are violated:
   8. No `run:` block may interpolate untrusted GitHub contexts (such as
      `github.ref_name`, `github.head_ref`, `github.base_ref`, or PR/issue/commit
      titles/bodies/messages) directly via `${{ ... }}`; pass them through `env:`.
+  9. Every job-level `if:` condition that uses `always()` must also guard
+     against cancellation with `!cancelled()`.
 
 Uses only the Python 3 standard library so it runs without third-party packages
 on GitHub-hosted Linux runners and local developer machines.
@@ -69,6 +71,8 @@ DIRECT_METAL_TOOLCHAIN_RE = re.compile(
 DIRECT_RESOLVE_PACKAGES_RE = re.compile(
     r"""\bxcodebuild\b[^\n]*-resolvePackageDependencies\b"""
 )
+ALWAYS_CALL_RE = re.compile(r"\balways\s*\(\s*\)", re.IGNORECASE)
+NOT_CANCELLED_CALL_RE = re.compile(r"!\s*\(?\s*cancelled\s*\(\s*\)\s*\)?", re.IGNORECASE)
 
 
 @dataclasses.dataclass
@@ -87,6 +91,8 @@ class Job:
     has_timeout: bool = False
     timeout_value: str | None = None
     timeout_line: int | None = None
+    if_expr: str | None = None
+    if_line: int | None = None
     uses: tuple[str, int] | None = None
     steps: list[Step] = dataclasses.field(default_factory=list)
 
@@ -156,6 +162,8 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
 
     block_scalar_parent_indent: int | None = None
     capturing_step_run = False
+    capturing_job_if = False
+    in_job_if_plain = False
     in_jobs = False
     job_indent: int | None = None
     current_job: Job | None = None
@@ -205,9 +213,18 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
             if indent > block_scalar_parent_indent:
                 if capturing_step_run and current_step is not None:
                     current_step.run_lines.append((lineno, raw_line[indent:]))
+                elif capturing_job_if and current_job is not None:
+                    part = raw_line[indent:].strip()
+                    if part:
+                        current_job.if_expr = (
+                            f"{current_job.if_expr} {part}"
+                            if current_job.if_expr
+                            else part
+                        )
                 continue
             block_scalar_parent_indent = None
             capturing_step_run = False
+            capturing_job_if = False
 
         cleaned = strip_comment(raw_line)
         if not cleaned.strip():
@@ -220,6 +237,7 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
             job_indent = None
             current_job = None
             job_prop_indent = None
+            in_job_if_plain = False
             in_steps = False
             step_dash_indent = None
             current_step = None
@@ -259,6 +277,7 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
             in_step_with = False
             step_with_indent = None
             job_prop_indent = None
+            in_job_if_plain = False
 
             m = KEY_VALUE_RE.match(content)
             if m:
@@ -280,6 +299,7 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
             current_step = None
             in_step_with = False
             step_with_indent = None
+            in_job_if_plain = False
 
             m = KEY_VALUE_RE.match(content)
             if not m:
@@ -288,6 +308,11 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
             val = (m.group("val") or "").strip()
             if BLOCK_SCALAR_RE.match(val):
                 block_scalar_parent_indent = indent
+                capturing_step_run = False
+                if key == "if":
+                    current_job.if_line = lineno
+                    current_job.if_expr = ""
+                    capturing_job_if = True
                 continue
             if key == "permissions":
                 current_job.has_permissions = True
@@ -295,6 +320,10 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
                 current_job.has_timeout = True
                 current_job.timeout_value = unquote(val)
                 current_job.timeout_line = lineno
+            elif key == "if":
+                current_job.if_line = lineno
+                current_job.if_expr = unquote(val)
+                in_job_if_plain = True
             elif key == "uses":
                 current_job.uses = (unquote(val), lineno)
             elif key == "steps":
@@ -302,6 +331,15 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
             continue
 
         if not in_steps:
+            if in_job_if_plain and current_job is not None:
+                part = content.strip()
+                if part:
+                    current_job.if_expr = (
+                        f"{current_job.if_expr} {part}"
+                        if current_job.if_expr
+                        else part
+                    )
+                continue
             m = KEY_VALUE_RE.match(content)
             if m and BLOCK_SCALAR_RE.match((m.group("val") or "").strip()):
                 block_scalar_parent_indent = indent
@@ -423,6 +461,13 @@ def check_workflow(path: pathlib.Path, root: pathlib.Path = ROOT) -> list[str]:
             err = validate_uses(shown, job.uses[0], job.uses[1])
             if err:
                 errors.append(err)
+
+        if job.if_expr is not None and ALWAYS_CALL_RE.search(job.if_expr):
+            if not NOT_CANCELLED_CALL_RE.search(job.if_expr):
+                errors.append(
+                    f"::error file={shown},line={job.if_line or job.line}::Job '{job.name}' "
+                    "uses 'always()' in its 'if:' condition without '!cancelled()'."
+                )
 
         if not (job.has_permissions or wf.has_top_level_permissions):
             errors.append(

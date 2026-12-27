@@ -472,7 +472,9 @@ class WorkflowValidationTests(unittest.TestCase):
     self.assertIn("matrix", selector_job["outputs"])
 
     job = data["jobs"]["release-build"]
+    self.assertEqual(job["name"], "Release Build (${{ matrix.label }})")
     self.assertEqual(job["runs-on"], "xcode-27")
+    self.assertGreaterEqual(job["timeout-minutes"], 150)
     self.assertEqual(job["needs"], "select-targets")
     self.assertIn("needs.select-targets.outputs.should_run == 'true'", job["if"])
     self.assertIn("fromJSON(needs.select-targets.outputs.matrix)", job["strategy"]["matrix"]["include"])
@@ -484,8 +486,16 @@ class WorkflowValidationTests(unittest.TestCase):
     ]
     self.assertEqual(len(setup_steps), 1)
     self.assertEqual(setup_steps[0]["with"]["cache_derived_data"], "true")
+    self.assertEqual(setup_steps[0]["with"]["derived_data_cache_mode"], "restore-only")
     self.assertEqual(setup_steps[0]["with"]["configuration"], "release")
 
+    save_steps = [
+        s
+        for s in job["steps"]
+        if str(s.get("uses", "")).startswith("actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+    ]
+    self.assertEqual(len(save_steps), 1)
+    self.assertIn("always()", save_steps[0].get("if", ""))
     workflow_text = RELEASE_BUILD_WORKFLOW.read_text(encoding="utf-8")
     self.assertNotIn("DEBUG_INFORMATION_FORMAT=dwarf\n", workflow_text)
     self.assertNotIn("DEBUG_INFORMATION_FORMAT=dwarf ", workflow_text)
@@ -493,6 +503,25 @@ class WorkflowValidationTests(unittest.TestCase):
     self.assertIn("wholemodule", workflow_text)
     self.assertIn("VALIDATE_PRODUCT", workflow_text)
     self.assertIn("verify_ios_ci_dependencies.py", workflow_text)
+
+  def test_setup_xcode_workspace_action_uses_node24_cache_and_valid_shell(self):
+    action_path = REPO_ROOT / ".github/actions/setup-xcode-workspace/action.yml"
+    data = load_yaml(action_path)
+    action_text = action_path.read_text(encoding="utf-8")
+    self.assertNotIn("0057852bfaa89a56745cba8c7296529d2fc39830", action_text)
+    steps = data["runs"]["steps"]
+    for idx, step in enumerate(steps):
+      if "run" in step:
+        script = re.sub(r"\$\{\{[^}]+\}\}", "GITHUB_EXPR", step["run"])
+        proc = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
+        self.assertEqual(
+            proc.returncode,
+            0,
+            msg=f"Bash syntax error in setup-xcode-workspace step={idx} ({step.get('name')}):\n{proc.stderr}",
+        )
+    cache_uses = [s.get("uses", "") for s in steps if str(s.get("uses", "")).startswith("actions/cache")]
+    self.assertIn("actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", cache_uses)
+    self.assertIn("actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", cache_uses)
 
   def test_release_build_pr_fanout_constraints(self):
     # push to main and workflow_dispatch keep the full iOS + macOS matrix
