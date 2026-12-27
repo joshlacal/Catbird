@@ -111,7 +111,7 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
       onEditMessage: onEditMessage,
       onUnsendMessage: { message in
         Task {
-          await dataSource.deleteMessage(messageID: message.id)
+            await dataSource.deleteMessage(messageID: message.id)
         }
       },
       onReply: onReply,
@@ -121,20 +121,20 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
       onRestoreFromBackup: onRestoreFromBackup
     )
     #else
-    ChatListView(
-      dataSource: dataSource,
-      navigationPath: $navigationPath,
-      onRequestEmojiPicker: { messageID in
-        emojiPickerMessageID = messageID
-        showingEmojiPicker = true
-      },
-      onReply: onReply,
-      onEditMessage: onEditMessage,
-      onReportMessage: onReportMessage,
-      onDeleteMessage: onDeleteMessage,
-      onRestoreFromBackup: onRestoreFromBackup,
-      showsActionStatusBanner: false
-    )
+      ChatListView(
+        dataSource: dataSource,
+        navigationPath: $navigationPath,
+        onRequestEmojiPicker: { messageID in
+          emojiPickerMessageID = messageID
+          showingEmojiPicker = true
+        },
+        onReply: onReply,
+        onEditMessage: onEditMessage,
+        onReportMessage: onReportMessage,
+        onDeleteMessage: onDeleteMessage,
+        onRestoreFromBackup: onRestoreFromBackup,
+        showsActionStatusBanner: false
+      )
     #endif
   }
 

@@ -138,12 +138,12 @@ struct MLSOrdinaryConversationDetailView: View {
     !sceneContext.isInvalidated && sceneContext.accountDID == appState.userDID
   }
 
-  private func shouldShowEmptyCompanion(for dataSource: MLSConversationDataSource) -> Bool {
-    controller.shouldShowEmptyCompanion(
-      for: dataSource,
-      syncIncomplete: appState.mlsSyncIncompleteConversationIDs.contains(conversationId)
-    )
-  }
+    private func shouldShowEmptyCompanion(for dataSource: MLSConversationDataSource) -> Bool {
+      controller.shouldShowEmptyCompanion(
+        for: dataSource,
+        syncIncomplete: appState.mlsSyncIncompleteConversationIDs.contains(conversationId)
+      )
+    }
 
   var body: some View {
     Group {
@@ -202,17 +202,17 @@ struct MLSOrdinaryConversationDetailView: View {
             showingLabyrinthSettings = true
           }
         )
-        .overlay {
-          MLSTranscriptStateOverlayView(
-            state: controller.transcriptOverlayState(
-              for: dataSource,
-              syncIncomplete: appState.mlsSyncIncompleteConversationIDs.contains(conversationId)
-            ),
-            onRetry: {
-              Task { await dataSource.loadMessages() }
-            }
-          )
-        }
+          .overlay {
+            MLSTranscriptStateOverlayView(
+              state: controller.transcriptOverlayState(
+                for: dataSource,
+                syncIncomplete: appState.mlsSyncIncompleteConversationIDs.contains(conversationId)
+              ),
+              onRetry: {
+                Task { await dataSource.loadMessages() }
+              }
+            )
+          }
         .chatTranscriptTopBanner {
           topBannersInset(for: dataSource)
         }
@@ -799,12 +799,12 @@ struct MLSOrdinaryConversationDetailView: View {
               messageID: messageToEdit.id,
               newText: text
             )
-            let failureMessage: String? =
-              succeeded
-              ? nil
-              : dataSource.error.map { ChatFailureMessage.text(for: $0, context: .editMessage) }
-                ?? ChatFailureMessage.genericText(for: .editMessage)
-            editSession.finish(succeeded: succeeded, failureMessage: failureMessage)
+              let failureMessage: String? =
+                succeeded
+                ? nil
+                : dataSource.error.map { ChatFailureMessage.text(for: $0, context: .editMessage) }
+                  ?? ChatFailureMessage.genericText(for: .editMessage)
+              editSession.finish(succeeded: succeeded, failureMessage: failureMessage)
           }
         } else {
           embedPreviewUIImage = nil
@@ -867,9 +867,9 @@ struct MLSOrdinaryConversationDetailView: View {
       onCancelReply: {
         dataSource.replyTarget = nil
       },
-      onTextChanged: { text in
-        editSession.updateDraft(text)
-      },
+        onTextChanged: { text in
+          editSession.updateDraft(text)
+        },
       draftKey: ChatComposerDraftKey(accountDID: appState.userDID, conversationID: conversationId),
       voiceMode: voiceSender.voiceMode,
       voicePreviewURL: voiceSender.voicePreviewURL,
@@ -908,7 +908,7 @@ struct MLSOrdinaryConversationDetailView: View {
       },
       isEditMode: editSession.message != nil,
       editMessageText: editSession.draftText,
-      editErrorMessage: editSession.failureMessage,
+        editErrorMessage: editSession.failureMessage,
       onCancelEdit: {
         editSession.cancel()
       },

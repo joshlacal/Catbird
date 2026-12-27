@@ -139,7 +139,7 @@ struct UnifiedInputModeBanner: View {
   let systemImage: String
   let title: String
   let previewText: String?
-  var errorMessage: String? = nil
+  var errorMessage: String?
   let cancelLabel: LocalizedStringKey
   let onCancel: () -> Void
 
