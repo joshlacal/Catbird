@@ -1094,6 +1094,30 @@ struct ComposerOutboxTests {
       #expect(outbox.pendingItemCount(for: "") == 0)
     }
 
+    @Test("Stale outbox actions cannot edit or discard another account's post or a post already sending")
+    func actionChecksAccountAndDeliveryState() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+      let outbox = ComposerOutbox(queueURL: queueURL, feedbackHandler: {})
+      let account = "did:plc:alice"
+      let queued = await outbox.enqueue(draft: sampleDraft(), accountDID: account, recordKeys: ["3lcheckaction"])
+      let item = try #require(queued)
+      #expect(outbox.actionableItem(id: item.id, for: account) == item)
+      #expect(outbox.actionableItem(id: item.id, for: "did:plc:bob") == nil)
+      var didPublish = false
+      await outbox.processAll(
+        accountDID: account,
+        publish: { sending in
+          didPublish = true
+          #expect(outbox.actionableItem(id: sending.id, for: account) == nil)
+        },
+        cleanupMedia: { _ in }
+      )
+      #expect(didPublish)
+      #expect(outbox.actionableItem(id: item.id, for: account) == nil)
+      await outbox.flushPersistence()
+    }
+
     @Test("ComposerOutboxBannerDismissalState dismisses per account and re-shows on new pause or queue empty")
     func bannerDismissalStateLifecycle() {
       var state = ComposerOutboxBannerDismissalState()

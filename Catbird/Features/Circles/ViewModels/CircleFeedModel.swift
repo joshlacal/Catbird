@@ -403,10 +403,11 @@ final class CircleFeedModel {
     item.post.feedViewPost?.post.author ?? item.post.encryptedPostView?.author
   }
 
-  /// A served or cached page without the account's deleted posts and, in the
-  /// unified feed, without muted Circles.
+  /// Keep served and cached items within the selected Circle before trusting their
+  /// encryption mode. The unified feed may contain multiple unmuted Circles.
   private func visibleItems(_ page: [BlueCatbirdCircleDefs.FeedItem]) -> [BlueCatbirdCircleDefs.FeedItem] {
     page.filter { item in
+      if let space, item.circle.uri != space { return false }
       if space == nil, item.circle.muted ?? false { return false }
       guard let uri = item.post.postURI?.uriString() else { return true }
       return !deletedPostURIs.contains(uri)

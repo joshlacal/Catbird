@@ -312,7 +312,10 @@ struct ComposerOutboxBanner: View {
   }
 
   private func reopenInComposer(_ item: ComposerOutboxItem) {
-    guard let sceneContext, !sceneContext.isInvalidated else { return }
+    guard !appState.isAccountSwitchSuspended, let sceneContext, !sceneContext.isInvalidated,
+      sceneContext.accountDID == appState.userDID,
+      let item = outbox.actionableItem(id: item.id, for: appState.userDID)
+    else { return }
     do {
       // Install into the live editing session first so LiveDraftMediaReferences keeps
       // protecting the draft's photos before removing the item from the outbox.

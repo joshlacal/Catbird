@@ -269,9 +269,8 @@ extension MLSConversationDetailController {
 
   // MARK: - Pending Share Handoff
 
-  /// Peeks for a pending shared post scoped to `sceneContext` and `currentUserDID`.
-  /// Applies it immediately if no attachment is staged; otherwise stages
-  /// `shareAwaitingReplacement` and returns `true` so the view can present confirmation.
+  /// A controller can briefly retain its previous data source across an account change.
+  /// Return true when replacing an existing attachment requires confirmation.
   @discardableResult
   func consumePendingShareIfNeeded(
     sceneContext: SceneNavigationContext,
@@ -281,7 +280,7 @@ extension MLSConversationDetailController {
   ) -> Bool {
     guard !sceneContext.isInvalidated,
       sceneContext.accountDID == currentUserDID,
-      let dataSource,
+      let dataSource, dataSource.currentUserDID == currentUserDID, dataSource.conversationId == conversationId,
       let pending = store.peek(
         sceneID: sceneContext.sceneID,
         accountDID: sceneContext.accountDID,
@@ -314,7 +313,7 @@ extension MLSConversationDetailController {
   ) {
     guard !sceneContext.isInvalidated,
       sceneContext.accountDID == currentUserDID,
-      let dataSource,
+      let dataSource, dataSource.currentUserDID == currentUserDID, dataSource.conversationId == conversationId,
       let owned = store.consume(
         sceneID: sceneContext.sceneID,
         accountDID: sceneContext.accountDID,
@@ -335,6 +334,7 @@ extension MLSConversationDetailController {
   ) {
     if !sceneContext.isInvalidated,
       sceneContext.accountDID == currentUserDID,
+      dataSource?.currentUserDID == currentUserDID, dataSource?.conversationId == conversationId,
       let pending = shareAwaitingReplacement
     {
       store.consume(
