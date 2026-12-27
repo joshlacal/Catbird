@@ -46,8 +46,6 @@ struct ComposeURLCardView: View {
   var body: some View {
     let entryID = editor.currentThreadEntry.id
     VStack(alignment: .leading, spacing: Space.sm) {
-      cardPreview
-
       if let action = editor.previewTextAction(for: embedURL) {
         let hiding = action == .hide
         CatbirdChip(
@@ -63,6 +61,8 @@ struct ComposeURLCardView: View {
             : Text("Adds the link address to the end of your post")
         )
       }
+
+      cardPreview
 
       if !willBeUsedAsEmbed, editor.droppedLinkCardNotice == nil {
         Text("Link previews aren’t posted with photos, videos or GIFs.")

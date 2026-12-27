@@ -101,9 +101,7 @@ struct PostComposerViewUIKit: View {
   /// The scroll view's unobscured height (after navigation, keyboard and footer
   /// insets). The reply area fills exactly this so the editor can sit at the top
   /// without leaving scrollable blank space below it.
-  @State private var replyVisibleHeight: CGFloat = 0
-  @State private var scrollVisibleMinY: CGFloat = 0
-  @State private var scrollVisibleMaxY: CGFloat = 0
+  @State private var scrollVisibleHeight: CGFloat = 0
   @State var attachmentContainerFrame: CGRect = .zero
   // periphery:ignore - passed by binding to the reply source preview.
   @State private var replySourcePath = CatbirdNavigationPath()
@@ -550,8 +548,10 @@ struct PostComposerViewUIKit: View {
                   composerEditorSection(vm: vm)
                     .id("reply-editor")
                   if vm.isEditingPollPost { ComposerPollEditor(editor: vm) }
-                  mediaAttachmentsSection(vm: vm)
-                    .id(ComposerAttachmentScrollPolicy.Anchor.singlePost)
+                  if hasActiveAttachments(vm: vm) {
+                    mediaAttachmentsSection(vm: vm)
+                      .id(ComposerAttachmentScrollPolicy.Anchor.singlePost)
+                  }
                   metadataSection(vm: vm)
                   if let notice = vm.droppedLinkCardNotice {
                     Label(notice, systemImage: "link.badge.plus")
@@ -576,18 +576,12 @@ struct PostComposerViewUIKit: View {
           .coordinateSpace(name: Self.composerScrollCoordinateSpace)
           .accessibilityIdentifier("reply-composer-scroll")
           .scrollDismissesKeyboard(vm.isEditingPollPost ? .interactively : .automatic)
-          .onScrollGeometryChange(for: ComposerScrollViewportMetrics.self) { scrollGeometry in
-            let top = scrollGeometry.contentInsets.top
-            let bottom = scrollGeometry.containerSize.height - scrollGeometry.contentInsets.bottom
-            return ComposerScrollViewportMetrics(
-              visibleMinY: top,
-              visibleMaxY: bottom,
-              visibleHeight: max(0, bottom - top)
-            )
-          } action: { _, metrics in
-            replyVisibleHeight = metrics.visibleHeight
-            scrollVisibleMinY = metrics.visibleMinY
-            scrollVisibleMaxY = metrics.visibleMaxY
+          .onScrollGeometryChange(for: CGFloat.self) { scrollGeometry in
+            // The named space starts below the toolbar. The container already excludes
+            // the keyboard and accessory stack, so subtracting the insets here counts them twice.
+            scrollGeometry.containerSize.height
+          } action: { _, height in
+            scrollVisibleHeight = height
           }
           .onScrollPhaseChange { _, phase in
             if phase == .tracking || phase == .interacting || phase == .decelerating {
@@ -617,6 +611,7 @@ struct PostComposerViewUIKit: View {
             if let request { attachmentScrollRevision = request.revision }
             // Removal, account changes and switching thread entries invalidate the old anchor.
             pendingAttachmentScroll = request
+            if !hasActiveAttachments(vm: vm) { attachmentContainerFrame = .zero }
           }
           .task(id: measuredAttachmentReveal) {
             await scrollToAttachmentIfNeeded(proxy)
@@ -667,8 +662,7 @@ struct PostComposerViewUIKit: View {
     return ComposerAttachmentScrollPolicy.MeasuredReveal(
       request: request,
       preview: attachmentContainerFrame,
-      visibleMinY: scrollVisibleMinY,
-      visibleMaxY: scrollVisibleMaxY
+      containerHeight: scrollVisibleHeight
     )
   }
 
@@ -691,7 +685,7 @@ struct PostComposerViewUIKit: View {
   }
 
   private func replyMinimumHeight(fallback: CGFloat) -> CGFloat {
-    replyVisibleHeight > 1 ? min(replyVisibleHeight, fallback) : fallback
+    scrollVisibleHeight > 1 ? min(scrollVisibleHeight, fallback) : fallback
   }
 
   private func scrollToReplyEditor(_ proxy: ScrollViewProxy, vm: PostComposerViewModel) {
@@ -708,7 +702,8 @@ struct PostComposerViewUIKit: View {
   }
 
   func editorMinHeight(vm: PostComposerViewModel) -> CGFloat {
-    let hasAttachments = vm.isEditingPollPost || hasActiveAttachments(vm: vm)
+    let hasLinkPreview = vm.selectedEmbedURL.flatMap { vm.urlCards[$0] } != nil
+    let hasAttachments = vm.isEditingPollPost || hasActiveAttachments(vm: vm) || hasLinkPreview
     let isCompactReply = usesCompactReplyLayout(vm: vm)
     return ComposerAttachmentScrollPolicy.editorMinHeight(
       hasAttachments: hasAttachments || dynamicTypeSize.isAccessibilitySize,
@@ -1021,12 +1016,6 @@ struct PostComposerViewUIKit: View {
   }
 }
 // MARK: - Isolated Keystroke Leaf Views (P175)
-
-private struct ComposerScrollViewportMetrics: Equatable {
-  let visibleMinY: CGFloat
-  let visibleMaxY: CGFloat
-  let visibleHeight: CGFloat
-}
 
 struct ComposerPostToolbarButton: View {
   let vm: PostComposerViewModel

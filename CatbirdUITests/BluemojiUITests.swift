@@ -171,8 +171,10 @@ final class BluemojiUITests: XCTestCase {
     XCTAssertTrue(editor.waitForExistence(timeout: 20))
     let original = try XCTUnwrap(editor.value as? String)
     XCTAssertTrue(original.contains("https://example.org/walk"))
+    let hide = app.buttons["composer-hide-link"]
+    XCTAssertTrue(hide.wait(for: \.isHittable, toEqual: true, timeout: 10))
     tap(app, "composer-hide-link")
-    XCTAssertTrue(app.buttons["composer-add-link"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["composer-add-link"].wait(for: \.isHittable, toEqual: true, timeout: 10))
     XCTAssertEqual(editor.value as? String, "Birds by the river")
     XCTAssertTrue(app.buttons["Remove Link Preview"].exists)
     capture(app, "Bluemoji__hidden-url")
