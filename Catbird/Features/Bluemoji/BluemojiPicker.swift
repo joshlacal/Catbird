@@ -361,6 +361,9 @@ extension BluemojiPicker {
       }
     }
     .padding(.bottom, Space.md)
+    // Reset the pixels synchronously when moving between two rows. Waiting for
+    // the new thumbnail task can leave the old art beside a different name.
+    .id(item)
   }
 
   private func attach(

@@ -71,7 +71,9 @@ struct BluemojiResults: View {
           LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: Space.md)], spacing: Space.lg) {
             ForEach(items) { item in
               let duplicate = (counts[item.name] ?? 0) > 1
-              BluemojiCell(item: item, isSelected: selection?.id == item.id, duplicate: duplicate) {
+              BluemojiCell(
+                item: item, isSelected: selection?.id == item.id, duplicate: duplicate, stickersOnly: stickersOnly
+              ) {
                 pick(item, duplicate)
               }
             }
@@ -124,6 +126,7 @@ private struct BluemojiCell: View {
   let item: BluemojiItem
   let isSelected: Bool
   let duplicate: Bool
+  let stickersOnly: Bool
   let action: () -> Void
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -133,7 +136,8 @@ private struct BluemojiCell: View {
     let label = [item.name, alt, duplicate ? item.did : ""].filter { !$0.isEmpty }.joined(separator: ", ")
     Button(action: action) {
       VStack(spacing: Space.xs) {
-        BluemojiThumbnail(item: item)
+        BluemojiThumbnail(item: item, large: stickersOnly)
+          .id(stickersOnly ? item.stickerURL : item.imageURL)
           .frame(width: AvatarSize.lg, height: AvatarSize.lg)
           .padding(Space.sm)
           .background(isSelected ? theme.hue(.mulberry).wash : theme.surface(.grouped))
@@ -165,9 +169,14 @@ private struct BluemojiCell: View {
     }
     .buttonStyle(.plain)
     .accessibilityLabel(Text(verbatim: label))
-    .accessibilityValue(item.stickerURL == nil ? Text("Emoji") : Text("Emoji and sticker"))
+    .accessibilityValue(rendition)
     .accessibilityAddTraits(isSelected ? .isSelected : [])
     .accessibilityIdentifier("bluemoji-item-\(item.name)")
+  }
+
+  private var rendition: Text {
+    if stickersOnly { return Text("Sticker") }
+    return item.stickerURL == nil ? Text("Emoji") : Text("Emoji and sticker")
   }
 }
 

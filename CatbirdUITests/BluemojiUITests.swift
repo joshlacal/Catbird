@@ -61,11 +61,16 @@ final class BluemojiUITests: XCTestCase {
     let app = open("bluemoji")
     let inline = app.buttons["bluemoji-item-:sprout:"]
     XCTAssertTrue(inline.waitForExistence(timeout: 20))
+    let smile = app.buttons["bluemoji-item-:smile:"]
+    XCTAssertEqual(smile.value as? String, "Emoji and sticker")
     tap(app, "bluemoji-filter-stickers")
     XCTAssertTrue(inline.waitForNonExistence(timeout: 5))
     XCTAssertTrue(app.buttons["bluemoji-item-:wave:"].exists)
+    XCTAssertEqual(smile.value as? String, "Sticker")
+    capture(app, "Bluemoji__stickerGrid")
     tap(app, "bluemoji-filter-stickers")
     XCTAssertTrue(inline.waitForExistence(timeout: 5))
+    XCTAssertEqual(smile.value as? String, "Emoji and sticker")
   }
 
   func testStickerSearchCanContinuePastAnInlineOnlyPage() {
@@ -202,11 +207,14 @@ extension BluemojiUITests {
     let app = open("composer", failFirstSticker: true)
     tap(app, "composer-attachments-menu")
     tap(app, "composer-keyboard-menu-bluemoji")
+    tap(app, "bluemoji-item-:wave:")
+    let sticker = app.buttons["bluemoji-add-sticker"]
+    XCTAssertTrue(sticker.waitForExistence(timeout: 10))
+    XCTAssertTrue(sticker.wait(for: \.isEnabled, toEqual: true, timeout: 10))
     tap(app, "bluemoji-item-:smile:")
     let retry = app.buttons["bluemoji-retry-sticker"]
     XCTAssertTrue(retry.waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["bluemoji-insert"].isEnabled)
-    let sticker = app.buttons["bluemoji-add-sticker"]
     XCTAssertFalse(sticker.exists)
     capture(app, "Bluemoji__retry")
     retry.tap()
