@@ -140,7 +140,21 @@
       return children
     }
 
+    private func currentSidebarTabsSnapshot() -> SidebarTabsSnapshot {
+      SidebarTabsSnapshot(
+        circlesEnabled: self.appState.circlesEnabled,
+        pinnedEntries: self.sidebarFeedStore.pinnedEntries,
+        savedEntries: self.sidebarFeedStore.savedEntries
+      )
+    }
+
     func rebuildLibraryAndSidebarTabs() {
+      let snapshot = self.currentSidebarTabsSnapshot()
+      if snapshot == self.lastSidebarTabsSnapshot, !self.tabs.isEmpty {
+        return
+      }
+      self.lastSidebarTabsSnapshot = snapshot
+
       let selectedIdentifier = self.selectedTab?.identifier
       self.libraryGroup.children = self.currentLibraryChildren()
 
