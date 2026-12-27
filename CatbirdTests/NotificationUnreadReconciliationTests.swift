@@ -295,6 +295,42 @@ extension NotificationUnreadReconciliationTests {
     #expect(fixture.manager.unreadCount == 1)
   }
 
+  @Test("Marking notifications as seen discards a pending unread page but accepts a fresh poll")
+  func markSeenDiscardsStaleReconciliation() async throws {
+    let fixture = try await UnreadReconciliationFixture()
+    defer { fixture.removeDefaultsSuite() }
+    await fixture.manager.updateClient(fixture.clientA)
+    fixture.manager.unreadCount = 1
+    fixture.service.rawUnreadCounts[fixture.didA] = 1
+    let heldPage = UnreadSuspendedResponse<AppBskyNotificationListNotifications.Output>()
+    fixture.service.heldList = (fixture.didA, heldPage)
+    let staleCheck = Task { @MainActor in
+      await fixture.manager.checkUnreadNotifications()
+    }
+    defer {
+      staleCheck.cancel()
+      heldPage.resolve(.failure(CancellationError()))
+    }
+    try await heldPage.waitUntilSuspended()
+
+    fixture.manager.updateUnreadCountAfterSeen()
+    try await fixture.waitUntil { fixture.manager.isUnreadCountResetByMarkSeen }
+    #expect(fixture.manager.unreadCount == 0)
+
+    let stale = try fixture.makeNotification(reason: "reply", token: "before-seen", isRead: false)
+    heldPage.resolve(.success(.init(cursor: nil, notifications: [stale])))
+    await staleCheck.value
+    #expect(fixture.manager.unreadCount == 0)
+    #expect(fixture.manager.isUnreadCountResetByMarkSeen)
+    #expect(fixture.service.spamLabelRequests.isEmpty)
+
+    let fresh = try fixture.makeNotification(reason: "reply", token: "after-seen", isRead: false)
+    fixture.service.pages[fixture.didA] = [nil: .init(cursor: nil, notifications: [fresh])]
+    await fixture.manager.checkUnreadNotifications()
+    #expect(fixture.manager.unreadCount == 1)
+    #expect(!fixture.manager.isUnreadCountResetByMarkSeen)
+  }
+
   @Test("Account switch during in-flight listNotifications cancels and discards stale reconciled count")
   func accountSwitchCancelsStaleReconciliation() async throws {
     let fixture = try await UnreadReconciliationFixture()
