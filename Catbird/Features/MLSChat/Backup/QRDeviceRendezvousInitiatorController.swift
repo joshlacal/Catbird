@@ -65,36 +65,19 @@ final class QRDeviceRendezvousInitiatorController {
     phase = .creatingChannel
 
     do {
-      let provisionalIdentity = ProvisionalMLSDeviceIdentity.generate()
-      let bindingNonce = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
-      let boundJkt = QRDeviceRendezvousOfferCodec.boundJkt(
-        bindingNonce: bindingNonce,
-        deviceIdentity: provisionalIdentity.offerDeviceIdentity
-      )
-      let label = QRDeviceRendezvousConfig.currentDeviceLabel()
-      let initiator = try QrRendezvousInitiatorHandle.start(
-        jktNew: boundJkt,
-        clientId: CatbirdOAuthScopes.clientID,
-        deviceLabel: label
-      )
-      let rawOfferBytes = try initiator.offerBytes()
-      let offerBytes = try QRDeviceRendezvousOfferCodec.encode(
-        offerBytes: rawOfferBytes,
-        deviceIdentity: provisionalIdentity.offerDeviceIdentity,
-        bindingNonce: bindingNonce
-      )
+      let offer = try createSignedOffer()
       let created = try await relay.createChannel(
         relayBaseURL: relayBaseURL,
-        offerBytes: offerBytes
+        offerBytes: offer.offerBytes
       )
       guard !Task.isCancelled, sessionGeneration == generation else {
         await relay.deleteChannel(url: created.url)
         return
       }
-      let qrJSON = try initiator.qrPayloadJson(channelUrl: created.url.absoluteString)
+      let qrJSON = try offer.initiator.qrPayloadJson(channelUrl: created.url.absoluteString)
       let expiresAt = Date().addingTimeInterval(TimeInterval(max(30, created.expiresIn)))
 
-      activeInitiator = initiator
+      activeInitiator = offer.initiator
       activeChannelURL = created.url
       phase = .showingQR(qrJSON: qrJSON, expiresAt: expiresAt)
 
@@ -102,8 +85,8 @@ final class QRDeviceRendezvousInitiatorController {
         generation: generation,
         channelURL: created.url,
         expiresAt: expiresAt,
-        initiator: initiator,
-        provisionalIdentity: provisionalIdentity,
+        initiator: offer.initiator,
+        provisionalIdentity: offer.provisional,
         lastETag: created.etag
       )
       startPolling(session)
@@ -115,6 +98,32 @@ final class QRDeviceRendezvousInitiatorController {
           ?? String(localized: "Couldn’t start QR sign-in. Check your connection and try again.")
       )
     }
+  }
+
+  private struct SignedOffer {
+    let provisional: ProvisionalMLSDeviceIdentity
+    let initiator: QrRendezvousInitiatorHandle
+    let offerBytes: Data
+  }
+
+  private func createSignedOffer() throws -> SignedOffer {
+    let provisional = ProvisionalMLSDeviceIdentity.generate()
+    let bindingNonce = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
+    let boundJkt = QRDeviceRendezvousOfferCodec.boundJkt(
+      bindingNonce: bindingNonce,
+      deviceIdentity: provisional.offerDeviceIdentity
+    )
+    let initiator = try QrRendezvousInitiatorHandle.start(
+      jktNew: boundJkt,
+      clientId: CatbirdOAuthScopes.clientID,
+      deviceLabel: QRDeviceRendezvousConfig.currentDeviceLabel()
+    )
+    let offerBytes = try QRDeviceRendezvousOfferCodec.encode(
+      offerBytes: try initiator.offerBytes(),
+      deviceIdentity: provisional.offerDeviceIdentity,
+      bindingNonce: bindingNonce
+    )
+    return SignedOffer(provisional: provisional, initiator: initiator, offerBytes: offerBytes)
   }
 
   func cancel() async {

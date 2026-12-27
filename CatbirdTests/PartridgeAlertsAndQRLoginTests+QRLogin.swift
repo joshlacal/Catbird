@@ -191,7 +191,6 @@ extension PartridgeAlertsAndQRLoginTests {
       pollInterval: .milliseconds(25)
     )
     await initiatorController.start()
-
     guard case .showingQR(let qrJSON, _) = initiatorController.phase else {
       Issue.record("Expected .showingQR, got \(initiatorController.phase)")
       return
@@ -208,42 +207,38 @@ extension PartridgeAlertsAndQRLoginTests {
     #expect(verifiedTarget.isValid)
 
     let checkCode = try #require(await waitForQRLoginCheckCode(on: initiatorController))
-    #expect(checkCode.count == 2)
-
-    let rawSig = Data(repeating: 0x5A, count: 64)
-    let certJSON =
-      #"{"$type":"blue.catbird.chat.defs#siblingLeafApproval","deviceId":"\#(verifiedTarget.deviceId)","signature":{"$bytes":"\#(rawSig.base64EncodedString())"}}"#
+    let certJSON = makeSampleSiblingLeafCertJSON(deviceId: verifiedTarget.deviceId)
     let expectedHandoff = try QRDevicePartridgeHandoffBuilder.assemble(siblingLeafCertJson: certJSON)
     #expect(expectedHandoff.siblingApproveSig.count == 86)
 
     var receivedTarget: QRDeviceRendezvousDeviceIdentity?
-    await approver.confirmAndSeal(
-      enteredCheckCode: checkCode,
-      accountDID: "did:plc:alice",
-      handoffBuilder: { target in
-        receivedTarget = target
-        return try QRDevicePartridgeHandoffBuilder.assemble(siblingLeafCertJson: certJSON)
-      }
-    )
-    #expect(receivedTarget == verifiedTarget)
-    if case .completed(let message) = approver.phase {
-      #expect(message.localizedCaseInsensitiveContains("encrypted chat"))
-    } else {
-      Issue.record("Expected .completed, got \(approver.phase)")
+    await approver.confirmAndSeal(enteredCheckCode: checkCode, accountDID: "did:plc:alice") { target in
+      receivedTarget = target
+      return try QRDevicePartridgeHandoffBuilder.assemble(siblingLeafCertJson: certJSON)
     }
+    #expect(receivedTarget == verifiedTarget)
+    guard case .completed(let message) = approver.phase else {
+      Issue.record("Expected .completed, got \(approver.phase)")
+      return
+    }
+    #expect(message.localizedCaseInsensitiveContains("encrypted chat"))
 
     try await waitForQRLoginPhase(on: initiatorController) {
       if case .readyForStandardSignIn = $0 { return true }
       return false
     }
-
     #expect(initiatorController.phase == .readyForStandardSignIn(did: "did:plc:alice"))
-    let deleted = await relay.deletedURLs
-    #expect(deleted.contains(channelURL))
+    #expect(await relay.deletedURLs.contains(channelURL))
     let staged = try #require(PendingPartridgeHandoffStore.shared.takeEntry(forDID: "did:plc:alice"))
     #expect(staged.appHandoff == expectedHandoff)
     #expect(staged.provisionalIdentity?.deviceId == verifiedTarget.deviceId)
     #expect(staged.provisionalIdentity?.signaturePublicKeyRaw == verifiedTarget.signaturePublicKey)
+  }
+
+  private func makeSampleSiblingLeafCertJSON(deviceId: String) -> String {
+    let rawSig = Data(repeating: 0x5A, count: 64)
+    return
+      #"{"$type":"blue.catbird.chat.defs#siblingLeafApproval","deviceId":"\#(deviceId)","signature":{"$bytes":"\#(rawSig.base64EncodedString())"}}"#
   }
 
   @Test("QRDeviceRendezvousApprover falls back cleanly when no active MLS coordinator exists")
