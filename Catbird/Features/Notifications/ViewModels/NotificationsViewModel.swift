@@ -273,21 +273,17 @@ private actor FollowRecordCreatedAtCacheActor {
     let policy = moderationPolicy
     let preferences = notificationManager?.preferences ?? NotificationPreferences()
     let accountDID = notificationManager?.notificationAccountDID ?? policy.accountDID
-    let preferencePartition = NotificationListVisibilityPolicy.partitionGroups(
+    let projected = Self.projectNotificationGroups(
       unfilteredGroupedNotifications,
       preferences: preferences,
+      policy: policy,
       accountDID: accountDID
     )
-    let partitioned = NotificationModeration.partitionGroups(preferencePartition.visible, policy: policy)
     let visible =
       currentFilter == .followers
-      ? Self.individualFollowers(partitioned.visible) : partitioned.visible
+      ? Self.individualFollowers(projected.visible) : projected.visible
     groupedNotifications = visible
-    // Activity filters change where an item appears. Hidden items must stay out of the drawer.
-    let filtered = NotificationModeration.partitionGroups(
-      preferencePartition.filteredAutomated + preferencePartition.filteredSpam, policy: policy
-    )
-    foldedSpamNotifications = Self.mergeFoldedGroups(filtered.visible, filtered.foldedSpam, partitioned.foldedSpam)
+    foldedSpamNotifications = projected.foldedSpam
     var indexed: [IndexedGroupedNotification] = []
     indexed.reserveCapacity(visible.count)
     for (idx, group) in visible.enumerated() {
