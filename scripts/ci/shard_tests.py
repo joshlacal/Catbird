@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -221,6 +222,150 @@ def _parse_suite_overrides(specs: list[str], target: str) -> dict[str, str]:
     return overrides
 
 
+DURATION_COMPONENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(ms|h|m|s)\b", re.IGNORECASE)
+SECONDS_PER_UNIT = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
+
+
+def parse_duration_seconds(raw: Any) -> float | None:
+    """Accept a finite positive duration in seconds or a complete xcresult duration string."""
+    if isinstance(raw, bool) or not isinstance(raw, (str, int, float)):
+        return None
+    try:
+        value = float(raw)
+    except OverflowError:
+        return None
+    except ValueError:
+        text = str(raw).strip()
+        offset = 0
+        value = 0.0
+        for match in DURATION_COMPONENT_RE.finditer(text):
+            if text[offset:match.start()].strip():
+                return None
+            value += float(match[1]) * SECONDS_PER_UNIT[match[2].lower()]
+            offset = match.end()
+        if text[offset:].strip():
+            return None
+    return value if math.isfinite(value) and value > 0 else None
+
+
+def _suite_id_from_xcresult_identifier(raw: str, target: str) -> str:
+    raw = raw.strip()
+    if not raw:
+        return ""
+    parts = [p for p in raw.split("/") if p]
+    if not parts:
+        return ""
+    if parts[0] == target or parts[0] == f"{target}.xctest":
+        if len(parts) < 2:
+            return ""
+        return f"{target}/{parts[1]}"
+    # If the identifier starts with a different known target bundle name, ignore it.
+    if parts[0].endswith("Tests") and len(parts) >= 3:
+        return ""
+    if parts[0].endswith(".xctest"):
+        return ""
+    return f"{target}/{parts[0]}"
+
+
+def extract_suite_durations_from_xcresult(
+    data: Any, target: str | None = None
+) -> dict[str, float]:
+    """Extract { 'Target/Suite': duration_seconds } from xcresulttool test-results tests JSON."""
+    case_totals: dict[str, float] = {}
+    suite_totals: dict[str, float] = {}
+
+    def walk(obj: Any, current_target: str | None) -> None:
+        if isinstance(obj, list):
+            for item in obj:
+                walk(item, current_target)
+            return
+        if not isinstance(obj, dict):
+            return
+
+        node_type = str(obj.get("nodeType") or "")
+        name = str(obj.get("name") or "").strip()
+        ident = str(obj.get("nodeIdentifier") or obj.get("testIdentifier") or name).strip()
+
+        next_target = current_target
+        if node_type in ("Unit test bundle", "UI test bundle", "Test Bundle", "testBundle"):
+            bundle_name = name[:-7] if name.endswith(".xctest") else name
+            if bundle_name:
+                next_target = bundle_name
+
+        dur = parse_duration_seconds(
+            obj.get("durationInSeconds")
+            if obj.get("durationInSeconds") is not None
+            else obj.get("duration")
+        )
+
+        effective_target = target or next_target
+        if effective_target and (target is None or next_target in (None, target)):
+            if node_type == "Test Case" and dur is not None:
+                suite_id = _suite_id_from_xcresult_identifier(ident, effective_target)
+                if suite_id:
+                    case_totals[suite_id] = case_totals.get(suite_id, 0.0) + dur
+            elif node_type == "Test Suite" and dur is not None:
+                suite_id = _suite_id_from_xcresult_identifier(ident, effective_target)
+                if suite_id:
+                    suite_totals[suite_id] = max(suite_totals.get(suite_id, 0.0), dur)
+
+        for key in ("testNodes", "children", "values"):
+            child_val = obj.get(key)
+            if isinstance(child_val, (list, dict)):
+                walk(child_val, next_target)
+
+    walk(data, None)
+
+    merged = dict(suite_totals)
+    for suite_id, total in case_totals.items():
+        merged[suite_id] = round(total, 3)
+    return {k: round(v, 3) for k, v in merged.items() if v > 0}
+
+
+def load_timing_profile(
+    path: Path, target: str
+) -> tuple[dict[str, float], float | None]:
+    """Load per-suite historical execution durations (seconds) from a timing profile or xcresult JSON.
+
+    Returns (suite_durations, default_seconds_per_test).
+    """
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Timing profile at {path} must be a JSON object")
+
+    # Direct xcresulttool `get test-results tests` payload
+    if "testNodes" in data or "devices" in data:
+        return extract_suite_durations_from_xcresult(data, target=target), None
+
+    default_spt: float | None = None
+    if "defaultSecondsPerTest" in data:
+        parsed_spt = parse_duration_seconds(data["defaultSecondsPerTest"])
+        if parsed_spt is not None:
+            default_spt = parsed_spt
+
+    raw_suites = data.get("suites") if isinstance(data.get("suites"), dict) else data
+    durations: dict[str, float] = {}
+    for raw_key, raw_val in raw_suites.items():
+        if raw_key in ("version", "defaultSecondsPerTest", "generatedAt", "source"):
+            continue
+        dur = parse_duration_seconds(raw_val)
+        if dur is None:
+            continue
+        key = str(raw_key).strip()
+        if not key:
+            continue
+        if "/" in key:
+            prefix, rest = key.split("/", 1)
+            if prefix != target:
+                continue
+            suite_id = f"{target}/{rest.split('/', 1)[0]}"
+        else:
+            suite_id = f"{target}/{key}"
+        durations[suite_id] = round(dur, 3)
+
+    return durations, default_spt
+
+
 def partition_suites(
     suites: dict[str, int],
     target: str,
@@ -229,13 +374,35 @@ def partition_suites(
     general_prefix: str,
     allow_missing_dedicated: bool = False,
     suite_overrides: dict[str, str] | None = None,
+    timing_profile: dict[str, float] | None = None,
+    default_seconds_per_test: float = 1.0,
 ) -> dict[str, Any]:
     if not suites:
         raise ValueError(f"No test suites discovered for target {target}")
     if general_shards < 0:
         raise ValueError("general_shards must be >= 0")
+    if not math.isfinite(default_seconds_per_test) or default_seconds_per_test <= 0:
+        raise ValueError("default_seconds_per_test must be > 0")
 
     overrides = suite_overrides or {}
+    timings = timing_profile or {}
+    use_duration_weights = bool(timings)
+
+    def _suite_weight(suite_id: str) -> float:
+        leaf_count = 1 if suite_id in overrides else max(suites[suite_id], 1)
+        if not use_duration_weights:
+            return float(leaf_count)
+        if suite_id in overrides:
+            override_id = overrides[suite_id]
+            override_dur = timings.get(override_id)
+            if override_dur is not None and math.isfinite(override_dur) and override_dur > 0:
+                return float(override_dur)
+            return float(default_seconds_per_test)
+        dur = timings.get(suite_id)
+        if dur is not None and math.isfinite(dur) and dur > 0:
+            return float(dur)
+        return float(leaf_count) * float(default_seconds_per_test)
+
     shards: dict[str, list[str]] = {}
     assigned: set[str] = set()
 
@@ -268,8 +435,8 @@ def partition_suites(
         shards[shard_name] = sorted(selected)
 
     remaining = sorted(
-        [(suite_id, weight) for suite_id, weight in suites.items() if suite_id not in assigned],
-        key=lambda item: (-item[1], item[0]),
+        [(suite_id, _suite_weight(suite_id)) for suite_id in suites if suite_id not in assigned],
+        key=lambda item: (-item[1], -suites[item[0]], item[0]),
     )
 
     if remaining and general_shards == 0:
@@ -278,8 +445,8 @@ def partition_suites(
         )
 
     if general_shards > 0:
-        buckets: list[tuple[int, int, str, list[str]]] = [
-            (0, idx, f"{general_prefix}-{idx}", [])
+        buckets: list[tuple[float, int, str, list[str]]] = [
+            (0.0, idx, f"{general_prefix}-{idx}", [])
             for idx in range(1, general_shards + 1)
         ]
         for suite_id, weight in remaining:
@@ -308,13 +475,15 @@ def partition_suites(
         name: [overrides.get(suite_id, suite_id) for suite_id in items]
         for name, items in shards.items()
     }
-    shard_stats = {
-        name: {
+    shard_stats: dict[str, dict[str, Any]] = {}
+    for name, items in shards.items():
+        stats: dict[str, Any] = {
             "suites": len(items),
             "estimatedTests": sum(1 if s in overrides else suites[s] for s in items),
         }
-        for name, items in shards.items()
-    }
+        if use_duration_weights:
+            stats["estimatedDurationSeconds"] = round(sum(_suite_weight(s) for s in items), 2)
+        shard_stats[name] = stats
 
     result: dict[str, Any] = {
         "target": target,
@@ -322,9 +491,14 @@ def partition_suites(
         "totalEstimatedTests": sum(
             1 if s in overrides else count for s, count in suites.items()
         ),
+        "weightingMode": "duration" if use_duration_weights else "test-count",
         "shards": output_shards,
         "shardStats": shard_stats,
     }
+    if use_duration_weights:
+        result["totalEstimatedDurationSeconds"] = round(
+            sum(_suite_weight(s) for s in suites), 2
+        )
     if overrides:
         result["suiteOverrides"] = overrides
     return result
@@ -357,6 +531,17 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         default=[],
         help="Comma-separated suite names to exclude from sharding (repeatable)",
+    )
+    parser.add_argument(
+        "--timing-profile",
+        type=Path,
+        help="Optional JSON file with historical suite durations (seconds) or xcresult test-results JSON",
+    )
+    parser.add_argument(
+        "--default-seconds-per-test",
+        type=float,
+        default=None,
+        help="Fallback seconds per leaf test for suites absent from --timing-profile (default: profile value or 1.0)",
     )
     parser.add_argument("--general-shards", type=int, default=4, help="Number of balanced general shards")
     parser.add_argument("--general-prefix", default="unit", help="Name prefix for general shards")
@@ -408,6 +593,20 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
+    timing_profile: dict[str, float] | None = None
+    profile_default_spt: float | None = None
+    if args.timing_profile:
+        if not args.timing_profile.is_file():
+            print(f"Error: timing profile not found: {args.timing_profile}", file=sys.stderr)
+            return 1
+        timing_profile, profile_default_spt = load_timing_profile(args.timing_profile, args.target)
+
+    default_spt = (
+        args.default_seconds_per_test
+        if args.default_seconds_per_test is not None
+        else (profile_default_spt if profile_default_spt is not None else 1.0)
+    )
+
     overrides = _parse_suite_overrides(args.suite_override, args.target)
     manifest = partition_suites(
         suites=suites,
@@ -417,6 +616,8 @@ def main(argv: list[str] | None = None) -> int:
         general_prefix=args.general_prefix,
         allow_missing_dedicated=args.allow_missing_dedicated,
         suite_overrides=overrides,
+        timing_profile=timing_profile,
+        default_seconds_per_test=default_spt,
     )
     manifest["discoverySource"] = discovery_source
     if excluded_suites:
@@ -427,10 +628,15 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"Sharded {manifest['totalSuites']} suites (~{manifest['totalEstimatedTests']} tests) "
-        f"for {args.target} via {discovery_source}:"
+        f"for {args.target} via {discovery_source} ({manifest['weightingMode']}-weighted):"
     )
     for name, stats in manifest["shardStats"].items():
-        print(f"  - {name}: {stats['suites']} suites (~{stats['estimatedTests']} tests)")
+        dur_suffix = (
+            f", ~{stats['estimatedDurationSeconds']:.1f}s"
+            if "estimatedDurationSeconds" in stats
+            else ""
+        )
+        print(f"  - {name}: {stats['suites']} suites (~{stats['estimatedTests']} tests{dur_suffix})")
     return 0
 
 

@@ -263,6 +263,174 @@ class ShardTestsUnitTest(unittest.TestCase):
             self.assertIn("CatbirdTests/ExtraExcludedSuite", manifest["excludedSuites"])
             self.assertIn("CatbirdTests/GatewaySessionRejectionTests", manifest["shards"]["critical"])
 
+    def test_duration_weighted_sharding_balances_within_15_percent_and_falls_back_to_count(self) -> None:
+        suites = {
+            "CatbirdTests/AccountDeletionCoordinatorTests": 6,
+            "CatbirdTests/InactiveAccountRemovalTests": 9,
+            "CatbirdTests/AccountDeletionPreflightExecutionTests": 3,
+            "CatbirdTests/SensitiveClipboardAndInviteCacheTests": 6,
+        }
+        # Add 40 new suites absent from the timing profile to test leaf-count fallback.
+        for i in range(40):
+            suites[f"CatbirdTests/NewSuite{i:02d}Tests"] = 10 + (i % 5) * 4
+
+        profile_payload = {
+            "version": 1,
+            "defaultSecondsPerTest": 2.0,
+            "suites": {
+                "CatbirdTests/AccountDeletionCoordinatorTests": 600.0,
+                "CatbirdTests/InactiveAccountRemovalTests": 540.0,
+                "CatbirdTests/AccountDeletionPreflightExecutionTests": 480.0,
+                "CatbirdTests/SensitiveClipboardAndInviteCacheTests": 320.0,
+                "CatbirdUITests/IgnoredUITest": 999.0,
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            profile_path = Path(tmpdir) / "timings.json"
+            profile_path.write_text(json.dumps(profile_payload), encoding="utf-8")
+
+            timings, default_spt = shard_tests.load_timing_profile(profile_path, "CatbirdTests")
+            self.assertEqual(default_spt, 2.0)
+            self.assertNotIn("CatbirdUITests/IgnoredUITest", timings)
+            self.assertEqual(timings["CatbirdTests/AccountDeletionCoordinatorTests"], 600.0)
+
+            manifest = shard_tests.partition_suites(
+                suites=suites,
+                target="CatbirdTests",
+                dedicated_specs=[],
+                general_shards=4,
+                general_prefix="unit",
+                timing_profile=timings,
+                default_seconds_per_test=default_spt or 1.0,
+            )
+            self.assertEqual(manifest["weightingMode"], "duration")
+            durs = [
+                manifest["shardStats"][f"unit-{i}"]["estimatedDurationSeconds"]
+                for i in range(1, 5)
+            ]
+            spread = (max(durs) - min(durs)) / max(durs)
+            self.assertLessEqual(spread, 0.15, f"Duration spread exceeded 15%: {durs}")
+
+            # Every multi-minute suite must land in a distinct shard.
+            slow_suites = [
+                "CatbirdTests/AccountDeletionCoordinatorTests",
+                "CatbirdTests/InactiveAccountRemovalTests",
+                "CatbirdTests/AccountDeletionPreflightExecutionTests",
+                "CatbirdTests/SensitiveClipboardAndInviteCacheTests",
+            ]
+            slow_shards = {
+                shard_name
+                for suite_id in slow_suites
+                for shard_name, items in manifest["shards"].items()
+                if suite_id in items
+            }
+            self.assertEqual(len(slow_shards), 4)
+
+    def test_extract_suite_durations_from_xcresult_and_load_directly(self) -> None:
+        xcresult_tests = {
+            "testNodes": [
+                {
+                    "nodeType": "Test Plan",
+                    "name": "PR Unit Tests",
+                    "children": [
+                        {
+                            "nodeType": "Unit test bundle",
+                            "name": "CatbirdTests.xctest",
+                            "children": [
+                                {
+                                    "nodeType": "Test Suite",
+                                    "name": "AccountDeletionCoordinatorTests",
+                                    "nodeIdentifier": "AccountDeletionCoordinatorTests",
+                                    "children": [
+                                        {
+                                            "nodeType": "Test Case",
+                                            "name": "testOne()",
+                                            "nodeIdentifier": "AccountDeletionCoordinatorTests/testOne()",
+                                            "durationInSeconds": 120.5,
+                                            "result": "Passed",
+                                        },
+                                        {
+                                            "nodeType": "Test Case",
+                                            "name": "testTwo()",
+                                            "nodeIdentifier": "AccountDeletionCoordinatorTests/testTwo()",
+                                            "duration": "1m 15s",
+                                            "result": "Passed",
+                                        },
+                                    ],
+                                },
+                                {
+                                    "nodeType": "Test Suite",
+                                    "name": "FastTests",
+                                    "nodeIdentifier": "FastTests",
+                                    "duration": "2.25s",
+                                    "children": [],
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xc_path = Path(tmpdir) / "unit-1-tests.json"
+            xc_path.write_text(json.dumps(xcresult_tests), encoding="utf-8")
+            timings, default_spt = shard_tests.load_timing_profile(xc_path, "CatbirdTests")
+            self.assertIsNone(default_spt)
+            self.assertAlmostEqual(
+                timings["CatbirdTests/AccountDeletionCoordinatorTests"], 195.5, places=2
+            )
+            self.assertAlmostEqual(timings["CatbirdTests/FastTests"], 2.25, places=2)
+
+    def test_real_repo_duration_sharding_with_seeded_profile(self) -> None:
+        profile_path = REPO_ROOT / ".github" / "ci" / "ios-test-timings.json"
+        self.assertTrue(profile_path.is_file(), ".github/ci/ios-test-timings.json must exist")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = Path(tmpdir) / "shards.json"
+            rc = shard_tests.main(
+                [
+                    "--target",
+                    "CatbirdTests",
+                    "--source-dir",
+                    str(REPO_ROOT / "CatbirdTests"),
+                    "--test-plan",
+                    str(REPO_ROOT / "TestPlans" / "PRUnitTests.xctestplan"),
+                    "--timing-profile",
+                    str(profile_path),
+                    "--dedicated-shard",
+                    "critical:GatewaySessionRejectionTests,CrossLanguageRealFFITests",
+                    "--general-shards",
+                    "4",
+                    "--general-prefix",
+                    "unit",
+                    "--min-suites",
+                    "350",
+                    "--output",
+                    str(out_path),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            manifest = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["weightingMode"], "duration")
+            durs = [
+                manifest["shardStats"][f"unit-{i}"]["estimatedDurationSeconds"]
+                for i in range(1, 5)
+            ]
+            spread = (max(durs) - min(durs)) / max(durs)
+            self.assertLessEqual(spread, 0.15, f"Real repo duration spread exceeded 15%: {durs}")
+            slow_suites = [
+                "CatbirdTests/AccountDeletionCoordinatorTests",
+                "CatbirdTests/InactiveAccountRemovalTests",
+                "CatbirdTests/AccountDeletionPreflightExecutionTests",
+                "CatbirdTests/SensitiveClipboardAndInviteCacheTests",
+            ]
+            slow_shards = {
+                shard_name
+                for suite_id in slow_suites
+                for shard_name, items in manifest["shards"].items()
+                if suite_id in items
+            }
+            self.assertEqual(len(slow_shards), 4)
+
 
 class SummarizeCoverageUnitTest(unittest.TestCase):
     def test_build_summary_markdown_and_json(self) -> None:
@@ -390,6 +558,46 @@ class SummarizeCoverageUnitTest(unittest.TestCase):
         self.assertEqual(report["coverage"]["executableLines"], 30)
         self.assertTrue(report["coverageAggregatedAcrossShards"])
         self.assertIn("aggregated across shards", md)
+
+    def test_export_timing_profile_and_render_estimated_duration(self) -> None:
+        results_json = {
+            "testNodes": [
+                {
+                    "nodeType": "Unit test bundle",
+                    "name": "CatbirdTests.xctest",
+                    "children": [
+                        {
+                            "nodeType": "Test Case",
+                            "nodeIdentifier": "SlowSuite/testA()",
+                            "durationInSeconds": 42.5,
+                            "result": "Passed",
+                        }
+                    ],
+                }
+            ]
+        }
+        shard_manifest = {
+            "target": "CatbirdTests",
+            "totalSuites": 10,
+            "totalEstimatedTests": 50,
+            "discoverySource": "enumeration",
+            "shardStats": {
+                "unit-1": {"suites": 10, "estimatedTests": 50, "estimatedDurationSeconds": 125.5},
+            },
+        }
+        md, _ = summarize_xcresult_coverage.build_summary(
+            title="Duration Summary",
+            marker="<!-- dur -->",
+            coverage_data=None,
+            summary_data={"totalTestCount": 1, "passedTests": 1, "failedTests": 0, "skippedTests": 0},
+            results_data=[results_json],
+            shard_manifests=[shard_manifest],
+        )
+        self.assertIn("Est. Duration", md)
+        self.assertIn("125.5s", md)
+
+        timings = summarize_xcresult_coverage.build_timing_profile([results_json])
+        self.assertEqual(timings["suites"]["CatbirdTests/SlowSuite"], 42.5)
 
 
 class ResolvePrBaseTest(unittest.TestCase):
@@ -597,6 +805,71 @@ class SelectIOSSimulatorTest(unittest.TestCase):
         result = self.select({"iOS-27-1": [("DUO", "iPhone Duo", True)]})
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertIn("No available", result.stderr)
+
+
+class DurationShardingGuardrailsTest(unittest.TestCase):
+    """Balancing may change placement, never test coverage or the release gates."""
+
+    WORKFLOWS = REPO_ROOT / ".github" / "workflows"
+
+    def test_elapsed_time_is_strictly_positive_finite_and_complete(self) -> None:
+        for value in (0, -4, "-4s", "1s garbage", "NaN", "inf", "1e999", 10 ** 400, True):
+            with self.subTest(value=value):
+                self.assertIsNone(shard_tests.parse_duration_seconds(value))
+        self.assertAlmostEqual(shard_tests.parse_duration_seconds("2m 0.75s 50ms"), 120.8)
+        self.assertAlmostEqual(shard_tests.parse_duration_seconds("750ms"), 0.75)
+
+    def test_profile_changes_weights_without_omitting_tests_or_overrides(self) -> None:
+        suites = {f"CatbirdTests/Group{i}": i + 1 for i in range(25)}
+        override = "CatbirdTests/Group2/smoke()"
+        options = dict(
+            suites=suites,
+            target="CatbirdTests",
+            dedicated_specs=["critical:Group0,Group3"],
+            general_shards=4,
+            general_prefix="unit",
+            suite_overrides={"CatbirdTests/Group2": override},
+        )
+        before = shard_tests.partition_suites(**options)
+        after = shard_tests.partition_suites(
+            **options, timing_profile={"CatbirdTests/Group6": 500, "CatbirdTests/Group2": 5000}
+        )
+        self.assertEqual(before["shards"]["critical"], after["shards"]["critical"])
+        self.assertEqual(before["totalEstimatedTests"], after["totalEstimatedTests"])
+        expected = (set(suites) - {"CatbirdTests/Group2"}) | {override}
+        for manifest in (before, after):
+            assigned = [item for shard in manifest["shards"].values() for item in shard]
+            self.assertCountEqual(assigned, expected)
+
+    def test_pr_and_nightly_publish_timings_and_preserve_coverage(self) -> None:
+        for name, count in (("ios-keychain-tests.yml", 1), ("ios-nightly-full-tests.yml", 2)):
+            text = (self.WORKFLOWS / name).read_text(encoding="utf-8")
+            self.assertEqual(text.count("--timing-profile .github/ci/ios-test-timings.json"), count)
+            self.assertIn('--output-timings-json "$REPORT_DIR/ios-test-timings.json"', text)
+            self.assertIn('${{ env.REPORT_DIR }}/ios-test-timings.json', text)
+            self.assertIn("--min-suites 350", text)
+            self.assertIn("runs-on: xcode-27", text)
+            if name == "ios-keychain-tests.yml":
+                self.assertIn("Run PR UI smoke tests (critical shard)", text)
+                self.assertIn("--general-shards 4", text)
+                self.assertIn("-maximum-test-execution-time-allowance 900", text)
+                self.assertIn("branches: [main, staging]", text)
+                self.assertIn("pull_request:", text)
+            else:
+                self.assertIn("--target CatbirdUITests", text)
+                self.assertIn("--min-suites 20", text)
+                self.assertIn('--dedicated-shard "mls-lifecycle:', text)
+
+    def test_pinned_xcode_and_pull_request_periphery_scan_remain_enabled(self) -> None:
+        for name in ("swift-lint-format.yml", "design-lint.yml", "catbird-macros-tests.yml", "periphery-dead-code.yml"):
+            text = (self.WORKFLOWS / name).read_text(encoding="utf-8")
+            self.assertIn("runs-on: xcode-27", text)
+            self.assertIn("DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer", text)
+        periphery = (self.WORKFLOWS / "periphery-dead-code.yml").read_text(encoding="utf-8")
+        self.assertIn("pull_request:", periphery.split("concurrency:", 1)[0])
+        self.assertIn("periphery scan", periphery)
+        self.assertIn("--diff-budgets", periphery)
+        self.assertNotIn("if: github.event_name != 'pull_request'", periphery)
 
 
 if __name__ == "__main__":

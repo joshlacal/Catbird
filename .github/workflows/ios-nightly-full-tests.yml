@@ -89,6 +89,7 @@ jobs:
 
           python3 scripts/ci/shard_tests.py \
             --target CatbirdTests \
+            --timing-profile .github/ci/ios-test-timings.json \
             --enumeration-json "$VALIDATION_DIR/enumerated-tests.json" \
             --source-dir CatbirdTests \
             --dedicated-shard "mls-lifecycle:MLSSendBlockingTests,MLSConversationIdentityBoundaryTests,MLSSystemMessageAdapterTests" \
@@ -99,6 +100,7 @@ jobs:
 
           python3 scripts/ci/shard_tests.py \
             --target CatbirdUITests \
+            --timing-profile .github/ci/ios-test-timings.json \
             --enumeration-json "$VALIDATION_DIR/enumerated-tests.json" \
             --source-dir CatbirdUITests \
             --general-shards 2 \
@@ -459,7 +461,8 @@ jobs:
             --marker "<!-- catbird-nightly-test-coverage-summary -->" \
             "${args[@]}" \
             --output-md "$REPORT_DIR/coverage-summary.md" \
-            --output-json "$REPORT_DIR/coverage-summary.json"
+            --output-json "$REPORT_DIR/coverage-summary.json" \
+            --output-timings-json "$REPORT_DIR/ios-test-timings.json"
 
           cat "$REPORT_DIR/coverage-summary.md" >> "$GITHUB_STEP_SUMMARY"
 
@@ -471,6 +474,7 @@ jobs:
           path: |
             ${{ env.REPORT_DIR }}/coverage-summary.md
             ${{ env.REPORT_DIR }}/coverage-summary.json
+            ${{ env.REPORT_DIR }}/ios-test-timings.json
           retention-days: 14
           if-no-files-found: warn
 
