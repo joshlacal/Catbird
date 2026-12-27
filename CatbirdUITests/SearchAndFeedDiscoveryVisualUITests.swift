@@ -150,6 +150,27 @@ final class SearchAndFeedDiscoveryVisualUITests: XCTestCase {
     XCTAssertTrue(app.navigationBars["Discover Feeds"].waitForNonExistence(timeout: 5))
   }
 
+  func testNewcomerProfileJoinInfoHasFullTouchTarget() {
+    app = XCUIApplication()
+    app.launchArguments = [
+      "--search-tab-reselection-ui-fixture", "--search-visual-profile", "--search-visual-newcomer",
+      "--support-tip-storekit-test", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+    ]
+    app.launch()
+    defer { app.terminate() }
+
+    let badge = app.buttons["New user"].firstMatch
+    XCTAssertTrue(badge.waitForExistence(timeout: 15))
+    XCTAssertTrue(badge.isHittable)
+    XCTAssertGreaterThanOrEqual(badge.frame.width, 44 - 0.01)
+    XCTAssertGreaterThanOrEqual(badge.frame.height, 44 - 0.01)
+    capture("profile-newcomer")
+    badge.tap()
+    XCTAssertTrue(app.navigationBars["New User"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Done"].isHittable)
+    capture("profile-newcomer-info")
+  }
+
   // MARK: - Helpers
 
   func testLargeTrendingTopicCardFromExploreMore() throws {
