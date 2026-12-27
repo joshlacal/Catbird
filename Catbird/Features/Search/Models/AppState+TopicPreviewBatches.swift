@@ -3,16 +3,47 @@ import Petrel
 
 // MARK: - Batched Topic Preview Hydration
 
+private struct TopicPreviewBatchScope: Sendable {
+  let batchID: UUID
+  let client: ATProtoClient
+  let viewerDID: String
+  let labelers: String
+  let revision: Int
+}
+
 /// Batched preview hydration for visible trends: localized trends with sample posts hydrate those
 /// samples together, and every other trend Nest serves hydrates Nest's moderated candidates together.
 /// A trend neither batch caches keeps the per-trend feed read in `loadTopicPreview(for:sampleURIs:)`.
 extension AppState {
   /// True while a topic-preview operation started for this account, labeler set and store revision may still write.
   @MainActor
-  private func topicPreviewScopeIsCurrent(viewerDID: String, labelers: String, revision: Int) -> Bool {
+  private func topicPreviewScopeIsCurrent(_ scope: TopicPreviewBatchScope) -> Bool {
     trendingTopicMediaStore.isActive && !Task.isCancelled && !isAccountSwitchSuspended
-      && userDID == viewerDID && topicPreviewLabelers == labelers
-      && topicPreviewLabelerScopeIsCurrent && trendingTopicMediaStore.revision == revision
+      && userDID == scope.viewerDID && topicPreviewLabelers == scope.labelers
+      && topicPreviewLabelerScopeIsCurrent && trendingTopicMediaStore.revision == scope.revision
+  }
+
+  @MainActor
+  private func makeTopicPreviewBatchContext(
+    scope: TopicPreviewBatchScope
+  ) -> TopicPreviewBatchHydration.BatchContext {
+    TopicPreviewBatchHydration.BatchContext(
+      batchID: scope.batchID,
+      revision: scope.revision,
+      store: trendingTopicMediaStore,
+      scopeIsCurrent: { [weak self] in
+        self?.topicPreviewScopeIsCurrent(scope) ?? false
+      },
+      hydratePosts: { [weak self] uris in
+        guard let self else { throw CancellationError() }
+        return try await self.fetchHydratedPostsByURI(
+          uris: uris,
+          client: scope.client,
+          viewerDID: scope.viewerDID,
+          labelers: scope.labelers
+        )
+      }
+    )
   }
 
   /// Hydrates the sample posts of every visible localized trend in a two-wave concurrent batch.
@@ -23,25 +54,23 @@ extension AppState {
     client: ATProtoClient,
     revision: Int
   ) {
-    let viewerDID = userDID
     let labelers = topicPreviewLabelers
     let uncachedWithSamples = uncachedClusterTrendsWithSamples(clusterTrends, links: links, labelers: labelers)
     guard !uncachedWithSamples.isEmpty else { return }
-    let batchID = UUID()
+    let scope = TopicPreviewBatchScope(
+      batchID: UUID(),
+      client: client,
+      viewerDID: userDID,
+      labelers: labelers,
+      revision: revision
+    )
     let batchKeys = uncachedWithSamples.map { labelers + "|" + $0.resolvedFeedURIString }
     let batchTask = Task { @MainActor [weak self] in
       guard let self else { return }
-      defer { self.trendingTopicMediaStore.finishPreviewBatch(id: batchID) }
-      await self.hydrateClusterTrendBatch(
-        uncachedWithSamples,
-        batchID: batchID,
-        client: client,
-        viewerDID: viewerDID,
-        labelers: labelers,
-        revision: revision
-      )
+      defer { self.trendingTopicMediaStore.finishPreviewBatch(id: scope.batchID) }
+      await self.hydrateClusterTrendBatch(uncachedWithSamples, scope: scope)
     }
-    trendingTopicMediaStore.registerPreviewBatch(id: batchID, task: batchTask, for: batchKeys)
+    trendingTopicMediaStore.registerPreviewBatch(id: scope.batchID, task: batchTask, for: batchKeys)
   }
 
   /// Bounded, de-duplicated cluster trends that have sample posts and no fresh or in-flight preview.
@@ -69,62 +98,47 @@ extension AppState {
   /// Hydrates every trend's sample posts in Wave 1 and deduplicated quoted posts in Wave 2,
   /// caching and releasing quote-free trends immediately after Wave 1.
   @MainActor
-  private func hydrateClusterTrendBatch(
-    _ trends: [ClusterTrendItem],
-    batchID: UUID,
-    client: ATProtoClient,
-    viewerDID: String,
-    labelers: String,
-    revision: Int
-  ) async {
-    guard topicPreviewScopeIsCurrent(viewerDID: viewerDID, labelers: labelers, revision: revision) else { return }
-    await loadTopicPreviewLabelDefinitions(client: client)
-    guard topicPreviewScopeIsCurrent(viewerDID: viewerDID, labelers: labelers, revision: revision) else { return }
+  private func hydrateClusterTrendBatch(_ trends: [ClusterTrendItem], scope: TopicPreviewBatchScope) async {
+    guard topicPreviewScopeIsCurrent(scope) else { return }
+    await loadTopicPreviewLabelDefinitions(client: scope.client)
+    guard topicPreviewScopeIsCurrent(scope) else { return }
 
     let perTrendSampleCap = min(8, max(4, 25 / max(1, trends.count)))
     let batchInputs = trends.map { trend in
       TopicPreviewBatchHydration.BatchTrendInput(
-        cacheKey: labelers + "|" + trend.resolvedFeedURIString,
+        cacheKey: scope.labelers + "|" + trend.resolvedFeedURIString,
         orderedPostURIs: trend.resolvedSamplePostURIs.prefix(perTrendSampleCap).map { $0.uriString() }
       )
     }
+    let context = makeTopicPreviewBatchContext(scope: scope)
     await withTopicPreviewAccountOperation {
       do {
-        try await TopicPreviewBatchHydration.hydrateTwoWaveBatch(
-          trends: batchInputs,
-          batchID: batchID,
-          revision: revision,
-          store: self.trendingTopicMediaStore,
-          scopeIsCurrent: { [weak self] in
-            self?.topicPreviewScopeIsCurrent(viewerDID: viewerDID, labelers: labelers, revision: revision) ?? false
-          },
-          hydratePosts: { [weak self] uris in
-            guard let self else { throw CancellationError() }
-            return try await self.fetchHydratedPostsByURI(
-              uris: uris,
-              client: client,
-              viewerDID: viewerDID,
-              labelers: labelers
-            )
-          }
-        )
+        try await TopicPreviewBatchHydration.hydrateTwoWaveBatch(trends: batchInputs, context: context)
       } catch is CancellationError {
         // Cancellation never poisons the preview cache.
       } catch {
-        for trend in batchInputs {
-          guard self.trendingTopicMediaStore.isActive, !Task.isCancelled,
-            self.trendingTopicMediaStore.revision == revision
-          else { return }
-          self.trendingTopicMediaStore.storePrehydratedEntry(
-            key: trend.cacheKey,
-            posts: [],
-            quotedPosts: [],
-            expectedRevision: revision,
-            lifetime: 60
-          )
-          self.trendingTopicMediaStore.releasePreviewBatchKey(trend.cacheKey, batchID: batchID)
-        }
+        self.cacheEmptyClusterFallbackEntries(for: batchInputs, scope: scope)
       }
+    }
+  }
+
+  @MainActor
+  private func cacheEmptyClusterFallbackEntries(
+    for batchInputs: [TopicPreviewBatchHydration.BatchTrendInput],
+    scope: TopicPreviewBatchScope
+  ) {
+    for trend in batchInputs {
+      guard trendingTopicMediaStore.isActive, !Task.isCancelled,
+        trendingTopicMediaStore.revision == scope.revision
+      else { return }
+      trendingTopicMediaStore.storePrehydratedEntry(
+        key: trend.cacheKey,
+        posts: [],
+        quotedPosts: [],
+        expectedRevision: scope.revision,
+        lifetime: 60
+      )
+      trendingTopicMediaStore.releasePreviewBatchKey(trend.cacheKey, batchID: scope.batchID)
     }
   }
 
@@ -133,25 +147,23 @@ extension AppState {
   /// after Nest responds so `loadTopicPreview` starts their per-trend fallback in parallel.
   @MainActor
   func startServerTopicPreviewBatch(links: [String], client: ATProtoClient, revision: Int) {
-    let viewerDID = userDID
     let labelers = topicPreviewLabelers
     let requests = serverTopicPreviewRequests(links: links, labelers: labelers)
     guard !requests.isEmpty else { return }
-    let batchID = UUID()
+    let scope = TopicPreviewBatchScope(
+      batchID: UUID(),
+      client: client,
+      viewerDID: userDID,
+      labelers: labelers,
+      revision: revision
+    )
     let batchKeys = requests.map { labelers + "|" + $0.link }
     let batchTask = Task { @MainActor [weak self] in
       guard let self else { return }
-      defer { self.trendingTopicMediaStore.finishPreviewBatch(id: batchID) }
-      await self.hydrateServerTopicPreviewBatch(
-        requests,
-        batchID: batchID,
-        client: client,
-        viewerDID: viewerDID,
-        labelers: labelers,
-        revision: revision
-      )
+      defer { self.trendingTopicMediaStore.finishPreviewBatch(id: scope.batchID) }
+      await self.hydrateServerTopicPreviewBatch(requests, scope: scope)
     }
-    trendingTopicMediaStore.registerPreviewBatch(id: batchID, task: batchTask, for: batchKeys)
+    trendingTopicMediaStore.registerPreviewBatch(id: scope.batchID, task: batchTask, for: batchKeys)
   }
 
   /// Bounded, de-duplicated trend links Nest serves and this account has no fresh or in-flight preview for.
@@ -183,39 +195,26 @@ extension AppState {
   @MainActor
   private func hydrateServerTopicPreviewBatch(
     _ requests: [TrendTopicPreviewCandidates.Request],
-    batchID: UUID,
-    client: ATProtoClient,
-    viewerDID: String,
-    labelers: String,
-    revision: Int
+    scope: TopicPreviewBatchScope
   ) async {
-    guard topicPreviewScopeIsCurrent(viewerDID: viewerDID, labelers: labelers, revision: revision) else { return }
+    guard topicPreviewScopeIsCurrent(scope) else { return }
+
+    let context = makeTopicPreviewBatchContext(scope: scope)
+    let dependencies = TopicPreviewBatchHydration.ServerBatchDependencies(
+      labelers: scope.labelers,
+      loadLabelDefinitions: { [weak self] in
+        await self?.loadTopicPreviewLabelDefinitions(client: scope.client)
+      },
+      fetchCandidates: { feeds in
+        try await TrendTopicPreviewCandidates.fetch(feeds: feeds, client: scope.client)
+      }
+    )
 
     await withTopicPreviewAccountOperation {
       await TopicPreviewBatchHydration.hydrateServerBatch(
         requests: requests,
-        labelers: labelers,
-        batchID: batchID,
-        revision: revision,
-        store: self.trendingTopicMediaStore,
-        scopeIsCurrent: { [weak self] in
-          self?.topicPreviewScopeIsCurrent(viewerDID: viewerDID, labelers: labelers, revision: revision) ?? false
-        },
-        loadLabelDefinitions: { [weak self] in
-          await self?.loadTopicPreviewLabelDefinitions(client: client)
-        },
-        fetchCandidates: { feeds in
-          try await TrendTopicPreviewCandidates.fetch(feeds: feeds, client: client)
-        },
-        hydratePosts: { [weak self] uris in
-          guard let self else { throw CancellationError() }
-          return try await self.fetchHydratedPostsByURI(
-            uris: uris,
-            client: client,
-            viewerDID: viewerDID,
-            labelers: labelers
-          )
-        }
+        context: context,
+        dependencies: dependencies
       )
     }
   }

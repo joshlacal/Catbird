@@ -19,6 +19,22 @@ enum TopicPreviewBatchHydration {
     let orderedPostURIs: [String]
   }
 
+  /// Shared scope, store, and post hydration dependency for a batch hydration run.
+  struct BatchContext {
+    let batchID: UUID
+    let revision: Int
+    let store: TrendingTopicMediaStore
+    let scopeIsCurrent: @MainActor @Sendable () -> Bool
+    let hydratePosts: @MainActor ([ATProtocolURI]) async throws -> [String: AppBskyFeedDefs.PostView]
+  }
+
+  /// Dependencies specific to a Nest-backed server topic preview batch.
+  struct ServerBatchDependencies {
+    let labelers: String
+    let loadLabelDefinitions: @MainActor @Sendable () async -> Void
+    let fetchCandidates: @MainActor ([String]) async throws -> [String: TrendTopicPreviewCandidates.Outcome]
+  }
+
   /// Hydrates `uris` in deduplicated, bounded-concurrency `getPosts` chunks while enforcing
   /// cancellation and viewer/labeler scope checks before and after every chunk.
   @MainActor
@@ -29,16 +45,141 @@ enum TopicPreviewBatchHydration {
     scopeIsCurrent: @escaping @MainActor @Sendable () -> Bool,
     fetchChunk: @escaping @MainActor @Sendable ([ATProtocolURI]) async throws -> [AppBskyFeedDefs.PostView]
   ) async throws -> [String: AppBskyFeedDefs.PostView] {
+    let chunks = deduplicatedChunks(from: uris, chunkSize: chunkSize)
+    guard !chunks.isEmpty else { return [:] }
+
+    try Task.checkCancellation()
+    guard scopeIsCurrent() else { throw CancellationError() }
+
+    if chunks.count == 1 {
+      let posts = try await fetchCheckedChunk(chunks[0], scopeIsCurrent: scopeIsCurrent, fetchChunk: fetchChunk)
+      return indexPostsByURI(posts)
+    }
+
+    return try await fetchChunksConcurrently(
+      chunks,
+      maxConcurrentChunks: maxConcurrentChunks,
+      scopeIsCurrent: scopeIsCurrent,
+      fetchChunk: fetchChunk
+    )
+  }
+
+  /// Hydrates all `trends` in at most two concurrent waves:
+  /// - Wave 1 hydrates primary posts and immediately caches + releases quote-free trends.
+  /// - Wave 2 hydrates all deduplicated quoted post URIs across quote-bearing trends in one pass,
+  ///   then caches + releases those trends.
+  @MainActor
+  static func hydrateTwoWaveBatch(
+    trends: [BatchTrendInput],
+    context: BatchContext,
+    awaitPrerequisitesBeforeCaching: @escaping @MainActor () async -> Void = {}
+  ) async throws {
+    guard !trends.isEmpty, context.scopeIsCurrent() else { return }
+
+    let primaryURIs = trends.flatMap(\.orderedPostURIs).compactMap { try? ATProtocolURI(uriString: $0) }
+    let postsByURI: [String: AppBskyFeedDefs.PostView]
+    if primaryURIs.isEmpty {
+      postsByURI = [:]
+    } else {
+      postsByURI = try await context.hydratePosts(primaryURIs)
+    }
+
+    await awaitPrerequisitesBeforeCaching()
+    guard context.scopeIsCurrent() else { return }
+
+    let pendingQuotes = partitionAndCacheQuoteFreeTrends(
+      trends: trends,
+      postsByURI: postsByURI,
+      context: context
+    )
+    guard !pendingQuotes.trends.isEmpty else { return }
+
+    await hydrateAndCacheQuotedTrends(
+      pendingQuotes.trends,
+      quotedURIs: pendingQuotes.quotedURIs,
+      context: context
+    )
+  }
+
+  /// Overlaps labeler definition lookup with Nest candidate lookup, immediately releases
+  /// `.unavailable` trend keys so their per-trend fallbacks start without waiting, and runs
+  /// two-wave hydration for served trends.
+  @MainActor
+  static func hydrateServerBatch(
+    requests: [TrendTopicPreviewCandidates.Request],
+    context: BatchContext,
+    dependencies: ServerBatchDependencies
+  ) async {
+    guard !requests.isEmpty, context.scopeIsCurrent() else { return }
+
+    let loadLabelDefinitions = dependencies.loadLabelDefinitions
+    let labelDefinitionsTask: Task<Void, Never>? =
+      context.store.labelDefinitions(for: dependencies.labelers) == nil
+      ? Task { @MainActor in
+        await loadLabelDefinitions()
+      }
+      : nil
+    defer { labelDefinitionsTask?.cancel() }
+
+    let outcomes = try? await dependencies.fetchCandidates(requests.map(\.feed))
+    guard let outcomes, context.scopeIsCurrent() else {
+      context.store.releasePreviewBatchKeys(
+        requests.map { dependencies.labelers + "|" + $0.link },
+        batchID: context.batchID
+      )
+      return
+    }
+
+    let served = TrendTopicPreviewCandidates.servedLinks(requests, outcomes: outcomes)
+    let servedLinks = Set(served.map(\.link))
+    let unavailableKeys = requests
+      .filter { !servedLinks.contains($0.link) }
+      .map { dependencies.labelers + "|" + $0.link }
+    if !unavailableKeys.isEmpty {
+      context.store.releasePreviewBatchKeys(unavailableKeys, batchID: context.batchID)
+    }
+
+    guard !served.isEmpty else {
+      await labelDefinitionsTask?.value
+      return
+    }
+
+    let servedInputs = served.map {
+      BatchTrendInput(cacheKey: dependencies.labelers + "|" + $0.link, orderedPostURIs: $0.uris)
+    }
+    do {
+      try await hydrateTwoWaveBatch(
+        trends: servedInputs,
+        context: context,
+        awaitPrerequisitesBeforeCaching: { await labelDefinitionsTask?.value }
+      )
+    } catch {
+      // Nothing is cached when hydration fails or is cancelled, so served trends fall back.
+      context.store.releasePreviewBatchKeys(servedInputs.map(\.cacheKey), batchID: context.batchID)
+    }
+  }
+}
+
+private struct PendingQuotedTrend {
+  let cacheKey: String
+  let posts: [AppBskyFeedDefs.FeedViewPost]
+  let quotedURIs: [ATProtocolURI]
+}
+
+private struct PartitionedQuotedTrends {
+  let trends: [PendingQuotedTrend]
+  let quotedURIs: [ATProtocolURI]
+}
+
+private extension TopicPreviewBatchHydration {
+  static func deduplicatedChunks(from uris: [ATProtocolURI], chunkSize: Int) -> [[ATProtocolURI]] {
     var deduplicated: [ATProtocolURI] = []
     var seen = Set<String>()
     deduplicated.reserveCapacity(uris.count)
-    for uri in uris {
-      let raw = uri.uriString()
-      if seen.insert(raw).inserted {
-        deduplicated.append(uri)
-      }
+    for uri in uris where seen.insert(uri.uriString()).inserted {
+      deduplicated.append(uri)
     }
-    guard !deduplicated.isEmpty else { return [:] }
+    guard !deduplicated.isEmpty else { return [] }
 
     let boundedChunkSize = max(1, min(postChunkSize, chunkSize))
     var chunks: [[ATProtocolURI]] = []
@@ -47,23 +188,42 @@ enum TopicPreviewBatchHydration {
       let end = min(start + boundedChunkSize, deduplicated.count)
       chunks.append(Array(deduplicated[start..<end]))
     }
+    return chunks
+  }
 
+  static func indexPostsByURI(_ posts: [AppBskyFeedDefs.PostView]) -> [String: AppBskyFeedDefs.PostView] {
+    var hydratedByURI: [String: AppBskyFeedDefs.PostView] = [:]
+    hydratedByURI.reserveCapacity(posts.count)
+    for post in posts {
+      hydratedByURI[post.uri.uriString()] = post
+    }
+    return hydratedByURI
+  }
+
+  @MainActor
+  static func fetchCheckedChunk(
+    _ chunk: [ATProtocolURI],
+    scopeIsCurrent: @escaping @MainActor @Sendable () -> Bool,
+    fetchChunk: @escaping @MainActor @Sendable ([ATProtocolURI]) async throws -> [AppBskyFeedDefs.PostView]
+  ) async throws -> [AppBskyFeedDefs.PostView] {
     try Task.checkCancellation()
     guard scopeIsCurrent() else { throw CancellationError() }
+    let posts = try await fetchChunk(chunk)
+    try Task.checkCancellation()
+    guard scopeIsCurrent() else { throw CancellationError() }
+    return posts
+  }
 
-    if chunks.count == 1 {
-      let posts = try await fetchChunk(chunks[0])
-      try Task.checkCancellation()
-      guard scopeIsCurrent() else { throw CancellationError() }
-      var hydratedByURI: [String: AppBskyFeedDefs.PostView] = [:]
-      hydratedByURI.reserveCapacity(posts.count)
-      for post in posts {
-        hydratedByURI[post.uri.uriString()] = post
-      }
-      return hydratedByURI
-    }
-
+  @MainActor
+  static func fetchChunksConcurrently(
+    _ chunks: [[ATProtocolURI]],
+    maxConcurrentChunks: Int,
+    scopeIsCurrent: @escaping @MainActor @Sendable () -> Bool,
+    fetchChunk: @escaping @MainActor @Sendable ([ATProtocolURI]) async throws -> [AppBskyFeedDefs.PostView]
+  ) async throws -> [String: AppBskyFeedDefs.PostView] {
     let concurrencyCap = max(1, min(maxConcurrentChunks, chunks.count))
+    let estimatedTotal = chunks.reduce(0) { $0 + $1.count }
+
     return try await withThrowingTaskGroup(of: [AppBskyFeedDefs.PostView].self) { group in
       var nextChunkIndex = 0
 
@@ -73,17 +233,12 @@ enum TopicPreviewBatchHydration {
         let chunk = chunks[nextChunkIndex]
         nextChunkIndex += 1
         group.addTask { @MainActor in
-          try Task.checkCancellation()
-          guard scopeIsCurrent() else { throw CancellationError() }
-          let posts = try await fetchChunk(chunk)
-          try Task.checkCancellation()
-          guard scopeIsCurrent() else { throw CancellationError() }
-          return posts
+          try await fetchCheckedChunk(chunk, scopeIsCurrent: scopeIsCurrent, fetchChunk: fetchChunk)
         }
       }
 
       var hydratedByURI: [String: AppBskyFeedDefs.PostView] = [:]
-      hydratedByURI.reserveCapacity(deduplicated.count)
+      hydratedByURI.reserveCapacity(estimatedTotal)
 
       while let posts = try await group.next() {
         try Task.checkCancellation()
@@ -98,12 +253,7 @@ enum TopicPreviewBatchHydration {
           let chunk = chunks[nextChunkIndex]
           nextChunkIndex += 1
           group.addTask { @MainActor in
-            try Task.checkCancellation()
-            guard scopeIsCurrent() else { throw CancellationError() }
-            let chunkPosts = try await fetchChunk(chunk)
-            try Task.checkCancellation()
-            guard scopeIsCurrent() else { throw CancellationError() }
-            return chunkPosts
+            try await fetchCheckedChunk(chunk, scopeIsCurrent: scopeIsCurrent, fetchChunk: fetchChunk)
           }
         }
       }
@@ -112,47 +262,20 @@ enum TopicPreviewBatchHydration {
     }
   }
 
-  /// Hydrates all `trends` in at most two concurrent waves:
-  /// - Wave 1 hydrates primary posts and immediately caches + releases quote-free trends.
-  /// - Wave 2 hydrates all deduplicated quoted post URIs across quote-bearing trends in one pass,
-  ///   then caches + releases those trends.
   @MainActor
-  static func hydrateTwoWaveBatch(
+  static func partitionAndCacheQuoteFreeTrends(
     trends: [BatchTrendInput],
-    batchID: UUID,
-    revision: Int,
-    store: TrendingTopicMediaStore,
-    scopeIsCurrent: @escaping @MainActor @Sendable () -> Bool,
-    awaitPrerequisitesBeforeCaching: @escaping @MainActor () async -> Void = {},
-    hydratePosts: @escaping @MainActor ([ATProtocolURI]) async throws -> [String: AppBskyFeedDefs.PostView]
-  ) async throws {
-    guard !trends.isEmpty, scopeIsCurrent() else { return }
-
-    let primaryURIs = trends.flatMap(\.orderedPostURIs).compactMap { try? ATProtocolURI(uriString: $0) }
-    let postsByURI: [String: AppBskyFeedDefs.PostView]
-    if primaryURIs.isEmpty {
-      postsByURI = [:]
-    } else {
-      postsByURI = try await hydratePosts(primaryURIs)
-    }
-
-    await awaitPrerequisitesBeforeCaching()
-    guard scopeIsCurrent() else { return }
-
-    struct PendingQuotedTrend {
-      let cacheKey: String
-      let posts: [AppBskyFeedDefs.FeedViewPost]
-      let quotedURIs: [ATProtocolURI]
-    }
-
+    postsByURI: [String: AppBskyFeedDefs.PostView],
+    context: BatchContext
+  ) -> PartitionedQuotedTrends {
     var quoteBearingTrends: [PendingQuotedTrend] = []
     var allQuotedURIs: [ATProtocolURI] = []
     var seenQuotedURIs = Set<String>()
 
     for trend in trends {
-      guard scopeIsCurrent() else { return }
-      if store.hasFreshEntry(for: trend.cacheKey) {
-        store.releasePreviewBatchKey(trend.cacheKey, batchID: batchID)
+      guard context.scopeIsCurrent() else { return PartitionedQuotedTrends(trends: [], quotedURIs: []) }
+      if context.store.hasFreshEntry(for: trend.cacheKey) {
+        context.store.releasePreviewBatchKey(trend.cacheKey, batchID: context.batchID)
         continue
       }
       let assembled = LiveCatbirdIntelligenceService.assembleOrderedFeedViewPosts(
@@ -161,116 +284,54 @@ enum TopicPreviewBatchHydration {
       )
       let quotedURIs = TrendingTopicPreviewPolicy.quotedPostURIs(in: assembled)
       if quotedURIs.isEmpty {
-        store.storePrehydratedEntry(
+        context.store.storePrehydratedEntry(
           key: trend.cacheKey,
           posts: assembled,
           quotedPosts: [],
-          expectedRevision: revision
+          expectedRevision: context.revision
         )
-        store.releasePreviewBatchKey(trend.cacheKey, batchID: batchID)
+        context.store.releasePreviewBatchKey(trend.cacheKey, batchID: context.batchID)
       } else {
         quoteBearingTrends.append(
           PendingQuotedTrend(cacheKey: trend.cacheKey, posts: assembled, quotedURIs: quotedURIs)
         )
-        for quotedURI in quotedURIs {
-          if seenQuotedURIs.insert(quotedURI.uriString()).inserted {
-            allQuotedURIs.append(quotedURI)
-          }
+        for quotedURI in quotedURIs where seenQuotedURIs.insert(quotedURI.uriString()).inserted {
+          allQuotedURIs.append(quotedURI)
         }
       }
     }
 
-    guard !quoteBearingTrends.isEmpty else { return }
+    return PartitionedQuotedTrends(trends: quoteBearingTrends, quotedURIs: allQuotedURIs)
+  }
 
+  @MainActor
+  static func hydrateAndCacheQuotedTrends(
+    _ quoteBearingTrends: [PendingQuotedTrend],
+    quotedURIs: [ATProtocolURI],
+    context: BatchContext
+  ) async {
     let quotedPostsByURI: [String: AppBskyFeedDefs.PostView]
     do {
-      quotedPostsByURI = try await hydratePosts(allQuotedURIs)
+      quotedPostsByURI = try await context.hydratePosts(quotedURIs)
     } catch is CancellationError {
       return
     } catch {
-      guard scopeIsCurrent() else { return }
+      guard context.scopeIsCurrent() else { return }
       quotedPostsByURI = [:]
     }
 
     for trend in quoteBearingTrends {
-      guard scopeIsCurrent() else { return }
-      if !store.hasFreshEntry(for: trend.cacheKey) {
+      guard context.scopeIsCurrent() else { return }
+      if !context.store.hasFreshEntry(for: trend.cacheKey) {
         let quotedPosts = trend.quotedURIs.compactMap { quotedPostsByURI[$0.uriString()] }
-        store.storePrehydratedEntry(
+        context.store.storePrehydratedEntry(
           key: trend.cacheKey,
           posts: trend.posts,
           quotedPosts: quotedPosts,
-          expectedRevision: revision
+          expectedRevision: context.revision
         )
       }
-      store.releasePreviewBatchKey(trend.cacheKey, batchID: batchID)
-    }
-  }
-
-  /// Overlaps labeler definition lookup with Nest candidate lookup, immediately releases
-  /// `.unavailable` trend keys so their per-trend fallbacks start without waiting, and runs
-  /// two-wave hydration for served trends.
-  @MainActor
-  static func hydrateServerBatch(
-    requests: [TrendTopicPreviewCandidates.Request],
-    labelers: String,
-    batchID: UUID,
-    revision: Int,
-    store: TrendingTopicMediaStore,
-    scopeIsCurrent: @escaping @MainActor @Sendable () -> Bool,
-    loadLabelDefinitions: @escaping @MainActor @Sendable () async -> Void,
-    fetchCandidates: @escaping @MainActor ([String]) async throws -> [String: TrendTopicPreviewCandidates.Outcome],
-    hydratePosts: @escaping @MainActor ([ATProtocolURI]) async throws -> [String: AppBskyFeedDefs.PostView]
-  ) async {
-    guard !requests.isEmpty, scopeIsCurrent() else { return }
-
-    let needsLabelDefinitions = store.labelDefinitions(for: labelers) == nil
-    async let labelDefinitionsTask: Void = {
-      if needsLabelDefinitions {
-        await loadLabelDefinitions()
-      }
-    }()
-
-    let outcomes = try? await fetchCandidates(requests.map(\.feed))
-    guard let outcomes, scopeIsCurrent() else {
-      store.releasePreviewBatchKeys(requests.map { labelers + "|" + $0.link }, batchID: batchID)
-      return
-    }
-
-    let served = TrendTopicPreviewCandidates.servedLinks(requests, outcomes: outcomes)
-    let servedLinkSet = Set(served.map(\.link))
-    let unavailableKeys = requests.compactMap { request in
-      servedLinkSet.contains(request.link) ? nil : (labelers + "|" + request.link)
-    }
-
-    if !unavailableKeys.isEmpty {
-      store.releasePreviewBatchKeys(unavailableKeys, batchID: batchID)
-    }
-
-    guard !served.isEmpty else {
-      await labelDefinitionsTask
-      return
-    }
-
-    let servedInputs = served.map { entry in
-      BatchTrendInput(cacheKey: labelers + "|" + entry.link, orderedPostURIs: entry.uris)
-    }
-
-    do {
-      try await hydrateTwoWaveBatch(
-        trends: servedInputs,
-        batchID: batchID,
-        revision: revision,
-        store: store,
-        scopeIsCurrent: scopeIsCurrent,
-        awaitPrerequisitesBeforeCaching: {
-          await labelDefinitionsTask
-        },
-        hydratePosts: hydratePosts
-      )
-    } catch {
-      // Nothing is cached when hydration fails or is cancelled, so served trends fall back.
-      store.releasePreviewBatchKeys(servedInputs.map(\.cacheKey), batchID: batchID)
+      context.store.releasePreviewBatchKey(trend.cacheKey, batchID: context.batchID)
     }
   }
 }
