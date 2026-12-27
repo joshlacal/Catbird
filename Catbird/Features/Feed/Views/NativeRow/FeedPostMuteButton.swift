@@ -28,9 +28,8 @@
     private static let maximumScale: CGFloat = 1.5
 
     private var applied: Appearance?
+    // periphery:ignore - held only to keep the backdrop observation alive.
     private var transparencyObserver: CatbirdUIKitBackdropObserver?
-
-    private(set) var surface: Surface = .opaque
 
     override init(frame: CGRect) {
       super.init(frame: frame)
@@ -75,7 +74,6 @@
         colors: colors)
       guard next != applied else { return }
       applied = next
-      surface = next.surface
 
       var configuration = Self.configuration(for: next.surface, colors: colors)
       configuration.image = NativeRowSymbolCache.image(
