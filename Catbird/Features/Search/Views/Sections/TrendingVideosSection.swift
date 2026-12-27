@@ -31,6 +31,7 @@ public struct TrendingVideosSection: View {
   @Environment(\.fontManager) private var fontManager
   @Environment(\.displayScale) private var displayScale
   @Environment(\.moderationPolicy) private var moderationPolicy
+  @Environment(\.catbirdTheme) private var theme
   @ScaledMetric(relativeTo: .caption) private var authorLineHeight: CGFloat = 18
 
   public static let thevidsURI = VideoFeedView.thevidsURI
@@ -82,7 +83,7 @@ public struct TrendingVideosSection: View {
             .appFont(size: Typography.Size.subheadline, weight: .medium, relativeTo: .subheadline)
             .fixedSize(horizontal: false, vertical: true)
             .frame(minHeight: 44)
-            .videoFeedZoomSource(postURI: nil, namespace: videoTransitionNamespace, cornerRadius: 12)
+            .videoFeedZoomSource(postURI: nil, namespace: videoTransitionNamespace, cornerRadius: Radius.md.value)
         }
         .accessibilityHint(Text("Open the full-screen Bluesky video feed", comment: "Accessibility hint for Open The Vids button"))
       }
@@ -99,7 +100,7 @@ public struct TrendingVideosSection: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Space.lg)
       } else {
         carouselView(videos)
       }
@@ -113,7 +114,7 @@ public struct TrendingVideosSection: View {
           videoCard(feedViewPost.post)
         }
       }
-      .padding(.horizontal, 16)
+      .padding(.horizontal, Space.lg)
     }
     // A lazy horizontal stack needs an explicit cross-axis size inside the timeline's self-sizing cell.
     // Reserve two scaled author lines from first layout; remote images cannot change the cell height.
@@ -157,10 +158,12 @@ public struct TrendingVideosSection: View {
             // design-lint:ignore:next bespoke_button_chrome -- reason: Decorative video thumbnail play glyph badge inside full-card button (DECISIONS.md)
             Image(systemName: "play.fill")
               .appFont(AppTextRole.caption.weight(.semibold))
-              .foregroundStyle(.white)
+              .foregroundStyle(theme.text(.primary))
               .frame(width: 28, height: 28)
-              .background(.black.opacity(0.65), in: Circle())
-              .padding(8)
+              .background(theme.surface(.card), in: Circle())
+              .overlay(Circle().strokeBorder(theme.border(.subtle), lineWidth: 0.5))
+              .catbirdElevation(.raised)
+              .padding(Space.sm)
               .accessibilityHidden(true)
           }
         }
@@ -219,7 +222,7 @@ public struct TrendingVideosSection: View {
   /// neutral fill, with no media and no play badge.
   private func coveredThumbnail(title: String) -> some View {
     Rectangle()
-      .fill(Color.secondary.opacity(0.12))
+      .fill(theme.surface(.elevated))
       .overlay {
         VStack(spacing: Space.xs) {
           Image(systemName: "eye.slash.fill")
@@ -261,7 +264,7 @@ public struct TrendingVideosSection: View {
 
   private var fallbackThumbnail: some View {
     Rectangle()
-      .fill(Color.secondary.opacity(0.12))
+      .fill(theme.surface(.elevated))
       .overlay {
         Image(systemName: "play.rectangle")
           .appFont(AppTextRole.title2)

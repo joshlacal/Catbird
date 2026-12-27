@@ -329,4 +329,49 @@ struct SearchFilterStateTests {
     #expect(first.filters.following == false)
     #expect(first.filters.author == nil)
   }
+
+  @Test("activeTypedFilters and clearTypedFilter dismiss individual typed filters without clearing others")
+  func activeTypedFiltersAndIndividualClear() {
+    var s = SearchFilterState()
+    s.author = "alice.bsky.social"
+    s.mentions = "bob.bsky.social"
+    s.domain = "nytimes.com"
+    s.url = "https://example.com/post"
+    s.hashtag = "#swift"
+    s.topic = "iOS"
+    s.excludeAuthor = "spam.bsky.social"
+    s.excludeDomain = "ads.example"
+    s.hasMedia = true
+    s.dateRange = .week
+
+    let typed = s.activeTypedFilters(locale: Locale(identifier: "en_US"))
+    #expect(typed.map(\.kind) == [
+      .author,
+      .mentions,
+      .domain,
+      .url,
+      .hashtag,
+      .topic,
+      .excludeAuthor,
+      .excludeDomain,
+    ])
+
+    s.clearTypedFilter(.domain)
+    #expect(s.domain == nil)
+    #expect(s.author == "alice.bsky.social")
+    #expect(s.excludeDomain == "ads.example")
+    #expect(s.hasMedia == true)
+    #expect(s.dateRange == .week)
+
+    s.clearTypedFilter(.excludeAuthor)
+    #expect(s.excludeAuthor == nil)
+    #expect(s.activeTypedFilters(locale: Locale(identifier: "en_US")).map(\.kind) == [
+      .author,
+      .mentions,
+      .url,
+      .hashtag,
+      .topic,
+      .excludeDomain,
+    ])
+  }
 }

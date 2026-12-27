@@ -186,9 +186,32 @@ struct SearchFilterWiringTests {
 
   @Test("search UI exposes only honest inline filters")
   func honestFilterUI() throws {
-    let source = try sourceFile("Catbird/Features/Search/Views/RefinedSearchView.swift")
-    #expect(source.contains("SearchFilterBar("))
-    #expect(source.contains("SearchFiltersSheet("))
+    let refined = try sourceFile("Catbird/Features/Search/Views/RefinedSearchView.swift")
+    #expect(refined.contains("SearchFilterBar("))
+    #expect(refined.contains("onUpdateFilters:"))
+    #expect(refined.contains("SearchFiltersSheet("))
+
+    let support = try sourceFile("Catbird/Features/Search/Views/UIKit/SearchSupportViews.swift")
+    #expect(support.contains("SearchFilterBar("))
+    #expect(support.contains("onUpdateFilters:"))
+
+    let bar = try sourceFile("Catbird/Features/Search/Views/Components/SearchFilterBar.swift")
+    #expect(bar.contains(".presentationCompactAdaptation(.popover)"))
+    #expect(bar.contains("clearTypedFilter"))
+  }
+
+  @Test("trending topic artwork uses continuous card tokens and Reduce-Motion-aware press feedback")
+  func trendingTopicArtworkInteractivityAndTokens() throws {
+    let artwork = try sourceFile("Catbird/Features/Search/Views/Components/TrendingTopicArtwork.swift")
+    #expect(artwork.contains(".catbirdClip(.sm)"))
+    #expect(artwork.contains(".catbirdElevation(.raised)"))
+    #expect(artwork.contains("accessibilityReduceMotion"))
+    #expect(artwork.contains("TrendingTopicRowButtonStyle"))
+    #expect(!artwork.contains(".allowsHitTesting(false)"))
+    #expect(!artwork.contains(".transaction { $0.animation = nil }"))
+
+    let section = try sourceFile("Catbird/Features/Search/Views/Sections/TrendingTopicsSection.swift")
+    #expect(section.contains("TrendingTopicRowButtonStyle()"))
   }
 
 }

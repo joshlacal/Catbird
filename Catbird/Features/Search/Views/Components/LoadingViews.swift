@@ -3,52 +3,52 @@ import SwiftUI
 /// View displaying placeholder loading rows
 struct LoadingRowsView: View {
     let count: Int
+    @Environment(\.catbirdTheme) private var theme
     
     var body: some View {
         VStack(spacing: 0) {
             ForEach(0..<count, id: \.self) { _ in
                 loadingRow
                 
-                Divider()
-                    .padding(.leading, 56)
+                CatbirdHairline(extent: .leadingInset(Space.screenMargin + AvatarSize.md + Space.md))
             }
         }
         .redacted(reason: .placeholder)
-    .catbirdShimmer()
+        .catbirdShimmer()
     }
     
     private var loadingRow: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Space.md) {
             // Avatar placeholder
             Circle()
-                .fill(Color.gray.opacity(0.2))
-                .frame(width: 44, height: 44)
+                .fill(theme.surface(.elevated))
+                .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
             
             // Content placeholder
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Space.sm) {
                 HStack {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Color.gray.opacity(0.2))
+                    Radius.xs.shape
+                        .fill(theme.surface(.elevated))
                         .frame(width: 120, height: 14)
                     
                     Spacer()
                     
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Color.gray.opacity(0.2))
+                    Radius.xs.shape
+                        .fill(theme.surface(.elevated))
                         .frame(width: 40, height: 14)
                 }
                 
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.gray.opacity(0.2))
+                Radius.xs.shape
+                    .fill(theme.surface(.elevated))
                     .frame(width: 180, height: 14)
                 
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.gray.opacity(0.2))
+                Radius.xs.shape
+                    .fill(theme.surface(.elevated))
                     .frame(height: 14)
             }
         }
-        .padding(.vertical, 12)
-        .padding(.horizontal)
+        .padding(.vertical, Space.md)
+        .padding(.horizontal, Space.screenMargin)
     }
 }
 

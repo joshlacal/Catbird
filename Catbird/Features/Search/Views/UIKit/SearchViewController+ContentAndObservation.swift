@@ -150,6 +150,9 @@
           viewModel: self.viewModel,
           bridgeState: self.bridgeState,
           path: self.pathBinding,
+          onOpenFilters: { [weak self] in
+            self?.presentFiltersSheet()
+          },
           onQueryLoaded: { [weak self] query in
             self?.setSearchBarText(query)
             self?.bridgeState.searchText = query

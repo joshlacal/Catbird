@@ -9,8 +9,7 @@ struct EnhancedResultsSection<Content: View>: View {
     let showDivider: Bool
     let alignment: HorizontalAlignment
     @ViewBuilder let content: () -> Content
-    @Environment(AppState.self) private var appState
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.catbirdTheme) private var theme
     
     init(
         title: LocalizedStringResource,
@@ -32,7 +31,7 @@ struct EnhancedResultsSection<Content: View>: View {
         VStack(alignment: alignment, spacing: 0) {
             HStack {
                 Image(systemName: icon)
-                    .foregroundColor(.accentColor)
+                    .foregroundStyle(theme.accentText)
                     .appFont(AppTextRole.headline)
                 
                 Text(title)
@@ -41,31 +40,29 @@ struct EnhancedResultsSection<Content: View>: View {
                 if let count = count {
                     Text(verbatim: "(\(count.formatted(.number)))")
                         .appFont(AppTextRole.subheadline)
-                        .foregroundColor(.secondary)
-                        .padding(.leading, 2)
+                        .foregroundStyle(theme.text(.secondary))
+                        .padding(.leading, Space.hairline)
                 }
                 
                 Spacer()
             }
-            .padding(.vertical, 12)
-            .padding(.horizontal, 16)
-            .background(Color.elevatedBackground(appState.themeManager, elevation: .low, currentScheme: colorScheme))
+            .padding(.vertical, Space.md)
+            .padding(.horizontal, Space.screenMargin)
+            .background(theme.surface(.card))
             
             if showDivider {
-                Rectangle()
-                    .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
-                    .frame(height: 0.5)
+                CatbirdHairline(extent: .fullWidth)
             }
             
             content()
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .padding(.horizontal, Space.screenMargin)
+                .padding(.vertical, Space.sm)
         }
-        .background(Color.elevatedBackground(appState.themeManager, elevation: .low, currentScheme: colorScheme))
-    .catbirdClip(.md)
-        .shadow(color: Color.black.opacity(0.05), radius: 5, y: 2)
-        .padding(.horizontal)
-        .padding(.vertical, 6)
+        .background(theme.surface(.card))
+        .catbirdClip(.md)
+        .catbirdElevation(.raised)
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.vertical, Space.sm)
     }
 }
 

@@ -88,7 +88,7 @@ struct ProfileRowView: View {
                 )
 
                 // Profile info
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Space.hairline) {
                     nameLine
                     handleLine
                     descriptionText
@@ -100,10 +100,10 @@ struct ProfileRowView: View {
                 // Follow button if logged in and not self
                 if appState.isAuthenticated && !isSelf {
                     followButton()
-                        .padding(.top, 2)
+                        .padding(.top, Space.hairline)
                 }
             }
-            .foregroundColor(.primary)
+            .foregroundStyle(.primary)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -132,8 +132,7 @@ struct ProfileRowView: View {
     HStack(alignment: .nameBaseline, spacing: Space.xs) {
       HStack(spacing: Space.xs) {
         Text(primaryName)
-          .appFont(AppTextRole.headline)
-          .fontWeight(.semibold)
+          .appFont(AppTextRole.headline.weight(.semibold))
           .lineLimit(1)
           .nameBaselineAnchor()
 
@@ -150,7 +149,7 @@ struct ProfileRowView: View {
             if let pronouns = profile.pronouns, !pronouns.isEmpty {
                 Text(pronouns)
                     .appFont(AppTextRole.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .textScale(.secondary)
                     .lineLimit(1)
           .nameBaselineAnchor()
@@ -160,10 +159,10 @@ struct ProfileRowView: View {
 
     @ViewBuilder
     private var handleLine: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Space.sm) {
             Text(verbatim: "@\(profile.handle)")
                 .appFont(AppTextRole.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
 
             if showsFollowsBadge {
@@ -177,10 +176,9 @@ struct ProfileRowView: View {
         if let descriptionString {
             Text(descriptionString)
                 .multilineTextAlignment(.leading)
-                .appFont(AppTextRole.subheadline)
-                .fontWeight(.regular)
-                .foregroundColor(.secondary)
-                .padding(.top, 4)
+                .appFont(AppTextRole.subheadline.weight(.regular))
+                .foregroundStyle(.secondary)
+                .padding(.top, Space.xs)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
         }

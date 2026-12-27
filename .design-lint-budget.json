@@ -839,101 +839,6 @@
       "raw_font" : 1,
       "raw_spacing" : 24
     },
-    "Catbird/Features/Search/Views/Components/EnhancedResultsSection.swift" : {
-      "deprecated_foreground_color" : 2,
-      "off_grid_spacing" : 1,
-      "raw_color" : 2,
-      "raw_spacing" : 5
-    },
-    "Catbird/Features/Search/Views/Components/LoadingViews.swift" : {
-      "raw_color" : 10,
-      "raw_corner_radius" : 4,
-      "raw_spacing" : 4,
-      "swiftlint.no_raw_corner_radius" : 4
-    },
-    "Catbird/Features/Search/Views/Components/ProfileImageView.swift" : {
-      "raw_color" : 2
-    },
-    "Catbird/Features/Search/Views/Components/ProfileRowView.swift" : {
-      "deprecated_foreground_color" : 4,
-      "off_grid_spacing" : 1,
-      "raw_spacing" : 3
-    },
-    "Catbird/Features/Search/Views/Components/SearchFilterBar.swift" : {
-      "raw_spacing" : 3
-    },
-    "Catbird/Features/Search/Views/Components/SearchLoadingSkeletonView.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_color" : 5,
-      "raw_corner_radius" : 4,
-      "raw_spacing" : 9,
-      "swiftlint.no_raw_corner_radius" : 4
-    },
-    "Catbird/Features/Search/Views/Components/SearchSuggestionRows.swift" : {
-      "off_grid_spacing" : 3,
-      "raw_spacing" : 4
-    },
-    "Catbird/Features/Search/Views/Components/TrendingTopicArtwork.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_corner_radius" : 2,
-      "raw_spacing" : 4,
-      "swiftlint.no_raw_corner_radius" : 2
-    },
-    "Catbird/Features/Search/Views/HashtagView.swift" : {
-      "raw_spacing" : 4
-    },
-    "Catbird/Features/Search/Views/MainViews/DiscoveryView.swift" : {
-      "raw_spacing" : 1
-    },
-    "Catbird/Features/Search/Views/MainViews/TypeaheadView.swift" : {
-      "raw_animation" : 1
-    },
-    "Catbird/Features/Search/Views/RefinedSearchView.swift" : {
-      "off_grid_spacing" : 4,
-      "raw_animation" : 1,
-      "raw_spacing" : 8,
-      "raw_transition" : 1
-    },
-    "Catbird/Features/Search/Views/RowViews/SearchResultsSection.swift" : {
-      "deprecated_foreground_color" : 6,
-      "off_grid_spacing" : 1,
-      "raw_color" : 1,
-      "raw_spacing" : 13
-    },
-    "Catbird/Features/Search/Views/Sections/ExploreInterestsCard.swift" : {
-      "deprecated_foreground_color" : 3
-    },
-    "Catbird/Features/Search/Views/Sections/RecentProfilesSection.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_spacing" : 4
-    },
-    "Catbird/Features/Search/Views/Sections/RecentSearchesSection.swift" : {
-      "raw_animation" : 2,
-      "raw_spacing" : 7
-    },
-    "Catbird/Features/Search/Views/Sections/SuggestedProfilesSection.swift" : {
-      "deprecated_foreground_color" : 3,
-      "raw_spacing" : 7
-    },
-    "Catbird/Features/Search/Views/Sections/SuggestedProfilesSheet.swift" : {
-      "deprecated_foreground_color" : 6,
-      "off_grid_spacing" : 4,
-      "raw_color" : 1,
-      "raw_font" : 2,
-      "raw_spacing" : 11,
-      "swiftlint.no_raw_system_font_size" : 2
-    },
-    "Catbird/Features/Search/Views/Sections/TrendingVideosSection.swift" : {
-      "raw_color" : 4,
-      "raw_spacing" : 3,
-      "swiftlint.no_raw_corner_radius" : 1
-    },
-    "Catbird/Features/Search/Views/StarterPackView.swift" : {
-      "deprecated_foreground_color" : 1,
-      "raw_color" : 1,
-      "raw_font" : 5,
-      "raw_spacing" : 2
-    },
     "Catbird/Features/Settings/Views/AboutSettingsView.swift" : {
       "off_grid_spacing" : 2,
       "raw_color" : 1,
@@ -1054,23 +959,23 @@
     }
   },
   "ruleTotals" : {
-    "deprecated_foreground_color" : 153,
-    "off_grid_spacing" : 99,
-    "raw_animation" : 39,
-    "raw_color" : 535,
-    "raw_corner_radius" : 76,
-    "raw_font" : 173,
-    "raw_spacing" : 806,
+    "deprecated_foreground_color" : 128,
+    "off_grid_spacing" : 82,
+    "raw_animation" : 35,
+    "raw_color" : 509,
+    "raw_corner_radius" : 66,
+    "raw_font" : 166,
+    "raw_spacing" : 714,
     "raw_symbol_effect" : 4,
-    "raw_transition" : 26,
+    "raw_transition" : 25,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 6,
-    "swiftlint.no_raw_corner_radius" : 61,
-    "swiftlint.no_raw_system_font_size" : 26,
+    "swiftlint.no_raw_corner_radius" : 50,
+    "swiftlint.no_raw_system_font_size" : 24,
     "swiftlint.no_raw_system_text_style_font" : 3,
     "swiftlint.no_raw_text_style_font" : 71,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 2080
+  "totalViolations" : 1885
 }
