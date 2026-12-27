@@ -92,18 +92,6 @@ struct PostParser {
   /// Building a data detector is expensive; matching on a shared one is thread-safe.
   private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-  /// Select a complete address detected by the same rules as the preview.
-  /// The displayed text can omit a scheme, or be a prefix of another link.
-  static func addressRange(_ address: String, in text: String) -> Range<String.Index>? {
-    guard let matches = linkDetector?.matches(in: text, range: NSRange(text.startIndex..., in: text)) else {
-      return nil
-    }
-    for match in matches where match.url?.absoluteString == address {
-      return Range(match.range, in: text)
-    }
-    return nil
-  }
-
   /// Pass `detectLanguage: false` when the caller doesn't read `detectedLanguage`; the
   /// composer detects the language itself, once per text pass. Other callers, such as
   /// CreatePostIntent, rely on the default.

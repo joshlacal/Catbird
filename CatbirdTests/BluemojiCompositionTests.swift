@@ -296,8 +296,8 @@ extension BluemojiCompositionTests {
       #expect(queued.previewText == DraftPost.previewText(for: onlySticker))
     }
 
-    @Test("Hiding a URL preserves the selected alias in a restored draft and its outbox copy")
-    func hideURLAfterRestoringBluemoji() async throws {
+    @Test("Hiding a URL preserves the selected alias in a restored draft and its outbox copy", arguments: [false, true])
+    func hideURLAfterRestoringBluemoji(adjacent: Bool) async throws {
       let (item, _) = try await catalogItems()
       let (model, session) = try await editor()
       defer {
@@ -307,8 +307,8 @@ extension BluemojiCompositionTests {
       }
       let url = "https://example.org/post"
       let prefix = "\n💬 :wave:  "
-      model.postText = prefix
-      model.cursorPosition = prefix.utf16.count
+      model.postText = adjacent ? prefix + url : prefix
+      model.cursorPosition = model.postText.utf16.count
       let target = try #require(model.bluemojiTarget())
       let inserted = model.selectBluemoji(item, sticker: false, target: target)
       #expect(inserted != nil)
@@ -325,7 +325,8 @@ extension BluemojiCompositionTests {
       let queued = ComposerOutboxItem(
         accountDID: model.appState.userDID, draft: model.saveDraftState(), recordKeys: ["test"])
       model.restoreDraftState(queued.draft, hydrateRemoteReferences: false)
-      #expect(model.postText == prefix + item.name)
+      let expected = prefix + item.name + (adjacent ? " " + url : "")
+      #expect(model.postText == expected)
       #expect(model.selectedEmbedURL == url)
       #expect(model.urlsKeptForEmbed.contains(url))
       #expect(model.bluemoji.placements.map(\.item) == [item])
