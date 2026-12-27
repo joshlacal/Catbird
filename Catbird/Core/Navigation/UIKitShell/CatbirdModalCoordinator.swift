@@ -62,7 +62,13 @@
 
     var cameraCapabilities: CameraCaptureCapabilities = .live
     var onExternalComposeIntent: (@MainActor (String?) -> Void)?
-    var onModalBlockedChange: (@MainActor (Bool) -> Void)?
+    var onModalBlockedChange: (@MainActor (Bool) -> Void)? {
+      didSet {
+        if self.onModalBlockedChange != nil {
+          self.notifyModalBlockedIfNeeded()
+        }
+      }
+    }
 
     weak var activeComposerController: UIViewController?
     weak var activeSettingsController: UIViewController?
@@ -116,7 +122,6 @@
       self.activeFABZoomSource = activeFABZoomSource
       self.onModalBlockedChange = onModalBlockedChange
       super.init()
-      self.lastReportedModalBlocked = self.isBlockedByOtherModal
       self.startObserving()
       self.reconcilePendingModals()
     }
@@ -146,10 +151,11 @@
     }
 
     func notifyModalBlockedIfNeeded() {
+      guard let handler = self.onModalBlockedChange else { return }
       let blocked = self.isBlockedByOtherModal
       guard self.lastReportedModalBlocked != blocked else { return }
       self.lastReportedModalBlocked = blocked
-      self.onModalBlockedChange?(blocked)
+      handler(blocked)
     }
 
     func reconcilePendingModals() {

@@ -23,7 +23,18 @@
     }
 
     var onPrimaryTabSelected: (@MainActor (Int) -> Void)?
-    var onModalBlockedChange: (@MainActor (Bool) -> Void)?
+    var onModalBlockedChange: (@MainActor (Bool) -> Void)? {
+      didSet {
+        if self.onModalBlockedChange != nil {
+          self.modalCoordinator.onModalBlockedChange = { [weak self] blocked in
+            guard let self, let callback = self.onModalBlockedChange else { return }
+            Task { @MainActor in callback(blocked) }
+          }
+        } else {
+          self.modalCoordinator.onModalBlockedChange = nil
+        }
+      }
+    }
 
     private var isInspectorMounted = false
     private var isInspectorVisible = false
@@ -223,10 +234,6 @@
 
   extension CatbirdRootShellViewController {
     fileprivate func wireTabBarCallbacks() {
-      self.modalCoordinator.onModalBlockedChange = { [weak self] blocked in
-        guard let self, let callback = self.onModalBlockedChange else { return }
-        Task { @MainActor in callback(blocked) }
-      }
       self.mainTabBarController.sideDrawerController = self.sideDrawerController
       self.mainTabBarController.onPrimaryTabSelected = { [weak self] index in
         guard let self else { return }
