@@ -58,7 +58,8 @@ struct CircleFailClosedEncryptionTests {
     let validItem = CircleOpenFixtures.encryptedItem(0)
     let validURI = try #require(validItem.post.postURI)
 
-    let transport = MockCircleTransport(feedItems: [forgedItem, validItem])
+    let unrelated = makeFeedItem(circle: CircleTestFixtures.family, rkey: "other", text: "Wrong Circle")
+    let transport = MockCircleTransport(feedItems: [unrelated, forgedItem, validItem])
     let modelWithoutOpener = CircleFeedModel(
       service: CircleService(transport: transport),
       space: encryptedCircle.uri,
@@ -67,6 +68,7 @@ struct CircleFailClosedEncryptionTests {
       openerProvider: { nil }
     )
     try await modelWithoutOpener.load()
+    #expect(modelWithoutOpener.items.compactMap { $0.post.postURI } == [forgedURI, validURI])
     guard case .unverifiable(let earlyURI)? = modelWithoutOpener.opened[forgedURI] else {
       Issue.record("Expected immediate .unverifiable without opener")
       return
@@ -84,6 +86,7 @@ struct CircleFailClosedEncryptionTests {
       openerProvider: { harness.opener }
     )
     try await modelWithOpener.load()
+    #expect(modelWithOpener.items.compactMap { $0.post.postURI } == [forgedURI, validURI])
     guard case .unverifiable? = modelWithOpener.opened[forgedURI] else {
       Issue.record("Expected .unverifiable with opener")
       return
