@@ -43,7 +43,7 @@ struct NotificationOptionsToolbarIcon: View {
           Circle()
             .fill(theme.accentChrome)
             .overlay {
-              Circle().strokeBorder(theme.surface(.primary), lineWidth: Space.hairline)
+              Circle().strokeBorder(theme.surface(.canvas), lineWidth: Space.hairline)
             }
             .frame(width: Space.sm, height: Space.sm)
             .offset(x: Space.hairline, y: -Space.hairline)
