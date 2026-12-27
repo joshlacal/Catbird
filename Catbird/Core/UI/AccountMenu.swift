@@ -289,38 +289,98 @@ private struct AccountMenuAvatarLabel: View {
     .clipShape(Circle())
     .id("\(appState.userDID)-\(avatarURL?.absoluteString ?? "noavatar")")
     .overlay {
-      if badgeText != nil {
-        Circle()
-          .strokeBorder(catbirdTheme.accentChrome, lineWidth: Space.hairline)
-      }
-    }
-    .overlay(alignment: .bottomTrailing) {
       if let badgeText {
-        AccountMenuFilterCountBadge(text: badgeText)
-          .offset(x: Space.xs, y: Space.xs)
+        AccountMenuFilterDecoration(text: badgeText)
       }
     }
-    .padding(Space.xs)
+  }
+}
+
+/// The ring and count over the avatar while Quick Filters are on. Toolbar glass recolors shapes
+/// and text, which washes the count out, so they are drawn into one picture that it leaves alone.
+/// It overhangs the avatar without taking layout space, so the toolbar button stays round.
+private struct AccountMenuFilterDecoration: View {
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.fontManager) private var fontManager
+  @Environment(\.displayScale) private var displayScale
+  @Environment(\.legibilityWeight) private var legibilityWeight
+
+  let text: String
+
+  /// Everything the picture depends on. The colors stand for the theme and the accent.
+  private struct Look: Hashable {
+    let text: String
+    let ring: Color
+    let fill: Color
+    let edge: Color
+    let scale: CGFloat
+    let fontGeneration: Int
+    let isBold: Bool
+  }
+
+  /// Drawn once for each look, so a redraw of the toolbar doesn't run the renderer again.
+  @MainActor private static var pictures: [Look: CGImage] = [:]
+
+  var body: some View {
+    if let picture {
+      Image(decorative: picture, scale: displayScale)
+        .renderingMode(.original)
+        .allowsHitTesting(false)
+    }
+  }
+
+  private var picture: CGImage? {
+    let look = Look(
+      text: text,
+      ring: catbirdTheme.accentChrome,
+      fill: catbirdTheme.accentText,
+      edge: catbirdTheme.surface(.canvas),
+      scale: displayScale,
+      fontGeneration: fontManager.generation,
+      isBold: legibilityWeight == .bold
+    )
+    if let drawn = Self.pictures[look] { return drawn }
+    let drawn = draw(look)
+    Self.pictures[look] = drawn
+    return drawn
+  }
+
+  private func draw(_ look: Look) -> CGImage? {
+    // The renderer starts from a default environment. The colors are fixed values that are
+    // already resolved for this theme and contrast; only the font settings need passing in.
+    let artwork = ZStack(alignment: .bottomTrailing) {
+      Circle()
+        .strokeBorder(look.ring, lineWidth: Space.hairline)
+        .frame(width: AvatarSize.sm, height: AvatarSize.sm)
+        .padding(Space.xs)
+      AccountMenuFilterCountBadge(text: look.text, ink: look.edge, fill: look.fill, edge: look.edge)
+    }
+    .environment(\.fontManager, fontManager)
+    .environment(\.legibilityWeight, legibilityWeight)
+    let renderer = ImageRenderer(content: artwork)
+    renderer.scale = look.scale
+    return renderer.cgImage
   }
 }
 
 private struct AccountMenuFilterCountBadge: View {
-  @Environment(\.catbirdTheme) private var catbirdTheme
-
   let text: String
+  /// The canvas color on `accentText`, a pair that keeps at least 4.5 to 1 in every theme and accent.
+  let ink: Color
+  let fill: Color
+  let edge: Color
 
   var body: some View {
+    // A fixed size: a larger one would hide the avatar. VoiceOver speaks the count.
     Text(verbatim: text)
-      .appFont(AppTextRole.caption2.weight(.semibold), monospacedDigits: true)
-      .foregroundStyle(catbirdTheme.onAccent)
+      .appFont(fixedSize: 11, weight: .semibold)
+      .monospacedDigit()
+      .foregroundStyle(ink)
       .lineLimit(1)
-      .minimumScaleFactor(0.75)
-      .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
       .padding(.horizontal, Space.xs)
       .frame(minWidth: Space.lg, minHeight: Space.lg)
-      .background(Radius.capsule.fill(catbirdTheme.accentChrome))
+      .background(Radius.capsule.fill(fill))
       .padding(Space.hairline)
-      .background(Radius.capsule.fill(catbirdTheme.surface(.canvas)))
-      .accessibilityHidden(true)
+      .background(Radius.capsule.fill(edge))
   }
 }
