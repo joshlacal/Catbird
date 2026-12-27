@@ -61,7 +61,9 @@
       let trend = Self.makeClusterTrend()
       let expectedURI = try #require(trend.resolvedFeedURI)
 
-      fixture.searchVC.handleClusterTrendSelection(trend)
+      let sheet = fixture.searchVC.makeAllTrendingTopicsView()
+      let select = try #require(sheet.onSelectClusterTrend)
+      select(trend)
 
       let placeholder = fixture.appState.feedGeneratorInfoCache.placeholder(for: expectedURI.uriString())
       #expect(placeholder?.displayName == trend.resolvedDisplayName)
@@ -76,7 +78,9 @@
       let fallbackTrend = Self.makeClusterTrend(feedUri: "not a valid uri")
       #expect(fallbackTrend.resolvedFeedURI == nil)
 
-      searchVC.handleClusterTrendSelection(fallbackTrend)
+      let sheet = searchVC.makeAllTrendingTopicsView()
+      let select = try #require(sheet.onSelectClusterTrend)
+      select(fallbackTrend)
 
       #expect(searchVC.searchController.searchBar.text == fallbackTrend.resolvedDisplayName)
       #expect(searchVC.bridgeState.searchText == fallbackTrend.resolvedDisplayName)
