@@ -17,6 +17,7 @@ on:
       - "scripts/check_swiftlint_baseline.py"
       - "scripts/filter_swift_format_diff.py"
       - ".github/workflows/swift-lint-format.yml"
+      - "scripts/ci/install_swiftlint.sh"
       - "scripts/ci/resolve_pr_base.sh"
   push:
     branches: [main, staging]
@@ -28,6 +29,7 @@ on:
       - "scripts/check_swiftlint_baseline.py"
       - "scripts/filter_swift_format_diff.py"
       - ".github/workflows/swift-lint-format.yml"
+      - "scripts/ci/install_swiftlint.sh"
       - "scripts/ci/resolve_pr_base.sh"
   workflow_dispatch:
 
@@ -67,12 +69,11 @@ jobs:
           fi
           echo "PR_BASE_SHA=${pr_base}" >> "$GITHUB_ENV"
 
-      - name: Ensure SwiftLint is installed
+      - name: Install checksum-pinned SwiftLint
         run: |
-          if ! command -v swiftlint >/dev/null 2>&1; then
-            brew install swiftlint
-          fi
-          swiftlint version
+          set -euo pipefail
+          swiftlint_dir="$(scripts/ci/install_swiftlint.sh --print-dir)"
+          echo "$swiftlint_dir" >> "$GITHUB_PATH"
 
       - name: Check Swift formatting
         env:
