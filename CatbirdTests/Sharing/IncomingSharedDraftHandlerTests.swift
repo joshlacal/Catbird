@@ -298,6 +298,35 @@ struct IncomingSharedDraftHandlerTests {
 }
 
 extension IncomingSharedDraftHandlerTests {
+  @Test func samePayloadRetriesAfterAnExternalReplacementDuringImport() async throws {
+    let suiteName = "test.incoming.retry-after-replacement.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let key = IncomingSharedDraftHandler.payloadKey
+    let original = try JSONEncoder().encode(SharedIncomingPayload(accountDID: accountA, text: "First share"))
+    let replacement = try JSONEncoder().encode(SharedIncomingPayload(accountDID: accountA, text: "Second share"))
+    let (context, coordinator, sceneID) = await makeScene(accountDID: accountA)
+    defaults.set(original, forKey: key)
+    let first = IncomingSharedDraftHandler.importIfAvailable(
+      defaults: defaults, accountDID: accountA, coordinator: coordinator,
+      preferredSceneID: sceneID, now: 10, sharedDraftsDirectory: nil
+    )
+    // The extension overwrites the slot before the app receives another activation.
+    defaults.set(replacement, forKey: key)
+    await first?.value
+    #expect(first != nil)
+    #expect(context.postComposerRequest == nil)
+    #expect(defaults.data(forKey: key) == replacement)
+
+    defaults.set(original, forKey: key)
+    await IncomingSharedDraftHandler.importIfAvailable(
+      defaults: defaults, accountDID: accountA, coordinator: coordinator,
+      preferredSceneID: sceneID, now: 11, sharedDraftsDirectory: nil
+    )?.value
+    #expect(context.composerEditingSession.snapshot()?.draft.postText == "First share")
+    #expect(defaults.data(forKey: key) == nil)
+  }
+
   fileprivate func makeDraft(text: String) -> PostComposerDraft {
     PostComposerDraft(
       postText: text,
