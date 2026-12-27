@@ -124,9 +124,6 @@
     private func makeTopBannerView() -> HomeTopBannerView {
       HomeTopBannerView(
         bannerState: self.bannerState,
-        onReviewQueue: { [weak self] in
-          self?.shellEnvironment.composeOverlayActions.showDrafts()
-        },
         onRetryCommit: { [weak self] in
           guard let self else { return }
           self.appState.onboardingManager.retryPendingCommit(
@@ -155,7 +152,6 @@
       self.bannerState.pendingRetry = pendingRetry?.isEmpty == false ? pendingRetry : nil
       self.bannerState.isRetryingCommit = self.appState.onboardingManager.isRetryingPendingCommit
       self.bannerState.showResumableLensPill = self.appState.onboardingManager.showResumableLensPill
-      self.bannerState.hasOutboxItems = ComposerOutbox.shared.hasPendingItems(for: self.appState.userDID)
 
       let hasVisibleBanner = self.bannerState.hasAnyBanner
       self.topBannerContainer.isHidden = !hasVisibleBanner
@@ -179,23 +175,21 @@
     }
 
     private func updateTopBannerEdgeInteraction(isVisible: Bool) {
-      #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-          if isVisible, !self.didInstallTopEdgeInteraction, let scrollView = self.feedController?.collectionView {
-            let interaction = UIScrollEdgeElementContainerInteraction()
-            interaction.scrollView = scrollView
-            interaction.edge = .top
-            self.topBannerContainer.addInteraction(interaction)
-            self.didInstallTopEdgeInteraction = true
-          } else if !isVisible, self.didInstallTopEdgeInteraction {
-            for interaction in self.topBannerContainer.interactions
-            where interaction is UIScrollEdgeElementContainerInteraction {
-              self.topBannerContainer.removeInteraction(interaction)
-            }
-            self.didInstallTopEdgeInteraction = false
+      if #available(iOS 26.0, *) {
+        if isVisible, !self.didInstallTopEdgeInteraction, let scrollView = self.feedController?.collectionView {
+          let interaction = UIScrollEdgeElementContainerInteraction()
+          interaction.scrollView = scrollView
+          interaction.edge = .top
+          self.topBannerContainer.addInteraction(interaction)
+          self.didInstallTopEdgeInteraction = true
+        } else if !isVisible, self.didInstallTopEdgeInteraction {
+          for interaction in self.topBannerContainer.interactions
+          where interaction is UIScrollEdgeElementContainerInteraction {
+            self.topBannerContainer.removeInteraction(interaction)
           }
+          self.didInstallTopEdgeInteraction = false
         }
-      #endif
+      }
     }
 
     // MARK: - FAB Host

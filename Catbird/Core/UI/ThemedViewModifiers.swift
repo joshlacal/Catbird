@@ -58,25 +58,6 @@ extension View {
         }
     }
     
-    // MARK: - Tertiary Background
-    
-    /// Apply tertiary background color based on theme
-    func themedTertiaryBackground(_ themeManager: ThemeManager, appSettings: AppSettings) -> some View {
-        self.background {
-            ThemedContrastAwareBackground(
-                themeManager: themeManager,
-                appSettings: appSettings
-            ) { colorScheme, increaseContrast in
-                CatbirdThemeColors.resolve(
-                    themeManager: themeManager,
-                    colorScheme: colorScheme,
-                    contrast: increaseContrast ? .increased : .standard
-                ).surface(.elevated)
-            }
-            .ignoresSafeArea(.all)
-        }
-    }
-    
     // MARK: - Elevated Background
     
     /// Apply elevated background color based on theme (for cards and modals)
@@ -115,27 +96,6 @@ extension View {
     }
 }
 
-// MARK: - Separator Modifiers
-
-extension View {
-    /// Add a themed separator
-    func themedDivider(_ themeManager: ThemeManager, appSettings: AppSettings) -> some View {
-        Divider()
-            .background {
-                ThemedContrastAwareBackground(
-                    themeManager: themeManager,
-                    appSettings: appSettings
-                ) { colorScheme, increaseContrast in
-                    CatbirdThemeColors.resolve(
-                        themeManager: themeManager,
-                        colorScheme: colorScheme,
-                        contrast: increaseContrast ? .increased : .standard
-                    ).border(.subtle)
-                }
-            }
-    }
-}
-
 // MARK: - List Row Modifiers
 
 extension View {
@@ -157,36 +117,9 @@ extension View {
     }
 }
 
-// MARK: - Sheet Modifiers
-
-extension View {
-    /// Apply themed sheet background
-    func themedSheetBackground(_ themeManager: ThemeManager, appSettings: AppSettings) -> some View {
-        self
-            .background {
-                ThemedContrastAwareBackground(
-                    themeManager: themeManager,
-                    appSettings: appSettings
-                ) { colorScheme, increaseContrast in
-                    CatbirdThemeColors.resolve(
-                        themeManager: themeManager,
-                        colorScheme: colorScheme,
-                        contrast: increaseContrast ? .increased : .standard
-                    ).surface(.elevated)
-                }
-                .ignoresSafeArea(.all)
-            }
-    }
-}
-
 // MARK: - Accessibility Support
 
 extension View {
-    /// Apply adaptive contrast for accessibility
-    func adaptiveContrast(_ themeManager: ThemeManager) -> some View {
-        self.modifier(AdaptiveContrastModifier(themeManager: themeManager))
-    }
-    
     /// Apply contrast-aware background with app state
     func contrastAwareBackground(appState: AppState?, defaultColor: Color = .clear) -> some View {
         self.modifier(ContrastAwareBackgroundModifier(appState: appState, defaultColor: defaultColor))
@@ -202,76 +135,7 @@ struct ContrastAwareBackgroundModifier: ViewModifier {
     }
 }
 
-struct AdaptiveContrastModifier: ViewModifier {
-    let themeManager: ThemeManager
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityDifferentiateWithoutColor) var differentiateWithoutColor
-    @Environment(\.accessibilityReduceTransparency) var reduceTransparency
-    
-    func body(content: Content) -> some View {
-        let theme = CatbirdThemeColors.resolve(themeManager: themeManager, colorScheme: colorScheme)
-        content
-            .if(theme.isTrueBlack && differentiateWithoutColor) { view in
-                view.overlay(
-                    Radius.sm.shape
-                        .strokeBorder(theme.border(.prominent), lineWidth: 1)
-                )
-            }
-            .if(reduceTransparency) { view in
-                view.background {
-                    theme.surface(.canvas)
-                }
-            }
-    }
-}
-
-// MARK: - Navigation Bar Modifiers
-
-extension View {
-    /// Apply themed navigation bar appearance
-    func themedNavigationBar(_ themeManager: ThemeManager) -> some View {
-        self.modifier(ThemedNavigationBarModifier(themeManager: themeManager))
-    }
-}
-
-struct ThemedNavigationBarModifier: ViewModifier {
-    let themeManager: ThemeManager
-    @Environment(\.colorScheme) private var colorScheme
-    
-    func body(content: Content) -> some View {
-        content
-            .onAppear {
-                applyNavigationBarTheme()
-            }
-            .onChange(of: colorScheme) {
-                applyNavigationBarTheme()
-            }
-            .onChange(of: themeManager.darkThemeMode) {
-                applyNavigationBarTheme()
-            }
-            .onChange(of: themeManager.colorSchemeOverride) {
-                applyNavigationBarTheme()
-            }
-    }
-    
-    private func applyNavigationBarTheme() {
-        // Navigation bar typography and accent tint are owned by ThemeManager.applyTheme().
-    }
-}
-
-// MARK: - Helper Extensions
-
 // MARK: - Helper Views for Theme Access
-
-struct ThemedBackground: View {
-    let themeManager: ThemeManager
-    let colorProvider: (ColorScheme) -> Color
-    @Environment(\.colorScheme) private var colorScheme
-    
-    var body: some View {
-        colorProvider(colorScheme)
-    }
-}
 
 struct ThemedContrastAwareBackground: View {
     let themeManager: ThemeManager
@@ -314,35 +178,6 @@ struct ThemedElevatedBackground: View {
     }
 }
 
-struct ThemedGlassBackground: View {
-    let themeManager: ThemeManager
-    let intensity: GlassIntensity
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
-
-    private var glassStyle: CatbirdGlassStyle {
-        switch intensity {
-        case .subtle: return .clear
-        case .medium, .strong: return .regular
-        }
-    }
-
-    var body: some View {
-        let effectiveContrast = accessibilityPolicy.effectiveColorSchemeContrast(
-            systemContrast: colorSchemeContrast
-        )
-        let resolvedTheme = CatbirdThemeColors.resolve(
-            themeManager: themeManager,
-            colorScheme: colorScheme,
-            contrast: effectiveContrast
-        )
-        Color.clear
-            .catbirdGlass(glassStyle, in: Rectangle())
-            .environment(\.catbirdTheme, resolvedTheme)
-    }
-}
-
 struct ThemedTextModifier: ViewModifier {
     let themeManager: ThemeManager
     let style: TextStyle
@@ -375,99 +210,17 @@ struct ThemedTextModifier: ViewModifier {
     }
 }
 
-struct ThemedAccessibleTextView<Content: View>: View {
-    let content: Content
-    let themeManager: ThemeManager
-    let style: TextStyle
-    let appSettings: AppSettings?
-    
-    init(content: Content, themeManager: ThemeManager, style: TextStyle = .primary, appSettings: AppSettings? = nil) {
-        self.content = content
-        self.themeManager = themeManager
-        self.style = style
-        self.appSettings = appSettings
-    }
-    
-    var body: some View {
-        content.modifier(ThemedTextModifier(themeManager: themeManager, style: style, appSettings: appSettings))
-    }
-}
-
-// Keep the old view for backwards compatibility
-struct ThemedTextView<Content: View>: View {
-    let content: Content
-    let themeManager: ThemeManager
-    let style: TextStyle
-    @Environment(\.colorScheme) private var colorScheme
-    
-    var body: some View {
-        content
-            .foregroundColor(Color.dynamicText(themeManager, style: style, currentScheme: colorScheme))
-    }
-}
-
-struct ThemedBorderView: View {
-    let themeManager: ThemeManager
-    let isProminent: Bool
-    let appSettings: AppSettings?
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var accessibilityContrast
-    
-    init(themeManager: ThemeManager, isProminent: Bool, appSettings: AppSettings? = nil) {
-        self.themeManager = themeManager
-        self.isProminent = isProminent
-        self.appSettings = appSettings
-    }
-    
-    var body: some View {
-        let increaseContrast = accessibilityContrast == .increased || (appSettings?.effectiveIncreaseContrast ?? false)
-        let theme = CatbirdThemeColors.resolve(
-            themeManager: themeManager,
-            colorScheme: colorScheme,
-            contrast: increaseContrast ? .increased : .standard
-        )
-        Radius.md.shape
-            .strokeBorder(
-                theme.border(isProminent ? .prominent : .subtle),
-                lineWidth: increaseContrast ? 2 : 1
-            )
-    }
-}
-
-struct ThemedShadowView: View {
-    let themeManager: ThemeManager
-    @Environment(\.colorScheme) private var colorScheme
-    
-    var body: some View {
-        Color.clear
-            .shadow(
-                color: Color.dynamicShadow(themeManager, currentScheme: colorScheme),
-                radius: 6,
-                x: 0,
-                y: 2
-            )
-    }
-}
-
 #Preview("Themed Background") {
   let fontManager = FontManager()
   let themeManager = ThemeManager(fontManager: fontManager)
-  VStack(spacing: 20) {
-    ThemedBackground(
-      themeManager: themeManager,
-      colorProvider: { scheme in
-        CatbirdThemeColors.resolve(themeManager: themeManager, colorScheme: scheme).accentChrome
-      }
-    )
-    .frame(height: 100)
-    .overlay(Text(verbatim: "Themed Background"))
+  VStack(spacing: Space.xl) {
+    ThemedElevatedBackground(themeManager: themeManager, elevation: .low)
+      .frame(height: 100)
+      .overlay(Text(verbatim: "Low Elevation"))
 
-    ThemedGlassBackground(
-      themeManager: themeManager,
-      intensity: .medium
-    )
-    .frame(height: 100)
-    .overlay(Text(verbatim: "Glass Background"))
+    ThemedElevatedBackground(themeManager: themeManager, elevation: .high)
+      .frame(height: 100)
+      .overlay(Text(verbatim: "High Elevation"))
   }
   .padding()
 }

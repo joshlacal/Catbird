@@ -5,68 +5,13 @@ import Testing
 
 @testable import Catbird
 
+@MainActor var retainedSharedDraftTestStates: [AppState] = []
+
 @Suite("IncomingSharedDraftHandler account isolation", .serialized)
 @MainActor
 struct IncomingSharedDraftHandlerTests {
   private let accountA = "did:plc:shared-draft-a"
   private let accountB = "did:plc:shared-draft-b"
-
-  private func makeDraft(text: String) -> PostComposerDraft {
-    PostComposerDraft(
-      postText: text,
-      mediaItems: [],
-      videoItem: nil,
-      selectedGif: nil,
-      selectedLanguages: [],
-      selectedLabels: [],
-      outlineTags: [],
-      threadEntries: [],
-      isThreadMode: false,
-      currentThreadIndex: 0,
-      parentPostURI: nil,
-      quotedPostURI: nil
-    )
-  }
-
-  private func makeScene(
-    accountDID: String
-  ) async -> (SceneNavigationContext, SceneRouteCoordinator, UUID) {
-    let client = await ATProtoClient(
-      baseURL: URL(string: "https://incoming-shared-draft-test.invalid")!
-    )
-    let appState = AppState(userDID: accountDID, client: client)
-    let sceneID = UUID()
-    let context = SceneNavigationContext(appState: appState, sceneID: sceneID)
-    let coordinator = SceneRouteCoordinator()
-    coordinator.register(context)
-    coordinator.setActive(sceneID: sceneID, isActive: true)
-    return (context, coordinator, sceneID)
-  }
-
-  private func makeTempSharedDraftsDir() throws -> URL {
-    let dir = FileManager.default.temporaryDirectory
-      .appendingPathComponent("SharedDraftsTest-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    return dir
-  }
-
-  private func makeIncomingMediaFile(
-    accountDID: String,
-    name: String,
-    contents: Data,
-    sharedDraftsDir: URL
-  ) throws -> URL {
-    let accountDir = try #require(
-      IncomingSharedDraftHandler.incomingMediaDirectory(
-        for: accountDID,
-        sharedDraftsDirectory: sharedDraftsDir
-      )
-    )
-    try FileManager.default.createDirectory(at: accountDir, withIntermediateDirectories: true)
-    let fileURL = accountDir.appendingPathComponent(name)
-    try contents.write(to: fileURL, options: .atomic)
-    return fileURL
-  }
 
   @Test func matchingAccountImportsStashedComposeDraftAndClearsSlot() async throws {
     let suiteName = "test.incoming.compose.\(UUID().uuidString)"
@@ -83,13 +28,13 @@ struct IncomingSharedDraftHandlerTests {
     )
 
     let (context, coordinator, sceneID) = await makeScene(accountDID: accountA)
-    IncomingSharedDraftHandler.importIfAvailable(
+    await IncomingSharedDraftHandler.importIfAvailable(
       defaults: defaults,
       accountDID: accountA,
       coordinator: coordinator,
       preferredSceneID: sceneID,
       sharedDraftsDirectory: sharedDraftsDir
-    )
+    )?.value
 
     #expect(context.postComposerRequest != nil)
     #expect(context.composerEditingSession.snapshot()?.draft.postText == "Stashed for A")
@@ -122,13 +67,13 @@ struct IncomingSharedDraftHandlerTests {
     defaults.set(try JSONEncoder().encode(payload), forKey: IncomingSharedDraftHandler.payloadKey)
 
     let (context, coordinator, sceneID) = await makeScene(accountDID: accountA)
-    IncomingSharedDraftHandler.importIfAvailable(
+    await IncomingSharedDraftHandler.importIfAvailable(
       defaults: defaults,
       accountDID: accountA,
       coordinator: coordinator,
       preferredSceneID: sceneID,
       sharedDraftsDirectory: sharedDraftsDir
-    )
+    )?.value
 
     #expect(context.postComposerRequest != nil)
     let importedDraft = try #require(context.composerEditingSession.snapshot()?.draft)
@@ -169,13 +114,13 @@ struct IncomingSharedDraftHandlerTests {
 
     // Account B activates: must NOT open Account A's draft or delete it.
     let (contextB, coordinatorB, sceneIDB) = await makeScene(accountDID: accountB)
-    IncomingSharedDraftHandler.importIfAvailable(
+    await IncomingSharedDraftHandler.importIfAvailable(
       defaults: defaults,
       accountDID: accountB,
       coordinator: coordinatorB,
       preferredSceneID: sceneIDB,
       sharedDraftsDirectory: sharedDraftsDir
-    )
+    )?.value
 
     #expect(contextB.postComposerRequest == nil)
     #expect(defaults.data(forKey: IncomingSharedDraftHandler.payloadKey) != nil)
@@ -183,13 +128,13 @@ struct IncomingSharedDraftHandlerTests {
 
     // Switching back to Account A while still signed in opens the preserved draft.
     let (contextA, coordinatorA, sceneIDA) = await makeScene(accountDID: accountA)
-    IncomingSharedDraftHandler.importIfAvailable(
+    await IncomingSharedDraftHandler.importIfAvailable(
       defaults: defaults,
       accountDID: accountA,
       coordinator: coordinatorA,
       preferredSceneID: sceneIDA,
       sharedDraftsDirectory: sharedDraftsDir
-    )
+    )?.value
 
     #expect(contextA.postComposerRequest != nil)
     #expect(contextA.composerEditingSession.snapshot()?.draft.postText == "Account A draft")
@@ -227,13 +172,13 @@ struct IncomingSharedDraftHandlerTests {
     defaults.set(try JSONEncoder().encode(payload), forKey: IncomingSharedDraftHandler.payloadKey)
 
     let (contextB, coordinatorB, sceneIDB) = await makeScene(accountDID: accountB)
-    IncomingSharedDraftHandler.importIfAvailable(
+    await IncomingSharedDraftHandler.importIfAvailable(
       defaults: defaults,
       accountDID: accountB,
       coordinator: coordinatorB,
       preferredSceneID: sceneIDB,
       sharedDraftsDirectory: sharedDraftsDir
-    )
+    )?.value
 
     #expect(contextB.postComposerRequest == nil)
     #expect(defaults.data(forKey: IncomingSharedDraftHandler.payloadKey) == nil)
@@ -264,13 +209,13 @@ struct IncomingSharedDraftHandlerTests {
       videoURLs: []
     )
     defaults.set(try JSONEncoder().encode(legacyShare), forKey: IncomingSharedDraftHandler.payloadKey)
-    IncomingSharedDraftHandler.importIfAvailable(
+    await IncomingSharedDraftHandler.importIfAvailable(
       defaults: defaults,
       accountDID: accountA,
       coordinator: coordinatorA,
       preferredSceneID: sceneIDA,
       sharedDraftsDirectory: sharedDraftsDir
-    )
+    )?.value
 
     #expect(contextA.postComposerRequest == nil)
     #expect(defaults.data(forKey: IncomingSharedDraftHandler.payloadKey) == nil)
@@ -282,19 +227,19 @@ struct IncomingSharedDraftHandlerTests {
       try JSONEncoder().encode(makeDraft(text: "Legacy intent draft")),
       forKey: IncomingSharedDraftHandler.payloadKey
     )
-    IncomingSharedDraftHandler.importIfAvailable(
+    await IncomingSharedDraftHandler.importIfAvailable(
       defaults: defaults,
       accountDID: accountA,
       coordinator: coordinatorA,
       preferredSceneID: sceneIDA,
       sharedDraftsDirectory: sharedDraftsDir
-    )
+    )?.value
 
     #expect(contextA.postComposerRequest == nil)
     #expect(defaults.data(forKey: IncomingSharedDraftHandler.payloadKey) == nil)
   }
 
-  @Test func clearStagedDraftsRemovesDepartingAccountDataAndPreservesManagedPhotosAndOtherAccounts() throws {
+  @Test func clearStagedDraftsRemovesDepartingAccountDataAndPreservesManagedPhotosAndOtherAccounts() async throws {
     let suiteName = "test.incoming.clear.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suiteName))
     defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -312,42 +257,27 @@ struct IncomingSharedDraftHandlerTests {
 
     // Incoming media for Account A and Account B
     let incomingA = try makeIncomingMediaFile(
-      accountDID: accountA,
-      name: "a.jpg",
-      contents: Data([0x05]),
-      sharedDraftsDir: sharedDraftsDir
+      accountDID: accountA, name: "a.jpg", contents: Data([0x05]), sharedDraftsDir: sharedDraftsDir
     )
     let incomingB = try makeIncomingMediaFile(
-      accountDID: accountB,
-      name: "b.jpg",
-      contents: Data([0x06]),
-      sharedDraftsDir: sharedDraftsDir
+      accountDID: accountB, name: "b.jpg", contents: Data([0x06]), sharedDraftsDir: sharedDraftsDir
     )
 
     // Staged draft for Account A is cleared on Account A logout.
     let payloadA = SharedIncomingPayload(
-      accountDID: accountA,
-      text: "Account A outgoing",
-      urls: [],
-      imageURLs: [incomingA.absoluteString],
-      images: nil,
-      videoURLs: []
+      accountDID: accountA, text: "Account A outgoing", urls: [],
+      imageURLs: [incomingA.absoluteString], images: nil, videoURLs: []
     )
     defaults.set(try JSONEncoder().encode(payloadA), forKey: IncomingSharedDraftHandler.payloadKey)
 
-    IncomingSharedDraftHandler.clearStagedDrafts(
-      for: accountA,
-      defaults: defaults,
-      sharedDraftsDirectory: sharedDraftsDir
-    )
+    await IncomingSharedDraftHandler.clearStagedDrafts(
+      for: accountA, defaults: defaults, sharedDraftsDirectory: sharedDraftsDir
+    )?.value
 
     #expect(defaults.data(forKey: IncomingSharedDraftHandler.payloadKey) == nil)
     #expect(!FileManager.default.fileExists(atPath: incomingA.path))
     let accountADir = try #require(
-      IncomingSharedDraftHandler.incomingMediaDirectory(
-        for: accountA,
-        sharedDraftsDirectory: sharedDraftsDir
-      )
+      IncomingSharedDraftHandler.incomingMediaDirectory(for: accountA, sharedDraftsDirectory: sharedDraftsDir)
     )
     #expect(!FileManager.default.fileExists(atPath: accountADir.path))
     // Account B's incoming media and managed composer files remain intact.
@@ -357,22 +287,104 @@ struct IncomingSharedDraftHandlerTests {
 
     // Clearing Account A must NOT remove a staged payload belonging to Account B.
     let payloadB = SharedIncomingPayload(
-      accountDID: accountB,
-      text: "Account B stays",
-      urls: [],
-      imageURLs: [incomingB.absoluteString],
-      images: nil,
-      videoURLs: []
+      accountDID: accountB, text: "Account B stays", urls: [],
+      imageURLs: [incomingB.absoluteString], images: nil, videoURLs: []
     )
     defaults.set(try JSONEncoder().encode(payloadB), forKey: IncomingSharedDraftHandler.payloadKey)
-
-    IncomingSharedDraftHandler.clearStagedDrafts(
-      for: accountA,
-      defaults: defaults,
-      sharedDraftsDirectory: sharedDraftsDir
-    )
-
+    await IncomingSharedDraftHandler.clearStagedDrafts(
+      for: accountA, defaults: defaults, sharedDraftsDirectory: sharedDraftsDir
+    )?.value
     #expect(defaults.data(forKey: IncomingSharedDraftHandler.payloadKey) != nil)
     #expect(FileManager.default.fileExists(atPath: incomingB.path))
+  }
+}
+
+extension IncomingSharedDraftHandlerTests {
+  @Test func samePayloadRetriesAfterAnExternalReplacementDuringImport() async throws {
+    let suiteName = "test.incoming.retry-after-replacement.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let key = IncomingSharedDraftHandler.payloadKey
+    let original = try JSONEncoder().encode(SharedIncomingPayload(accountDID: accountA, text: "First share"))
+    let replacement = try JSONEncoder().encode(SharedIncomingPayload(accountDID: accountA, text: "Second share"))
+    let (context, coordinator, sceneID) = await makeScene(accountDID: accountA)
+    defaults.set(original, forKey: key)
+    let first = IncomingSharedDraftHandler.importIfAvailable(
+      defaults: defaults, accountDID: accountA, coordinator: coordinator,
+      preferredSceneID: sceneID, now: 10, sharedDraftsDirectory: nil
+    )
+    // The extension overwrites the slot before the app receives another activation.
+    defaults.set(replacement, forKey: key)
+    await first?.value
+    #expect(first != nil)
+    #expect(context.postComposerRequest == nil)
+    #expect(defaults.data(forKey: key) == replacement)
+
+    defaults.set(original, forKey: key)
+    await IncomingSharedDraftHandler.importIfAvailable(
+      defaults: defaults, accountDID: accountA, coordinator: coordinator,
+      preferredSceneID: sceneID, now: 11, sharedDraftsDirectory: nil
+    )?.value
+    #expect(context.composerEditingSession.snapshot()?.draft.postText == "First share")
+    #expect(defaults.data(forKey: key) == nil)
+  }
+
+  fileprivate func makeDraft(text: String) -> PostComposerDraft {
+    PostComposerDraft(
+      postText: text,
+      mediaItems: [],
+      videoItem: nil,
+      selectedGif: nil,
+      selectedLanguages: [],
+      selectedLabels: [],
+      outlineTags: [],
+      threadEntries: [],
+      isThreadMode: false,
+      currentThreadIndex: 0,
+      parentPostURI: nil,
+      quotedPostURI: nil
+    )
+  }
+
+  fileprivate func makeScene(
+    accountDID: String
+  ) async -> (SceneNavigationContext, SceneRouteCoordinator, UUID) {
+    let client = await ATProtoClient(
+      baseURL: URL(string: "https://incoming-shared-draft-test.invalid")!
+    )
+    let appState = AppState(userDID: accountDID, client: client)
+    // SceneNavigationContext holds AppState weakly; the app keeps it alive elsewhere.
+    retainedSharedDraftTestStates.append(appState)
+    let sceneID = UUID()
+    let context = SceneNavigationContext(appState: appState, sceneID: sceneID)
+    let coordinator = SceneRouteCoordinator()
+    coordinator.register(context)
+    coordinator.setActive(sceneID: sceneID, isActive: true)
+    return (context, coordinator, sceneID)
+  }
+
+  fileprivate func makeTempSharedDraftsDir() throws -> URL {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("SharedDraftsTest-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
+  fileprivate func makeIncomingMediaFile(
+    accountDID: String,
+    name: String,
+    contents: Data,
+    sharedDraftsDir: URL
+  ) throws -> URL {
+    let accountDir = try #require(
+      IncomingSharedDraftHandler.incomingMediaDirectory(
+        for: accountDID,
+        sharedDraftsDirectory: sharedDraftsDir
+      )
+    )
+    try FileManager.default.createDirectory(at: accountDir, withIntermediateDirectories: true)
+    let fileURL = accountDir.appendingPathComponent(name)
+    try contents.write(to: fileURL, options: .atomic)
+    return fileURL
   }
 }

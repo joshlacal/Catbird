@@ -11,6 +11,7 @@
       var subtitle: String?
       var thumbnail: UIImage?
       var dismissLabel: String
+      var isError: Bool = false
     }
 
     var onDismiss: (() -> Void)?
@@ -89,9 +90,11 @@
       ChatComposerTypography.install(on: self, using: fontManager) { $0.applyFonts() }
     }
 
-    func configure(_ content: Content) {
-      guard content != self.content else { return }
+    @discardableResult
+    func configure(_ content: Content) -> Bool {
+      guard content != self.content else { return false }
       self.content = content
+      let dangerColor = UIColor(CatbirdSRGBColor.semanticDangerColor)
       if let thumbnail = content.thumbnail {
         iconView.image = thumbnail
         iconView.contentMode = .scaleAspectFill
@@ -99,12 +102,16 @@
         iconView.image = UIImage(systemName: content.systemImage)
         iconView.contentMode = .scaleAspectFit
       }
+      iconView.tintColor = content.isError ? dangerColor : .tintColor
       titleLabel.text = content.title
+      titleLabel.textColor = content.isError ? dangerColor : .label
       subtitleLabel.text = content.subtitle
+      subtitleLabel.textColor = content.isError ? dangerColor : .secondaryLabel
       subtitleLabel.isHidden = content.subtitle?.isEmpty ?? true
       dismissButton.accessibilityLabel = content.dismissLabel
       isAccessibilityElement = false
       titleLabel.accessibilityLabel = content.title
+      return true
     }
 
     private func applyFonts() {

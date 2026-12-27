@@ -370,14 +370,6 @@ final class FeedModel: StateInvalidationSubscriber {
       MainActor.assumeIsolated { self?.handleModerationPolicyChange(originDID: originDID) }
     })
 
-    settingsObservers.append(
-      NotificationCenter.default.addObserver(
-        forName: .confirmedPostEdit, object: nil, queue: .main
-      ) { [weak self] notification in
-        guard let updated = notification.object as? AppBskyFeedDefs.PostView else { return }
-        MainActor.assumeIsolated { self?.applyConfirmedEdit(updated) }
-      })
-
     // Subscribe to post visibility changes (hide/unhide) to re-filter immediately (P0)
     let visibilityToken = NotificationCenter.default.addObserver(
       forName: Notification.Name.feedPostVisibilityChanged,
@@ -445,33 +437,28 @@ final class FeedModel: StateInvalidationSubscriber {
   }
   // MARK: - Feed Generator Info
   
-  /// Fetch feed generator information for custom feeds
-  private func fetchFeedGeneratorInfo(for feedURI: ATProtocolURI) async -> AppBskyFeedDefs.GeneratorView? {
-    guard let client = appState.atProtoClient else {
-      logger.warning("No AT Proto client available - cannot fetch feed generator info")
-      return nil
-    }
-    
+  /// Fetch feed generator information for custom feeds through the shared single-flight cache.
+  private func fetchFeedGeneratorInfo(
+    for feedURI: ATProtocolURI,
+    client: ATProtoClient
+  ) async -> AppBskyFeedDefs.GeneratorView? {
     // Retry logic for fetching generator info
     for attempt in 1...3 {
       guard !Task.isCancelled else { return nil }
       do {
-        let result = try await client.app.bsky.feed.getFeedGenerator(input: .init(feed: feedURI))
+        let view = try await appState.feedGeneratorInfoCache.generator(for: feedURI, client: client)
         guard !Task.isCancelled else { return nil }
-        
-        if result.responseCode == 200, let data = result.data {
-          logger.debug("Fetched feed generator info for \(feedURI.uriString()): \(data.view.displayName ?? "Unknown")")
-          return data.view
-        } else {
-          logger.warning("Failed to fetch feed generator info (attempt \(attempt)): HTTP \(result.responseCode)")
-        }
+        logger.debug("Fetched feed generator info for \(feedURI.uriString()): \(view.displayName)")
+        return view
+      } catch FeedGeneratorFetchError.invalidResponse(let statusCode) {
+        logger.warning("Failed to fetch feed generator info (attempt \(attempt)): HTTP \(statusCode)")
       } catch {
         if error.isCancellation || Task.isCancelled {
           return nil
         }
         logger.error("Error fetching feed generator info for \(feedURI.uriString()) (attempt \(attempt)): \(error.localizedDescription)")
       }
-      
+
       // Wait before retrying
       if attempt < 3 {
         do {
@@ -481,7 +468,7 @@ final class FeedModel: StateInvalidationSubscriber {
         }
       }
     }
-    
+
     return nil
   }
   
@@ -670,13 +657,15 @@ final class FeedModel: StateInvalidationSubscriber {
         if generatorInteractionInfo?.feedURI != feedURI {
           generatorInteractionInfo = nil
         }
-        if appState.atProtoClient != nil {
+        if let client = appState.atProtoClient {
           generatorInfoTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let generatorInfo = await self.fetchFeedGeneratorInfo(for: generatorUri)
+            let generatorInfo = await self.fetchFeedGeneratorInfo(for: generatorUri, client: client)
             guard (try? self.checkPublication(publication)) != nil else { return }
             if let generatorInfo {
-              let stored = self.appState.feedGeneratorInfoCache.store(generatorInfo, forFeedURI: feedURI)
+              let stored =
+                self.appState.feedGeneratorInfoCache.info(for: feedURI)
+                ?? self.appState.feedGeneratorInfoCache.store(generatorInfo, forFeedURI: feedURI)
               if self.generatorInteractionInfo != stored {
                 self.generatorInteractionInfo = stored
               }
@@ -1235,24 +1224,15 @@ final class FeedModel: StateInvalidationSubscriber {
     return result
   }
 
-  /// Keep the feed generator context and ordering while replacing the old CID.
+  /// Keep the feed generator context and ordering while replacing the old CID across
+  /// top-level posts, nested reply parents/roots, and thread slice items.
   @MainActor
   private func applyConfirmedEdit(_ updated: AppBskyFeedDefs.PostView) {
     guard updated.author.did.didString() == appState.userDID else { return }
-    let uri = updated.uri.uriString()
     var refreshed = posts
     var changed = false
-    for (index, cached) in posts.enumerated() where cached.postURIString == uri {
-      guard let old = try? cached.feedViewPost, old.post.cid != updated.cid else { continue }
-      let entry = AppBskyFeedDefs.FeedViewPost(
-        post: updated, reply: old.reply, opThreadPostIndex: old.opThreadPostIndex,
-        opThreadPostCount: old.opThreadPostCount, reason: old.reason,
-        feedContext: old.feedContext, reqId: old.reqId, extraFields: old.extraFields)
-      guard
-        let replacement = CachedFeedViewPost(
-          from: entry, cursor: cached.cursor, feedType: cached.feedType, feedOrder: cached.feedOrder
-        )
-      else { continue }
+    for (index, cached) in posts.enumerated() {
+      guard let replacement = cached.applyingPostEdit(updated) else { continue }
       refreshed[index] = replacement
       changed = true
     }
@@ -1491,6 +1471,9 @@ final class FeedModel: StateInvalidationSubscriber {
       if lastFeedType == .timeline {
         await addPostOptimistically(post)
       }
+
+    case .postEdited(let updated):
+      applyConfirmedEdit(updated)
       
     case .replyCreated(_, let parentUri):
       // For timeline feeds, we might want to show the reply

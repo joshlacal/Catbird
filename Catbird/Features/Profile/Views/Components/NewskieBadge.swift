@@ -121,28 +121,29 @@ struct NewskieBadge: View {
     }
     
   var body: some View {
-        if isEligible {
-            Button {
-                showingDialog = true
-            } label: {
-                CatbirdBadge(
-                    Text("New", comment: "Short badge label shown beside the handle of a newly created account."),
-                    systemImage: "leaf.fill",
-                    tone: .success
-                )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("New user")
-            .accessibilityHint("Shows account join information")
-            .sheet(isPresented: $showingDialog) {
-                NewskieDialog(
-                    profile: profile,
-                    isSelf: isSelf,
-                    path: $path
-                )
-            }
-        }
+    if isEligible {
+      Button {
+        showingDialog = true
+      } label: {
+        ProfileMicroBadge(
+          Text("New", comment: "Short badge label shown beside the handle of a newly created account."),
+          systemImage: "leaf.fill",
+          tone: .success
+        )
+        .catbirdMinHitTarget()
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("New user")
+      .accessibilityHint("Shows account join information")
+      .sheet(isPresented: $showingDialog) {
+        NewskieDialog(
+          profile: profile,
+          isSelf: isSelf,
+          path: $path
+        )
+      }
     }
+  }
 }
 
 /// What the sprout beside a new account's handle means: when they joined, and the starter pack

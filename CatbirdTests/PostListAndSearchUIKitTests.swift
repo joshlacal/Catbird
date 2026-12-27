@@ -124,7 +124,35 @@
       #expect(searchVC.searchController.searchBar.text == "catbird mls")
     }
 
-    @Test func destinationFactoryUnwrapsAllEightSecondaryCollectionScreensIntoDirectUIKitControllers()
+    @Test func supersededHistoryRefillKeepsTheNewerSearchPending() async throws {
+      let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "refillhandoff")
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
+
+      let search = SearchViewController(
+        appState: appState, appStateManager: .isolatedForTesting(), sceneContext: sceneContext,
+        shellEnvironment: CatbirdShellEnvironment(), pathBinding: .constant(CatbirdNavigationPath())
+      )
+      search.loadViewIfNeeded()
+      search.fillRecentSearch(RecentSearchEntry(query: "first", timestamp: Date()))
+      let first = try #require(search.refillTask)
+      first.cancel()
+
+      // Start a replacement without scheduling its timer. Only the old task can finish.
+      let newer = search.refillState.begin(query: "second", isCurrentlyFocused: false)
+      search.setSearchBarText("second")
+      await first.value
+      #expect(search.refillState.isPending(token: newer))
+      #expect(search.isApplyingHistoryRefill)
+      #expect(search.searchController.searchBar.text == "second")
+
+      search.cancelPendingRefill()
+      #expect(!search.isApplyingHistoryRefill)
+    }
+
+    @Test func destinationFactoryRoutesUnifiedSecondaryScreensToHostingAndKeepsCoreUIKitControllers()
       async throws
     {
       let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "task15factory")
@@ -146,21 +174,8 @@
       try self.assertProfileListAndStarterPackRoutes(factory: factory, pathBinding: pathBinding)
     }
 
-    @Test func bookmarkFiltersStayAccessibleAfterScrollingAndWithNoMatches() async throws {
-      let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "pinnedbookmarks")
-      defer {
-        sceneContext.invalidate()
-        appState.cleanup()
-      }
-
-      let screen = BookmarksViewController(
-        appState: appState,
-        appStateManager: AppStateManager.isolatedForTesting(),
-        sceneContext: sceneContext,
-        shellEnvironment: CatbirdShellEnvironment(),
-        pathBinding: .constant(CatbirdNavigationPath())
-      )
-      let model = screen.viewModel
+    @Test func bookmarkFiltersStayAccessibleWithNoMatchesAndRecoverWhenCleared() throws {
+      let model = BookmarksViewModel()
       model.hasLoaded = true
       model.hasMoreContent = false
       model.bookmarks = try (0..<20).map { index in
@@ -170,32 +185,24 @@
           item: .appBskyFeedDefsPostView(post)
         )
       }
-      let window = self.makeHostWindow(
-        for: UINavigationController(rootViewController: screen), size: CGSize(width: 390, height: 640)
-      )
-      defer { window.isHidden = true }
-      let list = screen.postListController
-      let collection = try #require(list.collectionView)
-      try await PostListTestSupport.waitUntil(window: window) {
-        collection.contentSize.height > collection.bounds.height + 400
-      }
-      try await PostListTestSupport.scrollAndLayout(collection, to: 400)
-      try await PostListTestSupport.expectOffset(400, in: list)
-      let pinLine = max(collection.adjustedContentInset.top, collection.safeAreaInsets.top)
-      #expect(abs(try PostListTestSupport.headerScreenY(in: collection) - pinLine) < 1)
+      #expect(model.filteredBookmarks.count == 20)
+      #expect(!model.hasNoSearchResults)
 
       // A filter with no results must still let the reader switch back to All.
       model.selectedFilter = .media
-      try await PostListTestSupport.waitUntil(window: window) { list.entries.isEmpty && list.emptyView != nil }
-      #expect(list.pinnedHeaderView != nil)
+      #expect(model.filteredBookmarks.isEmpty)
+      #expect(model.hasNoSearchResults)
+
       model.selectedFilter = .all
-      try await PostListTestSupport.waitUntil(window: window) { list.entries.count == 20 }
-      #expect(list.pinnedHeaderView != nil)
+      #expect(model.filteredBookmarks.count == 20)
+      #expect(!model.hasNoSearchResults)
+
       model.bookmarks = []
-      try await PostListTestSupport.waitUntil(window: window) { list.entries.isEmpty && list.pinnedHeaderView == nil }
+      #expect(model.filteredBookmarks.isEmpty)
+      #expect(!model.hasNoSearchResults)
     }
 
-    @Test func bookmarksSidebarRootWrapsBookmarksViewController() async throws {
+    @Test func bookmarksSidebarRootUsesSharedHostingController() async throws {
       let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "bookmarkssidebar")
       let manager = AppStateManager.isolatedForTesting()
       let env = CatbirdShellEnvironment()
@@ -216,9 +223,7 @@
       )
       let container = try #require(libraryRoot as? AgeProtectedContainerViewController)
       container.loadViewIfNeeded()
-      let bookmarksVC = try #require(container.unwrappedContentController as? BookmarksViewController)
-      bookmarksVC.loadViewIfNeeded()
-      #expect(bookmarksVC.contentScrollView(for: .bottom) === bookmarksVC.postListController.collectionView)
+      _ = try #require(container.unwrappedContentController as? CatbirdHostingController<AnyView>)
     }
   }
 
@@ -232,7 +237,7 @@
       return (appState, sceneContext)
     }
 
-    private func makeHostWindow(for controller: UIViewController, size: CGSize) -> UIWindow {
+    func makeHostWindow(for controller: UIViewController, size: CGSize) -> UIWindow {
       let window = UIWindow(frame: CGRect(origin: .zero, size: size))
       window.rootViewController = controller
       window.makeKeyAndVisible()
@@ -259,7 +264,7 @@
       )
     }
 
-    private func resolveSearchViewController(from topVC: UIViewController) -> SearchViewController? {
+    func resolveSearchViewController(from topVC: UIViewController) -> SearchViewController? {
       if let direct = topVC as? SearchViewController {
         return direct
       }
@@ -295,37 +300,25 @@
       factory: CatbirdDestinationViewControllerFactory,
       pathBinding: Binding<CatbirdNavigationPath>
     ) throws {
-      let bookmarksVC = try self.unwrapController(
-        .destination(.bookmarks), as: BookmarksViewController.self, factory: factory, pathBinding: pathBinding
+      _ = try self.unwrapController(
+        .destination(.bookmarks), as: CatbirdHostingController<AnyView>.self, factory: factory, pathBinding: pathBinding
       )
-      #expect(bookmarksVC.postListController.parent === bookmarksVC)
-      #expect(bookmarksVC.contentScrollView(for: .bottom) === bookmarksVC.postListController.collectionView)
-
-      let hashtagVC = try self.unwrapController(
-        .destination(.hashtag("catbird")), as: HashtagViewController.self, factory: factory, pathBinding: pathBinding
+      _ = try self.unwrapController(
+        .destination(.hashtag("catbird")), as: CatbirdHostingController<AnyView>.self, factory: factory,
+        pathBinding: pathBinding
       )
-      #expect(hashtagVC.postListController.parent === hashtagVC)
-      #expect(hashtagVC.contentScrollView(for: .bottom) === hashtagVC.postListController.collectionView)
-
-      let topicVC = try self.unwrapController(
-        .destination(.topic("news")), as: TopicFeedViewController.self, factory: factory, pathBinding: pathBinding
+      _ = try self.unwrapController(
+        .destination(.topic("news")), as: CatbirdHostingController<AnyView>.self, factory: factory,
+        pathBinding: pathBinding
       )
-      #expect(topicVC.postListController.parent === topicVC)
-      #expect(topicVC.contentScrollView(for: .bottom) === topicVC.postListController.collectionView)
-
-      let quotesVC = try self.unwrapController(
+      _ = try self.unwrapController(
         .destination(.postQuotes("at://did:plc:author1/app.bsky.feed.post/1")),
-        as: QuotesViewController.self, factory: factory, pathBinding: pathBinding
+        as: CatbirdHostingController<AnyView>.self, factory: factory, pathBinding: pathBinding
       )
-      #expect(quotesVC.postListController.parent === quotesVC)
-      #expect(quotesVC.contentScrollView(for: .bottom) === quotesVC.postListController.collectionView)
-
-      let activityVC = try self.unwrapController(
+      _ = try self.unwrapController(
         .destination(.notificationActivity([])),
-        as: NotificationsActivityListViewController.self, factory: factory, pathBinding: pathBinding
+        as: CatbirdHostingController<AnyView>.self, factory: factory, pathBinding: pathBinding
       )
-      #expect(activityVC.postListController.parent === activityVC)
-      #expect(activityVC.contentScrollView(for: .bottom) === activityVC.postListController.collectionView)
     }
 
     private func assertProfileListAndStarterPackRoutes(

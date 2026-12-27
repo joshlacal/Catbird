@@ -93,6 +93,7 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
   /// Hides this bubble while its long-press menu shows a lifted copy of it.
   var menuLift: ChatMessageMenuLift?
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.displayScale) private var displayScale
 
@@ -170,7 +171,7 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
             .foregroundStyle(.secondary)
           Spacer()
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Space.xs)
       }
     } else {
       // Tight inside a run, a clear gap between runs.
@@ -230,8 +231,8 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
 
   private var placeholderAvatar: some View {
     Circle()
-      .fill(Color.gray.opacity(0.3))
-      .frame(width: 32, height: 32)
+      .fill(theme.surface(.elevated))
+      .frame(width: AvatarSize.sm, height: AvatarSize.sm)
       .overlay {
         Text(verbatim: message.senderDisplayName?.prefix(1).localizedUppercase ?? "?")
           .appFont(AppTextRole.caption)
@@ -396,7 +397,12 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
             { _ in action() }
           }
         )
-        .transition(.scale(scale: 0.5, anchor: message.isFromCurrentUser ? .topTrailing : .topLeading).combined(with: .opacity))
+        .catbirdTransition(
+          .scale(
+            scale: 0.5,
+            anchor: message.isFromCurrentUser ? .topTrailing : .topLeading
+          ).combined(with: .opacity)
+        )
       }
 
       messageFooter
@@ -419,7 +425,7 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
       HStack(spacing: Space.xs) {
         if isTimeExpanded {
           Text(verbatim: ChatTimestampFormatter.label(for: message.sentAt))
-            .transition(.opacity.combined(with: .move(edge: .top)))
+            .catbirdTransition(.opacity.combined(with: .move(edge: .top)))
         }
         if message.isEdited {
           Text("Edited", comment: "Marker under a chat message that was edited after sending.")
@@ -448,31 +454,31 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
       return false
     }()
 
-    let horizontalPadding: CGFloat = isMediaOnly || isEmojiOnly ? 0 : (isAudioOnly ? 4 : 14)
-    let verticalPadding: CGFloat = isMediaOnly || isEmojiOnly ? 0 : (isAudioOnly ? 4 : 10)
+    let horizontalPadding: CGFloat = isMediaOnly || isEmojiOnly ? 0 : (isAudioOnly ? Space.xs : Space.lg)
+    let verticalPadding: CGFloat = isMediaOnly || isEmojiOnly ? 0 : (isAudioOnly ? Space.xs : Space.sm)
 
     let bubble = BubbleWidthLimiter(maxWidth: maxBubbleWidth) {
-      VStack(alignment: .leading, spacing: 8) {
+      VStack(alignment: .leading, spacing: Space.sm) {
         if message.isTombstone {
-          HStack(spacing: 6) {
+          HStack(spacing: Space.sm) {
             Image(systemName: "trash")
-              .foregroundStyle(message.isFromCurrentUser ? .white.opacity(0.7) : .secondary)
+              .foregroundStyle(message.isFromCurrentUser ? theme.onAccent : theme.text(.secondary))
             Text("This message was deleted")
               .italic()
-              .foregroundStyle(message.isFromCurrentUser ? .white.opacity(0.8) : .secondary)
+              .foregroundStyle(message.isFromCurrentUser ? theme.onAccent : theme.text(.secondary))
           }
         } else if mlsDebugInfo != nil {
-          HStack(spacing: 6) {
+          HStack(spacing: Space.sm) {
             Image(systemName: "exclamationmark.triangle.fill")
               .appFont(AppTextRole.caption)
-              .foregroundStyle(.orange)
+              .foregroundStyle(theme.semantic(.warning))
             Text("Message unavailable")
               .appFont(AppTextRole.caption)
-              .foregroundStyle(message.isFromCurrentUser ? .white.opacity(0.85) : .secondary)
+              .foregroundStyle(message.isFromCurrentUser ? theme.onAccent : theme.text(.secondary))
             Spacer(minLength: 0)
             Image(systemName: "info.circle")
               .appFont(AppTextRole.caption)
-              .foregroundStyle(message.isFromCurrentUser ? .white.opacity(0.85) : .secondary)
+              .foregroundStyle(message.isFromCurrentUser ? theme.onAccent : theme.text(.secondary))
           }
           .accessibilityHint("Tap for error details")
         }
@@ -551,32 +557,32 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
         onReplyTapped?(refID)
       }
     } label: {
-      HStack(spacing: 8) {
-        RoundedRectangle(cornerRadius: 1.5)
-          .fill(message.isFromCurrentUser ? Color.white.opacity(0.8) : Color.accentColor)
+      HStack(spacing: Space.sm) {
+        Capsule(style: .continuous)
+          .fill(message.isFromCurrentUser ? theme.onAccent : theme.accentChrome)
           .frame(width: 3)
 
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
           if let name = reply.senderDisplayName {
             Text(name)
               .appFont(AppTextRole.caption2)
               .fontWeight(.semibold)
-              .foregroundStyle(message.isFromCurrentUser ? Color.white.opacity(0.9) : Color.primary)
+              .foregroundStyle(message.isFromCurrentUser ? theme.onAccent : theme.text(.primary))
               .lineLimit(1)
           }
 
           Text(reply.previewText)
             .appFont(AppTextRole.caption2)
-            .foregroundStyle(message.isFromCurrentUser ? Color.white.opacity(0.75) : Color.secondary)
+            .foregroundStyle(message.isFromCurrentUser ? theme.onAccent : theme.text(.secondary))
             .lineLimit(2)
         }
         Spacer(minLength: 0)
       }
-      .padding(.horizontal, 8)
-      .padding(.vertical, 6)
+      .padding(.horizontal, Space.sm)
+      .padding(.vertical, Space.xs)
       .background(
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-          .fill(message.isFromCurrentUser ? Color.black.opacity(0.15) : Color.secondary.opacity(0.12))
+        Radius.sm.shape
+          .fill(.quaternary)
       )
     }
     .buttonStyle(.plain)
@@ -638,7 +644,7 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
       let value: String
 
       var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Space.xs) {
           Text(label)
             .appFont(AppTextRole.footnote)
             .foregroundStyle(.secondary)
@@ -646,7 +652,7 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
             .appFont(AppTextRole.body)
             .textSelection(.enabled)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, Space.hairline)
       }
     }
   }
@@ -897,7 +903,7 @@ struct UnifiedQuickReactionBar: View {
 
     content
       .catbirdGlass(.regular, interactive: true)
-      .shadow(color: .black.opacity(0.15), radius: 8, x: 0, y: 4)
+      .catbirdElevation(.floating)
   }
 }
 
@@ -955,15 +961,12 @@ private extension View {
 }
 
 private extension Color {
-  /// Incoming bubbles step up from the Dim and Black transcript backgrounds.
+  /// Incoming bubbles step up from the Light, Dim, and True Black transcript backgrounds.
   static func incomingBubbleFill(_ themeManager: ThemeManager, colorScheme: ColorScheme) -> Color {
-    guard themeManager.isDarkMode(for: colorScheme) else { return Color(white: 0.93) }
-    switch themeManager.darkThemeMode {
-    case .dim:
-      return .dynamicTertiaryBackground(themeManager, currentScheme: colorScheme)
-    case .black:
-      return Color(white: 0.17)
+    guard themeManager.isDarkMode(for: colorScheme) else {
+      return .dynamicSecondaryBackground(themeManager, currentScheme: colorScheme)
     }
+    return .dynamicTertiaryBackground(themeManager, currentScheme: colorScheme)
   }
 }
 
@@ -984,7 +987,7 @@ private extension Color {
     var sendState: MessageSendState = .sent
   }
 
-  return VStack(spacing: 16) {
+    return VStack(spacing: Space.lg) {
     UnifiedMessageBubble(
       message: PreviewMessage(),
         navigationPath: .constant(CatbirdNavigationPath())

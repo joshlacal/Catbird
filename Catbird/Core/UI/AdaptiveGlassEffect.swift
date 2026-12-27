@@ -110,25 +110,23 @@ private enum CatbirdGlassResolution {
     (tint ?? theme.accentChrome).opacity(0.28)
   }
 
-  #if compiler(>=6.2)
-    @available(iOS 26.0, macOS 26.0, *)
-    static func nativeGlass(
-      style: CatbirdGlassStyle,
-      tint: Color?,
-      interactive: Bool
-    ) -> Glass {
-      let base: Glass
-      switch style {
-      case .regular:
-        base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
-      case .clear:
-        base = tint.map { Glass.clear.tint($0) } ?? Glass.clear
-      case .prominent:
-        base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
-      }
-      return interactive ? base.interactive() : base
+  @available(iOS 26.0, macOS 26.0, *)
+  static func nativeGlass(
+    style: CatbirdGlassStyle,
+    tint: Color?,
+    interactive: Bool
+  ) -> Glass {
+    let base: Glass
+    switch style {
+    case .regular:
+      base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+    case .clear:
+      base = tint.map { Glass.clear.tint($0) } ?? Glass.clear
+    case .prominent:
+      base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
     }
-  #endif
+    return interactive ? base.interactive() : base
+  }
 }
 
 private struct CatbirdPresentationBackgroundModifier: ViewModifier {
@@ -147,28 +145,26 @@ private struct CatbirdPresentationBackgroundModifier: ViewModifier {
   }
 }
 
-#if compiler(>=6.2)
-  @available(iOS 26.0, macOS 26.0, *)
-  private struct CatbirdNativeGlassCompositingModifier: ViewModifier {
-    let glassEffectUnion: (id: String, namespace: Namespace.ID)?
-    let glassEffectID: (id: String, namespace: Namespace.ID)?
+@available(iOS 26.0, macOS 26.0, *)
+private struct CatbirdNativeGlassCompositingModifier: ViewModifier {
+  let glassEffectUnion: (id: String, namespace: Namespace.ID)?
+  let glassEffectID: (id: String, namespace: Namespace.ID)?
 
-    @ViewBuilder
-    func body(content: Content) -> some View {
-      if let union = glassEffectUnion, let effectID = glassEffectID {
-        content
-          .glassEffectUnion(id: union.id, namespace: union.namespace)
-          .glassEffectID(effectID.id, in: effectID.namespace)
-      } else if let union = glassEffectUnion {
-        content.glassEffectUnion(id: union.id, namespace: union.namespace)
-      } else if let effectID = glassEffectID {
-        content.glassEffectID(effectID.id, in: effectID.namespace)
-      } else {
-        content
-      }
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if let union = glassEffectUnion, let effectID = glassEffectID {
+      content
+        .glassEffectUnion(id: union.id, namespace: union.namespace)
+        .glassEffectID(effectID.id, in: effectID.namespace)
+    } else if let union = glassEffectUnion {
+      content.glassEffectUnion(id: union.id, namespace: union.namespace)
+    } else if let effectID = glassEffectID {
+      content.glassEffectID(effectID.id, in: effectID.namespace)
+    } else {
+      content
     }
   }
-#endif
+}
 
 private struct CatbirdInsettableGlassModifier<S: InsettableShape>: ViewModifier {
   let style: CatbirdGlassStyle
@@ -227,7 +223,6 @@ private struct CatbirdInsettableGlassModifier<S: InsettableShape>: ViewModifier 
 
   @ViewBuilder
   private func translucentSurface(_ content: Content) -> some View {
-    #if compiler(>=6.2)
     if #available(iOS 26.0, macOS 26.0, *) {
       let resolved = CatbirdGlassResolution.nativeGlass(
         style: style,
@@ -245,9 +240,6 @@ private struct CatbirdInsettableGlassModifier<S: InsettableShape>: ViewModifier 
     } else {
       legacyMaterialSurface(content)
     }
-    #else
-    legacyMaterialSurface(content)
-    #endif
   }
 
   @ViewBuilder
@@ -337,7 +329,6 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
 
   @ViewBuilder
   private func translucentSurface(_ content: Content) -> some View {
-    #if compiler(>=6.2)
     if #available(iOS 26.0, macOS 26.0, *) {
       let resolved = CatbirdGlassResolution.nativeGlass(
         style: style,
@@ -355,9 +346,6 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
     } else {
       legacyMaterialSurface(content)
     }
-    #else
-    legacyMaterialSurface(content)
-    #endif
   }
 
   @ViewBuilder
@@ -387,150 +375,3 @@ private struct CatbirdGlassModifier<S: Shape>: ViewModifier {
     }
   }
 }
-
-// MARK: - Fallback Compatibility Shims for Xcode 16 / Swift < 6.2
-
-#if !compiler(>=6.2)
-
-public struct Glass: Sendable {
-  public static let regular = Glass()
-  public static let clear = Glass()
-  public func tint(_ color: Color) -> Glass { self }
-  public func interactive() -> Glass { self }
-}
-
-public struct GlassEffectContainer<Content: View>: View {
-  let spacing: CGFloat?
-  @ViewBuilder let content: () -> Content
-
-  public init(spacing: CGFloat? = nil, @ViewBuilder content: @escaping () -> Content) {
-    self.spacing = spacing
-    self.content = content
-  }
-
-  public var body: some View {
-    HStack(spacing: spacing) {
-      content()
-    }
-  }
-}
-
-public struct GlassEffectTransition {
-  public static let matchedGeometry = GlassEffectTransition()
-}
-
-public struct ConcentricCornerRadius: Sendable {
-  public init() {}
-  public static func fixed(_ value: CGFloat) -> ConcentricCornerRadius { ConcentricCornerRadius() }
-}
-
-public struct ConcentricCorners: Sendable {
-  public init() {}
-  public static func concentric(minimum: ConcentricCornerRadius) -> ConcentricCorners { ConcentricCorners() }
-  public static func fixed(_ value: CGFloat) -> ConcentricCorners { ConcentricCorners() }
-}
-
-public struct ConcentricRectangle: Shape, Sendable {
-  public init() {}
-  public init(corners: ConcentricCorners = ConcentricCorners(), isUniform: Bool = true) {}
-  public func path(in rect: CGRect) -> Path {
-    Radius.xl.shape.path(in: rect)
-  }
-}
-
-#if os(iOS)
-public class UIGlassEffect: UIVisualEffect {
-  public var tintColor: UIColor?
-  public var isInteractive: Bool = false
-  public override init() { super.init() }
-  public required init?(coder: NSCoder) { super.init(coder: coder) }
-}
-#endif
-
-public extension AttributedString {
-  func index(_ index: AttributedString.Index, offsetByCharacters offset: Int) -> AttributedString.Index {
-    self.characters.index(index, offsetBy: offset)
-  }
-}
-
-public struct AttributedTextSelection: Sendable, Equatable {
-  public struct RangeSet: Sendable, Equatable {
-    public var ranges: [Range<AttributedString.Index>]
-    public init(ranges: [Range<AttributedString.Index>] = []) {
-      self.ranges = ranges
-    }
-  }
-
-  public enum SelectionIndices: Sendable, Equatable {
-    case insertionPoint
-    case ranges(RangeSet)
-  }
-
-  public var range: NSRange?
-
-  public init() {
-    self.range = nil
-  }
-
-  public init(range: NSRange) {
-    self.range = range
-  }
-
-  public func indices(in text: AttributedString) -> SelectionIndices {
-    if let range = range,
-      let strRange = Range(range, in: String(text.characters)),
-      let start = AttributedString.Index(strRange.lowerBound, within: text),
-      let end = AttributedString.Index(strRange.upperBound, within: text) {
-      return .ranges(RangeSet(ranges: [start..<end]))
-    }
-    return .insertionPoint
-  }
-}
-
-public extension TextEditor {
-  init(text: Binding<AttributedString>, selection: Binding<AttributedTextSelection>) {
-    self.init(text: Binding(
-      get: { String(text.wrappedValue.characters) },
-      set: { text.wrappedValue = AttributedString($0) }
-    ))
-  }
-}
-
-public extension View {
-  @ViewBuilder
-  func glassEffect() -> some View {
-    self
-  }
-
-  @ViewBuilder
-  func glassEffect(_ style: Glass) -> some View {
-    self
-  }
-
-  @ViewBuilder
-  func glassEffect<S: Shape>(_ style: Glass, in shape: S) -> some View {
-    self
-  }
-
-  @ViewBuilder
-  func glassEffect<S: Shape>(in shape: S) -> some View {
-    self
-  }
-
-  @ViewBuilder
-  func glassEffectUnion(id: String, namespace: Namespace.ID) -> some View {
-    self
-  }
-
-  @ViewBuilder
-  func glassEffectID(_ id: String, in namespace: Namespace.ID) -> some View {
-    self
-  }
-
-  @ViewBuilder
-  func glassEffectTransition(_ transition: GlassEffectTransition) -> some View {
-    self
-  }
-}
-
-#endif

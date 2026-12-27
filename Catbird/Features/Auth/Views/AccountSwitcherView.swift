@@ -74,10 +74,10 @@ enum AccountSwitcherAddAccountCompletionPolicy {
 
 struct AccountSwitcherView: View {
   // MARK: - Environment
-  @Environment(AppStateManager.self) private var appStateManager
+  @Environment(AppStateManager.self) var appStateManager
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.catbirdTheme) var theme
   @Environment(\.dismiss) private var dismiss
 
   // MARK: - Presentation
@@ -89,11 +89,12 @@ struct AccountSwitcherView: View {
   private let onSwitchCompleted: (@MainActor (AccountSwitchOutcome) -> Void)?
 
   // MARK: - State
-  @State private var accounts: [AccountViewModel] = []
+  @State var accounts: [AccountViewModel] = []
   @State private var isAddingAccount = false
-  @State private var error: String?
+  @State var error: AccountSwitcherError?
+  @State var supportSheetRequest: AuthSupportSheetRequest?
   @State private var isLoading = false
-  @State private var isSwitchingAccount = false
+  @State var isSwitchingAccount = false
   @State private var signOutPreflight = SignOutPreflightCoordinator()
 
   @State private var authenticationCancelled = false
@@ -209,6 +210,10 @@ struct AccountSwitcherView: View {
           )
           .environment(appStateManager)
         }
+        .authSupportReportSheet(
+          item: $supportSheetRequest,
+          mlsRuntimeAllowed: supportMLSRuntimeAllowed
+        )
         .signOutPreflight(
           coordinator: signOutPreflight,
           appState: appStateManager.lifecycle.appState
@@ -265,7 +270,7 @@ struct AccountSwitcherView: View {
     }
   }
 
-  private var isInteractionLocked: Bool {
+  var isInteractionLocked: Bool {
     isSwitchingAccount || signOutPreflight.isBusy
   }
 
@@ -342,9 +347,11 @@ struct AccountSwitcherView: View {
   private func handleReauthRequestChange(_ oldRequest: AppState.ReauthenticationRequest?, _ newRequest: AppState.ReauthenticationRequest?) {
     guard composerTransfer == nil else {
       if newRequest != nil {
-        error = String(
-          localized: "Sign in to that account before moving this draft to it.",
-          comment: "Error shown when switching accounts with an unsaved draft requires re-authentication."
+        error = AccountSwitcherError(
+          message: String(
+            localized: "Sign in to that account before moving this draft to it.",
+            comment: "Error shown when switching accounts with an unsaved draft requires re-authentication."
+          )
         )
       }
       return
@@ -394,6 +401,8 @@ struct AccountSwitcherView: View {
           .buttonStyle(.catbird(.primary, size: .md))
           .disabled(isInteractionLocked)
           .accessibilityIdentifier("accountSwitcher.empty.addAccount")
+
+          emptyStateHelpButton
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
@@ -421,6 +430,8 @@ struct AccountSwitcherView: View {
             .disabled(isInteractionLocked)
             .accessibilityIdentifier("accountSwitcher.addAccount")
 
+            helpActionRow
+
             if appStateManager.lifecycle.appState != nil {
               Button(role: .destructive) {
                 signOutActiveAccount()
@@ -438,24 +449,8 @@ struct AccountSwitcherView: View {
             if signOutPreflight.isRemovingInactiveAccount { ProgressView("Removing account…") }
           }
 
-          if let errorMessage = error {
-            Section {
-              VStack(alignment: .leading, spacing: 8) {
-                Text("Error")
-                  .appFont(AppTextRole.headline)
-                  .foregroundStyle(.red)
-
-                Text(errorMessage)
-                  .appFont(AppTextRole.callout)
-                  .foregroundStyle(.secondary)
-
-                Button("Dismiss") {
-                  error = nil
-                }
-                .buttonStyle(.catbird(.primary, size: .sm))
-              }
-              .padding(.vertical, 8)
-            }
+          if let activeError = error {
+            errorSection(for: activeError)
           }
         }
       }
@@ -602,78 +597,74 @@ struct AccountSwitcherView: View {
       logger.info("Saved account order: \(orderedDIDs)")
     }
 
-    @MainActor
-    private func switchToAccount(_ account: AccountViewModel) async {
-      guard !account.isActive, !isInteractionLocked else { return }
-      isSwitchingAccount = true
-      isLoading = true
-      error = nil
-      defer {
-        isSwitchingAccount = false
-        isLoading = false
-      }
+  @MainActor
+  func switchToAccount(_ account: AccountViewModel) async {
+    guard !account.isActive, !isInteractionLocked else { return }
+    isSwitchingAccount = true
+    isLoading = true
+    error = nil
+    defer {
+      isSwitchingAccount = false
+      isLoading = false
+    }
 
-      let outcome = await appStateManager.switchAccount(
-        to: account.did, composerTransfer: composerTransfer
-      )
-      switch outcome {
-      case .switched(let accountDID, let reopenID):
-        guard accountDID == account.did,
-              appStateManager.lifecycle.isAuthenticated,
-              appStateManager.lifecycle.userDID == accountDID,
-              composerTransfer == nil || reopenID != nil else {
-          error = String(
+    let outcome = await appStateManager.switchAccount(
+      to: account.did, composerTransfer: composerTransfer
+    )
+    switch outcome {
+    case .switched(let accountDID, let reopenID):
+      guard accountDID == account.did,
+        appStateManager.lifecycle.isAuthenticated,
+        appStateManager.lifecycle.userDID == accountDID,
+        composerTransfer == nil || reopenID != nil
+      else {
+        error = AccountSwitcherError(
+          message: String(
             localized: "That account isn’t ready yet. Your draft is saved.",
             comment: "Error when account switch finishes before the target account state is ready."
           )
-          return
-        }
-        // The captured callback belongs to this exact attempt, even if account content remounts.
-        onSwitchCompleted?(outcome)
-        dismiss()
-      case .unchanged, .cancelled:
-        return
-      case .busy:
-        error = String(
-          localized: "Another account is still switching. Try again in a moment.",
-          comment: "Error when trying to switch accounts while a switch is already in progress."
         )
-      case .blockedBySettings(let message):
-        // A local save refusal has already recovered the source; it needs no target reauthentication.
-        error = message
-      case .failed(let message):
-        error = message
-      case .needsReauthentication(let expiredDID):
-        guard composerTransfer == nil else {
-          // A draft can't wait on a browser sign-in; the person signs in from Settings first.
-          appStateManager.discardExpiredAccountIfInactive(expiredDID)
-          error = String(
-            localized: "Sign in to that account again before moving this draft to it.",
-            comment: "Error when target account session is expired during a draft transfer."
-          )
-          return
-        }
-        if appStateManager.lifecycle.appState != nil {
-          // A failed switch from a working account may have removed this picker.
-          // Keep the request on the manager so the current scene owns sign-in.
-          appStateManager.requestReauthenticationPrompt(for: expiredDID)
-        } else {
-          // Saved Accounts on the sign-in screen keeps its existing browser flow.
-          await requestReauthentication(forAccount: expiredDID)
-        }
+        return
+      }
+      // The captured callback belongs to this exact attempt, even if account content remounts.
+      onSwitchCompleted?(outcome)
+      dismiss()
+    case .unchanged, .cancelled:
+      return
+    case .busy, .blockedBySettings, .failed:
+      error = AccountSwitcherError.fromSwitchOutcome(
+        outcome, targetDID: account.did, hasComposerTransfer: composerTransfer != nil
+      )
+    case .needsReauthentication(let expiredDID):
+      guard composerTransfer == nil else {
+        // A draft can't wait on a browser sign-in; the person signs in from Settings first.
+        appStateManager.discardExpiredAccountIfInactive(expiredDID)
+        error = AccountSwitcherError.fromSwitchOutcome(
+          outcome, targetDID: expiredDID, hasComposerTransfer: true
+        )
+        return
+      }
+      if appStateManager.lifecycle.appState != nil {
+        // A failed switch from a working account may have removed this picker.
+        // Keep the request on the manager so the current scene owns sign-in.
+        appStateManager.requestReauthenticationPrompt(for: expiredDID)
+      } else {
+        // Saved Accounts on the sign-in screen keeps its existing browser flow.
+        await requestReauthentication(forAccount: expiredDID)
       }
     }
+  }
 
-    private func requestReauthentication(forAccount did: String) async {
-      isLoading = true
-      error = nil
-      let result = await AccountReauthentication.signIn(
-        toAccount: did,
-        appStateManager: appStateManager,
-        webAuthenticationSession: webAuthenticationSession
-      )
-      await applyReauthenticationResult(result)
-    }
+  func requestReauthentication(forAccount did: String) async {
+    isLoading = true
+    error = nil
+    let result = await AccountReauthentication.signIn(
+      toAccount: did,
+      appStateManager: appStateManager,
+      webAuthenticationSession: webAuthenticationSession
+    )
+    await applyReauthenticationResult(result, targetDID: did)
+  }
 
     @MainActor
     private func beginRemoveInactiveAccount(_ account: AccountViewModel) {
@@ -734,10 +725,13 @@ struct AccountSwitcherView: View {
       appStateManager: appStateManager,
       webAuthenticationSession: webAuthenticationSession
     )
-    await applyReauthenticationResult(result)
+    await applyReauthenticationResult(result, targetDID: request.did)
   }
 
-  private func applyReauthenticationResult(_ result: AccountReauthentication.Result) async {
+  private func applyReauthenticationResult(
+    _ result: AccountReauthentication.Result,
+    targetDID: String
+  ) async {
     defer { isLoading = false }
     switch result {
     case .signedIn(let did):
@@ -747,15 +741,10 @@ struct AccountSwitcherView: View {
       // The auth observer owns readiness; dismiss once the lifecycle shows this account.
       reauthenticatedTargetDID = did
       finishReauthenticationIfReady()
-    case .signedInToDifferentAccount:
-      error = String(
-        localized: "Sign-in finished for a different account. Try again.",
-        comment: "Error when re-authentication completes for a different account than expected."
-      )
     case .cancelled:
       authenticationCancelled = true
-    case .failed(let message):
-      error = message
+    case .signedInToDifferentAccount, .failed:
+      error = reauthenticationError(result, for: targetDID)
     }
   }
 }
