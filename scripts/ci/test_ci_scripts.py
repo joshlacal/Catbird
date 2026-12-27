@@ -481,33 +481,70 @@ class XcodebuildStallWatchdogTest(unittest.TestCase):
         self.assertEqual(result.returncode, 64)
         self.assertIn("usage:", result.stderr)
 
-    def test_flags_a_log_that_stopped_growing(self) -> None:
+    def watch_two_intervals(self, *, growing: bool) -> str:
+        # Exercise the real loop without a wall-clock race, live process listings,
+        # or a dependency on CoreSimulator. A third sleep stops the loop.
         with tempfile.TemporaryDirectory() as directory:
-            log_file = Path(directory) / "shard.log"
+            folder = Path(directory)
+            log_file = folder / "shard.log"
             log_file.write_text("started\n")
-            env = dict(os.environ, WATCHDOG_INTERVAL_SECONDS="1")
-            process = subprocess.Popen(
-                [
-                    "bash",
-                    str(self.SCRIPT),
-                    str(log_file),
-                    "SIMULATOR-ID",
-                    directory,
-                    "catbird-watchdog-test-no-such-process",
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+            stubs = {
+                "sleep": """
+if [ ! -f first ]; then
+    touch first
+elif [ ! -f second ]; then
+    touch second
+    if [ "$GROW_LOG" = yes ]; then echo progress >> shard.log; fi
+else
+    exit 1
+fi
+""",
+                "pgrep": "exit 1",
+                "memory_pressure": "echo 'test memory pressure'",
+                "uptime": "echo 'test uptime'",
+                "df": "echo 'test disk'",
+                "top": "printf 'Processes: first\\nProcesses: second\\n'",
+                "xcrun": """
+case "$1 $2" in
+    "simctl list") echo "Test device (SIMULATOR-ID)" ;;
+    "simctl spawn") echo "Test simulator log for $3" ;;
+    *) exit 1 ;;
+esac
+""",
+            }
+            for name, body in stubs.items():
+                executable = folder / name
+                executable.write_text("#!/bin/sh\n" + body + "\n")
+                executable.chmod(0o700)
+            result = subprocess.run(
+                ["bash", str(self.SCRIPT), str(log_file), "SIMULATOR-ID", directory, "test-process"],
+                cwd=folder,
+                env=dict(
+                    os.environ,
+                    PATH=directory + os.pathsep + os.environ["PATH"],
+                    GROW_LOG="yes" if growing else "no",
+                    WATCHDOG_INTERVAL_SECONDS="1",
+                ),
+                capture_output=True,
                 text=True,
-                env=env,
+                timeout=15,
+                check=True,
             )
-            try:
-                output, _ = process.communicate(timeout=4)
-            except subprocess.TimeoutExpired:
-                process.terminate()
-                output, _ = process.communicate()
-            self.assertIn("no watched process running", output)
-            self.assertIn("::group::No xcodebuild output", output)
-            self.assertIn("::endgroup::", output)
+            self.assertEqual(result.stdout.count("no watched process running"), 2)
+            return result.stdout
+
+    def test_flags_a_log_that_stopped_growing(self) -> None:
+        output = self.watch_two_intervals(growing=False)
+        self.assertEqual(output.count("::group::No xcodebuild output"), 1)
+        self.assertIn("Processes: second", output)
+        self.assertIn("Test device (SIMULATOR-ID)", output)
+        self.assertIn("Test simulator log for SIMULATOR-ID", output)
+        self.assertEqual(output.count("::endgroup::"), 1)
+
+    def test_does_not_flag_a_growing_log(self) -> None:
+        output = self.watch_two_intervals(growing=True)
+        self.assertNotIn("::group::", output)
+        self.assertNotIn("Test simulator log", output)
 
 
 class SelectIOSSimulatorTest(unittest.TestCase):
