@@ -15,7 +15,7 @@ import SwiftUI
   import AppKit
 #endif
 
-struct AudioVisualizerFrameSpec {
+struct AudioVisualizerFrameSpec: Sendable {
   let currentTime: TimeInterval
   let duration: TimeInterval
   let waveformPoints: [WaveformPoint]
@@ -46,37 +46,74 @@ struct AudioVisualizerFrameSpec {
   }
 }
 
+/// Frozen before the first suspension and reused across retries of this export.
+struct AudioVisualizerExportStyle: Sendable {
+  let username: String
+  let accentColor: Color
+  let foregroundColor: Color
+  let showProfileOverlay: Bool
+  let avatarURL: String?
+
+  @MainActor
+  func prepareFrame(
+    duration: TimeInterval, waveformPoints: [WaveformPoint], videoSize: CGSize,
+    loadAvatar: @MainActor (String) async -> CGImage?
+  ) async throws -> AudioVisualizerStudioFrame {
+    try Task.checkCancellation()
+    var avatar: CGImage?
+    if showProfileOverlay, let avatarURL {
+      avatar = await loadAvatar(avatarURL)
+      try Task.checkCancellation()
+    }
+    let spec = AudioVisualizerFrameSpec(
+      currentTime: 0, duration: duration, waveformPoints: waveformPoints, username: username,
+      accentColor: accentColor, videoSize: videoSize, showProfileOverlay: showProfileOverlay,
+      foregroundColor: foregroundColor
+    )
+    return AudioVisualizerStudioFrame(spec: spec, avatar: avatar)
+  }
+}
+
 extension AudioVisualizerService {
   func renderStudioFrameContent(context: CGContext, spec: AudioVisualizerFrameSpec) {
+    let avatar = spec.showProfileOverlay ? self.profileImageCache : nil
+    AudioVisualizerStudioFrame(spec: spec, avatar: avatar).draw(in: context, at: spec.currentTime)
+  }
+}
+
+/// The writer queue renders only these immutable inputs. The preview's cache stays on the main actor.
+struct AudioVisualizerStudioFrame: Sendable {
+  let spec: AudioVisualizerFrameSpec
+  let avatar: CGImage?
+
+  func draw(in context: CGContext, at currentTime: TimeInterval) {
     context.setFillColor(studioCGColor(spec.accentColor, alpha: 1))
     context.fill(CGRect(origin: .zero, size: spec.videoSize))
 
     if spec.showProfileOverlay {
-      drawStudioProfileImage(context: context, spec: spec)
+      drawStudioProfileImage(context: context)
     }
 
-    drawStudioWaveform(context: context, spec: spec)
+    drawStudioWaveform(context: context, currentTime: currentTime)
 
-    let timeRemaining = max(0, spec.duration - spec.currentTime)
+    let timeRemaining = max(0, spec.duration - currentTime)
     let timerText = Duration.seconds(Int(timeRemaining.isFinite ? max(0, timeRemaining) : 0))
       .formatted(.time(pattern: .minuteSecond))
     drawStudioText(
       context: context,
       text: timerText,
       position: .bottomLeft,
-      spec: spec,
       monospacedDigits: true
     )
     drawStudioText(
       context: context,
       text: "@\(spec.username)",
       position: .bottomRight,
-      spec: spec,
       monospacedDigits: false
     )
   }
 
-  private func drawStudioProfileImage(context: CGContext, spec: AudioVisualizerFrameSpec) {
+  private func drawStudioProfileImage(context: CGContext) {
     let diameter = min(192, spec.videoSize.height * 0.27)
     let rect = CGRect(
       x: (spec.videoSize.width - diameter) / 2,
@@ -89,7 +126,7 @@ extension AudioVisualizerService {
     context.addEllipse(in: rect)
     context.clip()
 
-    if let profileImage = profileImageCache {
+    if let profileImage = avatar {
       context.translateBy(x: 0, y: rect.maxY)
       context.scaleBy(x: 1, y: -1)
       let flippedRect = CGRect(x: rect.minX, y: 0, width: rect.width, height: rect.height)
@@ -139,7 +176,7 @@ extension AudioVisualizerService {
     context.fill(bodyRect.insetBy(dx: 0, dy: -bodyRect.height * 0.2))
   }
 
-  private func drawStudioWaveform(context: CGContext, spec: AudioVisualizerFrameSpec) {
+  private func drawStudioWaveform(context: CGContext, currentTime: TimeInterval) {
     let waveformY = spec.showProfileOverlay ? spec.videoSize.height * 0.48 : spec.videoSize.height * 0.35
     let waveformHeight = spec.showProfileOverlay ? spec.videoSize.height * 0.24 : spec.videoSize.height * 0.30
     let horizontalInset = spec.videoSize.width * 0.16
@@ -154,7 +191,7 @@ extension AudioVisualizerService {
     let maxHeight = waveformRect.height * 0.85
     let barCount = 48
     let slotWidth = waveformRect.width / CGFloat(barCount)
-    let progress = spec.duration > 0 ? min(max(spec.currentTime / spec.duration, 0), 1) : 0
+    let progress = spec.duration > 0 ? min(max(currentTime / spec.duration, 0), 1) : 0
 
     for index in 0..<barCount {
       let originX = waveformRect.minX + CGFloat(index) * slotWidth
@@ -163,7 +200,7 @@ extension AudioVisualizerService {
         at: index,
         barProgress: barProgress,
         waveformPoints: spec.waveformPoints,
-        currentTime: spec.currentTime
+        currentTime: currentTime
       )
       let height = max(20, amplitude * maxHeight)
       let alpha: CGFloat = barProgress <= progress ? 1.0 : 0.35
@@ -201,7 +238,6 @@ extension AudioVisualizerService {
     context: CGContext,
     text: String,
     position: TextPosition,
-    spec: AudioVisualizerFrameSpec,
     monospacedDigits: Bool
   ) {
     let font = studioTextFont(size: 32, monospacedDigits: monospacedDigits)
