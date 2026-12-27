@@ -41,11 +41,24 @@ struct CircleFeedItemRow: View {
     path.append(destination)
   }
 
+  /// Resolves the renderable `FeedViewPost` for a Circle feed item.
+  /// Encrypted Circles never fall back to `item.post.feedViewPost` and require
+  /// an encrypted item with an opened `.post` result.
+  static func resolvedFeedViewPost(
+    item: BlueCatbirdCircleDefs.FeedItem, opened: CircleOpenedItem?
+  ) -> AppBskyFeedDefs.FeedViewPost? {
+    if item.circle.isEncrypted {
+      return item.post.isEncrypted ? opened?.feedViewPost : nil
+    }
+    return item.post.feedViewPost ?? opened?.feedViewPost
+  }
+
   /// The placeholder for a row that is not a renderable post.
   static func statusState(
     item: BlueCatbirdCircleDefs.FeedItem, opened: CircleOpenedItem?
   ) -> CircleEncryptedStatusRow.State {
     if case .unexpected = item.post { return .updateRequired }
+    if item.circle.isEncrypted && !item.post.isEncrypted { return .unverifiable }
     switch opened {
     case .pendingKey?: return .waitingForKey
     case .unverifiable?: return .unverifiable
@@ -59,19 +72,25 @@ struct CircleFeedItemRow: View {
   /// Identity that changes when the row's content or counts change.
   static func identity(item: BlueCatbirdCircleDefs.FeedItem, opened: CircleOpenedItem?) -> String {
     let uri = item.post.postURI?.uriString() ?? "unknown"
-    guard let post = item.post.feedViewPost?.post ?? opened?.feedViewPost?.post else {
-      let state: String
-      switch opened {
-      case .pendingKey(_, let version)?: state = "pending-\(version)"
-      case .unverifiable?: state = "unverifiable"
-      case .postedBeforeJoined?: state = "before-joined"
-      case .unavailable?: state = "unavailable"
-      case .retryLater?: state = "retry"
-      default: state = item.post.postURI == nil ? "update" : "opening"
-      }
-      return "\(uri)-\(state)"
+    guard let post = Self.resolvedFeedViewPost(item: item, opened: opened)?.post else {
+      return "\(uri)-\(statusIdentity(item: item, opened: opened))"
     }
     return "\(uri)-\(post.replyCount ?? 0)-\(post.likeCount ?? 0)-\(post.viewer?.like != nil)"
+  }
+
+  private static func statusIdentity(
+    item: BlueCatbirdCircleDefs.FeedItem, opened: CircleOpenedItem?
+  ) -> String {
+    if case .unexpected = item.post { return "update" }
+    if item.circle.isEncrypted && !item.post.isEncrypted { return "unverifiable" }
+    switch opened {
+    case .pendingKey(_, let version)?: return "pending-\(version)"
+    case .unverifiable?: return "unverifiable"
+    case .postedBeforeJoined?: return "before-joined"
+    case .unavailable?: return "unavailable"
+    case .retryLater?: return "retry"
+    default: return item.post.postURI == nil ? "update" : "opening"
+    }
   }
 }
 

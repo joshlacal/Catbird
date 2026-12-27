@@ -14,6 +14,7 @@
     let onEditProfile: @MainActor () -> Void
     let onRequestUnblock: @MainActor () -> Void
     let onShowAllSuggestedFollows: @MainActor () -> Void
+    let onSelectPostsTab: @MainActor () -> Void
 
     var body: some View {
       let maxWidth = bridgeState.contentMaxWidth > 0 ? bridgeState.contentMaxWidth : .infinity
@@ -44,7 +45,8 @@
           requestUnblock: onRequestUnblock,
           onSuggestedFollowsLoaded: { loaded in
             bridgeState.inlineSuggestedFollows = loaded
-          }
+          },
+          onSelectPostsTab: onSelectPostsTab
         )
         .padding(.horizontal, Space.screenMargin)
         .frame(maxWidth: maxWidth, alignment: .center)

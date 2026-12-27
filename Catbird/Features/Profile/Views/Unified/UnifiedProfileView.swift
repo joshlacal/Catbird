@@ -1,3 +1,5 @@
+#if os(macOS)
+  import AppKit
 import AppIntents
 import CatbirdMLSCore
 import CatbirdShared
@@ -5,11 +7,6 @@ import Foundation
 import OSLog
 import Petrel
 import SwiftUI
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import AppKit
-#endif
 
 /// A unified profile view that handles both current user and other user profiles using SwiftUI
 struct UnifiedProfileView: View {
@@ -17,9 +14,6 @@ struct UnifiedProfileView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.colorScheme) private var currentColorScheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  #if !os(macOS)
-  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-  #endif
   /// Holds the one view model of this screen; see `ProfileViewModelSlot`.
   @State private var viewModelSlot: ProfileViewModelSlot
   /// Builds the view model on first use. The first use is the first line of `initialLoad()`,
@@ -139,13 +133,7 @@ struct UnifiedProfileView: View {
 
   private func contentMaxWidth(for availableWidth: CGFloat) -> CGFloat {
     let clampedWidth = max(availableWidth, 0)
-    #if os(macOS)
     return min(clampedWidth, resolvedFeedMeasureWidth)
-    #else
-    return horizontalSizeClass == .regular
-      ? min(clampedWidth, resolvedFeedMeasureWidth)
-      : clampedWidth
-    #endif
   }
 
   @ViewBuilder
@@ -301,24 +289,13 @@ struct UnifiedProfileView: View {
     }
   }
 
-  /// Whether the Mute/Unmute item should say Unmute. `viewer.muted` is also true for a mute
-  /// that comes from a subscribed mute list (the AppView ORs the two), and unmuteActor cannot
-  /// remove that, so only list-muted profiles ask the graph's direct-mute cache. Every other
-  /// profile answers from its viewer state without a lookup.
-  static func directMuteState(
-    muted: Bool?, isListMuted: Bool, directMuteLookup: () async -> Bool
-  ) async -> Bool {
-    guard isListMuted else { return muted == true }
-    return await directMuteLookup()
-  }
-
   /// Sets the toolbar menu's block and mute state from a loaded profile. A profile without
   /// viewer state asks the graph for both.
   private func applyRelationshipState(from profile: AppBskyActorDefs.ProfileViewDetailed) async {
     let did = profile.did.didString()
     if let viewer = profile.viewer {
       isBlocking = viewer.blocking != nil
-      isMuting = await Self.directMuteState(
+        isMuting = await ProfileScreenCoordinator.directMuteState(
         muted: viewer.muted, isListMuted: viewer.mutedByList != nil
       ) {
         await appState.isMuting(did: did)
@@ -383,21 +360,7 @@ struct UnifiedProfileView: View {
   }
 
   private func searchPostsForProfile(_ profile: AppBskyActorDefs.ProfileViewDetailed) {
-    let queryHandle = "from:\(profile.handle.description) "
-
-    sceneContext.navigationManager.clearPath(for: 1)
-
-    if let selectTab = sceneContext.navigationManager.tabSelection {
-      selectTab(1)
-    } else {
-      sceneContext.navigationManager.updateCurrentTab(1)
-    }
-
-    sceneContext.pendingSearchRequest = AppState.SearchRequest(
-      query: queryHandle,
-      focus: .posts,
-      originProfileDID: profile.did.didString()
-    )
+      ProfileScreenCoordinator.searchPostsForProfile(profile, sceneContext: sceneContext)
   }
 
   private func initialLoad() async {
@@ -699,12 +662,7 @@ struct UnifiedProfileView: View {
     }
     .id(viewModelSlot.userDID) // Use stable userDID instead of profile?.did
     .navigationTitle("")
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    .toolbarBackground(.hidden, for: .navigationBar)
-    #else
       .toolbarBackground(isHeaderScrolledPast ? .visible : .hidden, for: .automatic)
-    #endif
     .modifier(ProfileNavigationDestinationModifier(appState: appState, path: $navigationPath))
   }
 
@@ -810,24 +768,13 @@ struct UnifiedProfileView: View {
       }
       .sheet(isPresented: $isShowingLabelsOnMe) {
         if let profile = viewModel.profile,
-           let client = appState.atProtoClient {
-          let reportingService = ReportingService(client: client)
-          let localLabelers =
-            (try? appState.preferencesManager.getLocalPreferences())?.labelers.map { $0.did.didString() } ?? []
-          let trustedIssuers = Set(localLabelers + [ReportingService.officialBlueskyDID])
-            .union(AutomatedFunnelLabelPolicy.defaultTrustedLabelerDIDs)
+            let data = ProfileScreenCoordinator.labelsOnMeData(for: profile, appState: appState)
+          {
           LabelsOnMeView(
-            labels: AccountLabelPresentation.accountLabels(
-              profile.labels ?? [],
-              subjectDID: profile.did.didString(),
-              subscribedIssuers: trustedIssuers
-            ),
-            targetDescription: String(
-              localized: "Account @\(profile.handle.description)",
-              comment: "Target description in the account moderation labels sheet — %1$@ is the account handle (without @)."
-            ),
-            viewerDID: appState.userDID,
-            reportingService: reportingService
+              labels: data.labels,
+              targetDescription: data.targetDescription,
+              viewerDID: data.viewerDID,
+              reportingService: data.reportingService
           )
         }
       }
@@ -946,44 +893,15 @@ struct UnifiedProfileView: View {
   
   @ViewBuilder
   private var currentUserMenu: some View {
+      let descriptor = ProfileScreenCoordinator.currentUserMenuDescriptor(
+        profile: viewModel.profile,
+        appState: appState,
+        isSignOutBusy: signOutPreflight.isBusy
+      )
     Menu {
-      profileShareLink
-
-      Divider()
-
-      if CatbirdFeatures.live {
-        Button {
-          Task {
-            await appState.liveStatusManager.fetchCurrentStatus()
-            isShowingLiveStatusEditor = true
-          }
-        } label: {
-          if appState.liveStatusManager.hasActiveLiveStatus {
-            Label("Edit Live", systemImage: "antenna.radiowaves.left.and.right")
-          } else {
-            Label("Go Live", systemImage: "antenna.radiowaves.left.and.right")
-          }
-        }
+        ProfileMenuContent(descriptor: descriptor) { actionID in
+          handleProfileMenuAction(actionID, profile: viewModel.profile)
       }
-
-      Button {
-        isShowingLabelsOnMe = true
-      } label: {
-        Label("Labels on Your Account", systemImage: "tag")
-      }
-
-      Button {
-        isShowingAccountSwitcher = true
-      } label: {
-        Label("Switch Account", systemImage: "person.crop.circle.badge.plus")
-      }
-      
-      Button(role: .destructive) {
-        signOutPreflight.beginSignOut(using: appState)
-      } label: {
-        Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
-      }
-      .disabled(signOutPreflight.isBusy)
     } label: {
       Image(systemName: "ellipsis").macOSHitTarget()
         .accessibilityLabel("More Options")
@@ -994,192 +912,142 @@ struct UnifiedProfileView: View {
   private var otherUserMenu: some View {
     Menu {
       if let profile = viewModel.profile {
-        profileShareLink
-        if let action = germAction {
-          Button {
-            clearGermAction()
-            pendingGermAction = PendingGermHandoff(
-              action: action, revision: AppStateManager.shared.settingsAccountContextRevision
-            )
-          } label: {
-            Label("Germ DM", image: "GermLogo")
-          }
-          .accessibilityHint("Opens an external app or website to compose a message")
-        }
-
-        Divider()
-
-        if let action = ProfileVerificationAction.available(for: profile, in: appState) {
-          Button(role: action.isRemoval ? .destructive : nil) {
-            pendingVerification = action
-          } label: {
-            Label(action.title, systemImage: action.symbol)
-          }
-        }
-
-        // Labeler-specific subscription option (retain Search, Mute, Block below)
-        if viewModel.isLabeler {
-          Button {
-            let wasSubscribed = viewModel.isSubscribedToLabeler
-            Task {
-              do {
-                if wasSubscribed {
-                  try await viewModel.unsubscribeFromLabeler()
-                } else {
-                  try await viewModel.subscribeToLabeler()
-                }
-              } catch {
-                logger.error("Error toggling labeler subscription: \(error.localizedDescription)")
-                appState.toastManager.showError(
-                  error,
-                  action: wasSubscribed
-                    ? String(
-                      localized: "unsubscribe",
-                      comment: "Action phrase when unsubscribing from a moderation labeler fails."
-                    )
-                    : String(
-                      localized: "subscribe",
-                      comment: "Action phrase when subscribing to a moderation labeler fails."
-                    )
-                )
-              }
-            }
-          } label: {
-            if viewModel.isSubscribedToLabeler {
-              Label("Unsubscribe from Labeler", systemImage: "checkmark.circle.fill")
-            } else {
-              Label("Subscribe to Labeler", systemImage: "checkmark.circle")
-            }
-          }
-
-          Divider()
-        } else {
-          if CopilotAvailability.isAvailable {
-            Button {
-              isShowingCopilot = true
-            } label: {
-              Label("Ask Catbird", systemImage: "sparkles")
-            }
-
-            Divider()
-          }
-
-          Button {
-            showAddToListSheet(profile)
-          } label: {
-            Label("Add to List", systemImage: "list.bullet.rectangle")
-          }
-          Button {
-            isShowingStarterPackMembership = true
-          } label: {
-            Label("Add to Starter Packs", systemImage: "person.3")
-          }
-        }
-
-        Button {
-          searchPostsForProfile(profile)
-        } label: {
-          Label("Search This Profile", systemImage: "magnifyingglass")
-        }
-
-        let targetDID = profile.did.didString()
-        let repostsMuted = appState.feedFilterSettings.isRepostMuted(for: targetDID)
-        Button {
-          let nextMuted = !repostsMuted
-          appState.feedFilterSettings.setRepostMuted(nextMuted, for: targetDID)
-          appState.toastManager.show(
-            ToastItem(
-              message: nextMuted
-                ? String(
-                  localized: "Hiding reposts from @\(profile.handle.description)",
-                  comment: "Toast shown when hiding reposts from an account in feeds — %1$@ is the handle (without @)."
-                )
-                : String(
-                  localized: "Showing reposts from @\(profile.handle.description)",
-                  comment: "Toast shown when showing reposts from an account in feeds again — %1$@ is the handle (without @)."
-                ),
-              icon: "arrow.2.squarepath"
+          let descriptor = ProfileScreenCoordinator.otherUserMenuDescriptor(
+            input: ProfileScreenCoordinator.OtherUserMenuInput(
+              profile: profile,
+              viewModel: viewModel,
+              appState: appState,
+              hasGermAction: germAction != nil,
+              verificationAction: ProfileVerificationAction.available(for: profile, in: appState),
+              isMuting: isMuting,
+              muteRemainingDescription: muteRemainingDescription,
+              isBlocking: isBlocking
             )
           )
-        } label: {
-          if repostsMuted {
-            Label("Show Reposts", systemImage: "arrow.2.squarepath")
-          } else {
-            Label("Hide Reposts", systemImage: "arrow.2.squarepath")
-          }
+          ProfileMenuContent(descriptor: descriptor) { actionID in
+            handleProfileMenuAction(actionID, profile: profile)
         }
-
-        TimelineAuthorChoiceMenuItems(did: targetDID, handle: profile.handle.description)
-
-        Divider()
-
-        Button {
-          showReportProfileSheet()
-        } label: {
-          if viewModel.isLabeler {
-            Label("Report Labeler", systemImage: "flag")
-          } else {
-            Label("Report User", systemImage: "flag")
-          }
         }
-
-        if isMuting {
-          Button {
-            toggleMute()
-          } label: {
-            Label("Unmute User", systemImage: "speaker.wave.2")
-            if let remaining = muteRemainingDescription {
-              Text(remaining)
-            }
-          }
-        } else {
-          Menu {
-            ForEach(TimedMuteDuration.allCases) { duration in
-              Button {
-                requestMute(duration)
-              } label: {
-                Label(duration.menuTitle, systemImage: duration.systemImage)
-              }
-            }
-          } label: {
-            Label("Mute User", systemImage: "speaker.slash")
-          }
-        }
-
-        Button(role: .destructive) {
-          Task { await prepareBlockConfirmation() }
-        } label: {
-          if isBlocking {
-            Label("Unblock User", systemImage: "person.crop.circle.badge.checkmark")
-          } else {
-            Label("Block User", systemImage: "person.crop.circle.badge.xmark")
-          }
-        }
+      } label: {
+        Image(systemName: "ellipsis").macOSHitTarget()
+          .accessibilityLabel("More Options")
       }
-    } label: {
-      Image(systemName: "ellipsis").macOSHitTarget()
-        .accessibilityLabel("More Options")
     }
-  }
+
+    private func handleProfileMenuAction(
+      _ actionID: ProfileMenuActionID,
+      profile: AppBskyActorDefs.ProfileViewDetailed?
+    ) {
+      if handleAccountMenuAction(actionID) {
+        return
+      }
+      if handleSocialMenuAction(actionID, profile: profile) {
+        return
+      }
+      handleModerationMenuAction(actionID)
+    }
+
+    private func handleAccountMenuAction(_ actionID: ProfileMenuActionID) -> Bool {
+      switch actionID {
+      case .shareProfile:
+        break
+      case .editOrGoLive:
+        Task {
+          await appState.liveStatusManager.fetchCurrentStatus()
+          isShowingLiveStatusEditor = true
+        }
+      case .labelsOnAccount:
+        isShowingLabelsOnMe = true
+      case .switchAccount:
+        isShowingAccountSwitcher = true
+      case .signOut:
+        signOutPreflight.beginSignOut(using: appState)
+      case .verification(let action):
+        pendingVerification = action
+      case .toggleLabelerSubscription(let wasSubscribed):
+        Task {
+          _ = await ProfileScreenCoordinator.toggleLabelerSubscription(
+            viewModel: viewModel,
+            wasSubscribed: wasSubscribed,
+            appState: appState,
+            logger: logger
+          )
+        }
+      default:
+        return false
+      }
+      return true
+    }
+
+    private func handleSocialMenuAction(
+      _ actionID: ProfileMenuActionID,
+      profile: AppBskyActorDefs.ProfileViewDetailed?
+    ) -> Bool {
+      switch actionID {
+      case .germDM:
+        if let action = germAction {
+          clearGermAction()
+          pendingGermAction = PendingGermHandoff(
+            action: action, revision: AppStateManager.shared.settingsAccountContextRevision
+          )
+        }
+      case .askCatbird:
+        isShowingCopilot = true
+      case .addToStarterPacks:
+        isShowingStarterPackMembership = true
+      case .addToList, .searchProfile, .toggleMutedReposts:
+        guard let profile else { return true }
+        handleProfileScopedSocialAction(actionID, profile: profile)
+      default:
+        return false
+      }
+      return true
+    }
+
+    private func handleProfileScopedSocialAction(
+      _ actionID: ProfileMenuActionID,
+      profile: AppBskyActorDefs.ProfileViewDetailed
+    ) {
+      switch actionID {
+      case .addToList:
+        showAddToListSheet(profile)
+      case .searchProfile:
+        searchPostsForProfile(profile)
+      case .toggleMutedReposts(let currentlyMuted):
+        ProfileScreenCoordinator.toggleMutedReposts(
+          for: profile.did.didString(),
+          handle: profile.handle.description,
+          currentlyMuted: currentlyMuted,
+          appState: appState
+        )
+      default:
+        break
+      }
+    }
+
+    private func handleModerationMenuAction(_ actionID: ProfileMenuActionID) {
+      switch actionID {
+      case .reportProfile:
+        showReportProfileSheet()
+      case .unmuteUser:
+        toggleMute()
+      case .muteUser(let duration):
+        requestMute(duration)
+      case .toggleBlock:
+        Task { await prepareBlockConfirmation() }
+      default:
+        break
+      }
+    }
   
   private var germAction: GermProfileAction? {
-    guard !sceneContext.isInvalidated, sceneContext.accountDID == appState.userDID,
-          AppStateManager.shared.lifecycle.appState === appState,
-          !AppStateManager.shared.authentication.isSwitchingAccount,
-          viewModel.currentUserDID == appState.userDID,
-          let profile = viewModel.profile else { return nil }
-    #if os(iOS)
-    let platform = "iOS"
-    #else
-    let platform = "web"
-    #endif
-    return GermProfileAction.make(
-      metadata: profile.associated?.germ,
-      profileDID: profile.did.didString(), viewerDID: appState.userDID,
+      guard let profile = viewModel.profile else { return nil }
+      return ProfileScreenCoordinator.germAction(
+        for: profile,
       loadedForViewerDID: viewModel.currentUserDID,
-      profileFollowsViewer: profile.viewer?.followedBy != nil,
-      isBlocked: profile.viewer?.blocking != nil || profile.viewer?.blockedBy == true || profile.viewer?.blockingByList != nil,
-      platform: platform
+        appState: appState,
+        sceneContext: sceneContext,
+        platform: "web"
     )
   }
 
@@ -1197,34 +1065,10 @@ struct UnifiedProfileView: View {
           action == germAction, appState.userDID == action.viewerDID else { return }
     let attemptID = UUID()
     germLaunchAttemptID = attemptID
-    #if os(iOS)
-    UIApplication.shared.open(action.url, options: [:]) { success in
-      Task { @MainActor in
-        guard germLaunchAttemptID == attemptID,
-              SettingsAccountBoundary.isCurrent(action.viewerDID, revision: revision),
-              action == germAction else { return }
-        germLaunchAttemptID = nil
-        if !success { germLaunchError = true }
-      }
-    }
-    #elseif os(macOS)
     let opened = NSWorkspace.shared.open(action.url)
     if germLaunchAttemptID == attemptID {
       germLaunchAttemptID = nil
       if !opened { germLaunchError = true }
-    }
-    #endif
-  }
-
-  // MARK: - Helper Methods
-  
-  @ViewBuilder
-  private var profileShareLink: some View {
-    if let profile = viewModel.profile,
-       let url = URL(string: "https://bsky.app/profile/\(profile.handle.description)") {
-      ShareLink(item: url) {
-        Label("Share Profile", systemImage: "square.and.arrow.up")
-      }
     }
   }
 }
@@ -1282,4 +1126,5 @@ private extension View {
         }
     }
 }
+#endif
 #endif

@@ -4,32 +4,25 @@
   // MARK: - Alerts, Share/Draft Handoffs & Lifecycle Actions
 
   extension MLSConversationViewController {
-    func presentDeleteForMeAlert(messageID: String) {
-      let explanation: String =
-        if self.controller.historyBackupEnabled == false {
-          String(
-            localized:
-              "This erases the message and its attachments from this device. Others in the conversation will still have it.",
-            comment: "Delete for Me confirmation body when history backup is off"
-          )
-        } else {
-          String(
-            localized:
-              "This erases the message and its attachments from all your devices. Others in the conversation will still have it.",
-            comment: "Delete for Me confirmation body when history backup is on"
-          )
-        }
+    func presentDeleteForMeAlert(for message: MLSMessageAdapter) {
+      self.controller.requestDeleteForMe(message)
+      guard self.controller.deleteForMeMessageID != nil else { return }
+      let prompt = self.controller.deleteForMePrompt
       let alert = UIAlertController(
-        title: String(localized: "Delete for Me?", comment: "Alert title confirming MLS local delete"),
-        message: explanation,
+        title: prompt.title,
+        message: prompt.message,
         preferredStyle: .alert
       )
-      alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
       alert.addAction(
-        UIAlertAction(title: String(localized: "Delete"), style: .destructive) { [weak self] _ in
-          guard let dataSource = self?.controller.dataSource else { return }
+        UIAlertAction(title: prompt.cancelButtonTitle, style: .cancel) { [weak self] _ in
+          self?.controller.cancelDeleteForMe()
+        }
+      )
+      alert.addAction(
+        UIAlertAction(title: prompt.confirmButtonTitle, style: .destructive) { [weak self] _ in
+          guard let self else { return }
           Task { @MainActor in
-            await dataSource.deleteMessageForMe(messageID: messageID)
+            await self.controller.confirmDeleteForMe()
           }
         }
       )
@@ -37,20 +30,15 @@
     }
 
     func presentLeaveConfirmationAlert() {
+      let prompt = self.controller.leaveConversationPrompt
       let alert = UIAlertController(
-        title: String(
-          localized: "Leave Encrypted Conversation?",
-          comment: "Alert title confirming leaving an encrypted conversation"
-        ),
-        message: String(
-          localized: "You will stop receiving new encrypted messages in this conversation on this account.",
-          comment: "Alert body confirming leaving an encrypted conversation"
-        ),
+        title: prompt.title,
+        message: prompt.message,
         preferredStyle: .alert
       )
-      alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+      alert.addAction(UIAlertAction(title: prompt.cancelButtonTitle, style: .cancel))
       alert.addAction(
-        UIAlertAction(title: String(localized: "Leave"), style: .destructive) { [weak self] _ in
+        UIAlertAction(title: prompt.confirmButtonTitle, style: .destructive) { [weak self] _ in
           guard let self else { return }
           Task { @MainActor in await self.leaveCurrentConversation() }
         }
@@ -70,24 +58,21 @@
       alert.addAction(
         UIAlertAction(title: String(localized: "Keep Current"), style: .cancel) { [weak self] _ in
           guard let self else { return }
-          if self.isCurrentScene, let pending = self.shareAwaitingReplacement {
-            PendingChatShareStore.shared.consume(
-              sceneID: self.sceneContext.sceneID,
-              accountDID: self.sceneContext.accountDID,
-              convoId: self.conversationId,
-              expectedID: pending.id
-            )
-          }
-          self.shareAwaitingReplacement = nil
+          self.controller.keepCurrentSharedPost(
+            sceneContext: self.sceneContext,
+            currentUserDID: self.appState.userDID
+          )
         }
       )
       alert.addAction(
         UIAlertAction(title: String(localized: "Replace Post"), style: .default) { [weak self] _ in
           guard let self else { return }
-          if let pending = self.shareAwaitingReplacement {
-            self.applyPendingShare(pending)
+          self.controller.confirmReplaceSharedPost(
+            sceneContext: self.sceneContext,
+            currentUserDID: self.appState.userDID
+          ) { [weak self] in
+            self?.embedPreviewUIImage = nil
           }
-          self.shareAwaitingReplacement = nil
         }
       )
       self.present(alert, animated: !CatbirdUIMotion.isReduceMotionEnabled)
@@ -102,34 +87,16 @@
     // MARK: - Pending Share, Draft & Leave Helpers
 
     func consumePendingShareIfNeeded() {
-      guard self.isCurrentScene,
-        let dataSource = self.controller.dataSource,
-        let pending = PendingChatShareStore.shared.peek(
-          sceneID: self.sceneContext.sceneID,
-          accountDID: self.sceneContext.accountDID,
-          convoId: self.conversationId
-        )
-      else { return }
-      if dataSource.attachedEmbed != nil {
-        self.shareAwaitingReplacement = pending
+      let needsReplacementAlert = self.controller.consumePendingShareIfNeeded(
+        sceneContext: self.sceneContext,
+        currentUserDID: self.appState.userDID,
+        onApplied: { [weak self] in
+          self?.embedPreviewUIImage = nil
+        }
+      )
+      if needsReplacementAlert {
         self.presentReplaceShareAlert()
-        return
       }
-      self.applyPendingShare(pending)
-    }
-
-    func applyPendingShare(_ pending: PendingChatShare) {
-      guard self.isCurrentScene,
-        let dataSource = self.controller.dataSource,
-        let owned = PendingChatShareStore.shared.consume(
-          sceneID: self.sceneContext.sceneID,
-          accountDID: self.sceneContext.accountDID,
-          convoId: self.conversationId,
-          expectedID: pending.id
-        )
-      else { return }
-      dataSource.attachedEmbed = .post(owned.resolvedMLSPostEmbed())
-      self.embedPreviewUIImage = nil
     }
 
     func consumePendingChatDraft() {
@@ -167,20 +134,27 @@
       }
     }
 
-    func showUnsendStatus(_ status: MLSUnsendStatus) {
+    func syncActionStatus(_ status: ChatActionStatus?) {
+      self.actionStatusState.status = status
+      let newID = status?.id
+      guard newID != self.lastObservedActionStatusID else { return }
+      self.lastObservedActionStatusID = newID
       self.unsendDismissTask?.cancel()
-      self.unsendState.status = status
+      self.unsendDismissTask = nil
+      guard let newID else { return }
       self.unsendDismissTask = Task { @MainActor [weak self] in
         try? await Task.sleep(for: .seconds(3.5))
-        guard !Task.isCancelled else { return }
-        self?.unsendState.status = nil
+        guard let self, !Task.isCancelled, self.controller.dataSource?.actionStatus?.id == newID else { return }
+        self.controller.dataSource?.dismissActionStatus()
       }
     }
 
-    func dismissUnsendStatus() {
+    func dismissActionStatus() {
       self.unsendDismissTask?.cancel()
       self.unsendDismissTask = nil
-      self.unsendState.status = nil
+      self.lastObservedActionStatusID = nil
+      self.actionStatusState.status = nil
+      self.controller.dataSource?.dismissActionStatus()
     }
 
     #if DEBUG

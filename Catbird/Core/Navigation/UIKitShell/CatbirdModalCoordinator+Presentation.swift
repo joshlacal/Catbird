@@ -4,7 +4,11 @@
 
   extension CatbirdModalCoordinator {
     func presentPostComposer(_ request: ScenePostComposerRequest) {
-      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent else { return }
+      // A full-screen camera takes the host out of the window, so dismissing it must not wait for the host.
+      let canReplacePicker =
+        self.activeTransientPickerController() != nil && !self.sceneContext.isInvalidated
+        && !self.isAppLockWithholdingContent
+      guard self.canPresentModals || canReplacePicker else { return }
       if self.sceneContext.postComposerRequest?.id != request.id {
         self.sceneContext.postComposerRequest = request
       }
@@ -44,7 +48,7 @@
     }
 
     func presentSettings(_ request: SceneSettingsRequest) {
-      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent else { return }
+      guard self.canPresentModals else { return }
       if self.sceneContext.settingsRequest?.id != request.id {
         self.sceneContext.settingsRequest = request
       }
@@ -72,10 +76,11 @@
     }
 
     func presentAccountSwitcher() {
-      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent else { return }
+      guard self.canPresentModals else { return }
       if !self.sceneContext.showingAccountSwitcher {
         self.sceneContext.showingAccountSwitcher = true
       }
+      self.notifyModalBlockedIfNeeded()
       guard !self.isActive(self.activeAccountSwitcherController) else { return }
       self.activeAccountSwitcherController = self.presentHostedSheet(
         rootView: AccountSwitcherView(),
@@ -87,7 +92,7 @@
     }
 
     func presentCompactCopilot(_ request: SceneCopilotRequest) {
-      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent else { return }
+      guard self.canPresentModals else { return }
       if self.sceneContext.copilotRequest?.id != request.id {
         self.sceneContext.copilotRequest = request
       }
@@ -115,9 +120,7 @@
     }
 
     func presentDrafts(onSelect: @escaping @MainActor (DraftPostViewModel) -> Void) {
-      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent,
-        !self.isActive(self.activeDraftsController)
-      else { return }
+      guard self.canPresentModals, !self.isActive(self.activeDraftsController) else { return }
       let draftsView = DraftsListView(appState: self.appState) { [weak self] draftViewModel in
         guard let self else { return }
         if let draftsVC = self.activeDraftsController, draftsVC.presentingViewController != nil {
@@ -137,7 +140,7 @@
     }
 
     func presentCamera(mode: CameraCaptureMode, onCapture: @escaping @MainActor (CapturedMedia) -> Void) {
-      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent else { return }
+      guard self.canPresentModals else { return }
       guard self.cameraCapabilities.isCameraSourceAvailable() else {
         self.appState.toastManager.show(
           ToastItem(
@@ -156,9 +159,7 @@
     }
 
     func presentNewConversation(preselectedRecipient: NewConversationRecipient? = nil, zoomSource: UIView? = nil) {
-      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent,
-        !self.isActive(self.activeNewConversationController)
-      else { return }
+      guard self.canPresentModals, !self.isActive(self.activeNewConversationController) else { return }
       let zoomProvider: (@MainActor () -> UIView?)? = zoomSource.map { view in { [weak view] in view } }
       self.activeNewConversationController = self.presentHostedSheet(
         rootView: PlatformAgeProtectedContent(operation: .directMessaging) {
@@ -173,7 +174,7 @@
     }
 
     func presentExternalIntent(_ intent: ExternalURLIntent) {
-      guard !self.sceneContext.isInvalidated, !self.isAppLockWithholdingContent else { return }
+      guard self.canPresentModals else { return }
       if case .compose(let text) = intent {
         self.sceneContext.urlHandler.externalIntentPresenter.clearActiveIntent()
         if let onExternalComposeIntent = self.onExternalComposeIntent {
@@ -291,7 +292,7 @@
       onCapture: @escaping @MainActor (CapturedMedia) -> Void
     ) -> UIViewController {
       guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-        return AgeProtectedContainerViewController(
+        let fallback = AgeProtectedContainerViewController(
           operation: .generalContent,
           appState: self.appState,
           appStateManager: self.appStateManager,
@@ -299,6 +300,11 @@
           shellEnvironment: self.environment,
           makeContentController: { UIViewController() }
         )
+        let wrapper = CatbirdModalContainerController(child: fallback)
+        wrapper.onDismissed = { [weak self, weak wrapper] in
+          if let self, let wrapper, self.activeCameraController === wrapper { self.activeCameraController = nil }
+        }
+        return wrapper
       }
       let capabilities = self.cameraCapabilities
       let cameraView = PlatformAgeProtectedContent(operation: .generalContent) {
@@ -359,6 +365,7 @@
     func handleAccountSwitcherDismissed(container: UIViewController) {
       if self.activeAccountSwitcherController === container { self.activeAccountSwitcherController = nil }
       self.sceneContext.showingAccountSwitcher = false
+      self.notifyModalBlockedIfNeeded()
     }
 
     func handleCopilotDismissed(container: UIViewController, requestID: UUID?) {

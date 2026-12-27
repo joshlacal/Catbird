@@ -517,8 +517,8 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
         // Lifecycle equality compares DIDs; a fresh service container for the same
         // account must still replace the context that captured the previous one.
         scene.updateAccount(appStateManager.lifecycle.appState)
-        onAccountReady(scene)
         guard !isContentLocked else { return }
+        onAccountReady(scene)
         scene.reopenTransferredComposer(using: appStateManager)
         // A share-extension or Siri draft saved while signed out (or before restore) opens now.
         IncomingSharedDraftHandler.importIfAvailable(preferredSceneID: scene.sceneID)
@@ -550,10 +550,13 @@ private struct CatbirdWindowContentRoot<Content: View>: View {
           onOpenURL(url, scene)
         }
       }
-      .onChange(of: isContentLocked, initial: true) { _, locked in
+      .onChange(of: isContentLocked, initial: true) { oldLocked, locked in
         if locked {
           scene.resignKeyboardFocusForAppLock()
         } else {
+          if oldLocked {
+            onAccountReady(scene)
+          }
           if let url = urlDeferredByAppLock {
             urlDeferredByAppLock = nil
             onOpenURL(url, scene)

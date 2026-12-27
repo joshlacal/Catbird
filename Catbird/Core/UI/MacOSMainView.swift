@@ -69,11 +69,7 @@
                 onDismiss: { appState.onboardingManager.dismissResumableLensPill(for: appState.userDID) }
               )
             }
-            if ComposerOutbox.shared.hasPendingItems(for: appState.userDID) {
-              ComposerOutboxBanner(onReviewQueue: { openDrafts() })
-                .padding(.horizontal, Space.screenMargin)
-                .padding(.vertical, Space.sm)
-            }
+            MacOSOutboxBannerSection(onReviewQueue: { openDrafts() })
           }
         }
         .sheet(isPresented: $showingResumableLensTuner) {
@@ -136,7 +132,9 @@
           }
           .frame(minWidth: 520, minHeight: 460)
           .applyAppStateEnvironment(appState)
+          .environment(appStateManager)
           .environment(sceneContext)
+          .toastContainer(using: appState.toastManager)
         }
     }
 
@@ -161,7 +159,12 @@
         .navigationTitle(windowTitle)
         .environment(\.macOSSearchCommand, $searchCommand)
         .toolbar {
-          MacOSMainToolbar(actions: windowActions, openFeedFilters: openFeedFilters)
+          MacOSMainToolbar(
+            actions: windowActions,
+            openFeedFilters: openFeedFilters,
+            outboxPendingCount: ComposerOutbox.shared.pendingItemCount(for: appState.userDID),
+            outboxPausedCount: ComposerOutbox.shared.pausedItemCount(for: appState.userDID)
+          )
         }
       }
       .navigationSplitViewStyle(.balanced)

@@ -397,12 +397,10 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     collectionView.bounces = true
     collectionView.alwaysBounceVertical = true
     collectionView.showsVerticalScrollIndicator = true
-    #if compiler(>=6.2)
     if #available(iOS 26.0, *) {
       collectionView.topEdgeEffect.style = .soft
       collectionView.bottomEdgeEffect.style = .soft
     }
-    #endif
 
     // Keep the collection view in a normal (unflipped) coordinate space.
     // We preserve scroll position when prepending older messages by adjusting contentOffset.
@@ -1163,28 +1161,26 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   }
 
     private func updateComposerScrollEdgeInteraction() {
-      #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-          let target = composerHost?.mountedView
-          if let previous = composerEdgeInteractionView, previous !== target {
-            for interaction in previous.interactions where interaction is UIScrollEdgeElementContainerInteraction {
-              previous.removeInteraction(interaction)
-            }
-            composerEdgeInteractionView = nil
+      if #available(iOS 26.0, *) {
+        let target = composerHost?.mountedView
+        if let previous = composerEdgeInteractionView, previous !== target {
+          for interaction in previous.interactions where interaction is UIScrollEdgeElementContainerInteraction {
+            previous.removeInteraction(interaction)
           }
-          guard let target, let collectionView else { return }
-          let hasInteraction = target.interactions.contains {
-            $0 is UIScrollEdgeElementContainerInteraction
-          }
-          if !hasInteraction {
-            let interaction = UIScrollEdgeElementContainerInteraction()
-            interaction.scrollView = collectionView
-            interaction.edge = .bottom
-            target.addInteraction(interaction)
-          }
-          composerEdgeInteractionView = target
+          composerEdgeInteractionView = nil
         }
-      #endif
+        guard let target, let collectionView else { return }
+        let hasInteraction = target.interactions.contains {
+          $0 is UIScrollEdgeElementContainerInteraction
+        }
+        if !hasInteraction {
+          let interaction = UIScrollEdgeElementContainerInteraction()
+          interaction.scrollView = collectionView
+          interaction.edge = .bottom
+          target.addInteraction(interaction)
+        }
+        composerEdgeInteractionView = target
+      }
     }
 
   /// One entry point for bottom-chrome height changes. The composer calls it from

@@ -11,6 +11,13 @@ import SwiftUI
 @MainActor
 @Observable
 final class MLSConversationDetailController {
+  enum TranscriptOverlayState: Equatable, Sendable {
+    case none
+    case empty
+    case interrupted
+    case failed(message: String)
+  }
+
   let conversationId: String
 
   var dataSource: MLSConversationDataSource?
@@ -37,6 +44,8 @@ final class MLSConversationDetailController {
   var editSession = MLSMessageEditSession()
   var deleteForMeMessageID: String?
   var reportTarget: MLSConversationModerationTarget?
+  var shareAwaitingReplacement: PendingChatShare?
+  var showingShareReplacementAlert: Bool = false
   var imageSender: MLSImageSender?
   var imageSenderAccountDID: String?
   @ObservationIgnored weak var imageSenderCoordinator: MLSClientCoordinator?
@@ -188,9 +197,25 @@ final class MLSConversationDetailController {
     }
   }
 
+  func hasPendingPeerKeyChange(_ peerDID: String) -> Bool {
+    let canonical = MLSProfileEnricher.canonicalDID(peerDID)
+    return !canonical.isEmpty && peerKeyChangeDIDs.contains { MLSProfileEnricher.canonicalDID($0) == canonical }
+  }
+
   func markPeerRepinned(_ peerDID: String) {
     let canonical = MLSProfileEnricher.canonicalDID(peerDID)
     peerKeyChangeDIDs.removeAll { MLSProfileEnricher.canonicalDID($0) == canonical }
+  }
+
+  func peerHandle(for peerDID: String) -> String? {
+    let canonical = MLSProfileEnricher.canonicalDID(peerDID)
+    guard let handle = dataSource?.enrichedProfilesSnapshot[canonical]?.handle,
+      !handle.isEmpty,
+      !handle.hasPrefix("did:")
+    else {
+      return nil
+    }
+    return handle
   }
 
   func peerDisplayName(for peerDID: String) -> String {

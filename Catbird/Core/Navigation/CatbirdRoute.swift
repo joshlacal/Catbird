@@ -46,6 +46,7 @@ struct CatbirdNavigationPath: Hashable, RandomAccessCollection, MutableCollectio
     routes.append(.profile(destination))
   }
 
+  // periphery:ignore - CatbirdNavigationPathTests.removeLastClampsSafelyWithoutTrapping checks overlong pops.
   /// Removes up to `count` trailing routes without trapping when `count` exceeds `self.count`.
   mutating func removeLast(_ count: Int) {
     guard count > 0, !routes.isEmpty else { return }

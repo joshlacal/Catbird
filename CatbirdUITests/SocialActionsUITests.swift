@@ -134,6 +134,40 @@ final class SocialActionsUITests: SocialActionsUITestCase {
     XCTAssertEqual(picker.frame.minY, restingY, accuracy: 1, "Back at the top, under the profile information")
   }
 
+  func testProfilePostsCountPinsPickerFromReplies() async throws {
+    let app = launch(
+      extraArguments: ["--support-tip-storekit-test", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+    )
+    defer { app.terminate() }
+    app.buttons["fixtureGermProfile"].tap()
+    let picker = app.segmentedControls["profileTabPicker"]
+    let postsCount = app.buttons["profile.postsCount"]
+    let firstPost = app.staticTexts["Fog lifted off the river just after nine. (1)"]
+    XCTAssertTrue(firstPost.waitForExistence(timeout: 10))
+    XCTAssertTrue(picker.waitForExistence(timeout: 5))
+    picker.buttons["Replies"].tap()
+    let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "(reply 1)")).firstMatch
+    XCTAssertTrue(reply.waitForExistence(timeout: 10))
+    XCTAssertTrue(picker.buttons["Replies"].isSelected)
+    XCTAssertTrue(postsCount.waitForExistence(timeout: 5))
+    XCTAssertTrue(postsCount.isHittable)
+    let bar = app.navigationBars.firstMatch
+    XCTAssertGreaterThan(picker.frame.minY, bar.frame.maxY + 16)
+
+    postsCount.tap()
+    XCTAssertTrue(firstPost.waitForExistence(timeout: 10))
+    XCTAssertTrue(picker.buttons["Posts"].isSelected)
+    let deadline = ContinuousClock.now + .seconds(5)
+    while picker.frame.minY > bar.frame.maxY + 16, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    XCTAssertGreaterThanOrEqual(picker.frame.minY, bar.frame.maxY - 0.5)
+    XCTAssertLessThanOrEqual(picker.frame.minY, bar.frame.maxY + 16)
+    XCTAssertTrue(picker.buttons["Replies"].isHittable)
+    XCTAssertTrue(firstPost.isHittable)
+    attach(app, name: "profile-posts-count-pinned")
+  }
+
   /// At an accessibility text size the profile information is much taller, and the picker still
   /// pins under the bar with every segment usable.
   func testProfileTabPickerPinsAtAccessibilityTextSize() {

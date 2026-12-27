@@ -3,7 +3,7 @@ import Petrel
 
 /// A snapshot of exactly what the verifier is asked to approve. A fresh
 /// AppView response must still yield the same action at confirmation.
-struct ProfileVerificationAction: Identifiable, Equatable, Sendable {
+struct ProfileVerificationAction: Identifiable, Hashable, Sendable {
   let issuer: DID
   let subject: DID
   let handle: Handle

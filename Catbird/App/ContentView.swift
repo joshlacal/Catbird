@@ -272,6 +272,7 @@ struct MainContentView: View {
   #endif
 
   // Auxiliary sheets
+  @State private var showingComposerDrafts = false
   @State private var showingVerifyEmailCode: String?
   @State private var showingGroupChatCode: String?
   @State private var showingEncryptedGroupInviteFragment: String?
@@ -282,9 +283,9 @@ struct MainContentView: View {
 
   private var isBlockedByOtherModal: Bool {
     #if os(iOS)
-      return isShellModalBlocked || sceneContext.isAccountSwitcherPresented
+      return showingComposerDrafts || isShellModalBlocked || sceneContext.isAccountSwitcherPresented
     #else
-      return showingVerifyEmailCode != nil
+      return showingComposerDrafts || showingVerifyEmailCode != nil
         || showingGroupChatCode != nil
         || showingEncryptedGroupInviteFragment != nil
         || sceneContext.isAccountSwitcherPresented
@@ -298,6 +299,7 @@ struct MainContentView: View {
     }
     .modifier(StartupPresentationQueueModifier(isBlockedByOtherModal: isBlockedByOtherModal))
     .modifier(StarterPackJoinStatusBannerModifier())
+    .modifier(ComposerOutboxBannerModifier(onReviewQueue: openDraftsBrowser))
     .modifier(
       CrossPlatformExternalIntentsModifier(
         showingVerifyEmailCode: $showingVerifyEmailCode,
@@ -325,23 +327,44 @@ struct MainContentView: View {
     )
     .modifier(MainComposeOverlayEnvironmentModifier(actions: composeOverlayActionsIfAvailable))
     .onChange(of: appState.networkMonitor.restorationGeneration) { _, _ in
-      guard appState.networkMonitor.isConnected,
-        ComposerOutbox.shared.hasRetryableItems(for: appState.userDID)
-      else { return }
+      guard appState.networkMonitor.isConnected else { return }
       let capturedAppState = appState
       Task { @MainActor in
+        await ComposerOutbox.shared.ensureLoaded()
+        guard ComposerOutbox.shared.hasRetryableItems(for: capturedAppState.userDID) else { return }
         await ComposerOutbox.shared.processAll(appState: capturedAppState, forceRetry: true)
       }
     }
     .onChange(of: appState.userDID) { _, newDID in
       guard !newDID.isEmpty,
-        appState.networkMonitor.isConnected,
-        ComposerOutbox.shared.hasRetryableItems(for: newDID)
+        appState.networkMonitor.isConnected
       else { return }
       let capturedAppState = appState
       Task { @MainActor in
+        await ComposerOutbox.shared.ensureLoaded()
+        guard capturedAppState.userDID == newDID,
+          ComposerOutbox.shared.hasRetryableItems(for: newDID)
+        else { return }
         await ComposerOutbox.shared.processAll(appState: capturedAppState)
       }
+    }
+    .onChange(of: ComposerOutbox.shared.lastPauseEvent) { _, event in
+      handleOutboxPauseEvent(event)
+    }
+    .sheet(isPresented: $showingComposerDrafts) {
+      DraftsListView(
+        appState: appState,
+        editingSession: sceneContext.composerEditingSession,
+        onSelectDraft: { draft in
+          showingComposerDrafts = false
+          openComposerRestoring(draft)
+        }
+      )
+      .modifier(DraftsSheetFrameModifier())
+      .applyAppStateEnvironment(appState)
+      .environment(appStateManager)
+      .environment(sceneContext)
+      .toastContainer(using: appState.toastManager)
     }
   }
 
@@ -361,7 +384,9 @@ struct MainContentView: View {
           handleExternalComposeIntent(prefillText)
         },
         onModalBlockedChange: { blocked in
-          isShellModalBlocked = blocked
+          if isShellModalBlocked != blocked {
+            isShellModalBlocked = blocked
+          }
         }
       )
       .ignoresSafeArea()
@@ -388,6 +413,7 @@ struct MainContentView: View {
       PlatformAgeProtectedContent(operation: .generalContent, identityKey: "macos_main_\(appState.userDID)") {
         MacOSMainView()
           .id(appState.userDID)
+          .toastContainer(using: appState.toastManager)
       }
       .equatable()
     #endif
@@ -603,37 +629,56 @@ extension MainContentView {
     presentUnifiedComposer(initialText: initialText, useZoomTransition: shouldUseFABZoomTransition)
   }
 
-  #if os(iOS)
-    private func openComposerRestoring(_ draft: DraftPostViewModel) {
-      guard !sceneContext.isInvalidated else { return }
-      do {
-        let session = sceneContext.composerEditingSession
-        let claim = try session.restoreSaved(draft)
-        presentUnifiedComposer(editingClaim: claim)
-      } catch {
-        logger.error("Failed to restore saved draft: \(error.localizedDescription, privacy: .public)")
-        if let message = UserFacingError.message(
-          for: error,
-          action: String(
-            localized: "open your saved draft", comment: "Action phrase when restoring a saved post draft fails")
-        ) {
-          showComposerIssue(message)
-        }
+  private func openComposerRestoring(_ draft: DraftPostViewModel) {
+    guard !sceneContext.isInvalidated else { return }
+    do {
+      let session = sceneContext.composerEditingSession
+      let claim = try session.restoreSaved(draft)
+      presentUnifiedComposer(editingClaim: claim)
+    } catch {
+      logger.error("Failed to restore saved draft: \(error.localizedDescription, privacy: .public)")
+      if let message = UserFacingError.message(
+        for: error,
+        action: String(
+          localized: "open your saved draft", comment: "Action phrase when restoring a saved post draft fails")
+      ) {
+        showComposerIssue(message)
       }
     }
-  #endif
+  }
 
   private func showComposerIssue(_ message: String) {
     appState.toastManager.show(ToastItem(message: message, icon: "exclamationmark.triangle.fill"))
   }
 
-  #if os(iOS)
-    private func openDraftsBrowser() {
-      rootShellController?.modalCoordinator.presentDrafts { draft in
-        openComposerRestoring(draft)
+  private func handleOutboxPauseEvent(_ event: ComposerOutboxPauseEvent?) {
+    guard let event, event.isCurrent(in: ComposerOutbox.shared.items, for: appState.userDID),
+      let toast = ComposerOutboxPauseToast.makeToast(
+        for: event,
+        activeAccountDID: appState.userDID,
+        onReview: {
+          // A retry, discard or account switch may occur while the toast is visible.
+          guard ComposerOutbox.shared.lastPauseEvent == event,
+            event.isCurrent(in: ComposerOutbox.shared.items, for: appState.userDID)
+          else { return }
+          openDraftsBrowser()
+        }
+      )
+    else { return }
+    appState.toastManager.show(toast)
+  }
+
+  private func openDraftsBrowser() {
+    #if os(iOS)
+      if let modalCoordinator = rootShellController?.modalCoordinator {
+        modalCoordinator.presentDrafts { draft in
+          openComposerRestoring(draft)
+        }
+        return
       }
-    }
-  #endif
+    #endif
+    showingComposerDrafts = true
+  }
 
   #if os(iOS)
     private func beginCameraCapture(_ mode: CameraCaptureMode) async {
@@ -890,7 +935,7 @@ extension View {
 
 private struct SoftScrollEdgeEffectModifier: ViewModifier {
   func body(content: Content) -> some View {
-    #if os(macOS) && compiler(>=6.2)
+    #if os(macOS)
       if #available(macOS 26.0, *) {
         content.scrollEdgeEffectStyle(.soft, for: .all)
       } else {
@@ -1016,11 +1061,14 @@ private struct MainComposeOverlayEnvironmentModifier: ViewModifier {
 
     private func fab(actions: MainComposeOverlayActions) -> some View {
       let session = sceneContext.composerEditingSession
+      let outbox = ComposerOutbox.shared
       return FAB(
         composeAction: { actions.compose() },
         feedsAction: {},
         showFeedsButton: false,
         hasMinimizedComposer: session.hasMinimizedDraft,
+        outboxPendingCount: outbox.pendingItemCount(for: appState.userDID),
+        outboxPausedCount: outbox.pausedItemCount(for: appState.userDID),
         newPostAction: { actions.newPost() },
         showDraftsAction: { actions.showDrafts() },
         takePhotoAction: { actions.takePhoto() },
@@ -1035,6 +1083,16 @@ private struct MainComposeOverlayEnvironmentModifier: ViewModifier {
     }
   }
 #endif
+
+private struct DraftsSheetFrameModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(macOS)
+      content.frame(minWidth: 520, minHeight: 460)
+    #else
+      content
+    #endif
+  }
+}
 
 #if DEBUG
   #Preview("ContentView") {

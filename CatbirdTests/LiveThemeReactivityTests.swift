@@ -260,14 +260,18 @@ struct LiveThemeReactivityTests {
     #expect(blockedCell.contentView.backgroundColor == .clear)
   }
 
-  @Test("ChatTabView and swept plain Lists hide default scroll background and theme every row")
+    @Test("ChatConversationListView and swept plain Lists hide default scroll background and theme every row")
   func sweptListsConfigureThemeBackgrounds() throws {
-    let chatTab = try Self.sourceFile("Catbird/Features/Chat/Views/ChatTabView.swift")
-    #expect(chatTab.contains(".scrollContentBackground(.hidden)"))
-    #expect(chatTab.contains("DeviceApprovalCard(model: deviceApproval)"))
-    let approvalRange = try #require(chatTab.range(of: "DeviceApprovalCard(model: deviceApproval)"))
-    let approvalBlock = String(chatTab[approvalRange.lowerBound..<chatTab.index(approvalRange.upperBound, offsetBy: 220)])
-    #expect(approvalBlock.contains(".themedListRowBackground("))
+      let chatList = try Self.sourceFile("Catbird/Features/Chat/Views/ChatConversationListView.swift")
+      let inboxBanners = try Self.sourceFile("Catbird/Features/Chat/Views/Components/ChatInboxSharedComponents.swift")
+      #expect(chatList.contains(".scrollContentBackground(.hidden)"))
+      #expect(inboxBanners.contains("DeviceApprovalCard(model: self.deviceApproval)"))
+      let approvalRange = try #require(inboxBanners.range(of: "DeviceApprovalCard(model: self.deviceApproval)"))
+      let approvalBlock = String(
+        inboxBanners[approvalRange.lowerBound..<inboxBanners.index(approvalRange.upperBound, offsetBy: 120)]
+      )
+      #expect(approvalBlock.contains("ChatInboxNoticeRowStyle("))
+      #expect(inboxBanners.contains(".themedListRowBackground("))
 
     for relativePath in [
       "Catbird/Features/Notifications/Views/NotificationsView.swift",

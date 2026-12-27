@@ -17,7 +17,6 @@ struct TypeaheadView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var catbirdTheme
     @Environment(\.colorScheme) private var colorScheme
-    private let baseUnit: CGFloat = 3
     
     private let logger = Logger(subsystem: "blue.catbird", category: "TypeaheadView")
     
@@ -43,7 +42,7 @@ struct TypeaheadView: View {
                 suggestionsList
             }
         }
-        .animation(.smooth(duration: 0.2), value: viewModel.typeaheadResultsCount)
+    .catbirdAnimation(Motion.instant, value: viewModel.typeaheadResultsCount)
     }
     
     private var emptyStateView: some View {
@@ -86,7 +85,7 @@ struct TypeaheadView: View {
                         VStack(spacing: 0) {
                             ProfileRowView(profile: profile, path: $path)
                                 .mainContentFrame()
-                                .padding(.top, baseUnit * 3)
+                .padding(.top, Space.sm)
                                 .onTapGesture {
                                     viewModel.addRecentProfileSearchBasic(profile: profile)
                                 }

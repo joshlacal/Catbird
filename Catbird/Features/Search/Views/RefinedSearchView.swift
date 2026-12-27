@@ -190,9 +190,9 @@ enum SearchSuggestionsOverlayGate {
         sceneContext.navigationManager.pathBinding(for: 1)
     }
 
-    /// The active-filter chip bar applies to post results (Top + Latest scopes).
+    /// The inline filter rail applies to Top and Latest post results (including loading transitions).
     private var shouldShowFilterBar: Bool {
-        viewModel.searchState == .results
+      (viewModel.searchState == .results || (viewModel.searchState == .loading && viewModel.isCommittedSearch))
             && (viewModel.selectedContentType == .top || viewModel.selectedContentType == .latest)
     }
 
@@ -269,10 +269,15 @@ enum SearchSuggestionsOverlayGate {
 
             // Edge-to-edge content; individual rows constrain via .mainContentFrame()
             VStack(spacing: 0) {
-                if shouldShowFilterBar && viewModel.filterState.activeFilterCount > 0 {
+          if shouldShowFilterBar {
                     SearchFilterBar(
                         filterState: viewModel.filterState,
                         locale: locale,
+              onUpdateFilters: { updated in
+                if let client = appState.atProtoClient {
+                  viewModel.applyFilterState(updated, client: client)
+                }
+              },
                         onFiltersTap: { isShowingFiltersSheet = true },
                         onResetFilters: {
                             if let client = appState.atProtoClient {
@@ -283,7 +288,7 @@ enum SearchSuggestionsOverlayGate {
                             }
                         }
                     )
-                    .transition(.move(edge: .top).combined(with: .opacity))
+            .catbirdTransition(.move(edge: .top).combined(with: .opacity))
                 } else if shouldShowPostFiltersScopeNote {
                     postFiltersScopeNoteBanner
                 }
@@ -375,7 +380,7 @@ enum SearchSuggestionsOverlayGate {
                     .onAppear { logger.debug("Showing loadingView") }
             }
         }
-        .animation(.smooth(duration: 0.25), value: viewModel.searchState)
+      .catbirdAnimation(Motion.enter, value: viewModel.searchState)
         .onChange(of: viewModel.searchState) { oldState, newState in
             logger.debug("Search state changed from \(String(describing: oldState)) to \(String(describing: newState))")
         }
@@ -729,10 +734,7 @@ enum SearchSuggestionsOverlayGate {
             }
 
             if !matchingRecent.isEmpty || !profiles.isEmpty {
-                Rectangle()
-                    .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
-                    .frame(height: 0.5)
-                    .padding(.leading, 16)
+          CatbirdHairline(extent: .leadingInset(Space.screenMargin))
             }
         }
         .modifier(SearchSuggestionRowModifier())
@@ -750,10 +752,7 @@ enum SearchSuggestionsOverlayGate {
                 .buttonStyle(.plain)
                 .accessibilityHint("Recent search")
 
-                Rectangle()
-                    .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
-                    .frame(height: 0.5)
-                    .padding(.leading, 58)
+          CatbirdHairline(extent: .leadingInset(Space.x5l + Space.sm))
             }
             .modifier(SearchSuggestionRowModifier())
         }
@@ -764,13 +763,12 @@ enum SearchSuggestionsOverlayGate {
             let lastProfileDID = profiles.last?.did
             VStack(alignment: .leading, spacing: 0) {
                 Text("Profiles")
-                    .appFont(AppTextRole.subheadline)
-                    .fontWeight(.semibold)
+            .appFont(AppTextRole.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-                    .padding(.bottom, 6)
+            .padding(.horizontal, Space.screenMargin)
+            .padding(.top, Space.md)
+            .padding(.bottom, Space.sm)
 
                 ForEach(profiles, id: \.did) { profile in
                     VStack(spacing: 0) {
@@ -783,10 +781,7 @@ enum SearchSuggestionsOverlayGate {
                         .buttonStyle(.plain)
 
                         if profile.did != lastProfileDID {
-                            Rectangle()
-                                .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
-                                .frame(height: 0.5)
-                                .padding(.leading, 72)
+                CatbirdHairline(extent: .leadingInset(Space.screenMargin + ControlHeight.minHitTarget + Space.md))
                         }
                     }
                 }
@@ -913,20 +908,19 @@ enum SearchSuggestionsOverlayGate {
     }
 
     private func profileSuggestionRow(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
-      HStack(spacing: 12) {
+      HStack(spacing: Space.md) {
         AsyncProfileImage(
         url: URL(string: profile.avatar?.uriString() ?? ""),
         displayName: profile.displayName,
         handle: profile.handle.description,
-        size: 44,
+          size: ControlHeight.minHitTarget,
         did: profile.did.didString(),
         labels: profile.labels
             )
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          HStack(spacing: Space.xs) {
                     Text(profile.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? "@\(profile.handle)")
-                        .appFont(AppTextRole.body)
-                        .fontWeight(.semibold)
+              .appFont(AppTextRole.body.weight(.semibold))
                         .foregroundStyle(Color.dynamicText(appState.themeManager, style: .primary, currentScheme: colorScheme))
                         .lineLimit(1)
 
@@ -940,7 +934,7 @@ enum SearchSuggestionsOverlayGate {
                     }
                 }
 
-                HStack(spacing: 6) {
+          HStack(spacing: Space.sm) {
                     Text(verbatim: "@\(profile.handle)")
                         .appFont(AppTextRole.subheadline)
                         .foregroundStyle(Color.dynamicText(appState.themeManager, style: .secondary, currentScheme: colorScheme))
@@ -951,15 +945,15 @@ enum SearchSuggestionsOverlayGate {
                     }
                 }
             }
-            Spacer(minLength: 8)
+        Spacer(minLength: Space.sm)
             Image(systemName: "chevron.forward")
                 .appFont(AppTextRole.caption.weight(.semibold))
                 .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(minHeight: 64)
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.vertical, Space.md)
+      .frame(minHeight: Space.x6l)
         .accessibilityElement(children: .combine)
     }
 

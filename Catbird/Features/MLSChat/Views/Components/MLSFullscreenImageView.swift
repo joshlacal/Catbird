@@ -27,6 +27,7 @@ struct MLSFullscreenImageView: View {
 
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var fullImage: PlatformImage?
   @State private var showControls = true
   @State private var isAltTextExpanded = false
@@ -59,7 +60,7 @@ struct MLSFullscreenImageView: View {
 
   var body: some View {
     ZStack {
-      Color.black.ignoresSafeArea()
+      CatbirdSRGBColor.trueBlackBackgroundColor.ignoresSafeArea()
 
       #if os(iOS)
       MLSZoomableUIImageWrapper(
@@ -70,14 +71,14 @@ struct MLSFullscreenImageView: View {
       )
       .ignoresSafeArea()
       .onTapGesture {
-        withAnimation { showControls.toggle() }
+          Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) { showControls.toggle() }
       }
       #else
       Image(nsImage: displayImage)
         .resizable()
         .aspectRatio(contentMode: .fit)
         .onTapGesture {
-          withAnimation { showControls.toggle() }
+            Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) { showControls.toggle() }
         }
       #endif
 
@@ -193,7 +194,10 @@ struct MLSFullscreenImageView: View {
       .padding(.horizontal, Space.sm)
       .background(
         LinearGradient(
-          colors: [.black.opacity(0.5), .clear],
+          colors: [
+            CatbirdThemeColors.resolve(colorScheme: .dark, darkThemeMode: .dim).shadowColor(),
+            .clear
+          ],
           startPoint: .top,
           endPoint: .bottom
         )
@@ -209,7 +213,7 @@ struct MLSFullscreenImageView: View {
           isExpanded: $isAltTextExpanded,
           alignment: .leading
         )
-        .padding(.bottom, 16)
+        .padding(.bottom, Space.lg)
       }
     }
   }

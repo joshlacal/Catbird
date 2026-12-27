@@ -192,9 +192,7 @@
     let onDismiss: () -> Void
 
     private var glassStyle: CatbirdGlassStyle {
-      #if compiler(>=6.2)
-        if #available(iOS 26.0, *) { return .clear }
-      #endif
+      if #available(iOS 26.0, *) { return .clear }
       // The prominent fallback uses solid accent behind the on-accent labels.
       return .prominent
     }

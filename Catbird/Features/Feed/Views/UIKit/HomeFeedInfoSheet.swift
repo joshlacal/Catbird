@@ -201,7 +201,7 @@
 
           if !isList, CopilotAvailability.isAvailable {
             Button {
-              model.requestFromInfo(.askCatbird)
+              requestFollowUp(.askCatbird)
             } label: {
               Label("Ask Catbird", systemImage: "sparkles")
             }
@@ -212,7 +212,7 @@
           if canReport {
             Button(role: .destructive) {
               PlatformHaptics.light()
-              model.requestFromInfo(.report)
+              requestFollowUp(.report)
             } label: {
               Label(isList ? "Report List" : "Report Feed", systemImage: "exclamationmark.circle")
             }
@@ -224,6 +224,11 @@
       default:
         EmptyView()
       }
+    }
+
+    private func requestFollowUp(_ followUp: HomeFeedContextModel.InfoFollowUp) {
+      model.pendingInfoFollowUp = followUp
+      dismiss()
     }
 
     private var canReport: Bool {
