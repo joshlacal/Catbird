@@ -1045,6 +1045,7 @@ final class AppStateManager {
       TrendingTopicsDiskCache.remove(accountDID: loggingOutDID)
       FeedWidgetDataProvider.shared.clearWidgetData(for: loggingOutDID)
       IncomingSharedDraftHandler.clearStagedDrafts(for: loggingOutDID)
+      WidgetHandoffStore.purgeTokens(forAccountDID: loggingOutDID)
       await IntentClientProvider.shared.invalidateClient(for: loggingOutDID)
       await SpotlightEntityDonator.shared.removeAll()
     }
@@ -1072,6 +1073,7 @@ final class AppStateManager {
     TrendingTopicsDiskCache.remove(accountDID: did)
     FeedWidgetDataProvider.shared.clearWidgetData(for: did)
     IncomingSharedDraftHandler.clearStagedDrafts(for: did)
+    WidgetHandoffStore.purgeTokens(forAccountDID: did)
     await IntentClientProvider.shared.invalidateClient(for: did)
     ThreadManager.clearPrefillCache()
     await MLSInviteLinkPreviewCache.shared.invalidateAll()
@@ -1729,6 +1731,7 @@ final class AppStateManager {
     // Stop showing the removed account's posts in widgets and Spotlight
     FeedWidgetDataProvider.shared.clearWidgetData(for: userDID)
     IncomingSharedDraftHandler.clearStagedDrafts(for: userDID)
+    WidgetHandoffStore.purgeTokens(forAccountDID: userDID)
     await IntentClientProvider.shared.invalidateClient(for: userDID)
     await SpotlightEntityDonator.shared.removeAll()
   }
