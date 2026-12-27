@@ -1,10 +1,11 @@
 # Weekly dependency update pull requests, grouped to keep review load low.
 #
-# Dependabot's swift ecosystem reads Package.swift manifests, covering the app's
-# direct third-party Swift packages via /Packages/CatbirdDependencies as well as
-# /Packages/CatbirdMacros and /tools/design-lint. Sibling revisions in
-# .github/ci/ios-dependencies.json are tracked separately by the weekly sibling
-# drift workflow.
+# Dependabot's swift ecosystem targets only the standalone /tools/design-lint
+# package. App workspace packages (/Packages/CatbirdDependencies and
+# /Packages/CatbirdMacros) share Catbird.xcodeproj's Package.resolved lockfile
+# (which Dependabot cannot update), so newer upstream releases for those
+# packages — alongside sibling revisions in .github/ci/ios-dependencies.json —
+# are reported weekly by .github/workflows/sibling-drift-check.yml instead.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -20,10 +21,7 @@ updates:
       prefix: "CI"
 
   - package-ecosystem: swift
-    directories:
-      - "/Packages/CatbirdDependencies"
-      - "/Packages/CatbirdMacros"
-      - "/tools/design-lint"
+    directory: "/tools/design-lint"
     schedule:
       interval: weekly
       day: monday
