@@ -1,6 +1,7 @@
 #if os(iOS)
 import Foundation
 import Petrel
+  import SwiftData
 import Testing
 @testable import Catbird
 
@@ -375,9 +376,9 @@ struct ComposerOutboxTests {
 
     // Discarding itemToDiscard removes it and cleans up its photo.
     var discardedCleanupURLs: Set<String> = []
-    outbox.discard(id: itemToDiscard.id) { urls in
-      discardedCleanupURLs.formUnion(urls)
-    }
+      await outbox.discard(id: itemToDiscard.id) { urls in
+        discardedCleanupURLs.formUnion(urls)
+      }
     _ = await sandbox.janitor().removeUnreferenced(discardedCleanupURLs)
     #expect(!DraftPhotoSandbox.exists(discardedPhoto))
     #expect(outbox.items.isEmpty)
@@ -575,7 +576,7 @@ struct ComposerOutboxTests {
     #expect(afterRetry[2].status == .pending)
 
     // Taking item 2 for editing removes only item 2 and preserves its photo on disk.
-    let taken = outbox.takeForEditing(id: item2.id)
+      let taken = await outbox.takeForEditing(id: item2.id)
     #expect(taken?.id == item2.id)
     #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item3.id])
     #expect(DraftPhotoSandbox.exists(photo2))
@@ -591,9 +592,9 @@ struct ComposerOutboxTests {
 
     // Confirmed discard removes replacementItem2 and cleans up photo2 while keeping items 1 and 3 intact.
     var discardedURLs: Set<String> = []
-    outbox.discard(id: replacementItem2.id) { urls in
-      discardedURLs = urls
-    }
+      await outbox.discard(id: replacementItem2.id) { urls in
+        discardedURLs = urls
+      }
     _ = await sandbox.janitor().removeUnreferenced(discardedURLs)
     #expect(outbox.items(for: "did:plc:alice").map(\.id) == [item1.id, item3.id])
     #expect(!DraftPhotoSandbox.exists(photo2))
@@ -915,7 +916,8 @@ struct ComposerOutboxTests {
       try FileManager.default.removeItem(at: queueURL)
       try FileManager.default.createDirectory(at: queueURL, withIntermediateDirectories: true)
 
-      outbox.discard(id: firstItem.id, cleanupMedia: { _ in })
+      let discarded = await outbox.discard(id: firstItem.id, cleanupMedia: { _ in })
+      #expect(!discarded)
       let firstFlush = await outbox.flushPersistence()
       #expect(!firstFlush)
       #expect(outbox.hasUnpersistedChanges)
@@ -927,9 +929,9 @@ struct ComposerOutboxTests {
         cleanupMedia: { _ in }
       )
       #expect(!sentDuringFailure)
-      #expect(outbox.items.map(\.id) == [secondItem.id])
+      #expect(outbox.items.map(\.id) == [firstItem.id, secondItem.id])
 
-      // Remove the blocking directory and verify a subsequent flush retries and persists.
+      // Remove the blocking directory and verify a subsequent flush keeps the rejected discard rolled back.
       try FileManager.default.removeItem(at: queueURL)
       let retryFlush = await outbox.flushPersistence()
       #expect(retryFlush)
@@ -937,7 +939,7 @@ struct ComposerOutboxTests {
 
       let reloaded = ComposerOutbox(queueURL: queueURL)
       await reloaded.ensureLoaded()
-      #expect(reloaded.items.map(\.id) == [secondItem.id])
+      #expect(reloaded.items.map(\.id) == [firstItem.id, secondItem.id])
     }
 
     @Test("processAll ignores cancellation and emits lastPauseEvent on terminal failure without AppState")
@@ -1216,6 +1218,83 @@ struct ComposerOutboxTests {
 }
 
   extension ComposerOutboxTests {
+    @Test("A retry during another upload keeps its target, including when several requests overlap")
+    func targetedRetriesDuringDrain() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+      let account = "did:plc:alice"
+      let active = ComposerOutboxItem(accountDID: account, draft: sampleDraft(), recordKeys: ["A"])
+      let delayed = ["B", "C", "D"].map { key in
+        ComposerOutboxItem(accountDID: account, draft: sampleDraft(), recordKeys: [key], nextRetryAt: .distantFuture)
+      }
+      let paused = ComposerOutboxItem(accountDID: account, draft: sampleDraft(), recordKeys: ["E"], status: .paused)
+      try JSONEncoder().encode([active] + delayed + [paused]).write(to: queueURL)
+      let outbox = ComposerOutbox(queueURL: queueURL, feedbackHandler: {})
+      var sent: [String] = []
+      await outbox.processAll(
+        accountDID: account,
+        publish: { item in
+          sent.append(contentsOf: item.recordKeys)
+          guard item.id == active.id else { return }
+          for target in [delayed[0], delayed[2]] {
+            await outbox.processAll(
+              accountDID: account, targetItemID: target.id, forceRetry: true,
+              publish: { _ in Issue.record("Concurrent sender for the same account") },
+              cleanupMedia: { _ in }
+            )
+          }
+        },
+        cleanupMedia: { _ in }
+      )
+      #expect(sent == ["A", "B", "D"])
+      #expect(await outbox.flushPersistence())
+      let reloaded = ComposerOutbox(queueURL: queueURL)
+      await reloaded.ensureLoaded()
+      #expect(reloaded.items == [delayed[1], paused])
+    }
+
+    @Test("A failed edit or discard retains the queued draft, row order and photo", arguments: [true, false])
+    func failedRemovalKeepsMedia(edit: Bool) async throws {
+      let sandbox = try DraftPhotoSandbox()
+      defer { sandbox.remove() }
+      let photo = try sandbox.managedFile()
+      let account = "did:plc:alice"
+      let original = ComposerOutboxItem(
+        accountDID: account, draft: DraftPhotoSandbox.draft(naming: photo), recordKeys: ["photo"]
+      )
+      let next = ComposerOutboxItem(accountDID: account, draft: sampleDraft(), recordKeys: ["next"])
+      try JSONEncoder().encode([original, next]).write(to: sandbox.outboxQueue)
+      let gate = WriteGate()
+      let outbox = ComposerOutbox(queueURL: sandbox.outboxQueue, saveItems: gate.save, feedbackHandler: {})
+      await outbox.ensureLoaded()
+      let manager = ComposerDraftManager(
+        accountDID: account, modelContext: sandbox.container.mainContext, defaults: sandbox.recoveryDefaults
+      )
+      let session = SceneComposerEditingSession(
+        manager: manager, accountDID: account, sceneID: UUID(), defaults: sandbox.recoveryDefaults
+      )
+      let action = Task { @MainActor in
+        if edit { return try await outbox.moveToEditor(original, session: session) != nil }
+        return await outbox.discard(id: original.id) { _ in Issue.record("Early photo cleanup") }
+      }
+      await gate.waitForFirstWrite()
+      if edit { #expect(session.snapshot()?.draft == original.draft) }
+      #expect(outbox.actionableItem(id: original.id, for: account) == nil)
+      #expect(outbox.heldDraftMediaURLStrings.contains(photo.absoluteString))
+      gate.finishFirstWrite(succeeded: false)
+      let removed = try await action.value
+      #expect(!removed)
+      #expect(session.snapshot() == nil)
+      #expect(outbox.items == [original, next])
+      #expect(outbox.actionableItem(id: original.id, for: account) == original)
+      #expect(DraftPhotoSandbox.exists(photo))
+      #expect(await outbox.flushPersistence())
+      #expect(gate.saved == [original, next])
+      let reloaded = ComposerOutbox(queueURL: sandbox.outboxQueue)
+      await reloaded.ensureLoaded()
+      #expect(reloaded.items == [original, next])
+    }
+
     @Test("Retrying after an account switch uses the new account's sender and leaves paused posts alone")
     func concurrentDrainsKeepRetriesAccountScoped() async throws {
       let (dir, queueURL) = try makeTempQueueURL()

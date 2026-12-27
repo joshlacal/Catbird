@@ -277,9 +277,9 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     weak var outbox: ComposerOutbox?
   }
 
-  /// Only the editor owns a post until a snapshot containing it reaches disk.
-  /// Its receipt survives both a later failed save and an immediate successful send.
-  private final class FirstWrite {
+  /// A receipt for the snapshot that adds or removes an item. A later
+  /// unrelated write failure cannot invalidate a successful handoff.
+  private final class ItemWrite {
     let item: ComposerOutboxItem
     var saved = false
 
@@ -298,7 +298,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "ComposerOutbox")
   @ObservationIgnored private let store: ComposerOutboxStore
   @ObservationIgnored private let saveItems: @MainActor ([ComposerOutboxItem], UInt64) async -> Bool
-  @ObservationIgnored private var firstWrites: [FirstWrite] = []
+  @ObservationIgnored private var firstWrites: [ItemWrite] = []
   @ObservationIgnored private let configuredQueueURL: URL?
   @ObservationIgnored private let now: @MainActor () -> Date
   @ObservationIgnored private let isConnectedProvider: @MainActor () -> Bool
@@ -313,13 +313,18 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   @ObservationIgnored private var persistedRevision: UInt64 = 0
   @ObservationIgnored private var lastPersistSucceeded = true
   @ObservationIgnored private var needsPersistAfterHydration = false
-  @ObservationIgnored private var preHydrationRemovedIDs: Set<UUID> = []
+  @ObservationIgnored private var removals: [UUID: ItemWrite] = [:]
   @ObservationIgnored private var preHydrationPurgedAccountDIDs: Set<String> = []
   private(set) var lastPauseEvent: ComposerOutboxPauseEvent?
   // Coalesce only within the account whose publish and cleanup callbacks are running.
+  private struct DrainRequest: Equatable {
+    let target: UUID?
+    let forceRetry: Bool
+    let maxItems: Int?
+  }
+
   private final class Drain {
-    var needsAnotherPass = false
-    var forceRetry = false
+    var pendingRetryRequests: [DrainRequest] = []
   }
 
   @ObservationIgnored private var activeDrains: [String: Drain] = [:]
@@ -449,7 +454,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
 
   /// A displayed banner or confirmation can outlive a network retry or account change.
   func actionableItem(id: UUID, for accountDID: String) -> ComposerOutboxItem? {
-    guard !accountDID.isEmpty else { return nil }
+    guard !accountDID.isEmpty, removals[id] == nil else { return nil }
     return items.first { $0.id == id && $0.accountDID == accountDID && $0.status != .sending }
   }
 
@@ -527,7 +532,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       status: .pending,
       lastErrorMessage: nil
     )
-    let write = FirstWrite(item)
+    let write = ItemWrite(item)
     firstWrites.append(write)
     recordMutationAndSchedulePersist()
     await flushPersistence()
@@ -538,32 +543,12 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     return item
   }
 
-  /// Removes an item from the outbox and hands its owned draft media URLs to `DraftImageFileJanitor`.
-  func discard(id: UUID, appState: AppState) {
-    guard !appState.isAccountSwitchSuspended, actionableItem(id: id, for: appState.userDID) != nil else { return }
-    discard(id: id) { mediaURLs in
-      appState.composerDraftManager.removeUnreferencedDraftImageFiles(mediaURLs)
-    }
-  }
-
-  /// Removes an item from the outbox and invokes `cleanupMedia` with its referenced file URLs.
-  func discard(id: UUID, cleanupMedia: @MainActor (Set<String>) -> Void) {
-    if !isLoaded {
-      preHydrationRemovedIDs.insert(id)
-    }
-    guard let index = items.firstIndex(where: { $0.id == id }) else {
-      if !isLoaded {
-        needsPersistAfterHydration = true
-      }
-      return
-    }
-    let removed = items.remove(at: index)
-    recordMutationAndSchedulePersist()
-    logger.info("Outbox: discarded item id=\(removed.id.uuidString)")
+  @discardableResult
+  func discard(id: UUID, cleanupMedia: @MainActor (Set<String>) -> Void) async -> Bool {
+    guard let removed = await removeDurably(id: id) else { return false }
     let mediaURLs = removed.referencedFileURLStrings
-    if !mediaURLs.isEmpty {
-      cleanupMedia(mediaURLs)
-    }
+    if !mediaURLs.isEmpty { cleanupMedia(mediaURLs) }
+    return true
   }
 
   /// Removes every queued item belonging to `accountDID`, persists the updated queue
@@ -585,6 +570,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     guard !removedItems.isEmpty else { return [] }
 
     items.removeAll { $0.accountDID == accountDID }
+    removals = removals.filter { $0.value.item.accountDID != accountDID }
     firstWrites.removeAll { $0.item.accountDID == accountDID }
     recordMutationAndSchedulePersist()
 
@@ -602,21 +588,27 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   /// Callers MUST install `item.draft` into a live `SceneComposerEditingSession` first so
   /// `LiveDraftMediaReferences` continues protecting the media files.
   @discardableResult
-  func takeForEditing(id: UUID) -> ComposerOutboxItem? {
-    if !isLoaded {
-      preHydrationRemovedIDs.insert(id)
-    }
-    guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
-    let removed = items.remove(at: index)
+  func takeForEditing(id: UUID) async -> ComposerOutboxItem? {
+    await removeDurably(id: id)
+  }
+
+  /// Keep the item in its original position and protect all media until
+  /// the store acknowledges the snapshot that omitted it.
+  private func removeDurably(id: UUID) async -> ComposerOutboxItem? {
+    await ensureLoaded()
+    guard removals[id] == nil, let item = items.first(where: { $0.id == id && $0.status != .sending })
+    else { return nil }
+    let write = ItemWrite(item)
+    removals[id] = write
     recordMutationAndSchedulePersist()
-    logger.info("Outbox: moved item id=\(removed.id.uuidString) back to composer")
-    return removed
+    await flushPersistence()
+    return write.saved ? item : nil
   }
 
   /// Resets backoff/paused state for a single item and attempts to publish it immediately.
   func retryNow(id: UUID, appState: AppState) async {
     await ensureLoaded()
-    guard !appState.isAccountSwitchSuspended,
+    guard !appState.isAccountSwitchSuspended, removals[id] == nil,
       let index = items.firstIndex(where: { $0.id == id }),
       items[index].accountDID == appState.userDID, items[index].status != .sending
     else { return }
@@ -635,7 +627,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     await ensureLoaded()
     guard accountDID == appState.userDID, !appState.isAccountSwitchSuspended else { return }
     var mutated = false
-    for index in items.indices where items[index].accountDID == accountDID {
+    for index in items.indices where items[index].accountDID == accountDID && removals[items[index].id] == nil {
       if items[index].attemptCount >= Self.maxRetryAttempts {
         items[index].attemptCount = 0
         mutated = true
@@ -689,9 +681,9 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     cleanupMedia: @MainActor (Set<String>) -> Void
   ) async {
     guard !accountDID.isEmpty else { return }
+    var request = DrainRequest(target: targetItemID, forceRetry: forceRetry, maxItems: maxItems)
     if let active = activeDrains[accountDID] {
-      active.needsAnotherPass = true
-      active.forceRetry = active.forceRetry || forceRetry
+      if !active.pendingRetryRequests.contains(request) { active.pendingRetryRequests.append(request) }
       logger.debug("Outbox: coalesced concurrent drain request into follow-up pass")
       return
     }
@@ -700,27 +692,23 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     activeDrains[accountDID] = drain
     defer { activeDrains[accountDID] = nil }
 
-    var effectiveForceRetry = forceRetry
-    var effectiveTargetItemID = targetItemID
-
-    repeat {
-      drain.needsAnotherPass = false
+    while !Task.isCancelled {
       // Publishing suspends. A reconnect may have requested another pass while
       // a new post, removal or retry decision was still being written.
       guard await flushPersistence(), !Task.isCancelled else { return }
       let currentTime = now()
       let eligibleIDs: [UUID] = items.compactMap { item in
         guard item.accountDID == accountDID else { return nil }
-        if let effectiveTargetItemID, item.id != effectiveTargetItemID { return nil }
+        if let target = request.target, item.id != target { return nil }
         // Reconnecting skips backoff. Only an explicit retry can unpause an item.
         guard item.status != .paused else { return nil }
-        if !effectiveForceRetry, let nextRetryAt = item.nextRetryAt, nextRetryAt > currentTime {
+        if !request.forceRetry, let nextRetryAt = item.nextRetryAt, nextRetryAt > currentTime {
           return nil
         }
         return item.id
       }
 
-      let cap = maxItems.map { max(0, $0) } ?? eligibleIDs.count
+      let cap = request.maxItems.map { max(0, $0) } ?? eligibleIDs.count
       let batchIDs = Array(eligibleIDs.prefix(cap))
       if batchIDs.count < eligibleIDs.count {
         logger.info("Outbox: processing bounded batch size=\(batchIDs.count) remaining=\(eligibleIDs.count - batchIDs.count)")
@@ -731,8 +719,9 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
           break
         }
 
-        guard let startIndex = items.firstIndex(where: { $0.id == itemID }),
-              items[startIndex].accountDID == accountDID else {
+        guard removals[itemID] == nil, let startIndex = items.firstIndex(where: { $0.id == itemID }),
+          items[startIndex].accountDID == accountDID
+        else {
           continue
         }
 
@@ -796,12 +785,9 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
         }
       }
 
-      if drain.needsAnotherPass {
-        effectiveForceRetry = drain.forceRetry
-        drain.forceRetry = false
-        effectiveTargetItemID = nil
-      }
-    } while drain.needsAnotherPass && !Task.isCancelled
+      guard !drain.pendingRetryRequests.isEmpty else { return }
+      request = drain.pendingRetryRequests.removeFirst()
+    }
   }
 
   static func backoffDelay(forAttempt attempt: Int) -> TimeInterval {
@@ -837,7 +823,6 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     let existingIDs = Set(items.map(\.id))
     let filteredLoaded = loadedItems.filter { item in
       !existingIDs.contains(item.id)
-        && !preHydrationRemovedIDs.contains(item.id)
         && !preHydrationPurgedAccountDIDs.contains(item.accountDID)
     }
     let droppedAnyLoadedItem = filteredLoaded.count != loadedItems.count
@@ -846,7 +831,6 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       LiveDraftMediaReferences.recordMutation()
     }
     isLoaded = true
-    preHydrationRemovedIDs.removeAll()
     preHydrationPurgedAccountDIDs.removeAll()
 
     if needsPersistAfterHydration || droppedAnyLoadedItem {
@@ -904,12 +888,21 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     while persistedRevision < persistenceRevision {
       let targetRevision = persistenceRevision
       let staged = firstWrites.map(\.item)
-      let succeeded = await saveItems(items + staged, targetRevision)
+      let removingIDs = Set(removals.keys)
+      let retained = items.filter { !removingIDs.contains($0.id) }
+      let succeeded = await saveItems(retained + staged, targetRevision)
       overallResult = succeeded
       if succeeded {
         persistedRevision = max(persistedRevision, targetRevision)
+        if !removingIDs.isEmpty {
+          items.removeAll { removingIDs.contains($0.id) }
+          for id in removingIDs { removals.removeValue(forKey: id)?.saved = true }
+          LiveDraftMediaReferences.recordMutation()
+        }
         acceptFirstWrites(in: Set(staged.map(\.id)))
       } else {
+        // No later flush should enact an edit or discard that returned failure.
+        removals.removeAll()
         rollBackFirstWrites()
         break
       }
