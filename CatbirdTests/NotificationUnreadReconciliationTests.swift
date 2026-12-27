@@ -51,11 +51,14 @@ struct NotificationUnreadReconciliationTests {
     fixture.service.snapshots[fixture.didA] = NotificationPreferences()
     fixture.service.rawUnreadCounts[fixture.didA] = 7
     fixture.service.pages[fixture.didA] = [
-      nil: .init(cursor: nil, notifications: [
-        try fixture.makeNotification(reason: "like", token: "l1", isRead: false),
-        try fixture.makeNotification(reason: "reply", token: "r1", isRead: false),
-        try fixture.makeNotification(reason: "quote", token: "q1", isRead: true)
-      ])
+      nil: .init(
+        cursor: nil,
+        notifications: [
+          try fixture.makeNotification(reason: "like", token: "l1", isRead: false),
+          try fixture.makeNotification(reason: "reply", token: "r1", isRead: false),
+          try fixture.makeNotification(reason: "quote", token: "q1", isRead: true)
+        ]
+      )
     ]
     await fixture.manager.updateClient(fixture.clientA)
 
@@ -344,44 +347,43 @@ extension NotificationUnreadReconciliationTests {
     let promoSpam = try AutomatedFunnelTestFixtures.label(val: "automated-promo-funnel", uri: promoBot)
     let solicitation = try AutomatedFunnelTestFixtures.label(val: "solicitation-funnel", uri: funnelBot)
 
-    fixture.service.rawUnreadCounts[fixture.didA] = 3
-    fixture.service.pages[fixture.didA] = [
-      nil: .init(cursor: nil, notifications: [
-        try fixture.makeNotification(
-          reason: "follow", token: "fs1", isRead: false,
-          options: .init(authorDID: followBot, labels: [followSpam])),
-        try fixture.makeNotification(
-          reason: "mention", token: "ps1", isRead: false,
-          options: .init(authorDID: promoBot, labels: [promoSpam])),
-        try fixture.makeNotification(
-          reason: "reply", token: "sf1", isRead: false,
-          options: .init(authorDID: funnelBot, labels: [solicitation]))
-      ])
+    let spamNotifications = [
+      try fixture.makeNotification(
+        reason: "follow", token: "fs1", isRead: false,
+        options: .init(authorDID: followBot, labels: [followSpam])),
+      try fixture.makeNotification(
+        reason: "mention", token: "ps1", isRead: false,
+        options: .init(authorDID: promoBot, labels: [promoSpam])),
+      try fixture.makeNotification(
+        reason: "reply", token: "sf1", isRead: false,
+        options: .init(authorDID: funnelBot, labels: [solicitation]))
     ]
+    fixture.service.rawUnreadCounts[fixture.didA] = 3
+    fixture.service.pages[fixture.didA] = [nil: .init(cursor: nil, notifications: spamNotifications)]
     await fixture.manager.updateClient(fixture.clientA)
     await fixture.manager.checkUnreadNotifications()
 
     #expect(fixture.manager.unreadCount == 0)
-    #expect(!AskCatbirdCatchUpPolicy.isEligible(
+    let catchUpEligible = AskCatbirdCatchUpPolicy.isEligible(
       isCopilotAvailable: true, accountDID: fixture.didA,
       isAccountSwitchSuspended: false, allowsGeneralContent: true,
       unreadCount: fixture.manager.unreadCount
-    ))
+    )
+    #expect(!catchUpEligible)
 
     // Mixed normal and spam unread items reconcile to the exact visible non-spam count.
-    fixture.service.rawUnreadCounts[fixture.didA] = 4
-    fixture.service.pages[fixture.didA] = [
-      nil: .init(cursor: nil, notifications: [
-        try fixture.makeNotification(
-          reason: "mention", token: "ps2", isRead: false,
-          options: .init(authorDID: promoBot, labels: [promoSpam])),
-        try fixture.makeNotification(reason: "reply", token: "human-r1", isRead: false),
-        try fixture.makeNotification(
-          reason: "follow", token: "fs2", isRead: false,
-          options: .init(authorDID: followBot, labels: [followSpam])),
-        try fixture.makeNotification(reason: "like", token: "human-l1", isRead: false)
-      ])
+    let mixedNotifications = [
+      try fixture.makeNotification(
+        reason: "mention", token: "ps2", isRead: false,
+        options: .init(authorDID: promoBot, labels: [promoSpam])),
+      try fixture.makeNotification(reason: "reply", token: "human-r1", isRead: false),
+      try fixture.makeNotification(
+        reason: "follow", token: "fs2", isRead: false,
+        options: .init(authorDID: followBot, labels: [followSpam])),
+      try fixture.makeNotification(reason: "like", token: "human-l1", isRead: false)
     ]
+    fixture.service.rawUnreadCounts[fixture.didA] = 4
+    fixture.service.pages[fixture.didA] = [nil: .init(cursor: nil, notifications: mixedNotifications)]
     await fixture.manager.checkUnreadNotifications()
     #expect(fixture.manager.unreadCount == 2)
   }
@@ -400,22 +402,26 @@ extension NotificationUnreadReconciliationTests {
     let ownParentURI = try ATProtocolURI(uriString: "at://\(cloakBot2)/app.bsky.feed.post/ownparent")
     let v2Record = fixture.makeReplyRecord(parentURI: ownParentURI, rootURI: ownParentURI)
 
-    let v1 = try fixture.makeNotification(
+    let selfCloakNotification = try fixture.makeNotification(
       reason: "reply", token: "selfcloak", isRead: false,
       options: .init(authorDID: cloakBot1, record: v1Record))
-    let v2 = try fixture.makeNotification(
+    let coldMentionNotification = try fixture.makeNotification(
       reason: "mention", token: "coldmention", isRead: false,
       options: .init(authorDID: cloakBot2, record: v2Record))
 
     fixture.service.rawUnreadCounts[fixture.didA] = 2
-    fixture.service.pages[fixture.didA] = [nil: .init(cursor: nil, notifications: [v1, v2])]
+    fixture.service.pages[fixture.didA] = [
+      nil: .init(cursor: nil, notifications: [selfCloakNotification, coldMentionNotification])
+    ]
     await fixture.manager.updateClient(fixture.clientA)
     await fixture.manager.checkUnreadNotifications()
     #expect(fixture.manager.unreadCount == 0)
 
     let normal = try fixture.makeNotification(reason: "reply", token: "normal-r1", isRead: false)
     fixture.service.rawUnreadCounts[fixture.didA] = 3
-    fixture.service.pages[fixture.didA] = [nil: .init(cursor: nil, notifications: [v1, v2, normal])]
+    fixture.service.pages[fixture.didA] = [
+      nil: .init(cursor: nil, notifications: [selfCloakNotification, coldMentionNotification, normal])
+    ]
     await fixture.manager.checkUnreadNotifications()
     #expect(fixture.manager.unreadCount == 1)
   }
@@ -433,14 +439,17 @@ extension NotificationUnreadReconciliationTests {
 
     fixture.service.rawUnreadCounts[fixture.didA] = 2
     fixture.service.pages[fixture.didA] = [
-      nil: .init(cursor: nil, notifications: [
-        try fixture.makeNotification(
-          reason: "reply", token: "hide-unfollowed", isRead: false,
-          options: .init(authorDID: hiddenAuthor, labels: [hideLabel])),
-        try fixture.makeNotification(
-          reason: "mention", token: "hide-followed", isRead: false,
-          options: .init(authorDID: hiddenAuthor, viewer: .init(following: following), labels: [hideLabel]))
-      ])
+      nil: .init(
+        cursor: nil,
+        notifications: [
+          try fixture.makeNotification(
+            reason: "reply", token: "hide-unfollowed", isRead: false,
+            options: .init(authorDID: hiddenAuthor, labels: [hideLabel])),
+          try fixture.makeNotification(
+            reason: "mention", token: "hide-followed", isRead: false,
+            options: .init(authorDID: hiddenAuthor, viewer: .init(following: following), labels: [hideLabel]))
+        ]
+      )
     ]
     await fixture.manager.updateClient(fixture.clientA)
     await fixture.manager.checkUnreadNotifications()
@@ -458,11 +467,14 @@ extension NotificationUnreadReconciliationTests {
       val: "porn", uri: adultAuthor, src: ModerationPrefs.blueskyModerationDID)
     fixture.service.rawUnreadCounts[fixture.didA] = 1
     fixture.service.pages[fixture.didA] = [
-      nil: .init(cursor: nil, notifications: [
-        try fixture.makeNotification(
-          reason: "mention", token: "adult-m1", isRead: false,
-          options: .init(authorDID: adultAuthor, labels: [pornLabel]))
-      ])
+      nil: .init(
+        cursor: nil,
+        notifications: [
+          try fixture.makeNotification(
+            reason: "mention", token: "adult-m1", isRead: false,
+            options: .init(authorDID: adultAuthor, labels: [pornLabel]))
+        ]
+      )
     ]
     await fixture.manager.updateClient(fixture.clientA)
     await fixture.manager.checkUnreadNotifications()

@@ -99,16 +99,16 @@ struct NotificationsView: View {
     .onChange(of: appState.moderationPolicy) { _, policy in
       // The list the view model paginates is the policy-filtered one.
       viewModel.moderationPolicy = policy
-      capturedCatchUpUnreadCount = 0
-      catchUpRefreshTick &+= 1
+        capturedCatchUpUnreadCount = 0
+        catchUpRefreshTick &+= 1
     }
     .onChange(of: appState.notificationManager.unreadCount, initial: true) { _, newCount in
-      if newCount == 0 {
-        if !appState.notificationManager.isUnreadCountResetByMarkSeen {
-          capturedCatchUpUnreadCount = 0
-          catchUpRefreshTick &+= 1
-        }
-      } else if newCount > capturedCatchUpUnreadCount {
+        if newCount == 0 {
+          if !appState.notificationManager.isUnreadCountResetByMarkSeen {
+            capturedCatchUpUnreadCount = 0
+            catchUpRefreshTick &+= 1
+          }
+        } else if newCount > capturedCatchUpUnreadCount {
         capturedCatchUpUnreadCount = newCount
       }
     }
