@@ -136,7 +136,9 @@ struct MacOSAppLockRelockTests {
       authenticator: authenticator,
       now: { clock.current },
       sleep: { duration in try await sleeper.sleep(duration) },
-      isAppActive: isAppActive
+      isAppActive: isAppActive,
+      isAppAway: { !isAppActive() },
+      allowsShorterRelock: true
     )
     return CoordinatorFixture(
       coordinator: coordinator,
@@ -147,7 +149,7 @@ struct MacOSAppLockRelockTests {
   }
 
   #if os(macOS)
-    @Test("Inactive macOS coordinator locks immediately when relockInterval elapses without reactivation")
+    @Test("Inactive macOS coordinator locks immediately when the timeout elapses without reactivation")
     func inactiveMacOSLocksWhenTimerFires() async throws {
       let clock = ManualRelockClock()
       let sleeper = ManualRelockSleeper()
@@ -162,10 +164,10 @@ struct MacOSAppLockRelockTests {
       while !sleeper.hasPendingTimer {
         await Task.yield()
       }
-      #expect(sleeper.scheduledDurations == [AppLockCoordinator.relockInterval])
+      #expect(sleeper.scheduledDurations == [AppLockTimeout.defaultTimeout.interval])
       #expect(!coordinator.isLocked)
 
-      clock.advance(AppLockCoordinator.relockInterval)
+      clock.advance(AppLockTimeout.defaultTimeout.interval)
       sleeper.fire()
       while !coordinator.isLocked {
         await Task.yield()
@@ -178,7 +180,7 @@ struct MacOSAppLockRelockTests {
       )
     }
 
-    @Test("Becoming active before relockInterval cancels the macOS inactivity timer")
+    @Test("Becoming active before the timeout cancels the macOS inactivity timer")
     func becomingActiveCancelsTimer() async throws {
       let clock = ManualRelockClock()
       let sleeper = ManualRelockSleeper()
@@ -192,7 +194,7 @@ struct MacOSAppLockRelockTests {
         await Task.yield()
       }
 
-      clock.advance(AppLockCoordinator.relockInterval - 10)
+      clock.advance(AppLockTimeout.defaultTimeout.interval - 10)
       coordinator.appWillBecomeActive()
       for _ in 0..<10 {
         await Task.yield()
@@ -252,7 +254,7 @@ struct MacOSAppLockRelockTests {
         await Task.yield()
       }
 
-      clock.advance(AppLockCoordinator.relockInterval)
+      clock.advance(AppLockTimeout.defaultTimeout.interval)
       sleeper.fire()
       while !coordinator.isLocked {
         await Task.yield()

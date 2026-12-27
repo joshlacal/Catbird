@@ -16,7 +16,7 @@ struct WidgetDataReader {
       appLockReader.isEnabled()
     }
 
-  /// Returns the posts the app saved for `configKey` under `accountDID`, or nil
+    /// Returns the posts the app saved for `configKey` under `accountDID`, or nil
     /// when App Lock is enabled or that feed hasn't been loaded in the app for this account.
     /// There is deliberately no fallback to another feed, so the widget never shows one
   /// feed's posts under another feed's name.

@@ -139,6 +139,7 @@ struct AccountManagementPageResolver: Sendable {
     guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
           components.scheme?.lowercased() == "https",
           let host = components.host, !host.isEmpty,
+      !WebFetchURLPolicy.isBlockedHostName(host),
           components.user == nil, components.password == nil,
           components.path.isEmpty || components.path == "/",
           components.query == nil, components.fragment == nil,
@@ -187,18 +188,34 @@ struct AccountManagementPageResolver: Sendable {
 
   @Sendable
   static func fetchOverNetwork(_ url: URL) async throws -> Data {
+    try await fetchOverNetwork(url, session: nil)
+  }
+
+  static func fetchOverNetwork(
+    _ url: URL,
+    session sessionOverride: URLSession?,
+    addressResolver: @escaping WebFetchURLPolicy.AddressResolver = {
+      try await WebFetchURLPolicy.systemResolve($0)
+    }
+  ) async throws -> Data {
+    guard let host = url.host(percentEncoded: false), !WebFetchURLPolicy.isBlockedHostName(host) else {
+      throw URLError(.unsupportedURL)
+    }
+    do {
+      try await WebFetchURLPolicy.validateResolvedAddresses(of: url, resolver: addressResolver)
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw URLError(.cannotConnectToHost)
+    }
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: requestTimeout)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.timeoutIntervalForRequest = requestTimeout
-    configuration.timeoutIntervalForResource = requestTimeout
-    let session = URLSession(configuration: configuration)
-    defer { session.finishTasksAndInvalidate() }
-    let (data, response) = try await session.data(for: request)
+    let (data, response) = try await performDiscoveryRequest(request, sessionOverride: sessionOverride)
     guard let http = response as? HTTPURLResponse,
           http.statusCode == 200,
           http.url == url,
-          http.mimeType?.lowercased() == "application/json" else {
+      http.mimeType?.lowercased() == "application/json"
+    else {
       throw URLError(.badServerResponse)
     }
     return data
@@ -206,22 +223,48 @@ struct AccountManagementPageResolver: Sendable {
 
   @Sendable
   static func probeOverNetwork(_ request: URLRequest) async -> Bool {
+    await probeOverNetwork(request, session: nil)
+  }
+
+  static func probeOverNetwork(
+    _ request: URLRequest,
+    session sessionOverride: URLSession?,
+    addressResolver: @escaping WebFetchURLPolicy.AddressResolver = {
+      try await WebFetchURLPolicy.systemResolve($0)
+    }
+  ) async -> Bool {
     guard let url = request.url else { return false }
     if isKnownBlueskyOrigin(url) {
       return true
     }
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.timeoutIntervalForRequest = requestTimeout
-    configuration.timeoutIntervalForResource = requestTimeout
-    let session = URLSession(configuration: configuration)
-    defer { session.finishTasksAndInvalidate() }
+    guard let host = url.host(percentEncoded: false), !WebFetchURLPolicy.isBlockedHostName(host) else {
+      return false
+    }
     do {
-      let (_, response) = try await session.data(for: request)
+      try await WebFetchURLPolicy.validateResolvedAddresses(of: url, resolver: addressResolver)
+      let (_, response) = try await performDiscoveryRequest(request, sessionOverride: sessionOverride)
       guard let http = response as? HTTPURLResponse else { return false }
-      return (200...399).contains(http.statusCode)
+      // A redirect (usually to sign-in) means the page exists. It is not followed here;
+      // the browser that opens `/account` follows it.
+      return (200..<400).contains(http.statusCode)
     } catch {
       return false
     }
+  }
+
+  private static func performDiscoveryRequest(
+    _ request: URLRequest,
+    sessionOverride: URLSession?
+  ) async throws -> (Data, URLResponse) {
+    if let sessionOverride {
+      return try await sessionOverride.data(for: request, delegate: AccountDeletionRedirectBlocker.shared)
+    }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.timeoutIntervalForRequest = requestTimeout
+    configuration.timeoutIntervalForResource = requestTimeout
+    let session = AccountDeletionRedirectBlocker.makeEphemeralSession(configuration: configuration)
+    defer { session.finishTasksAndInvalidate() }
+    return try await session.data(for: request, delegate: AccountDeletionRedirectBlocker.shared)
   }
 
   private struct ProtectedResourceMetadata: Decodable {

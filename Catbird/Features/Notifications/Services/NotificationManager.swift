@@ -2718,8 +2718,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     // Skip already-decrypted MLS notifications (prevent infinite loop)
     if userInfo["_mls_decrypted"] as? Bool == true {
-      notificationLogger.debug("📦 [FG] Already decrypted MLS notification - showing as-is")
-      completionHandler([.banner, .sound])
+      presentAlreadyDecrypted(completionHandler)
       return
     }
 
@@ -2758,6 +2757,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         sender.lowercased() == recipient.lowercased() {
         notificationLogger.info("🔇 [FG] Self-sent message - suppressing notification")
         completionHandler([])
+        return
+      }
+
+      // Locked: decrypt nothing and show the push as it arrived, which is generic.
+      if presentGenericBannerIfLocked(appLock: AppStateManager.shared.appLock, completionHandler) {
         return
       }
 
@@ -3212,22 +3216,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       await attachProfilePhoto(to: content, from: avatarURL)
     }
 
-    let request = UNNotificationRequest(
-      identifier: UUID().uuidString,
-      content: content,
-      trigger: nil
-    )
-
-    UNUserNotificationCenter.current().add(request) { [weak self] error in
-      if let error = error {
-        self?.notificationLogger.error(
-          "❌ [FG] Failed to schedule decrypted notification: \(error.localizedDescription)")
-        completionHandler([.banner, .sound])
-      } else {
-        self?.notificationLogger.info("✅ [FG] Decrypted notification scheduled")
-        completionHandler([])
-      }
-    }
+    await scheduleDecrypted(content, completionHandler: completionHandler)
   }
 
   // MARK: - Foreground rich notification helpers
@@ -3389,6 +3378,51 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         MainActor.assumeIsolated {
           self.handleNotificationTapIfUnlocked(userInfo: payload, completionHandler: completionHandler)
         }
+      }
+    }
+  }
+
+  /// This banner's content is already readable, so under App Lock it is not shown.
+  @MainActor
+  private func presentAlreadyDecrypted(
+    _ completionHandler: (UNNotificationPresentationOptions) -> Void
+  ) {
+    if Self.hidesMessageContent(appLock: AppStateManager.shared.appLock) {
+      completionHandler([.sound])
+      return
+    }
+    notificationLogger.debug("📦 [FG] Already decrypted MLS notification - showing as-is")
+    completionHandler([.banner, .sound])
+  }
+
+  /// Posts the readable banner, unless the app locked while the message was being
+  /// decrypted and named.
+  private func scheduleDecrypted(
+    _ content: UNMutableNotificationContent,
+    completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) async {
+    let mustHide = await MainActor.run {
+      Self.hidesMessageContent(appLock: AppStateManager.shared.appLock)
+    }
+    if mustHide {
+      completionHandler([.banner, .sound])
+      return
+    }
+
+    let request = UNNotificationRequest(
+      identifier: UUID().uuidString,
+      content: content,
+      trigger: nil
+    )
+
+    UNUserNotificationCenter.current().add(request) { [weak self] error in
+      if let error = error {
+        self?.notificationLogger.error(
+          "❌ [FG] Failed to schedule decrypted notification: \(error.localizedDescription)")
+        completionHandler([.banner, .sound])
+      } else {
+        self?.notificationLogger.info("✅ [FG] Decrypted notification scheduled")
+        completionHandler([])
       }
     }
   }

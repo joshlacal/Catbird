@@ -1,23 +1,24 @@
 import CatbirdShared
 import Foundation
+import UserNotifications
 import WidgetKit
 
 extension NotificationManager {
   /// Injectable test seam for checking whether App Lock blocks notification widget exports.
-  @MainActor
-  static var isAppLockEnabledOverride: (() -> Bool)?
+  nonisolated(unsafe) static var isAppLockEnabledOverride: (() -> Bool)?
 
-  @MainActor
-  static func isAppLockBlockingWidgetExport() -> Bool {
+  /// Reads the saved preference, which any thread may, so publishing needs no actor.
+  static func isAppLockBlockingWidgetExport(
+    preferenceStore: AppLockPreferenceStore = .shared
+  ) -> Bool {
     if let override = isAppLockEnabledOverride {
       return override()
     }
-    return AppLockPreferenceStore.shared.isEnabled() || AppStateManager.shared.appLock.isEnabled
+    return preferenceStore.isEnabled()
   }
 
   /// Checks whether notification widget exports are allowed; when App Lock is enabled,
   /// purges any existing `notificationWidgetData` snapshot and returns `false`.
-  @MainActor
   func allowNotificationWidgetExport(
     sharedDefaults: UserDefaults? = AppGroupConstants.sharedDefaults
   ) -> Bool {
@@ -29,7 +30,6 @@ extension NotificationManager {
   }
 
   /// Combines App Lock export gating with the publication throttle check.
-  @MainActor
   func shouldPublishWidgetUnreadCount(_ count: Int, now: Date) -> Bool {
     allowNotificationWidgetExport()
       && NotificationWidgetPublication.shared.shouldPublish(count, now: now)
@@ -46,5 +46,24 @@ extension NotificationManager {
     if reloadTimelines {
       WidgetCenter.shared.reloadTimelines(ofKind: "CatbirdNotificationWidget")
     }
+  }
+
+  /// Whether message text and sender names must stay off screen: App Lock is on and the
+  /// app is locked, or has been away long enough to lock.
+  @MainActor
+  static func hidesMessageContent(appLock: AppLockCoordinator) -> Bool {
+    appLock.isEnabled && !appLock.isUnlockedNow()
+  }
+
+  /// Fails closed to the push as it arrived when message content must stay hidden.
+  /// Returns whether it answered `completionHandler`.
+  @MainActor
+  func presentGenericBannerIfLocked(
+    appLock: AppLockCoordinator,
+    _ completionHandler: (UNNotificationPresentationOptions) -> Void
+  ) -> Bool {
+    guard Self.hidesMessageContent(appLock: appLock) else { return false }
+    completionHandler([.banner, .sound])
+    return true
   }
 }

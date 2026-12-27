@@ -64,6 +64,7 @@ enum AppLockIntentGuard {
     ),
     lockedError: IntentError = .appLocked,
     preferenceStore: AppLockPreferenceStore = .shared,
+    coordinator: AppLockCoordinator? = nil,
     isCoordinatorUnlocked: (@MainActor () -> Bool)? = nil,
     authenticate: (@MainActor () async -> Bool)? = nil
   ) async throws {
@@ -74,7 +75,7 @@ enum AppLockIntentGuard {
       alreadyUnlocked = await isCoordinatorUnlocked()
     } else {
       alreadyUnlocked = await MainActor.run {
-        !AppStateManager.shared.appLock.isLocked
+        (coordinator ?? AppStateManager.shared.appLock).isUnlockedNow()
       }
     }
     if alreadyUnlocked {
@@ -85,7 +86,7 @@ enum AppLockIntentGuard {
     if let authenticate {
       didUnlock = await authenticate()
     } else {
-      let appLock = await MainActor.run { AppStateManager.shared.appLock }
+      let appLock = await MainActor.run { coordinator ?? AppStateManager.shared.appLock }
       didUnlock = await appLock.unlock(reason: reason)
     }
 

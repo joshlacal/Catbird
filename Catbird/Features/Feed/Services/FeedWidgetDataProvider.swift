@@ -247,12 +247,7 @@ final class FeedWidgetDataProvider {
   func clearExportedPosts() {
     widgetSources.removeAll()
     lastSignatures.removeAll()
-    if let sharedDefaults {
-      for key in sharedDefaults.dictionaryRepresentation().keys
-      where key.hasPrefix("widgetData_") || key.hasPrefix(FeedWidgetConstants.feedDataKey) {
-        sharedDefaults.removeObject(forKey: key)
-      }
-    }
+    Self.removeExportedSnapshots(in: sharedDefaults)
     reloadFeedTimelines()
   }
 

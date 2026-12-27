@@ -56,12 +56,12 @@ public enum GatewayPermission: String, CaseIterable, Sendable, Hashable, Equatab
     if grantedScopes.contains(rawValue) { return true }
     guard let audience = appViewAudience else { return false }
     if grantedScopes.contains("transition:generic") { return true }
-    let encodedAudience = "aud=" + audience.replacingOccurrences(of: "#", with: "%23")
-    return grantedScopes.contains { scope in
-      scope.hasPrefix("rpc")
-        && scope.split(separator: "&").contains { $0.hasSuffix(encodedAudience) || $0.hasSuffix("aud=" + audience) }
-        && scope.contains("lxm=app.bsky.")
-    }
+    return CatbirdOAuthScopes.hasExplicitScopeGrant(
+      forAudience: audience,
+      includePrefix: "include:app.bsky.authFullApp?",
+      requiredMethod: "app.bsky.feed.getTimeline",
+      in: grantedScopes
+    )
   }
 
   /// The AppView service DID an `include:app.bsky.authFullApp` permission is for.

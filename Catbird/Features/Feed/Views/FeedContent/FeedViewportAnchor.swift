@@ -52,7 +52,11 @@ struct FeedViewportAnchor {
               - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
           // Setting the offset can collapse a large title during the first pass. Resolve
           // the post's position with the new inset before the next frame can be drawn.
-          let rowY = titleAnchor?.afterCollapse(in: collectionView)?.viewportY ?? viewportY
+          var rowY = titleAnchor?.afterCollapse(in: collectionView)?.viewportY ?? viewportY
+          // A row that has not been shown yet only has the layout's estimated height, and an
+          // offset past that would skip it unmeasured. Show its top so it measures itself. If
+          // it really is shorter than the saved depth now, its top is where to stay.
+          if -rowY >= attributes.frame.height { rowY = 0 }
           let target = min(bottom, max(top, attributes.frame.minY - rowY + top))
           if abs(target - collectionView.contentOffset.y) > 0.5 {
             collectionView.contentOffset.y = target

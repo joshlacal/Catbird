@@ -2,9 +2,146 @@ import Foundation
 
 #if os(macOS)
   import AppKit
+#else
+  import UIKit
 #endif
 
 extension AppLockCoordinator {
+  func endAuthentication() {
+    isAuthenticating = false
+    guard deactivatedByAuthPrompt else {
+      if inactiveSince != nil, !isAppActive() {
+        #if os(macOS)
+          scheduleInactivityRelockTimerIfNeeded()
+        #endif
+      }
+      return
+    }
+    if isAppActive() {
+      deactivatedByAuthPrompt = false
+      return
+    }
+    // macOS usually reactivates the app a moment after the dialog closes. If it doesn't,
+    // the person left during the prompt and that counts as time away.
+    let sleeper = sleep
+    promptReturnTask?.cancel()
+    promptReturnTask = Task { @MainActor [weak self] in
+      do {
+        try await sleeper(AppLockCoordinator.promptReturnGrace)
+      } catch {
+        return
+      }
+      guard let self, !Task.isCancelled, self.deactivatedByAuthPrompt else { return }
+      self.deactivatedByAuthPrompt = false
+      self.appDidBecomeInactive()
+    }
+  }
+
+  /// How long macOS may take to reactivate the app after a prompt closes.
+  nonisolated static let promptReturnGrace: TimeInterval = 2
+
+  /// iOS: app is about to resign active (App Switcher, screen lock, Control Center).
+  /// Covers the window immediately before iOS captures a snapshot without prompting
+  /// LocalAuthentication.
+  func appWillResignActive() {
+    guard isEnabled, !isAuthenticating else { return }
+    isPrivacyShieldActive = true
+  }
+
+  /// App became active again. Clears the resign-active privacy shield on iOS, and on macOS
+  /// runs any auto-prompt that was deferred while the app was inactive or the display slept.
+  func appDidBecomeActive() {
+    isPrivacyShieldActive = false
+    #if os(macOS)
+      promptPendingUnlockOnActivationIfNeeded()
+    #endif
+  }
+
+  /// Registers a callback invoked on the main actor whenever `isLocked` changes.
+  @discardableResult
+  func addLockStateObserver(_ observer: @escaping @MainActor (Bool) -> Void) -> UUID {
+    let id = UUID()
+    lockStateObservers[id] = observer
+    return id
+  }
+
+  func removeLockStateObserver(_ id: UUID) {
+    lockStateObservers.removeValue(forKey: id)
+  }
+
+  func notifyLockStateChanged() {
+    let locked = isLocked
+    for observer in lockStateObservers.values {
+      observer(locked)
+    }
+  }
+
+  /// Whether account data may be used right now, for callers that run without the app
+  /// coming to the foreground (App Intents). Locks first if the timeout has passed while
+  /// the app was away, which `appWillBecomeActive` would otherwise only notice on return.
+  func isUnlockedNow() -> Bool {
+    if isEnabled, let inactiveSince, hasTimedOut(since: inactiveSince) {
+      isLocked = true
+    }
+    return !isLocked
+  }
+
+  func hasTimedOut(since start: Date) -> Bool {
+    if timeout == .immediately { return true }
+    let elapsed = now().timeIntervalSince(start)
+    // A clock moved backwards cannot prove the user was away briefly: lock.
+    return elapsed > timeout.interval || elapsed < 0
+  }
+
+  func startObservingLifecycle() {
+    let center = NotificationCenter.default
+    #if os(iOS)
+      lifecycleObservers.append(
+        center.addObserver(
+          forName: UIApplication.willResignActiveNotification,
+          object: nil,
+          queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appWillResignActive() }
+        }
+      )
+      lifecycleObservers.append(
+        center.addObserver(
+          forName: UIApplication.didBecomeActiveNotification,
+          object: nil,
+          queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appDidBecomeActive() }
+        }
+      )
+      let inactive = UIApplication.didEnterBackgroundNotification
+      let active = UIApplication.willEnterForegroundNotification
+    #elseif os(macOS)
+      lifecycleObservers.append(
+        center.addObserver(
+          forName: NSApplication.didBecomeActiveNotification,
+          object: nil,
+          queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appDidBecomeActive() }
+        }
+      )
+      let inactive = NSApplication.didResignActiveNotification
+      let active = NSApplication.willBecomeActiveNotification
+      registerMacOSWorkspaceObservers()
+    #endif
+    #if os(iOS) || os(macOS)
+      lifecycleObservers.append(
+        center.addObserver(forName: inactive, object: nil, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appDidBecomeInactive() }
+        })
+      lifecycleObservers.append(
+        center.addObserver(forName: active, object: nil, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appWillBecomeActive() }
+        })
+    #endif
+  }
+
   /// Registers a callback invoked on the main actor whenever `isEnabled` changes.
   @discardableResult
   func addEnabledStateObserver(_ observer: @escaping @MainActor (Bool) -> Void) -> UUID {
@@ -13,6 +150,7 @@ extension AppLockCoordinator {
     return id
   }
 
+  // periphery:ignore - AppLockSurfaceExportTests removes its observer with this.
   func removeEnabledStateObserver(_ id: UUID) {
     enabledStateObservers.removeValue(forKey: id)
   }
@@ -22,6 +160,30 @@ extension AppLockCoordinator {
     for observer in enabledStateObservers.values {
       observer(enabled)
     }
+  }
+
+  nonisolated static var defaultAllowsShorterRelock: Bool {
+    #if os(macOS)
+      return false
+    #else
+      return true
+    #endif
+  }
+
+  nonisolated static var defaultAuthPromptDeactivatesApp: Bool {
+    #if os(macOS)
+      return true
+    #else
+      return false
+    #endif
+  }
+
+  static func defaultIsAppAway() -> Bool {
+    #if os(macOS)
+      return !NSApplication.shared.isActive
+    #else
+      return UIApplication.shared.applicationState == .background
+    #endif
   }
 
   static func defaultIsAppActive() -> Bool {
@@ -53,6 +215,7 @@ extension AppLockCoordinator {
     return await unlock(reason: reason)
   }
 
+  // periphery:ignore - only macOS calls this; dormant under the 5-minute fallback (#931).
   func promptPendingUnlockOnActivationIfNeeded() {
     guard pendingAutoPromptOnActivation, isEnabled, isLocked, !isDisplayAsleep else { return }
     pendingAutoPromptOnActivation = false
@@ -61,17 +224,19 @@ extension AppLockCoordinator {
     }
   }
 
+  // periphery:ignore - only macOS calls this; dormant under the 5-minute fallback (#931).
   /// Locks immediately when the display sleeps while App Lock is enabled, deferring
   /// authentication until the display wakes and the app is active.
   func handleScreenDidSleep() {
     isDisplayAsleep = true
-    guard isEnabled else { return }
+    guard isEnabled, allowsShorterRelock else { return }
     cancelInactivityRelockTimer()
     inactiveSince = nil
     pendingAutoPromptOnActivation = true
     isLocked = true
   }
 
+  // periphery:ignore - only macOS calls this; dormant under the 5-minute fallback (#931).
   /// Clears display-sleep state and triggers any deferred unlock prompt if the app is active.
   func handleScreenDidWake() {
     isDisplayAsleep = false
@@ -80,17 +245,18 @@ extension AppLockCoordinator {
     }
   }
 
+  // periphery:ignore - only macOS calls this; dormant under the 5-minute fallback (#931).
   func scheduleInactivityRelockTimerIfNeeded() {
-    guard isEnabled, !isLocked, inactivityRelockTask == nil else { return }
+    guard allowsShorterRelock, isEnabled, !isLocked, inactivityRelockTask == nil else { return }
     let elapsed = inactiveSince.map { now().timeIntervalSince($0) } ?? 0
-    if elapsed > Self.relockInterval || elapsed < 0 {
+    if timeout == .immediately || elapsed > timeout.interval || elapsed < 0 {
       if !isAppActive() || isDisplayAsleep {
         pendingAutoPromptOnActivation = true
       }
       isLocked = true
       return
     }
-    let remaining = max(0, Self.relockInterval - elapsed)
+    let remaining = max(0, timeout.interval - elapsed)
     let sleeper = sleep
     inactivityRelockTask = Task { @MainActor [weak self] in
       do {
@@ -100,7 +266,8 @@ extension AppLockCoordinator {
       }
       guard let self, !Task.isCancelled else { return }
       self.inactivityRelockTask = nil
-      guard self.isEnabled, self.inactiveSince != nil else { return }
+      // Never lock underneath a system prompt; `endAuthentication` starts the timer again.
+      guard self.isEnabled, self.inactiveSince != nil, !self.isAuthenticating else { return }
       if !self.isAppActive() || self.isDisplayAsleep {
         self.pendingAutoPromptOnActivation = true
       }
@@ -166,6 +333,7 @@ extension AppLockCoordinator {
     return true
   }
 
+  // periphery:ignore - only macOS and the lock tests call this; the scan builds for iOS.
   /// Whether account content must be concealed (either locked or behind the privacy shield).
   func shouldConcealContent(for lifecycle: AppLifecycle) -> Bool {
     shouldWithholdContent(for: lifecycle) || shouldShowPrivacyShield(for: lifecycle)
@@ -181,12 +349,6 @@ extension AppLockCoordinator {
   ) -> AppLockContentPresentation {
     guard shouldWithholdContent(for: lifecycle) else { return .visible }
     return hasUnlockedThisProcess && !windowHasModalPresentation ? .concealed : .withheld
-  }
-
-  /// Whether Settings shows the "Require App Unlock" toggle. Always while the lock is on,
-  /// so it can be turned off even after Face ID or Touch ID is removed from the device.
-  func showsPreferenceToggle(deviceHasBiometrics: Bool) -> Bool {
-    isEnabled || deviceHasBiometrics
   }
 }
 

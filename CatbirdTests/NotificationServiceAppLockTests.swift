@@ -79,13 +79,17 @@ struct NotificationServiceAppLockTests {
       mlsPushProcessor: { _, _, _, _, _ in
         processorCalls.withLock { $0 += 1 }
         return NotificationPreview(
-          conversationId: "convo-1",
           messageId: "msg-1",
+          conversationId: "convo-1",
           senderDid: "did:plc:sender",
           senderDisplayName: "Alice",
           groupTitle: nil,
           body: "Decrypted secret body",
+          epoch: 3,
+          seq: 7,
+          fromCache: false,
           fallbackGeneric: false,
+          darwinNotificationName: MLSAppGroupStorage.nseDidCommitDarwinNotification,
           receiptVerified: true,
           isOwnSiblingSender: false
         )

@@ -3,6 +3,10 @@ import Testing
 
 @testable import Catbird
 
+#if canImport(UIKit)
+  import UIKit
+#endif
+
 private actor RecordingAgeChecker: AgeRegulatoryChecking {
   private(set) var callCount = 0
   let requirement: PlatformAgeSignal.Requirement
@@ -15,6 +19,14 @@ private actor RecordingAgeChecker: AgeRegulatoryChecking {
     callCount += 1
     return PlatformAgeSignal(requirement: requirement)
   }
+
+  #if canImport(UIKit)
+    @MainActor
+    func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? {
+      Issue.record("A background intent must never raise the age prompt")
+      return nil
+    }
+  #endif
 }
 
 @Suite("IntentClientProvider App Lock enforcement")
@@ -130,5 +142,29 @@ struct IntentClientProviderAppLockTests {
       isCoordinatorUnlocked: { false },
       authenticate: { false }
     )
+  }
+
+  @MainActor
+  @Test("A shortcut does not run when the app timed out in the background")
+  func guardEvaluatesTimeAway() async throws {
+    let fixture = try makePreferenceStore(enabled: true)
+    defer { fixture.cleanup() }
+
+    let clock = AppLockTestClock()
+    let auth = FakeAppLockAuthenticator(outcomes: [.success, .cancelled])
+    let lock = AppLockCoordinator(
+      preferenceStore: fixture.store,
+      authenticator: auth,
+      now: { clock.current },
+      isAppAway: { false }
+    )
+    #expect(await lock.unlock())
+    lock.appDidBecomeInactive()
+    clock.advance(lock.timeout.interval + 1)
+
+    await #expect(throws: IntentError.self) {
+      try await AppLockIntentGuard.requireUnlocked(preferenceStore: fixture.store, coordinator: lock)
+    }
+    #expect(auth.promptCount == 2, "The shortcut must ask for the owner again")
   }
 }
