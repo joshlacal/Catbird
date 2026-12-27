@@ -521,16 +521,16 @@ struct PostComposerViewUIKit: View {
                 let avatarSize = compactReply && !vm.isThreadMode
                   ? AvatarSize.md : Self.composerAvatarSize
                 ReplySourcePostView(post: parent, avatarSize: avatarSize, path: $replySourcePath)
-                  .padding(.horizontal, 16)
-                  .padding(.bottom, 16)
+                  .padding(.horizontal, Space.screenMargin)
+                  .padding(.bottom, Space.lg)
                   .background(alignment: .topLeading) {
                     Rectangle()
-                      .fill(Color.systemGray4)
-                      .frame(width: 2)
-                      .padding(.top, avatarSize + 4)
+                      .fill(catbirdTheme.border(.prominent))
+                      .frame(width: Space.hairline)
+                      .padding(.top, avatarSize + Space.xs)
                       // Match the gap below the source avatar so the line stops short of the reply avatar.
-                      .padding(.bottom, 4)
-                      .padding(.leading, 16 + (avatarSize - 2) / 2)
+                      .padding(.bottom, Space.xs)
+                      .padding(.leading, Space.screenMargin + (avatarSize - Space.hairline) / 2)
                       .allowsHitTesting(false)
                       .accessibilityHidden(true)
                   }
@@ -541,7 +541,7 @@ struct PostComposerViewUIKit: View {
                 UnresolvedCircleReplyPrompt(vm: vm)
               }
 
-              VStack(spacing: 16) {
+              VStack(spacing: Space.lg) {
                 if let revision {
                   composerEditorSection(vm: vm)
                     .id("reply-editor")
@@ -562,13 +562,13 @@ struct PostComposerViewUIKit: View {
                   if let notice = vm.droppedLinkCardNotice {
                     Label(notice, systemImage: "link.badge.plus")
                       .appFont(AppTextRole.footnote)
-                      .foregroundStyle(.secondary)
+                      .foregroundStyle(catbirdTheme.text(.secondary))
                       .frame(maxWidth: .infinity, alignment: .leading)
-                      .padding(.horizontal, 16)
+                      .padding(.horizontal, Space.screenMargin)
                       .onAppear { vm.markDroppedLinkCardNoticeShown() }
                   }
                   submitValidationMessageView(vm: vm)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, Space.screenMargin)
                   composerOverflowWritingChips(vm: vm)
                     .padding(.horizontal, Space.lg)
                 }
@@ -577,7 +577,7 @@ struct PostComposerViewUIKit: View {
               .frame(minHeight: vm.isReply ? replyMinimumHeight(fallback: geometry.size.height) : nil,
                      alignment: .top)
             }
-            .padding(.top, compactReply ? 0 : 8)
+            .padding(.top, compactReply ? 0 : Space.sm)
           }
           .coordinateSpace(name: Self.composerScrollCoordinateSpace)
           .accessibilityIdentifier("reply-composer-scroll")
@@ -746,8 +746,8 @@ struct PostComposerViewUIKit: View {
   private func composerAccessoryControls(vm: PostComposerViewModel) -> some View {
     let compactReply = usesCompactReplyLayout(vm: vm)
     let layout = compactReply
-      ? AnyLayout(HStackLayout(spacing: 8))
-      : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+      ? AnyLayout(HStackLayout(spacing: Space.sm))
+      : AnyLayout(VStackLayout(alignment: .leading, spacing: Space.sm))
     return layout {
       ComposerChipsStripLeaf(
         vm: vm,
@@ -797,9 +797,9 @@ struct PostComposerViewUIKit: View {
       .disabled(hasPendingMediaIntent)
       .fixedSize(horizontal: compactReply, vertical: compactReply)
     }
-    .padding(.horizontal, 16)
-    .padding(.top, compactReply ? 0 : 4)
-    .padding(.bottom, compactReply ? 0 : 8)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.top, compactReply ? 0 : Space.xs)
+    .padding(.bottom, compactReply ? 0 : Space.sm)
   }
 
   private func languageSummary(vm: PostComposerViewModel) -> String {
@@ -902,7 +902,7 @@ struct PostComposerViewUIKit: View {
   private func composerEditorSection(vm: PostComposerViewModel) -> some View {
     let avatarSize = usesCompactReplyLayout(vm: vm) ? AvatarSize.md : Self.composerAvatarSize
     let minHeight = editorMinHeight(vm: vm)
-    HStack(alignment: .top, spacing: 12) {
+    HStack(alignment: .top, spacing: Space.md) {
       if let revision {
         CatbirdAvatar(
           url: revision.post.author.finalAvatarURL(), displayName: revision.post.author.displayName,
@@ -991,7 +991,7 @@ struct PostComposerViewUIKit: View {
       )
       .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
     }
-    .padding(.horizontal, 16)
+    .padding(.horizontal, Space.screenMargin)
     .onAppear {
         pcUIKitLogger.debug("PostComposerViewUIKit: Rendering composer editor section")
     }
@@ -1037,66 +1037,21 @@ struct ComposerPostToolbarButton: View {
   }
 
   var body: some View {
-    #if compiler(>=6.2)
-    if #available(iOS 26.0, macOS 26.0, *) {
-      Button(action: action) {
-        if isSubmitting {
-          ProgressView()
-            .progressViewStyle(.circular)
-            .tint(.white)
-        } else {
-          Image(systemName: "arrow.up")
-        }
-      }
-      .disabled(!canSubmitPost || isSubmitting)
-      .opacity(isSubmitting ? 0.7 : 1)
-      .buttonStyle(.glassProminent)
-      .keyboardShortcut(.return, modifiers: .command)
-      .accessibilityLabel(
-        vm.isThreadMode
-          ? Text("Post All", comment: "Accessibility label for button that publishes all posts in a thread")
-          : Text(LocalizedStringResource("composer.publish.button", defaultValue: "Post", comment: "Button to publish a post (a verb, not the noun)."))
-      )
-    } else {
-      Button(action: action) {
-        if isSubmitting {
-          ProgressView()
-            .progressViewStyle(.circular)
-            .tint(.white)
-        } else {
-          Image(systemName: "arrow.up")
-        }
-      }
-      .disabled(!canSubmitPost || isSubmitting)
-      .opacity(isSubmitting ? 0.7 : 1)
-      .buttonStyle(.catbird(.primary, size: .md))
-      .keyboardShortcut(.return, modifiers: .command)
-      .accessibilityLabel(
-        vm.isThreadMode
-          ? Text("Post All", comment: "Accessibility label for button that publishes all posts in a thread")
-          : Text(LocalizedStringResource("composer.publish.button", defaultValue: "Post", comment: "Button to publish a post (a verb, not the noun)."))
-      )
-    }
-    #else
-    Button(action: action) {
-      if isSubmitting {
-        ProgressView()
-          .progressViewStyle(.circular)
-          .tint(.white)
-      } else {
-        Image(systemName: "arrow.up")
-      }
-    }
-    .disabled(!canSubmitPost || isSubmitting)
-    .opacity(isSubmitting ? 0.7 : 1)
-    .buttonStyle(.catbird(.primary, size: .md))
-    .keyboardShortcut(.return, modifiers: .command)
-    .accessibilityLabel(
-      vm.isThreadMode
+    CatbirdIconButton(
+      systemImage: "arrow.up",
+      label: vm.isThreadMode
         ? Text("Post All", comment: "Accessibility label for button that publishes all posts in a thread")
-        : Text(LocalizedStringResource("composer.publish.button", defaultValue: "Post", comment: "Button to publish a post (a verb, not the noun)."))
+        : Text(
+          LocalizedStringResource(
+            "composer.publish.button", defaultValue: "Post", comment: "Button to publish a post (a verb, not the noun)."
+          )),
+      style: .glassProminent,
+      isLoading: isSubmitting,
+      haptic: false,
+      action: action
     )
-    #endif
+    .disabled(!canSubmitPost)
+    .keyboardShortcut(.return, modifiers: .command)
   }
 }
 
