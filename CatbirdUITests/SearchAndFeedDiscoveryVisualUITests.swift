@@ -171,8 +171,6 @@ final class SearchAndFeedDiscoveryVisualUITests: XCTestCase {
     capture("profile-newcomer-info")
   }
 
-  // MARK: - Helpers
-
   func testLargeTrendingTopicCardFromExploreMore() throws {
     try checkLargeTrendingTopic(accessibilityText: false)
   }
@@ -180,6 +178,8 @@ final class SearchAndFeedDiscoveryVisualUITests: XCTestCase {
   func testLargeTrendingTopicCardAtAccessibilityTextSize() throws {
     try checkLargeTrendingTopic(accessibilityText: true)
   }
+
+  // MARK: - Helpers
 
   private func launch(history: Bool, historyArgument: String? = nil, accessibilityText: Bool = false,
                       topics: Bool = false) {
@@ -287,15 +287,17 @@ final class SearchAndFeedDiscoveryVisualUITests: XCTestCase {
     XCTAssertEqual(nativeState()["searchRequests"] as? Int, requests, "Dragging must not execute a search")
     XCTAssertEqual(nativeState()["searchDepth"] as? Int, 0, "Dragging must not open a destination")
   }
+}
 
-  private func nativeState() -> [String: Any] {
+private extension SearchAndFeedDiscoveryVisualUITests {
+  func nativeState() -> [String: Any] {
     guard let value = app.staticTexts["search-tabs.probe"].firstMatch.value as? String,
           let data = value.data(using: .utf8),
           let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
     return state
   }
 
-  private func waitForNativeState(_ condition: @escaping ([String: Any]) -> Bool) {
+  func waitForNativeState(_ condition: @escaping ([String: Any]) -> Bool) {
     let predicate = NSPredicate { [weak self] _, _ in
       MainActor.assumeIsolated { self.map { condition($0.nativeState()) } ?? false }
     }
@@ -304,7 +306,7 @@ final class SearchAndFeedDiscoveryVisualUITests: XCTestCase {
                    "Native Search state: \(nativeState())")
   }
 
-  private func capture(_ name: String) {
+  func capture(_ name: String) {
     let attachment = XCTAttachment(screenshot: app.screenshot())
     attachment.name = name
     attachment.lifetime = .keepAlways
@@ -314,9 +316,7 @@ final class SearchAndFeedDiscoveryVisualUITests: XCTestCase {
     state.lifetime = .keepAlways
     add(state)
   }
-}
 
-private extension SearchAndFeedDiscoveryVisualUITests {
   func checkLargeTrendingTopic(accessibilityText: Bool) throws {
     launch(history: false, accessibilityText: accessibilityText, topics: true)
     tapSearchTab()
