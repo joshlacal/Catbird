@@ -8,7 +8,9 @@ struct StoryMovement: Equatable, Sendable {
   var magnification = 1.0
   var rotation = 0.0
   var isPinch = false
+}
 
+extension StoryMovement {
   /// Compares where the fingers are with where they started. Uses the first
   /// two when there are more.
   init?(from start: [SIMD2<Double>], to current: [SIMD2<Double>]) {

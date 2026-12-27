@@ -161,7 +161,13 @@ enum SettingsCatalog {
     add(
       String(localized: "Reset Password", comment: "Settings search entry."), .accountSecurity, "account.recovery",
       SettingsScreenID.accountSecurity.title, providerScope, ["account recovery", "forgot password", "change password"])
-        add(String(localized: "Require App Unlock", comment: "Settings search entry."), .accountSecurity, "account.appLock", SettingsScreenID.accountSecurity.title, thisDeviceScope, ["Require App Unlock", "app lock", "Face ID", "Touch ID", "biometrics"])
+    add(
+      String(localized: "Require App Unlock", comment: "Settings search entry."), .accountSecurity, "account.appLock",
+      SettingsScreenID.accountSecurity.title, thisDeviceScope,
+      [
+        "Require App Unlock", "app lock", "Face ID", "Touch ID", "biometrics",
+        "passcode", "password", "timeout", "auto-lock", "auto lock", "lock now"
+      ])
         add(String(localized: "Chat Backup & Recovery", comment: "Settings search entry."), .accountSecurity, "account.labyrinthBackup", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Chat Backup & Recovery", "Encrypted Chat Backups", "Encrypted Spaces Backup", "Labyrinth Backup & Device Pairing", "Labyrinth", "backup", "passkey", "recovery code", "link device", "restore"])
         add(String(localized: "Devices", comment: "Settings search entry."), .accountSecurity, "account.mlsDevices", SettingsScreenID.accountSecurity.title, currentAccountScope, ["Devices", "Authorized Devices", "devices", "MLS devices", "link device", "approve device", "revoke device"])
         add(SettingsScreenID.automationLabel.title, .automationLabel, nil, SettingsScreenID.accountSecurity.title, currentAccountScope, ["Automation Label", "bot"])
@@ -388,13 +394,4 @@ enum SettingsCatalog {
         add(String(localized: "Clear Image & Web Cache", comment: "Settings search entry."), .cache, "advanced.cache", SettingsScreenID.advanced.title, thisDeviceScope, ["Clear Image & Web Cache", "storage", "Nuke", "WKWebView"])
         return rows
     }()
-
-    static func search(_ query: String) -> [SettingsSearchEntry] {
-        let terms = query.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).split(whereSeparator: \.isWhitespace)
-        guard !terms.isEmpty else { return [] }
-        return entries.filter { entry in
-            let text = ([entry.title, entry.breadcrumb] + entry.aliases).joined(separator: " ").folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-            return terms.allSatisfy { text.contains($0) }
-        }
-    }
 }

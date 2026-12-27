@@ -70,11 +70,12 @@ struct AccountDeletionFlow {
   }
 
   /// Verifies a resolved hosting PDS origin for direct non-OAuth deletion XRPC calls:
-  /// strictly HTTPS, valid non-empty host, and zero embedded credentials, query, or fragment.
+  /// strictly HTTPS, valid non-empty public host, and zero embedded credentials, query, or fragment.
   static func isSafeDirectPDSEndpoint(_ url: URL) -> Bool {
     guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
           components.scheme?.lowercased() == "https",
           let host = components.host, !host.isEmpty,
+      !WebFetchURLPolicy.isBlockedHostName(host),
           components.user == nil, components.password == nil,
           components.query == nil,
           components.fragment == nil
