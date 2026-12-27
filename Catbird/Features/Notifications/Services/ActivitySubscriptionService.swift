@@ -119,7 +119,10 @@ final class ActivitySubscriptionService {
 
     do {
       let params = AppBskyNotificationListActivitySubscriptions.Parameters(limit: limit)
-      let (code, data) = try await client.app.bsky.notification.listActivitySubscriptions(input: params)
+      // Opts out of Petrel's GET coalescing so an account switch can cancel a held read.
+      let (code, data) = try await NetworkService.withResponseLimits(.default) {
+        try await client.app.bsky.notification.listActivitySubscriptions(input: params)
+      }
 
       guard generation == clientGeneration, !Task.isCancelled else { return }
       guard code == 200, let output = data else {

@@ -233,7 +233,7 @@ final class LiveEventService {
         }
         let previousActiveEventIds = activeEvents.map(\.id)
         do {
-            let (_, prefs) = try await client.app.bsky.actor.getPreferences(input: .init())
+            let (_, prefs) = try await client.getPreferencesCancellably()
             guard !Task.isCancelled, appState?.isAccountSwitchSuspended != true else { return }
             var loadedHidden = Set<String>()
             var loadedHideAll = false
@@ -374,7 +374,7 @@ final class LiveEventService {
         )
         let liveUnion = AppBskyActorDefs.PreferencesForUnionArray.liveEventPreferences(livePref)
 
-        let (_, currentPrefs) = try await client.app.bsky.actor.getPreferences(input: .init())
+        let (_, currentPrefs) = try await client.getPreferencesCancellably()
         var updatedList = currentPrefs?.preferences.items.filter { pref in
             if case .liveEventPreferences = pref { return false }
             return true
