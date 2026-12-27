@@ -600,37 +600,26 @@ enum CopilotImageSupport {
 
   /// Bounded download of one selected supplied still image. No cookies,
   /// authorization, linked article, or persisted image cache is involved.
-  static func loadImage(_ url: URL) async throws -> CGImage {
+  static func loadImage(_ url: URL, fetcher: HardenedURLFetcher = .shared) async throws -> CGImage {
     try Task.checkCancellation()
     guard isAllowedURL(url) else { throw ImageLoadError.invalidURL }
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.httpShouldSetCookies = false
-    configuration.httpCookieStorage = nil
-    configuration.timeoutIntervalForRequest = 15
-    configuration.timeoutIntervalForResource = 20
-
-    final class SessionHolder: @unchecked Sendable {
-      var task: URLSessionDataTask?
-      var session: URLSession?
-    }
-    let holder = SessionHolder()
-
-    let data: Data = try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { continuation in
-        let delegate = BoundedImageDownloadDelegate(maxBytes: maximumDownloadBytes, continuation: continuation)
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-        holder.session = session
-        let task = session.dataTask(with: URLRequest(url: url))
-        holder.task = task
-        task.resume()
-        session.finishTasksAndInvalidate()
+    let policy = HardenedFetchPolicy(
+      allowedSchemes: ["https"], maximumRedirects: 0, maximumBytes: maximumDownloadBytes,
+      oversizeBehavior: .fail, totalTimeout: 20
+    )
+    let result: HardenedFetchResult
+    do {
+      result = try await fetcher.fetch(url, policy: policy)
+    } catch let error as HardenedFetchError {
+      switch error {
+      case .rejected: throw ImageLoadError.invalidURL
+      case .tooLarge: throw ImageLoadError.tooLarge
+      case .httpStatus, .unsupportedContent, .tooManyRedirects: throw ImageLoadError.invalidResponse
+      case .timedOut, .network: throw error
       }
-    } onCancel: {
-      holder.task?.cancel()
-      holder.session?.invalidateAndCancel()
     }
     try Task.checkCancellation()
-    return try decodeThumbnail(data)
+    return try decodeThumbnail(result.data)
   }
 
   static func decodeThumbnail(_ data: Data) throws -> CGImage {
@@ -656,73 +645,6 @@ enum CopilotImageSupport {
   }
 
   fileprivate enum ImageLoadError: Error { case invalidURL, invalidResponse, tooLarge, invalidImage }
-}
-
-private final class BoundedImageDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-  let maxBytes: Int
-  private let lock = NSLock()
-  private var data = Data()
-  private var failureReason: CopilotImageSupport.ImageLoadError?
-  private var continuation: CheckedContinuation<Data, Error>?
-
-  init(maxBytes: Int, continuation: CheckedContinuation<Data, Error>) {
-    self.maxBytes = maxBytes
-    self.continuation = continuation
-  }
-
-  func urlSession(
-    _ session: URLSession,
-    dataTask: URLSessionDataTask,
-    didReceive response: URLResponse,
-    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
-  ) {
-    if response.expectedContentLength > Int64(maxBytes) {
-      lock.lock()
-      failureReason = .tooLarge
-      lock.unlock()
-      completionHandler(.cancel)
-      return
-    }
-    guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-          http.url.map(CopilotImageSupport.isAllowedURL) == true else {
-      lock.lock()
-      failureReason = .invalidResponse
-      lock.unlock()
-      completionHandler(.cancel)
-      return
-    }
-    completionHandler(.allow)
-  }
-
-  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
-    lock.lock()
-    defer { lock.unlock() }
-    if data.count + chunk.count > maxBytes {
-      failureReason = .tooLarge
-      dataTask.cancel()
-      return
-    }
-    data.append(chunk)
-  }
-
-  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    lock.lock()
-    let cont = continuation
-    continuation = nil
-    let reason = failureReason
-    let downloaded = data
-    lock.unlock()
-
-    guard let cont else { return }
-
-    if let reason {
-      cont.resume(throwing: reason)
-    } else if let error {
-      cont.resume(throwing: error)
-    } else {
-      cont.resume(returning: downloaded)
-    }
-  }
 }
 
 /// A turn becomes stale when its account/client, context, or selected conversation changes.

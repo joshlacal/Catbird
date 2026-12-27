@@ -1,9 +1,9 @@
 {
   "files": {
     "Catbird/App/CatbirdApp.swift": {
-      "cyclomatic_complexity": 5,
+      "cyclomatic_complexity": 4,
       "file_length": 1,
-      "function_body_length": 9,
+      "function_body_length": 8,
       "identifier_name": 2,
       "multiple_closures_with_trailing_closure": 3,
       "switch_case_alignment": 4,
@@ -505,7 +505,6 @@
       "type_body_length": 2
     },
     "Catbird/Core/Services/AskCatbirdTools/WebPageFetchTool.swift": {
-      "function_body_length": 1,
       "optional_data_string_conversion": 2
     },
     "Catbird/Core/Services/BackupManager.swift": {
@@ -599,7 +598,7 @@
     "Catbird/Core/State/AppState.swift": {
       "cyclomatic_complexity": 4,
       "file_length": 1,
-      "function_body_length": 16,
+      "function_body_length": 15,
       "function_parameter_count": 1,
       "identifier_name": 8,
       "nesting": 1,
@@ -865,9 +864,6 @@
       "cyclomatic_complexity": 2,
       "function_body_length": 1
     },
-    "Catbird/Features/Auth/Services/HandleDomainProber.swift": {
-      "trailing_comma": 1
-    },
     "Catbird/Features/Auth/Views/AccountSwitcherView.swift": {
       "file_length": 1,
       "function_parameter_count": 1,
@@ -1056,7 +1052,6 @@
       "implicit_optional_initialization": 1
     },
     "Catbird/Features/Chat/Views/macOS/MacOSChatSidebar.swift": {
-      "file_length": 1,
       "type_body_length": 1
     },
     "Catbird/Features/Chat/Views/macOS/MacOSUnifiedConversationRow.swift": {
@@ -1548,10 +1543,9 @@
     "Catbird/Features/Feed/Views/Components/PostComposer/Media/MediaUploadManager.swift": {
       "cyclomatic_complexity": 1,
       "file_length": 1,
-      "function_body_length": 5,
+      "function_body_length": 4,
       "function_parameter_count": 1,
       "large_tuple": 4,
-      "trailing_comma": 1,
       "type_body_length": 1,
       "vertical_whitespace": 1
     },
@@ -2805,7 +2799,7 @@
     "Catbird/Features/Settings/Models/AccountDeletionFlow.swift": {
       "file_length": 1,
       "for_where": 1,
-      "function_body_length": 2,
+      "function_body_length": 1,
       "type_body_length": 1
     },
     "Catbird/Features/Settings/Models/AccountManagementPageResolver.swift": {
@@ -2990,11 +2984,6 @@
       "file_length": 1,
       "type_body_length": 1
     },
-    "Catbird/Features/Streamplace/Services/StreamplaceService.swift": {
-      "function_body_length": 1,
-      "identifier_name": 1,
-      "large_tuple": 1
-    },
     "Catbird/Features/Streamplace/Views/StreamplaceVideoPlayerView.swift": {
       "identifier_name": 2
     },
@@ -3147,7 +3136,7 @@
       "file_length": 1,
       "function_body_length": 1,
       "large_tuple": 1,
-      "trailing_comma": 3
+      "trailing_comma": 2
     },
     "CatbirdTests/AccountDeletionFlowTests.swift": {
       "control_statement": 1,
@@ -3155,7 +3144,7 @@
       "function_body_length": 5,
       "identifier_name": 1,
       "static_over_final_class": 4,
-      "trailing_comma": 3,
+      "trailing_comma": 2,
       "type_body_length": 1,
       "vertical_whitespace": 1
     },
@@ -3194,9 +3183,6 @@
     },
     "CatbirdTests/AppIntents/PostRowEntitySeedTests.swift": {
       "type_name": 1
-    },
-    "CatbirdTests/AppLockContentPresentationTests.swift": {
-      "identifier_name": 2
     },
     "CatbirdTests/AppLockCoordinatorTests.swift": {
       "file_length": 1,
@@ -4496,7 +4482,7 @@
     "CatbirdTests/TileRuntimeScriptsTests.swift": {
       "file_length": 1,
       "function_body_length": 5,
-      "identifier_name": 4,
+      "identifier_name": 2,
       "large_tuple": 1,
       "trailing_comma": 3,
       "type_body_length": 1
@@ -4511,7 +4497,7 @@
       "file_length": 1,
       "function_body_length": 4,
       "large_tuple": 1,
-      "trailing_comma": 5,
+      "trailing_comma": 4,
       "type_body_length": 1
     },
     "CatbirdTests/TimedMuteTests.swift": {
