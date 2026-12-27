@@ -117,26 +117,13 @@ public struct VideoFeedView: View {
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if !items.isEmpty, let error = errorMessage ?? pagination.errorMessage {
-        HStack(spacing: Space.md) {
-          Text(error)
-            .appFont(AppTextRole.footnote)
-            .foregroundStyle(CatbirdScrim.inkPrimary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          Button("Retry") {
-            if errorMessage != nil {
-              initialLoadAttempt += 1
-            } else {
-              requestNextPageIfNeeded(retrying: true)
-            }
+        VideoFeedErrorBanner(message: error) {
+          if errorMessage != nil {
+            initialLoadAttempt += 1
+          } else {
+            requestNextPageIfNeeded(retrying: true)
           }
-          .buttonStyle(.catbird(.glass, size: .sm))
-          .accessibilityIdentifier("videoLoadMoreRetry")
         }
-        .padding(.horizontal, Space.lg)
-        .padding(.vertical, Space.sm)
-        .catbirdGlass(.regular, in: Radius.lg.shape)
-        .padding(.horizontal, Space.lg)
-        .padding(.bottom, Space.sm)
       }
     }
     .catbirdForcedDarkTheme()
@@ -515,6 +502,28 @@ struct VideoFeedNavigationModifier: ViewModifier {
     #else
       content.toolbar(.hidden, for: .windowToolbar)
     #endif
+  }
+}
+
+private struct VideoFeedErrorBanner: View {
+  let message: String
+  let onRetry: () -> Void
+
+  var body: some View {
+    HStack(spacing: Space.md) {
+      Text(message)
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(CatbirdScrim.inkPrimary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Button("Retry", action: onRetry)
+        .buttonStyle(.catbird(.glass, size: .sm))
+        .accessibilityIdentifier("videoLoadMoreRetry")
+    }
+    .padding(.horizontal, Space.lg)
+    .padding(.vertical, Space.sm)
+    .catbirdGlass(.regular, in: Radius.lg.shape)
+    .padding(.horizontal, Space.lg)
+    .padding(.bottom, Space.sm)
   }
 }
 

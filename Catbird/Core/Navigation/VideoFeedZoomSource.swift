@@ -35,11 +35,11 @@ extension View {
   @ViewBuilder
   func videoFeedZoomSource(postURI: String?, namespace: Namespace.ID, radius: Radius) -> some View {
     #if os(iOS)
-    matchedTransitionSource(id: VideoFeedZoomSource.sourceID(for: postURI), in: namespace) { source in
-      source.clipShape(radius.shape)
-    }
+      matchedTransitionSource(id: VideoFeedZoomSource.sourceID(for: postURI), in: namespace) { source in
+        source.clipShape(radius.shape)
+      }
     #else
-    self
+      self
     #endif
   }
 

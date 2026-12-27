@@ -744,12 +744,12 @@ extension View {
 
   /// Apply a semantic reaction glow (e.g. coral-red Like or emerald-green Repost) over dark glass.
   func catbirdReactionGlow(color: Color, isActive: Bool) -> some View {
-    let m = Glow.active.metrics
+    let metrics = Glow.active.metrics
     return shadow(
-      color: isActive ? color.opacity(m.opacity) : .clear,
-      radius: m.radius,
+      color: isActive ? color.opacity(metrics.opacity) : .clear,
+      radius: metrics.radius,
       x: 0,
-      y: m.y
+      y: metrics.y
     )
   }
 }
@@ -766,7 +766,7 @@ enum CatbirdScrim {
     colors: [
       Color.black.opacity(0.75),
       Color.black.opacity(0.28),
-      Color.clear,
+      Color.clear
     ],
     startPoint: .top,
     endPoint: .bottom
@@ -777,7 +777,7 @@ enum CatbirdScrim {
     colors: [
       Color.clear,
       Color.black.opacity(0.28),
-      Color.black.opacity(0.88),
+      Color.black.opacity(0.88)
     ],
     startPoint: .center,
     endPoint: .bottom
