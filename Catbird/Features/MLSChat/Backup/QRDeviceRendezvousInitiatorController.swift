@@ -39,6 +39,7 @@ final class QRDeviceRendezvousInitiatorController {
   private let relay: any QrRendezvousRelayTransport
   private let relayBaseURL: URL
   private let pollInterval: Duration
+  private let preStagedDeviceIdentity: MLSQrRendezvousDeviceIdentity?
   private let logger = Logger(subsystem: "blue.catbird", category: "QRDeviceRendezvousInitiator")
 
   @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -47,13 +48,15 @@ final class QRDeviceRendezvousInitiatorController {
   @ObservationIgnored private var sessionGeneration: UInt64 = 0
 
   init(
-    relay: any QrRendezvousRelayTransport = MLSQrRendezvousClient(),
+    relay: (any QrRendezvousRelayTransport)? = nil,
     relayBaseURL: URL = QRDeviceRendezvousConfig.relayBaseURL(),
-    pollInterval: Duration = .milliseconds(1500)
+    pollInterval: Duration = .milliseconds(1500),
+    preStagedDeviceIdentity: MLSQrRendezvousDeviceIdentity? = nil
   ) {
-    self.relay = relay
+    self.relay = relay ?? MLSQrRendezvousClient(allowedRelayOrigins: [relayBaseURL])
     self.relayBaseURL = relayBaseURL
     self.pollInterval = pollInterval
+    self.preStagedDeviceIdentity = preStagedDeviceIdentity
   }
 
   func start() async {
@@ -64,16 +67,35 @@ final class QRDeviceRendezvousInitiatorController {
 
     do {
       let bindingNonce = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
+      let jktNew: String
+      if let preStagedDeviceIdentity {
+        jktNew = MLSQrRendezvousOfferPayload.boundJkt(
+          bindingNonce: bindingNonce,
+          deviceIdentity: preStagedDeviceIdentity
+        )
+      } else {
+        jktNew = bindingNonce
+      }
       let label = QRDeviceRendezvousConfig.currentDeviceLabel()
       let initiator = try QrRendezvousInitiatorHandle.start(
-        jktNew: bindingNonce,
+        jktNew: jktNew,
         clientId: CatbirdOAuthScopes.clientID,
         deviceLabel: label
       )
-      let offerBytes = try initiator.offerBytes()
+      let rawOfferBytes = try initiator.offerBytes()
+      let offerBytes = try MLSQrRendezvousOfferPayload.encode(
+        offerBytes: rawOfferBytes,
+        deviceIdentity: preStagedDeviceIdentity,
+        bindingNonce: preStagedDeviceIdentity != nil ? bindingNonce : nil
+      )
       let created = try await relay.createChannel(
         relayBaseURL: relayBaseURL,
         offerBytes: offerBytes
+      )
+      try MLSQrRendezvousClient.validateChannelURL(
+        created.url,
+        allowedRelayOrigins: [relayBaseURL],
+        expectedChannelID: created.id
       )
       guard !Task.isCancelled, sessionGeneration == generation else {
         await relay.deleteChannel(url: created.url)

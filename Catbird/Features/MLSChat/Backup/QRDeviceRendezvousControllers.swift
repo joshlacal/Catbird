@@ -30,10 +30,13 @@ final class QRDeviceRendezvousApprover {
   }
 
   private(set) var phase: Phase = .idle
+  private(set) var verifiedDeviceIdentity: MLSQrRendezvousDeviceIdentity?
   var checkCodeInput: String = ""
 
   private let relay: any QrRendezvousRelayTransport
   private let biometricGate: any QRDeviceApprovalBiometricGate
+  private let allowedRelayOrigins: [URL]?
+  private let requireV2Offer: Bool
   private let logger = Logger(subsystem: "blue.catbird", category: "QRDeviceRendezvousApprover")
 
   @ObservationIgnored private var activeResponder: QrRendezvousResponderHandle?
@@ -42,11 +45,16 @@ final class QRDeviceRendezvousApprover {
   @ObservationIgnored private var activeDeviceLabel: String = "New Catbird Device"
 
   init(
-    relay: any QrRendezvousRelayTransport = MLSQrRendezvousClient(),
-    biometricGate: any QRDeviceApprovalBiometricGate = LocalAuthenticationBiometricGate()
+    relay: (any QrRendezvousRelayTransport)? = nil,
+    biometricGate: any QRDeviceApprovalBiometricGate = LocalAuthenticationBiometricGate(),
+    allowedRelayOrigins: [URL]? = nil,
+    requireV2Offer: Bool = false
   ) {
-    self.relay = relay
+    let defaultOrigins = allowedRelayOrigins ?? [QRDeviceRendezvousConfig.relayBaseURL()]
+    self.relay = relay ?? MLSQrRendezvousClient(allowedRelayOrigins: defaultOrigins)
     self.biometricGate = biometricGate
+    self.allowedRelayOrigins = allowedRelayOrigins
+    self.requireV2Offer = requireV2Offer
   }
 
   func beginResponding(
@@ -54,9 +62,12 @@ final class QRDeviceRendezvousApprover {
     payload: QrRendezvousQrPayload
   ) async {
     resetState()
+    let trustedOrigins = allowedRelayOrigins ?? [QRDeviceRendezvousConfig.relayBaseURL()]
     guard let channelURL = URL(string: payload.r),
-      channelURL.scheme?.lowercased() == "https",
-      channelURL.host != nil
+      (try? MLSQrRendezvousClient.validateChannelURL(
+        channelURL,
+        allowedRelayOrigins: trustedOrigins
+      )) != nil
     else {
       phase = .failed(QRDeviceRendezvousError.invalidChannelURL.userMessage)
       return
@@ -65,13 +76,21 @@ final class QRDeviceRendezvousApprover {
     phase = .loadingOffer
     do {
       let outcome = try await relay.fetchChannel(url: channelURL, ifNoneMatch: nil)
-      guard case .payload(let offerBytes, let offerETag, _) = outcome else {
+      guard case .payload(let rawOfferFrame, let offerETag, _) = outcome else {
         throw QRDeviceRendezvousError.expired
       }
 
+      let minimumVersion = requireV2Offer ? MLSQrRendezvousOfferPayload.currentVersion : 1
+      let decodedOffer = try MLSQrRendezvousOfferPayload.decode(rawOfferFrame)
       let responder = try QrRendezvousResponderHandle.acceptOffer(
         qrJson: rawQRJSON,
-        offerBytes: offerBytes
+        offerBytes: decodedOffer.offerBytes
+      )
+      let requestedJkt = try responder.requestedJkt()
+      let verifiedIdentity = try MLSQrRendezvousOfferPayload.verifyIntegrity(
+        decoded: decodedOffer,
+        requestedJkt: requestedJkt,
+        minimumVersion: minimumVersion
       )
       let kemAcceptBytes = try responder.kemAcceptBytes()
       let putOutcome = try await relay.putChannel(
@@ -87,7 +106,12 @@ final class QRDeviceRendezvousApprover {
       activeChannelURL = channelURL
       activeKemETag = putOutcome.etag
       activeDeviceLabel = resolvedLabel
+      verifiedDeviceIdentity = verifiedIdentity
       phase = .awaitingConfirmation(deviceLabel: resolvedLabel)
+    } catch let payloadError as MLSQrRendezvousOfferPayload.PayloadError {
+      await relay.deleteChannel(url: channelURL)
+      logger.error("Rejected QR rendezvous offer payload: \(payloadError.localizedDescription, privacy: .public)")
+      phase = .failed(QRDeviceRendezvousError.invalidOfferPayload.userMessage)
     } catch {
       logger.error("Failed to open QR rendezvous channel: \(error.localizedDescription, privacy: .public)")
       phase = .failed(
@@ -203,6 +227,7 @@ final class QRDeviceRendezvousApprover {
     activeResponder = nil
     activeChannelURL = nil
     activeKemETag = nil
+    verifiedDeviceIdentity = nil
   }
 
   private func resetState() {

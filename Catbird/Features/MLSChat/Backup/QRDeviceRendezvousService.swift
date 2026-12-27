@@ -23,6 +23,7 @@ enum QRDeviceRendezvousError: UserFacingLocalizedError, Equatable, Sendable {
   case invalidCheckCodeFormat
   case checkCodeMismatch
   case invalidChannelURL
+  case invalidOfferPayload
   case expired
   case cancelled
   case missingSession
@@ -51,6 +52,12 @@ enum QRDeviceRendezvousError: UserFacingLocalizedError, Equatable, Sendable {
       )
     case .invalidChannelURL:
       return String(localized: "That QR code doesn’t contain a valid secure rendezvous channel.")
+    case .invalidOfferPayload:
+      return String(
+        localized:
+          "The pairing offer couldn’t be verified and was cancelled for your safety. Generate a fresh QR code and try again.",
+        comment: "Error when a QR rendezvous offer fails v2 integrity or downgrade verification"
+      )
     case .expired:
       return String(localized: "The pairing QR code expired. Generate a fresh QR code to try again.")
     case .cancelled:
