@@ -32,6 +32,22 @@ struct AppLockOverlay: View {
         }
         .multilineTextAlignment(.center)
 
+        if !appLock.isAuthenticating, let failureMessage = Self.failureMessage(for: appLock.lastFailure) {
+          HStack(spacing: Space.xs) {
+            Image(systemName: appLock.lastFailure == .cancelled ? "info.circle" : "exclamationmark.triangle.fill")
+              .accessibilityHidden(true)
+            Text(failureMessage)
+          }
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(
+            appLock.lastFailure == .cancelled
+              ? catbirdTheme.text(.secondary)
+              : catbirdTheme.semantic(.danger)
+          )
+          .multilineTextAlignment(.center)
+          .accessibilityIdentifier("appLock.failureMessage")
+        }
+
         if appLock.isAuthenticating {
           ProgressView()
             .frame(minHeight: ControlHeight.minHitTarget)
@@ -55,9 +71,34 @@ struct AppLockOverlay: View {
     }
     .accessibilityElement(children: .contain)
     .task {
-      // Prompt as soon as the lock screen appears. Every open window calls this; the
-      // coordinator shares one system prompt between them.
-      await appLock.unlock()
+      // Prompt as soon as the lock screen appears unless manually locked or already
+      // displaying an error from a prior attempt. Every open window calls this; the
+      // coordinator shares one system prompt between them and defers prompting until
+      // activation when macOS locks in the background or on sleep.
+      guard appLock.shouldAutoPromptUnlock, appLock.lastFailure == nil else { return }
+      await appLock.autoPromptUnlockIfActive()
+    }
+  }
+
+  static func failureMessage(for outcome: AppLockAuthOutcome?) -> String? {
+    switch outcome {
+    case .cancelled:
+      String(
+        localized: "Unlock cancelled. Tap below to try again.",
+        comment: "Inline message on App Lock screen when the user cancels authentication."
+      )
+    case .failed:
+      String(
+        localized: "Authentication failed. Tap below to try again.",
+        comment: "Inline message on App Lock screen when authentication fails."
+      )
+    case .notConfigured:
+      String(
+        localized: "Set a device passcode in Settings to use App Lock.",
+        comment: "Inline message on App Lock screen when device passcode is not configured."
+      )
+    case .success, nil:
+      nil
     }
   }
 

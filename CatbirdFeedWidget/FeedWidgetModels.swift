@@ -21,22 +21,26 @@ struct FeedWidgetEntry: TimelineEntry {
   let lastUpdated: Date?
   /// False when no account is signed in for this widget.
   let isSignedIn: Bool
+    /// True when App Lock is enabled and feed content must stay hidden.
+    let isLocked: Bool
 
-  init(
-    date: Date,
-    posts: [WidgetPost],
-    configuration: ConfigurationAppIntent,
-    isPlaceholder: Bool = false,
-    lastUpdated: Date? = nil,
-    isSignedIn: Bool = true
-  ) {
-    self.date = date
-    self.posts = posts
-    self.configuration = configuration
-    self.isPlaceholder = isPlaceholder
-    self.lastUpdated = lastUpdated
-    self.isSignedIn = isSignedIn
-  }
+    init(
+      date: Date,
+      posts: [WidgetPost],
+      configuration: ConfigurationAppIntent,
+      isPlaceholder: Bool = false,
+      lastUpdated: Date? = nil,
+      isSignedIn: Bool = true,
+      isLocked: Bool = false
+    ) {
+      self.date = date
+      self.posts = posts
+      self.configuration = configuration
+      self.isPlaceholder = isPlaceholder
+      self.lastUpdated = lastUpdated
+      self.isSignedIn = isSignedIn
+      self.isLocked = isLocked
+    }
 }
 
 /// Posts saved by the app for one widget configuration, with the time they were saved.

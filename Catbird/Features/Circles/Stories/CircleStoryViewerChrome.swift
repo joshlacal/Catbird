@@ -85,12 +85,17 @@ struct CircleStoryHeader: View {
 
   private var detail: String {
     guard let story = model.current else { return "" }
-    let author = story.author.displayName ?? "@\(story.author.handle)"
-    guard let left = model.timeLeft, left > 0 else { return author }
-    let time = Duration.seconds(max(60, left)).formatted(
-      .units(allowed: [.hours, .minutes], width: .narrow, maximumUnitCount: 1))
-    let remaining = String(localized: "\(time) left", comment: "Time until a story ends — %@ is a short duration.")
-    return "\(author) · \(remaining)"
+    var parts = [story.author.displayName ?? "@\(story.author.handle)"]
+    if let left = model.timeLeft, left > 0 {
+      let time = Duration.seconds(max(60, left)).formatted(
+        .units(allowed: [.hours, .minutes], width: .narrow, maximumUnitCount: 1))
+      let remaining = String(localized: "\(time) left", comment: "Time until a story ends — %@ is a short duration.")
+      parts.append(remaining)
+    }
+    if model.isManuallyPaused {
+      parts.append(String(localized: "Paused", comment: "Shown in the story header when playback is manually paused."))
+    }
+    return parts.joined(separator: " · ")
   }
 
   private var buttons: some View {
