@@ -4033,114 +4033,14 @@ final class AppState {
     homeDsDid: String,
     deviceId: String
   ) -> PetrelPlatformTransport {
-    let strippedHomeDid = homeDsDid.split(separator: "#").first.map(String.init) ?? homeDsDid
-    return PetrelPlatformTransport(
-      atProtoClient: nil,
-      homeDsEndpoint: homeDsEndpoint,
-      homeDsDid: strippedHomeDid,
-      ownPdsEndpoint: gatewayOrigin,
-      actorDeviceId: deviceId,
-      httpOverride: { request in
-        guard let url = URL(string: request.url),
-          url.scheme?.lowercased() == "https",
-          let host = url.host?.lowercased(),
-          host == gatewayOrigin.host?.lowercased() || host == homeDsEndpoint.host?.lowercased()
-        else {
-          throw CatbirdMLS.MlsError.InvalidInput(message: "Disallowed secondary retirement URL")
-        }
-        let nsid = url.path.hasPrefix("/xrpc/") ? String(url.path.dropFirst("/xrpc/".count)) : ""
-        guard nsid.hasPrefix("blue.catbird.") || nsid.hasPrefix("com.atproto.repo.") else {
-          throw CatbirdMLS.MlsError.InvalidInput(message: "Disallowed secondary retirement NSID")
-        }
-
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 2.5
-        config.timeoutIntervalForResource = 2.5
-        config.urlCache = nil
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
-
-        func performSync(_ req: URLRequest) throws -> (Data, HTTPURLResponse) {
-          final class SyncBox: @unchecked Sendable {
-            var result: Result<(Data, HTTPURLResponse), Error>?
-          }
-          let box = SyncBox()
-          let sema = DispatchSemaphore(value: 0)
-          let task = session.dataTask(with: req) { data, response, error in
-            defer { sema.signal() }
-            if let error {
-              box.result = .failure(error)
-              return
-            }
-            guard let http = response as? HTTPURLResponse else {
-              box.result = .failure(URLError(.badServerResponse))
-              return
-            }
-            box.result = .success((data ?? Data(), http))
-          }
-          task.resume()
-          if sema.wait(timeout: .now() + 2.7) == .timedOut {
-            task.cancel()
-            throw URLError(.timedOut)
-          }
-          return try (box.result ?? .failure(URLError(.unknown))).get()
-        }
-
-        var urlRequest = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2.5)
-        urlRequest.httpMethod = request.method
-        urlRequest.httpBody = request.body
-        var hasAuth = false
-        for header in request.headers {
-          if header.name.caseInsensitiveCompare("Authorization") == .orderedSame {
-            hasAuth = true
-          }
-          urlRequest.setValue(header.value, forHTTPHeaderField: header.name)
-        }
-
-        if !hasAuth {
-          if url.host?.caseInsensitiveCompare(gatewayOrigin.host ?? "") == .orderedSame {
-            urlRequest.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
-          } else if url.host?.caseInsensitiveCompare(homeDsEndpoint.host ?? "") == .orderedSame,
-            nsid.hasPrefix("blue.catbird.chat.")
-          {
-            var components = URLComponents(
-              url: gatewayOrigin.appendingPathComponent("xrpc/com.atproto.server.getServiceAuth"),
-              resolvingAgainstBaseURL: false
-            )
-            components?.queryItems = [
-              URLQueryItem(name: "aud", value: MLSEnvironment.chatAudience(for: strippedHomeDid)),
-              URLQueryItem(name: "lxm", value: nsid)
-            ]
-            guard let authURL = components?.url else {
-              throw CatbirdMLS.MlsError.Internal(message: "Invalid secondary getServiceAuth URL")
-            }
-            var authReq = URLRequest(url: authURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2.5)
-            authReq.httpMethod = "GET"
-            authReq.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
-            authReq.setValue("application/json", forHTTPHeaderField: "Accept")
-            let (authData, authHTTP) = try performSync(authReq)
-            guard (200..<300).contains(authHTTP.statusCode),
-              let json = try? JSONSerialization.jsonObject(with: authData) as? [String: Any],
-              let serviceJwt = json["token"] as? String,
-              !serviceJwt.isEmpty
-            else {
-              throw CatbirdMLS.MlsError.Internal(
-                message: "Secondary getServiceAuth(\(nsid)) failed closed with HTTP \(authHTTP.statusCode)"
-              )
-            }
-            urlRequest.setValue("Bearer \(serviceJwt)", forHTTPHeaderField: "Authorization")
-          }
-        }
-
-        let (data, http) = try performSync(urlRequest)
-        var headers: [PlatformHttpHeader] = []
-        for (rawName, rawValue) in http.allHeaderFields {
-          headers.append(PlatformHttpHeader(name: String(describing: rawName), value: String(describing: rawValue)))
-        }
-        return PlatformHttpResponse(status: UInt16(clamping: http.statusCode), headers: headers, body: data)
-      }
+    makeSecondaryAccountGatewayTransport(
+      context: SecondaryAccountGatewayContext(
+        bearerToken: bearerToken,
+        gatewayOrigin: gatewayOrigin,
+        homeDsEndpoint: homeDsEndpoint,
+        homeDsDid: homeDsDid,
+        deviceId: deviceId
+      )
     )
   }
 

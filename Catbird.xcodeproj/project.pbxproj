@@ -16,6 +16,7 @@
 		2188669C300B600600215DE7 /* PetrelCatbird in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669B300B600600215DE7 /* PetrelCatbird */; };
 		2188669F300B606F00215DE7 /* CatbirdMLSCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2188669E300B606F00215DE7 /* CatbirdMLSCore */; };
 		21A0C1AA300D000500000001 /* CatbirdNetGuard in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000500000002 /* CatbirdNetGuard */; };
+		21A0C1AA300D000500000003 /* CatbirdNetGuard in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000500000004 /* CatbirdNetGuard */; };
 		21A0C1AA300D000200000001 /* CatbirdMacros in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000200000002 /* CatbirdMacros */; };
 		21A0C1AA300D000600000001 /* CatbirdStoryCanvas in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000600000002 /* CatbirdStoryCanvas */; };
 		21A0C1AA300D000300000001 /* CatbirdShared in Frameworks */ = {isa = PBXBuildFile; productRef = 21A0C1AA300D000300000002 /* CatbirdShared */; };
@@ -348,6 +349,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				21A0C0DE300C0DE100000001 /* CatbirdMLSCore in Frameworks */,
+				21A0C1AA300D000500000003 /* CatbirdNetGuard in Frameworks */,
 				21A0C0DE300C0DE100000003 /* PetrelCatbird in Frameworks */,
 				21A0C1AA300D00030000000D /* CatbirdShared in Frameworks */,
 			);
@@ -488,6 +490,7 @@
 			name = NotificationServiceExtension;
 			packageProductDependencies = (
 				21A0C0DE300C0DE100000002 /* CatbirdMLSCore */,
+				21A0C1AA300D000500000004 /* CatbirdNetGuard */,
 				21A0C0DE300C0DE100000004 /* PetrelCatbird */,
 				21A0C1AA300D00030000000E /* CatbirdShared */,
 			);
@@ -1824,6 +1827,10 @@
 			productName = CatbirdMLSCore;
 		};
 		21A0C1AA300D000500000002 /* CatbirdNetGuard */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CatbirdNetGuard;
+		};
+		21A0C1AA300D000500000004 /* CatbirdNetGuard */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CatbirdNetGuard;
 		};

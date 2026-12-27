@@ -43,6 +43,9 @@ protocol HandleDomainProbing: Sendable {
 final class LiveHandleDomainProber: HandleDomainProbing {
   typealias DataLoader = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
+  static let maximumResponseBytes = 256 * 1_024
+  static let totalTimeout: TimeInterval = 2.8
+
   private let loadData: DataLoader
   private let logger = Logger(subsystem: "blue.catbird.app", category: "HandleDomainProber")
   private var cache: [String: HandleResolutionState] = [:]
@@ -51,14 +54,29 @@ final class LiveHandleDomainProber: HandleDomainProbing {
     if let loadData {
       self.loadData = loadData
     } else {
-      let config = URLSessionConfiguration.ephemeral
-      config.timeoutIntervalForRequest = 2.2
-      config.timeoutIntervalForResource = 2.8
-      config.waitsForConnectivity = false
-      let session = URLSession(configuration: config)
-      self.loadData = { request in
-        try await session.data(for: request)
+      self.loadData = Self.makeHardenedLoader(fetcher: .shared)
+    }
+  }
+
+  init(fetcher: HardenedURLFetcher) {
+    self.loadData = Self.makeHardenedLoader(fetcher: fetcher)
+  }
+
+  private nonisolated static func makeHardenedLoader(fetcher: HardenedURLFetcher) -> DataLoader {
+    { request in
+      guard let url = request.url else {
+        throw HardenedFetchError.rejected(.invalidURL)
       }
+      let policy = HardenedFetchPolicy(
+        allowedSchemes: ["https"],
+        maximumRedirects: 0,
+        maximumBytes: maximumResponseBytes,
+        oversizeBehavior: .fail,
+        totalTimeout: totalTimeout,
+        headers: request.allHTTPHeaderFields ?? [:]
+      )
+      let result = try await fetcher.fetch(url, policy: policy)
+      return (result.data, result.response)
     }
   }
 
@@ -182,7 +200,7 @@ final class LiveHandleDomainProber: HandleDomainProbing {
     if var components = URLComponents(string: "https://cloudflare-dns.com/dns-query") {
       components.queryItems = [
         URLQueryItem(name: "name", value: "_atproto.\(domain)"),
-        URLQueryItem(name: "type", value: "TXT"),
+        URLQueryItem(name: "type", value: "TXT")
       ]
       if let dohURL = components.url {
         var request = URLRequest(url: dohURL)
@@ -263,7 +281,9 @@ final class LiveHandleDomainProber: HandleDomainProbing {
       if id == "#atproto_pds" || id.hasSuffix("#atproto_pds") || type == "AtprotoPersonalDataServer",
          let endpointStr = svc["serviceEndpoint"] as? String,
          let url = URL(string: endpointStr),
-         url.scheme == "https" || url.scheme == "http" {
+        url.scheme?.lowercased() == "https",
+        url.host != nil
+      {
         foundEndpoint = url
         break
       }
