@@ -426,6 +426,12 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     return items.filter { $0.accountDID == accountDID }
   }
 
+  /// A displayed banner or confirmation can outlive a network retry or account change.
+  func actionableItem(id: UUID, for accountDID: String) -> ComposerOutboxItem? {
+    guard !accountDID.isEmpty else { return nil }
+    return items.first { $0.id == id && $0.accountDID == accountDID && $0.status != .sending }
+  }
+
   func hasPendingItems(for accountDID: String) -> Bool {
     !items(for: accountDID).isEmpty
   }
@@ -527,6 +533,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
 
   /// Removes an item from the outbox and hands its owned draft media URLs to `DraftImageFileJanitor`.
   func discard(id: UUID, appState: AppState) {
+    guard !appState.isAccountSwitchSuspended, actionableItem(id: id, for: appState.userDID) != nil else { return }
     discard(id: id) { mediaURLs in
       appState.composerDraftManager.removeUnreferencedDraftImageFiles(mediaURLs)
     }
@@ -599,8 +606,10 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   /// Resets backoff/paused state for a single item and attempts to publish it immediately.
   func retryNow(id: UUID, appState: AppState) async {
     await ensureLoaded()
-    guard let index = items.firstIndex(where: { $0.id == id }),
-          items[index].accountDID == appState.userDID else { return }
+    guard !appState.isAccountSwitchSuspended,
+      let index = items.firstIndex(where: { $0.id == id }),
+      items[index].accountDID == appState.userDID, items[index].status != .sending
+    else { return }
     if items[index].attemptCount >= Self.maxRetryAttempts {
       items[index].attemptCount = 0
     }

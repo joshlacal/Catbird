@@ -121,6 +121,30 @@ struct ConversationPendingShareHandoffTests {
     }
   }
 
+  @Test("Stale MLS data sources cannot consume a new account's share before or after a replacement prompt")
+  func staleMLSDataSourceDefersPendingShare() async throws {
+    let appState = await makeAppState(userDID: "did:plc:alice")
+    let scene = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let store = PendingChatShareStore()
+    let controller = MLSConversationDetailController(conversationId: mlsConvoID, operations: makeNoopMLSOperations())
+    let stale = makeMLSDataSource(userDID: "did:plc:bob")
+    controller.dataSource = stale
+    let pending = try stageShare(in: store, scene: scene, convoId: mlsConvoID, rkey: "3kstage")
+    controller.consumePendingShareIfNeeded(sceneContext: scene, currentUserDID: appState.userDID, store: store)
+    #expect(stale.attachedEmbed == nil)
+    #expect(store.peek(sceneID: scene.sceneID, accountDID: appState.userDID, convoId: mlsConvoID)?.id == pending.id)
+
+    controller.dataSource = makeMLSDataSource(userDID: appState.userDID)
+    controller.consumePendingShareIfNeeded(sceneContext: scene, currentUserDID: appState.userDID, store: store)
+    let updated = try stageShare(in: store, scene: scene, convoId: mlsConvoID, rkey: "3kother")
+    controller.consumePendingShareIfNeeded(sceneContext: scene, currentUserDID: appState.userDID, store: store)
+    #expect(controller.showingShareReplacementAlert)
+    controller.dataSource = stale
+    controller.confirmReplaceSharedPost(sceneContext: scene, currentUserDID: appState.userDID, store: store)
+    #expect(stale.attachedEmbed == nil)
+    #expect(store.peek(sceneID: scene.sceneID, accountDID: appState.userDID, convoId: mlsConvoID)?.id == updated.id)
+  }
+
   @Test("MLS controller prompts on replacement and swaps embed when confirmed")
   func mlsPendingShareReplacementPromptAndConfirm() async throws {
     let appState = await makeAppState(userDID: "did:plc:alice")

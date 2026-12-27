@@ -21,7 +21,8 @@ struct PostShareLiveServices {
   }
 
   var isOriginValid: Bool {
-    !sceneContext.isInvalidated && sceneContext.accountDID == accountDID && appState.userDID == accountDID
+    !appState.isAccountSwitchSuspended && !sceneContext.isInvalidated
+      && sceneContext.accountDID == accountDID && appState.userDID == accountDID
       && SettingsAccountBoundary.isCurrent(accountDID, revision: settingsRevision)
   }
 
