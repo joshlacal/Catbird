@@ -394,6 +394,7 @@ struct MainContentView: View {
     }
     .modifier(StartupPresentationQueueModifier(isBlockedByOtherModal: isBlockedByOtherModal))
     .modifier(StarterPackJoinStatusBannerModifier())
+    .modifier(ComposerOutboxBannerModifier(onReviewQueue: openDraftsBrowser))
     .modifier(
       CrossPlatformExternalIntentsModifier(
         showingVerifyEmailCode: $showingVerifyEmailCode,
@@ -438,6 +439,24 @@ struct MainContentView: View {
       Task { @MainActor in
         await ComposerOutbox.shared.processAll(appState: capturedAppState)
       }
+    }
+    .onChange(of: ComposerOutbox.shared.lastPauseEvent) { _, event in
+      handleOutboxPauseEvent(event)
+    }
+    .sheet(isPresented: $showingComposerDrafts) {
+      DraftsListView(
+        appState: appState,
+        editingSession: sceneContext.composerEditingSession,
+        onSelectDraft: { draft in
+          showingComposerDrafts = false
+          openComposerRestoring(draft)
+        }
+      )
+      .modifier(DraftsSheetFrameModifier())
+      .applyAppStateEnvironment(appState)
+      .environment(appStateManager)
+      .environment(sceneContext)
+      .toastContainer(using: appState.toastManager)
     }
   }
 
@@ -739,6 +758,17 @@ extension MainContentView {
 
   private func showComposerIssue(_ message: String) {
     appState.toastManager.show(ToastItem(message: message, icon: "exclamationmark.triangle.fill"))
+  }
+
+  private func handleOutboxPauseEvent(_ event: ComposerOutboxPauseEvent?) {
+    guard let event,
+      let toast = ComposerOutboxPauseToast.makeToast(
+        for: event,
+        activeAccountDID: appState.userDID,
+        onReview: { openDraftsBrowser() }
+      )
+    else { return }
+    appState.toastManager.show(toast)
   }
 
   private func openDraftsBrowser() {
@@ -1137,11 +1167,14 @@ private struct MainComposeOverlayEnvironmentModifier: ViewModifier {
 
     private func fab(actions: MainComposeOverlayActions) -> some View {
       let session = sceneContext.composerEditingSession
+      let outbox = ComposerOutbox.shared
       return FAB(
         composeAction: { actions.compose() },
         feedsAction: {},
         showFeedsButton: false,
         hasMinimizedComposer: session.hasMinimizedDraft,
+        outboxPendingCount: outbox.pendingItemCount(for: appState.userDID),
+        outboxPausedCount: outbox.pausedItemCount(for: appState.userDID),
         newPostAction: { actions.newPost() },
         showDraftsAction: { actions.showDrafts() },
         takePhotoAction: { actions.takePhoto() },
@@ -1156,6 +1189,16 @@ private struct MainComposeOverlayEnvironmentModifier: ViewModifier {
     }
   }
 #endif
+
+private struct DraftsSheetFrameModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(macOS)
+      content.frame(minWidth: 520, minHeight: 460)
+    #else
+      content
+    #endif
+  }
+}
 
 #if DEBUG
   #Preview("ContentView") {

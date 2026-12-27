@@ -10,6 +10,7 @@
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.openWindow) private var openWindow
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // AppKit positions the toolbar divider using the system title bar, which can
     // differ from Catbird’s language. Only the split follows the window chrome.
@@ -26,6 +27,8 @@
     @State private var showingNewConversationSheet = false
     @State private var showingAccountSwitcher = false
     @State private var showingQuickFilters = false
+    @State private var showingDraftsSheet = false
+    @State private var outboxBannerDismissal = ComposerOutboxBannerDismissalState()
     @State private var searchCommand: MacOSSearchCommand?
 
     init(initialSelection: SidebarItem = .feed(.timeline)) {
@@ -68,7 +71,27 @@
                 onDismiss: { appState.onboardingManager.dismissResumableLensPill(for: appState.userDID) }
               )
             }
+            if shouldShowOutboxBanner {
+              ComposerOutboxBanner(
+                onReviewQueue: { showingDraftsSheet = true },
+                onDismiss: {
+                  Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
+                    outboxBannerDismissal.dismiss(for: appState.userDID)
+                  }
+                }
+              )
+              .padding(.horizontal, Space.screenMargin)
+              .padding(.vertical, Space.sm)
+              .accessibilityIdentifier("macos.outbox.banner")
+            }
           }
+        }
+        .onChange(of: ComposerOutbox.shared.lastPauseEvent) { _, event in
+          guard let event else { return }
+          outboxBannerDismissal.handlePauseEvent(event)
+        }
+        .onChange(of: hasActiveOutboxItems) { _, hasItems in
+          outboxBannerDismissal.reconcile(accountDID: appState.userDID, hasItems: hasItems)
         }
         .sheet(isPresented: $showingResumableLensTuner) {
           NavigationStack {
@@ -124,6 +147,21 @@
             .environment(appStateManager)
             .environment(sceneContext)
         }
+        .sheet(isPresented: $showingDraftsSheet) {
+          DraftsListView(
+            appState: appState,
+            editingSession: sceneContext.composerEditingSession,
+            onSelectDraft: { draft in
+              showingDraftsSheet = false
+              restoreSavedDraft(draft)
+            }
+          )
+          .frame(minWidth: 520, minHeight: 460)
+          .applyAppStateEnvironment(appState)
+          .environment(appStateManager)
+          .environment(sceneContext)
+          .toastContainer(using: appState.toastManager)
+        }
     }
 
     private var mainSplitView: some View {
@@ -147,7 +185,12 @@
         .navigationTitle(windowTitle)
         .environment(\.macOSSearchCommand, $searchCommand)
         .toolbar {
-          MacOSMainToolbar(actions: windowActions, openFeedFilters: openFeedFilters)
+          MacOSMainToolbar(
+            actions: windowActions,
+            openFeedFilters: openFeedFilters,
+            outboxPendingCount: outboxPendingCount,
+            outboxPausedCount: outboxPausedCount
+          )
         }
       }
       .navigationSplitViewStyle(.balanced)
@@ -180,6 +223,42 @@
         .inspectorColumnWidth(min: 340, ideal: 380, max: 480)
       }
       .environment(\.layoutDirection, Self.splitDirection)
+    }
+
+    private var hasActiveOutboxItems: Bool {
+      ComposerOutbox.shared.hasPendingItems(for: appState.userDID)
+    }
+
+    private var outboxPendingCount: Int {
+      ComposerOutbox.shared.pendingItemCount(for: appState.userDID)
+    }
+
+    private var outboxPausedCount: Int {
+      ComposerOutbox.shared.pausedItemCount(for: appState.userDID)
+    }
+
+    private var shouldShowOutboxBanner: Bool {
+      !appState.userDID.isEmpty
+        && hasActiveOutboxItems
+        && !outboxBannerDismissal.isDismissed(for: appState.userDID)
+    }
+
+    private func restoreSavedDraft(_ draft: DraftPostViewModel) {
+      guard !sceneContext.isInvalidated else { return }
+      do {
+        let claim = try sceneContext.composerEditingSession.restoreSaved(draft)
+        sceneContext.postComposerRequest = ScenePostComposerRequest(editingClaim: claim)
+      } catch {
+        if let message = UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "open your saved draft",
+            comment: "Action phrase when restoring a saved post draft fails."
+          )
+        ) {
+          appState.toastManager.show(ToastItem(message: message, icon: "exclamationmark.triangle.fill"))
+        }
+      }
     }
 
     private var canUseAskCatbird: Bool {
@@ -259,6 +338,9 @@
         newConversation: {
           selectedItem = .chat
           showingNewConversationSheet = true
+        },
+        openDraftsAndOutbox: {
+          showingDraftsSheet = true
         },
         openAccountSwitcher: {
           showingAccountSwitcher = true

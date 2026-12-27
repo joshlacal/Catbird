@@ -91,6 +91,29 @@ private struct LossyOutboxItem: Decodable {
   }
 }
 
+/// Main-actor event emitted whenever `ComposerOutbox.processAll` transitions a queued item to `.paused`.
+struct ComposerOutboxPauseEvent: Equatable, Sendable {
+  let eventID: UUID
+  let itemID: UUID
+  let accountDID: String
+  let isThread: Bool
+  let errorMessage: String?
+
+  init(
+    eventID: UUID = UUID(),
+    itemID: UUID,
+    accountDID: String,
+    isThread: Bool,
+    errorMessage: String?
+  ) {
+    self.eventID = eventID
+    self.itemID = itemID
+    self.accountDID = accountDID
+    self.isThread = isThread
+    self.errorMessage = errorMessage
+  }
+}
+
 /// Account-scoped, full-fidelity outbox that persists `PostComposerDraft` snapshots with
 /// pre-assigned TID record keys and drains them automatically on reconnect, foregrounding,
 /// and background refresh.
@@ -112,6 +135,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
 
   private(set) var items: [ComposerOutboxItem] = []
   private(set) var isProcessing = false
+  private(set) var lastPauseEvent: ComposerOutboxPauseEvent?
   @ObservationIgnored private var pendingDrainPass = false
   @ObservationIgnored private var pendingDrainForceRetry = false
 
@@ -193,6 +217,26 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
 
   func hasRetryableItems(for accountDID: String) -> Bool {
     items.contains { $0.accountDID == accountDID && $0.status != .paused }
+  }
+
+  /// Number of non-paused items (pending or sending) queued for `accountDID`.
+  func pendingItemCount(for accountDID: String) -> Int {
+    guard !accountDID.isEmpty else { return 0 }
+    return items.reduce(into: 0) { count, item in
+      if item.accountDID == accountDID && item.status != .paused {
+        count += 1
+      }
+    }
+  }
+
+  /// Number of paused items requiring user attention for `accountDID`.
+  func pausedItemCount(for accountDID: String) -> Int {
+    guard !accountDID.isEmpty else { return 0 }
+    return items.reduce(into: 0) { count, item in
+      if item.accountDID == accountDID && item.status == .paused {
+        count += 1
+      }
+    }
   }
 
   // MARK: - Enqueue & Management
@@ -468,6 +512,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
               localized: "This post couldn’t be sent. Edit it or try again.",
               comment: "Fallback error message when a queued outbox post hits a terminal failure."
             )
+            emitPauseEvent(for: items[failIndex])
             logger.error("Outbox: paused item id=\(itemID.uuidString) after terminal error: \(error.localizedDescription)")
           case .transient:
             let nextAttempt = items[failIndex].attemptCount + 1
@@ -477,6 +522,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
             if nextAttempt >= Self.maxRetryAttempts {
               items[failIndex].status = .paused
               items[failIndex].nextRetryAt = nil
+              emitPauseEvent(for: items[failIndex])
               logger.warning("Outbox: paused item id=\(itemID.uuidString) after \(nextAttempt) transient attempts")
             } else {
               items[failIndex].status = .pending
@@ -501,6 +547,15 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     let clamped = max(1, attempt)
     let multiplier = pow(2.0, Double(clamped - 1))
     return min(baseBackoffSeconds * multiplier, maxBackoffSeconds)
+  }
+
+  private func emitPauseEvent(for item: ComposerOutboxItem) {
+    lastPauseEvent = ComposerOutboxPauseEvent(
+      itemID: item.id,
+      accountDID: item.accountDID,
+      isThread: item.isThread,
+      errorMessage: item.lastErrorMessage
+    )
   }
 
   // MARK: - Persistence

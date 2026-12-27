@@ -52,11 +52,30 @@ enum FABQuickAction: CaseIterable, Hashable, Identifiable {
   }
 }
 
+/// Visual badge state for compose buttons when the active account has queued or paused outbox posts.
+enum ComposeButtonOutboxBadge: Equatable, Sendable {
+  case none
+  case pending(Int)
+  case paused(Int)
+
+  static func resolve(pendingCount: Int, pausedCount: Int) -> ComposeButtonOutboxBadge {
+    if pausedCount > 0 {
+      return .paused(pausedCount)
+    }
+    if pendingCount > 0 {
+      return .pending(pendingCount)
+    }
+    return .none
+  }
+}
+
 struct FAB: View {
   let composeAction: () -> Void
   let feedsAction: () -> Void
   let showFeedsButton: Bool
   let hasMinimizedComposer: Bool
+  let outboxPendingCount: Int
+  let outboxPausedCount: Int
   let newPostAction: () -> Void
   let showDraftsAction: () -> Void
   let takePhotoAction: () -> Void
@@ -84,6 +103,8 @@ struct FAB: View {
     feedsAction: @escaping () -> Void,
     showFeedsButton: Bool,
     hasMinimizedComposer: Bool = false,
+    outboxPendingCount: Int = 0,
+    outboxPausedCount: Int = 0,
     newPostAction: @escaping () -> Void,
     showDraftsAction: @escaping () -> Void,
     takePhotoAction: @escaping () -> Void,
@@ -99,6 +120,8 @@ struct FAB: View {
     self.feedsAction = feedsAction
     self.showFeedsButton = showFeedsButton
     self.hasMinimizedComposer = hasMinimizedComposer
+    self.outboxPendingCount = outboxPendingCount
+    self.outboxPausedCount = outboxPausedCount
     self.newPostAction = newPostAction
     self.showDraftsAction = showDraftsAction
     self.takePhotoAction = takePhotoAction
@@ -166,6 +189,13 @@ struct FAB: View {
     }
   }
 
+  private var outboxBadge: ComposeButtonOutboxBadge {
+    ComposeButtonOutboxBadge.resolve(
+      pendingCount: outboxPendingCount,
+      pausedCount: outboxPausedCount
+    )
+  }
+
   private var composeMenuControl: some View {
     Menu {
       composeMenuItems
@@ -179,9 +209,45 @@ struct FAB: View {
       self.composeAction()
     }
     .floatingButtonGlass()
+    .overlay(alignment: .topTrailing) {
+      outboxBadgeView
+    }
     .accessibilityLabel(composeAccessibilityLabel)
     .accessibilityHint(composeAccessibilityHint)
     .accessibilityIdentifier("compose.fab")
+  }
+
+  @ViewBuilder
+  private var outboxBadgeView: some View {
+    switch outboxBadge {
+    case .none:
+      EmptyView()
+    case .paused:
+      Circle()
+        .fill(CatbirdTone.warning.color(in: theme))
+        .frame(width: Space.xl, height: Space.xl)
+        .overlay {
+          Image(systemName: "exclamationmark")
+            .appFont(AppTextRole.caption2.weight(.bold))
+            .foregroundStyle(theme.onAccent)
+        }
+        .overlay {
+          Circle()
+            .stroke(theme.surface(.canvas), lineWidth: Space.hairline)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    case .pending:
+      Circle()
+        .fill(CatbirdTone.info.color(in: theme))
+        .frame(width: Space.md, height: Space.md)
+        .overlay {
+          Circle()
+            .stroke(theme.surface(.canvas), lineWidth: Space.hairline)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
   }
 
   /// Shared with Messages: spacing inside the native tab-content boundary.
@@ -281,10 +347,47 @@ struct FAB: View {
 
   // MARK: - Accessibility
 
-  private var composeAccessibilityLabel: String {
-    hasMinimizedComposer
+  static func composeAccessibilityLabel(
+    hasMinimizedComposer: Bool,
+    outboxPendingCount: Int = 0,
+    outboxPausedCount: Int = 0
+  ) -> String {
+    let base = hasMinimizedComposer
       ? String(localized: "Resume draft", comment: "Accessibility label on compose floating button when a minimized draft is waiting.")
       : String(localized: "Compose post", comment: "Accessibility label on compose floating button.")
+    if outboxPausedCount == 1 {
+      return String(
+        localized: "\(base), 1 queued post paused",
+        comment: "Accessibility label on compose button when one queued post is paused; variable is base label."
+      )
+    }
+    if outboxPausedCount > 1 {
+      return String(
+        localized: "\(base), \(outboxPausedCount) queued posts paused",
+        comment: "Accessibility label on compose button when multiple queued posts are paused; variables are base label and count."
+      )
+    }
+    if outboxPendingCount == 1 {
+      return String(
+        localized: "\(base), 1 post waiting to send",
+        comment: "Accessibility label on compose button when one queued post is waiting to send; variable is base label."
+      )
+    }
+    if outboxPendingCount > 1 {
+      return String(
+        localized: "\(base), \(outboxPendingCount) posts waiting to send",
+        comment: "Accessibility label on compose button when multiple queued posts are waiting to send; variables are base label and count."
+      )
+    }
+    return base
+  }
+
+  private var composeAccessibilityLabel: String {
+    Self.composeAccessibilityLabel(
+      hasMinimizedComposer: hasMinimizedComposer,
+      outboxPendingCount: outboxPendingCount,
+      outboxPausedCount: outboxPausedCount
+    )
   }
 
   private var clearDraftConfirmationTitle: String {

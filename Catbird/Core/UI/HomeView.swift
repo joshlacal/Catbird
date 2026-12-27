@@ -385,13 +385,6 @@ struct HomeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
         .platformIgnoresSafeArea()
-        .safeAreaInset(edge: .top, spacing: 0) {
-          if ComposerOutbox.shared.hasPendingItems(for: appState.userDID) {
-            ComposerOutboxBanner(onReviewQueue: composeOverlayActions?.showDrafts)
-              .padding(.horizontal, Space.screenMargin)
-              .padding(.vertical, Space.sm)
-          }
-        }
         .overlay(alignment: .bottomTrailing) {
           HomeComposeOverlayHost(
             isRootView: $isRootView,

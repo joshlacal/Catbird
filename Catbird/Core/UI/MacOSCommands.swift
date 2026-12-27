@@ -144,6 +144,7 @@
     let canNavigateBack: Bool
     let refreshActiveView: @MainActor () -> Void
     let newConversation: @MainActor () -> Void
+    let openDraftsAndOutbox: @MainActor () -> Void
     let openAccountSwitcher: @MainActor () -> Void
     let toggleAskCatbird: @MainActor () -> Void
     let canUseAskCatbird: Bool
@@ -237,6 +238,14 @@
           Text("New Conversation…", comment: "macOS File menu item to start a new chat conversation.")
         }
         .keyboardShortcut("n", modifiers: [.command, .shift])
+        .disabled(!isAuthenticated || windowActions == nil)
+
+        Button {
+          windowActions?.openDraftsAndOutbox()
+        } label: {
+          Text("Drafts and Outbox…", comment: "macOS File menu item to open saved drafts and queued outbox posts.")
+        }
+        .keyboardShortcut("d", modifiers: [.command, .shift])
         .disabled(!isAuthenticated || windowActions == nil)
 
         Divider()
