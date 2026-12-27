@@ -676,13 +676,13 @@ private struct ThreadRailHitBand: View {
     Color.clear
       .frame(width: ControlHeight.minHitTarget, height: resolvedHeight)
       .contentShape(Rectangle())
-      .position(x: railX, y: topY + resolvedHeight / 2)
-      .modifier(
-        RailTapCollapseModifier(isEnabled: onToggleBranchCollapse != nil) {
-          PlatformHaptics.selection()
-          onToggleBranchCollapse?(ownerID)
-        }
-      )
+      .catbirdAccessibleContainerAction(
+        String(localized: "Collapse replies", comment: "VoiceOver action to collapse replies under a thread post"),
+        isEnabled: onToggleBranchCollapse != nil
+      ) {
+        PlatformHaptics.selection()
+        onToggleBranchCollapse?(ownerID)
+      }
       .modifier(
         RailLongPressHighlightModifier(
           isEnabled: onHighlightBranch != nil,
@@ -697,19 +697,8 @@ private struct ThreadRailHitBand: View {
           }
         )
       )
-  }
-}
-
-private struct RailTapCollapseModifier: ViewModifier {
-  let isEnabled: Bool
-  let action: () -> Void
-
-  func body(content: Content) -> some View {
-    if isEnabled {
-      content.onTapGesture(perform: action)
-    } else {
-      content
-    }
+      // Position last so both gestures stay within the 44pt rail.
+      .position(x: railX, y: topY + resolvedHeight / 2)
   }
 }
 
