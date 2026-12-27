@@ -254,8 +254,8 @@ final class BluemojiUITests: XCTestCase {
   }
 }
 
-private extension BluemojiUITests {
-  func open(_ surface: String, largeText: Bool = false) -> XCUIApplication {
+extension BluemojiUITests {
+  fileprivate func open(_ surface: String, largeText: Bool = false) -> XCUIApplication {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["--social-actions-ui-fixture", "-AppleLanguages", "(en)"]
@@ -270,14 +270,14 @@ private extension BluemojiUITests {
     return app
   }
 
-  func capture(_ app: XCUIApplication, _ name: String) {
+  fileprivate func capture(_ app: XCUIApplication, _ name: String) {
     let image = XCTAttachment(screenshot: app.screenshot())
     image.name = name
     image.lifetime = .keepAlways
     add(image)
   }
 
-  func tap(_ app: XCUIApplication, _ identifier: String) {
+  fileprivate func tap(_ app: XCUIApplication, _ identifier: String) {
     let button = app.buttons[identifier].firstMatch
     XCTAssertTrue(button.waitForExistence(timeout: 20), "Missing \(identifier)")
     button.tap()

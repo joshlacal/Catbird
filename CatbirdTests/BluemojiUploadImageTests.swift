@@ -50,10 +50,11 @@ struct BluemojiUploadImageTests {
     private func pixels(_ image: CGImage) throws -> Data {
       var bytes = Data(count: image.width * image.height * 4)
       try bytes.withUnsafeMutableBytes { (pixels: UnsafeMutableRawBufferPointer) in
-        let context = try #require(CGContext(
-          data: pixels.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
-          bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let context = try #require(
+          CGContext(
+            data: pixels.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
       }
       return bytes

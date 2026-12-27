@@ -63,7 +63,8 @@
         var item = reference(name)
         item["did"] = did
         item["alt"] = alt
-        item["formats"] = ["$type": "blue.moji.collection.item#formats_v1", (animated ? "gif_128" : "png_128"): blob]
+        item["formats"] =
+          ["$type": "blue.moji.collection.item#formats_v1", (animated ? "gif_128" : "png_128"): blob]
           as [String: Any]
         if name != "bubble" && name != "sprout" {
           item["stickerFormats"] =
@@ -77,7 +78,9 @@
       case "blue.moji.feed.getTrending":
         let ranked: [[String: Any]] = examples.map { name, _, _ in
           var ref = reference(name)
-          ref["formats"] = ["$type": "blue.moji.richtext.facet#formats_v1", (name == "bubble" ? "gif_128" : "png_128"): asset(name)]
+          ref["formats"] = [
+            "$type": "blue.moji.richtext.facet#formats_v1", (name == "bubble" ? "gif_128" : "png_128"): asset(name)
+          ]
           return ["count": 3, "emoji": ref]
         }
         body = ["period": "week", "items": ranked]
@@ -129,7 +132,7 @@
       let format = UIGraphicsImageRendererFormat()
       format.scale = 1
       let renderer = UIGraphicsImageRenderer(size: CGSize(width: 112, height: 112), format: format)
-      for color in [UIColor.systemTeal, .systemPurple] {
+      for color in [CatbirdHue.pond.uiInk, CatbirdHue.mulberry.uiInk] {
         let frame = renderer.image { context in
           color.setFill()
           context.cgContext.fillEllipse(in: CGRect(x: 8, y: 32, width: 72, height: 72))

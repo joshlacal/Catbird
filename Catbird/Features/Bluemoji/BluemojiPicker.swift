@@ -299,8 +299,8 @@ extension BluemojiPicker {
         artwork = frame.map { (item, $0) }
         failedImage = frame == nil
       }
-        .id(previewAttempt)
-        .frame(width: AvatarSize.xl, height: AvatarSize.xl)
+      .id(previewAttempt)
+      .frame(width: AvatarSize.xl, height: AvatarSize.xl)
       VStack(alignment: .leading, spacing: Space.xs) {
         Text(verbatim: item.name).appFont(AppTextRole.headline).lineLimit(2)
         if let alt = item.alt?.trimmingCharacters(in: .whitespacesAndNewlines), !alt.isEmpty {
@@ -348,7 +348,7 @@ extension BluemojiPicker {
             failedImage = false
             previewAttempt += 1
           },
-          attach: { loadImage(item, frame: $0, onImage: onImage) })
+          attach: { attach(item, frame: $0, onImage: onImage) })
       }
     }
     .padding(.bottom, Space.md)
@@ -372,7 +372,9 @@ extension BluemojiPicker {
     }
   }
 
-  private func loadImage(_ item: BluemojiItem, frame: BluemojiArtwork.Frame, onImage: @escaping (Data, String) -> Void) {
+  private func attach(
+    _ item: BluemojiItem, frame: BluemojiArtwork.Frame, onImage: @escaping (Data, String) -> Void
+  ) {
     guard !fetching else { return }
     let account = appState?.userDID
     fetching = true
