@@ -277,6 +277,17 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     weak var outbox: ComposerOutbox?
   }
 
+  /// Only the editor owns a post until a snapshot containing it reaches disk.
+  /// Its receipt survives both a later failed save and an immediate successful send.
+  private final class FirstWrite {
+    let item: ComposerOutboxItem
+    var saved = false
+
+    init(_ item: ComposerOutboxItem) {
+      self.item = item
+    }
+  }
+
   private static var liveInstances: [ObjectIdentifier: WeakOutboxBox] = [:]
 
   static let shared = ComposerOutbox()
@@ -286,6 +297,8 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
 
   @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "ComposerOutbox")
   @ObservationIgnored private let store: ComposerOutboxStore
+  @ObservationIgnored private let saveItems: @MainActor ([ComposerOutboxItem], UInt64) async -> Bool
+  @ObservationIgnored private var firstWrites: [FirstWrite] = []
   @ObservationIgnored private let configuredQueueURL: URL?
   @ObservationIgnored private let now: @MainActor () -> Date
   @ObservationIgnored private let isConnectedProvider: @MainActor () -> Bool
@@ -326,6 +339,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   /// `DraftImageFileJanitor` while in memory.
   var heldDraftMediaURLStrings: [String] {
     items.flatMap { $0.draft.referencedFileURLStrings }
+      + firstWrites.flatMap { $0.item.draft.referencedFileURLStrings }
   }
 
   /// Legacy location in Documents from builds predating protected Application Support storage.
@@ -349,6 +363,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   init(
     queueURL: URL? = nil,
     legacyQueueURL: URL? = nil,
+    saveItems: (@MainActor ([ComposerOutboxItem], UInt64) async -> Bool)? = nil,
     now: @escaping @MainActor () -> Date = { Date() },
     isConnectedProvider: @escaping @MainActor () -> Bool = { NetworkMonitor.shared.isConnected },
     publishHandler: @escaping @MainActor (ComposerOutboxItem, AppState) async throws -> Void = { item, appState in
@@ -362,7 +377,9 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     feedbackHandler: @escaping @MainActor () -> Void = { CatbirdFeedback.play(.postPublished) }
   ) {
     self.configuredQueueURL = queueURL
-    self.store = ComposerOutboxStore(queueURL: queueURL, legacyQueueURL: legacyQueueURL)
+    let store = ComposerOutboxStore(queueURL: queueURL, legacyQueueURL: legacyQueueURL)
+    self.store = store
+    self.saveItems = saveItems ?? { items, revision in await store.save(items, revision: revision) }
     self.now = now
     self.isConnectedProvider = isConnectedProvider
     self.defaultPublishHandler = publishHandler
@@ -506,25 +523,11 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       status: .pending,
       lastErrorMessage: nil
     )
-    let hadUnpersistedChangesBefore = hasUnpersistedChanges
-    items.append(item)
+    let write = FirstWrite(item)
+    firstWrites.append(write)
     recordMutationAndSchedulePersist()
-    let enqueuedRevision = persistenceRevision
-
-    let persisted = await flushPersistence()
-    guard persisted else {
-      if let index = items.firstIndex(where: { $0.id == item.id }) {
-        items.remove(at: index)
-        LiveDraftMediaReferences.recordMutation()
-        if !hadUnpersistedChangesBefore && persistenceRevision == enqueuedRevision {
-          persistenceRevision = persistedRevision
-          lastPersistSucceeded = true
-        } else {
-          recordMutationAndSchedulePersist()
-        }
-      }
-      return nil
-    }
+    await flushPersistence()
+    guard write.saved else { return nil }
 
     logger.info(
       "Outbox: enqueued \(item.isThread ? "thread" : "post") id=\(item.id.uuidString) rkeys=\(recordKeys.count)")
@@ -572,10 +575,13 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       preHydrationPurgedAccountDIDs.insert(accountDID)
       needsPersistAfterHydration = true
     }
-    let removedItems = items.filter { $0.accountDID == accountDID }
+    let removedItems =
+      items.filter { $0.accountDID == accountDID }
+      + firstWrites.map(\.item).filter { $0.accountDID == accountDID }
     guard !removedItems.isEmpty else { return [] }
 
     items.removeAll { $0.accountDID == accountDID }
+    firstWrites.removeAll { $0.item.accountDID == accountDID }
     recordMutationAndSchedulePersist()
 
     let removedMediaURLs = removedItems.reduce(into: Set<String>()) { result, item in
@@ -694,15 +700,14 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       pendingDrainForceRetry = false
     }
 
-    // Enqueue can suspend on the disk actor. Never send a draft while its first
-    // durable write can still fail and return ownership to the editor.
-    guard await flushPersistence() else { return }
-
     var effectiveForceRetry = forceRetry
     var effectiveTargetItemID = targetItemID
 
     repeat {
       pendingDrainPass = false
+      // Publishing suspends. A reconnect may have requested another pass while
+      // a new post, removal or retry decision was still being written.
+      guard await flushPersistence(), !Task.isCancelled else { return }
       let currentTime = now()
       let eligibleIDs: [UUID] = items.compactMap { item in
         guard item.accountDID == accountDID else { return nil }
@@ -717,10 +722,6 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
 
       let cap = maxItems.map { max(0, $0) } ?? eligibleIDs.count
       let batchIDs = Array(eligibleIDs.prefix(cap))
-      if batchIDs.isEmpty {
-        break
-      }
-
       if batchIDs.count < eligibleIDs.count {
         logger.info("Outbox: processing bounded batch size=\(batchIDs.count) remaining=\(eligibleIDs.count - batchIDs.count)")
       }
@@ -877,20 +878,43 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     }
   }
 
+  private func acceptFirstWrites(in snapshotIDs: Set<UUID>) {
+    // A purge can remove staged items while the disk actor is saving. Never
+    // copy a departed account's rows back from the old snapshot.
+    let accepted = firstWrites.filter { snapshotIDs.contains($0.item.id) }
+    guard !accepted.isEmpty else { return }
+    firstWrites.removeAll { snapshotIDs.contains($0.item.id) }
+    for write in accepted { write.saved = true }
+    items.append(contentsOf: accepted.map(\.item))
+  }
+
+  private func rollBackFirstWrites() {
+    guard !firstWrites.isEmpty else { return }
+    // Each staged post adds one revision. Leave unrelated changes dirty so a
+    // later flush retries them, but never retries an enqueue returned to its editor.
+    if persistenceRevision - persistedRevision == UInt64(firstWrites.count) {
+      persistenceRevision = persistedRevision
+    }
+    firstWrites.removeAll()
+    LiveDraftMediaReferences.recordMutation()
+  }
+
   private func runPersistLoop() async -> Bool {
     var overallResult = true
     while persistedRevision < persistenceRevision {
       let targetRevision = persistenceRevision
-      let snapshot = items
-      let succeeded = await store.save(snapshot, revision: targetRevision)
+      let staged = firstWrites.map(\.item)
+      let succeeded = await saveItems(items + staged, targetRevision)
       overallResult = succeeded
       if succeeded {
         persistedRevision = max(persistedRevision, targetRevision)
+        acceptFirstWrites(in: Set(staged.map(\.id)))
       } else {
+        rollBackFirstWrites()
         break
       }
     }
-    lastPersistSucceeded = overallResult
+    lastPersistSucceeded = overallResult || !hasUnpersistedChanges
     persistTask = nil
     if overallResult && persistedRevision < persistenceRevision {
       schedulePersist()
