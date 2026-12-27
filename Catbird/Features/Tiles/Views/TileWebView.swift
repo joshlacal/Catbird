@@ -33,40 +33,7 @@ struct TileWebView: View {
 
 // MARK: - Platform Representable
 
-@MainActor
-private protocol TileBoundsNotifyingWebView: AnyObject {
-  var onBoundsWidthChange: ((CGFloat) -> Void)? { get set }
-  var onUserInteraction: (() -> Void)? { get set }
-}
-
 #if os(iOS)
-/// `WKWebView` subclass pausing media when detached, tracking native interactions, and reporting width changes.
-final class TileAutoPausingWKWebView: WKWebView, TileBoundsNotifyingWebView {
-  var onBoundsWidthChange: ((CGFloat) -> Void)?
-  var onUserInteraction: (() -> Void)?
-  private var lastReportedBoundsWidth: CGFloat = 0
-
-  override init(frame: CGRect, configuration: WKWebViewConfiguration) {
-    super.init(frame: frame, configuration: configuration)
-    let recognizer = TileUserInteractionGestureRecognizer { [weak self] in self?.onUserInteraction?() }
-    addGestureRecognizer(recognizer)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-  override func didMoveToWindow() {
-    super.didMoveToWindow()
-    if window == nil { pauseAllMediaPlayback() }
-  }
-
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    let width = bounds.width
-    if abs(width - lastReportedBoundsWidth) > 1 { lastReportedBoundsWidth = width; onBoundsWidthChange?(width) }
-  }
-}
-
 private struct TilePlatformWebViewRepresentable: UIViewRepresentable {
   let config: TileWebView
   func makeCoordinator() -> TileWebViewCoordinator { TileWebViewCoordinator(config: config) }
@@ -85,7 +52,7 @@ private struct TilePlatformWebViewRepresentable: UIViewRepresentable {
       guard let coordinator, let webView else { return }
       coordinator.handleBoundsWidthChange(webView: webView)
     }
-    webView.onUserInteraction = { [weak coord = context.coordinator] in coord?.recordNativeUserInteraction() }
+      webView.onUserInteraction = { [weak coord = context.coordinator] in coord?.recordNativeUserInteraction() }
     context.coordinator.startLoading(webView: webView)
     return webView
   }
@@ -99,23 +66,6 @@ private struct TilePlatformWebViewRepresentable: UIViewRepresentable {
   static func dismantleUIView(_ webView: WKWebView, coordinator: TileWebViewCoordinator) { coordinator.teardown(webView: webView) }
 }
 #elseif os(macOS)
-private final class TileBoundsObservingWKWebView: WKWebView, TileBoundsNotifyingWebView {
-  var onBoundsWidthChange: ((CGFloat) -> Void)?
-  var onUserInteraction: (() -> Void)?
-  private var lastReportedBoundsWidth: CGFloat = 0
-
-  override func mouseDown(with event: NSEvent) { onUserInteraction?(); super.mouseDown(with: event) }
-  override func mouseUp(with event: NSEvent) { onUserInteraction?(); super.mouseUp(with: event) }
-  override func keyDown(with event: NSEvent) { onUserInteraction?(); super.keyDown(with: event) }
-  override func keyUp(with event: NSEvent) { onUserInteraction?(); super.keyUp(with: event) }
-
-  override func layout() {
-    super.layout()
-    let width = bounds.width
-    if abs(width - lastReportedBoundsWidth) > 1 { lastReportedBoundsWidth = width; onBoundsWidthChange?(width) }
-  }
-}
-
 private struct TilePlatformWebViewRepresentable: NSViewRepresentable {
   let config: TileWebView
   func makeCoordinator() -> TileWebViewCoordinator { TileWebViewCoordinator(config: config) }
@@ -130,7 +80,7 @@ private struct TilePlatformWebViewRepresentable: NSViewRepresentable {
       guard let coordinator, let webView else { return }
       coordinator.handleBoundsWidthChange(webView: webView)
     }
-    webView.onUserInteraction = { [weak coord = context.coordinator] in coord?.recordNativeUserInteraction() }
+      webView.onUserInteraction = { [weak coord = context.coordinator] in coord?.recordNativeUserInteraction() }
     context.coordinator.startLoading(webView: webView)
     return webView
   }
@@ -175,9 +125,14 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
       authorDID: config.authorDID, pdsURL: config.pdsURL,
       resourceLoader: config.resourceLoader, capabilities: config.capabilities
     )
-    self.bridge = config.bridge ?? TileProtocolBridge(
-      expectedScheme: scheme, bridgeToken: token, sizing: config.manifest.sizing, limits: config.limits
-    )
+    self.bridge =
+      config.bridge
+      ?? TileProtocolBridge(
+        expectedScheme: scheme,
+        bridgeToken: token,
+        sizing: config.manifest.sizing,
+        limits: config.limits
+      )
     self.lastLimits = config.limits
     self.onTitleChange = config.onTitleChange; self.onLoadStateChange = config.onLoadStateChange
     self.onBridgeReady = config.onBridgeReady; self.onWebViewCreated = config.onWebViewCreated
@@ -251,7 +206,8 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
     hasFinishedNavigation = false; lastMeasuredBoundsWidth = 0; appliedOverflowZoom = 1.0
     titleObservation?.invalidate(); titleObservation = nil
     let view = webView as? any TileBoundsNotifyingWebView
-    view?.onBoundsWidthChange = nil; view?.onUserInteraction = nil
+    view?.onBoundsWidthChange = nil
+    view?.onUserInteraction = nil
     webView.pauseAllMediaPlayback(); webView.stopLoading()
     webView.navigationDelegate = nil; webView.uiDelegate = nil
     let controller = webView.configuration.userContentController
@@ -274,7 +230,9 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
     switch decision {
     case .allow: decisionHandler(.allow)
     case .cancel: decisionHandler(.cancel)
-    case .openExternalLink(let url): bridge.submitNavigationLinkRequest(url); decisionHandler(.cancel)
+    case .openExternalLink(let url):
+      bridge.submitNavigationLinkRequest(url)
+      decisionHandler(.cancel)
     }
   }
 

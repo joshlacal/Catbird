@@ -100,7 +100,8 @@ enum TileRuntimeScripts {
   static func makeLinkProtocolModuleJS(timeoutMs: Int = defaultLinkRequestTimeoutMilliseconds, bridgeToken: String)
     -> String
   {
-    let clampedTimeout = max(1, timeoutMs), escapedToken = escapedJSString(bridgeToken)
+    let clampedTimeout = max(1, timeoutMs)
+    let escapedToken = escapedJSString(bridgeToken)
     return """
       const BRIDGE = globalThis[Symbol.for('\(escapedToken)')];
       const MAX_URL_LENGTH = 8192, REQUEST_TIMEOUT_MS = \(clampedTimeout), pending = new Map();
@@ -141,7 +142,8 @@ enum TileRuntimeScripts {
   static func makeSizeProtocolModuleJS(timeoutMs: Int = defaultSizeRequestTimeoutMilliseconds, bridgeToken: String)
     -> String
   {
-    let clampedTimeout = max(1, timeoutMs), escapedToken = escapedJSString(bridgeToken)
+    let clampedTimeout = max(1, timeoutMs)
+    let escapedToken = escapedJSString(bridgeToken)
     return """
       const BRIDGE = globalThis[Symbol.for('\(escapedToken)')];
       const REQUEST_TIMEOUT_MS = \(clampedTimeout), handlers = new Set(), pending = [];
@@ -391,6 +393,7 @@ extension TileRuntimeScripts {
     let safeJSON = rawJSON.replacingOccurrences(of: "\u{2028}", with: "\\u2028")
       .replacingOccurrences(of: "\u{2029}", with: "\\u2029").replacingOccurrences(of: "</", with: "<\\/")
     let escapedToken = escapedJSString(bridgeToken)
-    return "(function(){var b=globalThis[Symbol.for('\(escapedToken)')];if(b&&typeof b.deliverFromHost==='function'){b.deliverFromHost(\(safeJSON));}})();"
+    return "(function(){var b=globalThis[Symbol.for('\(escapedToken)')];"
+      + "if(b&&typeof b.deliverFromHost==='function'){b.deliverFromHost(\(safeJSON));}})();"
   }
 }

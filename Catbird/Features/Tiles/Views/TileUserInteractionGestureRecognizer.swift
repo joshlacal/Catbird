@@ -2,8 +2,9 @@ import CoreGraphics
 import Foundation
 import WebKit
 #if os(iOS)
-  import UIKit
   import UIKit.UIGestureRecognizerSubclass
+#elseif os(macOS)
+  import AppKit
 #endif
 
 // MARK: - TileViewportZoomCalculator
@@ -154,4 +155,81 @@ enum TileNavigationPolicyEvaluator {
       true
     }
   }
+
+  /// `WKWebView` subclass pausing media when detached, tracking native interactions, and reporting width changes.
+  final class TileAutoPausingWKWebView: WKWebView, TileBoundsNotifyingWebView {
+    var onBoundsWidthChange: ((CGFloat) -> Void)?
+    var onUserInteraction: (() -> Void)?
+    private var lastReportedBoundsWidth: CGFloat = 0
+
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+      super.init(frame: frame, configuration: configuration)
+      let recognizer = TileUserInteractionGestureRecognizer { [weak self] in
+        self?.onUserInteraction?()
+      }
+      addGestureRecognizer(recognizer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+      fatalError("init(coder:) is not supported")
+    }
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      if window == nil {
+        pauseAllMediaPlayback()
+      }
+    }
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      let width = bounds.width
+      if abs(width - lastReportedBoundsWidth) > 1 {
+        lastReportedBoundsWidth = width
+        onBoundsWidthChange?(width)
+      }
+    }
+  }
+#elseif os(macOS)
+  final class TileBoundsObservingWKWebView: WKWebView, TileBoundsNotifyingWebView {
+    var onBoundsWidthChange: ((CGFloat) -> Void)?
+    var onUserInteraction: (() -> Void)?
+    private var lastReportedBoundsWidth: CGFloat = 0
+
+    override func mouseDown(with event: NSEvent) {
+      onUserInteraction?()
+      super.mouseDown(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+      onUserInteraction?()
+      super.mouseUp(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+      onUserInteraction?()
+      super.keyDown(with: event)
+    }
+
+    override func keyUp(with event: NSEvent) {
+      onUserInteraction?()
+      super.keyUp(with: event)
+    }
+
+    override func layout() {
+      super.layout()
+      let width = bounds.width
+      if abs(width - lastReportedBoundsWidth) > 1 {
+        lastReportedBoundsWidth = width
+        onBoundsWidthChange?(width)
+      }
+    }
+  }
 #endif
+
+@MainActor
+protocol TileBoundsNotifyingWebView: AnyObject {
+  var onBoundsWidthChange: ((CGFloat) -> Void)? { get set }
+  var onUserInteraction: (() -> Void)? { get set }
+}

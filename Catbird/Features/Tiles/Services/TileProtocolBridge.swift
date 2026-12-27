@@ -325,8 +325,8 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
 
 // MARK: - Private Helpers
 
-private extension TileProtocolBridge {
-  func parseAllowedExternalURL(_ raw: String) -> URL? {
+extension TileProtocolBridge {
+  fileprivate func parseAllowedExternalURL(_ raw: String) -> URL? {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard
       !trimmed.isEmpty,
@@ -344,7 +344,7 @@ private extension TileProtocolBridge {
     return url
   }
 
-  func sanitizedRequestID(_ value: Any?) -> String? {
+  fileprivate func sanitizedRequestID(_ value: Any?) -> String? {
     guard
       let str = value as? String,
       !str.isEmpty,
@@ -356,19 +356,19 @@ private extension TileProtocolBridge {
     return str
   }
 
-  func finiteDoubleValue(_ value: Any?) -> Double? {
+  fileprivate func finiteDoubleValue(_ value: Any?) -> Double? {
     guard let number = value as? NSNumber else { return nil }
     if CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
     let doubleValue = number.doubleValue
     return doubleValue.isFinite ? doubleValue : nil
   }
 
-  func deliverLinkDecision(id: String, opened: Bool) {
+  fileprivate func deliverLinkDecision(id: String, opened: Bool) {
     let script = TileRuntimeScripts.deliverLinkResultScript(id: id, opened: opened, bridgeToken: bridgeToken)
     deliver(script)
   }
 
-  func deliverSizeGrant(_ grant: TileSizeGrant) {
+  fileprivate func deliverSizeGrant(_ grant: TileSizeGrant) {
     let payload = TileSizeGrantPayload(
       id: grant.answeredIDs.last,
       answeredIDs: grant.answeredIDs,
@@ -383,7 +383,7 @@ private extension TileProtocolBridge {
     deliver(script)
   }
 
-  func deliver(_ script: String) {
+  fileprivate func deliver(_ script: String) {
     guard !script.isEmpty else { return }
     if let evaluateJS {
       evaluateJS(script)
