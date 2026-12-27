@@ -28,16 +28,9 @@ extension ComposerOutbox {
     -> ComposerDraftClaim?
   {
     guard let item = actionableItem(id: item.id, for: session.accountDID) else { return nil }
-    // Stage a recovery copy before relinquishing the queue's media references.
-    let claim = try session.beginNew(draft: item.draft)
-    let revision = session.snapshot()?.revision
-    guard await takeForEditing(id: item.id) != nil else {
-      if session.isCurrent(claim), session.snapshot()?.revision == revision {
-        session.discard(claim: claim)
-      }
-      return nil
+    return try await session.beginOutboxEdit(draft: item.draft) {
+      await self.takeForEditing(id: item.id) != nil
     }
-    return claim
   }
 
   private func showRemovalFailure(for account: String, appState: AppState) {

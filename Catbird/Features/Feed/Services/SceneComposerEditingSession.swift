@@ -481,7 +481,10 @@ final class SceneComposerEditingSession {
     persistTask?.cancel()
     persistTask = nil
     let previous = snapshot()
-    if let previous {
+    if let previous, Self.pendingOutboxEdits[previous.claim.token]?.revision == previous.revision {
+      // Keep the scoped envelope, but let the outbox write decide which store owns the draft.
+      Self.pendingOutboxEdits[previous.claim.token]?.sceneClosed = true
+    } else if let previous {
       do {
         // Closed windows may never get their SceneStorage identity back. Keep
         // new content discoverable in the library as well as the scoped key.
@@ -770,6 +773,8 @@ final class SceneComposerEditingSession {
           let envelope = try? JSONDecoder().decode(ComposerMinimizedDraftEnvelope.self, from: bytes),
           envelope.version == 1, envelope.sceneID == sceneID,
           envelope.accountDID == accountDID else { return }
+    // Reopening the same window must not claim an edit that the outbox still owns.
+    guard Self.pendingOutboxEdits[envelope.claimToken]?.revision != envelope.revision else { return }
     // An open composer persists its envelope as soon as it starts, so an empty one is left
     // behind when the app quits, the scene closes or the account switches with nothing typed.
     // Restoring it would bring it back minimized, as a phantom draft. Drop it instead; a saved
@@ -901,6 +906,34 @@ extension PostComposerDraft {
     updated.draftPostgateEmbeddingRules = saved.draftPostgateEmbeddingRules
     updated.hasDraftInteractionSettings = true
     return updated
+  }
+}
+
+extension SceneComposerEditingSession {
+  private struct PendingOutboxEdit {
+    let revision: UInt64
+    var sceneClosed = false
+  }
+
+  // An account switch can recreate the session before its predecessor finishes writing.
+  private static var pendingOutboxEdits: [UUID: PendingOutboxEdit] = [:]
+
+  func beginOutboxEdit(draft: PostComposerDraft, removeFromOutbox: @MainActor () async -> Bool) async throws
+    -> ComposerDraftClaim?
+  {
+    let claim = try beginNew(draft: draft)
+    guard let staged = snapshot() else { throw ComposerEditingError.staleClaim }
+    Self.pendingOutboxEdits[claim.token] = PendingOutboxEdit(revision: staged.revision)
+    let removed = await removeFromOutbox()
+    let pending = Self.pendingOutboxEdits.removeValue(forKey: claim.token)
+    if pending?.sceneClosed == true {
+      // Archive only a committed edit. A failed archive leaves the recovery envelope intact.
+      let savedID = removed ? try archiveRecovery(staged) : nil
+      if !removed || savedID != nil { removeRecovery(ownedBy: claim) }
+    } else if !removed, owns(claim), revision == staged.revision {
+      finish(snapshot: staged)
+    }
+    return removed ? claim : nil
   }
 }
 
