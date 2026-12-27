@@ -42,16 +42,21 @@ struct VideoProgressBarScrubbingTests {
     )
     let start = ContinuousClock.now
 
-    #expect(throttle.shouldEmitSeek(to: 10.0, now: start))
+    let emitted1 = throttle.shouldEmitSeek(to: 10.0, now: start)
+    #expect(emitted1)
     // Within interval -> gated
-    #expect(!throttle.shouldEmitSeek(to: 12.0, now: start.advanced(by: .milliseconds(30))))
+    let emitted2 = throttle.shouldEmitSeek(to: 12.0, now: start.advanced(by: .milliseconds(30)))
+    #expect(!emitted2)
     // Past interval, but delta too small -> gated
-    #expect(!throttle.shouldEmitSeek(to: 10.05, now: start.advanced(by: .milliseconds(80))))
+    let emitted3 = throttle.shouldEmitSeek(to: 10.05, now: start.advanced(by: .milliseconds(80)))
+    #expect(!emitted3)
     // Past interval and delta >= threshold -> emitted
-    #expect(throttle.shouldEmitSeek(to: 11.5, now: start.advanced(by: .milliseconds(80))))
+    let emitted4 = throttle.shouldEmitSeek(to: 11.5, now: start.advanced(by: .milliseconds(80)))
+    #expect(emitted4)
 
     throttle.reset()
-    #expect(throttle.shouldEmitSeek(to: 11.5, now: start.advanced(by: .milliseconds(85))))
+    let emitted5 = throttle.shouldEmitSeek(to: 11.5, now: start.advanced(by: .milliseconds(85)))
+    #expect(emitted5)
   }
 
   @Test("Detent tracker triggers once at clip boundaries and at regular intervals")
@@ -60,18 +65,25 @@ struct VideoProgressBarScrubbingTests {
     tracker.reset(initialFraction: 0.25, initialTime: 15.0, duration: 60.0)
 
     // Same 5s bucket (15..20) -> no detent
-    #expect(!tracker.shouldTriggerDetent(fraction: 0.30, time: 18.0, duration: 60.0))
+    let detent1 = tracker.shouldTriggerDetent(fraction: 0.30, time: 18.0, duration: 60.0)
+    #expect(!detent1)
     // Crosses into 20..25 bucket -> triggers once
-    #expect(tracker.shouldTriggerDetent(fraction: 0.35, time: 21.0, duration: 60.0))
-    #expect(!tracker.shouldTriggerDetent(fraction: 0.38, time: 22.8, duration: 60.0))
+    let detent2 = tracker.shouldTriggerDetent(fraction: 0.35, time: 21.0, duration: 60.0)
+    #expect(detent2)
+    let detent3 = tracker.shouldTriggerDetent(fraction: 0.38, time: 22.8, duration: 60.0)
+    #expect(!detent3)
 
     // Hits clip end boundary -> triggers once, does not repeat while held at end
-    #expect(tracker.shouldTriggerDetent(fraction: 1.0, time: 60.0, duration: 60.0))
-    #expect(!tracker.shouldTriggerDetent(fraction: 1.0, time: 60.0, duration: 60.0))
+    let detent4 = tracker.shouldTriggerDetent(fraction: 1.0, time: 60.0, duration: 60.0)
+    #expect(detent4)
+    let detent5 = tracker.shouldTriggerDetent(fraction: 1.0, time: 60.0, duration: 60.0)
+    #expect(!detent5)
 
     // Hits clip start boundary -> triggers once, does not repeat while held at start
-    #expect(tracker.shouldTriggerDetent(fraction: 0.0, time: 0.0, duration: 60.0))
-    #expect(!tracker.shouldTriggerDetent(fraction: 0.0, time: 0.0, duration: 60.0))
+    let detent6 = tracker.shouldTriggerDetent(fraction: 0.0, time: 0.0, duration: 60.0)
+    #expect(detent6)
+    let detent7 = tracker.shouldTriggerDetent(fraction: 0.0, time: 0.0, duration: 60.0)
+    #expect(!detent7)
   }
 
   @Test("Radius.nearest snaps arbitrary corner radii to canonical continuous tokens")

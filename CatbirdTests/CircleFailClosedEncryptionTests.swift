@@ -323,7 +323,7 @@ extension CircleFailClosedEncryptionTests {
           thumbnail: try URI(uriString: "https://example.test/g-thumb"),
           fullsize: try URI(uriString: "https://example.test/g-full"),
           alt: "Gallery photo",
-          aspectRatio: nil
+          aspectRatio: AppBskyEmbedDefs.AspectRatio(width: 4, height: 3)
         )
       )
     ])

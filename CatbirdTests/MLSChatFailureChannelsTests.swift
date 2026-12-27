@@ -27,7 +27,7 @@ struct MLSChatLoadFailureChannelsTests {
     MLSMessageRow(
       messageId: id,
       conversationId: "convo-1",
-      groupId: "group-1",
+      groupId: Data("group-1".utf8),
       epoch: 1,
       seq: seq,
       senderDid: "did:plc:remote",
@@ -286,7 +286,7 @@ struct MLSChatActionFailureChannelsTests {
 
     #expect(dataSource.actionStatus == nil)
     #expect(dataSource.pendingSends.count == 1)
-    if case .failed = dataSource.pendingSends.first?.sendState {
+    if case .failed = dataSource.pendingSends.first?.state {
       // Expected inline failed bubble state.
     } else {
       Issue.record("Expected failed pending send bubble")
@@ -314,7 +314,8 @@ struct MLSChatActionFailureChannelsTests {
 
     var session = MLSMessageEditSession()
     session.begin(message)
-    let target = try #require(session.prepareSubmission(draftText: "After"))
+    let submission = session.prepareSubmission(draftText: "After")
+    let target = try #require(submission)
     let firstSucceeded = await dataSource.editMessage(messageID: target.id, newText: "After")
     let failureMessage = dataSource.error.map { ChatFailureMessage.text(for: $0, context: .editMessage) }
     session.finish(succeeded: firstSucceeded, failureMessage: failureMessage)
@@ -334,7 +335,8 @@ struct MLSChatActionFailureChannelsTests {
     #expect(session.failureMessage == "Try again")
 
     shouldFailEdit = false
-    let retryTarget = try #require(session.prepareSubmission(draftText: "After tweaked"))
+    let retrySubmission = session.prepareSubmission(draftText: "After tweaked")
+    let retryTarget = try #require(retrySubmission)
     #expect(session.failureMessage == nil)
     let secondSucceeded = await dataSource.editMessage(messageID: retryTarget.id, newText: "After tweaked")
     session.finish(succeeded: secondSucceeded)

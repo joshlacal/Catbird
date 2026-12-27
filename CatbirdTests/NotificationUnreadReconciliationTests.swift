@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import Petrel
 import Testing
