@@ -748,12 +748,10 @@ struct ThreadReplyLayoutTests {
       return typeName.contains("Hosting")
     }
     #expect(reusedHostingView === initialHostingView)
-#if compiler(>=6.4)
     if #available(anyAppleOS 26.0, *) {
       let expectedURI = AppEntityAnnotationIdentifiers.postURI(replyRow2.id)
       #expect(cell.appEntityIdentifier == expectedURI.map { EntityIdentifier(for: PostEntity.self, identifier: $0) })
     }
-#endif
   }
 
   @MainActor

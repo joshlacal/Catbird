@@ -222,6 +222,10 @@ private actor FollowRecordCreatedAtCacheActor {
   /// Notifications folded out of the main inbox by Catbird's spam label / reply-cloak shield.
   private(set) var foldedSpamNotifications: [GroupedNotification] = []
 
+  var hasDisplayableNotifications: Bool {
+    !groupedNotifications.isEmpty || !foldedSpamNotifications.isEmpty
+  }
+
   var foldedSpamCount: Int {
     foldedSpamNotifications.reduce(0) { $0 + $1.notifications.count }
   }
@@ -279,10 +283,11 @@ private actor FollowRecordCreatedAtCacheActor {
       currentFilter == .followers
       ? Self.individualFollowers(partitioned.visible) : partitioned.visible
     groupedNotifications = visible
-    foldedSpamNotifications = Self.mergeFoldedSpamGroups(
-      preferencePartition.filteredSpam,
-      partitioned.foldedSpam
+    // Activity filters change where an item appears. Hidden items must stay out of the drawer.
+    let filtered = NotificationModeration.partitionGroups(
+      preferencePartition.filteredAutomated + preferencePartition.filteredSpam, policy: policy
     )
+    foldedSpamNotifications = Self.mergeFoldedGroups(filtered.visible, filtered.foldedSpam, partitioned.foldedSpam)
     var indexed: [IndexedGroupedNotification] = []
     indexed.reserveCapacity(visible.count)
     for (idx, group) in visible.enumerated() {
@@ -310,21 +315,6 @@ private actor FollowRecordCreatedAtCacheActor {
     return rows
   }
 
-  private static func mergeFoldedSpamGroups(
-    _ preferenceFiltered: [GroupedNotification],
-    _ moderationFolded: [GroupedNotification]
-  ) -> [GroupedNotification] {
-    guard !preferenceFiltered.isEmpty else { return moderationFolded }
-    guard !moderationFolded.isEmpty else { return preferenceFiltered }
-    var seen = Set<String>()
-    let combined = (preferenceFiltered + moderationFolded).filter { seen.insert($0.id).inserted }
-    return combined.sorted { lhs, rhs in
-      if lhs.pageNumber != rhs.pageNumber {
-        return lhs.pageNumber < rhs.pageNumber
-      }
-      return lhs.latestNotification.indexedAt.date > rhs.latestNotification.indexedAt.date
-    }
-  }
   private(set) var isLoading = false
   private(set) var isRefreshing = false
   private(set) var isLoadingMore = false
@@ -355,10 +345,13 @@ private actor FollowRecordCreatedAtCacheActor {
   private let postCache = PostCacheActor()
   private let followRecordCreatedAtCache = FollowRecordCreatedAtCacheActor()
 
+  typealias SeenUpdater = @Sendable (ATProtocolDate) async throws -> Void
+
   private let client: ATProtoClient?
   @ObservationIgnored private let notificationManager: NotificationManager?
   @ObservationIgnored private let pageLoader: PageLoader?
   @ObservationIgnored private let spamLabelFetcher: SpamLabelFetcher?
+  @ObservationIgnored private let seenUpdater: SeenUpdater?
   private let logger = Logger(subsystem: "blue.catbird", category: "NotificationsViewModel")
 
   enum NotificationFilter: String, CaseIterable {
@@ -401,7 +394,8 @@ private actor FollowRecordCreatedAtCacheActor {
     spamLabelFetcher: SpamLabelFetcher? = nil,
     useClassicNotifications: Bool = true,
     accountDID: String? = nil,
-    groupedPageLoader: GroupedPageLoader? = nil
+    groupedPageLoader: GroupedPageLoader? = nil,
+    seenUpdater: SeenUpdater? = nil
   ) {
     self.client = client
     self.notificationManager = notificationManager
@@ -411,6 +405,7 @@ private actor FollowRecordCreatedAtCacheActor {
     self.useClassicNotifications = useClassicNotifications
     self.accountDID = accountDID ?? notificationManager?.notificationAccountDID ?? moderationPolicy.accountDID ?? ""
     self.groupedPageLoader = groupedPageLoader ?? client.map(Self.groupedClientPageLoader)
+    self.seenUpdater = seenUpdater
   }
 
   // MARK: - Public Methods
@@ -512,13 +507,13 @@ private actor FollowRecordCreatedAtCacheActor {
   /// Marks notifications as seen
   func markNotificationsAsSeen(force: Bool = false) async throws {
     guard !Task.isCancelled, useClassicNotifications || (hasLoadedOnce && error == nil) else { return }
-    guard let client = client else {
+    guard seenUpdater != nil || client != nil else {
       logger.error("Client is nil in markNotificationsAsSeen")
       return
     }
 
     if !force {
-      let hasUnreadInList = groupedNotifications.contains { $0.hasUnreadNotifications }
+      let hasUnreadInList = unfilteredGroupedNotifications.contains { $0.hasUnreadNotifications }
       let unreadCount = notificationManager?.unreadCount ?? 0
       guard hasUnreadInList || unreadCount > 0 else {
         // Nothing to mark on the server, but still clear the app badge: a push
@@ -530,9 +525,14 @@ private actor FollowRecordCreatedAtCacheActor {
     }
 
     do {
-      _ = try await client.app.bsky.notification.updateSeen(
-        input: .init(seenAt: ATProtocolDate(date: Date()))
-      )
+      let seenAt = ATProtocolDate(date: Date())
+      if let seenUpdater {
+        try await seenUpdater(seenAt)
+      } else if let client {
+        _ = try await client.app.bsky.notification.updateSeen(
+          input: .init(seenAt: seenAt)
+        )
+      }
       logger.info("Successfully marked notifications as seen")
 
       // Tell the notification manager to update badge count

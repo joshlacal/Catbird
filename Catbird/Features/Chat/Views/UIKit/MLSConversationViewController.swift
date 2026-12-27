@@ -29,15 +29,16 @@
 
     var collectionViewController: ChatCollectionViewController<MLSConversationDataSource>?
     var gateHostController: CatbirdHostingController<AnyView>?
-    var emptyHostController: CatbirdHostingController<MLSEmptyCompanionOverlayView>?
+    var emptyHostController: CatbirdHostingController<MLSTranscriptOverlayHostView>?
     var topBannersHostController: UIHostingController<CatbirdLeafRootView<MLSTopBannersView>>?
     var headerHostController: UIHostingController<CatbirdLeafRootView<AnyView>>?
-    var unsendPillHostController: UIHostingController<CatbirdLeafRootView<MLSUnsendStatusPillView>>?
+    var unsendPillHostController: UIHostingController<CatbirdLeafRootView<MLSActionStatusBannerHostView>>?
     let overhangTapView = UIView()
 
     let bannerState = MLSBannerUIState()
-    let emptyState = MLSEmptyCompanionUIState()
-    let unsendState = MLSUnsendStatusUIState()
+    let overlayState = MLSTranscriptOverlayUIState()
+    let actionStatusState = MLSActionStatusUIState()
+    var lastObservedActionStatusID: UUID?
 
     var editSession = MLSMessageEditSession() {
       didSet {

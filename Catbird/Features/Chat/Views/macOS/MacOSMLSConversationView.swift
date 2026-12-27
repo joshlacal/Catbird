@@ -164,9 +164,9 @@
         .fileImporter(isPresented: $showingImageImporter, allowedContentTypes: [.image]) { result in
           handleImportedImage(result)
         }
-        .alert("Leave Encrypted Conversation?", isPresented: $showingLeaveConfirmation) {
-          Button("Cancel", role: .cancel) {}
-          Button("Leave", role: .destructive) {
+        .alert(controller.leaveConversationPrompt.title, isPresented: $showingLeaveConfirmation) {
+          Button(controller.leaveConversationPrompt.cancelButtonTitle, role: .cancel) {}
+          Button(controller.leaveConversationPrompt.confirmButtonTitle, role: .destructive) {
             Task {
               if await controller.leaveCurrentConversation(appState: appState) {
                 showingGroupInfo = false
@@ -174,7 +174,7 @@
             }
           }
         } message: {
-          Text("You will stop receiving new encrypted messages in this conversation on this account.")
+          Text(verbatim: controller.leaveConversationPrompt.message)
         }
         .alert(
           "Remove from Group?",

@@ -33,16 +33,12 @@ struct CatbirdBarPicker<Selection: Hashable, Options: View>: View {
   @ViewBuilder
   private var styledPicker: some View {
     let picker = Picker(title, selection: $selection) { options }
-    #if compiler(>=6.4)
-      if #available(anyAppleOS 27.0, *) {
-        picker
-          .buttonBorderShape(.capsule)
-          .pickerStyle(.tabs)
-      } else {
-        picker.pickerStyle(.segmented)
-      }
-    #else
+    if #available(anyAppleOS 27.0, *) {
+      picker
+        .buttonBorderShape(.capsule)
+        .pickerStyle(.tabs)
+    } else {
       picker.pickerStyle(.segmented)
-    #endif
+    }
   }
 }

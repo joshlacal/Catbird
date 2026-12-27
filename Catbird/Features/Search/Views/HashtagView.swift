@@ -115,7 +115,7 @@ struct HashtagView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: Space.md) {
             sortPicker
                 .frame(maxWidth: 320)
                 .frame(maxWidth: .infinity)
@@ -135,7 +135,7 @@ struct HashtagView: View {
 
             if !relatedTags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+          HStack(spacing: Space.sm) {
                         ForEach(relatedTags, id: \.self) { relatedTag in
                             CatbirdChip(title: Text(verbatim: "#\(relatedTag)")) {
                                 path.append(NavigationDestination.hashtag(relatedTag))
@@ -146,7 +146,7 @@ struct HashtagView: View {
                 .accessibilityLabel("Related hashtags")
             }
         }
-        .padding(.vertical, 8)
+    .padding(.vertical, Space.sm)
     }
 
     @ViewBuilder
@@ -154,7 +154,6 @@ struct HashtagView: View {
         if dynamicTypeSize.isAccessibilitySize {
             sortOptions.pickerStyle(.menu)
         } else {
-            #if compiler(>=6.4)
             if #available(anyAppleOS 27.0, *), !reduceTransparency {
                 sortOptions
                     .buttonBorderShape(.capsule)
@@ -162,9 +161,6 @@ struct HashtagView: View {
             } else {
                 sortOptions.pickerStyle(.segmented)
             }
-            #else
-            sortOptions.pickerStyle(.segmented)
-            #endif
         }
     }
 
@@ -249,7 +245,7 @@ struct HashtagView: View {
             }
         }
         .buttonStyle(.borderless)
-        .padding(.vertical, 24)
+    .padding(.vertical, Space.xxl)
     }
 
     private var postsList: some View {

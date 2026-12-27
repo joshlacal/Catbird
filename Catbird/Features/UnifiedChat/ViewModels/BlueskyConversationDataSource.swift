@@ -90,9 +90,24 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   var messageLoadState: ChatManager.MessageLoadState {
     chatManager.messageLoadStates[convoID] ?? .idle
   }
+  var transcriptLoadState: ChatTranscriptLoadState {
+    switch messageLoadState {
+    case .idle:
+      return .idle
+    case .loading:
+      return .loading
+    case .loaded:
+      return .loaded
+    case .interrupted:
+      return .interrupted
+    case .failed(let error):
+      return .failed(message: ChatFailureMessage.text(for: error, context: .loadMessages))
+    }
+  }
   var isLoading: Bool { messageLoadState == .loading }
   private(set) var hasMoreMessages: Bool = true
   private(set) var error: Error?
+  private(set) var actionStatus: ChatActionStatus?
   private(set) var expandedSystemGroupIDs: Set<String> = []
   private var hasReceivedInitialMessages: Bool = false
   /// Gives new-message feedback only for live arrivals, never for load or backfill.
@@ -534,6 +549,12 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
         updateMessagesFromManager()
       } catch {
         self.error = error
+        if chatManager.errorState == nil {
+          self.actionStatus = ChatActionStatus(
+            message: ChatFailureMessage.text(for: error, context: .reactToMessage),
+            tone: .failure
+          )
+        }
       }
     }
   }
@@ -559,17 +580,25 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     if success {
       updateMessagesFromManager()
     } else {
+      let failureMessage = ChatFailureMessage.genericText(for: .deleteMessageForMe)
       self.error = NSError(
         domain: "ChatError",
         code: -2,
         userInfo: [
-          NSLocalizedDescriptionKey: String(
-            localized: "Failed to delete message",
-            comment: "Error message when deleting a chat message fails"
-          )
+          NSLocalizedDescriptionKey: failureMessage
         ]
       )
+      if chatManager.errorState == nil {
+        self.actionStatus = ChatActionStatus(
+          message: failureMessage,
+          tone: .failure
+        )
+      }
     }
+  }
+
+  func dismissActionStatus() {
+    actionStatus = nil
   }
 
   // MARK: - Private

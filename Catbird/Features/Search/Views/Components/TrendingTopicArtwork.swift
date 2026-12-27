@@ -2,7 +2,27 @@ import Nuke
 import Petrel
 import SwiftUI
 
-/// One decorative, static preview. The topic's enclosing button owns all navigation and speech.
+private struct TrendingTopicRowPressedKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
+extension EnvironmentValues {
+  var trendingTopicRowPressed: Bool {
+    get { self[TrendingTopicRowPressedKey.self] }
+    set { self[TrendingTopicRowPressedKey.self] = newValue }
+  }
+}
+
+/// Propagates parent topic button press state to `TrendingTopicArtwork` while preserving
+/// combined VoiceOver focus on the topic row button.
+struct TrendingTopicRowButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .environment(\.trendingTopicRowPressed, configuration.isPressed)
+  }
+}
+
+/// Tactile preview artwork for a trending topic. The topic's enclosing button owns all navigation and speech.
 struct TrendingTopicArtwork: View {
   @Environment(AppState.self) private var appState
   let link: String
@@ -41,24 +61,24 @@ struct TrendingTopicParticipants: View {
 
 struct TrendingTopicParticipantStack: View {
   let participants: [TrendingTopicPreview.Participant]
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.displayScale) private var displayScale
 
   var body: some View {
     if !participants.isEmpty {
-      HStack(spacing: -6) {
+      HStack(spacing: -Space.sm) {
         ForEach(participants) { participant in
           TrendingTopicImage(request: TrendingTopicImageRequests.avatarRequest(participant.avatar,
             size: TrendingTopicImageRequests.avatarSize, displayScale: displayScale, priority: .normal)) { image in
             image.resizable().scaledToFill()
               .frame(width: 26, height: 26)
               .clipShape(Circle())
-              .overlay { Circle().strokeBorder(.background, lineWidth: 2) }
+              .overlay { Circle().strokeBorder(theme.surface(.canvas), lineWidth: Space.hairline) }
           }
           .frame(width: 26, height: 26)
         }
       }
       .accessibilityHidden(true)
-      .allowsHitTesting(false)
     }
   }
 }
@@ -68,13 +88,26 @@ struct TrendingTopicArtworkPresentation: View {
   var showParticipants = true
   /// Overrides `preview.participants` (e.g. trend actors merged with preview authors).
   var participants: [TrendingTopicPreview.Participant]?
+  /// Explicit press override for tests or previews; combines with `trendingTopicRowPressed`.
+  var isPressed = false
+
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.layoutDirection) private var layoutDirection
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.trendingTopicRowPressed) private var rowIsPressed
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: reduceMotion)
+  }
+
+  private var isVisuallyPressed: Bool {
+    (isPressed || rowIsPressed) && !effectiveReduceMotion
+  }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       ZStack {
         if !preview.media.isEmpty {
           ForEach(Array(preview.media.enumerated()), id: \.element.id) { index, card in
@@ -82,32 +115,36 @@ struct TrendingTopicArtworkPresentation: View {
               size: TrendingTopicImageRequests.cardSize, displayScale: displayScale, priority: .normal)) { image in
               image.resizable().scaledToFill()
                 .frame(width: 62, height: 72)
-                .clipShape(.rect(cornerRadius: 7))
-                .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.background, lineWidth: 2) }
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.3 : 0.15), radius: 3, y: 2)
+                .catbirdClip(.sm)
+                .overlay { Radius.sm.shape.strokeBorder(theme.surface(.canvas), lineWidth: Space.hairline) }
+                .catbirdElevation(.raised)
             }
             .frame(width: 62, height: 72)
-            .rotationEffect(.degrees(reduceMotion ? 0 : rotation(index)))
-            .offset(x: offset(index), y: index == 1 ? -2 : 2)
+            .rotationEffect(.degrees(effectiveReduceMotion ? 0 : rotation(index) * (isVisuallyPressed ? 1.15 : 1.0)))
+            .offset(
+              x: offset(index) * (isVisuallyPressed ? 1.08 : 1.0),
+              y: (index == 1 ? -Space.hairline : Space.hairline) + (isVisuallyPressed ? -Space.hairline : 0)
+            )
+            .scaleEffect(isVisuallyPressed ? 1.03 : 1.0)
           }
         }
       }
       .frame(width: 108, height: 86)
       // Rasterize the rotated, shadowed stack once instead of compositing three shadows per frame.
       // The padding keeps rotated corners and shadows inside the offscreen bounds.
-      .padding(12)
+      .padding(Space.md)
       .drawingGroup()
-      .padding(-12)
+      .padding(-Space.md)
+      .catbirdAnimation(MotionIntent.instant, value: isVisuallyPressed)
+
       if showParticipants {
         TrendingTopicParticipantStack(participants: participants ?? preview.participants)
-          .padding(.horizontal, 8)
+          .padding(.horizontal, Space.sm)
       }
     }
     // A late response, failed image or text-only topic cannot resize its row or hosting cell.
     .frame(width: 108, height: showParticipants ? 116 : 86, alignment: .topLeading)
     .accessibilityHidden(true)
-    .allowsHitTesting(false)
-    .transaction { $0.animation = nil }
   }
 
   private func offset(_ index: Int) -> CGFloat {

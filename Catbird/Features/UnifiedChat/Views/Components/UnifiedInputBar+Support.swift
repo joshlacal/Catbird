@@ -171,23 +171,34 @@ struct UnifiedInputModeBanner: View {
   let systemImage: String
   let title: String
   let previewText: String?
+  var errorMessage: String?
   let cancelLabel: LocalizedStringKey
   let onCancel: () -> Void
+
+  private var hasError: Bool {
+    guard let errorMessage else { return false }
+    return !errorMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
 
   var body: some View {
     HStack(spacing: Space.sm) {
       Image(systemName: systemImage)
         .appFont(AppTextRole.caption)
-        .foregroundStyle(theme.accentText)
+        .foregroundStyle(hasError ? theme.semantic(.danger) : theme.accentText)
         .accessibilityHidden(true)
 
       VStack(alignment: .leading, spacing: Space.hairline) {
         Text(title)
           .appFont(AppTextRole.caption.weight(.medium))
-          .foregroundStyle(theme.accentText)
+          .foregroundStyle(hasError ? theme.semantic(.danger) : theme.accentText)
           .lineLimit(1)
 
-        if let previewText, !previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let errorMessage, hasError {
+          Text(errorMessage)
+            .appFont(AppTextRole.caption2)
+            .foregroundStyle(theme.semantic(.danger))
+            .lineLimit(2)
+        } else if let previewText, !previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
           Text(previewText)
             .appFont(AppTextRole.caption2)
             .foregroundStyle(theme.text(.secondary))

@@ -175,23 +175,21 @@
     }
 
     private func updateTopBannerEdgeInteraction(isVisible: Bool) {
-      #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-          if isVisible, !self.didInstallTopEdgeInteraction, let scrollView = self.feedController?.collectionView {
-            let interaction = UIScrollEdgeElementContainerInteraction()
-            interaction.scrollView = scrollView
-            interaction.edge = .top
-            self.topBannerContainer.addInteraction(interaction)
-            self.didInstallTopEdgeInteraction = true
-          } else if !isVisible, self.didInstallTopEdgeInteraction {
-            for interaction in self.topBannerContainer.interactions
-            where interaction is UIScrollEdgeElementContainerInteraction {
-              self.topBannerContainer.removeInteraction(interaction)
-            }
-            self.didInstallTopEdgeInteraction = false
+      if #available(iOS 26.0, *) {
+        if isVisible, !self.didInstallTopEdgeInteraction, let scrollView = self.feedController?.collectionView {
+          let interaction = UIScrollEdgeElementContainerInteraction()
+          interaction.scrollView = scrollView
+          interaction.edge = .top
+          self.topBannerContainer.addInteraction(interaction)
+          self.didInstallTopEdgeInteraction = true
+        } else if !isVisible, self.didInstallTopEdgeInteraction {
+          for interaction in self.topBannerContainer.interactions
+          where interaction is UIScrollEdgeElementContainerInteraction {
+            self.topBannerContainer.removeInteraction(interaction)
           }
+          self.didInstallTopEdgeInteraction = false
         }
-      #endif
+      }
     }
 
     // MARK: - FAB Host

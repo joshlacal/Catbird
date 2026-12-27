@@ -75,7 +75,9 @@
       config.onVoicePreviewDiscard = { [weak self] in self?.voiceSender.cancelOrDiscard() }
       config.isEditMode = self.editSession.message != nil
       config.editMessageText = self.editSession.draftText
+      config.editErrorMessage = self.editSession.failureMessage
       config.onCancelEdit = { [weak self] in self?.editSession.cancel() }
+      config.onTextChanged = { [weak self] text in self?.editSession.updateDraft(text) }
       config.prefillText = self.pendingDraftText
       config.onPrefillApplied = { [weak self] in self?.pendingDraftText = nil }
       config.hintMessage = self.voiceSender.voiceError
@@ -110,7 +112,12 @@
             messageID: messageToEdit.id,
             newText: text
           )
-          self?.editSession.finish(succeeded: succeeded)
+          let failureMessage: String? =
+            succeeded
+            ? nil
+            : dataSource.error.map { ChatFailureMessage.text(for: $0, context: .editMessage) }
+              ?? ChatFailureMessage.genericText(for: .editMessage)
+          self?.editSession.finish(succeeded: succeeded, failureMessage: failureMessage)
         }
       } else {
         self.embedPreviewUIImage = nil

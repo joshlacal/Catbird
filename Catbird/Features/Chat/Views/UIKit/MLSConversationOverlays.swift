@@ -15,107 +15,34 @@
 
   @MainActor
   @Observable
-  final class MLSEmptyCompanionUIState {
-    var isVisible = false
+  final class MLSTranscriptOverlayUIState {
+    var overlay: MLSConversationDetailController.TranscriptOverlayState = .none
   }
 
-  struct MLSEmptyCompanionOverlayView: View {
-    let state: MLSEmptyCompanionUIState
+  struct MLSTranscriptOverlayHostView: View {
+    let state: MLSTranscriptOverlayUIState
+    let onRetry: () -> Void
 
     var body: some View {
-      if self.state.isVisible {
-        CatbirdEmptyState(
-          "Say Hello",
-          message: "Messages are end-to-end encrypted.",
-          mood: .curious
-        )
-        .fixedSize(horizontal: false, vertical: true)
-      }
-    }
-  }
-
-  enum MLSUnsendStatus {
-    case unsent
-    case failed
-
-    var message: LocalizedStringResource {
-      switch self {
-      case .unsent:
-        return LocalizedStringResource(
-          "Message unsent for everyone.",
-          comment: "Status banner when an encrypted message is successfully unsent"
-        )
-      case .failed:
-        return LocalizedStringResource(
-          "Message could not be unsent. Try again.",
-          comment: "Status banner when unsending an encrypted message fails"
-        )
-      }
-    }
-
-    var systemImage: String {
-      switch self {
-      case .unsent: return "checkmark.circle.fill"
-      case .failed: return "exclamationmark.triangle.fill"
-      }
+      MLSTranscriptStateOverlayView(state: self.state.overlay, onRetry: self.onRetry)
     }
   }
 
   @MainActor
   @Observable
-  final class MLSUnsendStatusUIState {
-    var status: MLSUnsendStatus?
+  final class MLSActionStatusUIState {
+    var status: ChatActionStatus?
   }
 
-  struct MLSUnsendStatusPillView: View {
-    @Environment(\.catbirdTheme) private var theme
-    let state: MLSUnsendStatusUIState
+  struct MLSActionStatusBannerHostView: View {
+    let state: MLSActionStatusUIState
     let onDismiss: () -> Void
 
     var body: some View {
       if let status = self.state.status {
-        HStack(spacing: Space.sm) {
-          Label {
-            Text(status.message)
-          } icon: {
-            Image(systemName: status.systemImage)
-              .foregroundStyle(
-                status == .failed ? self.theme.semantic(.danger) : self.theme.semantic(.success)
-              )
-          }
-          .appFont(AppTextRole.footnote)
-
-          Button(action: self.onDismiss) {
-            Image(systemName: "xmark")
-              .appFont(AppTextRole.caption2.weight(.semibold))
-              .foregroundStyle(self.theme.text(.secondary))
-              .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-              .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(
-            Text(
-              "Dismiss status",
-              comment: "Accessibility label for dismissing the unsend confirmation pill"
-            )
-          )
-        }
-        .padding(.leading, Space.md)
-        .padding(.trailing, Space.xs)
-        .catbirdGlass(.regular, in: Capsule())
-        .accessibilityLabel(Text(status.message))
-        .accessibilityIdentifier("mls-unsend-status")
-        .transition(.opacity)
+        ChatActionStatusBanner(status: status, onDismiss: self.onDismiss)
       }
     }
-  }
-
-  @MainActor
-  @Observable
-  final class MLSBannerUIState {
-    var isUploading = false
-    var syncIncomplete = false
-    var revision = 0
   }
 
   struct MLSConversationInfoHostSheet: View {
@@ -128,6 +55,7 @@
     let onStartGroup: (MLSParticipantViewModel) -> Void
     let onReport: (MLSParticipantViewModel) -> Void
     let onBlock: (MLSParticipantViewModel) -> Void
+    let onVerifyMember: (MLSParticipantViewModel) -> Void
     let onLeave: () -> Void
     let onDone: () -> Void
 
@@ -142,6 +70,7 @@
       onStartGroup: @escaping (MLSParticipantViewModel) -> Void,
       onReport: @escaping (MLSParticipantViewModel) -> Void,
       onBlock: @escaping (MLSParticipantViewModel) -> Void,
+      onVerifyMember: @escaping (MLSParticipantViewModel) -> Void,
       onLeave: @escaping () -> Void,
       onDone: @escaping () -> Void
     ) {
@@ -153,6 +82,7 @@
       self.onStartGroup = onStartGroup
       self.onReport = onReport
       self.onBlock = onBlock
+      self.onVerifyMember = onVerifyMember
       self.onLeave = onLeave
       self.onDone = onDone
     }
@@ -180,6 +110,9 @@
         },
         onLeave: self.onLeave,
         onDone: self.onDone,
+        peerKeyChangeDIDs: Set(self.controller.peerKeyChangeDIDs.map { MLSProfileEnricher.canonicalDID($0) }),
+        verifiedPeerDIDs: self.controller.verifiedPeerDIDs,
+        onVerifyMember: self.onVerifyMember,
         settings: {
           self.settingsContent
         }

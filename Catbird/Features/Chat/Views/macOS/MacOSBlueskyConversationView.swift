@@ -84,7 +84,10 @@
             mentionSourceID: "bluesky:\(appState.userDID):\(convoId)"
           )
           .overlay {
-            transcriptStateOverlay
+            BlueskyTranscriptStateOverlayView(
+              overlay: controller.transcriptOverlayState,
+              onRetry: { Task { await controller.reloadMessages(appState: appState) } }
+            )
           }
         } else {
           ProgressView("Loading…")
@@ -273,15 +276,15 @@
         } message: {
           Text("Your message already has a post attached. Your text and reply will be kept.")
         }
-        .alert("Delete Message", isPresented: $controller.showingDeleteAlert) {
-          Button("Cancel", role: .cancel) {
+        .alert(controller.deleteMessagePrompt.title, isPresented: $controller.showingDeleteAlert) {
+          Button(controller.deleteMessagePrompt.cancelButtonTitle, role: .cancel) {
             controller.cancelDeleteMessage()
           }
-          Button("Delete", role: .destructive) {
+          Button(controller.deleteMessagePrompt.confirmButtonTitle, role: .destructive) {
             Task { await controller.confirmDeleteMessage(appState: appState) }
           }
         } message: {
-          Text("This will delete the message for you. Others will still be able to see it.")
+          Text(verbatim: controller.deleteMessagePrompt.message)
         }
     }
   }

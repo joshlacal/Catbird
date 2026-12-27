@@ -207,32 +207,7 @@
       kind: IPadSidebarLibraryRootView.Kind,
       slot: SidebarRouteSlot
     ) -> UIViewController {
-      if kind == .bookmarks {
-        let capturedAppState = self.appState
-        let capturedManager = self.appStateManager
-        let capturedSceneContext = self.sceneContext
-        let capturedEnv = self.shellEnvironment
-        let pathBinding = slot.pathBinding
-        let container = AgeProtectedContainerViewController(
-          operation: .generalContent,
-          appState: capturedAppState,
-          appStateManager: capturedManager,
-          sceneContext: capturedSceneContext,
-          shellEnvironment: capturedEnv,
-          makeContentController: {
-            BookmarksViewController(
-              appState: capturedAppState,
-              appStateManager: capturedManager,
-              sceneContext: capturedSceneContext,
-              shellEnvironment: capturedEnv,
-              pathBinding: pathBinding
-            )
-          }
-        )
-        container.loadViewIfNeeded()
-        return container
-      }
-      return CatbirdHostingController(
+      CatbirdHostingController(
         appState: self.appState,
         appStateManager: self.appStateManager,
         sceneContext: self.sceneContext,
@@ -250,6 +225,21 @@
       let capturedSceneContext = self.sceneContext
       let capturedEnv = self.shellEnvironment
       let pathBinding = slot.pathBinding
+      let cachedGenerator: AppBskyFeedDefs.GeneratorView?
+      let initialTitle: String
+      let initialDescription: String?
+      if case .feed(let uri) = entry.fetchType {
+        let feedURI = uri.uriString()
+        cachedGenerator = capturedAppState.feedGeneratorInfoCache.generator(for: feedURI)
+        let placeholder = capturedAppState.feedGeneratorInfoCache.placeholder(for: feedURI)
+        let cachedTitle = cachedGenerator?.displayName
+        initialTitle = (cachedTitle?.isEmpty == false ? cachedTitle : nil) ?? placeholder?.displayName ?? entry.title
+        initialDescription = cachedGenerator?.description ?? placeholder?.description
+      } else {
+        cachedGenerator = nil
+        initialTitle = entry.title
+        initialDescription = nil
+      }
       let container = AgeProtectedContainerViewController(
         operation: .generalContent,
         appState: capturedAppState,
@@ -264,13 +254,15 @@
             sceneContext: capturedSceneContext,
             shellEnvironment: capturedEnv,
             pathBinding: pathBinding,
-            initialTitle: entry.title,
+            initialGenerator: cachedGenerator,
+            initialTitle: initialTitle,
+            initialDescription: initialDescription,
             showsComposeFAB: true,
             showsSettingsAvatar: true
           )
         }
       )
-      container.navigationItem.title = entry.title
+      container.navigationItem.title = initialTitle
       container.navigationItem.largeTitleDisplayMode = .always
       return container
     }

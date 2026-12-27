@@ -53,7 +53,6 @@ final class ThreadRowCell: UICollectionViewCell {
     // UIHostingConfiguration content aren't collected by the system.
     // Only annotate if the id is a real at-uri; synthetic ids (control rows,
     // .unexpected thread items) can't be resolved and would cause ATProtocolError.
-#if compiler(>=6.4)
     if #available(anyAppleOS 26.0, *),
       row.isPost,
       let entityURI = AppEntityAnnotationIdentifiers.postURI(row.id) {
@@ -61,7 +60,6 @@ final class ThreadRowCell: UICollectionViewCell {
     } else if #available(anyAppleOS 26.0, *) {
       appEntityIdentifier = nil
     }
-#endif
 
     backgroundColor = .clear
     contentView.backgroundColor = .clear
@@ -102,11 +100,9 @@ final class ThreadRowCell: UICollectionViewCell {
 
   override func prepareForReuse() {
     super.prepareForReuse()
-#if compiler(>=6.4)
     if #available(anyAppleOS 26.0, *) {
       appEntityIdentifier = nil
     }
-#endif
   }
 
   /// The SwiftUI identity of a row's content: the row and the scene showing it, in the
@@ -175,14 +171,12 @@ final class MainPostCell: UICollectionViewCell {
         showsLineFromParent: showsLineFromParent, isParentRailHighlighted: isParentRailHighlighted
     )
 
-#if compiler(>=6.4)
     if #available(anyAppleOS 26.0, *),
       let entityURI = AppEntityAnnotationIdentifiers.postURI(postIdentity) {
       appEntityIdentifier = EntityIdentifier(for: PostEntity.self, identifier: entityURI)
     } else if #available(anyAppleOS 26.0, *) {
       appEntityIdentifier = nil
     }
-#endif
 
     backgroundColor = .clear
     contentView.backgroundColor = .clear
@@ -224,11 +218,9 @@ final class MainPostCell: UICollectionViewCell {
 
   override func prepareForReuse() {
     super.prepareForReuse()
-#if compiler(>=6.4)
     if #available(anyAppleOS 26.0, *) {
       appEntityIdentifier = nil
     }
-#endif
     contentConfiguration = nil
     configuredIdentity = nil
   }

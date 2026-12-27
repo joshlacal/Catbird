@@ -72,7 +72,7 @@ struct AppIntentSecurityTests {
     }
   }
 
-  #if os(iOS) && canImport(GeoToolbox) && compiler(>=6.4)
+  #if os(iOS) && canImport(GeoToolbox)
     @Test("All 5 MLS Messages Schema intents require local device authentication")
     func messagesSchemaIntentsRequireLocalDeviceAuthentication() {
     guard #available(iOS 27.0, *) else { return }
