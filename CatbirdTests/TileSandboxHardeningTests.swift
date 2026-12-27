@@ -254,4 +254,33 @@ struct TileSandboxHardeningTests {
       #expect(script.contains(tokenA))
     }
   }
+
+  @Test("VoiceOver and Switch Control open links without a touch, still rate limited")
+  func assistiveActivationWaivesGestureButNotRateLimit() {
+    var prompted: [TilePendingLinkRequest] = []
+    var assistive = false
+    let clock = Date(timeIntervalSince1970: 1_000_000)
+    let bridge = TileProtocolBridge(
+      expectedScheme: Self.testScheme,
+      linkActivationGate: TileLinkActivationGate(maxPromptsPerWindow: 2, now: { clock }),
+      activatesWithoutTouch: { assistive },
+      evaluateJS: { _ in }
+    )
+    bridge.onLinkRequest = { prompted.append($0) }
+
+    func open(_ id: String) {
+      let body = Self.linkPayload(id: id, url: "https://example.com/\(id)", token: bridge.bridgeToken)
+      bridge.handleMessage(body: body, originScheme: Self.testScheme, originHost: "tile")
+      bridge.resolveLinkRequest(requestID: id, opened: true)
+    }
+
+    open("no-touch")
+    #expect(prompted.isEmpty)
+
+    assistive = true
+    open("first")
+    open("second")
+    open("over-limit")
+    #expect(prompted.count == 2)
+  }
 }

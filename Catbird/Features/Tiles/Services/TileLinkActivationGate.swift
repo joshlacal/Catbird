@@ -43,20 +43,24 @@ struct TileLinkActivationGate {
 
   /// Verifies and consumes the latest native gesture if within the recency window,
   /// outside any post-cancel cooldown, and below the per-tile sliding-window rate limit.
-  mutating func consumeGestureIfAllowed() -> Bool {
+  /// `requiringGesture` is false only while an assistive technology that sends no touch
+  /// is running; the cooldown and rate limit still apply.
+  mutating func consumeGestureIfAllowed(requiringGesture: Bool = true) -> Bool {
     let timestamp = now()
 
     if let cooldownUntil {
       guard timestamp >= cooldownUntil else { return false }
     }
 
-    guard let lastGestureAt, !lastGestureConsumed else { return false }
-    if let cooldownUntil, lastGestureAt < cooldownUntil {
-      return false
-    }
+    if requiringGesture {
+      guard let lastGestureAt, !lastGestureConsumed else { return false }
+      if let cooldownUntil, lastGestureAt < cooldownUntil {
+        return false
+      }
 
-    let elapsed = timestamp.timeIntervalSince(lastGestureAt)
-    guard elapsed >= 0, elapsed <= gestureWindow else { return false }
+      let elapsed = timestamp.timeIntervalSince(lastGestureAt)
+      guard elapsed >= 0, elapsed <= gestureWindow else { return false }
+    }
 
     pruneExpiredPrompts(relativeTo: timestamp)
     guard recentPromptTimestamps.count < maxPromptsPerWindow else { return false }
