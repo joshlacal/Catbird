@@ -1362,21 +1362,21 @@ final class AppState {
     postManager.updateClient(client)
     preferencesManager.updateClient(client)
     chatManager.updateAppState(self)
+    listManager.updateClient(client)
+    listManager.updateAppState(self)
+    timedMuteManager.activate(environment: makeTimedMuteEnvironment())
+
+    // Seed accept-labelers from the stored confirmed preferences strictly before any client starts
+    // issuing requests (live events, notifications, chat polling, or feeds).
+    // No-op until `initializePreferencesManager` has configured the account's row.
+    await preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
+
     liveEventService.start()
     // P128: notification-client setup moved off launch critical path
     accountServiceWork.start { [self] in
       await notificationManager.updateClient(client)
     }
-    listManager.updateClient(client)
-    listManager.updateAppState(self)
-    timedMuteManager.activate(environment: makeTimedMuteEnvironment())
-
-    // Seed accept-labelers from the stored confirmed preferences before any feed request
-    // concurrently with chat client setup.
-    // No-op until `initializePreferencesManager` has configured the account's row.
-    async let applyLabelers: Void = preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
-    async let chatClientUpdate: Void = chatManager.updateClient(client)
-    _ = await (applyLabelers, chatClientUpdate)
+    await chatManager.updateClient(client)
     updateChatUnreadCount()
 
     accountServiceWork.start { [self] in
@@ -1477,13 +1477,13 @@ final class AppState {
     chatManager.updateAppState(self)
 
     // Clear old prefetched data and shadowed interactions while seeding this account's
-    // confirmed labelers and updating the chat client concurrently before any feed load.
+    // confirmed labelers before any client starts issuing network requests.
     async let clearPrefetchedFeeds: Void = prefetchedFeedCache.clear()
     async let clearPostShadows: Void = postShadowManager.clearAll()
     async let applyLabelers: Void = preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
-    async let chatClientUpdate: Void = chatManager.updateClient(client)
-    _ = await (clearPrefetchedFeeds, clearPostShadows, applyLabelers, chatClientUpdate)
+    _ = await (clearPrefetchedFeeds, clearPostShadows, applyLabelers)
 
+    await chatManager.updateClient(client)
     liveEventService.start()
     // P128: notification-client setup moved off account-switch critical path
     accountServiceWork.start { [self] in

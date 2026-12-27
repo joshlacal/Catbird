@@ -552,6 +552,48 @@ struct NotificationPreferencesPersistenceTests {
     #expect(fixture.manager.preferencesState == .ready)
     #expect(fixture.manager.status == .disabled)
   }
+
+  @Test("Cancelling the initiating preference fetch does not poison a coalesced waiter")
+  func cancellingInitiatingPreferenceLoadPreservesCoalescedWaiter() async throws {
+    let fixture = try await NotificationPersistenceFixture()
+    defer { fixture.removeDefaultsSuite() }
+
+    await fixture.manager.updateClient(fixture.clientA)
+    let fetchResponse = NotificationSuspendedResponse<AppBskyNotificationDefs.Preferences>()
+    fixture.service.heldFetch = (fixture.didA, fetchResponse)
+    let baselineFetches = fixture.service.fetchAccounts.count
+
+    let callerA = Task { @MainActor in
+      await fixture.manager.fetchNotificationPreferences(using: fixture.clientA)
+    }
+    defer {
+      callerA.cancel()
+      fetchResponse.resolve(.failure(CancellationError()))
+    }
+    try await fetchResponse.waitUntilSuspended()
+
+    let callerB = Task { @MainActor in
+      await fixture.manager.fetchNotificationPreferences(
+        using: fixture.clientA, reusingRecentLoad: true)
+    }
+    defer { callerB.cancel() }
+    try await fixture.waitUntil { fixture.manager.activePreferenceLoadWaiterCount == 2 }
+
+    callerA.cancel()
+    let resultA = await callerA.value
+    #expect(resultA == nil)
+    #expect(fixture.manager.activePreferenceLoadWaiterCount == 1)
+    #expect(fixture.manager.preferencesState == .loading)
+
+    fetchResponse.resolve(.success(fixture.originalA.toServerPreferences()))
+    let resultB = await callerB.value
+
+    #expect(resultB != nil)
+    #expect(fixture.service.fetchAccounts.count == baselineFetches + 1)
+    #expect(fixture.manager.activePreferenceLoadWaiterCount == 0)
+    #expect(fixture.manager.preferences == fixture.originalA)
+    #expect(fixture.manager.preferencesState == .ready)
+  }
 }
 
 @MainActor
