@@ -403,7 +403,8 @@ final class VideoCoordinator {
 
   /// Force play a video (used when user taps on thumbnail)
   func forcePlayVideo(_ modelId: String) {
-    guard let (model, player, lastPlaybackTime) = activeVideos[modelId] else { return }
+    // A tapped video can finish preparing after the lock screen has come up.
+    guard !isCoveredByAppLock, let (model, player, lastPlaybackTime) = activeVideos[modelId] else { return }
 
     logger.debug("🎬 ForcePlayVideo called for \(modelId)")
 
