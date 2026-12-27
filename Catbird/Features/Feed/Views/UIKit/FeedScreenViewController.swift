@@ -57,6 +57,7 @@
     var lastLoadedTrendingRequestID: String?
     var hasAttemptedInitialLoad = false
     var isTornDown = false
+    var onNavigationChromeChange: (@MainActor (FeedScreenViewController) -> Void)?
 
     var fabZoomSourceView: UIView? {
       guard self.showsComposeFAB,
@@ -269,6 +270,7 @@
       }
 
       self.configureRightBarButtonItems(on: navigationItem)
+      self.onNavigationChromeChange?(self)
     }
 
     func applyThemeBackground() {

@@ -20,16 +20,28 @@
       #expect(hostingController.safeAreaRegions.isEmpty)
     }
 
-    @Test("Prompt is pinned directly to the view safeAreaLayoutGuide bottom")
-    func promptPinsToSafeAreaLayoutGuideBottom() {
-      let view = UIView()
+    @Test("Prompt is pinned directly to the view keyboardLayoutGuide top with bottom safe area")
+    func promptPinsToSafeAreaLayoutGuideBottom() async throws {
+      let (window, parent) = try self.makeWindowedParent()
+      defer { window.isHidden = true }
+      parent.additionalSafeAreaInsets.bottom = 83
+      let view = try #require(parent.view)
       let container = UIView()
+      container.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(container)
       let constraint = ThreadViewController.makeComposePromptBottomConstraint(container: container, in: view)
+      NSLayoutConstraint.activate([
+        constraint,
+        container.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+        container.widthAnchor.constraint(equalToConstant: ControlHeight.minHitTarget),
+        container.heightAnchor.constraint(equalToConstant: ControlHeight.minHitTarget)
+      ])
+      await self.settleLayout(in: parent, iterations: 6)
+      expectPromptRestsOnSafeArea(container, in: view)
       #expect(constraint.firstItem === container)
       #expect(constraint.firstAttribute == .bottom)
-      #expect(constraint.secondItem === view.safeAreaLayoutGuide)
-      #expect(constraint.secondAttribute == .bottom)
+      #expect(constraint.secondItem === view.keyboardLayoutGuide)
+      #expect(constraint.secondAttribute == .top)
       #expect(constraint.relation == .equal)
     }
 
@@ -164,6 +176,27 @@
       await settle()
       #expect(abs(host.view.frame.height - natural) < 0.5)
     }
+
+    @Test("Inline reply drafts persist across navigation per account and post URI")
+    func inlineReplyDraftStorePersistsAndClears() {
+      let postA = "at://did:plc:author/app.bsky.feed.post/draft-test-a"
+      let postB = "at://did:plc:author/app.bsky.feed.post/draft-test-b"
+      let account1 = "did:plc:viewer1"
+      let account2 = "did:plc:viewer2"
+      defer {
+        ThreadInlineReplyDraftStore.clearDraft(for: postA, accountDID: account1)
+        ThreadInlineReplyDraftStore.clearDraft(for: postA, accountDID: account2)
+        ThreadInlineReplyDraftStore.clearDraft(for: postB, accountDID: account1)
+      }
+
+      ThreadInlineReplyDraftStore.setDraft("Hello @alice.bsky.social", for: postA, accountDID: account1)
+      #expect(ThreadInlineReplyDraftStore.draft(for: postA, accountDID: account1) == "Hello @alice.bsky.social")
+      #expect(ThreadInlineReplyDraftStore.draft(for: postA, accountDID: account2).isEmpty)
+      #expect(ThreadInlineReplyDraftStore.draft(for: postB, accountDID: account1).isEmpty)
+
+      ThreadInlineReplyDraftStore.setDraft("   \n ", for: postA, accountDID: account1)
+      #expect(ThreadInlineReplyDraftStore.draft(for: postA, accountDID: account1).isEmpty)
+    }
   }
 
   extension ThreadComposePromptLayoutTests {
@@ -197,17 +230,20 @@
       #expect(container.contentScrollView(for: .bottom) === threadVC.threadCollectionView)
       #expect(threadVC.contentScrollView(for: .bottom) === threadVC.threadCollectionView)
 
-      let hasSafeAreaBottomConstraint = threadVC.view.constraints.contains { constraint in
+      let hasKeyboardGuideBottomConstraint = threadVC.view.constraints.contains { constraint in
         (constraint.firstItem === threadVC.threadComposePromptContainer
           && constraint.firstAttribute == .bottom
-          && constraint.secondItem === threadVC.view.safeAreaLayoutGuide
-          && constraint.secondAttribute == .bottom)
+          && constraint.secondItem === threadVC.view.keyboardLayoutGuide
+          && constraint.secondAttribute == .top)
           || (constraint.secondItem === threadVC.threadComposePromptContainer
             && constraint.secondAttribute == .bottom
-            && constraint.firstItem === threadVC.view.safeAreaLayoutGuide
-            && constraint.firstAttribute == .bottom)
+            && constraint.firstItem === threadVC.view.keyboardLayoutGuide
+            && constraint.firstAttribute == .top)
       }
-      #expect(hasSafeAreaBottomConstraint)
+      threadVC.additionalSafeAreaInsets.bottom = 83
+      threadVC.view.layoutIfNeeded()
+      expectPromptRestsOnSafeArea(threadVC.threadComposePromptContainer, in: threadVC.view)
+      #expect(hasKeyboardGuideBottomConstraint)
 
       if #available(iOS 26.0, *) {
         let interaction = threadVC.threadComposePromptContainer.interactions
@@ -301,6 +337,13 @@
       ])
       host.didMove(toParent: parent)
       return host
+    }
+
+    /// The prompt's bottom edge sits on the safe area, clear of the home indicator.
+    private func expectPromptRestsOnSafeArea(_ prompt: UIView, in view: UIView) {
+      let safeBottom = view.safeAreaLayoutGuide.layoutFrame.maxY
+      #expect(safeBottom < view.bounds.maxY)
+      #expect(abs(prompt.frame.maxY - safeBottom) < 0.5, "prompt \(prompt.frame.maxY) vs safe area \(safeBottom)")
     }
 
     private func settleLayout(in parent: UIViewController, iterations: Int) async {

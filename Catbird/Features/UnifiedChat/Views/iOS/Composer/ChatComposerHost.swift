@@ -100,6 +100,7 @@
       }
       let isLeavingEdit = composer.isEditMode && !config.isEditMode
       composer.isEditMode = config.isEditMode
+      composer.editErrorMessage = config.isEditMode ? config.editErrorMessage : nil
       if isLeavingEdit { restoreDraftAfterEditing(config: config, composer: composer) }
       if config.isEditMode, let editText = config.editMessageText, composer.text != editText {
         composer.text = editText

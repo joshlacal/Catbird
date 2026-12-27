@@ -180,6 +180,7 @@
       on chatVC: ChatCollectionViewController<MLSConversationDataSource>,
       dataSource: MLSConversationDataSource
     ) {
+      chatVC.onRetryMessage = dataSource.retryMessageHandler
       chatVC.onEditMessage = { [weak self, weak dataSource] message in
         guard let self, message.canEdit else { return }
         dataSource?.replyTarget = nil
@@ -194,18 +195,15 @@
         dataSource?.replyTarget = message
       }
       chatVC.onDeleteMessage = { [weak self] message in
-        guard message.canDeleteForMe else { return }
-        self?.presentDeleteForMeAlert(messageID: message.id)
+        self?.presentDeleteForMeAlert(for: message)
       }
       chatVC.onRestoreFromBackup = { [weak self] in
         self?.presentLabyrinthSettings()
       }
-      chatVC.onUnsendMessage = { [weak self, weak dataSource] message in
-        guard let self, let dataSource else { return }
-        Task { @MainActor [weak self] in
-          let messageID = message.id
-          await dataSource.deleteMessage(messageID: messageID)
-          self?.showUnsendStatus(dataSource.message(for: messageID) == nil ? .unsent : .failed)
+      chatVC.onUnsendMessage = { [weak dataSource] message in
+        guard let dataSource else { return }
+        Task { @MainActor in
+          await dataSource.deleteMessage(messageID: message.id)
         }
       }
       chatVC.onRequestEmojiPicker = { [weak self] messageID in
@@ -246,7 +244,15 @@
         sceneContext: self.sceneContext,
         shellEnvironment: self.shellEnvironment,
         usesTransparentBackground: true,
-        rootView: MLSEmptyCompanionOverlayView(state: self.emptyState)
+        rootView: MLSTranscriptOverlayHostView(
+          state: self.overlayState,
+          onRetry: { [weak self] in
+            guard let dataSource = self?.controller.dataSource else { return }
+            Task { @MainActor in
+              await dataSource.loadMessages()
+            }
+          }
+        )
       )
       self.emptyHostController = host
       host.view.isUserInteractionEnabled = false
@@ -295,8 +301,8 @@
 
     private func setupUnsendPillHostIfNeeded() {
       guard self.unsendPillHostController == nil else { return }
-      let pillView = MLSUnsendStatusPillView(state: self.unsendState) { [weak self] in
-        self?.dismissUnsendStatus()
+      let pillView = MLSActionStatusBannerHostView(state: self.actionStatusState) { [weak self] in
+        self?.dismissActionStatus()
       }
       let wrapped = CatbirdLeafRootView(
         appState: self.appState,

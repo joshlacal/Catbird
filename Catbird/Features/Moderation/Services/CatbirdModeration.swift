@@ -11,8 +11,10 @@ import Petrel
 /// Ozone locks the account out of encrypted chat (mls-ds) and Circles
 /// (circle-appview). Public Bluesky posts keep going to Bluesky's moderation.
 enum CatbirdModeration {
-  /// DID of Catbird's first-party moderation service (`nest` intake endpoint).
-  static let serviceDID: String? = "did:web:api.catbird.blue#atproto_labeler"
+  /// The `moderation.catbird.blue` account, which runs the Ozone labeler at
+  /// `ozone.catbird.blue`. Nest forwards private reports to it only when its
+  /// `MODERATION_LABELER_DID` setting names the same account.
+  static let serviceDID: String? = "did:plc:mft43fafzctumiclpx7l7ux4#atproto_labeler"
 
   /// Shown at the top of every encrypted chat or Circle report sheet.
   static var whatIsShared: String {

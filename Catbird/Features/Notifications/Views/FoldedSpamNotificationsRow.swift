@@ -29,13 +29,10 @@ struct FoldedSpamNotificationsRow: View {
           .appFont(AppTextRole.subheadline.weight(.semibold))
           .foregroundStyle(theme.text(.primary))
 
-          Text(
-            "Hidden suspected spam or cloaked mentions",
-            comment: "Subtitle explaining why notifications were folded into the filtered drawer."
-          )
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(theme.text(.secondary))
-          .fixedSize(horizontal: false, vertical: true)
+          Text(Self.subtitle(for: reasons))
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(theme.text(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
 
           if !reasons.isEmpty {
             HStack(spacing: Space.xs) {
@@ -75,5 +72,28 @@ struct FoldedSpamNotificationsRow: View {
           comment: "Accessibility hint for expanding filtered spam notifications"
         )
     )
+  }
+
+  static func subtitle(for reasons: [String]) -> String {
+    let automatedTitle = NotificationModeration.automatedAccountReasonTitle
+    let hasAutomated = reasons.contains(automatedTitle)
+    let hasOtherReasons = reasons.contains { $0 != automatedTitle }
+    switch (hasAutomated, hasOtherReasons) {
+    case (true, true):
+      return String(
+        localized: "Hidden automated accounts and suspected spam",
+        comment: "Subtitle when the filtered drawer contains both automated accounts and spam notifications."
+      )
+    case (true, false):
+      return String(
+        localized: "Hidden automated accounts",
+        comment: "Subtitle when the filtered drawer contains only automated-account notifications."
+      )
+    case (false, _):
+      return String(
+        localized: "Hidden suspected spam or cloaked mentions",
+        comment: "Subtitle explaining why notifications were folded into the filtered drawer."
+      )
+    }
   }
 }

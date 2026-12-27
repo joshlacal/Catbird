@@ -1,5 +1,40 @@
 import SwiftUI
 
+extension ComposerOutbox {
+  func discard(id: UUID, appState: AppState) async {
+    let account = appState.userDID
+    guard !appState.isAccountSwitchSuspended, actionableItem(id: id, for: account) != nil else { return }
+    let manager = appState.composerDraftManager
+    let discarded = await discard(id: id) { mediaURLs in
+      manager.removeUnreferencedDraftImageFiles(mediaURLs)
+    }
+    if !discarded { showRemovalFailure(for: account, appState: appState) }
+  }
+
+  func moveToEditor(
+    _ item: ComposerOutboxItem, session: SceneComposerEditingSession, appState: AppState
+  ) async throws -> ComposerDraftClaim? {
+    guard let claim = try await moveToEditor(item, session: session) else {
+      showRemovalFailure(for: item.accountDID, appState: appState)
+      return nil
+    }
+    guard !appState.isAccountSwitchSuspended, appState.userDID == item.accountDID,
+      session.isCurrent(claim)
+    else { return nil }
+    return claim
+  }
+
+  private func showRemovalFailure(for account: String, appState: AppState) {
+    guard !appState.isAccountSwitchSuspended, appState.userDID == account else { return }
+    appState.toastManager.show(
+      ToastItem(
+        message: String(localized: "Couldn’t remove this post from the outbox. It may still send."),
+        icon: "exclamationmark.triangle.fill"
+      )
+    )
+  }
+}
+
 /// Display mode for `ComposerOutboxBanner` based on queued item count for the active account.
 enum ComposerOutboxBannerMode: Equatable, Sendable {
   case hidden
@@ -82,15 +117,18 @@ struct ComposerOutboxBanner: View {
   private let outbox: ComposerOutbox
   private let onEditedItem: (() -> Void)?
   private let onReviewQueue: (() -> Void)?
+  private let onDismiss: (() -> Void)?
 
   init(
     outbox: ComposerOutbox = .shared,
     onEditedItem: (() -> Void)? = nil,
-    onReviewQueue: (() -> Void)? = nil
+    onReviewQueue: (() -> Void)? = nil,
+    onDismiss: (() -> Void)? = nil
   ) {
     self.outbox = outbox
     self.onEditedItem = onEditedItem
     self.onReviewQueue = onReviewQueue
+    self.onDismiss = onDismiss
   }
 
   private var accountItems: [ComposerOutboxItem] {
@@ -121,6 +159,7 @@ struct ComposerOutboxBanner: View {
               tone: bannerTone(for: accountItems),
               title: Text(bannerTitle(for: primaryItem, items: accountItems)),
               message: Text(bannerMessage(for: primaryItem, totalCount: 1)),
+              onDismiss: onDismiss,
               actionTitle: primaryItem.status == .sending
                 ? nil
                 : Text(
@@ -149,7 +188,8 @@ struct ComposerOutboxBanner: View {
             CatbirdNotice(
               tone: bannerTone(for: accountItems),
               title: Text(bannerTitle(for: primaryItem, items: accountItems)),
-              message: Text(bannerMessage(for: primaryItem, totalCount: accountItems.count))
+              message: Text(bannerMessage(for: primaryItem, totalCount: accountItems.count)),
+              onDismiss: onDismiss
             )
 
             multiItemActions(for: accountItems)
@@ -168,7 +208,7 @@ struct ComposerOutboxBanner: View {
       presenting: itemToDiscard
     ) { item in
       Button(ComposerOutboxDiscardCopy.confirmButtonTitle, role: .destructive) {
-        outbox.discard(id: item.id, appState: appState)
+        Task { @MainActor in await outbox.discard(id: item.id, appState: appState) }
         itemToDiscard = nil
       }
       Button(ComposerOutboxDiscardCopy.cancelButtonTitle, role: .cancel) {}
@@ -262,7 +302,7 @@ struct ComposerOutboxBanner: View {
 
   private func editButton(for item: ComposerOutboxItem) -> some View {
     Button {
-      reopenInComposer(item)
+      Task { @MainActor in await reopenInComposer(item) }
     } label: {
       Label(
         String(localized: "Edit", comment: "Button to reopen a queued outbox post in the composer."),
@@ -306,13 +346,17 @@ struct ComposerOutboxBanner: View {
     )
   }
 
-  private func reopenInComposer(_ item: ComposerOutboxItem) {
-    guard let sceneContext, !sceneContext.isInvalidated else { return }
+  private func reopenInComposer(_ item: ComposerOutboxItem) async {
+    guard !appState.isAccountSwitchSuspended, let sceneContext, !sceneContext.isInvalidated,
+      sceneContext.accountDID == appState.userDID,
+      let item = outbox.actionableItem(id: item.id, for: appState.userDID)
+    else { return }
     do {
-      // Install into the live editing session first so LiveDraftMediaReferences keeps
-      // protecting the draft's photos before removing the item from the outbox.
-      let claim = try sceneContext.composerEditingSession.beginNew(draft: item.draft)
-      _ = outbox.takeForEditing(id: item.id)
+      guard
+        let claim = try await outbox.moveToEditor(
+          item, session: sceneContext.composerEditingSession, appState: appState
+        ), !sceneContext.isInvalidated
+      else { return }
       onEditedItem?()
       sceneContext.postComposerRequest = ScenePostComposerRequest(editingClaim: claim)
     } catch {

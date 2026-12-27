@@ -31,6 +31,8 @@
     private var isLoadingHiddenReplies = false  // Loading state for hidden replies
     private var hasLoadedHiddenReplies = false  // Whether hidden replies have been loaded
     private var isAutomatedFunnelRepliesExpanded = false  // Whether sunk automated-funnel replies are revealed inline
+    private var collapsedBranchIDs: Set<String> = []
+    private var highlightedBranchIDs: Set<String> = []
 
     /// The open's ThreadOpen interval (teardown L4), from view load until the positioned
     /// thread is on screen. Nil once it has ended.
@@ -684,6 +686,7 @@
             collectionView.dequeueReusableCell(withReuseIdentifier: "MainPostCell", for: indexPath)
             as! MainPostCell
           if let mainPost = self.mainPost {
+            let isParentRailHighlighted = row.parentID.map { self.highlightedBranchIDs.contains($0) } ?? false
             cell.configure(
               post: mainPost,
               appState: self.appState,
@@ -693,6 +696,14 @@
               opThreadPostCount: self.mainPostCount,
               visibilityContext: self.visibilityContext,
               showsLineFromParent: row.lineIn,
+              isParentRailHighlighted: isParentRailHighlighted,
+              parentRowID: row.parentID,
+              onSelectOPPost: { [weak self] index in
+                self?.selectOPPost(at: index)
+              },
+              onHighlightBranch: { [weak self] rowID in
+                self?.setHighlightedBranch(rowID)
+              },
               onInvalidateHeight: { [weak self, weak cell] in
                 CollectionViewCellResizeAnchor.performTopAnchoredResize(
                   in: self?.collectionView,
@@ -741,6 +752,8 @@
         action = { [weak self] in self?.loadMoreParents() }
       case .automatedFunnelDisclosure:
         action = { [weak self] in self?.toggleAutomatedFunnelReplies() }
+      case .collapsedBranch(let parentID, _):
+        action = { [weak self] in self?.toggleBranchCollapse(parentID) }
       case .ancestor, .anchor, .reply, .tombstone, .readMore, .collapsedCycle:
         action = nil
       }
@@ -753,13 +766,83 @@
         path: path,
         visibilityContext: visibilityContext,
         isActionLoading: row.kind == .showOtherReplies && isLoadingHiddenReplies,
+        highlightedBranchIDs: highlightedBranchIDs,
         onAction: action,
+        onToggleBranchCollapse: { [weak self] parentID in
+          self?.toggleBranchCollapse(parentID)
+        },
+        onHighlightBranch: { [weak self] rowID in
+          self?.setHighlightedBranch(rowID)
+        },
         onInvalidateHeight: { [weak self, weak cell] in
           CollectionViewCellResizeAnchor.performTopAnchoredResize(
             in: self?.collectionView,
             for: cell
           )
         }
+      )
+    }
+
+    /// Toggles collapse state for a reply branch rooted at `parentID`.
+    private func toggleBranchCollapse(_ parentID: String) {
+      if collapsedBranchIDs.contains(parentID) {
+        collapsedBranchIDs.remove(parentID)
+      } else {
+        collapsedBranchIDs.insert(parentID)
+      }
+      highlightedBranchIDs.removeAll()
+      rebuildRows()
+      updateDataSnapshot()
+    }
+
+    /// Highlights the active ancestor chain for `rowID`, or clears highlighting when `nil`.
+    private func setHighlightedBranch(_ rowID: String?) {
+      let nextHighlighted = rowID.map { ThreadRowBuilder.ancestorChainIDs(for: $0, in: rows) } ?? []
+      guard nextHighlighted != highlightedBranchIDs else { return }
+      let affectedIDs = highlightedBranchIDs.union(nextHighlighted)
+      highlightedBranchIDs = nextHighlighted
+
+      var snapshot = dataSource.snapshot()
+      let itemsToReconfigure = snapshot.itemIdentifiers.filter { item in
+        switch item {
+        case .parentPost(let row), .reply(let row):
+          if affectedIDs.contains(row.id) { return true }
+          if let parentID = row.parentID, affectedIDs.contains(parentID) { return true }
+          return row.railOwnerIDs.contains { affectedIDs.contains($0) }
+        case .mainPost(let row):
+          return affectedIDs.contains(row.id) || (row.parentID.map { affectedIDs.contains($0) } ?? false)
+        case .loadMoreParentsTrigger, .blockedAnchor, .spacer:
+          return false
+        }
+      }
+      guard !itemsToReconfigure.isEmpty else { return }
+      snapshot.reconfigureItems(itemsToReconfigure)
+      applySnapshot(snapshot)
+    }
+
+    /// Scrolls directly to the OP thread post at 1-based `index`.
+    private func selectOPPost(at index: Int) {
+      if mainPostIndex == index, let anchorRow {
+        scrollToItem(.mainPost(anchorRow))
+        return
+      }
+      if let targetRow = rows.first(where: { row in
+        if case .appBskyUnspeccedDefsThreadItemPost(let itemPost) = threadItemsByID[row.id]?.value {
+          return itemPost.opThreadPostIndex == index
+        }
+        return false
+      }) {
+        let item: Item = targetRow.kind == .ancestor ? .parentPost(targetRow) : .reply(targetRow)
+        scrollToItem(item)
+      }
+    }
+
+    private func scrollToItem(_ item: Item) {
+      guard let indexPath = dataSource.indexPath(for: item) else { return }
+      collectionView.scrollToItem(
+        at: indexPath,
+        at: .top,
+        animated: !UIAccessibility.isReduceMotionEnabled
       )
     }
 
@@ -1189,7 +1272,8 @@
         maxIndentLevels: ThreadReplyGeometry.maxIndentLevels(
           isRegularWidth: traitCollection.horizontalSizeClass == .regular),
         showsOtherRepliesPrompt: hasOtherReplies && !hasLoadedHiddenReplies,
-        isAutomatedFunnelRepliesExpanded: isAutomatedFunnelRepliesExpanded
+        isAutomatedFunnelRepliesExpanded: isAutomatedFunnelRepliesExpanded,
+        collapsedBranchIDs: collapsedBranchIDs
       )
 
       var newParentRows: [ThreadRow] = []
@@ -1425,12 +1509,13 @@
       return hostingController
     }
 
-    /// Pins the quick reply prompt directly to the view's bottom safe area.
+    /// Pins the quick reply prompt to the view's keyboard layout guide (which tracks the bottom safe area at rest).
     static func makeComposePromptBottomConstraint(
       container: UIView,
       in view: UIView
     ) -> NSLayoutConstraint {
-      container.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+      view.keyboardLayoutGuide.usesBottomSafeArea = true
+      return container.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
     }
 
     private func updateComposePrompt() {
@@ -1461,7 +1546,10 @@
       let promptView = ThreadComposePrompt(
         post: post,
         appState: appState,
-        visibilityContext: visibilityContext
+        visibilityContext: visibilityContext,
+        onReplySent: { [weak self] in
+          self?.reloadThread()
+        }
       )
       .applyAppStateEnvironment(appState)
       .environment(sceneContext)
@@ -2481,7 +2569,7 @@
 
     nonisolated func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
       switch event {
-      case .replyCreated, .threadUpdated:
+      case .replyCreated, .threadUpdated, .postEdited:
         return true
       default:
         return false
@@ -2493,6 +2581,9 @@
       controllerLogger.debug("Thread handling state invalidation event: \(String(describing: event))")
 
       switch event {
+      case .postEdited(let updated):
+        applyPostEdit(updated)
+
       case .replyCreated(let reply, let parentUri):
         // Check if this reply is for our thread
         let currentPostUri = postURI.uriString()
@@ -2520,6 +2611,42 @@
       default:
         // Ignore other events
         break
+      }
+    }
+
+    @MainActor
+    private func applyPostEdit(_ updated: AppBskyFeedDefs.PostView) {
+      guard updated.author.did.didString() == appState.userDID else { return }
+
+      let managerChanged =
+        threadManager?.applyPostEdit(updated)
+        ?? ThreadManager.patchPrefillPost(updated, userDID: appState.userDID)
+
+      var optimisticChanged = false
+      for index in optimisticReplies.indices {
+        let patched = PostEditPatcher.patch(optimisticReplies[index].threadItem, with: updated)
+        if patched.changed {
+          optimisticReplies[index] = OptimisticReply(
+            threadItem: patched.value,
+            parentID: optimisticReplies[index].parentID
+          )
+          optimisticChanged = true
+        }
+      }
+
+      if let currentMain = mainPost, currentMain.uri == updated.uri, currentMain.cid != updated.cid {
+        mainPost = updated
+        anchorNeedsReconfigure = true
+      }
+
+      if let threadData = threadManager?.threadData {
+        guard managerChanged || optimisticChanged || anchorNeedsReconfigure else { return }
+        let parentItems = threadData.thread.filter { $0.depth < 0 }.sorted { $0.depth < $1.depth }
+        parentPosts = collectParentPostsV2(from: parentItems)
+        rebuildRows()
+        updateDataSnapshot()
+      } else if anchorNeedsReconfigure {
+        updateDataSnapshot()
       }
     }
 

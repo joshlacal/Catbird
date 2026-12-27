@@ -45,6 +45,7 @@ struct MLSGroupSmartSplitResult: Equatable, Sendable {
   let excludedAllowIncomingNone: [String]
   let excludedBlocked: [String]
   let bucketByDID: [String: MLSGroupInviteBucket]
+  var isComplete = true
 
   static let empty = MLSGroupSmartSplitResult(
     directNativeInvite: [],
@@ -91,7 +92,8 @@ enum MLSGroupSmartSplit {
     orderedDIDs: [String],
     viewerDID: String? = nil,
     capabilities: [String: MLSChatCapabilityInfo],
-    relationships: [String: MLSContactRelationshipSnapshot]
+    relationships: [String: MLSContactRelationshipSnapshot],
+    isComplete: Bool = true
   ) -> MLSGroupSmartSplitResult {
     let normalizedViewer = viewerDID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     var seen = Set<String>()
@@ -128,7 +130,8 @@ enum MLSGroupSmartSplit {
       scopedInviteLink: scoped,
       excludedAllowIncomingNone: allowNone,
       excludedBlocked: blocked,
-      bucketByDID: byDID
+      bucketByDID: byDID,
+      isComplete: isComplete
     )
   }
 }
@@ -138,7 +141,7 @@ enum MLSGroupSmartSplit {
 /// Resolves viewer-aware Smart Split eligibility by combining `MLSChatCapabilityResolver.capabilityInfos`
 /// with batched `app.bsky.graph.getRelationships` (≤30 DIDs per batch).
 enum MLSGroupInviteEligibilityResolver {
-  private static let logger = Logger(subsystem: "blue.catbird", category: "MLSGroupSmartSplit")
+  static let logger = Logger(subsystem: "blue.catbird", category: "MLSGroupSmartSplit")
 
   static func resolve(
     dids: [String],
@@ -147,64 +150,16 @@ enum MLSGroupInviteEligibilityResolver {
     capabilityResolver: MLSChatCapabilityResolver = .shared,
     forceRefresh: Bool = false
   ) async -> MLSGroupSmartSplitResult {
-    let normalizedViewer = viewerDID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    var seen = Set<String>()
-    let uniqueDIDs = dids
-      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty && $0.lowercased() != normalizedViewer && seen.insert($0.lowercased()).inserted }
-
-    guard !uniqueDIDs.isEmpty else { return .empty }
-
-    async let capabilitiesTask = capabilityResolver.capabilityInfos(for: uniqueDIDs, forceRefresh: forceRefresh)
-    async let relationshipsTask = fetchRelationships(dids: uniqueDIDs, viewerDID: viewerDID, client: client)
-
-    let (capabilities, relationships) = await (capabilitiesTask, relationshipsTask)
-    return MLSGroupSmartSplit.classify(
-      orderedDIDs: uniqueDIDs,
+    await resolve(
+      dids: dids,
       viewerDID: viewerDID,
-      capabilities: capabilities,
-      relationships: relationships
+      fetchCapabilities: { uniqueDIDs in
+        await capabilityResolver.capabilityInfos(for: uniqueDIDs, forceRefresh: forceRefresh)
+      },
+      fetchRelationships: { uniqueDIDs, viewer in
+        await fetchRelationshipsWithStatus(dids: uniqueDIDs, viewerDID: viewer, client: client)
+      }
     )
-  }
-
-  static func fetchRelationships(
-    dids: [String],
-    viewerDID: String,
-    client: ATProtoClient?
-  ) async -> [String: MLSContactRelationshipSnapshot] {
-    guard let client, !dids.isEmpty else { return [:] }
-    guard let actorDID = try? DID(didString: viewerDID) else { return [:] }
-
-    var results: [String: MLSContactRelationshipSnapshot] = [:]
-    let batchSize = MLSGroupSmartSplit.relationshipBatchLimit
-    var index = 0
-    while index < dids.count {
-      let end = min(index + batchSize, dids.count)
-      let chunk = Array(dids[index ..< end])
-      index = end
-
-      let otherIdentifiers: [ATIdentifier] = chunk.compactMap { raw in
-        (try? DID(didString: raw)).map { .did($0) }
-      }
-      guard !otherIdentifiers.isEmpty else { continue }
-
-      do {
-        let params = AppBskyGraphGetRelationships.Parameters(
-          actor: .did(actorDID),
-          others: otherIdentifiers
-        )
-        let (code, output) = try await client.app.bsky.graph.getRelationships(input: params)
-        guard (200 ... 299).contains(code), let output else { continue }
-        for item in output.relationships {
-          if case .appBskyGraphDefsRelationship(let rel) = item {
-            results[rel.did.didString()] = MLSContactRelationshipSnapshot(relationship: rel)
-          }
-        }
-      } catch {
-        logger.warning("getRelationships batch failed: \(error.localizedDescription, privacy: .public)")
-      }
-    }
-    return results
   }
 }
 
@@ -298,20 +253,24 @@ enum MLSInviteLinkDefaults {
     )
   }
 
+  private static let inviteLinkRegex = try? NSRegularExpression(
+    pattern: #"https://(?:catbird\.blue|catmos\.catbird\.blue)/join#[A-Za-z0-9_-]+"#,
+    options: []
+  )
+
   /// Builds explicit `app.bsky.richtext.facet#link` facets for every encrypted group invite URL
   /// present in `text`, preserving `#fragment` byte-for-byte (`Spec §7.2`, `§7.3`).
   static func linkFacets(in text: String) -> [AppBskyRichtextFacet] {
-    var facets: [AppBskyRichtextFacet] = []
-    let pattern = #"https://(?:catbird\.blue|catmos\.catbird\.blue)/join#[A-Za-z0-9_-]+"#
-    guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
-      return facets
+    guard text.contains("/join#"), let regex = Self.inviteLinkRegex else {
+      return []
     }
+    var facets: [AppBskyRichtextFacet] = []
     let nsText = text as NSString
     let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: nsText.length))
     for match in matches {
       guard let swiftRange = Range(match.range, in: text) else { continue }
       let matchedURL = String(text[swiftRange])
-      let byteStart = text[text.startIndex ..< swiftRange.lowerBound].utf8.count
+      let byteStart = text[text.startIndex..<swiftRange.lowerBound].utf8.count
       let byteEnd = byteStart + text[swiftRange].utf8.count
       let slice = AppBskyRichtextFacet.ByteSlice(byteStart: byteStart, byteEnd: byteEnd)
       let link = AppBskyRichtextFacet.Link(uri: URI(uriString: matchedURL))

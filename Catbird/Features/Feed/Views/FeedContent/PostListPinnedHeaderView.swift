@@ -65,8 +65,8 @@ final class PostListPinnedHeaderView: UICollectionViewListCell {
         backgroundConfiguration = .clear()
         updateEdgeElementContainer(isPinned: false, scrollView: scrollView)
       }
-      updateBackdrop(isPinned: isPinned, barHeight: barHeight)
-    }
+    updateBackdrop(isPinned: isPinned, barHeight: barHeight)
+  }
 
     private func ensureBackdropObserver() {
       guard backdropObserver == nil else { return }

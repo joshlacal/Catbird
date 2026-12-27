@@ -141,7 +141,7 @@
       // A chat with nothing stored on this device keeps its greeting hidden, so ask for it here.
       for _ in 0..<100 where (self.chat.emptyHostController?.view.bounds.height ?? 0) == 0 {
         try await Task.sleep(for: .milliseconds(10))
-        self.chat.emptyState.isVisible = true
+        self.chat.overlayState.overlay = .empty
         self.shell.window.layoutIfNeeded()
       }
       self.transcript = try #require(self.chat.collectionViewController)

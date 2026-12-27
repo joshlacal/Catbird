@@ -94,269 +94,113 @@ struct AppStateSwitchRefreshTests {
     try await Task.sleep(for: .milliseconds(50))
     #expect(state.chatUnreadCount == 0)
   }
-}
 
-// MARK: - Test Harness
+  @Test("refreshAfterAccountSwitch clears caches before clearing transition state")
+  func refreshAfterAccountSwitchClearsCachesBeforeClearingTransition() async throws {
+    let harness = try SwitchRefreshHarness()
+    defer { harness.tearDown() }
 
-private struct SwitchRefreshListConvosPayload: Encodable {
-  let convos: [ChatBskyConvoDefs.ConvoView]
-}
+    let did = SwitchRefreshHarness.uniqueDID("switchcaches")
+    let account = try await harness.makeAccount(did: did)
+    let state = account.appState
+    let postURI = "at://\(did)/app.bsky.feed.post/1"
 
-private struct SwitchRefreshNoAgePrompt: AgeRegulatoryChecking {
-  func preflight() async -> PlatformAgeSignal {
-    PlatformAgeSignal(requirement: .none, ageBand: nil, significantChangeConsentRequired: false)
+    await state.storePrefetchedFeed([], cursor: "stale-cursor", for: .timeline)
+    await state.postShadowManager.setLiked(postUri: postURI, isLiked: true)
+    #expect(await state.getPrefetchedFeed(.timeline) != nil)
+    #expect(state.postShadowManager.getShadow(forUri: postURI) != nil)
+
+    await state.refreshAfterAccountSwitch()
+
+    #expect(!state.isTransitioningAccounts)
+    #expect(await state.getPrefetchedFeed(.timeline) == nil)
+    #expect(state.postShadowManager.getShadow(forUri: postURI) == nil)
   }
 
-  #if canImport(UIKit)
-  @MainActor
-  func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? { nil }
-  #endif
-}
+  @Test("refreshPreferencesAfterAccountSwitch starts activity subscriptions concurrently with getPreferences")
+  func refreshPreferencesStartsSubscriptionsConcurrently() async throws {
+    let harness = try SwitchRefreshHarness()
+    defer { harness.tearDown() }
 
-@MainActor
-private struct SwitchRefreshAccount {
-  let did: String
-  let server: SwitchRefreshServer
-  let client: ATProtoClient
-  let appState: AppState
-}
+    let did = SwitchRefreshHarness.uniqueDID("switchsubs")
+    let account = try await harness.makeAccount(did: did)
+    let server = account.server
+    let state = account.appState
 
-@MainActor
-private final class SwitchRefreshHarness {
-  let container: ModelContainer
-  private var accounts: [SwitchRefreshAccount] = []
+    server.setHoldGetPreferences(true)
+    await state.refreshAfterAccountSwitch()
 
-  init() throws {
-    container = try ModelContainer(
-      for: AppSettingsModel.self, Preferences.self,
-      configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
-    TestSettingsStores.retain(container)
-  }
-
-  static func uniqueDID(_ name: String) -> String {
-    "did:plc:\(name)\(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: ""))"
-  }
-
-  func tearDown() {
-    for account in accounts {
-      account.server.releaseListConvos()
-      account.appState.cleanup()
-      SwitchRefreshProtocol.release(account.server)
-    }
-    accounts = []
-  }
-
-  func makeAccount(did: String) async throws -> SwitchRefreshAccount {
-    let server = SwitchRefreshProtocol.makeServer()
-    let client = try await ModerationStateNetworkHook.withProtocol(SwitchRefreshProtocol.self) {
-      await ATProtoClient(baseURL: server.baseURL)
-    }
-    container.mainContext.insert(AppSettingsModel(accountDID: did))
-    try container.mainContext.save()
-    let appState = AppState(userDID: did, client: client, regulatoryChecker: SwitchRefreshNoAgePrompt())
-    appState.initializePreferencesManager(with: container.mainContext)
-    appState.preferencesManager.updateClient(client)
-    let account = SwitchRefreshAccount(did: did, server: server, client: client, appState: appState)
-    accounts.append(account)
-    await appState.ageAccess.refreshRequirements()
-    return account
-  }
-}
-
-private final class SwitchRefreshServer: @unchecked Sendable {
-  private let lock = NSLock()
-  private var _requestPaths: [String] = []
-  private var _holdListConvos = false
-  private var _pendingListConvosDeliveries: [@Sendable () -> Void] = []
-  private var _cancelledListConvosCount = 0
-  private var _listConvosBody = Data(#"{"convos":[]}"#.utf8)
-
-  let port: Int
-
-  init(port: Int) {
-    self.port = port
-  }
-
-  var baseURL: URL { URL(string: "https://127.0.0.1:\(port)")! }
-
-  var cancelledListConvosCount: Int {
-    lock.withLock { _cancelledListConvosCount }
-  }
-
-  func requestCount(suffix: String) -> Int {
-    lock.withLock { _requestPaths.filter { $0.hasSuffix(suffix) }.count }
-  }
-
-  func setHoldListConvos(_ hold: Bool) {
-    lock.withLock { _holdListConvos = hold }
-  }
-
-  func setListConvosPayload(userDID: String, unreadCount: Int) throws {
-    let me = try ChatBskyActorDefs.ProfileViewBasic(
-      did: DID(didString: userDID),
-      handle: Handle(handleString: "me.switch.test"),
-      displayName: "Me",
-      avatar: nil, associated: nil, viewer: nil, labels: nil, createdAt: nil,
-      chatDisabled: nil, verification: nil, kind: nil)
-    let peer = try ChatBskyActorDefs.ProfileViewBasic(
-      did: DID(didString: "did:plc:switchpeer1234567890"),
-      handle: Handle(handleString: "peer.switch.test"),
-      displayName: "Peer",
-      avatar: nil, associated: nil, viewer: nil, labels: nil, createdAt: nil,
-      chatDisabled: nil, verification: nil, kind: nil)
-    let convo = ChatBskyConvoDefs.ConvoView(
-      id: "switch-convo-1",
-      rev: "rev-1",
-      members: [me, peer],
-      lastMessage: nil,
-      lastReaction: nil,
-      muted: false,
-      status: .accepted,
-      unreadCount: unreadCount,
-      kind: nil)
-    let encoded = try JSONEncoder().encode(SwitchRefreshListConvosPayload(convos: [convo]))
-    lock.withLock { _listConvosBody = encoded }
-  }
-
-  func releaseListConvos() {
-    let deliveries = lock.withLock { () -> [@Sendable () -> Void] in
-      _holdListConvos = false
-      let pending = _pendingListConvosDeliveries
-      _pendingListConvosDeliveries.removeAll()
-      return pending
-    }
-    for deliver in deliveries {
-      DispatchQueue.global().async(execute: deliver)
-    }
-  }
-
-  fileprivate func recordListConvosCancellation() {
-    lock.withLock { _cancelledListConvosCount += 1 }
-  }
-
-  fileprivate func respond(path: String) -> (status: Int, body: Data, hold: Bool) {
-    lock.withLock {
-      _requestPaths.append(path)
-      switch path {
-      case "/xrpc/app.bsky.actor.getPreferences":
-        return (200, Self.preferencesBody, false)
-      case "/xrpc/chat.bsky.convo.listConvos":
-        return (200, _listConvosBody, _holdListConvos)
-      default:
-        return (404, Self.errorBody, false)
-      }
-    }
-  }
-
-  fileprivate func enqueueListConvosDelivery(_ delivery: @escaping @Sendable () -> Void) -> Bool {
-    lock.withLock {
-      guard _holdListConvos else { return false }
-      _pendingListConvosDeliveries.append(delivery)
-      return true
-    }
-  }
-
-  private static let preferencesBody: Data = {
-    let payload: [String: Any] = [
-      "preferences": [
-        ["$type": "app.bsky.actor.defs#adultContentPref", "enabled": false],
-        [
-          "$type": "app.bsky.actor.defs#savedFeedsPrefV2",
-          "items": [["id": "switchfollowing", "type": "timeline", "value": "following", "pinned": true]],
-        ],
-      ]
-    ]
-    return (try? JSONSerialization.data(withJSONObject: payload)) ?? Data(#"{"preferences":[]}"#.utf8)
-  }()
-
-  private static let errorBody = Data(#"{"error":"InvalidRequest","message":"not stubbed"}"#.utf8)
-}
-
-private final class SwitchRefreshProtocol: URLProtocol, @unchecked Sendable {
-  private static let lock = NSLock()
-  nonisolated(unsafe) private static var servers: [Int: SwitchRefreshServer] = [:]
-  nonisolated(unsafe) private static var nextPort = 42_000
-
-  static func makeServer() -> SwitchRefreshServer {
-    lock.withLock {
-      nextPort += 1
-      let server = SwitchRefreshServer(port: nextPort)
-      servers[nextPort] = server
-      return server
-    }
-  }
-
-  static func release(_ server: SwitchRefreshServer) {
-    lock.withLock { _ = servers.removeValue(forKey: server.port) }
-  }
-
-  override class func canInit(with request: URLRequest) -> Bool {
-    ["http", "https"].contains(request.url?.scheme?.lowercased() ?? "")
-  }
-
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-  private let deliveryLock = NSLock()
-  private var isStopped = false
-  private var isPendingListConvos = false
-  private var pendingServer: SwitchRefreshServer?
-
-  override func startLoading() {
-    guard let url = request.url, url.host == "127.0.0.1", let port = url.port,
-      let server = Self.lock.withLock({ Self.servers[port] })
-    else {
-      client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
-      return
+    for _ in 0..<200
+    where server.requestCount(suffix: "app.bsky.actor.getPreferences") == 0
+      || !state.activitySubscriptionService.hasLoaded
+    {
+      try await Task.sleep(for: .milliseconds(10))
     }
 
-    let (status, body, hold) = server.respond(path: url.path)
-    guard let response = HTTPURLResponse(
-      url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])
-    else {
-      client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-      return
-    }
+    #expect(server.requestCount(suffix: "app.bsky.actor.getPreferences") >= 1)
+    #expect(server.requestCount(suffix: "app.bsky.notification.listActivitySubscriptions") >= 1)
+    #expect(state.activitySubscriptionService.hasLoaded)
 
-    guard hold else {
-      deliver(response: response, body: body)
-      return
-    }
-
-    deliveryLock.withLock {
-      isPendingListConvos = true
-      pendingServer = server
-    }
-
-    let deliverNow: @Sendable () -> Void = { [self] in
-      let shouldDeliver = deliveryLock.withLock { () -> Bool in
-        isPendingListConvos = false
-        pendingServer = nil
-        return !isStopped
-      }
-      if shouldDeliver {
-        deliver(response: response, body: body)
-      }
-    }
-
-    if !server.enqueueListConvosDelivery(deliverNow) {
-      deliverNow()
-    }
+    server.releaseGetPreferences()
   }
 
-  private func deliver(response: HTTPURLResponse, body: Data) {
-    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-    client?.urlProtocol(self, didLoad: body)
-    client?.urlProtocolDidFinishLoading(self)
+  @Test("refreshPreferencesAfterAccountSwitch still refreshes activity subscriptions when getPreferences fails")
+  func refreshPreferencesRefreshesSubscriptionsWhenPreferencesFail() async throws {
+    let harness = try SwitchRefreshHarness()
+    defer { harness.tearDown() }
+
+    let did = SwitchRefreshHarness.uniqueDID("switchsubsfail")
+    let account = try await harness.makeAccount(did: did)
+    let server = account.server
+    let state = account.appState
+
+    server.setFailGetPreferences(true)
+    await state.refreshAfterAccountSwitch()
+
+    for _ in 0..<200
+    where server.requestCount(suffix: "app.bsky.actor.getPreferences") == 0
+      || !state.activitySubscriptionService.hasLoaded
+    {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+
+    #expect(server.requestCount(suffix: "app.bsky.actor.getPreferences") >= 1)
+    #expect(server.requestCount(suffix: "app.bsky.notification.listActivitySubscriptions") >= 1)
+    #expect(state.activitySubscriptionService.hasLoaded)
   }
 
-  override func stopLoading() {
-    let serverToNotify = deliveryLock.withLock { () -> SwitchRefreshServer? in
-      let server = (!isStopped && isPendingListConvos) ? pendingServer : nil
-      isStopped = true
-      isPendingListConvos = false
-      pendingServer = nil
-      return server
+  @Test("suspendForAccountSwitch cancels held preferences and activity subscriptions cleanly")
+  func suspendForAccountSwitchCancelsHeldPreferencesAndSubscriptions() async throws {
+    let harness = try SwitchRefreshHarness()
+    defer { harness.tearDown() }
+
+    let did = SwitchRefreshHarness.uniqueDID("switchsubscancel")
+    let account = try await harness.makeAccount(did: did)
+    let server = account.server
+    let state = account.appState
+
+    server.setHoldGetPreferences(true)
+    server.setHoldListActivitySubscriptions(true)
+    await state.refreshAfterAccountSwitch()
+
+    for _ in 0..<200
+    where server.requestCount(suffix: "app.bsky.actor.getPreferences") == 0
+      || server.requestCount(suffix: "app.bsky.notification.listActivitySubscriptions") == 0
+    {
+      try await Task.sleep(for: .milliseconds(10))
     }
-    serverToNotify?.recordListConvosCancellation()
+
+    let started = ContinuousClock.now
+    try await state.suspendForAccountSwitch()
+    let elapsed = ContinuousClock.now - started
+
+    #expect(state.isAccountSwitchSuspended)
+    #expect(elapsed < .seconds(2), "suspendForAccountSwitch waited \(elapsed) for held switch work")
+    #expect(server.cancelledCount(for: "/xrpc/app.bsky.actor.getPreferences") >= 1)
+    #expect(server.cancelledCount(for: "/xrpc/app.bsky.notification.listActivitySubscriptions") >= 1)
+
+    server.releaseAllHeldRequests()
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(!state.activitySubscriptionService.hasLoaded)
   }
 }

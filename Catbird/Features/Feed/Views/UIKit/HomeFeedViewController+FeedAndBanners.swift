@@ -124,9 +124,6 @@
     private func makeTopBannerView() -> HomeTopBannerView {
       HomeTopBannerView(
         bannerState: self.bannerState,
-        onReviewQueue: { [weak self] in
-          self?.shellEnvironment.composeOverlayActions.showDrafts()
-        },
         onRetryCommit: { [weak self] in
           guard let self else { return }
           self.appState.onboardingManager.retryPendingCommit(
@@ -155,7 +152,6 @@
       self.bannerState.pendingRetry = pendingRetry?.isEmpty == false ? pendingRetry : nil
       self.bannerState.isRetryingCommit = self.appState.onboardingManager.isRetryingPendingCommit
       self.bannerState.showResumableLensPill = self.appState.onboardingManager.showResumableLensPill
-      self.bannerState.hasOutboxItems = ComposerOutbox.shared.hasPendingItems(for: self.appState.userDID)
 
       let hasVisibleBanner = self.bannerState.hasAnyBanner
       self.topBannerContainer.isHidden = !hasVisibleBanner

@@ -67,7 +67,7 @@
       #expect(try !isUnanswered(.accepted, from: peer))
     }
 
-    @Test("A post in a private space is refused at send too")
+    @Test("Chat only sends public post records")
     func spacePostsAreRefused() throws {
       let author = try DID(didString: "did:plc:author")
       func post(_ uri: String) throws -> AppBskyFeedDefs.PostView {
@@ -76,6 +76,8 @@
       try PostShareLiveServices.checkShareable(post("at://did:plc:author/app.bsky.feed.post/abc"))
       let hidden = try post("at:space/did:plc:author/blue.catbird.circle/abc/did:plc:author/app.bsky.feed.post/abc")
       #expect(throws: PostShareSendError.self) { try PostShareLiveServices.checkShareable(hidden) }
+      let other = try post("at://did:plc:author/app.bsky.feed.like/abc")
+      #expect(throws: PostShareSendError.self) { try PostShareLiveServices.checkShareable(other) }
     }
   }
 #endif

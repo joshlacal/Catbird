@@ -240,6 +240,7 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   private var scrollPositionScope: String?
   private var savedOffsets: [String: CGFloat] = [:]
   private var scrollToTopRequestID = 0
+    private var scrollToPinnedHeaderRequestID = 0
   private var pendingScrollOffset: CGFloat?
   private var animatePendingScroll = false
   /// Set while SwiftUI updates this controller. A scroll report made then (a restored
@@ -462,7 +463,12 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
 
   /// - Parameter scope: what the key belongs to, such as one account's view of one profile.
   ///   Keys of one scope are tabs of one screen; a pinned header keeps its place across them.
-  func updateScrollPosition(key: String?, scope: String? = nil, requestID: Int) {
+    func updateScrollPosition(
+      key: String?,
+      scope: String? = nil,
+      requestID: Int,
+      pinnedHeaderRequestID: Int = 0
+    ) {
     if key != scrollPositionKey {
       let currentOffset = collectionView.map { max(0, $0.contentOffset.y + $0.adjustedContentInset.top) }
       if let oldKey = scrollPositionKey, let currentOffset {
@@ -485,6 +491,13 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
       pendingScrollOffset = 0
       animatePendingScroll = true
     }
+      if pinnedHeaderRequestID != scrollToPinnedHeaderRequestID {
+        scrollToPinnedHeaderRequestID = pinnedHeaderRequestID
+        if let pinOffset = pinnedLayout?.pinOffset {
+          pendingScrollOffset = pinOffset
+          animatePendingScroll = !UIAccessibility.isReduceMotionEnabled
+        }
+      }
   }
 
     func apply(
@@ -576,7 +589,16 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: animated)
   }
 
-  private func setupCollectionView() {
+    func scrollToPinnedHeader(animated: Bool = true) {
+      guard let collectionView, let pinOffset = pinnedLayout?.pinOffset else { return }
+      let topInset = collectionView.adjustedContentInset.top
+      let visibleHeight = collectionView.bounds.height - collectionView.adjustedContentInset.bottom
+      let maxOffset = max(-topInset, collectionView.contentSize.height - visibleHeight)
+      let targetY = min(pinOffset - topInset, maxOffset)
+      collectionView.setContentOffset(CGPoint(x: 0, y: targetY), animated: animated)
+    }
+
+    private func setupCollectionView() {
     let layout = PostListPinnedHeaderLayout { [weak self] sectionIndex, environment in
       self?.layoutSection(at: sectionIndex, environment: environment)
     }
@@ -1220,7 +1242,10 @@ private struct PostListCollectionRepresentable: UIViewControllerRepresentable {
       environment.scenePhase = scenePhase
     controller.applySwiftUIUpdate {
       controller.updateScrollPosition(
-        key: list.scrollPositionKey, scope: list.scrollPositionScope, requestID: list.scrollToTopRequestID
+          key: list.scrollPositionKey,
+          scope: list.scrollPositionScope,
+          requestID: list.scrollToTopRequestID,
+          pinnedHeaderRequestID: list.scrollToPinnedHeaderRequestID
       )
       controller.hostingEnvironment = environment
       controller.appState = list.appState
@@ -1234,8 +1259,6 @@ private struct PostListCollectionRepresentable: UIViewControllerRepresentable {
       controller.onRemoveBookmark = list.onRemoveBookmark
       controller.onScrollOffsetChanged = list.onScrollOffsetChanged
       controller.isScrollsToTop = list.scrollsToTop
-      controller.extendsUnderTopBar = list.extendsUnderTopBar
-      controller.refreshesFromHeaderPull = list.refreshesFromHeaderPull
       controller.setEntries(list.entries, hasMore: list.hasMore, isLoadingMore: list.isLoadingMore, footerState: list.footerState)
       controller.view.accessibilityIdentifier = list.accessibilityIdentifier
     }
@@ -1273,29 +1296,9 @@ struct PostListCollectionView: View {
   /// scope are tabs of one screen, and a pinned header keeps its place across them.
   var scrollPositionScope: String?
   var scrollToTopRequestID: Int
+  var scrollToPinnedHeaderRequestID: Int = 0
   var appState: AppState?
   var accessibilityIdentifier: String?
-  var extendsUnderTopBar = false
-
-  /// Draws the first row under a transparent navigation bar (profile banners).
-  /// Pair with `.ignoresSafeArea(edges: .top)`.
-  func extendingUnderTopBar() -> Self {
-    var copy = self
-    copy.extendsUnderTopBar = true
-    return copy
-  }
-
-  var refreshesFromHeaderPull = false
-
-  /// Refreshes from a pull on the first row's stretchy banner instead of a
-  /// `UIRefreshControl`. Pair with a header that uses `.flexibleHeaderContent()`,
-  /// which draws the refresh indicator, and report `onRefresh`'s progress to its
-  /// `FlexibleHeaderGeometry` with `refresh(_:)`.
-  func refreshingFromHeaderPull() -> Self {
-    var copy = self
-    copy.refreshesFromHeaderPull = true
-    return copy
-  }
 
   init(
     entries: [PostListEntry],
@@ -1315,6 +1318,7 @@ struct PostListCollectionView: View {
     scrollPositionKey: String? = nil,
     scrollPositionScope: String? = nil,
     scrollToTopRequestID: Int = 0,
+    scrollToPinnedHeaderRequestID: Int = 0,
     appState: AppState? = nil,
     accessibilityIdentifier: String? = nil
   ) {
@@ -1335,6 +1339,7 @@ struct PostListCollectionView: View {
     self.scrollPositionKey = scrollPositionKey
     self.scrollPositionScope = scrollPositionScope
     self.scrollToTopRequestID = scrollToTopRequestID
+    self.scrollToPinnedHeaderRequestID = scrollToPinnedHeaderRequestID
     self.appState = appState
     self.accessibilityIdentifier = accessibilityIdentifier
   }
@@ -1367,42 +1372,6 @@ struct PostListCollectionView: View {
       footerState: footerState, onLoadMore: onLoadMore, onRefresh: onRefresh,
       onScrollOffsetChanged: onScrollOffsetChanged, scrollsToTop: scrollsToTop,
       scrollPositionKey: scrollPositionKey, scrollToTopRequestID: scrollToTopRequestID,
-      appState: appState, accessibilityIdentifier: accessibilityIdentifier
-    )
-  }
-
-  init(
-    boxedPosts: [EquatableBox<AppBskyFeedDefs.FeedViewPost>],
-    headerView: AnyView? = nil,
-    pinnedHeaderView: AnyView? = nil,
-    emptyView: AnyView? = nil,
-    hasMore: Bool = false,
-    isLoadingMore: Bool = false,
-    footerState: PostListFooterState = .hidden,
-    onLoadMore: (@MainActor () async -> Void)? = nil,
-    onRefresh: (@MainActor () async -> Void)? = nil,
-    onScrollOffsetChanged: ((CGFloat) -> Void)? = nil,
-    scrollsToTop: Bool = true,
-    scrollPositionKey: String? = nil,
-    scrollPositionScope: String? = nil,
-    scrollToTopRequestID: Int = 0,
-    appState: AppState? = nil,
-    accessibilityIdentifier: String? = nil,
-    @ViewBuilder rowView: @escaping (EquatableBox<AppBskyFeedDefs.FeedViewPost>) -> some View
-  ) {
-    self.init(
-      entries: boxedPosts.map { .feedPost($0) },
-      headerView: headerView,
-      pinnedHeaderView: pinnedHeaderView,
-      rowView: { entry in
-        if case .feedPost(let box) = entry { return AnyView(rowView(box)) }
-        return AnyView(EmptyView())
-      },
-      emptyView: emptyView, hasMore: hasMore, isLoadingMore: isLoadingMore,
-      footerState: footerState, onLoadMore: onLoadMore, onRefresh: onRefresh,
-      onScrollOffsetChanged: onScrollOffsetChanged, scrollsToTop: scrollsToTop,
-      scrollPositionKey: scrollPositionKey, scrollPositionScope: scrollPositionScope,
-      scrollToTopRequestID: scrollToTopRequestID,
       appState: appState, accessibilityIdentifier: accessibilityIdentifier
     )
   }

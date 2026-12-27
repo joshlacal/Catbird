@@ -12,9 +12,18 @@ struct ExpandableAltTextCaption: View {
   @Binding var isExpanded: Bool
   var collapsedLineLimit: Int = 2
   var alignment: Alignment = .center
+  var horizontalPadding: CGFloat = Space.lg
+
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
 
   @State private var collapsedHeight: CGFloat = 0
   @State private var fullHeight: CGFloat = 0
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
 
   /// Whether the full text needs more lines than the collapsed limit allows.
   private var isTruncatable: Bool {
@@ -26,9 +35,10 @@ struct ExpandableAltTextCaption: View {
   }
 
   var body: some View {
-    VStack(spacing: 4) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       Text(text)
         .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.primary))
         .lineLimit(isExpanded ? nil : collapsedLineLimit)
         .multilineTextAlignment(.leading)
         .background { truncationProbe }
@@ -36,18 +46,17 @@ struct ExpandableAltTextCaption: View {
       if !isExpanded && isTruncatable {
         Button(action: expand) {
           Text("Show More", comment: "Button to expand truncated image alt text caption.")
-            .appFont(AppTextRole.caption2)
-            .foregroundColor(Color.accentColor)
+            .appFont(AppTextRole.caption.weight(.medium))
+            .foregroundStyle(theme.accentText)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(Text("Show more alt text", comment: "Accessibility label for button expanding truncated image alt text."))
       }
     }
-    .padding(10)
+    .padding(Space.md)
     .frame(maxWidth: .infinity, alignment: alignment)
-    .background(Material.ultraThin)
-    .catbirdClip(.md)
-    .padding(.horizontal)
+    .catbirdGlass(.regular, in: Radius.md.shape)
+    .padding(.horizontal, horizontalPadding)
     .accessibilityElement(children: isExpanded ? .contain : .combine)
     .accessibilityLabel(accessibilityLabel)
     .accessibilityValue(text)
@@ -55,7 +64,8 @@ struct ExpandableAltTextCaption: View {
     .accessibilityHint(accessibilityHint)
     .onTapGesture {
       guard canToggle else { return }
-      withAnimation(.easeInOut(duration: 0.2)) {
+      let intent: MotionIntent = isExpanded ? .exit : .enter
+      Motion.withAnimation(intent, reduceMotion: effectiveReduceMotion) {
         isExpanded.toggle()
       }
     }
@@ -97,7 +107,7 @@ struct ExpandableAltTextCaption: View {
   // MARK: - Actions
 
   private func expand() {
-    withAnimation(.easeInOut(duration: 0.2)) {
+    Motion.withAnimation(MotionIntent.enter, reduceMotion: effectiveReduceMotion) {
       isExpanded = true
     }
   }

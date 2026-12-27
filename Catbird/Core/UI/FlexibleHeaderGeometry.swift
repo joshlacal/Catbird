@@ -170,11 +170,11 @@ extension View {
 /// corner radius on platforms that cannot resolve concentric geometry.
 struct ConcentricBannerClip: ViewModifier {
   var horizontalInset: CGFloat = 0
-  var minimumCornerRadius: CGFloat = 16
+  var minimumCornerRadius: CGFloat = Radius.lg.value
 
   @State private var resolvedTopRadius: CGFloat?
 
-  init(horizontalInset: CGFloat = 0, minimumCornerRadius: CGFloat = 16) {
+  init(horizontalInset: CGFloat = 0, minimumCornerRadius: CGFloat = Radius.lg.value) {
     self.horizontalInset = horizontalInset
     self.minimumCornerRadius = minimumCornerRadius
   }
