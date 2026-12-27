@@ -1,6 +1,6 @@
 import Foundation
-import Observation
 import OSLog
+import Observation
 import Petrel
 
 /// The chats the share sheet offers: Bluesky chats and encrypted chats in one list, newest first.

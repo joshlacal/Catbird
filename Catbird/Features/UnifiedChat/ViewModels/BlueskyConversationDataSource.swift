@@ -296,10 +296,12 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   }
 
   func submitDraft() {
-    guard !ChatComposerCharacterBudget(
-      text: draft.value.text,
-      limit: ChatManager.maxMessageGraphemes
-    ).isOverLimit else { return }
+    guard
+      !ChatComposerCharacterBudget(
+        text: draft.value.text,
+        limit: ChatManager.maxMessageGraphemes
+      ).isOverLimit
+    else { return }
     guard let submission = draft.beginSend() else { return }
     CatbirdFeedback.play(.messageSent)
     draft.finishSend(submission, succeeded: true)

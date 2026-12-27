@@ -487,20 +487,20 @@ struct MLSOrdinaryConversationDetailView: View {
     } message: {
       Text(voiceSendError ?? "")
     }
-    .alert("Replace Shared Post?", isPresented: $controller.showingShareReplacementAlert) {
+      .alert("Replace Shared Post?", isPresented: $controller.showingShareReplacementAlert) {
       Button("Keep Current", role: .cancel) {
-        controller.keepCurrentSharedPost(
-          sceneContext: sceneContext,
-          currentUserDID: appState.userDID
-        )
+          controller.keepCurrentSharedPost(
+            sceneContext: sceneContext,
+            currentUserDID: appState.userDID
+          )
       }
       Button("Replace Post") {
-        controller.confirmReplaceSharedPost(
-          sceneContext: sceneContext,
-          currentUserDID: appState.userDID
-        ) {
-          embedPreviewUIImage = nil
-        }
+          controller.confirmReplaceSharedPost(
+            sceneContext: sceneContext,
+            currentUserDID: appState.userDID
+          ) {
+            embedPreviewUIImage = nil
+          }
       }
     } message: {
       Text("Your message already has an attachment. Your typed text will be kept.")
@@ -513,7 +513,7 @@ struct MLSOrdinaryConversationDetailView: View {
     }
     .onChange(of: sceneContext.isInvalidated) { _, isInvalidated in
       if isInvalidated {
-        controller.clearShareReplacementPrompt()
+          controller.clearShareReplacementPrompt()
       }
     }
     .onChange(of: showsComposer) { _, isShown in
@@ -1124,12 +1124,12 @@ struct MLSOrdinaryConversationDetailView: View {
 
   @MainActor
   private func consumePendingShareIfNeeded() {
-    controller.consumePendingShareIfNeeded(
-      sceneContext: sceneContext,
-      currentUserDID: appState.userDID
-    ) {
-      embedPreviewUIImage = nil
-    }
+      controller.consumePendingShareIfNeeded(
+        sceneContext: sceneContext,
+        currentUserDID: appState.userDID
+      ) {
+        embedPreviewUIImage = nil
+      }
   }
 
   @MainActor

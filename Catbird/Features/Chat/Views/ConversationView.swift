@@ -64,11 +64,12 @@ struct ConversationView: View {
   private func consumePendingShareIfNeeded() {
     guard isCurrentScene,
           draftAccountDID == sceneContext.accountDID,
-          draftSceneID == sceneContext.sceneID else { return }
-    controller.consumePendingShareIfNeeded(
-      sceneContext: sceneContext,
-      currentUserDID: appState.userDID
-    )
+        draftSceneID == sceneContext.sceneID
+      else { return }
+      controller.consumePendingShareIfNeeded(
+        sceneContext: sceneContext,
+        currentUserDID: appState.userDID
+      )
   }
 
   /// Stages a post picked from the composer's plus menu, keeping text and reply.
@@ -149,21 +150,21 @@ struct ConversationView: View {
     }
     .onChange(of: sceneContext.isInvalidated) { _, isInvalidated in
       if isInvalidated {
-        controller.clearShareReplacementPrompt()
+          controller.clearShareReplacementPrompt()
       }
     }
-    .alert("Replace Shared Post?", isPresented: $controller.showingShareReplacementAlert) {
+      .alert("Replace Shared Post?", isPresented: $controller.showingShareReplacementAlert) {
       Button("Keep Current", role: .cancel) {
-        controller.keepCurrentSharedPost(
-          sceneContext: sceneContext,
-          currentUserDID: appState.userDID
-        )
+          controller.keepCurrentSharedPost(
+            sceneContext: sceneContext,
+            currentUserDID: appState.userDID
+          )
       }
       Button("Replace Post") {
-        controller.confirmReplaceSharedPost(
-          sceneContext: sceneContext,
-          currentUserDID: appState.userDID
-        )
+          controller.confirmReplaceSharedPost(
+            sceneContext: sceneContext,
+            currentUserDID: appState.userDID
+          )
       }
     } message: {
       Text("Your message already has a post attached. Your text and reply will be kept.")
