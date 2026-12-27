@@ -5,6 +5,15 @@
 
   // MARK: - Conversation List Rows
 
+  private struct MLSRowPayload {
+    let id: String
+    let conversation: MLSConversationModel
+    let participants: [MLSParticipantViewModel]
+    let unreadCount: Int
+    let lastMessage: MLSLastMessagePreview?
+    let memberChange: MLSRecentMemberChange?
+  }
+
   extension ChatConversationListView {
     @ViewBuilder
     func selectableConversationRow<Content: View>(
@@ -33,12 +42,14 @@
 
       case .mls(let convo, let participants, let unreadCount, let lastMessage, let memberChange, _):
         self.mlsRow(
-          id: item.id,
-          conversation: convo,
-          participants: participants,
-          unreadCount: unreadCount,
-          lastMessage: lastMessage,
-          memberChange: memberChange
+          MLSRowPayload(
+            id: item.id,
+            conversation: convo,
+            participants: participants,
+            unreadCount: unreadCount,
+            lastMessage: lastMessage,
+            memberChange: memberChange
+          )
         )
       }
     }
@@ -66,21 +77,15 @@
       )
     }
 
-    private func mlsRow(
-      id: String,
-      conversation: MLSConversationModel,
-      participants: [MLSParticipantViewModel],
-      unreadCount: Int,
-      lastMessage: MLSLastMessagePreview?,
-      memberChange: MLSRecentMemberChange?
-    ) -> some View {
-      self.selectableConversationRow(id: id) {
+    private func mlsRow(_ row: MLSRowPayload) -> some View {
+      let conversation = row.conversation
+      return self.selectableConversationRow(id: row.id) {
         MLSConversationRowView(
           conversation: conversation,
-          participants: participants,
-          recentMemberChange: memberChange,
-          unreadCount: unreadCount,
-          lastMessage: lastMessage
+          participants: row.participants,
+          recentMemberChange: row.memberChange,
+          unreadCount: row.unreadCount,
+          lastMessage: row.lastMessage
         )
       }
       .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
@@ -97,7 +102,7 @@
       .modifier(
         MLSConversationContextMenu(
           conversation: conversation,
-          unreadCount: unreadCount,
+          unreadCount: row.unreadCount,
           onMarkAsRead: { self.markMLSConversationAsRead(conversation) },
           onToggleMute: { self.toggleMLSMute(conversation) },
           onOpenInfo: { self.openMLSConversationInfo(conversation.conversationID) },

@@ -562,8 +562,8 @@ struct MLSRequestOrdinaryConversation: View {
 
   var body: some View {
     #if os(iOS)
-    MLSConversationViewControllerRepresentable(conversationId: conversationID)
-      .ignoresSafeArea(.keyboard)
+      MLSConversationRepresentable(conversationId: conversationID)
+        .ignoresSafeArea(.keyboard)
     #elseif os(macOS)
     MacOSMLSOrdinaryConversationView(conversationId: conversationID)
     #endif

@@ -4,30 +4,34 @@
 
   // MARK: - Shared Shell Environment Synchronization
 
+  private struct BridgeShellEnvironmentSnapshot {
+    let scenePhase: ScenePhase
+    let platformAgePresenter: PlatformAgeScenePresenter?
+    let composerTransitionNamespace: Namespace.ID?
+    let composeOverlayActions: MainComposeOverlayActions?
+  }
+
   @MainActor
   private func updateBridgeShellEnvironment(
     _ shellEnv: CatbirdShellEnvironment,
     from environment: EnvironmentValues,
-    scenePhase: ScenePhase,
-    platformAgePresenter: PlatformAgeScenePresenter?,
-    composerTransitionNamespace: Namespace.ID?,
-    composeOverlayActions: MainComposeOverlayActions?
+    snapshot: BridgeShellEnvironmentSnapshot
   ) {
     shellEnv.update(
       from: environment,
       modelContext: nil,
-      composeOverlayActions: composeOverlayActions ?? shellEnv.composeOverlayActions,
-      scenePhase: scenePhase,
-      platformAgePresenter: platformAgePresenter,
-      composerTransitionNamespace: composerTransitionNamespace
+      composeOverlayActions: snapshot.composeOverlayActions ?? shellEnv.composeOverlayActions,
+      scenePhase: snapshot.scenePhase,
+      platformAgePresenter: snapshot.platformAgePresenter,
+      composerTransitionNamespace: snapshot.composerTransitionNamespace
     )
   }
 
-  // MARK: - BlueskyConversationViewControllerRepresentable
+  // MARK: - BlueskyConversationRepresentable
 
   /// Thin iOS `UIViewControllerRepresentable` bridge hosting `BlueskyConversationViewController`
   /// when reached from a SwiftUI navigation context.
-  struct BlueskyConversationViewControllerRepresentable: UIViewControllerRepresentable {
+  struct BlueskyConversationRepresentable: UIViewControllerRepresentable {
     @Environment(AppState.self) private var appState
     @Environment(AppStateManager.self) private var appStateManager: AppStateManager?
     @Environment(SceneNavigationContext.self) private var sceneContext
@@ -39,15 +43,21 @@
     let convoId: String
     var isChatTabSelection: Bool = false
 
+    private var environmentSnapshot: BridgeShellEnvironmentSnapshot {
+      BridgeShellEnvironmentSnapshot(
+        scenePhase: self.scenePhase,
+        platformAgePresenter: self.platformAgePresenter,
+        composerTransitionNamespace: self.composerTransitionNamespace,
+        composeOverlayActions: self.mainComposeOverlayActions
+      )
+    }
+
     func makeUIViewController(context: Context) -> BlueskyConversationViewController {
       let shellEnv = CatbirdShellEnvironment()
       updateBridgeShellEnvironment(
         shellEnv,
         from: context.environment,
-        scenePhase: self.scenePhase,
-        platformAgePresenter: self.platformAgePresenter,
-        composerTransitionNamespace: self.composerTransitionNamespace,
-        composeOverlayActions: self.mainComposeOverlayActions
+        snapshot: self.environmentSnapshot
       )
       return BlueskyConversationViewController(
         convoId: self.convoId,
@@ -66,19 +76,16 @@
       updateBridgeShellEnvironment(
         uiViewController.shellEnvironment,
         from: context.environment,
-        scenePhase: self.scenePhase,
-        platformAgePresenter: self.platformAgePresenter,
-        composerTransitionNamespace: self.composerTransitionNamespace,
-        composeOverlayActions: self.mainComposeOverlayActions
+        snapshot: self.environmentSnapshot
       )
     }
   }
 
-  // MARK: - MLSConversationViewControllerRepresentable
+  // MARK: - MLSConversationRepresentable
 
   /// Thin iOS `UIViewControllerRepresentable` bridge hosting `MLSConversationViewController`
   /// when reached from a SwiftUI navigation context (such as `NavigationHandler` or `MessageRequestsView`).
-  struct MLSConversationViewControllerRepresentable: UIViewControllerRepresentable {
+  struct MLSConversationRepresentable: UIViewControllerRepresentable {
     @Environment(AppState.self) private var appState
     @Environment(AppStateManager.self) private var appStateManager: AppStateManager?
     @Environment(SceneNavigationContext.self) private var sceneContext
@@ -89,15 +96,21 @@
 
     let conversationId: String
 
+    private var environmentSnapshot: BridgeShellEnvironmentSnapshot {
+      BridgeShellEnvironmentSnapshot(
+        scenePhase: self.scenePhase,
+        platformAgePresenter: self.platformAgePresenter,
+        composerTransitionNamespace: self.composerTransitionNamespace,
+        composeOverlayActions: self.mainComposeOverlayActions
+      )
+    }
+
     func makeUIViewController(context: Context) -> MLSConversationViewController {
       let shellEnv = CatbirdShellEnvironment()
       updateBridgeShellEnvironment(
         shellEnv,
         from: context.environment,
-        scenePhase: self.scenePhase,
-        platformAgePresenter: self.platformAgePresenter,
-        composerTransitionNamespace: self.composerTransitionNamespace,
-        composeOverlayActions: self.mainComposeOverlayActions
+        snapshot: self.environmentSnapshot
       )
       return MLSConversationViewController(
         conversationId: self.conversationId,
@@ -115,10 +128,7 @@
       updateBridgeShellEnvironment(
         uiViewController.shellEnvironment,
         from: context.environment,
-        scenePhase: self.scenePhase,
-        platformAgePresenter: self.platformAgePresenter,
-        composerTransitionNamespace: self.composerTransitionNamespace,
-        composeOverlayActions: self.mainComposeOverlayActions
+        snapshot: self.environmentSnapshot
       )
     }
   }
@@ -136,15 +146,21 @@
     @Environment(\.composerTransitionNamespace) private var composerTransitionNamespace
     @Environment(\.mainComposeOverlayActions) private var mainComposeOverlayActions
 
+    private var environmentSnapshot: BridgeShellEnvironmentSnapshot {
+      BridgeShellEnvironmentSnapshot(
+        scenePhase: self.scenePhase,
+        platformAgePresenter: self.platformAgePresenter,
+        composerTransitionNamespace: self.composerTransitionNamespace,
+        composeOverlayActions: self.mainComposeOverlayActions
+      )
+    }
+
     func makeUIViewController(context: Context) -> ChatListHostViewController {
       let shellEnv = CatbirdShellEnvironment()
       updateBridgeShellEnvironment(
         shellEnv,
         from: context.environment,
-        scenePhase: self.scenePhase,
-        platformAgePresenter: self.platformAgePresenter,
-        composerTransitionNamespace: self.composerTransitionNamespace,
-        composeOverlayActions: self.mainComposeOverlayActions
+        snapshot: self.environmentSnapshot
       )
       return ChatListHostViewController(
         appState: self.appState,
@@ -161,10 +177,7 @@
       updateBridgeShellEnvironment(
         uiViewController.shellEnvironment,
         from: context.environment,
-        scenePhase: self.scenePhase,
-        platformAgePresenter: self.platformAgePresenter,
-        composerTransitionNamespace: self.composerTransitionNamespace,
-        composeOverlayActions: self.mainComposeOverlayActions
+        snapshot: self.environmentSnapshot
       )
     }
   }
