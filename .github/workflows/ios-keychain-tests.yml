@@ -227,6 +227,7 @@ jobs:
 
           python3 scripts/ci/shard_tests.py \
             --target CatbirdTests \
+            --timing-profile .github/ci/ios-test-timings.json \
             --enumeration-json "$VALIDATION_DIR/enumerated-tests.json" \
             --source-dir CatbirdTests \
             --test-plan TestPlans/PRUnitTests.xctestplan \
@@ -842,7 +843,8 @@ jobs:
             --title "Catbird iOS PR Tests & Code Coverage" \
             "${args[@]}" \
             --output-md "$REPORT_DIR/coverage-summary.md" \
-            --output-json "$REPORT_DIR/coverage-summary.json"
+            --output-json "$REPORT_DIR/coverage-summary.json" \
+            --output-timings-json "$REPORT_DIR/ios-test-timings.json"
 
           cat "$REPORT_DIR/coverage-summary.md" >> "$GITHUB_STEP_SUMMARY"
 
@@ -854,6 +856,7 @@ jobs:
           path: |
             ${{ env.REPORT_DIR }}/coverage-summary.md
             ${{ env.REPORT_DIR }}/coverage-summary.json
+            ${{ env.REPORT_DIR }}/ios-test-timings.json
           if-no-files-found: warn
 
       - name: Post or update PR coverage comment
