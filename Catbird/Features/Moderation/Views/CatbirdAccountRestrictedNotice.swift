@@ -104,7 +104,9 @@ struct CatbirdAccountAppealView: View {
       }
       .scrollContentBackground(.hidden)
       .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
-      .navigationTitle(Text("Appeal", comment: "Title of the appeal sheet for an account restricted by Catbird's moderators."))
+      .navigationTitle(
+        Text("Appeal", comment: "Title of the appeal sheet for an account restricted by Catbird's moderators.")
+      )
       .modifier(AppealInlineTitleModifier())
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {

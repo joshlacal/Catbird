@@ -346,7 +346,8 @@ struct ChatConversationKindPresentationTests {
     #expect(CatbirdModeration.isAccountRestricted(MlsError.InvalidState(message: "Invalid state: AccountTakedown")))
     #expect(CatbirdModeration.isAccountRestricted(MlsError.InvalidState(message: "AccountTakedown")))
     #expect(!CatbirdModeration.isAccountRestricted(MlsError.InvalidState(message: "Invalid state: NotAuthorized")))
-    #expect(!CatbirdModeration.isAccountRestricted(MlsError.InvalidState(message: "Invalid state: AccountTakedown later")))
+    #expect(
+      !CatbirdModeration.isAccountRestricted(MlsError.InvalidState(message: "Invalid state: AccountTakedown later")))
     #expect(!CatbirdModeration.isAccountRestricted(MlsError.Internal(message: "AccountTakedown")))
     let text = ChatFailureMessage.text(
       for: MlsError.InvalidState(message: "Invalid state: AccountTakedown"), context: .sendMessage)

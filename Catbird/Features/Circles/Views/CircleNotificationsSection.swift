@@ -119,7 +119,10 @@ struct CircleNotificationsSection: View {
     case .notAuthorized:
       return String(localized: "Not authorized to view Circle activity.", comment: "Content-free error message in Circle notifications when not authorized.")
     case .accountRestricted:
-      return String(localized: "Catbird’s moderators restricted this account, so it can’t use Circles.", comment: "Content-free error message in Circle notifications when Catbird's moderators took the account down.")
+      return String(
+        localized: "Catbird’s moderators restricted this account, so it can’t use Circles.",
+        comment: "Content-free error message in Circle notifications when Catbird's moderators took the account down."
+      )
     case .networkError, .clientNotInitialized, .invalidResponse, .missingLikeUri, .spaceWriteRejected, .invalidParameter,
       .keyVersionConflict, .encryptionUnavailable, .ineligibleMember, .ownerMismatch, .keysTemporarilyUnavailable,
       .keyStoreUnavailable, .memberListNeedsConfirmation, .keyChangeUnrecorded:
