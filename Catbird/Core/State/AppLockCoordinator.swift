@@ -8,88 +8,24 @@
 //
 
 import Foundation
-import LocalAuthentication
 import OSLog
 import SwiftUI
 
 #if os(iOS)
-import UIKit
+  import UIKit
 #elseif os(macOS)
-import AppKit
+  import AppKit
 #endif
-
-/// Result of one device-owner authentication attempt.
-enum AppLockAuthOutcome: Equatable, Sendable {
-  case success
-  case failed
-  case cancelled
-  /// The device has no owner authentication set up (no passcode or login password).
-  case notConfigured
-}
-
-/// Whether the device can run owner authentication at all.
-enum AppLockDeviceAuthAvailability: Equatable, Sendable {
-  case available
-  /// No passcode is set, so no unlock could ever succeed.
-  case notConfigured
-}
-
-/// Device-owner authentication seam (biometrics with passcode fallback). Injected so the
-/// state machine is testable without LocalAuthentication.
-@MainActor
-protocol AppLockAuthenticating: AnyObject {
-  func deviceAuthAvailability() async -> AppLockDeviceAuthAvailability
-  func authenticate(reason: String) async -> AppLockAuthOutcome
-}
-
-/// LocalAuthentication-backed authenticator using `.deviceOwnerAuthentication`, so a
-/// biometric lockout still lets the owner unlock with the device passcode.
-@MainActor
-final class LocalAuthenticationAppLockAuthenticator: AppLockAuthenticating {
-  func deviceAuthAvailability() async -> AppLockDeviceAuthAvailability {
-    // canEvaluatePolicy can touch the Secure Enclave; keep it off the main thread.
-    await Task.detached(priority: .userInitiated) {
-      var error: NSError?
-      if LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) {
-        return AppLockDeviceAuthAvailability.available
-      }
-      // Only a missing passcode counts as "cannot lock". Any other error stays locked.
-      if let error, error.domain == LAError.errorDomain, error.code == LAError.Code.passcodeNotSet.rawValue {
-        return .notConfigured
-      }
-      return .available
-    }.value
-  }
-
-  func authenticate(reason: String) async -> AppLockAuthOutcome {
-    let context = LAContext()
-    do {
-      let success = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
-      return success ? .success : .failed
-    } catch let error as LAError {
-      switch error.code {
-      case .userCancel, .appCancel, .systemCancel:
-        return .cancelled
-      case .passcodeNotSet:
-        return .notConfigured
-      default:
-        return .failed
-      }
-    } catch {
-      return .failed
-    }
-  }
-}
 
 @MainActor
 @Observable
 final class AppLockCoordinator {
   static let preferenceKey = "biometric_auth_enabled"
-  /// Time away after which the app locks again on return.
-  static let relockInterval: TimeInterval = 300
 
   /// The saved "Require App Unlock" preference.
   private(set) var isEnabled: Bool
+  /// The saved Auto-Lock inactivity timeout preference.
+  private(set) var timeout: AppLockTimeout
   /// True while account content must stay hidden. Starts true when the preference is on,
   /// before anything asynchronous runs, so cold launch fails closed.
   private(set) var isLocked: Bool {
@@ -106,6 +42,9 @@ final class AppLockCoordinator {
   private(set) var isAuthenticating = false
   /// Outcome of the last failed attempt, for user-facing messaging.
   private(set) var lastFailure: AppLockAuthOutcome?
+  /// Whether `AppLockOverlay` should trigger an automatic system prompt on appear.
+  /// False right after manual `lockNow()` so the device does not immediately re-unlock.
+  private(set) var shouldAutoPromptUnlock = true
   /// Account content has been allowed on screen at least once in this process. Until it
   /// has, a locked window mounts nothing; afterwards a relock keeps windows mounted but
   /// concealed so unsaved work survives. Never goes back to false.
@@ -133,6 +72,7 @@ final class AppLockCoordinator {
     // Synchronous read: the very first frame already knows whether to lock.
     let enabled = honorsSavedPreference && preferenceStore.isEnabled()
     self.isEnabled = enabled
+    self.timeout = preferenceStore.timeout()
     self.isLocked = enabled
     self.hasUnlockedThisProcess = !enabled
     if observeLifecycle {
@@ -184,6 +124,7 @@ final class AppLockCoordinator {
 
   private func performUnlock(reason: String) async -> Bool {
     isAuthenticating = true
+    lastFailure = nil
     defer { isAuthenticating = false }
 
     if await authenticator.deviceAuthAvailability() == .notConfigured {
@@ -191,6 +132,7 @@ final class AppLockCoordinator {
       // Keep the preference so the lock re-engages once a passcode is set.
       logger.warning("App Lock cannot be enforced: device has no owner authentication")
       lastFailure = nil
+      shouldAutoPromptUnlock = true
       isPrivacyShieldActive = false
       isLocked = false
       hasUnlockedThisProcess = true
@@ -204,6 +146,7 @@ final class AppLockCoordinator {
       return false
     }
     lastFailure = nil
+    shouldAutoPromptUnlock = true
     inactiveSince = nil
     isPrivacyShieldActive = false
     isLocked = false
@@ -247,6 +190,7 @@ final class AppLockCoordinator {
       return false
     }
     lastFailure = nil
+    shouldAutoPromptUnlock = true
     isEnabled = enabled
     // The owner just authenticated, so the current session is unlocked either way.
     isPrivacyShieldActive = false
@@ -256,7 +200,29 @@ final class AppLockCoordinator {
     return true
   }
 
+  /// Persists the selected Auto-Lock timeout in Keychain storage.
+  @discardableResult
+  func setTimeout(_ timeout: AppLockTimeout) -> Bool {
+    guard timeout != self.timeout else { return true }
+    guard preferenceStore.setTimeout(timeout) else {
+      logger.error("App Lock timeout preference could not be saved to Keychain")
+      return false
+    }
+    self.timeout = timeout
+    return true
+  }
+
   // MARK: - Privacy Shield & Inactivity
+
+  /// Immediately locks all open windows when App Lock is enabled.
+  func lockNow() {
+    guard isEnabled else { return }
+    inactiveSince = nil
+    isPrivacyShieldActive = false
+    lastFailure = nil
+    shouldAutoPromptUnlock = false
+    isLocked = true
+  }
 
   /// iOS: app is about to resign active (App Switcher, screen lock, Control Center).
   /// Covers the window immediately before iOS captures a snapshot without prompting
@@ -280,13 +246,19 @@ final class AppLockCoordinator {
   }
 
   /// iOS: about to enter foreground. macOS: about to become active. Locks synchronously,
-  /// before any window redraws, when the app was away longer than `relockInterval`.
+  /// before any window redraws, when the app was away longer than `timeout`.
   func appWillBecomeActive() {
     defer { inactiveSince = nil }
     guard isEnabled, let inactiveSince else { return }
+    if timeout == .immediately {
+      shouldAutoPromptUnlock = true
+      isLocked = true
+      return
+    }
     let elapsed = now().timeIntervalSince(inactiveSince)
     // A clock moved backwards cannot prove the user was away briefly: lock.
-    if elapsed > Self.relockInterval || elapsed < 0 {
+    if elapsed > timeout.interval || elapsed < 0 {
+      shouldAutoPromptUnlock = true
       isLocked = true
     }
   }
@@ -377,10 +349,10 @@ extension AppLockCoordinator {
     return hasUnlockedThisProcess && !windowHasModalPresentation ? .concealed : .withheld
   }
 
-  /// Whether Settings shows the "Require App Unlock" toggle. Always while the lock is on,
-  /// so it can be turned off even after Face ID or Touch ID is removed from the device.
-  func showsPreferenceToggle(deviceHasBiometrics: Bool) -> Bool {
-    isEnabled || deviceHasBiometrics
+  /// Whether Settings shows the "Require App Unlock" toggle. Always true because
+  /// LocalAuthentication evaluates `.deviceOwnerAuthentication` (biometrics or passcode).
+  func showsPreferenceToggle(deviceHasBiometrics: Bool = false) -> Bool {
+    true
   }
 }
 
