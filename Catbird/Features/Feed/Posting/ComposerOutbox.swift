@@ -714,16 +714,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
         do {
           try await publish(snapshot)
 
-          if let doneIndex = items.firstIndex(where: { $0.id == itemID }) {
-            let publishedItem = items.remove(at: doneIndex)
-            recordMutationAndSchedulePersist()
-            logger.info("Outbox: published item id=\(publishedItem.id.uuidString)")
-            feedbackHandler()
-            let mediaURLs = publishedItem.referencedFileURLStrings
-            if !mediaURLs.isEmpty {
-              cleanupMedia(mediaURLs)
-            }
-          }
+          completePublication(of: itemID, cleanupMedia: cleanupMedia)
         } catch {
           handlePublishFailure(error, item: snapshot, isOffline: isOffline)
         }
@@ -731,6 +722,18 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
 
       guard !drain.pendingRetryRequests.isEmpty else { return }
       request = drain.pendingRetryRequests.removeFirst()
+    }
+  }
+
+  private func completePublication(of itemID: UUID, cleanupMedia: @MainActor (Set<String>) -> Void) {
+    guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
+    let publishedItem = items.remove(at: index)
+    recordMutationAndSchedulePersist()
+    logger.info("Outbox: published item id=\(publishedItem.id.uuidString)")
+    feedbackHandler()
+    let mediaURLs = publishedItem.referencedFileURLStrings
+    if !mediaURLs.isEmpty {
+      cleanupMedia(mediaURLs)
     }
   }
 
