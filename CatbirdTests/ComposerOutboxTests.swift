@@ -63,60 +63,60 @@ struct PostComposerErrorClassifierTests {
 
 @Suite("ComposerOutbox persistence, isolation, draining, and janitor protection")
 @MainActor
-struct ComposerOutboxTests {
-  func makeTempQueueURL() throws -> (dir: URL, file: URL) {
-    let dir = FileManager.default.temporaryDirectory
-      .appendingPathComponent("ComposerOutboxTests-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    return (dir, dir.appendingPathComponent("composer_outbox.json"))
-  }
-
-  func sampleDraft(
-    text: String = "Hello from subway tunnel #catbird",
-    parentURI: String? = "at://did:plc:parent/app.bsky.feed.post/3kparent",
-    quotedURI: String? = "at://did:plc:quoted/app.bsky.feed.post/3kquoted",
-    quotedCID: String? = "bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku",
-    isThread: Bool = false
-  ) -> PostComposerDraft {
-    let entries: [CodableThreadEntry]
-    if isThread {
-      var first = ThreadEntry()
-      first.text = "\(text) (1/2)"
-      first.hashtags = ["catbird"]
-      first.outlineTags = ["catbird"]
-      first.selectedLanguages = [LanguageCodeContainer(languageCode: "en")]
-      first.draftQuotedPostURI = quotedURI
-      first.draftQuotedPostCID = quotedCID
-
-      var second = ThreadEntry()
-      second.text = "\(text) (2/2)"
-      second.selectedLanguages = [LanguageCodeContainer(languageCode: "en")]
-
-      entries = [
-        CodableThreadEntry(from: first, parentPost: nil, quotedPost: nil, parentPostURI: parentURI),
-        CodableThreadEntry(from: second, parentPost: nil, quotedPost: nil),
-      ]
-    } else {
-      entries = []
+  struct ComposerOutboxTests {
+    func makeTempQueueURL() throws -> (dir: URL, file: URL) {
+      let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("ComposerOutboxTests-\(UUID().uuidString)", isDirectory: true)
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      return (dir, dir.appendingPathComponent("composer_outbox.json"))
     }
 
-    return PostComposerDraft(
-      postText: text,
-      mediaItems: [],
-      videoItem: nil,
-      selectedGif: nil,
-      selectedLanguages: [LanguageCodeContainer(languageCode: "en")],
-      selectedLabels: [],
-      outlineTags: ["catbird"],
-      threadEntries: entries,
-      isThreadMode: isThread,
-      currentThreadIndex: 0,
-      parentPostURI: parentURI,
-      quotedPostURI: quotedURI,
-      quotedPostCID: quotedCID,
-      hasDraftInteractionSettings: true
-    )
-  }
+    func sampleDraft(
+      text: String = "Hello from subway tunnel #catbird",
+      parentURI: String? = "at://did:plc:parent/app.bsky.feed.post/3kparent",
+      quotedURI: String? = "at://did:plc:quoted/app.bsky.feed.post/3kquoted",
+      quotedCID: String? = "bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku",
+      isThread: Bool = false
+    ) -> PostComposerDraft {
+      let entries: [CodableThreadEntry]
+      if isThread {
+        var first = ThreadEntry()
+        first.text = "\(text) (1/2)"
+        first.hashtags = ["catbird"]
+        first.outlineTags = ["catbird"]
+        first.selectedLanguages = [LanguageCodeContainer(languageCode: "en")]
+        first.draftQuotedPostURI = quotedURI
+        first.draftQuotedPostCID = quotedCID
+
+        var second = ThreadEntry()
+        second.text = "\(text) (2/2)"
+        second.selectedLanguages = [LanguageCodeContainer(languageCode: "en")]
+
+        entries = [
+          CodableThreadEntry(from: first, parentPost: nil, quotedPost: nil, parentPostURI: parentURI),
+          CodableThreadEntry(from: second, parentPost: nil, quotedPost: nil)
+        ]
+      } else {
+        entries = []
+      }
+
+      return PostComposerDraft(
+        postText: text,
+        mediaItems: [],
+        videoItem: nil,
+        selectedGif: nil,
+        selectedLanguages: [LanguageCodeContainer(languageCode: "en")],
+        selectedLabels: [],
+        outlineTags: ["catbird"],
+        threadEntries: entries,
+        isThreadMode: isThread,
+        currentThreadIndex: 0,
+        parentPostURI: parentURI,
+        quotedPostURI: quotedURI,
+        quotedPostCID: quotedCID,
+        hasDraftInteractionSettings: true
+      )
+    }
 
     @Test("A write failure does not leave an in-memory post eligible for automatic retry")
     func failedEnqueueRollsBack() async throws {

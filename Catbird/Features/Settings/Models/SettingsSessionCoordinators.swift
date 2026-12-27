@@ -11,7 +11,8 @@ struct SettingsDeparturePendingStore: Sendable {
   let currentUserDID: @MainActor @Sendable () -> String
   let pendingAccountDID: @MainActor @Sendable () -> String?
   let hasPendingChanges: @MainActor @Sendable () -> Bool
-  let resolvePendingChanges: @MainActor @Sendable (String, AppSettings.PendingDecision) async -> AppSettings.PendingResolution
+  let resolvePendingChanges:
+    @MainActor @Sendable (String, AppSettings.PendingDecision) async -> AppSettings.PendingResolution
 
   @MainActor
   static func live(appState: AppState) -> SettingsDeparturePendingStore {

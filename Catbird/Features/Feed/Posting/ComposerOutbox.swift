@@ -753,7 +753,8 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     let cap = request.maxItems.map { max(0, $0) } ?? eligibleIDs.count
     let batchIDs = Array(eligibleIDs.prefix(cap))
     if batchIDs.count < eligibleIDs.count {
-      logger.info("Outbox: processing bounded batch size=\(batchIDs.count) remaining=\(eligibleIDs.count - batchIDs.count)")
+      logger.info(
+        "Outbox: processing bounded batch size=\(batchIDs.count) remaining=\(eligibleIDs.count - batchIDs.count)")
     }
     return batchIDs
   }
@@ -773,13 +774,15 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     case .terminal:
       items[failIndex].status = .paused
       items[failIndex].nextRetryAt = nil
-      items[failIndex].lastErrorMessage = PostComposerErrorCopy.message(
-        for: error,
-        isThread: item.isThread
-      ) ?? String(
-        localized: "This post couldn’t be sent. Edit it or try again.",
-        comment: "Fallback error message when a queued outbox post hits a terminal failure."
-      )
+      items[failIndex].lastErrorMessage =
+        PostComposerErrorCopy.message(
+          for: error,
+          isThread: item.isThread
+        )
+        ?? String(
+          localized: "This post couldn’t be sent. Edit it or try again.",
+          comment: "Fallback error message when a queued outbox post hits a terminal failure."
+        )
       emitPauseEvent(for: items[failIndex])
       logger.error("Outbox: paused item id=\(itemID.uuidString) after terminal error: \(error.localizedDescription)")
     case .transient:
