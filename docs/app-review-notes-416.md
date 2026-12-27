@@ -1,13 +1,16 @@
-# App Review Notes — Catbird Build 416
+# App Review notes
 
-## Account Deletion Path (Guideline 5.1.1(v))
+## Account deletion (Guideline 5.1.1(v))
 
-Catbird provides an in-app permanent account deletion initiation flow reachable in 4 taps from the signed-in Home screen (or directly via Settings search for **"Delete Account"**):
+An account can be permanently deleted inside the app:
 
-1. Tap the **profile avatar** in the top-left toolbar → **Settings**.
-2. Tap **Account** (under **Your Account**).
-3. Tap **Delete Account** in the account actions section.
-4. Enter your account password and tap **Send Email Confirmation Code**, enter the 10-character code, and tap **Permanently Delete Account** (or use **Continue Account Deletion** / **Manage Account** under External Hosting Provider Fallback) and confirm.
+1. Tap the **profile picture** in the top-right corner of Home, then **Settings**.
+2. Under **Your Account**, tap **Account**.
+3. Tap **Delete Account**, the last account action.
+4. Scroll to **Delete Account Permanently**. Enter the account password, plus the sign-in code if two-factor authentication asks for one, and tap **Send Email Confirmation Code**.
+5. Enter the 10-character code from the email and tap **Permanently Delete Account**. Tap **Permanently Delete Account** again to confirm.
+
+Searching Settings for "Delete Account" opens the same place. If a hosting provider does not support deletion from the app, **External Hosting Provider Fallback** on the same screen opens the provider's account page.
 
 Note: **Erase Catbird Data** removes Catbird-held server and local device data (including MLS/Circle keys), **Deactivate Account** temporarily hides the profile, and **Delete Account** initiates permanent provider account deletion.
 
@@ -16,10 +19,12 @@ Note: **Erase Catbird Data** removes Catbird-held server and local device data (
 - **Public Bluesky posts & profiles**: Report, Mute, and Block actions route through Bluesky moderation services (`com.atproto.moderation.createReport`).
 - **Private Encrypted Circles & MLS Chat**: Reports from `CircleReportView` and `MLSReportSpamSheet` submit `com.atproto.moderation.createReport` to Catbird's first-party moderation intake service (`did:web:api.catbird.blue#atproto_labeler`), keeping private Circle/MLS metadata off public Bluesky AppViews. Public Bluesky actions (`Pin to Profile`, `Bookmark`, `Hide Post`, `Add Author to List`, `Edit Interaction Settings`, `View Labels`) are disabled on private Circle posts.
 
-## Optional Encrypted Chat & Circles (Swan / AT Protocol Spaces)
+## Encrypted chat and Circles
 
-- Encrypted MLS Chat and Encrypted Circles are **opt-in**. Fresh sign-in makes zero unsolicited Spaces, Circle, or MLS network calls or key uploads until the user explicitly opens Chat or opts into Circles.
-- Opting into encrypted Circles or encrypted backups on a Spaces-capable host (such as Swan) presents the provider's Terms of Service and Privacy Policy consent step before activating private Space storage.
+- **Permissions:** Signing in asks for every permission the app can use, including encrypted chat and Circles where the account's server supports them. The server's own sign-in page lists them for approval. A server that refuses the full list is asked for a shorter one.
+- **Encrypted chat:** On by default. Catbird first shows a one-time introduction with **Continue** and **Not now**. Until the user continues, it creates no chat keys, registers no device and sends or receives no encrypted messages. It only checks whether the account's server supports the feature. **Settings** > **Messages** > **Encrypted Chat** turns it off at any time.
+- **Circles:** Appear when the account's server supports them. An account that signed in before Circles were part of sign-in can add them with **Enable Circles** in **Settings** > **Account**. Catbird creates a Circle only when the user makes one.
+- Encrypted chats and standard Bluesky direct messages stay separate. A message is never moved from one to the other.
 
 ## Privacy Manifest & Entitlements
 
