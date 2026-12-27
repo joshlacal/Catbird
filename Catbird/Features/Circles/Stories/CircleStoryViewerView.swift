@@ -287,12 +287,14 @@ private struct CircleStoryContent: View {
               Text(
                 "Alt text available",
                 comment: "VoiceOver label for ALT badge button on a story."
-              ))
+              )
+            )
             .accessibilityHint(
               Text(
                 "Double tap to view description",
                 comment: "VoiceOver hint for ALT badge button on a story."
-              ))
+              )
+            )
             .accessibilityIdentifier("circles.story.alt")
           }
         }

@@ -18,6 +18,13 @@ struct ChatInboxNoticeBanners: View {
   }
 
   var body: some View {
+    if self.appState.isMLSRuntimeAllowed, self.appState.isCatbirdAccountRestricted {
+      Section {
+        CatbirdAccountRestrictedNotice()
+          .modifier(ChatInboxNoticeRowStyle(appState: self.appState))
+      }
+    }
+
     if self.coordinator.shouldShowLabyrinthBackupBanner {
       Section {
         LabyrinthBackupInlineBanner(

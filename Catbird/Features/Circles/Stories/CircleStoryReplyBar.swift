@@ -200,13 +200,23 @@ struct CircleStoryReplyBar: View {
             comment: "Error when encrypted chat is unavailable while replying to a Circle Story.")
         return CircleStoryReplyDelivery(delivered: false, notice: notice)
       }
-      let outcome = try await MLSDirectChatStart.start(
-        coordinator: coordinator,
-        sequencerDID: sequencerDID,
-        recipientDID: recipientDID,
-        text: text
-      )
-      return CircleStoryReplyDelivery(delivered: outcome.delivery.delivered, notice: outcome.delivery.notice)
+      do {
+        let outcome = try await MLSDirectChatStart.start(
+          coordinator: coordinator,
+          sequencerDID: sequencerDID,
+          recipientDID: recipientDID,
+          text: text
+        )
+        if outcome.delivery.delivered, appState.isCatbirdAccountRestricted {
+          appState.isCatbirdAccountRestricted = false
+        }
+        return CircleStoryReplyDelivery(delivered: outcome.delivery.delivered, notice: outcome.delivery.notice)
+      } catch {
+        if CatbirdModeration.isAccountRestricted(error) {
+          appState.isCatbirdAccountRestricted = true
+        }
+        throw error
+      }
     }
   }
 }

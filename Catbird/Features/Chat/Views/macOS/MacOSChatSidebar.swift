@@ -37,11 +37,11 @@ struct MacOSChatSidebar: View {
         if !session.searchText.isEmpty {
           searchResultsContent
         } else {
-            ChatInboxNoticeBanners(
-              session: session,
-              deviceApproval: deviceApproval,
-              onRetryPartialFailure: onRefresh
-            )
+          ChatInboxNoticeBanners(
+            session: session,
+            deviceApproval: deviceApproval,
+            onRetryPartialFailure: onRefresh
+          )
           conversationListContent
         }
       }

@@ -645,6 +645,12 @@ final class AppState {
   /// Account's Spaces eligibility (`I15` Spaces-required gate; Bluesky DMs remain active when unavailable)
   private(set) var spacesEligibility: SpacesEligibilityStatus?
 
+  /// Set when encrypted chat or Circles refused this account because Catbird's
+  /// moderators took it down in Ozone (`CatbirdModeration.isAccountRestricted`).
+  /// Drives the restriction notice in the chat list; cleared when either
+  /// service accepts the account again.
+  var isCatbirdAccountRestricted = false
+
   /// A revocation report that still needs an explicit "saved" acknowledgement.
   /// Loaded from this-device-only Keychain storage on each account launch.
   private(set) var pendingMLSDeviceRevocationReceipt: PendingMLSDeviceRevocationReceipt?

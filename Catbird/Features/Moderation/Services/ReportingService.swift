@@ -276,10 +276,12 @@ final class ReportingService {
             throw error
         }
     }
-    /// Submit an appeal for a taken-down account to official Bluesky moderation service
+    /// Submit an appeal for a taken-down account. Bluesky's moderation service
+    /// unless `labelerDid` names another, such as Catbird's own (`CatbirdModeration`).
     func submitAccountAppeal(
         userDID: String,
-        details: String? = nil
+        details: String? = nil,
+        labelerDid: String = ReportingService.officialBlueskyDID
     ) async throws -> Bool {
         let did = try DID(didString: userDID)
         let subject = createUserSubject(did: did)
@@ -288,7 +290,7 @@ final class ReportingService {
                 subject: subject,
                 reasonType: .toolsozonereportdefsreasonappeal,
                 reason: details,
-                labelerDid: Self.officialBlueskyDID,
+                labelerDid: labelerDid,
                 expectedAccountDID: userDID
             )
         } catch {

@@ -278,9 +278,10 @@ private struct StoryCanvasView: View {
       hasAltText
         ? Text("Edit alt text", comment: "Accessibility label when the story already has alt text.")
         : Text(
-            "Add alt text",
-            comment: "Accessibility label when the story has no alt text yet."
-          ))
+          "Add alt text",
+          comment: "Accessibility label when the story has no alt text yet."
+        )
+    )
     .accessibilityValue(hasAltText ? Text(verbatim: model.trimmedAltText ?? "") : Text(""))
     .accessibilityIdentifier("story.alt")
   }

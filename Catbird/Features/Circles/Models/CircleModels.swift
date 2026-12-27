@@ -342,6 +342,9 @@ public enum CircleError: Error, LocalizedError, Equatable {
   /// A device replaced this Circle's key and has not recorded it yet. Retried
   /// later without asking the owner.
   case keyChangeUnrecorded
+  /// Catbird's moderators took this account down in Ozone, so the Circle
+  /// AppView refuses every call from it. Not retryable from the app.
+  case accountRestricted
 
   public static func == (lhs: CircleError, rhs: CircleError) -> Bool {
     switch (lhs, rhs) {
@@ -366,6 +369,7 @@ public enum CircleError: Error, LocalizedError, Equatable {
     case (.keyStoreUnavailable, .keyStoreUnavailable): return true
     case (.memberListNeedsConfirmation, .memberListNeedsConfirmation): return true
     case (.keyChangeUnrecorded, .keyChangeUnrecorded): return true
+    case (.accountRestricted, .accountRestricted): return true
     default: return false
     }
   }
@@ -425,6 +429,11 @@ public enum CircleError: Error, LocalizedError, Equatable {
       return String(
         localized: "Another of your devices is still updating this Circle's key. Try again in a few minutes.",
         comment: "Retryable error when another device changed a Circle's key and has not finished recording it."
+      )
+    case .accountRestricted:
+      return String(
+        localized: "Catbird’s moderators restricted this account, so it can’t use Circles. Your Bluesky account isn’t affected.",
+        comment: "Error when Catbird's moderators took the account down and the Circle service refuses it."
       )
     }
   }
@@ -683,6 +692,10 @@ func circleError(from error: any Error) -> CircleError {
     return memberListError
   }
 
+  if isAccountRestrictedRefusal(error) {
+    return .accountRestricted
+  }
+
   let name = (error as? any CircleResponseError)?.circleErrorName
     ?? (error as? any ATProtoErrorType)?.errorName
     ?? (error as? ATProtoXRPCError)?.error
@@ -695,6 +708,21 @@ func circleError(from error: any Error) -> CircleError {
   case "NotAuthorized", "AccountNotAuthorized", "SpaceNotFound": return .notAuthorized
   default: return .networkError(error.localizedDescription)
   }
+}
+
+/// The Circle AppView's refusal of an account Catbird's moderators took down
+/// in Ozone: `403 Forbidden` with the fixed message "Account unavailable", or a
+/// later `AccountTakedown` error name matching mls-ds.
+func isAccountRestrictedRefusal(_ error: any Error) -> Bool {
+  let name = (error as? any CircleResponseError)?.circleErrorName
+    ?? (error as? any ATProtoErrorType)?.errorName
+    ?? (error as? ATProtoXRPCError)?.error
+  if name == "AccountTakedown" {
+    return true
+  }
+  guard let xrpcError = error as? ATProtoXRPCError else { return false }
+  return xrpcError.statusCode == 403 && xrpcError.error == "Forbidden"
+    && xrpcError.message == "Account unavailable"
 }
 
 public extension Notification.Name {
