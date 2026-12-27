@@ -1259,8 +1259,6 @@ private struct PostListCollectionRepresentable: UIViewControllerRepresentable {
       controller.onRemoveBookmark = list.onRemoveBookmark
       controller.onScrollOffsetChanged = list.onScrollOffsetChanged
       controller.isScrollsToTop = list.scrollsToTop
-      controller.extendsUnderTopBar = list.extendsUnderTopBar
-      controller.refreshesFromHeaderPull = list.refreshesFromHeaderPull
       controller.setEntries(list.entries, hasMore: list.hasMore, isLoadingMore: list.isLoadingMore, footerState: list.footerState)
       controller.view.accessibilityIdentifier = list.accessibilityIdentifier
     }
@@ -1301,27 +1299,6 @@ struct PostListCollectionView: View {
   var scrollToPinnedHeaderRequestID: Int = 0
   var appState: AppState?
   var accessibilityIdentifier: String?
-  var extendsUnderTopBar = false
-
-  /// Draws the first row under a transparent navigation bar (profile banners).
-  /// Pair with `.ignoresSafeArea(edges: .top)`.
-  func extendingUnderTopBar() -> Self {
-    var copy = self
-    copy.extendsUnderTopBar = true
-    return copy
-  }
-
-  var refreshesFromHeaderPull = false
-
-  /// Refreshes from a pull on the first row's stretchy banner instead of a
-  /// `UIRefreshControl`. Pair with a header that uses `.flexibleHeaderContent()`,
-  /// which draws the refresh indicator, and report `onRefresh`'s progress to its
-  /// `FlexibleHeaderGeometry` with `refresh(_:)`.
-  func refreshingFromHeaderPull() -> Self {
-    var copy = self
-    copy.refreshesFromHeaderPull = true
-    return copy
-  }
 
   init(
     entries: [PostListEntry],
@@ -1395,44 +1372,6 @@ struct PostListCollectionView: View {
       footerState: footerState, onLoadMore: onLoadMore, onRefresh: onRefresh,
       onScrollOffsetChanged: onScrollOffsetChanged, scrollsToTop: scrollsToTop,
       scrollPositionKey: scrollPositionKey, scrollToTopRequestID: scrollToTopRequestID,
-      appState: appState, accessibilityIdentifier: accessibilityIdentifier
-    )
-  }
-
-  init(
-    boxedPosts: [EquatableBox<AppBskyFeedDefs.FeedViewPost>],
-    headerView: AnyView? = nil,
-    pinnedHeaderView: AnyView? = nil,
-    emptyView: AnyView? = nil,
-    hasMore: Bool = false,
-    isLoadingMore: Bool = false,
-    footerState: PostListFooterState = .hidden,
-    onLoadMore: (@MainActor () async -> Void)? = nil,
-    onRefresh: (@MainActor () async -> Void)? = nil,
-    onScrollOffsetChanged: ((CGFloat) -> Void)? = nil,
-    scrollsToTop: Bool = true,
-    scrollPositionKey: String? = nil,
-    scrollPositionScope: String? = nil,
-    scrollToTopRequestID: Int = 0,
-    scrollToPinnedHeaderRequestID: Int = 0,
-    appState: AppState? = nil,
-    accessibilityIdentifier: String? = nil,
-    @ViewBuilder rowView: @escaping (EquatableBox<AppBskyFeedDefs.FeedViewPost>) -> some View
-  ) {
-    self.init(
-      entries: boxedPosts.map { .feedPost($0) },
-      headerView: headerView,
-      pinnedHeaderView: pinnedHeaderView,
-      rowView: { entry in
-        if case .feedPost(let box) = entry { return AnyView(rowView(box)) }
-        return AnyView(EmptyView())
-      },
-      emptyView: emptyView, hasMore: hasMore, isLoadingMore: isLoadingMore,
-      footerState: footerState, onLoadMore: onLoadMore, onRefresh: onRefresh,
-      onScrollOffsetChanged: onScrollOffsetChanged, scrollsToTop: scrollsToTop,
-      scrollPositionKey: scrollPositionKey, scrollPositionScope: scrollPositionScope,
-      scrollToTopRequestID: scrollToTopRequestID,
-      scrollToPinnedHeaderRequestID: scrollToPinnedHeaderRequestID,
       appState: appState, accessibilityIdentifier: accessibilityIdentifier
     )
   }

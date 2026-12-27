@@ -8,7 +8,6 @@
     private struct CreatorInfo {
       let did: String
       let handle: String
-      let displayName: String?
     }
 
     @Environment(AppState.self) private var appState
@@ -82,15 +81,13 @@
       if let creator = model.generator?.creator {
         return CreatorInfo(
           did: creator.did.didString(),
-          handle: creator.handle.description,
-          displayName: creator.displayName
+          handle: creator.handle.description
         )
       }
       if let creator = model.listDetails?.creator {
         return CreatorInfo(
           did: creator.did.didString(),
-          handle: creator.handle.description,
-          displayName: creator.displayName
+          handle: creator.handle.description
         )
       }
       return nil
@@ -204,7 +201,7 @@
 
           if !isList, CopilotAvailability.isAvailable {
             Button {
-              model.requestFromInfo(.askCatbird)
+              requestFollowUp(.askCatbird)
             } label: {
               Label("Ask Catbird", systemImage: "sparkles")
             }
@@ -215,7 +212,7 @@
           if canReport {
             Button(role: .destructive) {
               PlatformHaptics.light()
-              model.requestFromInfo(.report)
+              requestFollowUp(.report)
             } label: {
               Label(isList ? "Report List" : "Report Feed", systemImage: "exclamationmark.circle")
             }
@@ -227,6 +224,11 @@
       default:
         EmptyView()
       }
+    }
+
+    private func requestFollowUp(_ followUp: HomeFeedContextModel.InfoFollowUp) {
+      model.pendingInfoFollowUp = followUp
+      dismiss()
     }
 
     private var canReport: Bool {

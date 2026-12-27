@@ -195,13 +195,7 @@ struct PostEmbed: View {
   // MARK: - Body
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      if isEncryptedCircle {
-        if case .appBskyEmbedImagesView(let imagesView) = embed {
-          imageEmbed(imagesView)
-        } else {
-          EmptyView()
-        }
-      } else {
+      if Self.allowsEmbed(embed, in: visibilityContext) {
         switch embed {
         case .appBskyEmbedImagesView(let imagesView):
           imageEmbed(imagesView)

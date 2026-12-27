@@ -37,17 +37,19 @@ enum FeedScreenCoordinator {
     )
   }
 
-  static func hasOverflowMenuItems(
-    metadata: FeedScreenMetadata,
-    hasShowInHome: Bool,
-    isCopilotAvailable: Bool? = nil
-  ) -> Bool {
-    !Self.overflowMenuDescriptor(
-      metadata: metadata,
-      hasShowInHome: hasShowInHome,
-      isCopilotAvailable: isCopilotAvailable
-    ).isEmpty
-  }
+  #if os(macOS)
+    static func hasOverflowMenuItems(
+      metadata: FeedScreenMetadata,
+      hasShowInHome: Bool,
+      isCopilotAvailable: Bool? = nil
+    ) -> Bool {
+      !Self.overflowMenuDescriptor(
+        metadata: metadata,
+        hasShowInHome: hasShowInHome,
+        isCopilotAvailable: isCopilotAvailable
+      ).isEmpty
+    }
+  #endif
 
   static func executeCopilotConfirmedProposal(
     _ proposal: CopilotProposal,
