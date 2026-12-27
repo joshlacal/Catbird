@@ -155,23 +155,18 @@ extension PostComposerViewUIKit {
   
   @ViewBuilder
   func selectedGifView(_ gif: TenorGif, vm: PostComposerViewModel) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      ZStack(alignment: .topTrailing) {
-        GifVideoView(gif: gif, onTap: {})
-          .frame(maxHeight: 200)
-          .clipShape(RoundedRectangle(cornerRadius: 12))
+    ZStack(alignment: .topTrailing) {
+      GifVideoView(gif: gif, onTap: {})
+        .frame(maxHeight: 200)
+        .catbirdClip(.md)
 
-        Button(action: {
+      CatbirdIconButton(
+        systemImage: "xmark", label: "Remove GIF", size: .sm, style: .glass, haptic: false,
+        action: {
           pcMediaLogger.info("PostComposerMedia: Removing GIF attachment")
           vm.removeSelectedGif()
-        }) {
-          ComposerAttachmentRemoveLabel()
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(PlainButtonStyle())
-        .accessibilityLabel("Remove GIF")
-      }
+      )
     }
   }
 }

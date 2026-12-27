@@ -5,8 +5,8 @@
 //  Created by Josh LaCalamito on 3/24/25.
 //
 
-import SwiftUI
 import PhotosUI
+import SwiftUI
 
 /// Keep the familiar 100-point thumbnail, growing with captions up to the
 /// same scaling limit as the Kit's circular controls.
@@ -21,34 +21,34 @@ struct ComposerThumbnailSize: DynamicProperty {
 
 /// A view representing a single media item in the composer
 struct MediaItemView: View {
-    @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.catbirdTheme) private var catbirdTheme
 
-    let item: PostComposerViewModel.MediaItem
-    let onRemove: () -> Void
-    let onEditAlt: () -> Void
-    let onEditImage: (() -> Void)?
-    let isVideo: Bool
-    let onRetry: (() -> Void)?
+  let item: PostComposerViewModel.MediaItem
+  let onRemove: () -> Void
+  let onEditAlt: () -> Void
+  let onEditImage: (() -> Void)?
+  let isVideo: Bool
+  let onRetry: (() -> Void)?
 
   private var thumbnail = ComposerThumbnailSize()
 
-    init(
-      item: PostComposerViewModel.MediaItem,
-      onRemove: @escaping () -> Void,
-      onEditAlt: @escaping () -> Void,
-      onEditImage: (() -> Void)? = nil,
-      isVideo: Bool = false,
-      onRetry: (() -> Void)? = nil
-    ) {
-        self.item = item
-        self.onRemove = onRemove
-        self.onEditAlt = onEditAlt
-        self.onEditImage = onEditImage
-        self.isVideo = isVideo
-        self.onRetry = onRetry
-    }
-    
-    var body: some View {
+  init(
+    item: PostComposerViewModel.MediaItem,
+    onRemove: @escaping () -> Void,
+    onEditAlt: @escaping () -> Void,
+    onEditImage: (() -> Void)? = nil,
+    isVideo: Bool = false,
+    onRetry: (() -> Void)? = nil
+  ) {
+    self.item = item
+    self.onRemove = onRemove
+    self.onEditAlt = onEditAlt
+    self.onEditImage = onEditImage
+    self.isVideo = isVideo
+    self.onRetry = onRetry
+  }
+
+  var body: some View {
     Group {
       if let image = item.image {
         ZStack {
@@ -67,13 +67,13 @@ struct MediaItemView: View {
               .catbirdGlass(.regular, in: Circle())
               .allowsHitTesting(false)
               .accessibilityHidden(true)
-            }
+          }
           // Keep the entire lower part of the photo tappable without
           // extending the description button under either corner button.
           VStack(spacing: .zero) {
             topControls
             altButton
-            }
+          }
         }
         .frame(width: thumbnail.side, height: thumbnail.side)
       } else if item.isLoading {
@@ -95,7 +95,7 @@ struct MediaItemView: View {
           if item.canRetryLoading, let onRetry {
             Button("Retry", action: onRetry)
               .buttonStyle(.catbird(.quiet, size: .sm, fullWidth: true, haptic: false))
-            }
+          }
         }
         .padding(.bottom, Space.xs)
         .frame(width: thumbnail.side)
@@ -152,6 +152,7 @@ struct MediaItemView: View {
     }
     .buttonStyle(.plain)
     .accessibilityLabel(item.altText.isEmpty ? Text("Add description") : Text("Edit description"))
+    .accessibilityValue(Text(verbatim: item.altText))
   }
 
   private var altTitle: Text {
@@ -165,74 +166,44 @@ struct MediaItemView: View {
   }
 }
 
-/// The remove control drawn over composer media, matching the glass edit button on iOS 26.
-struct ComposerAttachmentRemoveLabel: View {
-    @Environment(\.catbirdTheme) private var catbirdTheme
-
-    var body: some View {
-        Image(systemName: "xmark")
-            .appFont(size: 11, weight: .bold)
-            .foregroundStyle(catbirdTheme.text(.primary))
-            .frame(width: 26, height: 26)
-            .contentShape(Circle())
-            .catbirdGlass(.regular, in: Circle(), interactive: true)
-    }
-}
-
 private struct MediaAltBadgeBackground: ViewModifier {
-    @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.catbirdTheme) private var catbirdTheme
 
-    func body(content: Content) -> some View {
-        content
-            .foregroundStyle(catbirdTheme.text(.primary))
-            .catbirdGlass(.regular, in: Radius.capsule, interactive: true)
-    }
-}
-
-// Helper for conditional modifiers
-private extension View {
-  @ViewBuilder
-  func `if`<Content: View>(
-    _ condition: Bool,
-    transform: (Self) -> Content,
-    else elseTransform: (Self) -> Content
-  ) -> some View {
-    if condition {
-      transform(self)
-    } else {
-      elseTransform(self)
-    }
+  func body(content: Content) -> some View {
+    content
+      .foregroundStyle(catbirdTheme.text(.primary))
+      .catbirdGlass(.regular, in: Radius.capsule, interactive: true)
   }
 }
 
 #if DEBUG
-#Preview(traits: .catbirdEnvironment, .sizeThatFitsLayout) {
+  #Preview(traits: .catbirdEnvironment, .sizeThatFitsLayout) {
     HStack {
-        MediaItemView(
-            item: {
-                var item = PostComposerViewModel.MediaItem()
-                item.image = Image(systemName: "photo")
-                item.altText = ""
-                item.isLoading = false
-                return item
-            }(),
-            onRemove: {},
-            onEditAlt: {}
-        )
-        
-        MediaItemView(
-            item: {
-                var item = PostComposerViewModel.MediaItem()
-                item.image = Image(systemName: "photo")
-                item.altText = "A sample video"
-                item.isLoading = false
-                return item
-            }(),
-            onRemove: {},
-            onEditAlt: {},
-            isVideo: true
-        )
+      MediaItemView(
+        item: {
+          var item = PostComposerViewModel.MediaItem()
+          item.image = Image(systemName: "photo")
+          item.altText = ""
+          item.isLoading = false
+          return item
+        }(),
+        onRemove: {},
+        onEditAlt: {}
+      )
+
+      MediaItemView(
+        item: {
+          var item = PostComposerViewModel.MediaItem()
+          item.image = Image(systemName: "photo")
+          item.altText = "A sample video"
+          item.isLoading = false
+          return item
+        }(),
+        onRemove: {},
+        onEditAlt: {},
+        isVideo: true
+      )
     }
     .padding()
-}
+  }
 #endif
