@@ -4,6 +4,18 @@ import PetrelCatbird
 import Testing
 @testable import Catbird
 
+extension CircleFeedCache {
+  /// Reads a page that should be cached, trying again when the read overlaps a purge.
+  /// A loaded feed purges a muted Circle from its own task, and an overlapping read returns nil.
+  func settledPage(accountDID: String, space: SpaceRef?) async throws -> CircleFeedPage? {
+    for _ in 0..<200 {
+      if let found = await page(accountDID: accountDID, space: space) { return found }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    return nil
+  }
+}
+
 @Suite("Circle feed cache isolation", .serialized)
 struct CircleFeedCacheIsolationTests {
   static func makeProfile(did: DID = CircleTestFixtures.alice, handle: String = "alice.test", displayName: String = "Alice") -> AppBskyActorDefs.ProfileViewBasic {
@@ -31,6 +43,20 @@ struct CircleFeedCacheIsolationTests {
     #expect(await cache.page(accountDID: "did:plc:bob", space: CircleTestFixtures.familyURI) == nil)
     #expect(await cache.page(accountDID: "did:plc:alice", space: CircleTestFixtures.workURI) == nil)
     #expect(await cache.page(accountDID: "did:plc:alice", space: CircleTestFixtures.familyURI) != nil)
+  }
+
+  @Test("A read that overlaps a mute purge misses, and the next read returns the page")
+  func readOverlappingMutePurgeMissesOnce() async throws {
+    let cache = CircleFeedCache()
+    let account = "did:plc:alice"
+    let page = CircleFeedPage(items: [], cursor: "kept")
+    await cache.store(page, accountDID: account, space: nil, generation: cache.generation(accountDID: account))
+    cache.setOnPageFetch { [cache] in
+      await cache.purgeMutedSpaceFromUnified(accountDID: account, space: CircleTestFixtures.familyURI)
+    }
+    #expect(await cache.page(accountDID: account, space: nil) == nil)
+    cache.setOnPageFetch(nil)
+    #expect(try await cache.settledPage(accountDID: account, space: nil)?.cursor == "kept")
   }
 
   @Test("Purge by account clears every Space page for that account")
