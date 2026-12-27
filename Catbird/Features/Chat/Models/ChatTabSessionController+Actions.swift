@@ -211,4 +211,150 @@ extension ChatTabSessionController {
   func toggleMLSMute(_ conversation: MLSConversationModel, appState: AppState) {
     mlsController.toggleMute(conversation, appState: appState, coordinator: coordinator)
   }
+
+  @discardableResult
+  func leaveBlueskyConversation(
+    _ conversation: ChatBskyConvoDefs.ConvoView,
+    isOwnedGroup: Bool,
+    appState: AppState
+  ) async -> Bool {
+    let expectedUserDID = appState.userDID
+    let didLeave: Bool
+    if isOwnedGroup {
+      didLeave = await appState.chatManager.lockAndLeaveConversation(convoId: conversation.id)
+    } else {
+      didLeave = await appState.chatManager.leaveConversation(convoId: conversation.id) == .success
+    }
+    guard didLeave, appState.userDID == expectedUserDID else { return didLeave }
+    if selectedConvoId == conversation.id {
+      selectedConvoId = nil
+    }
+    return true
+  }
+}
+
+// MARK: - Canonical Inbox Prompt
+
+/// Single canonical confirmation/status prompt for inbox-level conversation actions
+/// shared by iOS `ChatConversationListView` and macOS `MacOSChatSidebar`.
+///
+/// Driving one `.alert` layer from a single prompt value keeps the SwiftUI modifier
+/// stack flat on iOS so eagerly-built tab trees do not grow main-thread stack depth.
+struct ChatInboxPrompt: Identifiable {
+  enum Kind {
+    case confirmLeaveBluesky(ChatBskyConvoDefs.ConvoView, isOwnedGroup: Bool)
+    case confirmDeleteMLSForMe(MLSConversationModel, targetDID: String)
+    case confirmLeaveMLS(MLSConversationModel)
+    case status
+  }
+
+  let id = UUID()
+  let kind: Kind
+  let title: String
+  let message: String
+  let confirmButtonTitle: String
+  let cancelButtonTitle: String
+
+  static func leaveBluesky(
+    _ conversation: ChatBskyConvoDefs.ConvoView,
+    isOwnedGroup: Bool
+  ) -> Self {
+    if isOwnedGroup {
+      return .init(
+        kind: .confirmLeaveBluesky(conversation, isOwnedGroup: true),
+        title: String(
+          localized: "Lock & Leave Group?",
+          comment: "Alert title confirming a Bluesky group owner locking and leaving a group"
+        ),
+        message: String(
+          localized:
+            "As the owner, you must lock this group before leaving. Your messages will be deleted for you, but not for the other participants.",
+          comment: "Alert message explaining that a Bluesky group owner must lock before leaving"
+        ),
+        confirmButtonTitle: String(
+          localized: "Lock & Leave",
+          comment: "Destructive action locking and leaving a Bluesky group"
+        ),
+        cancelButtonTitle: String(
+          localized: "Cancel",
+          comment: "Cancel action dismissing lock and leave group alert"
+        )
+      )
+    }
+    return .init(
+      kind: .confirmLeaveBluesky(conversation, isOwnedGroup: false),
+      title: String(
+        localized: "Leave Conversation?",
+        comment: "Alert title confirming leaving a Bluesky conversation"
+      ),
+      message: String(
+        localized:
+          "The conversation will be removed from your list. Your messages will be deleted for you, but not for the other participants.",
+        comment: "Alert message explaining consequences of leaving a Bluesky conversation"
+      ),
+      confirmButtonTitle: String(
+        localized: "Leave",
+        comment: "Destructive action leaving a Bluesky conversation"
+      ),
+      cancelButtonTitle: String(
+        localized: "Cancel",
+        comment: "Cancel action dismissing leave conversation alert"
+      )
+    )
+  }
+
+  static func deleteMLSForMe(_ conversation: MLSConversationModel, targetDID: String) -> Self {
+    .init(
+      kind: .confirmDeleteMLSForMe(conversation, targetDID: targetDID),
+      title: String(
+        localized: "Delete Conversation for Me?",
+        comment: "Alert title confirming local deletion of an encrypted conversation"
+      ),
+      message: String(
+        localized:
+          "This will remove the conversation and its message history from this device only. You will not leave the conversation, and other participants will not be affected. This cannot be undone.",
+        comment: "Alert message explaining local-only deletion of an encrypted conversation"
+      ),
+      confirmButtonTitle: String(
+        localized: "Delete for Me",
+        comment: "Destructive action deleting an encrypted conversation locally"
+      ),
+      cancelButtonTitle: String(
+        localized: "Cancel",
+        comment: "Cancel action dismissing local deletion alert"
+      )
+    )
+  }
+
+  static func leaveMLS(_ conversation: MLSConversationModel) -> Self {
+    .init(
+      kind: .confirmLeaveMLS(conversation),
+      title: String(
+        localized: "Leave Encrypted Conversation?",
+        comment: "Alert title confirming leaving an encrypted conversation"
+      ),
+      message: String(
+        localized: "You will stop receiving new encrypted messages in this conversation on this account.",
+        comment: "Alert message explaining consequences of leaving an encrypted conversation"
+      ),
+      confirmButtonTitle: String(
+        localized: "Leave",
+        comment: "Destructive action leaving an encrypted conversation"
+      ),
+      cancelButtonTitle: String(
+        localized: "Cancel",
+        comment: "Cancel action dismissing leave encrypted conversation alert"
+      )
+    )
+  }
+
+  static func status(title: String, message: String) -> Self {
+    .init(
+      kind: .status,
+      title: title,
+      message: message,
+      confirmButtonTitle: String(localized: "OK", comment: "Dismiss button on status alert"),
+      cancelButtonTitle: String(localized: "OK", comment: "Dismiss button on status alert")
+    )
+  }
 }

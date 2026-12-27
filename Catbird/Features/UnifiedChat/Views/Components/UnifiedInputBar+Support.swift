@@ -1,8 +1,40 @@
 import SwiftUI
 
-// MARK: - Embed Copy Helpers
+// MARK: - Attached Embed Preview & Copy Helpers
 
 extension UnifiedInputBar {
+  @ViewBuilder
+  func attachedEmbedPreview(_ embed: UnifiedEmbed) -> some View {
+    HStack(spacing: Space.sm) {
+      VStack(alignment: .leading, spacing: Space.xs) {
+        Text(embedTitle(for: embed))
+          .appFont(AppTextRole.caption)
+          .fontWeight(.medium)
+          .lineLimit(1)
+
+        Text(embedSubtitle(for: embed))
+          .appFont(AppTextRole.caption2)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
+
+      Spacer()
+
+      CatbirdIconButton(
+        systemImage: "xmark.circle.fill",
+        label: "Remove attached item",
+        size: .sm,
+        style: .quiet
+      ) {
+        self.onRemoveEmbed?()
+      }
+      .accessibilityHint("Removes the current attachment")
+    }
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.sm)
+    .catbirdCard(.embed)
+  }
+
   func embedTitle(for embed: UnifiedEmbed) -> String {
     switch embed {
     case .blueskyRecord:
@@ -139,23 +171,34 @@ struct UnifiedInputModeBanner: View {
   let systemImage: String
   let title: String
   let previewText: String?
+  var errorMessage: String?
   let cancelLabel: LocalizedStringKey
   let onCancel: () -> Void
+
+  private var hasError: Bool {
+    guard let errorMessage else { return false }
+    return !errorMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
 
   var body: some View {
     HStack(spacing: Space.sm) {
       Image(systemName: systemImage)
         .appFont(AppTextRole.caption)
-        .foregroundStyle(theme.accentText)
+        .foregroundStyle(hasError ? theme.semantic(.danger) : theme.accentText)
         .accessibilityHidden(true)
 
       VStack(alignment: .leading, spacing: Space.hairline) {
         Text(title)
           .appFont(AppTextRole.caption.weight(.medium))
-          .foregroundStyle(theme.accentText)
+          .foregroundStyle(hasError ? theme.semantic(.danger) : theme.accentText)
           .lineLimit(1)
 
-        if let previewText, !previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let errorMessage, hasError {
+          Text(errorMessage)
+            .appFont(AppTextRole.caption2)
+            .foregroundStyle(theme.semantic(.danger))
+            .lineLimit(2)
+        } else if let previewText, !previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
           Text(previewText)
             .appFont(AppTextRole.caption2)
             .foregroundStyle(theme.text(.secondary))

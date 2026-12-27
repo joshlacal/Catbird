@@ -186,12 +186,20 @@ struct ComposerAudioPreviewTests {
   private final class Player: ComposerAudioPreviewPlayer {
     weak var delegate: (any AVAudioPlayerDelegate)?
     var currentTime: TimeInterval = 0
+    var duration: TimeInterval
     var canPrepare = true
     var canPlay = true
     var starts = 0
+    var pauses = 0
     var stops = 0
+
+    init(duration: TimeInterval = 30) {
+      self.duration = duration
+    }
+
     func prepareToPlay() -> Bool { canPrepare }
     func play() -> Bool { starts += 1; return canPlay }
+    func pause() { pauses += 1 }
     func stop() { stops += 1 }
   }
 

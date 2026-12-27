@@ -50,7 +50,9 @@ final class VideoFeedFixtureUITests: XCTestCase {
     capture("Vids large text portrait", app: app)
     XCUIDevice.shared.orientation = .landscapeLeft
     assertControlsFit(app, afterRotation: true)
-    XCTAssertTrue(app.staticTexts["videoFixturePage0"].exists)
+    let portrait = app.descendants(matching: .any)["videoFixturePage0"].firstMatch
+    XCTAssertTrue(portrait.exists)
+    XCTAssertEqual(portrait.label, "Portrait fixture 1")
     capture("Vids large text landscape", app: app)
   }
 
@@ -74,6 +76,9 @@ final class VideoFeedFixtureUITests: XCTestCase {
     assertTouchTarget(retry.frame.width, scale: scale, "videoPlaybackRetry width")
     assertTouchTarget(retry.frame.height, scale: scale, "videoPlaybackRetry height")
     XCTAssertTrue(app.frame.contains(retry.frame))
+    let title = app.staticTexts["The Vids"].firstMatch
+    XCTAssertTrue(title.exists)
+    XCTAssertFalse(retry.frame.intersects(title.frame), "Retry must clear the video feed title")
     for identifier in ["videoFixtureAuthor", "videoLike", "videoRepost", "videoComments", "videoProgress"] {
       let footerControl = app.descendants(matching: .any)[identifier].firstMatch
       XCTAssertTrue(footerControl.exists, identifier)

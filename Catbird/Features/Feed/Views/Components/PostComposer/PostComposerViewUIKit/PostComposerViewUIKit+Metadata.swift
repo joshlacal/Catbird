@@ -54,19 +54,17 @@ extension PostComposerViewUIKit {
     if validation.shouldShowInlineMessage, let message = validation.message {
       HStack(spacing: Space.sm) {
         Image(systemName: "exclamationmark.circle.fill")
-          .appFont(AppTextRole.caption)
-          .fontWeight(.semibold)
+          .appFont(AppTextRole.caption.weight(.semibold))
+          .foregroundStyle(catbirdTheme.semantic(.danger))
         Text(message)
-          .appFont(AppTextRole.caption)
-          .fontWeight(.medium)
+          .appFont(AppTextRole.caption.weight(.medium))
+          .foregroundStyle(catbirdTheme.semantic(.danger))
           .fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 0)
       }
-      .foregroundColor(.red)
-      .padding(.horizontal, 10)
-      .padding(.vertical, 7)
-      .background(Color.red.opacity(0.08))
-      .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .padding(.horizontal, Space.md)
+      .padding(.vertical, Space.sm)
+      .catbirdCard(.notice(.danger), radius: .sm)
       .accessibilityElement(children: .combine)
       if vm.inlineKeyRefreshCircle != nil {
         Button {

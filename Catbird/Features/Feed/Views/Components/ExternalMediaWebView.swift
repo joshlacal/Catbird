@@ -987,10 +987,22 @@ struct EmbeddedMediaWebView: View {
   private let resolvedEmbedURL: URL?
   private let isYouTubeEmbed: Bool
   @State private var isBlurred: Bool
+  @GestureState private var isPeeking = false
   @State private var isLoading: Bool
   @State private var hasError: Bool
   @State private var hasLoadedOnce = false
   @Environment(\.embedCornerRadius) private var embedCornerRadius
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
+
+  private var effectiveIsBlurred: Bool {
+    isBlurred && !isPeeking
+  }
 
   init(url: URL, embedType: ExternalMediaType, shouldBlur: Bool) {
     self.url = url
@@ -1018,21 +1030,20 @@ struct EmbeddedMediaWebView: View {
         errorView
       } else if let embedURL = resolvedEmbedURL {
         webViewContent(embedURL: embedURL)
-          .blur(radius: isBlurred ? 60 : 0)
-          .overlay(
-            Group {
-              if shouldBlur {
-                blurOverlay
-              }
+          .blur(radius: effectiveIsBlurred ? 60 : 0)
+          .catbirdAnimation(.instant, value: effectiveIsBlurred)
+          .overlay {
+            if shouldBlur && isBlurred {
+              blurOverlay
             }
-          )
+          }
       }
 
       if isLoading && !hasLoadedOnce && !hasError {
         loadingView
       }
     }
-    .frame(height: embedHeight)
+    .modifier(EmbedAspectSizingModifier(embedType: embedType))
     .catbirdClip(embedCornerRadius)
   }
 
@@ -1227,102 +1238,152 @@ struct EmbeddedMediaWebView: View {
     return allowed
   }()
 
-  private var embedHeight: CGFloat {
-    switch embedType {
-    case .youtube, .youtubeShorts, .vimeo:
-      return 200  // 16:9 aspect ratio for videos
-    case .twitch:
-      return 250  // Slightly taller for Twitch chat
-    case .spotify, .appleMusic, .soundcloud:
-      return 152  // Music player height
-    case .bandcamp:
-      return 120  // Bandcamp audio player height
-    case .giphy, .tenor:
-      return 300  // GIF display height
-    case .flickr:
-      return 350  // Photo display height
+  private var holdToPeekGesture: some Gesture {
+    LongPressGesture(minimumDuration: 0.25, maximumDistance: 12)
+      .sequenced(before: DragGesture(minimumDistance: 0))
+      .updating($isPeeking) { value, state, _ in
+        switch value {
+        case .second(true, _):
+          if !state {
+            PlatformHaptics.light()
+          }
+          state = true
+        default:
+          state = false
+        }
+      }
+  }
+
+  private func revealBlurredEmbed() {
+    Motion.withAnimation(.enter, reduceMotion: effectiveReduceMotion) {
+      isBlurred = false
     }
   }
 
   @ViewBuilder
   private var blurOverlay: some View {
-    if isBlurred {
-      ZStack {
-        Color.black.opacity(0.3)
+    ZStack {
+      Color.clear
+        .catbirdGlass(.regular, in: Rectangle())
+        .opacity(isPeeking ? 0 : 1)
 
-        VStack(spacing: 8) {
-          Image(systemName: "eye.slash.fill")
-            .foregroundColor(.white)
-            .font(.title2)
+      VStack(spacing: Space.sm) {
+        Image(systemName: "eye.slash.fill")
+          .appFont(AppTextRole.title2)
+          .foregroundStyle(theme.text(.primary))
+          .frame(width: ControlHeight.md, height: ControlHeight.md)
+          .catbirdGlass(.clear, in: Circle())
 
-          Text("Sensitive Content")
-            .foregroundColor(.white)
-            .font(.headline)
+        Text("Sensitive Content")
+          .appFont(AppTextRole.headline)
+          .foregroundStyle(theme.text(.primary))
 
-          Button("Show") {
-            withAnimation {
-              isBlurred = false
-            }
-          }
-          .foregroundColor(.white)
-          .padding(.horizontal, Space.lg)
-          .padding(.vertical, Space.sm)
-          .background(Color.white.opacity(0.2))
-          .catbirdClip(.sm)
+        Text("Hold to peek · Tap to show")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
+          .padding(.horizontal, Space.sm)
+          .padding(.vertical, Space.xs)
+          .catbirdGlass(.regular)
+
+        Button("Show") {
+          revealBlurredEmbed()
         }
+        .buttonStyle(.catbird(.glass, size: .sm))
+        .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
       }
-      .onTapGesture {
-        withAnimation {
-          isBlurred = false
-        }
-      }
+      .padding(Space.md)
+      .opacity(isPeeking ? 0 : 1)
     }
-  }
-
-  private var systemBackgroundColor: Color {
-    #if os(iOS)
-      return Color(platformColor: PlatformColor.platformSystemBackground)
-    #elseif os(macOS)
-      return Color(NSColor.windowBackgroundColor)
-    #endif
+    .catbirdAnimation(.instant, value: isPeeking)
+    .contentShape(Rectangle())
+    .simultaneousGesture(holdToPeekGesture)
+    .onTapGesture {
+      revealBlurredEmbed()
+    }
+    .accessibilityElement(children: .combine)
+    .accessibilityLabel("Sensitive content")
+    .accessibilityHint("Double tap to show embedded media")
+    .accessibilityAction(named: Text("Show")) {
+      revealBlurredEmbed()
+    }
   }
 
   private var loadingView: some View {
-    VStack(spacing: 8) {
+    VStack(spacing: Space.sm) {
       ProgressView()
         .scaleEffect(0.8)
-        .progressViewStyle(CircularProgressViewStyle(tint: .secondary))
+        .tint(theme.text(.secondary))
       Text("Loading…")
-        .font(.caption2)
-        .foregroundColor(.secondary)
+        .appFont(AppTextRole.caption2)
+        .foregroundStyle(theme.text(.secondary))
     }
     .padding(Space.md)
-    .background(systemBackgroundColor.opacity(0.9))
-    .catbirdClip(.sm)
-    .shadow(color: .black.opacity(0.1), radius: 2, x: 0, y: 1)
+    .catbirdGlass(.regular, in: Radius.sm.shape)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+    .catbirdTransition(.opacity)
   }
 
   private var errorView: some View {
-    VStack(spacing: 8) {
+    VStack(spacing: Space.sm) {
       Image(systemName: "exclamationmark.triangle")
-        .foregroundColor(.orange)
-        .font(.title2)
+        .foregroundStyle(theme.semantic(.warning))
+        .appFont(AppTextRole.title2)
 
       Text("Failed to load embed")
-        .font(.headline)
-        .foregroundColor(.primary)
+        .appFont(AppTextRole.headline)
+        .foregroundStyle(theme.text(.primary))
 
       Text("Tap to open in browser")
-        .font(.caption)
-        .foregroundColor(.secondary)
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.secondary))
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(Color.gray.opacity(0.1))
+    .background(theme.surface(.card))
     .onTapGesture {
       guard ExternalMediaWebViewNavigationPolicy.shouldOpenErrorFallbackURL(url) else { return }
       PlatformApplication.open(url)
+    }
+  }
+}
+
+private struct EmbedAspectSizingModifier: ViewModifier {
+  let embedType: ExternalMediaType
+
+  func body(content: Content) -> some View {
+    switch embedType {
+    case .youtube, .vimeo:
+      content
+        .frame(maxWidth: .infinity)
+        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+    case .youtubeShorts:
+      content
+        .frame(maxWidth: .infinity)
+        .aspectRatio(9.0 / 16.0, contentMode: .fit)
+        .frame(maxHeight: 380)
+    case .twitch:
+      content
+        .frame(maxWidth: .infinity)
+        .aspectRatio(16.0 / 10.0, contentMode: .fit)
+    case .spotify, .appleMusic, .soundcloud:
+      content
+        .frame(maxWidth: .infinity)
+        .aspectRatio(2.4, contentMode: .fit)
+        .frame(minHeight: 120, maxHeight: 160)
+    case .bandcamp:
+      content
+        .frame(maxWidth: .infinity)
+        .aspectRatio(3.0, contentMode: .fit)
+        .frame(minHeight: 112, maxHeight: 140)
+    case .giphy, .tenor:
+      content
+        .frame(maxWidth: .infinity)
+        .aspectRatio(4.0 / 3.0, contentMode: .fit)
+        .frame(maxHeight: 320)
+    case .flickr:
+      content
+        .frame(maxWidth: .infinity)
+        .aspectRatio(4.0 / 3.0, contentMode: .fit)
+        .frame(maxHeight: 360)
     }
   }
 }

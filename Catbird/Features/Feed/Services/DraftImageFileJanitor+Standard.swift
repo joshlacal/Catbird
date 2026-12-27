@@ -85,6 +85,9 @@ extension DraftImageFileJanitor {
           guard let bytes = slot as? Data else { throw ReferenceStoreError.unreadable(handoffSlotName) }
           stored.append(bytes)
         }
+        if let outboxQueueURL {
+          await ComposerOutbox.flushPersistence(for: outboxQueueURL)
+        }
         stored += try outboxQueueData(at: outboxQueueURL)
         return stored
       },

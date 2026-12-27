@@ -19,6 +19,7 @@ public struct RecentSearchesSection: View {
   @State private var showClearConfirmation = false
   @Environment(AppState.self) private var appState
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private static let maximumVisibleEntries = 10
 
@@ -51,7 +52,7 @@ public struct RecentSearchesSection: View {
             Rectangle()
               .fill(Color.dynamicBorder(appState.themeManager, currentScheme: colorScheme))
               .frame(height: 0.5)
-              .padding(.leading, 52)
+              .padding(.leading, Space.x5l + Space.xs)
           }
         }
         .modifier(SearchSuggestionRowModifier())
@@ -75,8 +76,8 @@ public struct RecentSearchesSection: View {
       showClearConfirmation = true
     }
     .disabled(entries.isEmpty)
-    .padding(.top, 8)
-    .padding(.bottom, 4)
+    .padding(.top, Space.sm)
+    .padding(.bottom, Space.xs)
     .modifier(SearchSuggestionRowModifier())
     .accessibilityIdentifier("search.history.queries")
     .confirmationDialog(
@@ -85,7 +86,7 @@ public struct RecentSearchesSection: View {
       titleVisibility: .visible
     ) {
       Button("Clear All", role: .destructive) {
-        withAnimation {
+        Motion.withAnimation(.instant, reduceMotion: reduceMotion) {
           onClear()
         }
       }
@@ -130,7 +131,7 @@ public struct RecentSearchesSection: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .padding(.trailing, 4)
+    .padding(.trailing, Space.xs)
     .accessibilityLabel(
       Text(
         "Edit \(entry.query)",
@@ -142,7 +143,7 @@ public struct RecentSearchesSection: View {
 
   private func rowLabel(_ entry: RecentSearchEntry) -> some View {
     let filterCount = entry.filters.activeFilterCount
-    return HStack(spacing: 12) {
+    return HStack(spacing: Space.md) {
       Image(systemName: "clock.arrow.circlepath")
         .appFont(AppTextRole.body)
         .foregroundStyle(.secondary)
@@ -176,15 +177,15 @@ public struct RecentSearchesSection: View {
 
       Spacer(minLength: 0)
     }
-    .padding(.leading, 16)
-    .padding(.trailing, onFill == nil ? 16 : 0)
+    .padding(.leading, Space.lg)
+    .padding(.trailing, onFill == nil ? Space.lg : 0)
     .frame(minHeight: 44)
-    .padding(.vertical, 2)
+    .padding(.vertical, Space.hairline)
     .contentShape(Rectangle())
   }
 
   private func delete(_ entry: RecentSearchEntry) {
-    withAnimation(.easeInOut(duration: 0.2)) {
+    Motion.withAnimation(.instant, reduceMotion: reduceMotion) {
       onDelete(entry)
     }
   }

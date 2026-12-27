@@ -24,7 +24,7 @@
     private let backdropContainerView = SideDrawerBackdropView(frame: .zero)
     private let drawerContainerView = UIView()
     private var glassBackgroundController: CatbirdHostingController<ConcentricLiquidGlassDrawer<EmptyView>>?
-    private var panCoordinator: DrawerPanGesture.Coordinator?
+    private var panCoordinator: DrawerPanGestureCoordinator?
     private weak var panHostView: UIView?
     private var gateIsEnabled = true
     private var gateIsHomeSelected = true
@@ -182,7 +182,7 @@
       if let existing = self.attachedPanRecognizer, let previousHost = self.panHostView {
         previousHost.removeGestureRecognizer(existing)
       }
-      let coordinator = DrawerPanGesture.Coordinator(
+      let coordinator = DrawerPanGestureCoordinator(
         onChanged: { [weak self] in self?.handlePanChanged($0) },
         onEnded: { [weak self] in self?.handlePanEnded(translation: $0, velocity: $1) },
         onCancelled: { [weak self] in self?.handlePanCancelled() },
@@ -190,7 +190,7 @@
         isDrawerOpen: { [weak self] in self?.isOpen ?? false }
       )
       let recognizer = DrawerPanGestureRecognizer(
-        target: coordinator, action: #selector(DrawerPanGesture.Coordinator.handlePan(_:)))
+        target: coordinator, action: #selector(DrawerPanGestureCoordinator.handlePan(_:)))
       recognizer.coordinator = coordinator
       hostView.addGestureRecognizer(recognizer)
       self.panCoordinator = coordinator
@@ -213,7 +213,7 @@
 
   extension CatbirdSideDrawerController {
     fileprivate var canRecognizePan: Bool {
-      SideDrawer<EmptyView, EmptyView>.allowsSwipeGesture(
+      DrawerPanGestureRecognizer.allowsSwipeGesture(
         isEnabled: self.gateIsEnabled, isHomeSelected: self.gateIsHomeSelected, isRootView: self.gateIsHomeAtRoot
       ) || self.isOpen
     }
@@ -246,10 +246,11 @@
     }
 
     fileprivate func syncPanGestureState() {
-      let canRecognize = SideDrawer<EmptyView, EmptyView>.allowsSwipeGesture(
+      let canRecognize = DrawerPanGestureRecognizer.allowsSwipeGesture(
         isEnabled: self.gateIsEnabled, isHomeSelected: self.gateIsHomeSelected, isRootView: self.gateIsHomeAtRoot
       )
-      let shouldEnable = DrawerPanGesture.shouldEnableRecognizer(canRecognize: canRecognize, isOpenState: self.isOpen)
+      let shouldEnable = DrawerPanGestureRecognizer.shouldEnableRecognizer(
+        canRecognize: canRecognize, isOpenState: self.isOpen)
       if let recognizer = self.attachedPanRecognizer, recognizer.isEnabled != shouldEnable {
         recognizer.isEnabled = shouldEnable
       }

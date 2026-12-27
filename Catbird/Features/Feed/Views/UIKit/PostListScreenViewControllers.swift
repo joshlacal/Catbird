@@ -65,46 +65,6 @@
       hosting.didMove(toParent: parent)
       return hosting
     }
-
-    static func postRow(
-      post: AppBskyFeedDefs.PostView,
-      appState: AppState,
-      path: Binding<CatbirdNavigationPath>
-    ) -> AnyView {
-      AnyView(
-        PostListPostRowView(post: post, appState: appState, path: path)
-      )
-    }
-  }
-
-  struct PostListPostRowView: View {
-    let post: AppBskyFeedDefs.PostView
-    let appState: AppState
-    @Binding var path: CatbirdNavigationPath
-
-    var body: some View {
-      Button {
-        path.append(.destination(.post(post.uri)))
-      } label: {
-        VStack(spacing: 0) {
-          PostView(
-            post: post,
-            grandparentAuthor: nil,
-            isParentPost: false,
-            isSelectable: false,
-            path: $path,
-            appState: appState
-          )
-          .mainContentFrame()
-          .padding(.horizontal, Space.xs)
-          .padding(.top, Space.md)
-
-          CatbirdHairline(extent: .fullWidth)
-            .platformIgnoresSafeArea(.container, edges: .horizontal)
-        }
-      }
-      .buttonStyle(.plain)
-    }
   }
 
   struct PostListFeedPostRowView: View {
@@ -154,22 +114,6 @@
     }
   }
 
-  struct PostListErrorPlaceholderView: View {
-    let title: LocalizedStringResource
-    let message: String
-    let onRetry: @MainActor () -> Void
-
-    var body: some View {
-      ErrorStateView(
-        message: message,
-        title: String(localized: title),
-        style: .overlay,
-        retryAction: onRetry
-      )
-      .frame(minHeight: 280)
-    }
-  }
-
   struct PostListEmptyPlaceholderView: View {
     let systemImage: String
     let title: LocalizedStringResource
@@ -200,40 +144,6 @@
       }
       .frame(maxWidth: .infinity, minHeight: 280)
       .padding(Space.xl)
-    }
-  }
-
-  struct HashtagHeaderBarView: View {
-    @Binding var sortByRecent: Bool
-    let languageFilter: String?
-    let onOpenFilter: @MainActor () -> Void
-    @Environment(\.locale) private var locale
-    @Environment(\.catbirdTheme) private var theme
-
-    var body: some View {
-      VStack(alignment: .leading, spacing: Space.sm) {
-        Picker(
-          String(localized: "Sort posts", comment: "Segmented control sorting hashtag posts"),
-          selection: $sortByRecent
-        ) {
-          Text("Latest", comment: "Sort option for most recent posts in a hashtag feed").tag(true)
-          Text("Top", comment: "Sort option for top posts in a hashtag feed").tag(false)
-        }
-        .pickerStyle(.segmented)
-
-        if let languageFilter {
-          let name = locale.localizedString(forLanguageCode: languageFilter) ?? languageFilter
-          CatbirdChip(
-            title: Text(String(localized: "Language: \(name)", comment: "Active hashtag language filter chip")),
-            systemImage: "line.3.horizontal.decrease",
-            isSelected: true
-          ) {
-            onOpenFilter()
-          }
-        }
-      }
-      .padding(.horizontal, Space.screenMargin)
-      .padding(.vertical, Space.sm)
     }
   }
 #endif
