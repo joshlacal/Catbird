@@ -702,8 +702,8 @@ struct AccountDeletionNetworkHardeningTests {
   }
 
   @Test(
-    "fetchOverNetwork and probeOverNetwork reject HTTP 307 and 308 redirects with zero second-hop requests",
-    arguments: [307, 308]
+    "Discovery never follows a redirect, but a redirecting /account still counts as a page",
+    arguments: [301, 302, 303, 307, 308]
   )
   func blocksDiscoveryRedirects(statusCode: Int) async throws {
     let target = try #require(URL(string: "https://attacker.example/second-hop"))
@@ -728,7 +728,7 @@ struct AccountDeletionNetworkHardeningTests {
       session: handle.session,
       addressResolver: AccountDeletionRedirectTestURLProtocol.publicResolver
     )
-    #expect(!probeResult)
+    #expect(probeResult)
 
     let hosts = handle.recordedURLs.withLock { $0.compactMap(\.host) }
     #expect(hosts == ["pds.example", "pds.example"])

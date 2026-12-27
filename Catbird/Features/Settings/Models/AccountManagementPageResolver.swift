@@ -244,7 +244,9 @@ struct AccountManagementPageResolver: Sendable {
       try await WebFetchURLPolicy.validateResolvedAddresses(of: url, resolver: addressResolver)
       let (_, response) = try await performDiscoveryRequest(request, sessionOverride: sessionOverride)
       guard let http = response as? HTTPURLResponse else { return false }
-      return (200..<300).contains(http.statusCode)
+      // A redirect (usually to sign-in) means the page exists. It is not followed here;
+      // the browser that opens `/account` follows it.
+      return (200..<400).contains(http.statusCode)
     } catch {
       return false
     }
