@@ -8,12 +8,15 @@ public struct SearchFilterBar: View {
   @Environment(\.locale) private var environmentLocale
 
   public let filterState: SearchFilterState
+  public let activeFilterCount: Int
+  public let summaryItems: [SearchFilterSummaryItem]
   public let locale: Locale?
   public let onUpdateFilters: ((SearchFilterState) -> Void)?
   public let onFiltersTap: () -> Void
   public let onResetFilters: (() -> Void)?
 
   @State private var isShowingDatePopover = false
+  @State private var isEditingCustomDates = false
   @State private var isShowingRepliesPopover = false
   @State private var isShowingLanguagePopover = false
 
@@ -29,6 +32,8 @@ public struct SearchFilterBar: View {
     onResetFilters: (() -> Void)? = nil
   ) {
     self.filterState = filterState
+    self.activeFilterCount = filterState.activeFilterCount
+    self.summaryItems = onUpdateFilters == nil ? filterState.summaryItems(locale: locale ?? .current) : []
     self.locale = locale
     self.onUpdateFilters = onUpdateFilters
     self.onFiltersTap = onFiltersTap
@@ -42,14 +47,12 @@ public struct SearchFilterBar: View {
     onResetFilters: (() -> Void)? = nil
   ) {
     self.filterState = SearchFilterState()
+    self.activeFilterCount = activeFilterCount
+    self.summaryItems = summaryItems
     self.locale = nil
     self.onUpdateFilters = nil
     self.onFiltersTap = onFiltersTap
     self.onResetFilters = onResetFilters
-  }
-
-  private var activeFilterCount: Int {
-    filterState.activeFilterCount
   }
 
   private var sortedLanguages: [LanguageOption] {
@@ -64,13 +67,19 @@ public struct SearchFilterBar: View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: Space.sm) {
         filtersChip
-        dateRangeChip
-        mediaToggleChip
-        followingToggleChip
-        videoToggleChip
-        repliesChip
-        languageChip
-        activeTypedFilterChips
+        if onUpdateFilters == nil {
+          ForEach(summaryItems) { item in
+            CatbirdChip(title: Text(verbatim: item.text), systemImage: item.icon, size: .md, action: onFiltersTap)
+          }
+        } else {
+          dateRangeChip
+          mediaToggleChip
+          followingToggleChip
+          videoToggleChip
+          repliesChip
+          languageChip
+          activeTypedFilterChips
+        }
         clearFiltersButton
       }
       .padding(.horizontal, Space.screenMargin)
@@ -143,21 +152,31 @@ public struct SearchFilterBar: View {
       SearchFilterDatePopover(
         selectedRange: filterState.dateRange,
         onSelect: { range in
-          isShowingDatePopover = false
           if range == .custom {
-            mutateFilters { $0.selectDateRange(.custom) }
-            onFiltersTap()
+            isEditingCustomDates = true
           } else {
+            isShowingDatePopover = false
             mutateFilters { $0.selectDateRange(range) }
           }
         }
       )
       .presentationCompactAdaptation(.popover)
+      .sheet(
+        isPresented: $isEditingCustomDates,
+        onDismiss: { isShowingDatePopover = false },
+        content: {
+          SearchFiltersSheet(initialState: filterState.customDateDraft) { updated in
+            onUpdateFilters?(updated)
+          }
+        }
+      )
     }
   }
+}
 
-  // MARK: - One-Tap Boolean Toggle Chips
+// MARK: - Toggle, Popover & Typed Filter Chips
 
+extension SearchFilterBar {
   private var mediaToggleChip: some View {
     inlineToggleChip(
       title: Text("Media only", comment: "Inline search filter toggle for posts with media"),
@@ -209,9 +228,7 @@ public struct SearchFilterBar: View {
     .accessibilityAddTraits(isActive ? .isSelected : [])
     .catbirdAnimation(MotionIntent.instant, value: isActive)
   }
-}
 
-extension SearchFilterBar {
   // MARK: - Replies Inline Popover Chip
 
   private var repliesChip: some View {
@@ -357,7 +374,7 @@ extension SearchFilterBar {
     .background {
       Capsule(style: .continuous)
         .fill(theme.accentChrome)
-        .frame(height: ControlHeight.sm)
+        .frame(minHeight: ControlHeight.sm)
     }
   }
 

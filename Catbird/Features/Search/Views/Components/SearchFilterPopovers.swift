@@ -114,7 +114,7 @@ private struct SearchFilterPopoverRow: View {
         title
           .appFont(isSelected ? AppTextRole.subheadline.weight(.semibold) : AppTextRole.subheadline)
           .foregroundStyle(isSelected ? theme.accentText : theme.text(.primary))
-          .lineLimit(1)
+          .fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: Space.md)
         if isSelected && !showsDisclosure {
           Image(systemName: "checkmark")

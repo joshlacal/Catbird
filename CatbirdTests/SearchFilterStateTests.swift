@@ -330,50 +330,67 @@ struct SearchFilterStateTests {
     #expect(first.filters.author == nil)
   }
 
+  @Test("Editing a custom range leaves applied filters unchanged until confirmation")
+  func customDateDraftPreservesAppliedFilters() {
+    let applied = SearchFilterState(sort: .latest, author: "alice.bsky.social", dateRange: .month)
+    let draft = applied.customDateDraft
+    #expect(applied.dateRange == .month)
+    #expect(applied.customStartDate == nil)
+    #expect(applied.customEndDate == nil)
+    #expect(draft.dateRange == .custom)
+    #expect(draft.customStartDate != nil)
+    #expect(draft.customEndDate != nil)
+    #expect(draft.sort == .latest)
+    #expect(draft.author == applied.author)
+    #expect(draft.customDateDraft == draft)
+  }
+
   @Test("activeTypedFilters and clearTypedFilter dismiss individual typed filters without clearing others")
   func activeTypedFiltersAndIndividualClear() {
-    var filters = SearchFilterState()
-    filters.author = "alice.bsky.social"
-    filters.mentions = "bob.bsky.social"
-    filters.domain = "nytimes.com"
-    filters.url = "https://example.com/post"
-    filters.hashtag = "#swift"
-    filters.topic = "iOS"
-    filters.excludeAuthor = "spam.bsky.social"
-    filters.excludeDomain = "ads.example"
-    filters.hasMedia = true
-    filters.dateRange = .week
+    var state = SearchFilterState()
+    state.author = "alice.bsky.social"
+    state.mentions = "bob.bsky.social"
+    state.domain = "nytimes.com"
+    state.url = "https://example.com/post"
+    state.hashtag = "#swift"
+    state.topic = "iOS"
+    state.excludeAuthor = "spam.bsky.social"
+    state.excludeDomain = "ads.example"
+    state.hasMedia = true
+    state.dateRange = .week
 
-    let typed = filters.activeTypedFilters(locale: Locale(identifier: "en_US"))
+    let typed = state.activeTypedFilters(locale: Locale(identifier: "en_US"))
     #expect(
       typed.map(\.kind) == [
         .author,
+        .excludeAuthor,
         .mentions,
         .domain,
+        .excludeDomain,
         .url,
-        .hashtag,
         .topic,
-        .excludeAuthor,
-        .excludeDomain
-      ])
+        .hashtag
+      ]
+    )
 
-    filters.clearTypedFilter(.domain)
-    #expect(filters.domain == nil)
-    #expect(filters.author == "alice.bsky.social")
-    #expect(filters.excludeDomain == "ads.example")
-    #expect(filters.hasMedia == true)
-    #expect(filters.dateRange == .week)
+    state.clearTypedFilter(.domain)
+    #expect(state.domain == nil)
+    #expect(state.author == "alice.bsky.social")
+    #expect(state.excludeDomain == "ads.example")
+    #expect(state.hasMedia == true)
+    #expect(state.dateRange == .week)
 
-    filters.clearTypedFilter(.excludeAuthor)
-    #expect(filters.excludeAuthor == nil)
+    state.clearTypedFilter(.excludeAuthor)
+    #expect(state.excludeAuthor == nil)
     #expect(
-      filters.activeTypedFilters(locale: Locale(identifier: "en_US")).map(\.kind) == [
+      state.activeTypedFilters(locale: Locale(identifier: "en_US")).map(\.kind) == [
         .author,
         .mentions,
+        .excludeDomain,
         .url,
-        .hashtag,
         .topic,
-        .excludeDomain
-      ])
+        .hashtag
+      ]
+    )
   }
 }
