@@ -14,6 +14,8 @@ enum NativeRowSymbolCache {
       let name: String
       // periphery:ignore - used by synthesized Hashable conformance.
       let pointSize: CGFloat
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let weight: UIImage.SymbolWeight
     }
 
     private struct FontKey: Hashable {
@@ -70,10 +72,14 @@ enum NativeRowSymbolCache {
     return rendered
   }
 
-  static func image(systemName: String, pointSize: CGFloat) -> UIImage? {
-    let key = PointSizeKey(name: systemName, pointSize: pointSize)
+  static func image(
+    systemName: String,
+    pointSize: CGFloat,
+    weight: UIImage.SymbolWeight = .unspecified
+  ) -> UIImage? {
+    let key = PointSizeKey(name: systemName, pointSize: pointSize, weight: weight)
     if let hit = byPointSize[key] { return hit }
-    let config = UIImage.SymbolConfiguration(pointSize: pointSize)
+    let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
     guard let image = UIImage(systemName: systemName, withConfiguration: config) else { return nil }
     if byPointSize.count >= 64 { byPointSize.removeAll(keepingCapacity: true) }
     byPointSize[key] = image

@@ -2624,6 +2624,9 @@ extension NativeFeedRowCoordinator {
         mediaPlaceholder: mediaPlaceholder,
         mediaBadgeBackground: scrimBg,
         mediaBadgeForeground: scrimFg,
+        mediaControlSurface: UIColor(darkTheme.surface(.elevated)),
+        mediaControlBorder: UIColor(darkTheme.border(.prominent)),
+        usesOpaqueMediaControls: darkTheme.isTrueBlack,
         videoCanvasBackground: videoCanvasBg,
         accentChrome: tintLink)
     }
