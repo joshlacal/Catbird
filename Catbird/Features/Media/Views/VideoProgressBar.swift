@@ -14,7 +14,8 @@ struct VideoProgressBar: View {
 
   @Environment(\.isEnabled) private var environmentIsEnabled
   @Environment(\.locale) private var locale
-  @GestureState private var isDragging = false
+  @GestureState private var trackingDrag = false
+  @State private var drag = VideoScrubberDrag.undecided
   @State private var dragTime: Double = 0
   @State private var detentTracker = VideoScrubberDetentTracker()
   @State private var seekThrottle = VideoScrubberSeekThrottle()
@@ -22,6 +23,8 @@ struct VideoProgressBar: View {
   private var canSeek: Bool {
     isEnabled && environmentIsEnabled && VideoPlaybackTimeline.duration(duration) > 0
   }
+
+  private var isDragging: Bool { drag.isScrubbing }
 
   var displayTime: Double {
     VideoPlaybackTimeline.time(isDragging ? dragTime : currentTime, duration: duration)
@@ -82,53 +85,18 @@ struct VideoProgressBar: View {
       }
       .catbirdAnimation(Motion.gesture, value: isDragging)
       .contentShape(Rectangle())
-      .gesture(
-        DragGesture(minimumDistance: 0)
-          .updating($isDragging) { _, dragging, _ in
-            dragging = canSeek && trackWidth > 0
-          }
-          .onChanged { value in
-            guard canSeek, trackWidth > 0 else { return }
-            let totalDuration = VideoPlaybackTimeline.duration(duration)
-            let fraction = min(1, max(0, (value.location.x - inset) / trackWidth))
-            let targetTime = fraction * totalDuration
-            dragTime = targetTime
-
-            if detentTracker.shouldTriggerDetent(
-              fraction: fraction,
-              time: targetTime,
-              duration: totalDuration
-            ) {
-              PlatformHaptics.light()
-            }
-
-            if seekThrottle.shouldEmitSeek(to: targetTime, now: ContinuousClock.now) {
-              onSeek(targetTime)
-            }
-          }
-          .onEnded { value in
-            guard canSeek, trackWidth > 0 else { return }
-            let fraction = min(1, max(0, (value.location.x - inset) / trackWidth))
-            let targetTime = fraction * VideoPlaybackTimeline.duration(duration)
-            dragTime = targetTime
-            seekThrottle.recordEmittedSeek(to: targetTime, at: ContinuousClock.now)
-            onSeek(targetTime)
-          }
+      .simultaneousGesture(
+        seekGesture(inset: inset, width: trackWidth),
+        isEnabled: canSeek && trackWidth > 0
       )
     }
     .frame(height: ControlHeight.minHitTarget)
     .opacity(canSeek ? 1 : 0.5)
-    .onChange(of: isDragging) { _, dragging in
-      if dragging {
-        PlatformHaptics.prepare(.light)
-        detentTracker.reset(
-          initialFraction: progress,
-          initialTime: displayTime,
-          duration: VideoPlaybackTimeline.duration(duration)
-        )
-        seekThrottle.reset()
-      }
+    .onChange(of: trackingDrag) { _, active in
+      // SwiftUI resets GestureState without calling onEnded when the pager wins.
+      if !active { cancelDrag() }
     }
+    .onDisappear(perform: cancelDrag)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("Video progress")
     .accessibilityValue(
@@ -149,6 +117,53 @@ struct VideoProgressBar: View {
     }
   }
 
+  private func seekGesture(inset: CGFloat, width: CGFloat) -> some Gesture {
+    let totalDuration = VideoPlaybackTimeline.duration(duration)
+    func target(at location: CGPoint) -> Double {
+      min(1, max(0, (location.x - inset) / width)) * totalDuration
+    }
+
+    let scrub = DragGesture(minimumDistance: VideoScrubberDrag.threshold)
+      .updating($trackingDrag) { _, active, _ in active = true }
+      .onChanged { value in
+        guard canSeek, width > 0 else { return }
+        if drag == .undecided {
+          drag.begin(translation: value.translation, currentTime: displayTime)
+          guard drag.isScrubbing else { return }
+          PlatformHaptics.prepare(.light)
+          detentTracker.reset(
+            initialFraction: VideoPlaybackTimeline.progress(currentTime, duration: totalDuration),
+            initialTime: currentTime,
+            duration: totalDuration
+          )
+          seekThrottle.reset()
+        }
+        guard drag.isScrubbing else { return }
+        let time = target(at: value.location)
+        dragTime = time
+        if detentTracker.shouldTriggerDetent(fraction: time / totalDuration, time: time, duration: totalDuration) {
+          PlatformHaptics.light()
+        }
+        if seekThrottle.shouldEmitSeek(to: time, now: ContinuousClock.now) {
+          onSeek(time)
+        }
+      }
+      .onEnded { value in
+        let time = canSeek && width > 0 ? target(at: value.location) : nil
+        if let seek = drag.finish(at: time) { onSeek(seek) }
+      }
+
+    let tap = SpatialTapGesture().onEnded { value in
+      guard canSeek, width > 0 else { return }
+      onSeek(target(at: value.location))
+    }
+    return scrub.exclusively(before: tap)
+  }
+
+  private func cancelDrag() {
+    if let originalTime = drag.finish(at: nil) { onSeek(originalTime) }
+  }
+
   private var timecodePill: some View {
     Text(verbatim: "\(timeDescription(displayTime)) / \(timeDescription(duration))")
       .appFont(AppTextRole.caption2.weight(.semibold))
@@ -167,6 +182,35 @@ struct VideoProgressBar: View {
     return Duration.seconds(totalSeconds).formatted(
       Duration.TimeFormatStyle(pattern: .minuteSecond).locale(locale)
     )
+  }
+}
+
+/// Lock the initial direction so a vertical page swipe can never turn into a seek.
+enum VideoScrubberDrag: Equatable, Sendable {
+  static let threshold: CGFloat = 8
+
+  case undecided
+  case paging
+  case scrubbing(originalTime: Double)
+
+  var isScrubbing: Bool {
+    if case .scrubbing = self { return true }
+    return false
+  }
+
+  mutating func begin(translation: CGSize, currentTime: Double) {
+    guard self == .undecided else { return }
+    let horizontal = abs(translation.width)
+    let vertical = abs(translation.height)
+    guard max(horizontal, vertical) >= Self.threshold else { return }
+    self = horizontal > vertical * 1.2 ? .scrubbing(originalTime: currentTime) : .paging
+  }
+
+  /// A cancelled live preview rolls back once. A completed seek must survive gesture reset.
+  mutating func finish(at time: Double?) -> Double? {
+    defer { self = .undecided }
+    guard case .scrubbing(let originalTime) = self else { return nil }
+    return time ?? originalTime
   }
 }
 
@@ -201,11 +245,6 @@ struct VideoScrubberSeekThrottle: Sendable {
     lastSeekInstant = now
     lastSeekTime = seconds
     return true
-  }
-
-  mutating func recordEmittedSeek(to seconds: Double, at now: ContinuousClock.Instant) {
-    lastSeekInstant = now
-    lastSeekTime = seconds
   }
 }
 

@@ -455,7 +455,6 @@ private struct SwiftUIThreadView: View {
           opThreadPostIndex: mainPostIndex,
           opThreadPostCount: mainPostCount,
           onSelectOPPost: { selectOPPost(at: $0) },
-          onToggleBranchCollapse: { toggleBranchCollapse($0) },
           onHighlightBranch: { setHighlightedBranch($0) }
             )
         } else if let blocked = blockedAnchorItem {

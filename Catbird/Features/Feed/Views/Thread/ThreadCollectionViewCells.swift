@@ -160,7 +160,6 @@ final class MainPostCell: UICollectionViewCell {
       isParentRailHighlighted: Bool = false,
       parentRowID: String? = nil,
       onSelectOPPost: ((Int) -> Void)? = nil,
-      onToggleBranchCollapse: ((String) -> Void)? = nil,
       onHighlightBranch: ((String?) -> Void)? = nil,
       onInvalidateHeight: (() -> Void)? = nil
     ) {
@@ -187,7 +186,7 @@ final class MainPostCell: UICollectionViewCell {
           path: path, appState: appState, visibilityContext: visibilityContext,
           opThreadPostIndex: opThreadPostIndex, opThreadPostCount: opThreadPostCount,
           onSelectOPPost: onSelectOPPost,
-          onToggleBranchCollapse: onToggleBranchCollapse, onHighlightBranch: onHighlightBranch
+          onHighlightBranch: onHighlightBranch
         )
       }
       .id(postIdentity)

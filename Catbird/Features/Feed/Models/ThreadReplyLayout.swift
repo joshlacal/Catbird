@@ -71,8 +71,6 @@ enum ThreadReplyGeometry {
   /// `PostView` centres its avatar in a column `Space.xs` wider than the avatar and
   /// pads that column by `Space.hairline`, so the avatar sits `Space.xs` (`4pt`) in from the view's edge.
   static let postAvatarLeadingInset: CGFloat = Space.xs
-  /// `AuthorAvatarColumn` pads its avatar `Space.xs` (`4pt`) from the top of `PostView`.
-  static let postAvatarTopInset: CGFloat = Space.xs
   /// Distance from an avatar's trailing edge to `PostView`'s text column.
   static let postTextSpacing: CGFloat = Space.md
   /// Distance from an avatar's trailing edge to `PostView`'s name and text.

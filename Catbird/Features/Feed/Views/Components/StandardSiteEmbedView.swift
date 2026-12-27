@@ -11,12 +11,6 @@ struct ExternalEmbedLabelGate<Content: View>: View {
   @Environment(\.moderationPolicy) private var moderationPolicy
   @Environment(\.postID) private var postID
   @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
-  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
-
-  private var effectiveReduceMotion: Bool {
-    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
-  }
 
   var body: some View {
     Group {
@@ -30,7 +24,7 @@ struct ExternalEmbedLabelGate<Content: View>: View {
         VStack(alignment: .leading, spacing: Space.sm) {
           Label("Link warning", systemImage: "exclamationmark.triangle")
           Button("Show link preview") {
-            Motion.withAnimation(.enter, reduceMotion: effectiveReduceMotion) {
+            withoutRevealAnimation {
               revealed = true
             }
             invalidateFeedRowHeight?()
@@ -177,23 +171,28 @@ struct StandardSiteEmbedView: View {
 
   private func publication(url: URL) -> some View {
     VStack(alignment: .leading, spacing: Space.md) {
-      HStack(alignment: .top, spacing: Space.md) {
-        publicationIcon
-        VStack(alignment: .leading, spacing: Space.xs) {
-          Text(card.publicationTitle)
-            .appFont(AppTextRole.headline)
-            .foregroundStyle(theme.text(.primary))
-            .lineLimit(2)
-          if card.isPublicationOnly, !card.external.description.isEmpty {
-            Text(card.external.description)
-              .appFont(AppTextRole.subheadline)
-              .foregroundStyle(theme.text(.secondary))
-              .lineLimit(4)
+      Link(destination: url) {
+        HStack(alignment: .top, spacing: Space.md) {
+          publicationIcon
+          VStack(alignment: .leading, spacing: Space.xs) {
+            Text(card.publicationTitle)
+              .appFont(AppTextRole.headline)
+              .foregroundStyle(theme.text(.primary))
+              .lineLimit(2)
+            if card.isPublicationOnly, !card.external.description.isEmpty {
+              Text(card.external.description)
+                .appFont(AppTextRole.subheadline)
+                .foregroundStyle(theme.text(.secondary))
+                .lineLimit(4)
+            }
+            metadata
           }
-          metadata
+          .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: ControlHeight.minHitTarget)
+        .contentShape(Rectangle())
       }
+      .buttonStyle(StandardSiteTactileButtonStyle())
       .accessibilityElement(children: .combine)
       .accessibilityLabel(Text(card.publicationTitle))
       .accessibilityValue(publicationAccessibilityValue)

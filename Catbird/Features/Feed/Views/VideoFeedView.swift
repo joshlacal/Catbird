@@ -77,6 +77,7 @@ public struct VideoFeedView: View {
         VideoFeedEmptyState(isLoading: isInitialLoading, errorMessage: errorMessage) {
           initialLoadAttempt += 1
         }
+        .catbirdForcedDarkTheme()
       } else {
         VideoFeedPager(items: items, selection: $activeItemID) { item, size in
           if let index = items.firstIndex(where: { $0.id == item.id }) {
@@ -124,9 +125,9 @@ public struct VideoFeedView: View {
             requestNextPageIfNeeded(retrying: true)
           }
         }
+        .catbirdForcedDarkTheme()
       }
     }
-    .catbirdForcedDarkTheme()
     .modifier(VideoFeedNavigationModifier())
     .task(id: feedURI) {
       await loadFeedTitle()
@@ -577,6 +578,7 @@ private struct VideoFeedItemView: View {
         if !isRevealed {
           // No player is attached while covered, so nothing prewarms or plays.
           VideoFeedModerationCover(ui: moderation.playback, onShow: onRevealRequested)
+            .catbirdForcedDarkTheme()
         } else {
           ZStack {
             if attachesPlayer {
@@ -628,6 +630,7 @@ private struct VideoFeedItemView: View {
         },
         footer: { footer }
       )
+      .catbirdForcedDarkTheme()
     }
     .clipped()
     .task(id: appState.userDID) {
@@ -756,6 +759,14 @@ private struct VideoFeedItemView: View {
   }
 
   private var expandedCaptionBlock: some View {
+    // This view owns the sheet presenters, so its environment follows the app.
+    // Resolve only the caption colors against the video backdrop.
+    let captionTheme = CatbirdThemeColors.resolve(
+      colorScheme: .dark,
+      darkThemeMode: theme.darkThemeMode,
+      accent: theme.accentOption,
+      isHighContrast: theme.isHighContrast
+    )
     let maxCaptionHeight = min(max(pageSize.height * 0.32, ControlHeight.lg * 2), 220)
     return VStack(alignment: .leading, spacing: Space.xs) {
       ViewThatFits(in: .vertical) {
@@ -772,7 +783,7 @@ private struct VideoFeedItemView: View {
       } label: {
         Text("View thread")
           .appFont(AppTextRole.footnote.weight(.semibold))
-          .foregroundStyle(theme.accentText)
+          .foregroundStyle(captionTheme.accentText)
           .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget, alignment: .leading)
           .contentShape(Rectangle())
       }
@@ -782,7 +793,7 @@ private struct VideoFeedItemView: View {
     }
     .padding(Space.md)
     .background(CatbirdScrim.captionBackdrop, in: Radius.md.shape)
-    .overlay(Radius.md.shape.strokeBorder(theme.border(.subtle), lineWidth: 1))
+    .overlay(Radius.md.shape.strokeBorder(captionTheme.border(.subtle), lineWidth: 1))
     .catbirdTransition(.opacity)
   }
 
