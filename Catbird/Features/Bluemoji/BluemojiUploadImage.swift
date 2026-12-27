@@ -1,12 +1,22 @@
 import BluemojiKit
+import CoreTransferable
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 /// A local preview and the exact bytes BluemojiKit will convert to PNG when the user confirms.
-struct BluemojiUploadImage: Sendable {
+struct BluemojiUploadImage: Sendable, Transferable {
   let data: Data
   let thumbnail: CGImage
   private static let byteLimit = 32_000_000
+
+  // Read the provider's file inside the transfer callback, while it is valid.
+  // This bounds Photos imports just like imports from Files.
+  static var transferRepresentation: some TransferRepresentation {
+    FileRepresentation(importedContentType: .image) { received in
+      try await Self.open(received.file)
+    }
+  }
 
   @concurrent
   static func open(_ url: URL) async throws -> Self {

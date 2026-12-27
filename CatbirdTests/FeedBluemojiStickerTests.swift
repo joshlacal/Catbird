@@ -7,10 +7,12 @@ import Testing
 @Suite("Public post stickers")
 struct FeedBluemojiStickerTests {
   private func record(
-    text: String = ":cat:", type: String = "blue.moji.embed.sticker", name: String = ":cat:"
+    text: String = ":cat:", type: String = "blue.moji.embed.sticker", name: String = ":cat:",
+    facets: [AppBskyRichtextFacet]? = nil
   ) -> AppBskyFeedPost {
     AppBskyFeedPost(
       text: text,
+      facets: facets,
       embed: .unexpected(
         .data(
           .object([
@@ -56,6 +58,14 @@ struct FeedBluemojiStickerTests {
     let sticker = try #require(FeedBluemojiSticker(record: record(), projected: nil, visibility: .public))
     #expect(sticker.replacesText)
     #expect(sticker.alias == ":cat:")
+    let fallback = try #require(FeedBluemojiSticker(record: record(facets: []), projected: nil, visibility: .public))
+    #expect(fallback.replacesText)
+    let link = AppBskyRichtextFacet(
+      index: .init(byteStart: 0, byteEnd: 5),
+      features: [.appBskyRichtextFacetLink(.init(uri: URI(uriString: "https://example.org/cat")))])
+    let linked = try #require(
+      FeedBluemojiSticker(record: record(facets: [link]), projected: nil, visibility: .public))
+    #expect(!linked.replacesText)
     let caption = try #require(
       FeedBluemojiSticker(record: record(text: "Hello :cat:"), projected: nil, visibility: .public))
     #expect(!caption.replacesText)

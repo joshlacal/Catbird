@@ -9,7 +9,7 @@ extension EnvironmentValues {
 /// pixels and alt text, so the recipient never has to fetch from an AppView.
 struct BluemojiPicker: View {
   private enum Destination {
-    case post(allowsSticker: Bool, select: (BluemojiItem, Bool) -> Bool)
+    case post(allowsSticker: () -> Bool, select: (BluemojiItem, Bool) -> Bool)
     case image(LocalizedStringKey, (Data, String) -> Void)
   }
 
@@ -61,7 +61,7 @@ struct BluemojiPicker: View {
     destination = .image(imageAction, onImage)
   }
 
-  init(allowsSticker: Bool, onPick: @escaping (BluemojiItem, Bool) -> Bool) {
+  init(allowsSticker: @escaping () -> Bool, onPick: @escaping (BluemojiItem, Bool) -> Bool) {
     destination = .post(allowsSticker: allowsSticker, select: onPick)
   }
 
@@ -72,6 +72,18 @@ struct BluemojiPicker: View {
 
   private var lookup: Lookup {
     Lookup(scope: browse, term: query.trimmingCharacters(in: .whitespacesAndNewlines))
+  }
+
+  // Only edits made in the search field clear the preview. Publishing also
+  // resets the query, but should leave the newly created item selected.
+  private var searchText: Binding<String> {
+    Binding(
+      get: { query },
+      set: { value in
+        guard value != query else { return }
+        selection = nil
+        query = value
+      })
   }
 
   var body: some View {
@@ -90,11 +102,10 @@ struct BluemojiPicker: View {
       .background(theme.surface(.canvas))
       .disabled(fetching)
       .navigationTitle("Bluemoji")
-      .searchable(text: $query, prompt: "Search emoji and stickers")
+      .searchable(text: searchText, prompt: "Search emoji and stickers")
       .searchFocused($searchFocused)
       .alert("Your draft changed", isPresented: $staleDraft) {
         Button("Return to Draft") { dismiss() }
-        Button("Keep Browsing", role: .cancel) {}
       } message: {
         Text("This selection couldn’t be added. Check the current post and its attachments, then try again.")
       }
@@ -140,9 +151,6 @@ struct BluemojiPicker: View {
       }
       .task(id: lookup) { [snapshot = lookup] in
         await load(snapshot)
-      }
-      .onChange(of: query) {
-        if !query.isEmpty { selection = nil }
       }
       .onChange(of: stickersOnly) {
         if stickersOnly && selection?.stickerURL == nil { selection = nil }
@@ -212,32 +220,51 @@ struct BluemojiPicker: View {
 
   @ViewBuilder
   private var results: some View {
+    let searching = !lookup.term.isEmpty
+    ZStack {
+      if pageScope == browse {
+        VStack(spacing: Space.md) { browseResults }
+          .opacity(searching ? 0 : 1)
+          .accessibilityHidden(searching)
+          .allowsHitTesting(!searching)
+      }
+      if searching {
+        searchResults
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var searchResults: some View {
     switch search.phase {
-    case .searching:
+    case .idle, .searching:
       ProgressView("Searching…")
     case .failed:
       retry { search.retry() }
     case .found(let pages):
-      if let match = pages.first, match.term == search.query {
+      if let match = pages.first, match.term == lookup.term {
         grid(match.page, term: match.term)
       } else {
         ProgressView("Searching…")
       }
-    case .idle:
-      if browsePage != nil || (mine && !published.isEmpty) {
-        if browseFailed {
-          CatbirdNotice(
-            tone: .warning, message: "Couldn’t load the rest of your collection.",
-            actionTitle: "Try Again", action: { refresh += 1 }
-          )
-          .padding(.horizontal, Space.screenMargin)
-        }
-        grid(browsePage, term: "")
-      } else if browseFailed {
-        retry { refresh += 1 }
-      } else {
-        ProgressView("Loading Bluemoji…")
+    }
+  }
+
+  @ViewBuilder
+  private var browseResults: some View {
+    if browsePage != nil || (mine && !published.isEmpty) {
+      if browseFailed {
+        CatbirdNotice(
+          tone: .warning, message: "Couldn’t load the rest of your collection.",
+          actionTitle: "Try Again", action: { refresh += 1 }
+        )
+        .padding(.horizontal, Space.screenMargin)
       }
+      grid(browsePage, term: "")
+    } else if browseFailed {
+      retry { refresh += 1 }
+    } else {
+      ProgressView("Loading Bluemoji…")
     }
   }
 
@@ -305,7 +332,8 @@ extension BluemojiPicker {
           .padding(.horizontal, Space.screenMargin)
       }
       switch destination {
-      case .post(let allowsSticker, let select):
+      case .post(let canAttach, let select):
+        let allowsSticker = canAttach()
         ViewThatFits(in: .horizontal) {
           HStack(spacing: Space.sm) { postActions(item, allowsSticker, select) }
           VStack(spacing: Space.xs) { postActions(item, allowsSticker, select) }

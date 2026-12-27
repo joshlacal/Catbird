@@ -99,7 +99,7 @@ struct SocialActionsUIFixture: View {
               case .stickerFeed:
                 BluemojiFeedFixture(appState: appState)
               case .bluemoji:
-                BluemojiPicker(allowsSticker: true) { item, _ in
+                BluemojiPicker(allowsSticker: { true }) { item, _ in
                   result = item.name
                   return true
                 }

@@ -140,7 +140,8 @@ extension PostComposerViewModel {
   }
 
   var canAttachSticker: Bool {
-    canPickBluemoji && !hasAttachedMediaForReplacementPrompt && postingQuoteReference() == nil
+    canPickBluemoji && threadEntries.indices.contains(currentThreadIndex) && bluemoji.sticker == nil
+      && !hasAttachedMediaForReplacementPrompt && postingQuoteReference() == nil
       && quotedPost == nil && selectedEmbedURL.flatMap { urlCards[$0] } == nil
       && currentThreadEntry.draftQuotedPostURI == nil
   }
@@ -160,11 +161,15 @@ extension PostComposerViewModel {
       canAttachSticker: canAttachSticker)
   }
 
+  func isCurrentBluemojiTarget(_ target: BluemojiTarget) -> Bool {
+    canPickBluemoji && threadEntries.indices.contains(currentThreadIndex)
+      && currentThreadEntry.id == target.id && editingClaim == target.claim
+      && postText.utf8.elementsEqual(target.text.utf8)
+  }
+
   @discardableResult
   func selectBluemoji(_ item: BluemojiItem, sticker: Bool, target: BluemojiTarget) -> BluemojiInsertion? {
-    guard canPickBluemoji, currentThreadEntry.id == target.id, editingClaim == target.claim,
-      postText.utf8.elementsEqual(target.text.utf8)
-    else { return nil }
+    guard isCurrentBluemojiTarget(target) else { return nil }
     if sticker {
       guard target.canAttachSticker, canAttachSticker, item.stickerEmbed != nil else { return nil }
       urlEmbedSelectionTask?.cancel()

@@ -63,7 +63,9 @@ struct FeedBluemojiSticker: Hashable, Sendable {
     } else {
       alias = nil
     }
-    replacesText = alias == record.text
+    // A sticker-only post repeats its alias as fallback text. A link or an
+    // inline selection (possibly from another collection) is authored content.
+    replacesText = alias == record.text && record.facets?.isEmpty != false
   }
 }
 

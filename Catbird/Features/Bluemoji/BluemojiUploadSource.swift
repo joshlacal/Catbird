@@ -98,10 +98,10 @@ struct BluemojiUploadSource: View {
       let result: BluemojiUploadImage
       switch pending.source {
       case .photo(let image):
-        guard let bytes = try await image.loadTransferable(type: Data.self) else {
+        guard let imported = try await image.loadTransferable(type: BluemojiUploadImage.self) else {
           throw BluemojiError.invalidImage
         }
-        result = try await .preview(bytes)
+        result = imported
       case .file(let url):
         result = try await .open(url)
       }

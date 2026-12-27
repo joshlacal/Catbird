@@ -114,6 +114,15 @@ final class BluemojiUITests: XCTestCase {
     XCTAssertFalse(app.buttons["bluemoji-next-page"].exists)
     XCTAssertFalse(app.buttons["bluemoji-item-:sprout:"].exists)
     capture(app, "Bluemoji__restored")
+    cactus.tap()
+    XCTAssertTrue(app.buttons["bluemoji-add-sticker"].waitForExistence(timeout: 10))
+    field.tap()
+    let clear = field.buttons.firstMatch
+    XCTAssertTrue(clear.waitForExistence(timeout: 5))
+    clear.tap()
+    XCTAssertTrue(app.buttons["bluemoji-item-:wave:"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["bluemoji-add-sticker"].exists)
+    XCTAssertFalse(app.buttons["Clear selection"].exists)
   }
 
   func testPublicUploadIsSeparateFromAddingToADraft() {
@@ -185,6 +194,14 @@ final class BluemojiUITests: XCTestCase {
     tap(app, "bluemoji-add-sticker")
     XCTAssertTrue(app.buttons["bluemoji-remove-sticker"].waitForExistence(timeout: 10))
     capture(app, "Bluemoji__composer")
+    tap(app, "composer-attachments-menu")
+    tap(app, "composer-keyboard-menu-bluemoji")
+    tap(app, "bluemoji-item-:rocket:")
+    XCTAssertTrue(app.buttons["bluemoji-insert"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["bluemoji-add-sticker"].exists)
+    XCTAssertTrue(app.staticTexts["Remove the current attachment to add a sticker."].exists)
+    capture(app, "Bluemoji__protected")
+    tap(app, "bluemoji-cancel")
     tap(app, "bluemoji-remove-sticker")
     XCTAssertTrue(app.buttons["bluemoji-remove-sticker"].waitForNonExistence(timeout: 5))
   }

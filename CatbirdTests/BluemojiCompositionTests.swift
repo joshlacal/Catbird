@@ -85,6 +85,19 @@ struct BluemojiCompositionTests {
     #expect(composition.placements.first?.item.did == (first ? right.did : left.did))
   }
 
+  @Test("An inline selection is preserved beside a different creator’s sticker with the same name")
+  func sameAliasCaption() async throws {
+    let (inline, sticker) = try await catalogItems()
+    try #require(inline.did != sticker.did && inline.name == sticker.name)
+    let embed = try #require(sticker.stickerEmbed)
+    let post = AppBskyFeedPost(
+      text: inline.name, facets: [inline.facet(byteStart: 0)], embed: .unexpected(embed),
+      createdAt: ATProtocolDate(date: Date()))
+    let rendered = try #require(FeedBluemojiSticker(record: post, projected: nil, visibility: .public))
+    #expect(rendered.alias == inline.name)
+    #expect(!rendered.replacesText)
+  }
+
   @Test("A selected alias separates neighboring tags and URLs without adding spaces to the draft")
   func neighboringFacets() async throws {
     let (item, _) = try await catalogItems()
@@ -171,6 +184,54 @@ struct BluemojiCompositionTests {
       let model = PostComposerViewModel(appState: state, editingSession: session)
       try model.startEditing()
       return (model, session)
+    }
+
+    @Test("A link preview arriving while the picker is open still allows inline emoji")
+    func liveLinkPreview() async throws {
+      let (inline, sticker) = try await catalogItems()
+      let (model, session) = try await editor()
+      let url = "https://example.org/post"
+      model.postText = url
+      model.cursorPosition = url.utf16.count
+      model.selectedEmbedURL = url
+      let target = try #require(model.bluemojiTarget())
+      #expect(target.canAttachSticker)
+      model.urlCards[url] = URLCardResponse(
+        error: "", likelyType: "html", url: url, title: "Birds", description: "A list", image: "")
+      #expect(model.isCurrentBluemojiTarget(target))
+      #expect(!model.canAttachSticker)
+      let blocked = model.selectBluemoji(sticker, sticker: true, target: target)
+      #expect(blocked == nil)
+      #expect(model.selectedEmbedURL == url)
+      let inserted = model.selectBluemoji(inline, sticker: false, target: target)
+      #expect(inserted != nil)
+      #expect(!model.isCurrentBluemojiTarget(target))
+      #expect(model.bluemoji.placements.first?.item == inline)
+      #expect(model.bluemoji.sticker == nil)
+      #expect(session.currentDraft != nil)
+      model.textProcessingDebounceTask?.cancel()
+      model.urlCardDebounceTask?.cancel()
+    }
+
+    @Test("Picking a second sticker never silently replaces the first")
+    func stickerOwnership() async throws {
+      let (first, second) = try await catalogItems()
+      let (model, session) = try await editor()
+      let target = try #require(model.bluemojiTarget())
+      let attached = model.selectBluemoji(first, sticker: true, target: target)
+      #expect(attached == .sticker)
+      let newTarget = try #require(model.bluemojiTarget())
+      #expect(!newTarget.canAttachSticker)
+      for selection in [target, newTarget] {
+        let blocked = model.selectBluemoji(second, sticker: true, target: selection)
+        #expect(blocked == nil)
+        #expect(model.bluemoji.sticker == first)
+      }
+      let inserted = model.selectBluemoji(second, sticker: false, target: newTarget)
+      #expect(inserted != nil)
+      #expect(model.bluemoji.sticker == first)
+      #expect(model.bluemoji.placements.first?.item == second)
+      #expect(session.currentDraft?.stickerCount == 1)
     }
 
     @Test("Quoted inline emoji defer to the hosted renderer even when the feed omits all projected embeds")

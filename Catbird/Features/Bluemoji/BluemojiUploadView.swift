@@ -166,6 +166,11 @@ struct BluemojiUploadView: View {
     } catch is GatewayPermissionError {
       message = String(
         localized: "This account couldn’t grant permission to publish Bluemoji. You can still use existing ones.")
+    } catch BluemojiError.tooLarge where sticker {
+      message = String(
+        localized:
+          "This image is too large. Turn off “Also make a full-size sticker” to try just the emoji, or choose a simpler image."
+      )
     } catch {
       message =
         (error as? BluemojiError)?.errorDescription
