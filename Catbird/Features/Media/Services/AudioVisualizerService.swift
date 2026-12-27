@@ -7,6 +7,7 @@
 
 import AVFoundation
 import SwiftUI
+import Synchronization
 import CoreGraphics
 import Observation
 import os.log
@@ -20,12 +21,10 @@ import AppKit
 @MainActor @Observable
 final class AudioVisualizerService {
   private let logger = Logger(subsystem: "blue.catbird", category: "AudioVisualizerService")
-  private let waveformAnalyzer = AudioWaveformAnalyzer()
   
   // Observable properties
   var isGenerating: Bool = false
   var progress: Double = 0.0
-  var generatedVideoURL: URL?
   
   // Configuration - adaptive quality settings
   func getVideoSize(for duration: TimeInterval) -> CGSize {
@@ -57,15 +56,10 @@ final class AudioVisualizerService {
   // Video generation queue for proper threading
   private let videoQueue = DispatchQueue(label: "blue.catbird.video-generation", qos: .userInitiated)
   
-  // Frame generation state
-  private var frameGenerationContinuation: CheckedContinuation<Void, Error>?
-  
-  // Profile image cache
+  // Only previews use this cache. An export owns its avatar for its entire lifetime.
   private(set) var profileImageCache: CGImage?
-  private var currentAvatarURL: String?
-  private var exportShowProfileOverlay: Bool = true
-  private var exportForegroundColor: Color = .white
-  
+  private var previewRequestID = 0
+
   // Memory management
   private var pixelBufferPool: CVPixelBufferPool?
   
@@ -77,14 +71,15 @@ final class AudioVisualizerService {
   
   /// Executes a task with exponential backoff retry logic
   private func withRetry<T>(
-    operation: @escaping () async throws -> T,
+    operation: @MainActor () async throws -> T,
     context: String
   ) async throws -> T {
     var lastError: Error?
     
     for attempt in 1...maxRetryAttempts {
       do {
-          logger.debug("\(context) - Attempt \(attempt)/\(self.maxRetryAttempts)")
+        try Task.checkCancellation()
+        logger.debug("\(context) - Attempt \(attempt)/\(self.maxRetryAttempts)")
         
         // Check system resources before attempting
         try checkSystemResources()
@@ -98,6 +93,7 @@ final class AudioVisualizerService {
         return result
         
       } catch let error {
+        try Task.checkCancellation()
         lastError = error
         logger.debug("\(context) - Attempt \(attempt) failed: \(error)")
         
@@ -196,9 +192,6 @@ final class AudioVisualizerService {
   
   /// Cleans up resources between retry attempts
   private func cleanupResourcesForRetry() async {
-    // Clear any cached profile images to free memory
-    profileImageCache = nil
-    
     // Force garbage collection
     autoreleasepool { }
     
@@ -210,57 +203,32 @@ final class AudioVisualizerService {
 
   /// Loads the photo in the middle of the video, for a preview of its frames.
   func loadAvatar(from address: String?) async {
-    currentAvatarURL = address
-    await loadProfileImage(from: nil)
+    await self.loadAvatar(from: address, using: self.loadImageFromURL)
   }
 
-  private func loadProfileImage(from image: Image?) async {
-    // Clear previous cache
-    profileImageCache = nil
-    
-    // Try to load from URL if we have one
-    if let urlString = await getUserAvatarURL() {
-      logger.debug("Loading profile image from URL: \(urlString)")
-      await loadImageFromURL(urlString)
-    } else {
-      logger.debug("No avatar URL available, will use placeholder")
-    }
+  func loadAvatar(from address: String?, using load: @MainActor (String) async -> CGImage?) async {
+    guard !Task.isCancelled else { return }
+    self.previewRequestID += 1
+    let requestID = self.previewRequestID
+    self.profileImageCache = nil
+    guard let address else { return }
+    let image = await load(address)
+    guard !Task.isCancelled, self.previewRequestID == requestID else { return }
+    self.profileImageCache = image
   }
-  
-  private func getUserAvatarURL() async -> String? {
-    return currentAvatarURL
-  }
-  
-  private func loadImageFromURL(_ urlString: String) async {
-    guard let url = URL(string: urlString) else {
-      logger.debug("Invalid avatar URL: \(urlString)")
-      return
-    }
-    
+
+  private func loadImageFromURL(_ urlString: String) async -> CGImage? {
+    guard let url = URL(string: urlString) else { return nil }
     do {
       let (data, response) = try await URLSession.shared.data(from: url)
-      
-      guard let httpResponse = response as? HTTPURLResponse,
-            httpResponse.statusCode == 200 else {
-        logger.debug("Failed to fetch avatar image: invalid response")
-        return
-      }
-      
-      guard let cgImage = createCGImage(from: data) else {
-        logger.debug("Failed to create CGImage from downloaded data")
-        return
-      }
-      
-      // Cache the loaded image
-      profileImageCache = cgImage
-      logger.debug("Successfully cached profile image")
-      
+      guard !Task.isCancelled, (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+      return self.createCGImage(from: data)
     } catch {
-      logger.debug("Failed to download avatar image: \(error)")
-      // Note: We don't throw here to allow video generation to continue with placeholder
+      // A failed avatar request falls back to the placeholder.
+      return nil
     }
   }
-  
+
   private func createCGImage(from data: Data) -> CGImage? {
     #if os(iOS)
     guard let uiImage = UIImage(data: data) else { return nil }
@@ -283,7 +251,7 @@ final class AudioVisualizerService {
   /// Generates a video from an audio recording with waveform visualization
   func generateVisualizerVideo(
     audioURL: URL,
-    profileImage: Image?,
+    profileImage _: Image?,
     username: String,
     accentColor: Color,
     duration: TimeInterval,
@@ -300,11 +268,11 @@ final class AudioVisualizerService {
       logger.debug("Duration clamped from \(duration)s to \(clampedDuration)s for performance")
     }
     
-    // Store avatar URL and styling options for profile image loading
-    currentAvatarURL = showProfileOverlay ? avatarURL : nil
-    exportShowProfileOverlay = showProfileOverlay
-    exportForegroundColor = foregroundColor
-    
+    let style = AudioVisualizerExportStyle(
+      username: username, accentColor: accentColor, foregroundColor: foregroundColor,
+      showProfileOverlay: showProfileOverlay, avatarURL: avatarURL
+    )
+
     isGenerating = true
     progress = 0.0
     defer {
@@ -319,29 +287,27 @@ final class AudioVisualizerService {
     }
     defer { timeoutTask.cancel() }
     
-    return try await withTaskCancellationHandler(operation: {
-      try await withRetry(
-        operation: {
-          try await self.performVideoGeneration(
-            audioURL: audioURL,
-            profileImage: profileImage,
-            username: username,
-            accentColor: accentColor,
-            duration: clampedDuration
-          )
-        },
-        context: "Video Generation"
-      )
-    }, onCancel: {
-      timeoutTask.cancel()
-    })
+    return try await withTaskCancellationHandler(
+      operation: {
+        try await self.withRetry(
+          operation: {
+            try await self.performVideoGeneration(
+              audioURL: audioURL,
+              style: style,
+              duration: clampedDuration
+            )
+          },
+          context: "Video Generation"
+        )
+      },
+      onCancel: {
+        timeoutTask.cancel()
+      })
   }
-  
+
   private func performVideoGeneration(
     audioURL: URL,
-    profileImage: Image?,
-    username: String,
-    accentColor: Color,
+    style: AudioVisualizerExportStyle,
     duration: TimeInterval
   ) async throws -> URL {
     
@@ -352,7 +318,7 @@ final class AudioVisualizerService {
     let analysisStart = Date()
     let waveformData: WaveformData
     do {
-      waveformData = try await waveformAnalyzer.analyzeAudioFile(at: audioURL)
+      waveformData = try await AudioWaveformAnalyzer().analyzeAudioFile(at: audioURL)
     } catch {
       throw VisualizerError.audioAnalysisFailed(underlying: error)
     }
@@ -369,7 +335,10 @@ final class AudioVisualizerService {
     // Step 1.5: Load profile image (20% progress)
     logger.debug("Loading profile image")
     let profileImageStart = Date()
-    await loadProfileImage(from: profileImage)
+    let frame = try await style.prepareFrame(
+      duration: duration, waveformPoints: waveformData.waveformPoints, videoSize: adaptiveVideoSize,
+      loadAvatar: self.loadImageFromURL
+    )
     let profileImageTime = Date().timeIntervalSince(profileImageStart)
     logger.debug("Profile image loaded in \(profileImageTime)s")
     progress = 0.2
@@ -378,7 +347,7 @@ final class AudioVisualizerService {
     logger.debug("Setting up video writer")
     let setupStart = Date()
     let outputURL = generateOutputURL()
-    let assetWriter = try setupAssetWriter(outputURL: outputURL)
+    let assetWriter = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
     let videoInput = try setupVideoInput(size: adaptiveVideoSize, fps: adaptiveFPS, bitRate: adaptiveBitRate)
     let audioInput = try setupAudioInput()
     
@@ -403,6 +372,10 @@ final class AudioVisualizerService {
       throw VisualizerError.writerSetupFailed(underlying: assetWriter.error)
     }
     
+    defer {
+      if assetWriter.status == .writing { assetWriter.cancelWriting() }
+    }
+
     assetWriter.startSession(atSourceTime: .zero)
     let sessionTime = Date().timeIntervalSince(sessionStart)
     logger.debug("Asset writer session started in \(sessionTime)s")
@@ -411,16 +384,8 @@ final class AudioVisualizerService {
     // Step 5: Generate video frames (40% to 80% progress)
     logger.debug("Starting video frame generation")
     let frameGenerationStart = Date()
-    try await generateVideoFrames(
-      pixelBufferAdaptor: pixelBufferAdaptor,
-      waveformData: waveformData,
-      profileImage: profileImage,
-      username: username,
-      accentColor: accentColor,
-      duration: duration,
-      videoSize: adaptiveVideoSize,
-      fps: adaptiveFPS
-    )
+    try await self.generateVideoFrames(pixelBufferAdaptor: pixelBufferAdaptor, frame: frame, fps: adaptiveFPS)
+    try Task.checkCancellation()
     let frameGenerationTime = Date().timeIntervalSince(frameGenerationStart)
     logger.debug("Video frame generation completed in \(frameGenerationTime)s")
     progress = 0.8
@@ -452,22 +417,12 @@ final class AudioVisualizerService {
       throw VisualizerError.writingFailed(underlying: assetWriter.error)
     }
     
-    generatedVideoURL = outputURL
     let totalTime = Date().timeIntervalSince(startTime)
     logger.debug("Video generation completed in \(totalTime)s total: \(outputURL)")
     return outputURL
   }
   
   // MARK: - Video Writer Setup
-  
-  private func setupAssetWriter(outputURL: URL) throws -> AVAssetWriter {
-    // Remove existing file if it exists
-    if FileManager.default.fileExists(atPath: outputURL.path) {
-      try FileManager.default.removeItem(at: outputURL)
-    }
-    
-    return try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
-  }
   
   private func setupVideoInput(size: CGSize, fps: Int32, bitRate: Int) throws -> AVAssetWriterInput {
     let videoSettings: [String: Any] = [
@@ -523,150 +478,92 @@ final class AudioVisualizerService {
   
   // MARK: - Frame Generation
   
+  private struct FrameWriterState {
+    let adaptor: AVAssetWriterInputPixelBufferAdaptor
+    var index = 0
+    var completed = false
+  }
+
   private func generateVideoFrames(
-    pixelBufferAdaptor: AVAssetWriterInputPixelBufferAdaptor,
-    waveformData: WaveformData,
-    profileImage: Image?,
-    username: String,
-    accentColor: Color,
-    duration: TimeInterval,
-    videoSize: CGSize,
+    pixelBufferAdaptor: sending AVAssetWriterInputPixelBufferAdaptor,
+    frame: AudioVisualizerStudioFrame,
     fps: Int32
   ) async throws {
-    
-    let totalFrames = Int(duration * Double(fps))
-    let frameProgressIncrement = 0.4 / Double(totalFrames) // 40% of total progress
-    
-      logger.debug("Starting frame generation: \(totalFrames) frames at \(fps) FPS")
-    
-    // Pre-calculate values to avoid repeated calculations
-    let waveformPoints = waveformData.waveformPoints
-    let frameTimeInterval = 1.0 / Double(fps)
-    
-    logger.debug("Starting on-demand frame generation...")
-    if let memStart = currentMemoryUsageMB() {
+    let totalFrames = Int(frame.spec.duration * Double(fps))
+    let writer = Mutex(FrameWriterState(adaptor: pixelBufferAdaptor))
+    let logger = self.logger
+    if let memStart = self.currentMemoryUsageMB() {
       logger.debug("Memory at start of frame gen: \(memStart)MB")
     }
-    
-    // Use proper AVAssetWriter pattern with requestMediaDataWhenReady
+
+    // The adaptor and cursor belong to this export alone. AVFoundation invokes the
+    // callback on videoQueue, including repeated calls as back pressure clears.
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      frameGenerationContinuation = continuation
-      
-      var currentFrameIndex = 0
-      var isCompleted = false // Flag to prevent multiple completion calls
-      
-      videoQueue.async { [weak self] in
-        guard let self = self else {
-          if !isCompleted {
-            isCompleted = true
-            continuation.resume(throwing: VisualizerError.generationTimeout)
-          }
-          return
-        }
-        
-        pixelBufferAdaptor.assetWriterInput.requestMediaDataWhenReady(on: self.videoQueue) {
-          // Check if already completed to prevent duplicate execution
-          guard !isCompleted else { return }
-
-          while pixelBufferAdaptor.assetWriterInput.isReadyForMoreMediaData && currentFrameIndex < totalFrames && !isCompleted {
-            // Drain autoreleased UIKit/CoreGraphics objects every frame
-            autoreleasepool {
-              let currentTime = Double(currentFrameIndex) * frameTimeInterval
-              let presentationTime = CMTime(value: Int64(currentFrameIndex), timescale: fps)
-
-              // Generate frame on-demand to minimize memory usage
-              do {
-                // Draw directly into pooled CVPixelBuffer at 1x (P091)
-                guard let pixelBufferPool = pixelBufferAdaptor.pixelBufferPool else {
-                  self.logger.debug("Failed to get pixel buffer pool for frame \(currentFrameIndex)")
-                  currentFrameIndex += 1
-                  return
-                }
-
-                var pixelBuffer: CVPixelBuffer?
-                let status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pixelBufferPool, &pixelBuffer)
-                guard status == kCVReturnSuccess, let buffer = pixelBuffer else {
-                  self.logger.debug("Failed to create pixel buffer for frame \(currentFrameIndex)")
-                  currentFrameIndex += 1
-                  return
-                }
-
-                CVPixelBufferLockBaseAddress(buffer, [])
-                if let baseAddress = CVPixelBufferGetBaseAddress(buffer) {
-                  let width = CVPixelBufferGetWidth(buffer)
-                  let height = CVPixelBufferGetHeight(buffer)
-                  let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
-                  let colorSpace = CGColorSpaceCreateDeviceRGB()
-                  if let context = CGContext(
-                    data: baseAddress,
-                    width: width,
-                    height: height,
-                    bitsPerComponent: 8,
-                    bytesPerRow: bytesPerRow,
-                    space: colorSpace,
-                    bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
-                  ) {
-                    #if os(iOS)
-                    context.translateBy(x: 0, y: CGFloat(height))
-                    context.scaleBy(x: 1, y: -1)
-                    UIGraphicsPushContext(context)
-                    #endif
-
-                    let frameSpec = AudioVisualizerFrameSpec(
-                      currentTime: currentTime, duration: duration, waveformPoints: waveformPoints,
-                      username: username, accentColor: accentColor, videoSize: videoSize,
-                      showProfileOverlay: self.exportShowProfileOverlay, foregroundColor: self.exportForegroundColor)
-                    self.renderStudioFrameContent(context: context, spec: frameSpec)
-
-                    #if os(iOS)
-                    UIGraphicsPopContext()
-                    #endif
-                  }
-                }
-                CVPixelBufferUnlockBaseAddress(buffer, [])
-
-                // Append the frame
-                let success = pixelBufferAdaptor.append(buffer, withPresentationTime: presentationTime)
-                if !success {
-                  self.logger.debug("Failed to append frame \(currentFrameIndex)")
-                }
-
-                currentFrameIndex += 1
-
-                // Throttle progress updates to main to every 15 frames or at the end (P091)
-                if currentFrameIndex % 15 == 0 || currentFrameIndex == totalFrames {
-                  let progressFraction = Double(currentFrameIndex) / Double(totalFrames)
-                  DispatchQueue.main.async {
-                    self.progress = progressFraction
-                  }
-                }
-                if currentFrameIndex % 30 == 0 {
-                  self.logger.debug("Encoded frame \(currentFrameIndex)/\(totalFrames)")
-                }
-              } catch {
-                self.logger.error("Failed to generate frame \(currentFrameIndex): \(error)")
-                if !isCompleted {
-                  isCompleted = true
-                  continuation.resume(throwing: error)
-                }
+      writer.withLock { state in
+        state.adaptor.assetWriterInput.requestMediaDataWhenReady(on: self.videoQueue) {
+          writer.withLock { current in
+            guard !current.completed else { return }
+            while current.index < totalFrames && current.adaptor.assetWriterInput.isReadyForMoreMediaData {
+              let index = current.index
+              let appended = autoreleasepool {
+                Self.appendFrame(frame, at: index, fps: fps, to: current.adaptor)
+              }
+              guard appended else {
+                current.completed = true
+                continuation.resume(throwing: VisualizerError.frameAppendFailed(underlying: nil))
                 return
               }
+              current.index += 1
+              if current.index % 15 == 0 || current.index == totalFrames {
+                let fraction = Double(current.index) / Double(totalFrames)
+                DispatchQueue.main.async {
+                  self.progress = fraction
+                }
+              }
             }
-
-            // Check if we're done and haven't already completed
-            if currentFrameIndex >= totalFrames && !isCompleted {
-              isCompleted = true
-              self.logger.debug("All frames encoded successfully")
+            if current.index >= totalFrames {
+              current.completed = true
               continuation.resume()
             }
           }
         }
       }
     }
-    
-    logger.debug("Completed frame generation")
   }
-  
+
+  private nonisolated static func appendFrame(
+    _ frame: AudioVisualizerStudioFrame, at index: Int, fps: Int32, to adaptor: AVAssetWriterInputPixelBufferAdaptor
+  ) -> Bool {
+    guard let pool = adaptor.pixelBufferPool else { return false }
+    var pixelBuffer: CVPixelBuffer?
+    guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pixelBuffer) == kCVReturnSuccess,
+      let buffer = pixelBuffer,
+      CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess
+    else { return false }
+    do {
+      defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+      guard let baseAddress = CVPixelBufferGetBaseAddress(buffer),
+        let context = CGContext(
+          data: baseAddress,
+          width: CVPixelBufferGetWidth(buffer),
+          height: CVPixelBufferGetHeight(buffer),
+          bitsPerComponent: 8,
+          bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+          space: CGColorSpaceCreateDeviceRGB(),
+          bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
+        )
+      else { return false }
+      #if os(iOS)
+        context.translateBy(x: 0, y: CGFloat(CVPixelBufferGetHeight(buffer)))
+        context.scaleBy(x: 1, y: -1)
+      #endif
+      context.drawText {
+        frame.draw(in: context, at: Double(index) / Double(fps))
+      }
+    }
+    return adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(index), timescale: fps))
+  }
+
   // MARK: - Frame Rendering
   
   // Memory-efficient frame rendering optimized for on-demand generation
@@ -730,8 +627,8 @@ final class AudioVisualizerService {
   ) {
     let frameSpec = AudioVisualizerFrameSpec(
       currentTime: currentTime, duration: duration, waveformPoints: waveformPoints,
-      username: username, accentColor: accentColor, videoSize: videoSize,
-      showProfileOverlay: exportShowProfileOverlay, foregroundColor: exportForegroundColor)
+      username: username, accentColor: accentColor, videoSize: videoSize
+    )
     renderStudioFrameContent(context: context, spec: frameSpec)
   }
   
@@ -1785,7 +1682,7 @@ final class AudioVisualizerService {
     // The composer copies the finished video into its draft storage, so this render is
     // only an intermediate file: keep it out of Documents (and device backups).
     FileManager.default.temporaryDirectory
-      .appendingPathComponent("audio_visualizer_\(Date().timeIntervalSince1970).mp4")
+      .appendingPathComponent("audio_visualizer_\(UUID().uuidString).mp4")
   }
   
   private func formatTime(_ timeInterval: TimeInterval) -> String {
