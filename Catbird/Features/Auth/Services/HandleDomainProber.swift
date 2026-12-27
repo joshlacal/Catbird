@@ -281,8 +281,9 @@ final class LiveHandleDomainProber: HandleDomainProbing {
       if id == "#atproto_pds" || id.hasSuffix("#atproto_pds") || type == "AtprotoPersonalDataServer",
          let endpointStr = svc["serviceEndpoint"] as? String,
          let url = URL(string: endpointStr),
-         url.scheme?.lowercased() == "https",
-         url.host != nil {
+        url.scheme?.lowercased() == "https",
+        url.host != nil
+      {
         foundEndpoint = url
         break
       }
