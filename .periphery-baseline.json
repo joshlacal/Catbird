@@ -1522,19 +1522,6 @@
     "Catbird/Features/Feed/Services/SettingsFeedRefreshGate.swift": {
       "function.method.instance:cancel():unused": 1
     },
-    "Catbird/Features/Feed/Services/SmartFeedRefreshCoordinator.swift": {
-      "enum:RefreshPriority:unused": 1,
-      "enum:RefreshStrategy:unused": 1,
-      "enum:SmartRefreshError:unused": 1,
-      "function.method.instance:cancelRefresh(for:):unused": 1,
-      "function.method.instance:checkForNewContent(feedIdentifier:currentPosts:onNewContentFound:):unused": 1,
-      "function.method.instance:executeRefresh(for:feedModel:fetchType:appState:strategy:onProgress:onComplete:onError:):unused": 1,
-      "function.method.instance:getRefreshStrategy(for:userInitiated:forced:):unused": 1,
-      "function.method.instance:loadCachedData(for:):unused": 1,
-      "function.method.instance:performNetworkRefresh(feedIdentifier:feedModel:fetchType:appState:strategy:onProgress:onComplete:onError:):unused": 1,
-      "function.method.instance:performRefreshOperation(feedIdentifier:feedModel:fetchType:appState:strategy:onProgress:onComplete:onError:):unused": 1,
-      "function.method.instance:setModelContext(_:):unused": 1
-    },
     "Catbird/Features/Feed/Services/SmartFilterCoordinator.swift": {
       "function.method.static:candidate(from:):unused": 1
     },
@@ -1601,19 +1588,6 @@
       "function.method.static:extractSpotifyTrackId(from:):unused": 1,
       "var.instance:embedURL:unused": 1,
       "var.instance:retainedWebViewCount:unused": 1
-    },
-    "Catbird/Features/Feed/Views/Components/FeedContinuityIndicators.swift": {
-      "function.method.instance:checkContinuity(continuityInfo:currentPosts:feedIdentifier:onNewContentFound:):unused": 1,
-      "function.method.instance:checkForNewContent(currentPosts:feedIdentifier:onNewContentFound:):unused": 1,
-      "function.method.instance:detectGaps(in:):unused": 1,
-      "function.method.instance:hideBanner():unused": 1,
-      "function.method.instance:showCacheFallbackBanner():unused": 1,
-      "function.method.instance:showLoadingGapBanner():unused": 1,
-      "function.method.instance:showNewContentBanner(count:onTap:):unused": 1,
-      "function.method.instance:updateContinuityInfo(for:posts:hasNewContent:):unused": 1,
-      "struct:FeedContinuityView:unused": 1,
-      "var.instance:appState:unused": 1,
-      "var.instance:persistentManager:unused": 1
     },
     "Catbird/Features/Feed/Views/Components/LabelerView.swift": {
       "function.method.instance:labelColor(for:):unused": 1,
@@ -1825,10 +1799,6 @@
       "var.instance:recommendedFrameRate:assignOnlyProperty": 1,
       "var.instance:supportsProMotion:unused": 1,
       "var.instance:velocity:assignOnlyProperty": 1
-    },
-    "Catbird/Features/Feed/Views/FeedContent/BatchUpdateCoordinator.swift": {
-      "class:BatchUpdateCoordinator:unused": 1,
-      "extension.class:BatchUpdateCoordinator:unused": 1
     },
     "Catbird/Features/Feed/Views/FeedContent/FeedCollectionView.swift": {
       "function.method.instance:onScrollOffsetChanged(_:):unused": 1
@@ -2450,9 +2420,6 @@
       "function.method.instance:toViewModel(unreadCount:):unused": 1,
       "struct:MLSMemberViewModel:unused": 1,
       "struct:MLSMessageViewModel:unused": 1
-    },
-    "Catbird/Features/MLSChat/Models/MessageDeliveryState.swift": {
-      "module:CatbirdMLSCore:unused": 1
     },
     "Catbird/Features/MLSChat/Models/OptimisticMessage.swift": {
       "enum:DisplayMessage:unused": 1,
@@ -3136,5 +3103,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 2156
+  "totalUnused": 2131
 }

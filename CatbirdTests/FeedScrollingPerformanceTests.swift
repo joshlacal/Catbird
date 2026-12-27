@@ -355,9 +355,9 @@ struct FeedScrollingPerformanceTests {
     #expect(stats.p50Us > 0)
   }
 
-  // MARK: - (c) BatchUpdateCoordinator & Diffable Snapshot Update Pass
+  // MARK: - (c) Diffable Snapshot & TrendingInterstitial Update Pass
 
-  @Test("Benchmark (c): BatchUpdateCoordinator + 400-item diffable snapshot & TrendingInterstitial pass")
+  @Test("Benchmark (c): 400-item diffable snapshot & TrendingInterstitial pass")
   func benchmarkBatchUpdateAndDiffableSnapshot() async throws {
     let appState = try await Self.makeAppState("perfsnapshot")
     defer { appState.cleanup() }
@@ -400,26 +400,7 @@ struct FeedScrollingPerformanceTests {
     #expect(skippedAfterNoop >= 11)
     _ = Self.report("400-post non-structural coalesced performUpdate (skipped apply)", samplesUs: noopSamplesUs, itemCount: 400)
 
-    // 3. BatchUpdateCoordinator readiness check hot path (200 checks)
-    let batchCoordinator = BatchUpdateCoordinator()
-    batchCoordinator.resetStabilityTimer()
-    try await Task.sleep(for: .milliseconds(60))
-    var batchCheckSamplesUs: [Double] = []
-    for i in 0..<11 {
-      let start = clock.now
-      var readyCount = 0
-      for _ in 0..<200 {
-        if batchCoordinator.isReady(for: .liveUpdate, collectionView: host.controller.collectionView) {
-          readyCount += 1
-        }
-      }
-      let elapsed = Self.microseconds(start.duration(to: clock.now))
-      if i >= 2 { batchCheckSamplesUs.append(elapsed) }
-      #expect(readyCount == 200)
-    }
-    _ = Self.report("200x BatchUpdateCoordinator.isReady check", samplesUs: batchCheckSamplesUs, itemCount: 200)
-
-    // 4. TrendingInterstitialCell configure + layout pass (index-6 probeEntry path)
+    // 3. TrendingInterstitialCell configure + layout pass (index-6 probeEntry path)
     let trends: [AppBskyUnspeccedDefs.TrendView] = (0..<6).map { idx in
       .init(
         topic: "topic-\(idx)",
