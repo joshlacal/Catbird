@@ -3242,8 +3242,6 @@
     "CatbirdTests/AskCatbirdRenderingTests.swift": {
       "file_length": 1,
       "multiple_closures_with_trailing_closure": 1,
-      "notification_center_detachment": 1,
-      "type_body_length": 1,
       "vertical_parameter_alignment": 2
     },
     "CatbirdTests/AskCatbirdWave4UITests.swift": {
