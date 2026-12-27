@@ -80,7 +80,8 @@ struct AccountSwitcherSupportRetryTests {
     let failed = try #require(
       AccountSwitcherError.fromReauthenticationResult(
         .failed("Signing in took too long. Try again."),
-        targetDID: targetDID
+        targetDID: targetDID,
+        hasLoginHandle: true
       )
     )
     #expect(failed.message == "Signing in took too long. Try again.")
@@ -89,11 +90,33 @@ struct AccountSwitcherSupportRetryTests {
     let wrongAccount = try #require(
       AccountSwitcherError.fromReauthenticationResult(
         .signedInToDifferentAccount,
-        targetDID: targetDID
+        targetDID: targetDID,
+        hasLoginHandle: true
       )
     )
     #expect(!wrongAccount.message.isEmpty)
     #expect(wrongAccount.retryTarget == .reauthenticate(did: targetDID))
+  }
+
+  @Test("A missing login handle does not offer another browser request")
+  func missingHandleDisablesReauthenticationRetry() throws {
+    let failed = try #require(
+      AccountSwitcherError.fromReauthenticationResult(
+        .failed("Remove the account and add it again."),
+        targetDID: targetDID,
+        hasLoginHandle: false
+      )
+    )
+    #expect(!failed.message.isEmpty)
+    #expect(failed.retryTarget == nil)
+    let wrongAccount = try #require(
+      AccountSwitcherError.fromReauthenticationResult(
+        .signedInToDifferentAccount,
+        targetDID: targetDID,
+        hasLoginHandle: false
+      )
+    )
+    #expect(wrongAccount.retryTarget == nil)
   }
 
   @Test("Successful and cancelled re-authentication produce no inline error")
@@ -101,13 +124,15 @@ struct AccountSwitcherSupportRetryTests {
     #expect(
       AccountSwitcherError.fromReauthenticationResult(
         .signedIn(did: targetDID),
-        targetDID: targetDID
+        targetDID: targetDID,
+        hasLoginHandle: true
       ) == nil
     )
     #expect(
       AccountSwitcherError.fromReauthenticationResult(
         .cancelled,
-        targetDID: targetDID
+        targetDID: targetDID,
+        hasLoginHandle: true
       ) == nil
     )
   }

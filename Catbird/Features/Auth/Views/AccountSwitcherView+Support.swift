@@ -66,8 +66,10 @@ struct AccountSwitcherError: Equatable, Sendable {
   @MainActor
   static func fromReauthenticationResult(
     _ result: AccountReauthentication.Result,
-    targetDID: String
+    targetDID: String,
+    hasLoginHandle: Bool
   ) -> AccountSwitcherError? {
+    let retryTarget: RetryTarget? = hasLoginHandle ? .reauthenticate(did: targetDID) : nil
     switch result {
     case .signedIn, .cancelled:
       return nil
@@ -77,12 +79,12 @@ struct AccountSwitcherError: Equatable, Sendable {
           localized: "Sign-in finished for a different account. Try again.",
           comment: "Error when re-authentication completes for a different account than expected."
         ),
-        retryTarget: .reauthenticate(did: targetDID)
+        retryTarget: retryTarget
       )
     case .failed(let message):
       return AccountSwitcherError(
         message: message,
-        retryTarget: .reauthenticate(did: targetDID)
+        retryTarget: retryTarget
       )
     }
   }
@@ -138,7 +140,12 @@ extension AccountSwitcherView {
             await retryError(retryTarget)
           }
         } label: {
-          Label("Try Again", systemImage: "arrow.clockwise")
+          switch retryTarget {
+          case .switchAccount:
+            Label("Try Again", systemImage: "arrow.clockwise")
+          case .reauthenticate:
+            Label("Sign In Again", systemImage: "arrow.clockwise")
+          }
         }
         .disabled(isInteractionLocked)
         .accessibilityIdentifier("accountSwitcher.error.tryAgain")
@@ -161,19 +168,30 @@ extension AccountSwitcherView {
   }
 
   @MainActor
+  func reauthenticationError(_ result: AccountReauthentication.Result, for did: String) -> AccountSwitcherError? {
+    AccountSwitcherError.fromReauthenticationResult(
+      result,
+      targetDID: did,
+      hasLoginHandle: appStateManager.authentication.loginHandle(forAccount: did) != nil
+    )
+  }
+
+  @MainActor
   func retryError(_ target: AccountSwitcherError.RetryTarget) async {
-    guard !isInteractionLocked else { return }
+    guard !isInteractionLocked, error?.retryTarget == target else { return }
     switch target {
-    case .switchAccount(let did):
-      guard let account = accounts.first(where: { $0.did == did }), !account.isActive else {
+    case .switchAccount:
+      guard let account = accounts.first(where: { $0.did == target.accountDID }), !account.isActive else {
         error = nil
         return
       }
       await switchToAccount(account)
-    case .reauthenticate(let did):
+    case .reauthenticate:
       isSwitchingAccount = true
       defer { isSwitchingAccount = false }
-      await requestReauthentication(forAccount: did)
+      // A completed or cancelled browser request cannot be resumed. Start a new
+      // authorization for the same account and verify the returned identity.
+      await requestReauthentication(forAccount: target.accountDID)
     }
   }
 }
