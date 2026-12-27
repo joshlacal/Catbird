@@ -28,13 +28,23 @@ pre-commit:
 
     swiftlint:
       glob: "{Catbird,CatbirdFeedWidget,CatbirdNotificationWidget,NotificationServiceExtension,SharedDraftImporter,CatbirdTests,CatbirdUITests,Packages/CatbirdShared,Packages/CatbirdMacros,Packages/CatbirdStoryCanvas}/**.swift"
-      run: swiftlint lint --strict --baseline .swiftlint-baseline.json --force-exclude {staged_files}
-      fail_text: "SwiftLint failed. Fix the reported violations above (do not add to .swiftlint-baseline.json unless intentionally grandfathering debt)."
+      run: |
+        set -euo pipefail
+        report="$(mktemp)"
+        trap 'rm -f "$report"' EXIT
+        swiftlint_rc=0
+        swiftlint lint --reporter json --quiet --force-exclude {staged_files} > "$report" || swiftlint_rc=$?
+        if [[ "$swiftlint_rc" -ne 0 && "$swiftlint_rc" -ne 2 ]]; then
+          echo "ERROR: swiftlint exited unexpectedly with status ${swiftlint_rc}." >&2
+          exit "$swiftlint_rc"
+        fi
+        python3 scripts/check_swiftlint_baseline.py --check --budget .swiftlint-budget.json --report "$report" --files {staged_files}
+      fail_text: "SwiftLint failed. Fix the reported violations above (do not raise ceilings in .swiftlint-budget.json)."
 
     swiftlint-baseline:
-      glob: ".swiftlint-baseline.json"
+      glob: ".swiftlint-budget.json"
       run: ./scripts/check_swiftlint_baseline_hook.sh --staged
-      fail_text: "SwiftLint baseline ratchet failed. Fix violations in code instead of growing .swiftlint-baseline.json."
+      fail_text: "SwiftLint budget ratchet failed. Fix violations in code instead of growing .swiftlint-budget.json."
 
     dependency-guardrails:
       glob: "{**/Package.resolved,**/Package.swift,Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift,.github/ci/ios-dependencies.json,ci_scripts/**,scripts/verify_ios_ci_dependencies.py,scripts/check_branch_pins.py,scripts/generate_open_source_licenses.py}"
