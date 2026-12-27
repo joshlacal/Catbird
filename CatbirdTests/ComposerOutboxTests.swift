@@ -1215,6 +1215,147 @@ struct ComposerOutboxTests {
     }
 }
 
+  extension ComposerOutboxTests {
+    @Test("Retrying after an account switch uses the new account's sender and leaves paused posts alone")
+    func concurrentDrainsKeepRetriesAccountScoped() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+      let alice = "did:plc:alice"
+      let bob = "did:plc:bob"
+      let active = ComposerOutboxItem(accountDID: alice, draft: sampleDraft(), recordKeys: ["active"])
+      let delayed = ComposerOutboxItem(
+        accountDID: alice, draft: sampleDraft(), recordKeys: ["delayed"], nextRetryAt: .distantFuture
+      )
+      let retry = ComposerOutboxItem(
+        accountDID: bob, draft: sampleDraft(), recordKeys: ["retry"], nextRetryAt: .distantFuture
+      )
+      let paused = ComposerOutboxItem(accountDID: bob, draft: sampleDraft(), recordKeys: ["paused"], status: .paused)
+      try JSONEncoder().encode([active, delayed, retry, paused]).write(to: queueURL)
+      let outbox = ComposerOutbox(queueURL: queueURL, feedbackHandler: {})
+      var aliceSends: [UUID] = []
+      var bobSends: [UUID] = []
+      await outbox.processAll(
+        accountDID: alice,
+        publish: { item in
+          aliceSends.append(item.id)
+          guard item.id == active.id else { return }
+          await outbox.processAll(
+            accountDID: bob, forceRetry: true,
+            publish: { bobSends.append($0.id) },
+            cleanupMedia: { _ in }
+          )
+        },
+        cleanupMedia: { _ in }
+      )
+      #expect(aliceSends == [active.id])
+      #expect(bobSends == [retry.id])
+      #expect(await outbox.flushPersistence())
+      let reloaded = ComposerOutbox(queueURL: queueURL)
+      await reloaded.ensureLoaded()
+      #expect(reloaded.items == [delayed, paused])
+    }
+
+    /// Hold the first snapshot at the same suspension point as the disk actor.
+    @MainActor
+    private final class WriteGate {
+      private let started = AsyncStream<Void>.makeStream()
+      private var completion: CheckedContinuation<Bool, Never>?
+      private(set) var saved: [ComposerOutboxItem] = []
+      private(set) var stagedID: UUID?
+      var failLaterWrites = false
+
+      func save(_ items: [ComposerOutboxItem], revision: UInt64) async -> Bool {
+        if revision == 1 {
+          stagedID = items.last?.id
+          let accepted: Bool = await withCheckedContinuation { continuation in
+            completion = continuation
+            started.continuation.finish()
+          }
+          guard accepted else { return false }
+        } else if failLaterWrites {
+          return false
+        }
+        saved = items
+        return true
+      }
+
+      func waitForFirstWrite() async {
+        for await _ in started.stream {}
+      }
+
+      func finishFirstWrite(succeeded: Bool) {
+        completion?.resume(returning: succeeded)
+        completion = nil
+      }
+    }
+
+    @Test("A reconnect during publication waits for the next post's first save", arguments: [true, false])
+    func coalescedDrainWaitsForFirstWrite(succeeds: Bool) async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+      let account = "did:plc:alice"
+      let first = ComposerOutboxItem(accountDID: account, draft: sampleDraft(), recordKeys: ["first"])
+      try JSONEncoder().encode([first]).write(to: queueURL)
+      let gate = WriteGate()
+      let outbox = ComposerOutbox(queueURL: queueURL, saveItems: gate.save, feedbackHandler: {})
+      let next = sampleDraft(text: "Still in the editor until saved")
+      var enqueue: Task<ComposerOutboxItem?, Never>?
+      var sent: [String] = []
+      await outbox.processAll(
+        accountDID: account,
+        publish: { item in
+          sent.append(contentsOf: item.recordKeys)
+          guard item.id == first.id else { return }
+          enqueue = Task { await outbox.enqueuePrepared(draft: next, accountDID: account, recordKeys: ["next"]) }
+          await gate.waitForFirstWrite()
+          #expect(outbox.items.map(\.id) == [first.id])
+          if let stagedID = gate.stagedID {
+            #expect(outbox.actionableItem(id: stagedID, for: account) == nil)
+          }
+          await outbox.processAll(
+            accountDID: account, forceRetry: true,
+            publish: { _ in Issue.record("A second drain started while the first was active") },
+            cleanupMedia: { _ in }
+          )
+          gate.finishFirstWrite(succeeded: succeeds)
+        },
+        cleanupMedia: { _ in }
+      )
+      let result = await enqueue?.value
+      #expect((result != nil) == succeeds)
+      #expect(sent == (succeeds ? ["first", "next"] : ["first"]))
+      #expect(await outbox.flushPersistence())
+      #expect(gate.saved.isEmpty)
+      #expect(outbox.items.isEmpty)
+    }
+
+    @Test("An unrelated write failure cannot undo a saved enqueue or revive a purged post", arguments: [true, false])
+    func firstWriteReceiptSurvivesConcurrentPurge(purgeEnqueuingAccount: Bool) async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+      let alice = "did:plc:alice"
+      let bob = "did:plc:bob"
+      let existing = ComposerOutboxItem(accountDID: bob, draft: sampleDraft(), recordKeys: ["existing"])
+      try JSONEncoder().encode([existing]).write(to: queueURL)
+      let gate = WriteGate()
+      let outbox = ComposerOutbox(queueURL: queueURL, saveItems: gate.save)
+      let draft = sampleDraft(text: "Alice's new post")
+      let enqueue = Task { await outbox.enqueuePrepared(draft: draft, accountDID: alice, recordKeys: ["new"]) }
+      await gate.waitForFirstWrite()
+      outbox.removeAll(accountDID: purgeEnqueuingAccount ? alice : bob)
+      gate.failLaterWrites = true
+      gate.finishFirstWrite(succeeded: true)
+      let result = await enqueue.value
+      #expect((result == nil) == purgeEnqueuingAccount)
+      #expect(outbox.hasUnpersistedChanges)
+      let expected = purgeEnqueuingAccount ? [existing.id] : [try #require(result).id]
+      #expect(outbox.items.map(\.id) == expected)
+      gate.failLaterWrites = false
+      #expect(await outbox.flushPersistence())
+      #expect(gate.saved.map(\.id) == expected)
+    }
+  }
+
 @Suite("Post composer drafts button visibility")
 @MainActor
 struct PostComposerDraftsVisibilityTests {
