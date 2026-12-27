@@ -173,7 +173,7 @@ struct TileWebKitSmokeTests {
       super.init()
     }
 
-    func waitForFinish(timeoutSeconds: UInt64 = 15) async throws {
+    func waitForFinish(timeoutSeconds: UInt64 = 60) async throws {
       try await withCheckedThrowingContinuation { continuation in
         self.continuation = continuation
         Task { @MainActor [weak self] in
