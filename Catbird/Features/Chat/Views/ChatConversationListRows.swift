@@ -11,7 +11,7 @@
     let participants: [MLSParticipantViewModel]
     let unreadCount: Int
     let lastMessage: MLSLastMessagePreview?
-    let memberChange: MLSRecentMemberChange?
+    let memberChange: MemberChangeInfo?
   }
 
   extension ChatConversationListView {
