@@ -31,14 +31,18 @@ enum NotificationModeration {
         subjectForPost = nil
       }
 
+      // A spam signal may move an item to the drawer, but it cannot override a separate
+      // moderation decision that removes the post or author from all lists.
       if let post = subjectForPost, policy.listFilter(post: post) {
-        let postReason = group.notifications.first?.reason
-        if hasSpamLabel(in: post.labels, reason: postReason, policy: policy, now: now)
-          || hasSpamLabel(in: post.author.labels, reason: postReason, policy: policy, now: now)
-        {
-          foldedSpam.append(group)
-        }
-        continue
+        let reason = group.notifications.first?.reason
+        let hasSpam =
+          hasSpamLabel(in: post.labels, reason: reason, policy: policy, now: now)
+          || hasSpamLabel(in: post.author.labels, reason: reason, policy: policy, now: now)
+        guard hasSpam,
+          policy.decide(post: post).ui(.contentList).filters.allSatisfy({
+            NotificationSpamShield.spamLabelApplies($0.definition.identifier, toNotificationReason: reason)
+          })
+        else { continue }
       }
 
       var kept: [Notification] = []
@@ -47,7 +51,9 @@ enum NotificationModeration {
 
       for item in group.notifications {
         if spamSignal(for: item, subjectPost: subjectForPost, policy: policy, now: now) != nil {
-          folded.append(item)
+          if !isPolicyListFiltered(item, policy: policy, ignoringSpam: true) {
+            folded.append(item)
+          }
         } else if !isPolicyListFiltered(item, policy: policy) {
           kept.append(item)
         }
@@ -138,15 +144,29 @@ enum NotificationModeration {
     return isPolicyListFiltered(notification, policy: policy)
   }
 
-  private static func isPolicyListFiltered(_ notification: Notification, policy: ModerationPolicy) -> Bool {
+  private static func isPolicyListFiltered(
+    _ notification: Notification, policy: ModerationPolicy, ignoringSpam: Bool = false
+  ) -> Bool {
     let list = decision(for: notification, policy: policy).ui(.contentList)
     if list.filters.contains(where: { $0.definition.identifier == "!hide" }) { return true }
     if notification.author.viewer?.following != nil { return false }
+    if ignoringSpam {
+      return list.filters.contains {
+        !NotificationSpamShield.spamLabelApplies($0.definition.identifier, toNotificationReason: notification.reason)
+      }
+    }
     return list.filter
   }
 
-  /// Returns human-readable reason pill titles explaining why `group` was folded as spam
-  /// (e.g. `"Follow Spam"`, `"Automated Promo Funnel"`, `"Solicitation Funnel"`, `"Cloaked Reply"`).
+  static var automatedAccountReasonTitle: String {
+    String(
+      localized: "Automated Account",
+      comment: "Folded notification badge for an account filtered as an automated bot."
+    )
+  }
+
+  /// Returns human-readable reason pill titles explaining why `group` was folded
+  /// (e.g. `"Automated Account"`, `"Follow Spam"`, `"Automated Promo Funnel"`, `"Cloaked Reply"`).
   static func foldedReasonTitles(
     for group: GroupedNotification,
     policy: ModerationPolicy,
@@ -172,6 +192,14 @@ enum NotificationModeration {
     }
 
     for item in group.notifications {
+      if NotificationListVisibilityPolicy.isFilteredAutomatedAccount(
+        item,
+        preferences: preferences,
+        accountDID: accountDID,
+        now: now
+      ) {
+        appendReason(automatedAccountReasonTitle)
+      }
       if let matchedVal = NotificationListVisibilityPolicy.matchedSuspectedSpamLabel(
         item,
         preferences: preferences,

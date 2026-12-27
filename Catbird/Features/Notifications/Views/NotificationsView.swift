@@ -22,6 +22,7 @@ struct NotificationsView: View {
   /// Grouped notification whose full actor list sheet is open.
   @State private var inspectingActorsGroup: GroupedNotification?
   @State private var isFoldedSpamExpanded = false
+  @State private var activityFilterSaveError: String?
   @State private var capturedCatchUpUnreadCount = 0
   @State private var catchUpRefreshTick = 0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -99,9 +100,16 @@ struct NotificationsView: View {
     .onChange(of: appState.moderationPolicy) { _, policy in
       // The list the view model paginates is the policy-filtered one.
       viewModel.moderationPolicy = policy
+        capturedCatchUpUnreadCount = 0
+        catchUpRefreshTick &+= 1
     }
     .onChange(of: appState.notificationManager.unreadCount, initial: true) { _, newCount in
-      if newCount > capturedCatchUpUnreadCount {
+        if newCount == 0 {
+          if !appState.notificationManager.isUnreadCountResetByMarkSeen {
+            capturedCatchUpUnreadCount = 0
+            catchUpRefreshTick &+= 1
+          }
+        } else if newCount > capturedCatchUpUnreadCount {
         capturedCatchUpUnreadCount = newCount
       }
     }
@@ -153,7 +161,7 @@ struct NotificationsView: View {
     }
     .onChange(of: viewModel.error != nil) { _, hasError in
       // A failed refresh keeps the loaded list on screen and reports the problem as a toast.
-      guard hasError, !viewModel.groupedNotifications.isEmpty else { return }
+        guard hasError, viewModel.hasDisplayableNotifications else { return }
       appState.toastManager.show(ToastItem(
         message: String(
           localized: "Couldn’t refresh notifications",
@@ -273,35 +281,51 @@ struct NotificationsView: View {
             navigationPath.wrappedValue.append(NavigationDestination.profile(did))
           }
         }
+      .alert(
+        "Couldn’t Update Activity Filters",
+        isPresented: Binding(
+          get: { activityFilterSaveError != nil },
+          set: { isPresented in
+            if !isPresented { activityFilterSaveError = nil }
+          }
+        ),
+        actions: {
+          Button("OK", role: .cancel) {
+            activityFilterSaveError = nil
+          }
+        },
+        message: {
+          if let message = activityFilterSaveError {
+            Text(message)
+          }
+        }
+      )
   }
 
   @ToolbarContentBuilder
   private func notificationsToolbar(navigationPath: Binding<CatbirdNavigationPath>) -> some ToolbarContent {
     ToolbarItem(placement: notificationsLeadingPlacement) {
-      Menu {
-        Button("Notification Settings", systemImage: "gearshape") {
+      NotificationOptionsMenu(
+        appState: appState,
+        showsAskCatbird: CopilotAvailability.isAvailable
+          && !appState.userDID.isEmpty
+          && appState.ageAccess.allows(.generalContent),
+        onOpenSettings: {
           sceneContext.navigationManager.navigate(to: .settings(.notifications))
-        }
-        Button("Activity Alerts", systemImage: "bell.badge") {
+        },
+        onOpenActivityAlerts: {
           navigationPath.wrappedValue.append(NavigationDestination.activitySubscriptions)
+        },
+        onAskCatbird: {
+          let filterValue = selectedFilter == .mentions ? "mentions" : nil
+          sceneContext.presentCopilot(
+            context: .notifications(filter: filterValue)
+          )
+        },
+        onSaveError: { message in
+          activityFilterSaveError = message
         }
-        if CopilotAvailability.isAvailable,
-           !appState.userDID.isEmpty,
-           appState.ageAccess.allows(.generalContent) {
-          Divider()
-          Button("Ask Catbird", systemImage: "sparkles") {
-            let filterValue = selectedFilter == .mentions ? "mentions" : nil
-            sceneContext.presentCopilot(
-              context: .notifications(filter: filterValue)
-            )
-          }
-        }
-      } label: {
-        Image(systemName: "gearshape").imageScale(.medium).macOSHitTarget()
-      }
-      .platformToolbarMenu()
-      .accessibilityLabel("Notification Options")
-      .nuxNudge(id: .activitySubscriptions)
+      )
     }
 
     if viewModel.useClassicNotifications {
@@ -331,7 +355,7 @@ struct NotificationsView: View {
   @ViewBuilder
   private func notificationContent(navigationPath: Binding<CatbirdNavigationPath>) -> some View {
     if !appState.circlesEnabled {
-      if let error = viewModel.error, viewModel.groupedNotifications.isEmpty {
+      if let error = viewModel.error, !viewModel.hasDisplayableNotifications {
         ErrorStateView(
           error: error,
           title: String(
@@ -340,9 +364,9 @@ struct NotificationsView: View {
           ),
           retryAction: { Task { await retryLoadNotifications() } }
         )
-      } else if (viewModel.isLoading || viewModel.isRefreshing) && viewModel.groupedNotifications.isEmpty {
+      } else if (viewModel.isLoading || viewModel.isRefreshing) && !viewModel.hasDisplayableNotifications {
         loadingView
-      } else if viewModel.groupedNotifications.isEmpty && viewModel.foldedSpamNotifications.isEmpty {
+      } else if !viewModel.hasDisplayableNotifications {
         emptyView
       } else {
         notificationsList(navigationPath: navigationPath)
@@ -364,32 +388,21 @@ struct NotificationsView: View {
   }
 
   private var emptyView: some View {
-    let message: LocalizedStringResource =
-      switch selectedFilter {
-      case .all: "Likes, replies, follows, and mentions will show up here."
-      case .mentions: "Replies, mentions, and quotes will show up here."
-      case .followers: "People who follow you will show up here."
-      case .following: "Notifications from people you follow will show up here."
-      case .activity: "Turn on post alerts from a profile to see new posts here."
+    NotificationsEmptyStateView(
+      selectedFilter: selectedFilter,
+      preferences: appState.notificationManager.preferences,
+      hasMoreNotifications: viewModel.hasMoreNotifications,
+      isLoadingMore: viewModel.isLoadingMore,
+      onLoadMore: {
+        Task { await viewModel.loadMoreNotifications() }
+      },
+      onOpenSettings: {
+        sceneContext.navigationManager.navigate(to: .settings(.notifications))
+      },
+      onRefresh: {
+        Task { await viewModel.refreshNotifications() }
       }
-    return CatbirdEmptyState(
-      selectedFilter == .mentions ? "Nothing Mentioned Yet" : "All Quiet Here",
-      message: message,
-      mood: .neutral
-    ) {
-      VStack(spacing: Space.sm) {
-        if viewModel.hasMoreNotifications {
-          loadMoreFilteredNotificationsButton
-        }
-
-        Button("Refresh") {
-          Task {
-            await viewModel.refreshNotifications()
-          }
-        }
-        .buttonStyle(.catbird(.primary, size: .md))
-      }
-    }
+    )
   }
 
   private var eligibleCatchUpUnreadCount: Int? {
@@ -405,21 +418,6 @@ struct NotificationsView: View {
       return nil
     }
     return effectiveCount
-  }
-
-  private var loadMoreFilteredNotificationsButton: some View {
-    Button {
-      Task { await viewModel.loadMoreNotifications() }
-    } label: {
-      if viewModel.isLoadingMore {
-        ProgressView()
-      } else {
-        Text("Load More")
-      }
-    }
-    .buttonStyle(.catbird(.tonal, size: .md))
-    .disabled(viewModel.isLoadingMore)
-    .accessibilityIdentifier("notifications.loadMoreFiltered")
   }
 
   private func notificationSection(index: Int, groups: [IndexedGroupedNotification]) -> LocalizedStringResource? {
@@ -446,7 +444,7 @@ struct NotificationsView: View {
             .listSectionSeparator(.hidden, edges: .top)
         }
 
-        if let error = viewModel.error, viewModel.groupedNotifications.isEmpty, appState.circlesEnabled {
+        if let error = viewModel.error, !viewModel.hasDisplayableNotifications, appState.circlesEnabled {
           ErrorStateView(
             error: error,
             title: String(
@@ -459,7 +457,8 @@ struct NotificationsView: View {
           .listRowSeparator(.hidden)
           .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
         } else if (viewModel.isLoading || viewModel.isRefreshing)
-          && viewModel.groupedNotifications.isEmpty && appState.circlesEnabled {
+          && !viewModel.hasDisplayableNotifications && appState.circlesEnabled
+        {
           HStack {
             Spacer()
             ProgressView("Loading notifications")
@@ -468,7 +467,7 @@ struct NotificationsView: View {
           .padding(.vertical, Space.xl)
           .listRowSeparator(.hidden)
           .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-        } else if viewModel.groupedNotifications.isEmpty && viewModel.foldedSpamNotifications.isEmpty && appState.circlesEnabled {
+        } else if !viewModel.hasDisplayableNotifications && appState.circlesEnabled {
           emptyView
             .padding(.vertical, Space.xxl)
             .listRowSeparator(.hidden)
@@ -511,6 +510,10 @@ struct NotificationsView: View {
             .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
           }
 
+          if !viewModel.foldedSpamNotifications.isEmpty {
+            foldedSpamSection(navigationPath: navigationPath)
+          }
+
           ForEach(indexedGroups) { item in
             let index = item.index
             let group = item.group
@@ -524,7 +527,7 @@ struct NotificationsView: View {
                 .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
             }
             if selectedFilter == .followers, group.type == .follow || group.type == .followBack,
-              let follower = group.notifications.first, group.notifications.count == 1
+              let follower = group.notifications.first, group.displayCount == 1
             {
               FollowGroupFollowerRow(notification: follower, showsDivider: false, leadingIndent: Space.screenMargin) {
                 navigationPath.wrappedValue.append(NavigationDestination.profile(follower.author.did.didString()))
@@ -540,7 +543,7 @@ struct NotificationsView: View {
                 }, path: navigationPath,
                 isFollowExpanded: isFollowExpanded,
                 onToggleFollowExpanded: { toggleFollowGroup(group.id) },
-                onInspectActors: { inspectingActorsGroup = group }
+                onInspectActors: { inspectActors(for: group, navigationPath: navigationPath) }
               )
               .equatable()
               .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
@@ -558,30 +561,8 @@ struct NotificationsView: View {
             }
 
             if isFollowExpanded {
-              let followers = group.notifications
-              ForEach(followers, id: \.cid) { follower in
-                let isLast = follower.cid == followers.last?.cid
-                FollowGroupFollowerRow(
-                  notification: follower,
-                  showsDivider: !isLast,
-                  onTap: {
-                    navigationPath.wrappedValue.append(
-                      NavigationDestination.profile(follower.author.did.didString())
-                    )
-                  }
-                )
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden, edges: .top)
-                .listRowSeparator(isLast ? .visible : .hidden, edges: .bottom)
-                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                .alignmentGuide(.listRowSeparatorTrailing) { dimension in dimension.width }
-                .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
-              }
+              expandedFollowRows(for: group, navigationPath: navigationPath)
             }
-          }
-
-          if !viewModel.foldedSpamNotifications.isEmpty {
-            foldedSpamSection(navigationPath: navigationPath)
           }
 
           if viewModel.paginationError != nil {
@@ -677,7 +658,7 @@ struct NotificationsView: View {
         }, path: navigationPath,
         isFollowExpanded: isFollowExpanded,
         onToggleFollowExpanded: { toggleFollowGroup(group.id) },
-        onInspectActors: { inspectingActorsGroup = group }
+        onInspectActors: { inspectActors(for: group, navigationPath: navigationPath) }
       )
       .equatable()
     }
@@ -686,7 +667,7 @@ struct NotificationsView: View {
     .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
 
     if isFollowExpanded {
-      foldedSpamFollowerRows(for: group, navigationPath: navigationPath)
+      expandedFollowRows(for: group, navigationPath: navigationPath)
     }
   }
 
@@ -705,16 +686,17 @@ struct NotificationsView: View {
   }
 
   @ViewBuilder
-  private func foldedSpamFollowerRows(
+  private func expandedFollowRows(
     for group: GroupedNotification,
     navigationPath: Binding<CatbirdNavigationPath>
   ) -> some View {
     let followers = group.notifications
+    let showsViewAll = group.displayCount > followers.count && !appState.userDID.isEmpty
     ForEach(followers, id: \.cid) { follower in
-      let isLast = follower.cid == followers.last?.cid
+      let isLastRow = !showsViewAll && follower.cid == followers.last?.cid
       FollowGroupFollowerRow(
         notification: follower,
-        showsDivider: !isLast,
+        showsDivider: !isLastRow,
         onTap: {
           navigationPath.wrappedValue.append(
             NavigationDestination.profile(follower.author.did.didString())
@@ -723,10 +705,38 @@ struct NotificationsView: View {
       )
       .listRowInsets(EdgeInsets())
       .listRowSeparator(.hidden, edges: .top)
-      .listRowSeparator(isLast ? .visible : .hidden, edges: .bottom)
+      .listRowSeparator(isLastRow ? .visible : .hidden, edges: .bottom)
       .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
       .alignmentGuide(.listRowSeparatorTrailing) { dimension in dimension.width }
       .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+    }
+
+    if showsViewAll {
+      FollowGroupViewAllRow(totalCount: group.displayCount) {
+        navigationPath.wrappedValue.append(
+          ProfileNavigationDestination.followers(appState.userDID)
+        )
+      }
+      .listRowInsets(EdgeInsets())
+      .listRowSeparator(.hidden, edges: .top)
+      .listRowSeparator(.visible, edges: .bottom)
+      .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+      .alignmentGuide(.listRowSeparatorTrailing) { dimension in dimension.width }
+      .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+    }
+  }
+
+  private func inspectActors(
+    for group: GroupedNotification,
+    navigationPath: Binding<CatbirdNavigationPath>
+  ) {
+    switch NotificationActorInspection.route(for: group) {
+    case .postLikes(let uri):
+      navigationPath.wrappedValue.append(NavigationDestination.postLikes(uri))
+    case .postReposts(let uri):
+      navigationPath.wrappedValue.append(NavigationDestination.postReposts(uri))
+    case .sheet:
+      inspectingActorsGroup = group
     }
   }
 
@@ -757,7 +767,7 @@ struct NotificationsView: View {
   
   private func retryLoadNotifications() async {
     viewModel.clearError()
-    if viewModel.groupedNotifications.isEmpty {
+    if !viewModel.hasDisplayableNotifications {
       await viewModel.loadNotifications()
     } else {
       await viewModel.refreshNotifications()
@@ -784,6 +794,7 @@ struct NotificationCard: View, Equatable {
           lhs.group.pageNumber == rhs.group.pageNumber,
           lhs.group.hasUnreadNotifications == rhs.group.hasUnreadNotifications,
           lhs.group.notifications.count == rhs.group.notifications.count,
+      lhs.group.displayCount == rhs.group.displayCount,
           lhs.group.subjectPost?.cid == rhs.group.subjectPost?.cid,
           lhs.group.subjectPost?.viewer?.like == rhs.group.subjectPost?.viewer?.like,
           lhs.group.subjectPost?.viewer?.repost == rhs.group.subjectPost?.viewer?.repost,
@@ -815,7 +826,7 @@ struct NotificationCard: View, Equatable {
     VStack(alignment: .leading, spacing: 0) {
       Button {
         if group.type == .follow || group.type == .followBack {
-          if group.notifications.count > 1 {
+          if group.displayCount > 1 {
             onToggleFollowExpanded()
           } else {
             if let follower = group.notifications.first {
@@ -907,9 +918,10 @@ struct NotificationCard: View, Equatable {
 
       VStack(alignment: .leading, spacing: Space.xs) {
         HStack(alignment: .center, spacing: Space.xs) {
-          if (group.type == .follow || group.type == .followBack) && group.notifications.count > 1 {
+          if (group.type == .follow || group.type == .followBack) && group.displayCount > 1 {
             AvatarStack(
               notifications: group.notifications,
+              totalCount: group.displayCount,
               onInspectActors: onToggleFollowExpanded
             )
             Image(systemName: "chevron.down")
@@ -920,7 +932,8 @@ struct NotificationCard: View, Equatable {
           } else {
             AvatarStack(
               notifications: group.notifications,
-              onInspectActors: group.notifications.count > 3 ? onInspectActors : nil
+              totalCount: group.displayCount,
+              onInspectActors: group.displayCount > min(3, group.notifications.count) ? onInspectActors : nil
             )
           }
 
@@ -1534,7 +1547,7 @@ struct NotificationCard: View, Equatable {
   
   /// Resolves the original post URI for a like-via-repost or repost-via-repost notification
   /// when `subjectPost` wasn't hydrated, avoiding navigating to the repost record URI itself.
-  static func resolvedViaRepostPostURI(
+  nonisolated static func resolvedViaRepostPostURI(
     from notification: AppBskyNotificationListNotifications.Notification?
   ) -> ATProtocolURI? {
     guard let notification else { return nil }
@@ -1673,74 +1686,6 @@ struct NotificationCard: View, Equatable {
 }
 
 // MARK: - Supporting Views
-
-/// Sheet listing all actors in a grouped notification (e.g. starter pack joins, custom feed likes,
-/// likes/reposts) with profile navigation and inline follow actions.
-private struct NotificationActorsSheet: View {
-  let group: GroupedNotification
-  let onSelectProfile: (String) -> Void
-
-  @Environment(\.dismiss) private var dismiss
-  @Environment(\.catbirdTheme) private var theme
-
-  private var uniqueNotifications: [AppBskyNotificationListNotifications.Notification] {
-    var seen = Set<String>()
-    return group.notifications.filter { seen.insert($0.author.did.didString()).inserted }
-  }
-
-  private var sheetTitle: String {
-    switch group.type {
-    case .starterpackJoined:
-      return String(localized: "Starter Pack Signups", comment: "Sheet title listing people who joined via a starter pack")
-    case .feedgenLike:
-      return String(localized: "Liked Your Feed", comment: "Sheet title listing people who liked a custom feed")
-    case .like, .likeViaRepost:
-      return String(localized: "Liked By", comment: "Sheet title listing people who liked a post")
-    case .repost, .repostViaRepost:
-      return String(localized: "Reposted By", comment: "Sheet title listing people who reposted a post")
-    default:
-      return String(localized: "People", comment: "Fallback sheet title listing actors in a grouped notification")
-    }
-  }
-
-  var body: some View {
-    NavigationStack {
-      List {
-        ForEach(uniqueNotifications, id: \.cid) { notification in
-          FollowGroupFollowerRow(
-            notification: notification,
-            showsDivider: false,
-            leadingIndent: Space.lg,
-            onTap: {
-              onSelectProfile(notification.author.did.didString())
-            }
-          )
-          .listRowInsets(EdgeInsets())
-        }
-      }
-      .listStyle(.plain)
-      .background(theme.surface(.canvas))
-      .navigationTitle(sheetTitle)
-      .modifier(InlineTitleDisplayModifier())
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Done") { dismiss() }
-        }
-      }
-    }
-    .catbirdSheetChrome(detents: [.medium, .large])
-  }
-}
-
-private struct InlineTitleDisplayModifier: ViewModifier {
-  func body(content: Content) -> some View {
-    #if os(iOS)
-    content.toolbarTitleDisplayMode(.inline)
-    #else
-    content
-    #endif
-  }
-}
 
 #if DEBUG
 #Preview("NotificationsView") {
