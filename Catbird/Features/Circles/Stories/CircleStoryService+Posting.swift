@@ -46,9 +46,9 @@ extension CircleStoryService {
     guard circle.isEncrypted, circle.owner.didString() == accountDID else { throw CircleStoryError.notOwner }
 
     let normalizedAlt = alt?.trimmingCharacters(in: .whitespacesAndNewlines)
-    let prepared = try await prepare(
-      jpeg: jpeg, width: width, height: height, alt: normalizedAlt?.isEmpty == false ? normalizedAlt : nil,
-      circle: circle, token: token)
+    let picture = StoryPicture(
+      jpeg: jpeg, width: width, height: height, alt: normalizedAlt?.isEmpty == false ? normalizedAlt : nil)
+    let prepared = try await prepare(picture, circle: circle, token: token)
 
     let (media, story, outcome) = (prepared.media, prepared.story, prepared.outcome)
     let exclusions = CircleStoryExclusions(
@@ -112,6 +112,13 @@ extension CircleStoryService {
     return found
   }
 
+  private struct StoryPicture: Sendable {
+    let jpeg: Data
+    let width: Int
+    let height: Int
+    let alt: String?
+  }
+
   private struct PreparedStory {
     let media: CircleEncryptedMedia
     let story: ATProtocolURI
@@ -132,11 +139,10 @@ extension CircleStoryService {
 
   /// Encrypts and uploads the picture, then seals the story under a new key.
   private func prepare(
-    jpeg: Data, width: Int, height: Int, alt: String?, circle: CircleSummary, token: UInt64
+    _ picture: StoryPicture, circle: CircleSummary, token: UInt64
   ) async throws -> PreparedStory {
     do {
-      let inputs = try await fetchPreparationInputs(
-        jpeg: jpeg, width: width, height: height, alt: alt, circle: circle, token: token)
+      let inputs = try await fetchPreparationInputs(picture, circle: circle, token: token)
       try check(token)
       let rkey = await dependencies.newRecordKey()
       try check(token)
@@ -155,7 +161,7 @@ extension CircleStoryService {
   }
 
   private func fetchPreparationInputs(
-    jpeg: Data, width: Int, height: Int, alt: String?, circle: CircleSummary, token: UInt64
+    _ picture: StoryPicture, circle: CircleSummary, token: UInt64
   ) async throws -> PreparationInputs {
     guard let context = await dependencies.context() else { throw CircleError.encryptionUnavailable }
     try check(token)
@@ -179,7 +185,7 @@ extension CircleStoryService {
       group.addTask { [self] in
         try self.check(token)
         let encrypted = try await CircleMediaSealer.encryptAndUpload(
-          jpeg: jpeg, alt: alt, width: width, height: height, upload: upload)
+          jpeg: picture.jpeg, alt: picture.alt, width: picture.width, height: picture.height, upload: upload)
         try self.check(token)
         return .media(encrypted)
       }

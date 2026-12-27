@@ -132,7 +132,8 @@ enum TopicPreviewBatchHydration {
 
     let served = TrendTopicPreviewCandidates.servedLinks(requests, outcomes: outcomes)
     let servedLinks = Set(served.map(\.link))
-    let unavailableKeys = requests
+    let unavailableKeys =
+      requests
       .filter { !servedLinks.contains($0.link) }
       .map { dependencies.labelers + "|" + $0.link }
     if !unavailableKeys.isEmpty {
@@ -171,8 +172,8 @@ private struct PartitionedQuotedTrends {
   let quotedURIs: [ATProtocolURI]
 }
 
-private extension TopicPreviewBatchHydration {
-  static func deduplicatedChunks(from uris: [ATProtocolURI], chunkSize: Int) -> [[ATProtocolURI]] {
+extension TopicPreviewBatchHydration {
+  fileprivate static func deduplicatedChunks(from uris: [ATProtocolURI], chunkSize: Int) -> [[ATProtocolURI]] {
     var deduplicated: [ATProtocolURI] = []
     var seen = Set<String>()
     deduplicated.reserveCapacity(uris.count)
@@ -191,7 +192,7 @@ private extension TopicPreviewBatchHydration {
     return chunks
   }
 
-  static func indexPostsByURI(_ posts: [AppBskyFeedDefs.PostView]) -> [String: AppBskyFeedDefs.PostView] {
+  fileprivate static func indexPostsByURI(_ posts: [AppBskyFeedDefs.PostView]) -> [String: AppBskyFeedDefs.PostView] {
     var hydratedByURI: [String: AppBskyFeedDefs.PostView] = [:]
     hydratedByURI.reserveCapacity(posts.count)
     for post in posts {
@@ -201,7 +202,7 @@ private extension TopicPreviewBatchHydration {
   }
 
   @MainActor
-  static func fetchCheckedChunk(
+  fileprivate static func fetchCheckedChunk(
     _ chunk: [ATProtocolURI],
     scopeIsCurrent: @escaping @MainActor @Sendable () -> Bool,
     fetchChunk: @escaping @MainActor @Sendable ([ATProtocolURI]) async throws -> [AppBskyFeedDefs.PostView]
@@ -215,7 +216,7 @@ private extension TopicPreviewBatchHydration {
   }
 
   @MainActor
-  static func fetchChunksConcurrently(
+  fileprivate static func fetchChunksConcurrently(
     _ chunks: [[ATProtocolURI]],
     maxConcurrentChunks: Int,
     scopeIsCurrent: @escaping @MainActor @Sendable () -> Bool,
@@ -263,7 +264,7 @@ private extension TopicPreviewBatchHydration {
   }
 
   @MainActor
-  static func partitionAndCacheQuoteFreeTrends(
+  fileprivate static func partitionAndCacheQuoteFreeTrends(
     trends: [BatchTrendInput],
     postsByURI: [String: AppBskyFeedDefs.PostView],
     context: BatchContext
@@ -305,7 +306,7 @@ private extension TopicPreviewBatchHydration {
   }
 
   @MainActor
-  static func hydrateAndCacheQuotedTrends(
+  fileprivate static func hydrateAndCacheQuotedTrends(
     _ quoteBearingTrends: [PendingQuotedTrend],
     quotedURIs: [ATProtocolURI],
     context: BatchContext

@@ -51,21 +51,6 @@ private struct StoryToolLabel: View {
   }
 }
 
-private struct StoryLargeContentViewerModifier: ViewModifier {
-  let title: LocalizedStringKey
-  let systemImage: String
-
-  func body(content: Content) -> some View {
-    #if os(iOS)
-      content.accessibilityShowsLargeContentViewer {
-        Label(title, systemImage: systemImage)
-      }
-    #else
-      content
-    #endif
-  }
-}
-
 // MARK: - Tools
 
 private struct StoryToolsPanel: View {

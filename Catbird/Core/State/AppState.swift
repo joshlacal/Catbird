@@ -607,6 +607,11 @@ final class AppState {
   /// Toast manager for displaying temporary notifications
   @ObservationIgnored let toastManager = ToastManager()
 
+  /// Story reply drafts and sends. Here so they outlive the story viewer.
+  @MainActor @ObservationIgnored lazy var circleStoryReplies = CircleStoryReplyModel { [toastManager] message in
+    toastManager.show(ToastItem(message: message, icon: "exclamationmark.bubble"))
+  }
+
   /// List manager for handling list operations
   @ObservationIgnored var listManager: ListManager
 
