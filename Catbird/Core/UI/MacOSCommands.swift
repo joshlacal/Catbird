@@ -144,7 +144,7 @@
     let canNavigateBack: Bool
     let refreshActiveView: @MainActor () -> Void
     let newConversation: @MainActor () -> Void
-    let openDraftsAndOutbox: @MainActor () -> Void
+    let openDrafts: @MainActor () -> Void
     let openAccountSwitcher: @MainActor () -> Void
     let toggleAskCatbird: @MainActor () -> Void
     let canUseAskCatbird: Bool
@@ -241,7 +241,7 @@
         .disabled(!isAuthenticated || windowActions == nil)
 
         Button {
-          windowActions?.openDraftsAndOutbox()
+          windowActions?.openDrafts()
         } label: {
           Text("Drafts and Outbox…", comment: "macOS File menu item to open saved drafts and queued outbox posts.")
         }
