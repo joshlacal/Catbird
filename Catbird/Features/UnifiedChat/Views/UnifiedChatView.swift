@@ -121,20 +121,20 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
       onRestoreFromBackup: onRestoreFromBackup
     )
     #else
-    ChatListView(
-      dataSource: dataSource,
-      navigationPath: $navigationPath,
-      onRequestEmojiPicker: { messageID in
-        emojiPickerMessageID = messageID
-        showingEmojiPicker = true
-      },
+      ChatListView(
+        dataSource: dataSource,
+        navigationPath: $navigationPath,
+        onRequestEmojiPicker: { messageID in
+          emojiPickerMessageID = messageID
+          showingEmojiPicker = true
+        },
         onReply: onReply,
         onEditMessage: onEditMessage,
         onReportMessage: onReportMessage,
         onDeleteMessage: onDeleteMessage,
         onRestoreFromBackup: onRestoreFromBackup,
         showsActionStatusBanner: false
-    )
+      )
     #endif
   }
 

@@ -1,4 +1,22 @@
+import Observation
 import SwiftUI
+
+@MainActor
+@Observable
+final class ChatActionStatusUIState {
+  var status: ChatActionStatus?
+}
+
+struct ChatActionStatusBannerHostView: View {
+  let state: ChatActionStatusUIState
+  let onDismiss: () -> Void
+
+  var body: some View {
+    if let status = state.status {
+      ChatActionStatusBanner(status: status, onDismiss: onDismiss)
+    }
+  }
+}
 
 /// Shared transient glass status pill for message actions (reactions, edits, unsends, deletes).
 struct ChatActionStatusBanner: View {

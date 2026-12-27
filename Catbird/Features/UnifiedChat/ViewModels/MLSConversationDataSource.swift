@@ -1013,6 +1013,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     if !hasReceivedInitialMessages && messages.isEmpty {
       transcriptLoadState = .loading
     }
+    let currentObservation = observationID
     let coordinator: MLSClientCoordinator?
     if let existing = activeCoordinator {
       coordinator = existing
@@ -1021,10 +1022,13 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     } else {
       coordinator = nil
     }
+    guard observationID == currentObservation else { return }
     if Task.isCancelled {
-      if !hasReceivedInitialMessages && messages.isEmpty && transcriptLoadState == .loading {
-        transcriptLoadState = .interrupted
-      }
+      finishEarlyLoadExit(
+        observationID: currentObservation,
+        isCancelled: true,
+        isHandleClosed: false
+      )
       return
     }
     guard let coordinator else {
@@ -1036,7 +1040,6 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       return
     }
 
-    let currentObservation = observationID
     startObservingCoordinatorIfNeeded(coordinator, observationID: currentObservation)
 
     // Paint cached local SQLite messages immediately before blocking on remote network sync.
@@ -1055,9 +1058,11 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
 
     guard self.observationID == currentObservation, !Task.isCancelled, !coordinator.isHandleClosed else {
-      if Task.isCancelled, !hasReceivedInitialMessages && messages.isEmpty && transcriptLoadState == .loading {
-        transcriptLoadState = .interrupted
-      }
+      finishEarlyLoadExit(
+        observationID: currentObservation,
+        isCancelled: Task.isCancelled,
+        isHandleClosed: coordinator.isHandleClosed
+      )
       return
     }
 
@@ -1079,6 +1084,11 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
 
     guard self.observationID == currentObservation, !Task.isCancelled, !coordinator.isHandleClosed else {
+      finishEarlyLoadExit(
+        observationID: currentObservation,
+        isCancelled: Task.isCancelled,
+        isHandleClosed: coordinator.isHandleClosed
+      )
       return
     }
 
@@ -1356,12 +1366,27 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     needsConsentCheck: Bool = true,
     allowRemoteReadAck: Bool = true
   ) async {
-    guard self.observationID == observationID, !coordinator.isHandleClosed else { return }
+    guard self.observationID == observationID, !coordinator.isHandleClosed else {
+      finishEarlyLoadExit(
+        observationID: observationID,
+        isCancelled: Task.isCancelled,
+        isHandleClosed: coordinator.isHandleClosed
+      )
+      return
+    }
     let request = UUID()
     refreshRequest = request
     if needsConsentCheck || !hasResolvedConsent {
       await resolveConsentAndRecovery(using: coordinator, request: request)
       guard self.observationID == observationID, refreshRequest == request else { return }
+      if coordinator.isHandleClosed {
+        finishEarlyLoadExit(
+          observationID: observationID,
+          isCancelled: Task.isCancelled,
+          isHandleClosed: true
+        )
+        return
+      }
     } else if hasResolvedConsent, !isPendingRequest {
       // Cheap local SQLite roster check so a live removal commit arriving via `.messagesUpdated`
       // immediately disables the composer and displays the removal banner.
@@ -1499,7 +1524,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       }
     } catch {
       guard self.observationID == observationID, refreshRequest == request else { return }
-      if error is CancellationError || Task.isCancelled {
+      if error is CancellationError || Task.isCancelled || coordinator.isHandleClosed {
         if !hasReceivedInitialMessages && messages.isEmpty {
           transcriptLoadState = .interrupted
         }
@@ -3015,4 +3040,27 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
     rebuildVisibleMessages()
   }
+}
+
+extension MLSConversationDataSource {
+  func finishEarlyLoadExit(
+    observationID: UUID,
+    isCancelled: Bool,
+    isHandleClosed: Bool
+  ) {
+    guard self.observationID == observationID, isCancelled || isHandleClosed else { return }
+    if !hasReceivedInitialMessages && messages.isEmpty && transcriptLoadState == .loading {
+      transcriptLoadState = .interrupted
+    }
+  }
+
+  #if DEBUG
+    func setTranscriptLoadStateForTesting(_ state: ChatTranscriptLoadState) {
+      transcriptLoadState = state
+    }
+
+    func currentObservationIDForTesting() -> UUID {
+      observationID
+    }
+  #endif
 }

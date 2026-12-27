@@ -130,6 +130,42 @@ struct MLSChatLoadFailureChannelsTests {
     #expect(dataSource.transcriptLoadState == .loaded)
     #expect(controller.transcriptOverlayState(for: dataSource, syncIncomplete: false) == .empty)
   }
+
+  @Test func closedHandleDuringInitialLoadTransitionsToInterruptedWithoutClobberingStaleOrLoaded() async {
+    let sequence = LoadSequence([.success([])])
+    let dataSource = makeDataSource(sequence: sequence)
+    let controller = MLSConversationDetailController(conversationId: "convo-1")
+    let activeObservation = dataSource.currentObservationIDForTesting()
+
+    dataSource.setTranscriptLoadStateForTesting(.loading)
+
+    // Stale observation ID must not clobber the active loading state.
+    dataSource.finishEarlyLoadExit(
+      observationID: UUID(),
+      isCancelled: false,
+      isHandleClosed: true
+    )
+    #expect(dataSource.transcriptLoadState == .loading)
+
+    // Active observation closing its handle during initial load must exit .loading -> .interrupted.
+    dataSource.finishEarlyLoadExit(
+      observationID: activeObservation,
+      isCancelled: false,
+      isHandleClosed: true
+    )
+    #expect(dataSource.transcriptLoadState == .interrupted)
+    #expect(controller.transcriptOverlayState(for: dataSource, syncIncomplete: false) == .interrupted)
+
+    // Recovery load succeeds and a later handle close does not regress .loaded back to .interrupted.
+    await dataSource.loadMessages()
+    #expect(dataSource.transcriptLoadState == .loaded)
+    dataSource.finishEarlyLoadExit(
+      observationID: dataSource.currentObservationIDForTesting(),
+      isCancelled: false,
+      isHandleClosed: true
+    )
+    #expect(dataSource.transcriptLoadState == .loaded)
+  }
 }
 
 @MainActor
