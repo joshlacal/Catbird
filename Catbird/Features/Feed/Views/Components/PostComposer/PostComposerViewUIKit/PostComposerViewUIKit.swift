@@ -291,7 +291,7 @@ struct PostComposerViewUIKit: View {
   }
   
   private var shouldShowDraftsButton: Bool {
-    revision == nil && (!appState.composerDraftManager.savedDrafts.isEmpty || editingSession.hasMinimizedDraft)
+    resolvedShouldShowDraftsButton
   }
 
   private var isEditingSavedDraft: Bool {
@@ -399,7 +399,7 @@ struct PostComposerViewUIKit: View {
               }
               .accessibilityIdentifier("composer-drafts")
               .disabled(hasPendingMediaIntent)
-              .help("Open saved drafts")
+              .help("Open saved drafts and queued posts")
               .nuxNudge(id: .draftsAnnouncement)
             }
           }
@@ -446,7 +446,7 @@ struct PostComposerViewUIKit: View {
               .accessibilityLabel("Open Drafts")
               .accessibilityIdentifier("composer-drafts")
               .disabled(hasPendingMediaIntent)
-              .help("Open saved drafts")
+              .help("Open saved drafts and queued posts")
             }
           }
           ToolbarItem(placement: .primaryAction) {

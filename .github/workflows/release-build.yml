@@ -4,9 +4,13 @@ name: Release Build
 # compilation, product validation, and dwarf-with-dsym generation preserved
 # from Catbird.xcodeproj/project.pbxproj.
 
-# Runs on main pushes and on-demand dispatch rather than every small PR to avoid
-# queuing duplicate whole-module Release archives on xcode-27 runners.
+# Runs the full iOS + macOS Release matrix on main pushes and workflow_dispatch.
+# On pull requests, runs only the iOS Release build when build-configuration
+# paths change or when the PR has the `verify-release` label, keeping routine
+# Swift PRs at zero extra xcode-27 jobs.
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
     paths:
@@ -16,6 +20,7 @@ on:
       - "NotificationServiceExtension/**"
       - "SharedDraftImporter/**"
       - "Catbird.xcodeproj/**"
+      - "scripts/xcode/**"
       - "Packages/**"
       - "Package.resolved"
       - "Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
@@ -26,37 +31,96 @@ on:
       - ".github/ci/ios-dependencies.json"
       - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
+      - "scripts/ci/select_release_build_targets.py"
   workflow_dispatch:
 
 concurrency:
-  group: release-build-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Give unrelated PR `labeled` events their own concurrency group and avoid
+  # cancelling in-progress Release builds on label events or `main` pushes so
+  # adding a non-release label never cancels a running Release check.
+  group: >-
+    release-build-${{ github.event.pull_request.number || github.ref }}${{
+      (github.event_name == 'pull_request' &&
+       github.event.action == 'labeled' &&
+       github.event.label.name != 'verify-release') &&
+      '-label-noop' || ''
+    }}
+  cancel-in-progress: >-
+    ${{
+      github.ref != 'refs/heads/main' &&
+      !(github.event_name == 'pull_request' &&
+        github.event.action == 'labeled')
+    }}
 
 permissions:
   contents: read
 
 jobs:
+  select-targets:
+    name: Select Release Build Targets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      should_run: ${{ steps.plan.outputs.should_run }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      reason: ${{ steps.plan.outputs.reason }}
+    steps:
+      - name: Checkout target selector script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci/select_release_build_targets.py
+          persist-credentials: false
+
+      - name: List changed pull request files
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.payload.pull_request.number,
+              per_page: 100,
+            });
+            const names = files.map(f => f.filename);
+            fs.writeFileSync(`${process.env.RUNNER_TEMP}/pr-changed-files.txt`, names.join('\n') + '\n');
+
+      - name: Compute Release build matrix
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          ADDED_LABEL: ${{ github.event.label.name }}
+          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          args=(
+            --event-name "$EVENT_NAME"
+            --event-action "$EVENT_ACTION"
+            --added-label "$ADDED_LABEL"
+            --pr-labels-json "${PR_LABELS_JSON:-[]}"
+            --github-output "$GITHUB_OUTPUT"
+          )
+          if [[ -f "$RUNNER_TEMP/pr-changed-files.txt" ]]; then
+            args+=(--changed-files-file "$RUNNER_TEMP/pr-changed-files.txt")
+          fi
+          python3 scripts/ci/select_release_build_targets.py "${args[@]}"
+
   release-build:
     name: Release Build (${{ matrix.label }})
+    needs: select-targets
+    if: needs.select-targets.outputs.should_run == 'true'
     runs-on: xcode-27
     # Hosted Macs need more than three hours for the universal macOS build.
     timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: ios
-            setup_platform: ios-device
-            label: iOS
-            destination: "generic/platform=iOS"
-            products_dir: Release-iphoneos
-            binary_rel: Catbird.app/Catbird
-          - platform: macos
-            setup_platform: macos
-            label: macOS
-            destination: "generic/platform=macOS"
-            products_dir: Release
-            binary_rel: Catbird.app/Contents/MacOS/Catbird
+        include: ${{ fromJSON(needs.select-targets.outputs.matrix) }}
     defaults:
       run:
         shell: bash
