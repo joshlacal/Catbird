@@ -83,6 +83,58 @@
       #expect(reloaded.items == [original, next])
     }
 
+    @Test("Closing the scene during an outbox edit preserves exactly one copy", arguments: [false, true], [false, true])
+    func closingSceneDuringEdit(removalSucceeds: Bool, startNewDraft: Bool) async throws {
+      let sandbox = try DraftPhotoSandbox()
+      defer { sandbox.remove() }
+      let photo = try sandbox.managedFile()
+      let account = "did:plc:alice"
+      let item = ComposerOutboxItem(
+        accountDID: account, draft: DraftPhotoSandbox.draft(naming: photo), recordKeys: ["photo"]
+      )
+      try JSONEncoder().encode([item]).write(to: sandbox.outboxQueue)
+      let gate = WriteGate()
+      let outbox = ComposerOutbox(queueURL: sandbox.outboxQueue, saveItems: gate.save, feedbackHandler: {})
+      await outbox.ensureLoaded()
+      let manager = ComposerDraftManager(
+        accountDID: account, modelContext: sandbox.container.mainContext, defaults: sandbox.recoveryDefaults
+      )
+      let sceneID = UUID()
+      let key = SceneComposerEditingSession.persistenceKey(sceneID: sceneID, accountDID: account)
+      func openScene() -> SceneComposerEditingSession {
+        SceneComposerEditingSession(
+          manager: manager, accountDID: account, sceneID: sceneID, defaults: sandbox.recoveryDefaults
+        )
+      }
+      let session = openScene()
+      let edit = Task { @MainActor in try await outbox.moveToEditor(item, session: session) }
+      await gate.waitForFirstWrite()
+      session.invalidate()
+      #expect(manager.savedDrafts.isEmpty)
+      #expect(sandbox.recoveryDefaults.data(forKey: key) != nil)
+      let reopened = openScene()
+      #expect(reopened.snapshot() == nil)
+      var replacement: Data?
+      if startNewDraft {
+        let newClaim = try? reopened.beginNew(draft: sampleDraft(text: "A different draft"))
+        replacement = sandbox.recoveryDefaults.data(forKey: key)
+        #expect(newClaim != nil && replacement != nil)
+      }
+      gate.finishFirstWrite(succeeded: removalSucceeds)
+      _ = try await edit.value
+
+      #expect(session.snapshot() == nil)
+      #expect(sandbox.recoveryDefaults.data(forKey: key) == replacement)
+      #expect(outbox.items == (removalSucceeds ? [] : [item]))
+      #expect(manager.savedDrafts.count == (removalSucceeds ? 1 : 0))
+      if removalSucceeds {
+        let saved = try #require(manager.savedDrafts.first)
+        let restored = try #require(manager.savedDraftContent(id: saved.id))
+        #expect(restored.referencedFileURLStrings.contains(photo.absoluteString))
+      }
+      #expect(DraftPhotoSandbox.exists(photo))
+    }
+
     @Test("Retrying after an account switch uses the new account's sender and leaves paused posts alone")
     func concurrentDrainsKeepRetriesAccountScoped() async throws {
       let (dir, queueURL) = try makeTempQueueURL()
