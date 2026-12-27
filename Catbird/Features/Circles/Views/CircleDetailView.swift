@@ -223,8 +223,9 @@ struct CircleDetailView: View {
       }
     }
     .refreshable {
-      await loadCircleFeed(model: model)
-      await storyRow?.load()
+      async let feedLoad: Void = loadCircleFeed(model: model)
+      async let storyLoad: Void? = storyRow?.load()
+      _ = await (feedLoad, storyLoad)
     }
   }
 

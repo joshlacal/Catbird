@@ -116,34 +116,72 @@ extension CircleStoryService {
     let outcome: CircleStorySealOutcome
   }
 
+  private enum PreparationPart: Sendable {
+    case serverTime(Date)
+    case media(CircleEncryptedMedia)
+    case audience(CircleStoryAudience)
+  }
+
   /// Encrypts and uploads the picture, then seals the story under a new key.
   private func prepare(
     jpeg: Data, width: Int, height: Int, circle: CircleSummary, token: UInt64
   ) async throws -> PreparedStory {
     let transport = dependencies.transport
-    let upload: @Sendable (Data, String) async throws -> Blob = { ciphertext, _ in
+    let upload: @Sendable (Data, String) async throws -> Blob = { [self] ciphertext, _ in
+      try self.check(token)
       guard ciphertext.count <= CircleStoryRecord.maxPictureBytes else { throw CircleStoryError.pictureTooLarge }
-      return try await transport.uploadStoryPicture(ciphertext)
+      let blob = try await transport.uploadStoryPicture(ciphertext)
+      try self.check(token)
+      return blob
     }
     do {
-      // The server's time, never the device's.
-      let time = try await transport.listStories(space: circle.uri, cursor: nil).serverTime
-      try check(token)
-      dependencies.clock.sync(serverTime: time)
       guard let context = await dependencies.context() else { throw CircleError.encryptionUnavailable }
       try check(token)
-      let media = try await CircleMediaSealer.encryptAndUpload(
-        jpeg: jpeg, alt: nil, width: width, height: height, upload: upload)
+      let (serverTime, media, audience) = try await withThrowingTaskGroup(of: PreparationPart.self) { group in
+        group.addTask { [self] in
+          try self.check(token)
+          // The server's time, never the device's.
+          let time = try await transport.listStories(space: circle.uri, cursor: nil).serverTime
+          try self.check(token)
+          return .serverTime(time)
+        }
+        group.addTask { [self] in
+          try self.check(token)
+          let encrypted = try await CircleMediaSealer.encryptAndUpload(
+            jpeg: jpeg, alt: nil, width: width, height: height, upload: upload)
+          try self.check(token)
+          return .media(encrypted)
+        }
+        group.addTask { [self] in
+          try self.check(token)
+          let resolved = try await context.audience(circle)
+          try self.check(token)
+          return .audience(resolved)
+        }
+        var serverTime: Date?
+        var media: CircleEncryptedMedia?
+        var audience: CircleStoryAudience?
+        for try await part in group {
+          switch part {
+          case .serverTime(let value): serverTime = value
+          case .media(let value): media = value
+          case .audience(let value): audience = value
+          }
+        }
+        guard let serverTime, let media, let audience else { throw CircleStoryError.postFailed }
+        return (serverTime, media, audience)
+      }
       try check(token)
-      let audience = try await context.audience(circle)
-      try check(token)
+      dependencies.clock.sync(serverTime: serverTime)
       let rkey = await dependencies.newRecordKey()
+      try check(token)
       let story = try CircleStoryRecord.storyURI(authorDID: accountDID, rkey: rkey)
       let outcome = try await context.crypto.sealStory(
         try draft(circle: circle, story: story, media: media, audience: audience))
       try check(token)
       return PreparedStory(media: media, story: story, outcome: outcome)
     } catch let error as CircleStoryError {
+      try check(token)
       throw error
     } catch {
       try check(token)

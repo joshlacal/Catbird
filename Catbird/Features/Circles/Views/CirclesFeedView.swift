@@ -167,8 +167,9 @@ struct CirclesFeedView: View {
       }
       guard newModel.accountDID == appState.userDID && !newModel.isInvalidated else { return }
       if newModel.accessState == .active {
-        await loadCircles()
-        await storyRow?.load()
+        async let listLoad: Void = loadCircles()
+        async let storyLoad: Void? = storyRow?.load()
+        _ = await (listLoad, storyLoad)
       }
       // Keep browser consent on the Authorize action. Merely restoring a
       // previously selected tab must not start another authorization.
@@ -615,8 +616,9 @@ struct CirclesFeedView: View {
     switch outcome {
     case .recovered:
       errorMessage = nil
-      await loadCircles()
-      await storyRow?.load()
+      async let listLoad: Void = loadCircles()
+      async let storyLoad: Void? = storyRow?.load()
+      _ = await (listLoad, storyLoad)
     case .failed(let message):
       errorMessage = message
     case .cancelled, .stale:

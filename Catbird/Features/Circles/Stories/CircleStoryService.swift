@@ -39,6 +39,9 @@ actor CircleStoryService {
     var clock = CircleStoryClock()
     var newRecordKey: @Sendable () async -> String = { await TIDGenerator.shared.nextTID().description }
     var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    var endedRecordCleanupCooldown: TimeInterval = 300
+    /// Synchronous mode for tests that assert housekeeping finished during `refresh()`.
+    var awaitHousekeeping = false
   }
 
   private final class Generation: Sendable {
@@ -75,6 +78,11 @@ actor CircleStoryService {
   var retryTask: Task<Void, Never>?
   /// The pass now running over each unfinished story.
   var passes: [String: Task<Void, Never>] = [:]
+  private var housekeepingTask: Task<Void, Never>?
+  private var housekeepingToken: UInt64?
+  private var housekeepingNeedsPendingPass = false
+  var endedCleanupTask: (generation: UInt64, task: Task<Void, Never>)?
+  var lastEndedCleanup: (generation: UInt64, date: Date)?
 
   init(
     accountDID: String, dependencies: Dependencies, store: CircleStoryLocalStore? = nil,
@@ -166,10 +174,68 @@ actor CircleStoryService {
     if let now = serverNow() { store.prune(now: now) }
     postChange()
     guard housekeeping else { return snapshot() }
+    if dependencies.awaitHousekeeping {
+      await runHousekeeping(token: token)
+      try check(token)
+      return snapshot()
+    }
+    let current = snapshot()
+    scheduleHousekeeping(token: token)
+    return current
+  }
+
+  /// Runs pending retries and ended-record cleanup for the current account generation.
+  func runHousekeeping() async {
+    await runHousekeeping(token: currentGeneration)
+  }
+
+  func runHousekeeping(token: UInt64) async {
+    guard currentGeneration == token else { return }
     await finishPending(token: token)
+    guard currentGeneration == token else { return }
     await deleteEndedRecords(token: token)
-    try check(token)
-    return snapshot()
+  }
+
+  /// Waits for any background housekeeping scheduled by `refresh()`.
+  func waitForHousekeeping() async {
+    if let task = housekeepingTask {
+      await task.value
+    }
+    if let ended = endedCleanupTask?.task {
+      await ended.value
+    }
+  }
+
+  private func scheduleHousekeeping(token: UInt64) {
+    guard currentGeneration == token else { return }
+    if let running = housekeepingTask {
+      if housekeepingToken == token {
+        if !store.pending.isEmpty { housekeepingNeedsPendingPass = true }
+        return
+      }
+      running.cancel()
+    }
+    housekeepingToken = token
+    housekeepingNeedsPendingPass = false
+    housekeepingTask = Task(priority: .utility) { [weak self] in
+      guard let self else { return }
+      await self.performScheduledHousekeeping(token: token)
+    }
+  }
+
+  private func performScheduledHousekeeping(token: UInt64) async {
+    defer {
+      if housekeepingToken == token {
+        housekeepingTask = nil
+        housekeepingToken = nil
+        housekeepingNeedsPendingPass = false
+      }
+    }
+    await runHousekeeping(token: token)
+    while housekeepingToken == token, housekeepingNeedsPendingPass, currentGeneration == token {
+      housekeepingNeedsPendingPass = false
+      await finishPending(token: token)
+    }
   }
 
   /// The service learns of a new record a little after it was written. Lists
