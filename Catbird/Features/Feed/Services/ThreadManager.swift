@@ -355,22 +355,23 @@ final class ThreadManager {
 
     isLoadingMoreParents = true
     defer { isLoadingMoreParents = false }
+    let requestGeneration = circleGeneration
 
     logger.debug("Loading more parents for thread: \(uri.uriString())")
 
-    guard let currentData = threadData else {
+    guard let initialData = threadData else {
       logger.warning("No thread data to load more parents for")
       return false
     }
 
     // Do not request additional parents when the loaded parent chain is already cyclic or self-referential.
-    if ThreadRowBuilder.hasCyclicParentChain(in: currentData.thread.map(ThreadRowBuilder.Item.init)) {
+    if ThreadRowBuilder.hasCyclicParentChain(in: initialData.thread.map(ThreadRowBuilder.Item.init)) {
       logger.warning("Detected cyclic parent chain; skipping loadMoreParents")
       return false
     }
 
     // Find the topmost parent in current data
-    let parentItems = currentData.thread.filter { $0.depth < 0 }.sorted { $0.depth < $1.depth }
+    let parentItems = initialData.thread.filter { $0.depth < 0 }.sorted { $0.depth < $1.depth }
     
     guard let topmostParent = parentItems.first else {
       logger.debug("No parent posts found in current thread")
@@ -401,42 +402,21 @@ final class ThreadManager {
       let (responseCode, output) = try await client.app.bsky.unspecced.getPostThreadV2(input: params)
 
       if responseCode == 200, let output = output {
-        let hydratedParents = await hydrateThreadSpamLabels(output.thread, client: client)
-        let newParentCount = hydratedParents.filter { $0.depth < 0 }.count
-        logger.debug("Loaded \(newParentCount) parent posts")
+        let parentCandidates = output.thread.filter { $0.depth < 0 }
+        let hydratedParents = await hydrateThreadSpamLabels(parentCandidates, client: client)
+        logger.debug("Loaded \(hydratedParents.count) parent posts")
 
-        // Merge the new parent posts with existing thread data
-        var mergedThread = currentData.thread
-        var seenURIs = Set(mergedThread.map { $0.uri.uriString() })
-        var addedCount = 0
-
-        // The new parents' depths are relative to the topmost parent we used as
-        // the anchor, so rebase them onto the current thread's depth scale.
-        let depthOffset = topmostParent.depth
-        for newItem in hydratedParents.filter({ $0.depth < 0 }) {
-          if seenURIs.insert(newItem.uri.uriString()).inserted {
-            mergedThread.append(
-              AppBskyUnspeccedGetPostThreadV2.ThreadItem(
-                uri: newItem.uri,
-                depth: newItem.depth + depthOffset,
-                value: newItem.value
-              )
-            )
-            addedCount += 1
-          }
+        guard !Task.isCancelled, self.circleGeneration == requestGeneration, let latestData = self.threadData else {
+          return false
         }
-        
-        // Sort by depth to maintain order
-        mergedThread.sort { $0.depth < $1.depth }
-        
-        // Update thread data
-        self.threadData = AppBskyUnspeccedGetPostThreadV2.Output(
-          thread: mergedThread,
-          threadgate: currentData.threadgate,
-          hasOtherReplies: currentData.hasOtherReplies
+        let merged = Self.mergeLoadedParents(
+          hydratedParents,
+          into: latestData,
+          topmostParentURI: topmostParent.uri,
+          fallbackDepthOffset: topmostParent.depth
         )
-
-        return addedCount > 0
+        self.threadData = merged.output
+        return merged.addedCount > 0
       } else {
         logger.error("Failed to load more parents, response code: \(responseCode)")
         return false
@@ -445,6 +425,42 @@ final class ThreadManager {
       logger.error("Error loading more parents: \(error.localizedDescription)")
       return false
     }
+  }
+
+  /// Merges newly loaded parent items into the latest `threadData`, preserving any updates
+  /// (such as hydrated labels) that landed on existing items while the parent fetch was in flight.
+  static func mergeLoadedParents(
+    _ hydratedParents: [AppBskyUnspeccedGetPostThreadV2.ThreadItem],
+    into latestData: AppBskyUnspeccedGetPostThreadV2.Output,
+    topmostParentURI: ATProtocolURI,
+    fallbackDepthOffset: Int
+  ) -> (output: AppBskyUnspeccedGetPostThreadV2.Output, addedCount: Int) {
+    var mergedThread = latestData.thread
+    var seenURIs = Set(mergedThread.map { $0.uri.uriString() })
+    var addedCount = 0
+
+    // The new parents' depths are relative to the topmost parent we used as
+    // the anchor, so rebase them onto the current thread's depth scale.
+    let depthOffset =
+      latestData.thread.first(where: { $0.uri == topmostParentURI })?.depth ?? fallbackDepthOffset
+    for newItem in hydratedParents where seenURIs.insert(newItem.uri.uriString()).inserted {
+      mergedThread.append(
+        AppBskyUnspeccedGetPostThreadV2.ThreadItem(
+          uri: newItem.uri,
+          depth: newItem.depth + depthOffset,
+          value: newItem.value
+        )
+      )
+      addedCount += 1
+    }
+
+    mergedThread.sort { $0.depth < $1.depth }
+    let output = AppBskyUnspeccedGetPostThreadV2.Output(
+      thread: mergedThread,
+      threadgate: latestData.threadgate,
+      hasOtherReplies: latestData.hasOtherReplies
+    )
+    return (output: output, addedCount: addedCount)
   }
 
   /// Batch-hydrates Catbird anti-spam labels onto reply and parent post authors in a V2 thread.
