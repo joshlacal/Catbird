@@ -48,8 +48,25 @@ private struct CircleStoryStage: View {
   /// Falls back to false even when the system cancels the gesture.
   @GestureState private var isTouching = false
   @State private var drag: CGFloat = 0
-  @State private var isAsking = false
+  @State private var isHeaderAsking = false
+  @State private var isReplyHoldingPlayback = false
+  @State private var wasReplyFocusedOnTouchStart = false
+  @State private var presentedAltText: AltTextSheetItem?
   @FocusState private var isFocused: Bool
+  @FocusState private var isReplyFocused: Bool
+
+  private struct AltTextSheetItem: Identifiable {
+    let id = UUID()
+    let text: String
+  }
+
+  private var isAsking: Bool {
+    isHeaderAsking || presentedAltText != nil || isReplyFocused || isReplyHoldingPlayback
+  }
+
+  private var isShowingPicture: Bool {
+    if case .showing = model.phase { true } else { false }
+  }
 
   private static let holdThreshold: Duration = .milliseconds(300)
   private static let dismissDistance: CGFloat = 100
@@ -77,15 +94,26 @@ private struct CircleStoryStage: View {
       // The picture sits between the controls, never under them, so the text
       // stays readable over any picture.
       VStack(spacing: Space.sm) {
-        CircleStoryHeader(model: model, isAsking: $isAsking)
+        CircleStoryHeader(model: model, isAsking: $isHeaderAsking)
         if let failure = model.deleteFailure {
           CatbirdNotice(tone: .warning, message: Text(failure))
             .padding(.horizontal, Space.screenMargin)
         }
-        CircleStoryContent(model: model)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        CircleStoryContent(model: model) { altText in
+          presentedAltText = AltTextSheetItem(text: altText)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         if usesButtons {
           CircleStoryStepButtons(model: model)
+        }
+        if !model.isOwn, let story = model.current {
+          CircleStoryReplyBar(
+            story: story,
+            serverNow: model.serverNow,
+            isFocused: $isReplyFocused,
+            isHoldingPlayback: $isReplyHoldingPlayback
+          )
+          .id(story.id)
         }
       }
       .padding(.vertical, Space.sm)
@@ -99,9 +127,26 @@ private struct CircleStoryStage: View {
     .focusable()
     .focusEffectDisabled()
     .focused($isFocused)
-    .onKeyPress(.leftArrow) { handle { model.previous() } }
-    .onKeyPress(.rightArrow) { handle { model.next() } }
-    .onKeyPress(.escape) { handle { model.close() } }
+    .onKeyPress(.leftArrow) {
+      guard !isReplyFocused else { return .ignored }
+      return handle { model.previous() }
+    }
+    .onKeyPress(.rightArrow) {
+      guard !isReplyFocused else { return .ignored }
+      return handle { model.next() }
+    }
+    .onKeyPress(.space) {
+      guard !isReplyFocused else { return .ignored }
+      return handle { model.togglePause() }
+    }
+    .onKeyPress(.escape) {
+      if isReplyFocused {
+        isReplyFocused = false
+        isFocused = true
+        return .handled
+      }
+      return handle { model.close() }
+    }
     .accessibilityAction(.escape) { model.close() }
     .onAppear {
       isFocused = true
@@ -109,6 +154,20 @@ private struct CircleStoryStage: View {
     }
     .onChange(of: usesButtons) { model.advancesAutomatically = !usesButtons }
     .onChange(of: isAsking) { model.setAsking(isAsking) }
+    .onChange(of: isReplyFocused) {
+      if !isReplyFocused { isFocused = true }
+    }
+    .onChange(of: presentedAltText?.id) {
+      if presentedAltText == nil { isFocused = true }
+    }
+    .onChange(of: model.current?.id) {
+      presentedAltText = nil
+      isReplyFocused = false
+      isReplyHoldingPlayback = false
+    }
+    .onChange(of: isShowingPicture) {
+      if !isShowingPicture { presentedAltText = nil }
+    }
     .onChange(of: isTouching) {
       if !isTouching { releaseTouch() }
     }
@@ -116,6 +175,9 @@ private struct CircleStoryStage: View {
     .onChange(of: isContentWithheld) { updateActivity() }
     .onChange(of: model.isClosed, initial: true) {
       if model.isClosed { dismiss() }
+    }
+    .sheet(item: $presentedAltText) { item in
+      CircleStoryAltTextSheet(altText: item.text)
     }
     .task { await runClock() }
   }
@@ -128,6 +190,7 @@ private struct CircleStoryStage: View {
 
   private func releaseTouch() {
     touchStarted = nil
+    wasReplyFocusedOnTouchStart = false
     model.setHolding(false)
     if drag != 0 {
       Motion.withAnimation(.gesture, reduceMotion: reduceMotion) { drag = 0 }
@@ -162,13 +225,16 @@ private struct CircleStoryStage: View {
             .onChanged { value in
               if touchStarted == nil {
                 touchStarted = .now
+                wasReplyFocusedOnTouchStart = isReplyFocused
                 model.setHolding(true)
               }
               drag = max(0, value.translation.height)
             }
             .onEnded { value in
               let held = touchStarted.map { ContinuousClock.now - $0 } ?? .zero
+              let replyWasFocused = isReplyFocused || wasReplyFocusedOnTouchStart
               touchStarted = nil
+              wasReplyFocusedOnTouchStart = false
               model.setHolding(false)
               let distance = hypot(value.translation.width, value.translation.height)
               if value.translation.height > Self.dismissDistance {
@@ -176,6 +242,10 @@ private struct CircleStoryStage: View {
               } else {
                 Motion.withAnimation(.gesture, reduceMotion: reduceMotion) { drag = 0 }
                 guard distance < Space.lg, held < Self.holdThreshold else { return }
+                if replyWasFocused {
+                  isReplyFocused = false
+                  return
+                }
                 if value.location.x < proxy.size.width / 3 { model.previous() } else { model.next() }
               }
             }
@@ -187,6 +257,7 @@ private struct CircleStoryStage: View {
 
 private struct CircleStoryContent: View {
   let model: CircleStoryViewerModel
+  let onShowAltText: (String) -> Void
 
   var body: some View {
     switch model.phase {
@@ -196,6 +267,7 @@ private struct CircleStoryContent: View {
         .allowsHitTesting(false)
         .accessibilityLabel(Text("Loading story", comment: "Spoken while a story picture loads."))
     case .showing(let picture):
+      let altText = normalizedAlt(for: picture)
       Image(platformImage: picture.image)
         .resizable()
         .scaledToFit()
@@ -203,6 +275,23 @@ private struct CircleStoryContent: View {
         .allowsHitTesting(false)
         .accessibilityLabel(label(for: picture))
         .accessibilityIdentifier("circles.story.picture")
+        .overlay(alignment: .bottomLeading) {
+          if let altText {
+            Button {
+              onShowAltText(altText)
+            } label: {
+              Text("ALT", comment: "Short badge on a story indicating an alt-text description is available.")
+            }
+            .buttonStyle(.catbird(.muted, size: .sm))
+            .padding(Space.md)
+            .accessibilityLabel(
+              Text("Alt text available", comment: "VoiceOver label for ALT badge button on a story."))
+            .accessibilityHint(
+              Text("Double tap to view description", comment: "VoiceOver hint for ALT badge button on a story."))
+            .accessibilityIdentifier("circles.story.alt")
+          }
+        }
+        .padding(.horizontal, Space.md)
     case .failed(let failure):
       CircleStoryFailureView(failure: failure, retry: { model.retry() })
     case .closed:
@@ -210,11 +299,62 @@ private struct CircleStoryContent: View {
     }
   }
 
+  private func normalizedAlt(for picture: CircleStoryImage) -> String? {
+    guard let alt = picture.alt?.trimmingCharacters(in: .whitespacesAndNewlines), !alt.isEmpty else {
+      return nil
+    }
+    return alt
+  }
+
   private func label(for picture: CircleStoryImage) -> Text {
-    if let alt = picture.alt, !alt.isEmpty { return Text(verbatim: alt) }
+    if let alt = normalizedAlt(for: picture) { return Text(verbatim: alt) }
     return Text(
       "Story from \(model.current?.circle.name ?? "")",
       comment: "Spoken for a story picture without a description — %@ is the Circle name.")
+  }
+}
+
+private struct CircleStoryAltTextSheet: View {
+  let altText: String
+
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.scenePhase) private var scenePhase
+
+  private var isCovered: Bool {
+    let manager = AppStateManager.shared
+    return scenePhase != .active || manager.appLock.shouldWithholdContent(for: manager.lifecycle)
+  }
+
+  var body: some View {
+    ZStack {
+      NavigationStack {
+        ScrollView {
+          Text(verbatim: altText)
+            .appFont(AppTextRole.body)
+            .foregroundStyle(theme.text(.primary))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+            .padding(Space.screenMargin)
+        }
+        .navigationTitle(Text("Image Description", comment: "Title of the alt-text reader sheet in the story viewer."))
+        .toolbar {
+          ToolbarItem(placement: .confirmationAction) {
+            Button {
+              dismiss()
+            } label: {
+              Text("Done", comment: "Closes the story image description sheet.")
+            }
+          }
+        }
+      }
+      if isCovered {
+        CircleStoryPrivacyCover()
+      }
+    }
+    .environment(\.catbirdTheme, theme)
+    .environment(\.colorScheme, .dark)
+    .catbirdSheetChrome(detents: [.medium, .large])
   }
 }
 
