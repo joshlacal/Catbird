@@ -469,6 +469,21 @@ struct CircleServiceTests {
     #expect(circleError(from: unrelated) == .networkError(unrelated.localizedDescription))
   }
 
+  @Test("The Circle AppView's refusal of a taken-down account becomes accountRestricted")
+  func takenDownAccountRefusal() {
+    let takedown = ATProtoXRPCError(error: "Forbidden", message: "Account unavailable", statusCode: 403)
+    #expect(circleError(from: takedown) == .accountRestricted)
+    #expect(CatbirdModeration.isAccountRestricted(circleError(from: takedown)))
+    let named = ATProtoXRPCError(error: "AccountTakedown", message: nil, statusCode: 403)
+    #expect(circleError(from: named) == .accountRestricted)
+    // Any other Forbidden stays an ordinary failure.
+    let otherForbidden = ATProtoXRPCError(error: "Forbidden", message: "Not the owner", statusCode: 403)
+    #expect(circleError(from: otherForbidden) == .networkError(otherForbidden.localizedDescription))
+    let wrongStatus = ATProtoXRPCError(error: "Forbidden", message: "Account unavailable", statusCode: 400)
+    #expect(circleError(from: wrongStatus) != .accountRestricted)
+    #expect(!CatbirdModeration.isAccountRestricted(CircleError.accessRemoved))
+  }
+
   @Test("Protocol error classification uses current Spaces names")
   func protocolErrorClassification() {
     let cases: [(Int, String, Bool)] = [

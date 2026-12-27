@@ -47,7 +47,9 @@ struct CircleStoryHousekeepingTests {
     #expect(await harness.transport.count(.end) == 1)
     #expect(harness.store.pending.isEmpty)
 
+    // Each refresh takes the server's time again, so the server's has to move too.
     harness.time.advance(301)
+    await harness.transport.setServerTime(StoryFixtures.serverStart.addingTimeInterval(301))
     try await harness.service.refresh()
     await harness.service.waitForHousekeeping()
     #expect(await harness.transport.count(.listCircles) == 2)

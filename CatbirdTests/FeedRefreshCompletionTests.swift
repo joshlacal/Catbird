@@ -80,59 +80,70 @@ struct FeedRefreshCompletionTests {
     try fixture.recordRenderedContent(named: "feed-refresh-replacement-content")
   }
 
-  private static func waitUntil(_ predicate: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(3)
-    while !predicate(), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
+    static func waitUntil(_ predicate: () -> Bool) async throws {
+      let deadline = ContinuousClock.now + .seconds(3)
+      while !predicate(), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      try #require(predicate(), "The expected refresh lifecycle boundary did not complete")
     }
-    try #require(predicate(), "The expected refresh lifecycle boundary did not complete")
-  }
 
-  private struct NoAgePrompt: AgeRegulatoryChecking {
-    func preflight() async -> PlatformAgeSignal { .none }
-    func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? { nil }
-  }
+    private struct NoAgePrompt: AgeRegulatoryChecking {
+      func preflight() async -> PlatformAgeSignal { .none }
+      func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? { nil }
+    }
 
-  @MainActor
-  private final class Fixture {
-    let appState: AppState
-    let sceneContext: SceneNavigationContext
-    let state: FeedStateManager
-    let controller: FeedCollectionViewControllerIntegrated
-    let window: UIWindow
-    private weak var previousKeyWindow: UIWindow?
+    @MainActor
+    final class Fixture {
+      let appState: AppState
+      let sceneContext: SceneNavigationContext
+      let state: FeedStateManager
+      let controller: FeedCollectionViewControllerIntegrated
+      let window: UIWindow
+      private weak var previousKeyWindow: UIWindow?
 
       init(
         initialScenePhase: ScenePhase = .active, position: FeedReadingPosition? = nil,
-        fetch: FeedManager? = nil
+        fetch: FeedManager? = nil, largeTitle: Bool = false
       ) async throws {
-      let client = await ATProtoClient(baseURL: URL(string: "https://feed-refresh-completion.invalid")!)
-      appState = AppState(userDID: "did:plc:feedrefreshfixture", client: client,
-        regulatoryChecker: NoAgePrompt())
-      sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+        let client = await ATProtoClient(baseURL: URL(string: "https://feed-refresh-completion.invalid")!)
+        appState = AppState(
+          userDID: "did:plc:feedrefreshfixture", client: client,
+          regulatoryChecker: NoAgePrompt())
+        sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
         let model = FeedModel(feedManager: fetch ?? FeedManager(client: nil, fetchType: .timeline), appState: appState)
         model.posts = try Self.makePosts(prefix: "original", count: fetch == nil ? 1 : 20)
-      state = FeedStateManager(appState: appState, feedModel: model, feedType: .timeline,
-        initialScenePhase: initialScenePhase)
-      state.hasReachedEnd = true
-      controller = FeedCollectionViewControllerIntegrated(stateManager: state,
+        state = FeedStateManager(
+          appState: appState, feedModel: model, feedType: .timeline,
+          initialScenePhase: initialScenePhase)
+        state.hasReachedEnd = true
+        controller = FeedCollectionViewControllerIntegrated(
+          stateManager: state,
           viewportState: FeedViewportState(readingPosition: position), sceneContext: sceneContext,
           navigationPath: .constant(CatbirdNavigationPath()))
-      let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-      previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
-      window = UIWindow(windowScene: scene)
-      window.frame = CGRect(x: 0, y: 0, width: 402, height: 800)
-      window.backgroundColor = .systemBackground
-      window.rootViewController = controller
-      controller.loadViewIfNeeded()
-      controller.collectionView.isPrefetchingEnabled = false
-      window.isHidden = false
-      await controller.performUpdate()
-      window.layoutIfNeeded()
-      controller.collectionView.layoutIfNeeded()
-      let hasSession = await client.hasValidSession()
-      #expect(!hasSession, "The fixture must never use an authenticated session")
-    }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+        window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 800)
+        window.backgroundColor = .systemBackground
+        if largeTitle {
+          controller.navigationItem.title = "Following"
+          controller.navigationItem.largeTitleDisplayMode = .always
+          let navigation = UINavigationController(rootViewController: controller)
+          navigation.navigationBar.prefersLargeTitles = true
+          window.rootViewController = navigation
+        } else {
+          window.rootViewController = controller
+        }
+        controller.loadViewIfNeeded()
+        controller.collectionView.isPrefetchingEnabled = false
+        window.isHidden = false
+        await controller.performUpdate()
+        window.layoutIfNeeded()
+        controller.collectionView.layoutIfNeeded()
+        let hasSession = await client.hasValidSession()
+        #expect(!hasSession, "The fixture must never use an authenticated session")
+      }
 
     // Reflection is local to the test so production does not expose its private
     // operation ownership merely to wait for the target/action task to enter.

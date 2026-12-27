@@ -155,7 +155,7 @@ extension CircleStoryService {
     {
       return
     }
-    let task = Task { [weak self] in
+    let task = Task<Void, Never> { [weak self] in
       await self?.performDeleteEndedRecords(token: token, startedAt: startedAt)
     }
     endedCleanupTask = (token, task)

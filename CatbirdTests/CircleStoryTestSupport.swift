@@ -353,11 +353,12 @@ struct StoryHarness: Sendable {
       accountDID: account, dependencies: dependencies, store: store, notifications: notifications)
   }
 
-  func post(confirm: @escaping @Sendable (CircleStoryExclusions) async -> Bool = { _ in true }) async throws
-    -> CircleStoryPostResult
-  {
+  func post(
+    alt: String? = nil,
+    confirm: @escaping @Sendable (CircleStoryExclusions) async -> Bool = { _ in true }
+  ) async throws -> CircleStoryPostResult {
     try await service.post(
-      jpeg: StoryFixtures.jpeg, width: 4, height: 8, to: StoryFixtures.circle, confirm: confirm)
+      jpeg: StoryFixtures.jpeg, width: 4, height: 8, alt: alt, to: StoryFixtures.circle, confirm: confirm)
   }
 
   func switchAccount() {
