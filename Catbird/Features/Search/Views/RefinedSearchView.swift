@@ -326,11 +326,12 @@ struct RefinedSearchView: View {
         sceneContext.navigationManager.pathBinding(for: 1)
     }
 
-    /// The inline filter rail applies to Top and Latest post results (including loading transitions).
-    private var shouldShowFilterBar: Bool {
-        (viewModel.searchState == .results || (viewModel.searchState == .loading && viewModel.isCommittedSearch))
-            && (viewModel.selectedContentType == .top || viewModel.selectedContentType == .latest)
-    }
+  /// The inline filter rail applies to Top and Latest post results (including loading transitions).
+  private var shouldShowFilterBar: Bool {
+    (viewModel.searchState == .results
+      || (viewModel.searchState == .loading && viewModel.isCommittedSearch))
+      && (viewModel.selectedContentType == .top || viewModel.selectedContentType == .latest)
+  }
 
     /// Post filters remain accessible whenever a query or results are active.
     private var canAccessFilters: Bool {

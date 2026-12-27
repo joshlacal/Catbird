@@ -332,46 +332,50 @@ struct SearchFilterStateTests {
 
   @Test("activeTypedFilters and clearTypedFilter dismiss individual typed filters without clearing others")
   func activeTypedFiltersAndIndividualClear() {
-    var s = SearchFilterState()
-    s.author = "alice.bsky.social"
-    s.mentions = "bob.bsky.social"
-    s.domain = "nytimes.com"
-    s.url = "https://example.com/post"
-    s.hashtag = "#swift"
-    s.topic = "iOS"
-    s.excludeAuthor = "spam.bsky.social"
-    s.excludeDomain = "ads.example"
-    s.hasMedia = true
-    s.dateRange = .week
+    var state = SearchFilterState()
+    state.author = "alice.bsky.social"
+    state.mentions = "bob.bsky.social"
+    state.domain = "nytimes.com"
+    state.url = "https://example.com/post"
+    state.hashtag = "#swift"
+    state.topic = "iOS"
+    state.excludeAuthor = "spam.bsky.social"
+    state.excludeDomain = "ads.example"
+    state.hasMedia = true
+    state.dateRange = .week
 
-    let typed = s.activeTypedFilters(locale: Locale(identifier: "en_US"))
-    #expect(typed.map(\.kind) == [
-      .author,
-      .mentions,
-      .domain,
-      .url,
-      .hashtag,
-      .topic,
-      .excludeAuthor,
-      .excludeDomain,
-    ])
+    let typed = state.activeTypedFilters(locale: Locale(identifier: "en_US"))
+    #expect(
+      typed.map(\.kind) == [
+        .author,
+        .excludeAuthor,
+        .mentions,
+        .domain,
+        .excludeDomain,
+        .url,
+        .topic,
+        .hashtag
+      ]
+    )
 
-    s.clearTypedFilter(.domain)
-    #expect(s.domain == nil)
-    #expect(s.author == "alice.bsky.social")
-    #expect(s.excludeDomain == "ads.example")
-    #expect(s.hasMedia == true)
-    #expect(s.dateRange == .week)
+    state.clearTypedFilter(.domain)
+    #expect(state.domain == nil)
+    #expect(state.author == "alice.bsky.social")
+    #expect(state.excludeDomain == "ads.example")
+    #expect(state.hasMedia == true)
+    #expect(state.dateRange == .week)
 
-    s.clearTypedFilter(.excludeAuthor)
-    #expect(s.excludeAuthor == nil)
-    #expect(s.activeTypedFilters(locale: Locale(identifier: "en_US")).map(\.kind) == [
-      .author,
-      .mentions,
-      .url,
-      .hashtag,
-      .topic,
-      .excludeDomain,
-    ])
+    state.clearTypedFilter(.excludeAuthor)
+    #expect(state.excludeAuthor == nil)
+    #expect(
+      state.activeTypedFilters(locale: Locale(identifier: "en_US")).map(\.kind) == [
+        .author,
+        .mentions,
+        .excludeDomain,
+        .url,
+        .topic,
+        .hashtag
+      ]
+    )
   }
 }
