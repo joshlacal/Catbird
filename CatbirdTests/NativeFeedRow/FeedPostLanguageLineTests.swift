@@ -38,7 +38,7 @@
         verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
         displayScale: 3, languageLine: line?.layoutInput)
       return NativeFeedRowContent(
-        post: base.post, postID: postKey, layout: FeedRowLayoutEngine.layout(input), text: base.text,
+        postBox: base.postBox, postID: postKey, layout: FeedRowLayoutEngine.layout(input), text: base.text,
         displayName: base.displayName, handle: base.handle, timeText: base.timeText,
         timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
         actionBarState: base.actionBarState, metadataColor: base.metadataColor,
