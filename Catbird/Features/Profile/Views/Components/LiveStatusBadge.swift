@@ -67,7 +67,7 @@ struct LiveStatusBadge: View {
 
 #if DEBUG
 #Preview("LiveStatusBadge") {
-  VStack(spacing: Space.md) {
+    VStack(spacing: Space.md) {
     LiveStatusBadge()
     LiveStatusBadge(embedURL: URL(string: "https://example.com/live"))
   }

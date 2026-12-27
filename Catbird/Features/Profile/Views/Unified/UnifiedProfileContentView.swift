@@ -27,10 +27,10 @@ struct UnifiedProfileContentView: View {
   #if os(iOS)
   @State private var headerGeometry = FlexibleHeaderGeometry()
   @State private var scrollThresholdTracker = ScrollThresholdTracker()
-  @State private var scrollToPinnedHeaderRequestID = 0
+    @State private var scrollToPinnedHeaderRequestID = 0
   #endif
   #if os(macOS)
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
   #endif
 
   var body: some View {
@@ -87,7 +87,7 @@ struct UnifiedProfileContentView: View {
         scrollPositionKey: currentScrollPositionKey,
         scrollPositionScope: scrollPositionScope,
         scrollToTopRequestID: scrollToTopRequestID,
-        scrollToPinnedHeaderRequestID: scrollToPinnedHeaderRequestID,
+          scrollToPinnedHeaderRequestID: scrollToPinnedHeaderRequestID,
         appState: appState,
         accessibilityIdentifier: "profile.posts"
       ) { boxedPost in
@@ -206,14 +206,14 @@ struct UnifiedProfileContentView: View {
         requestUnblock: requestUnblock,
         onSuggestedFollowsLoaded: { loaded in
           inlineSuggestedFollows = loaded
-        },
-        onSelectPostsTab: {
-          viewModel.selectedProfileTab = .posts
-          onTabChange(.posts)
-          scrollToPinnedHeaderRequestID += 1
+          },
+          onSelectPostsTab: {
+            viewModel.selectedProfileTab = .posts
+            onTabChange(.posts)
+            scrollToPinnedHeaderRequestID += 1
         }
       )
-      .padding(.horizontal, Space.screenMargin)
+        .padding(.horizontal, Space.screenMargin)
       .frame(maxWidth: contentMaxWidth, alignment: .center)
       .frame(maxWidth: .infinity, alignment: .center)
 
@@ -222,8 +222,8 @@ struct UnifiedProfileContentView: View {
         navigationPath: $navigationPath,
         requestUnblock: requestUnblock
       )
-      .padding(.horizontal, Space.screenMargin)
-      .padding(.top, Space.sm)
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.top, Space.sm)
       .frame(maxWidth: contentMaxWidth, alignment: .center)
       .frame(maxWidth: .infinity, alignment: .center)
 
@@ -312,7 +312,7 @@ struct UnifiedProfileContentView: View {
           kind: .posts,
           isCurrentUser: viewModel.isCurrentUser
         )
-        .padding(.top, Space.x4l)
+          .padding(.top, Space.x4l)
         .frame(maxWidth: contentMaxWidth, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .center)
       }
@@ -324,7 +324,7 @@ struct UnifiedProfileContentView: View {
           .frame(maxWidth: contentMaxWidth, alignment: .center)
           .frame(maxWidth: .infinity, alignment: .center)
       } else if viewModel.boxedReplies.isEmpty && viewModel.hasMoreReplies {
-        VStack(spacing: Space.md) {
+          VStack(spacing: Space.md) {
           if viewModel.isLoadingMore(for: .replies) {
             ProgressView()
           } else {
@@ -338,7 +338,7 @@ struct UnifiedProfileContentView: View {
           }
         }
         .frame(maxWidth: .infinity, minHeight: 160)
-        .padding(.top, Space.xxl)
+          .padding(.top, Space.xxl)
         .frame(maxWidth: contentMaxWidth, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .center)
       } else if viewModel.boxedReplies.isEmpty {
@@ -346,7 +346,7 @@ struct UnifiedProfileContentView: View {
           kind: .replies,
           isCurrentUser: viewModel.isCurrentUser
         )
-        .padding(.top, Space.x4l)
+          .padding(.top, Space.x4l)
         .frame(maxWidth: contentMaxWidth, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .center)
       }
@@ -358,7 +358,7 @@ struct UnifiedProfileContentView: View {
           .frame(maxWidth: contentMaxWidth, alignment: .center)
           .frame(maxWidth: .infinity, alignment: .center)
       } else if viewModel.boxedPostsWithMedia.isEmpty && viewModel.hasMoreMedia {
-        VStack(spacing: Space.md) {
+          VStack(spacing: Space.md) {
           if viewModel.isLoadingMore(for: .media) {
             ProgressView()
           } else {
@@ -372,7 +372,7 @@ struct UnifiedProfileContentView: View {
           }
         }
         .frame(maxWidth: .infinity, minHeight: 160)
-        .padding(.top, Space.xxl)
+          .padding(.top, Space.xxl)
         .frame(maxWidth: contentMaxWidth, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .center)
       } else if viewModel.boxedPostsWithMedia.isEmpty {
@@ -380,7 +380,7 @@ struct UnifiedProfileContentView: View {
           kind: .media,
           isCurrentUser: viewModel.isCurrentUser
         )
-        .padding(.top, Space.x4l)
+          .padding(.top, Space.x4l)
         .frame(maxWidth: contentMaxWidth, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .center)
       }
@@ -403,8 +403,8 @@ struct UnifiedProfileContentView: View {
       // FontManager and horizontalSizeClass live inside the cell without GeometryReader jitter.
       .catbirdMeasure(.feed)
 
-      CatbirdHairline(extent: .fullWidth)
-        .padding(.top, Space.sm)
+        CatbirdHairline(extent: .fullWidth)
+          .padding(.top, Space.sm)
     }
     // Ends ProfileOpen at the first row, the pinned post included (it is row 0).
     .onAppear { viewModel.markFirstPostVisible() }
@@ -416,54 +416,54 @@ struct UnifiedProfileContentView: View {
   #if os(macOS)
   private var macOSBody: some View {
     ZStack {
-      ScrollViewReader { scrollProxy in
-        ScrollView {
-          VStack(spacing: 0) {
-            ProfileBannerHeader(
-              bannerURL: profile.banner.flatMap { URL(string: $0.uriString()) },
-              did: profile.did.didString(),
-              labels: profile.labels
-            )
-            .frame(maxWidth: contentMaxWidth, alignment: .center)
-            .frame(maxWidth: .infinity, alignment: .center)
+        ScrollViewReader { scrollProxy in
+          ScrollView {
+            VStack(spacing: 0) {
+              ProfileBannerHeader(
+                bannerURL: profile.banner.flatMap { URL(string: $0.uriString()) },
+                did: profile.did.didString(),
+                labels: profile.labels
+              )
+              .frame(maxWidth: contentMaxWidth, alignment: .center)
+              .frame(maxWidth: .infinity, alignment: .center)
 
-            UnifiedProfileDetailsView(
-              profile: profile,
-              viewModel: viewModel,
-              appState: appState,
-              contentMaxWidth: contentMaxWidth,
-              hasAttemptedLoadPosts: hasAttemptedLoadPosts,
-              hasAttemptedLoadReplies: hasAttemptedLoadReplies,
-              hasAttemptedLoadMedia: hasAttemptedLoadMedia,
-              isEditingProfile: $isEditingProfile,
-              navigationPath: $navigationPath,
-              onTabChange: onTabChange,
-              requestUnblock: requestUnblock,
-              inlineSuggestedFollows: $inlineSuggestedFollows,
-              onShowAllSuggestedFollows: { showingAllSuggestedFollows = true },
-              onSelectPostsTab: {
-                if viewModel.selectedProfileTab != .posts {
-                  viewModel.selectedProfileTab = .posts
-                  onTabChange(.posts)
+              UnifiedProfileDetailsView(
+                profile: profile,
+                viewModel: viewModel,
+                appState: appState,
+                contentMaxWidth: contentMaxWidth,
+                hasAttemptedLoadPosts: hasAttemptedLoadPosts,
+                hasAttemptedLoadReplies: hasAttemptedLoadReplies,
+                hasAttemptedLoadMedia: hasAttemptedLoadMedia,
+                isEditingProfile: $isEditingProfile,
+                navigationPath: $navigationPath,
+                onTabChange: onTabChange,
+                requestUnblock: requestUnblock,
+                inlineSuggestedFollows: $inlineSuggestedFollows,
+                onShowAllSuggestedFollows: { showingAllSuggestedFollows = true },
+                onSelectPostsTab: {
+                  if viewModel.selectedProfileTab != .posts {
+                    viewModel.selectedProfileTab = .posts
+                    onTabChange(.posts)
+                  }
+                  Motion.withAnimation(.enter, reduceMotion: reduceMotion) {
+                    scrollProxy.scrollTo("profile.feedHeader", anchor: .top)
+                  }
                 }
-                Motion.withAnimation(.enter, reduceMotion: reduceMotion) {
-                  scrollProxy.scrollTo("profile.feedHeader", anchor: .top)
-                }
-              }
-            )
+              )
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
           }
-          .frame(maxWidth: .infinity, alignment: .center)
-        }
-        .flexibleHeaderScrollView()
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-          geometry.contentOffset.y + geometry.contentInsets.top > Self.bannerHeight
-        } action: { _, isPast in
-          onHeaderScrolledPastChange(isPast)
+          .flexibleHeaderScrollView()
+          .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top > Self.bannerHeight
+          } action: { _, isPast in
+            onHeaderScrolledPastChange(isPast)
         }
         .modifier(MacOSRefreshAction(refresh: refreshAllContent))
-        .ignoresSafeArea(edges: .top)
-        .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
-      }
+          .ignoresSafeArea(edges: .top)
+          .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
+        }
     }
     .entityContext(
       EntityIdentifier(
@@ -532,7 +532,7 @@ private struct UnifiedProfileDetailsView: View {
   let requestUnblock: @MainActor () -> Void
   @Binding var inlineSuggestedFollows: [AppBskyActorDefs.ProfileView]
   let onShowAllSuggestedFollows: @MainActor () -> Void
-  let onSelectPostsTab: @MainActor () -> Void
+    let onSelectPostsTab: @MainActor () -> Void
 
   var body: some View {
     @Bindable var viewModel = viewModel
@@ -549,10 +549,10 @@ private struct UnifiedProfileDetailsView: View {
         requestUnblock: requestUnblock,
         onSuggestedFollowsLoaded: { loaded in
           inlineSuggestedFollows = loaded
-        },
-        onSelectPostsTab: onSelectPostsTab
+          },
+          onSelectPostsTab: onSelectPostsTab
       )
-      .padding(.horizontal, Space.screenMargin)
+        .padding(.horizontal, Space.screenMargin)
       .frame(maxWidth: contentMaxWidth, alignment: .center)
       .frame(maxWidth: .infinity, alignment: .center)
 
@@ -561,8 +561,8 @@ private struct UnifiedProfileDetailsView: View {
         navigationPath: $navigationPath,
         requestUnblock: requestUnblock
       )
-      .padding(.horizontal, Space.screenMargin)
-      .padding(.top, Space.sm)
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.top, Space.sm)
       .frame(maxWidth: contentMaxWidth, alignment: .center)
       .frame(maxWidth: .infinity, alignment: .center)
 
@@ -599,7 +599,7 @@ private struct UnifiedProfileDetailsView: View {
         onTabChange: onTabChange,
         isLabeler: viewModel.isLabeler
       )
-      .id("profile.feedHeader")
+        .id("profile.feedHeader")
       // Same `Space.md` gap above the tabs as the scrolling header layout.
       .padding(.top, Space.md)
       .padding(.horizontal, Space.screenMargin)
@@ -703,7 +703,7 @@ private struct ProfilePostsTabView: View {
           kind: .posts,
           isCurrentUser: viewModel.isCurrentUser
         )
-        .padding(.top, Space.x4l)
+          .padding(.top, Space.x4l)
         .frame(maxWidth: contentMaxWidth, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .center)
       } else {
@@ -716,8 +716,8 @@ private struct ProfilePostsTabView: View {
             .frame(maxWidth: contentMaxWidth, alignment: .center)
             .frame(maxWidth: .infinity, alignment: .center)
 
-            CatbirdHairline(extent: .fullWidth)
-              .padding(.top, Space.sm)
+              CatbirdHairline(extent: .fullWidth)
+                .padding(.top, Space.sm)
           }
           .onAppear { viewModel.markFirstPostVisible() }
         }
@@ -756,7 +756,7 @@ private struct ProfileFeedTabView: View {
           .frame(maxWidth: contentMaxWidth, alignment: .center)
           .frame(maxWidth: .infinity, alignment: .center)
       } else if posts.isEmpty && hasMore {
-        VStack(spacing: Space.md) {
+          VStack(spacing: Space.md) {
           if isLoadingMore {
             ProgressView()
           } else {
@@ -770,7 +770,7 @@ private struct ProfileFeedTabView: View {
           }
         }
         .frame(maxWidth: .infinity, minHeight: 160)
-        .padding(.top, Space.xxl)
+          .padding(.top, Space.xxl)
         .frame(maxWidth: contentMaxWidth, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .center)
       } else if posts.isEmpty {
@@ -778,7 +778,7 @@ private struct ProfileFeedTabView: View {
           kind: emptyKind,
           isCurrentUser: viewModel.isCurrentUser
         )
-        .padding(.top, Space.x4l)
+          .padding(.top, Space.x4l)
         .frame(maxWidth: contentMaxWidth, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .center)
       } else {

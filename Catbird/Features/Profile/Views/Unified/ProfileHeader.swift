@@ -20,9 +20,9 @@ struct ProfileHeader: View {
   // periphery:ignore - part of the initializer every profile screen passes.
     let screenWidth: CGFloat
     let hideAvatar: Bool
-    var requestUnblock: (@MainActor () -> Void)? = nil
-    var onSuggestedFollowsLoaded: (@MainActor ([AppBskyActorDefs.ProfileView]) -> Void)? = nil
-    var onSelectPostsTab: (@MainActor () -> Void)? = nil
+  var requestUnblock: (@MainActor () -> Void)?
+  var onSuggestedFollowsLoaded: (@MainActor ([AppBskyActorDefs.ProfileView]) -> Void)?
+  var onSelectPostsTab: (@MainActor () -> Void)?
     
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.catbirdTheme) private var theme
@@ -66,15 +66,15 @@ struct ProfileHeader: View {
     #if os(macOS)
     @Namespace private var imageTransition
     #endif
-    private let verticalSpacing: CGFloat = Space.md
-    private let avatarSize: CGFloat = AvatarSize.xxl
+  private let verticalSpacing: CGFloat = Space.md
+  private let avatarSize: CGFloat = AvatarSize.xxl
     
     private let logger = Logger(subsystem: "blue.catbird", category: "ProfileHeader")
     
     var body: some View {
         ZStack(alignment: .topLeading) {
             profileInfoContent
-                .padding(.top, hideAvatar ? verticalSpacing : Space.sm)
+        .padding(.top, hideAvatar ? verticalSpacing : Space.sm)
 
             if !hideAvatar {
                 avatarView
@@ -283,12 +283,12 @@ struct ProfileHeader: View {
                 Label("Manage All Alerts", systemImage: "bell.badge")
             }
         } label: {
-            CatbirdIconCircleLabel(
-                systemImage: subscriptionButtonIcon,
-                kind: currentActivitySubscriptionState == .none ? .glass : .glassProminent,
-                size: .md,
-                isLoading: isSubscriptionUpdating
-            )
+      CatbirdIconCircleLabel(
+        systemImage: subscriptionButtonIcon,
+        kind: currentActivitySubscriptionState == .none ? .glass : .glassProminent,
+        size: .md,
+        isLoading: isSubscriptionUpdating
+      )
         }
         .disabled(isSubscriptionControlDisabled)
         .accessibilityLabel(Text(subscriptionButtonAccessibilityLabel))
@@ -582,13 +582,13 @@ struct ProfileHeader: View {
                 Group {
                     if isConcealed {
                         // Hidden avatar placeholder
-                        Radius.md.shape
-                            .fill(theme.surface(.elevated))
+            Radius.md.shape
+              .fill(theme.surface(.elevated))
                             .overlay(
                                 Image(systemName: "eye.slash.fill")
                                     .resizable()
                                     .aspectRatio(contentMode: .fit)
-                                    .foregroundStyle(theme.text(.tertiary))
+                  .foregroundStyle(theme.text(.tertiary))
                                     .frame(width: avatarSize * 0.4, height: avatarSize * 0.4)
                             )
                     } else {
@@ -612,11 +612,11 @@ struct ProfileHeader: View {
                 }
                 .modifier(AvatarViewerAccessibility(isEnabled: canOpenAvatarViewer))
                 .frame(width: avatarSize, height: avatarSize)
-                .catbirdClip(.md)
+        .catbirdClip(.md)
                 .background(
-                    Radius.lg.shape
-                        .fill(theme.surface(.canvas))
-                        .padding(-Space.xs)
+          Radius.lg.shape
+            .fill(theme.surface(.canvas))
+            .padding(-Space.xs)
                 )
                 .zIndex(10)
             } else {
@@ -625,12 +625,12 @@ struct ProfileHeader: View {
                     if isConcealed {
                         // Hidden avatar placeholder
                         Circle()
-                            .fill(theme.surface(.elevated))
+              .fill(theme.surface(.elevated))
                             .overlay(
                                 Image(systemName: "eye.slash.fill")
                                     .resizable()
                                     .aspectRatio(contentMode: .fit)
-                                    .foregroundStyle(theme.text(.tertiary))
+                  .foregroundStyle(theme.text(.tertiary))
                                     .frame(width: avatarSize * 0.4, height: avatarSize * 0.4)
                             )
                     } else {
@@ -657,8 +657,8 @@ struct ProfileHeader: View {
                 .clipShape(Circle())
                 .background(
                     Circle()
-                        .foregroundStyle(theme.surface(.canvas))
-                        .scaleEffect((avatarSize + Space.sm) / avatarSize)
+            .foregroundStyle(theme.surface(.canvas))
+            .scaleEffect((avatarSize + Space.sm) / avatarSize)
                 )
                 .zIndex(10)
             }
@@ -669,29 +669,29 @@ struct ProfileHeader: View {
     private var liveStatusBadgeOverlay: some View {
         if let status = profile.status, status.isLiveNow {
             LiveStatusBadge(embedURL: status.liveEmbedURL)
-                .offset(y: Space.sm)
+        .offset(y: Space.sm)
                 .zIndex(11)
         }
     }
 
     private var profileInfoContent: some View {
-        VStack(alignment: .leading, spacing: Space.sm) {
+    VStack(alignment: .leading, spacing: Space.sm) {
             // Top section with edit/follow/subscribe button aligned to trailing edge
-            HStack(alignment: .top, spacing: Space.sm) {
+      HStack(alignment: .top, spacing: Space.sm) {
                 Spacer()
                 
                 if viewModel.isCurrentUser {
                     editProfileButton
                         .allowsHitTesting(true)
                 } else if isLabeler {
-                    HStack(spacing: Space.sm) {
+          HStack(spacing: Space.sm) {
                         subscribeButton
                             .allowsHitTesting(true)
                         labelerLikeButton
                             .allowsHitTesting(true)
                     }
                 } else {
-                    HStack(spacing: Space.sm) {
+          HStack(spacing: Space.sm) {
                         if canOfferChat {
                             messageButton
                         }
@@ -703,17 +703,17 @@ struct ProfileHeader: View {
                     }
                 }
             }
-            .padding(.top, Space.xs)
+      .padding(.top, Space.xs)
 
             if let activitySubscriptionError {
                 Text(activitySubscriptionError)
                     .appCaption()
-                    .foregroundStyle(theme.semantic(.danger))
-                    .padding(.top, Space.hairline)
+          .foregroundStyle(theme.semantic(.danger))
+          .padding(.top, Space.hairline)
             }
             
             // Display name and handle
-            VStack(alignment: .leading, spacing: Space.xs) {
+      VStack(alignment: .leading, spacing: Space.xs) {
         // Pronouns sit on the name's first baseline; the badges stay centered on the name.
         HStack(alignment: .nameBaseline, spacing: Space.sm) {
           HStack(spacing: Space.sm) {
@@ -742,15 +742,15 @@ struct ProfileHeader: View {
                     if let pronouns = profile.pronouns, !pronouns.isEmpty {
                         Text(pronouns)
                             .appFont(AppTextRole.subheadline)
-                            .foregroundStyle(theme.text(.secondary))
+              .foregroundStyle(theme.text(.secondary))
                             .textScale(.secondary)
               .nameBaselineAnchor()
                     }
                 }
-                HStack(spacing: Space.sm) {
+        HStack(spacing: Space.sm) {
                     Text(verbatim: "@\(profile.handle)")
                         .appFont(AppTextRole.subheadline)
-                        .foregroundStyle(theme.text(.secondary))
+            .foregroundStyle(theme.text(.secondary))
                         .lineLimit(1)
                     
                     NewskieBadge(
@@ -764,10 +764,10 @@ struct ProfileHeader: View {
                     }
 
                     if !viewModel.isCurrentUser && profile.viewer?.muted == true {
-                        ProfileMicroBadge(
-                            Text("Muted", comment: "Status badge shown on a profile when the viewer has muted this account."),
-                            systemImage: "speaker.slash"
-                        )
+            ProfileMicroBadge(
+              Text("Muted", comment: "Status badge shown on a profile when the viewer has muted this account."),
+              systemImage: "speaker.slash"
+            )
                     }
                 }
             }
@@ -784,7 +784,7 @@ struct ProfileHeader: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(theme.accentText)
-                    .padding(.vertical, Space.xs)
+          .padding(.vertical, Space.xs)
                     .accessibilityHint("Opens label names, issuing services, and eligible appeals")
                 } else {
                     ProfileAccountLabelsView(
@@ -814,7 +814,7 @@ struct ProfileHeader: View {
             // Bio
             if let attributedBio = bioAttributedString(for: profile) {
                 TappableTextView(attributedString: attributedBio)
-                    .padding(.top, Space.hairline)
+          .padding(.top, Space.hairline)
             } else if let description = profile.description, !description.isEmpty {
                 Text(description)
                     .appFont(AppTextRole.body)
@@ -834,7 +834,7 @@ struct ProfileHeader: View {
                         break
                     }
                 } label: {
-                    HStack(spacing: Space.xs) {
+          HStack(spacing: Space.xs) {
                         Image(systemName: "link")
                             .appFont(AppTextRole.caption)
                         Text(urlString.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: ""))
@@ -846,134 +846,143 @@ struct ProfileHeader: View {
                 .buttonStyle(.plain)
             }
             
-            profileStatisticsStrip
-                .padding(.top, Space.sm)
-                .padding(.horizontal, -Space.screenMargin)
+      profileStatisticsStrip
+        .padding(.top, Space.sm)
+        .padding(.horizontal, -Space.screenMargin)
 
-        }
     }
+  }
 
-    private var profileStatisticsStrip: some View {
-        VStack(spacing: 0) {
-            CatbirdHairline(extent: .fullWidth)
+  private var profileStatisticsStrip: some View {
+    VStack(spacing: 0) {
+      CatbirdHairline(extent: .fullWidth)
 
-            // Keep each count and caption intact; use rows when the horizontal strip cannot fit.
+      // Keep each count and caption intact; use rows when the horizontal strip cannot fit.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 0) {
-                    followingStatisticButton(isHorizontal: true)
+        HStack(spacing: 0) {
+          followingStatisticButton(isHorizontal: true)
 
-                    CatbirdHairline(axis: .vertical)
+          CatbirdHairline(axis: .vertical)
 
-                    followersStatisticButton(isHorizontal: true)
+          followersStatisticButton(isHorizontal: true)
 
-                    if let postsCount = profile.postsCount {
-                        CatbirdHairline(axis: .vertical)
+          if let postsCount = profile.postsCount {
+            CatbirdHairline(axis: .vertical)
 
-                        postsStatisticButton(count: postsCount, isHorizontal: true)
-                    }
+            postsStatisticButton(count: postsCount, isHorizontal: true)
+          }
                 }
-                .fixedSize(horizontal: false, vertical: true)
+        .fixedSize(horizontal: false, vertical: true)
 
-                VStack(alignment: .leading, spacing: Space.xs) {
-                    followingStatisticButton(isHorizontal: false)
-                    followersStatisticButton(isHorizontal: false)
-                    if let postsCount = profile.postsCount {
-                        postsStatisticButton(count: postsCount, isHorizontal: false)
-                    }
+        VStack(alignment: .leading, spacing: Space.xs) {
+          followingStatisticButton(isHorizontal: false)
+          followersStatisticButton(isHorizontal: false)
+          if let postsCount = profile.postsCount {
+            postsStatisticButton(count: postsCount, isHorizontal: false)
+          }
                 }
-                .padding(.horizontal, Space.screenMargin)
-                .padding(.vertical, Space.xs)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.vertical, Space.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity)
+      .frame(maxWidth: .infinity)
 
-            CatbirdHairline(extent: .fullWidth)
+      CatbirdHairline(extent: .fullWidth)
         }
     }
 
-    private func followingStatisticButton(isHorizontal: Bool) -> some View {
+  private func followingStatisticButton(isHorizontal: Bool) -> some View {
         Button {
             path.append(ProfileNavigationDestination.following(profile.did.didString()))
         } label: {
             profileStatistic(
                 count: profile.followsCount ?? 0,
-                title: LocalizedStringResource("Following", comment: "Profile statistic label for the number of accounts this user follows."),
-                isHighlighted: false,
-                isHorizontal: isHorizontal
+        title: LocalizedStringResource(
+          "Following",
+          comment: "Profile statistic label for the number of accounts this user follows."
+        ),
+        isHighlighted: false,
+        isHorizontal: isHorizontal
             )
         }
         .buttonStyle(.plain)
-    }
+  }
 
-    private func followersStatisticButton(isHorizontal: Bool) -> some View {
+  private func followersStatisticButton(isHorizontal: Bool) -> some View {
         Button {
             path.append(ProfileNavigationDestination.followers(profile.did.didString()))
         } label: {
             profileStatistic(
                 count: profile.followersCount ?? 0,
-                title: LocalizedStringResource("Followers", comment: "Profile statistic label for the number of accounts following this user."),
-                isHighlighted: false,
-                isHorizontal: isHorizontal
+        title: LocalizedStringResource(
+          "Followers",
+          comment: "Profile statistic label for the number of accounts following this user."
+        ),
+        isHighlighted: false,
+        isHorizontal: isHorizontal
             )
         }
         .buttonStyle(.plain)
-    }
+  }
 
-    private func postsStatisticButton(count: Int, isHorizontal: Bool) -> some View {
-        let isPostsSelected = viewModel.selectedProfileTab == .posts
-        return Button {
-            if let onSelectPostsTab {
-                onSelectPostsTab()
-            } else {
-                viewModel.selectedProfileTab = .posts
-            }
-        } label: {
+  private func postsStatisticButton(count: Int, isHorizontal: Bool) -> some View {
+    let isPostsSelected = viewModel.selectedProfileTab == .posts
+    return Button {
+      if let onSelectPostsTab {
+        onSelectPostsTab()
+      } else {
+        viewModel.selectedProfileTab = .posts
+      }
+    } label: {
             profileStatistic(
-                count: count,
-                title: LocalizedStringResource("Posts", comment: "Profile statistic label for the number of posts published by this user."),
-                isHighlighted: isPostsSelected,
-                isHorizontal: isHorizontal
+        count: count,
+        title: LocalizedStringResource(
+          "Posts",
+          comment: "Profile statistic label for the number of posts published by this user."
+        ),
+        isHighlighted: isPostsSelected,
+        isHorizontal: isHorizontal
             )
-            .overlay(alignment: .bottom) {
-                if isHorizontal && isPostsSelected {
-                    Radius.capsule
-                        .fill(theme.accentChrome)
-                        .frame(width: Space.x3l, height: Space.hairline)
-                }
-            }
+      .overlay(alignment: .bottom) {
+        if isHorizontal && isPostsSelected {
+          Radius.capsule
+            .fill(theme.accentChrome)
+            .frame(width: Space.x3l, height: Space.hairline)
         }
-        .buttonStyle(.plain)
-        .accessibilityHint("Switches to the Posts tab and scrolls to posts")
+      }
     }
+    .buttonStyle(.plain)
+    .accessibilityHint("Switches to the Posts tab and scrolls to posts")
+  }
 
-    private func profileStatistic(
-        count: Int,
-        title: LocalizedStringResource,
-        isHighlighted: Bool,
-        isHorizontal: Bool
-    ) -> some View {
-        HStack(spacing: Space.xs) {
-            Text(verbatim: CountFormatter.format(count))
-                .appFont(AppTextRole.subheadline.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(isHighlighted ? theme.accentText : theme.text(.primary))
-            Text(title)
-                .appFont(isHighlighted ? AppTextRole.subheadline.weight(.medium) : AppTextRole.subheadline)
-                .foregroundStyle(isHighlighted ? theme.accentText : theme.text(.secondary))
-        }
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: true)
-        .padding(.horizontal, Space.sm)
-        .padding(.vertical, Space.md)
-        .frame(
-            minWidth: ControlHeight.minHitTarget,
-            maxWidth: isHorizontal ? .infinity : nil,
-            minHeight: ControlHeight.minHitTarget,
-            alignment: isHorizontal ? .center : .leading
-        )
-        .contentShape(Rectangle())
-        .macOSHitTarget()
-        .accessibilityElement(children: .combine)
+  private func profileStatistic(
+    count: Int,
+    title: LocalizedStringResource,
+    isHighlighted: Bool,
+    isHorizontal: Bool
+  ) -> some View {
+    HStack(spacing: Space.xs) {
+      Text(verbatim: CountFormatter.format(count))
+        .appFont(AppTextRole.subheadline.weight(.semibold))
+        .monospacedDigit()
+        .foregroundStyle(isHighlighted ? theme.accentText : theme.text(.primary))
+      Text(title)
+        .appFont(isHighlighted ? AppTextRole.subheadline.weight(.medium) : AppTextRole.subheadline)
+        .foregroundStyle(isHighlighted ? theme.accentText : theme.text(.secondary))
+    }
+    .lineLimit(1)
+    .fixedSize(horizontal: true, vertical: true)
+    .padding(.horizontal, Space.sm)
+    .padding(.vertical, Space.md)
+    .frame(
+      minWidth: ControlHeight.minHitTarget,
+      maxWidth: isHorizontal ? .infinity : nil,
+      minHeight: ControlHeight.minHitTarget,
+      alignment: isHorizontal ? .center : .leading
+    )
+    .contentShape(Rectangle())
+    .macOSHitTarget()
+    .accessibilityElement(children: .combine)
     }
 
   private var effectiveIsFollowing: Bool {
@@ -1288,7 +1297,7 @@ struct ProfileHeader: View {
             label: isOpeningChat
                 ? Text("Opening chat with @\(profile.handle)", comment: "Accessibility label while opening a chat from a profile — %1$@ is the user's handle (without @).")
                 : Text("Message @\(profile.handle)", comment: "Accessibility label for the button to message a user — %1$@ is the user's handle (without @)."),
-            kind: .glass,
+      kind: .glass,
             size: .md,
             isLoading: isOpeningChat,
             action: openChat

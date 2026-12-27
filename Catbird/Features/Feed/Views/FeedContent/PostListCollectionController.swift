@@ -240,7 +240,7 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   private var scrollPositionScope: String?
   private var savedOffsets: [String: CGFloat] = [:]
   private var scrollToTopRequestID = 0
-  private var scrollToPinnedHeaderRequestID = 0
+    private var scrollToPinnedHeaderRequestID = 0
   private var pendingScrollOffset: CGFloat?
   private var animatePendingScroll = false
   /// Set while SwiftUI updates this controller. A scroll report made then (a restored
@@ -463,12 +463,12 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
 
   /// - Parameter scope: what the key belongs to, such as one account's view of one profile.
   ///   Keys of one scope are tabs of one screen; a pinned header keeps its place across them.
-  func updateScrollPosition(
-    key: String?,
-    scope: String? = nil,
-    requestID: Int,
-    pinnedHeaderRequestID: Int = 0
-  ) {
+    func updateScrollPosition(
+      key: String?,
+      scope: String? = nil,
+      requestID: Int,
+      pinnedHeaderRequestID: Int = 0
+    ) {
     if key != scrollPositionKey {
       let currentOffset = collectionView.map { max(0, $0.contentOffset.y + $0.adjustedContentInset.top) }
       if let oldKey = scrollPositionKey, let currentOffset {
@@ -491,13 +491,13 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
       pendingScrollOffset = 0
       animatePendingScroll = true
     }
-    if pinnedHeaderRequestID != scrollToPinnedHeaderRequestID {
-      scrollToPinnedHeaderRequestID = pinnedHeaderRequestID
-      if let pinOffset = pinnedLayout?.pinOffset {
-        pendingScrollOffset = pinOffset
-        animatePendingScroll = !UIAccessibility.isReduceMotionEnabled
+      if pinnedHeaderRequestID != scrollToPinnedHeaderRequestID {
+        scrollToPinnedHeaderRequestID = pinnedHeaderRequestID
+        if let pinOffset = pinnedLayout?.pinOffset {
+          pendingScrollOffset = pinOffset
+          animatePendingScroll = !UIAccessibility.isReduceMotionEnabled
+        }
       }
-    }
   }
 
     func apply(
@@ -589,14 +589,14 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
     collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: animated)
   }
 
-  func scrollToPinnedHeader(animated: Bool = true) {
-    guard let collectionView, let pinOffset = pinnedLayout?.pinOffset else { return }
-    let topInset = collectionView.adjustedContentInset.top
-    let visibleHeight = collectionView.bounds.height - collectionView.adjustedContentInset.bottom
-    let maxOffset = max(-topInset, collectionView.contentSize.height - visibleHeight)
-    let targetY = min(pinOffset - topInset, maxOffset)
-    collectionView.setContentOffset(CGPoint(x: 0, y: targetY), animated: animated)
-  }
+    func scrollToPinnedHeader(animated: Bool = true) {
+      guard let collectionView, let pinOffset = pinnedLayout?.pinOffset else { return }
+      let topInset = collectionView.adjustedContentInset.top
+      let visibleHeight = collectionView.bounds.height - collectionView.adjustedContentInset.bottom
+      let maxOffset = max(-topInset, collectionView.contentSize.height - visibleHeight)
+      let targetY = min(pinOffset - topInset, maxOffset)
+      collectionView.setContentOffset(CGPoint(x: 0, y: targetY), animated: animated)
+    }
 
   private func setupCollectionView() {
     let layout = PostListPinnedHeaderLayout { [weak self] sectionIndex, environment in
@@ -1244,10 +1244,10 @@ private struct PostListCollectionRepresentable: UIViewControllerRepresentable {
       environment.scenePhase = scenePhase
     controller.applySwiftUIUpdate {
       controller.updateScrollPosition(
-        key: list.scrollPositionKey,
-        scope: list.scrollPositionScope,
-        requestID: list.scrollToTopRequestID,
-        pinnedHeaderRequestID: list.scrollToPinnedHeaderRequestID
+          key: list.scrollPositionKey,
+          scope: list.scrollPositionScope,
+          requestID: list.scrollToTopRequestID,
+          pinnedHeaderRequestID: list.scrollToPinnedHeaderRequestID
       )
       controller.hostingEnvironment = environment
       controller.appState = list.appState

@@ -96,13 +96,13 @@ struct ProfileMicroBadge: View {
 }
 
 #if DEBUG
-#Preview("ProfileMicroBadge") {
-  HStack(spacing: Space.sm) {
-    ProfileMicroBadge(Text(verbatim: "Follows you"))
-    ProfileMicroBadge(Text(verbatim: "Muted"), systemImage: "speaker.slash")
-    ProfileMicroBadge(Text(verbatim: "New"), systemImage: "leaf.fill", tone: .success)
+  #Preview("ProfileMicroBadge") {
+    HStack(spacing: Space.sm) {
+      ProfileMicroBadge(Text(verbatim: "Follows you"))
+      ProfileMicroBadge(Text(verbatim: "Muted"), systemImage: "speaker.slash")
+      ProfileMicroBadge(Text(verbatim: "New"), systemImage: "leaf.fill", tone: .success)
+    }
+    .padding(Space.screenMargin)
+    .previewWithMockEnvironment()
   }
-  .padding(Space.screenMargin)
-  .previewWithMockEnvironment()
-}
 #endif
