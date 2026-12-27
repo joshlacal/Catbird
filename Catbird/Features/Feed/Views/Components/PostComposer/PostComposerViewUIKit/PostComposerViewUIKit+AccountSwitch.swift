@@ -4,13 +4,12 @@ import Petrel
 extension PostComposerViewUIKit {
   func presentComposerAccountSwitcher(from model: PostComposerViewModel) {
     guard !isSubmitting, inputIsCommitted(model), let snapshot = model.captureEditingSnapshot() else { return }
-    do {
-      try snapshot.requireWrittenPhotos()
-      accountSwitchSnapshot = snapshot
-      showingAccountSwitcher = true
-    } catch {
-      appState.toastManager.show(ToastItem(message: error.localizedDescription, icon: "exclamationmark.triangle.fill"))
+    if let message = snapshot.photoSaveIssue {
+      appState.toastManager.show(ToastItem(message: message, icon: "exclamationmark.triangle.fill"))
+      return
     }
+    accountSwitchSnapshot = snapshot
+    showingAccountSwitcher = true
   }
 
   /// Only the verified switch callback may close the source editor.

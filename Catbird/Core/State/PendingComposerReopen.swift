@@ -81,13 +81,7 @@ final class ComposerAccountSwitchQueue {
     }
     // The handoff contains file references only. Reject before retiring the source
     // account or clearing pending handoffs that belong to another scene.
-    if let transfer {
-      do {
-        try transfer.requireWrittenPhotos()
-      } catch {
-        return .rejected(.failed(error.localizedDescription))
-      }
-    }
+    if let message = transfer?.photoSaveIssue { return .rejected(.failed(message)) }
 
     let reopen = transfer.map {
       PendingComposerReopen(

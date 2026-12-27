@@ -21,6 +21,10 @@ struct ComposerEditingSnapshot {
   let draft: PostComposerDraft
   let savedDraftID: UUID?
 
+  var photoSaveIssue: String? {
+    draft.hasUnwrittenPhotos ? ComposerEditingError.photoWriteFailed.errorDescription : nil
+  }
+
   func requireWrittenPhotos() throws {
     if draft.hasUnwrittenPhotos { throw ComposerEditingError.photoWriteFailed }
   }
