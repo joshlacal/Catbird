@@ -105,6 +105,7 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
 
   var onLinkRequest: ((TilePendingLinkRequest) -> Void)?
   var onSizeChange: ((TileSize) -> Void)?
+  var onRestrictedFeature: (() -> Void)?
 
   private weak var webView: WKWebView?
   private let evaluateJS: ((String) -> Void)?
@@ -272,6 +273,8 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
       handleLinkMessage(kind: kind, dict: dict)
     case "size":
       handleSizeMessage(kind: kind, dict: dict)
+    case "restricted":
+      onRestrictedFeature?()
     default:
       break
     }

@@ -28,6 +28,7 @@ struct TileLiveView: View {
   @State private var loadState: TileWebViewLoadState = .loading
   @State private var activeBridge: TileProtocolBridge?
   @State private var pendingLinkRequest: TilePendingLinkRequest?
+  @State private var showsRestrictedFeatureNotice = false
 
   init(
     manifest: TileManifest,
@@ -93,6 +94,9 @@ struct TileLiveView: View {
       )
       CatbirdHairline()
       webViewContainer
+      if showsRestrictedFeatureNotice {
+        restrictedFeatureNotice
+      }
     }
     .modifier(TileLiveChromeModifier(isExpandedSheet: isExpandedSheet))
     .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
@@ -126,6 +130,20 @@ struct TileLiveView: View {
 
   // MARK: - Subviews
 
+  private var restrictedFeatureNotice: some View {
+    CatbirdNotice(
+      tone: .info,
+      title: "Part of this tile is off",
+      message: "Catbird turns off 3D graphics, sound effects, storage and WebAssembly in tiles so they can’t reach the network.",
+      onDismiss: {
+        showsRestrictedFeatureNotice = false
+        invalidateFeedRowHeight?()
+      }
+    )
+    .padding(Space.sm)
+    .accessibilityIdentifier("webtiles.restrictedNotice")
+  }
+
   private var webViewContainer: some View {
     ZStack {
       TileWebView(
@@ -141,6 +159,10 @@ struct TileLiveView: View {
         },
         onSizeChange: { newSize in
           handleTileSizeChange(newSize)
+        },
+        onRestrictedFeature: {
+          showsRestrictedFeatureNotice = true
+          invalidateFeedRowHeight?()
         },
         onLoadStateChange: { newState in
           Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {

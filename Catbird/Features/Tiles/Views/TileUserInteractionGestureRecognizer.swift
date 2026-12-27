@@ -7,6 +7,20 @@ import WebKit
   import AppKit
 #endif
 
+// MARK: - Tile network isolation
+
+extension WKWebViewConfiguration {
+  /// Turns on WebKit's Lockdown Mode, the only public setting that removes WebRTC from
+  /// every frame. Document-start scripts cannot: a subframe whose navigation is pending
+  /// or cancelled exposes an unscripted window with a working `RTCPeerConnection`.
+  ///
+  /// Lockdown Mode also removes WebAssembly, WebGL, IndexedDB and Web Audio from tiles.
+  /// Only tile web views use this.
+  func applyTileIsolation() {
+    defaultWebpagePreferences.isLockdownModeEnabled = true
+  }
+}
+
 // MARK: - TileViewportZoomCalculator
 
 /// Computes viewport/transform scale factors to fit fixed-width desktop tiles inside narrower
@@ -163,6 +177,7 @@ enum TileNavigationPolicyEvaluator {
     private var lastReportedBoundsWidth: CGFloat = 0
 
     override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+      configuration.applyTileIsolation()
       super.init(frame: frame, configuration: configuration)
       let recognizer = TileUserInteractionGestureRecognizer { [weak self] in
         self?.onUserInteraction?()
@@ -196,6 +211,16 @@ enum TileNavigationPolicyEvaluator {
     var onBoundsWidthChange: ((CGFloat) -> Void)?
     var onUserInteraction: (() -> Void)?
     private var lastReportedBoundsWidth: CGFloat = 0
+
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+      configuration.applyTileIsolation()
+      super.init(frame: frame, configuration: configuration)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+      fatalError("init(coder:) is not supported")
+    }
 
     override func mouseDown(with event: NSEvent) {
       onUserInteraction?()
