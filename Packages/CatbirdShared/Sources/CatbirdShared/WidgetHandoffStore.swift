@@ -29,15 +29,15 @@ public enum WidgetHandoffStore: Sendable {
     let host: String
     let slotKey: String
     let createdAt: Date
-    let expiresAt: Date
+    var expiresAt: Date
   }
 
-  /// Registers a new opaque handoff token bound to `accountDID`, `host`, and
-  /// `slotKey`, replacing any prior token for the same `slotKey` and pruning
-  /// expired entries.
+  /// Returns the opaque handoff token bound to `accountDID`, `host`, and `slotKey`,
+  /// extending an unexpired one or registering a new one, and prunes expired entries.
   ///
-  /// Tokens are reusable until they expire, are replaced by a subsequent
-  /// timeline refresh for the same `slotKey`, or are purged on account logout.
+  /// Several widgets share a slot (two configured for one account), so a timeline
+  /// refresh must not invalidate the token another widget is still showing. Tokens
+  /// last until they expire or are purged on account logout.
   @discardableResult
   public static func registerToken(
     forAccountDID accountDID: String,
@@ -56,8 +56,13 @@ public enum WidgetHandoffStore: Sendable {
     }
 
     return lock.withLock {
-      var records = loadRecords(from: defaults).filter {
-        $0.expiresAt > now && $0.slotKey != trimmedSlot
+      var records = loadRecords(from: defaults).filter { $0.expiresAt > now }
+      if let index = records.firstIndex(where: {
+        $0.slotKey == trimmedSlot && $0.accountDID == trimmedDID && $0.host == normalizedHost
+      }) {
+        records[index].expiresAt = now.addingTimeInterval(tokenTTL)
+        saveRecords(records, to: defaults)
+        return records[index].token
       }
       let token = generateOpaqueToken()
       let record = Record(
@@ -70,7 +75,7 @@ public enum WidgetHandoffStore: Sendable {
       )
       records.append(record)
       if records.count > maxEntries {
-        records.sort { $0.createdAt < $1.createdAt }
+        records.sort { $0.expiresAt < $1.expiresAt }
         records = Array(records.suffix(maxEntries))
       }
       saveRecords(records, to: defaults)

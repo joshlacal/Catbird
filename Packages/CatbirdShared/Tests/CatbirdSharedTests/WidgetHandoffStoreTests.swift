@@ -94,33 +94,31 @@ struct WidgetHandoffStoreTests {
     )
   }
 
-  @Test("Registering for the same slot replaces the previous token while preserving other slots")
-  func slotReplacementAndMultiAccountCoexistence() throws {
+  @Test("A slot keeps one token per account and extends it on refresh")
+  func slotTokenReuseAndMultiAccountCoexistence() throws {
     let (defaults, suiteName) = try makeIsolatedDefaults()
     defer { defaults.removePersistentDomain(forName: suiteName) }
 
     let now = Date(timeIntervalSince1970: 1_760_000_000)
-    let aliceToken1 = try register(did: "did:plc:alice", defaults: defaults, now: now)
-    let bobToken = try register(did: "did:plc:bob", defaults: defaults, now: now)
+    let aliceToken1 = try register(did: "did:plc:alice", slotKey: "slot", defaults: defaults, now: now)
+    let bobToken = try register(did: "did:plc:bob", slotKey: "slot", defaults: defaults, now: now)
     let aliceToken2 = try register(
-      did: "did:plc:alice", defaults: defaults, now: now.addingTimeInterval(10)
+      did: "did:plc:alice", slotKey: "slot", defaults: defaults, now: now.addingTimeInterval(10)
     )
-    let checkTime = now.addingTimeInterval(20)
+    // Past the first registration's lifetime, inside the refreshed one.
+    let checkTime = now.addingTimeInterval(WidgetHandoffStore.tokenTTL + 5)
 
-    #expect(aliceToken1 != aliceToken2)
+    #expect(aliceToken1 == aliceToken2)
+    #expect(aliceToken1 != bobToken)
     #expect(
       WidgetHandoffStore.resolveAccountDID(
         forToken: aliceToken1, expectedHost: "compose", defaults: defaults, now: checkTime
-      ) == nil
-    )
-    #expect(
-      WidgetHandoffStore.resolveAccountDID(
-        forToken: aliceToken2, expectedHost: "compose", defaults: defaults, now: checkTime
       ) == "did:plc:alice"
     )
     #expect(
       WidgetHandoffStore.resolveAccountDID(
-        forToken: bobToken, expectedHost: "compose", defaults: defaults, now: checkTime
+        forToken: bobToken, expectedHost: "compose", defaults: defaults,
+        now: now.addingTimeInterval(20)
       ) == "did:plc:bob"
     )
   }

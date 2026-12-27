@@ -49,80 +49,36 @@ struct ComposeWidgetIntent: WidgetConfigurationIntent {
 
 struct ComposeWidgetEntry: TimelineEntry {
   let date: Date
-  let displayName: String?
-  let handle: String?
-  let accountDID: String?
-    let handoffToken: String?
+  let handoff: ComposeWidgetHandoff?
 }
 
 // MARK: - Compose Provider
 
 struct ComposeWidgetProvider: AppIntentTimelineProvider {
   func placeholder(in context: Context) -> ComposeWidgetEntry {
-      ComposeWidgetEntry(date: Date(), displayName: nil, handle: nil, accountDID: nil, handoffToken: nil)
+    ComposeWidgetEntry(date: Date(), handoff: nil)
   }
 
   func snapshot(for configuration: ComposeWidgetIntent, in context: Context) async -> ComposeWidgetEntry {
-      resolveEntry(for: configuration, registerHandoffToken: false)
+    resolveEntry(for: configuration)
   }
 
   func timeline(for configuration: ComposeWidgetIntent, in context: Context) async -> Timeline<ComposeWidgetEntry> {
-      let entry = resolveEntry(for: configuration, registerHandoffToken: true)
-      let nextRefresh = Date().addingTimeInterval(WidgetHandoffStore.refreshInterval)
-      return Timeline(entries: [entry], policy: .after(nextRefresh))
+    let entry = resolveEntry(for: configuration)
+    let nextRefresh = Date().addingTimeInterval(WidgetHandoffStore.refreshInterval)
+    return Timeline(entries: [entry], policy: .after(nextRefresh))
   }
 
-    private func resolveEntry(
-      for configuration: ComposeWidgetIntent,
-      registerHandoffToken: Bool
-    ) -> ComposeWidgetEntry {
-    let accounts = WidgetDataReader.allAccounts()
-      let slotKey = "compose:\(configuration.account?.id ?? "active")"
-
-    // Use the chosen account while it's still signed in to Catbird.
-    if let account = configuration.account,
-        let signedIn = accounts.first(where: { $0.did == account.id })
-      {
-        let token =
-          registerHandoffToken
-          ? WidgetHandoffStore.registerToken(
-            forAccountDID: signedIn.did,
-            host: "compose",
-            slotKey: slotKey
-          )
-          : nil
-      return ComposeWidgetEntry(
-        date: Date(),
-        displayName: signedIn.displayName,
-        handle: signedIn.handle,
-          accountDID: signedIn.did,
-          handoffToken: token
+  private func resolveEntry(for configuration: ComposeWidgetIntent) -> ComposeWidgetEntry {
+    ComposeWidgetEntry(
+      date: Date(),
+      handoff: ComposeWidgetHandoff.resolve(
+        configuredAccountID: configuration.account?.id,
+        accounts: WidgetDataReader.allAccounts(),
+        activeAccountDID: WidgetDataReader.activeAccountDID(),
+        isAppLockEnabled: WidgetDataReader.isAppLockEnabled()
       )
-    }
-
-    // Fall back to active account
-    let activeDID = WidgetDataReader.activeAccountDID()
-    if let activeDID,
-        let active = accounts.first(where: { $0.did == activeDID })
-      {
-        let token =
-          registerHandoffToken
-          ? WidgetHandoffStore.registerToken(
-            forAccountDID: active.did,
-            host: "compose",
-            slotKey: slotKey
-          )
-          : nil
-      return ComposeWidgetEntry(
-        date: Date(),
-        displayName: active.displayName,
-        handle: active.handle,
-          accountDID: active.did,
-          handoffToken: token
-      )
-    }
-
-      return ComposeWidgetEntry(date: Date(), displayName: nil, handle: nil, accountDID: nil, handoffToken: nil)
+    )
   }
 }
 
@@ -132,7 +88,7 @@ struct ComposeWidgetView: View {
   let entry: ComposeWidgetEntry
 
   private var promptText: LocalizedStringResource {
-    if entry.accountDID == nil {
+    if entry.handoff?.isSignedIn != true {
       return LocalizedStringResource(
         "Open Catbird to sign in",
         comment: "Prompt in the Quick Compose widget when no Bluesky account is signed in."
@@ -146,7 +102,7 @@ struct ComposeWidgetView: View {
 
   var body: some View {
     VStack(spacing: WidgetSpacing.sm) {
-      WidgetAvatar(name: entry.displayName ?? entry.handle, size: WidgetAvatarSize.xxl)
+      WidgetAvatar(name: entry.handoff?.displayName ?? entry.handoff?.handle, size: WidgetAvatarSize.xxl)
 
       Text(promptText)
         .widgetFont(.body, weight: .medium)
@@ -159,17 +115,7 @@ struct ComposeWidgetView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .containerBackground(.clear, for: .widget)
-    .widgetURL(composeURL)
-  }
-
-  private var composeURL: URL? {
-      var components = URLComponents()
-      components.scheme = "blue.catbird"
-      components.host = "compose"
-      if let token = entry.handoffToken, !token.isEmpty {
-        components.queryItems = [URLQueryItem(name: "token", value: token)]
-      }
-      return components.url
+    .widgetURL(entry.handoff?.url)
   }
 }
 

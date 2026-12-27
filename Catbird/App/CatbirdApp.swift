@@ -1545,6 +1545,14 @@ private extension CatbirdApp {
       host: host,
       activeAccountDID: appState.userDID
     )
+    if resolution.isRefusedCompose {
+      appState.toastManager.show(
+        ToastItem(
+          message: String(
+            localized: "That widget is out of date. Choose the account, then write your post.",
+            comment: "Shown when a compose widget tap cannot be matched to its account."),
+          icon: "person.crop.circle.badge.questionmark"))
+    }
     let beforeDelivery: SceneRouteCoordinator.BeforeDelivery?
     if resolution.opensComposer {
       beforeDelivery = { context in
