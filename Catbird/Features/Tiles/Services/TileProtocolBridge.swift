@@ -7,16 +7,6 @@ import UIKit
 import AppKit
 #endif
 
-// MARK: - TileProtocolCapabilities
-
-/// Declares which optional DASL Web Tiles host protocols are exposed in this context.
-struct TileProtocolCapabilities: Equatable, Sendable {
-  var supportsData: Bool = false
-
-  /// Standalone feed, thread, quote, and chat embed mode (`tp-data` returns HTTP 404).
-  static let standalone = TileProtocolCapabilities(supportsData: false)
-}
-
 // MARK: - TilePendingLinkRequest
 
 /// Pending `tp-link` confirmation request presented natively outside the WebView.
@@ -165,16 +155,6 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
     linkActivationGate.reset()
     sizeNegotiator.cancel()
     webView = nil
-  }
-
-  static func isAssistiveActivationRunning() -> Bool {
-    #if os(iOS)
-      return UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
-    #elseif os(macOS)
-      return NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
-    #else
-      return false
-    #endif
   }
 
   private func consumeLinkActivation() -> Bool {

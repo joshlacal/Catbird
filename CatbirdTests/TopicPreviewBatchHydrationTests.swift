@@ -1,6 +1,7 @@
 import Foundation
 import Petrel
 import Testing
+
 @testable import Catbird
 
 @Suite("Topic preview two-wave batch hydration", .serialized)

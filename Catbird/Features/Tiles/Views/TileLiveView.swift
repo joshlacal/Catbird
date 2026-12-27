@@ -95,7 +95,10 @@ struct TileLiveView: View {
       CatbirdHairline()
       webViewContainer
       if showsRestrictedFeatureNotice {
-        restrictedFeatureNotice
+        TileRestrictedFeatureNotice {
+          showsRestrictedFeatureNotice = false
+          invalidateFeedRowHeight?()
+        }
       }
     }
     .modifier(TileLiveChromeModifier(isExpandedSheet: isExpandedSheet))
@@ -129,20 +132,6 @@ struct TileLiveView: View {
   }
 
   // MARK: - Subviews
-
-  private var restrictedFeatureNotice: some View {
-    CatbirdNotice(
-      tone: .info,
-      title: "Part of this tile is off",
-      message: "Catbird turns off 3D graphics, sound effects, storage and WebAssembly in tiles so they can’t reach the network.",
-      onDismiss: {
-        showsRestrictedFeatureNotice = false
-        invalidateFeedRowHeight?()
-      }
-    )
-    .padding(Space.sm)
-    .accessibilityIdentifier("webtiles.restrictedNotice")
-  }
 
   private var webViewContainer: some View {
     ZStack {

@@ -363,8 +363,8 @@ actor CopilotHistoryStore {
   /// conversation is deleted; only a new conversation starts clean.
   func markPrivateRead(conversationID: UUID, accountDID: String) throws {
     guard !accountDID.isEmpty else { return }
-    try openPool(for: accountDID).write { db in
-      try db.execute(
+    try openPool(for: accountDID).write { database in
+      try database.execute(
         sql: "INSERT OR IGNORE INTO copilot_private_reads (conversation_id) VALUES (?)",
         arguments: [conversationID.uuidString]
       )
@@ -373,9 +373,9 @@ actor CopilotHistoryStore {
 
   func hasReadPrivateData(conversationID: UUID, accountDID: String) throws -> Bool {
     guard !accountDID.isEmpty else { return false }
-    return try openPool(for: accountDID).read { db in
+    return try openPool(for: accountDID).read { database in
       try Int.fetchOne(
-        db,
+        database,
         sql: "SELECT 1 FROM copilot_private_reads WHERE conversation_id = ?",
         arguments: [conversationID.uuidString]
       ) != nil

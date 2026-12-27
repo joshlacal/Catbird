@@ -136,7 +136,7 @@ struct WebPageFetchTool: Tool {
       Do not infer the page contents.
       """
 
-  let name = "fetch_web_page"
+    let name = "fetch_web_page"
   let description = """
   Reads a public web page as Markdown. Only links that already appear in the user's request, \
   the selected content, or earlier tool results can be opened.
@@ -185,7 +185,7 @@ struct WebPageFetchTool: Tool {
         )
       }
 
-    let url: URL
+      let url: URL
     do {
       url = try WebFetchURLPolicy.validate(arguments.url)
     } catch {

@@ -49,14 +49,14 @@ struct ComposeWidgetIntent: WidgetConfigurationIntent {
 
 struct ComposeWidgetEntry: TimelineEntry {
   let date: Date
-  let handoff: ComposeWidgetHandoff?
+    let handoff: ComposeWidgetHandoff?
 }
 
 // MARK: - Compose Provider
 
 struct ComposeWidgetProvider: AppIntentTimelineProvider {
   func placeholder(in context: Context) -> ComposeWidgetEntry {
-    ComposeWidgetEntry(date: Date(), handoff: nil)
+      ComposeWidgetEntry(date: Date(), handoff: nil)
   }
 
   func snapshot(for configuration: ComposeWidgetIntent, in context: Context) async -> ComposeWidgetEntry {
@@ -65,20 +65,20 @@ struct ComposeWidgetProvider: AppIntentTimelineProvider {
 
   func timeline(for configuration: ComposeWidgetIntent, in context: Context) async -> Timeline<ComposeWidgetEntry> {
     let entry = resolveEntry(for: configuration)
-    let nextRefresh = Date().addingTimeInterval(WidgetHandoffStore.refreshInterval)
-    return Timeline(entries: [entry], policy: .after(nextRefresh))
+      let nextRefresh = Date().addingTimeInterval(WidgetHandoffStore.refreshInterval)
+      return Timeline(entries: [entry], policy: .after(nextRefresh))
   }
 
   private func resolveEntry(for configuration: ComposeWidgetIntent) -> ComposeWidgetEntry {
-    ComposeWidgetEntry(
-      date: Date(),
-      handoff: ComposeWidgetHandoff.resolve(
-        configuredAccountID: configuration.account?.id,
-        accounts: WidgetDataReader.allAccounts(),
-        activeAccountDID: WidgetDataReader.activeAccountDID(),
-        isAppLockEnabled: WidgetDataReader.isAppLockEnabled()
+      ComposeWidgetEntry(
+        date: Date(),
+        handoff: ComposeWidgetHandoff.resolve(
+          configuredAccountID: configuration.account?.id,
+          accounts: WidgetDataReader.allAccounts(),
+          activeAccountDID: WidgetDataReader.activeAccountDID(),
+          isAppLockEnabled: WidgetDataReader.isAppLockEnabled()
       )
-    )
+      )
   }
 }
 
@@ -88,7 +88,7 @@ struct ComposeWidgetView: View {
   let entry: ComposeWidgetEntry
 
   private var promptText: LocalizedStringResource {
-    if entry.handoff?.isSignedIn != true {
+      if entry.handoff?.isSignedIn != true {
       return LocalizedStringResource(
         "Open Catbird to sign in",
         comment: "Prompt in the Quick Compose widget when no Bluesky account is signed in."
@@ -102,7 +102,7 @@ struct ComposeWidgetView: View {
 
   var body: some View {
     VStack(spacing: WidgetSpacing.sm) {
-      WidgetAvatar(name: entry.handoff?.displayName ?? entry.handoff?.handle, size: WidgetAvatarSize.xxl)
+        WidgetAvatar(name: entry.handoff?.displayName ?? entry.handoff?.handle, size: WidgetAvatarSize.xxl)
 
       Text(promptText)
         .widgetFont(.body, weight: .medium)
@@ -115,7 +115,7 @@ struct ComposeWidgetView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .containerBackground(.clear, for: .widget)
-    .widgetURL(entry.handoff?.url)
+      .widgetURL(entry.handoff?.url)
   }
 }
 

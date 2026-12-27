@@ -5,6 +5,7 @@ import Foundation
 import Petrel
 import Testing
 import UserNotifications
+
 @testable import Catbird
 
 private final class NetGuardCallerStubProtocol: URLProtocol, @unchecked Sendable {

@@ -7,6 +7,112 @@ import Foundation
 #endif
 
 extension AppLockCoordinator {
+  static let preferenceKey = "biometric_auth_enabled"
+  /// How long macOS may take to reactivate the app after a prompt closes.
+  nonisolated static let promptReturnGrace: TimeInterval = 2
+
+  /// iOS: app is about to resign active (App Switcher, screen lock, Control Center).
+  /// Covers the window immediately before iOS captures a snapshot without prompting
+  /// LocalAuthentication.
+  func appWillResignActive() {
+    guard isEnabled, !isAuthenticating else { return }
+    isPrivacyShieldActive = true
+  }
+
+  /// App became active again. Clears the resign-active privacy shield on iOS, and on macOS
+  /// runs any auto-prompt that was deferred while the app was inactive or the display slept.
+  func appDidBecomeActive() {
+    isPrivacyShieldActive = false
+    #if os(macOS)
+      promptPendingUnlockOnActivationIfNeeded()
+    #endif
+  }
+
+  /// Registers a callback invoked on the main actor whenever `isLocked` changes.
+  @discardableResult
+  func addLockStateObserver(_ observer: @escaping @MainActor (Bool) -> Void) -> UUID {
+    let id = UUID()
+    lockStateObservers[id] = observer
+    return id
+  }
+
+  func removeLockStateObserver(_ id: UUID) {
+    lockStateObservers.removeValue(forKey: id)
+  }
+
+  func notifyLockStateChanged() {
+    let locked = isLocked
+    for observer in lockStateObservers.values {
+      observer(locked)
+    }
+  }
+
+  /// Whether account data may be used right now, for callers that run without the app
+  /// coming to the foreground (App Intents). Locks first if the timeout has passed while
+  /// the app was away, which `appWillBecomeActive` would otherwise only notice on return.
+  func isUnlockedNow() -> Bool {
+    if isEnabled, let inactiveSince, hasTimedOut(since: inactiveSince) {
+      isLocked = true
+    }
+    return !isLocked
+  }
+
+  func hasTimedOut(since start: Date) -> Bool {
+    if timeout == .immediately { return true }
+    let elapsed = now().timeIntervalSince(start)
+    // A clock moved backwards cannot prove the user was away briefly: lock.
+    return elapsed > timeout.interval || elapsed < 0
+  }
+
+  func startObservingLifecycle() {
+    let center = NotificationCenter.default
+    #if os(iOS)
+      lifecycleObservers.append(
+        center.addObserver(
+          forName: UIApplication.willResignActiveNotification,
+          object: nil,
+          queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appWillResignActive() }
+        }
+      )
+      lifecycleObservers.append(
+        center.addObserver(
+          forName: UIApplication.didBecomeActiveNotification,
+          object: nil,
+          queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appDidBecomeActive() }
+        }
+      )
+      let inactive = UIApplication.didEnterBackgroundNotification
+      let active = UIApplication.willEnterForegroundNotification
+    #elseif os(macOS)
+      lifecycleObservers.append(
+        center.addObserver(
+          forName: NSApplication.didBecomeActiveNotification,
+          object: nil,
+          queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appDidBecomeActive() }
+        }
+      )
+      let inactive = NSApplication.didResignActiveNotification
+      let active = NSApplication.willBecomeActiveNotification
+      registerMacOSWorkspaceObservers()
+    #endif
+    #if os(iOS) || os(macOS)
+      lifecycleObservers.append(
+        center.addObserver(forName: inactive, object: nil, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appDidBecomeInactive() }
+        })
+      lifecycleObservers.append(
+        center.addObserver(forName: active, object: nil, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appWillBecomeActive() }
+        })
+    #endif
+  }
+
   /// Registers a callback invoked on the main actor whenever `isEnabled` changes.
   @discardableResult
   func addEnabledStateObserver(_ observer: @escaping @MainActor (Bool) -> Void) -> UUID {

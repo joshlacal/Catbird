@@ -20,7 +20,6 @@ import SwiftUI
 @MainActor
 @Observable
 final class AppLockCoordinator {
-  static let preferenceKey = "biometric_auth_enabled"
 
   /// The saved "Require App Unlock" preference.
   private(set) var isEnabled: Bool {
@@ -49,7 +48,7 @@ final class AppLockCoordinator {
   }
   /// True while the app has resigned active on iOS and must cover its window before
   /// iOS captures an App Switcher snapshot, without triggering biometric prompts.
-  private(set) var isPrivacyShieldActive = false
+  var isPrivacyShieldActive = false
   /// An unlock or preference-change prompt is on screen.
   private(set) var isAuthenticating = false
   /// Outcome of the last failed attempt, for user-facing messaging.
@@ -74,18 +73,16 @@ final class AppLockCoordinator {
   /// The app resigned active because of our own prompt; not yet counted as time away.
   @ObservationIgnored private var deactivatedByAuthPrompt = false
   @ObservationIgnored private var promptReturnTask: Task<Void, Never>?
-  /// How long macOS may take to reactivate the app after a prompt closes.
-  nonisolated static let promptReturnGrace: TimeInterval = 2
   @ObservationIgnored var inactiveSince: Date?
   @ObservationIgnored var pendingAutoPromptOnActivation = false
   @ObservationIgnored var isDisplayAsleep = false
   @ObservationIgnored private var unlockTask: Task<Bool, Never>?
   @ObservationIgnored nonisolated(unsafe) var inactivityRelockTask: Task<Void, Never>?
-  @ObservationIgnored private var lifecycleObservers: [NSObjectProtocol] = []
+  @ObservationIgnored var lifecycleObservers: [NSObjectProtocol] = []
   #if os(macOS)
     @ObservationIgnored nonisolated(unsafe) var workspaceObservers: [NSObjectProtocol] = []
   #endif
-  @ObservationIgnored private var lockStateObservers: [UUID: @MainActor (Bool) -> Void] = [:]
+  @ObservationIgnored var lockStateObservers: [UUID: @MainActor (Bool) -> Void] = [:]
   @ObservationIgnored var enabledStateObservers: [UUID: @MainActor (Bool) -> Void] = [:]
   private let logger = Logger(subsystem: "blue.catbird", category: "AppLock")
 
@@ -127,25 +124,6 @@ final class AppLockCoordinator {
         NSWorkspace.shared.notificationCenter.removeObserver(observer)
       }
     #endif
-  }
-
-  /// Registers a callback invoked on the main actor whenever `isLocked` changes.
-  @discardableResult
-  func addLockStateObserver(_ observer: @escaping @MainActor (Bool) -> Void) -> UUID {
-    let id = UUID()
-    lockStateObservers[id] = observer
-    return id
-  }
-
-  func removeLockStateObserver(_ id: UUID) {
-    lockStateObservers.removeValue(forKey: id)
-  }
-
-  private func notifyLockStateChanged() {
-    let locked = isLocked
-    for observer in lockStateObservers.values {
-      observer(locked)
-    }
   }
 
   // MARK: - Unlock
@@ -251,7 +229,8 @@ final class AppLockCoordinator {
     isAuthenticating = true
     defer { endAuthentication() }
 
-    let reason = enabled
+    let reason =
+      enabled
       ? String(localized: "Turn on App Lock for Catbird")
       : String(localized: "Turn off App Lock for Catbird")
     // With no passcode at all, no prompt can succeed and unlock already lets anyone in
@@ -331,40 +310,6 @@ final class AppLockCoordinator {
     shouldAutoPromptUnlock = false
   }
 
-  /// Whether account data may be used right now, for callers that run without the app
-  /// coming to the foreground (App Intents). Locks first if the timeout has passed while
-  /// the app was away, which `appWillBecomeActive` would otherwise only notice on return.
-  func isUnlockedNow() -> Bool {
-    if isEnabled, let inactiveSince, hasTimedOut(since: inactiveSince) {
-      isLocked = true
-    }
-    return !isLocked
-  }
-
-  private func hasTimedOut(since start: Date) -> Bool {
-    if timeout == .immediately { return true }
-    let elapsed = now().timeIntervalSince(start)
-    // A clock moved backwards cannot prove the user was away briefly: lock.
-    return elapsed > timeout.interval || elapsed < 0
-  }
-
-  /// iOS: app is about to resign active (App Switcher, screen lock, Control Center).
-  /// Covers the window immediately before iOS captures a snapshot without prompting
-  /// LocalAuthentication.
-  func appWillResignActive() {
-    guard isEnabled, !isAuthenticating else { return }
-    isPrivacyShieldActive = true
-  }
-
-  /// App became active again. Clears the resign-active privacy shield on iOS, and on macOS
-  /// runs any auto-prompt that was deferred while the app was inactive or the display slept.
-  func appDidBecomeActive() {
-    isPrivacyShieldActive = false
-    #if os(macOS)
-      promptPendingUnlockOnActivationIfNeeded()
-    #endif
-  }
-
   /// iOS: entered background. macOS: app resigned active.
   func appDidBecomeInactive() {
     if authPromptDeactivatesApp, isAuthenticating {
@@ -388,52 +333,5 @@ final class AppLockCoordinator {
     defer { inactiveSince = nil }
     guard isEnabled, let inactiveSince, hasTimedOut(since: inactiveSince) else { return }
     isLocked = true
-  }
-
-  private func startObservingLifecycle() {
-    let center = NotificationCenter.default
-    #if os(iOS)
-      lifecycleObservers.append(
-        center.addObserver(
-          forName: UIApplication.willResignActiveNotification,
-          object: nil,
-          queue: .main
-        ) { [weak self] _ in
-          MainActor.assumeIsolated { self?.appWillResignActive() }
-        }
-      )
-      lifecycleObservers.append(
-        center.addObserver(
-          forName: UIApplication.didBecomeActiveNotification,
-          object: nil,
-          queue: .main
-        ) { [weak self] _ in
-          MainActor.assumeIsolated { self?.appDidBecomeActive() }
-        }
-      )
-      let inactive = UIApplication.didEnterBackgroundNotification
-      let active = UIApplication.willEnterForegroundNotification
-    #elseif os(macOS)
-      lifecycleObservers.append(
-        center.addObserver(
-          forName: NSApplication.didBecomeActiveNotification,
-          object: nil,
-          queue: .main
-        ) { [weak self] _ in
-          MainActor.assumeIsolated { self?.appDidBecomeActive() }
-        }
-      )
-      let inactive = NSApplication.didResignActiveNotification
-      let active = NSApplication.willBecomeActiveNotification
-      registerMacOSWorkspaceObservers()
-    #endif
-    #if os(iOS) || os(macOS)
-    lifecycleObservers.append(center.addObserver(forName: inactive, object: nil, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.appDidBecomeInactive() }
-    })
-    lifecycleObservers.append(center.addObserver(forName: active, object: nil, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.appWillBecomeActive() }
-    })
-    #endif
   }
 }

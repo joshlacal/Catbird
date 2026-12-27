@@ -137,8 +137,7 @@
     private static func probePage(port: UInt16) -> String {
       """
       <!doctype html><html><body><script>
-      (function () {
-        var results = {}, keep = [];
+      (function () { var results = {}, keep = [];
         function attempt(name, get) {
           try {
             var w = get();

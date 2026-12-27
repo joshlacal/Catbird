@@ -3963,9 +3963,10 @@ final class ChatManager: StateInvalidationSubscriber {
   /// configured custom chat server DID is not authorized by its granted OAuth scopes.
   func chatAuthorizationError(
     forStatusCode code: Int,
-    mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch? = CatbirdOAuthScopes.activeServerAuthorizationMismatch()
+    mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch? =
+      CatbirdOAuthScopes.activeServerAuthorizationMismatch()
   ) -> ChatError {
-    if (code == 401 || code == 403), mismatch?.chatUnsupported == true {
+    if code == 401 || code == 403, mismatch?.chatUnsupported == true {
       return .customServerUnauthorized
     }
     return .networkError(code: code)

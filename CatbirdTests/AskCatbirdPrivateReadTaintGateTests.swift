@@ -2,6 +2,7 @@ import Foundation
 import OSLog
 import Petrel
 import Testing
+
 @testable import Catbird
 
 #if canImport(FoundationModels)

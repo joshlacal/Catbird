@@ -79,49 +79,10 @@ enum MacOSSettingsPane: Hashable, Sendable {
     }
   }
 
-  /// Filters `SettingsCatalog.search` for macOS, omitting iOS-only App Icon entries.
-  static func filteredSearchResults(
-    for query: String,
-    supportsBiometrics: Bool = false
-  ) -> [SettingsSearchEntry] {
+    /// Filters `SettingsCatalog.search` for macOS, omitting iOS-only App Icon entries.
+    static func filteredSearchResults(for query: String, supportsBiometrics: Bool = false) -> [SettingsSearchEntry] {
     SettingsCatalog.search(query).filter { entry in
-      entry.target.screen != .appIcon
-    }
-  }
-
-  static func symbol(for screen: SettingsScreenID) -> String {
-    if screen == .messages { return "bubble.left.and.bubble.right" }
-    if screen == .askCatbird { return "sparkles" }
-    if screen == .supportCatbird { return "heart.fill" }
-    switch family(for: screen) {
-    case .account: return "person.fill"
-    case .privacy: return "hand.raised.fill"
-    case .notifications: return "bell.fill"
-    case .feeds: return "rectangle.stack.fill"
-    case .moderation: return "shield.fill"
-    case .media: return "play.rectangle.fill"
-    case .language: return "character.bubble.fill"
-    case .appearance: return "paintbrush.fill"
-    case .accessibility: return "accessibility"
-    case .support: return "questionmark.circle.fill"
-    case .advanced: return "gearshape.2.fill"
-    }
-  }
-
-  static func family(for screen: SettingsScreenID) -> SettingsIconFamily {
-    switch screen {
-    case .accountSecurity, .accountDetails, .automationLabel: return .account
-    case .privacyInteractions, .visibility, .activityPrivacy, .messages, .defaultPostInteractions: return .privacy
-    case .notifications, .activitySubscriptions: return .notifications
-    case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
-         .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification, .askCatbird: return .feeds
-    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .mutedThreads, .blockedAccounts: return .moderation
-    case .mediaLinks, .externalMedia: return .media
-    case .language: return .language
-    case .appearance, .appIcon: return .appearance
-    case .accessibility, .textReadability: return .accessibility
-    case .helpAbout, .supportCatbird, .help, .blueskyHelpCenter, .about, .licenses, .home: return .support
-    case .advanced, .providers, .systemLogs, .cache, .troubleshooting: return .advanced
+        entry.target.screen != .appIcon
     }
   }
 }
@@ -360,7 +321,7 @@ struct MacOSSettingsView: View {
       let results = MacOSSettingsPane.filteredSearchResults(for: trimmedSearch)
     Section("Search Results") {
       if results.isEmpty {
-        Text("No settings found. Try autoplay, muted words, or text size.")
+          Text("No settings found. Try autoplay, muted words, or text size.")
           .appFont(AppTextRole.footnote)
           .foregroundStyle(theme.text(.secondary))
           .padding(.vertical, Space.xs)
@@ -383,14 +344,14 @@ struct MacOSSettingsView: View {
                   .appFont(AppTextRole.subheadline.weight(.medium))
                   .foregroundStyle(theme.text(.primary))
                   .lineLimit(1)
-                  Text(
-                    SettingsSearchSummaryFormatter.summary(
-                      for: entry,
-                      appState: appState,
+                Text(
+                  SettingsSearchSummaryFormatter.summary(
+                    for: entry,
+                    appState: appState,
                       appLockEnabled: appStateManager.appLock.isEnabled,
                       appLockTimeout: appStateManager.appLock.timeout
-                    )
                   )
+                )
                   .appFont(AppTextRole.caption)
                   .foregroundStyle(theme.text(.secondary))
                   .lineLimit(2)

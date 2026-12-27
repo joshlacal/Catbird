@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import WebKit
+
 #if os(iOS)
   import UIKit.UIGestureRecognizerSubclass
 #elseif os(macOS)

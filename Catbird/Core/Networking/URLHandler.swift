@@ -249,7 +249,7 @@ final class URLHandler {
       return false
     }
 
-        return false
+    return false
     }
 
     private func isBlueskyOrBskyAppURL(_ url: URL) -> Bool {

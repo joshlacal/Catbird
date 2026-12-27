@@ -329,11 +329,11 @@ actor BlueskyIntelligenceAgent {
                         throw BlueskyAgentError.missingClient
                     }
 
-                    let taintLatch = await conversationTaintLatch(
-                      conversationID: conversationID, accountDID: accountDID,
-                      alreadyPrivate: context.isPrivateContext || history.carriesPrivateData)
+            let taintLatch = await conversationTaintLatch(
+              conversationID: conversationID, accountDID: accountDID,
+              alreadyPrivate: context.isPrivateContext || history.carriesPrivateData)
 
-                    if effectiveRoute == .privateCloudCompute {
+            if effectiveRoute == .privateCloudCompute {
                         guard #available(iOS 27.0, macOS 27.0, *) else {
                             throw CopilotCloudUnavailableError(reason: CopilotCloudAvailability.operatingSystemRequirement)
                         }
@@ -351,8 +351,8 @@ actor BlueskyIntelligenceAgent {
                                 filtersSnapshot: filtersSnapshot,
                                 continuation: continuation,
                                 deltaTracker: cloudDeltaTracker,
-                                generation: generation,
-                                taintLatch: taintLatch
+                  generation: generation,
+                  taintLatch: taintLatch
                             )
                         } catch {
                             if Task.isCancelled || error is CancellationError || turnGeneration.value != generation {
@@ -378,8 +378,8 @@ actor BlueskyIntelligenceAgent {
                                 imageAuthorization: imageAuthorization,
                                 filtersSnapshot: filtersSnapshot,
                                 continuation: continuation,
-                                generation: generation,
-                                taintLatch: taintLatch
+                  generation: generation,
+                  taintLatch: taintLatch
                             )
                         }
                     } else {
@@ -413,8 +413,8 @@ actor BlueskyIntelligenceAgent {
                             imageAuthorization: imageAuthorization,
                             filtersSnapshot: filtersSnapshot,
                             continuation: continuation,
-                            generation: generation,
-                            taintLatch: taintLatch
+                generation: generation,
+                taintLatch: taintLatch
                         )
                     }
 
@@ -473,19 +473,19 @@ actor BlueskyIntelligenceAgent {
     /// or the retry is blocked too, and never retries once the quota is spent.
     @available(iOS 27.0, macOS 27.0, *)
     private func retryWithNarrowedEvidence(
-        after failedTracker: TurnDeltaTracker,
-        client: ATProtoClient,
-        accountDID: String,
-        prompt: String,
-        context: CopilotContext,
-        history: [CopilotStoredTurn],
-        selectedImageIDs: [String],
-        localImages: [CGImage],
-        imageAuthorization: CopilotImageAuthorization,
-        filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
-        continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
-        generation: UInt64,
-        taintLatch: AskCatbirdPrivateDataTaintLatch
+      after failedTracker: TurnDeltaTracker,
+      client: ATProtoClient,
+      accountDID: String,
+      prompt: String,
+      context: CopilotContext,
+      history: [CopilotStoredTurn],
+      selectedImageIDs: [String],
+      localImages: [CGImage],
+      imageAuthorization: CopilotImageAuthorization,
+      filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
+      continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
+      generation: UInt64,
+      taintLatch: AskCatbirdPrivateDataTaintLatch
     ) async throws {
         try turnGeneration.check(generation)
         let narrowed = await failedTracker.buildNarrowedCarryover()
@@ -515,7 +515,7 @@ actor BlueskyIntelligenceAgent {
                 continuation: continuation,
                 deltaTracker: TurnDeltaTracker(),
                 generation: generation,
-                taintLatch: taintLatch,
+          taintLatch: taintLatch,
                 narrowed: narrowed,
                 narrowedActivityID: activityID
             )
@@ -533,21 +533,21 @@ actor BlueskyIntelligenceAgent {
 
     @available(iOS 27.0, macOS 27.0, *)
     private func runCloudTurn(
-        client: ATProtoClient,
-        accountDID: String,
-        prompt: String,
-        context: CopilotContext,
-        history: [CopilotStoredTurn],
-        selectedImageIDs: [String],
-        localImages: [CGImage],
-        imageAuthorization: CopilotImageAuthorization,
-        filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
-        continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
-        deltaTracker: TurnDeltaTracker,
-        generation: UInt64,
-        taintLatch: AskCatbirdPrivateDataTaintLatch,
-        narrowed: AskCatbirdEvidenceNarrowing.Result? = nil,
-        narrowedActivityID: UUID? = nil
+      client: ATProtoClient,
+      accountDID: String,
+      prompt: String,
+      context: CopilotContext,
+      history: [CopilotStoredTurn],
+      selectedImageIDs: [String],
+      localImages: [CGImage],
+      imageAuthorization: CopilotImageAuthorization,
+      filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
+      continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
+      deltaTracker: TurnDeltaTracker,
+      generation: UInt64,
+      taintLatch: AskCatbirdPrivateDataTaintLatch,
+      narrowed: AskCatbirdEvidenceNarrowing.Result? = nil,
+      narrowedActivityID: UUID? = nil
     ) async throws {
         if let injectedCloudRuntime = turnHooks?.cloudRuntime {
             try turnGeneration.check(generation)
@@ -568,7 +568,7 @@ actor BlueskyIntelligenceAgent {
                 continuation: continuation,
                 deltaTracker: deltaTracker,
                 generation: generation,
-                taintLatch: taintLatch,
+          taintLatch: taintLatch,
                 narrowed: narrowed,
                 narrowedActivityID: narrowedActivityID
             )
@@ -602,7 +602,7 @@ actor BlueskyIntelligenceAgent {
                 continuation: continuation,
                 deltaTracker: deltaTracker,
                 generation: generation,
-                taintLatch: taintLatch,
+          taintLatch: taintLatch,
                 narrowed: narrowed,
                 narrowedActivityID: narrowedActivityID
             )
@@ -617,24 +617,24 @@ actor BlueskyIntelligenceAgent {
 
     @available(iOS 27.0, macOS 27.0, *)
     private func runPrivateCloudComputeTurn(
-        model: PrivateCloudComputeLanguageModel?,
-        tokenizerModel: SystemLanguageModel?,
-        injectedRuntime: CopilotTurnRuntime?,
-        client: ATProtoClient,
-        accountDID: String,
-        prompt: String,
-        context: CopilotContext,
-        history: [CopilotStoredTurn],
-        selectedImageIDs: [String],
-        localImages: [CGImage],
-        imageAuthorization: CopilotImageAuthorization,
-        filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
-        continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
-        deltaTracker: TurnDeltaTracker,
-        generation: UInt64,
-        taintLatch: AskCatbirdPrivateDataTaintLatch,
-        narrowed: AskCatbirdEvidenceNarrowing.Result? = nil,
-        narrowedActivityID: UUID? = nil
+      model: PrivateCloudComputeLanguageModel?,
+      tokenizerModel: SystemLanguageModel?,
+      injectedRuntime: CopilotTurnRuntime?,
+      client: ATProtoClient,
+      accountDID: String,
+      prompt: String,
+      context: CopilotContext,
+      history: [CopilotStoredTurn],
+      selectedImageIDs: [String],
+      localImages: [CGImage],
+      imageAuthorization: CopilotImageAuthorization,
+      filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
+      continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
+      deltaTracker: TurnDeltaTracker,
+      generation: UInt64,
+      taintLatch: AskCatbirdPrivateDataTaintLatch,
+      narrowed: AskCatbirdEvidenceNarrowing.Result? = nil,
+      narrowedActivityID: UUID? = nil
     ) async throws {
         try turnGeneration.check(generation)
         // Query the cloud model's real window first so tool limits, read budgets,
@@ -919,16 +919,16 @@ actor BlueskyIntelligenceAgent {
     }
 
     private func runOnDeviceTurn(
-        model: SystemLanguageModel?, client: ATProtoClient, accountDID: String,
-        prompt: String, context: CopilotContext, history: [CopilotStoredTurn],
-        selectedImageIDs: [String], localImages: [CGImage],
-        imageAuthorization: CopilotImageAuthorization,
-        filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
-        continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
-        generation: UInt64,
-        taintLatch: AskCatbirdPrivateDataTaintLatch,
-        fallbackActivityID: UUID? = nil,
-        fallbackCarryover: PCCFallbackCarryover? = nil
+      model: SystemLanguageModel?, client: ATProtoClient, accountDID: String,
+      prompt: String, context: CopilotContext, history: [CopilotStoredTurn],
+      selectedImageIDs: [String], localImages: [CGImage],
+      imageAuthorization: CopilotImageAuthorization,
+      filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
+      continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
+      generation: UInt64,
+      taintLatch: AskCatbirdPrivateDataTaintLatch,
+      fallbackActivityID: UUID? = nil,
+      fallbackCarryover: PCCFallbackCarryover? = nil
     ) async throws {
         try turnGeneration.check(generation)
         let localContextSize = model?.contextSize
