@@ -279,39 +279,26 @@ extension PostComposerViewModel {
         return selectedEmbedURL == url && urlCards[url] != nil
     }
 
-    func removeURLFromText(for url: String) {
-        // Remove the URL from the text but keep the card for embedding
-        // This allows users to post just the embed card without the URL text
-
-        // First check if URL is currently in detected URLs
-        guard let urlToRemove = detectedURLs.first(where: { $0 == url }) else {
-            logger.debug("Cannot remove URL from text - not found in detectedURLs: \(url)")
-            return
-        }
-
-        // Mark this URL as one to keep for embedding even when not in text
-        urlsKeptForEmbed.insert(url)
-        logger.debug("Marked URL as kept for embed: \(url)")
-
-        // Find and remove the URL from the text
-        if let range = postText.range(of: urlToRemove) {
-            isUpdatingText = true
-            postText.removeSubrange(range)
-            // Clean up any extra whitespace
-            postText = postText.replacingOccurrences(of: "  ", with: " ")
-            postText = postText.trimmingCharacters(in: .whitespacesAndNewlines)
-            isUpdatingText = false
-            syncAttributedTextFromPlainText()
-
-            // Update content to regenerate facets without this URL
-            updatePostContent()
-
-            // Reset typing attributes to prevent blue text inheritance
-            resetTypingAttributes()
-
-            logger.debug("Removed URL from text but kept card for embedding: \(url)")
-        }
+  func removeURLFromText(for url: String) {
+    guard detectedURLs.contains(url), let removal = ComposerLinkEdit.hiddenAddressRange(url, in: postText) else {
+      return
     }
+    let range = NSRange(removal, in: postText)
+    let links = ComposerLinkEdit.movingLinks(activeLinkFacets, replacing: range, withLength: 0)
+    urlsKeptForEmbed.insert(url)
+    isUpdatingText = true
+    // Use the deletion boundary for matching repeated aliases, then restore the actual caret.
+    let caret = max(0, cursorPosition)
+    cursorPosition = range.location
+    postText.removeSubrange(removal)
+    let removedBeforeCaret = min(range.length, max(0, caret - range.location))
+    cursorPosition = min(postText.utf16.count, caret - removedBeforeCaret)
+    isUpdatingText = false
+    updateManualLinkFacets(from: links)
+    syncAttributedTextFromPlainText()
+    updatePostContent()
+    resetTypingAttributes()
+  }
 
     /// Reset UITextView typing attributes to default to prevent link styling inheritance
     func resetTypingAttributes() {

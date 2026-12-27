@@ -6,52 +6,9 @@ import Testing
 
 @testable import Catbird
 
-/// The same alias in two collections. No network or account access is required.
-private final class CompositionCatalogProtocol: URLProtocol {
-  override static func canInit(with request: URLRequest) -> Bool { true }
-  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-  override func startLoading() {
-    guard let url = request.url, url.lastPathComponent == "blue.moji.collection.searchItems",
-      request.httpMethod == "GET", request.value(forHTTPHeaderField: "Authorization") == nil,
-      let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
-    else {
-      client?.urlProtocol(self, didFailWithError: URLError(.badURL))
-      return
-    }
-    let cid = "bafyreigcbejsa3332dexqnqg5t5nx5d46g57u2nndfotuiwjsq3hvsmkfa"
-    let asset = "bafkreid2gz6qqan76e5ixrw2tgrwof5aqhulxj2gqptryn7j7s4og5vepm"
-    let blob = """
-      {"ref":{"$link":"\(asset)"},"size":21278,"$type":"blob","mimeType":"image/png"}
-      """
-    let items = ["did:plc:w5pfavrjij2ax3ur34tvbkg2", "did:plc:kmzpsik7s5y5fwu7nnkngfx4"].map { did in
-      """
-      {"uri":"at://\(did)/blue.moji.collection.item/wave","did":"\(did)","name":":wave:","cid":"\(cid)",
-      "alt":"A waving hand","formats":{"$type":"blue.moji.collection.item#formats_v1","png_128":\(blob)},
-      "stickerFormats":{"$type":"blue.moji.collection.item#stickerFormats_v0","png_512":\(blob)}}
-      """
-    }
-    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-    client?.urlProtocol(self, didLoad: Data("{\"items\":[\(items.joined(separator: ","))]}".utf8))
-    client?.urlProtocolDidFinishLoading(self)
-  }
-
-  override func stopLoading() {}
-}
-
 @Suite("Bluemoji composition and draft ownership")
 @MainActor
 struct BluemojiCompositionTests {
-  private func catalogItems() async throws -> (BluemojiItem, BluemojiItem) {
-    let config = URLSessionConfiguration.ephemeral
-    config.protocolClasses = [CompositionCatalogProtocol.self]
-    let session = URLSession(configuration: config)
-    defer { session.finishTasksAndInvalidate() }
-    let page = try await BluemojiCatalog(session: session).search(query: "wave")
-    try #require(page.items.count == 2)
-    return (page.items[0], page.items[1])
-  }
-
   @Test("The exact selected occurrence gets a byte-indexed facet after a Unicode edit")
   func byteOffsetsAndEdits() async throws {
     let (item, _) = try await catalogItems()
@@ -337,6 +294,43 @@ extension BluemojiCompositionTests {
       #expect(DraftPost.previewText(for: onlySticker).contains("A waving hand"))
       let queued = ComposerOutboxItem(accountDID: model.appState.userDID, draft: onlySticker, recordKeys: ["test"])
       #expect(queued.previewText == DraftPost.previewText(for: onlySticker))
+    }
+
+    @Test("Hiding a URL preserves the selected alias in a restored draft and its outbox copy")
+    func hideURLAfterRestoringBluemoji() async throws {
+      let (item, _) = try await catalogItems()
+      let (model, session) = try await editor()
+      defer {
+        model.textProcessingDebounceTask?.cancel()
+        model.urlCardDebounceTask?.cancel()
+        withExtendedLifetime(session) {}
+      }
+      let url = "https://example.org/post"
+      let prefix = "\n💬 :wave:  "
+      model.postText = prefix
+      model.cursorPosition = prefix.utf16.count
+      let target = try #require(model.bluemojiTarget())
+      let inserted = model.selectBluemoji(item, sticker: false, target: target)
+      #expect(inserted != nil)
+      model.postText += " " + url
+      model.detectedURLs = [url]
+      model.selectedEmbedURL = url
+      model.urlCards[url] = URLCardResponse(
+        error: "", likelyType: "html", url: url, title: "Birds", description: "A list", image: "")
+      let saved = model.saveDraftState()
+      model.restoreDraftState(saved, hydrateRemoteReferences: false)
+      #expect(model.bluemoji.placements.first?.item == item)
+
+      model.removeURLFromText(for: url)
+      let queued = ComposerOutboxItem(
+        accountDID: model.appState.userDID, draft: model.saveDraftState(), recordKeys: ["test"])
+      model.restoreDraftState(queued.draft, hydrateRemoteReferences: false)
+      #expect(model.postText == prefix + item.name)
+      #expect(model.selectedEmbedURL == url)
+      #expect(model.urlsKeptForEmbed.contains(url))
+      #expect(model.bluemoji.placements.map(\.item) == [item])
+      #expect(
+        model.bluemoji.facets(in: model.postText, excluding: []).map { $0.index.byteStart } == [prefix.utf8.count])
     }
 
     @Test("Keyboard normalization updates a following emoji’s byte and cursor positions")

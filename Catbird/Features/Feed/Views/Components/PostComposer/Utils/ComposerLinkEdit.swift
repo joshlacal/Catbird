@@ -18,6 +18,40 @@ enum ComposerLinkEdit {
     let linkFacet: RichTextFacetUtils.LinkFacet
   }
 
+  /// Remove one contiguous span so a selected emoji or link elsewhere keeps its identity.
+  static func hiddenAddressRange(_ address: String, in text: String) -> Range<String.Index>? {
+    guard var range = PostParser.addressRange(address, in: text) else { return nil }
+    if text[..<range.lowerBound].last == "(", text[range.upperBound...].first == ")" {
+      range = text.index(before: range.lowerBound)..<text.index(after: range.upperBound)
+    }
+    let before = text[..<range.lowerBound]
+    let after = text[range.upperBound...]
+    if before.allSatisfy(\.isWhitespace) {
+      return text.startIndex..<after.drop(while: \.isWhitespace).startIndex
+    }
+    if after.allSatisfy(\.isWhitespace), let last = before.lastIndex(where: { !$0.isWhitespace }) {
+      return text.index(after: last)..<text.endIndex
+    }
+    if before.last == " ", let next = after.first, ".,!?;:".contains(next) {
+      return text.index(before: range.lowerBound)..<range.upperBound
+    }
+    if before.last == " ", after.first == " " {
+      return range.lowerBound..<text.index(after: range.upperBound)
+    }
+    return range
+  }
+
+  static func movingLinks(
+    _ links: [RichTextFacetUtils.LinkFacet],
+    replacing range: NSRange,
+    withLength length: Int
+  ) -> [RichTextFacetUtils.LinkFacet] {
+    links.compactMap { link in
+      if link.range.location >= NSMaxRange(range) { return link.moved(by: length - range.length) }
+      return NSMaxRange(link.range) <= range.location ? link : nil
+    }
+  }
+
   static func selection(
     requestedRange: NSRange?,
     in attributedText: NSAttributedString

@@ -192,11 +192,7 @@ extension PostComposerViewModel {
     let rich = NSMutableAttributedString(attributedString: source)
     rich.replaceCharacters(in: range, with: NSAttributedString(string: item.name))
     let caret = range.location + item.name.utf16.count
-    let change = item.name.utf16.count - range.length
-    let links = activeLinkFacets.compactMap { link -> RichTextFacetUtils.LinkFacet? in
-      if link.range.location >= NSMaxRange(range) { return link.moved(by: change) }
-      return NSMaxRange(link.range) <= range.location ? link : nil
-    }
+    let links = ComposerLinkEdit.movingLinks(activeLinkFacets, replacing: range, withLength: item.name.utf16.count)
     guard text.utf8.elementsEqual(rich.string.utf8) else { return nil }
     updateFromAttributedText(rich, cursorPosition: caret)
     updateManualLinkFacets(from: links)
