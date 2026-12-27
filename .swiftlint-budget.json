@@ -1731,16 +1731,15 @@
     },
     "Catbird/Features/Feed/Views/FeedContent/FeedCollectionViewControllerIntegrated.swift": {
       "closure_parameter_position": 21,
-      "cyclomatic_complexity": 4,
+      "cyclomatic_complexity": 3,
       "file_length": 1,
-      "function_body_length": 5,
+      "function_body_length": 4,
       "function_parameter_count": 2,
       "multiple_closures_with_trailing_closure": 2,
       "opening_brace": 1,
       "trailing_comma": 2,
       "type_body_length": 1,
-      "unused_closure_parameter": 6,
-      "vertical_whitespace": 1
+      "unused_closure_parameter": 6
     },
     "Catbird/Features/Feed/Views/FeedContent/FeedPaginationFooterCell.swift": {
       "file_length": 1,
