@@ -79,6 +79,7 @@ struct FeedShelfListView: View {
       .padding(.bottom, Space.x5l)
     }
     .navigationTitle(destination == .followLiked ? storefront.followLikedShelfTitle : destination.title)
+    .modifier(FeedShelfInlineNavigationBar())
     .task {
       if case .category(let category) = destination {
         storefront.loadCategoryIfNeeded(category)
@@ -102,5 +103,15 @@ struct FeedShelfListView: View {
 
   private var rowSeparator: some View {
     CatbirdHairline(extent: .leadingInset(Space.screenMargin + FeedStorefrontRow.textLeading))
+  }
+}
+
+private struct FeedShelfInlineNavigationBar: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      content.navigationBarTitleDisplayMode(.inline)
+    #else
+      content
+    #endif
   }
 }

@@ -321,7 +321,7 @@ struct CreateCircleView: View {
       .scrollContentBackground(.hidden)
       .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
       .navigationTitle("New Circle")
-      .modifier(CreateCircleInlineTitleModifier())
+      .platformInlineNavigationTitle()
       .interactiveDismissDisabled(isSubmitting || hasUnsavedChanges)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -374,28 +374,10 @@ struct CreateCircleView: View {
           disclosure: CircleManagementCopy.addMemberDisclosure
         )
       }
-      .sheet(isPresented: $showingBackupSetup, onDismiss: {
+      .circleBackupSetupSheet(isPresented: $showingBackupSetup) {
         Task {
-            if let model = activeViewModel { await previewMembers(model) }
+          if let model = activeViewModel { await previewMembers(model) }
         }
-      }) {
-        NavigationStack {
-          LabyrinthSettingsAndRestoreView(
-            coordinator: appState.mlsCoordinator,
-            currentDeviceId: appState.resolvedMLSDeviceID()
-          )
-          .id(appState.mlsCoordinator?.accountDidHash)
-          .task {
-            if appState.mlsCoordinator == nil, appState.isMLSRuntimeAllowed {
-              _ = await appState.getOrOpenMLSCoordinator()
-            }
-          }
-          .catbirdSheetToolbar(cancelTitle: "Done", onCancel: {
-            showingBackupSetup = false
-          })
-        }
-        .environment(appState)
-        .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
       }
       .task(id: appState.userDID) {
         let currentDID = appState.userDID
@@ -603,15 +585,5 @@ struct CreateCircleView: View {
         }
       }
     }
-  }
-}
-
-private struct CreateCircleInlineTitleModifier: ViewModifier {
-  func body(content: Content) -> some View {
-    #if os(iOS)
-    content.navigationBarTitleDisplayMode(.inline)
-    #else
-    content
-    #endif
   }
 }

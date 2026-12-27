@@ -114,8 +114,10 @@ run_dead() {
       git show "$BASE:.periphery-baseline.json" >"$LOGS/base-periphery.json" &&
       python3 scripts/check_periphery_baseline.py --root "$PWD" --report "$json" \
         --baseline .periphery-baseline.json --check &&
+      git show "$BASE:.periphery.yml" >"$LOGS/base-periphery.yml" &&
       python3 scripts/check_periphery_baseline.py \
-        --diff-budgets "$LOGS/base-periphery.json" .periphery-baseline.json
+        --diff-budgets "$LOGS/base-periphery.json" .periphery-baseline.json \
+        --base-config "$LOGS/base-periphery.yml" --head-config .periphery.yml
   } >"$LOGS/dead.log" 2>&1
   report "unused code" $? "$LOGS/dead.log"
   # The baseline has over a thousand entries. A report with almost none means

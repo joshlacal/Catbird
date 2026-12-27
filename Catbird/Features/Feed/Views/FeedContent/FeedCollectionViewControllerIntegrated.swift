@@ -860,12 +860,10 @@ import os
       collectionView.alwaysBounceVertical = true
       collectionView.keyboardDismissMode = .onDrag
       collectionView.showsVerticalScrollIndicator = true
-      #if compiler(>=6.2)
       if #available(iOS 26.0, *) {
         collectionView.topEdgeEffect.style = .soft
         collectionView.bottomEdgeEffect.style = .soft
       }
-      #endif
 
       // Performance optimizations
       collectionView.isPrefetchingEnabled = true
@@ -1097,7 +1095,6 @@ import os
         // Annotate the cell so Siri's 'View AppIntents Payload' walk can collect
         // onscreen PostEntity references. SwiftUI modifiers inside
         // UIHostingConfiguration are NOT collected; UIKit cell annotation is required.
-#if compiler(>=6.4)
         if #available(anyAppleOS 26.0, *) {
           if let entityURI = AppEntityAnnotationIdentifiers.postURI(for: post) {
             cell.appEntityIdentifier = EntityIdentifier(
@@ -1106,7 +1103,6 @@ import os
             cell.appEntityIdentifier = nil
           }
         }
-#endif
 
         // Remove cell state handler to reduce memory overhead
         cell.configurationUpdateHandler = nil
@@ -2228,7 +2224,6 @@ import os
     }
 
     private func annotateNativeCell(_ cell: NativeFeedPostCell, entityURI: String?) {
-#if compiler(>=6.4)
       if #available(anyAppleOS 26.0, *) {
           guard !cell.hasAppliedEntityAnnotation || cell.appliedEntityURI != entityURI else { return }
           cell.hasAppliedEntityAnnotation = true
@@ -2239,7 +2234,6 @@ import os
           cell.appEntityIdentifier = nil
         }
       }
-#endif
     }
 
     /// Configures `cell` for `row` as the cell provider does.

@@ -7,7 +7,14 @@
   /// Route leaves are deliberately local; this does not exercise authenticated feeds.
   @MainActor
   struct SceneRuntimeFixture: View {
-    static let launchArgument = "--scene-runtime-ui-fixture"
+    nonisolated static let launchArgument = "--scene-runtime-ui-fixture"
+    nonisolated static var isRequested: Bool {
+      #if targetEnvironment(simulator)
+        if OutboxUIFixture.isRequested { return true }
+      #endif
+      return ProcessInfo.processInfo.arguments.contains(launchArgument)
+    }
+
     static let accountDID = "did:plc:sceneruntimefixturetesta"
     private static var sharedAccountTask: Task<AppState, Never>?
 
@@ -26,6 +33,18 @@
     }
 
     var body: some View {
+      #if targetEnvironment(simulator)
+        if OutboxUIFixture.isRequested {
+          OutboxUIFixture()
+        } else {
+          diagnostics
+        }
+      #else
+        diagnostics
+      #endif
+    }
+
+    private var diagnostics: some View {
       Group {
         if ProcessInfo.processInfo.arguments.contains("--drawer-blur-ui-fixture"),
           let account, let context = scene.context, !context.isInvalidated

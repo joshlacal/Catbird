@@ -454,7 +454,6 @@ struct SurfacesPerformanceTests {
     let targetDID = try DID(didString: "did:plc:profilebenchauthor")
     let appState = AppState(userDID: viewerDID, client: client)
     let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
-    let viewModel = ProfileViewModel(client: nil, userDID: targetDID.didString(), currentUserDID: viewerDID)
 
     let profile = AppBskyActorDefs.ProfileViewDetailed(
       did: targetDID,
@@ -480,89 +479,81 @@ struct SurfacesPerformanceTests {
       return EquatableBox(AppBskyFeedDefs.FeedViewPost(post: post))
     }
 
-    var scrolledPastCallbackCount = 0
-    var lastScrolledPastValue = false
+      let controller = ProfileViewController(
+        did: targetDID.didString(),
+        isProfileTabRoot: false,
+        appState: appState,
+        appStateManager: AppStateManager.isolatedForTesting(),
+        sceneContext: sceneContext,
+        shellEnvironment: CatbirdShellEnvironment(),
+        pathBinding: .constant(CatbirdNavigationPath())
+      )
+      let viewModel = controller.viewModel
+      let seed = ProfileViewModel.TestingPostSeed(profile: profile, posts: boxedPosts.map(\.value))
+      viewModel.seedPostsForTesting(seed)
+      controller.bridgeState.hasAttemptedLoadPosts = true
+      controller.bridgeState.hasAttemptedLoadReplies = true
+      controller.bridgeState.hasAttemptedLoadMedia = true
 
-    let contentView = UnifiedProfileContentView(
-      profile: profile,
-      viewModel: viewModel,
-      appState: appState,
-      contentMaxWidth: 600,
-      hasAttemptedLoadPosts: true,
-      hasAttemptedLoadReplies: true,
-      hasAttemptedLoadMedia: true,
-      isEditingProfile: .constant(false),
-        navigationPath: .constant(CatbirdNavigationPath()),
-      refreshAllContent: {},
-      onTabChange: { _ in },
-      requestUnblock: {},
-      onHeaderScrolledPastChange: { isPast in
-        scrolledPastCallbackCount += 1
-        lastScrolledPastValue = isPast
-      },
-      scrollToTopRequestID: 0
-    )
-    .applyAppStateEnvironment(appState)
-    .environment(sceneContext)
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+      window.rootViewController = controller
+      window.isHidden = false
+      controller.view.frame = window.bounds
+      controller.syncPostListFromViewModel()
+      controller.view.layoutIfNeeded()
+      try await Task.sleep(for: .milliseconds(30))
+      controller.view.layoutIfNeeded()
 
-    let controller = UIHostingController(rootView: contentView)
-    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-    window.rootViewController = controller
-    window.isHidden = false
-    controller.view.frame = window.bounds
-    controller.view.layoutIfNeeded()
-    try await Task.sleep(for: .milliseconds(30))
-    controller.view.layoutIfNeeded()
+      let collectionView = try #require(controller.postListController.collectionView)
+      collectionView.contentSize = CGSize(width: 390, height: 5_000)
 
-    let collectionView = try #require(Self.firstSubview(of: UICollectionView.self, in: controller.view))
-    collectionView.contentSize = CGSize(width: 390, height: 5_000)
-
-    // Reset counter after initial layout
-    collectionView.setContentOffset(.zero, animated: false)
-    scrolledPastCallbackCount = 0
-    lastScrolledPastValue = false
-
-    let clock = ContinuousClock()
-    var scrollSamples: [Double] = []
-    var observedCallbackCount = 0
-
-    for iter in 0..<15 {
+      // Reset state after initial layout
       collectionView.setContentOffset(.zero, animated: false)
-      scrolledPastCallbackCount = 0
+      #expect(!controller.isHeaderScrolledPast)
 
-      let elapsed = clock.measure {
-        // 240 frames at 120Hz = 2 seconds of scrolling down from y=0 to y=1200 (crosses 200pt once)
-        for frame in 1...240 {
-          let y = CGFloat(frame) * 5.0
-          collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
-        }
-        // And scroll back to y=0 (crosses 200pt once back to false)
+      let clock = ContinuousClock()
+      var scrollSamples: [Double] = []
+      var observedCallbackCount = 0
+      var thresholdChanges: [Bool] = []
+      controller.onNavigationChromeChange = { profile in
+        thresholdChanges.append(profile.isHeaderScrolledPast)
+      }
+
+      for _ in 0..<15 {
         collectionView.setContentOffset(.zero, animated: false)
+        thresholdChanges.removeAll(keepingCapacity: true)
+
+        let elapsed = clock.measure {
+          // 240 frames at 120Hz = 2 seconds of scrolling down from y=0 to y=1200 (crosses 200pt once)
+          for frame in 1...240 {
+            let offset = CGFloat(frame) * 5.0
+            collectionView.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+          }
+          // And scroll back to y=0 (crosses 200pt once back to false)
+          collectionView.setContentOffset(.zero, animated: false)
+        }
+        observedCallbackCount = thresholdChanges.count
+        #expect(thresholdChanges == [true, false])
+        #expect(!controller.isHeaderScrolledPast)
+        scrollSamples.append(Self.microseconds(elapsed))
+
+        // Also exercise tab switching + unique post deduplication + section VM reuse
+        viewModel.selectedProfileTab = .replies
+        viewModel.selectedProfileTab = .media
+        viewModel.selectedProfileTab = .posts
+        let deduped = ProfileViewModel.appendingUnique(boxedPosts, to: Array(boxedPosts.prefix(30)))
+        #expect(deduped.count == 60)
+        let reused = ProfileSectionHostView.reusableViewModel(viewModel, for: targetDID.didString(), viewer: viewerDID)
+        #expect(reused === viewModel)
       }
-      #expect(scrolledPastCallbackCount == 2)
-      #expect(!lastScrolledPastValue)
-      if iter == 0 {
-        observedCallbackCount = scrolledPastCallbackCount
-      }
-      scrollSamples.append(Self.microseconds(elapsed))
 
-      // Also exercise tab switching + unique post deduplication + section VM reuse
-      viewModel.selectedProfileTab = .replies
-      viewModel.selectedProfileTab = .media
-      viewModel.selectedProfileTab = .posts
-      let deduped = ProfileViewModel.appendingUnique(boxedPosts, to: Array(boxedPosts.prefix(30)))
-      #expect(deduped.count == 60)
-      let reused = ProfileSectionHostView.reusableViewModel(viewModel, for: targetDID.didString(), viewer: viewerDID)
-      #expect(reused === viewModel)
-    }
+      window.isHidden = true
 
-    window.isHidden = true
-
-    Self.reportMetric(
-      "Profile_240Frames120HzScroll_AndTabSwitch",
-      samples: scrollSamples,
-      extra: "scrolledPastCallbacksPerSweep=\(observedCallbackCount)"
-    )
+      Self.reportMetric(
+        "Profile_240Frames120HzScroll_AndTabSwitch",
+        samples: scrollSamples,
+        extra: "scrolledPastCallbacksPerSweep=\(observedCallbackCount)"
+      )
   }
 
   // MARK: - (d) Search Typeahead & Result Model Transformation

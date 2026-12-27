@@ -271,6 +271,8 @@ private struct SwiftUIThreadView: View {
     @State private var hasLoadedHiddenReplies = false
     @State private var isLoadingHiddenReplies = false
     @State private var isAutomatedFunnelRepliesExpanded = false
+    @State private var collapsedBranchIDs: Set<String> = []
+    @State private var highlightedBranchIDs: Set<String> = []
 
     private static let mainPostID = "main-post-id"
 
@@ -384,10 +386,35 @@ private struct SwiftUIThreadView: View {
           ThreadComposePrompt(
             post: post,
             appState: appState,
-            visibilityContext: visibilityContext
+            visibilityContext: visibilityContext,
+            onReplySent: {
+              Task { await loadInitialThread() }
+            }
           )
         }
       }
+    }
+
+    private func makeThreadRowView(
+      _ row: ThreadRow,
+      threadItem: AppBskyUnspeccedGetPostThreadV2.ThreadItem? = nil,
+      parentAuthor: AppBskyActorDefs.ProfileViewBasic? = nil,
+      isActionLoading: Bool = false,
+      onAction: (() -> Void)? = nil
+    ) -> ThreadRowView {
+      ThreadRowView(
+        row: row,
+        threadItem: threadItem,
+        parentAuthor: parentAuthor,
+        path: $path,
+        appState: appState,
+        visibilityContext: visibilityContext,
+        isActionLoading: isActionLoading,
+        highlightedBranchIDs: highlightedBranchIDs,
+        onAction: onAction,
+        onToggleBranchCollapse: { toggleBranchCollapse($0) },
+        onHighlightBranch: { setHighlightedBranch($0) }
+      )
     }
 
     @ViewBuilder
@@ -396,46 +423,19 @@ private struct SwiftUIThreadView: View {
       case .anchor:
         anchorView(row)
       case .readMoreUp:
-        ThreadRowView(
-          row: row,
-          threadItem: nil,
-          parentAuthor: nil,
-          path: $path,
-          appState: appState,
-          visibilityContext: visibilityContext,
-          isActionLoading: isLoadingMoreParents,
-          onAction: { loadMoreParents() }
-        )
-        .onAppear { loadMoreParents() }
+        makeThreadRowView(row, isActionLoading: isLoadingMoreParents) { loadMoreParents() }
+          .onAppear { loadMoreParents() }
       case .showOtherReplies:
-        ThreadRowView(
-          row: row,
-          threadItem: nil,
-          parentAuthor: nil,
-          path: $path,
-          appState: appState,
-          visibilityContext: visibilityContext,
-          isActionLoading: isLoadingHiddenReplies,
-          onAction: { loadHiddenReplies() }
-        )
+        makeThreadRowView(row, isActionLoading: isLoadingHiddenReplies) { loadHiddenReplies() }
       case .automatedFunnelDisclosure:
-        ThreadRowView(
-          row: row,
-          threadItem: nil,
-          parentAuthor: nil,
-          path: $path,
-          appState: appState,
-          visibilityContext: visibilityContext,
-          onAction: { toggleAutomatedFunnelReplies() }
-        )
+        makeThreadRowView(row) { toggleAutomatedFunnelReplies() }
+      case .collapsedBranch(let parentID, _):
+        makeThreadRowView(row) { toggleBranchCollapse(parentID) }
       case .ancestor, .reply, .tombstone, .readMore, .collapsedCycle:
-        ThreadRowView(
-          row: row,
+        makeThreadRowView(
+          row,
           threadItem: threadItemsByID[row.id],
-          parentAuthor: row.parentID.flatMap { threadItemsByID[$0]?.post?.author },
-          path: $path,
-          appState: appState,
-          visibilityContext: visibilityContext
+          parentAuthor: row.parentID.flatMap { threadItemsByID[$0]?.post?.author }
         )
       }
     }
@@ -446,11 +446,16 @@ private struct SwiftUIThreadView: View {
             ThreadAnchorPostView(
                 post: post,
                 showsLineFromParent: row.lineIn,
+          isParentRailHighlighted: row.parentID.map { highlightedBranchIDs.contains($0) }
+            ?? false,
+          parentRowID: row.parentID,
                 path: $path,
                 appState: appState,
                 visibilityContext: visibilityContext,
-                opThreadPostIndex: mainPostIndex,
-                opThreadPostCount: mainPostCount
+          opThreadPostIndex: mainPostIndex,
+          opThreadPostCount: mainPostCount,
+          onSelectOPPost: { selectOPPost(at: $0) },
+          onHighlightBranch: { setHighlightedBranch($0) }
             )
         } else if let blocked = blockedAnchorItem {
             BlockedContentCard(
@@ -638,6 +643,37 @@ private struct SwiftUIThreadView: View {
       }
     }
 
+    private func toggleBranchCollapse(_ parentID: String) {
+      Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+        if collapsedBranchIDs.contains(parentID) {
+          collapsedBranchIDs.remove(parentID)
+        } else {
+          collapsedBranchIDs.insert(parentID)
+        }
+        highlightedBranchIDs.removeAll()
+        rebuildRows()
+      }
+    }
+
+    private func setHighlightedBranch(_ rowID: String?) {
+      highlightedBranchIDs = rowID.map { ThreadRowBuilder.ancestorChainIDs(for: $0, in: rows) } ?? []
+    }
+
+    private func selectOPPost(at index: Int) {
+      if mainPostIndex == index {
+        scrollPosition = ScrollPosition(id: SwiftUIThreadView.mainPostID, anchor: .top)
+        return
+      }
+      if let targetRow = rows.first(where: { row in
+        if case .appBskyUnspeccedDefsThreadItemPost(let itemPost) = threadItemsByID[row.id]?.value {
+          return itemPost.opThreadPostIndex == index
+        }
+        return false
+      }) {
+        scrollPosition = ScrollPosition(id: targetRow.id, anchor: .top)
+      }
+    }
+
     private func rebuildRows() {
         let serverItems = threadManager?.threadData?.thread ?? []
         let hiddenItems = (threadManager?.hiddenReplies ?? []).map {
@@ -660,7 +696,8 @@ private struct SwiftUIThreadView: View {
         mode: ThreadLayoutMode(threadedReplies: appState.appSettings.threadedReplies),
         maxIndentLevels: ThreadReplyGeometry.regularMaxIndentLevels,
         showsOtherRepliesPrompt: hasOtherReplies && !hasLoadedHiddenReplies,
-        isAutomatedFunnelRepliesExpanded: isAutomatedFunnelRepliesExpanded
+        isAutomatedFunnelRepliesExpanded: isAutomatedFunnelRepliesExpanded,
+        collapsedBranchIDs: collapsedBranchIDs
       )
     }
 }

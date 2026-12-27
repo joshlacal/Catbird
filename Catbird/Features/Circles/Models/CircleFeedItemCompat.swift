@@ -41,3 +41,16 @@ extension BlueCatbirdCircleDefs.FeedItemPostUnion {
     }
   }
 }
+
+extension BlueCatbirdCircleDefs.FeedItem {
+  /// Whether this feed item must pass through `CirclePostOpener`.
+  var requiresEncryptedOpening: Bool {
+    (post.isEncrypted || circle.isEncrypted) && post.postURI != nil
+  }
+
+  /// The post URI when a plaintext post appears in an encrypted Circle
+  /// (which must fail closed as `.unverifiable`), or nil otherwise.
+  var unencryptedURIInEncryptedCircle: ATProtocolURI? {
+    circle.isEncrypted && !post.isEncrypted ? post.postURI : nil
+  }
+}

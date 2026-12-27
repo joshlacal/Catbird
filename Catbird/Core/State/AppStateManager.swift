@@ -135,7 +135,7 @@ final class AppStateManager {
 
   /// App Lock state for every window. Created with the manager, which is created before
   /// the first scene, and reads the saved preference synchronously so launch fails closed.
-  let appLock = AppLockCoordinator.makeForApp()
+  let appLock: AppLockCoordinator
 
   /// Whether the sign-in screen is replacing the loading screen, so its bird
   /// can start where the loading screen drew him instead of jumping.
@@ -223,8 +223,8 @@ final class AppStateManager {
     }
     @ObservationIgnored var databaseDrainOverride: (@MainActor (String, TimeInterval) async -> Bool)?
 
-    static func isolatedForTesting() -> AppStateManager {
-      let manager = AppStateManager()
+    static func isolatedForTesting(appLock: AppLockCoordinator? = nil) -> AppStateManager {
+      let manager = AppStateManager(appLock: appLock)
       manager.pushPresenceDefaults = nil
       return manager
     }
@@ -369,10 +369,11 @@ final class AppStateManager {
 
   // MARK: - Initialization
 
-  private init() {
+  private init(appLock: AppLockCoordinator? = nil) {
+    self.appLock = appLock ?? AppLockCoordinator.makeForApp()
     logger.info("AppStateManager initialized")
     syncAppLockRoutingState()
-    _ = appLock.addLockStateObserver { [weak self] _ in
+    _ = self.appLock.addLockStateObserver { [weak self] _ in
       self?.syncAppLockRoutingState()
     }
 

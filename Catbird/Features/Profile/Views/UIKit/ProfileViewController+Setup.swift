@@ -155,10 +155,20 @@
     // MARK: - Observation
 
     func startShellObservers() {
+      let fontManager = self.appState.fontManager
       self.shellEnvObserver = UIKitStateObserver(
         observing: self.shellEnvironment,
         tracking: { env in
-          _ = (env.catbirdTheme, env.fontManager, env.dynamicTypeSize, env.composeOverlayActions)
+          _ = (
+            env.catbirdTheme,
+            env.fontManager,
+            env.fontManager.activeTypographySnapshot,
+            env.fontManager.currentContentSizeCategory,
+            fontManager.activeTypographySnapshot,
+            fontManager.currentContentSizeCategory,
+            env.dynamicTypeSize,
+            env.composeOverlayActions
+          )
         },
         onChange: { [weak self] _ in
           guard let self else { return }

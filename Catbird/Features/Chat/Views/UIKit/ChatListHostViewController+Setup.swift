@@ -58,9 +58,9 @@
       let listView = ChatConversationListView(
         session: self.session,
         deviceApproval: self.deviceApproval,
-        mlsConversationPrompt: Binding(
-          get: { state.mlsConversationPrompt },
-          set: { state.mlsConversationPrompt = $0 }
+        inboxPrompt: Binding(
+          get: { state.inboxPrompt },
+          set: { state.inboxPrompt = $0 }
         ),
         isSplitActive: state.isSplitActive,
         onSelectConversation: { [weak self] convoId in

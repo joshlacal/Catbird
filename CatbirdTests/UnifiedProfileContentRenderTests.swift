@@ -11,58 +11,37 @@ struct UnifiedProfileContentRenderTests {
   func loadedProfileContentLaysOut() async throws {
     let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
     let appState = AppState(userDID: "did:plc:profile-render-test", client: client)
-    let viewModel = ProfileViewModel(
-      client: client,
-      userDID: appState.userDID,
-      currentUserDID: appState.userDID
-    )
-    let profile = try AppBskyActorDefs.ProfileViewDetailed(
-      did: DID(didString: appState.userDID),
-      handle: Handle(handleString: "profile-render.test"),
+    let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+    defer {
+      sceneContext.invalidate()
+      appState.cleanup()
+    }
+    let profile = try Self.makeProfile(
+      did: appState.userDID,
+      handle: "profile-render.test",
       displayName: "Profile Render",
-      description: nil,
-      pronouns: nil,
-      website: nil,
-      avatar: nil,
-      banner: nil,
-      followersCount: 0,
-      followsCount: 0,
-      postsCount: 0,
-      associated: nil,
-      joinedViaStarterPack: nil,
-      indexedAt: nil,
-      createdAt: nil,
-      viewer: nil,
-      labels: nil,
-      pinnedPost: nil,
-      verification: nil,
-      status: nil,
-      debug: nil
+      description: nil
     )
 
-    let content = UnifiedProfileContentView(
-      profile: profile,
-      viewModel: viewModel,
+    let controller = ProfileViewController(
+      did: appState.userDID,
+      isProfileTabRoot: false,
       appState: appState,
-      contentMaxWidth: 402,
-      hasAttemptedLoadPosts: false,
-      hasAttemptedLoadReplies: false,
-      hasAttemptedLoadMedia: false,
-      isEditingProfile: .constant(false),
-      navigationPath: .constant(CatbirdNavigationPath()),
-      refreshAllContent: {},
-      onTabChange: { _ in },
-      requestUnblock: {}
+      appStateManager: AppStateManager.isolatedForTesting(),
+      sceneContext: sceneContext,
+      shellEnvironment: CatbirdShellEnvironment(),
+      pathBinding: .constant(CatbirdNavigationPath())
     )
-    let controller = UIHostingController(rootView: content.environment(appState).environment(SceneNavigationContext(appState: appState, sceneID: UUID())))
+    controller.viewModel.seedPostsForTesting(.init(profile: profile))
     controller.loadViewIfNeeded()
+    controller.syncPostListFromViewModel()
     controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
     controller.view.layoutIfNeeded()
 
     #expect(controller.view.bounds.size == CGSize(width: 402, height: 874))
   }
 
-  @Test("Loaded profile content mounted in a live CatbirdHostingController window settles without hanging")
+  @Test("Loaded profile content mounted in a live window settles without hanging")
   func loadedProfileContentSettlesInLiveWindow() async throws {
     let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
     let appState = AppState(userDID: "did:plc:profile-window-test", client: client)
@@ -71,32 +50,33 @@ struct UnifiedProfileContentRenderTests {
       sceneContext.invalidate()
       appState.cleanup()
     }
-    let viewModel = ProfileViewModel(client: client, userDID: appState.userDID, currentUserDID: appState.userDID)
     let profile = try Self.makeProfile(
       did: appState.userDID, handle: "profile-window.test",
       displayName: "Profile Window", description: "Verifying profile list settles cleanly in a live window."
     )
-    let content = UnifiedProfileContentView(
-      profile: profile, viewModel: viewModel, appState: appState, contentMaxWidth: 402,
-      hasAttemptedLoadPosts: true, hasAttemptedLoadReplies: false, hasAttemptedLoadMedia: false,
-      isEditingProfile: .constant(false), navigationPath: .constant(CatbirdNavigationPath()),
-      refreshAllContent: {}, onTabChange: { _ in }, requestUnblock: {}
+    let controller = ProfileViewController(
+      did: appState.userDID,
+      isProfileTabRoot: false,
+      appState: appState,
+      appStateManager: AppStateManager.isolatedForTesting(),
+      sceneContext: sceneContext,
+      shellEnvironment: CatbirdShellEnvironment(),
+      pathBinding: .constant(CatbirdNavigationPath())
     )
-    let hosting = CatbirdHostingController(
-      appState: appState, appStateManager: AppStateManager.isolatedForTesting(),
-      sceneContext: sceneContext, shellEnvironment: CatbirdShellEnvironment(), rootView: content
-    )
+    controller.viewModel.seedPostsForTesting(.init(profile: profile))
+    controller.bridgeState.hasAttemptedLoadPosts = true
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-    window.rootViewController = hosting
+    window.rootViewController = controller
     window.isHidden = false
     defer {
       window.isHidden = true
       window.rootViewController = nil
     }
+    controller.syncPostListFromViewModel()
     window.layoutIfNeeded()
     try await Task.sleep(for: .milliseconds(250))
     window.layoutIfNeeded()
-    #expect(hosting.view.bounds.size == CGSize(width: 402, height: 874))
+    #expect(controller.view.bounds.size == CGSize(width: 402, height: 874))
   }
 
   private static func makeProfile(
