@@ -455,8 +455,9 @@ private extension TileEmbedView {
       setPhase(.idle, intent: .exit)
       sheetPresentation = SheetPresentation(resolved: resolved)
     } else {
-      activeTileCoordinator?.activate(instanceID)
+      // Live first, then active: in the other order SwiftUI misses this change while another tile collapses.
       setPhase(.inlineLive(resolved), intent: .enter)
+      activeTileCoordinator?.activate(instanceID)
       invalidateFeedRowHeight?()
     }
   }

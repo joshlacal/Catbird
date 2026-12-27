@@ -24,4 +24,21 @@ struct URLHandlerOutcomeTests {
     let handler = URLHandler()
     #expect(handler.outcome(for: URL(string: "javascript:alert(1)")!) == .discarded)
   }
+
+  @Test("Hostless web URLs are discarded without opening a browser")
+  func hostlessWebURLsDiscarded() throws {
+    let hostlessURLs = [
+      try #require(URL(string: "https://")),
+      try #require(URL(string: "http:")),
+      try #require(URL(string: "https:///path"))
+    ]
+
+    for useInAppBrowser in [true, false] {
+      let handler = URLHandler()
+      handler.useInAppBrowser = useInAppBrowser
+      for url in hostlessURLs {
+        #expect(handler.outcome(for: url) == .discarded)
+      }
+    }
+  }
 }

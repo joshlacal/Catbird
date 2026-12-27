@@ -172,63 +172,115 @@ final class StreamplaceService {
   // Instead: fetch the init segment + a mid-video data segment directly from
   // the CDN, combine into a minimal MP4 fragment, extract a frame from that.
 
-  private static func generateThumbnail(for video: VideoRecord) async -> CGImage? {
+  private struct HLSSegment {
+    let url: URL
+    let length: Int
+    let offset: Int
+  }
+
+  private static func parseHLSSegments(from playlist: String) -> [HLSSegment] {
+    var segments: [HLSSegment] = []
+    var pendingByteRange: (length: Int, offset: Int)?
+
+    for rawLine in playlist.components(separatedBy: "\n") {
+      let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+      if line.hasPrefix("#EXT-X-BYTERANGE:") {
+        let range = line.replacingOccurrences(of: "#EXT-X-BYTERANGE:", with: "")
+        let parts = range.split(separator: "@")
+        if parts.count == 2,
+          let length = Int(parts[0]),
+          let offset = Int(parts[1]),
+          length > 0,
+          offset >= 0
+        {
+          pendingByteRange = (length, offset)
+        }
+      } else if line.hasPrefix("https://"),
+        let byteRange = pendingByteRange,
+        let segmentURL = URL(string: line)
+      {
+        segments.append(HLSSegment(url: segmentURL, length: byteRange.length, offset: byteRange.offset))
+        pendingByteRange = nil
+      }
+    }
+    return segments
+  }
+
+  static func fetchThumbnailFragment(
+    forURI uri: String,
+    fetcher: HardenedURLFetcher = .shared
+  ) async throws -> Data? {
+    let encodedURI = uri.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? uri
+    guard
+      let playlistURL = URL(
+        string: "https://vod-beta.stream.place/xrpc/place.stream.playback.getVideoPlaylist?uri=\(encodedURI)&track=1"
+      ),
+      let initURL = URL(
+        string: "https://vod-beta.stream.place/xrpc/place.stream.playback.getInitSegment?uri=\(encodedURI)&track=1"
+      )
+    else {
+      return nil
+    }
+
+    let playlistPolicy = HardenedFetchPolicy(
+      allowedSchemes: ["https"],
+      maximumRedirects: ThumbnailLimits.redirects,
+      maximumBytes: ThumbnailLimits.playlistBytes,
+      oversizeBehavior: .fail,
+      totalTimeout: ThumbnailLimits.fetchTimeout
+    )
+    let playlistResult = try await fetcher.fetch(playlistURL, policy: playlistPolicy)
+    guard let playlist = String(data: playlistResult.data, encoding: .utf8) else { return nil }
+
+    let segments = parseHLSSegments(from: playlist)
+    guard !segments.isEmpty else { return nil }
+
+    let segment = segments[segments.count / 2]
+    guard segment.length <= ThumbnailLimits.mediaSegmentBytes else { return nil }
+    let (endByte, overflow) = segment.offset.addingReportingOverflow(segment.length - 1)
+    guard !overflow else { return nil }
+
+    let initPolicy = HardenedFetchPolicy(
+      allowedSchemes: ["https"],
+      maximumRedirects: ThumbnailLimits.redirects,
+      maximumBytes: ThumbnailLimits.initSegmentBytes,
+      oversizeBehavior: .fail,
+      totalTimeout: ThumbnailLimits.fetchTimeout
+    )
+    let initResult = try await fetcher.fetch(initURL, policy: initPolicy)
+
+    let segmentPolicy = HardenedFetchPolicy(
+      allowedSchemes: ["https"],
+      maximumRedirects: ThumbnailLimits.redirects,
+      maximumBytes: ThumbnailLimits.mediaSegmentBytes,
+      oversizeBehavior: .fail,
+      totalTimeout: ThumbnailLimits.fetchTimeout,
+      headers: ["Range": "bytes=\(segment.offset)-\(endByte)"]
+    )
+    let segmentResult = try await fetcher.fetch(segment.url, policy: segmentPolicy)
+
+    var combined = Data(capacity: initResult.data.count + segmentResult.data.count)
+    combined.append(initResult.data)
+    combined.append(segmentResult.data)
+    return combined
+  }
+
+  static func generateThumbnail(
+    for video: VideoRecord,
+    fetcher: HardenedURLFetcher = .shared
+  ) async -> CGImage? {
     logger.info("Thumbnail: starting for '\(video.video.title.prefix(40))'")
 
     do {
-      let encodedURI = video.uri.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? video.uri
-
-      // 1. Fetch the media playlist to find segment URLs and byte ranges
-      let playlistURL = URL(string: "https://vod-beta.stream.place/xrpc/place.stream.playback.getVideoPlaylist?uri=\(encodedURI)&track=1")!
-      let (playlistData, _) = try await URLSession.shared.data(from: playlistURL)
-      guard let playlist = String(data: playlistData, encoding: .utf8) else { return nil }
-
-      // Parse segments: find one near the middle
-      let lines = playlist.components(separatedBy: "\n")
-      var segments: [(url: String, length: Int, offset: Int)] = []
-      var pendingByteRange: (length: Int, offset: Int)?
-
-      for line in lines {
-        if line.hasPrefix("#EXT-X-BYTERANGE:") {
-          let range = line.replacingOccurrences(of: "#EXT-X-BYTERANGE:", with: "")
-          let parts = range.split(separator: "@")
-          if parts.count == 2, let len = Int(parts[0]), let off = Int(parts[1]) {
-            pendingByteRange = (len, off)
-          }
-        } else if line.hasPrefix("https://"), let br = pendingByteRange {
-          segments.append((url: line.trimmingCharacters(in: .whitespacesAndNewlines), length: br.length, offset: br.offset))
-          pendingByteRange = nil
-        }
-      }
-
-      guard !segments.isEmpty else {
-        logger.warning("Thumbnail: no segments found in playlist for '\(video.video.title.prefix(30))'")
+      guard let combined = try await fetchThumbnailFragment(forURI: video.uri, fetcher: fetcher) else {
+        logger.warning("Thumbnail: no valid segments found in playlist for '\(video.video.title.prefix(30))'")
         return nil
       }
 
-      // Pick a segment near the middle
-      let midIndex = segments.count / 2
-      let seg = segments[midIndex]
-
-      // 2. Fetch the init segment
-      let initURL = URL(string: "https://vod-beta.stream.place/xrpc/place.stream.playback.getInitSegment?uri=\(encodedURI)&track=1")!
-      let (initData, _) = try await URLSession.shared.data(from: initURL)
-
-      // 3. Fetch the video segment via byte range
-      var segRequest = URLRequest(url: URL(string: seg.url)!)
-      let endByte = seg.offset + seg.length - 1
-      segRequest.setValue("bytes=\(seg.offset)-\(endByte)", forHTTPHeaderField: "Range")
-      let (segData, _) = try await URLSession.shared.data(for: segRequest)
-
-      // 4. Combine init + segment into a temp file
       let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("sp_thumb_\(UUID().uuidString).mp4")
-      var combined = Data()
-      combined.append(initData)
-      combined.append(segData)
       try combined.write(to: tempURL)
       defer { try? FileManager.default.removeItem(at: tempURL) }
 
-      // 5. Extract a frame
       let asset = AVURLAsset(url: tempURL)
       let generator = AVAssetImageGenerator(asset: asset)
       generator.appliesPreferredTrackTransform = true
@@ -244,4 +296,13 @@ final class StreamplaceService {
       return nil
     }
   }
+}
+
+private enum ThumbnailLimits {
+  static let playlistBytes = 4 * 1_024 * 1_024
+  static let initSegmentBytes = 2 * 1_024 * 1_024
+  static let mediaSegmentBytes = 8 * 1_024 * 1_024
+  static let fetchTimeout: TimeInterval = 15
+  /// CDNs redirect. Every hop is checked again, so a redirect to a private address fails.
+  static let redirects = 3
 }

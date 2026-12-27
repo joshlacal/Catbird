@@ -136,6 +136,39 @@ struct AccountSwitchReauthenticationTests {
     #expect(AccountMenuLabels(account: cached).title == "@bob.test")
   }
 
+  @Test("Account menu filter badge reflects active count only when Quick Filters are available")
+  func menuFilterBadgeText() {
+    #expect(AccountMenuFilterIndicator.badgeText(activeFilterCount: 0, showsQuickFilters: true) == nil)
+    #expect(AccountMenuFilterIndicator.badgeText(activeFilterCount: -1, showsQuickFilters: true) == nil)
+    #expect(AccountMenuFilterIndicator.badgeText(activeFilterCount: 2, showsQuickFilters: false) == nil)
+    #expect(AccountMenuFilterIndicator.badgeText(activeFilterCount: 1, showsQuickFilters: true) == "1")
+    #expect(AccountMenuFilterIndicator.badgeText(activeFilterCount: 2, showsQuickFilters: true) == "2")
+    #expect(AccountMenuFilterIndicator.badgeText(activeFilterCount: 9, showsQuickFilters: true) == "9")
+    #expect(AccountMenuFilterIndicator.badgeText(activeFilterCount: 10, showsQuickFilters: true) == "9+")
+    #expect(AccountMenuFilterIndicator.badgeText(activeFilterCount: 15, showsQuickFilters: true) == "9+")
+  }
+
+  @Test("Account menu filter accessibility value and hint match Quick Filters availability")
+  func menuFilterAccessibility() {
+    #expect(AccountMenuFilterIndicator.accessibilityValue(activeFilterCount: 0, showsQuickFilters: true).isEmpty)
+    #expect(AccountMenuFilterIndicator.accessibilityValue(activeFilterCount: 2, showsQuickFilters: false).isEmpty)
+    #expect(
+      AccountMenuFilterIndicator.accessibilityValue(activeFilterCount: 1, showsQuickFilters: true)
+        == "1 quick filter active"
+    )
+    #expect(
+      AccountMenuFilterIndicator.accessibilityValue(activeFilterCount: 2, showsQuickFilters: true)
+        == "2 quick filters active"
+    )
+    #expect(
+      AccountMenuFilterIndicator.accessibilityValue(activeFilterCount: 12, showsQuickFilters: true)
+        == "12 quick filters active"
+    )
+
+    #expect(AccountMenuFilterIndicator.accessibilityHint(showsQuickFilters: true).contains("Quick Filters"))
+    #expect(!AccountMenuFilterIndicator.accessibilityHint(showsQuickFilters: false).contains("Quick Filters"))
+  }
+
   // MARK: - Expired-account bookkeeping
 
   @Test("Auto sign-out during a switch is held and handed over once")

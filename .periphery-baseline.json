@@ -529,9 +529,7 @@
       "var.instance:userHandle:assignOnlyProperty": 1
     },
     "Catbird/Core/State/AppLockCoordinator.swift": {
-      "function.method.instance:removeLockStateObserver(_:):unused": 1,
-      "function.method.instance:shouldConcealContent(for:):unused": 1,
-      "var.static:preferenceKey:unused": 1
+      "function.method.instance:removeLockStateObserver(_:):unused": 1
     },
     "Catbird/Core/State/AppLockPreferenceStore.swift": {
       "function.method.instance:delete(service:account:accessGroup:):unused": 2
@@ -2931,8 +2929,7 @@
       "function.method.instance:isActive(_:):unused": 1
     },
     "Catbird/Features/Tiles/Services/TileProtocolBridge.swift": {
-      "function.method.instance:resolveLinkRequest(requestID:opened:):unused": 1,
-      "var.instance:supportsData:assignOnlyProperty": 1
+      "function.method.instance:resolveLinkRequest(requestID:opened:):unused": 1
     },
     "Catbird/Features/Tiles/Services/TileRecordResolver.swift": {
       "function.method.instance:clearCache():unused": 1,
@@ -3100,5 +3097,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 2128
+  "totalUnused": 2125
 }

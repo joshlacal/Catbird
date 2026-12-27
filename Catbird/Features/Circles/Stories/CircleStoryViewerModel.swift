@@ -37,8 +37,10 @@ final class CircleStoryViewerModel {
   private(set) var progress: Double = 0
   /// The app is not active: the view hides the picture.
   private(set) var isCovered = false
-  /// A finger is down, a dialog is up, or the story is being deleted.
-  var isPaused: Bool { isHolding || isAsking || isDeleting }
+  /// A finger is down, a dialog is up, playback is paused, or the story is being deleted.
+  var isPaused: Bool { isHolding || isAsking || isDeleting || isManuallyPaused }
+  /// Toggled by the user with Spacebar.
+  private(set) var isManuallyPaused = false
   private(set) var isDeleting = false
   /// Shown after Delete Story could not end it yet.
   private(set) var deleteFailure: String?
@@ -107,6 +109,9 @@ final class CircleStoryViewerModel {
   }
 
   /// By the server's clock.
+  var serverNow: Date? { service.serverNow() }
+
+  /// By the server's clock.
   var timeLeft: TimeInterval? {
     guard let current, let now = service.serverNow() else { return nil }
     return max(0, current.endsAt.timeIntervalSince(now))
@@ -127,6 +132,12 @@ final class CircleStoryViewerModel {
   func setHolding(_ holding: Bool) { isHolding = holding }
 
   func setAsking(_ asking: Bool) { isAsking = asking }
+
+  /// Toggles manual pause (Spacebar) without closing the viewer.
+  func togglePause() {
+    guard !isClosed, !isDeleting else { return }
+    isManuallyPaused.toggle()
+  }
 
   func setActive(_ active: Bool) {
     isCovered = !active
@@ -236,6 +247,7 @@ final class CircleStoryViewerModel {
   private func show(_ position: Int) {
     index = position
     progress = 0
+    isManuallyPaused = false
     deleteFailure = nil
     phase = .loading
     display?.cancel()
