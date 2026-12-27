@@ -52,8 +52,6 @@ protocol UnifiedChatDataSource: Observable, AnyObject {
   var draftText: String { get set }
   var isLoading: Bool { get }
   var error: Error? { get }
-  var transcriptLoadState: ChatTranscriptLoadState { get }
-  var actionStatus: ChatActionStatus? { get }
   var hasMoreMessages: Bool { get }
   var showsTypingIndicator: Bool { get }
   var typingParticipantAvatarURL: URL? { get }
@@ -71,11 +69,15 @@ protocol UnifiedChatDataSource: Observable, AnyObject {
   func sendMessage(text: String) async
   func toggleReaction(messageID: String, emoji: String)
   func addReaction(messageID: String, emoji: String)
-  func deleteMessage(messageID: String) async
-  /// Removes a message for the current account only; other participants keep it.
-  func deleteMessageForMe(messageID: String) async
-  /// Clears the currently presented transient action status banner.
-  func dismissActionStatus()
+  #if os(macOS)
+    // The Mac list owns message actions and status banners. UIKit routes them
+    // through the conversation controller for the active transport.
+    var actionStatus: ChatActionStatus? { get }
+    func dismissActionStatus()
+    func deleteMessage(messageID: String) async
+    /// Removes a message for the current account only.
+    func deleteMessageForMe(messageID: String) async
+  #endif
   /// Retry a previously failed outgoing send (WS-6.5). Data sources without
   /// pending-send support treat this as a no-op.
   func retryFailedSend(pendingID: String) async
@@ -92,9 +94,6 @@ protocol UnifiedChatDataSource: Observable, AnyObject {
 }
 
 extension UnifiedChatDataSource {
-  var transcriptLoadState: ChatTranscriptLoadState { isLoading ? .loading : .loaded }
-  var actionStatus: ChatActionStatus? { nil }
-  func dismissActionStatus() {}
   func setTranscriptReadEligible(_ eligible: Bool) {}
   func markTranscriptRead() async {}
   var showsTypingIndicator: Bool { false }
@@ -102,10 +101,25 @@ extension UnifiedChatDataSource {
   var scrollToBottomTrigger: Int { 0 }
   var canRetryFailedSends: Bool { true }
   func retryFailedSend(pendingID: String) async {}
+
+  #if os(iOS)
+    /// Bind the retry button to its original conversation even if the screen is replaced.
+    var retryMessageHandler: (String) -> Void {
+      { [weak self] pendingID in
+        Task { @MainActor [weak self] in
+          guard let self, self.canRetryFailedSends else { return }
+          await self.retryFailedSend(pendingID: pendingID)
+        }
+      }
+    }
+  #endif
+
   func warmSendServiceAuthIfNeeded() {}
-  func deleteMessageForMe(messageID: String) async {
-    await deleteMessage(messageID: messageID)
-  }
+  #if os(macOS)
+    func deleteMessageForMe(messageID: String) async {
+      await deleteMessage(messageID: messageID)
+    }
+  #endif
 }
 
 // MARK: - UnifiedChatDataSourceEvent

@@ -110,10 +110,6 @@ extension MLSConversationDetailController {
     dataSource?.draftText = ""
   }
 
-  func updateEditDraft(_ text: String) {
-    editSession.updateDraft(text)
-  }
-
   func submitMessageOrEdit(text: String) async {
     guard let dataSource else { return }
     if let messageToEdit = editSession.prepareSubmission(draftText: text) {

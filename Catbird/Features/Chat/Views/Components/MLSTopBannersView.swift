@@ -85,32 +85,34 @@ struct MLSTopBannersView: View {
     self.onOpenChatCheckup = onOpenChatCheckup
   }
 
-  init(
-    conversationId: String,
-    controller: MLSConversationDetailController,
-    uploadKind: MLSBannerUploadKind?,
-    syncIncomplete: Bool,
-    onReviewDevices: @escaping () -> Void,
-    onReviewPeerKey: @escaping (String) -> Void,
-    onSendSoloViaBluesky: @escaping (MLSInviteRoutingLink) -> Void,
-    onInvitePeople: @escaping () -> Void,
-    onOpenJoinRequests: @escaping () -> Void,
-    onCancelPendingCreation: @escaping () -> Void,
-    onOpenChatCheckup: @escaping () -> Void
-  ) {
-    self.conversationId = conversationId
-    self.controller = controller
-    self.uploadKindProvider = { uploadKind }
-    self.syncIncompleteProvider = { syncIncomplete }
-    self.revisionProvider = { 0 }
-    self.onReviewDevices = onReviewDevices
-    self.onReviewPeerKey = onReviewPeerKey
-    self.onSendSoloViaBluesky = onSendSoloViaBluesky
-    self.onInvitePeople = onInvitePeople
-    self.onOpenJoinRequests = onOpenJoinRequests
-    self.onCancelPendingCreation = onCancelPendingCreation
-    self.onOpenChatCheckup = onOpenChatCheckup
-  }
+  #if os(macOS)
+    init(
+      conversationId: String,
+      controller: MLSConversationDetailController,
+      uploadKind: MLSBannerUploadKind?,
+      syncIncomplete: Bool,
+      onReviewDevices: @escaping () -> Void,
+      onReviewPeerKey: @escaping (String) -> Void,
+      onSendSoloViaBluesky: @escaping (MLSInviteRoutingLink) -> Void,
+      onInvitePeople: @escaping () -> Void,
+      onOpenJoinRequests: @escaping () -> Void,
+      onCancelPendingCreation: @escaping () -> Void,
+      onOpenChatCheckup: @escaping () -> Void
+    ) {
+      self.conversationId = conversationId
+      self.controller = controller
+      self.uploadKindProvider = { uploadKind }
+      self.syncIncompleteProvider = { syncIncomplete }
+      self.revisionProvider = { 0 }
+      self.onReviewDevices = onReviewDevices
+      self.onReviewPeerKey = onReviewPeerKey
+      self.onSendSoloViaBluesky = onSendSoloViaBluesky
+      self.onInvitePeople = onInvitePeople
+      self.onOpenJoinRequests = onOpenJoinRequests
+      self.onCancelPendingCreation = onCancelPendingCreation
+      self.onOpenChatCheckup = onOpenChatCheckup
+    }
+  #endif
 
   static func hasAnyBanner(
     conversationId: String,

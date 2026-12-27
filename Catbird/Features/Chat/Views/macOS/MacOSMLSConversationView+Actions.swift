@@ -49,7 +49,7 @@
           isEditing: controller.editSession.message != nil,
           editingPreviewText: controller.editSession.message?.text,
           editingErrorMessage: controller.editSession.failureMessage,
-          onEditDraftChanged: { controller.updateEditDraft($0) },
+          onEditDraftChanged: { controller.editSession.updateDraft($0) },
           onCancelEdit: { controller.cancelEditing() },
           onSendOverride: { text in
             Task { @MainActor in

@@ -187,9 +187,7 @@
       chatVC.onRequestEmojiPicker = { [weak self] messageID in
         self?.presentEmojiPicker(for: messageID)
       }
-      chatVC.onRetryMessage = { [weak dataSource] messageID in
-        Task { await dataSource?.retryFailedSend(pendingID: messageID) }
-      }
+      chatVC.onRetryMessage = dataSource.retryMessageHandler
       chatVC.onReply = { [weak dataSource] message in
         guard !message.isSystemMessage, message.canReply else { return }
         dataSource?.draft.value.replyTarget = message
