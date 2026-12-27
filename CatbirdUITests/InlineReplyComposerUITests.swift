@@ -45,6 +45,16 @@ final class InlineReplyComposerUITests: XCTestCase {
     try assertAttachedImagePreviewAboveKeyboard(app, screenshotName: "inline-reply-19-pasted-image-multiline-reply")
   }
 
+  func testPhotoControlsWithLargeText() throws {
+    let app = launch(accessibilityLarge: true, pasteImage: true)
+    let editor = try readyEditor(app)
+    editor.typeText("Testing image paste")
+    let state = try waitProbe(app) { ($0["draftImageCount"] as? Int) == 1 }
+    XCTAssertEqual(state["systemCategory"] as? String, "UICTContentSizeCategoryAccessibilityL")
+    XCTAssertEqual(state["draftText"] as? String, "Testing image paste")
+    try assertAttachedImagePreviewAboveKeyboard(app, screenshotName: "inline-reply-20-pasted-image-large-text")
+  }
+
   private func assertAttachedImagePreviewAboveKeyboard(_ app: XCUIApplication, screenshotName: String) throws {
     let removeButton = app.buttons["Remove Image"].firstMatch
     let addAltButton = app.buttons["Add description"].firstMatch
@@ -66,6 +76,19 @@ final class InlineReplyComposerUITests: XCTestCase {
                              "Image preview bottom (\(addAltButton.frame)) landed below keyboard top (\(keyboard.frame.minY))")
     XCTAssertTrue(removeButton.isHittable, "Remove Image control on preview must be hittable above the keyboard")
     XCTAssertTrue(addAltButton.isHittable, "Add description control on preview must be hittable above the keyboard")
+    let editButton = app.buttons["Edit Image"].firstMatch
+    XCTAssertTrue(editButton.isHittable)
+    var controls: [CGRect] = []
+    for control in [editButton, removeButton, addAltButton] {
+      let frame = control.frame
+      XCTAssertGreaterThanOrEqual(frame.width, 44, control.label)
+      XCTAssertGreaterThanOrEqual(frame.height, 44, control.label)
+      for previous in controls {
+        let overlap = previous.intersection(frame)
+        XCTAssertTrue(overlap.isEmpty, "Overlapping target for \(control.label)")
+      }
+      controls.append(frame)
+    }
   }
 
   func testLongInlineSourceKeepsEditorAcrossScrollAndRotation() throws {
