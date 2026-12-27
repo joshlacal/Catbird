@@ -195,6 +195,32 @@ final class BluemojiUITests: XCTestCase {
     capture(app, "Bluemoji__inline")
   }
 
+}
+
+extension BluemojiUITests {
+  func testDifferentInlineAndStickerPreviews() {
+    let app = open("composer")
+    tap(app, "composer-attachments-menu")
+    tap(app, "composer-keyboard-menu-bluemoji")
+    tap(app, "bluemoji-item-:smile:")
+    let sticker = app.buttons["bluemoji-add-sticker"]
+    XCTAssertTrue(sticker.waitForExistence(timeout: 10))
+    let emoji = app.buttons["bluemoji-insert"]
+    XCTAssertTrue(emoji.isHittable && sticker.isHittable)
+    XCTAssertFalse(emoji.frame.intersects(sticker.frame))
+    capture(app, "Bluemoji__both")
+    tap(app, "bluemoji-add-sticker")
+    XCTAssertTrue(app.buttons["bluemoji-remove-sticker"].waitForExistence(timeout: 10))
+    capture(app, "Bluemoji__party")
+    tap(app, "composer-attachments-menu")
+    tap(app, "composer-keyboard-menu-bluemoji")
+    tap(app, "bluemoji-item-:smile:")
+    XCTAssertTrue(app.staticTexts["Remove the current attachment to add a sticker."].waitForExistence(timeout: 10))
+    XCTAssertTrue(emoji.isHittable)
+    XCTAssertFalse(sticker.exists)
+    capture(app, "Bluemoji__inlineOnly")
+  }
+
   func testStickerInComposerCanBeRemoved() {
     let app = open("composer")
     let audience = app.buttons["composer.audiencePicker"]

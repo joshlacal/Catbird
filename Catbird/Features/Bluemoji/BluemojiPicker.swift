@@ -292,15 +292,17 @@ extension BluemojiPicker {
 // MARK: - Selection and delivery
 
 extension BluemojiPicker {
-  private func preview(_ item: BluemojiItem) -> some View {
+  private func preview(_ item: BluemojiItem, forImage: Bool = false, showArtwork: Bool = true) -> some View {
     HStack(spacing: Space.md) {
-      BluemojiThumbnail(item: item, large: true) { frame in
-        guard case .image = destination, selection == item else { return }
-        artwork = frame.map { (item, $0) }
-        failedImage = frame == nil
+      if showArtwork {
+        BluemojiThumbnail(item: item, large: forImage) { frame in
+          guard case .image = destination, selection == item else { return }
+          artwork = frame.map { (item, $0) }
+          failedImage = frame == nil
+        }
+        .id(previewAttempt)
+        .frame(width: AvatarSize.xl, height: AvatarSize.xl)
       }
-      .id(previewAttempt)
-      .frame(width: AvatarSize.xl, height: AvatarSize.xl)
       VStack(alignment: .leading, spacing: Space.xs) {
         Text(verbatim: item.name).appFont(AppTextRole.headline).lineLimit(2)
         if let alt = item.alt?.trimmingCharacters(in: .whitespacesAndNewlines), !alt.isEmpty {
@@ -327,20 +329,16 @@ extension BluemojiPicker {
   private func selected(_ item: BluemojiItem) -> some View {
     VStack(spacing: Space.sm) {
       CatbirdHairline()
-      preview(item)
       switch destination {
       case .post(let canAttach, let select):
         let allowsSticker = canAttach()
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: Space.sm) { postActions(item, allowsSticker, select) }
-          VStack(spacing: Space.xs) { postActions(item, allowsSticker, select) }
+        let options = BluemojiPostOptions(item: item, allowsSticker: allowsSticker) { sticker in
+          if select(item, sticker) { dismiss() } else { staleDraft = true }
         }
-        .padding(.horizontal, Space.screenMargin)
-        if !allowsSticker && item.stickerURL != nil {
-          Text("Remove the current attachment to add a sticker.")
-            .appFont(AppTextRole.footnote).foregroundStyle(theme.text(.secondary))
-        }
+        preview(item, showArtwork: !options.comparesArtwork)
+        options
       case .image(let title, let onImage):
+        preview(item, forImage: true)
         BluemojiImageAction(
           title: title, frame: artwork?.item == item ? artwork?.frame : nil, failed: failedImage, fetching: fetching,
           retry: {
@@ -352,24 +350,6 @@ extension BluemojiPicker {
       }
     }
     .padding(.bottom, Space.md)
-  }
-
-  @ViewBuilder
-  private func postActions(
-    _ item: BluemojiItem, _ allowsSticker: Bool, _ select: @escaping (BluemojiItem, Bool) -> Bool
-  ) -> some View {
-    Button("Insert Emoji") {
-      if select(item, false) { dismiss() } else { staleDraft = true }
-    }
-    .buttonStyle(.catbird(.primary))
-    .accessibilityIdentifier("bluemoji-insert")
-    if allowsSticker && item.stickerURL != nil {
-      Button("Add Sticker") {
-        if select(item, true) { dismiss() } else { staleDraft = true }
-      }
-      .buttonStyle(.catbird(.tonal))
-      .accessibilityIdentifier("bluemoji-add-sticker")
-    }
   }
 
   private func attach(

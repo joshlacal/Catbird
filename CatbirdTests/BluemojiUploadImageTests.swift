@@ -22,6 +22,26 @@ struct BluemojiUploadImageTests {
   }
 
   #if DEBUG && os(iOS)
+    @Test("Only compare distinct sticker artwork when the post can accept a sticker")
+    @MainActor
+    func separateStickerArtwork() async throws {
+      let catalog = BluemojiFixture.catalog()
+      let items = try await catalog.search(query: "", allowAdult: false).items
+      let smile = try #require(items.first { $0.name == ":smile:" })
+      let wave = try #require(items.first { $0.name == ":wave:" })
+      let sprout = try #require(items.first { $0.name == ":sprout:" })
+      func compare(_ item: BluemojiItem, canAttach: Bool = true) -> Bool {
+        BluemojiPostOptions(item: item, allowsSticker: canAttach, select: { _ in }).comparesArtwork
+      }
+      #expect(compare(smile))
+      #expect(!compare(smile, canAttach: false))
+      #expect(!compare(wave))
+      #expect(!compare(sprout))
+      let inline = try await catalog.imageData(for: smile)
+      let sticker = try await catalog.imageData(for: smile, sticker: true)
+      #expect(inline != sticker)
+    }
+
     @Test("Encrypted chat gets the transparent first frame of an animated Bluemoji")
     @MainActor
     func onlyPreviewedFrameIsAttached() async throws {

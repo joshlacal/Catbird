@@ -246,6 +246,57 @@ struct BluemojiThumbnail: View {
   }
 }
 
+/// The full-size sticker may depict something entirely different from the inline emoji.
+struct BluemojiPostOptions: View {
+  let item: BluemojiItem
+  let allowsSticker: Bool
+  let select: (Bool) -> Void
+  @Environment(\.catbirdTheme) private var theme
+
+  var comparesArtwork: Bool {
+    guard allowsSticker, let sticker = item.stickerURL else { return false }
+    return sticker != item.imageURL
+  }
+
+  var body: some View {
+    VStack(spacing: Space.sm) {
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: Space.md) { choices }
+        VStack(spacing: Space.sm) { choices }
+      }
+      if !allowsSticker && item.stickerURL != nil {
+        Text("Remove the current attachment to add a sticker.")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.secondary))
+          .multilineTextAlignment(.center)
+      }
+    }
+    .padding(.horizontal, Space.screenMargin)
+  }
+
+  @ViewBuilder private var choices: some View {
+    VStack(spacing: Space.xs) {
+      if comparesArtwork { example(sticker: false) }
+      Button("Insert Emoji") { select(false) }
+        .buttonStyle(.catbird(.primary))
+        .accessibilityIdentifier("bluemoji-insert")
+    }
+    if allowsSticker && item.stickerURL != nil {
+      VStack(spacing: Space.xs) {
+        if comparesArtwork { example(sticker: true) }
+        Button("Add Sticker") { select(true) }
+          .buttonStyle(.catbird(.tonal))
+          .accessibilityIdentifier("bluemoji-add-sticker")
+      }
+    }
+  }
+
+  private func example(sticker: Bool) -> some View {
+    BluemojiThumbnail(item: item, large: sticker)
+      .frame(width: AvatarSize.xl, height: AvatarSize.xl)
+  }
+}
+
 struct BluemojiImageAction: View {
   let title: LocalizedStringKey
   let frame: BluemojiArtwork.Frame?

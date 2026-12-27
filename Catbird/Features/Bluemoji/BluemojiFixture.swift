@@ -40,21 +40,21 @@
 
     @MainActor
     private static func artwork(_ url: URL) throws -> Data {
+      if url.lastPathComponent == asset("smile-sticker") { return drawing("🥳") }
       guard let row = examples.first(where: { asset($0.0) == url.lastPathComponent })
       else { throw URLError(.badServerResponse) }
       if row.0 == "bubble" { return try animatedBubbles() }
       return drawing(row.1)
     }
 
-    private static func response(_ url: URL) async throws -> Data {
-      if url.path.hasPrefix("/img/") { return try await artwork(url) }
-      let did = "did:plc:w5pfavrjij2ax3ur34tvbkg2"
-      let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-      func query(_ key: String) -> String? { params.first { $0.name == key }?.value }
-      func reference(_ alias: String) -> [String: Any] {
-        ["uri": "at://\(did)/blue.moji.collection.item/\(alias)", "name": ":\(alias):", "cid": asset("ref-\(alias)")]
-      }
-      let records: [[String: Any]] = examples.map { name, _, alt in
+    private static let did = "did:plc:w5pfavrjij2ax3ur34tvbkg2"
+
+    private static func reference(_ alias: String) -> [String: Any] {
+      ["uri": "at://\(did)/blue.moji.collection.item/\(alias)", "name": ":\(alias):", "cid": asset("ref-\(alias)")]
+    }
+
+    private static var records: [[String: Any]] {
+      examples.map { name, _, alt in
         let animated = name == "bubble"
         let blob: [String: Any] = [
           "$type": "blob", "ref": ["$link": asset(name)], "mimeType": animated ? "image/gif" : "image/png",
@@ -67,12 +67,19 @@
           ["$type": "blue.moji.collection.item#formats_v1", (animated ? "gif_128" : "png_128"): blob]
           as [String: Any]
         if name != "bubble" && name != "sprout" {
+          var sticker = blob
+          if name == "smile" { sticker["ref"] = ["$link": asset("smile-sticker")] }
           item["stickerFormats"] =
-            ["$type": "blue.moji.collection.item#stickerFormats_v0", "png_512": blob] as [String: Any]
+            ["$type": "blue.moji.collection.item#stickerFormats_v0", "png_512": sticker] as [String: Any]
         }
         return item
       }
+    }
 
+    private static func response(_ url: URL) async throws -> Data {
+      if url.path.hasPrefix("/img/") { return try await artwork(url) }
+      let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+      func query(_ key: String) -> String? { params.first { $0.name == key }?.value }
       let body: [String: Any]
       switch url.lastPathComponent {
       case "blue.moji.feed.getTrending":
