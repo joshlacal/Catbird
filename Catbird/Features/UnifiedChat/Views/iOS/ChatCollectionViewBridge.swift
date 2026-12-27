@@ -51,6 +51,7 @@ struct InlineComposerConfig {
 
   var isEditMode: Bool = false
   var editMessageText: String?
+  var editErrorMessage: String?
   var onCancelEdit: (() -> Void)?
 
   // One-shot Siri/Shortcuts draft handoff. The owner clears this only after

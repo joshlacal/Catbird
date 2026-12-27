@@ -15,6 +15,7 @@ struct UnifiedInputBar: View {
   var onCancelReply: (() -> Void)?
   var isEditing: Bool = false
   var editingPreviewText: String?
+  var editingErrorMessage: String?
   var onCancelEdit: (() -> Void)?
   var placeholder: String = String(localized: "Message", comment: "Placeholder text in the chat message input bar")
   var isDisabled: Bool = false
@@ -56,9 +57,10 @@ struct UnifiedInputBar: View {
       VStack(spacing: Space.sm) {
         if isEditing {
           UnifiedInputModeBanner(
-            systemImage: "pencil",
+            systemImage: editingErrorMessage == nil ? "pencil" : "exclamationmark.triangle.fill",
             title: String(localized: "Editing message", comment: "Banner title while editing a sent chat message"),
             previewText: editingPreviewText,
+            errorMessage: editingErrorMessage,
             cancelLabel: "Cancel editing",
             onCancel: { onCancelEdit?() }
           )

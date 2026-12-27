@@ -139,19 +139,10 @@ struct MLSOrdinaryConversationDetailView: View {
   }
 
   private func shouldShowEmptyCompanion(for dataSource: MLSConversationDataSource) -> Bool {
-    dataSource.messages.isEmpty
-      && !dataSource.isLoading
-      && !dataSource.isPendingRequest
-      && dataSource.hasResolvedConsent
-      && controller.hasLocalConversationRow
-      && !MLSAwaitingWelcomeBannerStore.shared.isAwaitingWelcome(conversationId)
-      && controller.pendingCreationStatus == nil
-      && !appState.mlsSyncIncompleteConversationIDs.contains(conversationId)
-      && !SendBlockedNotice.hidesComposer(
-        for: dataSource.conversationRecoveryState,
-        leave: dataSource.leavePresentation
-      )
-      && MLSSoloGroupInviteBannerStore.shared.link(for: conversationId) == nil
+    controller.shouldShowEmptyCompanion(
+      for: dataSource,
+      syncIncomplete: appState.mlsSyncIncompleteConversationIDs.contains(conversationId)
+    )
   }
 
   var body: some View {
@@ -212,14 +203,15 @@ struct MLSOrdinaryConversationDetailView: View {
           }
         )
         .overlay {
-          if shouldShowEmptyCompanion(for: dataSource) {
-            CatbirdEmptyState(
-              "Say Hello",
-              message: "Messages are end-to-end encrypted.",
-              mood: .curious
-            )
-            .fixedSize(horizontal: false, vertical: true)
-          }
+          MLSTranscriptStateOverlayView(
+            state: controller.transcriptOverlayState(
+              for: dataSource,
+              syncIncomplete: appState.mlsSyncIncompleteConversationIDs.contains(conversationId)
+            ),
+            onRetry: {
+              Task { await dataSource.loadMessages() }
+            }
+          )
         }
         .chatTranscriptTopBanner {
           topBannersInset(for: dataSource)
@@ -807,7 +799,12 @@ struct MLSOrdinaryConversationDetailView: View {
               messageID: messageToEdit.id,
               newText: text
             )
-            editSession.finish(succeeded: succeeded)
+            let failureMessage: String? =
+              succeeded
+              ? nil
+              : dataSource.error.map { ChatFailureMessage.text(for: $0, context: .editMessage) }
+                ?? ChatFailureMessage.genericText(for: .editMessage)
+            editSession.finish(succeeded: succeeded, failureMessage: failureMessage)
           }
         } else {
           embedPreviewUIImage = nil
@@ -870,6 +867,9 @@ struct MLSOrdinaryConversationDetailView: View {
       onCancelReply: {
         dataSource.replyTarget = nil
       },
+      onTextChanged: { text in
+        editSession.updateDraft(text)
+      },
       draftKey: ChatComposerDraftKey(accountDID: appState.userDID, conversationID: conversationId),
       voiceMode: voiceSender.voiceMode,
       voicePreviewURL: voiceSender.voicePreviewURL,
@@ -908,6 +908,7 @@ struct MLSOrdinaryConversationDetailView: View {
       },
       isEditMode: editSession.message != nil,
       editMessageText: editSession.draftText,
+      editErrorMessage: editSession.failureMessage,
       onCancelEdit: {
         editSession.cancel()
       },

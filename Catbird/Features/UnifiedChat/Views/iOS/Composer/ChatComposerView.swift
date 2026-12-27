@@ -66,12 +66,20 @@ final class ChatComposerView: UIView {
       guard oldValue != isEditMode else { return }
       textView.isImagePasteSuspended = isEditMode
       if !isEditMode {
+        editErrorMessage = nil
         textView.text = ""
         textDidChange(fromUser: false)
       }
       updatePlaceholder()
       updateRows(animated: true)
       updateControls(animated: true)
+    }
+  }
+
+  var editErrorMessage: String? {
+    didSet {
+      guard oldValue != editErrorMessage else { return }
+      updateRows(animated: true)
     }
   }
 

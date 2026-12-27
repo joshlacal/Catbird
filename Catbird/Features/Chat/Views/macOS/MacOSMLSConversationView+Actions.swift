@@ -48,6 +48,8 @@
           isRecording: voiceSender.isRecording,
           isEditing: controller.editSession.message != nil,
           editingPreviewText: controller.editSession.message?.text,
+          editingErrorMessage: controller.editSession.failureMessage,
+          onEditDraftChanged: { controller.updateEditDraft($0) },
           onCancelEdit: { controller.cancelEditing() },
           onSendOverride: { text in
             Task { @MainActor in
@@ -63,6 +65,17 @@
           ),
           mentionSourceID: "mls:\(appState.userDID):\(conversationId)"
         )
+        .overlay {
+          MLSTranscriptStateOverlayView(
+            state: controller.transcriptOverlayState(
+              for: dataSource,
+              syncIncomplete: appState.mlsSyncIncompleteConversationIDs.contains(conversationId)
+            ),
+            onRetry: {
+              Task { await dataSource.loadMessages() }
+            }
+          )
+        }
         .overlay(alignment: .top) { topStatusOverlay }
       } else {
         ProgressView("Loading encrypted conversation…")

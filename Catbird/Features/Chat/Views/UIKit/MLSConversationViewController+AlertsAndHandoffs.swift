@@ -167,20 +167,27 @@
       }
     }
 
-    func showUnsendStatus(_ status: MLSUnsendStatus) {
+    func syncActionStatus(_ status: ChatActionStatus?) {
+      self.actionStatusState.status = status
+      let newID = status?.id
+      guard newID != self.lastObservedActionStatusID else { return }
+      self.lastObservedActionStatusID = newID
       self.unsendDismissTask?.cancel()
-      self.unsendState.status = status
+      self.unsendDismissTask = nil
+      guard let newID else { return }
       self.unsendDismissTask = Task { @MainActor [weak self] in
         try? await Task.sleep(for: .seconds(3.5))
-        guard !Task.isCancelled else { return }
-        self?.unsendState.status = nil
+        guard let self, !Task.isCancelled, self.controller.dataSource?.actionStatus?.id == newID else { return }
+        self.controller.dataSource?.dismissActionStatus()
       }
     }
 
-    func dismissUnsendStatus() {
+    func dismissActionStatus() {
       self.unsendDismissTask?.cancel()
       self.unsendDismissTask = nil
-      self.unsendState.status = nil
+      self.lastObservedActionStatusID = nil
+      self.actionStatusState.status = nil
+      self.controller.dataSource?.dismissActionStatus()
     }
 
     #if DEBUG

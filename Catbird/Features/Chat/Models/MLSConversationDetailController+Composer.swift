@@ -43,6 +43,40 @@ extension MLSConversationDetailController {
     )
   }
 
+  func shouldShowEmptyCompanion(for dataSource: MLSConversationDataSource, syncIncomplete: Bool) -> Bool {
+    dataSource.messages.isEmpty
+      && dataSource.transcriptLoadState == .loaded
+      && !dataSource.isLoading
+      && !dataSource.isPendingRequest
+      && dataSource.hasResolvedConsent
+      && hasLocalConversationRow
+      && !MLSAwaitingWelcomeBannerStore.shared.isAwaitingWelcome(conversationId)
+      && pendingCreationStatus == nil
+      && !syncIncomplete
+      && !SendBlockedNotice.hidesComposer(
+        for: dataSource.conversationRecoveryState,
+        leave: dataSource.leavePresentation
+      )
+      && MLSSoloGroupInviteBannerStore.shared.link(for: conversationId) == nil
+  }
+
+  func transcriptOverlayState(
+    for dataSource: MLSConversationDataSource,
+    syncIncomplete: Bool
+  ) -> TranscriptOverlayState {
+    guard dataSource.messages.isEmpty else { return .none }
+    switch dataSource.transcriptLoadState {
+    case .failed(let message):
+      return .failed(message: message)
+    case .interrupted:
+      return .interrupted
+    case .loaded:
+      return shouldShowEmptyCompanion(for: dataSource, syncIncomplete: syncIncomplete) ? .empty : .none
+    case .idle, .loading:
+      return .none
+    }
+  }
+
   func resolvedImageSender(for appState: AppState) -> MLSImageSender {
     let currentDID = appState.userDID
     let currentCoordinator = appState.mlsCoordinator
@@ -76,6 +110,10 @@ extension MLSConversationDetailController {
     dataSource?.draftText = ""
   }
 
+  func updateEditDraft(_ text: String) {
+    editSession.updateDraft(text)
+  }
+
   func submitMessageOrEdit(text: String) async {
     guard let dataSource else { return }
     if let messageToEdit = editSession.prepareSubmission(draftText: text) {
@@ -83,7 +121,12 @@ extension MLSConversationDetailController {
         messageID: messageToEdit.id,
         newText: text
       )
-      editSession.finish(succeeded: succeeded)
+      let failureMessage: String? =
+        succeeded
+        ? nil
+        : dataSource.error.map { ChatFailureMessage.text(for: $0, context: .editMessage) }
+          ?? ChatFailureMessage.genericText(for: .editMessage)
+      editSession.finish(succeeded: succeeded, failureMessage: failureMessage)
       if succeeded {
         dataSource.draftText = ""
       }

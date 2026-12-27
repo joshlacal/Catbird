@@ -232,6 +232,21 @@ extension ChatComposerView {
     let showsReply = !isEditMode && reply != nil
     let showsAttachment = !isEditMode && attachment != nil
 
+    let editContentChanged = editRow.configure(.init(
+      systemImage: editErrorMessage != nil ? "exclamationmark.triangle.fill" : "square.and.pencil",
+      title: String(
+        localized: "Editing Message",
+        comment: "Banner label above the chat composer when editing a sent message"
+      ),
+      subtitle: editErrorMessage,
+      thumbnail: nil,
+      dismissLabel: String(
+        localized: "Cancel edit",
+        comment: "Accessibility label for button canceling message edit mode"
+      ),
+      isError: editErrorMessage != nil
+    ))
+
     if let reply {
       let title = reply.senderName.map {
         String(localized: "Replying to \($0)", comment: "Reply banner header in chat composer (%@ = sender display name)")
@@ -252,8 +267,8 @@ extension ChatComposerView {
     ]
     let inCompose = mode == .compose
     let containerHidden = !inCompose || !(showsEdit || showsReply || showsAttachment)
-    let changed = rows.contains { $0.0.isHidden == $0.1 } || rowsContainer.isHidden != containerHidden
-    guard changed else { return }
+    let visibilityChanged = rows.contains { $0.0.isHidden == $0.1 } || rowsContainer.isHidden != containerHidden
+    guard visibilityChanged || (showsEdit && editContentChanged) else { return }
     for (row, visible) in rows where row.isHidden == visible {
       row.alpha = visible ? 0 : row.alpha
     }

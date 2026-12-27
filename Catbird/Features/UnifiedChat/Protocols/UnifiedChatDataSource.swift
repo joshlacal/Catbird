@@ -1,6 +1,46 @@
 import Foundation
 import SwiftUI
 
+// MARK: - ChatTranscriptLoadState
+
+/// Typed transcript load lifecycle shared across Bluesky and MLS chat data sources.
+enum ChatTranscriptLoadState: Equatable, Sendable {
+  case idle
+  case loading
+  case loaded
+  case interrupted
+  case failed(message: String)
+}
+
+// MARK: - ChatActionStatus
+
+enum ChatActionStatusTone: Equatable, Sendable {
+  case success
+  case failure
+}
+
+/// Identifiable transient feedback for message actions (reactions, edits, unsends, deletes).
+struct ChatActionStatus: Identifiable, Equatable, Sendable {
+  let id: UUID
+  let message: String
+  let tone: ChatActionStatusTone
+
+  init(id: UUID = UUID(), message: String, tone: ChatActionStatusTone) {
+    self.id = id
+    self.message = message
+    self.tone = tone
+  }
+
+  var systemImage: String {
+    switch tone {
+    case .success:
+      "checkmark.circle.fill"
+    case .failure:
+      "exclamationmark.triangle.fill"
+    }
+  }
+}
+
 // MARK: - UnifiedChatDataSource
 
 /// Protocol for chat data sources (Bluesky and MLS)
@@ -12,6 +52,8 @@ protocol UnifiedChatDataSource: Observable, AnyObject {
   var draftText: String { get set }
   var isLoading: Bool { get }
   var error: Error? { get }
+  var transcriptLoadState: ChatTranscriptLoadState { get }
+  var actionStatus: ChatActionStatus? { get }
   var hasMoreMessages: Bool { get }
   var showsTypingIndicator: Bool { get }
   var typingParticipantAvatarURL: URL? { get }
@@ -32,6 +74,8 @@ protocol UnifiedChatDataSource: Observable, AnyObject {
   func deleteMessage(messageID: String) async
   /// Removes a message for the current account only; other participants keep it.
   func deleteMessageForMe(messageID: String) async
+  /// Clears the currently presented transient action status banner.
+  func dismissActionStatus()
   /// Retry a previously failed outgoing send (WS-6.5). Data sources without
   /// pending-send support treat this as a no-op.
   func retryFailedSend(pendingID: String) async
@@ -48,6 +92,9 @@ protocol UnifiedChatDataSource: Observable, AnyObject {
 }
 
 extension UnifiedChatDataSource {
+  var transcriptLoadState: ChatTranscriptLoadState { isLoading ? .loading : .loaded }
+  var actionStatus: ChatActionStatus? { nil }
+  func dismissActionStatus() {}
   func setTranscriptReadEligible(_ eligible: Bool) {}
   func markTranscriptRead() async {}
   var showsTypingIndicator: Bool { false }

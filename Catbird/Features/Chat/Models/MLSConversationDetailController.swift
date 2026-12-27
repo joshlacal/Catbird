@@ -11,6 +11,13 @@ import SwiftUI
 @MainActor
 @Observable
 final class MLSConversationDetailController {
+  enum TranscriptOverlayState: Equatable, Sendable {
+    case none
+    case empty
+    case interrupted
+    case failed(message: String)
+  }
+
   let conversationId: String
 
   var dataSource: MLSConversationDataSource?

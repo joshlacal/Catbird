@@ -26,32 +26,10 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
   var onDeleteMessage: ((DataSource.Message) -> Void)? = nil
   var onRestoreFromBackup: (() -> Void)? = nil
 
-  private enum UnsendStatus {
-    case unsent
-    case failed
-
-    var message: LocalizedStringResource {
-      switch self {
-      case .unsent:
-        return LocalizedStringResource("Message unsent for everyone.", comment: "Status banner when an encrypted message is successfully unsent")
-      case .failed:
-        return LocalizedStringResource("Message could not be unsent. Try again.", comment: "Status banner when unsending an encrypted message fails")
-      }
-    }
-
-    var systemImage: String {
-      switch self {
-      case .unsent: return "checkmark.circle.fill"
-      case .failed: return "exclamationmark.triangle.fill"
-      }
-    }
-  }
-
   @Environment(\.catbirdTheme) private var theme
   @State private var showingEmojiPicker = false
   @State private var emojiPickerMessageID: String?
-  @State private var unsendStatus: UnsendStatus?
-  @State private var unsendDismissTask: Task<Void, Never>?
+  @State private var actionStatusDismissTask: Task<Void, Never>?
 
   var body: some View {
     chatContent
@@ -89,41 +67,20 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
         }
       }
       .overlay(alignment: .top) {
-        if let unsendStatus {
-          HStack(spacing: Space.sm) {
-            Label {
-              Text(unsendStatus.message)
-            } icon: {
-              Image(systemName: unsendStatus.systemImage)
-                .foregroundStyle(unsendStatus == .failed ? theme.semantic(.danger) : theme.semantic(.success))
-            }
-            .appFont(AppTextRole.footnote)
-
-            Button {
-              dismissUnsendStatus()
-            } label: {
-              Image(systemName: "xmark")
-                .appFont(AppTextRole.caption2.weight(.semibold))
-                .foregroundStyle(theme.text(.secondary))
-                .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Dismiss status", comment: "Accessibility label for dismissing the unsend confirmation pill"))
+        if let status = dataSource.actionStatus {
+          ChatActionStatusBanner(status: status) {
+            dismissActionStatus()
           }
-          .padding(.leading, Space.md)
-          .padding(.trailing, Space.xs)
-          .catbirdGlass(.regular, in: Capsule())
           .padding(.top, headerAvatar == nil ? Space.sm : ChatConversationHeaderMetrics.overhang + Space.sm)
-          .accessibilityLabel(Text(unsendStatus.message))
-          .accessibilityIdentifier("mls-unsend-status")
-          .transition(.opacity)
         }
       }
-      .catbirdAnimation(Motion.exit, value: unsendStatus)
+      .catbirdAnimation(Motion.exit, value: dataSource.actionStatus)
+      .onChange(of: dataSource.actionStatus?.id) { _, newID in
+        scheduleActionStatusDismiss(for: newID)
+      }
       .onDisappear {
-        unsendDismissTask?.cancel()
-        unsendDismissTask = nil
+        actionStatusDismissTask?.cancel()
+        actionStatusDismissTask = nil
       }
       .customEmojiPicker(isPresented: $showingEmojiPicker) { emoji in
         guard let messageID = emojiPickerMessageID else { return }
@@ -154,9 +111,7 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
       onEditMessage: onEditMessage,
       onUnsendMessage: { message in
         Task {
-          let messageID = message.id
-          await dataSource.deleteMessage(messageID: messageID)
-          showUnsendStatus(dataSource.message(for: messageID) == nil ? .unsent : .failed)
+          await dataSource.deleteMessage(messageID: message.id)
         }
       },
       onReply: onReply,
@@ -173,29 +128,31 @@ struct UnifiedChatView<DataSource: UnifiedChatDataSource>: View {
         emojiPickerMessageID = messageID
         showingEmojiPicker = true
       },
-        onReply: onReply,
-        onEditMessage: onEditMessage,
-        onReportMessage: onReportMessage,
-        onDeleteMessage: onDeleteMessage,
-      onRestoreFromBackup: onRestoreFromBackup
+      onReply: onReply,
+      onEditMessage: onEditMessage,
+      onReportMessage: onReportMessage,
+      onDeleteMessage: onDeleteMessage,
+      onRestoreFromBackup: onRestoreFromBackup,
+      showsActionStatusBanner: false
     )
     #endif
   }
 
-  private func showUnsendStatus(_ status: UnsendStatus) {
-    unsendDismissTask?.cancel()
-    unsendStatus = status
-    unsendDismissTask = Task { @MainActor in
+  private func scheduleActionStatusDismiss(for statusID: UUID?) {
+    actionStatusDismissTask?.cancel()
+    actionStatusDismissTask = nil
+    guard let statusID else { return }
+    actionStatusDismissTask = Task { @MainActor in
       try? await Task.sleep(for: .seconds(3.5))
-      guard !Task.isCancelled else { return }
-      unsendStatus = nil
+      guard !Task.isCancelled, dataSource.actionStatus?.id == statusID else { return }
+      dataSource.dismissActionStatus()
     }
   }
 
-  private func dismissUnsendStatus() {
-    unsendDismissTask?.cancel()
-    unsendDismissTask = nil
-    unsendStatus = nil
+  private func dismissActionStatus() {
+    actionStatusDismissTask?.cancel()
+    actionStatusDismissTask = nil
+    dataSource.dismissActionStatus()
   }
 }
 
