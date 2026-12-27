@@ -174,6 +174,8 @@
       return Radius.xs.shape
         .strokeBorder(isSelected ? theme.accentChrome : .clear, lineWidth: 2)
         .frame(width: size.x, height: size.y)
+        // Keep a short stroke or shrunken sticker accessible without resizing its visible outline.
+        .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
         .contentShape(Rectangle())
         .rotationEffect(.radians(layer.rotation))
         .position(x: layer.center.x * pointsPerUnit, y: layer.center.y * pointsPerUnit)
@@ -228,7 +230,8 @@
 
     private var label: Text {
       switch layer.content {
-      case .photo: Text("Photo", comment: "A photo layer in the story editor.")
+      case .photo(let photo):
+        if let alt = photo.accessibilityLabel { Text(verbatim: alt) } else { Text("Photo") }
       case .text(let text): Text(verbatim: text.string)
       case .drawing: Text("Drawing", comment: "A drawing layer in the story editor.")
       }

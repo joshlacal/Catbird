@@ -4,6 +4,39 @@ import Testing
 
 @Suite("Composer link edit safety")
 struct ComposerLinkEditTests {
+  @Test("Hide only the selected address and its separator")
+  func hideAddress() throws {
+    let url = "https://example.org/report"
+    let samples = [
+      ("  \(url)  🐦  one", "🐦  one"),
+      ("one  \(url) \n", "one"),
+      ("one \(url) two   three", "one two   three"),
+      ("\(url)s and \(url) twice", "\(url)s and twice"),
+      ("\(url) then \(url)", "then \(url)"),
+      ("See (\(url)), then more", "See, then more"),
+      ("See (\(url)) for details", "See for details"),
+      (" \(url) ", "")
+    ]
+    for (text, expected) in samples {
+      let range = try #require(ComposerLinkEdit.hiddenAddressRange(url, in: text))
+      #expect(text.replacingCharacters(in: range, with: "") == expected)
+    }
+    #expect(ComposerLinkEdit.hiddenAddressRange(url, in: url + "s") == nil)
+  }
+
+  @Test("The link after a hidden URL stays on the last of two identical phrases")
+  func keepExactLinkAfterHidingAddress() throws {
+    let url = "https://example.org/report"
+    let text = "🐦 here \(url) here"
+    let range = try #require(ComposerLinkEdit.hiddenAddressRange(url, in: text))
+    let original = RichTextFacetUtils.LinkFacet(
+      range: (text as NSString).range(of: "here", options: .backwards),
+      url: try #require(URL(string: "https://example.org/more")), displayText: "here")
+    let moved = ComposerLinkEdit.movingLinks([original], replacing: NSRange(range, in: text), withLength: 0)
+    #expect(moved.first?.id == original.id)
+    #expect(moved.first?.range == ("🐦 here here" as NSString).range(of: "here", options: .backwards))
+  }
+
   @Test func freshCaretInsertionCreatesVisibleLinkedText() {
     let text = NSAttributedString(string: "Hello ")
     let selection = ComposerLinkEdit.selection(

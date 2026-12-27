@@ -1100,6 +1100,29 @@ struct MLSImageAttachmentPipelineTests {
 
   // MARK: - MLSImageSender Preparation Tests
 
+  @Test("Transparent WebP stickers stay transparent on the encrypted PNG attachment path")
+  func transparentWebPSticker() throws {
+    // Two pixels, one fully transparent and one opaque green, encoded losslessly.
+    let original = try #require(Data(base64Encoded: "UklGRh4AAABXRUJQVlA4TBEAAAAvAQAAEA8w/xHzH4wKRPQ/AAA="))
+    #expect(MLSImageSender.detectMimeType(from: original) == "image/webp")
+    let prepared = try MLSImageSender.prepareImageForUpload(from: original)
+    #expect(prepared.contentType == "image/png")
+    #expect(prepared.width == 2)
+    #expect(prepared.height == 1)
+    let source = try #require(CGImageSourceCreateWithData(prepared.data as CFData, nil))
+    let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    var rgba = [UInt8](repeating: 0, count: 8)
+    try rgba.withUnsafeMutableBytes { pixels in
+      let mask = try #require(
+        CGContext(
+          data: pixels.baseAddress, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 8,
+          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      mask.draw(image, in: CGRect(x: 0, y: 0, width: 2, height: 1))
+    }
+    #expect(rgba[3] == 0)
+    #expect(rgba[7] == 255)
+  }
+
   @Test("Image preparation strips GPS metadata, bakes EXIF orientation, and transcodes HEIC to JPEG")
   func prepareImageStripsMetadataBakesOrientationAndNormalizesHEIC() throws {
     // 40x20 raw pixels with EXIF orientation 6 (90° CW) must bake into 20x40 upright dimensions.

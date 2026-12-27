@@ -56,19 +56,23 @@ struct GatewayPermissionTests {
     #expect(GatewayPermission.webTiles.rawValue == "repo:ing.dasl.masl?action=create")
     #expect(GatewayPermission.identityHandle.scopeString == "identity:handle")
     #expect(GatewayPermission.webTiles.scopeString == "repo:ing.dasl.masl?action=create")
-    #expect(GatewayPermission.allCases.count == 8)
+    #expect(GatewayPermission.createBluemoji.scopeString == "repo:blue.moji.collection.item?action=create")
+    #expect(GatewayPermission.allCases.count == 9)
     #expect(GatewayPermission.permissionCallbackURL == URL(string: "https://catbird.blue/oauth/permission-callback")!)
   }
 
   // MARK: - Already Granted Scope
 
-  @Test("Already granted scope skips browser presentation and returns immediately")
+  @Test(
+    "Already granted scope skips browser presentation and returns immediately",
+    arguments: [GatewayPermission.identityHandle, .createBluemoji]
+  )
   @MainActor
-  func testAlreadyGrantedSkipsBrowser() async throws {
+  func testAlreadyGrantedSkipsBrowser(_ permission: GatewayPermission) async throws {
     let authManager = try await makeTestAuthManager()
 
     authManager.fetchGrantedScopesHook = { _ in
-      return Set(["identity:handle", "atproto", "transition:generic"])
+      return Set([permission.rawValue, "atproto"])
     }
 
     var presentCallCount = 0
@@ -77,7 +81,7 @@ struct GatewayPermissionTests {
       return URL(string: "https://nest.catbird.blue/auth/upgrade")!
     }
 
-    try await authManager.ensureGatewayPermission(.identityHandle) { _ in
+    try await authManager.ensureGatewayPermission(permission) { _ in
       presentCallCount += 1
       return URL(string: "https://catbird.blue/oauth/permission-callback")!
     }
@@ -88,9 +92,12 @@ struct GatewayPermissionTests {
 
   // MARK: - Successful Scope Upgrade
 
-  @Test("Successful progressive scope upgrade completes and preserves authenticated state")
+  @Test(
+    "Successful progressive scope upgrade completes and preserves authenticated state",
+    arguments: [GatewayPermission.identityHandle, .createBluemoji]
+  )
   @MainActor
-  func testSuccessfulUpgradeFlow() async throws {
+  func testSuccessfulUpgradeFlow(_ permission: GatewayPermission) async throws {
     let authManager = try await makeTestAuthManager()
 
     authManager.fetchGrantedScopesHook = { _ in
@@ -99,7 +106,7 @@ struct GatewayPermissionTests {
 
     var startCalled = false
     authManager.startGatewayScopeUpgradeHook = { requesting, did, callbackURL in
-      #expect(requesting == Set(["identity:handle"]))
+      #expect(requesting == Set([permission.rawValue]))
       #expect(did == "did:plc:test1234")
       #expect(callbackURL == GatewayPermission.permissionCallbackURL)
       startCalled = true
@@ -112,10 +119,10 @@ struct GatewayPermissionTests {
       #expect(callbackURL == URL(string: "https://catbird.blue/oauth/permission-callback?code=one-time")!)
       #expect(did == "did:plc:test1234")
       completeCalled = true
-      return Set(["identity:handle", "atproto"])
+      return Set([permission.rawValue, "atproto"])
     }
 
-    try await authManager.ensureGatewayPermission(.identityHandle) { authURL in
+    try await authManager.ensureGatewayPermission(permission) { authURL in
       #expect(authURL == URL(string: "https://nest.catbird.blue/auth/upgrade?session=123")!)
       presentCalled = true
       return URL(string: "https://catbird.blue/oauth/permission-callback?code=one-time")!
@@ -129,9 +136,12 @@ struct GatewayPermissionTests {
 
   // MARK: - Cancellation
 
-  @Test("Cancellation during presentation throws cancelled and leaves AuthState authenticated")
+  @Test(
+    "Cancellation during presentation throws cancelled and leaves AuthState authenticated",
+    arguments: [GatewayPermission.identityHandle, .createBluemoji]
+  )
   @MainActor
-  func testCancellationLeavesStateAuthenticated() async throws {
+  func testCancellationLeavesStateAuthenticated(_ permission: GatewayPermission) async throws {
     let authManager = try await makeTestAuthManager()
 
     stubUpgradeStart(on: authManager)
@@ -139,11 +149,11 @@ struct GatewayPermissionTests {
     var completeCalled = false
     authManager.completeGatewayScopeUpgradeHook = { _, _ in
       completeCalled = true
-      return Set(["identity:handle", "atproto"])
+      return Set([permission.rawValue, "atproto"])
     }
 
     await #expect(throws: GatewayPermissionError.cancelled) {
-      try await authManager.ensureGatewayPermission(.identityHandle) { _ in
+      try await authManager.ensureGatewayPermission(permission) { _ in
         throw CancellationError()
       }
     }
@@ -153,9 +163,9 @@ struct GatewayPermissionTests {
 
     // Verify in-flight state is cleaned up: subsequent request can run
     authManager.fetchGrantedScopesHook = { _ in
-      return Set(["identity:handle"])
+      return Set([permission.rawValue])
     }
-    try await authManager.ensureGatewayPermission(.identityHandle) { _ in
+    try await authManager.ensureGatewayPermission(permission) { _ in
       Issue.record("Should not present after granted")
       return URL(string: "https://catbird.blue/oauth/permission-callback")!
     }
@@ -163,9 +173,12 @@ struct GatewayPermissionTests {
 
   // MARK: - Partial Grant / Scope Denial
 
-  @Test("Partial grant missing the requested scope throws missingGrantedScope and leaves AuthState authenticated")
+  @Test(
+    "Partial grant missing the requested scope throws missingGrantedScope and leaves AuthState authenticated",
+    arguments: [GatewayPermission.identityHandle, .createBluemoji]
+  )
   @MainActor
-  func testPartialGrantThrowsMissingScope() async throws {
+  func testPartialGrantThrowsMissingScope(_ permission: GatewayPermission) async throws {
     let authManager = try await makeTestAuthManager()
 
     stubUpgradeStart(on: authManager)
@@ -173,12 +186,13 @@ struct GatewayPermissionTests {
     var completeCalled = false
     authManager.completeGatewayScopeUpgradeHook = { _, _ in
       completeCalled = true
-      // Server returned scopes without the requested identity:handle
+      // A legacy generic grant covers collection creation, but an ordinary post grant does not.
+      if permission == .createBluemoji { return Set(["atproto", "repo:app.bsky.feed.post?action=create"]) }
       return Set(["atproto", "transition:generic"])
     }
 
-    await #expect(throws: GatewayPermissionError.missingGrantedScope(.identityHandle)) {
-      try await authManager.ensureGatewayPermission(.identityHandle) { _ in
+    await #expect(throws: GatewayPermissionError.missingGrantedScope(permission)) {
+      try await authManager.ensureGatewayPermission(permission) { _ in
         return URL(string: "https://catbird.blue/oauth/permission-callback?code=one-time")!
       }
     }

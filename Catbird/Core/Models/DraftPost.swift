@@ -127,7 +127,7 @@ final class DraftPost {
       return true
     }
     return draft.threadEntries.contains {
-      !$0.mediaItems.isEmpty || $0.videoItem != nil || $0.selectedGif != nil
+      !$0.mediaItems.isEmpty || $0.videoItem != nil || $0.selectedGif != nil || $0.bluemoji?.sticker != nil
     }
   }
 
@@ -159,6 +159,7 @@ final class DraftPost {
     if draft.selectedGif != nil || draft.threadEntries.contains(where: { $0.selectedGif != nil }) {
       return String(localized: "Draft with GIF", comment: "Fallback preview label for a post draft containing a GIF.")
     }
+    if let sticker = draft.stickerPreview { return sticker }
     if draft.pendingAudioURLString != nil {
       return String(localized: "Draft with audio", comment: "Fallback preview label for a post draft containing an audio recording.")
     }

@@ -38,26 +38,38 @@ extension URLCardResponse {
 struct ComposeURLCardView: View {
   @Environment(\.catbirdTheme) private var theme
   let card: URLCardResponse
-  let onRemove: () -> Void
-  let willBeUsedAsEmbed: Bool
-  var onRemoveURLFromText: (() -> Void)?
-  var urlPresentInText: Bool = true
+  let embedURL: String
+  let editor: PostComposerViewModel
+  @Binding var pendingSelectionRange: NSRange?
+
+  private var willBeUsedAsEmbed: Bool { editor.willBeUsedAsEmbed(for: embedURL) }
 
   var body: some View {
+    let entryID = editor.currentThreadEntry.id
     VStack(alignment: .leading, spacing: Space.sm) {
-      cardPreview
-
-      if let removeURLAction = onRemoveURLFromText, willBeUsedAsEmbed, urlPresentInText {
+      if let action = editor.previewTextAction(for: embedURL) {
+        let hiding = action == .hide
         CatbirdChip(
-          title: Text("Hide URL in text"),
-          systemImage: "text.badge.minus",
+          title: hiding ? Text("Hide URL in text") : Text("Add URL to text"),
+          systemImage: hiding ? "text.badge.minus" : "text.badge.plus",
           size: .sm,
-          action: removeURLAction
+          action: {
+            if let caret = editor.changePreviewText(action, for: embedURL, entryID: entryID) {
+              pendingSelectionRange = caret
+            }
+          }
         )
-        .accessibilityHint("Removes the link text from your post while keeping this preview card")
+        .accessibilityIdentifier(hiding ? "composer-hide-link" : "composer-add-link")
+        .accessibilityHint(
+          hiding
+            ? Text("Removes the link text from your post while keeping this preview card")
+            : Text("Adds the link address to the end of your post")
+        )
       }
 
-      if !willBeUsedAsEmbed {
+      cardPreview
+
+      if !willBeUsedAsEmbed, editor.droppedLinkCardNotice == nil {
         Text("Link previews aren’t posted with photos, videos or GIFs.")
           .appFont(AppTextRole.caption)
           .foregroundStyle(theme.text(.secondary))
@@ -66,17 +78,28 @@ struct ComposeURLCardView: View {
   }
 
   private var cardPreview: some View {
-    let external = card.toViewExternal()
-
+    let entryID = editor.currentThreadEntry.id
     return ZStack(alignment: .topTrailing) {
-      ExternalEmbedView(
-        external: external,
-        shouldBlur: false,
-        postID: card.id
-      )
-      .allowsHitTesting(false)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel("Link preview")
+      Group {
+        if card.isSyncedDraftPlaceholder {
+          Label {
+            Text(verbatim: embedURL)
+              .appFont(AppTextRole.body)
+              .foregroundStyle(theme.text(.primary))
+          } icon: {
+            Image(systemName: "link")
+          }
+          .padding(.trailing, ControlHeight.minHitTarget + Space.sm)
+          .padding(Space.md)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+          ExternalEmbedView(external: card.toViewExternal(), shouldBlur: false, postID: card.id)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Link preview")
+            .accessibilityValue(Text(verbatim: card.title.isEmpty ? embedURL : card.title))
+        }
+      }
       .opacity(willBeUsedAsEmbed ? 1 : 0.5)
 
       CatbirdIconButton(
@@ -84,7 +107,10 @@ struct ComposeURLCardView: View {
         label: "Remove Link Preview",
         kind: .glass,
         size: .sm,
-        action: onRemove
+        action: {
+          guard editor.currentThreadEntry.id == entryID else { return }
+          editor.removeURLCard(for: embedURL)
+        }
       )
       .padding(Space.sm)
     }

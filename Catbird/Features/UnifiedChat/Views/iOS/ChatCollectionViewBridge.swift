@@ -1,6 +1,7 @@
 #if os(iOS)
-import SwiftUI
-import UIKit
+  import Petrel
+  import SwiftUI
+  import UIKit
 
 /// Configuration for the chat composer hosted inside ChatCollectionViewController.
 /// Pass `nil` to omit the composer (pending requests, chats whose owner shows
@@ -20,6 +21,7 @@ struct InlineComposerConfig {
   var onFocus: (() -> Void)?
   var onTypingChanged: ((Bool) -> Void)?
   var onPhotoPicker: (() -> Void)?
+    var onBluemojiPicker: (() -> Void)?
   var onGifPicker: (() -> Void)?
   var onPostPicker: (() -> Void)?
   /// Image bytes pasted into the text view (only when `capabilities` allows images).

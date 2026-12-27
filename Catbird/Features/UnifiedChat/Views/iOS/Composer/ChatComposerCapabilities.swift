@@ -25,13 +25,14 @@ struct ChatComposerCapabilities: Equatable, Sendable {
   /// Encrypted chats carry images, GIFs, posts, voice, edits, and quoted replies
   /// inside the MLS payload.
   static let encrypted = ChatComposerCapabilities(
-    attachments: [.photo, .gif, .post], allowsVoice: true, allowsEdit: true,
+    attachments: [.photo, .bluemoji, .gif, .post], allowsVoice: true, allowsEdit: true,
     allowsReply: true, characterLimit: nil)
 }
 
-/// A staged attachment kind, named in the attached-content row.
+/// Composer attachment choices. A Bluemoji selection stages an ordinary photo.
 enum ChatComposerAttachmentKind: String, CaseIterable, Sendable {
   case photo
+  case bluemoji
   case gif
   case post
   case voice
@@ -40,6 +41,8 @@ enum ChatComposerAttachmentKind: String, CaseIterable, Sendable {
     switch self {
     case .photo:
       return String(localized: "Photo", comment: "Chat composer attached-content row title for a staged photo")
+    case .bluemoji:
+      return String(localized: "Bluemoji", comment: "Name of the custom emoji picker in encrypted chat")
     case .gif:
       return String(localized: "GIF", comment: "Chat composer attached-content row title for a staged GIF")
     case .post:
@@ -52,6 +55,7 @@ enum ChatComposerAttachmentKind: String, CaseIterable, Sendable {
   var systemImage: String {
     switch self {
     case .photo: return "photo"
+    case .bluemoji: return "face.smiling"
     case .gif: return "photo.on.rectangle"
     case .post: return "text.bubble"
     case .voice: return "waveform"
@@ -63,6 +67,9 @@ enum ChatComposerAttachmentKind: String, CaseIterable, Sendable {
     switch self {
     case .photo:
       return LocalizedStringResource("Send Image", comment: "Chat attachment menu action to pick and send an image")
+    case .bluemoji:
+      return LocalizedStringResource(
+        "Bluemoji & Stickers", comment: "Chat attachment menu action to pick a custom emoji image")
     case .gif:
       return LocalizedStringResource("Add GIF", comment: "Chat attachment menu action to pick and send a GIF")
     case .post:
@@ -76,6 +83,7 @@ enum ChatComposerAttachmentKind: String, CaseIterable, Sendable {
   var menuHue: CatbirdHue {
     switch self {
     case .photo: return .mulberry
+    case .bluemoji: return .mulberry
     case .gif: return .goldenrod
     case .post: return .pond
     case .voice: return .rosehip

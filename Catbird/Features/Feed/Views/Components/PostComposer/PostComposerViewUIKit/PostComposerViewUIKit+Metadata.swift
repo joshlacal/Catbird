@@ -17,27 +17,14 @@ extension PostComposerViewUIKit {
       ComposerTopicControl(editor: vm)
       if let quoted = vm.quotedPost {
         quotedPostView(quoted: quoted, vm: vm)
+      } else if vm.currentThreadEntry.draftQuotedPostURI != nil {
+        ComposerPendingQuote(editor: vm)
       }
       
       if let embedURL = vm.selectedEmbedURL,
          let card = vm.urlCards[embedURL] {
         ComposeURLCardView(
-          card: card,
-          onRemove: {
-            pcMetadataLogger.info("PostComposerMetadata: Removing URL card for: \(embedURL)")
-            vm.removeURLCard(for: embedURL)
-          },
-          willBeUsedAsEmbed: vm.willBeUsedAsEmbed(for: embedURL),
-          onRemoveURLFromText: {
-            pcMetadataLogger.info("PostComposerMetadata: Removing URL from text: \(embedURL)")
-            vm.removeURLFromText(for: embedURL)
-          },
-          urlPresentInText: !vm.urlsKeptForEmbed.contains(embedURL)
-        )
-        .onAppear {
-            pcMetadataLogger.debug("PostComposerMetadata: Displaying URL card for: \(embedURL)")
-
-        }
+          card: card, embedURL: embedURL, editor: vm, pendingSelectionRange: $pendingSelectionRange)
       }
     }
     .padding(.horizontal, Space.lg)
@@ -128,10 +115,8 @@ extension PostComposerViewUIKit {
     .overlay(alignment: .topTrailing) {
       Button(action: {
         pcMetadataLogger.info("PostComposerMetadata: Removing quoted post")
-        vm.quotedPost = nil
-        if vm.isThreadMode && vm.threadEntries.indices.contains(vm.currentThreadIndex) {
-          vm.threadEntries[vm.currentThreadIndex].quotedPost = nil
-        }
+        guard vm.quotedPost?.uri == quoted.uri else { return }
+        vm.removeQuotedPost()
       }) {
         Image(systemName: "xmark.circle.fill")
           .foregroundStyle(catbirdTheme.text(.secondary))
@@ -144,6 +129,48 @@ extension PostComposerViewUIKit {
     }
   }
   // Note: legacy inline link card view replaced by ComposeURLCardView.
+}
+
+/// A restored quote can still be posted even when its preview never loads.
+struct ComposerPendingQuote: View {
+  let editor: PostComposerViewModel
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    let entryID = editor.currentThreadEntry.id
+    let uri = editor.currentThreadEntry.draftQuotedPostURI
+    HStack(alignment: .top, spacing: Space.sm) {
+      VStack(alignment: .leading, spacing: Space.xs) {
+        Label("Quoted post", systemImage: "quote.bubble")
+          .appFont(AppTextRole.body)
+          .fontWeight(.semibold)
+          .foregroundStyle(theme.text(.primary))
+        Group {
+          if editor.postingQuoteReference() != nil {
+            Text("The quote will be included even without a preview.")
+          } else {
+            Text("Wait for the quote to load or remove it to continue.")
+          }
+        }
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.secondary))
+      }
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityElement(children: .combine)
+
+      CatbirdIconButton(
+        systemImage: "xmark", label: "Remove Quoted Post", size: .sm, style: .muted, haptic: false
+      ) {
+        guard editor.currentThreadEntry.id == entryID, editor.currentThreadEntry.draftQuotedPostURI == uri else {
+          return
+        }
+        editor.removeQuotedPost()
+      }
+    }
+    .padding(Space.md)
+    .catbirdCard(.embed)
+  }
 }
 
 /// Keep the verified name and the handle readable even next to the remove button.

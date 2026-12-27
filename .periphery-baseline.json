@@ -723,13 +723,6 @@
       "function.method.static:squareCropped(_:):unused": 1,
       "function.method.static:squareCroppedSynchronously(_:):unused": 1
     },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Media/MediaGalleryView.swift": {
-      "var.instance:draggingId:unused": 1,
-      "var.instance:onCropSquare:assignOnlyProperty": 1
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Media/MediaItemView.swift": {
-      "function.method.instance:if(_:transform:else:):unused": 1
-    },
     "Catbird/Features/Feed/Views/Components/PostComposer/Media/MediaUploadManager.swift": {
       "function.method.instance:cancelUpload():unused": 1,
       "function.method.instance:getVideoAspectRatio(url:):unused": 1,
@@ -2184,5 +2177,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 1473
+  "totalUnused": 1470
 }

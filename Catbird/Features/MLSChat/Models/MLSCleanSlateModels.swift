@@ -1157,21 +1157,23 @@ final class MLSImageSender {
     }
   }
 
-  /// Image bytes pasted into the composer. They take the same path as a picked
+  /// Pasted and Bluemoji image bytes take the same path as a picked
   /// photo: `prepareImageForUpload` strips EXIF/GPS and enforces the size ceiling.
   @MainActor
   func processImage(
     data: Data,
+    altText: String? = nil,
     convoId: String,
     coordinator overrideCoordinator: MLSClientCoordinator? = nil
   ) async -> MLSImageEmbed? {
-    await processImage(convoId: convoId, coordinator: overrideCoordinator) { data }
+    await processImage(convoId: convoId, coordinator: overrideCoordinator, altText: altText) { data }
   }
 
   @MainActor
   private func processImage(
     convoId: String,
     coordinator overrideCoordinator: MLSClientCoordinator?,
+    altText: String? = nil,
     loadData: () async throws -> Data?
   ) async -> MLSImageEmbed? {
     isUploading = true
@@ -1231,7 +1233,7 @@ final class MLSImageSender {
         size: Int(clamping: uploaded.ciphertextSize),
         width: prepared.width,
         height: prepared.height,
-        altText: nil,
+        altText: altText,
         blurhash: nil
       )
     } catch let prepError as MLSImagePreparationError {
@@ -1260,7 +1262,8 @@ final class MLSImageSender {
   /// Normalizes picked image bytes for cross-platform encrypted MLS attachments:
   /// - Preserves animated/static GIFs when already within `maxBytes`.
   /// - Re-encodes PNGs with orientation baked and EXIF/GPS metadata stripped, downscaling if needed.
-  /// - Transcodes HEIC/JPEG/WebP/RAW to universally supported JPEG with orientation baked and
+  /// - Keeps a transparent WebP's alpha channel by using PNG. Transcodes opaque WebP,
+  ///   HEIC, JPEG and RAW to universally supported JPEG with orientation baked and
   ///   EXIF/GPS metadata stripped, ensuring plaintext stays strictly `<= maxBytes`.
   static func prepareImageForUpload(
     from rawData: Data,
@@ -1293,7 +1296,10 @@ final class MLSImageSender {
       throw MLSImagePreparationError.invalidImageFormat
     }
 
-    if detectedType == "image/png" {
+    let webPHasAlpha =
+      detectedType == "image/webp"
+      && ![CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(baseImage.alphaInfo)
+    if detectedType == "image/png" || webPHasAlpha {
       if let pngData = encodeCGImage(baseImage, type: .png), pngData.count <= maxBytes {
         return PreparedImage(
           data: pngData,
@@ -1330,6 +1336,11 @@ final class MLSImageSender {
   static func detectMimeType(from data: Data) -> String {
     guard data.count >= 12 else { return "image/jpeg" }
     let header = [UInt8](data.prefix(12))
+    if header.prefix(4).elementsEqual("RIFF".utf8),
+      header.suffix(4).elementsEqual("WEBP".utf8)
+    {
+      return "image/webp"
+    }
     if header[0] == 0x89, header[1] == 0x50, header[2] == 0x4E, header[3] == 0x47 { return "image/png" }
     if header[0] == 0xFF, header[1] == 0xD8 { return "image/jpeg" }
     if header[0] == 0x47, header[1] == 0x49, header[2] == 0x46 { return "image/gif" }

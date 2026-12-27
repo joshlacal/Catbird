@@ -22,7 +22,7 @@ let package = Package(
     .package(url: "https://github.com/joshlacal/CatbirdBrand.git", from: "0.2.1"),
     .package(
       url: "https://github.com/joshlacal/BluemojiKit",
-      revision: "b816b25fdcbed70359979f1ae57ef6e7843334e9"
+      revision: "e46afe0463a2bbf04716bc4f536eefd4a127bf7d"
     ),
     .package(url: "https://github.com/apple/swift-collections.git", from: "1.1.4"),
     .package(url: "https://github.com/danielsaidi/EmojiKit.git", from: "3.1.0"),

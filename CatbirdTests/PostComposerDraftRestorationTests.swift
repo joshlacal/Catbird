@@ -1,6 +1,10 @@
 import Foundation
 import Petrel
 import Testing
+#if os(iOS)
+  import SwiftUI
+  import UIKit
+#endif
 @testable import Catbird
 
 @Suite("Composer draft restoration")
@@ -78,16 +82,20 @@ struct PostComposerDraftRestorationTests {
     model.clearAll()
   }
 
-  @Test("Removing an unhydrated quote clears its saved reference")
-  func removePendingQuote() async throws {
-    let model = await makeViewModel()
-    model.restoreDraftState(makeDraft(quoted: true))
-    model.quotedPost = nil
-    let saved = model.saveDraftState()
-    #expect(saved.quotedPostURI == nil)
-    #expect(saved.quotedPostCID == nil)
-    #expect(saved.threadEntries[0].quotedPostURI == nil)
-    model.clearAll()
+  @Test("A shared Bluesky URL identifies the post independently of query parameters or fragments")
+  func sharedPostAddress() throws {
+    let link = "https://bsky.app/profile/did%3Aplc%3Abird/post/3abc?ref=share#photo"
+    let address = try #require(PostComposerViewModel.blueskyPostAddress(link))
+    #expect(address.handle == "did:plc:bird")
+    #expect(address.rkey == "3abc")
+    for other in [
+      "https://bsky.app/profile/bird.test/post/",
+      "https://bsky.app/profile/bird.test/post/3a%2Fb",
+      "https://bsky.app.example/profile/bird.test/post/3abc",
+      "https://bsky.app/profile/bird.test/feed/3abc"
+    ] {
+      #expect(PostComposerViewModel.blueskyPostAddress(other) == nil)
+    }
   }
 
   @Test("Switching thread entries keeps the pending root quote intact")
@@ -221,3 +229,151 @@ struct PostComposerDraftRestorationTests {
     model.clearAll()
   }
 }
+
+extension PostComposerDraftRestorationTests {
+  @Test("A second address cannot replace a saved quote while its preview is loading", arguments: [true, false])
+  func pendingQuoteOwnsEntry(hasCID: Bool) async throws {
+    let model = await makeViewModel()
+    defer { model.clearAll() }
+    var draft = makeDraft(quoted: true, threaded: true)
+    if !hasCID { draft.quotedPostCID = nil }
+    // Freeze the interval before the saved reference has a display post.
+    model.restoreDraftState(draft, hydrateRemoteReferences: false)
+    let rootID = model.currentThreadEntry.id
+    let secondID = try #require(model.threadEntries.last?.id)
+    let address = "https://bsky.app/profile/another.example/post/3abc"
+    model.postText = "Also \(address)"
+    model.detectedURLs = PostParser.parsePostContent(model.postText, detectLanguage: false).urls
+    try #require(model.detectedURLs.contains(address))
+    #expect(model.quotedPost == nil)
+    #expect(!model.canAutoQuote(address, entryID: rootID))
+    let saved = model.saveDraftState()
+    #expect(saved.threadEntries.first?.quotedPostURI == quoteURI)
+    #expect(saved.threadEntries.first?.quotedPostCID == draft.quotedPostCID)
+
+    // The remove button clears the reference on this entry only.
+    model.removeQuotedPost()
+    #expect(model.canAutoQuote(address, entryID: rootID))
+    #expect(!model.canAutoQuote(address, entryID: secondID))
+  }
+
+  @Test(
+    "Removing an offline quote keeps its pasted address as text",
+    arguments: ["did:plc:quoteauthor", "author.example"]
+  )
+  func dismissMatchingQuote(author: String) async throws {
+    let model = await makeViewModel()
+    defer { model.clearAll() }
+    model.restoreDraftState(makeDraft(quoted: true), hydrateRemoteReferences: false)
+    let address = "https://bsky.app/profile/\(author)/post/quote"
+    model.postText = "Also \(address)"
+    try #require(model.previewLinks == [address])
+    model.removeQuotedPost()
+    model.postText += " today"
+    await model.textProcessingDebounceTask?.value
+    await model.urlEmbedSelectionTask?.value
+    #expect(!model.canAutoQuote(address, entryID: model.currentThreadEntry.id))
+    #expect(model.selectedEmbedURL == nil)
+    #expect(model.postingQuoteReference() == nil)
+    #expect(model.detectedURLs == [address])
+    #expect(model.postText.contains(address))
+    let saved = try #require(model.saveDraftState().threadEntries.first)
+    #expect(saved.quotedPostURI == nil)
+    #expect(saved.dismissedPreviewURLs == [address])
+  }
+
+  @Test("Another author's post with the same record key remains eligible after removing a saved quote")
+  func anotherAuthorWithSameRecordKey() async throws {
+    let model = await makeViewModel()
+    defer { model.clearAll() }
+    model.restoreDraftState(makeDraft(quoted: true), hydrateRemoteReferences: false)
+    let address = "https://bsky.app/profile/did:plc:otherauthor/post/quote"
+    model.postText = address
+    model.removeQuotedPost()
+    #expect(model.canAutoQuote(address, entryID: model.currentThreadEntry.id))
+  }
+
+  @Test("Cutting a post URL before the next scan invalidates its pending quote lookup")
+  func cutBeforeAutoQuoteCompletes() async throws {
+    let model = await makeViewModel()
+    defer { model.clearAll() }
+    let entryID = model.currentThreadEntry.id
+    let address = "https://bsky.app/profile/another.example/post/3abc"
+    model.postText = address
+    model.detectedURLs = PostParser.parsePostContent(model.postText, detectLanguage: false).urls
+    try #require(model.canAutoQuote(address, entryID: entryID))
+
+    // No suspension here. The lookup returns before the debounced URL scan.
+    model.postText = address + "def"
+    #expect(model.detectedURLs.contains(address))
+    #expect(!model.canAutoQuote(address, entryID: entryID))
+    model.postText = ""
+    #expect(!model.canAutoQuote(address, entryID: entryID))
+  }
+
+  @Test("Removing an unhydrated quote clears its saved reference")
+  func removePendingQuote() async throws {
+    let model = await makeViewModel()
+    model.restoreDraftState(makeDraft(quoted: true))
+    model.quotedPost = nil
+    let saved = model.saveDraftState()
+    #expect(saved.quotedPostURI == nil)
+    #expect(saved.quotedPostCID == nil)
+    #expect(saved.threadEntries[0].quotedPostURI == nil)
+    model.clearAll()
+  }
+}
+
+#if os(iOS)
+  extension PostComposerDraftRestorationTests {
+    @Test("A saved quote without a preview can be removed with VoiceOver", arguments: [false, true], [false, true])
+    func removeSavedQuote(threaded: Bool, hasCID: Bool) async throws {
+      let restore = AppAccessibility.enable()
+      defer { restore() }
+      let model = await makeViewModel()
+      defer { model.clearAll() }
+      var draft = makeDraft(quoted: true, threaded: threaded)
+      if !hasCID { draft.quotedPostCID = nil }
+      model.restoreDraftState(draft, hydrateRemoteReferences: false)
+      #expect(model.quotedPost == nil)
+      #expect((model.postingQuoteReference() != nil) == hasCID)
+      #expect((model.draftReferenceLoadingReason == .quoteLoading) == !hasCID)
+
+      let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+      let window = UIWindow(windowScene: scene)
+      let host = UIHostingController(rootView: ComposerPendingQuote(editor: model).dynamicTypeSize(.accessibility3))
+      window.rootViewController = host
+      window.isHidden = false
+      defer { window.isHidden = true }
+
+      let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+      var elements: [AppAccessibility.Element]
+      repeat {
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(25))
+        elements = AppAccessibility.elements(in: host.view)
+      } while !elements.contains(where: { $0.traits.contains(.button) }) && ContinuousClock.now < deadline
+
+      let message =
+        hasCID
+        ? String(localized: "The quote will be included even without a preview.")
+        : String(localized: "Wait for the quote to load or remove it to continue.")
+      let notice = try #require(elements.first { $0.label?.contains(message) == true })
+      let buttons = elements.filter { $0.traits.contains(.button) }
+      #expect(buttons.count == 1)
+      let button = try #require(buttons.first)
+      #expect(button.label == String(localized: "Remove Quoted Post"))
+      #expect(min(button.frame.width, button.frame.height) >= ControlHeight.minHitTarget)
+      #expect(!button.frame.intersects(notice.frame))
+      #expect(button.object.accessibilityActivate())
+      await Task.yield()
+      let saved = model.saveDraftState()
+      #expect(saved.quotedPostURI == nil)
+      #expect(saved.quotedPostCID == nil)
+      #expect(saved.threadEntries.first?.quotedPostURI == nil)
+      #expect(saved.threadEntries.first?.quotedPostCID == nil)
+      #expect(model.postingQuoteReference() == nil)
+      #expect(model.draftReferenceLoadingReason == nil)
+    }
+  }
+#endif

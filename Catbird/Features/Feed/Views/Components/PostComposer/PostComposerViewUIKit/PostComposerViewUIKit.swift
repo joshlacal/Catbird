@@ -84,6 +84,7 @@ struct PostComposerViewUIKit: View {
   @State var showingDismissAlert = false
   @State var showingDrafts = false
   @State var showingGifPicker = false
+  @State var bluemojiTarget: BluemojiTarget?
   @State var showingThreadgate = false
   @State var showingLabelSelector = false
   @State var showingOutlineTagsEditor = false
@@ -100,9 +101,7 @@ struct PostComposerViewUIKit: View {
   /// The scroll view's unobscured height (after navigation, keyboard and footer
   /// insets). The reply area fills exactly this so the editor can sit at the top
   /// without leaving scrollable blank space below it.
-  @State private var replyVisibleHeight: CGFloat = 0
-  @State private var scrollVisibleMinY: CGFloat = 0
-  @State private var scrollVisibleMaxY: CGFloat = 0
+  @State private var scrollVisibleHeight: CGFloat = 0
   @State var attachmentContainerFrame: CGRect = .zero
   // periphery:ignore - passed by binding to the reply source preview.
   @State private var replySourcePath = CatbirdNavigationPath()
@@ -202,7 +201,10 @@ struct PostComposerViewUIKit: View {
     }
     // Identity belongs to the injected origin scene.
     .id(editingSession.sceneID)
-    .interactiveDismissDisabled(hasPendingMediaIntent || isSubmitting || hasRevisionChanges)
+    .interactiveDismissDisabled(
+      hasPendingMediaIntent || isSubmitting || hasRevisionChanges
+        || viewModel?.hasUnwrittenPhotoEdits == true
+    )
     .task {
       if let revision {
         guard viewModel == nil else { return }
@@ -364,56 +366,50 @@ struct PostComposerViewUIKit: View {
   @ViewBuilder
   private func navigationContainer(vm: PostComposerViewModel) -> some View {
     #if os(iOS)
-    NavigationStack(path: $replySourcePath) {
-      mainContent(vm: vm)
-        .navigationTitle(getNavigationTitle(vm: vm))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          // Leading: X button with confirmation dialog
-          ToolbarItem(placement: .topBarLeading) {
-            Button(action: {
-              cancelAction(vm: vm)
-            }) {
-              Image(systemName: "xmark")
-            }
-            .accessibilityLabel("Cancel")
-            .accessibilityIdentifier("composer-close")
-            .confirmationDialog(
-              dismissDialogTitle,
-              isPresented: $showingDismissAlert,
-              titleVisibility: .visible
-            ) {
-              dismissDialogActions(vm: vm)
-            } message: {
-              Text(dismissDialogMessage)
-            }
-          }
-
-          if shouldShowDraftsButton {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, macOS 26.0, *) {
-              ToolbarSpacer(.fixed, placement: .topBarLeading)
-            }
-            #endif
+      NavigationStack(path: $replySourcePath) {
+        mainContent(vm: vm)
+          .navigationTitle(getNavigationTitle(vm: vm))
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            // Leading: X button with confirmation dialog
             ToolbarItem(placement: .topBarLeading) {
-              Button(action: {
-                showingDrafts = true
-              }) {
-                Image(systemName: "doc.text")
+              CatbirdIconButton(systemImage: "xmark", label: "Cancel", style: .glass, haptic: false) {
+                cancelAction(vm: vm)
               }
-              .accessibilityLabel("Open Drafts")
-              .accessibilityIdentifier("composer-drafts")
-              .disabled(hasPendingMediaIntent)
-              .help("Open saved drafts and queued posts")
-              .nuxNudge(id: .draftsAnnouncement)
+              .accessibilityIdentifier("composer-close")
+              .confirmationDialog(
+                dismissDialogTitle,
+                isPresented: $showingDismissAlert,
+                titleVisibility: .visible
+              ) {
+                dismissDialogActions(vm: vm)
+              } message: {
+                Text(dismissDialogMessage)
+              }
+            }
+
+            if shouldShowDraftsButton {
+              #if compiler(>=6.2)
+                if #available(iOS 26.0, macOS 26.0, *) {
+                  ToolbarSpacer(.fixed, placement: .topBarLeading)
+                }
+              #endif
+              ToolbarItem(placement: .topBarLeading) {
+                CatbirdIconButton(systemImage: "doc.text", label: "Open Drafts", style: .glass, haptic: false) {
+                  showingDrafts = true
+                }
+                .accessibilityIdentifier("composer-drafts")
+                .disabled(hasPendingMediaIntent)
+                .help("Open saved drafts and queued posts")
+                .nuxNudge(id: .draftsAnnouncement)
+              }
+            }
+
+            // Trailing: Post button with glass effect
+            ToolbarItem(placement: .primaryAction) {
+              composerSubmitButton(vm: vm)
             }
           }
-
-          // Trailing: Post button with glass effect
-          ToolbarItem(placement: .primaryAction) {
-              composerSubmitButton(vm: vm)
-          }
-        }
           .modifier(
             CatbirdRouteDestinationModifier(
               appState: appState,
@@ -421,7 +417,7 @@ struct PostComposerViewUIKit: View {
               selectedTab: $replySourceSelectedTab
             )
           )
-    }
+      }
     #else
     NavigationStack(path: $replySourcePath) {
       mainContent(vm: vm)
@@ -481,6 +477,33 @@ struct PostComposerViewUIKit: View {
   }
   
   @ViewBuilder
+  private func composerAudience(model: PostComposerViewModel) -> some View {
+    if model.destination == .public && model.unresolvedCircleAudience == nil && !model.bluemoji.isEmpty {
+      if appState.circlesOffered {
+        CatbirdNotice(
+          title: "Public post",
+          message: "Remove Bluemoji and stickers to choose a Circle."
+        )
+      }
+    } else if appState.circlesEnabled || model.destination != .public || model.unresolvedCircleAudience != nil {
+      CircleAudiencePicker(
+        selectedDestination: Binding(
+          get: { model.destination },
+          set: { model.selectDestination($0) }
+        ),
+        needsChoice: model.unresolvedCircleAudience != nil,
+        isReplyLocked: model.isReplyLockedToCircle,
+        isSubmitting: isSubmitting || model.activeSubmission != nil || model.mediaItems.contains { $0.isLoading },
+        rowState: { model.audienceRowState(for: $0) },
+        evaluate: { await model.evaluateEncryptedPostingReadiness(for: $0) },
+        refresh: { await model.refreshEncryptedKeys(circle: $0) }
+      )
+    } else if appState.circleSetupOffered {
+      EnableCirclesButton()
+    }
+  }
+
+  @ViewBuilder
   private func mainContent(vm: PostComposerViewModel) -> some View {
     let compactReply = usesCompactReplyLayout(vm: vm)
     let initialPosition = ReplyEditorPosition(claim: vm.editingClaim, sourceURI: vm.parentPost?.uri.uriString())
@@ -493,16 +516,16 @@ struct PostComposerViewUIKit: View {
                 let avatarSize = compactReply && !vm.isThreadMode
                   ? AvatarSize.md : Self.composerAvatarSize
                 ReplySourcePostView(post: parent, avatarSize: avatarSize, path: $replySourcePath)
-                  .padding(.horizontal, 16)
-                  .padding(.bottom, 16)
+                  .padding(.horizontal, Space.screenMargin)
+                  .padding(.bottom, Space.lg)
                   .background(alignment: .topLeading) {
                     Rectangle()
-                      .fill(Color.systemGray4)
-                      .frame(width: 2)
-                      .padding(.top, avatarSize + 4)
+                      .fill(catbirdTheme.border(.prominent))
+                      .frame(width: Space.hairline)
+                      .padding(.top, avatarSize + Space.xs)
                       // Match the gap below the source avatar so the line stops short of the reply avatar.
-                      .padding(.bottom, 4)
-                      .padding(.leading, 16 + (avatarSize - 2) / 2)
+                      .padding(.bottom, Space.xs)
+                      .padding(.leading, Space.screenMargin + (avatarSize - Space.hairline) / 2)
                       .allowsHitTesting(false)
                       .accessibilityHidden(true)
                   }
@@ -513,7 +536,7 @@ struct PostComposerViewUIKit: View {
                 UnresolvedCircleReplyPrompt(vm: vm)
               }
 
-              VStack(spacing: 16) {
+              VStack(spacing: Space.lg) {
                 if let revision {
                   composerEditorSection(vm: vm)
                     .id("reply-editor")
@@ -521,42 +544,28 @@ struct PostComposerViewUIKit: View {
                   revisionDetails(revision)
                     .disabled(!revision.readable || revision.unconfirmed)
                 } else if !vm.isThreadMode {
-                  if vm.poll == nil && vm.selectedTopic == nil
-                    && (appState.circlesEnabled || vm.destination != .public || vm.unresolvedCircleAudience != nil)
-                  {
-                    CircleAudiencePicker(
-                      selectedDestination: Binding(
-                        get: { vm.destination },
-                        set: { vm.selectDestination($0) }
-                      ),
-                      needsChoice: vm.unresolvedCircleAudience != nil,
-                      isReplyLocked: vm.isReplyLockedToCircle,
-                      isSubmitting: isSubmitting || vm.activeSubmission != nil || vm.mediaItems.contains { $0.isLoading },
-                      rowState: { vm.audienceRowState(for: $0) },
-                      evaluate: { await vm.evaluateEncryptedPostingReadiness(for: $0) },
-                      refresh: { await vm.refreshEncryptedKeys(circle: $0) }
-                    )
-                    .padding(.horizontal, 16)
-                  } else if vm.poll == nil && vm.selectedTopic == nil && appState.circleSetupOffered {
-                    EnableCirclesButton()
+                  if vm.poll == nil && vm.selectedTopic == nil {
+                    composerAudience(model: vm)
                       .padding(.horizontal, Space.lg)
                   }
                   composerEditorSection(vm: vm)
                     .id("reply-editor")
                   if vm.isEditingPollPost { ComposerPollEditor(editor: vm) }
-                  mediaAttachmentsSection(vm: vm)
-                    .id(ComposerAttachmentScrollPolicy.Anchor.singlePost)
+                  if hasActiveAttachments(vm: vm) {
+                    mediaAttachmentsSection(vm: vm)
+                      .id(ComposerAttachmentScrollPolicy.Anchor.singlePost)
+                  }
                   metadataSection(vm: vm)
                   if let notice = vm.droppedLinkCardNotice {
                     Label(notice, systemImage: "link.badge.plus")
                       .appFont(AppTextRole.footnote)
-                      .foregroundStyle(.secondary)
+                      .foregroundStyle(catbirdTheme.text(.secondary))
                       .frame(maxWidth: .infinity, alignment: .leading)
-                      .padding(.horizontal, 16)
+                      .padding(.horizontal, Space.screenMargin)
                       .onAppear { vm.markDroppedLinkCardNoticeShown() }
                   }
                   submitValidationMessageView(vm: vm)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, Space.screenMargin)
                   composerOverflowWritingChips(vm: vm)
                     .padding(.horizontal, Space.lg)
                 }
@@ -565,27 +574,22 @@ struct PostComposerViewUIKit: View {
               .frame(minHeight: vm.isReply ? replyMinimumHeight(fallback: geometry.size.height) : nil,
                      alignment: .top)
             }
-            .padding(.top, compactReply ? 0 : 8)
+            .padding(.top, compactReply ? 0 : Space.sm)
           }
           .coordinateSpace(name: Self.composerScrollCoordinateSpace)
           .accessibilityIdentifier("reply-composer-scroll")
           .scrollDismissesKeyboard(vm.isEditingPollPost ? .interactively : .automatic)
-          .onScrollGeometryChange(for: ComposerScrollViewportMetrics.self) { scrollGeometry in
-            let top = scrollGeometry.contentInsets.top
-            let bottom = scrollGeometry.containerSize.height - scrollGeometry.contentInsets.bottom
-            return ComposerScrollViewportMetrics(
-              visibleMinY: top,
-              visibleMaxY: bottom,
-              visibleHeight: max(0, bottom - top)
-            )
-          } action: { _, metrics in
-            replyVisibleHeight = metrics.visibleHeight
-            scrollVisibleMinY = metrics.visibleMinY
-            scrollVisibleMaxY = metrics.visibleMaxY
+          .onScrollGeometryChange(for: CGFloat.self) { scrollGeometry in
+            // The named space starts below the toolbar. The container already excludes
+            // the keyboard and accessory stack, so subtracting the insets here counts them twice.
+            scrollGeometry.containerSize.height
+          } action: { _, height in
+            scrollVisibleHeight = height
           }
           .onScrollPhaseChange { _, phase in
             if phase == .tracking || phase == .interacting || phase == .decelerating {
               userScrolledReplyClaim = vm.editingClaim
+              pendingAttachmentScroll = nil
             }
           }
           .task(id: initialPosition) {
@@ -602,17 +606,26 @@ struct PostComposerViewUIKit: View {
             if vm.isThreadMode { scrollToReplyEditor(proxy, vm: vm) }
           }
           .onChange(of: attachmentSnapshot(vm: vm)) { previous, current in
-            if let request = ComposerAttachmentScrollPolicy.scrollRequest(
+            let request = ComposerAttachmentScrollPolicy.scrollRequest(
               from: previous,
               to: current,
               nextRevision: attachmentScrollRevision + 1
-            ) {
-              attachmentScrollRevision = request.revision
-              pendingAttachmentScroll = request
-            }
+            )
+            if let request { attachmentScrollRevision = request.revision }
+            // Removal, account changes and switching thread entries invalidate the old anchor.
+            pendingAttachmentScroll = request
+            if !current.hasAttachments { attachmentContainerFrame = .zero }
+          }
+          .task(id: measuredAttachmentReveal) {
+            await scrollToAttachmentIfNeeded(proxy)
           }
           .task(id: pendingAttachmentScroll) {
-            await scrollToAttachmentIfNeeded(proxy)
+            // Listen only while the new row and keyboard settle. Subsequent typing or
+            // rotation should never pull the user back to an older attachment.
+            guard let request = pendingAttachmentScroll else { return }
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, pendingAttachmentScroll == request else { return }
+            pendingAttachmentScroll = nil
           }
         }
       }
@@ -647,23 +660,22 @@ struct PostComposerViewUIKit: View {
     )
   }
 
-  private func scrollToAttachmentIfNeeded(_ proxy: ScrollViewProxy) async {
-    guard let request = pendingAttachmentScroll else { return }
-    // Let SwiftUI + UIKit commit the new media row height before scrolling it into view
-    // above the software keyboard and composer accessory bar.
-    await Task.yield()
-    try? await Task.sleep(for: .milliseconds(60))
-    guard !Task.isCancelled, pendingAttachmentScroll == request else { return }
-    let reveal = ComposerAttachmentScrollPolicy.revealAnchor(
-      targetMinY: attachmentContainerFrame.minY,
-      targetMaxY: attachmentContainerFrame.maxY,
-      visibleMinY: scrollVisibleMinY,
-      visibleMaxY: scrollVisibleMaxY
+  private var measuredAttachmentReveal: ComposerAttachmentScrollPolicy.MeasuredReveal? {
+    guard let request = pendingAttachmentScroll else { return nil }
+    return ComposerAttachmentScrollPolicy.MeasuredReveal(
+      request: request,
+      preview: attachmentContainerFrame,
+      containerHeight: scrollVisibleHeight
     )
-    guard let reveal else { return }
-    let anchor: UnitPoint = reveal == .top ? .top : .bottom
+  }
+
+  private func scrollToAttachmentIfNeeded(_ proxy: ScrollViewProxy) async {
+    guard let reveal = measuredAttachmentReveal else { return }
+    await Task.yield()
+    guard !Task.isCancelled, measuredAttachmentReveal == reveal else { return }
+    let anchor: UnitPoint = reveal.anchor == .top ? .top : .bottom
     Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
-      proxy.scrollTo(request.verticalAnchor, anchor: anchor)
+      proxy.scrollTo(reveal.request.verticalAnchor, anchor: anchor)
     }
   }
 
@@ -676,7 +688,7 @@ struct PostComposerViewUIKit: View {
   }
 
   private func replyMinimumHeight(fallback: CGFloat) -> CGFloat {
-    replyVisibleHeight > 1 ? min(replyVisibleHeight, fallback) : fallback
+    scrollVisibleHeight > 1 ? min(scrollVisibleHeight, fallback) : fallback
   }
 
   private func scrollToReplyEditor(_ proxy: ScrollViewProxy, vm: PostComposerViewModel) {
@@ -689,10 +701,12 @@ struct PostComposerViewUIKit: View {
 
   func hasActiveAttachments(vm: PostComposerViewModel) -> Bool {
     !vm.mediaItems.isEmpty || vm.videoItem != nil || vm.selectedGif != nil || vm.pendingAudioURL != nil
+      || vm.bluemoji.sticker != nil
   }
 
   func editorMinHeight(vm: PostComposerViewModel) -> CGFloat {
-    let hasAttachments = vm.isEditingPollPost || hasActiveAttachments(vm: vm)
+    let hasLinkPreview = vm.selectedEmbedURL.flatMap { vm.urlCards[$0] } != nil
+    let hasAttachments = vm.isEditingPollPost || hasActiveAttachments(vm: vm) || hasLinkPreview
     let isCompactReply = usesCompactReplyLayout(vm: vm)
     return ComposerAttachmentScrollPolicy.editorMinHeight(
       hasAttachments: hasAttachments || dynamicTypeSize.isAccessibilitySize,
@@ -711,7 +725,7 @@ struct PostComposerViewUIKit: View {
       imageCount: vm.mediaItems.count,
       latestImageID: vm.mediaItems.last?.id,
       videoItemID: vm.videoItem?.id,
-      selectedGifID: vm.selectedGif?.id,
+      selectedGifID: vm.selectedGif?.id ?? vm.bluemoji.sticker?.id,
       pendingAudioURL: vm.pendingAudioURL
     )
   }
@@ -733,8 +747,8 @@ struct PostComposerViewUIKit: View {
   private func composerAccessoryControls(vm: PostComposerViewModel) -> some View {
     let compactReply = usesCompactReplyLayout(vm: vm)
     let layout = compactReply
-      ? AnyLayout(HStackLayout(spacing: 8))
-      : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+      ? AnyLayout(HStackLayout(spacing: Space.sm))
+      : AnyLayout(VStackLayout(alignment: .leading, spacing: Space.sm))
     return layout {
       ComposerChipsStripLeaf(
         vm: vm,
@@ -771,6 +785,7 @@ struct PostComposerViewUIKit: View {
           onCamera: isCameraAvailable ? { mode in presentCameraCapture(mode, vm: vm) } : nil,
           onVideo: { requestSingleMediaAction(.video, vm: vm) },
           onGif: { requestSingleMediaAction(.gif, vm: vm) },
+          onBluemoji: revision == nil && vm.canPickBluemoji ? { presentBluemoji(from: vm) } : nil,
           onAudio: { requestSingleMediaAction(.audio, vm: vm) },
           onLink: { presentLinkCreation(vm: vm) },
           onThreadgate: { showingThreadgate = true },
@@ -783,9 +798,9 @@ struct PostComposerViewUIKit: View {
       .disabled(hasPendingMediaIntent)
       .fixedSize(horizontal: compactReply, vertical: compactReply)
     }
-    .padding(.horizontal, 16)
-    .padding(.top, compactReply ? 0 : 4)
-    .padding(.bottom, compactReply ? 0 : 8)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.top, compactReply ? 0 : Space.xs)
+    .padding(.bottom, compactReply ? 0 : Space.sm)
   }
 
   private func languageSummary(vm: PostComposerViewModel) -> String {
@@ -808,7 +823,8 @@ struct PostComposerViewUIKit: View {
   }
 
   func writingToolsEnabled(for vm: PostComposerViewModel) -> Bool {
-    ComposerWritingToolsEligibility.canUseWritingTools(
+    vm.bluemoji.isEmpty
+      && ComposerWritingToolsEligibility.canUseWritingTools(
       isCopilotAvailable: CopilotAvailability.isAvailable,
       isSettingEnabled: AskCatbirdSettings.shared.showComposerWritingTools(for: appState.userDID),
       destination: vm.destination,
@@ -839,6 +855,7 @@ struct PostComposerViewUIKit: View {
 
   var hasPendingMediaIntent: Bool {
     photoPickerVisible || videoPickerVisible || activeCameraCaptureMode != nil || showingGifPicker
+      || bluemojiTarget != nil
       || showingAudioRecorder || showingAudioVisualizerPreview
       || !photoPickerItems.isEmpty || !videoPickerItems.isEmpty
       || pendingPasteCount > 0 || viewModel?.isPreparingPendingAudio == true
@@ -847,12 +864,7 @@ struct PostComposerViewUIKit: View {
   @ViewBuilder
   func composerAvatarButton(vm: PostComposerViewModel, size: CGFloat) -> some View {
     Button(action: {
-      pcUIKitLogger.info("PostComposerViewUIKit: Avatar tapped - opening account switcher")
-      if hasContent(vm: vm) {
-        vm.saveDraftIfNeeded()
-      }
-      accountSwitchSnapshot = vm.captureEditingSnapshot()
-      showingAccountSwitcher = accountSwitchSnapshot != nil
+      presentComposerAccountSwitcher(from: vm)
     }) {
       ZStack(alignment: .bottomTrailing) {
         CatbirdAvatar(
@@ -886,7 +898,7 @@ struct PostComposerViewUIKit: View {
   private func composerEditorSection(vm: PostComposerViewModel) -> some View {
     let avatarSize = usesCompactReplyLayout(vm: vm) ? AvatarSize.md : Self.composerAvatarSize
     let minHeight = editorMinHeight(vm: vm)
-    HStack(alignment: .top, spacing: 12) {
+    HStack(alignment: .top, spacing: Space.md) {
       if let revision {
         CatbirdAvatar(
           url: revision.post.author.finalAvatarURL(), displayName: revision.post.author.displayName,
@@ -975,7 +987,7 @@ struct PostComposerViewUIKit: View {
       )
       .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
     }
-    .padding(.horizontal, 16)
+    .padding(.horizontal, Space.screenMargin)
     .onAppear {
         pcUIKitLogger.debug("PostComposerViewUIKit: Rendering composer editor section")
     }
@@ -1003,12 +1015,6 @@ struct PostComposerViewUIKit: View {
 }
 // MARK: - Isolated Keystroke Leaf Views (P175)
 
-private struct ComposerScrollViewportMetrics: Equatable {
-  let visibleMinY: CGFloat
-  let visibleMaxY: CGFloat
-  let visibleHeight: CGFloat
-}
-
 struct ComposerPostToolbarButton: View {
   let vm: PostComposerViewModel
   let isSubmitting: Bool
@@ -1021,66 +1027,21 @@ struct ComposerPostToolbarButton: View {
   }
 
   var body: some View {
-    #if compiler(>=6.2)
-    if #available(iOS 26.0, macOS 26.0, *) {
-      Button(action: action) {
-        if isSubmitting {
-          ProgressView()
-            .progressViewStyle(.circular)
-            .tint(.white)
-        } else {
-          Image(systemName: "arrow.up")
-        }
-      }
-      .disabled(!canSubmitPost || isSubmitting)
-      .opacity(isSubmitting ? 0.7 : 1)
-      .buttonStyle(.glassProminent)
-      .keyboardShortcut(.return, modifiers: .command)
-      .accessibilityLabel(
-        vm.isThreadMode
-          ? Text("Post All", comment: "Accessibility label for button that publishes all posts in a thread")
-          : Text(LocalizedStringResource("composer.publish.button", defaultValue: "Post", comment: "Button to publish a post (a verb, not the noun)."))
-      )
-    } else {
-      Button(action: action) {
-        if isSubmitting {
-          ProgressView()
-            .progressViewStyle(.circular)
-            .tint(.white)
-        } else {
-          Image(systemName: "arrow.up")
-        }
-      }
-      .disabled(!canSubmitPost || isSubmitting)
-      .opacity(isSubmitting ? 0.7 : 1)
-      .buttonStyle(.catbird(.primary, size: .md))
-      .keyboardShortcut(.return, modifiers: .command)
-      .accessibilityLabel(
-        vm.isThreadMode
-          ? Text("Post All", comment: "Accessibility label for button that publishes all posts in a thread")
-          : Text(LocalizedStringResource("composer.publish.button", defaultValue: "Post", comment: "Button to publish a post (a verb, not the noun)."))
-      )
-    }
-    #else
-    Button(action: action) {
-      if isSubmitting {
-        ProgressView()
-          .progressViewStyle(.circular)
-          .tint(.white)
-      } else {
-        Image(systemName: "arrow.up")
-      }
-    }
-    .disabled(!canSubmitPost || isSubmitting)
-    .opacity(isSubmitting ? 0.7 : 1)
-    .buttonStyle(.catbird(.primary, size: .md))
-    .keyboardShortcut(.return, modifiers: .command)
-    .accessibilityLabel(
-      vm.isThreadMode
+    CatbirdIconButton(
+      systemImage: "arrow.up",
+      label: vm.isThreadMode
         ? Text("Post All", comment: "Accessibility label for button that publishes all posts in a thread")
-        : Text(LocalizedStringResource("composer.publish.button", defaultValue: "Post", comment: "Button to publish a post (a verb, not the noun)."))
+        : Text(
+          LocalizedStringResource(
+            "composer.publish.button", defaultValue: "Post", comment: "Button to publish a post (a verb, not the noun)."
+          )),
+      style: .glassProminent,
+      isLoading: isSubmitting,
+      haptic: false,
+      action: action
     )
-    #endif
+    .disabled(!canSubmitPost)
+    .keyboardShortcut(.return, modifiers: .command)
   }
 }
 

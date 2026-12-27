@@ -59,8 +59,11 @@ struct ThreadEntry: Identifiable, Hashable {
     var urlCards: [String: URLCardResponse] = [:]
     var selectedEmbedURL: String?
     var urlsKeptForEmbed: Set<String> = []
+  // Closing a preview leaves the link in the caption. Only this entry opted out.
+  var dismissedPreviewURLs: Set<String> = []
     var facets: [AppBskyRichtextFacet]?
     var linkFacets: [RichTextFacetUtils.LinkFacet] = []
+  var bluemoji = BluemojiComposition()
     var hashtags: [String] = []
     var selectedLanguages: [LanguageCodeContainer] = []
     var outlineTags: [String] = []
@@ -91,6 +94,8 @@ struct PostComposerSubmitValidationState: Equatable {
     case emptyContent
     case pollDraftOnly
     case topic(ComposerTopicIssue)
+    case linkPreview(ComposerPreviewConflict)
+    case bluemoji(BluemojiIssue)
     case overCharacterLimit(current: Int, max: Int)
     case threadPostOverCharacterLimit(postNumber: Int, over: Int)
     case posting
@@ -116,7 +121,11 @@ struct PostComposerSubmitValidationState: Equatable {
 
   var message: String? {
     switch reason {
+    case .bluemoji(let issue):
+      return issue.errorDescription
     case .topic(let issue):
+      return issue.errorDescription
+    case .linkPreview(let issue):
       return issue.errorDescription
     case .pollDraftOnly:
       return CatbirdPollDraft.PublicationError.draftOnly.errorDescription
@@ -198,7 +207,8 @@ struct PostComposerSubmitValidationState: Equatable {
 
   var shouldShowInlineMessage: Bool {
     switch reason {
-    case .topic, .overCharacterLimit, .threadPostOverCharacterLimit, .mediaPreparing, .mediaUnavailable,
+    case .bluemoji, .topic, .linkPreview, .overCharacterLimit, .threadPostOverCharacterLimit, .mediaPreparing,
+      .mediaUnavailable,
       .videoPreparing, .videoBlocked, .missingAltText, .threadPostMissingAltText, .replyLoading, .replyUnavailable,
       .quoteLoading, .pendingAudio, .circleImagesUnavailable, .circleUnsupportedMedia, .circleEncryptionKeysUnavailable,
       .circleMembersUnconfirmed,
@@ -301,11 +311,11 @@ struct CodableMediaItem: Codable, Hashable {
   let caption: VideoCaption?
 
   init(from mediaItem: PostComposerViewModel.MediaItem) {
-    self.init(from: mediaItem, persistedImageURLString: nil)
+    self.init(from: mediaItem, persistedImageURLString: mediaItem.rawData.flatMap(Self.persistImageData))
   }
 
   /// `persistedImageURLString` is a draft file already written for `mediaItem.rawData`.
-  /// Without one, the bytes are hashed and written here.
+  /// A failed write must not substitute the original photo for an edited one.
   init(from mediaItem: PostComposerViewModel.MediaItem, persistedImageURLString: String?) {
     self.attachmentID = mediaItem.id
     self.altText = mediaItem.altText
@@ -315,14 +325,7 @@ struct CodableMediaItem: Codable, Hashable {
     self.isGifConversion = mediaItem.isGifConversion
     self.rawVideoURLString = mediaItem.rawVideoURL?.absoluteString
     self.caption = mediaItem.caption
-    // Persist image data to a temp file so it survives draft serialization (e.g. account switch)
-    if let rawData = mediaItem.rawData {
-      self.rawImageURLString = persistedImageURLString
-        ?? CodableMediaItem.persistImageData(rawData)
-        ?? mediaItem.rawImageURL?.absoluteString
-    } else {
-      self.rawImageURLString = mediaItem.rawImageURL?.absoluteString
-    }
+    self.rawImageURLString = mediaItem.rawData == nil ? mediaItem.rawImageURL?.absoluteString : persistedImageURLString
   }
 
   /// Write image data to a file in the shared drafts directory, returning the file URL string.
@@ -460,6 +463,7 @@ struct CodableThreadEntry: Codable, Hashable {
   let urlCards: [String: URLCardResponse]
   let selectedEmbedURL: String?
   let urlsKeptForEmbed: Set<String>
+  var dismissedPreviewURLs: Set<String>?
   let hashtags: [String]
   let parentPostURI: String?
   let quotedPostURI: String?
@@ -468,6 +472,7 @@ struct CodableThreadEntry: Codable, Hashable {
   var selectedLanguages: [LanguageCodeContainer]? = nil
   var outlineTags: [String]? = nil
   var linkFacets: [RichTextFacetUtils.LinkFacet]? = nil
+  var bluemoji: BluemojiComposition?
   var topic: AppBskyFeedPost.Topic?
   
   init(
@@ -477,6 +482,7 @@ struct CodableThreadEntry: Codable, Hashable {
   ) {
     self.draftEntryID = threadEntry.id
     self.topic = threadEntry.topic
+    self.bluemoji = threadEntry.bluemoji.isEmpty ? nil : threadEntry.bluemoji
     self.text = threadEntry.text
     self.mediaItems = threadEntry.mediaItems.map(encodeMedia)
     self.videoItem = threadEntry.videoItem.map(encodeMedia)
@@ -485,6 +491,14 @@ struct CodableThreadEntry: Codable, Hashable {
     self.urlCards = threadEntry.urlCards
     self.selectedEmbedURL = threadEntry.selectedEmbedURL
     self.urlsKeptForEmbed = threadEntry.urlsKeptForEmbed
+    // A draft may be captured between a deletion and the next debounced scan.
+    // Never retain a removed address solely to remember its dismissal.
+    if !threadEntry.dismissedPreviewURLs.isEmpty {
+      let urls = PostParser.parsePostContent(threadEntry.text, detectLanguage: false).urls
+      let targets = threadEntry.linkFacets.map { $0.url.absoluteString }
+      let dismissed = threadEntry.dismissedPreviewURLs.intersection(urls + targets)
+      dismissedPreviewURLs = dismissed.isEmpty ? nil : dismissed
+    }
     let effectiveTags = threadEntry.outlineTags.isEmpty ? threadEntry.hashtags : threadEntry.outlineTags
     self.hashtags = effectiveTags
     self.outlineTags = effectiveTags.isEmpty ? nil : effectiveTags
@@ -500,14 +514,23 @@ struct CodableThreadEntry: Codable, Hashable {
     var entry = ThreadEntry()
     entry.id = draftEntryID ?? UUID()
     entry.topic = topic
+    entry.bluemoji = bluemoji ?? BluemojiComposition()
     entry.text = text
     entry.mediaItems = mediaItems.map { $0.toMediaItem() }
     entry.videoItem = videoItem?.toMediaItem()
     entry.selectedGif = selectedGif
     entry.detectedURLs = detectedURLs
     entry.urlCards = urlCards
+    // Provider responses omit sourceURL when encoded. Restore the user's exact
+    // address (including fragments) from our local key, never provider JSON.
+    for (address, card) in urlCards where !card.resolvedURL.utf8.elementsEqual(address.utf8) {
+      if PostComposerViewModel.isEligibleForURLCard(address) {
+        entry.urlCards[address]?.sourceURL = address
+      }
+    }
     entry.selectedEmbedURL = selectedEmbedURL
     entry.urlsKeptForEmbed = urlsKeptForEmbed
+    entry.dismissedPreviewURLs = dismissedPreviewURLs ?? []
     let restoredTags = (outlineTags?.isEmpty == false ? outlineTags : nil) ?? hashtags
     entry.hashtags = restoredTags
     entry.outlineTags = restoredTags

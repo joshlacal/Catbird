@@ -250,7 +250,7 @@ extension NativeFeedRowSupport {
     if moderation.concealsAvatar { return .avatarConcealment }
     if postView.author.status?.isLiveNow == true { return .liveStatus }
     if checkPinned, postView.viewer?.pinned == true { return .pinned }
-    if hasCustomFacet(feedPost) { return .customFacet }
+      if let reason = customMediaReason(feedPost) { return reason }
 
       let languages = (feedPost.langs ?? []).map { $0.lang.baseLanguageCode?.lowercased() }
       if translationDecision(text: feedPost.text, languages: languages, settings: settings).sourceLanguage != nil {
@@ -396,7 +396,7 @@ extension NativeFeedRowSupport {
     if quoted.author.viewer?.muted == true { return false }
     if quoted.author.viewer?.blockedBy == true { return false }
     if BlockRelationship(viewer: quoted.author.viewer).direction != .unknown { return false }
-    guard quoted.value.decoded(AppBskyFeedPost.self) != nil else {
+      guard let post = quoted.value.decoded(AppBskyFeedPost.self), customMediaReason(post) == nil else {
       return false
     }
     if let policy {
@@ -457,17 +457,16 @@ extension NativeFeedRowSupport {
     labels?.contains { !($0.val == "bot" && $0.src == authorDID) } ?? false
   }
 
-  /// `Post` enriches facet features Petrel does not model (`blue.moji.richtext.facet`)
-  /// into inline emoji images. `FeedPostTextBuilder` copies only link runs, so a
-  /// post carrying any such feature would show its `:alias:` text instead.
-  private static func hasCustomFacet(_ post: AppBskyFeedPost) -> Bool {
-    post.facets?.contains { facet in
-      facet.features.contains { feature in
-        if case .unexpected = feature { return true }
-        return false
+    /// Only hosted rows enrich custom facets and resolve stickers omitted by the AppView.
+    private static func customMediaReason(_ post: AppBskyFeedPost) -> Reason? {
+      if FeedBluemojiSticker.claim(in: post) != nil { return .embed }
+      for facet in post.facets ?? [] {
+        for feature in facet.features {
+          if case .unexpected = feature { return .customFacet }
+        }
       }
-    } ?? false
-  }
+      return nil
+    }
 
   /// `PostView.detectPostError` replaces the post with the blocked-content card
   /// when the author blocked the viewer. The viewer's own blocks are never

@@ -16,8 +16,12 @@ final class PostComposerViewModel {
   
   // MARK: - Post Content Properties
   
+  var bluemoji = BluemojiComposition()
   var postText: String = "" {
     didSet {
+      if !bluemoji.placements.isEmpty {
+        bluemoji.reconcile(from: oldValue, to: postText, caret: isUpdatingText ? cursorPosition : nil)
+      }
       if !isUpdatingText {
         syncAttributedTextFromPlainText()
         if !isDraftMode {
@@ -109,8 +113,9 @@ final class PostComposerViewModel {
   /// This tracks which URL should be featured as the embed card
   var selectedEmbedURL: String? {
     didSet {
-      // Selecting a card starts its thumbnail upload, so submit only awaits it (P176).
-      if selectedEmbedURL != oldValue { preUploadThumbnails() }
+      // A draft restores its audience and sticker after selecting the card. Opening it
+      // must not start an upload under the previous audience.
+      if !isDraftMode, selectedEmbedURL != oldValue { preUploadThumbnails() }
     }
   }
   
@@ -223,13 +228,18 @@ final class PostComposerViewModel {
   // composer, and the photos it holds, alive.
   @ObservationIgnored var textProcessingDebounceTask: Task<Void, Never>?
   @ObservationIgnored var urlCardDebounceTask: Task<Void, Never>?
-  @ObservationIgnored var urlCardLoadsInFlight: Set<String> = []
+  struct PreviewRequest: Hashable {
+    let entryID: UUID
+    let url: String
+  }
+  @ObservationIgnored var urlCardLoadsInFlight: Set<PreviewRequest> = []
 
   // MARK: - Draft Image Files
 
   /// The draft file written for each image attachment's current bytes. Autosaves reuse it
   /// instead of hashing and writing every image again.
-  @ObservationIgnored private var draftImageFiles: [UUID: DraftImageFile] = [:]
+  private var draftImageFiles: [UUID: DraftImageFile] = [:]
+  @ObservationIgnored var draftImageWriter: (Data) -> DraftImageWrite? = { CodableMediaItem.writeImageData($0) }
   /// Draft files this editor created before its composition had a claim (the first save of a
   /// new editor). They join the composition's files once it is claimed.
   @ObservationIgnored private var unclaimedDraftImageFiles: Set<String> = []
@@ -271,7 +281,7 @@ final class PostComposerViewModel {
 
   var canAttachPoll: Bool {
     guard isPollFeatureEnabled else { return false }
-    return poll == nil && currentThreadIndex == 0 && destination == .public
+    return poll == nil && bluemoji.isEmpty && currentThreadIndex == 0 && destination == .public
       && unresolvedCircleAudience == nil && !isReply && !isPosting && !isSubmissionActive
       && !hasAttachedMediaForReplacementPrompt && postingQuoteReference() == nil
       && threadEntries.first?.draftQuotedPostURI == nil && selectedEmbedURL == nil
@@ -279,13 +289,14 @@ final class PostComposerViewModel {
   }
 
   var canAddMoreMedia: Bool {
-    guard !isEditingPollPost else { return false }
+    guard !isEditingPollPost, bluemoji.sticker == nil else { return false }
     if case .circle = destination, !appState.circleSupportsImages { return false }
     return videoItem == nil && selectedGif == nil && pendingAudioURL == nil && mediaItems.count < maxImagesAllowed
   }
 
   /// Human-readable reason why photos cannot currently be added, or nil if photos can be added.
   var photosDisabledReason: String? {
+    if bluemoji.sticker != nil { return String(localized: "Remove the sticker to add media.") }
     if isEditingPollPost { return String(localized: "Remove the poll to add media.") }
     if case .circle = destination, !appState.circleSupportsImages {
       return String(localized: "Unavailable in this Circle", comment: "Disabled reason for photos when the selected Circle does not support images")
@@ -307,6 +318,7 @@ final class PostComposerViewModel {
 
   /// Human-readable reason why video/GIF/audio cannot currently be added, or nil if available.
   func incompatibleSingleMediaReason(for targetName: String) -> String? {
+    if bluemoji.sticker != nil { return String(localized: "Remove the sticker to add media.") }
     if isEditingPollPost { return String(localized: "Remove the poll to add media.") }
     if destination != .public {
       return String(localized: "Unavailable in Circles", comment: "Disabled reason for video, GIF, or audio when posting to a Circle")
@@ -375,7 +387,7 @@ final class PostComposerViewModel {
   var allowsThreads: Bool { destination == .public && unresolvedCircleAudience == nil }
 
   var canChangeDestination: Bool {
-    guard poll == nil, !threadEntries.contains(where: { $0.topic != nil }) else { return false }
+    guard bluemoji.isEmpty, poll == nil, !threadEntries.contains(where: { $0.topic != nil }) else { return false }
     guard activeSubmission == nil else { return false }
     guard !isReplyLockedToCircle else { return false }
     return true
@@ -622,17 +634,54 @@ final class PostComposerViewModel {
   }
 
   private func cacheSerializedDraft(_ draft: PostComposerDraft) {
-    serializedEditingContent = editingContent()
+    // A failed photo write is retryable even when the user makes no further edits.
+    serializedEditingContent = draft.hasUnwrittenPhotos ? nil : editingContent()
     serializedEditingDraft = draft
+  }
+
+  /// Swiping a sheet away ends its presentation before onDisappear can report a failed save.
+  /// Compare live image bytes to the existing file cache without writing during view updates.
+  var hasUnwrittenPhotoEdits: Bool {
+    func needsWrite(_ item: MediaItem) -> Bool {
+      guard let data = item.rawData else { return false }
+      guard let file = draftImageFiles[item.id], file.data == data else { return true }
+      return !file.exists
+    }
+    if mediaItems.contains(where: { needsWrite($0) }) { return true }
+    return isThreadMode
+      && threadEntries.enumerated().contains { index, entry in
+        index != currentThreadIndex && entry.mediaItems.contains { needsWrite($0) }
+      }
+  }
+
+  /// The outbox owns only file references. Never dismiss an editor that still holds
+  /// the only copy of a photo, including one on an inactive thread entry.
+  func enqueueSubmission(
+    _ snapshot: ComposerEditingSnapshot, recordKeys: [String], outbox: ComposerOutbox
+  ) -> ComposerOutboxItem? {
+    let draft = snapshot.draft
+    let photos = draft.mediaItems + draft.threadEntries.flatMap(\.mediaItems)
+    for photo in photos {
+      guard let url = photo.rawImageURLString.flatMap(URL.init(string:)), url.isFileURL,
+        FileManager.default.isReadableFile(atPath: url.path)
+      else {
+        serializedEditingContent = nil
+        return nil
+      }
+    }
+    return outbox.enqueuePrepared(draft: draft, accountDID: snapshot.claim.accountDID, recordKeys: recordKeys)
   }
 
   /// Keep identical media references when the editor body has not changed.
   private func serializedDraftForCurrentContent() -> PostComposerDraft {
     let content = editingContent()
-    if content == serializedEditingContent, let draft = serializedEditingDraft { return draft }
+    if content == serializedEditingContent, let draft = serializedEditingDraft,
+      draftImageFiles.values.allSatisfy(\.exists)
+    {
+      return draft
+    }
     let draft = saveDraftState()
-    serializedEditingContent = editingContent()
-    serializedEditingDraft = draft
+    cacheSerializedDraft(draft)
     return draft
   }
 
@@ -667,7 +716,7 @@ final class PostComposerViewModel {
   }
 
   var hasMeaningfulDraftContent: Bool {
-    if poll != nil { return true }
+    if poll != nil || !bluemoji.isEmpty { return true }
     // SwiftUI reads this during layout. Inspect live state without serializing
     // media or writing the active thread entry back into observable state.
     if !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -679,7 +728,7 @@ final class PostComposerViewModel {
     return threadEntries.enumerated().contains { index, entry in
       if entry.topic != nil || entry.draftQuotedPostURI != nil { return true }
       guard isThreadMode, index != currentThreadIndex else { return false }
-      return !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      return !entry.bluemoji.isEmpty || !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         || !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil
         || entry.quotedPost != nil || !entry.hashtags.isEmpty || !entry.outlineTags.isEmpty
         || entry.selectedEmbedURL != nil || !entry.urlsKeptForEmbed.isEmpty
@@ -828,6 +877,8 @@ final class PostComposerViewModel {
     // periphery:ignore - read only through the synthesized Equatable conformance.
     let gif: TenorGif?
     // periphery:ignore - read only through the synthesized Equatable conformance.
+    let bluemoji: BluemojiComposition
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let languages: [LanguageCodeContainer]
     // periphery:ignore - read only through the synthesized Equatable conformance.
     let labels: Set<ComAtprotoLabelDefs.LabelValue>
@@ -872,7 +923,7 @@ final class PostComposerViewModel {
   func editingContent() -> EditingContent {
     EditingContent(
       text: postText, poll: poll, media: mediaItems.map(EditingContent.Media.init),
-      video: videoItem.map(EditingContent.Media.init), gif: selectedGif,
+      video: videoItem.map(EditingContent.Media.init), gif: selectedGif, bluemoji: bluemoji,
       languages: selectedLanguages, labels: selectedLabels, tags: outlineTags,
       activeLinkFacets: activeLinkFacets,
       threadEntries: threadEntries,
@@ -1155,7 +1206,11 @@ final class PostComposerViewModel {
   private func draftImageURLString(for item: MediaItem) -> String? {
     guard let data = item.rawData else { return nil }
     if let file = draftImageFiles[item.id], file.data == data, file.exists { return file.urlString }
-    guard let file = CodableMediaItem.writeImageData(data) else { return nil }
+    guard let file = draftImageWriter(data) else {
+      // A removed file must not survive as a reference just because its old bytes match.
+      draftImageFiles.removeValue(forKey: item.id)
+      return nil
+    }
     rememberDraftImageFile(file, for: item.id, data: data, claim: editingClaim)
     return file.urlString
   }
@@ -1168,7 +1223,9 @@ final class PostComposerViewModel {
       items += entry.mediaItems + [entry.videoItem].compactMap { $0 }
     }
     let liveIDs = Set(items.map(\.id))
-    draftImageFiles = draftImageFiles.filter { liveIDs.contains($0.key) }
+    if draftImageFiles.keys.contains(where: { !liveIDs.contains($0) }) {
+      draftImageFiles = draftImageFiles.filter { liveIDs.contains($0.key) }
+    }
     for item in items {
       _ = draftImageURLString(for: item)
     }
@@ -1231,6 +1288,7 @@ final class PostComposerViewModel {
     selectedLabels = []
     outlineTags = []
     activeLinkFacets = []
+    bluemoji = BluemojiComposition()
     threadEntries = [ThreadEntry()]
     currentThreadIndex = 0
     isThreadMode = false
@@ -1294,6 +1352,7 @@ final class PostComposerViewModel {
       outlineTags = activeEntry.outlineTags
     }
     activeLinkFacets = activeEntry.linkFacets
+    bluemoji = activeEntry.bluemoji
     parentPost = nil
     replyTo = nil
     quotedPost = nil

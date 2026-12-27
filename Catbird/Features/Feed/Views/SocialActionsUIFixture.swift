@@ -1,7 +1,9 @@
 #if DEBUG && os(iOS)
-@testable import Petrel
-import SwiftData
-import SwiftUI
+  import BluemojiKit
+  import CatbirdStoryCanvas
+  @testable import Petrel
+  import SwiftData
+  import SwiftUI
 
 /// Offline presentation entry point. No account bootstrap or authenticated
 /// transport is available; individual action destinations are injected below,
@@ -15,10 +17,12 @@ struct SocialActionsUIFixture: View {
   @State private var inspectingOwnLabels: Bool?
     @State private var preview: Preview?
     private enum Preview: String, Identifiable {
-      case edit, image, history, poll
+      case edit, image, history, poll, bluemoji, composer, linkPreview, story, chatImage, chatComposer, stickerFeed
       var id: String { rawValue }
     }
   @State private var showingDrafts = false
+    @State private var story: StoryEditorModel?
+    @State private var catalog = BluemojiFixture.catalog()
   @State private var fixtureContainer: ModelContainer?
 
   var body: some View {
@@ -92,6 +96,40 @@ struct SocialActionsUIFixture: View {
           .sheet(item: $preview) { target in
             Group {
               switch target {
+              case .stickerFeed:
+                BluemojiFeedFixture(appState: appState)
+              case .bluemoji:
+                BluemojiPicker(
+                  allowsSticker: { true },
+                  onPick: { item, _ in
+                    result = item.name
+                    return true
+                  })
+              case .chatComposer:
+                BluemojiChatPreview()
+              case .chatImage:
+                BluemojiPicker(onImage: { _, alt in result = alt })
+              case .linkPreview:
+                PostComposerViewUIKit(
+                  restoringFromDraft: SocialActionsFixtureData.linkDraft,
+                  appState: appState, editingSession: sceneContext.composerEditingSession)
+              case .composer:
+                PostComposerViewUIKit(
+                  initialText: "Hello! ", appState: appState, editingSession: sceneContext.composerEditingSession)
+              case .story:
+                if let story {
+                  StoryEditorView(model: story, onClose: { preview = nil }, onFinish: { _ in preview = nil })
+                } else {
+                  ProgressView()
+                    .task {
+                      do {
+                        story = StoryEditorModel(renderer: try StoryRenderer())
+                      } catch {
+                        failure = error.localizedDescription
+                        preview = nil
+                      }
+                    }
+                }
               case .edit:
                 PostComposerViewUIKit(
                   editing: SocialActionsFixtureData.original, appState: appState,
@@ -108,13 +146,17 @@ struct SocialActionsUIFixture: View {
                 PostRevisionHistory(uri: SocialActionsFixtureData.original.uri)
               }
             }
+            .environment(\.bluemojiCatalog, catalog)
             .applyAppStateEnvironment(appState)
             .environment(sceneContext)
           }
           .sheet(isPresented: $showingDrafts) {
-            DraftsListView(appState: appState) { draft in
+            DraftsListView(
+              appState: appState,
+              onSelectDraft: { draft in
               result = "Selected draft: \(draft.previewText)"
-            }
+              }
+            )
             .environment(appState)
             .environment(sceneContext)
           }
@@ -173,6 +215,9 @@ struct SocialActionsUIFixture: View {
         let client = await ATProtoClient(baseURL: URL(string: "https://127.0.0.1")!)
         let state = AppState(userDID: SocialActionsFixtureData.viewerDID, client: client)
         state.currentUserProfile = SocialActionsFixtureData.viewer
+        if ProcessInfo.processInfo.arguments.contains("--social-fixture-circles") {
+          state.circleCapability = .supported
+        }
         AppStateManager.shared.setLifecycleForTesting(.authenticated(state))
         do {
           let container = try ModelContainer(

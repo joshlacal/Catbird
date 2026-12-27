@@ -20,6 +20,14 @@ struct ComposerEditingSnapshot {
   let revision: UInt64
   let draft: PostComposerDraft
   let savedDraftID: UUID?
+
+  var photoSaveIssue: String? {
+    draft.hasUnwrittenPhotos ? ComposerEditingError.photoWriteFailed.errorDescription : nil
+  }
+
+  func requireWrittenPhotos() throws {
+    if draft.hasUnwrittenPhotos { throw ComposerEditingError.photoWriteFailed }
+  }
 }
 
 enum ComposerEditingError: UserFacingLocalizedError {
@@ -32,6 +40,7 @@ enum ComposerEditingError: UserFacingLocalizedError {
   case alreadyClaimed(ComposerDraftClaim)
   case draftUnavailable
   case persistenceUnavailable
+  case photoWriteFailed
   case legacyRecoveryUnavailable
 
   var errorDescription: String? {
@@ -52,6 +61,11 @@ enum ComposerEditingError: UserFacingLocalizedError {
       return String(localized: "This saved draft is no longer available.", comment: "Error when a saved draft was deleted or cannot be loaded")
     case .persistenceUnavailable:
       return String(localized: "Draft storage is not ready. Your current draft has been kept.", comment: "Error when local draft persistence is not initialized")
+    case .photoWriteFailed:
+      return String(
+        localized: "A photo couldn’t be saved. Keep the editor open and try saving again, or remove the photo.",
+        comment: "Draft photo bytes could not be written to the device"
+      )
     case .legacyRecoveryUnavailable:
       return String(localized: "There is no readable previous draft to recover.", comment: "Error when legacy draft recovery finds no valid draft")
     }
@@ -203,7 +217,8 @@ final class SceneComposerEditingSession {
     install(draft: draft, savedID: nil, claim: claim, minimized: false)
     // After the new envelope replaces the old one in this scene's slot.
     defer { removeUnreferencedDraftImageFiles(abandonedFiles) }
-    try persistCurrentRecovery()
+    // An imported photo may still be in memory. Let its editor retry the write.
+    if !draft.hasUnwrittenPhotos { try persistCurrentRecovery() }
     return claim
   }
 
@@ -229,7 +244,8 @@ final class SceneComposerEditingSession {
         initialSavedDraft: draft
       )
       defer { removeUnreferencedDraftImageFiles(abandonedFiles) }
-      try persistCurrentRecovery()
+      // Older saved drafts may already have a missing photo. Allow repair or removal.
+      if !draft.hasUnwrittenPhotos { try persistCurrentRecovery() }
       return claim
     } catch {
       manager.releaseSavedDraft(id: saved.id, claim: claim)
@@ -249,7 +265,7 @@ final class SceneComposerEditingSession {
     guard owns(claim), !Task.isCancelled else { return false }
     if activeEditorID != editorID {
       flushLiveDraftProvider()
-      guard owns(claim) else { return false }
+      guard owns(claim), activeEditorID == nil || currentDraft?.hasUnwrittenPhotos != true else { return false }
       liveDraftProvider = nil
     }
     activeEditorID = editorID
@@ -323,7 +339,11 @@ final class SceneComposerEditingSession {
       return true
     }
     isMinimized = true
-    return persistRecoveryReportingFailure()
+    guard persistRecoveryReportingFailure() else {
+      isMinimized = false
+      return false
+    }
+    return true
   }
 
   @discardableResult
@@ -331,6 +351,13 @@ final class SceneComposerEditingSession {
     guard owns(claim), !Task.isCancelled else { return false }
     flushLiveDraftProvider()
     guard owns(claim) else { return false }
+    // A legacy saved row can arrive through a scene claim. It has no live
+    // editor to protect yet. Let the first editor remove or replace the photo.
+    if currentDraft?.hasUnwrittenPhotos == true {
+      guard activeEditorID == nil else { return false }
+      isMinimized = false
+      return true
+    }
     isMinimized = false
     return persistRecoveryReportingFailure()
   }
@@ -672,6 +699,7 @@ final class SceneComposerEditingSession {
 
   private func persistCurrentRecovery() throws {
     guard let snapshot = snapshot() else { return }
+    try snapshot.requireWrittenPhotos()
     defaults.set(try encodedEnvelope(snapshot), forKey: persistenceKey)
     LiveDraftMediaReferences.recordMutation()
   }
@@ -847,6 +875,13 @@ final class SceneComposerEditingSession {
 }
 
 extension PostComposerDraft {
+  /// The editor can hold image bytes, but a saved draft can only hold a file reference.
+  /// Video attachments have their own storage and are not part of the photo lists.
+  var hasUnwrittenPhotos: Bool {
+    mediaItems.contains { $0.rawImageURLString == nil }
+      || threadEntries.contains { entry in entry.mediaItems.contains { $0.rawImageURLString == nil } }
+  }
+
   /// A reply reference alone is context, rather than authored draft content.
   var isEmptyReply: Bool {
     (parentPostURI != nil || threadEntries.contains { $0.parentPostURI != nil })
@@ -860,7 +895,8 @@ extension PostComposerDraft {
     return threadEntries.contains { entry in
       if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
       if !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil { return true }
-      if entry.topic != nil || entry.quotedPostURI != nil || !entry.hashtags.isEmpty { return true }
+      if entry.bluemoji?.isEmpty == false || entry.topic != nil { return true }
+      if entry.quotedPostURI != nil || !entry.hashtags.isEmpty { return true }
       return entry.selectedEmbedURL != nil || !entry.urlsKeptForEmbed.isEmpty
     }
   }

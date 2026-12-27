@@ -15,7 +15,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/joshlacal/BluemojiKit",
       "state" : {
-        "revision" : "b816b25fdcbed70359979f1ae57ef6e7843334e9"
+        "revision" : "e46afe0463a2bbf04716bc4f536eefd4a127bf7d"
       }
     },
     {
@@ -68,8 +68,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/joshlacal/PetrelBluemoji.git",
       "state" : {
-        "branch" : "agy/petrel-unknown-redesign",
-        "revision" : "eff4c88225c5d06f066e5a9c8ad86e386ed7869e"
+        "revision" : "ec8ed114ebb413bd9a1d41b2de35149076186582"
       }
     },
     {

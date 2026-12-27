@@ -1256,19 +1256,23 @@ private struct PostModeratedBody: View {
   var body: some View {
     ContentLabelView(causes: moderation.chips)
 
-    PostRecordText(record: record, isSelectable: isSelectable, path: $path)
-      .allowsHitTesting(!isReadOnlyPreview)
-      .disabled(isReadOnlyPreview)
-      .padding(.top, PostView.baseUnit)
-      .padding(.bottom, PostView.baseUnit)
+    let sticker = FeedBluemojiSticker(
+      record: record.value, projected: displayed.value.embed, visibility: visibilityContext)
+    if sticker?.replacesText != true {
+      PostRecordText(record: record, isSelectable: isSelectable, path: $path)
+        .environment(\.allowsInlineBluemoji, moderation.media.allowsInlineBluemoji(in: visibilityContext))
+        .allowsHitTesting(!isReadOnlyPreview)
+        .disabled(isReadOnlyPreview)
+        .padding(.vertical, PostView.baseUnit)
+    }
 
-    if let embed = displayed.value.embed {
+    if let sticker {
+      FeedBluemojiStickerView(sticker: sticker, mediaModeration: moderation.media)
+        .padding(.vertical, Space.xs)
+    } else if let embed = displayed.value.embed {
       PostEmbed(
-        embed: embed,
-        mediaModeration: moderation.media,
-        path: $path,
-        visibilityContext: visibilityContext,
-        authorDID: displayed.value.author.did
+        embed: embed, mediaModeration: moderation.media, path: $path,
+        visibilityContext: visibilityContext, authorDID: displayed.value.author.did
       )
       .environment(\.postID, postID)
       .environment(\.videoAutoplayPostDate, record.value.createdAt.date)
@@ -1312,8 +1316,7 @@ struct PostAvatarAuthor: Equatable {
   }
 }
 
-/// Builds `Post` in its own update, so the record and the text view's state stay
-/// out of `PostContentLayout`'s body type.
+/// Keep the post record and text state out of `PostContentLayout`'s body type.
 private struct PostRecordText: View {
   let record: EquatableBox<AppBskyFeedPost>
   let isSelectable: Bool
@@ -1323,7 +1326,6 @@ private struct PostRecordText: View {
     Post(post: record.value, isSelectable: isSelectable, path: $path)
   }
 }
-
 
 enum PostReadingTime {
   private static let wordsPerMinute = 200

@@ -107,6 +107,13 @@ struct DesignConsistencySnapshotTests {
 
         verifyBaselineIfPresent(result)
 
+        if surface == .composer || surface == .storyEditor {
+          let report = result.auditReport
+          #expect(
+            report.counts.hitTarget == 0,
+            "\(stem) has undersized controls: \(describe(report.violations, category: .hitTarget))"
+          )
+        }
         if strictAudit && result.auditReport.counts.total > 0 {
           strictFailures.append("\(stem): \(result.auditReport.counts.total) violation(s)")
         }

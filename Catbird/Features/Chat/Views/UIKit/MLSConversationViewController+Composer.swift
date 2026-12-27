@@ -34,6 +34,9 @@
         onPhotoPicker: { [weak self, weak dataSource] in
           self?.handlePickerAction(dataSource: dataSource, kind: .photo)
         },
+        onBluemojiPicker: { [weak self, weak dataSource] in
+          self?.handlePickerAction(dataSource: dataSource, kind: .bluemoji)
+        },
         onGifPicker: { [weak self, weak dataSource] in
           self?.handlePickerAction(dataSource: dataSource, kind: .gif)
         },
@@ -91,6 +94,7 @@
 
     private enum ComposerPickerKind {
       case photo
+      case bluemoji
       case gif
       case post
     }
@@ -125,6 +129,7 @@
       dataSource?.warmSendServiceAuthIfNeeded()
       switch kind {
       case .photo: self.presentPhotoPicker()
+      case .bluemoji: self.presentBluemojiPicker()
       case .gif: self.presentGifPicker()
       case .post: self.presentPostPicker()
       }
@@ -182,7 +187,8 @@
 
     private func composerAttachment(for embed: MLSEmbedData?) -> ChatComposerAttachment? {
       switch embed {
-      case .image: return ChatComposerAttachment(kind: .photo, thumbnail: self.embedPreviewUIImage)
+      case .image(let image):
+        return ChatComposerAttachment(kind: .photo, subtitle: image.altText, thumbnail: self.embedPreviewUIImage)
       case .gif: return ChatComposerAttachment(kind: .gif, thumbnail: self.embedPreviewUIImage)
       case .post: return ChatComposerAttachment(kind: .post, thumbnail: self.embedPreviewUIImage)
       case .audio: return ChatComposerAttachment(kind: .voice)
@@ -193,18 +199,33 @@
     }
 
     func attachImage(_ process: @escaping @MainActor (MLSImageSender) async -> MLSImageEmbed?) {
+      guard let source = self.controller.dataSource else { return }
+      let revision = source.attachmentRevision
       Task { @MainActor [weak self] in
-        guard let self else { return }
+        guard let self, self.isCurrentScene, self.showsComposer,
+          self.controller.dataSource === source, source.attachmentRevision == revision
+        else { return }
         if self.imageSender == nil {
           self.imageSender = MLSImageSender(
             client: self.appState.client,
             coordinator: self.appState.mlsCoordinator
           )
         }
-        guard let sender = self.imageSender else { return }
+        guard let sender = self.imageSender, !sender.isUploading else {
+          self.presentSimpleAlert(
+            title: String(localized: "Image Upload in Progress"),
+            message: String(localized: "Wait for the current image to finish uploading, then try again."))
+          return
+        }
+        // UIKit must disable Send before the sender suspends for the upload.
+        sender.isUploading = true
         self.refreshAllUIState()
-        if let embed = await process(sender) {
-          self.controller.dataSource?.attachedEmbed = .image(embed)
+        defer { self.refreshAllUIState() }
+        let result = await process(sender)
+        guard self.isCurrentScene, self.showsComposer, self.controller.dataSource === source,
+          source.finishImageUpload(result, startedAt: revision)
+        else { return }
+        if result != nil {
           self.embedPreviewUIImage = sender.lastPreviewImage
         } else {
           let message =
@@ -221,7 +242,6 @@
             message: message
           )
         }
-        self.refreshAllUIState()
       }
     }
 
@@ -236,13 +256,14 @@
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
       picker.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled)
-      guard let provider = results.first?.itemProvider,
+      guard let source = self.controller.dataSource, let provider = results.first?.itemProvider,
         provider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
       else { return }
+      let revision = source.attachmentRevision
       provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] data, _ in
         guard let data else { return }
         Task { @MainActor [weak self] in
-          guard let self else { return }
+          guard let self, self.controller.dataSource === source, source.attachmentRevision == revision else { return }
           self.attachImage { sender in
             await sender.processImage(
               data: data,

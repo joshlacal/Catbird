@@ -484,23 +484,20 @@ private struct ThreadMainPostLayout: View {
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.moderationPolicy) private var moderationPolicy
 
-  /// The record fields this layout branches on, or `nil` when the record did
-  /// not decode as a post. Read in a plain property so the decoded record
-  /// never sits in the body's frame.
+  /// Keep the full decoded post out of the body's stack frame.
   private var recordSummary: RecordSummary? {
     guard let feedPost = post.value.record.decoded(AppBskyFeedPost.self) else { return nil }
+    let sticker = FeedBluemojiSticker(record: feedPost, projected: post.value.embed, visibility: visibilityContext)
     return RecordSummary(
-      hasText: !feedPost.text.isEmpty, createdAt: feedPost.createdAt.date, topic: feedPost.displayTopicValue)
+      hasText: !feedPost.text.isEmpty && sticker?.replacesText != true, sticker: sticker,
+      createdAt: feedPost.createdAt.date, topic: feedPost.displayTopicValue)
   }
 
   private struct RecordSummary {
     let hasText: Bool
+    let sticker: FeedBluemojiSticker?
     let createdAt: Date
     let topic: String?
-  }
-
-  private var hasEmbed: Bool {
-    post.value.embed != nil
   }
 
   /// The anchor post's decision on the `contentView` surface.
@@ -570,9 +567,13 @@ private struct ThreadMainPostLayout: View {
 
             if summary.hasText {
               ThreadMainPostText(post: post, path: $path)
+                .environment(\.allowsInlineBluemoji, moderation.media.allowsInlineBluemoji(in: visibilityContext))
             }
-
-            if hasEmbed {
+            if let sticker = summary.sticker {
+              FeedBluemojiStickerView(sticker: sticker, mediaModeration: moderation.media)
+                .padding(.horizontal, ThreadViewMainPostView.edgeInset)
+                .padding(.vertical, Space.sm)
+            } else if post.value.embed != nil {
               ThreadMainPostEmbed(
                 post: post, mediaModeration: moderation.media, visibilityContext: visibilityContext, path: $path)
             }

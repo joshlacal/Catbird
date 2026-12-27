@@ -23,6 +23,9 @@ public enum GatewayPermission: String, CaseIterable, Sendable, Hashable, Equatab
   /// (`blue.catbird.circle.encrypted`); scopes are granted per space type.
   case circleEncryptedSpaces = "space:blue.catbird.circle.encrypted?action=create&action=delete&action=read_self&action=update&authority=*&collection=*&manage=create&manage=delete&manage=update"
 
+  /// Only requested after a user confirms publication to their public collection.
+  case createBluemoji = "repo:blue.moji.collection.item?action=create"
+
   /// Scope for publishing Web Tiles (`ing.dasl.masl` records) via progressive upgrade.
   case webTiles = "repo:ing.dasl.masl?action=create"
 
@@ -54,6 +57,7 @@ public enum GatewayPermission: String, CaseIterable, Sendable, Hashable, Equatab
   /// audience instead of the `include:` string that was requested.
   public func isGranted(by grantedScopes: Set<String>) -> Bool {
     if grantedScopes.contains(rawValue) { return true }
+    if self == .createBluemoji && grantedScopes.contains("transition:generic") { return true }
     guard let audience = appViewAudience else { return false }
     if grantedScopes.contains("transition:generic") { return true }
     let encodedAudience = "aud=" + audience.replacingOccurrences(of: "#", with: "%23")

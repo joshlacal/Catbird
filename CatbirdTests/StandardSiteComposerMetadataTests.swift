@@ -144,6 +144,17 @@ struct StandardSiteComposerMetadataTests {
     #expect(json["external_view"] == nil)
   }
 
+  @Test("A saved card with the exact link survives a draft round trip unchanged")
+  func unmodifiedDraftCard() throws {
+    let card = try enhancedCard()
+    var entry = ThreadEntry()
+    entry.urlCards = [articleURL: card]
+    let data = try JSONEncoder().encode(CodableThreadEntry(from: entry, parentPost: nil, quotedPost: nil))
+    let restored = try JSONDecoder().decode(CodableThreadEntry.self, from: data).toThreadEntry()
+    #expect(restored.urlCards[articleURL] == card)
+    #expect(restored.urlCards[articleURL]?.sourceURL == nil)
+  }
+
   @Test("Draft thread entries preserve card metadata")
   func draftRoundTrips() throws {
     var card = try enhancedCard()
@@ -153,6 +164,7 @@ struct StandardSiteComposerMetadataTests {
     entry.urlCards = [originalURL: card]
     let threadData = try JSONEncoder().encode(CodableThreadEntry(from: entry, parentPost: nil, quotedPost: nil))
     let restoredEntry = try JSONDecoder().decode(CodableThreadEntry.self, from: threadData).toThreadEntry()
+    #expect(restoredEntry.urlCards[originalURL]?.resolvedURL == originalURL)
     #expect(restoredEntry.urlCards[originalURL]?.associatedRefs == card.associatedRefs)
     #expect(restoredEntry.urlCards[originalURL]?.externalView == card.externalView)
   }

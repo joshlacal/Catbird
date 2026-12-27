@@ -313,6 +313,10 @@ extension PostComposerViewUIKit {
   private func activeEntryMediaSection(vm: PostComposerViewModel) -> some View {
     Group {
       pendingAudioAttachmentSection(vm: vm)
+      if let item = vm.bluemoji.sticker {
+        BluemojiAttachment(item: item, remove: vm.removeSticker)
+          .padding(.horizontal, Space.screenMargin)
+      }
       if let gif = vm.selectedGif {
         selectedGifView(gif, vm: vm)
           .padding(.horizontal, Space.lg)
@@ -334,14 +338,13 @@ extension PostComposerViewUIKit {
     if let quoted = vm.quotedPost {
       quotedPostView(quoted: quoted, vm: vm)
         .padding(.horizontal, Space.lg)
+    } else if vm.currentThreadEntry.draftQuotedPostURI != nil {
+      ComposerPendingQuote(editor: vm)
+        .padding(.horizontal, Space.lg)
     }
     if let embedURL = vm.selectedEmbedURL, let card = vm.urlCards[embedURL] {
       ComposeURLCardView(
-        card: card,
-        onRemove: { vm.removeURLCard(for: embedURL) },
-        willBeUsedAsEmbed: vm.willBeUsedAsEmbed(for: embedURL),
-        onRemoveURLFromText: { vm.removeURLFromText(for: embedURL) },
-        urlPresentInText: !vm.urlsKeptForEmbed.contains(embedURL)
+        card: card, embedURL: embedURL, editor: vm, pendingSelectionRange: $pendingSelectionRange
       )
       .padding(.horizontal, Space.lg)
     }
@@ -379,6 +382,10 @@ extension PostComposerViewUIKit {
   @ViewBuilder
   private func inactiveEntryMediaSection(entry: ThreadEntry) -> some View {
     Group {
+      if let item = entry.bluemoji.sticker {
+        BluemojiAttachment(item: item)
+          .padding(.horizontal, Space.screenMargin)
+      }
       if let gif = entry.selectedGif {
         GifVideoView(gif: gif, onTap: {})
           .frame(maxHeight: 200)

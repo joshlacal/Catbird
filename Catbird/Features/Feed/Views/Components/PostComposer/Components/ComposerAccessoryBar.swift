@@ -14,6 +14,7 @@ struct ComposerBarActions {
   let onCamera: ((CameraCaptureMode) -> Void)?
   let onVideo: () -> Void
   let onGif: () -> Void
+  let onBluemoji: (() -> Void)?
   let onAudio: () -> Void
   let onLink: () -> Void
   let onThreadgate: () -> Void
@@ -37,6 +38,7 @@ struct ComposerBarActions {
     onCamera: ((CameraCaptureMode) -> Void)? = nil,
     onVideo: @escaping () -> Void,
     onGif: @escaping () -> Void,
+    onBluemoji: (() -> Void)? = nil,
     onAudio: @escaping () -> Void,
     onLink: @escaping () -> Void,
     onThreadgate: @escaping () -> Void,
@@ -54,6 +56,7 @@ struct ComposerBarActions {
     self.onCamera = onCamera
     self.onVideo = onVideo
     self.onGif = onGif
+    self.onBluemoji = onBluemoji
     self.onAudio = onAudio
     self.onLink = onLink
     self.onThreadgate = onThreadgate
@@ -280,6 +283,11 @@ struct ComposerAccessoryBar: View {
 
   @ViewBuilder
   private var attachmentMenuItems: some View {
+    if let onBluemoji = actions.onBluemoji {
+      Button(action: onBluemoji) { Label("Bluemoji & Stickers", systemImage: "face.smiling") }
+        .accessibilityIdentifier("composer-bluemoji")
+    }
+
     if let onTakePhoto = actions.onTakePhoto {
       Button(action: onTakePhoto) {
         Label("Take Photo", systemImage: "camera")
@@ -453,6 +461,13 @@ struct ComposerAccessoryBar: View {
           detail: String(localized: "Save on this device"),
           action: onPoll
         )
+      )
+    }
+    if let onBluemoji = actions.onBluemoji {
+      attachments.append(
+        KeyboardMenuEntry(
+          id: "bluemoji", title: "Bluemoji & Stickers", systemImage: "face.smiling",
+          hue: .mulberry, action: onBluemoji)
       )
     }
     if allowTenor {

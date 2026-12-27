@@ -29,7 +29,7 @@ struct ChatComposerKeyboardMenuTests {
     let sections = encrypted.keyboardMenuSections
     #expect(sections.count == 1)
     #expect(sections.first?.iconStyle == .filled)
-    #expect(sections.first?.entries.map(\.id) == ["post", "gif", "photo"])
+      #expect(sections.first?.entries.map(\.id) == ["post", "gif", "bluemoji", "photo"])
 
     let bluesky = makeComposer(capabilities: .bluesky(characterLimit: 1000))
     #expect(bluesky.keyboardMenuSections.first?.entries.map(\.id) == ["post"])
@@ -42,7 +42,49 @@ struct ChatComposerKeyboardMenuTests {
     composer.delegate = spy
     let entries = try #require(composer.keyboardMenuSections.first?.entries)
     for entry in entries { entry.action() }
-    #expect(spy.picks == ["post", "gif", "photo"])
+      #expect(spy.picks == ["post", "gif", "bluemoji", "photo"])
+    }
+
+    @Test("Bluemoji opens its picker without sending or disturbing the draft")
+    func bluemojiPickerOnlyStages() throws {
+      let container = UIView()
+      let host = ChatComposerHost(containerView: container, draftStore: ChatComposerDraftStore())
+      let fonts = FontManager()
+      var picks = 0
+      var sends = 0
+      var config = InlineComposerConfig(
+        capabilities: .encrypted,
+        onSend: { _ in sends += 1 },
+        onAttachTapped: {},
+        onBluemojiPicker: { picks += 1 }
+      )
+      host.update(config: config, fontManager: fonts)
+      let composer = try #require(host.composer)
+      composer.text = "draft"
+      let entry = try #require(composer.keyboardMenuSections.first?.entries.first { $0.id == "bluemoji" })
+      entry.action()
+      #expect(picks == 1)
+      #expect(sends == 0)
+      #expect(composer.text == "draft")
+
+      config.isSendBlocked = true
+      host.update(config: config, fontManager: fonts)
+      let blocked = try #require(composer.keyboardMenuSections.first?.entries.first { $0.id == "bluemoji" })
+      #expect(blocked.isDisabled)
+      entry.action()
+      #expect(picks == 1)
+      #expect(composer.text == "draft")
+      config.isSendBlocked = false
+      config.isEditMode = true
+      host.update(config: config, fontManager: fonts)
+      entry.action()
+      config.isEditMode = false
+      config.capabilities = .bluesky(characterLimit: 1000)
+      host.update(config: config, fontManager: fonts)
+      entry.action()
+      #expect(picks == 1)
+      #expect(sends == 0)
+      withExtendedLifetime(container) {}
   }
 
   @Test("A composer off screen opens no glass menu")
@@ -59,6 +101,7 @@ private final class AttachmentPickSpy: ChatComposerDelegate {
   var picks: [String] = []
 
   func composerDidTapPhoto(_ composer: ChatComposerView) { picks.append("photo") }
+    func composerDidTapBluemoji(_ composer: ChatComposerView) { picks.append("bluemoji") }
   func composerDidTapGif(_ composer: ChatComposerView) { picks.append("gif") }
   func composerDidTapSharePost(_ composer: ChatComposerView) { picks.append("post") }
 

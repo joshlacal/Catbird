@@ -31,9 +31,9 @@ extension PostComposerViewUIKit {
 
   /// The UIKit delegate deliberately leaves marked text out of the draft until
   /// the keyboard confirms it. Never send or stash the previous value instead.
-  private func inputIsCommitted(_ vm: PostComposerViewModel) -> Bool {
+  func inputIsCommitted(_ model: PostComposerViewModel) -> Bool {
     #if os(iOS)
-      if vm.activeRichTextView?.markedTextRange != nil {
+      if model.activeRichTextView?.markedTextRange != nil {
         appState.toastManager.show(
           ToastItem(
             message: String(localized: "Confirm the text on your keyboard first."),
@@ -43,6 +43,11 @@ extension PostComposerViewUIKit {
       }
     #endif
     return true
+  }
+
+  func presentBluemoji(from model: PostComposerViewModel) {
+    guard inputIsCommitted(model) else { return }
+    bluemojiTarget = model.bluemojiTarget()
   }
 
   func saveDraftAndDismiss(vm: PostComposerViewModel) {
@@ -159,7 +164,7 @@ extension PostComposerViewUIKit {
       return !vm.postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         || !vm.mediaItems.isEmpty
         || vm.videoItem != nil
-        || vm.selectedGif != nil
+        || vm.selectedGif != nil || vm.bluemoji.sticker != nil
         || vm.quotedPost != nil
         || !vm.outlineTags.isEmpty
         || vm.selectedEmbedURL != nil
@@ -167,7 +172,7 @@ extension PostComposerViewUIKit {
     return !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       || !entry.mediaItems.isEmpty
       || entry.videoItem != nil
-      || entry.selectedGif != nil
+      || entry.selectedGif != nil || entry.bluemoji.sticker != nil
       || entry.quotedPost != nil
       || entry.draftQuotedPostURI != nil
       || !entry.outlineTags.isEmpty
@@ -279,9 +284,7 @@ extension PostComposerViewUIKit {
       return
     }
     guard
-      let item = ComposerOutbox.shared.enqueuePrepared(
-        draft: snapshot.draft, accountDID: snapshot.claim.accountDID, recordKeys: recordKeys
-      )
+      let item = vm.enqueueSubmission(snapshot, recordKeys: recordKeys, outbox: .shared)
     else {
       isSubmitting = false
       vm.saveDraftIfNeeded()

@@ -17,21 +17,6 @@ final class StoryEditorModel {
     case arrange, draw, text, background
   }
 
-  enum Problem: Equatable, Identifiable {
-    case photoUnreadable, storyFull, cannotShow, cannotFinish
-
-    var id: Self { self }
-
-    var message: LocalizedStringResource {
-      switch self {
-      case .photoUnreadable: "That photo couldn’t be opened. Try another one."
-      case .storyFull: "This story has as many layers as it can hold. Delete one to add another."
-      case .cannotShow: "Part of this story can’t be shown. Undo the last change or delete a layer."
-      case .cannotFinish: "Your story couldn’t be finished. Try again."
-      }
-    }
-  }
-
   /// How far a finger can miss a small layer, in points.
   static let touchSlop = 16.0
 
@@ -175,6 +160,25 @@ final class StoryEditorModel {
     let moved = layer.transformed(
       translation: translation, magnification: scale, rotation: rotation, around: layer.center)
     edit { $0.update(moved) }
+  }
+
+  /// Add an independently movable layer, without sampling a new background
+  /// from the sticker or storing a public URL in the story.
+  func addSticker(data: Data, alt: String) {
+    guard mode == .arrange, !isFinishing, !isLoadingPhoto else { return }
+    guard history.document.canAddLayer else {
+      problem = .storyFull
+      return
+    }
+    guard let photo = StoryPhoto(data: data, accessibilityLabel: alt) else {
+      problem = .photoUnreadable
+      return
+    }
+    var layer = StoryLayer(photo: photo)
+    // Start at one third of the canvas width on the longer edge.
+    layer.setScale(StoryDocument.canvasSize.x / (3 * max(layer.baseSize.x, layer.baseSize.y)))
+    edit { $0.add(layer) }
+    selection = layer.id
   }
 
   /// Adds a photo that someone picked. `load` returns nil when there is no data.

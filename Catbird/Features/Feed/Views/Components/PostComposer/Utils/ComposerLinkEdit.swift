@@ -1,4 +1,5 @@
 import Foundation
+import Petrel
 
 enum ComposerLinkEdit {
   struct Selection: Hashable, Identifiable {
@@ -16,6 +17,62 @@ enum ComposerLinkEdit {
     let linkedRange: NSRange
     let caretRange: NSRange
     let linkFacet: RichTextFacetUtils.LinkFacet
+  }
+
+  /// Use the preview parser's byte offsets. Masking a selected alias makes it a word boundary
+  /// without changing the UTF-8 length, even for aliases whose UTF-16 length is different.
+  static func addressRange(
+    _ address: String, in text: String, bluemoji: BluemojiComposition, links: [AppBskyRichtextFacet]
+  ) -> Range<String.Index>? {
+    let automatic = bluemoji.textForAutomaticFacets(text, excluding: links)
+    let (found, _) = PostParser.parsePostContent(automatic, addedLinks: links, resolvedProfiles: [:])
+    let bytes = text.utf8
+    for facet in found {
+      guard case .appBskyRichtextFacetLink(let target) = facet.features.first,
+        target.uri.uriString() == address,
+        let start = bytes.index(bytes.startIndex, offsetBy: facet.index.byteStart, limitedBy: bytes.endIndex),
+        let end = bytes.index(bytes.startIndex, offsetBy: facet.index.byteEnd, limitedBy: bytes.endIndex),
+        let lower = start.samePosition(in: text), let upper = end.samePosition(in: text)
+      else { continue }
+      return lower..<upper
+    }
+    return nil
+  }
+
+  /// Remove one contiguous span so a selected emoji or link elsewhere keeps its identity.
+  static func hiddenAddressRange(
+    _ address: String, in text: String, bluemoji: BluemojiComposition = .init(), links: [AppBskyRichtextFacet] = []
+  ) -> Range<String.Index>? {
+    guard var range = addressRange(address, in: text, bluemoji: bluemoji, links: links) else { return nil }
+    if text[..<range.lowerBound].last == "(", text[range.upperBound...].first == ")" {
+      range = text.index(before: range.lowerBound)..<text.index(after: range.upperBound)
+    }
+    let before = text[..<range.lowerBound]
+    let after = text[range.upperBound...]
+    if before.allSatisfy(\.isWhitespace) {
+      return text.startIndex..<after.drop(while: \.isWhitespace).startIndex
+    }
+    if after.allSatisfy(\.isWhitespace), let last = before.lastIndex(where: { !$0.isWhitespace }) {
+      return text.index(after: last)..<text.endIndex
+    }
+    if before.last == " ", let next = after.first, ".,!?;".contains(next) {
+      return text.index(before: range.lowerBound)..<range.upperBound
+    }
+    if before.last == " ", after.first == " " {
+      return range.lowerBound..<text.index(after: range.upperBound)
+    }
+    return range
+  }
+
+  static func movingLinks(
+    _ links: [RichTextFacetUtils.LinkFacet],
+    replacing range: NSRange,
+    withLength length: Int
+  ) -> [RichTextFacetUtils.LinkFacet] {
+    links.compactMap { link in
+      if link.range.location >= NSMaxRange(range) { return link.moved(by: length - range.length) }
+      return NSMaxRange(link.range) <= range.location ? link : nil
+    }
   }
 
   static func selection(

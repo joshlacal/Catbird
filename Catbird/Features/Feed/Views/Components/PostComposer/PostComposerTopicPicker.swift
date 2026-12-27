@@ -75,12 +75,7 @@ extension PostComposerViewModel {
       guard ComposerTopic.fits(topic.value), ComposerTopic.normalized(topic.value) != nil else { return .invalid }
       // Empty entries are ordinarily skipped when sending a thread. A topic must
       // never be silently discarded or shifted onto another entry.
-      let includesContent =
-        index == currentThreadIndex
-        ? hasContent
-        : !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          || !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil
-          || postingQuoteReference(for: entry) != nil
+      let includesContent = index == currentThreadIndex ? hasContent : hasContent(in: entry)
       if !includesContent { return .missingContent(index + 1) }
     }
     return nil

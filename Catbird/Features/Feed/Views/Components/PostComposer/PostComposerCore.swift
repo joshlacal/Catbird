@@ -36,6 +36,7 @@ extension PostComposerViewModel {
         isUpdatingText = true
         defer { isUpdatingText = false }
 
+    bluemoji = BluemojiComposition()
         postText = ""
         richAttributedText = NSAttributedString()
         attributedPostText = AttributedString()
@@ -86,6 +87,7 @@ extension PostComposerViewModel {
         isUpdatingText = true
     defer { isUpdatingText = wasUpdatingText }
 
+    bluemoji = BluemojiComposition()
         postText = ""
         mediaItems = []
         videoItem = nil
@@ -119,15 +121,28 @@ extension PostComposerViewModel {
 
     // MARK: - Validation
 
-    var hasContent: Bool {
-        return !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-               !mediaItems.isEmpty ||
-               videoItem != nil ||
-               selectedGif != nil ||
-               postingQuoteReference() != nil
-    }
+  var hasContent: Bool {
+    !postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || !mediaItems.isEmpty || videoItem != nil || selectedGif != nil
+      || bluemoji.sticker != nil || postingQuoteReference() != nil
+      || selectedEmbedURL.map { willBeUsedAsEmbed(for: $0) } == true
+  }
+
+  /// Validation, preassigned keys and actual submission must agree on which entries count.
+  func hasContent(in entry: ThreadEntry) -> Bool {
+    !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || !entry.mediaItems.isEmpty || entry.videoItem != nil || entry.selectedGif != nil
+      || entry.bluemoji.sticker != nil || postingQuoteReference(for: entry) != nil
+      || entry.selectedEmbedURL.flatMap { entry.urlCards[$0] } != nil
+  }
 
     var submitValidationState: PostComposerSubmitValidationState {
+    if let issue = bluemojiIssue {
+      return PostComposerSubmitValidationState(canSubmit: false, reason: .bluemoji(issue))
+    }
+    if let issue = previewConflict {
+      return PostComposerSubmitValidationState(canSubmit: false, reason: .linkPreview(issue))
+    }
     if let issue = topicIssue {
       return PostComposerSubmitValidationState(canSubmit: false, reason: .topic(issue))
     }
@@ -181,13 +196,7 @@ extension PostComposerViewModel {
             return PostComposerSubmitValidationState(canSubmit: false, reason: .mediaUnavailable)
         }
 
-        let otherEntriesHaveContent = otherEntries.contains { item in
-            !item.entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-            !item.entry.mediaItems.isEmpty ||
-            item.entry.videoItem != nil ||
-            item.entry.selectedGif != nil ||
-            postingQuoteReference(for: item.entry) != nil
-        }
+    let otherEntriesHaveContent = otherEntries.contains { hasContent(in: $0.entry) }
         if !hasContent && !otherEntriesHaveContent {
             return PostComposerSubmitValidationState(canSubmit: false, reason: .emptyContent)
         }
@@ -244,69 +253,35 @@ extension PostComposerViewModel {
 
     // MARK: - URL Management
 
-    func removeURLCard(for url: String) {
-        urlCards.removeValue(forKey: url)
-        detectedURLs.removeAll { $0 == url }
-        urlsKeptForEmbed.remove(url)
+  func removeURLCard(for url: String) {
+    guard selectedEmbedURL == url || urlCards[url] != nil else { return }
+    urlCards[url] = nil
+    urlsKeptForEmbed.remove(url)
+    if selectedEmbedURL == url { selectedEmbedURL = nil }
+    dismissPreviews(for: [url])
+  }
 
-        // If this was the selected embed URL, try to select the next available URL
-        if selectedEmbedURL == url {
-            selectedEmbedURL = nil
-            logger.debug("Cleared selected embed URL after card removal")
-
-            // Try to create an embed for the next eligible URL in the array
-            if let nextURL = Self.firstEligibleEmbedURL(from: detectedURLs) {
-                selectedEmbedURL = nextURL
-                logger.debug("Set next URL as selected embed: \(Self.redactedURLForLogging(nextURL))")
-
-                // Load card for the next URL if not already loaded
-                if urlCards[nextURL] == nil {
-                    Task {
-                        await loadURLCard(for: nextURL)
-                    }
-                }
-            }
-        }
+  func removeQuotedPost() {
+    let uri = quotedPost?.uri ?? currentThreadEntry.draftQuotedPostURI.flatMap { try? ATProtocolURI(uriString: $0) }
+    let handle = quotedPost?.author.handle.description
+    quotedPost = nil
+    // An offline draft may have only the DID, while the pasted link uses a handle.
+    // Keep ambiguous same-key links as text until the user pastes them again.
+    // Known different authors and links to other records stay eligible.
+    let matching = previewLinks.filter { url in
+      guard let uri, let address = Self.blueskyPostAddress(url), uri.recordKey == address.rkey else { return false }
+      if address.handle == uri.authority { return true }
+      if let handle { return handle.caseInsensitiveCompare(address.handle) == .orderedSame }
+      return !address.handle.hasPrefix("did:")
     }
+    dismissPreviews(for: matching)
+  }
 
     func willBeUsedAsEmbed(for url: String) -> Bool {
-        // A link card is only published when the post has no media attached.
-        guard mediaItems.isEmpty, videoItem == nil, selectedGif == nil else { return false }
+    guard mediaItems.isEmpty, videoItem == nil, selectedGif == nil, bluemoji.sticker == nil,
+      droppedLinkCardNotice == nil
+    else { return false }
         return selectedEmbedURL == url && urlCards[url] != nil
-    }
-
-    func removeURLFromText(for url: String) {
-        // Remove the URL from the text but keep the card for embedding
-        // This allows users to post just the embed card without the URL text
-
-        // First check if URL is currently in detected URLs
-        guard let urlToRemove = detectedURLs.first(where: { $0 == url }) else {
-            logger.debug("Cannot remove URL from text - not found in detectedURLs: \(url)")
-            return
-        }
-
-        // Mark this URL as one to keep for embedding even when not in text
-        urlsKeptForEmbed.insert(url)
-        logger.debug("Marked URL as kept for embed: \(url)")
-
-        // Find and remove the URL from the text
-        if let range = postText.range(of: urlToRemove) {
-            isUpdatingText = true
-            postText.removeSubrange(range)
-            // Clean up any extra whitespace
-            postText = postText.replacingOccurrences(of: "  ", with: " ")
-            postText = postText.trimmingCharacters(in: .whitespacesAndNewlines)
-            isUpdatingText = false
-            syncAttributedTextFromPlainText()
-
-            // Update content to regenerate facets without this URL
-            updatePostContent()
-
-            // Reset typing attributes to prevent blue text inheritance
-            resetTypingAttributes()
-
-            logger.debug("Removed URL from text but kept card for embedding: \(url)")
-        }
     }
 
     /// Reset UITextView typing attributes to default to prevent link styling inheritance
@@ -356,6 +331,7 @@ extension PostComposerViewModel {
         threadEntries[0].outlineTags = outlineTags
         threadEntries[0].selectedLanguages = selectedLanguages
         threadEntries[0].linkFacets = activeLinkFacets
+    threadEntries[0].bluemoji = bluemoji
         threadEntries[0].quotedPost = quotedPost
 
         isThreadMode = true
@@ -384,6 +360,7 @@ extension PostComposerViewModel {
             outlineTags = firstEntry.outlineTags.isEmpty ? firstEntry.hashtags : firstEntry.outlineTags
             selectedLanguages = firstEntry.selectedLanguages
             activeLinkFacets = firstEntry.linkFacets
+      bluemoji = firstEntry.bluemoji
             quotedPost = firstEntry.quotedPost
 
             // Preserve font and inline link attributes when exiting thread mode
@@ -420,7 +397,7 @@ extension PostComposerViewModel {
 
     @MainActor
     func handleMediaPaste(_ items: [NSItemProvider]) async {
-    guard !isEditingPollPost else { return }
+    guard !isEditingPollPost, bluemoji.sticker == nil else { return }
         // A post carries images or one video, never both.
         if let videoProvider = items.first(where: { Self.pastedMovieType(in: $0) != nil }) {
             if items.count > 1 {
@@ -616,13 +593,7 @@ extension PostComposerViewModel {
         let count: Int
         if isThreadMode {
             updateCurrentThreadEntry()
-            let validCount = threadEntries.filter { entry in
-                !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                !entry.mediaItems.isEmpty ||
-                entry.videoItem != nil ||
-                entry.selectedGif != nil ||
-                postingQuoteReference(for: entry) != nil
-            }.count
+      let validCount = threadEntries.filter { hasContent(in: $0) }.count
             count = max(1, validCount)
         } else {
             count = 1
@@ -728,10 +699,17 @@ extension PostComposerViewModel {
         }
     }
 
-    @discardableResult
-    func createThread(recordKeys: [String]? = nil, playFeedback: Bool = true) async throws -> Bool {
+  /// Apply the same draft restrictions on first submission and queued retries.
+  private func validatePublication() throws {
     guard poll == nil else { throw CatbirdPollDraft.PublicationError.draftOnly }
     if let issue = topicIssue { throw issue }
+    if let issue = bluemojiIssue { throw issue }
+    if let issue = previewConflict { throw issue }
+  }
+
+  @discardableResult
+  func createThread(recordKeys: [String]? = nil, playFeedback: Bool = true) async throws -> Bool {
+    try validatePublication()
         let submitSignpost = PerformanceSignposts.beginInterval("ComposerSubmit")
         defer { PerformanceSignposts.endInterval("ComposerSubmit", submitSignpost) }
 
@@ -759,13 +737,7 @@ extension PostComposerViewModel {
         let postManager = appState.postManager
 
         // Filter out empty thread entries
-        let validEntries = threadEntries.filter { entry in
-            !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-            !entry.mediaItems.isEmpty ||
-            entry.videoItem != nil ||
-            entry.selectedGif != nil ||
-            postingQuoteReference(for: entry) != nil
-        }
+    let validEntries = threadEntries.filter { hasContent(in: $0) }
 
         guard !validEntries.isEmpty else {
             throw NSError(domain: "PostError", code: 0, userInfo: [
@@ -774,7 +746,7 @@ extension PostComposerViewModel {
         }
 
         // Extract just the text from each entry for the batch thread creation
-        let postTexts = validEntries.map { $0.text }
+    let postTexts = validEntries.map { $0.bluemoji.publishedText($0.text) }
 
         // Snapshot Sendable per-entry inputs on @MainActor before concurrent preparation.
         let currentEntryID = threadEntries.indices.contains(currentThreadIndex) ? threadEntries[currentThreadIndex].id : nil
@@ -795,7 +767,9 @@ extension PostComposerViewModel {
 
             let quoteRef = postingQuoteReference(for: entry)
             let embedKind: ThreadEntryPreparationInput.EmbedKind
-            if let gif = entry.selectedGif {
+      if let sticker = entry.bluemoji.sticker?.stickerEmbed {
+        embedKind = .sticker(sticker)
+      } else if let gif = entry.selectedGif {
                 embedKind = .gif(gif, quoteRef: quoteRef)
             } else if !entry.mediaItems.isEmpty {
                 let imageInputs = try snapshotImageUploadInputs(from: entry.mediaItems)
@@ -803,18 +777,19 @@ extension PostComposerViewModel {
             } else if entry.videoItem != nil {
                 // Video uploads share MediaUploadManager's single active slot and run serially below.
                 embedKind = .videoDeferred
+      } else if let embedURL = entry.selectedEmbedURL, let urlCard = entry.urlCards[embedURL] {
+        embedKind = .external(urlCard, quoteRef: quoteRef)
             } else if let quoteRef {
                 embedKind = .quoteOnly(quoteRef)
-            } else if let embedURL = entry.selectedEmbedURL, let urlCard = entry.urlCards[embedURL] {
-                embedKind = .external(urlCard)
             } else {
                 embedKind = .none
             }
 
             entryInputs.append(ThreadEntryPreparationInput(
                 index: idx,
-                text: entry.text,
+          text: postTexts[idx],
                 manualFacets: entryManualFacets,
+          bluemoji: entry.bluemoji,
                 embedKind: embedKind
             ))
         }
@@ -844,7 +819,7 @@ extension PostComposerViewModel {
                     try await self.requireGeneralContentAccess()
                     async let facetsTask = self.processFacets(
                         for: input.text,
-                        manualLinkFacets: input.manualFacets
+              manualLinkFacets: input.manualFacets, bluemoji: input.bluemoji
                     )
                     // Await the throwing embed step first so an upload failure cancels facet work immediately.
                     let embed = try await self.prepareNonVideoThreadEmbed(for: input.embedKind)
@@ -951,15 +926,17 @@ extension PostComposerViewModel {
         enum EmbedKind: Sendable {
             case none
             case quoteOnly(ComAtprotoRepoStrongRef)
+      case sticker(ATProtocolUnknown)
             case gif(TenorGif, quoteRef: ComAtprotoRepoStrongRef?)
             case images([PreparedImageUploadInput], quoteRef: ComAtprotoRepoStrongRef?)
-            case external(URLCardResponse)
+      case external(URLCardResponse, quoteRef: ComAtprotoRepoStrongRef?)
             case videoDeferred
         }
 
         let index: Int
         let text: String
         let manualFacets: [AppBskyRichtextFacet]
+    let bluemoji: BluemojiComposition
         let embedKind: EmbedKind
     }
 
@@ -967,37 +944,45 @@ extension PostComposerViewModel {
         try appState.ageAccess.require(.generalContent)
     }
 
-    private func prepareNonVideoThreadEmbed(
-        for kind: ThreadEntryPreparationInput.EmbedKind
-    ) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-        try appState.ageAccess.require(.generalContent)
-        switch kind {
-        case .none, .videoDeferred:
-            return nil
-        case .quoteOnly(let strongRef):
-            return .appBskyEmbedRecord(AppBskyEmbedRecord(record: strongRef))
-        case .gif(let gif, let quoteRef):
-            guard let gifEmbed = try await createGifEmbed(gif) else { return nil }
-            if let quoteRef, case .appBskyEmbedExternal(let external) = gifEmbed {
-                let record = AppBskyEmbedRecord(record: quoteRef)
-                let media = AppBskyEmbedRecordWithMedia.AppBskyEmbedRecordWithMediaMediaUnion.appBskyEmbedExternal(external)
-                return .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
-            }
-            return quoteRef == nil ? gifEmbed : nil
-        case .images(let inputs, let quoteRef):
-            guard let imagesEmbed = try await uploadPublicImagesEmbed(from: inputs) else { return nil }
-            if let quoteRef {
-                guard let media = Self.recordWithMediaUnion(from: imagesEmbed) else { return nil }
-                let record = AppBskyEmbedRecord(record: quoteRef)
-                return .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
-            }
-            return imagesEmbed
-        case .external(let urlCard):
-            return await createExternalEmbedWithThumbnail(urlCard)
-        }
+  private func prepareNonVideoThreadEmbed(
+    for kind: ThreadEntryPreparationInput.EmbedKind
+  ) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+    try appState.ageAccess.require(.generalContent)
+    switch kind {
+    case .none, .videoDeferred:
+      return nil
+    case .sticker(let sticker):
+      return .unexpected(sticker)
+    case .quoteOnly(let strongRef):
+      return .appBskyEmbedRecord(AppBskyEmbedRecord(record: strongRef))
+    case .gif(let gif, let quoteRef):
+      return try await prepareThreadGIF(gif, quoteRef: quoteRef)
+    case .images(let inputs, let quoteRef):
+      guard let imagesEmbed = try await uploadPublicImagesEmbed(from: inputs) else { return nil }
+      if let quoteRef {
+        guard let media = Self.recordWithMediaUnion(from: imagesEmbed) else { return nil }
+        let record = AppBskyEmbedRecord(record: quoteRef)
+        return .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
+      }
+      return imagesEmbed
+    case .external(let urlCard, let quoteRef):
+      return await createExternalEmbedWithThumbnail(urlCard, quoting: quoteRef)
     }
+  }
 
-    func createVideoEmbedForEntry(_ entry: ThreadEntry) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+  private func prepareThreadGIF(
+    _ gif: TenorGif, quoteRef: ComAtprotoRepoStrongRef?
+  ) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+    guard let gifEmbed = try await createGifEmbed(gif) else { return nil }
+    if let quoteRef, case .appBskyEmbedExternal(let external) = gifEmbed {
+      let record = AppBskyEmbedRecord(record: quoteRef)
+      let media = AppBskyEmbedRecordWithMedia.AppBskyEmbedRecordWithMediaMediaUnion.appBskyEmbedExternal(external)
+      return .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
+    }
+    return quoteRef == nil ? gifEmbed : nil
+  }
+
+  func createVideoEmbedForEntry(_ entry: ThreadEntry) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
         guard let item = entry.videoItem else { return nil }
         return try await createVideoEmbed(for: item, entryID: entry.id)
     }
@@ -1021,8 +1006,7 @@ extension PostComposerViewModel {
 
     @discardableResult
     func createPost(recordKey: String? = nil, playFeedback: Bool = true) async throws -> Bool {
-    guard poll == nil else { throw CatbirdPollDraft.PublicationError.draftOnly }
-    if let issue = topicIssue { throw issue }
+    try validatePublication()
         try appState.ageAccess.require(.generalContent)
         guard !isSubmissionActive else { throw editingOwnershipError() }
         let submissionSnapshot = captureEditingSnapshot()
@@ -1085,6 +1069,8 @@ extension PostComposerViewModel {
                 logger.debug("Encrypting \(self.mediaItems.count) images for an encrypted Circle")
                 encryptedMedia = try await createEncryptedCircleImages()
             }
+    } else if let sticker = bluemoji.sticker?.stickerEmbed {
+      embed = .unexpected(sticker)
         } else if let strongRef = postingQuoteReference() {
             // Check if we have both a quoted post AND media - this requires recordWithMedia
             let record = AppBskyEmbedRecord(record: strongRef)
@@ -1109,6 +1095,8 @@ extension PostComposerViewModel {
                     let media = AppBskyEmbedRecordWithMedia.AppBskyEmbedRecordWithMediaMediaUnion.appBskyEmbedVideo(video)
                     embed = .appBskyEmbedRecordWithMedia(AppBskyEmbedRecordWithMedia(record: record, media: media))
                 }
+      } else if let url = selectedEmbedURL, let card = urlCards[url] {
+        embed = await createExternalEmbedWithThumbnail(card, quoting: strongRef)
             } else {
                 logger.debug("Creating quote post embed")
                 embed = .appBskyEmbedRecord(record)
@@ -1123,7 +1111,7 @@ extension PostComposerViewModel {
             logger.debug("Creating video embed")
             embed = try await createVideoEmbed()
         } else if let embedURL = selectedEmbedURL, let urlCard = urlCards[embedURL] {
-            logger.debug("Creating external link embed for selected URL: \(embedURL)")
+      logger.debug("Creating external link embed for the selected URL")
             embed = await createExternalEmbedWithThumbnail(urlCard)
         } else {
             logger.debug("No embed needed")
@@ -1145,7 +1133,7 @@ extension PostComposerViewModel {
             // Failures propagate so the composer stays open with the draft intact.
             try appState.ageAccess.require(.generalContent)
             try await postManager.createPost(
-                postText,
+        bluemoji.publishedText(postText),
                 languages: selectedLanguages,
                 metadata: [:],
                 hashtags: outlineTags,
@@ -1211,38 +1199,38 @@ extension PostComposerViewModel {
 
     // MARK: - Thumbnail Management
 
-    /// Starts uploading the selected link card's thumbnail as soon as the card and the
-    /// selection both exist, so submit only waits for an upload already in flight. Cards that
-    /// are not the embed are never uploaded.
-    @MainActor
-    func preUploadThumbnails() {
-        guard let embedURL = selectedEmbedURL, let urlCard = urlCards[embedURL] else { return }
-        _ = thumbnailUploadTask(for: urlCard)
-    }
+  /// Start preparing the selected public card once it has an image.
+  func preUploadThumbnails() {
+    guard let embedURL = selectedEmbedURL, let urlCard = urlCards[embedURL] else { return }
+    _ = thumbnailUploadTask(for: urlCard, previewURL: embedURL)
+  }
 
-    /// Returns the in-flight upload for a card's thumbnail, starting one if the card has an
-    /// image that isn't uploaded yet.
-    @MainActor
-    private func thumbnailUploadTask(for urlCard: URLCardResponse) -> Task<Blob?, Never>? {
-        let cacheKey = urlCard.resolvedURL
-        guard destination == .public, !urlCard.image.isEmpty, urlCard.thumbnailBlob == nil,
-              thumbnailCache[cacheKey] == nil else {
-            return nil
-        }
-        if let inFlight = thumbnailUploadTasks[cacheKey] { return inFlight }
-        let task = Task { [weak self] () -> Blob? in
-            guard let self else { return nil }
-            let blob = await self.uploadAndCacheThumbnail(imageURL: urlCard.image, urlCard: urlCard)
-            // A failed upload is retried by the next request for this card. A cancelled task
-            // was already removed, and a newer one may hold its key.
-            if !Task.isCancelled {
-                self.thumbnailUploadTasks[cacheKey] = nil
-            }
-            return blob
-        }
-        thumbnailUploadTasks[cacheKey] = task
-        return task
+  /// Only a speculative upload follows the current editor. At submit time the
+  /// outgoing card can belong to a different entry in the thread.
+  private func canUploadThumbnail(previewURL: String?) -> Bool {
+    guard destination == .public, unresolvedCircleAudience == nil else { return false }
+    guard let previewURL else { return true }
+    return !isEditingPollPost && pendingAudioURL == nil && willBeUsedAsEmbed(for: previewURL)
+  }
+
+  /// Reuse an upload in flight so that selecting a preview and pressing Post
+  /// do not send the same thumbnail twice.
+  private func thumbnailUploadTask(for urlCard: URLCardResponse, previewURL: String? = nil) -> Task<Blob?, Never>? {
+    let cacheKey = urlCard.resolvedURL
+    guard canUploadThumbnail(previewURL: previewURL), !urlCard.image.isEmpty, urlCard.thumbnailBlob == nil,
+      thumbnailCache[cacheKey] == nil
+    else { return nil }
+    if let inFlight = thumbnailUploadTasks[cacheKey] { return inFlight }
+    let task = Task { [weak self] () -> Blob? in
+      guard let self else { return nil }
+      let blob = await self.uploadAndCacheThumbnail(urlCard: urlCard, previewURL: previewURL)
+      // Cancelled tasks were already removed. A newer task may hold the key.
+      if !Task.isCancelled { self.thumbnailUploadTasks[cacheKey] = nil }
+      return blob
     }
+    thumbnailUploadTasks[cacheKey] = task
+    return task
+  }
 
   // periphery:ignore - CircleDestinationTests checks that private thumbnails are never uploaded.
     /// Get thumbnail blob for a URL
@@ -1307,6 +1295,7 @@ extension PostComposerViewModel {
         threadEntries[currentThreadIndex].selectedLanguages = selectedLanguages
         threadEntries[currentThreadIndex].outlineTags = outlineTags
         threadEntries[currentThreadIndex].linkFacets = activeLinkFacets
+    threadEntries[currentThreadIndex].bluemoji = bluemoji
         threadEntries[currentThreadIndex].quotedPost = quotedPost
     }
 
@@ -1334,6 +1323,7 @@ extension PostComposerViewModel {
         outlineTags = entry.outlineTags.isEmpty ? entry.hashtags : entry.outlineTags
         selectedLanguages = entry.selectedLanguages
         activeLinkFacets = entry.linkFacets
+    bluemoji = entry.bluemoji
         quotedPost = entry.quotedPost
 
         // Sync attributed text with proper font and inline link attributes
@@ -1519,7 +1509,9 @@ extension PostComposerViewModel {
 
     /// Create external embed with synchronous thumbnail if available
     @MainActor
-    private func createExternalEmbedWithThumbnail(_ urlCard: URLCardResponse) async -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+  private func createExternalEmbedWithThumbnail(
+    _ urlCard: URLCardResponse, quoting quote: ComAtprotoRepoStrongRef? = nil
+  ) async -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion {
         // Check for existing thumbnail
         let cacheKey = urlCard.resolvedURL
         var thumbBlob = destination == .public ? (urlCard.thumbnailBlob ?? thumbnailCache[cacheKey]) : nil
@@ -1539,106 +1531,74 @@ extension PostComposerViewModel {
             associatedRefs: urlCard.associatedRefs
         )
 
-        return .appBskyEmbedExternal(AppBskyEmbedExternal(external: external))
+    let preview = AppBskyEmbedExternal(external: external)
+    guard let quote else { return .appBskyEmbedExternal(preview) }
+    return .appBskyEmbedRecordWithMedia(
+      AppBskyEmbedRecordWithMedia(record: AppBskyEmbedRecord(record: quote), media: .appBskyEmbedExternal(preview))
+    )
     }
 
-    /// Uploads thumbnail for external embed and caches the blob reference
-    @MainActor
-    private func uploadAndCacheThumbnail(imageURL: String, urlCard: URLCardResponse) async -> Blob? {
-        guard destination == .public else { return nil }
-        guard let client = appState.atProtoClient,
-              let url = URL(string: imageURL) else {
-            logger.warning("Cannot upload thumbnail: invalid URL or missing client")
-            return nil
-        }
+  private func uploadAndCacheThumbnail(urlCard: URLCardResponse, previewURL: String?) async -> Blob? {
+    guard !Task.isCancelled, canUploadThumbnail(previewURL: previewURL),
+      let client = appState.atProtoClient, let url = URL(string: urlCard.image)
+    else { return nil }
 
-        do {
-            try appState.ageAccess.require(.generalContent)
-            logger.debug("Downloading thumbnail from: \(imageURL)")
+    do {
+      try appState.ageAccess.require(.generalContent)
+      let (data, mimeType) = try await preparedThumbnail(from: url)
+      // The author can replace the card with a photo or change audiences during the download.
+      guard canUploadThumbnail(previewURL: previewURL) else { return nil }
+      try appState.ageAccess.require(.generalContent)
+      guard !Task.isCancelled, appState.atProtoClient === client, !appState.isAccountSwitchSuspended,
+        let blob = try await sendThumbnail(data, mimeType: mimeType, client: client),
+        !Task.isCancelled, appState.atProtoClient === client
+      else { return nil }
 
-            // The og:image URL comes from the linked page, so it is untrusted: download it
-            // through the hardened fetcher (public hosts only, capped stream), then decode and
-            // re-encode it so only real image pixels ever reach the PDS.
-            let data: Data
-            let response: URLResponse
-            #if DEBUG
-            if let thumbnailDownloadForTesting {
-                (data, response) = try await thumbnailDownloadForTesting(url)
-            } else {
-                (data, response) = try await Self.downloadThumbnail(from: url)
-            }
-            #else
-            (data, response) = try await Self.downloadThumbnail(from: url)
-            #endif
-
-            guard let httpResponse = response as? HTTPURLResponse,
-                  httpResponse.statusCode == 200 else {
-                logger.warning("Failed to download thumbnail: invalid HTTP response")
-                return nil
-            }
-
-            let processedData = try await Self.preparedThumbnailUpload(data)
-            let mimeType = Self.thumbnailUploadMIMEType(
-                declared: httpResponse.mimeType, data: processedData, reencoded: true
-            )
-
-            logger.debug("Uploading thumbnail (\(processedData.count) bytes) with MIME type: \(mimeType)")
-
-            // The audience can change while the thumbnail downloads.
-            guard destination == .public else { return nil }
-            try appState.ageAccess.require(.generalContent)
-            guard !Task.isCancelled, appState.atProtoClient === client,
-                  !appState.isAccountSwitchSuspended else { throw CancellationError() }
-            let blob: Blob
-            #if DEBUG
-            if let testUpload = imageBlobUploadForTesting {
-                blob = try await testUpload(processedData, mimeType)
-            } else {
-                let (uploadCode, uploadResult) = try await client.com.atproto.repo.uploadBlob(
-                    data: processedData,
-                    mimeType: mimeType
-                )
-                guard uploadCode >= 200 && uploadCode < 300,
-                      let uploaded = uploadResult?.blob else {
-                    logger.error("Failed to upload thumbnail: HTTP \(uploadCode)")
-                    return nil
-                }
-                blob = uploaded
-            }
-            #else
-            let (uploadCode, uploadResult) = try await client.com.atproto.repo.uploadBlob(
-                data: processedData,
-                mimeType: mimeType
-            )
-
-            guard uploadCode >= 200 && uploadCode < 300,
-                  let uploaded = uploadResult?.blob else {
-                logger.error("Failed to upload thumbnail: HTTP \(uploadCode)")
-                return nil
-            }
-            blob = uploaded
-            #endif
-
-            logger.info("Successfully uploaded thumbnail for external embed: \(String(describing:blob.ref?.cid.string))")
-
-            // Cache the blob reference for future use
-            let cacheKey = urlCard.resolvedURL
-            thumbnailCache[cacheKey] = blob
-
-            // Update the URL card if it still exists in current cards
-            if var existingCard = urlCards[cacheKey] {
-                existingCard.thumbnailBlob = blob
-                if existingCard.sourceURL == nil {
-                    existingCard.sourceURL = cacheKey
-                }
-                urlCards[cacheKey] = existingCard
-            }
-            return blob
-        } catch {
-            logger.error("Failed to upload thumbnail: \(error.localizedDescription)")
-            return nil
-        }
+      let cacheKey = urlCard.resolvedURL
+      thumbnailCache[cacheKey] = blob
+      if var existingCard = urlCards[cacheKey] {
+        existingCard.thumbnailBlob = blob
+        if existingCard.sourceURL == nil { existingCard.sourceURL = cacheKey }
+        urlCards[cacheKey] = existingCard
+      }
+      return blob
+    } catch {
+      logger.error("Failed to upload thumbnail: \(error.localizedDescription)")
+      return nil
     }
+  }
+
+  /// Always decode and re-encode untrusted preview bytes before upload.
+  private func preparedThumbnail(from url: URL) async throws -> (Data, String) {
+    let data: Data
+    let response: URLResponse
+    #if DEBUG
+      if let thumbnailDownloadForTesting {
+        (data, response) = try await thumbnailDownloadForTesting(url)
+      } else {
+        (data, response) = try await Self.downloadThumbnail(from: url)
+      }
+    #else
+      (data, response) = try await Self.downloadThumbnail(from: url)
+    #endif
+    guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+      throw URLError(.badServerResponse)
+    }
+    let image = try await Self.preparedThumbnailUpload(data)
+    return (image, Self.thumbnailUploadMIMEType(declared: http.mimeType, data: image, reencoded: true))
+  }
+
+  private func sendThumbnail(_ data: Data, mimeType: String, client: ATProtoClient) async throws -> Blob? {
+    #if DEBUG
+      if let testUpload = imageBlobUploadForTesting { return try await testUpload(data, mimeType) }
+    #endif
+    let (status, result) = try await client.com.atproto.repo.uploadBlob(data: data, mimeType: mimeType)
+    guard (200..<300).contains(status), let blob = result?.blob else {
+      logger.error("Failed to upload thumbnail: HTTP \(status)")
+      return nil
+    }
+    return blob
+  }
 
     /// Link-card thumbnails: http(s) to public hosts, at most three redirects, an image (or
     /// untyped binary that must still decode as one), and never more than 10 MB read.
@@ -1683,25 +1643,28 @@ extension PostComposerViewModel {
     // MARK: - Facet Processing
 
     private func processFacets() async -> [AppBskyRichtextFacet] {
-        await processFacets(for: postText, manualLinkFacets: manualLinkFacets)
+    await processFacets(for: bluemoji.publishedText(postText), manualLinkFacets: manualLinkFacets, bluemoji: bluemoji)
     }
 
     /// Builds the facets for `text` without touching the live editor state.
     private func processFacets(
-        for text: String,
-        manualLinkFacets linkFacets: [AppBskyRichtextFacet]
+    for text: String,
+    manualLinkFacets linkFacets: [AppBskyRichtextFacet],
+    bluemoji: BluemojiComposition
     ) async -> [AppBskyRichtextFacet] {
         // Use the same PostParser logic that's used for real-time parsing to ensure consistency
         logger.debug("PostComposer: processFacets called with text length=\(text.count)")
-    let (facets, _) = PostParser.parsePostContent(text, addedLinks: linkFacets, resolvedProfiles: resolvedProfiles)
+    let automaticText = bluemoji.textForAutomaticFacets(text, excluding: linkFacets)
+    let (facets, _) = PostParser.parsePostContent(
+      automaticText, addedLinks: linkFacets, resolvedProfiles: resolvedProfiles)
 
         // Try to resolve any unresolved mentions for posting
         var enhancedFacets = facets
-        let unresolvedMentions = extractUnresolvedMentions(from: text)
+    let unresolvedMentions = extractUnresolvedMentions(from: automaticText)
 
         if !unresolvedMentions.isEmpty {
             logger.debug("PostComposer: Found \(unresolvedMentions.count) unresolved mentions, attempting to resolve")
-            let resolvedMentionFacets = await resolveAndCreateMentionFacets(for: unresolvedMentions, in: text)
+      let resolvedMentionFacets = await resolveAndCreateMentionFacets(for: unresolvedMentions, in: automaticText)
       enhancedFacets.append(
         contentsOf: resolvedMentionFacets.filter { mention in !linkFacets.contains { $0.covers(mention) } })
         }
@@ -1729,7 +1692,9 @@ extension PostComposerViewModel {
         }
 
         logger.debug("PostComposer: Final facets count: \(enhancedFacets.count)")
-        return enhancedFacets
+    let inline = bluemoji.facets(in: text, excluding: enhancedFacets)
+    if inline.isEmpty { return enhancedFacets }
+    return (enhancedFacets + inline).sorted { $0.index.byteStart < $1.index.byteStart }
     }
 
     /// Extract mention handles from text that aren't in resolvedProfiles
