@@ -183,17 +183,6 @@ final class AppLockContentPresentationTests {
     #expect(lock.contentPresentation(for: .launching, windowHasModalPresentation: true) == .withheld)
   }
 
-  @Test("The toggle is always visible, including on passcode-only devices without biometrics")
-  func toggleVisibility() {
-    let enabledLock = makeCoordinator(enabled: true, authenticator: FakeAppLockAuthenticator())
-    #expect(enabledLock.showsPreferenceToggle(deviceHasBiometrics: false))
-    #expect(enabledLock.showsPreferenceToggle(deviceHasBiometrics: true))
-
-    let disabledLock = makeCoordinator(enabled: false, authenticator: FakeAppLockAuthenticator())
-    #expect(disabledLock.showsPreferenceToggle(deviceHasBiometrics: false))
-    #expect(disabledLock.showsPreferenceToggle(deviceHasBiometrics: true))
-  }
-
   @Test("No passcode at all: the lock can be turned off without a prompt, but not on")
   func noPasscodePreferenceRules() async {
     let auth = FakeAppLockAuthenticator(outcomes: [.notConfigured])

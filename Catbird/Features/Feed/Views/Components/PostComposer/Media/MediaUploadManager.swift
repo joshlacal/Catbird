@@ -62,6 +62,7 @@ final class MediaUploadManager {
   @ObservationIgnored
   var videoUploadForTesting: (@Sendable (URL, String?, VideoUploadOwner) async throws -> Blob)?
 
+    // periphery:ignore - NetGuardCallersTests starts an upload with this.
     func beginLegacyUploadForTesting(uploadID: UUID) {
       activeUploadID = uploadID
       isVideoUploading = true

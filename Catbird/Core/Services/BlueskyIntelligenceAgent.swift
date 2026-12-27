@@ -2636,23 +2636,7 @@ struct PCCFallbackCarryover: Sendable {
     let evidence: [CopilotEvidence]
     let sources: [CopilotSource]
     let entities: [CopilotEntity]
-    let wasTaintedByPrivateData: Bool
-
-    init(
-      hadEmittedDelta: Bool,
-      partialTextPrefix: String,
-      evidence: [CopilotEvidence],
-      sources: [CopilotSource],
-      entities: [CopilotEntity],
-      wasTaintedByPrivateData: Bool = false
-    ) {
-      self.hadEmittedDelta = hadEmittedDelta
-      self.partialTextPrefix = partialTextPrefix
-      self.evidence = evidence
-      self.sources = sources
-      self.entities = entities
-      self.wasTaintedByPrivateData = wasTaintedByPrivateData
-    }
+    var wasTaintedByPrivateData: Bool = false
 }
 
 @available(iOS 26.0, macOS 26.0, *)
@@ -2828,10 +2812,6 @@ struct ToolContext: @unchecked Sendable {
 
     var isTaintedByPrivateData: Bool {
       get async { await privateDataTaintLatch.isTainted }
-    }
-
-    func markTaintedByPrivateData() async {
-      await privateDataTaintLatch.markTainted()
     }
 
     func withPrivateDataTaintLatch(_ latch: AskCatbirdPrivateDataTaintLatch) -> Self {

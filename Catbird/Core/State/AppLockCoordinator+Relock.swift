@@ -37,7 +37,6 @@ extension AppLockCoordinator {
     }
   }
 
-  static let preferenceKey = "biometric_auth_enabled"
   /// How long macOS may take to reactivate the app after a prompt closes.
   nonisolated static let promptReturnGrace: TimeInterval = 2
 
@@ -151,6 +150,7 @@ extension AppLockCoordinator {
     return id
   }
 
+  // periphery:ignore - AppLockSurfaceExportTests removes its observer with this.
   func removeEnabledStateObserver(_ id: UUID) {
     enabledStateObservers.removeValue(forKey: id)
   }
@@ -215,6 +215,7 @@ extension AppLockCoordinator {
     return await unlock(reason: reason)
   }
 
+  // periphery:ignore - only macOS calls this, and the scan builds for iOS.
   func promptPendingUnlockOnActivationIfNeeded() {
     guard pendingAutoPromptOnActivation, isEnabled, isLocked, !isDisplayAsleep else { return }
     pendingAutoPromptOnActivation = false
@@ -223,6 +224,7 @@ extension AppLockCoordinator {
     }
   }
 
+  // periphery:ignore - only macOS calls this, and the scan builds for iOS.
   /// Locks immediately when the display sleeps while App Lock is enabled, deferring
   /// authentication until the display wakes and the app is active.
   func handleScreenDidSleep() {
@@ -234,6 +236,7 @@ extension AppLockCoordinator {
     isLocked = true
   }
 
+  // periphery:ignore - only macOS calls this, and the scan builds for iOS.
   /// Clears display-sleep state and triggers any deferred unlock prompt if the app is active.
   func handleScreenDidWake() {
     isDisplayAsleep = false
@@ -242,6 +245,7 @@ extension AppLockCoordinator {
     }
   }
 
+  // periphery:ignore - only macOS calls this, and the scan builds for iOS.
   func scheduleInactivityRelockTimerIfNeeded() {
     guard allowsShorterRelock, isEnabled, !isLocked, inactivityRelockTask == nil else { return }
     let elapsed = inactiveSince.map { now().timeIntervalSince($0) } ?? 0
@@ -329,6 +333,7 @@ extension AppLockCoordinator {
     return true
   }
 
+  // periphery:ignore - only macOS and the lock tests call this; the scan builds for iOS.
   /// Whether account content must be concealed (either locked or behind the privacy shield).
   func shouldConcealContent(for lifecycle: AppLifecycle) -> Bool {
     shouldWithholdContent(for: lifecycle) || shouldShowPrivacyShield(for: lifecycle)
@@ -344,12 +349,6 @@ extension AppLockCoordinator {
   ) -> AppLockContentPresentation {
     guard shouldWithholdContent(for: lifecycle) else { return .visible }
     return hasUnlockedThisProcess && !windowHasModalPresentation ? .concealed : .withheld
-  }
-
-  /// Whether Settings shows the "Require App Unlock" toggle. Always true because
-  /// LocalAuthentication evaluates `.deviceOwnerAuthentication` (biometrics or passcode).
-  func showsPreferenceToggle(deviceHasBiometrics: Bool = false) -> Bool {
-    true
   }
 }
 

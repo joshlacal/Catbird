@@ -58,6 +58,7 @@ final class LiveHandleDomainProber: HandleDomainProbing {
     }
   }
 
+  // periphery:ignore - HardenedFetchCallersTests injects a stub fetcher.
   init(fetcher: HardenedURLFetcher) {
     self.loadData = Self.makeHardenedLoader(fetcher: fetcher)
   }

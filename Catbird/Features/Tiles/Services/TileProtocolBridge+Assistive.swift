@@ -10,6 +10,7 @@ import Foundation
 
 /// Declares which optional DASL Web Tiles host protocols are exposed in this context.
 struct TileProtocolCapabilities: Equatable, Sendable {
+  // periphery:ignore - read only through the synthesized Equatable conformance.
   var supportsData: Bool = false
 
   /// Standalone feed, thread, quote, and chat embed mode (`tp-data` returns HTTP 404).
