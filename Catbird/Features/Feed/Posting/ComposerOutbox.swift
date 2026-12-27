@@ -696,24 +696,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       // Publishing suspends. A reconnect may have requested another pass while
       // a new post, removal or retry decision was still being written.
       guard await flushPersistence(), !Task.isCancelled else { return }
-      let currentTime = now()
-      let eligibleIDs: [UUID] = items.compactMap { item in
-        guard item.accountDID == accountDID else { return nil }
-        if let target = request.target, item.id != target { return nil }
-        // Reconnecting skips backoff. Only an explicit retry can unpause an item.
-        guard item.status != .paused else { return nil }
-        if !request.forceRetry, let nextRetryAt = item.nextRetryAt, nextRetryAt > currentTime {
-          return nil
-        }
-        return item.id
-      }
-
-      let cap = request.maxItems.map { max(0, $0) } ?? eligibleIDs.count
-      let batchIDs = Array(eligibleIDs.prefix(cap))
-      if batchIDs.count < eligibleIDs.count {
-        logger.info("Outbox: processing bounded batch size=\(batchIDs.count) remaining=\(eligibleIDs.count - batchIDs.count)")
-      }
-
+      let batchIDs = eligibleBatch(for: accountDID, request: request)
       for itemID in batchIDs {
         if Task.isCancelled {
           break
@@ -742,52 +725,78 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
             }
           }
         } catch {
-          guard let failIndex = items.firstIndex(where: { $0.id == itemID }) else {
-            continue
-          }
-          let offline = isOffline ?? !isConnectedProvider()
-          let disposition = PostComposerErrorClassifier.classify(error, isOffline: offline)
-
-          switch disposition {
-          case .cancelled:
-            items[failIndex].status = .pending
-            logger.debug("Outbox: publish cancelled for item id=\(itemID.uuidString)")
-          case .terminal:
-            items[failIndex].status = .paused
-            items[failIndex].nextRetryAt = nil
-            items[failIndex].lastErrorMessage = PostComposerErrorCopy.message(
-              for: error,
-              isThread: snapshot.isThread
-            ) ?? String(
-              localized: "This post couldn’t be sent. Edit it or try again.",
-              comment: "Fallback error message when a queued outbox post hits a terminal failure."
-            )
-            emitPauseEvent(for: items[failIndex])
-            logger.error("Outbox: paused item id=\(itemID.uuidString) after terminal error: \(error.localizedDescription)")
-          case .transient:
-            let nextAttempt = items[failIndex].attemptCount + 1
-            items[failIndex].attemptCount = nextAttempt
-            let copy = PostComposerErrorCopy.message(for: error, isThread: snapshot.isThread)
-            items[failIndex].lastErrorMessage = copy
-            if nextAttempt >= Self.maxRetryAttempts {
-              items[failIndex].status = .paused
-              items[failIndex].nextRetryAt = nil
-              emitPauseEvent(for: items[failIndex])
-              logger.warning("Outbox: paused item id=\(itemID.uuidString) after \(nextAttempt) transient attempts")
-            } else {
-              items[failIndex].status = .pending
-              let delay = Self.backoffDelay(forAttempt: nextAttempt)
-              items[failIndex].nextRetryAt = now().addingTimeInterval(delay)
-              logger.info("Outbox: scheduled retry #\(nextAttempt) for item id=\(itemID.uuidString) in \(Int(delay))s")
-            }
-          }
-          recordMutationAndSchedulePersist()
+          handlePublishFailure(error, item: snapshot, isOffline: isOffline)
         }
       }
 
       guard !drain.pendingRetryRequests.isEmpty else { return }
       request = drain.pendingRetryRequests.removeFirst()
     }
+  }
+
+  private func eligibleBatch(for accountDID: String, request: DrainRequest) -> [UUID] {
+    let currentTime = now()
+    let eligibleIDs: [UUID] = items.compactMap { item in
+      guard item.accountDID == accountDID else { return nil }
+      if let target = request.target, item.id != target { return nil }
+      // Reconnecting skips backoff. Only an explicit retry can unpause an item.
+      guard item.status != .paused else { return nil }
+      if !request.forceRetry, let nextRetryAt = item.nextRetryAt, nextRetryAt > currentTime {
+        return nil
+      }
+      return item.id
+    }
+
+    let cap = request.maxItems.map { max(0, $0) } ?? eligibleIDs.count
+    let batchIDs = Array(eligibleIDs.prefix(cap))
+    if batchIDs.count < eligibleIDs.count {
+      logger.info("Outbox: processing bounded batch size=\(batchIDs.count) remaining=\(eligibleIDs.count - batchIDs.count)")
+    }
+    return batchIDs
+  }
+
+  private func handlePublishFailure(_ error: Error, item: ComposerOutboxItem, isOffline: Bool?) {
+    let itemID = item.id
+    guard let failIndex = items.firstIndex(where: { $0.id == itemID }) else {
+      return
+    }
+    let offline = isOffline ?? !isConnectedProvider()
+    let disposition = PostComposerErrorClassifier.classify(error, isOffline: offline)
+
+    switch disposition {
+    case .cancelled:
+      items[failIndex].status = .pending
+      logger.debug("Outbox: publish cancelled for item id=\(itemID.uuidString)")
+    case .terminal:
+      items[failIndex].status = .paused
+      items[failIndex].nextRetryAt = nil
+      items[failIndex].lastErrorMessage = PostComposerErrorCopy.message(
+        for: error,
+        isThread: item.isThread
+      ) ?? String(
+        localized: "This post couldn’t be sent. Edit it or try again.",
+        comment: "Fallback error message when a queued outbox post hits a terminal failure."
+      )
+      emitPauseEvent(for: items[failIndex])
+      logger.error("Outbox: paused item id=\(itemID.uuidString) after terminal error: \(error.localizedDescription)")
+    case .transient:
+      let nextAttempt = items[failIndex].attemptCount + 1
+      items[failIndex].attemptCount = nextAttempt
+      let copy = PostComposerErrorCopy.message(for: error, isThread: item.isThread)
+      items[failIndex].lastErrorMessage = copy
+      if nextAttempt >= Self.maxRetryAttempts {
+        items[failIndex].status = .paused
+        items[failIndex].nextRetryAt = nil
+        emitPauseEvent(for: items[failIndex])
+        logger.warning("Outbox: paused item id=\(itemID.uuidString) after \(nextAttempt) transient attempts")
+      } else {
+        items[failIndex].status = .pending
+        let delay = Self.backoffDelay(forAttempt: nextAttempt)
+        items[failIndex].nextRetryAt = now().addingTimeInterval(delay)
+        logger.info("Outbox: scheduled retry #\(nextAttempt) for item id=\(itemID.uuidString) in \(Int(delay))s")
+      }
+    }
+    recordMutationAndSchedulePersist()
   }
 
   static func backoffDelay(forAttempt attempt: Int) -> TimeInterval {

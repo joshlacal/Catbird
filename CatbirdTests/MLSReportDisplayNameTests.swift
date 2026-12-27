@@ -7,14 +7,7 @@ struct MLSReportDisplayNameTests {
   @Test("A message report identifies the participant without requiring a loaded profile")
   func reportDisplayName() {
     let did = "did:plc:participant"
-    let cases: [(String?, String?, String)] = [
-      (" Lee ", "lee.example", "Lee"),
-      (nil, "lee.example", "@lee.example"),
-      (" \n", "@lee.example", "@lee.example"),
-      (nil, nil, did),
-      ("", "  ", did)
-    ]
-    for (name, handle, expected) in cases {
+    func check(_ name: String?, _ handle: String?, _ expected: String) {
       let target = MLSConversationModerationTarget(
         did: did, handle: handle, displayName: name, messageId: "message-1"
       )
@@ -22,5 +15,11 @@ struct MLSReportDisplayNameTests {
       #expect(target.did == did)
       #expect(target.messageId == "message-1")
     }
+
+    check(" Lee ", "lee.example", "Lee")
+    check(nil, "lee.example", "@lee.example")
+    check(" \n", "@lee.example", "@lee.example")
+    check(nil, nil, did)
+    check("", "  ", did)
   }
 }
