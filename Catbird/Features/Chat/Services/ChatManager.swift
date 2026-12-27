@@ -1720,10 +1720,7 @@ final class ChatManager: StateInvalidationSubscriber {
 
     do {
       guard let source = appState else { throw AuthError.clientNotInitialized }
-      guard isCurrentPollingOperation(ticket, client: client), appState === source,
-        source.atProtoClient === client, !source.isAccountSwitchSuspended
-      else { throw CancellationError() }
-      try requireMessagingPolicy(source: source, convoId: convoId)
+      try await requireMessagingAccess(source: source, client: client, ticket: ticket, convoId: convoId)
       // Build mention facets for @handles in chat (skip if text is empty)
       let facets = trimmedText.isEmpty ? [] : await buildChatFacets(for: trimmedText, convoId: convoId)
       guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return false }
