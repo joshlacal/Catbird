@@ -718,6 +718,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   @ObservationIgnored private let pollingBarrier = AccountPollingBarrier()
   @ObservationIgnored private var unreadCheckTask: Task<Void, Never>?
   @ObservationIgnored private var unreadCheckGeneration: UInt64 = 0
+  // Direct background checks also need to discard results from before a mark-as-seen reset.
+  @ObservationIgnored private var markSeenGeneration: UInt64 = 0
   @ObservationIgnored private var foregroundCheckTask: Task<Void, Never>?
   @ObservationIgnored private var resumeUnreadChecking = false
   @ObservationIgnored private var lastUnreadCheckAt: Date?
@@ -1766,22 +1768,21 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       return
     }
 
-    let generation = clientGeneration
+    let generation = UnreadGeneration(client: clientGeneration, seen: markSeenGeneration)
     guard let did = currentAccountDID else { return }
 
     do {
       await configureNotificationServiceRouting(on: client)
       let authenticatedDID = try await preferencesService.authenticatedDID(client)
-      guard !Task.isCancelled, authenticatedDID == did,
-        pollingBarrier.isCurrent(pollingTicket, accountDID: did),
-        isCurrentNotificationClient(client, generation: generation, accountDID: did)
-      else { return }
+      guard authenticatedDID == did else { return }
+      try verifyUnreadReconciliationActive(
+        client: client, pollingTicket: pollingTicket, generation: generation, accountDID: did
+      )
       let rawCount = try await preferencesService.unreadCount(client)
 
-      guard !Task.isCancelled,
-        pollingBarrier.isCurrent(pollingTicket, accountDID: did),
-        isCurrentNotificationClient(client, generation: generation, accountDID: did)
-      else { return }
+      try verifyUnreadReconciliationActive(
+        client: client, pollingTicket: pollingTicket, generation: generation, accountDID: did
+      )
 
       let activePreferences = preferences
       let activePolicy = activeModerationPolicy(for: did)
@@ -1802,10 +1803,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         count = rawCount
       }
 
-      guard !Task.isCancelled,
-        pollingBarrier.isCurrent(pollingTicket, accountDID: did),
-        isCurrentNotificationClient(client, generation: generation, accountDID: did)
-      else { return }
+      try verifyUnreadReconciliationActive(
+        client: client, pollingTicket: pollingTicket, generation: generation, accountDID: did
+      )
       guard activePreferences == preferences, activePolicy == activeModerationPolicy(for: did) else {
         scheduleUnreadCheck(ignoringThrottle: true)
         return
@@ -1838,13 +1838,18 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     } catch is CancellationError {
       return
     } catch {
-      guard !Task.isCancelled,
+      guard !Task.isCancelled, generation.seen == markSeenGeneration,
         pollingBarrier.isCurrent(pollingTicket, accountDID: did),
-        isCurrentNotificationClient(client, generation: generation, accountDID: did)
+        isCurrentNotificationClient(client, generation: generation.client, accountDID: did)
       else { return }
       notificationLogger.error("Error checking unread notifications: \(error.localizedDescription)")
       lastUnreadCheckAt = Date()
     }
+  }
+
+  private struct UnreadGeneration {
+    let client: UInt64
+    let seen: UInt64
   }
 
   private struct UnreadFilterContext {
@@ -1860,7 +1865,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     using client: ATProtoClient,
     filterContext: UnreadFilterContext,
     pollingTicket: AccountPollingBarrier.Ticket,
-    generation: UInt64,
+    generation: UnreadGeneration,
     accountDID: String
   ) async throws -> Int {
     var visibleUnreadCount = 0
@@ -1918,12 +1923,13 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   private func verifyUnreadReconciliationActive(
     client: ATProtoClient,
     pollingTicket: AccountPollingBarrier.Ticket,
-    generation: UInt64,
+    generation: UnreadGeneration,
     accountDID: String
   ) throws {
     try Task.checkCancellation()
-    guard pollingBarrier.isCurrent(pollingTicket, accountDID: accountDID),
-      isCurrentNotificationClient(client, generation: generation, accountDID: accountDID)
+    guard generation.seen == markSeenGeneration,
+      pollingBarrier.isCurrent(pollingTicket, accountDID: accountDID),
+      isCurrentNotificationClient(client, generation: generation.client, accountDID: accountDID)
     else {
       throw CancellationError()
     }
@@ -1934,7 +1940,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     _ unreadNotifications: [AppBskyNotificationListNotifications.Notification],
     using client: ATProtoClient,
     pollingTicket: AccountPollingBarrier.Ticket,
-    generation: UInt64,
+    generation: UnreadGeneration,
     accountDID: String
   ) async throws -> [AppBskyNotificationListNotifications.Notification] {
     let unreadAuthorDIDs = unreadNotifications.map { $0.author.did.didString() }
@@ -1954,6 +1960,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       guard !pollingBarrier.isSuspended, clientGeneration == generation, currentAccountDID == accountDID else { return }
       // The badge can be non-zero while unreadCount is already 0 (a push set it
       // while the app was suspended), so the badge reset must not be skipped.
+      markSeenGeneration &+= 1
       isUnreadCountResetByMarkSeen = true
       if unreadCount != 0 { unreadCount = 0 }
 
