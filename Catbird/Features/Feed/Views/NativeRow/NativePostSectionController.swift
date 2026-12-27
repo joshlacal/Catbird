@@ -118,6 +118,10 @@
       guard let self, let postID = self.currentPostID else { return }
       self.actions?.translateForRow?(postID, self.isParent)
     }
+    lazy var externalPlayHandler: () -> Void = { [weak self] in
+      guard let self, let postID = self.currentPostID else { return }
+      self.actions?.playExternalForRow?(postID, self.isParent)
+    }
     lazy var primaryImageSelectHandler: (Int) -> Void = { [weak self] index in
       guard let self, let images = self.currentPrimaryImages, let actions = self.actions else { return }
       let zoomSource = self.imageGridView?.makeZoomSource(for: images)

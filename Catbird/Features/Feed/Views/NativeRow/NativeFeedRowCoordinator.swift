@@ -373,9 +373,21 @@ final class NativeFeedRowCoordinator {
   private var posts: [String: CachedFeedViewPost] = [:]
   private var signatures: [String: FeedPostContentSignature] = [:]
   private var decisions: [String: (signature: FeedPostContentSignature, decision: Decision)] = [:]
-    /// The posts the reader asked to translate, by feed item. The SwiftUI row owns translation, so these
-    /// items stay hosted, whatever their decision, until they leave the feed.
-    private var translationRequests: [String: PostTranslationRequest] = [:]
+    /// Something the reader asked for in a native row that only the SwiftUI row does.
+    private enum HostedRequest {
+      case translation(PostTranslationRequest)
+      case externalMedia(ExternalMediaRequest)
+
+      var reason: NativeFeedRowSupport.Reason {
+        switch self {
+        case .translation: .translationRequested
+        case .externalMedia: .externalMediaRequested
+        }
+      }
+    }
+    /// What the reader asked for, by feed item. These items stay hosted, whatever their decision, until
+    /// they leave the feed.
+    private var hostedRequests: [String: HostedRequest] = [:]
   private enum DequeuedCellKind: Equatable {
     case hosted
     case native(NativeFeedCellArchetype)
@@ -473,6 +485,9 @@ final class NativeFeedRowCoordinator {
     private lazy var sharedTranslateForRow: (String, Bool) -> Void = { [weak self] postID, isParent in
       self?.requestTranslation(postID: postID, isParent: isParent)
     }
+    private lazy var sharedPlayExternalForRow: (String, Bool) -> Void = { [weak self] postID, isParent in
+      self?.requestExternalMedia(postID: postID, isParent: isParent)
+    }
   private var cachedSharedActions: NativeFeedRowActions?
   /// How many decisions were made on the main actor, because no preparation had made them yet.
   private(set) var mainActorDecisionCount = 0
@@ -523,7 +538,7 @@ final class NativeFeedRowCoordinator {
       pendingImagePrefetchRequests.removeAll(keepingCapacity: true)
       decisionCounter.reset()
       decisions.removeAll()
-        translationRequests.removeAll()
+        hostedRequests.removeAll()
       rowTimes.removeAll()
       quoteRowTimes.removeAll()
       parentRowTimes.removeAll()
@@ -588,7 +603,7 @@ final class NativeFeedRowCoordinator {
   /// decision cache nor a post that is not decoded affects them.
   func didApplySnapshot() {
     decisions = decisions.filter { posts[$0.key] != nil }
-      translationRequests = translationRequests.filter { posts[$0.key] != nil }
+      hostedRequests = hostedRequests.filter { posts[$0.key] != nil }
     dequeuedCellKind = dequeuedCellKind.filter { posts[$0.key] != nil }
     pendingReconfigure = pendingReconfigure.filter { posts[$0] != nil }
     requestedCellWidths = requestedCellWidths.filter { posts[$0.key.postID] != nil }
@@ -622,7 +637,7 @@ final class NativeFeedRowCoordinator {
   /// How the post with `postID` renders in the current snapshot.
   func decision(forPostID postID: String) -> Decision? {
     guard let cached = posts[postID], let signature = signatures[postID], let settings else { return nil }
-      if translationRequests[postID] != nil { return .hosted(.translationRequested) }
+      if let request = hostedRequests[postID] { return .hosted(request.reason) }
     if let entry = decisions[postID], entry.signature == signature { return entry.decision }
     let decision = Self.decide(
       postID: postID, entry: NativeFeedRowSupport.Entry(cached), signature: signature, settings: settings)
@@ -646,7 +661,7 @@ final class NativeFeedRowCoordinator {
   /// Never runs main-actor classification; used by collection view prefetching to skip duplicate
   /// image prefetch work for rows already prefetched by `NativeFeedRowPreparation`.
   func isCachedNativeRow(forPostID postID: String) -> Bool {
-      guard translationRequests[postID] == nil, let signature = signatures[postID], let entry = decisions[postID],
+      guard hostedRequests[postID] == nil, let signature = signatures[postID], let entry = decisions[postID],
           entry.signature == signature, case .native = entry.decision else {
       return false
     }
@@ -656,7 +671,7 @@ final class NativeFeedRowCoordinator {
   /// Returns an HLS `VideoModel` for prewarming if `postID` is already decided as a native row
   /// containing a non-GIF HLS video embed. Never runs main-actor classification.
   func cachedVideoModel(forPostID postID: String) -> VideoModel? {
-      guard translationRequests[postID] == nil, let signature = signatures[postID], let entry = decisions[postID],
+      guard hostedRequests[postID] == nil, let signature = signatures[postID], let entry = decisions[postID],
           entry.signature == signature, case .native(let row) = entry.decision else {
       return nil
     }
@@ -682,22 +697,57 @@ final class NativeFeedRowCoordinator {
       alt: video.alt)
   }
 
-    // MARK: - Translation
+    // MARK: - Requests for the SwiftUI Row
 
     /// "Translate from" was tapped under the item's post, or under the parent post its row shows.
     /// Hands the item to the SwiftUI row, which starts the translation as it appears.
     func requestTranslation(postID: String, isParent: Bool) {
-      guard translationRequests[postID] == nil, let row = nativeRow(forPostID: postID),
-        let post = (isParent ? row.parentPost?.postBox : row.postBox)?.post,
+      guard let post = nativePost(postID: postID, isParent: isParent),
         let feedPost = post.record.decoded(AppBskyFeedPost.self)
       else { return }
-      translationRequests[postID] = PostTranslationRequest(post: feedPost)
-      if pendingReconfigure.insert(postID).inserted { onNeedsReconfigure?() }
+      host(.translation(PostTranslationRequest(post: feedPost)), postID: postID)
+    }
+
+    /// A media link's card was tapped under the item's post, or under the parent post its row shows.
+    /// Hands the item to the SwiftUI row, whose card opens the player or asks whether to load it.
+    func requestExternalMedia(postID: String, isParent: Bool) {
+      guard let row = nativeRow(forPostID: postID),
+        let post = nativePost(postID: postID, isParent: isParent),
+        let url = Self.externalContent(of: isParent ? row.parentPost?.embed : row.embed)?.url
+      else { return }
+      host(
+        .externalMedia(ExternalMediaRequest(url: url, authorDID: post.author.did.didString())), postID: postID)
     }
 
     /// The translation the item's SwiftUI row starts when it appears, if one was asked for.
     func translationRequest(forPostID postID: String) -> PostTranslationRequest? {
-      translationRequests[postID]
+      guard case .translation(let request) = hostedRequests[postID] else { return nil }
+      return request
+    }
+
+    /// The link whose player the item's SwiftUI row opens when it appears, if one was tapped.
+    func externalMediaRequest(forPostID postID: String) -> ExternalMediaRequest? {
+      guard case .externalMedia(let request) = hostedRequests[postID] else { return nil }
+      return request
+    }
+
+    private func nativePost(postID: String, isParent: Bool) -> AppBskyFeedDefs.PostView? {
+      guard let row = nativeRow(forPostID: postID) else { return nil }
+      return (isParent ? row.parentPost?.postBox : row.postBox)?.post
+    }
+
+    private func host(_ request: HostedRequest, postID: String) {
+      hostedRequests[postID] = request
+      if pendingReconfigure.insert(postID).inserted { onNeedsReconfigure?() }
+    }
+
+    private static func externalContent(
+      of embed: Row.PreparedEmbed?
+    ) -> NativeFeedRowEmbedContent.ExternalContent? {
+      switch embed {
+      case .external(let external), .recordWithExternal(let external, _): external
+      default: nil
+      }
     }
 
   /// Records which native reuse pool the item was dequeued from.
@@ -1008,7 +1058,8 @@ final class NativeFeedRowCoordinator {
       hasThumbnail: external.thumbURL != nil,
       authorityText: external.authorityAttributedText,
       titleText: external.titleAttributedText,
-      descriptionText: external.descriptionAttributedText)
+        descriptionText: external.descriptionAttributedText,
+        playText: external.playAttributedText)
   }
 
   private nonisolated static func quoteLayoutInput(
@@ -1183,6 +1234,7 @@ final class NativeFeedRowCoordinator {
       optionsMenuForRow: sharedOptionsMenuForRow,
       layoutWidthChangedForRow: sharedLayoutWidthChangedForRow,
         translateForRow: sharedTranslateForRow,
+        playExternalForRow: sharedPlayExternalForRow,
       linkPreviewBrowser: sceneContext.urlHandler)
     cachedSharedActions = built
     return built
@@ -1210,6 +1262,7 @@ final class NativeFeedRowCoordinator {
       },
       layoutWidthChanged: { [weak self] _, width in self?.cellWidthChanged(postID: postID, to: width) },
         translateForRow: sharedTranslateForRow,
+        playExternalForRow: sharedPlayExternalForRow,
       linkPreviewBrowser: sceneContext.urlHandler)
   }
 
@@ -1929,7 +1982,9 @@ final class NativeFeedRowCoordinator {
       return .images(prepareImages(imagesView))
 
     case .appBskyEmbedExternalView(let externalView):
-      guard let external = prepareExternal(externalView.external, settings: settings) else { return nil }
+        guard let external = prepareExternal(externalView.external, settings: settings, playsMedia: true) else {
+          return nil
+        }
       return .external(external)
 
     case .appBskyEmbedRecordView(let recordView):
@@ -1963,7 +2018,9 @@ final class NativeFeedRowCoordinator {
         guard let video = prepareVideo(videoView, postID: postID, postDate: postDate) else { return nil }
         return .recordWithVideo(video: video, quote: preparedQuote)
       case .appBskyEmbedExternalView(let externalView):
-        guard let external = prepareExternal(externalView.external, settings: settings) else { return nil }
+          guard let external = prepareExternal(externalView.external, settings: settings, playsMedia: true) else {
+            return nil
+          }
         return .recordWithExternal(external: external, quote: preparedQuote)
       default:
         return nil
@@ -2036,9 +2093,11 @@ final class NativeFeedRowCoordinator {
     return NativeFeedRowEmbedContent.ImagesContent(images: images, aspectRatio: aspectRatio)
   }
 
+    /// `playsMedia` is `false` for a link in a quoted post, whose media links stay in the SwiftUI row.
   private nonisolated static func prepareExternal(
     _ external: AppBskyEmbedExternal.ViewExternal,
-    settings: Settings
+      settings: Settings,
+      playsMedia: Bool = false
   ) -> NativeFeedRowEmbedContent.ExternalContent? {
     guard let url = external.uri.url ?? URL(string: external.uri.uriString()) else { return nil }
     let t = settings.typography
@@ -2077,6 +2136,18 @@ final class NativeFeedRowCoordinator {
       descAttr = nil
     }
 
+      let treatment = playsMedia ? settings.support.externalMedia.treatment(for: url) : .link
+      var playAttr: NSAttributedString?
+      if case .player(let siteName) = treatment {
+        let attrs: [NSAttributedString.Key: Any] = [
+          .font: t.caption,
+          .foregroundColor: settings.colors.accentLink,
+          .kern: t.kerning,
+          .paragraphStyle: t.captionParagraphStyle
+        ]
+        playAttr = NSAttributedString(string: String(localized: "Play on \(siteName)"), attributes: attrs)
+      }
+
     return NativeFeedRowEmbedContent.ExternalContent(
       url: url,
       authority: authority,
@@ -2085,7 +2156,9 @@ final class NativeFeedRowCoordinator {
       description: external.description,
       authorityAttributedText: authorityAttr,
       titleAttributedText: titleAttr,
-      descriptionAttributedText: descAttr)
+        descriptionAttributedText: descAttr,
+        playAttributedText: playAttr,
+        opensInHostedRow: treatment != .link)
   }
 
   private nonisolated static func prepareQuote(
@@ -2203,7 +2276,7 @@ extension NativeFeedRowCoordinator {
 
     func preparationIsSettled(postID: String, signature: FeedPostContentSignature) -> Bool {
         guard let coordinator else { return false }
-        if coordinator.translationRequests[postID] != nil { return true }
+        if coordinator.hostedRequests[postID] != nil { return true }
         guard let entry = coordinator.decisions[postID], entry.signature == signature,
         case .hosted = entry.decision
       else { return false }
@@ -2581,7 +2654,8 @@ extension NativeFeedRowCoordinator {
           deviceLanguageCode: Locale.current.language.baseLanguageCode?.lowercased() ?? "en",
           preferredContentLanguages: Set(appSettings.contentLanguages),
           showLanguageIndicators: appSettings.showLanguageIndicators,
-          showReadingTimeEstimates: appSettings.showReadingTimeEstimates),
+            showReadingTimeEstimates: appSettings.showReadingTimeEstimates,
+            externalMedia: NativeFeedRowSupport.ExternalMediaSettings(appSettings)),
         policy: appState.moderationPolicy,
         typography: typography,
         linkStyle: PostLinkPresentationStyle.resolve(
@@ -2678,6 +2752,10 @@ extension NativeFeedRowCoordinator {
       let darkPlaceholder = UIColor(darkTheme.surface(.grouped))
       let mediaPlaceholder = UIColor { $0.userInterfaceStyle == .dark ? darkPlaceholder : lightPlaceholder }
 
+        let lightElevated = UIColor(lightTheme.surface(.elevated))
+        let darkElevated = UIColor(darkTheme.surface(.elevated))
+        let lightProminentBorder = UIColor(lightTheme.border(.prominent))
+        let darkProminentBorder = UIColor(darkTheme.border(.prominent))
       let videoCanvasBg = UIColor(darkTheme.surface(.canvas))
       let scrimBg = videoCanvasBg.withAlphaComponent(0.72)
 
@@ -2690,11 +2768,15 @@ extension NativeFeedRowCoordinator {
         mediaPlaceholder: mediaPlaceholder,
         mediaBadgeBackground: scrimBg,
           mediaBadgeForeground: UIColor(darkTheme.text(.primary)),
-          mediaControlSurface: UIColor(darkTheme.surface(.elevated)),
-          mediaControlBorder: UIColor(darkTheme.border(.prominent)),
+          mediaControlSurface: darkElevated,
+          mediaControlBorder: darkProminentBorder,
           usesOpaqueMediaControls: darkTheme.isTrueBlack,
         videoCanvasBackground: videoCanvasBg,
-        accentChrome: tintLink)
+          accentChrome: tintLink,
+          elevatedSurface: UIColor { $0.userInterfaceStyle == .dark ? darkElevated : lightElevated },
+          prominentBorder: UIColor {
+            $0.userInterfaceStyle == .dark ? darkProminentBorder : lightProminentBorder
+          })
     }
 
     static func == (lhs: RowColors, rhs: RowColors) -> Bool { lhs.key == rhs.key }
@@ -2752,6 +2834,7 @@ extension NativeFeedRowCoordinator {
     let contentLanguages: [String]
     let showLanguageIndicators: Bool
     let showReadingTimeEstimates: Bool
+      let externalMedia: NativeFeedRowSupport.ExternalMediaSettings
     let reduceMotion: Bool
     let increaseContrast: Bool
     let boldText: Bool
@@ -2769,6 +2852,7 @@ extension NativeFeedRowCoordinator {
       contentLanguages = appSettings.contentLanguages
       showLanguageIndicators = appSettings.showLanguageIndicators
       showReadingTimeEstimates = appSettings.showReadingTimeEstimates
+        externalMedia = NativeFeedRowSupport.ExternalMediaSettings(appSettings)
       reduceMotion = appSettings.effectiveReduceMotion
       increaseContrast = appSettings.effectiveIncreaseContrast
       boldText = appSettings.effectiveBoldText

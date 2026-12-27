@@ -40,6 +40,7 @@ struct ExternalEmbedView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
     @Environment(\.embedCornerRadius) private var embedCornerRadius
+  @Environment(\.requestedExternalMedia) private var requestedExternalMedia
   @Environment(\.catbirdTheme) private var theme
     @State private var hostingWindowSize = CGSize.zero
 
@@ -91,61 +92,11 @@ struct ExternalEmbedView: View {
     }
 
 
-    private static func isGifHost(_ url: URL) -> Bool {
-        let host = url.host?.lowercased() ?? ""
-        return host == "media.tenor.com"
-            || host.contains("tenor.com")
-            || host.contains("giphy.com")
-            || host.contains("media.giphy.com")
-            || host == "static.klipy.com"
-            || host.contains("klipy.com")
-    }
-
     private func provider(for url: URL) -> ExternalMediaProvider? {
         if let detectedProvider { return detectedProvider }
-        return Self.detectProvider(for: url)
+    return ExternalMediaSite.provider(for: url)
     }
 
-    private static func detectProvider(for url: URL) -> ExternalMediaProvider? {
-        if let embedType = ExternalMediaType.detect(from: url) {
-            return embedType.provider
-        }
-        let host = url.host?.lowercased() ?? ""
-        if host == "media.tenor.com" || host.contains("tenor.com") {
-            return .tenor
-        }
-        if host.contains("giphy.com") {
-            return .giphy
-        }
-        if host == "static.klipy.com" || host.contains("klipy.com") {
-            return .klipy
-        }
-        if host.contains("youtube.com") || host.contains("youtu.be") {
-      return .youTubeProvider(for: url)
-        }
-        if host.contains("vimeo.com") {
-            return .vimeo
-        }
-        if host.contains("twitch.tv") {
-            return .twitch
-        }
-        if host.contains("spotify.com") {
-            return .spotify
-        }
-        if host.contains("music.apple.com") {
-            return .appleMusic
-        }
-        if host.contains("soundcloud.com") {
-            return .soundcloud
-        }
-        if host.contains("flickr.com") || host.contains("flic.kr") {
-            return .flickr
-        }
-        if host.contains("bandcamp.com") {
-            return .bandcamp
-        }
-        return nil
-    }
     private let destinationURL: URL?
     private let detectedProvider: ExternalMediaProvider?
     private let isGifURL: Bool
@@ -169,9 +120,9 @@ struct ExternalEmbedView: View {
         let url = external.uri.url ?? URL(string: external.uri.uriString())
         self.destinationURL = url
         if let url {
-            let isGif = Self.isGifHost(url)
+      let isGif = ExternalMediaSite.isGifHost(url)
             self.isGifURL = isGif
-            self.detectedProvider = Self.detectProvider(for: url)
+      self.detectedProvider = ExternalMediaSite.provider(for: url)
             if isGif {
                 self._gifAspectRatio = State(initialValue: Self.tenorAspectRatioHint(from: url) ?? 1.0)
             } else {
@@ -226,6 +177,12 @@ struct ExternalEmbedView: View {
                 blockedExternalMediaView
             }
         }
+    .onAppear {
+      guard let url = destinationURL, let requestedExternalMedia,
+        requestedExternalMedia.consume(url: url, authorDID: enclosingAuthorDID)
+      else { return }
+      handleCardTap(embedType: ExternalMediaType.detect(from: url))
+    }
         .onChange(of: ExternalModerationIdentity(uri: external.uri, labels: external.labels ?? [], account: appState.userDID)) { _, _ in
             isBlurred = shouldBlur
             userTappedToShowEmbed = false
@@ -386,7 +343,7 @@ struct ExternalEmbedView: View {
           Image(systemName: "play.circle.fill")
             .foregroundStyle(theme.accentChrome)
             .appFont(AppTextRole.subheadline)
-          Text(external.title.isEmpty ? embedTypeLabel(embedType) : external.title)
+          Text(external.title.isEmpty ? embedType.siteName : external.title)
             .appFont(AppTextRole.footnote.weight(.medium))
             .foregroundStyle(theme.text(.primary))
             .lineLimit(1)
@@ -400,7 +357,7 @@ struct ExternalEmbedView: View {
           }
           .buttonStyle(.catbird(.muted, size: .sm))
           .frame(minHeight: ControlHeight.minHitTarget)
-          .accessibilityLabel("Open \(embedTypeLabel(embedType)) in browser")
+          .accessibilityLabel("Open \(embedType.siteName) in browser")
 
           Button("Collapse") {
             withoutRevealAnimation {
@@ -411,7 +368,7 @@ struct ExternalEmbedView: View {
           .buttonStyle(.catbird(.outline, size: .sm))
           .frame(minHeight: ControlHeight.minHitTarget)
           .accessibilityIdentifier("externalEmbed.hide")
-          .accessibilityLabel("Collapse \(embedTypeLabel(embedType)) player")
+          .accessibilityLabel("Collapse \(embedType.siteName) player")
         }
       }
       .padding(.horizontal, Space.md)
@@ -942,7 +899,7 @@ struct ExternalEmbedView: View {
                 HStack(spacing: Space.xs) {
           Image(systemName: "play.circle.fill")
                         .imageScale(.small)
-          Text("Play on \(embedTypeLabel(embedType))")
+          Text("Play on \(embedType.siteName)")
             .appFont(AppTextRole.caption.weight(.medium))
                 }
         .foregroundStyle(theme.accentText)
@@ -953,31 +910,6 @@ struct ExternalEmbedView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     
-    private func embedTypeLabel(_ embedType: ExternalMediaType) -> String {
-        switch embedType {
-        case .youtube, .youtubeShorts:
-            return "YouTube"
-        case .vimeo:
-            return "Vimeo"
-        case .twitch:
-            return "Twitch"
-        case .spotify:
-            return "Spotify"
-        case .appleMusic:
-            return "Apple Music"
-        case .soundcloud:
-            return "SoundCloud"
-        case .giphy:
-            return "GIPHY"
-        case .tenor:
-            return "Tenor"
-        case .flickr:
-            return "Flickr"
-        case .bandcamp:
-            return "Bandcamp"
-        }
-    }
-
     private func handleCardTap(embedType: ExternalMediaType?) {
         guard let url = destinationURL else {
             Self.logger.error("❌ External embed missing valid URL for card tap")

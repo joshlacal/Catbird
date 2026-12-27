@@ -239,6 +239,11 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     let translateLabel: UIFont
     /// The size of the globe in front of "Translate from".
     let translateIconSize: CGSize
+    /// The font of the play glyph over a playable link's thumbnail (`AppTextRole.title3`).
+    let playBadge: UIFont
+    /// The font that sizes the icon in front of "Play on", which has none of its own in the SwiftUI card.
+    let playIcon: UIFont
+    let playIconSize: CGSize
   let altBadgeRegular: UIFont
   let altBadgeLarge: UIFont
   let quoteName: UIFont
@@ -306,6 +311,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       caption: UIFont? = nil,
       languageLabel: UIFont? = nil,
       translateLabel: UIFont? = nil,
+      playBadge: UIFont? = nil,
+      playIcon: UIFont? = nil,
       altBadgeRegular: UIFont? = nil,
       altBadgeLarge: UIFont? = nil,
       bodyLineSpacing: CGFloat,
@@ -376,6 +383,11 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       self.translateLabel = resolvedTranslateLabel
       let globe = NativeRowSymbolCache.image(systemName: "globe", font: resolvedTranslateLabel, scale: .small)
       self.translateIconSize = globe?.size ?? .zero
+      let resolvedPlayIcon = playIcon ?? body
+      self.playBadge = playBadge ?? name.withSize(name.pointSize * (Typography.Size.title3 / Typography.Size.headline))
+      self.playIcon = resolvedPlayIcon
+      let play = NativeRowSymbolCache.image(systemName: "play.circle.fill", font: resolvedPlayIcon, scale: .small)
+      self.playIconSize = play?.size ?? .zero
     self.altBadgeRegular = resolvedAltRegular
     self.altBadgeLarge = resolvedAltLarge
     self.bodyLineSpacing = bodyLineSpacing
@@ -618,6 +630,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
         fontManager, size: Typography.Size.micro, weight: .medium, textStyle: .caption2, boldText: boldText)
       let translateLabel = AppUIFont.font(
         fontManager, size: Typography.Size.footnote, weight: .regular, textStyle: .footnote, boldText: boldText)
+      let playBadge = AppUIFont.font(
+        fontManager, size: Typography.Size.title3, weight: .semibold, textStyle: .title3, boldText: boldText)
       let altBadgeRegular = AppUIFont.font(
         fontManager, size: Typography.Size.micro, weight: .semibold, textStyle: .caption2, boldText: boldText)
       let altBadgeLarge = AppUIFont.font(
@@ -628,6 +642,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       body: body, name: name, metadata: metadata,
       subheadline: subheadline, caption: caption,
         languageLabel: languageLabel, translateLabel: translateLabel,
+        playBadge: playBadge, playIcon: Self.environmentFont(contentSize: contentSize),
       altBadgeRegular: altBadgeRegular, altBadgeLarge: altBadgeLarge,
       bodyLineSpacing: Self.bodyLineSpacing(fontManager: fontManager),
       subheadlineLineSpacing: max(0, Typography.Size.subheadline * (lineMult - 1.0)) * lineMult,

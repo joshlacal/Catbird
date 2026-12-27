@@ -1024,6 +1024,7 @@ import os
         )
         let viewportSize = self.embedViewportSize
         let translationRequest = self.nativeRows.translationRequest(forPostID: postId)
+        let externalMediaRequest = self.nativeRows.externalMediaRequest(forPostID: postId)
         cell.contentConfiguration = UIHostingConfiguration {
           FeedPostRow(
             viewModel: viewModel,
@@ -1059,6 +1060,7 @@ import os
           .environment(\.containerViewportSize, viewportSize)
           .environment(\.scenePhase, self.currentScenePhase)
           .environment(\.requestedPostTranslation, translationRequest)
+          .environment(\.requestedExternalMedia, externalMediaRequest)
         }
         .margins(.all, 0)
         cell.markConfigured()

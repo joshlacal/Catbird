@@ -22,6 +22,8 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
     let authorityText: NSAttributedString
     let titleText: NSAttributedString?
     let descriptionText: NSAttributedString?
+    /// "Play on YouTube", when the card has a player to open.
+    var playText: NSAttributedString?
   }
 
   struct QuoteInput: @unchecked Sendable {
@@ -240,6 +242,8 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     /// Local to `frame`.
     let titleFrame: CGRect?
     let descriptionFrame: CGRect?
+    /// The "Play on" line, its icon included.
+    let playLineFrame: CGRect?
   }
 
   struct QuoteLayout: Equatable, Sendable {
@@ -740,7 +744,7 @@ enum FeedRowLayoutEngine {
 
     case .external(let external):
       return .external(layoutExternal(
-        external, origin: origin, width: width, displayScale: displayScale))
+          external, origin: origin, width: width, typography: typography, displayScale: displayScale))
 
     case .quote(let quote):
       return .quote(layoutQuote(
@@ -765,7 +769,7 @@ enum FeedRowLayoutEngine {
 
     case .recordWithExternal(let external, let quote):
       let externalLayout = layoutExternal(
-        external, origin: origin, width: width, displayScale: displayScale)
+          external, origin: origin, width: width, typography: typography, displayScale: displayScale)
       let quoteOrigin = CGPoint(x: origin.x, y: externalLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
       let quoteLayout = layoutQuote(
         quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
@@ -840,6 +844,7 @@ enum FeedRowLayoutEngine {
     _ input: FeedRowEmbedLayoutInput.ExternalInput,
     origin: CGPoint,
     width: CGFloat,
+      typography: FeedRowTypography,
     displayScale: CGFloat
   ) -> FeedRowEmbedLayout.ExternalLayout {
     let m = FeedRowMetrics.self
@@ -897,6 +902,16 @@ enum FeedRowLayoutEngine {
       descriptionFrame = CGRect(x: detailsTextX, y: cursorY, width: detailsTextW, height: descH)
       cursorY += descH
     }
+      var playLineFrame: CGRect?
+      if let playText = input.playText {
+        if titleFrame != nil || descriptionFrame != nil { cursorY += m.externalCardInnerSpacing }
+        cursorY += m.externalPlayLineTop
+        let icon = typography.playIconSize
+        let labelW = max(0, detailsTextW - icon.width - m.externalPlayIconSpacing)
+        let lineH = pixelCeil(max(icon.height, textHeight(playText, width: labelW)), scale: displayScale)
+        playLineFrame = CGRect(x: detailsTextX, y: cursorY, width: detailsTextW, height: lineH)
+        cursorY += lineH
+      }
 
     cursorY += detailsPad + pad
     let frame = CGRect(x: origin.x, y: origin.y, width: width, height: cursorY)
@@ -906,7 +921,8 @@ enum FeedRowLayoutEngine {
       noThumbIconFrame: noThumbIconFrame,
       noThumbAuthorityFrame: noThumbAuthorityFrame,
       titleFrame: titleFrame,
-      descriptionFrame: descriptionFrame)
+        descriptionFrame: descriptionFrame,
+        playLineFrame: playLineFrame)
   }
 
   /// Mirrors `RecordEmbedView.quotedPostView` (feed compact card inside `.padding(8)` with `Radius.lg`).
@@ -1010,7 +1026,8 @@ enum FeedRowLayoutEngine {
     } else if let extInput = input.external {
       cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
       let nested = layoutExternal(
-        extInput, origin: CGPoint(x: pad, y: cursorY), width: innerWidth, displayScale: displayScale)
+          extInput, origin: CGPoint(x: pad, y: cursorY), width: innerWidth, typography: typography,
+          displayScale: displayScale)
       imagesLayout = nil
       externalLayout = nested
       videoFrame = nil

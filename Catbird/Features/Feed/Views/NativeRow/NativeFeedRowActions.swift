@@ -89,6 +89,9 @@ struct NativeFeedRowActions {
   let layoutWidthChangedForRow: ((String, CGFloat) -> Void)?
     /// A tap on "Translate from" under a post: the row's ID, and whether the post is the row's parent.
     let translateForRow: ((String, Bool) -> Void)?
+    /// A tap on a link card that plays, or asks to, under a post: the row's ID, and whether the post is
+    /// the row's parent.
+    let playExternalForRow: ((String, Bool) -> Void)?
   /// Where long-pressed links in the text and link cards get their live preview; `nil` shows
   /// no link menu.
   let linkPreviewBrowser: LinkPreviewBrowsing?
@@ -113,6 +116,7 @@ struct NativeFeedRowActions {
       optionsMenuForRow: ((AppBskyFeedDefs.PostView, String, Bool) -> [UIMenuElement])? = nil,
       layoutWidthChangedForRow: ((String, CGFloat) -> Void)? = nil,
       translateForRow: ((String, Bool) -> Void)? = nil,
+      playExternalForRow: ((String, Bool) -> Void)? = nil,
       linkPreviewBrowser: LinkPreviewBrowsing? = nil
     ) {
       self.openPost = openPost
@@ -132,6 +136,7 @@ struct NativeFeedRowActions {
     self.optionsMenuForRow = optionsMenuForRow
     self.layoutWidthChangedForRow = layoutWidthChangedForRow
       self.translateForRow = translateForRow
+      self.playExternalForRow = playExternalForRow
     self.linkPreviewBrowser = linkPreviewBrowser
   }
 
@@ -180,6 +185,9 @@ struct NativeFeedRowCardColors: Equatable, @unchecked Sendable {
     let usesOpaqueMediaControls: Bool
   let videoCanvasBackground: UIColor
   let accentChrome: UIColor
+    /// Fill and edge of a control that follows the app's appearance when it can't be glass.
+    let elevatedSurface: UIColor
+    let prominentBorder: UIColor
 
   static let fallback = NativeFeedRowCardColors(
     text: .label,
@@ -194,7 +202,9 @@ struct NativeFeedRowCardColors: Equatable, @unchecked Sendable {
       mediaControlBorder: .separator,
       usesOpaqueMediaControls: false,
     videoCanvasBackground: .secondarySystemBackground,
-    accentChrome: .tintColor
+    accentChrome: .tintColor,
+      elevatedSurface: .secondarySystemBackground,
+      prominentBorder: .separator
   )
 }
 
@@ -306,6 +316,11 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let authorityAttributedText: NSAttributedString
     let titleAttributedText: NSAttributedString?
     let descriptionAttributedText: NSAttributedString?
+    /// "Play on YouTube", when the link has a player the reader allows. The card then shows a play badge.
+    var playAttributedText: NSAttributedString?
+    /// Whether a tap is for the SwiftUI card, which opens the player or asks to load it, rather than
+    /// opening the link.
+    var opensInHostedRow = false
   }
 
   struct QuoteContent: @unchecked Sendable {

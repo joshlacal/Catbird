@@ -109,6 +109,7 @@
       setFrame(card, to: layout.frame, origin: context.origin)
       card.configure(extContent, layout: layout, typography: context.typography, colors: content.cardColors)
       card.onOpenLink = externalLinkHandler
+      card.onPlay = externalPlayHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
     }

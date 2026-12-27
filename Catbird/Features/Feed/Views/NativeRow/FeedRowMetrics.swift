@@ -86,6 +86,11 @@ enum FeedRowMetrics {
 
   static let externalCardPadding: CGFloat = Space.xs        // 4pt (12 - 4 = 8pt thumb; nested 8 - 4 = 4pt thumb)
   static let externalCardInnerSpacing: CGFloat = Space.xs   // 4pt
+    /// The "Play on" line's own padding above, and the gap after its icon.
+    static let externalPlayLineTop: CGFloat = Space.hairline
+    static let externalPlayIconSpacing: CGFloat = Space.xs
+    /// The glass circle over a playable link's thumbnail, the same at every text size.
+    static let externalPlayBadgeSide: CGFloat = ControlHeight.lg
   static let externalThumbAspectRatio: CGFloat = 1.91
   static let externalNoThumbIconSize: CGFloat = 20
   static let externalNoThumbSpacing: CGFloat = Space.sm     // 8pt

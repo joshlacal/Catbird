@@ -15,6 +15,28 @@ extension EnvironmentValues {
     @Entry var invalidateFeedRowHeight: (() -> Void)? = nil
   /// A translation the reader already asked for in the native feed row. `Post` starts it.
   @Entry var requestedPostTranslation: PostTranslationRequest?
+  /// A player the reader already tapped in the native feed row. `ExternalEmbedView` opens it.
+  @Entry var requestedExternalMedia: ExternalMediaRequest?
+}
+
+/// One tap on a playable link card in a native feed row, for the SwiftUI row that replaces it. A row can
+/// hold several cards, so the request names the link and the post's author, and it is used up once.
+@MainActor
+final class ExternalMediaRequest {
+  private let url: URL
+  private let authorDID: String
+  private var isPending = true
+
+  init(url: URL, authorDID: String) {
+    self.url = url
+    self.authorDID = authorDID
+  }
+
+  func consume(url: URL, authorDID: String?) -> Bool {
+    guard isPending, self.url == url, self.authorDID == authorDID else { return false }
+    isPending = false
+    return true
+  }
 }
 
 /// One tap on "Translate from" in a native feed row, for the SwiftUI row that replaces it. The row can
