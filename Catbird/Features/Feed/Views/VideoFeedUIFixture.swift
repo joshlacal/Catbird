@@ -18,7 +18,7 @@ struct VideoFeedUIFixture: View {
       Tab("Home", systemImage: "house") {
         NavigationStack(path: $path) {
           ZStack {
-            Color.black.ignoresSafeArea()
+            CatbirdScrim.backdrop.ignoresSafeArea()
             VideoFeedPager(items: pages, selection: $selection) { item, size in
               VideoFeedFixturePage(
                 item: item, pageSize: size, isActive: selection == item.id,
@@ -26,9 +26,10 @@ struct VideoFeedUIFixture: View {
               )
             }
           }
-          .safeAreaInset(edge: .top, spacing: 0) {
+          .overlay(alignment: .top) {
             VideoFeedNavigationControls(isMuted: isMuted, onBack: {}, onMute: { isMuted.toggle() })
           }
+          .catbirdForcedDarkTheme()
           .modifier(VideoFeedNavigationModifier())
           .navigationDestination(for: VideoFeedFixtureDestination.self) { destination in
             switch destination {
@@ -79,24 +80,32 @@ private struct VideoFeedFixturePage: View {
   let isActive: Bool
   let onComments: () -> Void
   let onProfile: () -> Void
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   @State private var coordinator = VideoFeedActionCoordinator()
   @State private var isLiked = false
   @State private var isReposted = false
+  @State private var isCaptionExpanded = false
   @State private var currentTime = 15.0
   @State private var playbackState: VideoFeedPlayerPool.PlaybackState =
     ProcessInfo.processInfo.arguments.contains("--video-fixture-fail-playback") ? .failed : .paused
 
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
+
   var body: some View {
     ZStack(alignment: .bottom) {
-      Color.black
+      CatbirdScrim.backdrop
       Rectangle()
         .fill(item.color.gradient)
         .aspectRatio(item.aspectRatio, contentMode: .fit)
         .overlay(alignment: .top) {
           Text(verbatim: "\(item.title) fixture \(item.id + 1)")
-            .font(.caption.bold())
-            .foregroundStyle(.white)
-            .padding(8)
+            .appFont(AppTextRole.caption.weight(.bold))
+            .foregroundStyle(CatbirdScrim.inkPrimary)
+            .padding(Space.sm)
             .accessibilityIdentifier("videoFixturePage\(item.id)")
         }
         .frame(maxHeight: .infinity)
@@ -108,7 +117,7 @@ private struct VideoFeedFixturePage: View {
       .buttonStyle(.plain)
       .disabled(playbackState == .failed || playbackState == .loading)
       .accessibilityLabel(playbackState == .playing ? "Pause video" : "Play video")
-      LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
+      CatbirdScrim.bottomGradient
         .allowsHitTesting(false)
       VideoFeedPageOverlays(
         status: {
@@ -120,7 +129,12 @@ private struct VideoFeedFixturePage: View {
       )
     }
     .clipped()
-    .onChange(of: isActive) { _, active in if !active { coordinator.cancel() } }
+    .onChange(of: isActive) { _, active in
+      if !active {
+        coordinator.cancel()
+        isCaptionExpanded = false
+      }
+    }
     .onDisappear { coordinator.cancel() }
     .alert("Action unsuccessful", isPresented: Binding(
       get: { coordinator.errorMessage != nil },
@@ -138,30 +152,73 @@ private struct VideoFeedFixturePage: View {
       hasCaption: true,
       author: { compact in
         Button(action: onProfile) {
-          HStack(spacing: 8) {
-            Circle().fill(.white.opacity(0.6)).frame(width: 38, height: 38)
-            VStack(alignment: .leading) {
-              Text(verbatim: "An author with a long display name").font(.subheadline.bold()).lineLimit(1)
-              if !compact { Text(verbatim: "@local.fixture").font(.caption2).lineLimit(1) }
+          HStack(spacing: Space.sm) {
+            Circle()
+              .fill(CatbirdScrim.inkMuted)
+              .frame(width: AvatarSize.md, height: AvatarSize.md)
+            VStack(alignment: .leading, spacing: Space.hairline) {
+              Text(verbatim: "An author with a long display name")
+                .appFont(AppTextRole.subheadline.weight(.semibold))
+                .lineLimit(1)
+              if !compact {
+                Text(verbatim: "@local.fixture")
+                  .appFont(AppTextRole.caption2)
+                  .foregroundStyle(CatbirdScrim.inkSecondary)
+                  .lineLimit(1)
+              }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
           }
-          .frame(minHeight: 44)
+          .frame(minHeight: ControlHeight.minHitTarget)
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("videoFixtureAuthor")
       },
       caption: { lines in
-        Button(action: onComments) {
-          Text(verbatim: "A long caption checks wrapping, larger text, and narrow or resized video pages.")
-            .font(.subheadline)
-            .lineLimit(lines)
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
+        if isCaptionExpanded {
+          VStack(alignment: .leading, spacing: Space.xs) {
+            Button {
+              Motion.withAnimation(Motion.enter, reduceMotion: effectiveReduceMotion) {
+                isCaptionExpanded = false
+              }
+            } label: {
+              Text(verbatim: "A long caption checks wrapping, larger text, and narrow or resized video pages.")
+                .appFont(AppTextRole.subheadline)
+                .foregroundStyle(CatbirdScrim.inkPrimary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button(action: onComments) {
+              Text(verbatim: "View thread")
+                .appFont(AppTextRole.footnote.weight(.semibold))
+                .foregroundStyle(theme.accentText)
+                .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("videoViewThread")
+          }
+          .padding(Space.md)
+          .background(CatbirdScrim.captionBackdrop, in: Radius.md.shape)
+          .overlay(Radius.md.shape.strokeBorder(theme.border(.subtle), lineWidth: 1))
+        } else {
+          Button {
+            Motion.withAnimation(Motion.enter, reduceMotion: effectiveReduceMotion) {
+              isCaptionExpanded = true
+            }
+          } label: {
+            Text(verbatim: "A long caption checks wrapping, larger text, and narrow or resized video pages.")
+              .appFont(AppTextRole.subheadline)
+              .lineLimit(lines)
+              .multilineTextAlignment(.leading)
+              .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
       },
       actions: { horizontal in
         VideoFeedReactionControls(

@@ -33,14 +33,24 @@ public final class VideoFeedZoomSource: Hashable {
 extension View {
   @MainActor
   @ViewBuilder
-  func videoFeedZoomSource(postURI: String?, namespace: Namespace.ID, cornerRadius: CGFloat) -> some View {
+  func videoFeedZoomSource(postURI: String?, namespace: Namespace.ID, radius: Radius) -> some View {
     #if os(iOS)
     matchedTransitionSource(id: VideoFeedZoomSource.sourceID(for: postURI), in: namespace) { source in
-      source.clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+      source.clipShape(radius.shape)
     }
     #else
     self
     #endif
+  }
+
+  @MainActor
+  @ViewBuilder
+  func videoFeedZoomSource(postURI: String?, namespace: Namespace.ID, cornerRadius: CGFloat) -> some View {
+    videoFeedZoomSource(
+      postURI: postURI,
+      namespace: namespace,
+      radius: Radius.nearest(to: cornerRadius)
+    )
   }
 
   nonisolated func videoFeedZoomDestination(_ source: VideoFeedZoomSource) -> some View {
