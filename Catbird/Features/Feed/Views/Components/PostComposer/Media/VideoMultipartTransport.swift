@@ -236,7 +236,7 @@ struct URLSessionVideoHTTPClient: VideoMultipartHTTPClient {
   private let configuration: @Sendable () -> URLSessionConfiguration
   /// Limit on the whole transfer. Nil keeps it equal to the request's idle timeout, which
   /// suits small calls and bounded parts.
-  private let totalTimeout: TimeInterval?
+  let totalTimeout: TimeInterval?
 
   init(
     totalTimeout: TimeInterval? = nil,

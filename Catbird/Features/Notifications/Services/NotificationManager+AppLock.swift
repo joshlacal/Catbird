@@ -1,5 +1,6 @@
 import CatbirdShared
 import Foundation
+import UserNotifications
 import WidgetKit
 
 extension NotificationManager {
@@ -46,5 +47,24 @@ extension NotificationManager {
     if reloadTimelines {
       WidgetCenter.shared.reloadTimelines(ofKind: "CatbirdNotificationWidget")
     }
+  }
+
+  /// Whether message text and sender names must stay off screen: App Lock is on and the
+  /// app is locked, or has been away long enough to lock.
+  @MainActor
+  static func hidesMessageContent(appLock: AppLockCoordinator) -> Bool {
+    appLock.isEnabled && !appLock.isUnlockedNow()
+  }
+
+  /// Fails closed to the push as it arrived when message content must stay hidden.
+  /// Returns whether it answered `completionHandler`.
+  @MainActor
+  func presentGenericBannerIfLocked(
+    appLock: AppLockCoordinator,
+    _ completionHandler: (UNNotificationPresentationOptions) -> Void
+  ) -> Bool {
+    guard Self.hidesMessageContent(appLock: appLock) else { return false }
+    completionHandler([.banner, .sound])
+    return true
   }
 }

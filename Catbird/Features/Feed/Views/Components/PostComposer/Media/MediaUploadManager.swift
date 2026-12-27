@@ -24,7 +24,7 @@ final class MediaUploadManager {
   // MARK: - Properties
 
   private let client: ATProtoClient
-  private let videoHTTPClient: any VideoMultipartHTTPClient
+  let videoHTTPClient: any VideoMultipartHTTPClient
   /// The single-request upload sends the whole file, which takes hours on a slow link.
   /// Its idle timeout, set on the request, still stops a stalled transfer.
   nonisolated static let legacyUploadTotalTimeout: TimeInterval = 6 * 60 * 60

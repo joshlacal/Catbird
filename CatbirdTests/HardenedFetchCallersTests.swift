@@ -444,6 +444,13 @@ struct LegacyVideoUploadTimeoutTests {
     await #expect(throws: URLError.self) {
       _ = try await client(totalTimeout: nil).perform(request, fileURL: nil, onProgress: nil)
     }
-    #expect(MediaUploadManager.legacyUploadTotalTimeout >= 3600)
+  }
+
+  @Test("The single-request upload allows hours in total")
+  @MainActor
+  func legacyUploadAllowsHours() async throws {
+    let manager = MediaUploadManager(client: await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL))
+    let client = try #require(manager.videoHTTPClient as? URLSessionVideoHTTPClient)
+    #expect(try #require(client.totalTimeout) >= 3600)
   }
 }

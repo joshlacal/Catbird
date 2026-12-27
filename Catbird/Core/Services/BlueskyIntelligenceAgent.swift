@@ -204,9 +204,15 @@ actor BlueskyIntelligenceAgent {
     private var cachedToolTokens: [ToolTokenCacheKey: Int] = [:]
     private var turnGeneration = CopilotTurnGeneration()
     private let turnHooks: CopilotTurnHooks?
+    private let historyStore: CopilotHistoryStore
     private var activeTurnTask: Task<Void, Never>?
 
-    init(client: ATProtoClient? = nil, turnHooks: CopilotTurnHooks? = nil) {
+    init(
+      client: ATProtoClient? = nil,
+      turnHooks: CopilotTurnHooks? = nil,
+      historyStore: CopilotHistoryStore = .shared
+    ) {
+      self.historyStore = historyStore
         self.client = client
         self.turnHooks = turnHooks
     }
@@ -323,6 +329,10 @@ actor BlueskyIntelligenceAgent {
                         throw BlueskyAgentError.missingClient
                     }
 
+                    let taintLatch = await conversationTaintLatch(
+                      conversationID: conversationID, accountDID: accountDID,
+                      alreadyPrivate: context.isPrivateContext || history.carriesPrivateData)
+
                     if effectiveRoute == .privateCloudCompute {
                         guard #available(iOS 27.0, macOS 27.0, *) else {
                             throw CopilotCloudUnavailableError(reason: CopilotCloudAvailability.operatingSystemRequirement)
@@ -341,7 +351,8 @@ actor BlueskyIntelligenceAgent {
                                 filtersSnapshot: filtersSnapshot,
                                 continuation: continuation,
                                 deltaTracker: cloudDeltaTracker,
-                                generation: generation
+                                generation: generation,
+                                taintLatch: taintLatch
                             )
                         } catch {
                             if Task.isCancelled || error is CancellationError || turnGeneration.value != generation {
@@ -367,7 +378,8 @@ actor BlueskyIntelligenceAgent {
                                 imageAuthorization: imageAuthorization,
                                 filtersSnapshot: filtersSnapshot,
                                 continuation: continuation,
-                                generation: generation
+                                generation: generation,
+                                taintLatch: taintLatch
                             )
                         }
                     } else {
@@ -401,7 +413,8 @@ actor BlueskyIntelligenceAgent {
                             imageAuthorization: imageAuthorization,
                             filtersSnapshot: filtersSnapshot,
                             continuation: continuation,
-                            generation: generation
+                            generation: generation,
+                            taintLatch: taintLatch
                         )
                     }
 
@@ -420,6 +433,25 @@ actor BlueskyIntelligenceAgent {
                 producerTask.cancel()
             }
         }
+    }
+
+    /// The private-read latch for one turn. A conversation that has ever read private data
+    /// starts tainted; if that cannot be read back, assume it has.
+    private func conversationTaintLatch(
+      conversationID: UUID, accountDID: String, alreadyPrivate: Bool
+    ) async -> AskCatbirdPrivateDataTaintLatch {
+      let store = historyStore
+      let logger = self.logger
+      let save: @Sendable () async -> Void = {
+        do {
+          try await store.markPrivateRead(conversationID: conversationID, accountDID: accountDID)
+        } catch {
+          logger.error("Could not save the private-read mark: \(error.localizedDescription, privacy: .public)")
+        }
+      }
+      let saved = (try? await store.hasReadPrivateData(conversationID: conversationID, accountDID: accountDID)) ?? true
+      if alreadyPrivate && !saved { await save() }
+      return AskCatbirdPrivateDataTaintLatch(initiallyTainted: saved || alreadyPrivate, onTaint: save)
     }
 
     /// The cloud quota error, when the limit is already reached.
@@ -452,7 +484,8 @@ actor BlueskyIntelligenceAgent {
         imageAuthorization: CopilotImageAuthorization,
         filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
-        generation: UInt64
+        generation: UInt64,
+        taintLatch: AskCatbirdPrivateDataTaintLatch
     ) async throws {
         try turnGeneration.check(generation)
         let narrowed = await failedTracker.buildNarrowedCarryover()
@@ -482,6 +515,7 @@ actor BlueskyIntelligenceAgent {
                 continuation: continuation,
                 deltaTracker: TurnDeltaTracker(),
                 generation: generation,
+                taintLatch: taintLatch,
                 narrowed: narrowed,
                 narrowedActivityID: activityID
             )
@@ -511,6 +545,7 @@ actor BlueskyIntelligenceAgent {
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         deltaTracker: TurnDeltaTracker,
         generation: UInt64,
+        taintLatch: AskCatbirdPrivateDataTaintLatch,
         narrowed: AskCatbirdEvidenceNarrowing.Result? = nil,
         narrowedActivityID: UUID? = nil
     ) async throws {
@@ -533,6 +568,7 @@ actor BlueskyIntelligenceAgent {
                 continuation: continuation,
                 deltaTracker: deltaTracker,
                 generation: generation,
+                taintLatch: taintLatch,
                 narrowed: narrowed,
                 narrowedActivityID: narrowedActivityID
             )
@@ -566,6 +602,7 @@ actor BlueskyIntelligenceAgent {
                 continuation: continuation,
                 deltaTracker: deltaTracker,
                 generation: generation,
+                taintLatch: taintLatch,
                 narrowed: narrowed,
                 narrowedActivityID: narrowedActivityID
             )
@@ -595,6 +632,7 @@ actor BlueskyIntelligenceAgent {
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         deltaTracker: TurnDeltaTracker,
         generation: UInt64,
+        taintLatch: AskCatbirdPrivateDataTaintLatch,
         narrowed: AskCatbirdEvidenceNarrowing.Result? = nil,
         narrowedActivityID: UUID? = nil
     ) async throws {
@@ -620,14 +658,13 @@ actor BlueskyIntelligenceAgent {
             contextSize: contextSize
         )
         // The narrowed retry may not call tools that return raw, unnarrowed post lists.
-      let initiallyTainted =
-        context.isPrivateContext || history.carriesPrivateData || (narrowed?.wasTaintedByPrivateData ?? false)
+      if narrowed?.wasTaintedByPrivateData == true { await taintLatch.markTainted() }
+      let initiallyTainted = await taintLatch.isTainted
       let basePlan =
         narrowed == nil
             ? fullPlan
             : fullPlan.restrictingTools(to: AskCatbirdEvidenceNarrowing.retryToolKinds)
       let plan = initiallyTainted ? basePlan.excludingWebEgress() : basePlan
-      let taintLatch = AskCatbirdPrivateDataTaintLatch(initiallyTainted: initiallyTainted)
         let budget = AskCatbirdToolPolicy.Budget(route: .privateCloudCompute, contextSize: contextSize)
         let linkRegistry = AskCatbirdLinkRegistry(seedText: [prompt, Self.formatContextualPrompt(context: context, history: history, prompt: prompt)])
         let readBudget = CopilotReadBudget(maximumReads: budget.reads)
@@ -889,6 +926,7 @@ actor BlueskyIntelligenceAgent {
         filtersSnapshot: (@Sendable () async -> AskCatbirdAccountFiltersSnapshot?)?,
         continuation: AsyncThrowingStream<CopilotTurnEvent, Error>.Continuation,
         generation: UInt64,
+        taintLatch: AskCatbirdPrivateDataTaintLatch,
         fallbackActivityID: UUID? = nil,
         fallbackCarryover: PCCFallbackCarryover? = nil
     ) async throws {
@@ -896,9 +934,8 @@ actor BlueskyIntelligenceAgent {
         let localContextSize = model?.contextSize
         let proposalSink = TurnProposalSink()
         let sourceCollector = TurnSourceCollector()
-      let initiallyTainted =
-        context.isPrivateContext || history.carriesPrivateData
-        || (fallbackCarryover?.wasTaintedByPrivateData ?? false)
+      if fallbackCarryover?.wasTaintedByPrivateData == true { await taintLatch.markTainted() }
+      let initiallyTainted = await taintLatch.isTainted
       let basePlan = CopilotTurnPlan.make(
             prompt: prompt,
             context: context,
@@ -906,7 +943,6 @@ actor BlueskyIntelligenceAgent {
             contextSize: localContextSize
         )
       let plan = initiallyTainted ? basePlan.excludingWebEgress() : basePlan
-      let taintLatch = AskCatbirdPrivateDataTaintLatch(initiallyTainted: initiallyTainted)
         let effectivePrompt: String
         if let fallbackCarryover {
             effectivePrompt = Self.makeSafetyFallbackPrompt(

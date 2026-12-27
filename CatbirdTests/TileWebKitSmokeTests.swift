@@ -238,6 +238,7 @@ struct TileWebKitSmokeTests {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+    configuration.applyTileIsolation()
 
     let ruleList = try await TileContentRuleListStore.shared.compiledRuleList()
     configuration.userContentController.add(ruleList)
@@ -314,7 +315,7 @@ struct TileWebKitSmokeTests {
 
   // MARK: - Step 0 Go/No-Go WebKit Custom-Scheme Smoke Gate
 
-  @Test("Custom scheme supports ES modules, dynamic import, query-stripped fetch, and WASM while blocking Worker")
+  @Test("Custom scheme supports ES modules, dynamic import and query-stripped fetch; Worker and WASM are off")
   func testCustomSchemeSupportsESModulesFetchWorkerAndWasm() async throws {
     let html = """
       <!doctype html>
@@ -480,7 +481,12 @@ struct TileWebKitSmokeTests {
       !workerError.isEmpty && !workerError.contains("worker timeout"),
       "new Worker('/worker.js') should fail via CSP rather than timing out: \(report)"
     )
-    #expect(wasmPassed, "WebAssembly.instantiate failed: \(report)")
+    // Lockdown Mode, which keeps tiles off the network, removes WebAssembly with WebRTC.
+    #expect(!wasmPassed, "WebAssembly should be unavailable in a tile: \(report)")
+    #expect(
+      ((report["wasmError"] as? String) ?? "").contains("WebAssembly"),
+      "WebAssembly.instantiate should fail because WebAssembly is gone: \(report)"
+    )
     #expect(transport.requestedPaths.contains("/data.json"))
   }
 

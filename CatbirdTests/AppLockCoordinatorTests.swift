@@ -822,3 +822,23 @@ extension AppLockCoordinatorTests {
     #expect(!lock.isUnlockedNow())
   }
 }
+
+extension AppLockCoordinatorTests {
+  @Test("A foreground message banner stays generic while the app is locked")
+  func foregroundMessageStaysHiddenWhileLocked() async {
+    let clock = AppLockTestClock()
+    let auth = FakeAppLockAuthenticator(outcomes: [.success])
+    let (lock, _) = makeCoordinator(enabled: true, authenticator: auth, clock: clock)
+    #expect(NotificationManager.hidesMessageContent(appLock: lock))
+
+    #expect(await lock.unlock())
+    #expect(!NotificationManager.hidesMessageContent(appLock: lock))
+
+    lock.appDidBecomeInactive()
+    clock.advance(lock.timeout.interval + 1)
+    #expect(NotificationManager.hidesMessageContent(appLock: lock))
+
+    let (off, _) = makeCoordinator(enabled: false, authenticator: FakeAppLockAuthenticator())
+    #expect(!NotificationManager.hidesMessageContent(appLock: off))
+  }
+}

@@ -2718,6 +2718,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     // Skip already-decrypted MLS notifications (prevent infinite loop)
     if userInfo["_mls_decrypted"] as? Bool == true {
+      // This banner's content is already readable, so under App Lock it is not shown.
+      if Self.hidesMessageContent(appLock: AppStateManager.shared.appLock) {
+        completionHandler([.sound])
+        return
+      }
       notificationLogger.debug("📦 [FG] Already decrypted MLS notification - showing as-is")
       completionHandler([.banner, .sound])
       return
@@ -2758,6 +2763,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         sender.lowercased() == recipient.lowercased() {
         notificationLogger.info("🔇 [FG] Self-sent message - suppressing notification")
         completionHandler([])
+        return
+      }
+
+      // Locked: decrypt nothing and show the push as it arrived, which is generic.
+      if presentGenericBannerIfLocked(appLock: AppStateManager.shared.appLock, completionHandler) {
         return
       }
 
@@ -3210,6 +3220,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     if let avatarURL = senderAvatarURL {
       await attachProfilePhoto(to: content, from: avatarURL)
+    }
+
+    // The app may have locked while the message was being decrypted and named.
+    let mustHide = await MainActor.run {
+      Self.hidesMessageContent(appLock: AppStateManager.shared.appLock)
+    }
+    if mustHide {
+      completionHandler([.banner, .sound])
+      return
     }
 
     let request = UNNotificationRequest(
