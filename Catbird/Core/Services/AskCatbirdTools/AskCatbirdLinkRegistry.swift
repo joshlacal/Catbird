@@ -19,10 +19,15 @@ actor AskCatbirdLinkRegistry {
     }
   }
 
-  func ingest(_ text: String) {
+  func ingest(_ text: String, fromPrivateTool: Bool = false) {
+    guard !fromPrivateTool else { return }
     for url in Self.links(in: text) where links.count < Self.maximumLinks {
       links.insert(Self.key(for: url))
     }
+  }
+
+  func ingest(_ text: String, fromTool toolName: String) {
+    ingest(text, fromPrivateTool: CopilotTurnPlan.ToolKind.isPrivateReadToolName(toolName))
   }
 
   func contains(_ url: URL) -> Bool {

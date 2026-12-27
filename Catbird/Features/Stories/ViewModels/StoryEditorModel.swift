@@ -34,6 +34,8 @@ final class StoryEditorModel {
 
   /// How far a finger can miss a small layer, in points.
   static let touchSlop = 16.0
+  /// Maximum number of characters allowed in a story's alt-text description.
+  static let maxAltTextLength = 1000
 
   let renderer: StoryRenderer
   private(set) var history = StoryHistory()
@@ -49,6 +51,8 @@ final class StoryEditorModel {
   var inkColor = StoryColor.white
   /// Multiplies each pen's own width.
   var penScale = 1.0
+  /// Optional image description sealed into the story's picture key.
+  var altText = ""
 
   /// The text that's being written. Its layer shows on the canvas right away.
   var draftText = StoryText("") {
@@ -74,8 +78,14 @@ final class StoryEditorModel {
   var document: StoryDocument { preview ?? history.document }
   var selectedLayer: StoryLayer? { selection.flatMap { document[$0] } }
   var hasContent: Bool { !document.layers.isEmpty }
+  /// Normalized alt text capped at `maxAltTextLength`, or nil when blank.
+  var trimmedAltText: String? {
+    let trimmed = altText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    return String(trimmed.prefix(Self.maxAltTextLength))
+  }
   /// Closing the editor would lose something.
-  var hasUnsavedWork: Bool { history.canUndo || !draftText.isBlank }
+  var hasUnsavedWork: Bool { history.canUndo || !draftText.isBlank || trimmedAltText != nil }
 
   // MARK: - Modes
 

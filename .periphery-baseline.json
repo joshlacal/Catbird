@@ -529,9 +529,7 @@
       "var.instance:userHandle:assignOnlyProperty": 1
     },
     "Catbird/Core/State/AppLockCoordinator.swift": {
-      "function.method.instance:removeLockStateObserver(_:):unused": 1,
-      "function.method.instance:shouldConcealContent(for:):unused": 1,
-      "var.static:preferenceKey:unused": 1
+      "function.method.instance:removeLockStateObserver(_:):unused": 1
     },
     "Catbird/Core/State/AppLockPreferenceStore.swift": {
       "function.method.instance:delete(service:account:accessGroup:):unused": 2
@@ -1747,7 +1745,6 @@
       "function.method.instance:updateWithExistingFacets(_:):unused": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/ComposerAttachmentScrollPolicy.swift": {
-      "var.instance:hasAttachments:unused": 1,
       "var.instance:horizontalImageID:assignOnlyProperty": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Actions.swift": {
@@ -1843,8 +1840,6 @@
       "function.method.instance:enableUpdateDiagnostics():unused": 1,
       "function.method.instance:getEffectiveColorScheme():unused": 1,
       "function.method.instance:returnToOfferedReadingPositionForTesting():unused": 1,
-      "function.method.instance:scrollToAbsoluteTop():unused": 1,
-      "function.method.instance:scrollToTop():unused": 1,
       "function.method.instance:scrollToTopAnimatedForTesting():unused": 1,
       "var.instance:accountID:assignOnlyProperty": 1,
       "var.instance:contentSignature:assignOnlyProperty": 1,
@@ -2967,8 +2962,7 @@
       "function.method.instance:isActive(_:):unused": 1
     },
     "Catbird/Features/Tiles/Services/TileProtocolBridge.swift": {
-      "function.method.instance:resolveLinkRequest(requestID:opened:):unused": 1,
-      "var.instance:supportsData:assignOnlyProperty": 1
+      "function.method.instance:resolveLinkRequest(requestID:opened:):unused": 1
     },
     "Catbird/Features/Tiles/Services/TileRecordResolver.swift": {
       "function.method.instance:clearCache():unused": 1,
@@ -3136,5 +3130,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 2156
+  "totalUnused": 2150
 }
