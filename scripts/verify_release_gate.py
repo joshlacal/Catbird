@@ -52,9 +52,12 @@ SEMVER_TAG_RE = re.compile(
 LINK_NEXT_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
 
 WORKFLOW_LINT_PATHS = (
-    ".github/workflows/",
+    ".github/actions/**",
+    ".github/workflows/**",
     ".github/actionlint.yaml",
-    "scripts/check_workflow_guardrails.py",
+    "scripts/**",
+    "ci_scripts/**",
+    "Catbird.xcodeproj/project.pbxproj",
 )
 
 DEFAULT_REQUIRED_CHECKS = (
@@ -460,20 +463,62 @@ def verify_build_number_monotonic(
   )
 
 
+def _glob_to_regex(pattern: str) -> re.Pattern[str]:
+  normalized = pattern.strip().replace("\\", "/")
+  if normalized.endswith("/"):
+    normalized = f"{normalized}**"
+  parts: list[str] = ["^"]
+  idx = 0
+  length = len(normalized)
+  while idx < length:
+    if normalized.startswith("/**/", idx):
+      parts.append("/(?:.*/)?")
+      idx += 4
+    elif normalized.startswith("**/", idx):
+      parts.append("(?:.*/)?")
+      idx += 3
+    elif normalized.startswith("/**", idx) and idx + 3 == length:
+      parts.append("/.*")
+      idx += 3
+    elif normalized.startswith("**", idx):
+      parts.append(".*")
+      idx += 2
+    elif normalized[idx] == "*":
+      parts.append("[^/]*")
+      idx += 1
+    elif normalized[idx] == "?":
+      parts.append("[^/]")
+      idx += 1
+    else:
+      parts.append(re.escape(normalized[idx]))
+      idx += 1
+  parts.append("$")
+  return re.compile("".join(parts))
+
+
+def matches_workflow_lint_path(
+    path: str,
+    patterns: tuple[str, ...] = WORKFLOW_LINT_PATHS,
+) -> bool:
+  normalized = path.strip().replace("\\", "/")
+  while normalized.startswith("./"):
+    normalized = normalized[2:]
+  normalized = normalized.lstrip("/")
+  if not normalized:
+    return False
+  return any(_glob_to_regex(pattern).match(normalized) is not None for pattern in patterns)
+
+
 def commit_touches_workflow_lint_paths(repo_dir: Path, commit_sha: str) -> bool:
   proc = run_git(
       repo_dir,
-      ["diff-tree", "--no-commit-id", "--name-only", "-r", commit_sha],
+      ["diff-tree", "--no-commit-id", "--name-only", "-r", "--diff-merges=first-parent", commit_sha],
       check=False,
   )
   if proc.returncode != 0:
     return False
   for changed in proc.stdout.splitlines():
-    path = changed.strip()
-    if any(
-        path == target or (target.endswith("/") and path.startswith(target))
-        for target in WORKFLOW_LINT_PATHS
-    ):
+    if matches_workflow_lint_path(changed):
       return True
   return False
 

@@ -47,6 +47,12 @@
     }
   }
 
+  struct SidebarTabsSnapshot: Equatable {
+    let circlesEnabled: Bool
+    let pinnedEntries: [IPadSidebarFeedEntry]
+    let savedEntries: [IPadSidebarFeedEntry]
+  }
+
   // MARK: - CatbirdMainTabBarController
 
   /// Native UIKit tab bar & adaptable iPadOS sidebar shell replacing SwiftUI `MainTabView` on iOS.
@@ -109,6 +115,7 @@
     var feedRouteSlots: [String: SidebarRouteSlot] = [:]
     var feedSplitControllers: [String: CatbirdAdaptiveSplitController] = [:]
     var sidebarFeedEntriesByTabID: [String: IPadSidebarFeedEntry] = [:]
+    var lastSidebarTabsSnapshot: SidebarTabsSnapshot?
 
     private(set) lazy var destinationFactory = CatbirdDestinationViewControllerFactory(
       appState: self.appState,
@@ -125,6 +132,7 @@
     var traitRegistration: (any UITraitChangeRegistration)?
 
     var notificationUnreadObserver: UIKitStateObserver<NotificationManager>?
+    var messageUnreadObserver: UIKitStateObserver<AppState>?
     var appStateObserver: UIKitStateObserver<AppState>?
     var sidebarFeedObserver: UIKitStateObserver<IPadSidebarFeedStore>?
     var navigationObserver: UIKitStateObserver<AppNavigationManager>?
@@ -291,6 +299,7 @@
       self.restoreFeedAfterAccountSwitch(for: newAppState)
 
       self.replaceTabRootViewControllersForCurrentAccount()
+      self.lastSidebarTabsSnapshot = nil
       self.rebuildLibraryAndSidebarTabs()
       self.syncBadgesSynchronously()
       self.startObservingState()
