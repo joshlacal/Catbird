@@ -212,8 +212,8 @@ struct PostEditPropagationTests {
   }
 }
 
-private extension PostEditPropagationTests {
-  final class EditSubscriber: StateInvalidationSubscriber {
+extension PostEditPropagationTests {
+  fileprivate final class EditSubscriber: StateInvalidationSubscriber {
     var receivedPosts: [AppBskyFeedDefs.PostView] = []
 
     func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
@@ -228,7 +228,7 @@ private extension PostEditPropagationTests {
     }
   }
 
-  static func makePost(
+  fileprivate static func makePost(
     did: String = authorDID,
     rkey: String,
     text: String,
@@ -270,7 +270,7 @@ private extension PostEditPropagationTests {
     )
   }
 
-  static func makeReplyFeedEntry(
+  fileprivate static func makeReplyFeedEntry(
     post: AppBskyFeedDefs.PostView,
     root: AppBskyFeedDefs.PostView,
     parent: AppBskyFeedDefs.PostView,
@@ -290,7 +290,7 @@ private extension PostEditPropagationTests {
     )
   }
 
-  static func expectPostView(
+  fileprivate static func expectPostView(
     _ union: AppBskyFeedDefs.ReplyRefRootUnion?,
     matches expected: AppBskyFeedDefs.PostView
   ) {
@@ -302,7 +302,7 @@ private extension PostEditPropagationTests {
     }
   }
 
-  static func expectPostView(
+  fileprivate static func expectPostView(
     _ union: AppBskyFeedDefs.ReplyRefParentUnion?,
     matches expected: AppBskyFeedDefs.PostView
   ) {
@@ -314,7 +314,7 @@ private extension PostEditPropagationTests {
     }
   }
 
-  static func makeThreadItem(
+  fileprivate static func makeThreadItem(
     post: AppBskyFeedDefs.PostView,
     depth: Int
   ) -> AppBskyUnspeccedGetPostThreadV2.ThreadItem {
@@ -335,7 +335,7 @@ private extension PostEditPropagationTests {
     )
   }
 
-  static func makeOtherThreadItem(
+  fileprivate static func makeOtherThreadItem(
     post: AppBskyFeedDefs.PostView,
     depth: Int
   ) -> AppBskyUnspeccedGetPostThreadOtherV2.ThreadItem {

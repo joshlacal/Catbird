@@ -836,78 +836,78 @@ struct CachedFeedRecord: Sendable, Identifiable {
 }
 
 extension CachedFeedViewPost {
-    func applyingPostEdit(_ updated: AppBskyFeedDefs.PostView) -> CachedFeedViewPost? {
-        guard let oldBox = try? feedViewPostBox else { return nil }
-        let patchedEntry = PostEditPatcher.patch(oldBox.value, with: updated)
+  func applyingPostEdit(_ updated: AppBskyFeedDefs.PostView) -> CachedFeedViewPost? {
+    guard let oldBox = try? feedViewPostBox else { return nil }
+    let patchedEntry = PostEditPatcher.patch(oldBox.value, with: updated)
 
-        let patchedSliceItems: [FeedSliceItem]?
-        let sliceChanged: Bool
-        if usesSliceItems, let existingSlices = sliceItems {
-            let result = PostEditPatcher.patch(existingSlices, with: updated)
-            patchedSliceItems = result.items
-            sliceChanged = result.changed
-        } else {
-            patchedSliceItems = nil
-            sliceChanged = false
-        }
-
-        guard patchedEntry.changed || sliceChanged else { return nil }
-
-        let encodedPost: Data
-        if patchedEntry.changed {
-            guard let encoded = try? CachedFeedJSONCodecPool.encode(patchedEntry.value) else { return nil }
-            encodedPost = encoded
-        } else {
-            encodedPost = serializedPost
-        }
-
-        let encodedSliceItems: Data?
-        if sliceChanged, let patchedSliceItems {
-            guard let encoded = try? CachedFeedJSONCodecPool.encode(patchedSliceItems) else { return nil }
-            encodedSliceItems = encoded
-        } else {
-            encodedSliceItems = serializedSliceItems
-        }
-
-        let newID = patchedEntry.changed ? Self.computeId(for: patchedEntry.value, feedType: feedType) : id
-        let record = makeRecord(id: newID, serializedPost: encodedPost, serializedSliceItems: encodedSliceItems)
-        let box = patchedEntry.changed ? EquatableBox(patchedEntry.value) : oldBox
-        return CachedFeedViewPost(
-            record: record,
-            postBox: box,
-            sliceItems: sliceChanged ? patchedSliceItems : _cachedSliceItems
-        )
+    let patchedSliceItems: [FeedSliceItem]?
+    let sliceChanged: Bool
+    if usesSliceItems, let existingSlices = sliceItems {
+      let result = PostEditPatcher.patch(existingSlices, with: updated)
+      patchedSliceItems = result.items
+      sliceChanged = result.changed
+    } else {
+      patchedSliceItems = nil
+      sliceChanged = false
     }
 
-    func asRecord(normalizeStandardSliceItems: Bool = false) -> CachedFeedRecord {
-        let normalizedSliceItems = (normalizeStandardSliceItems && !usesSliceItems) ? nil : serializedSliceItems
-        return makeRecord(id: id, serializedPost: serializedPost, serializedSliceItems: normalizedSliceItems)
+    guard patchedEntry.changed || sliceChanged else { return nil }
+
+    let encodedPost: Data
+    if patchedEntry.changed {
+      guard let encoded = try? CachedFeedJSONCodecPool.encode(patchedEntry.value) else { return nil }
+      encodedPost = encoded
+    } else {
+      encodedPost = serializedPost
     }
 
-    private func makeRecord(
-        id: String,
-        serializedPost: Data,
-        serializedSliceItems: Data?
-    ) -> CachedFeedRecord {
-        CachedFeedRecord(
-            id: id,
-            feedType: feedType,
-            serializedPost: serializedPost,
-            serializedSliceItems: serializedSliceItems,
-            cursor: cursor,
-            cachedAt: cachedAt,
-            createdAt: createdAt,
-            feedOrder: feedOrder,
-            threadDisplayMode: threadDisplayMode,
-            threadPostCount: threadPostCount,
-            threadHiddenCount: threadHiddenCount,
-            isPartOfThread: isPartOfThread,
-            isIncompleteThread: isIncompleteThread,
-            isTemporary: isTemporary,
-            isRepost: isRepost,
-            repostIndexedAt: repostIndexedAt,
-            smartFilterCollapseRuleID: smartFilterCollapseRuleID,
-            isSmartFilterPending: isSmartFilterPending
-        )
+    let encodedSliceItems: Data?
+    if sliceChanged, let patchedSliceItems {
+      guard let encoded = try? CachedFeedJSONCodecPool.encode(patchedSliceItems) else { return nil }
+      encodedSliceItems = encoded
+    } else {
+      encodedSliceItems = serializedSliceItems
     }
+
+    let newID = patchedEntry.changed ? Self.computeId(for: patchedEntry.value, feedType: feedType) : id
+    let record = makeRecord(id: newID, serializedPost: encodedPost, serializedSliceItems: encodedSliceItems)
+    let box = patchedEntry.changed ? EquatableBox(patchedEntry.value) : oldBox
+    return CachedFeedViewPost(
+      record: record,
+      postBox: box,
+      sliceItems: sliceChanged ? patchedSliceItems : _cachedSliceItems
+    )
+  }
+
+  func asRecord(normalizeStandardSliceItems: Bool = false) -> CachedFeedRecord {
+    let normalizedSliceItems = (normalizeStandardSliceItems && !usesSliceItems) ? nil : serializedSliceItems
+    return makeRecord(id: id, serializedPost: serializedPost, serializedSliceItems: normalizedSliceItems)
+  }
+
+  private func makeRecord(
+    id: String,
+    serializedPost: Data,
+    serializedSliceItems: Data?
+  ) -> CachedFeedRecord {
+    CachedFeedRecord(
+      id: id,
+      feedType: feedType,
+      serializedPost: serializedPost,
+      serializedSliceItems: serializedSliceItems,
+      cursor: cursor,
+      cachedAt: cachedAt,
+      createdAt: createdAt,
+      feedOrder: feedOrder,
+      threadDisplayMode: threadDisplayMode,
+      threadPostCount: threadPostCount,
+      threadHiddenCount: threadHiddenCount,
+      isPartOfThread: isPartOfThread,
+      isIncompleteThread: isIncompleteThread,
+      isTemporary: isTemporary,
+      isRepost: isRepost,
+      repostIndexedAt: repostIndexedAt,
+      smartFilterCollapseRuleID: smartFilterCollapseRuleID,
+      isSmartFilterPending: isSmartFilterPending
+    )
+  }
 }

@@ -2484,90 +2484,91 @@ extension FeedStateManager {
 // MARK: - StateInvalidationSubscriber
 
 extension FeedStateManager {
-    /// Handle state invalidation events (restricted to prevent unwanted refreshes)
-    func handleStateInvalidation(_ event: StateInvalidationEvent) async {
-        switch event {
-        case .feedUpdated(let fetchType):
-            // Only refresh if this is the same feed type AND user hasn't acted recently
-            if fetchType.identifier == self.feedType.identifier && canPerformAutomaticAction() {
-                logger.debug("Received feed update for \(fetchType.identifier), refreshing")
-                await backgroundRefresh() // Use background refresh to avoid disrupting UI
-            } else {
-                logger.debug("Skipping feed update refresh - recent user action or different feed")
-            }
-            
-        case .feedListChanged:
-            // Feed list changes shouldn't automatically refresh individual feeds
-            // The user will refresh when they want to see changes
-            logger.debug("Feed list changed, but skipping automatic refresh")
-            
-        case .accountSwitched:
-            cancelReconnectRetry()
-            resetTrendingState()
-            // Account switches are critical - always clear and reload
-            logger.debug("Account switched, clearing and reloading feed")
-            posts.removeAll()
-            viewModelCache.removeAll()
-            rawFetchedCount = 0
-            hasReachedEnd = false
-            loadingState = .idle // Reset loading state
-            errorMessage = nil // Clear any errors
-            markUserAction() // Mark as user action since account switch is user-initiated
-            
-            // Use system flag to bypass user-initiated checks
-            await loadInitialDataWithSystemFlag()
-            
-        case .authenticationCompleted:
-            // When authentication completes, load initial data if we don't have any
-            if posts.isEmpty {
-                logger.debug("Authentication completed, loading initial feed data")
-                markUserAction() // Mark as user action since auth completion is user-initiated
-                await loadInitialData()
-            }
-            
-        case .postCreated(let post):
-            if feedType == .timeline {
-                await feedModel.handleStateInvalidation(.postCreated(post))
-                if posts != feedModel.posts {
-                    posts = feedModel.posts
-                    cleanupViewModels()
-                }
-            }
-        case .postEdited(let post):
-            await applyPostEdit(post)
-        case .replyCreated:
-            break
-        default:
-            // Other events don't require action for feed state
-            break
-        }
-    }
+  /// Handle state invalidation events (restricted to prevent unwanted refreshes)
+  func handleStateInvalidation(_ event: StateInvalidationEvent) async {
+    switch event {
+    case .feedUpdated(let fetchType):
+      // Only refresh if this is the same feed type AND user hasn't acted recently
+      if fetchType.identifier == self.feedType.identifier && canPerformAutomaticAction() {
+        logger.debug("Received feed update for \(fetchType.identifier), refreshing")
+        await backgroundRefresh()  // Use background refresh to avoid disrupting UI
+      } else {
+        logger.debug("Skipping feed update refresh - recent user action or different feed")
+      }
 
-    private func applyPostEdit(_ post: AppBskyFeedDefs.PostView) async {
-        await feedModel.handleStateInvalidation(.postEdited(post))
-        let modelPosts = feedModel.posts
-        if !Self.samePosts(posts, modelPosts) {
-            posts = modelPosts
-            cleanupViewModels()
+    case .feedListChanged:
+      // Feed list changes shouldn't automatically refresh individual feeds
+      // The user will refresh when they want to see changes
+      logger.debug("Feed list changed, but skipping automatic refresh")
+
+    case .accountSwitched:
+      cancelReconnectRetry()
+      resetTrendingState()
+      // Account switches are critical - always clear and reload
+      logger.debug("Account switched, clearing and reloading feed")
+      posts.removeAll()
+      viewModelCache.removeAll()
+      rawFetchedCount = 0
+      hasReachedEnd = false
+      loadingState = .idle  // Reset loading state
+      errorMessage = nil  // Clear any errors
+      markUserAction()  // Mark as user action since account switch is user-initiated
+
+      // Use system flag to bypass user-initiated checks
+      await loadInitialDataWithSystemFlag()
+
+    case .authenticationCompleted:
+      // When authentication completes, load initial data if we don't have any
+      if posts.isEmpty {
+        logger.debug("Authentication completed, loading initial feed data")
+        markUserAction()  // Mark as user action since auth completion is user-initiated
+        await loadInitialData()
+      }
+
+    case .postCreated(let post):
+      if feedType == .timeline {
+        await feedModel.handleStateInvalidation(.postCreated(post))
+        if posts != feedModel.posts {
+          posts = feedModel.posts
+          cleanupViewModels()
         }
-        for cached in posts {
-            if let existing = viewModelCache[cached.id],
-               !Self.viewModelMatchesUnchangedPost(existing, post: cached) {
-                existing.updatePost(cached)
-            }
-        }
+      }
+    case .postEdited(let post):
+      await applyPostEdit(post)
+    case .replyCreated:
+      break
+    default:
+      // Other events don't require action for feed state
+      break
     }
-    
-    /// Check if this feed state manager is interested in specific events
-    nonisolated func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
-        switch event {
-        case .feedUpdated, .feedListChanged, .accountSwitched, .authenticationCompleted,
-            .postCreated, .postEdited, .replyCreated:
-            return true
-        default:
-            return false
-        }
+  }
+
+  private func applyPostEdit(_ post: AppBskyFeedDefs.PostView) async {
+    await feedModel.handleStateInvalidation(.postEdited(post))
+    let modelPosts = feedModel.posts
+    if !Self.samePosts(posts, modelPosts) {
+      posts = modelPosts
+      cleanupViewModels()
     }
+    for cached in posts {
+      if let existing = viewModelCache[cached.id],
+        !Self.viewModelMatchesUnchangedPost(existing, post: cached)
+      {
+        existing.updatePost(cached)
+      }
+    }
+  }
+
+  /// Check if this feed state manager is interested in specific events
+  nonisolated func isInterestedIn(_ event: StateInvalidationEvent) -> Bool {
+    switch event {
+    case .feedUpdated, .feedListChanged, .accountSwitched, .authenticationCompleted,
+      .postCreated, .postEdited, .replyCreated:
+      return true
+    default:
+      return false
+    }
+  }
 }
 
 // MARK: - Head Peek Diffing
