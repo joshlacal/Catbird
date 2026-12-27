@@ -319,7 +319,7 @@ final class AppStateManager {
 
   /// Keeps `SceneRouteCoordinator` paused while App Lock withholds content and
   /// replays any deferred notification taps once unlock succeeds and an account is active.
-  private func syncAppLockRoutingState() {
+  func syncAppLockRoutingState() {
     let withholding = appLock.shouldWithholdContent(for: lifecycle)
     SceneRouteCoordinator.shared.setDeliveryPaused(withholding)
     if case .unauthenticated = lifecycle {
@@ -350,7 +350,7 @@ final class AppStateManager {
   private init(appLock: AppLockCoordinator? = nil) {
     self.appLock = appLock ?? AppLockCoordinator.makeForApp()
     logger.info("AppStateManager initialized")
-    syncAppLockRoutingState()
+    configureAppLockEnabledObserver()
     _ = self.appLock.addLockStateObserver { [weak self] _ in
       self?.syncAppLockRoutingState()
     }

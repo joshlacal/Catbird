@@ -2632,7 +2632,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   /// has passed, so repeated calls don't wake the widget extension.
   func updateWidgetUnreadCount(_ count: Int) {
     let now = Date()
-    guard NotificationWidgetPublication.shared.shouldPublish(count, now: now) else { return }
+    guard shouldPublishWidgetUnreadCount(count, now: now) else { return }
 
     // Create widget data
     let widgetData = NotificationWidgetData(count: count, lastUpdated: now)

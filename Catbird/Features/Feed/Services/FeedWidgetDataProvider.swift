@@ -221,23 +221,30 @@ final class FeedWidgetDataProvider {
   }
 
   private func allowsContentExport() -> Bool {
-    guard let appState = AppStateManager.shared.lifecycle.appState,
-          appState.userDID == accountDID else { return false }
+    guard !Self.isAppLockBlockingExport(),
+      let appState = AppStateManager.shared.lifecycle.appState,
+      appState.userDID == accountDID
+    else { return false }
     return appState.ageAccess.allows(.generalContent)
   }
 
   private func clearExportedPostsIfRequired() {
+    if Self.isAppLockBlockingExport() {
+      clearExportedPosts()
+      return
+    }
     guard let appState = AppStateManager.shared.lifecycle.appState,
-          appState.userDID == accountDID,
-          appState.ageAccess.signal.requirement == .ageCheckRequired,
-          !appState.ageAccess.allows(.generalContent) else { return }
+      appState.userDID == accountDID,
+      appState.ageAccess.signal.requirement == .ageCheckRequired,
+      !appState.ageAccess.allows(.generalContent)
+    else { return }
     clearExportedPosts()
   }
 
   /// An OS restriction also covers widgets explicitly configured for another signed-in account.
   /// Remove only regenerable post payloads, including feeds not loaded in this process. Keep
   /// account and feed preferences; no age response or verification state enters the App Group.
-  private func clearExportedPosts() {
+  func clearExportedPosts() {
     widgetSources.removeAll()
     lastSignatures.removeAll()
     if let sharedDefaults {

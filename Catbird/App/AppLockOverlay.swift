@@ -73,9 +73,10 @@ struct AppLockOverlay: View {
     .task {
       // Prompt as soon as the lock screen appears unless manually locked or already
       // displaying an error from a prior attempt. Every open window calls this; the
-      // coordinator shares one system prompt between them.
+      // coordinator shares one system prompt between them and defers prompting until
+      // activation when macOS locks in the background or on sleep.
       guard appLock.shouldAutoPromptUnlock, appLock.lastFailure == nil else { return }
-      await appLock.unlock()
+      await appLock.autoPromptUnlockIfActive()
     }
   }
 

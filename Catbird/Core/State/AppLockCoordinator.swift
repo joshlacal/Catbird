@@ -23,12 +23,18 @@ final class AppLockCoordinator {
   static let preferenceKey = "biometric_auth_enabled"
 
   /// The saved "Require App Unlock" preference.
-  private(set) var isEnabled: Bool
+  private(set) var isEnabled: Bool {
+    didSet {
+      if oldValue != isEnabled {
+        notifyEnabledStateChanged()
+      }
+    }
+  }
   /// The saved Auto-Lock inactivity timeout preference.
   private(set) var timeout: AppLockTimeout
   /// True while account content must stay hidden. Starts true when the preference is on,
   /// before anything asynchronous runs, so cold launch fails closed.
-  private(set) var isLocked: Bool {
+  var isLocked: Bool {
     didSet {
       if oldValue != isLocked {
         notifyLockStateChanged()
@@ -52,23 +58,38 @@ final class AppLockCoordinator {
 
   @ObservationIgnored private let preferenceStore: AppLockPreferenceStore
   @ObservationIgnored private let authenticator: any AppLockAuthenticating
-  @ObservationIgnored private let now: () -> Date
-  @ObservationIgnored private var inactiveSince: Date?
+  @ObservationIgnored let now: () -> Date
+  @ObservationIgnored let sleep: @Sendable (TimeInterval) async throws -> Void
+  @ObservationIgnored let isAppActive: @MainActor () -> Bool
+  @ObservationIgnored var inactiveSince: Date?
+  @ObservationIgnored var pendingAutoPromptOnActivation = false
+  @ObservationIgnored var isDisplayAsleep = false
   @ObservationIgnored private var unlockTask: Task<Bool, Never>?
+  @ObservationIgnored nonisolated(unsafe) var inactivityRelockTask: Task<Void, Never>?
   @ObservationIgnored private var lifecycleObservers: [NSObjectProtocol] = []
+  #if os(macOS)
+    @ObservationIgnored nonisolated(unsafe) var workspaceObservers: [NSObjectProtocol] = []
+  #endif
   @ObservationIgnored private var lockStateObservers: [UUID: @MainActor (Bool) -> Void] = [:]
+  @ObservationIgnored var enabledStateObservers: [UUID: @MainActor (Bool) -> Void] = [:]
   private let logger = Logger(subsystem: "blue.catbird", category: "AppLock")
 
   init(
     preferenceStore: AppLockPreferenceStore = .shared,
     authenticator: any AppLockAuthenticating,
     now: @escaping () -> Date = Date.init,
+    sleep: @escaping @Sendable (TimeInterval) async throws -> Void = {
+      try await Task.sleep(for: .seconds($0))
+    },
+    isAppActive: @escaping @MainActor () -> Bool = AppLockCoordinator.defaultIsAppActive,
     observeLifecycle: Bool = false,
     honorsSavedPreference: Bool = true
   ) {
     self.preferenceStore = preferenceStore
     self.authenticator = authenticator
     self.now = now
+    self.sleep = sleep
+    self.isAppActive = isAppActive
     // Synchronous read: the very first frame already knows whether to lock.
     let enabled = honorsSavedPreference && preferenceStore.isEnabled()
     self.isEnabled = enabled
@@ -78,6 +99,15 @@ final class AppLockCoordinator {
     if observeLifecycle {
       startObservingLifecycle()
     }
+  }
+
+  deinit {
+    inactivityRelockTask?.cancel()
+    #if os(macOS)
+      for observer in workspaceObservers {
+        NSWorkspace.shared.notificationCenter.removeObserver(observer)
+      }
+    #endif
   }
 
   /// Registers a callback invoked on the main actor whenever `isLocked` changes.
@@ -105,7 +135,10 @@ final class AppLockCoordinator {
   /// (one per open window) share a single prompt. Failure or cancel leaves the app locked.
   @discardableResult
   func unlock(reason: String = String(localized: "Unlock Catbird")) async -> Bool {
-    guard isEnabled, isLocked else { return true }
+    guard isEnabled, isLocked else {
+      cancelInactivityRelockTimer()
+      return true
+    }
     if let unlockTask {
       return await unlockTask.value
     }
@@ -123,6 +156,7 @@ final class AppLockCoordinator {
   }
 
   private func performUnlock(reason: String) async -> Bool {
+    pendingAutoPromptOnActivation = false
     isAuthenticating = true
     lastFailure = nil
     defer { isAuthenticating = false }
@@ -131,6 +165,7 @@ final class AppLockCoordinator {
       // Without a passcode no prompt can ever succeed, and the device itself is open.
       // Keep the preference so the lock re-engages once a passcode is set.
       logger.warning("App Lock cannot be enforced: device has no owner authentication")
+      cancelInactivityRelockTimer()
       lastFailure = nil
       shouldAutoPromptUnlock = true
       isPrivacyShieldActive = false
@@ -145,6 +180,7 @@ final class AppLockCoordinator {
       logger.info("App unlock did not succeed; staying locked")
       return false
     }
+    cancelInactivityRelockTimer()
     lastFailure = nil
     shouldAutoPromptUnlock = true
     inactiveSince = nil
@@ -189,6 +225,8 @@ final class AppLockCoordinator {
       logger.error("App Lock preference could not be saved to Keychain")
       return false
     }
+    cancelInactivityRelockTimer()
+    pendingAutoPromptOnActivation = false
     lastFailure = nil
     shouldAutoPromptUnlock = true
     isEnabled = enabled
@@ -232,10 +270,13 @@ final class AppLockCoordinator {
     isPrivacyShieldActive = true
   }
 
-  /// iOS: app became active again. Clears the resign-active privacy shield; if the
-  /// inactivity interval elapsed, `isLocked` is already true and `AppLockOverlay` stays up.
+  /// App became active again. Clears the resign-active privacy shield on iOS, and on macOS
+  /// runs any auto-prompt that was deferred while the app was inactive or the display slept.
   func appDidBecomeActive() {
     isPrivacyShieldActive = false
+    #if os(macOS)
+      promptPendingUnlockOnActivationIfNeeded()
+    #endif
   }
 
   /// iOS: entered background. macOS: app resigned active.
@@ -243,11 +284,15 @@ final class AppLockCoordinator {
     if inactiveSince == nil {
       inactiveSince = now()
     }
+    #if os(macOS)
+      scheduleInactivityRelockTimerIfNeeded()
+    #endif
   }
 
   /// iOS: about to enter foreground. macOS: about to become active. Locks synchronously,
   /// before any window redraws, when the app was away longer than `timeout`.
   func appWillBecomeActive() {
+    cancelInactivityRelockTimer()
     defer { inactiveSince = nil }
     guard isEnabled, let inactiveSince else { return }
     if timeout == .immediately {
@@ -287,8 +332,18 @@ final class AppLockCoordinator {
       let inactive = UIApplication.didEnterBackgroundNotification
       let active = UIApplication.willEnterForegroundNotification
     #elseif os(macOS)
+      lifecycleObservers.append(
+        center.addObserver(
+          forName: NSApplication.didBecomeActiveNotification,
+          object: nil,
+          queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.appDidBecomeActive() }
+        }
+      )
       let inactive = NSApplication.didResignActiveNotification
       let active = NSApplication.willBecomeActiveNotification
+      registerMacOSWorkspaceObservers()
     #endif
     #if os(iOS) || os(macOS)
     lifecycleObservers.append(center.addObserver(forName: inactive, object: nil, queue: .main) { [weak self] _ in
@@ -299,71 +354,4 @@ final class AppLockCoordinator {
     })
     #endif
   }
-}
-
-extension AppLockCoordinator {
-  /// The app-wide coordinator: real LocalAuthentication, standard defaults, and the
-  /// platform background/foreground observers.
-  static func makeForApp() -> AppLockCoordinator {
-    var honorsSavedPreference = true
-    #if DEBUG && os(macOS)
-    // Runtime UI fixtures drive the Mac app unattended; they never show the lock.
-    honorsSavedPreference = !CatbirdGatewayConfiguration.current.isRuntimeFixture
-    #endif
-    return AppLockCoordinator(
-      authenticator: LocalAuthenticationAppLockAuthenticator(),
-      observeLifecycle: true,
-      honorsSavedPreference: honorsSavedPreference
-    )
-  }
-
-  /// Whether this scene must withhold its content. Sign-in and onboarding stay reachable.
-  func shouldWithholdContent(for lifecycle: AppLifecycle) -> Bool {
-    guard isEnabled, isLocked else { return false }
-    if case .unauthenticated = lifecycle { return false }
-    return true
-  }
-
-  /// Whether this scene must display the non-interactive privacy cover (e.g. while
-  /// resigning active on iOS before snapshot capture) without prompting biometrics.
-  func shouldShowPrivacyShield(for lifecycle: AppLifecycle) -> Bool {
-    guard isEnabled, isPrivacyShieldActive, !isLocked else { return false }
-    if case .unauthenticated = lifecycle { return false }
-    return true
-  }
-
-  /// Whether account content must be concealed (either locked or behind the privacy shield).
-  func shouldConcealContent(for lifecycle: AppLifecycle) -> Bool {
-    shouldWithholdContent(for: lifecycle) || shouldShowPrivacyShield(for: lifecycle)
-  }
-
-  /// How a window root shows its content right now.
-  /// - `windowHasModalPresentation`: the window currently shows a sheet, popover, alert or
-  ///   similar. Those draw above the lock screen, so such a window drops its content (which
-  ///   dismisses them) instead of concealing it.
-  func contentPresentation(
-    for lifecycle: AppLifecycle,
-    windowHasModalPresentation: Bool
-  ) -> AppLockContentPresentation {
-    guard shouldWithholdContent(for: lifecycle) else { return .visible }
-    return hasUnlockedThisProcess && !windowHasModalPresentation ? .concealed : .withheld
-  }
-
-  /// Whether Settings shows the "Require App Unlock" toggle. Always true because
-  /// LocalAuthentication evaluates `.deviceOwnerAuthentication` (biometrics or passcode).
-  func showsPreferenceToggle(deviceHasBiometrics: Bool = false) -> Bool {
-    true
-  }
-}
-
-/// What a window root renders while App Lock is (or is not) engaged.
-enum AppLockContentPresentation: Equatable, Sendable {
-  /// Not locked: content on screen and interactive.
-  case visible
-  /// Locked after content was already shown this process: content stays mounted, so unsaved
-  /// work survives, but is invisible, inert and hidden from accessibility under the lock screen.
-  case concealed
-  /// Locked and content must not exist at all: cold launch before the first unlock, or a
-  /// window whose modal presentation would draw above the lock screen.
-  case withheld
 }
