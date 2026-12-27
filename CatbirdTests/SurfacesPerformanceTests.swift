@@ -454,7 +454,6 @@ struct SurfacesPerformanceTests {
     let targetDID = try DID(didString: "did:plc:profilebenchauthor")
     let appState = AppState(userDID: viewerDID, client: client)
     let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
-    let viewModel = ProfileViewModel(client: nil, userDID: targetDID.didString(), currentUserDID: viewerDID)
 
     let profile = AppBskyActorDefs.ProfileViewDetailed(
       did: targetDID,
@@ -483,72 +482,78 @@ struct SurfacesPerformanceTests {
       let controller = ProfileViewController(
         did: targetDID.didString(),
         isProfileTabRoot: false,
-      appState: appState,
+        appState: appState,
         appStateManager: AppStateManager.isolatedForTesting(),
         sceneContext: sceneContext,
         shellEnvironment: CatbirdShellEnvironment(),
         pathBinding: .constant(CatbirdNavigationPath())
-    )
-      controller.viewModel.profile = profile
-      controller.viewModel.posts = boxedPosts
+      )
+      let viewModel = controller.viewModel
+      viewModel.profile = profile
+      viewModel.posts = boxedPosts
       controller.bridgeState.hasAttemptedLoadPosts = true
       controller.bridgeState.hasAttemptedLoadReplies = true
       controller.bridgeState.hasAttemptedLoadMedia = true
 
-    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-    window.rootViewController = controller
-    window.isHidden = false
-    controller.view.frame = window.bounds
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+      window.rootViewController = controller
+      window.isHidden = false
+      controller.view.frame = window.bounds
       controller.syncPostListFromViewModel()
-    controller.view.layoutIfNeeded()
-    try await Task.sleep(for: .milliseconds(30))
-    controller.view.layoutIfNeeded()
+      controller.view.layoutIfNeeded()
+      try await Task.sleep(for: .milliseconds(30))
+      controller.view.layoutIfNeeded()
 
       let collectionView = try #require(controller.postListController.collectionView)
-    collectionView.contentSize = CGSize(width: 390, height: 5_000)
+      collectionView.contentSize = CGSize(width: 390, height: 5_000)
 
       // Reset state after initial layout
-    collectionView.setContentOffset(.zero, animated: false)
+      collectionView.setContentOffset(.zero, animated: false)
       #expect(!controller.isHeaderScrolledPast)
 
-    let clock = ContinuousClock()
-    var scrollSamples: [Double] = []
-      var observedScrolledPast = false
-
-    for iter in 0..<15 {
-      collectionView.setContentOffset(.zero, animated: false)
-
-      let elapsed = clock.measure {
-        // 240 frames at 120Hz = 2 seconds of scrolling down from y=0 to y=1200 (crosses 200pt once)
-        for frame in 1...240 {
-          let y = CGFloat(frame) * 5.0
-          collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
-        }
-          observedScrolledPast = controller.isHeaderScrolledPast
-        // And scroll back to y=0 (crosses 200pt once back to false)
-        collectionView.setContentOffset(.zero, animated: false)
+      let clock = ContinuousClock()
+      var scrollSamples: [Double] = []
+      var observedCallbackCount = 0
+      var thresholdChanges: [Bool] = []
+      controller.onNavigationChromeChange = { profile in
+        thresholdChanges.append(profile.isHeaderScrolledPast)
       }
-        #expect(observedScrolledPast)
+
+      for _ in 0..<15 {
+        collectionView.setContentOffset(.zero, animated: false)
+        thresholdChanges.removeAll(keepingCapacity: true)
+
+        let elapsed = clock.measure {
+          // 240 frames at 120Hz = 2 seconds of scrolling down from y=0 to y=1200 (crosses 200pt once)
+          for frame in 1...240 {
+            let y = CGFloat(frame) * 5.0
+            collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+          }
+          // And scroll back to y=0 (crosses 200pt once back to false)
+          collectionView.setContentOffset(.zero, animated: false)
+        }
+        observedCallbackCount = thresholdChanges.count
+        #expect(thresholdChanges == [true, false])
         #expect(!controller.isHeaderScrolledPast)
-      scrollSamples.append(Self.microseconds(elapsed))
+        scrollSamples.append(Self.microseconds(elapsed))
 
-      // Also exercise tab switching + unique post deduplication + section VM reuse
-        controller.viewModel.selectedProfileTab = .replies
-        controller.viewModel.selectedProfileTab = .media
-        controller.viewModel.selectedProfileTab = .posts
-      let deduped = ProfileViewModel.appendingUnique(boxedPosts, to: Array(boxedPosts.prefix(30)))
-      #expect(deduped.count == 60)
-      let reused = ProfileSectionHostView.reusableViewModel(viewModel, for: targetDID.didString(), viewer: viewerDID)
-      #expect(reused === viewModel)
-    }
+        // Also exercise tab switching + unique post deduplication + section VM reuse
+        viewModel.selectedProfileTab = .replies
+        viewModel.selectedProfileTab = .media
+        viewModel.selectedProfileTab = .posts
+        let deduped = ProfileViewModel.appendingUnique(boxedPosts, to: Array(boxedPosts.prefix(30)))
+        #expect(deduped.count == 60)
+        let reused = ProfileSectionHostView.reusableViewModel(viewModel, for: targetDID.didString(), viewer: viewerDID)
+        #expect(reused === viewModel)
+      }
 
-    window.isHidden = true
+      window.isHidden = true
 
-    Self.reportMetric(
-      "Profile_240Frames120HzScroll_AndTabSwitch",
-      samples: scrollSamples,
-        extra: "scrolledPast=\(observedScrolledPast)"
-    )
+      Self.reportMetric(
+        "Profile_240Frames120HzScroll_AndTabSwitch",
+        samples: scrollSamples,
+        extra: "scrolledPastCallbacksPerSweep=\(observedCallbackCount)"
+      )
   }
 
   // MARK: - (d) Search Typeahead & Result Model Transformation
