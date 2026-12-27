@@ -1721,7 +1721,6 @@
       "function.method.instance:updateWithExistingFacets(_:):unused": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/ComposerAttachmentScrollPolicy.swift": {
-      "var.instance:hasAttachments:unused": 1,
       "var.instance:horizontalImageID:assignOnlyProperty": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Actions.swift": {
@@ -1813,8 +1812,6 @@
       "function.method.instance:enableUpdateDiagnostics():unused": 1,
       "function.method.instance:getEffectiveColorScheme():unused": 1,
       "function.method.instance:returnToOfferedReadingPositionForTesting():unused": 1,
-      "function.method.instance:scrollToAbsoluteTop():unused": 1,
-      "function.method.instance:scrollToTop():unused": 1,
       "function.method.instance:scrollToTopAnimatedForTesting():unused": 1,
       "var.instance:accountID:assignOnlyProperty": 1,
       "var.instance:contentSignature:assignOnlyProperty": 1,
@@ -3103,5 +3100,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 2131
+  "totalUnused": 2128
 }
