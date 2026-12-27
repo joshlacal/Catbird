@@ -464,6 +464,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   }
 
   @ObservationIgnored private var activePreferenceLoad: ActivePreferenceLoad?
+  // periphery:ignore - read by NotificationPreferencesPersistenceTests.
+  @MainActor
   var activePreferenceLoadWaiterCount: Int { activePreferenceLoad?.waiterCount ?? 0 }
   @ObservationIgnored private weak var routedNotificationClient: ATProtoClient?
 
