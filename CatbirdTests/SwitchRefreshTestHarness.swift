@@ -84,6 +84,9 @@ final class SwitchRefreshServer: @unchecked Sendable {
   private var requestPaths: [String] = []
   private var heldPaths: Set<String> = []
   private var pendingDeliveries: [String: [@Sendable () -> Void]] = [:]
+  private var holdSignals: [String: AsyncStream<Void>.Continuation] = [:]
+  private var activityListBody = Data(#"{"subscriptions":[]}"#.utf8)
+  private var activityPutBody: Data?
   private var cancelledCounts: [String: Int] = [:]
   private var failGetPreferences = false
   private var listConvosBody = Data(#"{"convos":[]}"#.utf8)
@@ -124,8 +127,16 @@ final class SwitchRefreshServer: @unchecked Sendable {
     lock.withLock { failGetPreferences = fail }
   }
 
-  func setHold(_ hold: Bool, for path: String) {
+  func setActivityResponses(list: Data, put: Data? = nil) {
     lock.withLock {
+      activityListBody = list
+      activityPutBody = put
+    }
+  }
+
+  func setHold(_ hold: Bool, for path: String, signal: AsyncStream<Void>.Continuation? = nil) {
+    lock.withLock {
+      holdSignals[path] = signal
       if hold {
         heldPaths.insert(path)
       } else {
@@ -176,6 +187,7 @@ final class SwitchRefreshServer: @unchecked Sendable {
   func release(path: String) {
     let deliveries = lock.withLock { () -> [@Sendable () -> Void] in
       heldPaths.remove(path)
+      holdSignals.removeValue(forKey: path)
       return pendingDeliveries.removeValue(forKey: path) ?? []
     }
     for deliver in deliveries {
@@ -186,6 +198,7 @@ final class SwitchRefreshServer: @unchecked Sendable {
   func releaseAllHeldRequests() {
     let deliveries = lock.withLock { () -> [@Sendable () -> Void] in
       heldPaths.removeAll()
+      holdSignals.removeAll()
       let pending = pendingDeliveries.values.flatMap { $0 }
       pendingDeliveries.removeAll()
       return pending
@@ -212,7 +225,12 @@ final class SwitchRefreshServer: @unchecked Sendable {
       case "/xrpc/chat.bsky.convo.listConvos":
         return SwitchRefreshResponse(status: 200, body: listConvosBody, hold: hold)
       case "/xrpc/app.bsky.notification.listActivitySubscriptions":
-        return SwitchRefreshResponse(status: 200, body: Self.activitySubscriptionsBody, hold: hold)
+        return SwitchRefreshResponse(status: 200, body: activityListBody, hold: hold)
+      case "/xrpc/app.bsky.notification.putActivitySubscription":
+        guard let activityPutBody else {
+          return SwitchRefreshResponse(status: 404, body: Self.errorBody, hold: false)
+        }
+        return SwitchRefreshResponse(status: 200, body: activityPutBody, hold: hold)
       default:
         return SwitchRefreshResponse(status: 404, body: Self.errorBody, hold: false)
       }
@@ -223,6 +241,7 @@ final class SwitchRefreshServer: @unchecked Sendable {
     lock.withLock {
       guard heldPaths.contains(path) else { return false }
       pendingDeliveries[path, default: []].append(delivery)
+      holdSignals.removeValue(forKey: path)?.yield(())
       return true
     }
   }
@@ -240,7 +259,6 @@ final class SwitchRefreshServer: @unchecked Sendable {
     return (try? JSONSerialization.data(withJSONObject: payload)) ?? Data(#"{"preferences":[]}"#.utf8)
   }()
 
-  private static let activitySubscriptionsBody = Data(#"{"subscriptions":[]}"#.utf8)
   private static let errorBody = Data(#"{"error":"InvalidRequest","message":"not stubbed"}"#.utf8)
 }
 

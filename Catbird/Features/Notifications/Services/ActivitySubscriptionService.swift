@@ -66,6 +66,11 @@ final class ActivitySubscriptionService {
 
   private var subscriptionLookup: [String: AppBskyNotificationDefs.ActivitySubscription] = [:]
 
+  // A partial page cannot tell us whether an omitted profile has alerts enabled.
+  private var hasCompleteList = false
+  @ObservationIgnored private var clientGeneration: UInt64 = 0
+  @ObservationIgnored private var updatedDuringRefresh: Set<String> = []
+
   @MainActor
   init(client: ATProtoClient?, notificationManager: NotificationManager? = nil) {
     self.client = client
@@ -82,6 +87,9 @@ final class ActivitySubscriptionService {
   }
 
   func resetState() {
+    clientGeneration &+= 1
+    updatedDuringRefresh.removeAll()
+    hasCompleteList = false
     subscriptions = []
     subscriptionLookup = [:]
     lastError = nil
@@ -98,45 +106,60 @@ final class ActivitySubscriptionService {
 
     if isLoading { return }
 
+    let generation = clientGeneration
     isLoading = true
     lastError = nil
 
-    defer { isLoading = false }
+    defer {
+      if clientGeneration == generation {
+        isLoading = false
+        updatedDuringRefresh.removeAll()
+      }
+    }
 
     do {
       let params = AppBskyNotificationListActivitySubscriptions.Parameters(limit: limit)
       let (code, data) = try await client.app.bsky.notification.listActivitySubscriptions(input: params)
 
+      guard generation == clientGeneration, !Task.isCancelled else { return }
       guard code == 200, let output = data else {
         logger.error("listActivitySubscriptions returned HTTP \(code, privacy: .public)")
         throw ServiceError.invalidResponse(code)
       }
 
-      var lookup: [String: AppBskyNotificationDefs.ActivitySubscription] = [:]
-      var entries: [SubscriptionEntry] = []
+      // Keep newer writes (including Off) without dropping other profiles from this response.
+      let complete = output.cursor?.isEmpty ?? true
+      var lookup = complete ? subscriptionLookup.filter { updatedDuringRefresh.contains($0.key) } : subscriptionLookup
+      var entries = subscriptions.filter { updatedDuringRefresh.contains($0.id) }
 
       for profile in output.subscriptions {
         let summary = makeSummary(from: profile)
+        guard !updatedDuringRefresh.contains(summary.did) else { continue }
         let subscription = profile.viewer?.activitySubscription
-        if let subscription {
-          lookup[summary.did] = subscription
-        }
+        lookup[summary.did] = subscription
         entries.append(SubscriptionEntry(profile: summary, subscription: subscription))
       }
 
+      hasCompleteList = complete
       subscriptionLookup = lookup
       subscriptions = entries.sorted {
         $0.profile.displayNameOrHandle.localizedCaseInsensitiveCompare($1.profile.displayNameOrHandle) == .orderedAscending
       }
       hasLoaded = true
     } catch {
+      guard generation == clientGeneration, !Task.isCancelled else { return }
       logger.error("Failed to refresh activity subscriptions: \(error.localizedDescription)")
       lastError = error
     }
   }
 
-  func subscription(for did: String) -> AppBskyNotificationDefs.ActivitySubscription? {
-    subscriptionLookup[did]
+  func subscription(
+    for did: String, fallback: AppBskyNotificationDefs.ActivitySubscription? = nil
+  ) -> AppBskyNotificationDefs.ActivitySubscription? {
+    guard let known = subscriptionLookup[did] else {
+      return hasCompleteList ? nil : fallback
+    }
+    return isActive(known) ? known : nil
   }
 
   func isUpdating(did: String) -> Bool {
@@ -149,8 +172,11 @@ final class ActivitySubscriptionService {
       throw ServiceError.clientUnavailable
     }
 
-    pendingUpdates.insert(did)
-    defer { pendingUpdates.remove(did) }
+    let generation = clientGeneration
+    guard pendingUpdates.insert(did).inserted else { throw CancellationError() }
+    defer {
+      if generation == clientGeneration { pendingUpdates.remove(did) }
+    }
 
     let subject = try DID(didString: did)
     let input = AppBskyNotificationPutActivitySubscription.Input(
@@ -160,43 +186,44 @@ final class ActivitySubscriptionService {
 
     let (code, response) = try await client.app.bsky.notification.putActivitySubscription(input: input)
 
+    guard generation == clientGeneration else { throw CancellationError() }
+    try Task.checkCancellation()
     guard (200 ... 299).contains(code) else {
       logger.error("putActivitySubscription returned HTTP \(code, privacy: .public)")
       throw ServiceError.invalidResponse(code)
     }
 
-    let resolvedSubscription = response?.activitySubscription
-    let effectiveSubscription = resolvedSubscription ?? (
-      posts || replies ? AppBskyNotificationDefs.ActivitySubscription(post: posts, reply: replies) : nil
-    )
-
-    try await apply(updateFor: did, subscription: effectiveSubscription)
-
-    return subscriptionLookup[did]
+    // Keep a confirmed Off distinct from a profile we have not looked up yet.
+    let confirmed = response?.activitySubscription ?? input.activitySubscription
+    if isLoading { updatedDuringRefresh.insert(did) }
+    subscriptionLookup[did] = confirmed
+    try await apply(updateFor: did, subscription: confirmed, generation: generation)
+    return subscription(for: did)
   }
 
   func clearSubscription(for did: String) async throws {
     _ = try await setSubscription(for: did, posts: false, replies: false)
   }
 
-  private func apply(updateFor did: String, subscription: AppBskyNotificationDefs.ActivitySubscription?) async throws {
-    subscriptionLookup[did] = subscription
+  private func apply(
+    updateFor did: String, subscription: AppBskyNotificationDefs.ActivitySubscription, generation: UInt64
+  ) async throws {
+    guard isActive(subscription) else {
+      subscriptions.removeAll { $0.id == did }
+      return
+    }
 
     if let index = subscriptions.firstIndex(where: { $0.id == did }) {
-      if let subscription, isActive(subscription) {
-        subscriptions[index].subscription = subscription
-      } else {
-        subscriptions.remove(at: index)
-      }
+      subscriptions[index].subscription = subscription
       return
     }
 
-    guard let subscription, isActive(subscription) else {
+    let loaded = try await loadProfileSummary(for: did)
+    guard generation == clientGeneration else { throw CancellationError() }
+    try Task.checkCancellation()
+    guard let profile = loaded else { throw ServiceError.profileLookupFailed }
+    guard !subscriptions.contains(where: { $0.id == did }), let subscription = self.subscription(for: did) else {
       return
-    }
-
-    guard let profile = try await loadProfileSummary(for: did) else {
-      throw ServiceError.profileLookupFailed
     }
 
     subscriptions.append(SubscriptionEntry(profile: profile, subscription: subscription))
@@ -205,9 +232,8 @@ final class ActivitySubscriptionService {
     }
   }
 
-  private func isActive(_ subscription: AppBskyNotificationDefs.ActivitySubscription?) -> Bool {
-    guard let subscription else { return false }
-    return subscription.post || subscription.reply
+  private func isActive(_ subscription: AppBskyNotificationDefs.ActivitySubscription) -> Bool {
+    subscription.post || subscription.reply
   }
 
   private func makeSummary(from profile: AppBskyActorDefs.ProfileView) -> SubscriptionEntry.ProfileSummary {

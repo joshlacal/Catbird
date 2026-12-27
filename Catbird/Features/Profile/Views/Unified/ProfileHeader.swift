@@ -38,8 +38,6 @@ struct ProfileHeader: View {
     /// What the Follow button shows. It flips on tap; `viewModel.followWrites` keeps it from
     /// flipping back while the write and the AppView catch up.
     @State private var localIsFollowing = false
-    @State private var localActivitySubscription: AppBskyNotificationDefs.ActivitySubscription?
-    @State private var isActivitySubscriptionLoading = false
     @State private var activitySubscriptionError: String?
     @State private var isShowingProfileImageViewer = false
     #if os(iOS)
@@ -135,31 +133,30 @@ struct ProfileHeader: View {
                 await viewModel.loadProfile()
             }
         }
-        .onChange(of: isActiveProfileViewer) { _, isActive in
-            if !isActive {
-                cancelChatOpening()
-                showingAccountLabels = false
-                selectedAccountLabelID = nil
-            }
-        }
-        .onAppear {
-            localIsFollowing = viewModel.followWrites.isFollowing(serverSays: profile.viewer?.following != nil)
-            updateLocalActivitySubscription()
-        }
-        .onChange(of: profile) { _, newProfile in
-            localIsFollowing = viewModel.followWrites.isFollowing(serverSays: newProfile.viewer?.following != nil)
-            updateLocalActivitySubscription()
-        }
+    .onChange(of: isActiveProfileViewer) { _, isActive in
+      if !isActive {
+        cancelChatOpening()
+        showingAccountLabels = false
+        selectedAccountLabelID = nil
+        activitySubscriptionError = nil
+      }
+    }
+    .onAppear {
+      localIsFollowing = viewModel.followWrites.isFollowing(serverSays: profile.viewer?.following != nil)
+    }
+    .onChange(of: profile) { _, newProfile in
+      localIsFollowing = viewModel.followWrites.isFollowing(serverSays: newProfile.viewer?.following != nil)
+    }
         .onChange(of: viewModel.followWrites.revision) { _, _ in
             localIsFollowing = viewModel.followWrites.isFollowing(serverSays: profile.viewer?.following != nil)
-        }
-        .onChange(of: profileSubscriptionSnapshot) { _, _ in
-            updateLocalActivitySubscription()
         }
         .onChange(of: canOfferChat) { _, canOpen in
             if !canOpen { cancelChatOpening() }
         }
-        .onChange(of: profile.did) { _, _ in cancelChatOpening() }
+    .onChange(of: profile.did) { _, _ in
+      cancelChatOpening()
+      activitySubscriptionError = nil
+    }
         .onChange(of: AppStateManager.shared.settingsAccountContextRevision) { _, _ in cancelChatOpening() }
         .onDisappear { cancelChatOpening() }
         .alert("Unfollow", isPresented: $showUnfollowConfirmation) {
@@ -177,31 +174,10 @@ struct ProfileHeader: View {
         appState.activitySubscriptionService
     }
 
-    private struct SubscriptionSnapshot: Equatable {
-    // periphery:ignore - read only through the synthesized Equatable conformance.
-        let id: String
-    // periphery:ignore - read only through the synthesized Equatable conformance.
-        let post: Bool
-    // periphery:ignore - read only through the synthesized Equatable conformance.
-        let reply: Bool
-    }
+  private var isSubscriptionUpdating: Bool {
+    activitySubscriptionService.isUpdating(did: profile.did.didString())
+  }
 
-    private var profileSubscriptionSnapshot: SubscriptionSnapshot? {
-        let targetDID = profile.did.didString()
-        guard let subscription = activitySubscriptionService.subscription(for: targetDID) else {
-            return nil
-        }
-        return SubscriptionSnapshot(
-            id: targetDID,
-            post: subscription.post,
-            reply: subscription.reply
-        )
-    }
-    
-    private var isSubscriptionUpdating: Bool {
-        isActivitySubscriptionLoading || activitySubscriptionService.isUpdating(did: profile.did.didString())
-    }
-    
     private var canSubscribeToActivity: Bool {
         guard !viewModel.isCurrentUser else { return false }
         if profile.viewer?.blocking != nil || profile.viewer?.blockedBy == true {
@@ -223,20 +199,24 @@ struct ProfileHeader: View {
         return true
     }
     
-    private var currentActivitySubscriptionState: ActivitySubscriptionState {
-        guard let subscription = localActivitySubscription else { return .none }
-        switch (subscription.post, subscription.reply) {
-        case (true, true):
-            return .postsAndReplies
-        case (true, false):
-            return .postsOnly
-        case (false, true):
-            return .repliesOnly
-        default:
-            return .none
-        }
+  private var currentActivitySubscriptionState: ActivitySubscriptionState {
+    guard
+      let subscription = activitySubscriptionService.subscription(
+        for: profile.did.didString(), fallback: profile.viewer?.activitySubscription
+      )
+    else { return .none }
+    switch (subscription.post, subscription.reply) {
+    case (true, true):
+      return .postsAndReplies
+    case (true, false):
+      return .postsOnly
+    case (false, true):
+      return .repliesOnly
+    default:
+      return .none
     }
-    
+  }
+
     private var subscriptionButtonIcon: String {
         switch currentActivitySubscriptionState {
         case .none:
@@ -312,50 +292,38 @@ struct ProfileHeader: View {
         }
     }
     
-    private func setActivitySubscriptionState(_ targetState: ActivitySubscriptionState) {
-        guard canSubscribeToActivity, !isSubscriptionControlDisabled else { return }
-        guard targetState != currentActivitySubscriptionState else { return }
-        let did = profile.did.didString()
-        let handle = profile.handle.description
-        activitySubscriptionError = nil
-        isActivitySubscriptionLoading = true
+  private func setActivitySubscriptionState(_ targetState: ActivitySubscriptionState) {
+    guard isActiveProfileViewer, canSubscribeToActivity, !isSubscriptionControlDisabled else { return }
+    guard targetState != currentActivitySubscriptionState else { return }
+    let did = profile.did.didString()
+    let handle = profile.handle.description
+    let service = activitySubscriptionService
+    activitySubscriptionError = nil
 
-        Task {
-            do {
-                let updatedSubscription: AppBskyNotificationDefs.ActivitySubscription?
-
-                switch targetState {
-                case .none:
-                    try await activitySubscriptionService.clearSubscription(for: did)
-                    updatedSubscription = nil
-                case .postsOnly:
-                    updatedSubscription = try await activitySubscriptionService.setSubscription(for: did, posts: true, replies: false)
-                case .postsAndReplies:
-                    updatedSubscription = try await activitySubscriptionService.setSubscription(for: did, posts: true, replies: true)
-                case .repliesOnly:
-                    updatedSubscription = try await activitySubscriptionService.setSubscription(for: did, posts: false, replies: true)
-                }
-
-                await MainActor.run {
-                    localActivitySubscription = updatedSubscription
-                    activitySubscriptionError = nil
-                    appState.toastManager.show(activityToast(for: targetState, handle: handle))
-                }
-            } catch {
-                logger.error("Failed to update activity subscription: \(error.localizedDescription)")
-                await MainActor.run {
-                    activitySubscriptionError = String(
-                        localized: "Couldn’t update notifications for this account.",
-                        comment: "Error message shown on a profile header when updating activity notification preferences fails."
-                    )
-                }
-            }
-
-            await MainActor.run {
-                isActivitySubscriptionLoading = false
-            }
+    appState.startAccountTask {
+      guard self.isActiveProfileViewer else { return }
+      do {
+        if targetState == .none {
+          try await service.clearSubscription(for: did)
+        } else {
+          try await service.setSubscription(
+            for: did, posts: targetState != .repliesOnly, replies: targetState != .postsOnly)
         }
+
+        guard !Task.isCancelled, self.isActiveProfileViewer else { return }
+        self.appState.toastManager.show(self.activityToast(for: targetState, handle: handle))
+      } catch is CancellationError {
+        return
+      } catch {
+        guard !Task.isCancelled, self.isActiveProfileViewer else { return }
+        self.logger.error("Failed to update activity subscription: \(error.localizedDescription)")
+        self.activitySubscriptionError = String(
+          localized: "Couldn’t update notifications for this account.",
+          comment: "Error message shown on a profile header when updating activity notification preferences fails."
+        )
+      }
     }
+  }
 
     private func activityToast(for state: ActivitySubscriptionState, handle: String) -> ToastItem {
         switch state {
@@ -474,17 +442,6 @@ struct ProfileHeader: View {
         } catch {
             logger.debug("Suggested follows unavailable: \(error.localizedDescription)")
             return []
-        }
-    }
-
-    private func updateLocalActivitySubscription() {
-        let did = profile.did.didString()
-        if let subscription = profile.viewer?.activitySubscription {
-            localActivitySubscription = subscription
-        } else if let cached = activitySubscriptionService.subscription(for: did) {
-            localActivitySubscription = cached
-        } else {
-            localActivitySubscription = nil
         }
     }
 
