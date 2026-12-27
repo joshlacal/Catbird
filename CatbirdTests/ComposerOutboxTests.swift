@@ -765,4 +765,88 @@ struct ComposerOutboxTests {
     #expect(cancelCount == 3)
   }
 }
+
+@Suite("Post composer drafts button visibility")
+@MainActor
+struct PostComposerDraftsVisibilityTests {
+  @Test("Shows Drafts button for saved drafts, minimized drafts, or pending outbox items when not editing a revision")
+  func draftsButtonVisibilityStates() {
+    #expect(
+      !PostComposerViewUIKit.shouldShowDraftsButton(
+        isRevision: false,
+        hasSavedDrafts: false,
+        hasMinimizedDraft: false,
+        hasPendingOutboxItems: false
+      )
+    )
+    #expect(
+      PostComposerViewUIKit.shouldShowDraftsButton(
+        isRevision: false,
+        hasSavedDrafts: true,
+        hasMinimizedDraft: false,
+        hasPendingOutboxItems: false
+      )
+    )
+    #expect(
+      PostComposerViewUIKit.shouldShowDraftsButton(
+        isRevision: false,
+        hasSavedDrafts: false,
+        hasMinimizedDraft: true,
+        hasPendingOutboxItems: false
+      )
+    )
+    #expect(
+      PostComposerViewUIKit.shouldShowDraftsButton(
+        isRevision: false,
+        hasSavedDrafts: false,
+        hasMinimizedDraft: false,
+        hasPendingOutboxItems: true
+      )
+    )
+  }
+
+  @Test("Hides Drafts button while editing an existing post revision even when drafts or outbox items exist")
+  func hidesDraftsButtonDuringRevision() {
+    #expect(
+      !PostComposerViewUIKit.shouldShowDraftsButton(
+        isRevision: true,
+        hasSavedDrafts: false,
+        hasMinimizedDraft: false,
+        hasPendingOutboxItems: false
+      )
+    )
+    #expect(
+      !PostComposerViewUIKit.shouldShowDraftsButton(
+        isRevision: true,
+        hasSavedDrafts: true,
+        hasMinimizedDraft: false,
+        hasPendingOutboxItems: false
+      )
+    )
+    #expect(
+      !PostComposerViewUIKit.shouldShowDraftsButton(
+        isRevision: true,
+        hasSavedDrafts: false,
+        hasMinimizedDraft: true,
+        hasPendingOutboxItems: false
+      )
+    )
+    #expect(
+      !PostComposerViewUIKit.shouldShowDraftsButton(
+        isRevision: true,
+        hasSavedDrafts: false,
+        hasMinimizedDraft: false,
+        hasPendingOutboxItems: true
+      )
+    )
+    #expect(
+      !PostComposerViewUIKit.shouldShowDraftsButton(
+        isRevision: true,
+        hasSavedDrafts: true,
+        hasMinimizedDraft: true,
+        hasPendingOutboxItems: true
+      )
+    )
+  }
+}
 #endif
