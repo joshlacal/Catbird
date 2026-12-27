@@ -134,35 +134,117 @@ extension CircleStoryService {
 
   private func clearRetry() { retryTask = nil }
 
+  private static let maxEndedCleanupConcurrency = 4
+
   /// The owner's records of stories that have ended. The service already
   /// destroyed their halves; this removes what is left in the repo.
   func deleteEndedRecords(token: UInt64) async {
+    guard currentGeneration == token, !Task.isCancelled else { return }
+    if let running = endedCleanupTask {
+      if running.generation == token {
+        await running.task.value
+        return
+      }
+      running.task.cancel()
+      endedCleanupTask = nil
+    }
+    guard let startedAt = serverNow() else { return }
+    if let last = lastEndedCleanup,
+      last.generation == token,
+      startedAt.timeIntervalSince(last.date) < dependencies.endedRecordCleanupCooldown
+    {
+      return
+    }
+    let task = Task { [weak self] in
+      await self?.performDeleteEndedRecords(token: token, startedAt: startedAt)
+    }
+    endedCleanupTask = (token, task)
+    await task.value
+    if endedCleanupTask?.generation == token {
+      endedCleanupTask = nil
+    }
+  }
+
+  private func performDeleteEndedRecords(token: UInt64, startedAt: Date) async {
     let transport = dependencies.transport
+    let accountDID = self.accountDID
     do {
       var circles: [CircleSummary] = []
       var cursor: String?
       repeat {
+        try check(token)
         let page = try await transport.listCircles(cursor: cursor)
+        try check(token)
         circles += page.circles.filter { $0.isEncrypted && $0.owner.didString() == accountDID }
         cursor = page.cursor
       } while !(cursor?.isEmpty ?? true) && circles.count < 500
-      for circle in circles {
-        var recordCursor: String?
-        var ended: [ATProtocolURI] = []
-        for _ in 0..<10 {
-          guard currentGeneration == token else { return }
-          let page = try await transport.storyRecords(space: circle.uri, cursor: recordCursor)
-          if let now = serverNow() { ended += page.records.filter { $0.endsAt <= now }.map(\.story) }
-          recordCursor = page.cursor
-          if recordCursor?.isEmpty ?? true { break }
-        }
-        for story in ended {
-          guard currentGeneration == token else { return }
-          try await transport.deleteStoryRecord(space: circle.uri, story: story)
-        }
+
+      let allSucceeded = try await cleanEndedRecords(in: circles, token: token)
+      try check(token)
+      if allSucceeded {
+        lastEndedCleanup = (token, serverNow() ?? startedAt)
       }
+    } catch is CancellationError {
+      return
     } catch {
       Self.logger.notice("Ended stories not cleared (\(String(describing: type(of: error)), privacy: .public))")
+    }
+  }
+
+  private func cleanEndedRecords(in circles: [CircleSummary], token: UInt64) async throws -> Bool {
+    let maxConcurrency = min(Self.maxEndedCleanupConcurrency, circles.count)
+    guard maxConcurrency > 0 else { return true }
+    return try await withThrowingTaskGroup(of: Bool.self) { group in
+      var nextIndex = circles.startIndex
+      for _ in 0..<maxConcurrency {
+        let circle = circles[nextIndex]
+        nextIndex = circles.index(after: nextIndex)
+        group.addTask { [self] in
+          try await self.cleanEndedRecords(in: circle, token: token)
+        }
+      }
+      var allSucceeded = true
+      while let succeeded = try await group.next() {
+        if !succeeded { allSucceeded = false }
+        try check(token)
+        if nextIndex < circles.endIndex {
+          let circle = circles[nextIndex]
+          nextIndex = circles.index(after: nextIndex)
+          group.addTask { [self] in
+            try await self.cleanEndedRecords(in: circle, token: token)
+          }
+        }
+      }
+      return allSucceeded
+    }
+  }
+
+  private nonisolated func cleanEndedRecords(in circle: CircleSummary, token: UInt64) async throws -> Bool {
+    do {
+      let transport = dependencies.transport
+      var recordCursor: String?
+      var ended: [ATProtocolURI] = []
+      for _ in 0..<10 {
+        try check(token)
+        let page = try await transport.storyRecords(space: circle.uri, cursor: recordCursor)
+        try check(token)
+        if let now = serverNow() {
+          ended += page.records.filter { $0.endsAt <= now }.map(\.story)
+        }
+        recordCursor = page.cursor
+        if recordCursor?.isEmpty ?? true { break }
+      }
+      guard !ended.isEmpty else { return true }
+      try check(token)
+      try await transport.deleteStoryRecords(space: circle.uri, stories: ended)
+      try check(token)
+      return true
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      try check(token)
+      Self.logger.notice("Ended stories not cleared (\(String(describing: type(of: error)), privacy: .public))")
+      return false
     }
   }
 }

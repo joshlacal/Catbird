@@ -593,6 +593,7 @@ protocol CircleTransport: Sendable {
   func storyRecords(space: SpaceRef, cursor: String?) async throws
     -> (records: [CircleStoryStoredRecord], cursor: String?)
   func deleteStoryRecord(space: SpaceRef, story: ATProtocolURI) async throws
+  func deleteStoryRecords(space: SpaceRef, stories: [ATProtocolURI]) async throws
   func storyMedia(space: SpaceRef, authorDID: DID, cid: CID) async throws -> Data
 }
 
