@@ -163,19 +163,12 @@ struct AvatarStack: View {
 
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.catbirdTheme) private var theme
-  #if os(iOS)
-    @Environment(\.tabRootNavigationPath) private var tabRootNavigationPath
-  #endif
 
   private static let maxFaces = 3
   private static let faceSize = AvatarSize.md
 
   private var avatarNavigationPath: Binding<CatbirdNavigationPath> {
-    #if os(iOS)
-      tabRootNavigationPath ?? sceneContext.navigationManager.pathBinding(for: 2)
-    #else
-      sceneContext.navigationManager.pathBinding(for: 2)
-    #endif
+    sceneContext.navigationManager.pathBinding(for: 2)
   }
 
   var body: some View {

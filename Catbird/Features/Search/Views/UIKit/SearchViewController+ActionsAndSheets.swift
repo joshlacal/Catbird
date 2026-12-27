@@ -59,6 +59,19 @@
       self.isUpdatingSearchBarProgrammatically = false
     }
 
+    func deactivateSearchController(preservingQuery query: String? = nil) {
+      let queryToPreserve = query ?? self.searchController.searchBar.text ?? ""
+      self.isUpdatingSearchBarProgrammatically = true
+      defer { self.isUpdatingSearchBarProgrammatically = false }
+      if self.searchController.isActive {
+        self.searchController.isActive = false
+      }
+      self.searchController.searchBar.resignFirstResponder()
+      if self.searchController.searchBar.text != queryToPreserve {
+        self.searchController.searchBar.text = queryToPreserve
+      }
+    }
+
     private func moveCaretToEndIfFocused() {
       let searchTextField = self.searchController.searchBar.searchTextField
       guard searchTextField.isFirstResponder else { return }
@@ -94,9 +107,11 @@
 
       if self.viewModel.isCommittedSearch && !currentQuery.isEmpty && (trimmed.isEmpty || trimmed == currentQuery) {
         self.setSearchFieldFocused(false)
+        self.searchController.searchBar.resignFirstResponder()
         self.viewModel.setScope(newScope, client: client)
       } else if !trimmed.isEmpty {
         self.setSearchFieldFocused(false)
+        self.searchController.searchBar.resignFirstResponder()
         self.viewModel.selectedContentType = newScope
         self.viewModel.searchQuery = trimmed
         self.viewModel.commitSearch(client: client)
@@ -121,7 +136,7 @@
 
     func reset() {
       self.cancelPendingRefill()
-      self.setSearchBarText("")
+      self.deactivateSearchController(preservingQuery: "")
       self.bridgeState.searchText = ""
       self.setSearchFieldFocused(false)
       self.viewModel.resetSearch()
@@ -248,6 +263,20 @@
       }
     }
 
+    func handleClusterTrendSelection(_ trend: ClusterTrendItem) {
+      if let uri = self.appState.seedClusterTrendFeedPlaceholder(for: trend) {
+        self.sceneContext.navigationManager.navigate(to: .feed(uri), in: 1)
+        return
+      }
+      if let client = self.appState.atProtoClient {
+        let term = trend.resolvedDisplayName
+        self.setSearchBarText(term)
+        self.bridgeState.searchText = term
+        self.viewModel.searchQuery = term
+        self.viewModel.commitSearch(client: client)
+      }
+    }
+
     // MARK: - Sheet Presentations
 
     func presentAskCatbirdFromSearch(
@@ -305,17 +334,29 @@
       )
     }
 
-    func presentAllTrendingTopicsSheet() {
-      self.presentHostedSheet(
-        AllTrendingTopicsView(
-          topics: self.viewModel.trendingTopics,
-          onSelect: { [weak self] topic in
-            self?.presentedViewController?.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled) {
-              self?.handleTopicSelection(topic)
-            }
+    func makeAllTrendingTopicsView() -> AllTrendingTopicsView {
+      AllTrendingTopicsView(
+        topics: self.viewModel.trendingTopics,
+        clusterTrends: self.viewModel.clusterTrends,
+        selectedSource: self.viewModel.effectiveTrendingSource,
+        onSelect: { [weak self] topic in
+          self?.dismissActiveSheet {
+            self?.handleTopicSelection(topic)
           }
-        )
+        },
+        onSelectClusterTrend: { [weak self] trend in
+          self?.dismissActiveSheet {
+            self?.handleClusterTrendSelection(trend)
+          }
+        },
+        onSelectSource: { [weak self] source in
+          self?.viewModel.selectedTrendSource = source
+        }
       )
+    }
+
+    func presentAllTrendingTopicsSheet() {
+      self.presentHostedSheet(self.makeAllTrendingTopicsView())
     }
 
     func presentAllSavedSearchesSheet() {
@@ -323,7 +364,7 @@
         AllSavedSearchesView(
           savedSearches: self.viewModel.savedSearches,
           onSelect: { [weak self] savedSearch in
-            self?.presentedViewController?.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled) {
+            self?.dismissActiveSheet {
               self?.applySavedSearch(savedSearch)
             }
           },
@@ -340,7 +381,7 @@
           profiles: self.viewModel.suggestedProfiles,
           category: self.viewModel.selectedSuggestedCategory,
           onSelect: { [weak self] profile in
-            self?.presentedViewController?.dismiss(animated: !CatbirdUIMotion.isReduceMotionEnabled) {
+            self?.dismissActiveSheet {
               self?.pathBinding.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))
             }
           }
@@ -350,21 +391,6 @@
 
     func presentAddFeedSheet() {
       self.presentHostedSheet(AddFeedSheet())
-    }
-
-    private func presentHostedSheet<Content: View>(_ rootView: Content) {
-      let hosting = CatbirdHostingController(
-        appState: self.appState,
-        appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext,
-        shellEnvironment: self.shellEnvironment,
-        rootView: rootView
-      )
-      if let sheet = hosting.sheetPresentationController {
-        sheet.detents = [.large()]
-        sheet.prefersGrabberVisible = true
-      }
-      self.present(hosting, animated: !CatbirdUIMotion.isReduceMotionEnabled)
     }
   }
 #endif

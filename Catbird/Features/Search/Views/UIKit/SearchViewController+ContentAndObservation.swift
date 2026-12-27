@@ -150,6 +150,9 @@
           viewModel: self.viewModel,
           bridgeState: self.bridgeState,
           path: self.pathBinding,
+          onOpenFilters: { [weak self] in
+            self?.presentFiltersSheet()
+          },
           onQueryLoaded: { [weak self] query in
             self?.setSearchBarText(query)
             self?.bridgeState.searchText = query
@@ -239,7 +242,6 @@
           onSelectSavedSearch: { [weak self] saved in self?.applySavedSearch(saved) },
           onSeeAllSavedSearches: { [weak self] in
             self?.setSearchFieldFocused(false)
-            self?.bridgeState.isShowingAllSavedSearches = true
             self?.presentAllSavedSearchesSheet()
           }
         )

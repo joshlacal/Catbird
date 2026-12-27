@@ -29,7 +29,6 @@
     private var isInspectorVisible = false
     private var isHomeAtRoot = true
     private(set) var currentPrimaryTabIndex: Int?
-    private var lastReportedModalBlocked: Bool?
     private var copilotObserver: UIKitStateObserver<SceneNavigationContext>?
     private var traitRegistration: (any UITraitChangeRegistration)?
 
@@ -150,6 +149,11 @@
       self.reconcileInspectorLayout(animated: false)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+      super.viewDidAppear(animated)
+      self.modalCoordinator.reconcilePendingModals()
+    }
+
     override func viewDidLayoutSubviews() {
       super.viewDidLayoutSubviews()
       self.reconcileInspectorLayout(animated: false)
@@ -219,6 +223,10 @@
 
   extension CatbirdRootShellViewController {
     fileprivate func wireTabBarCallbacks() {
+      self.modalCoordinator.onModalBlockedChange = { [weak self] blocked in
+        guard let self, let callback = self.onModalBlockedChange else { return }
+        Task { @MainActor in callback(blocked) }
+      }
       self.mainTabBarController.sideDrawerController = self.sideDrawerController
       self.mainTabBarController.onPrimaryTabSelected = { [weak self] index in
         guard let self else { return }
@@ -289,11 +297,6 @@
         self.hideInspectorLayout(in: bounds, animated: canAnimate, wasVisible: wasVisible)
       } else if self.mainTabBarController.view.frame != bounds {
         self.mainTabBarController.view.frame = bounds
-      }
-      let blocked = self.modalCoordinator.isBlockedByOtherModal
-      if self.lastReportedModalBlocked != blocked {
-        self.lastReportedModalBlocked = blocked
-        if let callback = self.onModalBlockedChange { Task { @MainActor in callback(blocked) } }
       }
     }
 

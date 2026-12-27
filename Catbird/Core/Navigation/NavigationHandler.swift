@@ -96,16 +96,24 @@ struct NavigationHandler {
   ) -> some View {
     switch destination {
     case .profile(let did):
-      UnifiedProfileView(
-        did: did,
-        appState: appState,
-        path: path
-      )
-      .ignoresSafeArea(edges: .vertical)
       #if os(iOS)
-      .toolbarTitleDisplayMode(.inline)
+        ProfileScreenRepresentable(
+          did: did,
+          appState: appState,
+          path: path
+        )
+        .ignoresSafeArea(edges: .vertical)
+        .toolbarTitleDisplayMode(.inline)
+        .id(did)
+      #else
+        UnifiedProfileView(
+          did: did,
+          appState: appState,
+          path: path
+        )
+        .ignoresSafeArea(edges: .vertical)
+        .id(did)
       #endif
-      .id(did)
 
     case .post(let uri):
       ThreadView(postURI: uri, path: path)
@@ -149,15 +157,27 @@ struct NavigationHandler {
           appState.feedGeneratorInfoCache.placeholder(for: feedURI)
         )
       }
-      FeedScreen(
-        path: path,
-        uri: uri,
-        initialGenerator: cachedGenerator,
-        initialTitle: cachedGenerator?.displayName ?? placeholder?.displayName,
-        initialDescription: cachedGenerator?.description ?? placeholder?.description
-      )
-      .platformFeedDestination()
-      .id(feedURI)
+      #if os(iOS)
+        FeedScreenPreviewRepresentable(
+          path: path,
+          uri: uri,
+          initialGenerator: cachedGenerator,
+          initialTitle: cachedGenerator?.displayName ?? placeholder?.displayName,
+          initialDescription: cachedGenerator?.description ?? placeholder?.description
+        )
+        .platformFeedDestination()
+        .id(feedURI)
+      #else
+        FeedScreen(
+          path: path,
+          uri: uri,
+          initialGenerator: cachedGenerator,
+          initialTitle: cachedGenerator?.displayName ?? placeholder?.displayName,
+          initialDescription: cachedGenerator?.description ?? placeholder?.description
+        )
+        .platformFeedDestination()
+        .id(feedURI)
+      #endif
 
     case .list(let uri):
       // The full list screen, with Report, Block/Unblock and Share, for every list link.
@@ -298,7 +318,7 @@ struct NavigationHandler {
         .id(listURI.uriString())
 
     case .listManager:
-      ListsManagerView()
+      ListsManagerView(path: path)
         .navigationTitle(Text("My Lists", comment: "Navigation bar title for managing the user's lists."))
         #if os(iOS)
         .toolbarTitleDisplayMode(.large)
@@ -306,7 +326,7 @@ struct NavigationHandler {
         .id("listManager")
 
     case .listDiscovery:
-      ListsManagerView()
+      ListsManagerView(path: path)
         .navigationTitle(Text("My Lists", comment: "Navigation bar title for managing the user's lists."))
         .modifier(NavigationBarLargeTitleModifier())
         .id("listDiscovery")
@@ -392,69 +412,6 @@ struct NavigationHandler {
       return String(localized: "List Feed", comment: "Navigation destination title for a list feed.")
     case .listMembers:
       return String(localized: "List Members", comment: "Navigation destination title for list members.")
-    }
-  }
-
-  /// Returns the icon name for a navigation destination
-  public static func iconForDestination(_ destination: NavigationDestination) -> String {
-    switch destination {
-    case .profile:
-      return "person.circle"
-    case .post:
-      return "doc.text"
-    case .hashtag, .topic:
-      return "number"
-    case .timeline:
-      return "clock"
-    case .feed:
-      return "newspaper"
-    case .list:
-      return "list.bullet"
-    case .starterPack, .starterPackShort:
-      return "person.3.sequence"
-    case .postLikes:
-      return "heart"
-    case .postReposts:
-      return "arrow.2.squarepath"
-    case .postQuotes:
-      return "quote.bubble"
-    case .bookmarks:
-      return "bookmark"
-    case .activitySubscriptions:
-      return "bell.badge"
-    case .circlePost:
-      return "person.2.circle"
-    case .circlesFeed:
-      return "person.2.circle.fill"
-    case .circleDetail:
-      return "person.2.circle"
-    case .notificationActivity:
-      return "bell"
-    case .videoFeed, .videoFeedStartingAt, .videoFeedZoom:
-      return "play.rectangle"
-    case .settings:
-      return "gear"
-    case .conversation:
-      return "bubble.left.and.bubble.right"
-    case .mlsConversation:
-      return "lock.bubble"
-    #if os(iOS)
-    case .chatTab:
-      return "message"
-    #endif
-
-    case .createList:
-      return "plus.circle"
-    case .editList:
-      return "pencil.circle"
-    case .listManager:
-      return "list.bullet.rectangle"
-    case .listDiscovery:
-      return "magnifyingglass.circle"
-    case .listFeed:
-      return "text.badge.plus"
-    case .listMembers:
-      return "person.2.circle"
     }
   }
 

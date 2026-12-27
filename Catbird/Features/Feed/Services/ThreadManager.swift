@@ -74,6 +74,22 @@ final class ThreadManager {
     }
   }
 
+  /// Replaces a cached prefill entry in place if its URI matches and CID differs.
+  @discardableResult
+  public static func patchPrefillPost(_ updated: AppBskyFeedDefs.PostView, userDID: String?) -> Bool {
+    guard let userDID, !userDID.isEmpty,
+      updated.author.did.didString() == userDID
+    else { return false }
+    let key = PrefillKey(userDID: userDID, uri: updated.uri.uriString())
+    return prefillLock.withLock {
+      guard let entry = prefillEntries[key], entry.post.cid != updated.cid else {
+        return false
+      }
+      prefillEntries[key] = PrefillEntry(post: updated, timestamp: entry.timestamp)
+      return true
+    }
+  }
+
   public static func clearPrefillCache() {
     prefillLock.withLock {
       prefillEntries.removeAll()
@@ -143,6 +159,38 @@ final class ThreadManager {
 
   deinit {
     circleObservers.forEach(NotificationCenter.default.removeObserver)
+  }
+
+  // MARK: - Post Edit Patching
+
+  /// Patches loaded thread items, hidden replies, and the prefill cache in place
+  /// without triggering a network reload.
+  @MainActor
+  @discardableResult
+  func applyPostEdit(_ updated: AppBskyFeedDefs.PostView) -> Bool {
+    guard updated.author.did.didString() == appState.userDID else { return false }
+
+    var anyChanged = Self.patchPrefillPost(updated, userDID: appState.userDID)
+
+    if let existing = threadData {
+      let patched = PostEditPatcher.patch(existing.thread, with: updated)
+      if patched.changed {
+        threadData = AppBskyUnspeccedGetPostThreadV2.Output(
+          thread: patched.items,
+          threadgate: existing.threadgate,
+          hasOtherReplies: existing.hasOtherReplies
+        )
+        anyChanged = true
+      }
+    }
+
+    let patchedHidden = PostEditPatcher.patch(hiddenReplies, with: updated)
+    if patchedHidden.changed {
+      hiddenReplies = patchedHidden.items
+      anyChanged = true
+    }
+
+    return anyChanged
   }
 
   // MARK: - Thread Loading

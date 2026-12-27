@@ -211,17 +211,9 @@ import AppKit
     
       logger.debug("ProfileViewModel[\(self.instanceId)]: Initializing for userDID: \(userDID)")
     
-    // Subscribe to state invalidation events if bus is provided with safety check
-    // Use a completely deferred subscription to avoid any metadata cache conflicts during init
-    if let bus = stateInvalidationBus {
-      Task { @MainActor [weak self] in
-        // Wait longer to ensure object is fully initialized
-        try? await Task.sleep(nanoseconds: 100_000_000) // 100ms delay
-        guard let self else { return }
-        bus.subscribe(self)
-        self.logger.debug("ProfileViewModel[\(self.instanceId)]: Deferred subscription completed")
-      }
-    }
+    // Subscribe immediately on the main actor so confirmed edits and other invalidation
+    // events are never missed during a deferred window.
+    stateInvalidationBus?.subscribe(self)
   }
   
   isolated deinit {
@@ -1347,6 +1339,10 @@ import AppKit
       // Note: Don't rely on isCurrentUser since profile might not be loaded yet
       guard let currentUserDID = currentUserDID else { return false }
       return userDID == currentUserDID && post.author.did.didString() == currentUserDID
+
+    case .postEdited(let post):
+      guard let currentUserDID, !currentUserDID.isEmpty else { return false }
+      return post.author.did.didString() == currentUserDID
       
     case .profileUpdated(let did):
       // Interested if it's the profile we're viewing
@@ -1369,23 +1365,10 @@ import AppKit
     
     switch event {
     case .postCreated(let post):
-      // If a new post was created by this profile, refresh the profile and posts
-      if post.author.did.didString() == userDID {
-        logger.debug("ProfileViewModel: New post created by profile, refreshing...")
-        await loadProfile()
-        
-        // Refresh the currently selected tab
-        switch selectedProfileTab {
-        case .posts:
-          await loadPosts()
-        case .replies:
-          await loadReplies()
-        case .media:
-          await loadMediaPosts()
-        default:
-          break
-        }
-      }
+      await handlePostCreated(post)
+
+    case .postEdited(let updated):
+      applyPostEdit(updated)
       
     case .profileUpdated(let did):
       // If this profile was updated, refresh it
@@ -1426,6 +1409,96 @@ import AppKit
       break
     }
   }
+
+  @MainActor
+  private func handlePostCreated(_ post: AppBskyFeedDefs.PostView) async {
+    guard post.author.did.didString() == userDID else { return }
+    logger.debug("ProfileViewModel: New post created by profile, refreshing...")
+    await loadProfile()
+
+    switch selectedProfileTab {
+    case .posts:
+      await loadPosts()
+    case .replies:
+      await loadReplies()
+    case .media:
+      await loadMediaPosts()
+    default:
+      break
+    }
+  }
+
+  /// Patch all cached profile post collections in place without triggering a network reload.
+  @MainActor
+  @discardableResult
+  func applyPostEdit(_ updated: AppBskyFeedDefs.PostView) -> Bool {
+    guard let currentUserDID, !currentUserDID.isEmpty,
+      updated.author.did.didString() == currentUserDID
+    else { return false }
+
+    var anyChanged = false
+
+    let patchedPosts = PostEditPatcher.patch(boxedPosts, with: updated)
+    if patchedPosts.changed {
+      boxedPosts = patchedPosts.items
+      anyChanged = true
+    }
+
+    let patchedReplies = PostEditPatcher.patch(boxedReplies, with: updated)
+    if patchedReplies.changed {
+      boxedReplies = patchedReplies.items
+      anyChanged = true
+    }
+
+    let patchedMedia = PostEditPatcher.patch(boxedPostsWithMedia, with: updated)
+    if patchedMedia.changed {
+      boxedPostsWithMedia = patchedMedia.items
+      anyChanged = true
+    }
+
+    if let currentPinned = pinnedPost {
+      let patchedPinned = PostEditPatcher.patch(currentPinned.value, with: updated)
+      if patchedPinned.changed {
+        pinnedPost = EquatableBox(patchedPinned.value)
+        anyChanged = true
+      }
+    }
+
+    let patchedLikes = PostEditPatcher.patch(_likes, with: updated)
+    if patchedLikes.changed {
+      _likes = patchedLikes.items
+      anyChanged = true
+    }
+
+    let patchedOtherLikes = PostEditPatcher.patch(_otherUserLikes, with: updated)
+    if patchedOtherLikes.changed {
+      _otherUserLikes = patchedOtherLikes.items
+      anyChanged = true
+    }
+
+    return anyChanged
+  }
+
+  #if DEBUG
+    struct TestingPostSeed {
+      var posts: [AppBskyFeedDefs.FeedViewPost] = []
+      var replies: [AppBskyFeedDefs.FeedViewPost] = []
+      var media: [AppBskyFeedDefs.FeedViewPost] = []
+      var pinned: AppBskyFeedDefs.FeedViewPost?
+      var likes: [AppBskyFeedDefs.FeedViewPost] = []
+      var otherUserLikes: [AppBskyFeedDefs.PostView] = []
+    }
+
+    @MainActor
+    func seedPostsForTesting(_ seed: TestingPostSeed) {
+      boxedPosts = seed.posts.map(EquatableBox.init)
+      boxedReplies = seed.replies.map(EquatableBox.init)
+      boxedPostsWithMedia = seed.media.map(EquatableBox.init)
+      pinnedPost = seed.pinned.map(EquatableBox.init)
+      _likes = seed.likes
+      _otherUserLikes = seed.otherUserLikes
+    }
+  #endif
   
   // MARK: - Labeler Methods
   

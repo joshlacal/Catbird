@@ -7,6 +7,7 @@ struct AddFeedSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var storefrontModel: FeedStorefrontViewModel?
   @State private var searchModel: FeedDiscoveryViewModel?
+  @State private var featuredPreviewModel: FeedDiscoveryPreviewModel?
   @State private var previewModel: FeedDiscoveryPreviewModel?
   @State private var path = NavigationPath()
   @State private var selectedTab = 0
@@ -23,16 +24,20 @@ struct AddFeedSheet: View {
   var body: some View {
     NavigationStack(path: $path) {
       Group {
-        if let storefrontModel, let searchModel, let previewModel,
-           storefrontModel.accountDID == appState.userDID,
-           searchModel.accountDID == appState.userDID,
-           previewModel.matchesSession(appState: appState) {
+        if let storefrontModel, let searchModel, let featuredPreviewModel,
+          storefrontModel.accountDID == appState.userDID,
+          searchModel.accountDID == appState.userDID,
+          featuredPreviewModel.matchesSession(appState: appState)
+        {
           FeedDiscoveryStorefrontView(
             storefront: storefrontModel,
             searchModel: searchModel,
+            preview: featuredPreviewModel,
             onSelectFeed: { path.append(FeedProductRoute(feed: $0)) },
             onSeeAllShelf: { path.append($0) },
             onOpenFeed: showFeed,
+            onOpenProfile: { path.append(NavigationDestination.profile($0)) },
+            onOpenPost: { path.append(NavigationDestination.post($0)) },
             onOpenSceneExplorer: { isShowingSceneExplorer = true }
           )
           .id(sessionIdentity)
@@ -66,7 +71,12 @@ struct AddFeedSheet: View {
             feed: route.feed,
             preview: previewModel,
             path: $path,
-            onOpen: showFeed
+            onOpen: showFeed,
+            onSelectCategory: { category in
+              storefrontModel?.selectedCategory = category
+              storefrontModel?.loadCategoryIfNeeded(category)
+              path = NavigationPath()
+            }
           )
         }
       }
@@ -88,12 +98,21 @@ struct AddFeedSheet: View {
         )
       }
       .navigationDestination(for: FeedPreviewRoute.self) { route in
-        FeedScreen(
-          path: CatbirdNavigationPath.bridging(to: $path),
-          uri: route.feed.uri,
-          initialGenerator: route.feed,
-          onShowInHome: { showInHome(route.feed) }
-        )
+        #if os(iOS)
+          FeedScreenPreviewRepresentable(
+            path: CatbirdNavigationPath.bridging(to: $path),
+            uri: route.feed.uri,
+            initialGenerator: route.feed,
+            onShowInHome: { showInHome(route.feed) }
+          )
+        #else
+          FeedScreen(
+            path: CatbirdNavigationPath.bridging(to: $path),
+            uri: route.feed.uri,
+            initialGenerator: route.feed,
+            onShowInHome: { showInHome(route.feed) }
+          )
+        #endif
       }
       .navigationDestination(for: NavigationDestination.self) { destination in
         NavigationHandler.viewForDestination(
@@ -126,12 +145,18 @@ struct AddFeedSheet: View {
       guard let client = appState.atProtoClient else {
         storefrontModel?.cancel()
         searchModel?.cancel()
+        featuredPreviewModel?.cancel()
         previewModel?.cancel()
         storefrontModel = nil
         searchModel = nil
+        featuredPreviewModel = nil
         previewModel = nil
         path = NavigationPath()
         return
+      }
+      if featuredPreviewModel?.matchesSession(appState: appState) != true {
+        featuredPreviewModel?.cancel()
+        featuredPreviewModel = FeedDiscoveryPreviewModel(appState: appState)
       }
       if previewModel?.matchesSession(appState: appState) != true {
         previewModel?.cancel()
@@ -163,6 +188,7 @@ struct AddFeedSheet: View {
     .onDisappear {
       storefrontModel?.cancel()
       searchModel?.cancel()
+      featuredPreviewModel?.cancel()
       previewModel?.cancel()
     }
   }
@@ -196,9 +222,9 @@ struct AddFeedSheet: View {
 private struct DiscoveryNavigationBar: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.navigationBarTitleDisplayMode(.inline)
+      content.navigationBarTitleDisplayMode(.large)
     #else
-    content
+      content
     #endif
   }
 }

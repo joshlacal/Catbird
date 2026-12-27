@@ -225,6 +225,83 @@
     }
   }
 
+  extension CatbirdModalCoordinatorTests {
+    @Test func preMountExternalIntentReconcilesOnceHostAttachesToWindow() async throws {
+      let harness = try await ModalCoordinatorTestHarness.make(
+        attachToWindow: false,
+        configureBeforeCoordinator: { $0.urlHandler.externalIntentPresenter.activeIntent = .verifyEmail(code: "code") }
+      )
+      defer { harness.cleanup() }
+      var blockedEvents: [Bool] = []
+      harness.coordinator.onModalBlockedChange = { blockedEvents.append($0) }
+      #expect(!harness.coordinator.isHostAttachedToWindow)
+      #expect(harness.coordinator.activeExternalIntentController == nil)
+      harness.attachToWindow()
+      harness.coordinator.reconcilePendingModals()
+      await harness.waitUntil { harness.coordinator.activeExternalIntentController?.presentingViewController != nil }
+      #expect(harness.coordinator.presentedExternalIntent == .verifyEmail(code: "code"))
+      #expect(blockedEvents == [true])
+    }
+
+    @Test func pendingExternalIntentReplaysWhenAppLockUnlocks() async throws {
+      let (lock, suiteName) = ModalCoordinatorTestHarness.makeLockedCoordinator()
+      defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+      let manager = AppStateManager.isolatedForTesting(appLock: lock)
+      let harness = try await ModalCoordinatorTestHarness.make(appStateManager: manager)
+      defer { harness.cleanup() }
+      manager.setLifecycleForTesting(.authenticated(harness.appState))
+      #expect(harness.coordinator.isAppLockWithholdingContent)
+      harness.sceneContext.urlHandler.externalIntentPresenter.activeIntent = .groupChatJoin(code: "invite")
+      try? await Task.sleep(for: .milliseconds(60))
+      #expect(harness.coordinator.activeExternalIntentController == nil)
+      #expect(await lock.unlock())
+      await harness.waitUntil { harness.coordinator.activeExternalIntentController?.presentingViewController != nil }
+      #expect(harness.coordinator.presentedExternalIntent == .groupChatJoin(code: "invite"))
+    }
+
+    @Test func updateAccountReconcilesPendingModalOnReplacementContext() async throws {
+      let harness = try await ModalCoordinatorTestHarness.make()
+      defer { harness.cleanup() }
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let nextAppState = AppState(userDID: "did:plc:modalcoord-\(UUID().uuidString.lowercased())", client: client)
+      let nextContext = SceneNavigationContext(appState: nextAppState, sceneID: UUID())
+      defer {
+        nextContext.invalidate()
+        nextAppState.cleanup()
+      }
+      let settingsRequest = SceneSettingsRequest(route: .home)
+      nextContext.settingsRequest = settingsRequest
+      harness.coordinator.updateAccount(appState: nextAppState, sceneContext: nextContext)
+      await harness.waitUntil { harness.coordinator.activeSettingsController?.presentingViewController != nil }
+      #expect(harness.coordinator.presentedSettingsRequestID == settingsRequest.id)
+    }
+
+    @Test func modalBlockedCallbackEmitsAndDeduplicatesAcrossPresentDismissAndTeardown() async throws {
+      let harness = try await ModalCoordinatorTestHarness.make()
+      defer { harness.cleanup() }
+      var blockedEvents: [Bool] = []
+      harness.coordinator.onModalBlockedChange = { blockedEvents.append($0) }
+      harness.coordinator.presentDrafts { _ in }
+      await harness.waitUntil { harness.coordinator.activeDraftsController?.presentingViewController != nil }
+      #expect(blockedEvents == [true])
+      let draftsVC = try #require(harness.coordinator.activeDraftsController)
+      harness.coordinator.presentExternalIntent(.verifyEmail(code: "abc"))
+      await harness.waitUntil { harness.coordinator.activeExternalIntentController?.presentingViewController != nil }
+      #expect(blockedEvents == [true])
+      harness.coordinator.presentationControllerDidDismiss(try #require(draftsVC.presentationController))
+      #expect(blockedEvents == [true])
+      let intentVC = try #require(harness.coordinator.activeExternalIntentController)
+      harness.coordinator.presentationControllerDidDismiss(try #require(intentVC.presentationController))
+      #expect(blockedEvents == [true, false])
+      await harness.dismissAllPresented()
+      harness.coordinator.presentNewConversation()
+      await harness.waitUntil { harness.coordinator.activeNewConversationController?.presentingViewController != nil }
+      #expect(blockedEvents == [true, false, true])
+      harness.coordinator.teardownForDismantle()
+      #expect(blockedEvents == [true, false, true, false])
+    }
+  }
+
   @MainActor
   private final class ModalCoordinatorTestHarness {
     let window: UIWindow
@@ -235,12 +312,8 @@
     let coordinator: CatbirdModalCoordinator
 
     private init(
-      window: UIWindow,
-      hostViewController: UIViewController,
-      fabSourceView: UIView,
-      appState: AppState,
-      sceneContext: SceneNavigationContext,
-      coordinator: CatbirdModalCoordinator
+      window: UIWindow, hostViewController: UIViewController, fabSourceView: UIView,
+      appState: AppState, sceneContext: SceneNavigationContext, coordinator: CatbirdModalCoordinator
     ) {
       self.window = window
       self.hostViewController = hostViewController
@@ -250,54 +323,59 @@
       self.coordinator = coordinator
     }
 
-    static func make() async throws -> ModalCoordinatorTestHarness {
-      let scene = try #require(
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    static func makeLockedCoordinator() -> (AppLockCoordinator, String) {
+      let suite = "CatbirdModalCoordinatorTests.\(UUID().uuidString)"
+      let defaults = UserDefaults(suiteName: suite)!
+      defaults.removePersistentDomain(forName: suite)
+      let store = AppLockPreferenceStore(
+        keychain: FakeAppLockKeychain(), accessGroup: "test.blue.catbird.shared", legacyDefaults: defaults
       )
+      store.setEnabled(true)
+      let auth = FakeAppLockAuthenticator(outcomes: [.success])
+      return (AppLockCoordinator(preferenceStore: store, authenticator: auth), suite)
+    }
+
+    static func make(
+      attachToWindow: Bool = true,
+      appStateManager: AppStateManager? = nil,
+      configureBeforeCoordinator: (@MainActor (SceneNavigationContext) -> Void)? = nil
+    ) async throws -> ModalCoordinatorTestHarness {
+      let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
       let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
-      let appState = AppState(
-        userDID: "did:plc:modalcoord-\(UUID().uuidString.lowercased())",
-        client: client
-      )
+      let appState = AppState(userDID: "did:plc:modalcoord-\(UUID().uuidString.lowercased())", client: client)
       let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      configureBeforeCoordinator?(sceneContext)
       let hostVC = UIViewController()
       let fabSource = UIView(frame: CGRect(x: 310, y: 720, width: 56, height: 56))
       hostVC.view.addSubview(fabSource)
-
       let window = UIWindow(windowScene: scene)
       window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-      window.rootViewController = hostVC
-      window.isHidden = false
-      hostVC.view.layoutIfNeeded()
-
+      if attachToWindow {
+        window.rootViewController = hostVC
+        window.isHidden = false
+        hostVC.view.layoutIfNeeded()
+      }
       let coordinator = CatbirdModalCoordinator(
-        hostViewController: hostVC,
-        appState: appState,
-        appStateManager: AppStateManager.isolatedForTesting(),
-        sceneContext: sceneContext,
-        environment: CatbirdShellEnvironment(),
+        hostViewController: hostVC, appState: appState,
+        appStateManager: appStateManager ?? AppStateManager.isolatedForTesting(),
+        sceneContext: sceneContext, environment: CatbirdShellEnvironment(),
         activeFABZoomSource: { [weak fabSource] in fabSource }
       )
-
       return ModalCoordinatorTestHarness(
-        window: window,
-        hostViewController: hostVC,
-        fabSourceView: fabSource,
-        appState: appState,
-        sceneContext: sceneContext,
-        coordinator: coordinator
+        window: window, hostViewController: hostVC, fabSourceView: fabSource,
+        appState: appState, sceneContext: sceneContext, coordinator: coordinator
       )
     }
 
-    func waitUntil(
-      timeoutMilliseconds: Int = 3000,
-      condition: @MainActor () -> Bool
-    ) async {
-      let steps = max(1, timeoutMilliseconds / 20)
-      for _ in 0..<steps {
-        if condition() {
-          return
-        }
+    func attachToWindow() {
+      self.window.rootViewController = self.hostViewController
+      self.window.isHidden = false
+      self.hostViewController.view.layoutIfNeeded()
+    }
+
+    func waitUntil(timeoutMilliseconds: Int = 3000, condition: @MainActor () -> Bool) async {
+      for _ in 0..<max(1, timeoutMilliseconds / 20) {
+        if condition() { return }
         try? await Task.sleep(for: .milliseconds(20))
       }
     }
@@ -305,9 +383,7 @@
     func dismissAllPresented() async {
       guard self.hostViewController.presentedViewController != nil else { return }
       self.hostViewController.dismiss(animated: false)
-      await self.waitUntil {
-        self.hostViewController.presentedViewController == nil
-      }
+      await self.waitUntil { self.hostViewController.presentedViewController == nil }
     }
 
     func cleanup() {

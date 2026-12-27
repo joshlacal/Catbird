@@ -72,6 +72,7 @@
     var lastObservedProfileTab: ProfileTab?
     var appearanceTask: Task<Void, Never>?
     var copilotBridgeTask: Task<Void, Never>?
+    var onNavigationChromeChange: (@MainActor (ProfileViewController) -> Void)?
 
     var targetDID: String {
       self.requestedDID ?? self.appState.userDID
@@ -237,6 +238,7 @@
       #endif
 
       navigationItem.rightBarButtonItems = rightItems
+      self.onNavigationChromeChange?(self)
     }
 
     func scrollToTop() {

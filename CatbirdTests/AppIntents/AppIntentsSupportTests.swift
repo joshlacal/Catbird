@@ -246,7 +246,7 @@ struct AppIntentsLocalizationTests {
     #expect(!entity.title.isEmpty)
   }
 
-  #if os(iOS) && canImport(GeoToolbox) && compiler(>=6.4)
+  #if os(iOS) && canImport(GeoToolbox)
   @Test func messagesSchemaEntitiesProvideNumericFormatsAndFallbacks() {
     guard #available(iOS 27.0, *) else { return }
 

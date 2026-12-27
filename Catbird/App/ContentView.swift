@@ -264,8 +264,6 @@ struct MainContentView: View {
   // Side drawer state for home tab (compact iPhone only)
   @State private var isDrawerOpen = false
   @State private var isRootView = true
-  @State private var selectedFeed: FetchType = .timeline
-  @State private var currentFeedName: String = MainContentView.timelineFeedTitle
 
   #if os(iOS)
     @State private var rootShellController: CatbirdRootShellViewController?
@@ -274,15 +272,9 @@ struct MainContentView: View {
   #endif
 
   // Auxiliary sheets
-  @State private var showingComposerDrafts = false
-  @State private var pendingSelectedDraft: DraftPostViewModel?
-  @State private var showingNewMessageSheet = false
-  @State private var newConversationRecipient: NewConversationRecipient?
-  @State private var hasInitializedFeed = false
   @State private var showingVerifyEmailCode: String?
   @State private var showingGroupChatCode: String?
   @State private var showingEncryptedGroupInviteFragment: String?
-  @State private var isRestoringFeed = false  // Prevent saving during account switch
 
   private var navigationManager: AppNavigationManager {
     sceneContext.navigationManager
@@ -292,99 +284,11 @@ struct MainContentView: View {
     #if os(iOS)
       return isShellModalBlocked || sceneContext.isAccountSwitcherPresented
     #else
-      return showingComposerDrafts
-        || showingNewMessageSheet
-        || showingVerifyEmailCode != nil
+      return showingVerifyEmailCode != nil
         || showingGroupChatCode != nil
         || showingEncryptedGroupInviteFragment != nil
         || sceneContext.isAccountSwitcherPresented
     #endif
-  }
-
-  // MARK: - Per-Account Feed Memory
-
-  /// Save the currently selected feed for the current account
-  private func saveLastFeedForAccount() {
-    // Don't save if we're in the middle of restoring/switching accounts
-    guard !isRestoringFeed else { return }
-    let userDID = appState.userDID
-    let key = "lastSelectedFeed_\(userDID)"
-    UserDefaults.standard.set(selectedFeed.identifier, forKey: key)
-    logger.debug("💾 Saved last feed for account \(userDID): \(selectedFeed.identifier)")
-  }
-
-  /// Synchronously seed the saved feed & display title if available in UserDefaults so the
-  /// first rendered frame shows the target feed without a second-frame state thrash.
-  /// Returns `true` when resolved synchronously, or `false` when async fallback is required.
-  @discardableResult
-  private func seedSavedFeedSynchronouslyIfAvailable() -> Bool {
-    let userDID = appState.userDID
-    let key = "lastSelectedFeed_\(userDID)"
-    guard let savedFeedIdentifier = UserDefaults.standard.string(forKey: key) else {
-      return false
-    }
-    if savedFeedIdentifier == "timeline" {
-      if selectedFeed != .timeline { selectedFeed = .timeline }
-      if currentFeedName != Self.timelineFeedTitle { currentFeedName = Self.timelineFeedTitle }
-      return true
-    } else if savedFeedIdentifier.hasPrefix("feed:") {
-      let uriString = String(savedFeedIdentifier.dropFirst("feed:".count))
-      if let uri = try? ATProtocolURI(uriString: uriString) {
-        let target: FetchType = .feed(uri)
-        if selectedFeed != target { selectedFeed = target }
-        let resolvedName = FetchType.lookupCachedGeneratorName(for: uri) ?? target.displayName
-        if currentFeedName != resolvedName { currentFeedName = resolvedName }
-        return true
-      }
-    } else if savedFeedIdentifier.hasPrefix("list:") {
-      let remainder = String(savedFeedIdentifier.dropFirst("list:".count))
-      let candidate: String
-      if let range = remainder.range(of: "at://") {
-        candidate = String(remainder[range.lowerBound...])
-      } else {
-        candidate = remainder
-      }
-      if let uri = try? ATProtocolURI(uriString: candidate) {
-        let target: FetchType = .list(uri)
-        if selectedFeed != target { selectedFeed = target }
-        let resolvedName = FetchType.lookupCachedGeneratorName(for: uri) ?? target.displayName
-        if currentFeedName != resolvedName { currentFeedName = resolvedName }
-        return true
-      }
-    }
-    return false
-  }
-
-  /// Restore the last selected feed for the current account
-  private func restoreLastFeedForAccount() async {
-    isRestoringFeed = true
-    defer { isRestoringFeed = false }
-
-    if seedSavedFeedSynchronouslyIfAvailable() {
-      return
-    }
-    await loadDefaultFeed()
-  }
-
-  /// Load the default feed (first pinned feed or timeline)
-  private func loadDefaultFeed() async {
-    // First check for a pinned feed to use as default
-    if let preferences = try? await appState.preferencesManager.getPreferences(),
-      let firstPinnedFeed = preferences.pinnedFeeds.first,
-      let uri = try? ATProtocolURI(uriString: firstPinnedFeed)
-    {
-      if firstPinnedFeed.contains("/app.bsky.graph.list/") {
-        selectedFeed = .list(uri)
-        currentFeedName = FetchType.list(uri).displayName
-      } else {
-        selectedFeed = .feed(uri)
-        currentFeedName = FetchType.feed(uri).displayName  // Will be updated by .task(id: selectedFeed)
-      }
-    } else {
-      // Fallback to timeline
-      selectedFeed = .timeline
-      currentFeedName = Self.timelineFeedTitle
-    }
   }
 
   var body: some View {
@@ -457,7 +361,9 @@ struct MainContentView: View {
           handleExternalComposeIntent(prefillText)
         },
         onModalBlockedChange: { blocked in
-          isShellModalBlocked = blocked
+          if isShellModalBlocked != blocked {
+            isShellModalBlocked = blocked
+          }
         }
       )
       .ignoresSafeArea()
@@ -484,14 +390,6 @@ struct MainContentView: View {
       PlatformAgeProtectedContent(operation: .generalContent, identityKey: "macos_main_\(appState.userDID)") {
         MacOSMainView()
           .id(appState.userDID)
-          .onAppear {
-            Task {
-              if !hasInitializedFeed {
-                hasInitializedFeed = true
-                await restoreLastFeedForAccount()
-              }
-            }
-          }
       }
       .equatable()
     #endif
@@ -501,18 +399,6 @@ struct MainContentView: View {
 // MARK: - MainContentView Actions
 
 extension MainContentView {
-  private static var timelineFeedTitle: String {
-    String(localized: "Timeline", comment: "Display name for the primary Following timeline feed.")
-  }
-
-  private static var fallbackFeedTitle: String {
-    String(localized: "Feed", comment: "Fallback display name for an unnamed custom feed.")
-  }
-
-  private static var fallbackListTitle: String {
-    String(localized: "List", comment: "Fallback display name for an unnamed list feed.")
-  }
-
   static func bindTabSelection(
     context: SceneNavigationContext,
     selectedTab: Binding<Int>,
@@ -562,9 +448,9 @@ extension MainContentView {
 
   private var activeFeedForRefresh: FetchType {
     #if os(iOS)
-      return rootShellController?.mainTabBarController.feedSelectionState.selectedFeed ?? selectedFeed
+      return rootShellController?.mainTabBarController.feedSelectionState.selectedFeed ?? .timeline
     #else
-      return selectedFeed
+      return .timeline
     #endif
   }
 
@@ -608,7 +494,7 @@ extension MainContentView {
         }
       )
     #else
-      $showingNewMessageSheet
+      .constant(false)
     #endif
   }
 
@@ -719,39 +605,37 @@ extension MainContentView {
     presentUnifiedComposer(initialText: initialText, useZoomTransition: shouldUseFABZoomTransition)
   }
 
-  private func openComposerRestoring(_ draft: DraftPostViewModel) {
-    guard !sceneContext.isInvalidated else { return }
-    do {
-      let session = sceneContext.composerEditingSession
-      let claim = try session.restoreSaved(draft)
-      presentUnifiedComposer(editingClaim: claim)
-    } catch {
-      logger.error("Failed to restore saved draft: \(error.localizedDescription, privacy: .public)")
-      if let message = UserFacingError.message(
-        for: error,
-        action: String(
-          localized: "open your saved draft", comment: "Action phrase when restoring a saved post draft fails")
-      ) {
-        showComposerIssue(message)
+  #if os(iOS)
+    private func openComposerRestoring(_ draft: DraftPostViewModel) {
+      guard !sceneContext.isInvalidated else { return }
+      do {
+        let session = sceneContext.composerEditingSession
+        let claim = try session.restoreSaved(draft)
+        presentUnifiedComposer(editingClaim: claim)
+      } catch {
+        logger.error("Failed to restore saved draft: \(error.localizedDescription, privacy: .public)")
+        if let message = UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "open your saved draft", comment: "Action phrase when restoring a saved post draft fails")
+        ) {
+          showComposerIssue(message)
+        }
       }
     }
-  }
+  #endif
 
   private func showComposerIssue(_ message: String) {
     appState.toastManager.show(ToastItem(message: message, icon: "exclamationmark.triangle.fill"))
   }
 
-  private func openDraftsBrowser() {
-    #if os(iOS)
-      if let modalCoordinator = rootShellController?.modalCoordinator {
-        modalCoordinator.presentDrafts { draft in
-          openComposerRestoring(draft)
-        }
-        return
+  #if os(iOS)
+    private func openDraftsBrowser() {
+      rootShellController?.modalCoordinator.presentDrafts { draft in
+        openComposerRestoring(draft)
       }
-    #endif
-    showingComposerDrafts = true
-  }
+    }
+  #endif
 
   #if os(iOS)
     private func beginCameraCapture(_ mode: CameraCaptureMode) async {
@@ -835,20 +719,17 @@ extension MainContentView {
     private var composeOverlayActionsIfAvailable: MainComposeOverlayActions? { nil }
   #endif
 
-  /// A "Message" entry point with no existing conversation.
-  @MainActor
-  func openNewConversation(with recipient: NewConversationRecipient) {
-    #if os(iOS)
+  #if os(iOS)
+    /// A "Message" entry point with no existing conversation.
+    @MainActor
+    func openNewConversation(with recipient: NewConversationRecipient) {
       let navigation = sceneContext.navigationManager
       MLSDirectDraftRoute.rememberRecipient(recipient, accountDID: appState.userDID)
       navigation.updateCurrentTab(AppNavigationManager.chatTabIndex)
       navigation.tabSelection?(AppNavigationManager.chatTabIndex)
       navigation.targetMLSConversationId = MLSDirectDraftRoute.selectionID(recipientDID: recipient.did)
-    #else
-      newConversationRecipient = recipient
-      showingNewMessageSheet = true
-    #endif
-  }
+    }
+  #endif
 }
 
 // MARK: - Cross-Platform External URL Intents Modifier
@@ -1011,7 +892,7 @@ extension View {
 
 private struct SoftScrollEdgeEffectModifier: ViewModifier {
   func body(content: Content) -> some View {
-    #if os(macOS) && compiler(>=6.2)
+    #if os(macOS)
       if #available(macOS 26.0, *) {
         content.scrollEdgeEffectStyle(.soft, for: .all)
       } else {

@@ -27,7 +27,9 @@ final class ProfileSectionStubServer: @unchecked Sendable {
   private let lock = NSLock()
   private var requests: [Section: Int] = [:]
   private var detailRequests = 0
+  private var listRequests = 0
   var starterPackLoads: Int { lock.withLock { detailRequests } }
+  var listLoads: Int { lock.withLock { listRequests } }
   private var heldReplies: [@Sendable () -> Void] = []
   private var heldRequests = 0
   private var cancelledHeldRequests = 0
@@ -96,6 +98,7 @@ final class ProfileSectionStubServer: @unchecked Sendable {
     let response = #"{"list":\#(list),"items":[\#(entry)]}"#
     let limit = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "limit" }
     let heldStatus = lock.withLock { () -> Int? in
+      listRequests += 1
       guard limit?.value != "1" else { return nil }
       defer { heldListMembersStatus = nil }
       return heldListMembersStatus

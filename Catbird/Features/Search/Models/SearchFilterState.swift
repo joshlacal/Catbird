@@ -101,6 +101,48 @@ public struct SearchFilterSummaryItem: Hashable, Identifiable, Sendable {
   public var id: String { "\(icon)|\(text)" }
 }
 
+/// Identifies a single typed or exclusion filter field that can be dismissed individually.
+public enum SearchTypedFilterKind: String, CaseIterable, Hashable, Identifiable, Sendable {
+  case author
+  case excludeAuthor
+  case mentions
+  case excludeMentions
+  case domain
+  case excludeDomain
+  case url
+  case excludeURL
+  case topic
+  case hashtag
+  case excludeHashtag
+
+  fileprivate var field: WritableKeyPath<SearchFilterState, String?> {
+    switch self {
+    case .author: \.author
+    case .mentions: \.mentions
+    case .domain: \.domain
+    case .url: \.url
+    case .hashtag: \.hashtag
+    case .topic: \.topic
+    case .excludeAuthor: \.excludeAuthor
+    case .excludeMentions: \.excludeMentions
+    case .excludeDomain: \.excludeDomain
+    case .excludeURL: \.excludeURL
+    case .excludeHashtag: \.excludeHashtag
+    }
+  }
+
+  public var id: String { rawValue }
+}
+
+/// One active typed/exclusion filter chip with its kind for individual one-tap dismissal.
+public struct SearchActiveTypedFilter: Hashable, Identifiable, Sendable {
+  public let kind: SearchTypedFilterKind
+  public let icon: String
+  public let text: String
+
+  public var id: SearchTypedFilterKind { kind }
+}
+
 /// Applied search filters that map directly onto real searchPostsV2 parameters.
 public struct SearchFilterState: Codable, Equatable, Sendable {
   public var sort: SearchSort = .top
@@ -198,11 +240,11 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
     summaryItems(locale: .current)
   }
 
-  /// Locale-aware active filter summary items so SwiftUI views can pass `@Environment(\.locale)`.
-  public func summaryItems(locale: Locale) -> [SearchFilterSummaryItem] {
-    var items: [SearchFilterSummaryItem] = []
-    func add(_ icon: String, _ text: String) {
-      items.append(SearchFilterSummaryItem(icon: icon, text: text))
+  /// Locale-aware active typed/exclusion filter chips for individual one-tap dismissal.
+  public func activeTypedFilters(locale: Locale = .current) -> [SearchActiveTypedFilter] {
+    var items: [SearchActiveTypedFilter] = []
+    func add(_ kind: SearchTypedFilterKind, _ icon: String, _ text: String) {
+      items.append(SearchActiveTypedFilter(kind: kind, icon: icon, text: text))
     }
     func localized(_ resource: LocalizedStringResource) -> String {
       var localizedResource = resource
@@ -211,68 +253,122 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
     }
     if let value = Self.trimmedValue(author) {
       let handle = Self.handleText(value)
-      add("person", localized(LocalizedStringResource(
+      add(
+        .author, "person",
+        localized(
+          LocalizedStringResource(
         "From \(handle)",
         comment: "Active search filter chip for posts by a specific author — variable is an @handle or DID"
       )))
     }
-    if let value = Self.trimmedValue(excludeAuthor) {
-      let handle = Self.handleText(value)
-      add("person.slash", localized(LocalizedStringResource(
-        "Not from \(handle)",
-        comment: "Active search filter chip excluding posts by an author — variable is an @handle or DID"
-      )))
-    }
     if let value = Self.trimmedValue(mentions) {
       let handle = Self.handleText(value)
-      add("at", localized(LocalizedStringResource(
+      add(
+        .mentions, "at",
+        localized(
+          LocalizedStringResource(
         "Mentions \(handle)",
         comment: "Active search filter chip for posts mentioning an account — variable is an @handle or DID"
       )))
     }
-    if let value = Self.trimmedValue(excludeMentions) {
-      let handle = Self.handleText(value)
-      add("at", localized(LocalizedStringResource(
-        "Doesn’t mention \(handle)",
-        comment: "Active search filter chip excluding posts mentioning an account — variable is an @handle or DID"
+    if let value = Self.trimmedValue(domain) {
+      add(
+        .domain, "globe",
+        localized(
+          LocalizedStringResource(
+            "Links to \(value)",
+            comment: "Active search filter chip for posts linking to a domain or URL — variable is a domain or URL"
       )))
     }
-    if let value = Self.trimmedValue(domain) {
-      add("globe", localized(LocalizedStringResource(
+    if let value = Self.trimmedValue(url) {
+      add(
+        .url, "link",
+        localized(
+          LocalizedStringResource(
         "Links to \(value)",
         comment: "Active search filter chip for posts linking to a domain or URL — variable is a domain or URL"
       )))
     }
+    if let value = Self.trimmedValue(hashtag) {
+      add(.hashtag, "number", Self.hashtagText(value))
+    }
+    if let value = Self.trimmedValue(topic) {
+      add(
+        .topic,
+        "tag",
+        localized(LocalizedStringResource("Topic · \(value)", comment: "Filter on a topic selected by the author"))
+      )
+    }
+    appendExclusionChips(add: add, localized: localized)
+    return items
+  }
+
+  private func appendExclusionChips(
+    add: (SearchTypedFilterKind, String, String) -> Void,
+    localized: (LocalizedStringResource) -> String
+  ) {
+    if let value = Self.trimmedValue(excludeAuthor) {
+      let handle = Self.handleText(value)
+      add(
+        .excludeAuthor, "person.slash",
+        localized(
+          LocalizedStringResource(
+            "Not from \(handle)",
+            comment: "Active search filter chip excluding posts by an author — variable is an @handle or DID"
+          )))
+    }
+    if let value = Self.trimmedValue(excludeMentions) {
+      let handle = Self.handleText(value)
+      add(
+        .excludeMentions, "at",
+        localized(
+          LocalizedStringResource(
+            "Doesn’t mention \(handle)",
+            comment: "Active search filter chip excluding posts mentioning an account — variable is an @handle or DID"
+          )))
+    }
     if let value = Self.trimmedValue(excludeDomain) {
-      add("globe", localized(LocalizedStringResource(
+      add(
+        .excludeDomain, "globe",
+        localized(
+          LocalizedStringResource(
         "No links to \(value)",
         comment: "Active search filter chip excluding posts linking to a domain — variable is a domain"
       )))
     }
-    if let value = Self.trimmedValue(url) {
-      add("link", localized(LocalizedStringResource(
-        "Links to \(value)",
-        comment: "Active search filter chip for posts linking to a domain or URL — variable is a domain or URL"
-      )))
-    }
     if let value = Self.trimmedValue(excludeURL) {
-      add("link", localized(LocalizedStringResource(
+      add(
+        .excludeURL, "link",
+        localized(
+          LocalizedStringResource(
         "Doesn’t link to \(value)",
         comment: "Active search filter chip excluding posts linking to a URL — variable is a URL"
       )))
     }
-    if let value = Self.trimmedValue(topic) {
-      add(
-        "tag",
-        localized(LocalizedStringResource("Topic · \(value)", comment: "Filter on a topic selected by the author")))
-    }
-    if let value = Self.trimmedValue(hashtag) { add("number", Self.hashtagText(value)) }
     if let value = Self.trimmedValue(excludeHashtag) {
       let tag = Self.hashtagText(value)
-      add("number", localized(LocalizedStringResource(
+      add(
+        .excludeHashtag, "number",
+        localized(
+          LocalizedStringResource(
         "Without \(tag)",
         comment: "Active search filter chip excluding a hashtag — variable is a #hashtag"
       )))
+    }
+  }
+
+  /// Locale-aware active filter summary items so SwiftUI views can pass `@Environment(\.locale)`.
+  public func summaryItems(locale: Locale) -> [SearchFilterSummaryItem] {
+    var items = activeTypedFilters(locale: locale).map {
+      SearchFilterSummaryItem(icon: $0.icon, text: $0.text)
+    }
+    func add(_ icon: String, _ text: String) {
+      items.append(SearchFilterSummaryItem(icon: icon, text: text))
+    }
+    func localized(_ resource: LocalizedStringResource) -> String {
+      var localizedResource = resource
+      localizedResource.locale = locale
+      return String(localized: localizedResource)
     }
     if hasDateFilter { add("calendar", localized(dateRange.localizedDisplayName)) }
     if let value = Self.trimmedValue(language) {
@@ -479,6 +575,11 @@ public struct SearchFilterState: Codable, Equatable, Sendable {
 
   public mutating func reset() {
     self = SearchFilterState()
+  }
+
+  /// Clears a single typed or exclusion filter without disturbing any other active filters.
+  public mutating func clearTypedFilter(_ kind: SearchTypedFilterKind) {
+    self[keyPath: kind.field] = nil
   }
 
   /// Selects a range and ensures a custom range owns concrete editable dates.

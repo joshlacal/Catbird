@@ -175,7 +175,6 @@ struct PostListPinnedHeaderTests {
     #expect(abs(try PostListTestSupport.headerScreenY(in: collection) - 300) < 1)
   }
 
-  #if compiler(>=6.2)
   @Test("The edge effect reaches behind the header only while it is pinned; other lists keep their edge style")
   func edgeEffectFollowsThePinnedHeader() async throws {
     guard #available(iOS 26.0, *) else { return }
@@ -205,7 +204,6 @@ struct PostListPinnedHeaderTests {
     plain.loadViewIfNeeded()
     #expect(try #require(plain.collectionView).topEdgeEffect.style == .automatic)
   }
-  #endif
 
   @Test("Switching keys keeps a pinned header pinned and an unpinned header in place")
   func pinnedHeaderSurvivesKeySwitches() async throws {
