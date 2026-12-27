@@ -168,6 +168,9 @@ struct BluemojiCompositionTests {
     #expect(!scope.isGranted(by: ["repo:blue.moji.collection.item?action=delete"]))
   }
 
+}
+
+extension BluemojiCompositionTests {
   #if DEBUG
     private func editor() async throws -> (PostComposerViewModel, SceneComposerEditingSession) {
       let client = await ATProtoClient(baseURL: URL(string: "http://127.0.0.1:9")!)

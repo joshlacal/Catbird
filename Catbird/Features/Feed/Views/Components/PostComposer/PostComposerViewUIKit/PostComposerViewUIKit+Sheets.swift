@@ -15,14 +15,17 @@ private let pcSheetsLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "
 extension PostComposerViewUIKit {
   
   private func selectionSheet(for target: BluemojiTarget, in model: PostComposerViewModel) -> some View {
-    BluemojiPicker(allowsSticker: {
-      target.canAttachSticker && model.isCurrentBluemojiTarget(target) && model.canAttachSticker
-    }) { item, sticker in
-      guard viewModel === model, let result = model.selectBluemoji(item, sticker: sticker, target: target)
-      else { return false }
-      if case .inline(let caret) = result { pendingSelectionRange = caret }
-      return true
-    }
+    BluemojiPicker(
+      allowsSticker: {
+        target.canAttachSticker && model.isCurrentBluemojiTarget(target) && model.canAttachSticker
+      },
+      onPick: { item, sticker in
+        guard viewModel === model, let result = model.selectBluemoji(item, sticker: sticker, target: target)
+        else { return false }
+        if case .inline(let caret) = result { pendingSelectionRange = caret }
+        return true
+      }
+    )
     .applyAppStateEnvironment(appState)
   }
 

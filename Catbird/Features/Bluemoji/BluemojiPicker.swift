@@ -169,23 +169,34 @@ struct BluemojiPicker: View {
     }
     .catbirdSheetChrome()
   }
+}
 
+extension BluemojiPicker {
   /// Keep the grid mounted behind the larger preview. Removing it would
   /// discard the user's scroll position and the pages loaded by Show more.
   @ViewBuilder
   private var selectionContent: some View {
     let previewOnly = selection != nil && (typeSize.isAccessibilitySize || height == .compact)
+    let searching = !lookup.term.isEmpty
+    let hideBrowser = previewOnly || searching
     ZStack {
-      results
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .opacity(previewOnly ? 0 : 1)
-        .accessibilityHidden(previewOnly)
-        .allowsHitTesting(!previewOnly)
+      if pageScope == browse {
+        VStack(spacing: Space.md) { browseResults }
+          .opacity(hideBrowser ? 0 : 1)
+          .accessibilityHidden(hideBrowser)
+          .allowsHitTesting(!hideBrowser)
+      }
+      if searching {
+        searchResults
+          .opacity(previewOnly ? 0 : 1)
+          .accessibilityHidden(previewOnly)
+          .allowsHitTesting(!previewOnly)
+      }
       if let selection, previewOnly {
         ScrollView { selected(selection) }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
     if let selection, !previewOnly { selected(selection) }
   }
 
@@ -215,22 +226,6 @@ struct BluemojiPicker: View {
     } catch {
       guard !Task.isCancelled, snapshot == lookup else { return }
       browseFailed = true
-    }
-  }
-
-  @ViewBuilder
-  private var results: some View {
-    let searching = !lookup.term.isEmpty
-    ZStack {
-      if pageScope == browse {
-        VStack(spacing: Space.md) { browseResults }
-          .opacity(searching ? 0 : 1)
-          .accessibilityHidden(searching)
-          .allowsHitTesting(!searching)
-      }
-      if searching {
-        searchResults
-      }
     }
   }
 
