@@ -87,6 +87,8 @@ struct NativeFeedRowActions {
   let actionBarForRow: ((AppBskyFeedDefs.PostView, String) -> FeedActionBarActions)?
   let optionsMenuForRow: ((AppBskyFeedDefs.PostView, String, Bool) -> [UIMenuElement])?
   let layoutWidthChangedForRow: ((String, CGFloat) -> Void)?
+  /// A tap on "Translate from" under a post: the row's ID, and whether the post is the row's parent.
+  let translateForRow: ((String, Bool) -> Void)?
   /// Where long-pressed links in the text and link cards get their live preview; `nil` shows
   /// no link menu.
   let linkPreviewBrowser: LinkPreviewBrowsing?
@@ -110,6 +112,7 @@ struct NativeFeedRowActions {
       actionBarForRow: ((AppBskyFeedDefs.PostView, String) -> FeedActionBarActions)? = nil,
       optionsMenuForRow: ((AppBskyFeedDefs.PostView, String, Bool) -> [UIMenuElement])? = nil,
       layoutWidthChangedForRow: ((String, CGFloat) -> Void)? = nil,
+      translateForRow: ((String, Bool) -> Void)? = nil,
       linkPreviewBrowser: LinkPreviewBrowsing? = nil
     ) {
       self.openPost = openPost
@@ -128,6 +131,7 @@ struct NativeFeedRowActions {
     self.actionBarForRow = actionBarForRow
     self.optionsMenuForRow = optionsMenuForRow
     self.layoutWidthChangedForRow = layoutWidthChangedForRow
+    self.translateForRow = translateForRow
     self.linkPreviewBrowser = linkPreviewBrowser
   }
 
@@ -227,6 +231,18 @@ struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
   let targetDID: String
   let targetHandle: String
   let attributedText: NSAttributedString
+}
+
+/// The line under a post written in a language the reader may not read: the language's name, or a
+/// "Translate from" button.
+struct NativeFeedRowLanguageLineContent: @unchecked Sendable {
+  let attributedText: NSAttributedString
+  /// Whether the line is the "Translate from" button rather than the plain language name.
+  let offersTranslation: Bool
+
+  var layoutInput: FeedRowLayoutInput.LanguageLineInput {
+    FeedRowLayoutInput.LanguageLineInput(text: attributedText, showsTranslateIcon: offersTranslation)
+  }
 }
 
 /// Resolved native embed content rendered by `NativeFeedPostCell`.
@@ -387,6 +403,8 @@ struct NativeFeedRowContent {
   var pronouns: String?
   /// Optional "In reply to @handle" indicator below the header (e.g. reposted reply).
   var replyIndicator: NativeFeedRowReplyIndicatorContent?
+  /// Optional language name or "Translate from" button below the post text.
+  var languageLine: NativeFeedRowLanguageLineContent?
   /// Optional native embed drawn below the post text.
   var embed: NativeFeedRowEmbedContent?
   /// Theme-aware card, border, placeholder, and badge colors.
@@ -410,6 +428,7 @@ struct NativeFeedRowContent {
     let isAutomated: Bool
     var pronouns: String?
     var replyIndicator: NativeFeedRowReplyIndicatorContent?
+    var languageLine: NativeFeedRowLanguageLineContent?
     let actionBarState: FeedActionBarState
     let actionBarCounts: FeedActionBarCounts?
     let avatarURL: URL?
@@ -428,6 +447,7 @@ struct NativeFeedRowContent {
       isAutomated: Bool = false,
       pronouns: String? = nil,
       replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      languageLine: NativeFeedRowLanguageLineContent? = nil,
       actionBarState: FeedActionBarState,
       actionBarCounts: FeedActionBarCounts?,
       avatarURL: URL?,
@@ -445,6 +465,7 @@ struct NativeFeedRowContent {
       self.isAutomated = isAutomated
       self.pronouns = pronouns
       self.replyIndicator = replyIndicator
+      self.languageLine = languageLine
       self.actionBarState = actionBarState
       self.actionBarCounts = actionBarCounts
       self.avatarURL = avatarURL
@@ -464,6 +485,7 @@ struct NativeFeedRowContent {
       isAutomated: Bool = false,
       pronouns: String? = nil,
       replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      languageLine: NativeFeedRowLanguageLineContent? = nil,
       actionBarState: FeedActionBarState,
       actionBarCounts: FeedActionBarCounts?,
       avatarURL: URL?,
@@ -482,6 +504,7 @@ struct NativeFeedRowContent {
         isAutomated: isAutomated,
         pronouns: pronouns,
         replyIndicator: replyIndicator,
+        languageLine: languageLine,
         actionBarState: actionBarState,
         actionBarCounts: actionBarCounts,
         avatarURL: avatarURL,
@@ -544,6 +567,7 @@ struct NativeFeedRowContent {
     repost: NativeFeedRowRepostContent? = nil,
     pronouns: String? = nil,
     replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+    languageLine: NativeFeedRowLanguageLineContent? = nil,
     embed: NativeFeedRowEmbedContent? = nil,
     cardColors: NativeFeedRowCardColors = .fallback,
     largerAltTextBadges: Bool = false,
@@ -569,6 +593,7 @@ struct NativeFeedRowContent {
     self.repost = repost
     self.pronouns = pronouns
     self.replyIndicator = replyIndicator
+    self.languageLine = languageLine
     self.embed = embed
     self.cardColors = cardColors
     self.largerAltTextBadges = largerAltTextBadges
@@ -594,6 +619,7 @@ struct NativeFeedRowContent {
     repost: NativeFeedRowRepostContent? = nil,
     pronouns: String? = nil,
     replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+    languageLine: NativeFeedRowLanguageLineContent? = nil,
     embed: NativeFeedRowEmbedContent? = nil,
     cardColors: NativeFeedRowCardColors = .fallback,
     largerAltTextBadges: Bool = false,
@@ -618,6 +644,7 @@ struct NativeFeedRowContent {
       repost: repost,
       pronouns: pronouns,
       replyIndicator: replyIndicator,
+      languageLine: languageLine,
       embed: embed,
       cardColors: cardColors,
       largerAltTextBadges: largerAltTextBadges,

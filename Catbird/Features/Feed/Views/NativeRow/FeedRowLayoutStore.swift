@@ -31,6 +31,9 @@ final class FeedRowLayoutStore {
     let isAutomated: Bool
     let pronounSize: CGSize?
     let hasReplyIndicator: Bool
+    /// Follows the reader's languages and the language-label setting; names the line and its
+    /// language, so "German" and "Translate from German" are different layouts.
+    let languageLineText: String?
     let signature: FeedPostContentSignature
     let maxContentWidth: CGFloat?
     let displayScale: CGFloat
@@ -49,6 +52,7 @@ final class FeedRowLayoutStore {
     let parentIsAutomated: Bool
     let parentPronounSize: CGSize?
     let parentHasReplyIndicator: Bool
+    let parentLanguageLineText: String?
     /// Changes with the clock for a quoted post embedded inside the parent post.
     let parentQuoteTimeText: String?
     let parentQuoteIsAutomated: Bool
@@ -64,6 +68,7 @@ final class FeedRowLayoutStore {
       isAutomated = input.isAutomated
       pronounSize = input.pronounSize
       hasReplyIndicator = input.hasReplyIndicator
+      languageLineText = input.languageLine?.text.string
       signature = input.contentSignature
       maxContentWidth = input.maxContentWidth
       displayScale = input.displayScale
@@ -77,6 +82,7 @@ final class FeedRowLayoutStore {
       parentIsAutomated = input.parentPost?.isAutomated ?? false
       parentPronounSize = input.parentPost?.pronounSize
       parentHasReplyIndicator = input.parentPost?.hasReplyIndicator ?? false
+      parentLanguageLineText = input.parentPost?.languageLine?.text.string
       parentQuoteTimeText = input.parentPost?.embed?.quoteTimeText
       parentQuoteIsAutomated = input.parentPost?.embed?.quoteIsAutomated ?? false
     }

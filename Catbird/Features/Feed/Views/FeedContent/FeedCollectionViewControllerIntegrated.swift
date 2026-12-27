@@ -1023,6 +1023,7 @@ import os
           hasFeedback: interactionTarget != nil
         )
         let viewportSize = self.embedViewportSize
+        let translationRequest = self.nativeRows.translationRequest(forPostID: postId)
         cell.contentConfiguration = UIHostingConfiguration {
           FeedPostRow(
             viewModel: viewModel,
@@ -1057,6 +1058,7 @@ import os
           .environment(\.feedInteractionTarget, interactionTarget)
           .environment(\.containerViewportSize, viewportSize)
           .environment(\.scenePhase, self.currentScenePhase)
+          .environment(\.requestedPostTranslation, translationRequest)
         }
         .margins(.all, 0)
         cell.markConfigured()

@@ -27,8 +27,8 @@ enum NativeFeedRowSupport: Equatable {
   /// The first unsupported feature found, in the order `classify` checks them.
   enum Reason: String, Equatable, CaseIterable, Sendable {
     case disabled, decodeFailed, recordNotPost, embed, replyContext, reason, threadSlice, rowFilter,
-      pendingClassification, moderation, avatarConcealment, translationOffered, languageIndicator,
-        readingTime, topic, pronouns, automated, pinned, customFacet, liveStatus, blockedAuthor
+      pendingClassification, moderation, avatarConcealment, translationRequested, readingTime,
+      topic, pronouns, automated, pinned, customFacet, liveStatus, blockedAuthor
   }
 
   /// The inputs the classifier cannot read from the post. The device language is
@@ -124,9 +124,12 @@ extension NativeFeedRowSupport {
   /// - pin reasons, ordinary replies with missing or unsupported parents, and 3+/collapsed threads
   /// - Smart Filter states: `FeedPostRow`
   /// - moderation gates, chips, the hidden row and avatar placeholder: `PostContentLayout`
-  /// - translation button, language indicator, tags and custom facets (Bluemoji): `Post`
+  /// - tags and custom facets (Bluemoji): `Post`
   /// - blocked-content card: `PostView.detectPostError`; live ring: `AuthorAvatarColumn`
   /// - reading time: `PostContentLayout.postHeader`
+  ///
+  /// The language name and the "Translate from" button are native. A translation is not: a tap on
+  /// the button hosts that one post (`NativeFeedRowCoordinator.requestTranslation`).
   @MainActor
   static func classify(
     _ cached: CachedFeedViewPost, moderation: PostModerationPresentation, settings: Settings,
@@ -251,14 +254,6 @@ extension NativeFeedRowSupport {
     if postView.author.status?.isLiveNow == true { return .liveStatus }
     if checkPinned, postView.viewer?.pinned == true { return .pinned }
     if hasCustomFacet(feedPost) { return .customFacet }
-
-      let languages = (feedPost.langs ?? []).map { $0.lang.baseLanguageCode?.lowercased() }
-      if translationDecision(text: feedPost.text, languages: languages, settings: settings).sourceLanguage != nil {
-        return .translationOffered
-      }
-      if showsLanguageIndicator(text: feedPost.text, languages: languages, settings: settings) {
-        return .languageIndicator
-    }
     if settings.showReadingTimeEstimates, PostReadingTime.minutes(for: feedPost.text) != nil {
       return .readingTime
     }
@@ -476,30 +471,32 @@ extension NativeFeedRowSupport {
     author.viewer?.blockedBy == true
   }
 
-    /// `Post.shouldShowTranslationButton`: the same cached answer, so the row and
-    /// the button cannot disagree. The language comes from the text itself, so an
-    /// untagged or mistagged post is judged by what it says.
-    private static func translationDecision(
-      text: String, languages: [String?], settings: Settings
-    ) -> PostTranslationDecision {
-      PostTranslationCache.shared.decision(
-        text: text,
-        declaredLangs: languages.compactMap { $0 },
-        userReadableLangs: settings.readableLanguages
-      )
+  /// What `Post` shows under its text for a post in another language.
+  enum LanguageLine: Equatable, Sendable {
+    /// The name of the declared language at this index of the post's `langs`.
+    case label(declaredIndex: Int)
+    /// "Translate from" this base language code.
+    case translate(from: String)
   }
 
-    /// `Post.indicatorLanguage`: a declared language the account does not read, on text it may not
-    /// be able to read either.
-    private static func showsLanguageIndicator(
-      text: String, languages: [String?], settings: Settings
-    ) -> Bool {
-      PostLanguageIndicators.labelIndex(
-        declaredLangs: languages,
-        userReadableLangs: settings.readableLanguages,
-        isEnabled: settings.showLanguageIndicators,
-        decision: translationDecision(text: text, languages: languages, settings: settings)
-      ) != nil
+  /// The line `Post` shows under this post's text (`Post.shouldShowTranslationButton`, then
+  /// `Post.indicatorLanguage`), or `nil` for none. Both ask the same cache, so the native and the
+  /// hosted row cannot disagree. The language to translate from comes from the text itself, so an
+  /// untagged or mistagged post is judged by what it says.
+  static func languageLine(for feedPost: AppBskyFeedPost, settings: Settings) -> LanguageLine? {
+    guard !feedPost.text.isEmpty else { return nil }
+    let languages = (feedPost.langs ?? []).map { $0.lang.baseLanguageCode?.lowercased() }
+    let decision = PostTranslationCache.shared.decision(
+      text: feedPost.text,
+      declaredLangs: languages.compactMap { $0 },
+      userReadableLangs: settings.readableLanguages)
+    if let source = decision.sourceLanguage { return .translate(from: source) }
+    return PostLanguageIndicators.labelIndex(
+      declaredLangs: languages,
+      userReadableLangs: settings.readableLanguages,
+      isEnabled: settings.showLanguageIndicators,
+      decision: decision
+    ).map { .label(declaredIndex: $0) }
   }
 }
 #endif

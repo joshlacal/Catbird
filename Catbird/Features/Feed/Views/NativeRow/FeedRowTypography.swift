@@ -23,6 +23,8 @@ enum NativeRowSymbolCache {
       let name: String
       // periphery:ignore - used by synthesized Hashable conformance.
       let font: UIFont
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let scale: UIImage.SymbolScale
     }
 
   private static var byPointSize: [PointSizeKey: UIImage] = [:]
@@ -86,10 +88,14 @@ enum NativeRowSymbolCache {
     return image
   }
 
-  static func image(systemName: String, font: UIFont) -> UIImage? {
-    let key = FontKey(name: systemName, font: font)
+  static func image(
+    systemName: String,
+    font: UIFont,
+    scale: UIImage.SymbolScale = .default
+  ) -> UIImage? {
+    let key = FontKey(name: systemName, font: font, scale: scale)
     if let hit = byFont[key] { return hit }
-    let config = UIImage.SymbolConfiguration(font: font)
+    let config = UIImage.SymbolConfiguration(font: font, scale: scale)
     guard let image = UIImage(systemName: systemName, withConfiguration: config) else { return nil }
     if byFont.count >= 64 { byFont.removeAll(keepingCapacity: true) }
     byFont[key] = image
@@ -227,6 +233,12 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   let metadata: UIFont
   let subheadline: UIFont
   let caption: UIFont
+  /// The font of the language name under a post (`AppTextRole.caption2` in `Post`).
+  let languageLabel: UIFont
+  /// The font of the "Translate from" line under a post (`AppTextRole.footnote` in `Post`).
+  let translateLabel: UIFont
+  /// The size of the globe in front of "Translate from".
+  let translateIconSize: CGSize
   let altBadgeRegular: UIFont
   let altBadgeLarge: UIFont
   let quoteName: UIFont
@@ -267,6 +279,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   let linkTitleParagraphStyle: NSParagraphStyle
   let linkDescriptionParagraphStyle: NSParagraphStyle
   let captionParagraphStyle: NSParagraphStyle
+  let languageLabelParagraphStyle: NSParagraphStyle
+  let translateLabelParagraphStyle: NSParagraphStyle
   let handleParagraphStyle: NSParagraphStyle?
   let timeParagraphStyle: NSParagraphStyle?
   let quoteNameParagraphStyle: NSParagraphStyle?
@@ -290,11 +304,15 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     metadata: UIFont,
     subheadline: UIFont? = nil,
     caption: UIFont? = nil,
+    languageLabel: UIFont? = nil,
+    translateLabel: UIFont? = nil,
     altBadgeRegular: UIFont? = nil,
     altBadgeLarge: UIFont? = nil,
     bodyLineSpacing: CGFloat,
     subheadlineLineSpacing: CGFloat? = nil,
     captionLineSpacing: CGFloat? = nil,
+    languageLabelLineSpacing: CGFloat? = nil,
+    translateLabelLineSpacing: CGFloat? = nil,
     bodyLine: AppLineHeightPlacement?,
     nameLine: AppLineHeightPlacement?,
     metadataLine: AppLineHeightPlacement?,
@@ -317,6 +335,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     self.metadata = metadata
     let resolvedSubheadline = subheadline ?? body.withSize(max(11, body.pointSize * (Typography.Size.subheadline / Typography.Size.body)))
     let resolvedCaption = caption ?? body.withSize(max(10, body.pointSize * (Typography.Size.caption / Typography.Size.body)))
+    let resolvedLanguageLabel = languageLabel ?? body.withSize(max(10, body.pointSize * (Typography.Size.micro / Typography.Size.body)))
+    let resolvedTranslateLabel = translateLabel ?? body.withSize(max(10, body.pointSize * (Typography.Size.footnote / Typography.Size.body)))
     let resolvedAltRegular = altBadgeRegular ?? name.withSize(max(10, body.pointSize * (Typography.Size.micro / Typography.Size.body)))
     let resolvedAltLarge = altBadgeLarge ?? resolvedSubheadline
 
@@ -350,6 +370,10 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
 
     self.subheadline = resolvedSubheadline
     self.caption = resolvedCaption
+    self.languageLabel = resolvedLanguageLabel
+    self.translateLabel = resolvedTranslateLabel
+    self.translateIconSize = NativeRowSymbolCache.image(
+      systemName: "globe", font: resolvedTranslateLabel, scale: .small)?.size ?? .zero
     self.altBadgeRegular = resolvedAltRegular
     self.altBadgeLarge = resolvedAltLarge
     self.bodyLineSpacing = bodyLineSpacing
@@ -406,6 +430,15 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     resolvedCapLine?.apply(to: capPara)
     capPara.lineBreakMode = .byWordWrapping
     self.captionParagraphStyle = capPara.copy() as? NSParagraphStyle ?? capPara
+
+    self.languageLabelParagraphStyle = Self.wrappingParagraphStyle(
+      font: resolvedLanguageLabel,
+      lineSpacing: languageLabelLineSpacing ?? (bodyLineSpacing * (Typography.Size.micro / Typography.Size.body)),
+      lineHeightFactor: inferredFactor)
+    self.translateLabelParagraphStyle = Self.wrappingParagraphStyle(
+      font: resolvedTranslateLabel,
+      lineSpacing: translateLabelLineSpacing ?? (bodyLineSpacing * (Typography.Size.footnote / Typography.Size.body)),
+      lineHeightFactor: inferredFactor)
 
     if let nameLine {
       let p = NSMutableParagraphStyle()
@@ -472,6 +505,16 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     self.secondaryBodyMeasureAttributes = [.font: resolvedSecBody.font, .kern: secBodyKern]
   }
 
+  private static func wrappingParagraphStyle(
+    font: UIFont, lineSpacing: CGFloat, lineHeightFactor: CGFloat?
+  ) -> NSParagraphStyle {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineSpacing = lineSpacing
+    lineHeightFactor.map { AppLineHeightPlacement.resolve(font: font, factor: $0) }?.apply(to: paragraph)
+    paragraph.lineBreakMode = .byWordWrapping
+    return paragraph.copy() as? NSParagraphStyle ?? paragraph
+  }
+
   func singleLineNameWidth(_ text: String) -> CGFloat {
     widthCache.nameWidth(text, attributes: nameMeasureAttributes)
   }
@@ -521,6 +564,10 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
       && lhs.quoteMetadataExtraTracking == rhs.quoteMetadataExtraTracking
       && lhs.subheadline == rhs.subheadline
       && lhs.caption == rhs.caption
+      && lhs.languageLabel == rhs.languageLabel
+      && lhs.translateLabel == rhs.translateLabel
+      && lhs.languageLabelParagraphStyle == rhs.languageLabelParagraphStyle
+      && lhs.translateLabelParagraphStyle == rhs.translateLabelParagraphStyle
       && lhs.bodyLineSpacing == rhs.bodyLineSpacing
       && lhs.subheadlineLineSpacing == rhs.subheadlineLineSpacing
       && lhs.captionLineSpacing == rhs.captionLineSpacing
@@ -570,6 +617,10 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
         fontManager, size: Typography.Size.subheadline, weight: .medium, textStyle: .subheadline, boldText: boldText)
       let caption = AppUIFont.font(
         fontManager, size: Typography.Size.caption, weight: .medium, textStyle: .caption1, boldText: boldText)
+      let languageLabel = AppUIFont.font(
+        fontManager, size: Typography.Size.micro, weight: .medium, textStyle: .caption2, boldText: boldText)
+      let translateLabel = AppUIFont.font(
+        fontManager, size: Typography.Size.footnote, weight: .regular, textStyle: .footnote, boldText: boldText)
       let altBadgeRegular = AppUIFont.font(
         fontManager, size: Typography.Size.micro, weight: .semibold, textStyle: .caption2, boldText: boldText)
       let altBadgeLarge = AppUIFont.font(
@@ -579,10 +630,13 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     let resolved = FeedRowTypography(
       body: body, name: name, metadata: metadata,
       subheadline: subheadline, caption: caption,
+      languageLabel: languageLabel, translateLabel: translateLabel,
       altBadgeRegular: altBadgeRegular, altBadgeLarge: altBadgeLarge,
       bodyLineSpacing: Self.bodyLineSpacing(fontManager: fontManager),
       subheadlineLineSpacing: max(0, Typography.Size.subheadline * (lineMult - 1.0)) * lineMult,
       captionLineSpacing: max(0, Typography.Size.caption * (lineMult - 1.0)) * lineMult,
+      languageLabelLineSpacing: max(0, Typography.Size.micro * (lineMult - 1.0)) * lineMult,
+      translateLabelLineSpacing: max(0, Typography.Size.footnote * (lineMult - 1.0)) * lineMult,
       bodyLine: lineHeightFactor.map { .resolve(font: body, factor: $0) },
       nameLine: lineHeightFactor.map { .resolve(font: name, factor: $0) },
       metadataLine: lineHeightFactor.map { .resolve(font: metadata, factor: $0) },

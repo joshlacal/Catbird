@@ -45,6 +45,7 @@ struct Post: View, Equatable {
     @Environment(AppState.self) private var appState
     @Environment(\.adultContentEnabled) private var adultContentEnabled
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
+    @Environment(\.requestedPostTranslation) private var requestedPostTranslation
     @Environment(\.catbirdTheme) private var catbirdTheme
     @State private var bluemojiEnriched: AttributedString?
     // Base styled text is cached in PostStyledTextCache.shared avoiding @State writes and re-renders
@@ -230,6 +231,9 @@ struct Post: View, Equatable {
             showLanguageSelection = false
             bluemojiEnriched = nil
         }
+        .onAppear {
+            if let requestedPostTranslation, requestedPostTranslation.consume(for: post) { toggleTranslation() }
+        }
         .task(id: BluemojiTaskKey(styledTextKey: key, adultContentEnabled: adultContentEnabled)) {
             let base = PostStyledTextCache.shared.get(for: key) ?? baseForBody
             if bluemojiEnriched != nil { bluemojiEnriched = nil }
@@ -335,6 +339,11 @@ struct Post: View, Equatable {
 
     // Extract language name formatting to prevent type checker explosion in ForEach
     private func languageName(for language: Locale.Language) -> String {
+        Self.languageName(for: language, locale: locale)
+    }
+
+    /// The name this row and the native feed row show for a post's language.
+    nonisolated static func languageName(for language: Locale.Language, locale: Locale) -> String {
         let identifier = language.languageCode?.identifier ?? ""
         let localized = locale.localizedString(forLanguageCode: identifier)
         return localized ?? (identifier.isEmpty ? String(localized: "Unknown", comment: "Fallback label when a post language code is unknown") : identifier)

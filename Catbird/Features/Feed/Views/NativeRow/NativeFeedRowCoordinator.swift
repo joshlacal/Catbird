@@ -72,6 +72,7 @@ final class NativeFeedRowCoordinator {
     let pronouns: String?
     let pronounSize: CGSize?
     let replyIndicator: NativeFeedRowReplyIndicatorContent?
+    let languageLine: NativeFeedRowLanguageLineContent?
     let text: NSAttributedString
     let signature: FeedPostContentSignature
     /// The post's reply, repost and like counts as the action bar draws them.
@@ -121,6 +122,7 @@ final class NativeFeedRowCoordinator {
       pronouns: String? = nil,
       pronounSize: CGSize? = nil,
       replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      languageLine: NativeFeedRowLanguageLineContent? = nil,
       text: NSAttributedString,
       signature: FeedPostContentSignature,
       counts: FeedActionBarCounts,
@@ -148,6 +150,7 @@ final class NativeFeedRowCoordinator {
       self.pronouns = pronouns
       self.pronounSize = pronounSize
       self.replyIndicator = replyIndicator
+      self.languageLine = languageLine
       self.text = text
       self.signature = signature
       self.counts = counts
@@ -176,6 +179,7 @@ final class NativeFeedRowCoordinator {
       pronouns: String? = nil,
       pronounSize: CGSize? = nil,
       replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      languageLine: NativeFeedRowLanguageLineContent? = nil,
       text: NSAttributedString,
       signature: FeedPostContentSignature,
       counts: FeedActionBarCounts,
@@ -192,7 +196,7 @@ final class NativeFeedRowCoordinator {
         avatarAccessibilityLabel: avatarAccessibilityLabel, createdAt: createdAt, displayName: displayName,
         handle: handle, nameAttributedText: nameAttributedText, handleAttributedText: handleAttributedText,
         verification: verification, isAutomated: isAutomated, pronouns: pronouns, pronounSize: pronounSize,
-        replyIndicator: replyIndicator, text: text, signature: signature, counts: counts,
+        replyIndicator: replyIndicator, languageLine: languageLine, text: text, signature: signature, counts: counts,
         canCopyLink: canCopyLink, avatarURL: avatarURL, avatarRequest: avatarRequest, repost: repost, embed: embed,
         parentPost: parentPost)
     }
@@ -215,6 +219,7 @@ final class NativeFeedRowCoordinator {
       let pronouns: String?
       let pronounSize: CGSize?
       let replyIndicator: NativeFeedRowReplyIndicatorContent?
+      let languageLine: NativeFeedRowLanguageLineContent?
       let text: NSAttributedString
       let counts: FeedActionBarCounts
       let canCopyLink: Bool
@@ -238,6 +243,7 @@ final class NativeFeedRowCoordinator {
         pronouns: String? = nil,
         pronounSize: CGSize? = nil,
         replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+        languageLine: NativeFeedRowLanguageLineContent? = nil,
         text: NSAttributedString,
         counts: FeedActionBarCounts,
         canCopyLink: Bool,
@@ -260,6 +266,7 @@ final class NativeFeedRowCoordinator {
         self.pronouns = pronouns
         self.pronounSize = pronounSize
         self.replyIndicator = replyIndicator
+        self.languageLine = languageLine
         self.text = text
         self.counts = counts
         self.canCopyLink = canCopyLink
@@ -284,6 +291,7 @@ final class NativeFeedRowCoordinator {
         pronouns: String? = nil,
         pronounSize: CGSize? = nil,
         replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+        languageLine: NativeFeedRowLanguageLineContent? = nil,
         text: NSAttributedString,
         counts: FeedActionBarCounts,
         canCopyLink: Bool,
@@ -297,7 +305,7 @@ final class NativeFeedRowCoordinator {
           avatarAccessibilityLabel: avatarAccessibilityLabel, createdAt: createdAt, displayName: displayName,
           handle: handle, nameAttributedText: nameAttributedText, handleAttributedText: handleAttributedText,
           verification: verification, isAutomated: isAutomated, pronouns: pronouns, pronounSize: pronounSize,
-          replyIndicator: replyIndicator, text: text, counts: counts, canCopyLink: canCopyLink,
+          replyIndicator: replyIndicator, languageLine: languageLine, text: text, counts: counts, canCopyLink: canCopyLink,
           avatarURL: avatarURL, avatarRequest: avatarRequest, embed: embed)
       }
     }
@@ -365,6 +373,9 @@ final class NativeFeedRowCoordinator {
   private var posts: [String: CachedFeedViewPost] = [:]
   private var signatures: [String: FeedPostContentSignature] = [:]
   private var decisions: [String: (signature: FeedPostContentSignature, decision: Decision)] = [:]
+  /// The posts the reader asked to translate, by feed item. The SwiftUI row owns translation, so these
+  /// items stay hosted, whatever their decision, until they leave the feed.
+  private var translationRequests: [String: PostTranslationRequest] = [:]
   private enum DequeuedCellKind: Equatable {
     case hosted
     case native(NativeFeedCellArchetype)
@@ -459,6 +470,9 @@ final class NativeFeedRowCoordinator {
   private lazy var sharedLayoutWidthChangedForRow: (String, CGFloat) -> Void = { [weak self] postID, width in
     self?.cellWidthChanged(postID: postID, to: width)
   }
+  private lazy var sharedTranslateForRow: (String, Bool) -> Void = { [weak self] postID, isParent in
+    self?.requestTranslation(postID: postID, isParent: isParent)
+  }
   private var cachedSharedActions: NativeFeedRowActions?
   /// How many decisions were made on the main actor, because no preparation had made them yet.
   private(set) var mainActorDecisionCount = 0
@@ -509,6 +523,7 @@ final class NativeFeedRowCoordinator {
       pendingImagePrefetchRequests.removeAll(keepingCapacity: true)
       decisionCounter.reset()
       decisions.removeAll()
+      translationRequests.removeAll()
       rowTimes.removeAll()
       quoteRowTimes.removeAll()
       parentRowTimes.removeAll()
@@ -573,6 +588,7 @@ final class NativeFeedRowCoordinator {
   /// decision cache nor a post that is not decoded affects them.
   func didApplySnapshot() {
     decisions = decisions.filter { posts[$0.key] != nil }
+    translationRequests = translationRequests.filter { posts[$0.key] != nil }
     dequeuedCellKind = dequeuedCellKind.filter { posts[$0.key] != nil }
     pendingReconfigure = pendingReconfigure.filter { posts[$0] != nil }
     requestedCellWidths = requestedCellWidths.filter { posts[$0.key.postID] != nil }
@@ -606,6 +622,7 @@ final class NativeFeedRowCoordinator {
   /// How the post with `postID` renders in the current snapshot.
   func decision(forPostID postID: String) -> Decision? {
     guard let cached = posts[postID], let signature = signatures[postID], let settings else { return nil }
+    if translationRequests[postID] != nil { return .hosted(.translationRequested) }
     if let entry = decisions[postID], entry.signature == signature { return entry.decision }
     let decision = Self.decide(
       postID: postID, entry: NativeFeedRowSupport.Entry(cached), signature: signature, settings: settings)
@@ -629,7 +646,7 @@ final class NativeFeedRowCoordinator {
   /// Never runs main-actor classification; used by collection view prefetching to skip duplicate
   /// image prefetch work for rows already prefetched by `NativeFeedRowPreparation`.
   func isCachedNativeRow(forPostID postID: String) -> Bool {
-    guard let signature = signatures[postID], let entry = decisions[postID],
+    guard translationRequests[postID] == nil, let signature = signatures[postID], let entry = decisions[postID],
           entry.signature == signature, case .native = entry.decision else {
       return false
     }
@@ -639,7 +656,7 @@ final class NativeFeedRowCoordinator {
   /// Returns an HLS `VideoModel` for prewarming if `postID` is already decided as a native row
   /// containing a non-GIF HLS video embed. Never runs main-actor classification.
   func cachedVideoModel(forPostID postID: String) -> VideoModel? {
-    guard let signature = signatures[postID], let entry = decisions[postID],
+    guard translationRequests[postID] == nil, let signature = signatures[postID], let entry = decisions[postID],
           entry.signature == signature, case .native(let row) = entry.decision else {
       return nil
     }
@@ -663,6 +680,24 @@ final class NativeFeedRowCoordinator {
       aspectRatio: video.aspectRatio,
       thumbnailURL: video.thumbnailURL,
       alt: video.alt)
+  }
+
+  // MARK: - Translation
+
+  /// "Translate from" was tapped under the item's post, or under the parent post its row shows.
+  /// Hands the item to the SwiftUI row, which starts the translation as it appears.
+  func requestTranslation(postID: String, isParent: Bool) {
+    guard translationRequests[postID] == nil, let row = nativeRow(forPostID: postID),
+      let post = (isParent ? row.parentPost?.postBox : row.postBox)?.post,
+      let feedPost = post.record.decoded(AppBskyFeedPost.self)
+    else { return }
+    translationRequests[postID] = PostTranslationRequest(post: feedPost)
+    if pendingReconfigure.insert(postID).inserted { onNeedsReconfigure?() }
+  }
+
+  /// The translation the item's SwiftUI row starts when it appears, if one was asked for.
+  func translationRequest(forPostID postID: String) -> PostTranslationRequest? {
+    translationRequests[postID]
   }
 
   /// Records which native reuse pool the item was dequeued from.
@@ -758,6 +793,7 @@ final class NativeFeedRowCoordinator {
         isAutomated: parent.isAutomated,
         pronouns: parent.pronouns,
         replyIndicator: parent.replyIndicator,
+        languageLine: parent.languageLine,
         actionBarState: parentBar.state,
         actionBarCounts: parent.counts,
         avatarURL: parent.avatarURL,
@@ -783,6 +819,7 @@ final class NativeFeedRowCoordinator {
       actionBarState: mainBar.state,
       metadataColor: settings.colors.metadata, actionBarCounts: row.counts, avatarURL: row.avatarURL,
       repost: row.repost, pronouns: row.pronouns, replyIndicator: row.replyIndicator,
+      languageLine: row.languageLine,
       embed: embedContent, cardColors: settings.colors.cardColors,
       largerAltTextBadges: settings.largerAltTextBadges, autoplayVideos: settings.autoplayVideos,
       parentPost: parentContent,
@@ -949,6 +986,7 @@ final class NativeFeedRowCoordinator {
         isAutomated: parent.isAutomated,
         pronounSize: parent.pronounSize,
         hasReplyIndicator: parent.replyIndicator != nil,
+        languageLine: parent.languageLine?.layoutInput,
         text: parent.text,
         embed: pEmbed)
     }
@@ -958,7 +996,8 @@ final class NativeFeedRowCoordinator {
       isAutomated: row.isAutomated, text: row.text,
       contentSignature: row.signature, maxContentWidth: settings.maxContentWidth,
       displayScale: settings.displayScale, pronounSize: row.pronounSize,
-      hasReplyIndicator: row.replyIndicator != nil, hasRepostBanner: row.repost != nil,
+      hasReplyIndicator: row.replyIndicator != nil, languageLine: row.languageLine?.layoutInput,
+      hasRepostBanner: row.repost != nil,
         embed: embedInput, parentPost: parentInput, hasKnownLikers: row.postBox.knownLikers != nil)
   }
 
@@ -1143,6 +1182,7 @@ final class NativeFeedRowCoordinator {
       actionBarForRow: sharedActionBarForRow,
       optionsMenuForRow: sharedOptionsMenuForRow,
       layoutWidthChangedForRow: sharedLayoutWidthChangedForRow,
+      translateForRow: sharedTranslateForRow,
       linkPreviewBrowser: sceneContext.urlHandler)
     cachedSharedActions = built
     return built
@@ -1169,6 +1209,7 @@ final class NativeFeedRowCoordinator {
         self?.optionsMenu(for: post, postID: postID, isParentPost: post.uri.uriString() != mainPostURI) ?? []
       },
       layoutWidthChanged: { [weak self] _, width in self?.cellWidthChanged(postID: postID, to: width) },
+      translateForRow: sharedTranslateForRow,
       linkPreviewBrowser: sceneContext.urlHandler)
   }
 
@@ -1753,7 +1794,8 @@ final class NativeFeedRowCoordinator {
       handleAttributedText: mainPrepared.handleAttributedText,
       verification: mainPrepared.verification, isAutomated: mainPrepared.isAutomated,
       pronouns: mainPrepared.pronouns, pronounSize: mainPrepared.pronounSize,
-      replyIndicator: mainPrepared.replyIndicator, text: mainPrepared.text, signature: signature,
+      replyIndicator: mainPrepared.replyIndicator, languageLine: mainPrepared.languageLine,
+      text: mainPrepared.text, signature: signature,
       counts: mainPrepared.counts, canCopyLink: mainPrepared.canCopyLink,
       avatarURL: mainPrepared.avatarURL, avatarRequest: mainPrepared.avatarRequest,
       repost: repostContent, embed: mainPrepared.embed,
@@ -1814,6 +1856,7 @@ final class NativeFeedRowCoordinator {
       isAutomated: AutomationBadge.isSelfDeclared(labels: author.labels, authorDID: author.did),
       pronouns: resolvedPronouns, pronounSize: resolvedPronounSize,
       replyIndicator: replyIndicator,
+      languageLine: prepareLanguageLine(for: feedPost, settings: settings),
       text: text,
       counts: FeedActionBarCounts(
         replyCount: post.replyCount ?? 0, repostCount: post.repostCount ?? 0, likeCount: post.likeCount ?? 0,
@@ -1822,6 +1865,42 @@ final class NativeFeedRowCoordinator {
       avatarURL: avatarURL,
       avatarRequest: avatarRequest,
       embed: preparedEmbed)
+  }
+
+  /// The language name or "Translate from" button under the post's text, worded as in `Post`.
+  private nonisolated static func prepareLanguageLine(
+    for feedPost: AppBskyFeedPost, settings: Settings
+  ) -> NativeFeedRowLanguageLineContent? {
+    guard let line = NativeFeedRowSupport.languageLine(for: feedPost, settings: settings.support) else {
+      return nil
+    }
+    let typography = settings.typography
+    switch line {
+    case .label(let index):
+      guard let language = feedPost.langs?[index].lang else { return nil }
+      return NativeFeedRowLanguageLineContent(
+        attributedText: NSAttributedString(
+          string: Post.languageName(for: language, locale: .current),
+          attributes: [
+            .font: typography.languageLabel,
+            .kern: typography.kerning,
+            .foregroundColor: settings.colors.metadata,
+            .paragraphStyle: typography.languageLabelParagraphStyle,
+          ]),
+        offersTranslation: false)
+    case .translate(let code):
+      let name = Post.languageName(for: Locale.Language(identifier: code), locale: .current)
+      return NativeFeedRowLanguageLineContent(
+        attributedText: NSAttributedString(
+          string: String(localized: "Translate from \(name)"),
+          attributes: [
+            .font: typography.translateLabel,
+            .kern: typography.kerning,
+            .foregroundColor: settings.colors.accentLink,
+            .paragraphStyle: typography.translateLabelParagraphStyle,
+          ]),
+        offersTranslation: true)
+    }
   }
 
   private nonisolated static func prepareReplyIndicator(
@@ -2137,7 +2216,9 @@ extension NativeFeedRowCoordinator {
     }
 
     func preparationIsSettled(postID: String, signature: FeedPostContentSignature) -> Bool {
-      guard let entry = coordinator?.decisions[postID], entry.signature == signature,
+      guard let coordinator else { return false }
+      if coordinator.translationRequests[postID] != nil { return true }
+      guard let entry = coordinator.decisions[postID], entry.signature == signature,
         case .hosted = entry.decision
       else { return false }
       return true

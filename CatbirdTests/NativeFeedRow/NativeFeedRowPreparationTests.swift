@@ -598,12 +598,12 @@ struct NativeFeedRowPreparationTests {
   func counterCountsPastSummaries() {
     let counter = NativeFeedRowDecisionCounter()
     for index in 0..<(NativeFeedRowDecisionCounter.summaryInterval * 2 + 3) {
-      counter.record(index.isMultiple(of: 3) ? .hosted(.translationOffered) : .native)
+      counter.record(index.isMultiple(of: 3) ? .hosted(.readingTime) : .native)
     }
     #expect(counter.total == 203)
-    #expect(counter.counts[.hosted(.translationOffered)] == 68)
+    #expect(counter.counts[.hosted(.readingTime)] == 68)
     #expect(counter.counts[.native] == 135)
-    #expect(counter.summary == "native=135 translationOffered=68")
+    #expect(counter.summary == "native=135 readingTime=68")
   }
 
   // MARK: - Window

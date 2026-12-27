@@ -192,6 +192,21 @@
       }
     }
 
+    func ensureLanguageLineView() -> FeedPostLanguageLineView {
+      if let languageLineView { return languageLineView }
+      let view = FeedPostLanguageLineView()
+      hostView?.insertSubview(view, belowSubview: textView)
+      languageLineView = view
+      return view
+    }
+
+    func hideLanguageLineIfNeeded() {
+      if let view = languageLineView, !view.isHidden {
+        view.prepareForReuse()
+        view.isHidden = true
+      }
+    }
+
     func hideAllEmbedsIfNeeded() {
       hideImageGridIfNeeded()
       hideExternalEmbedIfNeeded()

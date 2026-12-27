@@ -36,6 +36,7 @@
 
     struct PostAccessibilityFlags: Equatable {
       let hasReplyIndicator: Bool
+      let hasLanguageLine: Bool
       let hasImageGrid: Bool
       let hasExternalEmbed: Bool
       let hasQuoteCard: Bool
@@ -44,6 +45,7 @@
 
       static let plain = PostAccessibilityFlags(
         hasReplyIndicator: false,
+        hasLanguageLine: false,
         hasImageGrid: false,
         hasExternalEmbed: false,
         hasQuoteCard: false,
@@ -65,6 +67,7 @@
     let optionsGlyph = UIImageView(image: UIImage(systemName: "ellipsis"))
 
     var replyIndicatorView: FeedPostReplyIndicatorView?
+    var languageLineView: FeedPostLanguageLineView?
     var imageGridView: FeedPostImageGridView?
     var externalEmbedView: FeedPostExternalEmbedView?
     var quoteCardView: FeedPostQuoteCardView?
@@ -110,6 +113,10 @@
     lazy var replyIndicatorTapHandler: () -> Void = { [weak self] in
       guard let self, let did = self.currentReplyTargetDID, let actions = self.actions else { return }
       actions.openProfile(did)
+    }
+    lazy var translateHandler: () -> Void = { [weak self] in
+      guard let self, let postID = self.currentPostID else { return }
+      self.actions?.translateForRow?(postID, self.isParent)
     }
     lazy var primaryImageSelectHandler: (Int) -> Void = { [weak self] index in
       guard let self, let images = self.currentPrimaryImages, let actions = self.actions else { return }
@@ -264,6 +271,7 @@
       var postElements: [UIView] = [avatarView, headerView, optionsButton]
       if currentPostFlags.hasReplyIndicator, let replyIndicatorView { postElements.append(replyIndicatorView) }
       postElements.append(textView)
+      if currentPostFlags.hasLanguageLine, let languageLineView { postElements.append(languageLineView) }
       if currentPostFlags.hasImageGrid, let imageGridView { postElements.append(imageGridView) }
       if currentPostFlags.hasGalleryCarousel, let galleryCarouselView { postElements.append(galleryCarouselView) }
       if currentPostFlags.hasExternalEmbed, let externalEmbedView { postElements.append(externalEmbedView) }
@@ -317,6 +325,7 @@
       avatarView.prepareForCellReuse()
       knownLikersControl?.clear()
       hideReplyIndicatorIfNeeded()
+      hideLanguageLineIfNeeded()
       hideAllEmbedsIfNeeded()
       textView.onOpenLink = nil
       textView.linkPreviewBrowser = nil
