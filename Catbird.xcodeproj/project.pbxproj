@@ -150,6 +150,7 @@
 			membershipExceptions = (
 				AppIntent.swift,
 				Assets.xcassets,
+				"CatbirdFeedWidget+AppLock.swift",
 				CatbirdFeedWidget.swift,
 				CatbirdFeedWidgetBundle.swift,
 				Compose/ComposeWidget.swift,
@@ -187,6 +188,7 @@
 			membershipExceptions = (
 				NSEMemoryHeadroomGate.swift,
 				NotificationImageAttachment.swift,
+				"NotificationService+AppLock.swift",
 				"NotificationService+QuietNotifications.swift",
 				NotificationService.swift,
 				ProfileCacheDatabase.swift,
@@ -1454,6 +1456,7 @@
 					NativeArchiveMockNetwork.swift,
 					JoinedConversationFixture.swift,
 					TestRequirements.swift,
+					MacOSAppLockRelockTests.swift,
 					MacOSFeedTests.swift,
 					MacOSNavigationAndCommandsTests.swift,
 					ProfileMuteStateTests.swift,
@@ -1486,6 +1489,7 @@
 					NativeArchiveMockNetwork.swift,
 					JoinedConversationFixture.swift,
 					TestRequirements.swift,
+					MacOSAppLockRelockTests.swift,
 					MacOSFeedTests.swift,
 					MacOSNavigationAndCommandsTests.swift,
 					ProfileMuteStateTests.swift,

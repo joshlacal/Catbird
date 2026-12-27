@@ -41,7 +41,6 @@ extension AppState {
         try executeSecondaryGatewayRequest(
           request,
           context: context,
-          strippedHomeDid: strippedHomeDid,
           policy: requestPolicy,
           boundedSessionFactory: boundedSessionFactory
         )
@@ -52,7 +51,6 @@ extension AppState {
   private nonisolated static func executeSecondaryGatewayRequest(
     _ request: PlatformHttpRequest,
     context: SecondaryAccountGatewayContext,
-    strippedHomeDid: String,
     policy: NetGuardHTTPRequestPolicy,
     boundedSessionFactory: (@Sendable () -> NetGuardBoundedSession)?
   ) throws -> PlatformHttpResponse {

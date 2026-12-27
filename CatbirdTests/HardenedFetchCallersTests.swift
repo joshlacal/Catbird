@@ -2,9 +2,10 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Testing
+
 @testable import Catbird
 
-private final class HardenedCallerStubProtocol: URLProtocol, @unchecked Sendable {
+final class HardenedCallerStubProtocol: URLProtocol, @unchecked Sendable {
   enum ResponsePlan: Sendable {
     case body(status: Int = 200, mime: String = "application/octet-stream", data: Data)
     case redirect(status: Int = 302, location: String)
@@ -89,7 +90,7 @@ private final class HardenedCallerStubProtocol: URLProtocol, @unchecked Sendable
   override func stopLoading() {}
 }
 
-private func makeStubFetcher(peer: String = "93.184.216.34") -> HardenedURLFetcher {
+func makeStubFetcher(peer: String = "93.184.216.34") -> HardenedURLFetcher {
   HardenedURLFetcher(
     protocolClasses: [HardenedCallerStubProtocol.self],
     resolver: { host in
@@ -103,7 +104,7 @@ private func makeStubFetcher(peer: String = "93.184.216.34") -> HardenedURLFetch
   )
 }
 
-private func makeMinimalPNGData() throws -> Data {
+func makeMinimalPNGData() throws -> Data {
   let colorSpace = CGColorSpaceCreateDeviceRGB()
   let context = try #require(
     CGContext(
@@ -185,20 +186,64 @@ struct HardenedFetchCallersTests {
     }
   }
 
-  @Test("StreamplaceService rejects redirects and oversize playlists")
-  func streamplaceRejectsRedirectAndOversize() async {
+  @Test("StreamplaceService follows a public redirect and refuses a private or endless one")
+  func streamplaceRedirects() async throws {
+    let playlist = """
+      #EXTM3U
+      #EXT-X-BYTERANGE:1@0
+      https://cdn.streamplace.example/seg.mp4
+      """
     HardenedCallerStubProtocol.reset()
     HardenedCallerStubProtocol.install(
       urlPrefix: "https://vod-beta.stream.place/xrpc/place.stream.playback.getVideoPlaylist",
-      plan: .redirect(location: "https://evil.example/playlist.m3u8")
+      plan: .body(data: Data(playlist.utf8))
     )
-    await #expect(throws: HardenedFetchError.tooManyRedirects) {
+    HardenedCallerStubProtocol.install(
+      urlPrefix: "https://vod-beta.stream.place/xrpc/place.stream.playback.getInitSegment",
+      plan: .body(data: Data([0x01]))
+    )
+    HardenedCallerStubProtocol.install(
+      urlPrefix: "https://cdn.streamplace.example/seg.mp4",
+      plan: .redirect(location: "https://edge.streamplace.example/seg.mp4")
+    )
+    HardenedCallerStubProtocol.install(
+      urlPrefix: "https://edge.streamplace.example/seg.mp4",
+      plan: .body(status: 206, data: Data([0x02]))
+    )
+    let fragment = try await StreamplaceService.fetchThumbnailFragment(
+      forURI: "at://did:plc:alice/place.stream.video/redirect",
+      fetcher: makeStubFetcher()
+    )
+    #expect(fragment == Data([0x01, 0x02]))
+
+    HardenedCallerStubProtocol.install(
+      urlPrefix: "https://edge.streamplace.example/seg.mp4",
+      plan: .body(data: Data([0x03])),
+      host: "edge.streamplace.example",
+      resolvesTo: "10.0.0.5"
+    )
+    await #expect(throws: HardenedFetchError.rejected(.blockedHost)) {
       _ = try await StreamplaceService.fetchThumbnailFragment(
-        forURI: "at://did:plc:alice/place.stream.video/redirect",
+        forURI: "at://did:plc:alice/place.stream.video/private-redirect",
         fetcher: makeStubFetcher()
       )
     }
 
+    HardenedCallerStubProtocol.reset()
+    HardenedCallerStubProtocol.install(
+      urlPrefix: "https://vod-beta.stream.place/xrpc/place.stream.playback.getVideoPlaylist",
+      plan: .redirect(location: "https://vod-beta.stream.place/xrpc/place.stream.playback.getVideoPlaylist")
+    )
+    await #expect(throws: HardenedFetchError.tooManyRedirects) {
+      _ = try await StreamplaceService.fetchThumbnailFragment(
+        forURI: "at://did:plc:alice/place.stream.video/loop",
+        fetcher: makeStubFetcher()
+      )
+    }
+  }
+
+  @Test("StreamplaceService rejects oversize playlists")
+  func streamplaceRejectsOversize() async {
     HardenedCallerStubProtocol.reset()
     let hugePlaylist = Data(repeating: 0x41, count: 4 * 1_024 * 1_024 + 1)
     HardenedCallerStubProtocol.install(
@@ -292,66 +337,5 @@ struct HardenedFetchCallersTests {
       """
     let parsed = LiveHandleDomainProber.parseDIDDocument(data: Data(httpsDoc.utf8))
     #expect(parsed?.pdsEndpoint.absoluteString == "https://pds.secure.example")
-  }
-
-  // MARK: - CopilotImageSupport
-
-  @Test("CopilotImageSupport loads public HTTPS images and rejects private IPs")
-  func copilotImageSupportLoadsPublicAndRejectsPrivateIP() async throws {
-    HardenedCallerStubProtocol.reset()
-    let pngData = try makeMinimalPNGData()
-    HardenedCallerStubProtocol.install(
-      urlPrefix: "https://images.example/valid.png",
-      plan: .body(mime: "image/png", data: pngData)
-    )
-    let image = try await CopilotImageSupport.loadImage(
-      URL(string: "https://images.example/valid.png")!,
-      fetcher: makeStubFetcher()
-    )
-    #expect(image.width > 0 && image.height > 0)
-
-    HardenedCallerStubProtocol.reset()
-    HardenedCallerStubProtocol.install(
-      urlPrefix: "https://internal.images.example/pic.png",
-      plan: .body(mime: "image/png", data: pngData),
-      host: "internal.images.example",
-      resolvesTo: "169.254.169.254"
-    )
-    await #expect(throws: (any Error).self) {
-      _ = try await CopilotImageSupport.loadImage(
-        URL(string: "https://internal.images.example/pic.png")!,
-        fetcher: makeStubFetcher()
-      )
-    }
-    #expect(HardenedCallerStubProtocol.recordedRequests().isEmpty)
-  }
-
-  @Test("CopilotImageSupport rejects redirects and responses larger than 8 MiB")
-  func copilotImageSupportRejectsRedirectAndOversize() async {
-    HardenedCallerStubProtocol.reset()
-    HardenedCallerStubProtocol.install(
-      urlPrefix: "https://redirect.images.example/pic.png",
-      plan: .redirect(location: "https://other.images.example/pic.png")
-    )
-    await #expect(throws: (any Error).self) {
-      _ = try await CopilotImageSupport.loadImage(
-        URL(string: "https://redirect.images.example/pic.png")!,
-        fetcher: makeStubFetcher()
-      )
-    }
-    #expect(!HardenedCallerStubProtocol.recordedRequests().contains { $0.url?.host == "other.images.example" })
-
-    HardenedCallerStubProtocol.reset()
-    let oversized = Data(repeating: 0, count: CopilotImageSupport.maximumDownloadBytes + 1)
-    HardenedCallerStubProtocol.install(
-      urlPrefix: "https://large.images.example/huge.png",
-      plan: .body(mime: "image/png", data: oversized)
-    )
-    await #expect(throws: (any Error).self) {
-      _ = try await CopilotImageSupport.loadImage(
-        URL(string: "https://large.images.example/huge.png")!,
-        fetcher: makeStubFetcher()
-      )
-    }
   }
 }

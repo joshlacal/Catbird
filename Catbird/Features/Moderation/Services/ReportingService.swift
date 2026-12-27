@@ -276,28 +276,30 @@ final class ReportingService {
             throw error
         }
     }
-    /// Submit an appeal for a taken-down account to official Bluesky moderation service
-    func submitAccountAppeal(
-        userDID: String,
-        details: String? = nil
-    ) async throws -> Bool {
-        let did = try DID(didString: userDID)
-        let subject = createUserSubject(did: did)
-        do {
-            return try await submitReport(
-                subject: subject,
-                reasonType: .toolsozonereportdefsreasonappeal,
-                reason: details,
-                labelerDid: Self.officialBlueskyDID,
-                expectedAccountDID: userDID
-            )
-        } catch {
-            if let xrpcError = error as? ATProtoXRPCError, xrpcError.error == "AlreadyAppealed" {
-                throw LabelAppealError.alreadyAppealed
-            }
-            throw error
-        }
+  /// Submit an appeal for a taken-down account. Bluesky's moderation service
+  /// unless `labelerDid` names another, such as Catbird's own (`CatbirdModeration`).
+  func submitAccountAppeal(
+    userDID: String,
+    details: String? = nil,
+    labelerDid: String = ReportingService.officialBlueskyDID
+  ) async throws -> Bool {
+    let did = try DID(didString: userDID)
+    let subject = createUserSubject(did: did)
+    do {
+      return try await submitReport(
+        subject: subject,
+        reasonType: .toolsozonereportdefsreasonappeal,
+        reason: details,
+        labelerDid: labelerDid,
+        expectedAccountDID: userDID
+      )
+    } catch {
+      if let xrpcError = error as? ATProtoXRPCError, xrpcError.error == "AlreadyAppealed" {
+        throw LabelAppealError.alreadyAppealed
+      }
+      throw error
     }
+  }
     
     /// Checks if a label is active (not negated and not expired)
     static func isLabelActive(_ label: ComAtprotoLabelDefs.Label, at date: Date = Date()) -> Bool {

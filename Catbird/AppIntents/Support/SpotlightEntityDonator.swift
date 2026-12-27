@@ -196,7 +196,7 @@ actor SpotlightEntityDonator {
   private func activeExportContext() async -> ExportContext? {
     let generation = exportGeneration
     let context: ExportContext? = await MainActor.run {
-      guard let appState = AppStateManager.shared.lifecycle.appState,
+      guard !Self.isAppLockBlockingExport(), let appState = AppStateManager.shared.lifecycle.appState,
             appState.ageAccess.allows(.generalContent) else { return nil }
       let policy = appState.moderationPolicy
       guard policy.isConfirmed, policy.accountDID != nil,

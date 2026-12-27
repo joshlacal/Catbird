@@ -18,7 +18,10 @@ final class FeedViewportAnchorTests: XCTestCase {
     let collection: UICollectionView
     var source: UICollectionViewDiffableDataSource<Int, Row>!
 
-    init(topInset: CGFloat = 100) throws {
+      init(
+        topInset: CGFloat = 100, layout custom: UICollectionViewLayout? = nil,
+        cellClass: UICollectionViewCell.Type = UICollectionViewCell.self
+      ) throws {
       let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
       window = UIWindow(windowScene: scene)
       window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
@@ -26,10 +29,10 @@ final class FeedViewportAnchorTests: XCTestCase {
       layout.itemSize = CGSize(width: 380, height: 100)
       layout.minimumLineSpacing = 0
       layout.minimumInteritemSpacing = 0
-      collection = UICollectionView(frame: window.bounds, collectionViewLayout: layout)
+        collection = UICollectionView(frame: window.bounds, collectionViewLayout: custom ?? layout)
       collection.contentInsetAdjustmentBehavior = .never
       collection.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: 20, right: 0)
-      collection.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "row")
+        collection.register(cellClass, forCellWithReuseIdentifier: "row")
       controller.view.addSubview(collection)
       window.rootViewController = controller
       window.isHidden = false
@@ -60,7 +63,63 @@ final class FeedViewportAnchorTests: XCTestCase {
     }
   }
 
+    /// Measures taller than the layout's estimate, as feed rows do.
+    final class TallCell: UICollectionViewCell {
+      static let height: CGFloat = 450
+
+      override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes)
+        -> UICollectionViewLayoutAttributes
+      {
+        attributes.size.height = Self.height
+        return attributes
+      }
+    }
+
   var rows: [Row] { (0..<30).map { .post("p\($0)") } }
+
+    /// A list whose rows measure far taller than its estimate, none of them past the first
+    /// screen shown yet, as after a relaunch.
+    private func unmeasuredList() async throws -> Fixture {
+      let size = NSCollectionLayoutSize(
+        widthDimension: .fractionalWidth(1), heightDimension: .estimated(52))
+      let group = NSCollectionLayoutGroup.vertical(
+        layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)])
+      let fixture = try Fixture(
+        layout: UICollectionViewCompositionalLayout(section: NSCollectionLayoutSection(group: group)),
+        cellClass: TallCell.self)
+      await fixture.apply((0..<80).map { .post("p\($0)") })
+      return fixture
+    }
+
+    func testRestoreReachesDeepIntoARowThatHasNotBeenMeasured() async throws {
+      for id in ["p20", "p60"] {
+        let fixture = try await unmeasuredList()
+        defer { fixture.window.isHidden = true }
+        let index = try XCTUnwrap(fixture.index(id))
+        XCTAssertNil(fixture.collection.cellForItem(at: index), "the row must start unmeasured")
+
+        FeedViewportAnchor(postID: id, viewportY: -300, isAtTop: false)
+          .restore(in: fixture.collection, indexPath: index)
+        fixture.collection.layoutIfNeeded()
+
+        let cell = try XCTUnwrap(fixture.collection.cellForItem(at: index), "restored past \(id)")
+        XCTAssertEqual(cell.frame.height, TallCell.height, accuracy: 1)
+        XCTAssertEqual(try fixture.viewportY(id), -300, accuracy: 1)
+      }
+    }
+
+    func testRestoreStaysAtTheTopOfARowNowShorterThanTheSavedDepth() async throws {
+      let fixture = try await unmeasuredList()
+      defer { fixture.window.isHidden = true }
+      let index = try XCTUnwrap(fixture.index("p20"))
+
+      FeedViewportAnchor(postID: "p20", viewportY: -(TallCell.height + 150), isAtTop: false)
+        .restore(in: fixture.collection, indexPath: index)
+      fixture.collection.layoutIfNeeded()
+
+      XCTAssertNotNil(fixture.collection.cellForItem(at: index))
+      XCTAssertEqual(try fixture.viewportY("p20"), 0, accuracy: 1)
+    }
 
   func testHeaderIsSkippedWhenCapturingFirstVisiblePost() async throws {
     let fixture = try Fixture()

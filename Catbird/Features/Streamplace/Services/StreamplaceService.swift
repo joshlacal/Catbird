@@ -172,11 +172,6 @@ final class StreamplaceService {
   // Instead: fetch the init segment + a mid-video data segment directly from
   // the CDN, combine into a minimal MP4 fragment, extract a frame from that.
 
-  private static let thumbnailPlaylistMaxBytes = 4 * 1_024 * 1_024
-  private static let thumbnailInitSegmentMaxBytes = 2 * 1_024 * 1_024
-  private static let thumbnailMediaSegmentMaxBytes = 8 * 1_024 * 1_024
-  private static let thumbnailFetchTimeout: TimeInterval = 15
-
   private struct HLSSegment {
     let url: URL
     let length: Int
@@ -229,10 +224,10 @@ final class StreamplaceService {
 
     let playlistPolicy = HardenedFetchPolicy(
       allowedSchemes: ["https"],
-      maximumRedirects: 0,
-      maximumBytes: thumbnailPlaylistMaxBytes,
+      maximumRedirects: ThumbnailLimits.redirects,
+      maximumBytes: ThumbnailLimits.playlistBytes,
       oversizeBehavior: .fail,
-      totalTimeout: thumbnailFetchTimeout
+      totalTimeout: ThumbnailLimits.fetchTimeout
     )
     let playlistResult = try await fetcher.fetch(playlistURL, policy: playlistPolicy)
     guard let playlist = String(data: playlistResult.data, encoding: .utf8) else { return nil }
@@ -241,25 +236,25 @@ final class StreamplaceService {
     guard !segments.isEmpty else { return nil }
 
     let segment = segments[segments.count / 2]
-    guard segment.length <= thumbnailMediaSegmentMaxBytes else { return nil }
+    guard segment.length <= ThumbnailLimits.mediaSegmentBytes else { return nil }
     let (endByte, overflow) = segment.offset.addingReportingOverflow(segment.length - 1)
     guard !overflow else { return nil }
 
     let initPolicy = HardenedFetchPolicy(
       allowedSchemes: ["https"],
-      maximumRedirects: 0,
-      maximumBytes: thumbnailInitSegmentMaxBytes,
+      maximumRedirects: ThumbnailLimits.redirects,
+      maximumBytes: ThumbnailLimits.initSegmentBytes,
       oversizeBehavior: .fail,
-      totalTimeout: thumbnailFetchTimeout
+      totalTimeout: ThumbnailLimits.fetchTimeout
     )
     let initResult = try await fetcher.fetch(initURL, policy: initPolicy)
 
     let segmentPolicy = HardenedFetchPolicy(
       allowedSchemes: ["https"],
-      maximumRedirects: 0,
-      maximumBytes: thumbnailMediaSegmentMaxBytes,
+      maximumRedirects: ThumbnailLimits.redirects,
+      maximumBytes: ThumbnailLimits.mediaSegmentBytes,
       oversizeBehavior: .fail,
-      totalTimeout: thumbnailFetchTimeout,
+      totalTimeout: ThumbnailLimits.fetchTimeout,
       headers: ["Range": "bytes=\(segment.offset)-\(endByte)"]
     )
     let segmentResult = try await fetcher.fetch(segment.url, policy: segmentPolicy)
@@ -301,4 +296,13 @@ final class StreamplaceService {
       return nil
     }
   }
+}
+
+private enum ThumbnailLimits {
+  static let playlistBytes = 4 * 1_024 * 1_024
+  static let initSegmentBytes = 2 * 1_024 * 1_024
+  static let mediaSegmentBytes = 8 * 1_024 * 1_024
+  static let fetchTimeout: TimeInterval = 15
+  /// CDNs redirect. Every hop is checked again, so a redirect to a private address fails.
+  static let redirects = 3
 }
