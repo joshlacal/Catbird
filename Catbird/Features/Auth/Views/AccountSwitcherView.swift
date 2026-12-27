@@ -744,7 +744,7 @@ struct AccountSwitcherView: View {
     case .cancelled:
       authenticationCancelled = true
     case .signedInToDifferentAccount, .failed:
-      error = AccountSwitcherError.fromReauthenticationResult(result, targetDID: targetDID)
+      error = reauthenticationError(result, for: targetDID)
     }
   }
 }
