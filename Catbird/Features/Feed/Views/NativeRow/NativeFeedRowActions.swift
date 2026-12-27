@@ -169,11 +169,11 @@ struct NativeFeedRowCardColors: Equatable, @unchecked Sendable {
   let mediaPlaceholder: UIColor
   let mediaBadgeBackground: UIColor
   let mediaBadgeForeground: UIColor
-  /// Fill and edge of a control over media when it can't be glass.
-  let mediaControlSurface: UIColor
-  let mediaControlBorder: UIColor
-  /// True Black draws opaque controls instead of glass, as `catbirdGlass` does.
-  let usesOpaqueMediaControls: Bool
+    /// Fill and edge of a control over media when it can't be glass.
+    let mediaControlSurface: UIColor
+    let mediaControlBorder: UIColor
+    /// True Black draws opaque controls instead of glass, as `catbirdGlass` does.
+    let usesOpaqueMediaControls: Bool
   let videoCanvasBackground: UIColor
   let accentChrome: UIColor
 
@@ -186,9 +186,9 @@ struct NativeFeedRowCardColors: Equatable, @unchecked Sendable {
     mediaPlaceholder: .tertiarySystemFill,
     mediaBadgeBackground: UIColor.label.withAlphaComponent(0.7),
     mediaBadgeForeground: .systemBackground,
-    mediaControlSurface: .secondarySystemBackground,
-    mediaControlBorder: .separator,
-    usesOpaqueMediaControls: false,
+      mediaControlSurface: .secondarySystemBackground,
+      mediaControlBorder: .separator,
+      usesOpaqueMediaControls: false,
     videoCanvasBackground: .secondarySystemBackground,
     accentChrome: .tintColor
   )

@@ -2622,10 +2622,10 @@ extension NativeFeedRowCoordinator {
         cardBorderWidth: increaseContrast ? 1.5 : 1,
         mediaPlaceholder: mediaPlaceholder,
         mediaBadgeBackground: scrimBg,
-        mediaBadgeForeground: UIColor(darkTheme.text(.primary)),
-        mediaControlSurface: UIColor(darkTheme.surface(.elevated)),
-        mediaControlBorder: UIColor(darkTheme.border(.prominent)),
-        usesOpaqueMediaControls: darkTheme.isTrueBlack,
+          mediaBadgeForeground: UIColor(darkTheme.text(.primary)),
+          mediaControlSurface: UIColor(darkTheme.surface(.elevated)),
+          mediaControlBorder: UIColor(darkTheme.border(.prominent)),
+          usesOpaqueMediaControls: darkTheme.isTrueBlack,
         videoCanvasBackground: videoCanvasBg,
         accentChrome: tintLink)
     }

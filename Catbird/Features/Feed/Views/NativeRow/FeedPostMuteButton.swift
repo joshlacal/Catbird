@@ -93,9 +93,7 @@
 
     static func surface(isTrueBlack: Bool, reduceTransparency: Bool) -> Surface {
       if isTrueBlack || reduceTransparency { return .opaque }
-      #if compiler(>=6.2)
-        if #available(iOS 26.0, *) { return .glass }
-      #endif
+      if #available(iOS 26.0, *) { return .glass }
       return .blur
     }
 
@@ -118,11 +116,9 @@
       for surface: Surface,
       colors: NativeFeedRowCardColors
     ) -> UIButton.Configuration {
-      #if compiler(>=6.2)
-        if surface == .glass, #available(iOS 26.0, *) {
-          return .glass()
-        }
-      #endif
+      if surface == .glass, #available(iOS 26.0, *) {
+        return .glass()
+      }
       var configuration = UIButton.Configuration.plain()
       if surface == .opaque {
         configuration.background.backgroundColor = colors.mediaControlSurface

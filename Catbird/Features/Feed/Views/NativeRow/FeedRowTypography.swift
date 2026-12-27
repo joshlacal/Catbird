@@ -72,14 +72,14 @@ enum NativeRowSymbolCache {
     return rendered
   }
 
-  static func image(
-    systemName: String,
-    pointSize: CGFloat,
-    weight: UIImage.SymbolWeight = .unspecified
-  ) -> UIImage? {
-    let key = PointSizeKey(name: systemName, pointSize: pointSize, weight: weight)
-    if let hit = byPointSize[key] { return hit }
-    let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
+    static func image(
+      systemName: String,
+      pointSize: CGFloat,
+      weight: UIImage.SymbolWeight = .unspecified
+    ) -> UIImage? {
+      let key = PointSizeKey(name: systemName, pointSize: pointSize, weight: weight)
+      if let hit = byPointSize[key] { return hit }
+      let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
     guard let image = UIImage(systemName: systemName, withConfiguration: config) else { return nil }
     if byPointSize.count >= 64 { byPointSize.removeAll(keepingCapacity: true) }
     byPointSize[key] = image

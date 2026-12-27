@@ -27,7 +27,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
 
   private let posterImageView = UIImageView()
   private var playerContainer: PlayerContainer?
-  private var muteButton: FeedPostMuteButton?
+    private var muteButton: FeedPostMuteButton?
   private var playOverlayView: UIView?
   private var playGlyphView: UIImageView?
   private var gifBadgeLabel: UILabel?
@@ -335,8 +335,8 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
       }
     }
     if let muteButton, !muteButton.isHidden {
-      let target = muteButton.frame(inVideo: bounds)
-      if muteButton.frame != target { muteButton.frame = target }
+        let target = muteButton.frame(inVideo: bounds)
+        if muteButton.frame != target { muteButton.frame = target }
     }
     if let badge = gifBadgeLabel, !badge.isHidden {
       let padH: CGFloat = largerBadges ? Space.sm : Space.xs
@@ -607,9 +607,9 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     return container
   }
 
-  private func ensureMuteButton() -> FeedPostMuteButton {
+    private func ensureMuteButton() -> FeedPostMuteButton {
     if let muteButton { return muteButton }
-    let button = FeedPostMuteButton()
+      let button = FeedPostMuteButton()
     button.isHidden = true
     button.addTarget(self, action: #selector(handleMuteToggle), for: .touchUpInside)
     addSubview(button)
@@ -619,7 +619,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
 
   private func updateMuteButtonAppearance() {
     guard let muteButton, let model = videoModel else { return }
-    muteButton.apply(isMuted: model.isMuted, colors: currentColors)
+      muteButton.apply(isMuted: model.isMuted, colors: currentColors)
     let muteActionTitle = model.isMuted
       ? String(localized: "Unmute", comment: "Accessibility label for button to unmute video audio")
       : String(localized: "Mute", comment: "Accessibility label for button to mute video audio")
