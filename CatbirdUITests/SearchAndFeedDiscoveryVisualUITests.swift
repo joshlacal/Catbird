@@ -289,15 +289,15 @@ final class SearchAndFeedDiscoveryVisualUITests: XCTestCase {
   }
 }
 
-private extension SearchAndFeedDiscoveryVisualUITests {
-  func nativeState() -> [String: Any] {
+extension SearchAndFeedDiscoveryVisualUITests {
+  private func nativeState() -> [String: Any] {
     guard let value = app.staticTexts["search-tabs.probe"].firstMatch.value as? String,
           let data = value.data(using: .utf8),
           let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
     return state
   }
 
-  func waitForNativeState(_ condition: @escaping ([String: Any]) -> Bool) {
+  private func waitForNativeState(_ condition: @escaping ([String: Any]) -> Bool) {
     let predicate = NSPredicate { [weak self] _, _ in
       MainActor.assumeIsolated { self.map { condition($0.nativeState()) } ?? false }
     }
@@ -306,7 +306,7 @@ private extension SearchAndFeedDiscoveryVisualUITests {
                    "Native Search state: \(nativeState())")
   }
 
-  func capture(_ name: String) {
+  private func capture(_ name: String) {
     let attachment = XCTAttachment(screenshot: app.screenshot())
     attachment.name = name
     attachment.lifetime = .keepAlways
@@ -317,7 +317,7 @@ private extension SearchAndFeedDiscoveryVisualUITests {
     add(state)
   }
 
-  func checkLargeTrendingTopic(accessibilityText: Bool) throws {
+  private func checkLargeTrendingTopic(accessibilityText: Bool) throws {
     launch(history: false, accessibilityText: accessibilityText, topics: true)
     tapSearchTab()
     if accessibilityText {

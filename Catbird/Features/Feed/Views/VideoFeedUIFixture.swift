@@ -103,13 +103,9 @@ import SwiftUI
         Rectangle()
           .fill(item.color.gradient)
           .aspectRatio(item.aspectRatio, contentMode: .fit)
-          .overlay(alignment: .top) {
-            Text(verbatim: "\(item.title) fixture \(item.id + 1)")
-              .appFont(AppTextRole.caption.weight(.bold))
-              .foregroundStyle(CatbirdScrim.inkPrimary)
-              .padding(Space.sm)
-              .accessibilityIdentifier("videoFixturePage\(item.id)")
-          }
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(Text(verbatim: "\(item.title) fixture \(item.id + 1)"))
+          .accessibilityIdentifier("videoFixturePage\(item.id)")
           .frame(maxHeight: .infinity)
         Button {
           playbackState = playbackState == .playing ? .paused : .playing
