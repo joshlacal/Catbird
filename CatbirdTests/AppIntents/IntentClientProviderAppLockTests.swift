@@ -21,7 +21,10 @@ private actor RecordingAgeChecker: AgeRegulatoryChecking {
 
   #if canImport(UIKit)
   @MainActor
-  func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? { nil }
+  func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? {
+    Issue.record("A background intent must never raise the age prompt")
+    return nil
+  }
   #endif
 }
 
