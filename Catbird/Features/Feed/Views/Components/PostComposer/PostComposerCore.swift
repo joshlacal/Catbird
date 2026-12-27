@@ -265,10 +265,14 @@ extension PostComposerViewModel {
     let uri = quotedPost?.uri ?? currentThreadEntry.draftQuotedPostURI.flatMap { try? ATProtocolURI(uriString: $0) }
     let handle = quotedPost?.author.handle.description
     quotedPost = nil
-    // Keep unrelated links eligible, even another author's post with the same key.
+    // An offline draft may have only the DID, while the pasted link uses a handle.
+    // Keep ambiguous same-key links as text until the user pastes them again.
+    // Known different authors and links to other records stay eligible.
     let matching = previewLinks.filter { url in
       guard let uri, let address = Self.blueskyPostAddress(url), uri.recordKey == address.rkey else { return false }
-      return address.handle == uri.authority || handle?.caseInsensitiveCompare(address.handle) == .orderedSame
+      if address.handle == uri.authority { return true }
+      if let handle { return handle.caseInsensitiveCompare(address.handle) == .orderedSame }
+      return !address.handle.hasPrefix("did:")
     }
     dismissPreviews(for: matching)
   }

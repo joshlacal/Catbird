@@ -257,12 +257,15 @@ extension PostComposerDraftRestorationTests {
     #expect(!model.canAutoQuote(address, entryID: secondID))
   }
 
-  @Test("Removing a quote keeps its matching address as text without quoting it again")
-  func dismissMatchingQuote() async throws {
+  @Test(
+    "Removing an offline quote keeps its pasted address as text",
+    arguments: ["did:plc:quoteauthor", "author.example"]
+  )
+  func dismissMatchingQuote(author: String) async throws {
     let model = await makeViewModel()
     defer { model.clearAll() }
     model.restoreDraftState(makeDraft(quoted: true), hydrateRemoteReferences: false)
-    let address = "https://bsky.app/profile/did:plc:quoteauthor/post/quote"
+    let address = "https://bsky.app/profile/\(author)/post/quote"
     model.postText = "Also \(address)"
     try #require(model.previewLinks == [address])
     model.removeQuotedPost()
@@ -274,6 +277,20 @@ extension PostComposerDraftRestorationTests {
     #expect(model.postingQuoteReference() == nil)
     #expect(model.detectedURLs == [address])
     #expect(model.postText.contains(address))
+    let saved = try #require(model.saveDraftState().threadEntries.first)
+    #expect(saved.quotedPostURI == nil)
+    #expect(saved.dismissedPreviewURLs == [address])
+  }
+
+  @Test("Another author's post with the same record key remains eligible after removing a saved quote")
+  func anotherAuthorWithSameRecordKey() async throws {
+    let model = await makeViewModel()
+    defer { model.clearAll() }
+    model.restoreDraftState(makeDraft(quoted: true), hydrateRemoteReferences: false)
+    let address = "https://bsky.app/profile/did:plc:otherauthor/post/quote"
+    model.postText = address
+    model.removeQuotedPost()
+    #expect(model.canAutoQuote(address, entryID: model.currentThreadEntry.id))
   }
 
   @Test("Cutting a post URL before the next scan invalidates its pending quote lookup")
