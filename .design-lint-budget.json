@@ -395,9 +395,7 @@
       "raw_font" : 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+MediaAttachments.swift" : {
-      "raw_corner_radius" : 1,
-      "raw_spacing" : 3,
-      "swiftlint.no_raw_corner_radius" : 1
+      "raw_spacing" : 2
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+MentionOverlay.swift" : {
       "deprecated_foreground_color" : 2,
@@ -1046,19 +1044,19 @@
     "off_grid_spacing" : 97,
     "raw_animation" : 39,
     "raw_color" : 531,
-    "raw_corner_radius" : 75,
+    "raw_corner_radius" : 74,
     "raw_font" : 173,
-    "raw_spacing" : 786,
+    "raw_spacing" : 785,
     "raw_symbol_effect" : 4,
     "raw_transition" : 26,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 6,
-    "swiftlint.no_raw_corner_radius" : 60,
+    "swiftlint.no_raw_corner_radius" : 59,
     "swiftlint.no_raw_system_font_size" : 26,
     "swiftlint.no_raw_system_text_style_font" : 3,
     "swiftlint.no_raw_text_style_font" : 71,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 2052
+  "totalViolations" : 2049
 }
