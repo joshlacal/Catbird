@@ -140,12 +140,14 @@ jobs:
           persist-credentials: false
 
       - name: Setup Xcode workspace
+        id: setup-workspace
         uses: ./Catbird/.github/actions/setup-xcode-workspace
         with:
           dependency_mode: sibling
           working_directory: Catbird
           reports_dir: ${{ env.VALIDATION_DIR }}
           cache_derived_data: "true"
+          derived_data_cache_mode: restore-only
           platform: ${{ matrix.setup_platform }}
           configuration: release
 
@@ -197,6 +199,7 @@ jobs:
           PY
 
       - name: Build Catbird Release (${{ matrix.label }}, unsigned)
+        id: build-release
         run: |
           set -euo pipefail
           xcodebuild build \
@@ -267,6 +270,42 @@ jobs:
           print("Verified GiphyUISDK dSYM UUID parity:", sorted(dsym_ids))
           PY
           fi
+
+      - name: Check DerivedData cache save eligibility
+        id: derived-data-save-check
+        if: always() && !cancelled() && steps.setup-workspace.outputs.derived_data_cache_key != '' && steps.setup-workspace.outputs.derived_data_cache_hit != 'true'
+        env:
+          DERIVED_DATA_KEY: ${{ steps.setup-workspace.outputs.derived_data_cache_key }}
+          BUILD_OUTCOME: ${{ steps.build-release.outcome }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ "$BUILD_OUTCOME" == "skipped" ]]; then
+            echo "should_save=false" >> "$GITHUB_OUTPUT"
+            echo "Release build step was skipped; skipping DerivedData cache save."
+            exit 0
+          fi
+          intermediates_dir="$RUNNER_TEMP/DerivedData/Build/Intermediates.noindex"
+          if [[ -d "$intermediates_dir" && -n "$(find "$intermediates_dir" -mindepth 1 -print -quit)" ]]; then
+            echo "should_save=true" >> "$GITHUB_OUTPUT"
+            if [[ "$BUILD_OUTCOME" == "success" ]]; then
+              echo "save_key=$DERIVED_DATA_KEY" >> "$GITHUB_OUTPUT"
+            else
+              echo "save_key=${DERIVED_DATA_KEY}-partial-${RUN_ID}-${RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "should_save=false" >> "$GITHUB_OUTPUT"
+            echo "No compiled DerivedData intermediates found; skipping cache save."
+          fi
+
+      - name: Save DerivedData cache
+        if: always() && !cancelled() && steps.derived-data-save-check.outputs.should_save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/DerivedData
+          key: ${{ steps.derived-data-save-check.outputs.save_key }}
 
       - name: Preserve validation reports
         if: always()
