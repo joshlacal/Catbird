@@ -201,7 +201,10 @@ struct PostComposerViewUIKit: View {
     }
     // Identity belongs to the injected origin scene.
     .id(editingSession.sceneID)
-    .interactiveDismissDisabled(hasPendingMediaIntent || isSubmitting || hasRevisionChanges)
+    .interactiveDismissDisabled(
+      hasPendingMediaIntent || isSubmitting || hasRevisionChanges
+        || viewModel?.hasUnwrittenPhotoEdits == true
+    )
     .task {
       if let revision {
         guard viewModel == nil else { return }
@@ -611,7 +614,7 @@ struct PostComposerViewUIKit: View {
             if let request { attachmentScrollRevision = request.revision }
             // Removal, account changes and switching thread entries invalidate the old anchor.
             pendingAttachmentScroll = request
-            if !hasActiveAttachments(vm: vm) { attachmentContainerFrame = .zero }
+            if !current.hasAttachments { attachmentContainerFrame = .zero }
           }
           .task(id: measuredAttachmentReveal) {
             await scrollToAttachmentIfNeeded(proxy)

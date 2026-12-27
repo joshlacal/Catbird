@@ -245,6 +245,7 @@ final class ComposerDraftManager {
     expectedSavedDraft: PostComposerDraft? = nil
   ) throws -> UUID {
     try validateAccount(snapshot.claim.accountDID)
+    try snapshot.requireWrittenPhotos()
     guard let persistence = draftPersistence, let context = modelContext else {
       throw ComposerEditingError.persistenceUnavailable
     }
@@ -291,6 +292,7 @@ final class ComposerDraftManager {
     recoveryReason: String? = nil
   ) throws -> UUID? {
     try validateAccount(snapshot.claim.accountDID)
+    try snapshot.requireWrittenPhotos()
     guard let persistence = draftPersistence, let context = modelContext else {
       throw ComposerEditingError.persistenceUnavailable
     }

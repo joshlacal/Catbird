@@ -573,7 +573,7 @@ struct PostComposerSceneEditingTests {
     }
 
     private func prepareUnsavedEdit(
-      in model: PostComposerViewModel, directory: URL, threaded: Bool
+      in model: PostComposerViewModel, directory: URL, threaded: Bool, savedIn store: DraftPersistence? = nil
     ) throws -> (originalURL: URL, edited: Data) {
       let original = try jpeg(.systemIndigo)
       let edited = try jpeg(.systemOrange)
@@ -584,7 +584,13 @@ struct PostComposerSceneEditingTests {
       model.mediaItems = [photo]
       model.postText = "Photo"
       let draft = model.saveDraftState()
-      try model.startEditing(restoring: draft)
+      if let store {
+        let id = try store.saveDraft(draft, accountDID: model.appState.userDID)
+        let row = try #require(try store.fetchDraftModel(id: id))
+        try model.restoreSavedDraft(DraftPostViewModel(draftPost: row))
+      } else {
+        try model.startEditing(restoring: draft)
+      }
       let originalURL = try #require(model.mediaItems.first?.rawImageURL)
       #expect(try Data(contentsOf: originalURL) == original)
 
@@ -598,6 +604,68 @@ struct PostComposerSceneEditingTests {
         model.postText = "Second"
       }
       return (originalURL, edited)
+    }
+
+    @Test("Saving, minimizing and replacing a draft wait for edited photos", arguments: [false, true])
+    func saveEditedPhotoAfterWriteFailure(threaded: Bool) async throws {
+      let (model, session, defaults, store) = try await makeModel()
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      defer {
+        session.invalidate()
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let (original, edited) = try prepareUnsavedEdit(
+        in: model, directory: directory, threaded: threaded, savedIn: store)
+      let id = try #require(session.savedDraftID)
+      let key = SceneComposerEditingSession.persistenceKey(sceneID: session.sceneID, accountDID: session.accountDID)
+      let recovery = try #require(defaults.data(forKey: key))
+      #expect(model.hasUnwrittenPhotoEdits)
+      let failed = try #require(model.captureEditingSnapshot())
+      #expect(throws: ComposerEditingError.self) { _ = try session.stash(failed) }
+      #expect(!model.minimizeEditingDraft())
+      #expect(!session.isMinimized)
+      #expect(!model.detachEditingDraftForTransfer(failed))
+      #expect(throws: ComposerEditingError.self) { _ = try session.beginNew() }
+      #expect(model.ownsEditingDraft)
+      #expect(model.threadEntries.first?.mediaItems.first?.rawData == edited)
+      #expect(defaults.data(forKey: key) == recovery)
+      let oldRows = try store.fetchDrafts(for: session.accountDID)
+      #expect(oldRows.map(\.id) == [id])
+      let oldBody = try #require(try oldRows.first?.decodeDraft())
+      #expect(oldBody.mediaItems.first?.rawImageURLString == original.absoluteString)
+
+      model.draftImageWriter = { CodableMediaItem.writeImageData($0, directory: directory) }
+      let retry = try #require(model.captureEditingSnapshot())
+      #expect(!model.hasUnwrittenPhotoEdits)
+      #expect(try session.stash(retry) == id)
+      let saved = try #require(try store.fetchDraftModel(id: id)?.decodeDraft())
+      #expect(saved.threadEntries.first?.mediaItems.first?.toMediaItem().rawData == edited)
+      #expect(!model.ownsEditingDraft)
+    }
+
+    @Test("A missing cached photo is never stashed while its replacement write is failing")
+    func missingCachedDraftImage() async throws {
+      let (model, session, _, store) = try await makeModel()
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      defer {
+        session.invalidate()
+        try? FileManager.default.removeItem(at: directory)
+      }
+      let (_, edited) = try prepareUnsavedEdit(in: model, directory: directory, threaded: false)
+      model.draftImageWriter = { CodableMediaItem.writeImageData($0, directory: directory) }
+      let cached = try #require(model.captureEditingSnapshot())
+      let source = try #require(cached.draft.mediaItems.first?.rawImageURLString.flatMap(URL.init(string:)))
+      try FileManager.default.moveItem(at: source, to: directory.appendingPathComponent("moved.jpg"))
+      model.draftImageWriter = { _ in nil }
+      let missing = try #require(model.captureEditingSnapshot())
+      #expect(missing.draft.mediaItems.first?.rawImageURLString == nil)
+      #expect(throws: ComposerEditingError.self) { _ = try session.stash(missing) }
+      #expect(try store.fetchDrafts(for: session.accountDID).isEmpty)
+      #expect(model.hasUnwrittenPhotoEdits)
+      #expect(model.mediaItems.first?.rawData == edited)
+      #expect(model.ownsEditingDraft)
     }
 
     @Test("Queueing never substitutes an original for an unsaved photo edit", arguments: [false, true])

@@ -238,7 +238,7 @@ final class PostComposerViewModel {
 
   /// The draft file written for each image attachment's current bytes. Autosaves reuse it
   /// instead of hashing and writing every image again.
-  @ObservationIgnored private var draftImageFiles: [UUID: DraftImageFile] = [:]
+  private var draftImageFiles: [UUID: DraftImageFile] = [:]
   @ObservationIgnored var draftImageWriter: (Data) -> DraftImageWrite? = { CodableMediaItem.writeImageData($0) }
   /// Draft files this editor created before its composition had a claim (the first save of a
   /// new editor). They join the composition's files once it is claimed.
@@ -635,9 +635,22 @@ final class PostComposerViewModel {
 
   private func cacheSerializedDraft(_ draft: PostComposerDraft) {
     // A failed photo write is retryable even when the user makes no further edits.
-    let photos = draft.mediaItems + draft.threadEntries.flatMap(\.mediaItems)
-    serializedEditingContent = photos.contains { $0.rawImageURLString == nil } ? nil : editingContent()
+    serializedEditingContent = draft.hasUnwrittenPhotos ? nil : editingContent()
     serializedEditingDraft = draft
+  }
+
+  /// Swiping a sheet away ends its presentation before onDisappear can report a failed save.
+  /// Compare live image bytes to the existing file cache without writing during view updates.
+  var hasUnwrittenPhotoEdits: Bool {
+    func needsWrite(_ item: MediaItem) -> Bool {
+      guard let data = item.rawData else { return false }
+      return draftImageFiles[item.id]?.data != data
+    }
+    if mediaItems.contains(where: { needsWrite($0) }) { return true }
+    return isThreadMode
+      && threadEntries.enumerated().contains { index, entry in
+        index != currentThreadIndex && entry.mediaItems.contains { needsWrite($0) }
+      }
   }
 
   /// The outbox owns only file references. Never dismiss an editor that still holds
@@ -661,7 +674,11 @@ final class PostComposerViewModel {
   /// Keep identical media references when the editor body has not changed.
   private func serializedDraftForCurrentContent() -> PostComposerDraft {
     let content = editingContent()
-    if content == serializedEditingContent, let draft = serializedEditingDraft { return draft }
+    if content == serializedEditingContent, let draft = serializedEditingDraft,
+      draftImageFiles.values.allSatisfy(\.exists)
+    {
+      return draft
+    }
     let draft = saveDraftState()
     cacheSerializedDraft(draft)
     return draft
@@ -1188,7 +1205,11 @@ final class PostComposerViewModel {
   private func draftImageURLString(for item: MediaItem) -> String? {
     guard let data = item.rawData else { return nil }
     if let file = draftImageFiles[item.id], file.data == data, file.exists { return file.urlString }
-    guard let file = draftImageWriter(data) else { return nil }
+    guard let file = draftImageWriter(data) else {
+      // A removed file must not survive as a reference just because its old bytes match.
+      draftImageFiles.removeValue(forKey: item.id)
+      return nil
+    }
     rememberDraftImageFile(file, for: item.id, data: data, claim: editingClaim)
     return file.urlString
   }
@@ -1201,7 +1222,9 @@ final class PostComposerViewModel {
       items += entry.mediaItems + [entry.videoItem].compactMap { $0 }
     }
     let liveIDs = Set(items.map(\.id))
-    draftImageFiles = draftImageFiles.filter { liveIDs.contains($0.key) }
+    if draftImageFiles.keys.contains(where: { !liveIDs.contains($0) }) {
+      draftImageFiles = draftImageFiles.filter { liveIDs.contains($0.key) }
+    }
     for item in items {
       _ = draftImageURLString(for: item)
     }
