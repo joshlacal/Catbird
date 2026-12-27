@@ -168,6 +168,67 @@
         model.bluemoji.facets(in: model.postText, excluding: []).map { $0.index.byteStart } == [prefix.utf8.count])
     }
 
+    @Test("Closing a card keeps its link as text across edits and local draft restoration")
+    func dismissedCardStaysClosed() async throws {
+      let (model, session) = try await editor()
+      defer { withExtendedLifetime(session) {} }
+      let url = "https://example.org/river"
+      hidePreview(url, in: model)
+      model.changePreviewText(.append, for: url, entryID: model.currentThreadEntry.id)
+      model.removeURLCard(for: url)
+      model.postText = "Look here \(url)"
+      await model.textProcessingDebounceTask?.value
+      await model.urlEmbedSelectionTask?.value
+      #expect(model.selectedEmbedURL == nil)
+      #expect(model.urlCards[url] == nil)
+      #expect(model.detectedURLs == [url])
+      let data = try JSONEncoder().encode(model.saveDraftState())
+      let draft = try JSONDecoder().decode(PostComposerDraft.self, from: data)
+      model.restoreDraftState(draft, hydrateRemoteReferences: false)
+      model.postText += " today"
+      await model.textProcessingDebounceTask?.value
+      await model.urlEmbedSelectionTask?.value
+      #expect(model.selectedEmbedURL == nil)
+      #expect(model.currentThreadEntry.dismissedPreviewURLs == [url])
+
+      // A save before the next debounced scan must not retain a deleted address.
+      model.postText = "Just a caption"
+      let saved = model.saveDraftState()
+      #expect(saved.threadEntries.first?.dismissedPreviewURLs == nil)
+      await model.textProcessingDebounceTask?.value
+      #expect(model.currentThreadEntry.dismissedPreviewURLs.isEmpty)
+      model.urlCards[url] = URLCardResponse(
+        error: "", likelyType: "html", url: url, title: "River", description: "", image: "")
+      model.postText += " " + url
+      await model.textProcessingDebounceTask?.value
+      await model.urlEmbedSelectionTask?.value
+      #expect(model.selectedEmbedURL == url)
+    }
+
+    @Test("Closing the first card promotes the next link without suppressing another post")
+    func dismissedCardBelongsToOneEntry() async throws {
+      let (model, session) = try await editor()
+      defer { withExtendedLifetime(session) {} }
+      let first = "https://example.org/birds"
+      let second = "https://example.org/flowers"
+      model.postText = first + " " + second
+      model.selectedEmbedURL = first
+      for url in [first, second] {
+        model.urlCards[url] = URLCardResponse(
+          error: "", likelyType: "html", url: url, title: "Field notes", description: "", image: "")
+      }
+      model.removeURLCard(for: first)
+      await model.textProcessingDebounceTask?.value
+      await model.urlEmbedSelectionTask?.value
+      #expect(model.selectedEmbedURL == second)
+      model.enterThreadMode()
+      model.addNewThreadEntry()
+      #expect(model.currentThreadEntry.dismissedPreviewURLs.isEmpty)
+      model.switchToThreadPost(at: 0)
+      #expect(model.currentThreadEntry.dismissedPreviewURLs == [first])
+      #expect(model.selectedEmbedURL == second)
+    }
+
     @Test("Add a hidden URL after an emoji once, even if the editor changed before detection")
     func addAddressBack() async throws {
       let (item, _) = try await catalogItems()
@@ -187,15 +248,17 @@
       model.urlsKeptForEmbed = [url]
       let entry = model.currentThreadEntry.id
       #expect(model.previewTextAction(for: url) == .append)
-      model.changePreviewText(.append, for: url, entryID: UUID())
+      #expect(model.changePreviewText(.append, for: url, entryID: UUID()) == nil)
       #expect(model.postText == item.name)
-      model.changePreviewText(.append, for: url, entryID: entry)
+      let restored = model.changePreviewText(.append, for: url, entryID: entry)
+      #expect(restored == NSRange(location: model.postText.utf16.count, length: 0))
       #expect(model.postText == item.name + " " + url)
       #expect(model.previewTextAction(for: url) == .hide)
       #expect(model.bluemoji.placements.first?.item == item)
       #expect(session.currentDraft?.threadEntries.first?.text == model.postText)
 
-      model.changePreviewText(.hide, for: url, entryID: entry)
+      let hidden = model.changePreviewText(.hide, for: url, entryID: entry)
+      #expect(hidden == NSRange(location: item.name.utf16.count, length: 0))
       #expect(model.postText == item.name)
       #expect(model.previewTextAction(for: url) == .append)
       model.postText += "\n" + url

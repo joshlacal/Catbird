@@ -253,30 +253,25 @@ extension PostComposerViewModel {
 
     // MARK: - URL Management
 
-    func removeURLCard(for url: String) {
-        urlCards.removeValue(forKey: url)
-        detectedURLs.removeAll { $0 == url }
-        urlsKeptForEmbed.remove(url)
+  func removeURLCard(for url: String) {
+    guard selectedEmbedURL == url || urlCards[url] != nil else { return }
+    urlCards[url] = nil
+    urlsKeptForEmbed.remove(url)
+    if selectedEmbedURL == url { selectedEmbedURL = nil }
+    dismissPreviews(for: [url])
+  }
 
-        // If this was the selected embed URL, try to select the next available URL
-        if selectedEmbedURL == url {
-            selectedEmbedURL = nil
-            logger.debug("Cleared selected embed URL after card removal")
-
-            // Try to create an embed for the next eligible URL in the array
-      if bluemoji.sticker == nil, let nextURL = Self.firstEligibleEmbedURL(from: detectedURLs) {
-                selectedEmbedURL = nextURL
-                logger.debug("Set next URL as selected embed: \(Self.redactedURLForLogging(nextURL))")
-
-                // Load card for the next URL if not already loaded
-                if urlCards[nextURL] == nil {
-                    Task {
-                        await loadURLCard(for: nextURL)
-                    }
-                }
-            }
-        }
+  func removeQuotedPost() {
+    let uri = quotedPost?.uri ?? currentThreadEntry.draftQuotedPostURI.flatMap { try? ATProtocolURI(uriString: $0) }
+    let handle = quotedPost?.author.handle.description
+    quotedPost = nil
+    // Keep unrelated links eligible, even another author's post with the same key.
+    let matching = previewLinks.filter { url in
+      guard let uri, let address = Self.blueskyPostAddress(url), uri.recordKey == address.rkey else { return false }
+      return address.handle == uri.authority || handle?.caseInsensitiveCompare(address.handle) == .orderedSame
     }
+    dismissPreviews(for: matching)
+  }
 
     func willBeUsedAsEmbed(for url: String) -> Bool {
     guard mediaItems.isEmpty, videoItem == nil, selectedGif == nil, bluemoji.sticker == nil,

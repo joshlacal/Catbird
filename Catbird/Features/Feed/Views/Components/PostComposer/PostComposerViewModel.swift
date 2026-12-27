@@ -228,7 +228,11 @@ final class PostComposerViewModel {
   // composer, and the photos it holds, alive.
   @ObservationIgnored var textProcessingDebounceTask: Task<Void, Never>?
   @ObservationIgnored var urlCardDebounceTask: Task<Void, Never>?
-  @ObservationIgnored var urlCardLoadsInFlight: Set<String> = []
+  struct PreviewRequest: Hashable {
+    let entryID: UUID
+    let url: String
+  }
+  @ObservationIgnored var urlCardLoadsInFlight: Set<PreviewRequest> = []
 
   // MARK: - Draft Image Files
 

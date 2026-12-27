@@ -338,10 +338,15 @@ extension PostComposerViewUIKit {
     if let quoted = vm.quotedPost {
       quotedPostView(quoted: quoted, vm: vm)
         .padding(.horizontal, Space.lg)
+    } else if vm.currentThreadEntry.draftQuotedPostURI != nil {
+      ComposerPendingQuote(editor: vm)
+        .padding(.horizontal, Space.lg)
     }
     if let embedURL = vm.selectedEmbedURL, let card = vm.urlCards[embedURL] {
-      ComposeURLCardView(card: card, embedURL: embedURL, editor: vm)
-        .padding(.horizontal, Space.lg)
+      ComposeURLCardView(
+        card: card, embedURL: embedURL, editor: vm, pendingSelectionRange: $pendingSelectionRange
+      )
+      .padding(.horizontal, Space.lg)
     }
   }
 

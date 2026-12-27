@@ -182,6 +182,8 @@ final class BluemojiUITests: XCTestCase {
     XCTAssertTrue(app.buttons["composer-hide-link"].waitForExistence(timeout: 10))
     XCTAssertEqual(editor.value as? String, original)
     capture(app, "Bluemoji__restored-url")
+    editor.typeText("!")
+    XCTAssertEqual(editor.value as? String, original + "!")
   }
 
   func testInsertAtTheCaretAndKeepTyping() throws {

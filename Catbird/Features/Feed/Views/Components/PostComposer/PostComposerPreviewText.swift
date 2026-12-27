@@ -63,17 +63,16 @@ extension PostComposerViewModel {
     return Self.isEligibleForURLCard(url) ? .append : nil
   }
 
-  func changePreviewText(_ action: PreviewTextAction, for url: String, entryID: UUID) {
-    guard currentThreadEntry.id == entryID, previewTextAction(for: url) == action else { return }
+  @discardableResult
+  func changePreviewText(_ action: PreviewTextAction, for url: String, entryID: UUID) -> NSRange? {
+    guard currentThreadEntry.id == entryID, previewTextAction(for: url) == action else { return nil }
+    let original = postText
     switch action {
     case .hide:
       removeURLFromText(for: url)
     case .append:
       // A paste can arrive before the debounced detector has updated detectedURLs.
-      let links = manualLinkFacets
-      let automatic = bluemoji.textForAutomaticFacets(postText, excluding: links)
-      let parsed = PostParser.parsePostContent(automatic, addedLinks: links, resolvedProfiles: [:])
-      detectedURLs = parsed.urls
+      detectedURLs = previewLinks
       urlsKeptForEmbed.remove(url)
       if !detectedURLs.contains(url) {
         let separator = postText.last.map { $0.isWhitespace ? "" : " " } ?? ""
@@ -85,6 +84,7 @@ extension PostComposerViewModel {
     }
     updateCurrentThreadEntry()
     saveDraftIfNeeded()
+    return original == postText ? nil : NSRange(location: cursorPosition, length: 0)
   }
 
   func removeURLFromText(for url: String) {

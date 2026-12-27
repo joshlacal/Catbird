@@ -40,6 +40,7 @@ struct ComposeURLCardView: View {
   let card: URLCardResponse
   let embedURL: String
   let editor: PostComposerViewModel
+  @Binding var pendingSelectionRange: NSRange?
 
   private var willBeUsedAsEmbed: Bool { editor.willBeUsedAsEmbed(for: embedURL) }
 
@@ -52,7 +53,11 @@ struct ComposeURLCardView: View {
           title: hiding ? Text("Hide URL in text") : Text("Add URL to text"),
           systemImage: hiding ? "text.badge.minus" : "text.badge.plus",
           size: .sm,
-          action: { editor.changePreviewText(action, for: embedURL, entryID: entryID) }
+          action: {
+            if let caret = editor.changePreviewText(action, for: embedURL, entryID: entryID) {
+              pendingSelectionRange = caret
+            }
+          }
         )
         .accessibilityIdentifier(hiding ? "composer-hide-link" : "composer-add-link")
         .accessibilityHint(
@@ -73,6 +78,7 @@ struct ComposeURLCardView: View {
   }
 
   private var cardPreview: some View {
+    let entryID = editor.currentThreadEntry.id
     return ZStack(alignment: .topTrailing) {
       Group {
         if card.isSyncedDraftPlaceholder {
@@ -101,7 +107,10 @@ struct ComposeURLCardView: View {
         label: "Remove Link Preview",
         kind: .glass,
         size: .sm,
-        action: { editor.removeURLCard(for: embedURL) }
+        action: {
+          guard editor.currentThreadEntry.id == entryID else { return }
+          editor.removeURLCard(for: embedURL)
+        }
       )
       .padding(Space.sm)
     }

@@ -59,6 +59,8 @@ struct ThreadEntry: Identifiable, Hashable {
     var urlCards: [String: URLCardResponse] = [:]
     var selectedEmbedURL: String?
     var urlsKeptForEmbed: Set<String> = []
+  // Closing a preview leaves the link in the caption. Only this entry opted out.
+  var dismissedPreviewURLs: Set<String> = []
     var facets: [AppBskyRichtextFacet]?
     var linkFacets: [RichTextFacetUtils.LinkFacet] = []
   var bluemoji = BluemojiComposition()
@@ -468,6 +470,7 @@ struct CodableThreadEntry: Codable, Hashable {
   let urlCards: [String: URLCardResponse]
   let selectedEmbedURL: String?
   let urlsKeptForEmbed: Set<String>
+  var dismissedPreviewURLs: Set<String>?
   let hashtags: [String]
   let parentPostURI: String?
   let quotedPostURI: String?
@@ -495,6 +498,14 @@ struct CodableThreadEntry: Codable, Hashable {
     self.urlCards = threadEntry.urlCards
     self.selectedEmbedURL = threadEntry.selectedEmbedURL
     self.urlsKeptForEmbed = threadEntry.urlsKeptForEmbed
+    // A draft may be captured between a deletion and the next debounced scan.
+    // Never retain a removed address solely to remember its dismissal.
+    if !threadEntry.dismissedPreviewURLs.isEmpty {
+      let urls = PostParser.parsePostContent(threadEntry.text, detectLanguage: false).urls
+      let targets = threadEntry.linkFacets.map { $0.url.absoluteString }
+      let dismissed = threadEntry.dismissedPreviewURLs.intersection(urls + targets)
+      dismissedPreviewURLs = dismissed.isEmpty ? nil : dismissed
+    }
     let effectiveTags = threadEntry.outlineTags.isEmpty ? threadEntry.hashtags : threadEntry.outlineTags
     self.hashtags = effectiveTags
     self.outlineTags = effectiveTags.isEmpty ? nil : effectiveTags
@@ -524,6 +535,7 @@ struct CodableThreadEntry: Codable, Hashable {
     }
     entry.selectedEmbedURL = selectedEmbedURL
     entry.urlsKeptForEmbed = urlsKeptForEmbed
+    entry.dismissedPreviewURLs = dismissedPreviewURLs ?? []
     let restoredTags = (outlineTags?.isEmpty == false ? outlineTags : nil) ?? hashtags
     entry.hashtags = restoredTags
     entry.outlineTags = restoredTags

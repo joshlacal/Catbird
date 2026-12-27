@@ -324,9 +324,23 @@ extension PostComposerViewModel {
         return urlString
     }
 
-    private func handleDetectedURLs(_ urls: [String]) {
-        handleDetectedURLsOptimized(urls)
+  var previewLinks: [String] {
+    let links = manualLinkFacets
+    let text = bluemoji.textForAutomaticFacets(postText, excluding: links)
+    return PostParser.parsePostContent(text, addedLinks: links, resolvedProfiles: [:]).urls
+  }
+
+  func dismissPreviews(for addresses: [String]) {
+    let urls = previewLinks
+    currentThreadEntry.dismissedPreviewURLs.formUnion(addresses)
+    if let selectedEmbedURL, addresses.contains(selectedEmbedURL) {
+      self.selectedEmbedURL = nil
     }
+    // Cancel pending selection and consider the next link using the same rules as typing.
+    handleDetectedURLsOptimized(urls)
+    updateCurrentThreadEntry()
+    saveDraftIfNeeded()
+  }
     
     private func handleDetectedURLsOptimized(_ urls: [String]) {
         logger.trace("RT: handleDetectedURLsOptimized count=\(urls.count)")
@@ -335,6 +349,9 @@ extension PostComposerViewModel {
         let previousURLs = Set(detectedURLs)
         let currentURLs = Set(urls)
         let removedURLs = previousURLs.subtracting(currentURLs).subtracting(urlsKeptForEmbed)
+    if !currentThreadEntry.dismissedPreviewURLs.isSubset(of: currentURLs) {
+      currentThreadEntry.dismissedPreviewURLs.formIntersection(currentURLs)
+    }
 
         // Update detected URLs immediately
         detectedURLs = urls
@@ -352,7 +369,8 @@ extension PostComposerViewModel {
     guard !isEditingPollPost, bluemoji.sticker == nil else { return }
     let entryID = currentThreadEntry.id
         
-        let firstEligibleURL = Self.firstEligibleEmbedURL(from: urls)
+    let dismissed = currentThreadEntry.dismissedPreviewURLs
+    let firstEligibleURL = Self.firstEligibleEmbedURL(from: urls.filter { !dismissed.contains($0) })
 
         // Set the first eligible URL as the selected embed URL if none is set
         // Use debouncing to allow user to finish typing (e.g., "google.com" not "google.co")
@@ -364,7 +382,7 @@ extension PostComposerViewModel {
                 // Check if task was cancelled or URL is no longer valid
                 guard !Task.isCancelled, 
           !isEditingPollPost, bluemoji.sticker == nil, currentThreadEntry.id == entryID,
-          detectedURLs.contains(firstURL),
+          detectedURLs.contains(firstURL), !currentThreadEntry.dismissedPreviewURLs.contains(firstURL),
                       Self.isEligibleForURLCard(firstURL),
                       selectedEmbedURL == nil else {
                     return
@@ -417,6 +435,7 @@ extension PostComposerViewModel {
     urlCardDebounceTask = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(500))
       guard let self, !Task.isCancelled, self.currentThreadEntry.id == entryID,
+        !self.currentThreadEntry.dismissedPreviewURLs.contains(firstURL),
         self.bluemoji.sticker == nil, self.selectedEmbedURL == nil || self.selectedEmbedURL == firstURL
       else { return }
       self.startURLCardLoad(for: firstURL)
@@ -443,7 +462,7 @@ extension PostComposerViewModel {
   func canAutoQuote(_ urlString: String, entryID: UUID) -> Bool {
     !isEditingPollPost && bluemoji.sticker == nil && quotedPost == nil
       && currentThreadEntry.id == entryID && currentThreadEntry.draftQuotedPostURI == nil
-      && detectedURLs.contains(urlString)
+      && detectedURLs.contains(urlString) && !currentThreadEntry.dismissedPreviewURLs.contains(urlString)
       && ComposerLinkEdit.addressRange(
         urlString, in: postText, bluemoji: bluemoji, links: manualLinkFacets
       ) != nil
@@ -488,22 +507,25 @@ extension PostComposerViewModel {
     }
   }
     
-    /// Starts one card request per URL; later debounces for the same URL reuse it. The load
-    /// is not tied to the debounce, so further typing doesn't cancel a request in flight.
-    @MainActor
-    private func startURLCardLoad(for urlString: String) {
-        guard Self.isEligibleForURLCard(urlString),
-              urlCards[urlString] == nil,
-              urlCardLoadsInFlight.insert(urlString).inserted else { return }
-        Task { [weak self] in
-            await self?.loadURLCard(for: urlString)
-            self?.urlCardLoadsInFlight.remove(urlString)
-        }
+  /// A scan may reuse a request for the same address in the same post.
+  /// Another entry must fetch its own card if the author switches mid-request.
+  private func startURLCardLoad(for urlString: String) {
+    let request = PreviewRequest(entryID: currentThreadEntry.id, url: urlString)
+    guard Self.isEligibleForURLCard(urlString), urlCards[urlString] == nil,
+      urlCardLoadsInFlight.insert(request).inserted
+    else { return }
+    Task { [weak self] in
+      defer { self?.urlCardLoadsInFlight.remove(request) }
+      guard self?.currentThreadEntry.id == request.entryID else { return }
+      await self?.loadURLCard(for: urlString)
     }
+  }
     
     @MainActor
     func loadURLCard(for urlString: String) async {
-    guard !isEditingPollPost, bluemoji.sticker == nil else { return }
+    guard !isEditingPollPost, bluemoji.sticker == nil,
+      !currentThreadEntry.dismissedPreviewURLs.contains(urlString)
+    else { return }
     let entryID = currentThreadEntry.id
         guard Self.isEligibleForURLCard(urlString),
               URL(string: urlString) != nil,
@@ -515,7 +537,9 @@ extension PostComposerViewModel {
     do {
             var cardResponse = try await URLCardService.fetchURLCard(for: urlString)
             cardResponse.sourceURL = urlString
-      guard !isEditingPollPost, bluemoji.sticker == nil, currentThreadEntry.id == entryID else { return }
+      guard !isEditingPollPost, bluemoji.sticker == nil, currentThreadEntry.id == entryID,
+        !currentThreadEntry.dismissedPreviewURLs.contains(urlString)
+      else { return }
             urlCards[urlString] = cardResponse
             // Start the thumbnail upload now if this card is already the embed (P176).
             preUploadThumbnails()
