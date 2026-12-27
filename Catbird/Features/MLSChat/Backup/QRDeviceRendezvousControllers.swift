@@ -75,39 +75,7 @@ final class QRDeviceRendezvousApprover {
 
     phase = .loadingOffer
     do {
-      let outcome = try await relay.fetchChannel(url: channelURL, ifNoneMatch: nil)
-      guard case .payload(let rawOfferFrame, let offerETag, _) = outcome else {
-        throw QRDeviceRendezvousError.expired
-      }
-
-      let minimumVersion = requireV2Offer ? MLSQrRendezvousOfferPayload.currentVersion : 1
-      let decodedOffer = try MLSQrRendezvousOfferPayload.decode(rawOfferFrame)
-      let responder = try QrRendezvousResponderHandle.acceptOffer(
-        qrJson: rawQRJSON,
-        offerBytes: decodedOffer.offerBytes
-      )
-      let requestedJkt = try responder.requestedJkt()
-      let verifiedIdentity = try MLSQrRendezvousOfferPayload.verifyIntegrity(
-        decoded: decodedOffer,
-        requestedJkt: requestedJkt,
-        minimumVersion: minimumVersion
-      )
-      let kemAcceptBytes = try responder.kemAcceptBytes()
-      let putOutcome = try await relay.putChannel(
-        url: channelURL,
-        payload: kemAcceptBytes,
-        ifMatch: offerETag
-      )
-
-      let label = (try? responder.deviceLabel())?.trimmingCharacters(in: .whitespacesAndNewlines)
-      let resolvedLabel = (label?.isEmpty == false) ? label! : String(localized: "New Catbird Device")
-
-      activeResponder = responder
-      activeChannelURL = channelURL
-      activeKemETag = putOutcome.etag
-      activeDeviceLabel = resolvedLabel
-      verifiedDeviceIdentity = verifiedIdentity
-      phase = .awaitingConfirmation(deviceLabel: resolvedLabel)
+      try await openVerifiedChannel(rawQRJSON: rawQRJSON, channelURL: channelURL)
     } catch let payloadError as MLSQrRendezvousOfferPayload.PayloadError {
       await relay.deleteChannel(url: channelURL)
       logger.error("Rejected QR rendezvous offer payload: \(payloadError.localizedDescription, privacy: .public)")
@@ -119,6 +87,45 @@ final class QRDeviceRendezvousApprover {
           ?? String(localized: "Couldn’t connect to your new device. Try scanning the QR code again.")
       )
     }
+  }
+
+  private func openVerifiedChannel(
+    rawQRJSON: String,
+    channelURL: URL
+  ) async throws {
+    let outcome = try await relay.fetchChannel(url: channelURL, ifNoneMatch: nil)
+    guard case .payload(let rawOfferFrame, let offerETag, _) = outcome else {
+      throw QRDeviceRendezvousError.expired
+    }
+
+    let minimumVersion = requireV2Offer ? MLSQrRendezvousOfferPayload.currentVersion : 1
+    let decodedOffer = try MLSQrRendezvousOfferPayload.decode(rawOfferFrame)
+    let responder = try QrRendezvousResponderHandle.acceptOffer(
+      qrJson: rawQRJSON,
+      offerBytes: decodedOffer.offerBytes
+    )
+    let requestedJkt = try responder.requestedJkt()
+    let verifiedIdentity = try MLSQrRendezvousOfferPayload.verifyIntegrity(
+      decoded: decodedOffer,
+      requestedJkt: requestedJkt,
+      minimumVersion: minimumVersion
+    )
+    let kemAcceptBytes = try responder.kemAcceptBytes()
+    let putOutcome = try await relay.putChannel(
+      url: channelURL,
+      payload: kemAcceptBytes,
+      ifMatch: offerETag
+    )
+
+    let label = (try? responder.deviceLabel())?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let resolvedLabel = (label?.isEmpty == false) ? label! : String(localized: "New Catbird Device")
+
+    activeResponder = responder
+    activeChannelURL = channelURL
+    activeKemETag = putOutcome.etag
+    activeDeviceLabel = resolvedLabel
+    verifiedDeviceIdentity = verifiedIdentity
+    phase = .awaitingConfirmation(deviceLabel: resolvedLabel)
   }
 
   func confirmAndSeal(

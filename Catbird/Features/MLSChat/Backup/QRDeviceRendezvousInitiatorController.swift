@@ -66,28 +66,7 @@ final class QRDeviceRendezvousInitiatorController {
     phase = .creatingChannel
 
     do {
-      let bindingNonce = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
-      let jktNew: String
-      if let preStagedDeviceIdentity {
-        jktNew = MLSQrRendezvousOfferPayload.boundJkt(
-          bindingNonce: bindingNonce,
-          deviceIdentity: preStagedDeviceIdentity
-        )
-      } else {
-        jktNew = bindingNonce
-      }
-      let label = QRDeviceRendezvousConfig.currentDeviceLabel()
-      let initiator = try QrRendezvousInitiatorHandle.start(
-        jktNew: jktNew,
-        clientId: CatbirdOAuthScopes.clientID,
-        deviceLabel: label
-      )
-      let rawOfferBytes = try initiator.offerBytes()
-      let offerBytes = try MLSQrRendezvousOfferPayload.encode(
-        offerBytes: rawOfferBytes,
-        deviceIdentity: preStagedDeviceIdentity,
-        bindingNonce: preStagedDeviceIdentity != nil ? bindingNonce : nil
-      )
+      let (initiator, offerBytes) = try prepareInitiatorOffer()
       let created = try await relay.createChannel(
         relayBaseURL: relayBaseURL,
         offerBytes: offerBytes
@@ -124,6 +103,32 @@ final class QRDeviceRendezvousInitiatorController {
           ?? String(localized: "Couldn’t start QR sign-in. Check your connection and try again.")
       )
     }
+  }
+
+  private func prepareInitiatorOffer() throws -> (initiator: QrRendezvousInitiatorHandle, offerBytes: Data) {
+    let bindingNonce = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
+    let jktNew: String
+    if let preStagedDeviceIdentity {
+      jktNew = MLSQrRendezvousOfferPayload.boundJkt(
+        bindingNonce: bindingNonce,
+        deviceIdentity: preStagedDeviceIdentity
+      )
+    } else {
+      jktNew = bindingNonce
+    }
+    let label = QRDeviceRendezvousConfig.currentDeviceLabel()
+    let initiator = try QrRendezvousInitiatorHandle.start(
+      jktNew: jktNew,
+      clientId: CatbirdOAuthScopes.clientID,
+      deviceLabel: label
+    )
+    let rawOfferBytes = try initiator.offerBytes()
+    let offerBytes = try MLSQrRendezvousOfferPayload.encode(
+      offerBytes: rawOfferBytes,
+      deviceIdentity: preStagedDeviceIdentity,
+      bindingNonce: preStagedDeviceIdentity != nil ? bindingNonce : nil
+    )
+    return (initiator, offerBytes)
   }
 
   func cancel() async {
