@@ -176,6 +176,8 @@ struct ComposerAttachmentScrollPolicyTests {
     }
 
     #expect(measure(.zero, bottom: 368) == nil)
+    #expect(measure(row, bottom: 0) == nil)
+    #expect(measure(row, bottom: .nan) == nil)
     #expect(measure(row, bottom: 812) == nil)
     let behindKeyboard = try #require(measure(row, bottom: 368))
     #expect(behindKeyboard.anchor == .bottom)
