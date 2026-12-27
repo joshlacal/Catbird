@@ -1,9 +1,11 @@
 #if DEBUG && os(iOS)
   import BluemojiKit
   import Foundation
+  import ImageIO
   import Petrel
   import SwiftUI
   import UIKit
+  import UniformTypeIdentifiers
 
   /// Local catalog for --social-actions-ui-fixture and CATBIRD_POST_PREVIEW
   /// set to bluemoji, composer, chatImage or story. Its session accepts no writes.
@@ -36,12 +38,16 @@
 
     private static func asset(_ name: String) -> String { CID.fromDAGCBOR(Data(name.utf8)).string }
 
+    @MainActor
+    private static func artwork(_ url: URL) throws -> Data {
+      guard let row = examples.first(where: { asset($0.0) == url.lastPathComponent })
+      else { throw URLError(.badServerResponse) }
+      if row.0 == "bubble" { return try animatedBubbles() }
+      return drawing(row.1)
+    }
+
     private static func response(_ url: URL) async throws -> Data {
-      if url.path.hasPrefix("/img/"),
-        let row = examples.first(where: { asset($0.0) == url.lastPathComponent })
-      {
-        return await drawing(row.1)
-      }
+      if url.path.hasPrefix("/img/") { return try await artwork(url) }
       let did = "did:plc:w5pfavrjij2ax3ur34tvbkg2"
       let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
       func query(_ key: String) -> String? { params.first { $0.name == key }?.value }
@@ -49,13 +55,16 @@
         ["uri": "at://\(did)/blue.moji.collection.item/\(alias)", "name": ":\(alias):", "cid": asset("ref-\(alias)")]
       }
       let records: [[String: Any]] = examples.map { name, _, alt in
+        let animated = name == "bubble"
         let blob: [String: Any] = [
-          "$type": "blob", "ref": ["$link": asset(name)], "mimeType": "image/png", "size": 12_000
+          "$type": "blob", "ref": ["$link": asset(name)], "mimeType": animated ? "image/gif" : "image/png",
+          "size": 12_000
         ]
         var item = reference(name)
         item["did"] = did
         item["alt"] = alt
-        item["formats"] = ["$type": "blue.moji.collection.item#formats_v1", "png_128": blob] as [String: Any]
+        item["formats"] = ["$type": "blue.moji.collection.item#formats_v1", (animated ? "gif_128" : "png_128"): blob]
+          as [String: Any]
         if name != "bubble" && name != "sprout" {
           item["stickerFormats"] =
             ["$type": "blue.moji.collection.item#stickerFormats_v0", "png_512": blob] as [String: Any]
@@ -68,7 +77,7 @@
       case "blue.moji.feed.getTrending":
         let ranked: [[String: Any]] = examples.map { name, _, _ in
           var ref = reference(name)
-          ref["formats"] = ["$type": "blue.moji.richtext.facet#formats_v1", "png_128": asset(name)]
+          ref["formats"] = ["$type": "blue.moji.richtext.facet#formats_v1", (name == "bubble" ? "gif_128" : "png_128"): asset(name)]
           return ["count": 3, "emoji": ref]
         }
         body = ["period": "week", "items": ranked]
@@ -109,6 +118,31 @@
         let bounds = string.size()
         string.draw(at: CGPoint(x: (size.width - bounds.width) / 2, y: (size.height - bounds.height) / 2))
       }
+    }
+
+    /// Two distinct transparent frames to exercise the still shown before attaching.
+    @MainActor
+    static func animatedBubbles() throws -> Data {
+      let bytes = NSMutableData()
+      guard let output = CGImageDestinationCreateWithData(bytes, UTType.gif.identifier as CFString, 2, nil)
+      else { throw BluemojiError.invalidImage }
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      let renderer = UIGraphicsImageRenderer(size: CGSize(width: 112, height: 112), format: format)
+      for color in [UIColor.systemTeal, .systemPurple] {
+        let frame = renderer.image { context in
+          color.setFill()
+          context.cgContext.fillEllipse(in: CGRect(x: 8, y: 32, width: 72, height: 72))
+          context.cgContext.fillEllipse(in: CGRect(x: 70, y: 4, width: 36, height: 36))
+          context.cgContext.setBlendMode(.clear)
+          context.cgContext.fillEllipse(in: CGRect(x: 24, y: 44, width: 14, height: 14))
+          context.cgContext.fillEllipse(in: CGRect(x: 78, y: 10, width: 8, height: 8))
+        }
+        guard let image = frame.cgImage else { throw BluemojiError.invalidImage }
+        CGImageDestinationAddImage(output, image, nil)
+      }
+      guard CGImageDestinationFinalize(output) else { throw BluemojiError.invalidImage }
+      return bytes as Data
     }
 
     private final class Stub: URLProtocol, @unchecked Sendable {

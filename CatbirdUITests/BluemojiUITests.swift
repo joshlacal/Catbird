@@ -3,34 +3,6 @@ import XCTest
 /// Runs against the offline social fixture. The upload test stops at the form.
 @MainActor
 final class BluemojiUITests: XCTestCase {
-  private func open(_ surface: String, largeText: Bool = false) -> XCUIApplication {
-    continueAfterFailure = false
-    let app = XCUIApplication()
-    app.launchArguments = ["--social-actions-ui-fixture", "-AppleLanguages", "(en)"]
-    if surface == "composer" { app.launchArguments.append("--social-fixture-circles") }
-    if largeText {
-      app.launchArguments += [
-        "--social-large-text", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"
-      ]
-    }
-    app.launchEnvironment["CATBIRD_POST_PREVIEW"] = surface
-    app.launch()
-    return app
-  }
-
-  private func capture(_ app: XCUIApplication, _ name: String) {
-    let image = XCTAttachment(screenshot: app.screenshot())
-    image.name = name
-    image.lifetime = .keepAlways
-    add(image)
-  }
-
-  private func tap(_ app: XCUIApplication, _ identifier: String) {
-    let button = app.buttons[identifier].firstMatch
-    XCTAssertTrue(button.waitForExistence(timeout: 20), "Missing \(identifier)")
-    button.tap()
-  }
-
   func testPublicFeedAndQuotedStickerRender() {
     let app = open("stickerFeed")
     let images = app.images.matching(identifier: "feed-bluemoji-sticker")
@@ -68,6 +40,21 @@ final class BluemojiUITests: XCTestCase {
     remove.tap()
     XCTAssertTrue(remove.waitForNonExistence(timeout: 8))
     XCTAssertEqual(app.textViews["chat.composer.textInput"].value as? String, "Look what I found")
+  }
+
+  func testAnimatedEmojiExplainsWhichFrameWillBeAttached() {
+    let app = open("chatComposer")
+    tap(app, "Add attachment")
+    tap(app, "chat.composer.keyboardMenu-bluemoji")
+    tap(app, "bluemoji-item-:bubble:")
+    let notice = app.staticTexts["bluemoji-still-notice"]
+    XCTAssertTrue(notice.waitForExistence(timeout: 10))
+    XCTAssertEqual(notice.label, "Only the first frame will be added.")
+    capture(app, "Bluemoji__still")
+    tap(app, "bluemoji-add-image")
+    XCTAssertTrue(app.buttons["Remove attachment"].waitForExistence(timeout: 15))
+    XCTAssertEqual(app.textViews["chat.composer.textInput"].value as? String, "Look what I found")
+    capture(app, "Bluemoji__stillStaged")
   }
 
   func testStickerFilterDoesNotLoseTheUnderlyingPage() {
@@ -264,5 +251,35 @@ final class BluemojiUITests: XCTestCase {
     capture(app, "Bluemoji__large")
     tap(app, "Clear selection")
     XCTAssertTrue(app.buttons["bluemoji-filter-stickers"].waitForExistence(timeout: 10))
+  }
+}
+
+private extension BluemojiUITests {
+  func open(_ surface: String, largeText: Bool = false) -> XCUIApplication {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["--social-actions-ui-fixture", "-AppleLanguages", "(en)"]
+    if surface == "composer" { app.launchArguments.append("--social-fixture-circles") }
+    if largeText {
+      app.launchArguments += [
+        "--social-large-text", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"
+      ]
+    }
+    app.launchEnvironment["CATBIRD_POST_PREVIEW"] = surface
+    app.launch()
+    return app
+  }
+
+  func capture(_ app: XCUIApplication, _ name: String) {
+    let image = XCTAttachment(screenshot: app.screenshot())
+    image.name = name
+    image.lifetime = .keepAlways
+    add(image)
+  }
+
+  func tap(_ app: XCUIApplication, _ identifier: String) {
+    let button = app.buttons[identifier].firstMatch
+    XCTAssertTrue(button.waitForExistence(timeout: 20), "Missing \(identifier)")
+    button.tap()
   }
 }

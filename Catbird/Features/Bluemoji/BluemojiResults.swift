@@ -1,6 +1,11 @@
 import BluemojiKit
 import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
+
+extension EnvironmentValues {
+  @Entry var bluemojiCatalog = BluemojiCatalog()
+}
 
 struct BluemojiResults: View {
   let items: [BluemojiItem]
@@ -171,19 +176,41 @@ private struct BluemojiCell: View {
 actor BluemojiArtwork {
   static let shared = BluemojiArtwork()
 
+  struct Frame: Sendable {
+    let image: CGImage
+    let animated: Bool
+  }
+
   func decode(_ data: Data) throws -> CGImage {
+    try preview(data).image
+  }
+
+  func preview(_ data: Data) throws -> Frame {
     try Task.checkCancellation()
     let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
       let image = CGImageSourceCreateImageAtIndex(source, 0, options)
     else { throw BluemojiError.invalidImage }
-    return image
+    return Frame(image: image, animated: CGImageSourceGetCount(source) > 1)
+  }
+
+  /// Encode the pixels shown in the picker. Never pass along unpreviewed frames
+  /// or source metadata from the public catalog to a private conversation.
+  func attachment(_ frame: Frame) throws -> Data {
+    try Task.checkCancellation()
+    let bytes = NSMutableData()
+    guard let output = CGImageDestinationCreateWithData(bytes, UTType.png.identifier as CFString, 1, nil)
+    else { throw BluemojiError.invalidImage }
+    CGImageDestinationAddImage(output, frame.image, nil)
+    guard CGImageDestinationFinalize(output) else { throw BluemojiError.invalidImage }
+    return bytes as Data
   }
 }
 
 struct BluemojiThumbnail: View {
   let item: BluemojiItem
   var large = false
+  var onPreview: ((BluemojiArtwork.Frame?) -> Void)?
   @Environment(\.bluemojiCatalog) private var catalog
   @State private var image: CGImage?
   @State private var failed = false
@@ -205,13 +232,54 @@ struct BluemojiThumbnail: View {
       do {
         let data = try await catalog.imageData(for: item, sticker: large && item.stickerURL != nil)
         try Task.checkCancellation()
-        let result = try await BluemojiArtwork.shared.decode(data)
+        let result = try await BluemojiArtwork.shared.preview(data)
         try Task.checkCancellation()
-        image = result
+        image = result.image
+        onPreview?(result)
       } catch {
-        if !Task.isCancelled { failed = true }
+        if !Task.isCancelled {
+          failed = true
+          onPreview?(nil)
+        }
       }
     }
+  }
+}
+
+struct BluemojiImageAction: View {
+  let title: LocalizedStringKey
+  let frame: BluemojiArtwork.Frame?
+  let failed: Bool
+  let fetching: Bool
+  let retry: () -> Void
+  let attach: (BluemojiArtwork.Frame) -> Void
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    VStack(spacing: Space.sm) {
+      if failed {
+        CatbirdNotice(tone: .warning, message: "Couldn’t load this image. Try again or choose another.")
+        Button("Try Again", action: retry)
+          .buttonStyle(.catbird(.primary))
+      } else if let frame {
+        if frame.animated {
+          Text("Only the first frame will be added.")
+            .appFont(AppTextRole.footnote).foregroundStyle(theme.text(.secondary))
+            .multilineTextAlignment(.center)
+            .accessibilityIdentifier("bluemoji-still-notice")
+        }
+        Button {
+          attach(frame)
+        } label: {
+          if fetching { ProgressView() } else { Text(title) }
+        }
+        .buttonStyle(.catbird(.primary))
+        .accessibilityIdentifier("bluemoji-add-image")
+      } else {
+        ProgressView("Loading preview…")
+      }
+    }
+    .padding(.horizontal, Space.screenMargin)
   }
 }
 

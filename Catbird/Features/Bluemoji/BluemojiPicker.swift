@@ -1,10 +1,6 @@
 import BluemojiKit
 import SwiftUI
 
-extension EnvironmentValues {
-  @Entry var bluemojiCatalog = BluemojiCatalog()
-}
-
 /// Posts take a reference. Private media destinations receive only downloaded
 /// pixels and alt text, so the recipient never has to fetch from an AppView.
 struct BluemojiPicker: View {
@@ -55,6 +51,8 @@ struct BluemojiPicker: View {
   @State private var creating = false
   @State private var fetching = false
   @State private var failedImage = false
+  @State private var artwork: (item: BluemojiItem, frame: BluemojiArtwork.Frame)?
+  @State private var previewAttempt = 0
   @State private var request: Task<Void, Never>?
 
   init(imageAction: LocalizedStringKey = "Attach to Message", onImage: @escaping (Data, String) -> Void) {
@@ -162,6 +160,9 @@ struct BluemojiPicker: View {
         if !allowAdult && selection?.adultOnly == true { selection = nil }
       }
       .onChange(of: appState?.userDID) { dismiss() }
+      .onChange(of: selection) {
+        if artwork?.item != selection { artwork = nil }
+      }
       .onDisappear {
         search.task?.cancel()
         request?.cancel()
@@ -293,7 +294,12 @@ extension BluemojiPicker {
 extension BluemojiPicker {
   private func preview(_ item: BluemojiItem) -> some View {
     HStack(spacing: Space.md) {
-      BluemojiThumbnail(item: item, large: true)
+      BluemojiThumbnail(item: item, large: true) { frame in
+        guard case .image = destination, selection == item else { return }
+        artwork = frame.map { (item, $0) }
+        failedImage = frame == nil
+      }
+        .id(previewAttempt)
         .frame(width: AvatarSize.xl, height: AvatarSize.xl)
       VStack(alignment: .leading, spacing: Space.xs) {
         Text(verbatim: item.name).appFont(AppTextRole.headline).lineLimit(2)
@@ -322,10 +328,6 @@ extension BluemojiPicker {
     VStack(spacing: Space.sm) {
       CatbirdHairline()
       preview(item)
-      if failedImage {
-        CatbirdNotice(tone: .warning, message: "Couldn’t load this image. Try again or choose another.")
-          .padding(.horizontal, Space.screenMargin)
-      }
       switch destination {
       case .post(let canAttach, let select):
         let allowsSticker = canAttach()
@@ -339,14 +341,14 @@ extension BluemojiPicker {
             .appFont(AppTextRole.footnote).foregroundStyle(theme.text(.secondary))
         }
       case .image(let title, let onImage):
-        Button {
-          loadImage(item, onImage: onImage)
-        } label: {
-          if fetching { ProgressView() } else { Text(title) }
-        }
-        .buttonStyle(.catbird(.primary))
-        .accessibilityIdentifier("bluemoji-add-image")
-        .padding(.horizontal, Space.screenMargin)
+        BluemojiImageAction(
+          title: title, frame: artwork?.item == item ? artwork?.frame : nil, failed: failedImage, fetching: fetching,
+          retry: {
+            artwork = nil
+            failedImage = false
+            previewAttempt += 1
+          },
+          attach: { loadImage(item, frame: $0, onImage: onImage) })
       }
     }
     .padding(.bottom, Space.md)
@@ -370,7 +372,7 @@ extension BluemojiPicker {
     }
   }
 
-  private func loadImage(_ item: BluemojiItem, onImage: @escaping (Data, String) -> Void) {
+  private func loadImage(_ item: BluemojiItem, frame: BluemojiArtwork.Frame, onImage: @escaping (Data, String) -> Void) {
     guard !fetching else { return }
     let account = appState?.userDID
     fetching = true
@@ -378,7 +380,7 @@ extension BluemojiPicker {
     request = Task {
       defer { fetching = false }
       do {
-        let data = try await catalog.imageData(for: item, sticker: item.stickerURL != nil)
+        let data = try await BluemojiArtwork.shared.attachment(frame)
         guard !Task.isCancelled, selection == item, appState?.userDID == account,
           appState?.isAccountSwitchSuspended != true, !item.adultOnly || allowAdult
         else { return }

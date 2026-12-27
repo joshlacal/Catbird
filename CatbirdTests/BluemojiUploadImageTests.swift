@@ -21,6 +21,45 @@ struct BluemojiUploadImageTests {
     return bytes as Data
   }
 
+  #if DEBUG && os(iOS)
+    @Test("Encrypted chat gets the transparent first frame of an animated Bluemoji")
+    @MainActor
+    func onlyPreviewedFrameIsAttached() async throws {
+      let gif = try BluemojiFixture.animatedBubbles()
+      let source = try #require(CGImageSourceCreateWithData(gif as CFData, nil))
+      try #require(CGImageSourceGetCount(source) == 2)
+      let second = try #require(CGImageSourceCreateImageAtIndex(source, 1, nil))
+      let preview = try await BluemojiArtwork.shared.preview(gif)
+      let expected = try pixels(preview.image)
+      let other = try pixels(second)
+      #expect(preview.animated)
+      #expect(expected != other)
+      #expect(expected[3] == 0)
+      let attached = try await BluemojiArtwork.shared.attachment(preview)
+      let prepared = try MLSImageSender.prepareImageForUpload(from: attached)
+      #expect(prepared.contentType == "image/png")
+      for payload in [attached, prepared.data] {
+        let png = try #require(CGImageSourceCreateWithData(payload as CFData, nil))
+        #expect(CGImageSourceGetType(png) as String? == UTType.png.identifier)
+        #expect(CGImageSourceGetCount(png) == 1)
+        let still = try #require(CGImageSourceCreateImageAtIndex(png, 0, nil))
+        #expect(try pixels(still) == expected)
+      }
+    }
+
+    private func pixels(_ image: CGImage) throws -> Data {
+      var bytes = Data(count: image.width * image.height * 4)
+      try bytes.withUnsafeMutableBytes { (pixels: UnsafeMutableRawBufferPointer) in
+        let context = try #require(CGContext(
+          data: pixels.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+          bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+      }
+      return bytes
+    }
+  #endif
+
   @Test("Files and Photos use the same bounded thumbnail and retain the exact selected image")
   func matchingPreviews() async throws {
     let data = try sampleImage()
