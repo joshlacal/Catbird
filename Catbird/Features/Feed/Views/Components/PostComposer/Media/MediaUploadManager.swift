@@ -24,6 +24,10 @@ final class MediaUploadManager {
   // MARK: - Properties
 
   private let client: ATProtoClient
+  let videoHTTPClient: any VideoMultipartHTTPClient
+  /// The single-request upload sends the whole file, which takes hours on a slow link.
+  /// Its idle timeout, set on the request, still stops a stalled transfer.
+  nonisolated static let legacyUploadTotalTimeout: TimeInterval = 6 * 60 * 60
   private let videoBaseURL = "https://video.bsky.app/xrpc"
   private let logger = Logger(subsystem: "blue.catbird", category: "MediaUploadManager")
 
@@ -57,6 +61,14 @@ final class MediaUploadManager {
   var captionUploadForTesting: (@Sendable (VideoCaption) async throws -> AppBskyEmbedVideo.Caption)?
   @ObservationIgnored
   var videoUploadForTesting: (@Sendable (URL, String?, VideoUploadOwner) async throws -> Blob)?
+
+    // periphery:ignore - NetGuardCallersTests starts an upload with this.
+    func beginLegacyUploadForTesting(uploadID: UUID) {
+      activeUploadID = uploadID
+      isVideoUploading = true
+      videoUploadProgress = 0
+      uploadStatus = .uploading(progress: 0)
+    }
   #endif
 
   // Video upload status enum
@@ -69,8 +81,13 @@ final class MediaUploadManager {
     case cancelled
   }
 
-  init(client: ATProtoClient) {
+  init(
+    client: ATProtoClient,
+    videoHTTPClient: any VideoMultipartHTTPClient = URLSessionVideoHTTPClient(
+      totalTimeout: MediaUploadManager.legacyUploadTotalTimeout)
+  ) {
     self.client = client
+    self.videoHTTPClient = videoHTTPClient
   }
 
   // MARK: - Image Upload Methods
@@ -629,86 +646,34 @@ final class MediaUploadManager {
   /// itself is out of reach of every request made here.
   @MainActor
   private func sendLegacyVideo(_ sanitized: SanitizedVideo, uploadID: UUID) async throws -> (Data, URLResponse) {
-    // Get authentication token
     let authToken = try await getVideoServiceAuthToken(lxm: "app.bsky.video.getUploadLimits")
-
-    // Check upload limits from server using direct URLSession
     try Task.checkCancellation()
     let (canUpload, limitMessage, _) = try await checkVideoUploadLimits(token: authToken)
     try Task.checkCancellation()
-
     guard canUpload else {
       logger.error("ERROR: Server does not allow video uploads: \(limitMessage ?? "no message")")
       throw VideoUploadError.uploadLimitReached(limitMessage)
     }
-
-    logger.debug("DEBUG: Video uploads are allowed, proceeding with upload")
-
-    // Get DID for the upload URL
     let didValue = try await client.getDid()
-    logger.debug("DEBUG: Using DID: \(didValue)")
-
     try Task.checkCancellation()
-    logger.debug("DEBUG: Beginning video upload process")
-
     var uploadURL = URL(string: "\(videoBaseURL)/app.bsky.video.uploadVideo")!
     var urlComponents = URLComponents(url: uploadURL, resolvingAgainstBaseURL: true)!
     urlComponents.queryItems = [
       URLQueryItem(name: "did", value: didValue),
-      URLQueryItem(name: "name", value: generateUniqueVideoName()),
+      URLQueryItem(name: "name", value: generateUniqueVideoName())
     ]
     uploadURL = urlComponents.url!
-    logger.debug("DEBUG: Upload URL: \(uploadURL)")
-
-    // IMPORTANT: Upload requires a token scoped to repo upload with aud set to the PDS DID
-    // (see Bluesky reference app). Using video service DID will be rejected with 401.
     let token = try await getPdsRepoUploadAuthToken()
     try Task.checkCancellation()
-
-    // Set up HTTP request
-    logger.debug("DEBUG: Setting up HTTP request for video upload")
     var request = URLRequest(url: uploadURL)
     request.httpMethod = "POST"
+    request.timeoutInterval = 300
     request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     request.setValue(sanitized.mimeType, forHTTPHeaderField: "Content-Type")
     request.setValue(String(sanitized.byteCount), forHTTPHeaderField: "Content-Length")
-
-    let progressDelegate = UploadProgressDelegate { [weak self] progress in
-      Task { @MainActor in
-        guard let self, self.activeUploadID == uploadID, self.isVideoUploading,
-          case .uploading = self.uploadStatus
-        else { return }
-        self.videoUploadProgress = progress
-        self.uploadStatus = .uploading(progress: progress)
-        self.logger.debug("DEBUG: Upload progress: \(Int(progress * 100))%")
-      }
-    }
-
-    // Perform upload
-    logger.debug("DEBUG: Starting video data upload")
-    let (responseData, response): (Data, URLResponse)
-    do {
-      (responseData, response) = try await URLSession.shared.upload(
-        for: request,
-        fromFile: sanitized.url,
-        delegate: progressDelegate
-      )
-      logger.debug(
-        "DEBUG: Upload request completed with response status: \((response as? HTTPURLResponse)?.statusCode ?? 0)"
-      )
-      if let bodyString = String(data: responseData, encoding: .utf8) {
-        logger.debug("DEBUG: Server response body: \(bodyString)")
-      }
-    } catch {
-      try Task.checkCancellation()
-      if (error as? URLError)?.code == .cancelled { throw CancellationError() }
-      logger.error("ERROR: Video upload network request failed: \(error)")
-      throw VideoUploadError.uploadFailed
-    }
-
-    try Task.checkCancellation()
-
-    return (responseData, response)
+    return try await performLegacyVideoUpload(
+      request: request, fileURL: sanitized.url, byteCount: sanitized.byteCount, uploadID: uploadID
+    )
   }
 
   @MainActor
@@ -900,25 +865,37 @@ final class MediaUploadManager {
 
 }
 
-/// Custom URLSession delegate to track upload progress
-class UploadProgressDelegate: NSObject, URLSessionTaskDelegate {
-  var onProgress: (Double) -> Void
-
-  init(onProgress: @escaping (Double) -> Void) {
-    self.onProgress = onProgress
-  }
-
-  func urlSession(
-    _ session: URLSession,
-    task: URLSessionTask,
-    didSendBodyData bytesSent: Int64,
-    totalBytesSent: Int64,
-    totalBytesExpectedToSend: Int64
-  ) {
-    guard totalBytesExpectedToSend > 0 else { return }
-    let progress = Double(totalBytesSent) / Double(totalBytesExpectedToSend)
-    guard progress.isFinite else { return }
-    onProgress(min(1, max(0, progress)))
+extension MediaUploadManager {
+  @MainActor
+  func performLegacyVideoUpload(
+    request: URLRequest,
+    fileURL: URL,
+    byteCount: Int,
+    uploadID: UUID
+  ) async throws -> (Data, HTTPURLResponse) {
+    let expectedBytes = max(1, Int64(byteCount))
+    do {
+      let (responseData, response) = try await videoHTTPClient.perform(
+        request,
+        fileURL: fileURL,
+        onProgress: { [weak self] bytesSent in
+          let progress = min(1, max(0, Double(bytesSent) / Double(expectedBytes)))
+          Task { @MainActor in
+            guard let self, self.activeUploadID == uploadID, self.isVideoUploading,
+              case .uploading = self.uploadStatus
+            else { return }
+            self.videoUploadProgress = progress
+            self.uploadStatus = .uploading(progress: progress)
+          }
+        }
+      )
+      return (responseData, response)
+    } catch {
+      try Task.checkCancellation()
+      if (error as? URLError)?.code == .cancelled { throw CancellationError() }
+      logger.error("ERROR: Video upload network request failed: \(error)")
+      throw VideoUploadError.uploadFailed
+    }
   }
 }
 

@@ -18,6 +18,44 @@ enum AppLockKeychainError: Error, Equatable {
   case unexpectedStatus(OSStatus)
 }
 
+/// Configurable inactivity timeout before App Lock re-engages on return.
+enum AppLockTimeout: String, CaseIterable, Identifiable, Hashable, Sendable {
+  case immediately
+  case oneMinute
+  case fiveMinutes
+  case fifteenMinutes
+  case oneHour
+
+  static let defaultTimeout: AppLockTimeout = .fiveMinutes
+
+  var id: Self { self }
+
+  var interval: TimeInterval {
+    switch self {
+    case .immediately: 0
+    case .oneMinute: 60
+    case .fiveMinutes: 300
+    case .fifteenMinutes: 900
+    case .oneHour: 3600
+    }
+  }
+
+  var displayName: String {
+    switch self {
+    case .immediately:
+      String(localized: "Immediately", comment: "App Lock auto-lock timeout option.")
+    case .oneMinute:
+      String(localized: "After 1 minute", comment: "App Lock auto-lock timeout option.")
+    case .fiveMinutes:
+      String(localized: "After 5 minutes", comment: "App Lock auto-lock timeout option.")
+    case .fifteenMinutes:
+      String(localized: "After 15 minutes", comment: "App Lock auto-lock timeout option.")
+    case .oneHour:
+      String(localized: "After 1 hour", comment: "App Lock auto-lock timeout option.")
+    }
+  }
+}
+
 /// Minimal generic-password Keychain seam for `AppLockPreferenceStore`.
 protocol AppLockKeychainStoring: Sendable {
   func read(service: String, account: String, accessGroup: String?) throws -> Data?
@@ -106,6 +144,7 @@ struct AppLockPreferenceStore: Sendable {
 
   static let keychainService = "blue.catbird.appLock"
   static let keychainAccount = "biometric_auth_enabled"
+  static let timeoutKeychainAccount = "app_lock_timeout"
   static let legacyDefaultsKey = "biometric_auth_enabled"
   static let accessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
 
@@ -205,6 +244,71 @@ struct AppLockPreferenceStore: Sendable {
       let message = error.localizedDescription
       Self.logger.error(
         "Failed to write App Lock preference to Keychain: \(message, privacy: .public)"
+      )
+      return false
+    }
+  }
+
+  /// Synchronously reads the persisted Auto-Lock timeout from Keychain.
+  /// - Returns `.fiveMinutes` when no Keychain item exists yet so existing users keep
+  ///   their current behavior.
+  /// - Fails closed (`.immediately`) on corrupted payloads or unexpected Keychain read
+  ///   errors so a failure can never extend the unlock window.
+  func timeout() -> AppLockTimeout {
+    do {
+      guard
+        let data = try keychain.read(
+          service: Self.keychainService,
+          account: Self.timeoutKeychainAccount,
+          accessGroup: accessGroup
+        )
+      else {
+        return .defaultTimeout
+      }
+      guard
+        let rawValue = String(data: data, encoding: .utf8),
+        let timeout = AppLockTimeout(rawValue: rawValue)
+      else {
+        Self.logger.error("App Lock timeout Keychain item was invalid; failing closed to immediately")
+        return .immediately
+      }
+      return timeout
+    } catch let error as AppLockKeychainError {
+      if case .unexpectedStatus(let status) = error {
+        Self.logger.error("Failed to read App Lock timeout from Keychain: OSStatus \(status)")
+        #if targetEnvironment(simulator)
+          if status == errSecMissingEntitlement {
+            return .defaultTimeout
+          }
+        #endif
+      }
+      return .immediately
+    } catch {
+      let message = error.localizedDescription
+      Self.logger.error(
+        "Failed to read App Lock timeout from Keychain: \(message, privacy: .public)"
+      )
+      return .immediately
+    }
+  }
+
+  /// Persists the Auto-Lock timeout preference to Keychain.
+  @discardableResult
+  func setTimeout(_ timeout: AppLockTimeout) -> Bool {
+    let data = Data(timeout.rawValue.utf8)
+    do {
+      try keychain.write(
+        service: Self.keychainService,
+        account: Self.timeoutKeychainAccount,
+        accessGroup: accessGroup,
+        data: data,
+        accessibility: Self.accessibility
+      )
+      return true
+    } catch {
+      let message = error.localizedDescription
+      Self.logger.error(
+        "Failed to write App Lock timeout to Keychain: \(message, privacy: .public)"
       )
       return false
     }

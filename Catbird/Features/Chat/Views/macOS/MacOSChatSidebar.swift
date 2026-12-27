@@ -53,33 +53,8 @@ struct MacOSChatSidebar: View {
         appState.chatManager.searchLocal(searchTerm: newValue, currentUserDID: appState.userDID)
       }
       .overlay {
-        if session.searchText.isEmpty {
-          switch coordinator.inboxLoadStatus {
-          case .loading:
-            ProgressView()
-          case .fullFailure(let message):
-              ErrorStateView(
-                message: message,
-                title: String(
-                  localized: "Couldn’t Load Messages", comment: "Error state title when messages fail to load."),
-                systemImage: "wifi.exclamationmark",
-                style: .overlay,
-                retryAction: { onRefresh() }
-              )
-          case .empty:
-            ContentUnavailableView {
-              Label("No Conversations", systemImage: "bubble.left.and.bubble.right")
-            } description: {
-              Text("Start a conversation to see it here.")
-            } actions: {
-              Button("New Conversation") {
-                onNewConversation()
-              }
-              .buttonStyle(.catbird(.primary, size: .sm))
-            }
-          case .partialFailure, .ready:
-            EmptyView()
-          }
+          if session.searchText.isEmpty, statePlacement == .overlay {
+            inboxState
         }
       }
     }
@@ -116,6 +91,18 @@ struct MacOSChatSidebar: View {
         Text(verbatim: prompt.message)
       }
   }
+
+    // MARK: - Loading, Empty & Failure
+
+    private var statePlacement: ChatInboxStatePlacement {
+      let notices = ChatInboxNotice.visible(appState: appState, session: session, deviceApproval: deviceApproval)
+      return .of(coordinator.inboxLoadStatus, hasNotices: !notices.isEmpty)
+    }
+
+    private var inboxState: some View {
+      MacOSChatInboxStateView(
+        status: coordinator.inboxLoadStatus, onRefresh: onRefresh, onNewConversation: onNewConversation)
+    }
 
   // MARK: - Column Header & Search
 
@@ -195,6 +182,10 @@ struct MacOSChatSidebar: View {
   private var conversationListContent: some View {
     MessageRequestsInboxRow()
       .listRowBackground(Color.clear)
+
+      if statePlacement == .row {
+        inboxState.modifier(ChatInboxStateRowStyle())
+      }
 
     ForEach(coordinator.conversations) { item in
       MacOSUnifiedConversationRow(item: item, currentUserDID: appState.userDID)

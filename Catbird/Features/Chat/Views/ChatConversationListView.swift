@@ -7,6 +7,7 @@
 
   struct ChatConversationListView: View {
     @Environment(AppState.self) var appState
+    @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.catbirdTheme) var theme
 
     @Bindable var session: ChatTabSessionController
@@ -52,7 +53,15 @@
             inboxPrompt: self.$inboxPrompt
           )
         )
-        .alert(isPresented: self.$session.isShowingErrorAlert, content: self.createErrorAlert)
+        .alert("Messages", isPresented: self.$session.isShowingErrorAlert) {
+          self.errorAlertActions
+        } message: {
+          if let lastErrorMessage = self.session.lastErrorMessage {
+            Text(lastErrorMessage)
+          } else {
+            Text("Something went wrong. Try again.")
+          }
+        }
     }
 
     @ViewBuilder
@@ -111,6 +120,10 @@
               )
           }
 
+          if self.statePlacement == .row {
+            self.inboxState.modifier(ChatInboxStateRowStyle())
+          }
+
           if self.session.shouldShowPagination(for: self.appState.chatManager) {
             self.paginationView
           }
@@ -134,34 +147,36 @@
         {
           ContentUnavailableView.search(text: self.session.searchText)
         }
-      } else {
-        switch self.coordinator.inboxLoadStatus {
-        case .loading:
-          ProgressView()
-        case .fullFailure(let message):
-          ErrorStateView(
-            message: message,
-            title: String(
-              localized: "Couldn’t Load Messages",
-              comment: "Error state title when messages fail to load."
-            ),
-            systemImage: "wifi.exclamationmark",
-            style: .overlay,
-            retryAction: { Task { await self.session.refreshAllConversations(appState: self.appState) } }
-          )
-        case .empty:
-          CatbirdEmptyState(
-            "It’s Quiet in Here",
-            message: "Start a chat and it will show up here."
-          ) {
-            Button("New Message") {
-              self.onNewMessage()
-            }
-            .buttonStyle(.catbird(.primary, size: .md))
+      } else if self.statePlacement == .overlay {
+        self.inboxState
+      }
+    }
+
+    private var statePlacement: ChatInboxStatePlacement {
+      let notices = ChatInboxNotice.visible(
+        appState: self.appState, session: self.session, deviceApproval: self.deviceApproval)
+      return .of(self.coordinator.inboxLoadStatus, hasNotices: !notices.isEmpty)
+    }
+
+    @ViewBuilder
+    private var inboxState: some View {
+      switch self.coordinator.inboxLoadStatus {
+      case .loading:
+        ProgressView()
+      case .fullFailure(let message):
+        self.fullFailureView(message: message)
+      case .empty:
+        CatbirdEmptyState(
+          "It’s Quiet in Here",
+          message: "Start a chat and it will show up here."
+        ) {
+          Button("New Message") {
+            self.onNewMessage()
           }
-        case .partialFailure, .ready:
-          EmptyView()
+          .buttonStyle(.catbird(.primary, size: .md))
         }
+      case .partialFailure, .ready:
+        EmptyView()
       }
     }
 
@@ -179,20 +194,50 @@
         }
     }
 
-    private func createErrorAlert() -> Alert {
-      let messageView: Text =
-        if let lastErrorMessage = self.session.lastErrorMessage {
-          Text(lastErrorMessage)
-        } else {
-          Text("Something went wrong. Try again.")
-        }
-      return Alert(
-        title: Text("Messages"),
-        message: messageView,
-        dismissButton: .default(Text("OK")) {
-          self.session.dismissErrorAlert(appState: self.appState)
-        }
+    @ViewBuilder
+    private func fullFailureView(message: String) -> some View {
+      let title = String(
+        localized: "Couldn’t Load Messages",
+        comment: "Error state title when messages fail to load."
       )
+      if self.appState.chatManager.errorState == .customServerUnauthorized {
+        ErrorStateView(
+          error: ChatManager.ChatError.customServerUnauthorized,
+          title: title,
+          serverTarget: .chat,
+          style: .overlay,
+          retryAction: { Task { await self.session.refreshAllConversations(appState: self.appState) } }
+        )
+      } else {
+        ErrorStateView(
+          message: message,
+          title: title,
+          systemImage: "wifi.exclamationmark",
+          style: .overlay,
+          retryAction: { Task { await self.session.refreshAllConversations(appState: self.appState) } }
+        )
+      }
+    }
+
+    @ViewBuilder
+    private var errorAlertActions: some View {
+      if self.session.isCustomServerUnauthorizedError {
+        Button("Reset to Bluesky") {
+          self.session.dismissErrorAlert(appState: self.appState)
+          Task { @MainActor in
+            if await self.appState.resetServersToBlueskyDefaults() {
+              await self.session.refreshAllConversations(appState: self.appState)
+            }
+          }
+        }
+        Button("Open Servers Settings") {
+          self.session.dismissErrorAlert(appState: self.appState)
+          self.sceneContext.presentSettings(.servers)
+        }
+      }
+      Button("OK", role: .cancel) {
+        self.session.dismissErrorAlert(appState: self.appState)
+      }
     }
   }
 #endif
