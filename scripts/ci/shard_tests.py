@@ -103,63 +103,59 @@ def discover_from_enumeration(path: Path, target: str) -> dict[str, int]:
     return suites
 
 
+# Swift test files include source snippets, strings containing braces and conditional
+# compilation blocks. Indentation alone cannot distinguish suite members from free tests.
+_SWIFT_NONCODE = re.compile(
+    r'//[^\n]*|/\*.*?\*/|(?P<hashes>#+)(?:""".*?"""|".*?")(?P=hashes)|""".*?"""|"(?:\\.|[^"\\\n])*"',
+    re.DOTALL,
+)
+_SWIFT_DECLARATIONS = re.compile(
+    r"\b(?:class|struct|actor|enum|extension)\s+(?P<owner>\w+)(?:\s*:\s*(?:\w+\.)?(?P<base>\w+))?"
+    r"|@(?:Testing\.)?Test\b|\bfunc\s+(?P<function>\w+)\s*\(|[{}]"
+)
+
+
 def discover_from_source(source_dir: Path, target: str) -> dict[str, int]:
-    """Fallback static discovery of Swift Testing suites and XCTestCase classes."""
+    """Approximate Xcode's top-level selectors when enumeration is unavailable."""
     suites: dict[str, int] = {}
-    xctest_re = re.compile(
-        r"^\s*(?:@MainActor\s+)?(?:final\s+)?(?:public\s+|internal\s+)?class\s+(\w+)\s*:\s*[^{\n]*\bXCTestCase\b",
-        re.MULTILINE,
-    )
-    type_decl_re = re.compile(
-        r"^(?:@\w+(?:\([^)]*\))?\s*)*(?:final\s+)?(?:public\s+|internal\s+)?(?:struct|class|actor|enum)\s+(\w+)\b",
-        re.MULTILINE,
-    )
-    ext_decl_re = re.compile(
-        r"^(?:@\w+(?:\([^)]*\))?\s*)*extension\s+(\w+)\b",
-        re.MULTILINE,
-    )
-    at_test_re = re.compile(r"^\s*@Test(?:\s*\(|\s|$)", re.MULTILINE)
-    func_test_re = re.compile(r"^\s*func\s+(test\w+)\s*\(", re.MULTILINE)
+    xctest_classes: set[str] = set()
+    xctest_methods: dict[str, int] = {}
 
     for swift_file in sorted(source_dir.rglob("*.swift")):
         text = swift_file.read_text(encoding="utf-8", errors="ignore")
-        at_tests = len(at_test_re.findall(text))
-        func_tests = func_test_re.findall(text)
-        if at_tests == 0 and not func_tests:
-            continue
+        owner: str | None = None
+        depth = 0
+        annotated = False
+        for token in _SWIFT_DECLARATIONS.finditer(_SWIFT_NONCODE.sub(" ", text)):
+            value = token.group()
+            if value == "{":
+                depth += 1
+            elif value == "}":
+                depth = max(0, depth - 1)
+                if depth == 0:
+                    owner = None
+            elif value.startswith("@"):
+                annotated = True
+            elif token["owner"] and depth == 0:
+                owner = token["owner"]
+                if (token["base"] or "").endswith("TestCase"):
+                    xctest_classes.add(owner)
+            elif name := token["function"]:
+                if annotated:
+                    if owner:
+                        suites[owner] = suites.get(owner, 0) + 1
+                    else:
+                        # The same free test can be declared in alternate #if branches.
+                        suites[f"{name}()"] = 1
+                elif owner and depth == 1 and name.startswith("test"):
+                    xctest_methods[owner] = xctest_methods.get(owner, 0) + 1
+                annotated = False
 
-        matched_any = False
-        for m in xctest_re.finditer(text):
-            suite_id = f"{target}/{m.group(1)}"
-            suites[suite_id] = suites.get(suite_id, 0) + max(len(func_tests), 1)
-            matched_any = True
-
-        if at_tests > 0:
-            types = type_decl_re.findall(text)
-            if not types:
-                types = ext_decl_re.findall(text)
-            if types:
-                per_type = max(1, at_tests // len(types))
-                for tname in types:
-                    suite_id = f"{target}/{tname}"
-                    suites[suite_id] = suites.get(suite_id, 0) + per_type
-                matched_any = True
-            else:
-                # Free @Test functions in file scope
-                free_funcs = re.findall(
-                    r"@Test(?:\([^)]*\))?\s*(?:@\w+(?:\([^)]*\))?\s*)*func\s+(\w+)\s*\(",
-                    text,
-                )
-                for fn in free_funcs:
-                    suite_id = f"{target}/{fn}()"
-                    suites[suite_id] = suites.get(suite_id, 0) + 1
-                    matched_any = True
-
-        if not matched_any:
-            suite_id = f"{target}/{swift_file.stem}"
-            suites[suite_id] = suites.get(suite_id, 0) + max(at_tests + len(func_tests), 1)
-
-    return suites
+    # A class's test methods may also be declared in a separate extension file.
+    for owner, count in xctest_methods.items():
+        if owner in xctest_classes:
+            suites[owner] = suites.get(owner, 0) + count
+    return {f"{target}/{name}": count for name, count in suites.items()}
 
 
 def _normalize_suite_ref(ref: str, target: str) -> str:

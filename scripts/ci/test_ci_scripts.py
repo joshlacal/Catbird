@@ -199,11 +199,83 @@ class ShardTestsUnitTest(unittest.TestCase):
             self.assertEqual(manifest["shards"]["unit-1"], ["CatbirdTests/OtherTests"])
             self.assertEqual(manifest["shardStats"]["critical"]["estimatedTests"], 1)
 
+    def test_source_fallback_preserves_indented_suites_extensions_and_free_functions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "Search.swift").write_text(
+                '''
+                #if os(iOS)
+                  @Suite("Search (UIKit)", .serialized)
+                  @MainActor
+                  struct SearchTests {
+                    private struct Fixture { func testHelper() {} }
+                    @Test("a } in a name") func opensSheet() {}
+                    @Test(.enabled(if: true))
+                    @MainActor
+                    func testSelection() {
+                      let sample = """
+                      } @Test func stringOnly() { }
+                      """
+                      let raw = #"a "quoted" } @Test func notATest() {}"#
+                    }
+                  }
+                  // @Test func commented() { }
+                  /* struct Fake { @Test func nested() {} } */
+                  @Test("standalone") func testStandalone() {}
+                  struct Helper {}
+                  struct OtherTests {
+                    struct Nested { @Test func other() {} }
+                  }
+                  extension LegacyTests { func testFromExtension() {} }
+                #else
+                  @Test func testStandalone() {}
+                #endif
+                ''',
+                encoding="utf-8",
+            )
+            (root / "More.swift").write_text(
+                '''
+                #if os(iOS)
+                  extension SearchTests { @Test func fromExtension() {} }
+                  @MainActor final class LegacyTests: XCTestCase {
+                    func testLegacy() {}
+                    func helper() {}
+                  }
+                #endif
+                ''',
+                encoding="utf-8",
+            )
+            expected = {
+                "CatbirdTests/SearchTests": 3,
+                "CatbirdTests/testStandalone()": 1,
+                "CatbirdTests/OtherTests": 1,
+                "CatbirdTests/LegacyTests": 2,
+            }
+            actual = shard_tests.discover_from_source(root, "CatbirdTests")
+            self.assertEqual(actual, expected)
+            # Primary discovery groups nested names by the same top-level selector.
+            children = [
+                {"testIdentifier": "CatbirdTests/SearchTests/" + name}
+                for name in ("opensSheet()", "testSelection()", "fromExtension()")
+            ]
+            children.extend([
+                {"testIdentifier": "CatbirdTests/testStandalone()"},
+                {"testIdentifier": "CatbirdTests/OtherTests/Nested/other()"},
+                {"testIdentifier": "CatbirdTests/LegacyTests/testLegacy()"},
+                {"testIdentifier": "CatbirdTests/LegacyTests/testFromExtension()"},
+            ])
+            enumeration = root / "enumeration.json"
+            enumeration.write_text(json.dumps({"name": "CatbirdTests", "children": children}), encoding="utf-8")
+            self.assertEqual(shard_tests.discover_from_enumeration(enumeration, "CatbirdTests"), actual)
+
     def test_source_fallback_covers_real_repo_unit_and_ui_tests(self) -> None:
         unit_suites = shard_tests.discover_from_source(REPO_ROOT / "CatbirdTests", "CatbirdTests")
         self.assertGreaterEqual(len(unit_suites), 450)
         self.assertIn("CatbirdTests/GatewaySessionRejectionTests", unit_suites)
         self.assertIn("CatbirdTests/MLSSendBlockingTests", unit_suites)
+        self.assertIn("CatbirdTests/AdaptiveDetailNavigationTests", unit_suites)
+        self.assertIn("CatbirdTests/ComposerOutboxTests", unit_suites)
+        self.assertNotIn("CatbirdTests/narrowWidthsDoNotFitTwoPanes()", unit_suites)
 
         manifest = shard_tests.partition_suites(
             suites=unit_suites,
