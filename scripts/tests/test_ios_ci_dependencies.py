@@ -126,7 +126,7 @@ class PublishedArtifactTests(unittest.TestCase):
         self.expected = json.loads(verifier.MANIFEST.read_text())
         self.artifact = self.expected["nativeArtifact"]
         self.artifact.update(
-            url="https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.49/CatbirdMLSFFI.xcframework.zip",
+            url="https://github.com/joshlacal/CatbirdMLSCore/releases/download/v1.5.53/CatbirdMLSFFI.xcframework.zip",
             checksum="a" * 64,
         )
         self.binary = {"name": "CatbirdMLSFFI", "type": "binary", **self.artifact}
@@ -136,7 +136,7 @@ class PublishedArtifactTests(unittest.TestCase):
         self.binding.write_text("fixture")
         digest = verifier.sha256(self.binding)
         self.release = {
-            "release_tag": "v1.5.49", "archive_sha256": self.artifact["checksum"],
+            "release_tag": "v1.5.53", "archive_sha256": self.artifact["checksum"],
             "generated_swift_sha256": digest,
             "sources": {name: package["revision"] for name, package in self.expected["packages"].items()},
         }
@@ -151,23 +151,28 @@ class PublishedArtifactTests(unittest.TestCase):
         self.receipt = {
             "scope": "apple-native-uniffi", "qualification": "reviewed-source",
             "build": {"apple_artifact_scope": "apple-all-targets", "cargo_profile": "release",
-                      "explicit_features": ["labyrinth", "state-v4-compat"]},
+                      "explicit_features": ["labyrinth"]},
             "source": {"repositories": {name: {"commit": sha} for name, sha in native.items()}},
             "selected_inputs": {"sha256": verifier.sha256(self.selection)},
             "interface": {"generated_swift": {"sha256": digest}},
         }
 
-        self.ref = "refs/tags/v1.5.49"
+        self.ref = "refs/tags/v1.5.53"
         self.revision = self.expected["packages"]["CatbirdMLSCore"]["revision"]
         self.advertised = f"{self.revision}\t{self.ref}"
+        self.manifest_path = root / "ios-dependencies.json"
 
-    def verify(self):
+    def write_records(self):
         (self.core / "Scripts/ffi-release-inputs.json").write_text(json.dumps(self.release))
         payload = json.dumps(self.receipt, sort_keys=True, separators=(",", ":")).encode()
         identity = {"algorithm": "sha256", "canonical_sha256": hashlib.sha256(payload).hexdigest()}
         (self.integration / "spaces-apple-artifact-manifest.json").write_text(
             json.dumps({**self.receipt, "identity": identity})
         )
+        self.manifest_path.write_text(json.dumps(self.expected))
+
+    def verify(self):
+        self.write_records()
         # No live GitHub requests in unit tests. The verifier itself has no bypass.
         with mock.patch.object(verifier, "ROOT", self.core.parent / "Catbird"), \
              mock.patch.object(verifier, "command", return_value=self.advertised) as remote, \
@@ -175,6 +180,19 @@ class PublishedArtifactTests(unittest.TestCase):
             verifier.public_native_artifact(self.expected, self.dump)
             remote.assert_called_once_with("git", "ls-remote", "--refs",
                                            "https://github.com/joshlacal/CatbirdMLSCore.git", self.ref)
+
+    def run_provenance_cli(self):
+        self.write_records()
+        output = io.StringIO()
+        with mock.patch.object(verifier, "ROOT", self.core.parent / "Catbird"), \
+             mock.patch.object(verifier, "MANIFEST", self.manifest_path), \
+             mock.patch.object(verifier, "command", return_value=self.advertised) as remote, \
+             mock.patch.object(sys, "argv", ["verifier", "provenance"]), \
+             contextlib.redirect_stdout(output):
+            verifier.main()
+            remote.assert_called_once_with("git", "ls-remote", "--refs",
+                                           "https://github.com/joshlacal/CatbirdMLSCore.git", self.ref)
+        return output.getvalue()
 
     def test_qualified_release(self):
         self.verify()
@@ -201,7 +219,7 @@ class PublishedArtifactTests(unittest.TestCase):
     def test_native_sources_and_features_must_agree_across_receipts(self):
         with mock.patch.dict(self.release["sources"], labyrinth="a" * 40), self.assertRaisesRegex(ValueError, "labyrinth"):
             self.verify()
-        with mock.patch.dict(self.release, features=["labyrinth"]), self.assertRaisesRegex(ValueError, "features"):
+        with mock.patch.dict(self.release, features=["labyrinth", "extra"]), self.assertRaisesRegex(ValueError, "features"):
             self.verify()
 
     def test_swift_and_rust_sdk_pins_must_agree(self):
@@ -217,10 +235,27 @@ class PublishedArtifactTests(unittest.TestCase):
                     self.verify()
 
     def test_partial_or_incompatible_native_build_is_rejected(self):
-        for replacement in ({"apple_artifact_scope": "ios-arm64-device-only"},
-                            {"explicit_features": ["labyrinth"]}, {"explicit_features": []}):
+        for replacement in ({"apple_artifact_scope": "ios-arm64-device-only"}, {"explicit_features": []}):
             with mock.patch.dict(self.receipt["build"], replacement), self.assertRaises(ValueError):
                 self.verify()
+
+    def test_provenance_cli_stage_runs_without_swift_and_rejects_mutations(self):
+        output = self.run_provenance_cli()
+        self.assertIn("Verified CatbirdMLSFFI v1.5.53", output)
+        with mock.patch.dict(self.release["sources"], {"Petrel-rust": "9" * 40}), \
+             mock.patch.dict(self.receipt["source"]["repositories"]["Petrel-rust"], commit="9" * 40), \
+             self.assertRaisesRegex(ValueError, "Native and Swift Petrel"):
+            self.run_provenance_cli()
+        with mock.patch.dict(self.release, archive_sha256="c" * 64), \
+             self.assertRaisesRegex(ValueError, "archive checksum"):
+            self.run_provenance_cli()
+
+    def test_dependency_guardrails_workflow_verifies_provenance_on_linux(self):
+        workflow = (verifier.ROOT / ".github/workflows/dependency-guardrails.yml").read_text()
+        self.assertIn("runs-on: ubuntu-24.04", workflow)
+        self.assertIn("repository: joshlacal/CatbirdMLSCore", workflow)
+        self.assertIn("ref: ${{ steps.dependencies.outputs.catbirdmlscore_revision }}", workflow)
+        self.assertIn("python3 scripts/verify_ios_ci_dependencies.py provenance", workflow)
 
     def test_binding_or_source_selection_drift_is_rejected(self):
         self.binding.write_text("changed")

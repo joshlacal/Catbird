@@ -10,10 +10,17 @@ Start by building the **Catbird** scheme with its three sibling Swift packages (
    brew install lefthook swiftlint
    ```
 
-2. Install git hooks (`jj` users: Jujutsu does not invoke git hooks automatically, so run `lefthook run pre-commit` before pushing):
+2. Install git hooks (`pre-commit` runs diff-scoped `scripts/check_swift_format.sh --staged`, `scripts/design_lint.sh`, `swiftlint`, `scripts/check_swiftlint_baseline_hook.sh --staged`, and dependency guardrails; `pre-push` runs `./scripts/design_lint.sh --diff`):
 
    ```sh
    lefthook install
+   ```
+
+3. For Jujutsu (`jj`) users: `jj` does not invoke native git hooks automatically, so run the hooks manually before pushing:
+
+   ```sh
+   lefthook run pre-commit
+   lefthook run pre-push
    ```
 
 ## Check a change
