@@ -35,14 +35,25 @@ extension TileRuntimeTransport {
 
 // MARK: - TileSchemeGenerator
 
-/// Generates unique per-run ephemeral custom URL schemes (`wt-<16 lowercase hex chars>`).
+/// Generates unique per-run ephemeral custom URL schemes (`wt-<16 lowercase hex chars>`)
+/// and unpredictable per-run bridge tokens.
 enum TileSchemeGenerator {
   private static let hexDigits: [Character] = Array("0123456789abcdef")
 
   /// Returns a freshly generated RFC 3986 scheme of the form `"wt-"` followed by
   /// 16 lowercase hexadecimal characters backed by `SecRandomCopyBytes`.
   static func makeEphemeralScheme() -> String {
-    var randomBytes = [UInt8](repeating: 0, count: 8)
+    "wt-\(randomHexString(byteCount: 8))"
+  }
+
+  /// Returns a freshly generated 256-bit (64 lowercase hexadecimal characters) per-run
+  /// bridge token backed by `SecRandomCopyBytes`.
+  static func makeBridgeToken() -> String {
+    randomHexString(byteCount: 32)
+  }
+
+  private static func randomHexString(byteCount: Int) -> String {
+    var randomBytes = [UInt8](repeating: 0, count: byteCount)
     let status = SecRandomCopyBytes(kSecRandomDefault, randomBytes.count, &randomBytes)
     if status != errSecSuccess {
       var generator = SystemRandomNumberGenerator()
@@ -51,14 +62,13 @@ enum TileSchemeGenerator {
       }
     }
 
-    var scheme = "wt-"
-    scheme.reserveCapacity(3 + randomBytes.count * 2)
+    var hex = ""
+    hex.reserveCapacity(randomBytes.count * 2)
     for byte in randomBytes {
-      scheme.append(hexDigits[Int(byte >> 4)])
-      scheme.append(hexDigits[Int(byte & 0x0F)])
+      hex.append(hexDigits[Int(byte >> 4)])
+      hex.append(hexDigits[Int(byte & 0x0F)])
     }
-
-    return scheme
+    return hex
   }
 }
 

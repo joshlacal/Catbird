@@ -28,6 +28,7 @@ struct TileLiveView: View {
   @State private var loadState: TileWebViewLoadState = .loading
   @State private var activeBridge: TileProtocolBridge?
   @State private var pendingLinkRequest: TilePendingLinkRequest?
+  @State private var showsRestrictedFeatureNotice = false
 
   init(
     manifest: TileManifest,
@@ -93,6 +94,12 @@ struct TileLiveView: View {
       )
       CatbirdHairline()
       webViewContainer
+      if showsRestrictedFeatureNotice {
+        TileRestrictedFeatureNotice {
+          showsRestrictedFeatureNotice = false
+          invalidateFeedRowHeight?()
+        }
+      }
     }
     .modifier(TileLiveChromeModifier(isExpandedSheet: isExpandedSheet))
     .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
@@ -141,6 +148,10 @@ struct TileLiveView: View {
         },
         onSizeChange: { newSize in
           handleTileSizeChange(newSize)
+        },
+        onRestrictedFeature: {
+          showsRestrictedFeatureNotice = true
+          invalidateFeedRowHeight?()
         },
         onLoadStateChange: { newState in
           Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {

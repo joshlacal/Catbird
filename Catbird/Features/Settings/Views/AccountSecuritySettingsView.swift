@@ -299,19 +299,17 @@ struct AccountSecuritySettingsView: View {
 
     private var securitySection: some View {
         Section {
-            // Shown whenever the lock is on, so it can be turned off after Face ID or
-            // Touch ID is removed from the device.
-            if AppStateManager.shared.appLock.showsPreferenceToggle(
-                deviceHasBiometrics: AppStateManager.shared.authentication.biometricType != .none
-            ) {
-                Toggle("Require App Unlock", isOn: Binding(
-                    get: { AppStateManager.shared.appLock.isEnabled },
-                    set: { requested in changeAppLock(requested) }
-                ))
-                .disabled(changingAppLock)
-                .settingsControl(.init(rawValue: "account.appLock"))
-                if changingAppLock { ProgressView("Updating app unlock…") }
-            }
+      AppLockSettingsControls(
+        appLock: appStateManager.appLock,
+        isUpdating: changingAppLock,
+        onToggle: changeAppLock,
+        onTimeoutSaveFailed: {
+          alert = AccountAlert(
+            title: "App Unlock",
+            message: "Auto-Lock timeout couldn’t be saved. Try again."
+          )
+        }
+      )
             let localDeviceId = appState.resolvedMLSDeviceID()
             HStack(spacing: Space.xs) {
                 Text(AppState.localMLSDeviceDisplayName(shortDeviceId: localDeviceId))
@@ -346,7 +344,13 @@ struct AccountSecuritySettingsView: View {
         } header: {
             Text("Security")
         } footer: {
-            Text("Protect your encrypted chats with a passkey or recovery code, and review the devices that can read them. To remove this device from encrypted chat, sign out below.")
+      Text(
+        """
+        App content is automatically hidden in the app switcher while App Lock is on. \
+        Protect your encrypted chats with a passkey or recovery code, and review the \
+        devices that can read them. To remove this device from encrypted chat, sign out below.
+        """
+      )
         }
     }
 
