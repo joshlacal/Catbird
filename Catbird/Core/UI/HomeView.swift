@@ -523,25 +523,25 @@ final class HomeFeedContextModel {
       let uriString = uri.uriString()
       if let cached = appState.feedGeneratorInfoCache.generator(for: uriString) {
         applyGenerator(cached)
-        await appState.feedLibraryActions.refresh()
-        return
+          await appState.feedLibraryActions.refresh()
+          return
       }
-      async let libraryRefresh: Void = appState.feedLibraryActions.refresh()
-      if ClusterTrendItem.parseTrendFeedURI(uriString) == nil,
-        let client = appState.atProtoClient
-      {
-        do {
-          let view = try await appState.feedGeneratorInfoCache.generator(for: uri, client: client)
-          if !Task.isCancelled, loadedIdentifier == identifier {
-            applyGenerator(view)
-          }
-        } catch {
-          if !Task.isCancelled, !(error is CancellationError) {
-            logger.debug("Failed to load feed generator metadata: \(error.localizedDescription)")
+        async let libraryRefresh: Void = appState.feedLibraryActions.refresh()
+        if ClusterTrendItem.parseTrendFeedURI(uriString) == nil,
+          let client = appState.atProtoClient
+        {
+          do {
+            let view = try await appState.feedGeneratorInfoCache.generator(for: uri, client: client)
+            if !Task.isCancelled, loadedIdentifier == identifier {
+              applyGenerator(view)
+            }
+          } catch {
+            if !Task.isCancelled, !(error is CancellationError) {
+              logger.debug("Failed to load feed generator metadata: \(error.localizedDescription)")
+            }
           }
         }
-      }
-      await libraryRefresh
+        await libraryRefresh
 
     case .list(let uri):
       await appState.feedLibraryActions.refresh()

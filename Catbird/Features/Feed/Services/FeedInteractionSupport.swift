@@ -308,8 +308,8 @@ final class FeedGeneratorInfoCache {
   }
 }
 
-private extension FeedGeneratorInfoCache {
-  func registerWaiter(
+extension FeedGeneratorInfoCache {
+  fileprivate func registerWaiter(
     _ continuation: CheckedContinuation<AppBskyFeedDefs.GeneratorView, Error>,
     waiterID: UUID,
     for feedURI: String,
@@ -336,7 +336,7 @@ private extension FeedGeneratorInfoCache {
     }
   }
 
-  func startInFlightTask(
+  fileprivate func startInFlightTask(
     for feedURI: String,
     entry: InFlightFetch,
     loader: @escaping @MainActor () async throws -> AppBskyFeedDefs.GeneratorView
@@ -363,7 +363,7 @@ private extension FeedGeneratorInfoCache {
     }
   }
 
-  func clearInFlightIfEmpty(_ entry: InFlightFetch, for feedURI: String) {
+  fileprivate func clearInFlightIfEmpty(_ entry: InFlightFetch, for feedURI: String) {
     if entry.waiters.isEmpty, entry.result == nil, inFlight[feedURI]?.id == entry.id {
       inFlight[feedURI] = nil
     }
