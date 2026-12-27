@@ -184,6 +184,7 @@ actor CircleStoryService {
     return current
   }
 
+  // periphery:ignore - exercised by CircleStoryHousekeepingTests to run housekeeping directly.
   /// Runs pending retries and ended-record cleanup for the current account generation.
   func runHousekeeping() async {
     await runHousekeeping(token: currentGeneration)
@@ -196,6 +197,7 @@ actor CircleStoryService {
     await deleteEndedRecords(token: token)
   }
 
+  // periphery:ignore - exercised by CircleStoryHousekeepingTests to await background housekeeping.
   /// Waits for any background housekeeping scheduled by `refresh()`.
   func waitForHousekeeping() async {
     if let task = housekeepingTask {

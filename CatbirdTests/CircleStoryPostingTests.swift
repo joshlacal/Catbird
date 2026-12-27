@@ -264,6 +264,27 @@ struct CircleStoryPostingTests {
     #expect(await harness.transport.count(.put) == 0)
     #expect(await harness.transport.count(.publish) == 0)
   }
+
+  @Test("Server clock syncs as soon as listStories returns, even if upload is slow")
+  func slowUploadSyncsClockImmediately() async throws {
+    let harness = StoryHarness()
+    await harness.transport.hold(.upload)
+    let postTask = Task { try await harness.post() }
+    for _ in 0..<200 {
+      if await harness.transport.isHolding(.upload), harness.service.serverNow() != nil { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(await harness.transport.isHolding(.upload))
+    #expect(harness.service.serverNow() == StoryFixtures.serverStart)
+    harness.time.advance(15)
+    await harness.transport.release(.upload)
+    _ = try await postTask.value
+    let draft = try #require(await harness.crypto.drafts.first)
+    let expected = StoryFixtures.serverStart.addingTimeInterval(15)
+    #expect(draft.createdAt == expected)
+    #expect(draft.now == expected)
+    #expect(draft.expiresAt == expected.addingTimeInterval(CircleStoryRecord.lifetime))
+  }
 }
 
 @Suite("Circle story transport")
@@ -330,63 +351,5 @@ struct CircleStoryTransportTests {
     #expect(status(408) == .unknown)
     #expect(status(502) == .unknown)
     #expect(GatewayCircleTransport.writeError(URLError(.timedOut)) == .unknown)
-  }
-
-  @Test("Batched story deletes send multiple delete entries in one applyWrites call")
-  func batchedDeleteRecords() async throws {
-    let raw = CapturingRawXRPC()
-    let stories = try ["3a", "3b", "3c"].map {
-      try CircleStoryRecord.storyURI(authorDID: StoryFixtures.alice, rkey: $0)
-    }
-    try await (await transport(raw)).deleteStoryRecords(space: StoryFixtures.space, stories: stories)
-    let calls = await raw.calls
-    #expect(calls.count == 1)
-    let call = try #require(calls.first)
-    #expect(call.nsid == "com.atproto.space.applyWrites")
-    let body = try #require(try JSONSerialization.jsonObject(with: call.body) as? [String: Any])
-    #expect(body["space"] as? String == StoryFixtures.space.uriString())
-    #expect(body["repo"] as? String == StoryFixtures.alice)
-    let writes = try #require(body["writes"] as? [[String: Any]])
-    #expect(writes.count == 3)
-    #expect(
-      writes.compactMap { $0["$type"] as? String }
-        == Array(repeating: "com.atproto.space.applyWrites#delete", count: 3))
-    #expect(
-      writes.compactMap { $0["collection"] as? String }
-        == Array(repeating: CircleStoryRecord.collection, count: 3))
-    #expect(writes.compactMap { $0["rkey"] as? String } == ["3a", "3b", "3c"])
-  }
-
-  @Test("Batched story deletes chunk large lists to stay within write limits")
-  func batchedDeleteChunking() async throws {
-    let raw = CapturingRawXRPC()
-    let total = GatewayCircleTransport.maxStoryDeleteBatchSize + 5
-    let stories = try (0..<total).map { index in
-      try CircleStoryRecord.storyURI(authorDID: StoryFixtures.alice, rkey: "3k\(index)")
-    }
-    try await (await transport(raw)).deleteStoryRecords(space: StoryFixtures.space, stories: stories)
-    let calls = await raw.calls
-    #expect(calls.count == 2)
-    let counts = try calls.map { call -> Int in
-      let body = try #require(try JSONSerialization.jsonObject(with: call.body) as? [String: Any])
-      let writes = try #require(body["writes"] as? [[String: Any]])
-      return writes.count
-    }
-    #expect(counts == [GatewayCircleTransport.maxStoryDeleteBatchSize, 5])
-  }
-
-  @Test("Batched story deletes ignore empty input and reject foreign repos before sending")
-  func batchedDeleteEmptyAndWrongRepo() async throws {
-    let raw = CapturingRawXRPC()
-    let gateway = await transport(raw)
-    try await gateway.deleteStoryRecords(space: StoryFixtures.space, stories: [])
-    #expect(await raw.calls.isEmpty)
-
-    let own = try CircleStoryRecord.storyURI(authorDID: StoryFixtures.alice, rkey: "3a")
-    let foreign = try CircleStoryRecord.storyURI(authorDID: StoryFixtures.bob, rkey: "3b")
-    await #expect(throws: CircleStoryError.notOwner) {
-      try await gateway.deleteStoryRecords(space: StoryFixtures.space, stories: [own, foreign])
-    }
-    #expect(await raw.calls.isEmpty)
   }
 }

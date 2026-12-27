@@ -179,31 +179,11 @@ extension CircleStoryService {
         cursor = page.cursor
       } while !(cursor?.isEmpty ?? true) && circles.count < 500
 
-      let maxConcurrency = min(Self.maxEndedCleanupConcurrency, circles.count)
-      if maxConcurrency > 0 {
-        try await withThrowingTaskGroup(of: Void.self) { group in
-          var nextIndex = circles.startIndex
-          for _ in 0..<maxConcurrency {
-            let circle = circles[nextIndex]
-            nextIndex = circles.index(after: nextIndex)
-            group.addTask { [self] in
-              try await self.cleanEndedRecords(in: circle, token: token)
-            }
-          }
-          while try await group.next() != nil {
-            try check(token)
-            if nextIndex < circles.endIndex {
-              let circle = circles[nextIndex]
-              nextIndex = circles.index(after: nextIndex)
-              group.addTask { [self] in
-                try await self.cleanEndedRecords(in: circle, token: token)
-              }
-            }
-          }
-        }
-      }
+      let allSucceeded = try await cleanEndedRecords(in: circles, token: token)
       try check(token)
-      lastEndedCleanup = (token, serverNow() ?? startedAt)
+      if allSucceeded {
+        lastEndedCleanup = (token, serverNow() ?? startedAt)
+      }
     } catch is CancellationError {
       return
     } catch {
@@ -211,23 +191,60 @@ extension CircleStoryService {
     }
   }
 
-  private nonisolated func cleanEndedRecords(in circle: CircleSummary, token: UInt64) async throws {
-    let transport = dependencies.transport
-    var recordCursor: String?
-    var ended: [ATProtocolURI] = []
-    for _ in 0..<10 {
-      try check(token)
-      let page = try await transport.storyRecords(space: circle.uri, cursor: recordCursor)
-      try check(token)
-      if let now = serverNow() {
-        ended += page.records.filter { $0.endsAt <= now }.map(\.story)
+  private func cleanEndedRecords(in circles: [CircleSummary], token: UInt64) async throws -> Bool {
+    let maxConcurrency = min(Self.maxEndedCleanupConcurrency, circles.count)
+    guard maxConcurrency > 0 else { return true }
+    return try await withThrowingTaskGroup(of: Bool.self) { group in
+      var nextIndex = circles.startIndex
+      for _ in 0..<maxConcurrency {
+        let circle = circles[nextIndex]
+        nextIndex = circles.index(after: nextIndex)
+        group.addTask { [self] in
+          try await self.cleanEndedRecords(in: circle, token: token)
+        }
       }
-      recordCursor = page.cursor
-      if recordCursor?.isEmpty ?? true { break }
+      var allSucceeded = true
+      while let succeeded = try await group.next() {
+        if !succeeded { allSucceeded = false }
+        try check(token)
+        if nextIndex < circles.endIndex {
+          let circle = circles[nextIndex]
+          nextIndex = circles.index(after: nextIndex)
+          group.addTask { [self] in
+            try await self.cleanEndedRecords(in: circle, token: token)
+          }
+        }
+      }
+      return allSucceeded
     }
-    guard !ended.isEmpty else { return }
-    try check(token)
-    try await transport.deleteStoryRecords(space: circle.uri, stories: ended)
-    try check(token)
+  }
+
+  private nonisolated func cleanEndedRecords(in circle: CircleSummary, token: UInt64) async throws -> Bool {
+    do {
+      let transport = dependencies.transport
+      var recordCursor: String?
+      var ended: [ATProtocolURI] = []
+      for _ in 0..<10 {
+        try check(token)
+        let page = try await transport.storyRecords(space: circle.uri, cursor: recordCursor)
+        try check(token)
+        if let now = serverNow() {
+          ended += page.records.filter { $0.endsAt <= now }.map(\.story)
+        }
+        recordCursor = page.cursor
+        if recordCursor?.isEmpty ?? true { break }
+      }
+      guard !ended.isEmpty else { return true }
+      try check(token)
+      try await transport.deleteStoryRecords(space: circle.uri, stories: ended)
+      try check(token)
+      return true
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      try check(token)
+      Self.logger.notice("Ended stories not cleared (\(String(describing: type(of: error)), privacy: .public))")
+      return false
+    }
   }
 }

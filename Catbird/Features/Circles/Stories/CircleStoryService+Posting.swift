@@ -116,8 +116,14 @@ extension CircleStoryService {
     let outcome: CircleStorySealOutcome
   }
 
+  private struct PreparationInputs {
+    let context: CircleStoryContext
+    let media: CircleEncryptedMedia
+    let audience: CircleStoryAudience
+  }
+
   private enum PreparationPart: Sendable {
-    case serverTime(Date)
+    case serverTimeSynced
     case media(CircleEncryptedMedia)
     case audience(CircleStoryAudience)
   }
@@ -126,6 +132,31 @@ extension CircleStoryService {
   private func prepare(
     jpeg: Data, width: Int, height: Int, circle: CircleSummary, token: UInt64
   ) async throws -> PreparedStory {
+    do {
+      let inputs = try await fetchPreparationInputs(
+        jpeg: jpeg, width: width, height: height, circle: circle, token: token)
+      try check(token)
+      let rkey = await dependencies.newRecordKey()
+      try check(token)
+      let story = try CircleStoryRecord.storyURI(authorDID: accountDID, rkey: rkey)
+      let outcome = try await inputs.context.crypto.sealStory(
+        try draft(circle: circle, story: story, media: inputs.media, audience: inputs.audience))
+      try check(token)
+      return PreparedStory(media: inputs.media, story: story, outcome: outcome)
+    } catch let error as CircleStoryError {
+      try check(token)
+      throw error
+    } catch {
+      try check(token)
+      throw Self.preparationError(error)
+    }
+  }
+
+  private func fetchPreparationInputs(
+    jpeg: Data, width: Int, height: Int, circle: CircleSummary, token: UInt64
+  ) async throws -> PreparationInputs {
+    guard let context = await dependencies.context() else { throw CircleError.encryptionUnavailable }
+    try check(token)
     let transport = dependencies.transport
     let upload: @Sendable (Data, String) async throws -> Blob = { [self] ciphertext, _ in
       try self.check(token)
@@ -134,58 +165,40 @@ extension CircleStoryService {
       try self.check(token)
       return blob
     }
-    do {
-      guard let context = await dependencies.context() else { throw CircleError.encryptionUnavailable }
-      try check(token)
-      let (serverTime, media, audience) = try await withThrowingTaskGroup(of: PreparationPart.self) { group in
-        group.addTask { [self] in
-          try self.check(token)
-          // The server's time, never the device's.
-          let time = try await transport.listStories(space: circle.uri, cursor: nil).serverTime
-          try self.check(token)
-          return .serverTime(time)
-        }
-        group.addTask { [self] in
-          try self.check(token)
-          let encrypted = try await CircleMediaSealer.encryptAndUpload(
-            jpeg: jpeg, alt: nil, width: width, height: height, upload: upload)
-          try self.check(token)
-          return .media(encrypted)
-        }
-        group.addTask { [self] in
-          try self.check(token)
-          let resolved = try await context.audience(circle)
-          try self.check(token)
-          return .audience(resolved)
-        }
-        var serverTime: Date?
-        var media: CircleEncryptedMedia?
-        var audience: CircleStoryAudience?
-        for try await part in group {
-          switch part {
-          case .serverTime(let value): serverTime = value
-          case .media(let value): media = value
-          case .audience(let value): audience = value
-          }
-        }
-        guard let serverTime, let media, let audience else { throw CircleStoryError.postFailed }
-        return (serverTime, media, audience)
+    return try await withThrowingTaskGroup(of: PreparationPart.self) { group in
+      group.addTask { [self] in
+        try self.check(token)
+        // The server's time, never the device's.
+        let time = try await transport.listStories(space: circle.uri, cursor: nil).serverTime
+        try self.check(token)
+        self.dependencies.clock.sync(serverTime: time)
+        return .serverTimeSynced
       }
-      try check(token)
-      dependencies.clock.sync(serverTime: serverTime)
-      let rkey = await dependencies.newRecordKey()
-      try check(token)
-      let story = try CircleStoryRecord.storyURI(authorDID: accountDID, rkey: rkey)
-      let outcome = try await context.crypto.sealStory(
-        try draft(circle: circle, story: story, media: media, audience: audience))
-      try check(token)
-      return PreparedStory(media: media, story: story, outcome: outcome)
-    } catch let error as CircleStoryError {
-      try check(token)
-      throw error
-    } catch {
-      try check(token)
-      throw Self.preparationError(error)
+      group.addTask { [self] in
+        try self.check(token)
+        let encrypted = try await CircleMediaSealer.encryptAndUpload(
+          jpeg: jpeg, alt: nil, width: width, height: height, upload: upload)
+        try self.check(token)
+        return .media(encrypted)
+      }
+      group.addTask { [self] in
+        try self.check(token)
+        let resolved = try await context.audience(circle)
+        try self.check(token)
+        return .audience(resolved)
+      }
+      var syncedServerTime = false
+      var media: CircleEncryptedMedia?
+      var audience: CircleStoryAudience?
+      for try await part in group {
+        switch part {
+        case .serverTimeSynced: syncedServerTime = true
+        case .media(let value): media = value
+        case .audience(let value): audience = value
+        }
+      }
+      guard syncedServerTime, let media, let audience else { throw CircleStoryError.postFailed }
+      return PreparationInputs(context: context, media: media, audience: audience)
     }
   }
 
