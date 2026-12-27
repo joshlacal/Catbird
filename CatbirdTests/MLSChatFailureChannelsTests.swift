@@ -300,9 +300,7 @@ struct MLSChatActionFailureChannelsTests {
     let rawError = MlsError.InvalidState(message: "raw_rust_edit_err")
     var shouldFailEdit = true
     let performer = MLSMessageActionPerformer(
-      edit: { _, _, _ in
-        if shouldFailEdit { throw rawError }
-      },
+      edit: { _, _, _ in if shouldFailEdit { throw rawError } },
       unsend: { _, _ in }
     )
     let dataSource = MLSConversationDataSource(

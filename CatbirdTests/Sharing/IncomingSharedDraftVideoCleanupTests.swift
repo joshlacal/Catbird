@@ -1,7 +1,7 @@
 import CatbirdShared
 import Foundation
-import SwiftData
 import Petrel
+import SwiftData
 import Testing
 
 @testable import Catbird
