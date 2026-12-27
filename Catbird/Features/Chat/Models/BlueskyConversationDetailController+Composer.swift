@@ -78,4 +78,103 @@ extension BlueskyConversationDetailController {
     guard let messageId = messageToReport, !convoId.isEmpty else { return nil }
     return chatManager.originalMessagesMap[convoId]?[messageId]
   }
+
+  // MARK: - Pending Share Handoff
+
+  /// Peeks for a pending shared post scoped to `sceneContext` and `currentUserDID`.
+  /// Applies it immediately if no different post is attached; otherwise stages
+  /// `shareAwaitingReplacement` and returns `true` so the view can present confirmation.
+  @discardableResult
+  func consumePendingShareIfNeeded(
+    sceneContext: SceneNavigationContext,
+    currentUserDID: String,
+    store: PendingChatShareStore? = nil
+  ) -> Bool {
+    guard !sceneContext.isInvalidated,
+      sceneContext.accountDID == currentUserDID,
+      boundAccountDID == currentUserDID,
+      let pending = (store ?? .shared).peek(
+        sceneID: sceneContext.sceneID,
+        accountDID: sceneContext.accountDID,
+        convoId: convoId
+      ),
+      let draft = dataSource?.draft
+    else {
+      return false
+    }
+    if let existing = draft.value.postRef, existing != pending.postRef {
+      shareAwaitingReplacement = pending
+      showingShareReplacementAlert = true
+      return true
+    }
+    applyPendingShare(
+      pending,
+      sceneContext: sceneContext,
+      currentUserDID: currentUserDID,
+      store: store
+    )
+    return false
+  }
+
+  func applyPendingShare(
+    _ pending: PendingChatShare,
+    sceneContext: SceneNavigationContext,
+    currentUserDID: String,
+    store: PendingChatShareStore? = nil
+  ) {
+    guard !sceneContext.isInvalidated,
+      sceneContext.accountDID == currentUserDID,
+      boundAccountDID == currentUserDID,
+      let draft = dataSource?.draft,
+      let owned = (store ?? .shared).consume(
+        sceneID: sceneContext.sceneID,
+        accountDID: sceneContext.accountDID,
+        convoId: convoId,
+        expectedID: pending.id
+      )
+    else {
+      return
+    }
+    owned.apply(to: &draft.value)
+  }
+
+  func keepCurrentSharedPost(
+    sceneContext: SceneNavigationContext,
+    currentUserDID: String,
+    store: PendingChatShareStore? = nil
+  ) {
+    if !sceneContext.isInvalidated,
+      sceneContext.accountDID == currentUserDID,
+      let pending = shareAwaitingReplacement
+    {
+      (store ?? .shared).consume(
+        sceneID: sceneContext.sceneID,
+        accountDID: sceneContext.accountDID,
+        convoId: convoId,
+        expectedID: pending.id
+      )
+    }
+    clearShareReplacementPrompt()
+  }
+
+  func confirmReplaceSharedPost(
+    sceneContext: SceneNavigationContext,
+    currentUserDID: String,
+    store: PendingChatShareStore? = nil
+  ) {
+    if let pending = shareAwaitingReplacement {
+      applyPendingShare(
+        pending,
+        sceneContext: sceneContext,
+        currentUserDID: currentUserDID,
+        store: store
+      )
+    }
+    clearShareReplacementPrompt()
+  }
+
+  func clearShareReplacementPrompt() {
+    shareAwaitingReplacement = nil
+    showingShareReplacementAlert = false
+  }
 }

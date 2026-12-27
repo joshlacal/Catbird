@@ -476,7 +476,7 @@ struct MutedThreadsSettingsRegistrationTests {
   @Test("macOS Settings routes Muted Threads under Moderation")
   func macOSSettingsRoutesMutedThreadsUnderModeration() {
     #expect(MacOSSettingsPane.rootPane(for: .mutedThreads) == .screen(.moderation))
-    #expect(MacOSSettingsPane.family(for: .mutedThreads) == .moderation)
+      #expect(MacOSSettingsPane.screen(.mutedThreads).iconFamily == .moderation)
   }
   #endif
 }

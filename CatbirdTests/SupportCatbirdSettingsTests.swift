@@ -71,8 +71,8 @@ struct SupportCatbirdSettingsTests {
   @MainActor
   func macOSSettingsPaneRoutesSupportCatbird() {
     #expect(MacOSSettingsPane.rootPane(for: .supportCatbird) == .screen(.supportCatbird))
-    #expect(MacOSSettingsPane.symbol(for: .supportCatbird) == "heart.fill")
-    #expect(MacOSSettingsPane.family(for: .supportCatbird) == .support)
+      #expect(MacOSSettingsPane.screen(.supportCatbird).systemImage == "heart.fill")
+      #expect(MacOSSettingsPane.screen(.supportCatbird).iconFamily == .support)
   }
 
   @Test("MacOSSettingsRouteCoordinator routes SettingsRoute.support to Support Catbird")

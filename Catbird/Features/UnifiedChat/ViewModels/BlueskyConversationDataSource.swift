@@ -93,6 +93,7 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   var isLoading: Bool { messageLoadState == .loading }
   private(set) var hasMoreMessages: Bool = true
   private(set) var error: Error?
+  private(set) var actionStatus: ChatActionStatus?
   private(set) var expandedSystemGroupIDs: Set<String> = []
   private var hasReceivedInitialMessages: Bool = false
   /// Gives new-message feedback only for live arrivals, never for load or backfill.
@@ -265,6 +266,9 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   ) async -> Bool {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty || embed != nil else { return false }
+    guard !ChatComposerCharacterBudget(text: trimmed, limit: ChatManager.maxMessageGraphemes).isOverLimit else {
+      return false
+    }
     CatbirdFeedback.play(.messageSent)
     // Explicit payloads do not own the editor draft, even when their text matches.
     let pendingID = beginPendingSend(
@@ -293,6 +297,12 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   }
 
   func submitDraft() {
+    guard
+      !ChatComposerCharacterBudget(
+        text: draft.value.text,
+        limit: ChatManager.maxMessageGraphemes
+      ).isOverLimit
+    else { return }
     guard let submission = draft.beginSend() else { return }
     CatbirdFeedback.play(.messageSent)
     draft.finishSend(submission, succeeded: true)
@@ -525,6 +535,12 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
         updateMessagesFromManager()
       } catch {
         self.error = error
+        if chatManager.errorState == nil {
+          self.actionStatus = ChatActionStatus(
+            message: ChatFailureMessage.text(for: error, context: .reactToMessage),
+            tone: .failure
+          )
+        }
       }
     }
   }
@@ -550,17 +566,25 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
     if success {
       updateMessagesFromManager()
     } else {
+      let failureMessage = ChatFailureMessage.genericText(for: .deleteMessageForMe)
       self.error = NSError(
         domain: "ChatError",
         code: -2,
         userInfo: [
-          NSLocalizedDescriptionKey: String(
-            localized: "Failed to delete message",
-            comment: "Error message when deleting a chat message fails"
-          )
+          NSLocalizedDescriptionKey: failureMessage
         ]
       )
+      if chatManager.errorState == nil {
+        self.actionStatus = ChatActionStatus(
+          message: failureMessage,
+          tone: .failure
+        )
+      }
     }
+  }
+
+  func dismissActionStatus() {
+    actionStatus = nil
   }
 
   // MARK: - Private

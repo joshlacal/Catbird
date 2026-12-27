@@ -159,27 +159,27 @@ struct NotificationAuthorAvatar: View {
 /// The people in a notification. Each face opens that person's profile.
 struct AvatarStack: View {
   let notifications: [AppBskyNotificationListNotifications.Notification]
+  var totalCount: Int?
   var onInspectActors: (() -> Void)?
 
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.catbirdTheme) private var theme
-  #if os(iOS)
-    @Environment(\.tabRootNavigationPath) private var tabRootNavigationPath
-  #endif
 
   private static let maxFaces = 3
   private static let faceSize = AvatarSize.md
 
   private var avatarNavigationPath: Binding<CatbirdNavigationPath> {
-    #if os(iOS)
-      tabRootNavigationPath ?? sceneContext.navigationManager.pathBinding(for: 2)
-    #else
-      sceneContext.navigationManager.pathBinding(for: 2)
-    #endif
+    sceneContext.navigationManager.pathBinding(for: 2)
   }
 
   var body: some View {
     let navigationPath = avatarNavigationPath
+    let renderedCount = min(Self.maxFaces, notifications.count)
+    let effectiveTotalCount = max(totalCount ?? notifications.count, notifications.count)
+    let extraCount = NotificationActorInspection.overflowCount(
+      renderedCount: renderedCount,
+      totalCount: effectiveTotalCount
+    )
 
     HStack(spacing: 0) {
       ForEach(Array(notifications.prefix(Self.maxFaces).enumerated()), id: \.offset) { _, notification in
@@ -192,18 +192,14 @@ struct AvatarStack: View {
           }
       }
 
-      if notifications.count > Self.maxFaces {
-        let extraCount = notifications.count - Self.maxFaces
+      if extraCount > 0 {
         if let onInspectActors {
           Button(action: onInspectActors) {
             overflowCountBadge(extraCount: extraCount)
           }
           .buttonStyle(.plain)
           .accessibilityLabel(
-            Text(
-              "Show all \(notifications.count) people",
-              comment: "Accessibility label for +N overflow pill in notification avatar stack"
-            )
+            NotificationActorInspection.overflowAccessibilityLabel(totalCount: effectiveTotalCount)
           )
         } else {
           overflowCountBadge(extraCount: extraCount)

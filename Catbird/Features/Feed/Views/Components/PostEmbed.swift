@@ -168,39 +168,65 @@ struct PostEmbed: View {
         self.authorDID = authorDID
     }
 
-    // MARK: - Body
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            switch embed {
-            case .appBskyEmbedImagesView(let imagesView):
-                imageEmbed(imagesView)
-
-            case .appBskyEmbedGalleryView(let galleryView):
-                galleryEmbed(galleryView)
-
-            case .appBskyEmbedExternalView(let externalView):
-                externalEmbed(externalView)
-
-            case .appBskyEmbedRecordView(let recordView):
-                RecordEmbedView(
-                    record: recordView.record,
-                    path: $path,
-                    enclosingAuthorDID: authorDID?.didString()
-                )
-
-            case .appBskyEmbedRecordWithMediaView(let recordWithMediaView):
-                recordWithMediaEmbed(recordWithMediaView)
-
-            case .appBskyEmbedVideoView(let videoView):
-                videoEmbed(videoView)
-
-            case .unexpected:
-                EmptyView()
-            }
-        }
-        // Force calculated height to prevent layout jumps
-        .fixedSize(horizontal: false, vertical: true)
+  private var isEncryptedCircle: Bool {
+    if case .circle(let circle) = visibilityContext {
+      return circle.isEncrypted
     }
+    return false
+  }
+
+  /// Whether `embed` is permitted to render in `visibilityContext`.
+  /// Encrypted Circles allow only image embeds (rendered via `CircleMediaView`)
+  /// so external link cards, videos, galleries, and quote records cannot trigger
+  /// external network requests.
+  static func allowsEmbed(
+    _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
+    in visibilityContext: PostVisibilityContext
+  ) -> Bool {
+    if case .circle(let circle) = visibilityContext, circle.isEncrypted {
+      if case .appBskyEmbedImagesView = embed {
+        return true
+      }
+      return false
+    }
+    return true
+  }
+
+  // MARK: - Body
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if Self.allowsEmbed(embed, in: visibilityContext) {
+        switch embed {
+        case .appBskyEmbedImagesView(let imagesView):
+          imageEmbed(imagesView)
+
+        case .appBskyEmbedGalleryView(let galleryView):
+          galleryEmbed(galleryView)
+
+        case .appBskyEmbedExternalView(let externalView):
+          externalEmbed(externalView)
+
+        case .appBskyEmbedRecordView(let recordView):
+          RecordEmbedView(
+            record: recordView.record,
+            path: $path,
+            enclosingAuthorDID: authorDID?.didString()
+          )
+
+        case .appBskyEmbedRecordWithMediaView(let recordWithMediaView):
+          recordWithMediaEmbed(recordWithMediaView)
+
+        case .appBskyEmbedVideoView(let videoView):
+          videoEmbed(videoView)
+
+        case .unexpected:
+          EmptyView()
+        }
+      }
+    }
+    // Force calculated height to prevent layout jumps
+    .fixedSize(horizontal: false, vertical: true)
+  }
 
     // MARK: - Embed Type Views
 
@@ -219,67 +245,83 @@ struct PostEmbed: View {
         .catbirdClip(embedCornerRadius)
     }
 
-    @ViewBuilder
-    private func galleryEmbed(_ galleryView: AppBskyEmbedGallery.View) -> some View {
-        ModerationMediaGate(ui: mediaModeration) {
-            GalleryEmbedView(
-                gallery: galleryView,
-                shouldBlur: false,
-                visibilityContext: visibilityContext,
-                authorDID: authorDID
-            )
-            .modifier(ReadOnlyPostMediaModifier())
-        }
-        .catbirdClip(embedCornerRadius)
+  @ViewBuilder
+  private func galleryEmbed(_ galleryView: AppBskyEmbedGallery.View) -> some View {
+    if isEncryptedCircle {
+      EmptyView()
+    } else {
+      ModerationMediaGate(ui: mediaModeration) {
+        GalleryEmbedView(
+          gallery: galleryView,
+          shouldBlur: false,
+          visibilityContext: visibilityContext,
+          authorDID: authorDID
+        )
+        .modifier(ReadOnlyPostMediaModifier())
+      }
+      .catbirdClip(embedCornerRadius)
     }
+  }
 
-    @ViewBuilder
-    private func externalEmbed(_ externalView: AppBskyEmbedExternal.View) -> some View {
-        ModerationMediaGate(ui: mediaModeration) {
-            PostExternalEmbedContent(
-                external: externalView.external,
-        atmosphereData: externalView.data,
-                postID: postID,
-                enclosingAuthorDID: authorDID?.didString()
-            )
-        }
+  @ViewBuilder
+  private func externalEmbed(_ externalView: AppBskyEmbedExternal.View) -> some View {
+    if isEncryptedCircle {
+      EmptyView()
+    } else {
+      ModerationMediaGate(ui: mediaModeration) {
+        PostExternalEmbedContent(
+          external: externalView.external,
+          atmosphereData: externalView.data,
+          postID: postID,
+          enclosingAuthorDID: authorDID?.didString()
+        )
+      }
     }
+  }
 
-    @ViewBuilder
-    private func recordWithMediaEmbed(_ recordWithMediaView: AppBskyEmbedRecordWithMedia.View) -> some View {
-        VStack(spacing: Space.sm) {
-            switch recordWithMediaView.media {
-            case .appBskyEmbedImagesView(let imagesView):
-                imageEmbed(imagesView)
+  @ViewBuilder
+  private func recordWithMediaEmbed(_ recordWithMediaView: AppBskyEmbedRecordWithMedia.View) -> some View {
+    if isEncryptedCircle {
+      EmptyView()
+    } else {
+      VStack(spacing: Space.sm) {
+        switch recordWithMediaView.media {
+        case .appBskyEmbedImagesView(let imagesView):
+          imageEmbed(imagesView)
 
-            case .appBskyEmbedGalleryView(let galleryView):
-                galleryEmbed(galleryView)
+        case .appBskyEmbedGalleryView(let galleryView):
+          galleryEmbed(galleryView)
 
-            case .appBskyEmbedExternalView(let externalView):
-                externalEmbed(externalView)
+        case .appBskyEmbedExternalView(let externalView):
+          externalEmbed(externalView)
 
-            case .appBskyEmbedVideoView(let videoView):
-                videoEmbed(videoView)
+        case .appBskyEmbedVideoView(let videoView):
+          videoEmbed(videoView)
 
-            case .unexpected:
-                EmptyView()
-            }
-
-            RecordEmbedView(
-                record: recordWithMediaView.record.record,
-                path: $path,
-                enclosingAuthorDID: authorDID?.didString()
-            )
+        case .unexpected:
+          EmptyView()
         }
-    }
 
-    @ViewBuilder
-    private func videoEmbed(_ videoView: AppBskyEmbedVideo.View) -> some View {
-        ModerationMediaGate(ui: mediaModeration) {
-            PostVideoEmbedContent(video: videoView, postID: postID)
-        }
-        .catbirdClip(embedCornerRadius)
+        RecordEmbedView(
+          record: recordWithMediaView.record.record,
+          path: $path,
+          enclosingAuthorDID: authorDID?.didString()
+        )
+      }
     }
+  }
+
+  @ViewBuilder
+  private func videoEmbed(_ videoView: AppBskyEmbedVideo.View) -> some View {
+    if isEncryptedCircle {
+      EmptyView()
+    } else {
+      ModerationMediaGate(ui: mediaModeration) {
+        PostVideoEmbedContent(video: videoView, postID: postID)
+      }
+      .catbirdClip(embedCornerRadius)
+    }
+  }
 
     @ViewBuilder
     private func circleImageGridView(imagesView: AppBskyEmbedImages.View, circle: CircleSummary) -> some View {

@@ -105,7 +105,7 @@ public struct SuggestedProfilesSection: View {
 
   private var categoryTabBar: some View {
     ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
+      HStack(spacing: Space.sm) {
         ForEach(allCategories, id: \.self) { category in
           categoryPill(category)
         }
@@ -127,31 +127,31 @@ public struct SuggestedProfilesSection: View {
   @ViewBuilder
   private var contentArea: some View {
     if isLoading && profiles.isEmpty {
-      VStack(spacing: 12) {
+      VStack(spacing: Space.md) {
         ProgressView()
           .scaleEffect(1.1)
         Text("Loading accounts…")
           .appFont(AppTextRole.subheadline)
-          .foregroundColor(.secondary)
+          .foregroundStyle(.secondary)
       }
       .frame(maxWidth: .infinity)
-      .padding(.vertical, 24)
+      .padding(.vertical, Space.xxl)
       .background(Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme))
       .catbirdClip(.md)
       .padding(.horizontal)
     } else if profiles.isEmpty {
-      VStack(spacing: 8) {
+      VStack(spacing: Space.sm) {
         Image(systemName: "person.slash")
           .appFont(size: 28, weight: .regular, relativeTo: .title)
-          .foregroundColor(.secondary)
+          .foregroundStyle(.secondary)
         Text("No suggestions right now")
           .appFont(AppTextRole.subheadline)
-          .foregroundColor(.secondary)
+          .foregroundStyle(.secondary)
         Button("Try Again", action: onRefresh)
           .buttonStyle(.catbird(.tonal, size: .sm))
       }
       .frame(maxWidth: .infinity)
-      .padding(.vertical, 20)
+      .padding(.vertical, Space.xl)
       .background(Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme))
       .catbirdClip(.md)
       .padding(.horizontal)
@@ -182,7 +182,7 @@ public struct SuggestedProfilesSection: View {
             labels: profile.labels
           )
           VStack(alignment: .leading, spacing: Space.xs) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
               Text(profile.displayName ?? profile.handle.description)
                 .appFont(size: Typography.Size.body, weight: .semibold, relativeTo: .body)
                 .foregroundStyle(.primary)
@@ -214,7 +214,7 @@ public struct SuggestedProfilesSection: View {
       // Keep Follow outside the profile-navigation button so each action has its own hit target.
       EnhancedFollowButton(profile: profile)
     }
-    .padding(.horizontal, 16)
+    .padding(.horizontal, Space.lg)
     .padding(.vertical, Space.md)
     .frame(maxWidth: .infinity, alignment: .leading)
   }

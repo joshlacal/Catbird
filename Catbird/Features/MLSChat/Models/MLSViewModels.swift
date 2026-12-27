@@ -199,18 +199,13 @@ extension MLSCredentialBinding {
   /// Follows `catbird-mls/src/orchestrator/messaging.rs`:
   /// DID method-specific identifiers are case-sensitive. Fails closed (returns false)
   /// if either root is empty.
-  static func isSameAccount(_ senderIdentity: String, as accountDID: String) -> Bool {
+  static func isSameAccount(_ senderIdentity: String, as accountDID: String?) -> Bool {
+    guard let accountDID else { return false }
     let senderRoot = credentialRootDID(senderIdentity)
     let accountRoot = credentialRootDID(accountDID)
     guard !senderRoot.isEmpty, !accountRoot.isEmpty else {
       return false
     }
     return senderRoot == accountRoot
-  }
-
-  /// Convenience for optional account DID; returns false if account DID is nil or empty.
-  static func isSameAccount(_ senderIdentity: String, as accountDID: String?) -> Bool {
-    guard let accountDID else { return false }
-    return isSameAccount(senderIdentity, as: accountDID)
   }
 }

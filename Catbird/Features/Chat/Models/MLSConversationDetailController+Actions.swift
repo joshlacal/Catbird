@@ -23,6 +23,7 @@ extension MLSConversationDetailController {
     editSession.cancel()
     deleteForMeMessageID = nil
     reportTarget = nil
+    clearShareReplacementPrompt()
     syncMuteState(userDID: expectedUserDID)
 
     let source = MLSConversationDataSource(

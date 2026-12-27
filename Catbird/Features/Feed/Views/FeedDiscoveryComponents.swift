@@ -50,7 +50,6 @@ private struct BrowseFeedToolbar: ViewModifier {
   }
 
   @ViewBuilder private var button: some View {
-    #if compiler(>=6.2)
     if #available(iOS 26.0, macOS 26.0, *) {
       Button("Browse Feed", action: action)
         .buttonStyle(.glassProminent)
@@ -58,10 +57,6 @@ private struct BrowseFeedToolbar: ViewModifier {
       Button("Browse Feed", action: action)
         .buttonStyle(.catbird(.primary, size: .md))
     }
-    #else
-    Button("Browse Feed", action: action)
-      .buttonStyle(.catbird(.primary, size: .md))
-    #endif
   }
 }
 
@@ -71,11 +66,11 @@ struct FeedDiscoveryIdentity: View {
 
   var body: some View {
     let layout = dynamicTypeSize.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-      : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.sm))
+      : AnyLayout(HStackLayout(alignment: .top, spacing: Space.md))
     layout {
       FeedArtwork(feed: feed, size: AvatarSize.md)
-      VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: Space.xs) {
         Text(feed.displayName)
           .appFont(AppTextRole.headline)
           .fixedSize(horizontal: false, vertical: true)

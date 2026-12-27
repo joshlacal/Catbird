@@ -19,8 +19,8 @@
 
   // MARK: - CatbirdAdaptiveSplitController
 
-  /// Generalized UIKit two-column split container replacing both `AdaptiveDetailNavigationStack`
-  /// and SwiftUI `NavigationSplitView` across iOS tabs.
+  /// Generalized UIKit two-column split container replacing legacy SwiftUI split navigation
+  /// across iOS tabs.
   ///
   /// Transfers pushed view controllers between `primaryNavigationController` and
   /// `detailNavigationController` with zero recreation (`===`) on live compact ↔ regular

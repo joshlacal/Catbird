@@ -26,11 +26,3 @@ enum IntentEntityBridges {
     uri.recordKey ?? ""
   }
 }
-
-#if !compiler(>=6.4)
-import AppIntents
-
-@available(anyAppleOS 27.0, *)
-public protocol SyncableEntity {}
-#endif
-

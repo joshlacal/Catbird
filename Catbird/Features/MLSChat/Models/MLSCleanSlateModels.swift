@@ -14,7 +14,6 @@ import ImageIO
 import OSLog
 import Petrel
 import PetrelCatbird
-import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 #if os(iOS)
@@ -388,6 +387,7 @@ enum MLSDirectComposeSendGate {
 
 struct MLSDirectComposeView: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
 
   let draft: MLSDirectComposeDraft
@@ -442,7 +442,7 @@ struct MLSDirectComposeView: View {
         if let errorMessage {
           Section {
             Text(errorMessage)
-              .foregroundStyle(.red)
+              .foregroundStyle(catbirdTheme.semantic(.danger))
               .appFont(AppTextRole.footnote)
           }
         }
@@ -603,6 +603,7 @@ struct MLSRequestConversationGate<Content: View>: View {
   @ViewBuilder let content: () -> Content
 
   @State private var pendingRequest: MLSRequestRow?
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @State private var senderModerationWarning: MessageRequestModerationWarning?
   @State private var hasChecked = false
   @State private var isMutating = false
@@ -653,30 +654,30 @@ struct MLSRequestConversationGate<Content: View>: View {
   }
 
   private func requestGateBody(_ request: MLSRequestRow) -> some View {
-    VStack(spacing: 20) {
+    VStack(spacing: Space.xl) {
       Spacer()
       Image(systemName: "lock.shield")
-        .font(.system(size: 44))
+        .catbirdSymbol(.hero)
         .foregroundStyle(.secondary)
       Text("Encrypted Chat Request")
         .appFont(AppTextRole.title3).bold()
       if let previewText = request.previewText {
         Text(verbatim: previewText)
           .multilineTextAlignment(.center)
-          .padding(.horizontal, 24)
+          .padding(.horizontal, Space.xxl)
       } else {
         Text("Wants to start an end-to-end encrypted chat.")
           .multilineTextAlignment(.center)
-          .padding(.horizontal, 24)
+          .padding(.horizontal, Space.xxl)
       }
       moderationNotice
       if let errorMessage {
         Text(errorMessage)
           .appFont(AppTextRole.footnote)
-          .foregroundStyle(.red)
+          .foregroundStyle(catbirdTheme.semantic(.danger))
       }
       Spacer()
-      HStack(spacing: 12) {
+      HStack(spacing: Space.md) {
         Button(role: .destructive) {
           Task { await decline(request) }
         } label: {
@@ -792,6 +793,7 @@ struct MLSRequestConversationGate<Content: View>: View {
 
 struct BlockChatSenderSheet: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
 
   let senderDid: String
@@ -825,7 +827,7 @@ struct BlockChatSenderSheet: View {
         if let errorMessage {
           Section {
             Text(errorMessage)
-              .foregroundStyle(.red)
+              .foregroundStyle(catbirdTheme.semantic(.danger))
               .appFont(AppTextRole.footnote)
           }
         }
@@ -1107,19 +1109,6 @@ enum MLSImagePreparationError: UserFacingLocalizedError, Equatable {
   }
 }
 
-private struct MLSPhotoPickerTransferable: Transferable {
-  let data: Data
-
-  static var transferRepresentation: some TransferRepresentation {
-    DataRepresentation(importedContentType: .image) { data in
-      MLSPhotoPickerTransferable(data: data)
-    }
-    FileRepresentation(importedContentType: .image) { received in
-      MLSPhotoPickerTransferable(data: try Data(contentsOf: received.file))
-    }
-  }
-}
-
 @Observable
 final class MLSImageSender {
   struct PreparedImage: Sendable, Equatable {
@@ -1146,33 +1135,12 @@ final class MLSImageSender {
     self.coordinator = coordinator
   }
 
+  /// Picked, imported, and pasted images share the same metadata stripping and size limits.
   @MainActor
   func processImage(
-    from item: PhotosPickerItem,
+    data imageData: Data,
     convoId: String,
     coordinator overrideCoordinator: MLSClientCoordinator? = nil
-  ) async -> MLSImageEmbed? {
-    await processImage(convoId: convoId, coordinator: overrideCoordinator) {
-      try await Self.loadImageData(from: item)
-    }
-  }
-
-  /// Image bytes pasted into the composer. They take the same path as a picked
-  /// photo: `prepareImageForUpload` strips EXIF/GPS and enforces the size ceiling.
-  @MainActor
-  func processImage(
-    data: Data,
-    convoId: String,
-    coordinator overrideCoordinator: MLSClientCoordinator? = nil
-  ) async -> MLSImageEmbed? {
-    await processImage(convoId: convoId, coordinator: overrideCoordinator) { data }
-  }
-
-  @MainActor
-  private func processImage(
-    convoId: String,
-    coordinator overrideCoordinator: MLSClientCoordinator?,
-    loadData: () async throws -> Data?
   ) async -> MLSImageEmbed? {
     isUploading = true
     uploadError = nil
@@ -1180,7 +1148,7 @@ final class MLSImageSender {
     defer { isUploading = false }
 
     do {
-      guard let imageData = try await loadData(), !imageData.isEmpty else {
+      guard !imageData.isEmpty else {
         uploadError = String(localized: "Could not load image", comment: "Error when loading a selected image attachment fails")
         return nil
       }
@@ -1202,38 +1170,7 @@ final class MLSImageSender {
         return nil
       }
 
-      let activeDID = activeCoordinator.accountDid
-      let cacheRevision = await MLSImageCache.shared.revision(for: activeDID)
-      let uploaded = try await activeCoordinator.uploadConversationAttachment(
-        conversationId: convoId,
-        plaintext: prepared.data,
-        mimeType: prepared.contentType
-      )
-      logger.info(
-        "Uploaded Space-encrypted image attachment \(uploaded.locator, privacy: .public) mime=\(uploaded.mimeType, privacy: .public) plaintext=\(prepared.data.count)B ciphertext=\(uploaded.ciphertextSize)B"
-      )
-
-      await MLSImageCache.shared.put(
-        blobId: uploaded.locator,
-        userDID: activeDID,
-        imageData: prepared.data,
-        expectedRevision: cacheRevision
-      )
-
-      lastPreviewImage = Self.makePreviewThumbnail(from: prepared.data, maxPixelSize: 128)
-
-      return MLSImageEmbed(
-        blobId: uploaded.locator,
-        key: uploaded.symmetricKey,
-        iv: uploaded.iv,
-        sha256: uploaded.ciphertextSha256.hexEncodedString(),
-        contentType: uploaded.mimeType,
-        size: Int(clamping: uploaded.ciphertextSize),
-        width: prepared.width,
-        height: prepared.height,
-        altText: nil,
-        blurhash: nil
-      )
+      return try await uploadPreparedImage(prepared, to: convoId, using: activeCoordinator)
     } catch let prepError as MLSImagePreparationError {
       logger.error("Image preparation error: \(prepError.localizedDescription, privacy: .public)")
       uploadError = UserFacingError.message(for: prepError)
@@ -1248,13 +1185,42 @@ final class MLSImageSender {
     }
   }
 
-  private static func loadImageData(from item: PhotosPickerItem) async throws -> Data? {
-    if let transferable = try? await item.loadTransferable(type: MLSPhotoPickerTransferable.self),
-       !transferable.data.isEmpty
-    {
-      return transferable.data
-    }
-    return try await item.loadTransferable(type: Data.self)
+  @MainActor
+  private func uploadPreparedImage(
+    _ prepared: PreparedImage,
+    to convoId: String,
+    using activeCoordinator: MLSClientCoordinator
+  ) async throws -> MLSImageEmbed {
+    let activeDID = activeCoordinator.accountDid
+    let cacheRevision = await MLSImageCache.shared.revision(for: activeDID)
+    let uploaded = try await activeCoordinator.uploadConversationAttachment(
+      conversationId: convoId,
+      plaintext: prepared.data,
+      mimeType: prepared.contentType
+    )
+    logger.info("Uploaded encrypted image attachment (\(uploaded.ciphertextSize) bytes)")
+
+    await MLSImageCache.shared.put(
+      blobId: uploaded.locator,
+      userDID: activeDID,
+      imageData: prepared.data,
+      expectedRevision: cacheRevision
+    )
+
+    lastPreviewImage = Self.makePreviewThumbnail(from: prepared.data, maxPixelSize: 128)
+
+    return MLSImageEmbed(
+      blobId: uploaded.locator,
+      key: uploaded.symmetricKey,
+      iv: uploaded.iv,
+      sha256: uploaded.ciphertextSha256.hexEncodedString(),
+      contentType: uploaded.mimeType,
+      size: Int(clamping: uploaded.ciphertextSize),
+      width: prepared.width,
+      height: prepared.height,
+      altText: nil,
+      blurhash: nil
+    )
   }
 
   /// Normalizes picked image bytes for cross-platform encrypted MLS attachments:
@@ -1920,6 +1886,7 @@ struct MLSPendingGroupCreationBanner: View {
 
 struct MLSOptionalGroupIntroductionSection: View {
   @Binding var text: String
+  @Environment(\.catbirdTheme) private var catbirdTheme
 
   var body: some View {
     Section {
@@ -1927,7 +1894,7 @@ struct MLSOptionalGroupIntroductionSection: View {
         .lineLimit(3...6)
       if text.utf8.count > 16_384 {
         Text("Use at most 16 KiB of text.")
-          .foregroundStyle(.red)
+          .foregroundStyle(catbirdTheme.semantic(.danger))
       }
     } header: {
       Text("Separate encrypted introductions")
@@ -2053,7 +2020,7 @@ struct SelectedParticipantsSummaryList: View {
     if participants.isEmpty {
       Text("No participants selected")
         .appFont(AppTextRole.caption)
-        .foregroundColor(.secondary)
+        .foregroundStyle(.secondary)
     } else {
       VStack(alignment: .leading, spacing: Space.sm) {
         ForEach(participants, id: \.id) { participant in
@@ -2066,14 +2033,14 @@ struct SelectedParticipantsSummaryList: View {
               did: participant.id
             )
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Space.hairline) {
               Text(participant.displayName ?? participant.handle)
                 .appFont(AppTextRole.callout)
-                .foregroundColor(.primary)
+                .foregroundStyle(.primary)
                 .lineLimit(1)
               Text(verbatim: "@\(participant.handle)")
                 .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
             }
             Spacer()

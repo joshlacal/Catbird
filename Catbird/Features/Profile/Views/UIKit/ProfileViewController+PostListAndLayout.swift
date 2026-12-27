@@ -20,7 +20,10 @@
 
       let scope = "\(self.appState.userDID):\(profile.did.didString())"
       let key = "\(scope):\(builtViewModel.selectedProfileTab.rawValue)"
-      self.postListController.updateScrollPosition(key: key, scope: scope, requestID: self.scrollToTopRequestID)
+      self.postListController.updateScrollPosition(
+        key: key, scope: scope, requestID: self.scrollToTopRequestID,
+        pinnedHeaderRequestID: self.scrollToPinnedHeaderRequestID
+      )
 
       let resolvedBinding = self.effectiveNavigationBinding()
       let header = self.makeHeaderSlotView(profile: profile, viewModel: builtViewModel, navigationPath: resolvedBinding)
@@ -73,9 +76,21 @@
           navigationPath: navigationPath,
           onEditProfile: { [weak self] in self?.presentEditProfile() },
           onRequestUnblock: { [weak self] in self?.presentUnblockConfirmation() },
-          onShowAllSuggestedFollows: { [weak self] in self?.presentAllSuggestedFollows() }
+          onShowAllSuggestedFollows: { [weak self] in self?.presentAllSuggestedFollows() },
+          onSelectPostsTab: { [weak self] in self?.selectPostsTabAndScrollToFeedHeader() }
         )
       )
+    }
+
+    func selectPostsTabAndScrollToFeedHeader() {
+      guard self.viewModel.selectedProfileTab != .posts else {
+        self.postListController.scrollToPinnedHeader(animated: !UIAccessibility.isReduceMotionEnabled)
+        return
+      }
+      // Apply the explicit pin with the Posts snapshot so tab restoration cannot undo it.
+      self.scrollToPinnedHeaderRequestID += 1
+      self.viewModel.selectedProfileTab = .posts
+      self.syncPostListFromViewModel()
     }
 
     private func makeTabListSlice(for builtViewModel: ProfileViewModel) -> ProfileTabListSlice {
@@ -242,26 +257,29 @@
       guard let target = label ?? self.inlineTitleLabel else { return }
       target.font = NavigationFontConfig.createTitleFont(fontManager: self.appState.fontManager)
       target.textColor = UIColor(self.shellEnvironment.catbirdTheme.text(.primary))
+      target.adjustsFontForContentSizeCategory = self.appState.fontManager.dynamicTypeEnabled
+      target.sizeToFit()
+    }
+
+    var resolvedInlineTitle: String? {
+      guard let profile = self.loadedProfile else { return nil }
+      return profile.displayName.flatMap {
+        $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+      } ?? profile.handle.description
     }
 
     func updateInlineTitleView(animated: Bool) {
-      guard let label = self.inlineTitleLabel else { return }
-      if let profile = self.loadedProfile {
-        let display =
-          profile.displayName.flatMap {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
-          } ?? profile.handle.description
-        label.text = display
-      } else {
-        label.text = nil
+      if let label = self.inlineTitleLabel {
+        label.text = self.resolvedInlineTitle
+        let targetAlpha: CGFloat = self.isHeaderScrolledPast && self.loadedProfile != nil ? 1 : 0
+        label.isAccessibilityElement = targetAlpha > 0.5
+        if abs(label.alpha - targetAlpha) > 0.01 {
+          CatbirdUIMotion.animate(.instant, animated: animated) {
+            label.alpha = targetAlpha
+          }
+        }
       }
-
-      let targetAlpha: CGFloat = self.isHeaderScrolledPast && self.loadedProfile != nil ? 1 : 0
-      label.isAccessibilityElement = targetAlpha > 0.5
-      guard abs(label.alpha - targetAlpha) > 0.01 else { return }
-      CatbirdUIMotion.animate(.instant, animated: animated) {
-        label.alpha = targetAlpha
-      }
+      self.onNavigationChromeChange?(self)
     }
   }
 #endif
