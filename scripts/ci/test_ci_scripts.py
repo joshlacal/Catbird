@@ -850,7 +850,15 @@ class DurationShardingGuardrailsTest(unittest.TestCase):
             self.assertIn("--min-suites 350", text)
             self.assertIn("runs-on: xcode-27", text)
             if name == "ios-keychain-tests.yml":
-                self.assertIn("Run PR UI smoke tests (critical shard)", text)
+                self.assertIn("Run PR UI smoke tests", text)
+                self.assertIn("needs: [build-for-testing, test-shards, pr-ui-smoke-tests]", text)
+                self.assertIn('ui_result="${{ needs.pr-ui-smoke-tests.result }}"', text)
+                self.assertIn('"$ui_result" != "success"', text)
+                for case in (
+                    "testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder",
+                    "testLongInlineSourceKeepsEditorAcrossScrollAndRotation",
+                ):
+                    self.assertIn(f"InlineReplyComposerUITests/{case}", text)
                 self.assertIn("--general-shards 4", text)
                 self.assertIn("-maximum-test-execution-time-allowance 900", text)
                 self.assertIn("branches: [main, staging]", text)
@@ -859,6 +867,34 @@ class DurationShardingGuardrailsTest(unittest.TestCase):
                 self.assertIn("--target CatbirdUITests", text)
                 self.assertIn("--min-suites 20", text)
                 self.assertIn('--dedicated-shard "mls-lifecycle:', text)
+
+    def test_ui_smoke_failure_blocks_the_pr_summary(self) -> None:
+        text = (self.WORKFLOWS / "ios-keychain-tests.yml").read_text(encoding="utf-8")
+        verdict = text.split("      - name: Enforce build and test shard verdict", 1)[1]
+        script = verdict.split("run: |", 1)[1].split("\n      - name:", 1)[0]
+        for build, shards, ui in (
+            ("success", "success", "success"),
+            ("success", "success", "failure"),
+            ("success", "success", "skipped"),
+            ("success", "success", "cancelled"),
+            ("failure", "success", "success"),
+            ("success", "failure", "success"),
+        ):
+            with self.subTest(build=build, shards=shards, ui=ui):
+                check = script.replace("${{ needs.build-for-testing.result }}", build)
+                check = check.replace("${{ needs.test-shards.result }}", shards)
+                check = check.replace("${{ needs.pr-ui-smoke-tests.result }}", ui)
+                result = subprocess.run(["bash", "-c", check], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0 if build == shards == ui == "success" else 1)
+
+    def test_mac_job_cache_keys_use_the_selected_xcode(self) -> None:
+        for name in ("catbird-macros-tests.yml", "design-lint.yml"):
+            text = (self.WORKFLOWS / name).read_text(encoding="utf-8")
+            version = text.split("DEVELOPER_DIR: /Applications/Xcode_", 1)[1].split(".app", 1)[0]
+            cache_lines = [line for line in text.splitlines() if "${{ runner.arch }}" in line]
+            self.assertTrue(cache_lines)
+            for line in cache_lines:
+                self.assertIn(f"-xcode{version}-", line)
 
     def test_local_and_hosted_periphery_compare_the_same_scope(self) -> None:
         for path in (REPO_ROOT / "scripts/ci/local_checks.sh", self.WORKFLOWS / "periphery-dead-code.yml"):

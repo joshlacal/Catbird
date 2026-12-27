@@ -17,6 +17,7 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
+      - ".github/ci/ios-test-timings.json"
       - ".github/ci/typecheck-warnings-baseline.json"
       - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
@@ -38,6 +39,7 @@ on:
       - ".github/actions/setup-xcode-workspace/**"
       - ".github/workflows/ios-keychain-tests.yml"
       - ".github/ci/ios-dependencies.json"
+      - ".github/ci/ios-test-timings.json"
       - ".github/ci/typecheck-warnings-baseline.json"
       - "ci_scripts/macros.json"
       - "scripts/verify_ios_ci_dependencies.py"
@@ -119,7 +121,7 @@ jobs:
             2>&1 | tee "$VALIDATION_DIR/build-for-testing.log"
 
           # Also build the 2-test PRUITests plan reusing DerivedData so the
-          # critical shard can run the PR UI smoke tests without rebuilding.
+          # UI job can run both tests without rebuilding.
           xcodebuild build-for-testing \
             -project Catbird.xcodeproj \
             -scheme Catbird \
@@ -227,10 +229,10 @@ jobs:
 
           python3 scripts/ci/shard_tests.py \
             --target CatbirdTests \
-            --timing-profile .github/ci/ios-test-timings.json \
             --enumeration-json "$VALIDATION_DIR/enumerated-tests.json" \
             --source-dir CatbirdTests \
             --test-plan TestPlans/PRUnitTests.xctestplan \
+            --timing-profile .github/ci/ios-test-timings.json \
             --dedicated-shard "critical:${critical_csv}" \
             --suite-override "MediaAndImagePerformanceTests=CatbirdTests/MediaAndImagePerformanceTests/hlsFeedPreviewWaitsForBuffer()" \
             --general-shards 4 \
@@ -326,8 +328,8 @@ jobs:
       - name: Run sharded tests via test-without-building
         # A stalled shard fails here instead of at the job limit, where GitHub
         # keeps no log, so the later steps still upload its logs and results.
-        # The critical shard's unit tests finish in about 10 minutes and its
-        # UI smoke tests need up to 30 more, so it gets a shorter limit.
+        # Keep the unit test allowance while gathering timing samples.
+        # The UI smoke tests run on their own simulator.
         timeout-minutes: ${{ matrix.shard == 'critical' && 40 || 70 }}
         run: |
           set -euo pipefail
@@ -343,9 +345,10 @@ jobs:
           # shard silent for 38-80 minutes before the test host launched,
           # while the enumeration step, which lets xcodebuild boot the
           # simulator, reaches the test host in minutes.
-          if xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
+          if bounded 120 xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
             '[.devices[][] | select(.udid == $id and .state != "Shutdown")] | length > 0' >/dev/null; then
-            xcrun simctl shutdown "$simulator_id"
+            bounded 300 xcrun simctl shutdown "$simulator_id"
           fi
           simulator_preferences="$HOME/Library/Developer/CoreSimulator/Devices/$simulator_id/data/Library/Preferences"
           mkdir -p "$simulator_preferences"
@@ -421,115 +424,6 @@ jobs:
             echo "xcodebuild failed in shard $SHARD_NAME with status $xcode_status" >&2
             exit "$xcode_status"
           fi
-
-      - name: Run PR UI smoke tests (critical shard)
-        if: matrix.shard == 'critical'
-        # A stalled UI run fails here instead of at the job limit, so the
-        # later steps still upload its logs and the remaining shards start.
-        timeout-minutes: 30
-        run: |
-          set -euo pipefail
-          destination="$(cat "$VALIDATION_DIR/destination.txt")"
-          simulator_id="${destination#platform=iOS Simulator,id=}"
-          products_dir="$RUNNER_TEMP/DerivedData/Build/Products"
-          ui_xctestrun="$(find "$products_dir" -maxdepth 1 -name '*PRUITests*.xctestrun' | head -n 1)"
-          if [[ -z "$ui_xctestrun" || ! -f "$ui_xctestrun" ]]; then
-            echo "No PRUITests .xctestrun file found in $products_dir" >&2
-            exit 1
-          fi
-
-          # Reset Catbird.app sandbox state written by the unit test shard and
-          # re-apply keyboard stabilization so InlineReplyComposerUITests starts
-          # with a clean app container and settled software keyboard. Do both
-          # on the shut-down simulator's files and let xcodebuild boot it, as
-          # the unit shard does: booting it with `simctl` on these runners
-          # stalls for over an hour.
-          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
-          echo "Checking simulator state at $(date -u +%H:%M:%SZ)"
-          if bounded 120 xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
-            '[.devices[][] | select(.udid == $id and .state != "Shutdown")] | length > 0' >/dev/null; then
-            echo "Shutting down simulator $simulator_id at $(date -u +%H:%M:%SZ)"
-            bounded 300 xcrun simctl shutdown "$simulator_id"
-          fi
-          simulator_data="$HOME/Library/Developer/CoreSimulator/Devices/$simulator_id/data"
-          app_plist="$products_dir/Debug-iphonesimulator/Catbird.app/Info.plist"
-          bundle_id=""
-          if [[ -f "$app_plist" ]]; then
-            bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_plist" 2>/dev/null || true)"
-          fi
-          for container_root in "$simulator_data/Containers/Data/Application" "$simulator_data/Containers/Shared/AppGroup"; do
-            [[ -d "$container_root" ]] || continue
-            for container in "$container_root"/*/; do
-              metadata="${container}.com.apple.mobile_container_manager.metadata.plist"
-              [[ -f "$metadata" ]] || continue
-              identifier="$(/usr/libexec/PlistBuddy -c 'Print :MCMMetadataIdentifier' "$metadata" 2>/dev/null || true)"
-              if [[ ( -n "$bundle_id" && "$identifier" == "$bundle_id" ) || "$identifier" == group.blue.catbird.* ]]; then
-                echo "Removing container for $identifier"
-                rm -rf "${container%/}"
-              fi
-            done
-          done
-          simulator_preferences="$simulator_data/Library/Preferences"
-          mkdir -p "$simulator_preferences"
-          for domain in com.apple.Preferences com.apple.keyboard.preferences; do
-            defaults write "$simulator_preferences/$domain" DidShowContinuousPathIntroduction -bool true
-            defaults write "$simulator_preferences/$domain" KeyboardContinuousPathEnabled -bool false
-            defaults write "$simulator_preferences/$domain" KeyboardPrediction -bool false
-            defaults write "$simulator_preferences/$domain" KeyboardShowPredictionBar -bool false
-            defaults write "$simulator_preferences/$domain" KeyboardAutocorrection -bool false
-          done
-
-          ui_result_bundle="$VALIDATION_DIR/critical-ui.xcresult"
-          ui_log="$VALIDATION_DIR/critical-ui.log"
-          : > "$ui_log"
-          WATCHDOG_INTERVAL_SECONDS=300 bash scripts/ci/xcodebuild_stall_watchdog.sh \
-            "$ui_log" "$simulator_id" "$VALIDATION_DIR" Catbird CatbirdUITests-Runner &
-          watchdog_pid=$!
-          echo "Starting UI xcodebuild at $(date -u +%H:%M:%SZ)"
-          set +e
-          xcodebuild test-without-building \
-            -xctestrun "$ui_xctestrun" \
-            -destination "$destination" \
-            -resultBundlePath "$ui_result_bundle" \
-            -enableCodeCoverage NO \
-            -parallel-testing-enabled NO \
-            2>&1 | tee "$ui_log"
-          ui_xcode_status=${PIPESTATUS[0]}
-          set -e
-          kill "$watchdog_pid" 2>/dev/null || true
-          wait "$watchdog_pid" 2>/dev/null || true
-
-          if [[ ! -d "$ui_result_bundle" ]]; then
-            echo "xcodebuild produced no UI xcresult bundle at $ui_result_bundle" >&2
-            exit 1
-          fi
-
-          xcrun xcresulttool get test-results tests \
-            --path "$ui_result_bundle" \
-            --compact > "$VALIDATION_DIR/critical-ui-tests.json"
-          if ! jq empty "$VALIDATION_DIR/critical-ui-tests.json"; then
-            echo "UI xcresult test report was not valid JSON" >&2
-            exit 1
-          fi
-          xcrun xcresulttool get test-results summary \
-            --path "$ui_result_bundle" \
-            --compact > "$VALIDATION_DIR/critical-ui-summary.json" || true
-
-          if [[ "$ui_xcode_status" -ne 0 ]]; then
-            echo "PR UI smoke tests failed with status $ui_xcode_status" >&2
-            exit "$ui_xcode_status"
-          fi
-
-          for ui_test in \
-            "InlineReplyComposerUITests/testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder" \
-            "InlineReplyComposerUITests/testLongInlineSourceKeepsEditorAcrossScrollAndRotation"; do
-            passed="$(jq --arg p "$ui_test" '[.. | objects | select(.nodeType == "Test Case" and ((.nodeIdentifier? // "") | startswith($p)) and .result == "Passed")] | length' "$VALIDATION_DIR/critical-ui-tests.json")"
-            if [[ "$passed" -ne 1 ]]; then
-              echo "Required PR UI test did not pass: $ui_test (passed=$passed)" >&2
-              exit 1
-            fi
-          done
-          echo "PR UI smoke tests passed: both InlineReplyComposerUITests cases passed"
 
       - name: Enforce strict xcresult pass-count assertions (critical shard)
         if: matrix.shard == 'critical'
@@ -751,10 +645,6 @@ jobs:
             tar -cf "$RUNNER_TEMP/shard-xcresult/${SHARD_NAME}.xcresult.tar" \
               -C "$VALIDATION_DIR" "${SHARD_NAME}.xcresult"
           fi
-          if [[ -d "$VALIDATION_DIR/critical-ui.xcresult" ]]; then
-            tar -cf "$RUNNER_TEMP/shard-xcresult/critical-ui.xcresult.tar" \
-              -C "$VALIDATION_DIR" "critical-ui.xcresult"
-          fi
 
       - name: Upload shard xcresult bundle
         if: always()
@@ -766,9 +656,180 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
+  pr-ui-smoke-tests:
+    name: iOS PR UI Smoke Tests
+    needs: build-for-testing
+    runs-on: xcode-27
+    # Isolated from the critical unit shard so a UI simulator stall cannot
+    # invalidate passing critical unit suites.
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+        working-directory: Catbird
+    env:
+      VALIDATION_DIR: ${{ github.workspace }}/shard-ui-smoke-validation
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Catbird
+          persist-credentials: false
+
+      - name: Download xctestrun product bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ios-pr-test-products
+          path: ${{ runner.temp }}/test-products-bundle
+
+      - name: Extract xctestrun product bundle
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/DerivedData/Build/Products" "$VALIDATION_DIR"
+          tar -xf "$RUNNER_TEMP/test-products-bundle/products.tar" -C "$RUNNER_TEMP/DerivedData/Build/Products"
+
+      - name: Run PR UI smoke tests
+        # A stalled UI run fails here instead of at the job limit, so the
+        # later steps still upload its logs and diagnostics.
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > "$VALIDATION_DIR/simulators.json"
+          simulator_id="$(bash scripts/ci/select_ios_simulator.sh "$VALIDATION_DIR/simulators.json")"
+          destination="platform=iOS Simulator,id=${simulator_id}"
+          echo "Using destination: $destination"
+          printf '%s\n' "$destination" > "$VALIDATION_DIR/destination.txt"
+
+          products_dir="$RUNNER_TEMP/DerivedData/Build/Products"
+          ui_xctestrun="$(find "$products_dir" -maxdepth 1 -name '*PRUITests*.xctestrun' | head -n 1)"
+          if [[ -z "$ui_xctestrun" || ! -f "$ui_xctestrun" ]]; then
+            echo "No PRUITests .xctestrun file found in $products_dir" >&2
+            exit 1
+          fi
+
+          # Apply keyboard stabilization offline while the simulator is shut down
+          # and let xcodebuild boot it: booting with `simctl` on these runners
+          # stalls for over an hour.
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
+          echo "Checking simulator state at $(date -u +%H:%M:%SZ)"
+          if bounded 120 xcrun simctl list devices -j | jq -e --arg id "$simulator_id" \
+            '[.devices[][] | select(.udid == $id and .state != "Shutdown")] | length > 0' >/dev/null; then
+            echo "Shutting down simulator $simulator_id at $(date -u +%H:%M:%SZ)"
+            bounded 300 xcrun simctl shutdown "$simulator_id"
+          fi
+          simulator_preferences="$HOME/Library/Developer/CoreSimulator/Devices/$simulator_id/data/Library/Preferences"
+          mkdir -p "$simulator_preferences"
+          for domain in com.apple.Preferences com.apple.keyboard.preferences; do
+            defaults write "$simulator_preferences/$domain" DidShowContinuousPathIntroduction -bool true
+            defaults write "$simulator_preferences/$domain" KeyboardContinuousPathEnabled -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardPrediction -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardShowPredictionBar -bool false
+            defaults write "$simulator_preferences/$domain" KeyboardAutocorrection -bool false
+          done
+
+          ui_result_bundle="$VALIDATION_DIR/ui-smoke.xcresult"
+          ui_log="$VALIDATION_DIR/ui-smoke.log"
+          : > "$ui_log"
+          WATCHDOG_INTERVAL_SECONDS=300 bash scripts/ci/xcodebuild_stall_watchdog.sh \
+            "$ui_log" "$simulator_id" "$VALIDATION_DIR" Catbird CatbirdUITests-Runner &
+          watchdog_pid=$!
+          echo "Starting UI xcodebuild at $(date -u +%H:%M:%SZ)"
+          set +e
+          xcodebuild test-without-building \
+            -xctestrun "$ui_xctestrun" \
+            -destination "$destination" \
+            -resultBundlePath "$ui_result_bundle" \
+            -enableCodeCoverage NO \
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 480 \
+            -maximum-test-execution-time-allowance 900 \
+            2>&1 | tee "$ui_log"
+          ui_xcode_status=${PIPESTATUS[0]}
+          set -e
+          kill "$watchdog_pid" 2>/dev/null || true
+          wait "$watchdog_pid" 2>/dev/null || true
+
+          if [[ ! -d "$ui_result_bundle" ]]; then
+            echo "xcodebuild produced no UI xcresult bundle at $ui_result_bundle" >&2
+            exit 1
+          fi
+
+          xcrun xcresulttool get test-results tests \
+            --path "$ui_result_bundle" \
+            --compact > "$VALIDATION_DIR/ui-smoke-tests.json"
+          if ! jq empty "$VALIDATION_DIR/ui-smoke-tests.json"; then
+            echo "UI xcresult test report was not valid JSON" >&2
+            exit 1
+          fi
+          xcrun xcresulttool get test-results summary \
+            --path "$ui_result_bundle" \
+            --compact > "$VALIDATION_DIR/ui-smoke-summary.json" || true
+
+          if [[ "$ui_xcode_status" -ne 0 ]]; then
+            echo "PR UI smoke tests failed with status $ui_xcode_status" >&2
+            exit "$ui_xcode_status"
+          fi
+
+          for ui_test in \
+            "InlineReplyComposerUITests/testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder" \
+            "InlineReplyComposerUITests/testLongInlineSourceKeepsEditorAcrossScrollAndRotation"; do
+            passed="$(jq --arg p "$ui_test" '[.. | objects | select(.nodeType == "Test Case" and ((.nodeIdentifier? // "") | startswith($p)) and .result == "Passed")] | length' "$VALIDATION_DIR/ui-smoke-tests.json")"
+            if [[ "$passed" -ne 1 ]]; then
+              echo "Required PR UI test did not pass: $ui_test (passed=$passed)" >&2
+              exit 1
+            fi
+          done
+          echo "PR UI smoke tests passed: both InlineReplyComposerUITests cases passed"
+
+      - name: Stop the simulator and test processes
+        if: always()
+        timeout-minutes: 5
+        run: |
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
+          pkill -f xcodebuild_stall_watchdog.sh || true
+          pkill -x xcodebuild || true
+          bounded 120 xcrun simctl shutdown all || true
+
+      - name: Preserve UI smoke validation logs
+        if: always()
+        timeout-minutes: 10
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-shard-validation-ui-smoke
+          path: |
+            ${{ env.VALIDATION_DIR }}/*.log
+            ${{ env.VALIDATION_DIR }}/*.json
+            ${{ env.VALIDATION_DIR }}/*.txt
+          if-no-files-found: warn
+
+      - name: Archive UI smoke xcresult bundle
+        if: always()
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/shard-xcresult"
+          if [[ -d "$VALIDATION_DIR/ui-smoke.xcresult" ]]; then
+            tar -cf "$RUNNER_TEMP/shard-xcresult/ui-smoke.xcresult.tar" \
+              -C "$VALIDATION_DIR" "ui-smoke.xcresult"
+          fi
+
+      - name: Upload UI smoke xcresult bundle
+        if: always()
+        timeout-minutes: 10
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-pr-xcresult-ui-smoke
+          path: ${{ runner.temp }}/shard-xcresult/
+          retention-days: 3
+          if-no-files-found: warn
+
   coverage-and-summary:
     name: Merge Coverage & PR Summary
-    needs: [build-for-testing, test-shards]
+    needs: [build-for-testing, test-shards, pr-ui-smoke-tests]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -907,8 +968,9 @@ jobs:
           set -euo pipefail
           build_result="${{ needs.build-for-testing.result }}"
           shards_result="${{ needs.test-shards.result }}"
-          echo "Upstream job results: build-for-testing=${build_result} test-shards=${shards_result}"
-          if [[ "$build_result" != "success" || "$shards_result" != "success" ]]; then
-            echo "PR test suite failed (build-for-testing=$build_result, test-shards=$shards_result)" >&2
+          ui_result="${{ needs.pr-ui-smoke-tests.result }}"
+          echo "Upstream job results: build-for-testing=${build_result} test-shards=${shards_result} pr-ui-smoke-tests=${ui_result}"
+          if [[ "$build_result" != "success" || "$shards_result" != "success" || "$ui_result" != "success" ]]; then
+            echo "PR test suite failed (build-for-testing=$build_result, test-shards=$shards_result, pr-ui-smoke-tests=$ui_result)" >&2
             exit 1
           fi
