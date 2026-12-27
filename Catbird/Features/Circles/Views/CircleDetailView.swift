@@ -129,8 +129,9 @@ struct CircleDetailView: View {
       }
     }
     .refreshable {
-      await actions.reload()
-      await storyRow?.load()
+      async let feedLoad: Void = actions.reload()
+      async let storyLoad: Void? = storyRow?.load()
+      _ = await (feedLoad, storyLoad)
     }
   }
 

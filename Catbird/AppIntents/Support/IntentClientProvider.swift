@@ -44,10 +44,17 @@ actor IntentClientProvider {
   private var clientsByDID: [String: ATProtoClient] = [:]
   private var inFlightByDID: [String: Task<ATProtoClient, Error>] = [:]
   private let regulatoryChecker: any AgeRegulatoryChecking
+  private let requireAppUnlocked: @Sendable () async throws -> Void
   private var accountsRequiringAgeCheck: Set<String> = []
   private var preflightsByDID: [String: Task<Void, Never>] = [:]
-  init(regulatoryChecker: any AgeRegulatoryChecking = AppleAgeRangeAdapter.shared) {
+  init(
+    regulatoryChecker: any AgeRegulatoryChecking = AppleAgeRangeAdapter.shared,
+    requireAppUnlocked: @escaping @Sendable () async throws -> Void = {
+      try await AppLockIntentGuard.requireUnlocked()
+    }
+  ) {
     self.regulatoryChecker = regulatoryChecker
+    self.requireAppUnlocked = requireAppUnlocked
     _ = Self.lexiconRegistration
   }
 
@@ -58,6 +65,7 @@ actor IntentClientProvider {
   /// bootstrap task (actor reentrancy would otherwise let each caller pass the
   /// cache-miss check and build a duplicate client).
   func client(for did: String?, purpose: Purpose = .coveredUse) async throws -> ATProtoClient {
+    try await requireAppUnlocked()
     let resolvedDID = try resolveDID(did)
     if purpose == .coveredUse {
       try await requireCoveredUse(for: resolvedDID)

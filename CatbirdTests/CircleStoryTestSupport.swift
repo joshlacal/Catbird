@@ -58,7 +58,7 @@ enum StoryFixtures {
 
 /// Records every story call and fails where the script says.
 actor StoryTransport: CircleTransport {
-  enum Call: String { case list, put, get, end, upload, publish, exists, records, delete, media }
+  enum Call: String { case list, listCircles, put, get, end, upload, publish, exists, records, delete, media }
 
   private(set) var calls: [String] = []
   /// Errors thrown by the next calls of one kind, in order.
@@ -66,10 +66,15 @@ actor StoryTransport: CircleTransport {
   private(set) var puts: [CircleStoryHalfUpload] = []
   private(set) var records: [String: String] = [:]
   private(set) var uploads: [Data] = []
+  private(set) var deleteBatches: [[ATProtocolURI]] = []
   var listed: [CircleStory] = []
   var serverTime = StoryFixtures.serverStart
   var circles: [CircleSummary] = [StoryFixtures.circle]
   var stored: [CircleStoryStoredRecord] = []
+  var storedBySpace: [String: [CircleStoryStoredRecord]] = [:]
+  private var recordsDelay: Duration?
+  private var inFlightRecords = 0
+  private(set) var maxInFlightRecords = 0
   /// Runs before a call returns, to switch accounts mid-flight.
   private var hooks: [Call: @Sendable () -> Void] = [:]
   /// A publish that fails has still landed.
@@ -90,15 +95,34 @@ actor StoryTransport: CircleTransport {
     listGate = nil
   }
 
-  /// The next call of one kind waits here until released.
+  /// The next call of one kind waits here until released or cancelled.
   private var held: Set<Call> = []
   private var gates: [Call: CheckedContinuation<Void, Never>] = [:]
+  private(set) var cancelledHeldCalls: [Call] = []
   func isHolding(_ call: Call) -> Bool { gates[call] != nil }
   func hold(_ call: Call) { held.insert(call) }
   func release(_ call: Call) { gates.removeValue(forKey: call)?.resume() }
-  private func waitIfHeld(_ call: Call) async {
+  private func cancelHeld(_ call: Call) {
+    if let gate = gates.removeValue(forKey: call) {
+      cancelledHeldCalls.append(call)
+      gate.resume()
+    }
+  }
+  private func waitIfHeld(_ call: Call) async throws {
     guard held.remove(call) != nil else { return }
-    await withCheckedContinuation { gates[call] = $0 }
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        if Task.isCancelled {
+          cancelledHeldCalls.append(call)
+          continuation.resume()
+        } else {
+          gates[call] = continuation
+        }
+      }
+    } onCancel: {
+      Task { await self.cancelHeld(call) }
+    }
+    try Task.checkCancellation()
   }
 
   func fail(_ call: Call, _ errors: any Error...) { failures[call, default: []] += errors.map(Optional.some) }
@@ -107,7 +131,10 @@ actor StoryTransport: CircleTransport {
   func on(_ call: Call, _ hook: @escaping @Sendable () -> Void) { hooks[call] = hook }
   func setListed(_ stories: [CircleStory]) { listed = stories }
   func setServerTime(_ date: Date) { serverTime = date }
+  func setCircles(_ value: [CircleSummary]) { circles = value }
   func setStored(_ value: [CircleStoryStoredRecord]) { stored = value }
+  func setStored(_ value: [CircleStoryStoredRecord], for space: SpaceRef) { storedBySpace[space.uriString()] = value }
+  func setRecordsDelay(_ delay: Duration?) { recordsDelay = delay }
   func setRecord(_ story: String) { records[story] = StoryFixtures.sealedJSON }
   func setPublishLandsAnyway() { publishLandsAnyway = true }
   func count(_ call: Call) -> Int { calls.filter { $0 == call.rawValue }.count }
@@ -124,6 +151,7 @@ actor StoryTransport: CircleTransport {
 
   func listStories(space: SpaceRef?, cursor: String?) async throws -> CircleStoryPage {
     try note(.list)
+    try await waitIfHeld(.list)
     let page = CircleStoryPage(stories: emptyListings > 0 ? [] : listed, cursor: nil, serverTime: serverTime)
     emptyListings = max(0, emptyListings - 1)
     if holdsNextList {
@@ -142,11 +170,12 @@ actor StoryTransport: CircleTransport {
   }
   func endStory(space: SpaceRef, story: ATProtocolURI) async throws {
     try note(.end)
-    await waitIfHeld(.end)
+    try await waitIfHeld(.end)
   }
   func uploadStoryPicture(_ ciphertext: Data) async throws -> Blob {
     uploads.append(ciphertext)
     try note(.upload)
+    try await waitIfHeld(.upload)
     return Blob(
       ref: ATProtoLink(cid: try CID.parse(StoryFixtures.cid)), mimeType: "application/octet-stream",
       size: ciphertext.count)
@@ -160,19 +189,36 @@ actor StoryTransport: CircleTransport {
   }
   func storyRecordExists(space: SpaceRef, story: ATProtocolURI) async throws -> Bool {
     try note(.exists)
-    await waitIfHeld(.exists)
+    try await waitIfHeld(.exists)
     return records[story.uriString()] != nil
   }
   func storyRecords(space: SpaceRef, cursor: String?) async throws
     -> (records: [CircleStoryStoredRecord], cursor: String?)
   {
+    inFlightRecords += 1
+    maxInFlightRecords = max(maxInFlightRecords, inFlightRecords)
+    defer { inFlightRecords -= 1 }
     try note(.records)
-    return (stored, nil)
+    try await waitIfHeld(.records)
+    if let recordsDelay { try await Task.sleep(for: recordsDelay) }
+    return (storedBySpace[space.uriString()] ?? stored, nil)
   }
   func deleteStoryRecord(space: SpaceRef, story: ATProtocolURI) async throws {
     try note(.delete)
+    try await waitIfHeld(.delete)
     records[story.uriString()] = nil
     stored.removeAll { $0.story == story }
+    storedBySpace[space.uriString()]?.removeAll { $0.story == story }
+  }
+  func deleteStoryRecords(space: SpaceRef, stories: [ATProtocolURI]) async throws {
+    guard !stories.isEmpty else { return }
+    deleteBatches.append(stories)
+    try note(.delete)
+    try await waitIfHeld(.delete)
+    let ids = Set(stories.map { $0.uriString() })
+    for id in ids { records[id] = nil }
+    stored.removeAll { ids.contains($0.story.uriString()) }
+    storedBySpace[space.uriString()]?.removeAll { ids.contains($0.story.uriString()) }
   }
   func storyMedia(space: SpaceRef, authorDID: DID, cid: CID) async throws -> Data {
     try note(.media)
@@ -182,7 +228,11 @@ actor StoryTransport: CircleTransport {
   // The rest of the transport.
   let publicEndpointCallCount = 0
   private struct Unused: Error {}
-  func listCircles(cursor: String?) async throws -> CircleListPage { CircleListPage(circles: circles, cursor: nil) }
+  func listCircles(cursor: String?) async throws -> CircleListPage {
+    try note(.listCircles)
+    try await waitIfHeld(.listCircles)
+    return CircleListPage(circles: circles, cursor: nil)
+  }
   func capabilities() async throws -> CircleCapability { throw Unused() }
   func getFeed(space: SpaceRef?, cursor: String?) async throws -> CircleFeedPage { throw Unused() }
   func getPostThread(uri: ATProtocolURI, space: SpaceRef) async throws -> CircleThreadPage { throw Unused() }
@@ -260,7 +310,14 @@ struct StoryHarness: Sendable {
   let store: CircleStoryLocalStore
   let service: CircleStoryService
 
-  init(supportsStories: Bool = true, account: String = StoryFixtures.alice, encrypted: Bool = true) {
+  init(
+    supportsStories: Bool = true,
+    account: String = StoryFixtures.alice,
+    encrypted: Bool = true,
+    awaitHousekeeping: Bool = true,
+    endedRecordCleanupCooldown: TimeInterval = 300,
+    audience: (@Sendable (CircleSummary) async throws -> CircleStoryAudience)? = nil
+  ) {
     let suite = "CircleStoryTests.\(UUID().uuidString)"
     let store = CircleStoryLocalStore(accountDID: account, defaults: UserDefaults(suiteName: suite)!)
     self.store = store
@@ -268,13 +325,13 @@ struct StoryHarness: Sendable {
     let crypto = self.crypto
     let time = self.time
     let keys = Mutex(0)
+    let resolveAudience: @Sendable (CircleSummary) async throws -> CircleStoryAudience =
+      audience ?? { _ in CircleStoryAudience(memberDIDs: [StoryFixtures.bob], highestKeyVersion: 4) }
     var dependencies = CircleStoryService.Dependencies(
       transport: transport,
       context: {
         guard encrypted else { return nil }
-        return CircleStoryContext(crypto: crypto) { _ in
-          CircleStoryAudience(memberDIDs: [StoryFixtures.bob], highestKeyVersion: 4)
-        }
+        return CircleStoryContext(crypto: crypto, audience: resolveAudience)
       },
       capability: {
         CircleCapability(
@@ -290,6 +347,8 @@ struct StoryHarness: Sendable {
       }
     }
     dependencies.sleep = { _ in try await Task.sleep(for: .milliseconds(1)) }
+    dependencies.endedRecordCleanupCooldown = endedRecordCleanupCooldown
+    dependencies.awaitHousekeeping = awaitHousekeeping
     service = CircleStoryService(
       accountDID: account, dependencies: dependencies, store: store, notifications: notifications)
   }

@@ -38,6 +38,7 @@ struct CircleStoryViewerView: View {
 
 /// The picture or its failure, under the chrome, with the gestures.
 private struct CircleStoryStage: View {
+  @Environment(AppState.self) private var appState
   let model: CircleStoryViewerModel
 
   @Environment(\.dismiss) private var dismiss
@@ -49,7 +50,6 @@ private struct CircleStoryStage: View {
   @GestureState private var isTouching = false
   @State private var drag: CGFloat = 0
   @State private var isHeaderAsking = false
-  @State private var isReplyHoldingPlayback = false
   @State private var wasReplyFocusedOnTouchStart = false
   @State private var presentedAltText: AltTextSheetItem?
   @FocusState private var isFocused: Bool
@@ -61,7 +61,8 @@ private struct CircleStoryStage: View {
   }
 
   private var isAsking: Bool {
-    isHeaderAsking || presentedAltText != nil || isReplyFocused || isReplyHoldingPlayback
+    isHeaderAsking || presentedAltText != nil || isReplyFocused
+      || appState.circleStoryReplies.holdsPlayback(model.current?.id)
   }
 
   private var isShowingPicture: Bool {
@@ -110,8 +111,7 @@ private struct CircleStoryStage: View {
           CircleStoryReplyBar(
             story: story,
             serverNow: model.serverNow,
-            isFocused: $isReplyFocused,
-            isHoldingPlayback: $isReplyHoldingPlayback
+            isFocused: $isReplyFocused
           )
           .id(story.id)
         }
@@ -153,7 +153,7 @@ private struct CircleStoryStage: View {
       model.advancesAutomatically = !usesButtons
     }
     .onChange(of: usesButtons) { model.advancesAutomatically = !usesButtons }
-    .onChange(of: isAsking) { model.setAsking(isAsking) }
+    .onChange(of: isAsking, initial: true) { model.setAsking(isAsking) }
     .onChange(of: isReplyFocused) {
       if !isReplyFocused { isFocused = true }
     }
@@ -163,7 +163,6 @@ private struct CircleStoryStage: View {
     .onChange(of: model.current?.id) {
       presentedAltText = nil
       isReplyFocused = false
-      isReplyHoldingPlayback = false
     }
     .onChange(of: isShowingPicture) {
       if !isShowingPicture { presentedAltText = nil }
@@ -285,10 +284,16 @@ private struct CircleStoryContent: View {
             .buttonStyle(.catbird(.muted, size: .sm))
             .padding(Space.md)
             .accessibilityLabel(
-              Text("Alt text available", comment: "VoiceOver label for ALT badge button on a story.")
+              Text(
+                "Alt text available",
+                comment: "VoiceOver label for ALT badge button on a story."
+              )
             )
             .accessibilityHint(
-              Text("Double tap to view description", comment: "VoiceOver hint for ALT badge button on a story.")
+              Text(
+                "Double tap to view description",
+                comment: "VoiceOver hint for ALT badge button on a story."
+              )
             )
             .accessibilityIdentifier("circles.story.alt")
           }
@@ -313,50 +318,6 @@ private struct CircleStoryContent: View {
     return Text(
       "Story from \(model.current?.circle.name ?? "")",
       comment: "Spoken for a story picture without a description — %@ is the Circle name.")
-  }
-}
-
-private struct CircleStoryAltTextSheet: View {
-  let altText: String
-
-  @Environment(\.dismiss) private var dismiss
-  @Environment(\.catbirdTheme) private var theme
-  @Environment(\.scenePhase) private var scenePhase
-
-  private var isCovered: Bool {
-    let manager = AppStateManager.shared
-    return scenePhase != .active || manager.appLock.shouldWithholdContent(for: manager.lifecycle)
-  }
-
-  var body: some View {
-    ZStack {
-      NavigationStack {
-        ScrollView {
-          Text(verbatim: altText)
-            .appFont(AppTextRole.body)
-            .foregroundStyle(theme.text(.primary))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .textSelection(.enabled)
-            .padding(Space.screenMargin)
-        }
-        .navigationTitle(Text("Image Description", comment: "Title of the alt-text reader sheet in the story viewer."))
-        .toolbar {
-          ToolbarItem(placement: .confirmationAction) {
-            Button {
-              dismiss()
-            } label: {
-              Text("Done", comment: "Closes the story image description sheet.")
-            }
-          }
-        }
-      }
-      if isCovered {
-        CircleStoryPrivacyCover()
-      }
-    }
-    .environment(\.catbirdTheme, theme)
-    .environment(\.colorScheme, .dark)
-    .catbirdSheetChrome(detents: [.medium, .large])
   }
 }
 

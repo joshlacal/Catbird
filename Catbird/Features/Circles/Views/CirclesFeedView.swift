@@ -57,8 +57,9 @@ struct CirclesFeedView: View {
       onActiveReady: { _ in
         let row = CircleStoryRowModel(service: appState.circleStoryService)
         storyRow = row
-        await loadCircles()
-        await row.load()
+        async let listLoad: Void = loadCircles()
+        async let storyLoad: Void = row.load()
+        _ = await (listLoad, storyLoad)
       },
       content: { model, actions in
         activeCirclesContent(model: model, actions: actions)

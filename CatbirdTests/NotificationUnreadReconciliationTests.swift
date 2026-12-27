@@ -620,6 +620,12 @@ extension NotificationUnreadReconciliationTests {
     #expect(viewModel.groupedNotifications.isEmpty)
     #expect(viewModel.foldedSpamNotifications.isEmpty)
 
+    // Under App Lock the list is covered, so nothing counts as seen.
+    viewModel.isCoveredByAppLock = { true }
+    try await viewModel.markNotificationsAsSeen(force: true)
+    #expect(await seenCalls.count == 0)
+
+    viewModel.isCoveredByAppLock = { false }
     try await viewModel.markNotificationsAsSeen(force: false)
     #expect(await seenCalls.count == 1)
   }
