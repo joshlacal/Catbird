@@ -21,6 +21,10 @@ inputs:
     description: 'Whether to cache $RUNNER_TEMP/DerivedData for incremental compilation ("true" or "false")'
     required: false
     default: "false"
+  derived_data_cache_mode:
+    description: 'How DerivedData caching is handled when cache_derived_data is "true": "auto" (restore + post-job save on success) or "restore-only" (restore only; caller saves explicitly)'
+    required: false
+    default: auto
   platform:
     description: 'Build platform scope for DerivedData cache ("ios-simulator", "macos", or "ios-device")'
     required: false
@@ -48,7 +52,10 @@ outputs:
     value: ${{ steps.source-packages-cache.outputs.cache-hit }}
   derived_data_cache_hit:
     description: 'Whether the DerivedData cache was an exact hit ("true" or "false")'
-    value: ${{ steps.derived-data-cache.outputs.cache-hit }}
+    value: ${{ steps.derived-data-cache.outputs.cache-hit || steps.derived-data-cache-restore.outputs.cache-hit }}
+  derived_data_cache_key:
+    description: 'Primary DerivedData cache key (populated when derived_data_cache_mode is "restore-only")'
+    value: ${{ steps.derived-data-cache-restore.outputs.cache-primary-key }}
 
 runs:
   using: composite
@@ -60,6 +67,7 @@ runs:
         PLATFORM: ${{ inputs.platform }}
         CONFIGURATION: ${{ inputs.configuration }}
         CACHE_DERIVED_DATA: ${{ inputs.cache_derived_data }}
+        DERIVED_DATA_CACHE_MODE: ${{ inputs.derived_data_cache_mode }}
         PINNED_DEVELOPER_DIR: ${{ inputs.developer_dir }}
       run: |
         set -euo pipefail
@@ -88,6 +96,13 @@ runs:
           true|false) ;;
           *)
             echo "Invalid cache_derived_data '$CACHE_DERIVED_DATA' (expected 'true' or 'false')" >&2
+            exit 1
+            ;;
+        esac
+        case "$DERIVED_DATA_CACHE_MODE" in
+          auto|restore-only) ;;
+          *)
+            echo "Invalid derived_data_cache_mode '$DERIVED_DATA_CACHE_MODE' (expected 'auto' or 'restore-only')" >&2
             exit 1
             ;;
         esac
@@ -164,7 +179,7 @@ runs:
 
     - name: Cache SwiftPM SourcePackages
       id: source-packages-cache
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/SourcePackages
         # The in-repo packages belong in the key: Package.resolved doesn't list them,
@@ -174,9 +189,21 @@ runs:
           spm-v1-${{ inputs.dependency_mode }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-
 
     - name: Cache DerivedData
-      if: inputs.cache_derived_data == 'true'
+      if: inputs.cache_derived_data == 'true' && inputs.derived_data_cache_mode == 'auto'
       id: derived-data-cache
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/DerivedData
+        # The pinned dependencies belong in both keys: after the chat library changes, saved
+        # products still hold a module built from its old header, and the build fails.
+        key: derived-data-v2-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ inputs.configuration }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('.github/ci/ios-dependencies.json') || hashFiles(format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory)) }}-${{ github.sha }}
+        restore-keys: |
+          derived-data-v2-${{ inputs.dependency_mode }}-${{ inputs.platform }}-${{ inputs.configuration }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode_build }}-${{ inputs.working_directory == '.' && hashFiles('.github/ci/ios-dependencies.json') || hashFiles(format('{0}/.github/ci/ios-dependencies.json', inputs.working_directory)) }}-
+
+    - name: Restore DerivedData
+      if: inputs.cache_derived_data == 'true' && inputs.derived_data_cache_mode == 'restore-only'
+      id: derived-data-cache-restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/DerivedData
         # The pinned dependencies belong in both keys: after the chat library changes, saved
