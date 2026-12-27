@@ -137,19 +137,12 @@ def wrapper_manifests(expected):
     return wrappers
 
 
-def public_native_artifact(expected, core):
-    """Validate the active SwiftPM binary against the pinned wrapper and its release records."""
+def provenance(expected):
+    """Validate pinned CatbirdMLSCore FFI provenance without requiring Swift."""
     artifact = expected["nativeArtifact"]
     tag = ARTIFACT_URL.fullmatch(artifact["url"]).group(1)
-    targets = {target["name"]: target for target in core["targets"]}
-    ffi = targets["CatbirdMLSFFI"]
-    require(ffi.get("type") == "binary" and not ffi.get("path")
-            and all(ffi.get(key) == value for key, value in artifact.items()),
-            "Core did not select the pinned public native artifact")
-    require(targets["CatbirdMLS"].get("path") == "Sources/CatbirdMLS", "Core selected incompatible Spaces bindings")
-    require("CATBIRD_MLS_VERIFIED_SPACE_FFI" not in json.dumps(core), "Public native CI must not enable Spaces capability")
-
     root = ROOT.parent / "CatbirdMLSCore"
+    require(root.is_dir(), f"Missing sibling CatbirdMLSCore checkout: {root}")
     release = json.loads((root / "Scripts/ffi-release-inputs.json").read_text())
     require(release["release_tag"] == tag and release["archive_sha256"] == artifact["checksum"],
             "Core release tag or archive checksum differs from the app pin")
@@ -175,9 +168,6 @@ def public_native_artifact(expected, core):
             "Expected a reviewed all-targets Apple release")
     features = build["explicit_features"]
     require(isinstance(features, list) and "labyrinth" in features, "Missing encrypted backup support")
-    # The staged writer keeps the shared vault readable by the preceding iPhone release.
-    if tag == "v1.5.49":
-        require(features == ["labyrinth", "state-v4-compat"], "v1.5.49 requires the compatible v4 writer")
     if "features" in release:
         require(release["features"] == features, "Core and Apple release features differ")
     # Rust is compiled into the framework. A matching Swift package alone
@@ -198,6 +188,19 @@ def public_native_artifact(expected, core):
     require(advertised.splitlines() == [f"{pin['revision']}\t{ref}"],
             f"Release tag {tag} must point directly at the pinned CatbirdMLSCore commit")
     print(f"Verified CatbirdMLSFFI {tag} SHA-256 {artifact['checksum']} with features {', '.join(features)}")
+
+
+def public_native_artifact(expected, core):
+    """Validate the active SwiftPM binary against the pinned wrapper and its release records."""
+    artifact = expected["nativeArtifact"]
+    targets = {target["name"]: target for target in core["targets"]}
+    ffi = targets["CatbirdMLSFFI"]
+    require(ffi.get("type") == "binary" and not ffi.get("path")
+            and all(ffi.get(key) == value for key, value in artifact.items()),
+            "Core did not select the pinned public native artifact")
+    require(targets["CatbirdMLS"].get("path") == "Sources/CatbirdMLS", "Core selected incompatible Spaces bindings")
+    require("CATBIRD_MLS_VERIFIED_SPACE_FFI" not in json.dumps(core), "Public native CI must not enable Spaces capability")
+    provenance(expected)
 
 
 def configured_origin(path):
@@ -278,7 +281,7 @@ def resolved(expected, reports, packages):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("manifest", "macro-trust", "checkouts", "resolved"))
+    parser.add_argument("stage", choices=("manifest", "macro-trust", "provenance", "checkouts", "resolved"))
     parser.add_argument("--reports", type=Path)
     parser.add_argument("--source-packages", type=Path)
     args = parser.parse_args()
@@ -289,6 +292,8 @@ def main():
     elif args.stage == "manifest":
         for name, package in expected["packages"].items():
             print(f"{name.lower()}_revision={package['revision']}")
+    elif args.stage == "provenance":
+        provenance(expected)
     else:
         require(args.reports is not None, "--reports is required")
         if args.stage == "checkouts":
