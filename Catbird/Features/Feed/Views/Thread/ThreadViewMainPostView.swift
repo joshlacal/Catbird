@@ -910,7 +910,7 @@ private struct ThreadMainPostOptionsMenu: View {
         Divider()
       }
 
-      PostTranslationMenuButton(post: post.value, postState: postState, appState: appState)
+        PostTranslationMenuButton(post: post.value, postState: postState, appState: appState)
 
       if !postState.isOwnPost {
         Menu {
