@@ -383,7 +383,7 @@ struct CircleManagementViewModelTests {
     #expect(bobUnified.items.count == 2)
 
     // Memory cache for Alice's unified feed is purged of Family Space
-    let cachedPage = await CircleFeedCache.shared.page(accountDID: aliceDID, space: nil)
+    let cachedPage = try await CircleFeedCache.shared.settledPage(accountDID: aliceDID, space: nil)
     #expect(cachedPage?.items.count == 1)
     #expect(cachedPage?.items.first?.circle.uri == workCircle.uri)
   }
