@@ -127,6 +127,9 @@ struct FoldedSpamTapRoutingTests {
     let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
     let appState = AppState(userDID: Self.viewerDID, client: client)
     AppStateManager.shared.setLifecycleForTesting(.authenticated(appState))
+    // The test host's own window follows the lifecycle change and becomes active for this account.
+    // Let it settle first, so the scene registered below is the most recently active one.
+    try? await Task.sleep(for: .seconds(1))
 
     let scene = SceneNavigationContext(appState: appState, sceneID: UUID())
     defer { SceneRouteCoordinator.shared.disconnect(sceneID: scene.sceneID) }

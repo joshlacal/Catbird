@@ -21,12 +21,23 @@
     }
 
     @Test("Prompt is pinned directly to the view keyboardLayoutGuide top with bottom safe area")
-    func promptPinsToSafeAreaLayoutGuideBottom() {
-      let view = UIView()
+    func promptPinsToSafeAreaLayoutGuideBottom() async throws {
+      let (window, parent) = try self.makeWindowedParent()
+      defer { window.isHidden = true }
+      parent.additionalSafeAreaInsets.bottom = 83
+      let view = try #require(parent.view)
       let container = UIView()
+      container.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(container)
       let constraint = ThreadViewController.makeComposePromptBottomConstraint(container: container, in: view)
-      #expect(view.keyboardLayoutGuide.usesBottomSafeArea)
+      NSLayoutConstraint.activate([
+        constraint,
+        container.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+        container.widthAnchor.constraint(equalToConstant: ControlHeight.minHitTarget),
+        container.heightAnchor.constraint(equalToConstant: ControlHeight.minHitTarget)
+      ])
+      await self.settleLayout(in: parent, iterations: 6)
+      expectPromptRestsOnSafeArea(container, in: view)
       #expect(constraint.firstItem === container)
       #expect(constraint.firstAttribute == .bottom)
       #expect(constraint.secondItem === view.keyboardLayoutGuide)
@@ -229,7 +240,9 @@
             && constraint.firstItem === threadVC.view.keyboardLayoutGuide
             && constraint.firstAttribute == .top)
       }
-      #expect(threadVC.view.keyboardLayoutGuide.usesBottomSafeArea)
+      threadVC.additionalSafeAreaInsets.bottom = 83
+      threadVC.view.layoutIfNeeded()
+      expectPromptRestsOnSafeArea(threadVC.threadComposePromptContainer, in: threadVC.view)
       #expect(hasKeyboardGuideBottomConstraint)
 
       if #available(iOS 26.0, *) {
@@ -324,6 +337,13 @@
       ])
       host.didMove(toParent: parent)
       return host
+    }
+
+    /// The prompt's bottom edge sits on the safe area, clear of the home indicator.
+    private func expectPromptRestsOnSafeArea(_ prompt: UIView, in view: UIView) {
+      let safeBottom = view.safeAreaLayoutGuide.layoutFrame.maxY
+      #expect(safeBottom < view.bounds.maxY)
+      #expect(abs(prompt.frame.maxY - safeBottom) < 0.5, "prompt \(prompt.frame.maxY) vs safe area \(safeBottom)")
     }
 
     private func settleLayout(in parent: UIViewController, iterations: Int) async {
