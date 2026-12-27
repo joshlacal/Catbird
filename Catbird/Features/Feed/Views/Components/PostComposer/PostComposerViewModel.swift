@@ -113,8 +113,9 @@ final class PostComposerViewModel {
   /// This tracks which URL should be featured as the embed card
   var selectedEmbedURL: String? {
     didSet {
-      // Selecting a card starts its thumbnail upload, so submit only awaits it (P176).
-      if selectedEmbedURL != oldValue { preUploadThumbnails() }
+      // A draft restores its audience and sticker after selecting the card. Opening it
+      // must not start an upload under the previous audience.
+      if !isDraftMode, selectedEmbedURL != oldValue { preUploadThumbnails() }
     }
   }
   

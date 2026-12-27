@@ -78,6 +78,66 @@ struct PostComposerDraftRestorationTests {
     model.clearAll()
   }
 
+  @Test("A shared Bluesky URL identifies the post independently of query parameters or fragments")
+  func sharedPostAddress() throws {
+    let link = "https://bsky.app/profile/did%3Aplc%3Abird/post/3abc?ref=share#photo"
+    let address = try #require(PostComposerViewModel.blueskyPostAddress(link))
+    #expect(address.handle == "did:plc:bird")
+    #expect(address.rkey == "3abc")
+    for other in [
+      "https://bsky.app/profile/bird.test/post/",
+      "https://bsky.app/profile/bird.test/post/3a%2Fb",
+      "https://bsky.app.example/profile/bird.test/post/3abc",
+      "https://bsky.app/profile/bird.test/feed/3abc"
+    ] {
+      #expect(PostComposerViewModel.blueskyPostAddress(other) == nil)
+    }
+  }
+
+  @Test("A second address cannot replace a saved quote while its preview is loading", arguments: [true, false])
+  func pendingQuoteOwnsEntry(hasCID: Bool) async throws {
+    let model = await makeViewModel()
+    defer { model.clearAll() }
+    var draft = makeDraft(quoted: true, threaded: true)
+    if !hasCID { draft.quotedPostCID = nil }
+    // Freeze the interval before the saved reference has a display post.
+    model.restoreDraftState(draft, hydrateRemoteReferences: false)
+    let rootID = model.currentThreadEntry.id
+    let secondID = try #require(model.threadEntries.last?.id)
+    let address = "https://bsky.app/profile/another.example/post/3abc"
+    model.postText = "Also \(address)"
+    model.detectedURLs = PostParser.parsePostContent(model.postText, detectLanguage: false).urls
+    try #require(model.detectedURLs.contains(address))
+    #expect(model.quotedPost == nil)
+    #expect(!model.canAutoQuote(address, entryID: rootID))
+    let saved = model.saveDraftState()
+    #expect(saved.threadEntries.first?.quotedPostURI == quoteURI)
+    #expect(saved.threadEntries.first?.quotedPostCID == draft.quotedPostCID)
+
+    // The remove button clears the reference on this entry only.
+    model.quotedPost = nil
+    #expect(model.canAutoQuote(address, entryID: rootID))
+    #expect(!model.canAutoQuote(address, entryID: secondID))
+  }
+
+  @Test("Cutting a post URL before the next scan invalidates its pending quote lookup")
+  func cutBeforeAutoQuoteCompletes() async throws {
+    let model = await makeViewModel()
+    defer { model.clearAll() }
+    let entryID = model.currentThreadEntry.id
+    let address = "https://bsky.app/profile/another.example/post/3abc"
+    model.postText = address
+    model.detectedURLs = PostParser.parsePostContent(model.postText, detectLanguage: false).urls
+    try #require(model.canAutoQuote(address, entryID: entryID))
+
+    // No suspension here. The lookup returns before the debounced URL scan.
+    model.postText = address + "def"
+    #expect(model.detectedURLs.contains(address))
+    #expect(!model.canAutoQuote(address, entryID: entryID))
+    model.postText = ""
+    #expect(!model.canAutoQuote(address, entryID: entryID))
+  }
+
   @Test("Removing an unhydrated quote clears its saved reference")
   func removePendingQuote() async throws {
     let model = await makeViewModel()

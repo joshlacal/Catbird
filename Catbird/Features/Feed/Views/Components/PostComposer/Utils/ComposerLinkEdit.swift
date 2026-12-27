@@ -21,7 +21,7 @@ enum ComposerLinkEdit {
 
   /// Use the preview parser's byte offsets. Masking a selected alias makes it a word boundary
   /// without changing the UTF-8 length, even for aliases whose UTF-16 length is different.
-  private static func addressRange(
+  static func addressRange(
     _ address: String, in text: String, bluemoji: BluemojiComposition, links: [AppBskyRichtextFacet]
   ) -> Range<String.Index>? {
     let automatic = bluemoji.textForAutomaticFacets(text, excluding: links)

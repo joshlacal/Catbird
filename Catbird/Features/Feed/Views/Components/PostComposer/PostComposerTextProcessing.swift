@@ -401,96 +401,92 @@ extension PostComposerViewModel {
   }
 
   private func scheduleURLPreview(for firstEligibleURL: String?, entryID: UUID) {
-        // Only load card for the first eligible detected URL (which will be the embed)
-        // This prevents multiple cards from being loaded and displayed
-        if let firstURL = firstEligibleURL, urlCards[firstURL] == nil {
-            // Check if this is a bsky.app post URL — convert to quote post instead of link card
-            if quotedPost == nil, let postInfo = parseBskyAppPostURL(firstURL) {
-                Task {
-          guard currentThreadEntry.id == entryID, bluemoji.sticker == nil else { return }
-                    await convertBskyPostURLToQuote(urlString: firstURL, handle: postInfo.handle, rkey: postInfo.rkey)
-                }
-            } else {
-                // Load the card 500 ms after the URL stops changing.
-                urlCardDebounceTask = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(500))
-          guard let self, !Task.isCancelled, self.currentThreadEntry.id == entryID,
-            self.bluemoji.sticker == nil
-          else { return }
-          self.startURLCardLoad(for: firstURL)
-                }
-            }
-        }
-    }
-    
-    // MARK: - Bluesky Post URL → Quote Post
-    
-    /// Parse a bsky.app post URL into handle and rkey components
-    private func parseBskyAppPostURL(_ urlString: String) -> (handle: String, rkey: String)? {
-        // Match: https://bsky.app/profile/{handle}/post/{rkey}
-        let components = urlString.components(separatedBy: "/")
-        guard components.count >= 7,
-              urlString.hasPrefix("https://bsky.app/"),
-              components[3] == "profile",
-              components[5] == "post" else {
-            return nil
-        }
-        return (handle: components[4], rkey: components[6])
-    }
-    
-    /// Fetch a bsky.app post URL and set it as a quote post
-    @MainActor
-    private func convertBskyPostURLToQuote(urlString: String, handle: String, rkey: String) async {
-    guard let client = appState.atProtoClient, bluemoji.sticker == nil else { return }
-    let entryID = currentThreadEntry.id
-    func canUpdate() -> Bool {
-      !Task.isCancelled && !isEditingPollPost && currentThreadEntry.id == entryID
-        && bluemoji.sticker == nil && detectedURLs.contains(urlString)
+    guard let firstURL = firstEligibleURL, urlCards[firstURL] == nil else { return }
+    if let postInfo = Self.blueskyPostAddress(firstURL), canAutoQuote(firstURL, entryID: entryID) {
+      Task {
+        await convertBskyPostURLToQuote(
+          urlString: firstURL, handle: postInfo.handle, rkey: postInfo.rkey, entryID: entryID
+        )
+      }
+      return
     }
 
-    do {
-            // Resolve handle to DID if needed
-            let did: String
-            if handle.hasPrefix("did:") {
-                did = handle
-            } else {
-                did = try await client.resolveHandleToDID(handle: handle)
-            }
-            
-            let atURI = try ATProtocolURI(uriString: "at://\(did)/app.bsky.feed.post/\(rkey)")
-            let params = AppBskyFeedGetPosts.Parameters(uris: [atURI])
-            let (responseCode, response) = try await client.app.bsky.feed.getPosts(input: params)
-            
-      guard canUpdate() else { return }
-            guard responseCode >= 200 && responseCode < 300,
-                  let posts = response?.posts,
-                  let post = posts.first else {
-                logger.warning("RT: Failed to fetch post for quote from URL: \(Self.redactedURLForLogging(urlString))")
-                // Fall back to URL card
-                await loadURLCard(for: urlString)
-                return
-            }
-            
-            // Set as quote post instead of URL card
-            quotedPost = post
-            if isThreadMode && threadEntries.indices.contains(currentThreadIndex) {
-                threadEntries[currentThreadIndex].quotedPost = post
-            }
-            
-            // Remove the URL from the embed selection so it doesn't also show as a link card
-            if selectedEmbedURL == urlString {
-                selectedEmbedURL = nil
-            }
-            urlsKeptForEmbed.remove(urlString)
-            
-            logger.info("RT: Converted bsky.app post URL to quote post: @\(post.author.handle)")
-        } catch {
-            logger.error("RT: Failed to resolve bsky.app post URL to quote: \(error)")
-      // Fall back to URL card only for the post that initiated the lookup.
-      guard canUpdate() else { return }
-            await loadURLCard(for: urlString)
-        }
+    // A hidden card still belongs to the post. A second link in the text need not
+    // trigger another preview request unless the user removes the current one.
+    guard selectedEmbedURL == nil || selectedEmbedURL == firstURL else { return }
+    urlCardDebounceTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(500))
+      guard let self, !Task.isCancelled, self.currentThreadEntry.id == entryID,
+        self.bluemoji.sticker == nil, self.selectedEmbedURL == nil || self.selectedEmbedURL == firstURL
+      else { return }
+      self.startURLCardLoad(for: firstURL)
     }
+  }
+
+  // MARK: - Bluesky Post URL → Quote Post
+
+  /// Sharing parameters and fragments belong to the link in the text, never to the record key.
+  nonisolated static func blueskyPostAddress(_ address: String) -> (handle: String, rkey: String)? {
+    guard let components = URLComponents(string: address),
+      components.scheme?.lowercased() == "https", components.host?.lowercased() == "bsky.app",
+      components.user == nil, components.password == nil, components.port == nil
+    else { return nil }
+    let path = components.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
+    guard path.count >= 5, path[1] == "profile", path[3] == "post",
+      let handle = path[2].removingPercentEncoding, let rkey = path[4].removingPercentEncoding,
+      !handle.isEmpty, !rkey.isEmpty, !handle.contains("/"), !rkey.contains("/")
+    else { return nil }
+    return (handle, rkey)
+  }
+    
+  /// A saved reference owns the quote even while its preview is loading or unavailable.
+  func canAutoQuote(_ urlString: String, entryID: UUID) -> Bool {
+    !isEditingPollPost && bluemoji.sticker == nil && quotedPost == nil
+      && currentThreadEntry.id == entryID && currentThreadEntry.draftQuotedPostURI == nil
+      && detectedURLs.contains(urlString)
+      && ComposerLinkEdit.addressRange(
+        urlString, in: postText, bluemoji: bluemoji, links: manualLinkFacets
+      ) != nil
+  }
+
+  /// Fetch a bsky.app post URL and set it as a quote post.
+  private func convertBskyPostURLToQuote(
+    urlString: String, handle: String, rkey: String, entryID: UUID
+  ) async {
+    func canUpdate() -> Bool {
+      !Task.isCancelled && canAutoQuote(urlString, entryID: entryID)
+    }
+    guard let client = appState.atProtoClient, canUpdate() else { return }
+
+    do {
+      let did: String
+      if handle.hasPrefix("did:") {
+        did = handle
+      } else {
+        did = try await client.resolveHandleToDID(handle: handle)
+      }
+      guard canUpdate() else { return }
+      let atURI = try ATProtocolURI(uriString: "at://\(did)/app.bsky.feed.post/\(rkey)")
+      let params = AppBskyFeedGetPosts.Parameters(uris: [atURI])
+      let (responseCode, response) = try await client.app.bsky.feed.getPosts(input: params)
+      guard canUpdate() else { return }
+      guard (200..<300).contains(responseCode),
+        let post = response?.posts.first(where: { $0.uri.uriString() == atURI.uriString() })
+      else {
+        await loadURLCard(for: urlString)
+        return
+      }
+
+      quotedPost = post
+      urlEmbedSelectionTask?.cancel()
+      if selectedEmbedURL == urlString { selectedEmbedURL = nil }
+      urlsKeptForEmbed.remove(urlString)
+    } catch {
+      // Only fall back to a preview on the entry that requested this link.
+      guard canUpdate() else { return }
+      await loadURLCard(for: urlString)
+    }
+  }
     
     /// Starts one card request per URL; later debounces for the same URL reuse it. The load
     /// is not tied to the debounce, so further typing doesn't cancel a request in flight.
