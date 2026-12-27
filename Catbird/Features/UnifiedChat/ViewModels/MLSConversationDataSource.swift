@@ -979,7 +979,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         minimumCount: requestedRowCount,
         through: oldestLoadedSeq
       ) { cursor, limit in
-        try await listMessages(self.conversationId, cursor, limit)
+        try await listMessages(self.conversationId, cursor, Int(limit))
       }
       if Task.isCancelled {
         if !hasReceivedInitialMessages && messages.isEmpty {
