@@ -19,7 +19,6 @@ final class FeedPostLanguageLineView: UIView {
 
   var onTranslate: (() -> Void)?
 
-  var labelForTesting: UILabel { label }
   var iconViewForTesting: UIImageView { iconView }
 
   override init(frame: CGRect) {

@@ -335,8 +335,10 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     self.metadata = metadata
     let resolvedSubheadline = subheadline ?? body.withSize(max(11, body.pointSize * (Typography.Size.subheadline / Typography.Size.body)))
     let resolvedCaption = caption ?? body.withSize(max(10, body.pointSize * (Typography.Size.caption / Typography.Size.body)))
-    let resolvedLanguageLabel = languageLabel ?? body.withSize(max(10, body.pointSize * (Typography.Size.micro / Typography.Size.body)))
-    let resolvedTranslateLabel = translateLabel ?? body.withSize(max(10, body.pointSize * (Typography.Size.footnote / Typography.Size.body)))
+    let resolvedLanguageLabel =
+      languageLabel ?? body.withSize(max(10, body.pointSize * (Typography.Size.micro / Typography.Size.body)))
+    let resolvedTranslateLabel =
+      translateLabel ?? body.withSize(max(10, body.pointSize * (Typography.Size.footnote / Typography.Size.body)))
     let resolvedAltRegular = altBadgeRegular ?? name.withSize(max(10, body.pointSize * (Typography.Size.micro / Typography.Size.body)))
     let resolvedAltLarge = altBadgeLarge ?? resolvedSubheadline
 
@@ -372,8 +374,8 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     self.caption = resolvedCaption
     self.languageLabel = resolvedLanguageLabel
     self.translateLabel = resolvedTranslateLabel
-    self.translateIconSize = NativeRowSymbolCache.image(
-      systemName: "globe", font: resolvedTranslateLabel, scale: .small)?.size ?? .zero
+    let globe = NativeRowSymbolCache.image(systemName: "globe", font: resolvedTranslateLabel, scale: .small)
+    self.translateIconSize = globe?.size ?? .zero
     self.altBadgeRegular = resolvedAltRegular
     self.altBadgeLarge = resolvedAltLarge
     self.bodyLineSpacing = bodyLineSpacing

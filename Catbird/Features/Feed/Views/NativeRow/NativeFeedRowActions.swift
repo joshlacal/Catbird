@@ -240,6 +240,17 @@ struct NativeFeedRowLanguageLineContent: @unchecked Sendable {
   /// Whether the line is the "Translate from" button rather than the plain language name.
   let offersTranslation: Bool
 
+  init(text: String, offersTranslation: Bool, typography: FeedRowTypography, color: UIColor) {
+    let font = offersTranslation ? typography.translateLabel : typography.languageLabel
+    let style =
+      offersTranslation ? typography.translateLabelParagraphStyle : typography.languageLabelParagraphStyle
+    let attributed = NSMutableAttributedString(
+      string: text, attributes: [.font: font, .kern: typography.kerning, .foregroundColor: color])
+    attributed.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: attributed.length))
+    self.attributedText = attributed
+    self.offersTranslation = offersTranslation
+  }
+
   var layoutInput: FeedRowLayoutInput.LanguageLineInput {
     FeedRowLayoutInput.LanguageLineInput(text: attributedText, showsTranslateIcon: offersTranslation)
   }

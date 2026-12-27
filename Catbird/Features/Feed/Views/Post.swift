@@ -232,7 +232,8 @@ struct Post: View, Equatable {
             bluemojiEnriched = nil
         }
         .onAppear {
-            if let requestedPostTranslation, requestedPostTranslation.consume(for: post) { toggleTranslation() }
+            guard let requestedPostTranslation, requestedPostTranslation.consume(for: post) else { return }
+            toggleTranslation()
         }
         .task(id: BluemojiTaskKey(styledTextKey: key, adultContentEnabled: adultContentEnabled)) {
             let base = PostStyledTextCache.shared.get(for: key) ?? baseForBody

@@ -305,8 +305,8 @@ final class NativeFeedRowCoordinator {
           avatarAccessibilityLabel: avatarAccessibilityLabel, createdAt: createdAt, displayName: displayName,
           handle: handle, nameAttributedText: nameAttributedText, handleAttributedText: handleAttributedText,
           verification: verification, isAutomated: isAutomated, pronouns: pronouns, pronounSize: pronounSize,
-          replyIndicator: replyIndicator, languageLine: languageLine, text: text, counts: counts, canCopyLink: canCopyLink,
-          avatarURL: avatarURL, avatarRequest: avatarRequest, embed: embed)
+          replyIndicator: replyIndicator, languageLine: languageLine, text: text, counts: counts,
+          canCopyLink: canCopyLink, avatarURL: avatarURL, avatarRequest: avatarRequest, embed: embed)
       }
     }
 
@@ -1879,27 +1879,13 @@ final class NativeFeedRowCoordinator {
     case .label(let index):
       guard let language = feedPost.langs?[index].lang else { return nil }
       return NativeFeedRowLanguageLineContent(
-        attributedText: NSAttributedString(
-          string: Post.languageName(for: language, locale: .current),
-          attributes: [
-            .font: typography.languageLabel,
-            .kern: typography.kerning,
-            .foregroundColor: settings.colors.metadata,
-            .paragraphStyle: typography.languageLabelParagraphStyle,
-          ]),
-        offersTranslation: false)
+        text: Post.languageName(for: language, locale: .current), offersTranslation: false,
+        typography: typography, color: settings.colors.metadata)
     case .translate(let code):
       let name = Post.languageName(for: Locale.Language(identifier: code), locale: .current)
       return NativeFeedRowLanguageLineContent(
-        attributedText: NSAttributedString(
-          string: String(localized: "Translate from \(name)"),
-          attributes: [
-            .font: typography.translateLabel,
-            .kern: typography.kerning,
-            .foregroundColor: settings.colors.accentLink,
-            .paragraphStyle: typography.translateLabelParagraphStyle,
-          ]),
-        offersTranslation: true)
+        text: String(localized: "Translate from \(name)"), offersTranslation: true,
+        typography: typography, color: settings.colors.accentLink)
     }
   }
 

@@ -19,6 +19,7 @@ enum FeedRowTestPosts {
       asReply: Bool = false, replyWithGrandparent: Bool = false, replyParentNotFound: Bool = false,
       replyParentBlocked: Bool = false, replyParentEmbed: AppBskyFeedDefs.PostViewEmbedUnion? = nil,
       replyParentSelfDeclaredBot: Bool = false,
+      replyParentText: String = "Parent post body", replyParentLangs: [String] = ["en"],
       asRepost: Bool = false, asPin: Bool = false, tags: [String]? = nil, topic: String? = nil, pronouns: String? = nil,
       selfDeclaredBot: Bool = false, pinned: Bool = false, authorBlockedViewer: Bool = false,
       authorIsLive: Bool = false, facets: [AppBskyRichtextFacet]? = nil, postKey: String = "one",
@@ -85,8 +86,8 @@ enum FeedRowTestPosts {
         rootUnion = .appBskyFeedDefsBlockedPost(blocked)
       } else {
         let parent = try postView(
-          uri: parentURI, text: "Parent post body", likeCount: 3,
-          author: parentAuthor, langs: ["en"], tags: nil, facets: nil, embed: replyParentEmbed, viewerState: nil,
+          uri: parentURI, text: replyParentText, likeCount: 3,
+          author: parentAuthor, langs: replyParentLangs, tags: nil, facets: nil, embed: replyParentEmbed, viewerState: nil,
           replyCount: 2, repostCount: 1, createdAt: Date(timeIntervalSince1970: 0))
         parentUnion = .appBskyFeedDefsPostView(parent)
         rootUnion = .appBskyFeedDefsPostView(parent)
