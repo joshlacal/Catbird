@@ -350,7 +350,7 @@
   }
 
   extension CatbirdMainTabBarControllerTests {
-    private func makeTestAccount(didSuffix: String) async -> (AppState, SceneNavigationContext) {
+    func makeTestAccount(didSuffix: String) async -> (AppState, SceneNavigationContext) {
       let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
       let did = "did:plc:\(didSuffix)-\(UUID().uuidString.lowercased())"
       let appState = AppState(userDID: did, client: client)
