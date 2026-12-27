@@ -52,7 +52,6 @@ private struct TilePlatformWebViewRepresentable: UIViewRepresentable {
       guard let coordinator, let webView else { return }
       coordinator.handleBoundsWidthChange(webView: webView)
     }
-      webView.onUserInteraction = { [weak coord = context.coordinator] in coord?.recordNativeUserInteraction() }
     context.coordinator.startLoading(webView: webView)
     return webView
   }
@@ -80,7 +79,6 @@ private struct TilePlatformWebViewRepresentable: NSViewRepresentable {
       guard let coordinator, let webView else { return }
       coordinator.handleBoundsWidthChange(webView: webView)
     }
-      webView.onUserInteraction = { [weak coord = context.coordinator] in coord?.recordNativeUserInteraction() }
     context.coordinator.startLoading(webView: webView)
     return webView
   }
@@ -158,6 +156,8 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
   func recordNativeUserInteraction() { if !hasTornDown { bridge.recordNativeUserInteraction() } }
 
   func startLoading(webView: WKWebView) {
+    let view = webView as? any TileBoundsNotifyingWebView
+    view?.onUserInteraction = { [weak self] in self?.recordNativeUserInteraction() }
     bridge.attach(to: webView)
     titleObservation = webView.observe(\.title, options: [.new]) { [weak self] observed, _ in
       Task { @MainActor [weak self] in

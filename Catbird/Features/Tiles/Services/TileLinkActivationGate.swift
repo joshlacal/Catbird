@@ -82,9 +82,10 @@ struct TileLinkActivationGate {
   }
 
   private mutating func pruneExpiredPrompts(relativeTo timestamp: Date) {
+    let window = rateLimitWindow
     recentPromptTimestamps.removeAll { prior in
       let age = timestamp.timeIntervalSince(prior)
-      return age < 0 || age >= rateLimitWindow
+      return age < 0 || age >= window
     }
   }
 }
