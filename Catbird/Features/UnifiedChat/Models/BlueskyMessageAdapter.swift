@@ -6,19 +6,18 @@ private final class RenderSignatureBox: Sendable {
   let value = OSAllocatedUnfairLock<String?>(initialState: nil)
 }
 
-private final class AttributedStringBox: @unchecked Sendable {
-  let value: AttributedString
-  init(_ value: AttributedString) { self.value = value }
+extension ChatBskyConvoDefs.MessageView {
+  /// The message and post lexicons share rich-text facets. Let Petrel render the
+  /// supplied links, mentions and tags before inferring anything else.
+  fileprivate var attributedBody: AttributedString {
+    AppBskyFeedPost(
+      text: text,
+      facets: facets,
+      createdAt: sentAt
+    ).facetsAsAttributedString
+  }
 }
 
-private let attributedTextCache: NSCache<NSString, AttributedStringBox> = {
-  let cache = NSCache<NSString, AttributedStringBox>()
-  cache.countLimit = 500
-  return cache
-}()
-
-
-/// Adapter that conforms ChatBskyConvoDefs.MessageView to UnifiedChatMessage
 /// Adapter that conforms ChatBskyConvoDefs.MessageView and SystemMessageView to UnifiedChatMessage
 struct BlueskyMessageAdapter: UnifiedChatMessage {
   let messageView: ChatBskyConvoDefs.MessageView?
@@ -39,6 +38,8 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
   private let customText: String?
   private let customSenderID: String?
   private let cachedRenderSignature = RenderSignatureBox()
+  // Copies share the immutable message's render result, never another account's or revision's facets.
+  private let cachedAttributedText = OSAllocatedUnfairLock<AttributedString?>(initialState: nil)
 
   // MARK: - Initializers
 
@@ -188,7 +189,10 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
   var renderSignature: String {
     cachedRenderSignature.value.withLock { cached in
       if let cached { return cached }
-      let signature = UnifiedChatRenderSignature.makeSignature(for: self)
+      var signature = UnifiedChatRenderSignature.makeSignature(for: self)
+      if let facets = messageView?.facets, !facets.isEmpty {
+        signature += "|facets:\(facets.hashValue)"
+      }
       cached = signature
       return signature
     }
@@ -248,31 +252,23 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
     if isSystemMessage {
       return AttributedString(text)
     }
-    let cacheKey = (id + ":" + text) as NSString
-    if let cached = attributedTextCache.object(forKey: cacheKey) {
-      return cached.value
+    guard let messageView,
+      let facets = messageView.facets, !facets.isEmpty
+    else {
+      return ChatTextRenderer.attributedString(for: text)
     }
 
-    let result: AttributedString
-    if let facets = messageView?.facets, !facets.isEmpty, let msg = messageView {
-      result = AppBskyFeedPost(
-        text: msg.text,
-        entities: nil,
-        facets: facets,
-        reply: nil,
-        embed: nil,
-        langs: nil,
-        labels: nil,
-        tags: nil,
-        createdAt: msg.sentAt
-      ).facetsAsAttributedString
-    } else {
-      result = ChatTextRenderer.attributedString(for: text)
+    return cachedAttributedText.withLock { cached in
+      if let cached {
+        return cached
+      }
+      var result = messageView.attributedBody
+      Self.addUnmarkedLinks(in: messageView.text, excluding: facets, to: &result)
+      cached = result
+      return result
     }
-
-    attributedTextCache.setObject(AttributedStringBox(result), forKey: cacheKey)
-    return result
   }
+
   var senderID: String {
     customSenderID ?? messageView?.sender.did.didString() ?? ""
   }
@@ -340,6 +336,8 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
   // MARK: - Hashable
 
   func hash(into hasher: inout Hasher) {
+    hasher.combine(currentUserDID)
+    hasher.combine(messageView?.facets)
     hasher.combine(diffableID)
     hasher.combine(id)
     hasher.combine(isExpanded)
@@ -348,15 +346,17 @@ struct BlueskyMessageAdapter: UnifiedChatMessage {
   }
 
   static func == (lhs: BlueskyMessageAdapter, rhs: BlueskyMessageAdapter) -> Bool {
-    lhs.diffableID == rhs.diffableID &&
-      lhs.id == rhs.id &&
-      lhs.text == rhs.text &&
-      lhs.isExpanded == rhs.isExpanded &&
-      lhs.isSystemGroup == rhs.isSystemGroup &&
-      lhs.reactions == rhs.reactions &&
-      lhs.replyContext == rhs.replyContext &&
-      lhs.sendState == rhs.sendState &&
-      lhs.embed == rhs.embed
+    guard lhs.currentUserDID == rhs.currentUserDID,
+      lhs.diffableID == rhs.diffableID,
+      lhs.id == rhs.id,
+      lhs.text == rhs.text,
+      lhs.messageView?.facets == rhs.messageView?.facets
+    else { return false }
+    return lhs.isExpanded == rhs.isExpanded
+      && lhs.isSystemGroup == rhs.isSystemGroup
+      && lhs.reactions == rhs.reactions
+      && lhs.replyContext == rhs.replyContext
+      && lhs.sendState == rhs.sendState && lhs.embed == rhs.embed
   }
 
   // MARK: - System Event Parsing
