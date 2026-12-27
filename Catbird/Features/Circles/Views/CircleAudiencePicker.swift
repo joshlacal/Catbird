@@ -172,11 +172,6 @@ struct CircleAudiencePicker: View {
     }
   }
 
-  private var labelColor: Color {
-    if needsChoice { return theme.semantic(.warning) }
-    return selectedDestination == .public ? theme.text(.primary) : theme.accentText
-  }
-
   private var accessibilityLabelText: LocalizedStringResource {
     if needsChoice {
       return LocalizedStringResource("Audience: not chosen", comment: "Accessibility label for post audience picker when no audience has been chosen yet.")
