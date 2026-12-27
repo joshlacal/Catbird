@@ -188,6 +188,143 @@ struct NotificationUnifiedFilteredDrawerTests {
     preferences.filterAutomatedAccounts = .off
     #expect(NotificationActivityFilterSummary.hasActiveFilters(preferences))
   }
+}
+
+extension NotificationUnifiedFilteredDrawerTests {
+  @Test("Hard moderation drops (!hide and adult-off) exclude automated bots from the Filtered drawer")
+  func hardModerationDropsExcludeHiddenAndAdultBotsFromDrawer() throws {
+    let bskyModerationDID = ModerationPrefs.blueskyModerationDID
+    let hiddenBotNotif = try makeNotification(
+      reason: "like",
+      token: "hidden-bot",
+      authorDID: "did:plc:hiddenbot1",
+      labels: [
+        try makeLabel(val: "bot", uri: "did:plc:hiddenbot1", src: "did:plc:hiddenbot1"),
+        try makeLabel(val: "!hide", uri: "did:plc:hiddenbot1", src: bskyModerationDID)
+      ],
+      following: true,
+      timestamp: 400
+    )
+    let cleanBotNotif = try makeNotification(
+      reason: "like",
+      token: "clean-bot",
+      authorDID: "did:plc:cleanbot1",
+      labels: [try makeLabel(val: "bot", uri: "did:plc:cleanbot1", src: "did:plc:cleanbot1")],
+      timestamp: 300
+    )
+    let adultBotNotif = try makeNotification(
+      reason: "like",
+      token: "adult-bot",
+      authorDID: "did:plc:adultbot1",
+      labels: [
+        try makeLabel(val: "bot", uri: "did:plc:adultbot1", src: "did:plc:adultbot1"),
+        try makeLabel(val: "porn", uri: "did:plc:adultbot1", src: bskyModerationDID)
+      ],
+      timestamp: 200
+    )
+
+    var preferences = NotificationPreferences()
+    preferences.filterAutomatedAccounts = .all
+
+    let projected = NotificationsViewModel.projectNotificationGroups(
+      [makeGroup(id: "bots-group", notifications: [hiddenBotNotif, cleanBotNotif, adultBotNotif])],
+      preferences: preferences,
+      policy: makeAdultOffPolicy(),
+      accountDID: Self.viewerDID,
+      now: Self.referenceNow
+    )
+
+    #expect(projected.visible.isEmpty)
+    #expect(projected.foldedSpam.count == 1)
+    #expect(projected.foldedSpam[0].notifications.map(\.uri) == [cleanBotNotif.uri])
+  }
+
+  @Test("!hide drops suspected-spam notifications even when follow-spam also matches")
+  func hardModerationDropsExcludeHiddenSpamFromDrawer() throws {
+    let hiddenSpamDID = "did:plc:hiddenspambot1"
+    let hiddenSpamNotif = try makeNotification(
+      reason: "follow",
+      token: "hidden-spam",
+      authorDID: hiddenSpamDID,
+      labels: [
+        try makeLabel(val: "follow-spam", uri: hiddenSpamDID, src: Self.intelDID),
+        try makeLabel(val: "!hide", uri: hiddenSpamDID, src: ModerationPrefs.blueskyModerationDID)
+      ],
+      timestamp: 100
+    )
+    let group = makeGroup(id: "spam-group", type: .follow, notifications: [hiddenSpamNotif])
+    var preferences = NotificationPreferences()
+    preferences.filterSuspectedSpam = true
+
+    let projected = NotificationsViewModel.projectNotificationGroups(
+      [group],
+      preferences: preferences,
+      policy: makeAdultOffPolicy(),
+      accountDID: Self.viewerDID,
+      now: Self.referenceNow
+    )
+    #expect(projected.visible.isEmpty)
+    #expect(projected.foldedSpam.isEmpty)
+
+    let directModeration = NotificationModeration.partitionGroups(
+      [group],
+      policy: makeAdultOffPolicy(),
+      now: Self.referenceNow
+    )
+    #expect(directModeration.visible.isEmpty)
+    #expect(directModeration.foldedSpam.isEmpty)
+  }
+
+  @Test("Subject posts filtered by !hide stay dropped even for automated authors")
+  func hardModeratedSubjectPostDropsAutomatedReplyFromDrawer() throws {
+    let botDID = "did:plc:hiddenreplybot"
+    let botReply = try makeNotification(
+      reason: "reply",
+      token: "hidden-reply",
+      authorDID: botDID,
+      labels: [try makeLabel(val: "bot", uri: botDID, src: botDID)]
+    )
+    let hiddenPostURI = try AutomatedFunnelTestFixtures.uri("hidden-reply", did: botDID).uriString()
+    let hiddenSubjectPost = try AutomatedFunnelTestFixtures.makePost(
+      .init(
+        rkey: "hidden-reply",
+        authorDID: botDID,
+        postLabels: [try makeLabel(val: "!hide", uri: hiddenPostURI, src: ModerationPrefs.blueskyModerationDID)]
+      )
+    )
+    let group = GroupedNotification(
+      id: "hidden-reply-group",
+      type: .reply,
+      notifications: [botReply],
+      subjectPost: hiddenSubjectPost,
+      parentPost: nil,
+      pageNumber: 0
+    )
+
+    var preferences = NotificationPreferences()
+    preferences.filterAutomatedAccounts = .notFollowing
+
+    let projected = NotificationsViewModel.projectNotificationGroups(
+      [group],
+      preferences: preferences,
+      policy: AutomatedFunnelTestFixtures.policy(),
+      accountDID: Self.viewerDID,
+      now: Self.referenceNow
+    )
+    #expect(projected.visible.isEmpty)
+    #expect(projected.foldedSpam.isEmpty)
+  }
+
+  private func makeAdultOffPolicy() -> ModerationPolicy {
+    ModerationPolicy(
+      accountDID: Self.viewerDID,
+      serverAdultContentEnabled: false,
+      contentLabelPrefs: [],
+      labelerDIDs: [],
+      labelerDefinitions: [:],
+      isConfirmed: true
+    )
+  }
 
   private func makeLabel(
     val: String,
@@ -209,12 +346,15 @@ struct NotificationUnifiedFilteredDrawerTests {
     token: String,
     authorDID: String = "did:plc:author1",
     labels: [ComAtprotoLabelDefs.Label]? = nil,
+    following: Bool = false,
     timestamp: TimeInterval = 1_800_000_000
   ) throws -> AppBskyNotificationListNotifications.Notification {
+    let followURI = try ATProtocolURI(uriString: "at://\(Self.viewerDID)/app.bsky.graph.follow/\(token)")
     let author = AppBskyActorDefs.ProfileView(
       did: try DID(didString: authorDID),
       handle: try Handle(handleString: "\(token).bsky.social"),
       displayName: "Author \(token)",
+      viewer: following ? AppBskyActorDefs.ViewerState(following: followURI) : nil,
       labels: labels
     )
     return AppBskyNotificationListNotifications.Notification(

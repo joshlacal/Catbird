@@ -239,6 +239,32 @@ enum NotificationListVisibilityPolicy {
 }
 
 extension NotificationsViewModel {
+  static func projectNotificationGroups(
+    _ groups: [GroupedNotification],
+    preferences: NotificationPreferences,
+    policy: ModerationPolicy,
+    accountDID: String? = nil,
+    now: Date = Date()
+  ) -> (visible: [GroupedNotification], foldedSpam: [GroupedNotification]) {
+    let preferencePartition = NotificationListVisibilityPolicy.partitionGroups(
+      groups,
+      preferences: preferences,
+      accountDID: accountDID,
+      now: now
+    )
+    let partitioned = NotificationModeration.partitionGroups(
+      preferencePartition.visible,
+      policy: policy,
+      now: now
+    )
+    let foldedSpam = mergeFoldedGroups(
+      NotificationModeration.filterPolicyDroppedGroups(preferencePartition.filteredAutomated, policy: policy),
+      NotificationModeration.filterPolicyDroppedGroups(preferencePartition.filteredSpam, policy: policy),
+      partitioned.foldedSpam
+    )
+    return (partitioned.visible, foldedSpam)
+  }
+
   static func mergeFoldedGroups(_ sources: [GroupedNotification]...) -> [GroupedNotification] {
     var seen = Set<String>()
     var combined: [GroupedNotification] = []
