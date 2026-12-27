@@ -7,7 +7,11 @@ import Petrel
 /// Live production clients (`AuthenticationManager`, `IntentClientProvider`,
 /// `NotificationManager`) authenticate through Nest in `.gateway` mode, where
 /// `ConfidentialGatewayStrategy` does not send `OAuthConfiguration.scope` on
-/// the wire (Nest owns gateway initial scopes via `CATBIRD__OAUTH__INITIAL_SCOPES`).
+/// the wire. Nest chooses the scopes, and a new sign-in asks for everything the app can use:
+/// the granular list below, the encrypted chat and Circles scopes on servers with Spaces, and
+/// the optional permissions in `GatewayPermission`. When a server refuses that request, Nest
+/// asks again for less. An existing session keeps its grant and adds to it through
+/// `AuthenticationManager.ensureGatewayPermission`.
 ///
 /// For any direct/non-gateway OAuth flow against `clientID`, `defaultSignInProfile`
 /// is `.granular`, matching Nest's default. `https://catbird.blue/oauth-client-metadata.json`
@@ -41,7 +45,7 @@ public enum CatbirdOAuthScopes: Sendable {
   public static let legacySignInScopes: [String] = [
     "atproto",
     "transition:generic",
-    "transition:chat.bsky",
+    "transition:chat.bsky"
   ]
 
   /// Granular sign-in scopes replacing `transition:generic` and `transition:chat.bsky`
@@ -54,7 +58,8 @@ public enum CatbirdOAuthScopes: Sendable {
   ///   get an `rpc:` scope with `aud=*`: feed-generator interactions (`#bsky_fg`), post
   ///   edit history (not in `app.bsky.authFullApp`), video upload service tokens (bare
   ///   `did:web:video.bsky.app`), reports and the Moderation Inbox (any labeler).
-  /// - Other AppViews are granted per preset through `GatewayPermission` upgrades.
+  /// - Nest adds the other AppView presets to a new sign-in. Sessions without them are
+  ///   upgraded through `GatewayPermission` when the user picks one.
   /// - Encrypted chat keeps `rpc:*?aud=did:web:chat.catbird.blue%23atproto_mls`
   ///   until the `blue.catbird.chat.authFull` lexicon record is published on
   ///   `pds.catbird.blue`.
@@ -83,7 +88,7 @@ public enum CatbirdOAuthScopes: Sendable {
     "rpc:*?aud=did:web:chat.catbird.blue%23atproto_mls",
     "rpc:*?aud=did:web:circles.catbird.blue%23atproto_circles",
     "rpc:*?aud=did:web:intel.catbird.blue%23catbird_intel",
-    "repo:blue.catbird.chat.declaration",
+    "repo:blue.catbird.chat.declaration"
   ]
 
   /// Canonical ATProto Spaces personal mailbox scope (`3a`), including
@@ -103,7 +108,8 @@ public enum CatbirdOAuthScopes: Sendable {
   /// Legacy source-level alias for `partridgeConversationScope`.
   public static let labyrinthConversationScope = partridgeConversationScope
 
-  /// Required Spaces & Partridge scopes requested progressively when encrypted chat is opted in.
+  /// Scopes encrypted chat needs. Nest asks for them at sign-in on servers with Spaces.
+  /// Sessions without them are asked when the user continues into encrypted chat.
   public static let requiredSpacesScopes: [String] = [
     "atproto",
     "blob:*/*",
@@ -119,8 +125,10 @@ public enum CatbirdOAuthScopes: Sendable {
     defaults: UserDefaults = .standard,
     environment: [String: String] = ProcessInfo.processInfo.environment
   ) -> SignInProfile {
-    if let rawEnv = environment[granularScopesEnvironmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-       !rawEnv.isEmpty {
+    if let rawEnv = environment[granularScopesEnvironmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased(),
+      !rawEnv.isEmpty
+    {
       if rawEnv == "1" || rawEnv == "true" || rawEnv == "yes" {
         return .granular
       }
@@ -141,12 +149,13 @@ public enum CatbirdOAuthScopes: Sendable {
     for profile: SignInProfile = activeSignInProfile(),
     includeSpaces: Bool = false
   ) -> [String] {
-    let base: [String] = switch profile {
-    case .legacy:
-      legacySignInScopes
-    case .granular:
-      granularSignInScopes
-    }
+    let base: [String] =
+      switch profile {
+      case .legacy:
+        legacySignInScopes
+      case .granular:
+        granularSignInScopes
+      }
     guard includeSpaces else {
       return base
     }
