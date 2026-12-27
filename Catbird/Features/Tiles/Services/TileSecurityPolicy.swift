@@ -14,13 +14,12 @@ enum TileSecurityPolicy {
     "script-src 'self' blob: data: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'",
     "style-src 'self' blob: data: 'unsafe-inline'",
     "connect-src 'self' blob: data:",
-    "frame-src 'self' blob: data:",
-    "worker-src 'self'",
+    "frame-src 'none'",
+    "worker-src 'none'",
     "form-action 'self'",
     "manifest-src 'none'",
     "object-src 'none'",
     "base-uri 'self'",
-    "webrtc 'block'",
     "sandbox allow-forms allow-same-origin allow-scripts"
   ].joined(separator: "; ")
 

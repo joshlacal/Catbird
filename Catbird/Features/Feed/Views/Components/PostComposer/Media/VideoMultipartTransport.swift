@@ -234,8 +234,15 @@ struct VideoMultipartTransport: VideoMultipartTransporting {
 /// One bounded, cancellable URLSession task. Refuses redirects so credentials never leave the origin.
 struct URLSessionVideoHTTPClient: VideoMultipartHTTPClient {
   private let configuration: @Sendable () -> URLSessionConfiguration
+  /// Limit on the whole transfer. Nil keeps it equal to the request's idle timeout, which
+  /// suits small calls and bounded parts.
+  let totalTimeout: TimeInterval?
 
-  init(configuration: @escaping @Sendable () -> URLSessionConfiguration = { .ephemeral }) {
+  init(
+    totalTimeout: TimeInterval? = nil,
+    configuration: @escaping @Sendable () -> URLSessionConfiguration = { .ephemeral }
+  ) {
+    self.totalTimeout = totalTimeout
     self.configuration = configuration
   }
 
@@ -245,7 +252,9 @@ struct URLSessionVideoHTTPClient: VideoMultipartHTTPClient {
     let operation = VideoHTTPRequest(onProgress: onProgress)
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
-        operation.start(request: request, fileURL: fileURL, configuration: configuration(), continuation: continuation)
+        operation.start(
+          request: request, fileURL: fileURL, configuration: configuration(),
+          totalTimeout: totalTimeout ?? request.timeoutInterval, continuation: continuation)
       }
     } onCancel: {
       operation.cancel()
@@ -269,6 +278,7 @@ private final class VideoHTTPRequest: NSObject, URLSessionDataDelegate, URLSessi
 
   func start(
     request: URLRequest, fileURL: URL?, configuration: URLSessionConfiguration,
+    totalTimeout: TimeInterval,
     continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>
   ) {
     lock.lock()
@@ -285,7 +295,7 @@ private final class VideoHTTPRequest: NSObject, URLSessionDataDelegate, URLSessi
     config.urlCache = nil
     config.waitsForConnectivity = false
     config.timeoutIntervalForRequest = request.timeoutInterval
-    config.timeoutIntervalForResource = request.timeoutInterval
+    config.timeoutIntervalForResource = totalTimeout
     let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     self.session = session
     let task: URLSessionTask
