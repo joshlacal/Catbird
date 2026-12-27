@@ -38,16 +38,19 @@ struct NotificationServiceAppLockTests {
     return output
   }
 
-  private func makeMLSWakeRequest() -> UNNotificationRequest {
+  private func makeMLSWakeRequest(wakeKind: String = "application") -> UNNotificationRequest {
     let content = UNMutableNotificationContent()
     content.title = "Secret Title"
     content.subtitle = "Secret Subtitle"
     content.body = "Secret Body"
+    content.threadIdentifier = "mls-incoming-leak"
+    content.categoryIdentifier = "MLS_MESSAGE"
+    content.targetContentIdentifier = "secret-target-id"
     content.userInfo = [
       "aps": ["mutable-content": 1],
       "catbird": [
         "recipientAccountHash": Self.accountHash,
-        "wakeKind": "application",
+        "wakeKind": wakeKind,
         "conversationId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
         "generation": 1,
         "seq": 9,
@@ -97,6 +100,12 @@ struct NotificationServiceAppLockTests {
     #expect(output.subtitle.isEmpty)
     #expect(output.body == MLSPushExtensionProcessor.genericFallbackBody)
     #expect(output.attachments.isEmpty)
+    #expect(output.threadIdentifier == "catbird-locked")
+    #expect(!output.threadIdentifier.contains("aaaaaaaa-bbbb"))
+    #expect(output.categoryIdentifier.isEmpty)
+    #expect(output.targetContentIdentifier == nil)
+    #expect(output.userInfo["convo_id"] as? String == "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+    #expect(output.userInfo["recipient_account"] as? String == Self.accountHash)
     #expect(output.userInfo[NotificationService.suppressedForAppLockKey] as? Bool == true)
   }
 
@@ -270,5 +279,38 @@ struct NotificationServiceAppLockTests {
     #expect(output.userInfo["type"] as? String == "mls_device_added")
     #expect(output.threadIdentifier == "mls-device-added")
     #expect(output.userInfo[NotificationService.suppressedForAppLockKey] == nil)
+  }
+}
+
+extension NotificationServiceAppLockTests {
+  @Test("MLS message request wake strips request title and thread/category metadata under App Lock")
+  func mlsMessageRequestWakeDoesNotLeakMetadataWhenAppLockEnabled() async throws {
+    let suite = "NotificationServiceAppLockTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let reader = SharedAppLockReader(
+      keychain: StubNSEAppLockKeychain(enabled: true),
+      accessGroup: nil,
+      legacyDefaults: nil
+    )
+    let service = NotificationService(
+      appGroupDefaults: defaults,
+      appGroupContainerProvider: { FileManager.default.temporaryDirectory },
+      isAppLockEnabled: { reader.isEnabled() }
+    )
+
+    let output = await deliver(makeMLSWakeRequest(wakeKind: "message_request"), through: service)
+
+    #expect(output.title == "Catbird")
+    #expect(output.subtitle.isEmpty)
+    #expect(output.body == MLSPushExtensionProcessor.genericFallbackBody)
+    #expect(output.attachments.isEmpty)
+    #expect(output.threadIdentifier == "catbird-locked")
+    #expect(!output.threadIdentifier.contains("aaaaaaaa-bbbb"))
+    #expect(output.categoryIdentifier.isEmpty)
+    #expect(output.targetContentIdentifier == nil)
+    #expect(output.userInfo["type"] as? String == "mls_message_request")
+    #expect(output.userInfo[NotificationService.suppressedForAppLockKey] as? Bool == true)
   }
 }

@@ -1,5 +1,11 @@
 #if os(iOS)
+  import CatbirdShared
   import Foundation
+
+  let lockedFeedHeaderTitle = LocalizedStringResource(
+    "Catbird",
+    comment: "Generic header title in the Catbird Feed widget when App Lock is enabled."
+  )
 
   let lockedFeedEmptyStateMessage: (title: LocalizedStringResource, detail: LocalizedStringResource) = (
     LocalizedStringResource(

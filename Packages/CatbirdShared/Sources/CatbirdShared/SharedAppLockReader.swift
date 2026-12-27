@@ -296,3 +296,31 @@ public enum SharedWidgetAppLockGate: Sendable {
     return nil
   }
 }
+
+/// Privacy-redacting helpers shared by the Feed widget and tests when App Lock is active.
+public enum AppLockFeedWidgetPrivacy {
+  public static let lockedTitle = "Catbird"
+  public static let lockedURL = URL(string: "blue.catbird://")
+
+  public static func resolvedFeedDisplayName(
+    customName: String?,
+    fallbackTitle: String,
+    isLocked: Bool,
+    appLockReader: SharedAppLockReader = .shared
+  ) -> String {
+    guard !isLocked, !appLockReader.isEnabled() else {
+      return lockedTitle
+    }
+    if let customName, !customName.isEmpty {
+      return customName
+    }
+    return fallbackTitle
+  }
+
+  public static func resolvedWidgetURL(
+    unlockedURL: URL?,
+    isLocked: Bool
+  ) -> URL? {
+    isLocked ? lockedURL : unlockedURL
+  }
+}

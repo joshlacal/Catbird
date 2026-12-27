@@ -102,4 +102,63 @@ struct AppLockSurfaceExportTests {
     #expect(await coordinator.setEnabled(false))
     #expect(observed == [true, false])
   }
+
+  @Test("Locked feed widget header and URL never leak a custom feed name or route")
+  func feedWidgetLockedHeaderNeverLeaksCustomFeedNameOrURL() throws {
+    struct StubWidgetAppLockKeychain: SharedAppLockKeychainReading {
+      let enabled: Bool
+      func read(service: String, account: String, accessGroup: String?) throws -> Data? {
+        Data([enabled ? 1 : 0])
+      }
+    }
+
+    let lockedReader = SharedAppLockReader(
+      keychain: StubWidgetAppLockKeychain(enabled: true),
+      accessGroup: nil,
+      legacyDefaults: nil
+    )
+    let unlockedReader = SharedAppLockReader(
+      keychain: StubWidgetAppLockKeychain(enabled: false),
+      accessGroup: nil,
+      legacyDefaults: nil
+    )
+
+    let secretFeed = "Private Medical Notes"
+    let unlockedURL = try #require(URL(string: "blue.catbird://feed/pinnedFeed"))
+
+    let lockedByEntry = AppLockFeedWidgetPrivacy.resolvedFeedDisplayName(
+      customName: secretFeed,
+      fallbackTitle: "Pinned Feed",
+      isLocked: true,
+      appLockReader: unlockedReader
+    )
+    #expect(lockedByEntry == "Catbird")
+    #expect(!lockedByEntry.contains(secretFeed))
+
+    let lockedByKeychain = AppLockFeedWidgetPrivacy.resolvedFeedDisplayName(
+      customName: secretFeed,
+      fallbackTitle: "Pinned Feed",
+      isLocked: false,
+      appLockReader: lockedReader
+    )
+    #expect(lockedByKeychain == "Catbird")
+    #expect(!lockedByKeychain.contains(secretFeed))
+
+    let unlocked = AppLockFeedWidgetPrivacy.resolvedFeedDisplayName(
+      customName: secretFeed,
+      fallbackTitle: "Pinned Feed",
+      isLocked: false,
+      appLockReader: unlockedReader
+    )
+    #expect(unlocked == secretFeed)
+
+    #expect(
+      AppLockFeedWidgetPrivacy.resolvedWidgetURL(unlockedURL: unlockedURL, isLocked: true)
+        == URL(string: "blue.catbird://")
+    )
+    #expect(
+      AppLockFeedWidgetPrivacy.resolvedWidgetURL(unlockedURL: unlockedURL, isLocked: false)
+        == unlockedURL
+    )
+  }
 }

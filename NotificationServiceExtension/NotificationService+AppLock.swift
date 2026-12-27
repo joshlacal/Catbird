@@ -115,7 +115,8 @@ extension NotificationService {
 
   /// Generic encrypted chat notification delivered when App Lock is enabled:
   /// never opens MLS keys, never calls `MLSPushExtensionProcessor.process`, and clears
-  /// any subtitle or attachments from the incoming request.
+  /// sender, conversation, and interactive action metadata while preserving non-displayed
+  /// routing keys.
   static func appLockedChatWakeNotification(
     base mutable: UNMutableNotificationContent,
     wake: PushWakePayload,
@@ -124,14 +125,27 @@ extension NotificationService {
     if isControlOnly {
       return controlTransitionNotification(wake: wake)
     }
-    mutable.subtitle = ""
-    mutable.attachments = []
-    let content = genericChatNotification(base: mutable, wake: wake)
-    if let mutableContent = content as? UNMutableNotificationContent {
-      var info = mutableContent.userInfo
-      info[suppressedForAppLockKey] = true
-      mutableContent.userInfo = info
-    }
+    let content = UNMutableNotificationContent()
+    content.title = "Catbird"
+    content.subtitle = ""
+    content.body = MLSPushExtensionProcessor.genericFallbackBody
+    content.sound = PushNotificationSound.message.notificationSound
+    content.badge = mutable.badge
+    content.interruptionLevel = mutable.interruptionLevel
+    content.attachments = []
+    content.threadIdentifier = "catbird-locked"
+    content.categoryIdentifier = ""
+    content.targetContentIdentifier = nil
+    #if os(iOS)
+      content.launchImageName = ""
+    #endif
+    content.userInfo = [
+      "type": wake.kind.contains("request") ? "mls_message_request" : "mls_message",
+      "protocol_version": "2",
+      "convo_id": wake.conversationId,
+      "recipient_account": wake.recipientAccountHash,
+      suppressedForAppLockKey: true
+    ]
     return content
   }
 }

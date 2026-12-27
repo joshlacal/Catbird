@@ -112,10 +112,12 @@ struct FeedWidgetProvider: AppIntentTimelineProvider {
 
   /// Gets the display name for a feed URI from the account's shared feed preferences
   func getFeedDisplayName(for feedURI: String?, accountDID: String) -> String? {
-    guard let feedURI = feedURI,
-          !accountDID.isEmpty,
-          let sharedDefaults = UserDefaults(suiteName: FeedWidgetConstants.sharedSuiteName),
-          let data = sharedDefaults.data(forKey: "feedGenerators.\(accountDID)") else {
+      guard !appLockReader.isEnabled(),
+        let feedURI = feedURI,
+        !accountDID.isEmpty,
+        let sharedDefaults = UserDefaults(suiteName: FeedWidgetConstants.sharedSuiteName),
+        let data = sharedDefaults.data(forKey: "feedGenerators.\(accountDID)")
+      else {
       return nil
     }
 
@@ -265,13 +267,22 @@ struct CatbirdFeedWidgetEntryView: View {
     components.scheme = "blue.catbird"
     components.host = "feed"
     components.path = "/\(entry.configuration.effectiveFeedType.rawValue)"
-    return components.url
+      return AppLockFeedWidgetPrivacy.resolvedWidgetURL(
+        unlockedURL: components.url,
+        isLocked: entry.isLocked
+      )
   }
 }
 
 // MARK: - Feed Display Name Helper
 
-private func feedDisplayName(for configuration: ConfigurationAppIntent) -> LocalizedStringResource {
+  private func feedDisplayName(
+    for configuration: ConfigurationAppIntent,
+    isLocked: Bool = false
+  ) -> LocalizedStringResource {
+    if isLocked {
+      return lockedFeedHeaderTitle
+    }
   let accountDID = configuration.resolvedAccountDID
   switch configuration.effectiveFeedType {
   case .timeline:
@@ -384,7 +395,7 @@ struct SmallFeedWidget: View {
             size: WidgetAvatarSize.sm
           )
 
-          Text(feedDisplayName(for: entry.configuration))
+            Text(feedDisplayName(for: entry.configuration, isLocked: entry.isLocked))
             .widgetFont(.meta, weight: .semibold)
             .foregroundStyle(.secondary)
             .lineLimit(1)
@@ -465,7 +476,7 @@ struct MediumFeedWidget: View {
       VStack(spacing: 0) {
         WidgetHeader(
           avatarName: accountName(for: entry.configuration),
-          title: feedDisplayName(for: entry.configuration),
+            title: feedDisplayName(for: entry.configuration, isLocked: entry.isLocked),
           lastUpdated: entry.lastUpdated
         )
         .padding(.bottom, WidgetSpacing.sm)
@@ -500,7 +511,7 @@ struct MediumFeedWidget: View {
     VStack(spacing: WidgetSpacing.sm) {
       WidgetHeader(
           avatarName: entry.isLocked ? nil : accountName(for: entry.configuration),
-        title: feedDisplayName(for: entry.configuration),
+          title: feedDisplayName(for: entry.configuration, isLocked: entry.isLocked),
         lastUpdated: entry.lastUpdated
       )
 
@@ -544,7 +555,7 @@ struct LargeFeedWidget: View {
       VStack(spacing: 0) {
         WidgetHeader(
           avatarName: accountName(for: entry.configuration),
-          title: feedDisplayName(for: entry.configuration),
+            title: feedDisplayName(for: entry.configuration, isLocked: entry.isLocked),
           subtitle: accountHandle(for: entry.configuration).map { Text(verbatim: $0) },
           lastUpdated: entry.lastUpdated
         )
@@ -580,7 +591,7 @@ struct LargeFeedWidget: View {
     VStack(spacing: WidgetSpacing.lg) {
       WidgetHeader(
           avatarName: entry.isLocked ? nil : accountName(for: entry.configuration),
-        title: feedDisplayName(for: entry.configuration),
+          title: feedDisplayName(for: entry.configuration, isLocked: entry.isLocked),
           subtitle: entry.isLocked ? nil : accountHandle(for: entry.configuration).map { Text(verbatim: $0) },
         lastUpdated: entry.lastUpdated
       )
@@ -642,7 +653,7 @@ struct ExtraLargeFeedWidget: View {
       VStack(spacing: 0) {
         WidgetHeader(
           avatarName: accountName(for: entry.configuration),
-          title: feedDisplayName(for: entry.configuration),
+            title: feedDisplayName(for: entry.configuration, isLocked: entry.isLocked),
           subtitle: Text(
             "\(entry.posts.count) posts",
             comment: "Post count subtitle in the extra-large Catbird Feed widget header."
@@ -681,7 +692,7 @@ struct ExtraLargeFeedWidget: View {
     VStack(spacing: WidgetSpacing.lg) {
       WidgetHeader(
           avatarName: entry.isLocked ? nil : accountName(for: entry.configuration),
-        title: feedDisplayName(for: entry.configuration),
+          title: feedDisplayName(for: entry.configuration, isLocked: entry.isLocked),
         lastUpdated: entry.lastUpdated
       )
 

@@ -149,6 +149,7 @@
 			membershipExceptions = (
 				AppIntent.swift,
 				Assets.xcassets,
+				"CatbirdFeedWidget+AppLock.swift",
 				CatbirdFeedWidget.swift,
 				CatbirdFeedWidgetBundle.swift,
 				Compose/ComposeWidget.swift,
