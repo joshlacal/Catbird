@@ -251,7 +251,7 @@ enum QRDeviceRendezvousConfig {
 /// Device before starting QR rendezvous. Never written to `UserDefaults` or unencrypted disk.
 struct QRDeviceRendezvousPreStagedIdentity: Sendable {
   let deviceIdentity: MLSQrRendezvousDeviceIdentity
-  let signingKey: Curve25519.Signing.PrivateKey
+  let signingKey: Curve25519.Signing.PrivateKey // gitleaks:allow
 
   static func generate(
     deviceId: String = UUID().uuidString.lowercased(),
