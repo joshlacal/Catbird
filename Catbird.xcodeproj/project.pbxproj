@@ -1450,6 +1450,7 @@
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
 					ChatMentionSuggestionsTests.swift,
 					MLSCleanSlateDataSourceAndGateTests.swift,
+					DrawnImage.swift,
 					NativeArchiveMockNetwork.swift,
 					JoinedConversationFixture.swift,
 					TestRequirements.swift,
@@ -1479,6 +1480,7 @@
 				"INCLUDED_SOURCE_FILE_NAMES[sdk=macosx*]" = (
 					ChatMentionSuggestionsTests.swift,
 					MLSCleanSlateDataSourceAndGateTests.swift,
+					DrawnImage.swift,
 					NativeArchiveMockNetwork.swift,
 					JoinedConversationFixture.swift,
 					TestRequirements.swift,
@@ -1543,6 +1545,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 416;
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
+				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SharedDraftImporter/Info.plist;
@@ -1577,6 +1580,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 416;
 				DEVELOPMENT_TEAM = 44U2ZPNQPK;
+				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SharedDraftImporter/Info.plist;
