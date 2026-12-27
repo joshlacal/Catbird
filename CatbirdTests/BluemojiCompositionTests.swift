@@ -129,7 +129,7 @@ struct BluemojiCompositionTests {
 
 extension BluemojiCompositionTests {
   #if DEBUG
-    private func editor() async throws -> (PostComposerViewModel, SceneComposerEditingSession) {
+    func editor() async throws -> (PostComposerViewModel, SceneComposerEditingSession) {
       let client = await ATProtoClient(baseURL: URL(string: "http://127.0.0.1:9")!)
       let state = await writableTestAppState(client: client)
       let defaults = try #require(UserDefaults(suiteName: "BluemojiCompositionTests.\(UUID())"))
@@ -294,44 +294,6 @@ extension BluemojiCompositionTests {
       #expect(DraftPost.previewText(for: onlySticker).contains("A waving hand"))
       let queued = ComposerOutboxItem(accountDID: model.appState.userDID, draft: onlySticker, recordKeys: ["test"])
       #expect(queued.previewText == DraftPost.previewText(for: onlySticker))
-    }
-
-    @Test("Hiding a URL preserves the selected alias in a restored draft and its outbox copy", arguments: [false, true])
-    func hideURLAfterRestoringBluemoji(adjacent: Bool) async throws {
-      let (item, _) = try await catalogItems()
-      let (model, session) = try await editor()
-      defer {
-        model.textProcessingDebounceTask?.cancel()
-        model.urlCardDebounceTask?.cancel()
-        withExtendedLifetime(session) {}
-      }
-      let url = "https://example.org/post"
-      let prefix = "\n💬 :wave:  "
-      model.postText = adjacent ? prefix + url : prefix
-      model.cursorPosition = model.postText.utf16.count
-      let target = try #require(model.bluemojiTarget())
-      let inserted = model.selectBluemoji(item, sticker: false, target: target)
-      #expect(inserted != nil)
-      model.postText += " " + url
-      model.detectedURLs = [url]
-      model.selectedEmbedURL = url
-      model.urlCards[url] = URLCardResponse(
-        error: "", likelyType: "html", url: url, title: "Birds", description: "A list", image: "")
-      let saved = model.saveDraftState()
-      model.restoreDraftState(saved, hydrateRemoteReferences: false)
-      #expect(model.bluemoji.placements.first?.item == item)
-
-      model.removeURLFromText(for: url)
-      let queued = ComposerOutboxItem(
-        accountDID: model.appState.userDID, draft: model.saveDraftState(), recordKeys: ["test"])
-      model.restoreDraftState(queued.draft, hydrateRemoteReferences: false)
-      let expected = prefix + item.name + (adjacent ? " " + url : "")
-      #expect(model.postText == expected)
-      #expect(model.selectedEmbedURL == url)
-      #expect(model.urlsKeptForEmbed.contains(url))
-      #expect(model.bluemoji.placements.map(\.item) == [item])
-      #expect(
-        model.bluemoji.facets(in: model.postText, excluding: []).map { $0.index.byteStart } == [prefix.utf8.count])
     }
 
     @Test("Keyboard normalization updates a following emoji’s byte and cursor positions")

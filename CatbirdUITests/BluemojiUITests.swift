@@ -165,6 +165,23 @@ final class BluemojiUITests: XCTestCase {
     XCTAssertTrue(app.buttons["bluemoji-create"].waitForExistence(timeout: 10))
   }
 
+  func testHiddenPreviewAddressCanBeAddedBack() throws {
+    let app = open("linkPreview")
+    let editor = app.textViews.firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 20))
+    let original = try XCTUnwrap(editor.value as? String)
+    XCTAssertTrue(original.contains("https://example.org/walk"))
+    tap(app, "composer-hide-link")
+    XCTAssertTrue(app.buttons["composer-add-link"].waitForExistence(timeout: 10))
+    XCTAssertEqual(editor.value as? String, "Birds by the river")
+    XCTAssertTrue(app.buttons["Remove Link Preview"].exists)
+    capture(app, "Bluemoji__hidden-url")
+    tap(app, "composer-add-link")
+    XCTAssertTrue(app.buttons["composer-hide-link"].waitForExistence(timeout: 10))
+    XCTAssertEqual(editor.value as? String, original)
+    capture(app, "Bluemoji__restored-url")
+  }
+
   func testInsertAtTheCaretAndKeepTyping() throws {
     let app = open("composer")
     let editor = app.textViews.firstMatch

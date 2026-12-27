@@ -38,23 +38,30 @@ extension URLCardResponse {
 struct ComposeURLCardView: View {
   @Environment(\.catbirdTheme) private var theme
   let card: URLCardResponse
-  let onRemove: () -> Void
-  let willBeUsedAsEmbed: Bool
-  var onRemoveURLFromText: (() -> Void)?
-  var urlPresentInText: Bool = true
+  let embedURL: String
+  let editor: PostComposerViewModel
+
+  private var willBeUsedAsEmbed: Bool { editor.willBeUsedAsEmbed(for: embedURL) }
 
   var body: some View {
+    let entryID = editor.currentThreadEntry.id
     VStack(alignment: .leading, spacing: Space.sm) {
       cardPreview
 
-      if let removeURLAction = onRemoveURLFromText, willBeUsedAsEmbed, urlPresentInText {
+      if let action = editor.previewTextAction(for: embedURL) {
+        let hiding = action == .hide
         CatbirdChip(
-          title: Text("Hide URL in text"),
-          systemImage: "text.badge.minus",
+          title: hiding ? Text("Hide URL in text") : Text("Add URL to text"),
+          systemImage: hiding ? "text.badge.minus" : "text.badge.plus",
           size: .sm,
-          action: removeURLAction
+          action: { editor.changePreviewText(action, for: embedURL, entryID: entryID) }
         )
-        .accessibilityHint("Removes the link text from your post while keeping this preview card")
+        .accessibilityIdentifier(hiding ? "composer-hide-link" : "composer-add-link")
+        .accessibilityHint(
+          hiding
+            ? Text("Removes the link text from your post while keeping this preview card")
+            : Text("Adds the link address to the end of your post")
+        )
       }
 
       if !willBeUsedAsEmbed {
@@ -84,7 +91,7 @@ struct ComposeURLCardView: View {
         label: "Remove Link Preview",
         kind: .glass,
         size: .sm,
-        action: onRemove
+        action: { editor.removeURLCard(for: embedURL) }
       )
       .padding(Space.sm)
     }

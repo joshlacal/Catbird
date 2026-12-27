@@ -279,29 +279,6 @@ extension PostComposerViewModel {
         return selectedEmbedURL == url && urlCards[url] != nil
     }
 
-  func removeURLFromText(for url: String) {
-    guard detectedURLs.contains(url),
-      let removal = ComposerLinkEdit.hiddenAddressRange(url, in: postText, bluemoji: bluemoji, links: manualLinkFacets)
-    else {
-      return
-    }
-    let range = NSRange(removal, in: postText)
-    let links = ComposerLinkEdit.movingLinks(activeLinkFacets, replacing: range, withLength: 0)
-    urlsKeptForEmbed.insert(url)
-    isUpdatingText = true
-    // Use the deletion boundary for matching repeated aliases, then restore the actual caret.
-    let caret = max(0, cursorPosition)
-    cursorPosition = range.location
-    postText.removeSubrange(removal)
-    let removedBeforeCaret = min(range.length, max(0, caret - range.location))
-    cursorPosition = min(postText.utf16.count, caret - removedBeforeCaret)
-    isUpdatingText = false
-    updateManualLinkFacets(from: links)
-    syncAttributedTextFromPlainText()
-    updatePostContent()
-    resetTypingAttributes()
-  }
-
     /// Reset UITextView typing attributes to default to prevent link styling inheritance
     func resetTypingAttributes() {
         #if os(iOS)

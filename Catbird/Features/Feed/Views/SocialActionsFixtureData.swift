@@ -24,6 +24,22 @@
     }
 
     static let viewerDID = "did:plc:socialfixtureviewer"
+    @MainActor static var linkDraft: PostComposerDraft {
+      let address = "https://example.org/walk"
+      var entry = ThreadEntry()
+      entry.text = "Birds by the river " + address
+      entry.detectedURLs = [address]
+      entry.selectedEmbedURL = address
+      entry.urlCards[address] = URLCardResponse(
+        error: "", likelyType: "html", url: address,
+        title: "Riverside walk", description: "A guide to the kingfishers along the trail.", image: "")
+      return PostComposerDraft(
+        postText: entry.text, mediaItems: [], videoItem: nil, selectedGif: nil,
+        selectedLanguages: [], selectedLabels: [], outlineTags: [],
+        threadEntries: [CodableThreadEntry(from: entry, parentPost: nil, quotedPost: nil)],
+        isThreadMode: false, currentThreadIndex: 0, parentPostURI: nil, quotedPostURI: nil)
+    }
+
     static var pollDraft: PostComposerDraft {
       var question = draft("Which bird should we look for on our next river walk?")
       question.poll = CatbirdPollDraft(options: [.init(text: "Kingfisher"), .init(text: "Great blue heron")])

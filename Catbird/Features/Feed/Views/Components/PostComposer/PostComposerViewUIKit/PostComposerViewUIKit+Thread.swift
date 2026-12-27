@@ -340,14 +340,8 @@ extension PostComposerViewUIKit {
         .padding(.horizontal, Space.lg)
     }
     if let embedURL = vm.selectedEmbedURL, let card = vm.urlCards[embedURL] {
-      ComposeURLCardView(
-        card: card,
-        onRemove: { vm.removeURLCard(for: embedURL) },
-        willBeUsedAsEmbed: vm.willBeUsedAsEmbed(for: embedURL),
-        onRemoveURLFromText: { vm.removeURLFromText(for: embedURL) },
-        urlPresentInText: !vm.urlsKeptForEmbed.contains(embedURL)
-      )
-      .padding(.horizontal, Space.lg)
+      ComposeURLCardView(card: card, embedURL: embedURL, editor: vm)
+        .padding(.horizontal, Space.lg)
     }
   }
 

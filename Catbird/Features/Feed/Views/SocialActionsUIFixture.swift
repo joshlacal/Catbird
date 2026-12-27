@@ -17,7 +17,7 @@ struct SocialActionsUIFixture: View {
   @State private var inspectingOwnLabels: Bool?
     @State private var preview: Preview?
     private enum Preview: String, Identifiable {
-      case edit, image, history, poll, bluemoji, composer, story, chatImage, chatComposer, stickerFeed
+      case edit, image, history, poll, bluemoji, composer, linkPreview, story, chatImage, chatComposer, stickerFeed
       var id: String { rawValue }
     }
   @State private var showingDrafts = false
@@ -109,6 +109,10 @@ struct SocialActionsUIFixture: View {
                 BluemojiChatPreview()
               case .chatImage:
                 BluemojiPicker(onImage: { _, alt in result = alt })
+              case .linkPreview:
+                PostComposerViewUIKit(
+                  restoringFromDraft: SocialActionsFixtureData.linkDraft,
+                  appState: appState, editingSession: sceneContext.composerEditingSession)
               case .composer:
                 PostComposerViewUIKit(
                   initialText: "Hello! ", appState: appState, editingSession: sceneContext.composerEditingSession)

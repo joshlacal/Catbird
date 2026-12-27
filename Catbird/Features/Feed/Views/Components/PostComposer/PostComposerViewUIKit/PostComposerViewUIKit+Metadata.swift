@@ -21,23 +21,7 @@ extension PostComposerViewUIKit {
       
       if let embedURL = vm.selectedEmbedURL,
          let card = vm.urlCards[embedURL] {
-        ComposeURLCardView(
-          card: card,
-          onRemove: {
-            pcMetadataLogger.info("PostComposerMetadata: Removing URL card for: \(embedURL)")
-            vm.removeURLCard(for: embedURL)
-          },
-          willBeUsedAsEmbed: vm.willBeUsedAsEmbed(for: embedURL),
-          onRemoveURLFromText: {
-            pcMetadataLogger.info("PostComposerMetadata: Removing URL from text: \(embedURL)")
-            vm.removeURLFromText(for: embedURL)
-          },
-          urlPresentInText: !vm.urlsKeptForEmbed.contains(embedURL)
-        )
-        .onAppear {
-            pcMetadataLogger.debug("PostComposerMetadata: Displaying URL card for: \(embedURL)")
-
-        }
+        ComposeURLCardView(card: card, embedURL: embedURL, editor: vm)
       }
     }
     .padding(.horizontal, Space.lg)
