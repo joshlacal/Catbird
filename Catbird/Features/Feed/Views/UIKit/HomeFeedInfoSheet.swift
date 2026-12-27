@@ -8,7 +8,6 @@
     private struct CreatorInfo {
       let did: String
       let handle: String
-      let displayName: String?
     }
 
     @Environment(AppState.self) private var appState
@@ -82,15 +81,13 @@
       if let creator = model.generator?.creator {
         return CreatorInfo(
           did: creator.did.didString(),
-          handle: creator.handle.description,
-          displayName: creator.displayName
+          handle: creator.handle.description
         )
       }
       if let creator = model.listDetails?.creator {
         return CreatorInfo(
           did: creator.did.didString(),
-          handle: creator.handle.description,
-          displayName: creator.displayName
+          handle: creator.handle.description
         )
       }
       return nil

@@ -119,17 +119,6 @@
       showingFeedInfo = false
     }
 
-    func presentPendingInfoFollowUp() {
-      guard let followUp = pendingInfoFollowUp else { return }
-      pendingInfoFollowUp = nil
-      switch followUp {
-      case .askCatbird:
-        showingCopilot = true
-      case .report:
-        showingReportSheet = true
-      }
-    }
-
     func isDefaultFeed(_ uri: ATProtocolURI, appState: AppState) -> Bool {
       appState.feedLibraryActions.pinnedFeeds.first == uri.uriString()
     }

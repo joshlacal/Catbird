@@ -11,6 +11,7 @@ import Petrel
 import SwiftUI
 import TipKit
 
+// periphery:ignore - used by macOS RefinedSearchView and SearchFilterWiringTests.
 /// Whether the search page hides its own content behind `.searchSuggestions`, and
 /// whether the native suggestions container is transparent.
 ///

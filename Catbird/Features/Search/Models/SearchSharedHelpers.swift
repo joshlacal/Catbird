@@ -22,10 +22,12 @@ struct SearchHistoryRefillState: Equatable, Sendable {
     }
   }
 
+  // periphery:ignore - used by macOS RefinedSearchView and SearchFilterWiringTests.
   func isPending(token: UUID) -> Bool {
     activeToken == token && targetQuery != nil
   }
 
+  // periphery:ignore - used by macOS RefinedSearchView and SearchFilterWiringTests.
   func shouldRestoreFocus(token: UUID, currentText: String, isCurrentlyFocused: Bool) -> Bool {
     guard activeToken == token, let targetQuery else { return false }
     let matchesOrClearedDuringDeactivation =
