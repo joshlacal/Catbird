@@ -95,6 +95,7 @@ struct BluemojiPicker: View {
         }
       }
       .background(theme.surface(.canvas))
+      .disabled(fetching)
       .navigationTitle("Bluemoji")
       .searchable(text: $query, prompt: "Search emoji and stickers")
       .searchFocused($searchFocused)
@@ -106,7 +107,11 @@ struct BluemojiPicker: View {
       }
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", role: .cancel) { dismiss() }
+          Button("Cancel", role: .cancel) {
+            request?.cancel()
+            dismiss()
+          }
+          .accessibilityIdentifier("bluemoji-cancel")
         }
         if appState != nil {
           ToolbarItem(placement: .principal) {
@@ -114,6 +119,7 @@ struct BluemojiPicker: View {
               Text("Explore").tag(false)
               Text("My Bluemoji").tag(true)
             }
+            .disabled(fetching)
           }
           ToolbarItem(placement: .primaryAction) {
             Button {
@@ -122,6 +128,7 @@ struct BluemojiPicker: View {
               Label("New Bluemoji", systemImage: "plus")
             }
             .accessibilityIdentifier("bluemoji-create")
+            .disabled(fetching)
           }
         }
       }
@@ -138,7 +145,6 @@ struct BluemojiPicker: View {
           }
         }
       }
-      .disabled(fetching)
       .task(id: lookup) { [snapshot = lookup] in
         await load(snapshot)
       }

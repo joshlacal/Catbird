@@ -160,7 +160,7 @@ printf '%s' "$PR_LABEL"
 
 class BranchPinsAndSandboxingTests(unittest.TestCase):
   def test_branch_pins_allowlist_and_resolved_file(self):
-    self.assertEqual(set(check_branch_pins.ALLOWLIST), {"petrelbluemoji"})
+    self.assertEqual(check_branch_pins.ALLOWLIST, {})
     proc = subprocess.run(
         [sys.executable, str(SCRIPTS_DIR / "check_branch_pins.py")],
         text=True,
@@ -174,10 +174,10 @@ class BranchPinsAndSandboxingTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
     )
     pins = {pin["identity"]: pin["state"] for pin in resolved["pins"]}
-    self.assertEqual(
-        pins["petrelbluemoji"].get("branch"), "agy/petrel-unknown-redesign"
-    )
-    self.assertNotIn("branch", pins["bluemojikit"])
+    for package in ("petrelbluemoji", "bluemojikit"):
+      with self.subTest(package=package):
+        self.assertNotIn("branch", pins[package])
+        self.assertRegex(pins[package]["revision"], r"^[a-f0-9]{40}$")
 
   def test_pbxproj_enables_script_sandboxing_everywhere_and_declares_xcfilelists(self):
     pbxproj = (REPO_ROOT / "Catbird.xcodeproj/project.pbxproj").read_text(encoding="utf-8")

@@ -396,7 +396,7 @@ extension NativeFeedRowSupport {
     if quoted.author.viewer?.muted == true { return false }
     if quoted.author.viewer?.blockedBy == true { return false }
     if BlockRelationship(viewer: quoted.author.viewer).direction != .unknown { return false }
-    guard quoted.value.decoded(AppBskyFeedPost.self) != nil else {
+      guard let post = quoted.value.decoded(AppBskyFeedPost.self), customMediaReason(post) == nil else {
       return false
     }
     if let policy {

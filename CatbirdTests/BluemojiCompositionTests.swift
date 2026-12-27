@@ -173,6 +173,16 @@ struct BluemojiCompositionTests {
       return (model, session)
     }
 
+    @Test("Quoted inline emoji defer to the hosted renderer even when the feed omits all projected embeds")
+    func inlineQuote() async throws {
+      let (item, _) = try await catalogItems()
+      let source = try FeedRowTestPosts.cachedPost().feedViewPost.post
+      let post = AppBskyFeedPost(text: item.name, facets: [item.facet(byteStart: 0)], createdAt: source.indexedAt)
+      let quote = AppBskyEmbedRecord.ViewRecord(
+        uri: source.uri, cid: source.cid, author: source.author, value: .record(post), indexedAt: source.indexedAt)
+      #expect(!NativeFeedRowSupport.supportsQuoteRecord(.appBskyEmbedRecordViewRecord(quote), policy: nil))
+    }
+
     @Test("Public threads preserve independent rich text and stickers through submission")
     func submitThread() async throws {
       let (item, sticker) = try await catalogItems()

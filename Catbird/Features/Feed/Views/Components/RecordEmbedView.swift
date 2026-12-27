@@ -326,11 +326,10 @@ struct RecordEmbedView: View {
                     if let feedPost = post.value.decoded(AppBskyFeedPost.self),
             !feedPost.text.isEmpty, sticker?.replacesText != true
           {
-                        Text(feedPost.text)
-                            .appFont(AppTextRole.body)
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, Space.xs)
+            FeedBluemojiQuoteText(
+              post: feedPost, media: moderation.media, visibility: stickerVisibility
+            )
+            .padding(.top, Space.xs)
                     }
           if let sticker {
             FeedBluemojiStickerView(sticker: sticker, mediaModeration: moderation.media)
@@ -403,11 +402,10 @@ struct RecordEmbedView: View {
             if let feedPost = post.value.decoded(AppBskyFeedPost.self) {
         let sticker = FeedBluemojiSticker(quote: post, visibility: stickerVisibility)
         if !feedPost.text.isEmpty, sticker?.replacesText != true {
-                    Text(feedPost.text)
-                        .appFont(AppTextRole.body)
-                        .foregroundStyle(.primary)
-                        .lineLimit(nil)
-                        .fixedSize(horizontal: false, vertical: true)
+          FeedBluemojiQuoteText(
+            post: feedPost, media: moderation.media, visibility: stickerVisibility
+          )
+          .lineLimit(nil)
                 }
         if let sticker {
           FeedBluemojiStickerView(sticker: sticker, mediaModeration: moderation.media)

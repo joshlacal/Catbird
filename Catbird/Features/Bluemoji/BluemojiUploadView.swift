@@ -13,12 +13,18 @@ struct BluemojiUploadView: View {
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @State private var artwork: BluemojiUploadImage?
+  @FocusState private var describing: Bool
   @State private var name = ""
   @State private var alt = ""
   @State private var sticker = true
   @State private var publishing = false
   @State private var message: String?
   @State private var confirmed = false
+  @State private var discarding = false
+
+  private var hasUnsavedChanges: Bool {
+    artwork != nil || !name.isEmpty || !alt.isEmpty || !sticker
+  }
 
   private var alias: String? { try? BluemojiCatalog.alias(name) }
 
@@ -34,6 +40,9 @@ struct BluemojiUploadView: View {
         VStack(alignment: .leading, spacing: Space.xl) {
           BluemojiUploadSource(artwork: $artwork, notice: $message)
           VStack(alignment: .leading, spacing: Space.sm) {
+            Text("Short name")
+              .appFont(AppTextRole.headline)
+              .accessibilityHidden(true)
             CatbirdTextField(
               text: $name, prompt: String(localized: "happy-cat"), label: String(localized: "Short name"),
               autocorrectionDisabled: true
@@ -53,10 +62,23 @@ struct BluemojiUploadView: View {
               )
             }
           }
-          CatbirdTextField(
-            text: $alt, prompt: String(localized: "Describe the image"), label: String(localized: "Alt text")
-          )
-          .accessibilityIdentifier("bluemoji-new-alt")
+          VStack(alignment: .leading, spacing: Space.sm) {
+            Text("Image description")
+              .appFont(AppTextRole.headline)
+              .accessibilityHidden(true)
+            TextEditor(text: $alt)
+              .appFont(AppTextRole.body)
+              .foregroundStyle(theme.text(.primary))
+              .focused($describing)
+              .scrollContentBackground(.hidden)
+              .scrollDisabled(true)
+              .frame(minHeight: ControlHeight.lg + Space.xl)
+              .padding(.horizontal, Space.md)
+              .padding(.vertical, Space.xs)
+              .catbirdTextFieldChrome(isFocused: describing)
+              .accessibilityLabel("Image description")
+              .accessibilityIdentifier("bluemoji-new-alt")
+          }
           Toggle("Also make a full-size sticker", isOn: $sticker)
             .appFont(AppTextRole.body)
           CatbirdNotice(
@@ -85,8 +107,20 @@ struct BluemojiUploadView: View {
       .navigationTitle("New Bluemoji")
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", role: .cancel) { dismiss() }.disabled(publishing)
+          Button("Cancel", role: .cancel) {
+            if hasUnsavedChanges { discarding = true } else { dismiss() }
+          }
+          .accessibilityIdentifier("bluemoji-cancel-creation")
+          .disabled(publishing)
         }
+      }
+      .confirmationDialog(
+        "Discard this Bluemoji?", isPresented: $discarding, titleVisibility: .visible
+      ) {
+        Button("Discard Bluemoji", role: .destructive) { dismiss() }
+        Button("Keep Editing", role: .cancel) {}
+      } message: {
+        Text("The image, name and description will be removed from this form. Your draft will stay open.")
       }
       .confirmationDialog("Publish to your public collection?", isPresented: $confirmed, titleVisibility: .visible) {
         Button("Publish Publicly") {
@@ -97,7 +131,7 @@ struct BluemojiUploadView: View {
         Text("This publishes the image now. Your draft stays unsent.")
       }
     }
-    .interactiveDismissDisabled(publishing)
+    .interactiveDismissDisabled(hasUnsavedChanges || publishing)
     .catbirdSheetChrome()
   }
 

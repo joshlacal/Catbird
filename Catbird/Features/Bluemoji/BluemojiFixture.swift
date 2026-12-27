@@ -178,7 +178,11 @@
       let plain = AppBskyFeedPost(
         text: prefix + inline.name, facets: [inline.facet(byteStart: prefix.utf8.count)],
         embed: .unexpected(first), createdAt: now)
-      let quoted = AppBskyFeedPost(text: rocket.name, embed: .unexpected(second), createdAt: now)
+      let stars = try await catalog.item(did: did, name: ":sparkles:")
+      let quotePrefix = "Ready for liftoff "
+      let quoted = AppBskyFeedPost(
+        text: quotePrefix + stars.name, facets: [stars.facet(byteStart: quotePrefix.utf8.count)],
+        embed: .unexpected(second), createdAt: now)
       let record = AppBskyEmbedRecord.ViewRecord(
         uri: try ATProtocolURI(uriString: "at://did:plc:socialfixtureauthor/app.bsky.feed.post/quoted"),
         cid: CIDString(CID.fromDAGCBOR(Data("quoted".utf8))), author: sample.author,
@@ -190,7 +194,7 @@
         AppBskyFeedDefs.PostView(
           uri: try ATProtocolURI(uriString: "at://did:plc:socialfixtureauthor/app.bsky.feed.post/outer"),
           cid: CIDString(CID.fromDAGCBOR(Data("outer".utf8))), author: sample.author,
-          record: .record(AppBskyFeedPost(text: "Ready for liftoff.", createdAt: now)),
+          record: .record(AppBskyFeedPost(text: "See you up there!", createdAt: now)),
           embed: .appBskyEmbedRecordView(view), indexedAt: now)
       ]
     }

@@ -76,6 +76,7 @@ struct FeedBluemojiStickerTests {
         uri: original.uri, cid: original.cid, author: original.author,
         value: .record(record()), indexedAt: original.indexedAt)
       #expect(FeedBluemojiSticker(quote: view, visibility: .public)?.replacesText == true)
+      #expect(!NativeFeedRowSupport.supportsQuoteRecord(.appBskyEmbedRecordViewRecord(view), policy: nil))
       #expect(FeedBluemojiSticker(quote: view, visibility: nil) == nil)
       #expect(FeedBluemojiSticker(quote: view, visibility: .circle(CircleOpenFixtures.circle)) == nil)
     }

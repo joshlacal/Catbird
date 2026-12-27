@@ -7,7 +7,11 @@ final class BluemojiUITests: XCTestCase {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["--social-actions-ui-fixture", "-AppleLanguages", "(en)"]
-    if largeText { app.launchArguments.append("--social-large-text") }
+    if largeText {
+      app.launchArguments += [
+        "--social-large-text", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"
+      ]
+    }
     app.launchEnvironment["CATBIRD_POST_PREVIEW"] = surface
     app.launch()
     return app
@@ -98,10 +102,29 @@ final class BluemojiUITests: XCTestCase {
     tap(app, "bluemoji-create")
     XCTAssertTrue(app.buttons["bluemoji-choose-image"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["bluemoji-choose-file"].exists)
+    XCTAssertTrue(app.textViews["bluemoji-new-alt"].exists)
     let publish = app.buttons["bluemoji-publish"]
     XCTAssertTrue(publish.exists)
     XCTAssertFalse(publish.isEnabled)
     capture(app, "Bluemoji__upload")
+  }
+
+  func testCancelKeepsChangesUntilDiscardIsConfirmed() {
+    let app = open("chatImage")
+    tap(app, "bluemoji-create")
+    let field = app.textViews["bluemoji-new-alt"]
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    let description = "A blue bird on a frosty branch.\nIts feathers are ruffled by the wind."
+    field.tap()
+    field.typeText(description)
+    tap(app, "bluemoji-cancel-creation")
+    tap(app, "Keep Editing")
+    XCTAssertEqual(field.value as? String, description)
+    XCTAssertFalse(app.buttons["bluemoji-publish"].isEnabled)
+    tap(app, "bluemoji-cancel-creation")
+    tap(app, "Discard Bluemoji")
+    XCTAssertTrue(field.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["bluemoji-create"].waitForExistence(timeout: 10))
   }
 
   func testInsertAtTheCaretAndKeepTyping() throws {
@@ -157,6 +180,12 @@ final class BluemojiUITests: XCTestCase {
     XCTAssertTrue(sticker.waitForExistence(timeout: 10))
     XCTAssertTrue(sticker.isHittable)
     XCTAssertTrue(app.buttons["bluemoji-insert"].isHittable)
+    // Accessibility sizes switch to a dedicated preview. A regular-sized
+    // sheet can pass both hit tests above while still showing the results.
+    XCTAssertFalse(app.buttons["bluemoji-filter-stickers"].exists)
+    XCTAssertGreaterThanOrEqual(sticker.frame.height, 44)
     capture(app, "Bluemoji__large")
+    tap(app, "Clear selection")
+    XCTAssertTrue(app.buttons["bluemoji-filter-stickers"].waitForExistence(timeout: 10))
   }
 }
