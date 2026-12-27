@@ -8,9 +8,13 @@ import plistlib
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "ci"))
+import select_release_build_targets  # noqa: E402
 
 try:
   import yaml as _pyyaml
@@ -73,6 +77,18 @@ class PbxprojRunScriptTests(unittest.TestCase):
         'dsymutil "$giphy_framework/GiphyUISDK" -o "$BUILT_PRODUCTS_DIR/GiphyUISDK.framework.dSYM"',
         script,
     )
+    for lineno, raw_line in enumerate(script.splitlines(), start=1):
+      stripped = raw_line.strip()
+      if not stripped or stripped.startswith("#"):
+        continue
+      self.assertIsNone(
+          re.search(r"(?:^|[;&|`(\s])find\s+", stripped),
+          msg=f"Run Script line {lineno} must not crawl directories with find: {stripped}",
+      )
+      self.assertIsNone(
+          re.search(r"\bfor\s+\w+\s+in\s+[^\n]*BUILT_PRODUCTS_DIR[^\n]*\*", stripped),
+          msg=f"Run Script line {lineno} must not glob BUILT_PRODUCTS_DIR: {stripped}",
+      )
     proc = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
     self.assertEqual(proc.returncode, 0, msg=proc.stderr)
 
@@ -431,15 +447,55 @@ class WorkflowValidationTests(unittest.TestCase):
   def test_release_build_workflow_structure_and_shell_syntax(self):
     data = self._check_workflow_shell_steps(RELEASE_BUILD_WORKFLOW)
     on_block = data.get("on", data.get(True, data.get("true")))
-    self.assertNotIn("pull_request", on_block)
+    self.assertIn("pull_request", on_block)
+    self.assertEqual(
+        set(on_block["pull_request"]["types"]),
+        {"opened", "synchronize", "reopened", "labeled"},
+    )
+    # pull_request must not use static paths: so `verify-release` label works on Swift-only PRs.
+    self.assertNotIn("paths", on_block["pull_request"])
     self.assertIn("push", on_block)
     self.assertIn("workflow_dispatch", on_block)
     self.assertIn("main", on_block["push"]["branches"])
 
+    concurrency = data["concurrency"]
+    self.assertIn("github.event.action == 'labeled'", concurrency["group"])
+    self.assertIn("github.event.label.name != 'verify-release'", concurrency["group"])
+    self.assertIn("-label-noop", concurrency["group"])
+    cancel_expr = str(concurrency["cancel-in-progress"])
+    self.assertIn("github.ref != 'refs/heads/main'", cancel_expr)
+    self.assertIn("github.event.action == 'labeled'", cancel_expr)
+
+    selector_job = data["jobs"]["select-targets"]
+    self.assertEqual(selector_job["runs-on"], "ubuntu-24.04")
+    self.assertIn("should_run", selector_job["outputs"])
+    self.assertIn("matrix", selector_job["outputs"])
+
     job = data["jobs"]["release-build"]
+    self.assertEqual(job["name"], "Release Build (${{ matrix.label }})")
     self.assertEqual(job["runs-on"], "xcode-27")
-    platforms = {item["platform"] for item in job["strategy"]["matrix"]["include"]}
-    self.assertEqual(platforms, {"ios", "macos"})
+    self.assertGreaterEqual(job["timeout-minutes"], 150)
+    self.assertEqual(job["needs"], "select-targets")
+    self.assertIn("needs.select-targets.outputs.should_run == 'true'", job["if"])
+    self.assertIn("fromJSON(needs.select-targets.outputs.matrix)", job["strategy"]["matrix"]["include"])
+
+    setup_steps = [
+        s
+        for s in job["steps"]
+        if s.get("uses") == "./Catbird/.github/actions/setup-xcode-workspace"
+    ]
+    self.assertEqual(len(setup_steps), 1)
+    self.assertEqual(setup_steps[0]["with"]["cache_derived_data"], "true")
+    self.assertEqual(setup_steps[0]["with"]["derived_data_cache_mode"], "restore-only")
+    self.assertEqual(setup_steps[0]["with"]["configuration"], "release")
+
+    save_steps = [
+        s
+        for s in job["steps"]
+        if str(s.get("uses", "")).startswith("actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+    ]
+    self.assertEqual(len(save_steps), 1)
+    self.assertIn("always()", save_steps[0].get("if", ""))
     workflow_text = RELEASE_BUILD_WORKFLOW.read_text(encoding="utf-8")
     self.assertNotIn("DEBUG_INFORMATION_FORMAT=dwarf\n", workflow_text)
     self.assertNotIn("DEBUG_INFORMATION_FORMAT=dwarf ", workflow_text)
@@ -447,6 +503,93 @@ class WorkflowValidationTests(unittest.TestCase):
     self.assertIn("wholemodule", workflow_text)
     self.assertIn("VALIDATE_PRODUCT", workflow_text)
     self.assertIn("verify_ios_ci_dependencies.py", workflow_text)
+
+  def test_setup_xcode_workspace_action_uses_node24_cache_and_valid_shell(self):
+    action_path = REPO_ROOT / ".github/actions/setup-xcode-workspace/action.yml"
+    data = load_yaml(action_path)
+    action_text = action_path.read_text(encoding="utf-8")
+    self.assertNotIn("0057852bfaa89a56745cba8c7296529d2fc39830", action_text)
+    steps = data["runs"]["steps"]
+    for idx, step in enumerate(steps):
+      if "run" in step:
+        script = re.sub(r"\$\{\{[^}]+\}\}", "GITHUB_EXPR", step["run"])
+        proc = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
+        self.assertEqual(
+            proc.returncode,
+            0,
+            msg=f"Bash syntax error in setup-xcode-workspace step={idx} ({step.get('name')}):\n{proc.stderr}",
+        )
+    cache_uses = [s.get("uses", "") for s in steps if str(s.get("uses", "")).startswith("actions/cache")]
+    self.assertIn("actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", cache_uses)
+    self.assertIn("actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", cache_uses)
+
+  def test_release_build_pr_fanout_constraints(self):
+    # push to main and workflow_dispatch keep the full iOS + macOS matrix
+    for event_name in ("push", "workflow_dispatch"):
+      decision = select_release_build_targets.select_targets(event_name=event_name)
+      self.assertTrue(decision["should_run"])
+      self.assertEqual(
+          {item["platform"] for item in decision["matrix"]},
+          {"ios", "macos"},
+      )
+
+    # Routine Swift PR without verify-release label schedules zero xcode-27 jobs
+    swift_only = select_release_build_targets.select_targets(
+        event_name="pull_request",
+        event_action="synchronize",
+        pr_labels=["enhancement"],
+        changed_files=[
+            "Catbird/Features/Feed/Views/FeedsStartPage.swift",
+            "CatbirdTests/FeedTests.swift",
+        ],
+    )
+    self.assertFalse(swift_only["should_run"])
+    self.assertEqual(swift_only["matrix"], [])
+
+    # Build-config path PRs run ONLY iOS (never macOS)
+    for config_path in (
+        "Catbird.xcodeproj/project.pbxproj",
+        "scripts/xcode/dsym-inputs.xcfilelist",
+        "Packages/CatbirdShared/Package.swift",
+        "Package.resolved",
+        "Telemetry.xcconfig",
+        ".github/actions/setup-xcode-workspace/action.yml",
+        ".github/workflows/release-build.yml",
+    ):
+      decision = select_release_build_targets.select_targets(
+          event_name="pull_request",
+          event_action="synchronize",
+          changed_files=[config_path],
+      )
+      self.assertTrue(decision["should_run"], msg=f"Expected iOS Release build for {config_path}")
+      self.assertEqual(
+          [item["platform"] for item in decision["matrix"]],
+          ["ios"],
+          msg=f"pull_request must never schedule macOS for {config_path}",
+      )
+      self.assertEqual(decision["matrix"][0]["setup_platform"], "ios-device")
+
+    # Adding verify-release label on a Swift-only PR runs ONLY iOS
+    labeled = select_release_build_targets.select_targets(
+        event_name="pull_request",
+        event_action="labeled",
+        added_label="verify-release",
+        pr_labels=["verify-release"],
+        changed_files=["Catbird/Features/Feed/Views/FeedsStartPage.swift"],
+    )
+    self.assertTrue(labeled["should_run"])
+    self.assertEqual([item["platform"] for item in labeled["matrix"]], ["ios"])
+
+    # Adding an unrelated label does not re-trigger xcode-27 even on config PRs
+    unrelated_label = select_release_build_targets.select_targets(
+        event_name="pull_request",
+        event_action="labeled",
+        added_label="needs-review",
+        pr_labels=["needs-review"],
+        changed_files=["Catbird.xcodeproj/project.pbxproj"],
+    )
+    self.assertFalse(unrelated_label["should_run"])
+    self.assertEqual(unrelated_label["matrix"], [])
 
   def test_release_cd_workflow_structure_and_guardrails(self):
     data = self._check_workflow_shell_steps(RELEASE_CD_WORKFLOW)
