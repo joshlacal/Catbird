@@ -28,6 +28,7 @@
       self.fold = fold.map { Self.normalizedFold(AdaptiveDetailDivision(frame: $0, isActive: $0.width > 0)) }
     }
 
+    // periphery:ignore - AdaptiveDetailNavigationTests supplies active, inactive and horizontal divisions.
     init(width: CGFloat, division: AdaptiveDetailDivision?) {
       let containerWidth = width.isFinite ? max(0, width.rounded()) : 0
       self.width = containerWidth
@@ -80,6 +81,7 @@
       return Self.centredFoldBand.contains(fold.midX / width)
     }
 
+    // periphery:ignore - AdaptiveDetailNavigationTests checks the default split threshold at 799 and 800 points.
     var fitsTwoPanes: Bool { width >= Self.minimumSplitWidth }
 
     private var centredFold: CGRect? {

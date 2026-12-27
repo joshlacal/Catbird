@@ -135,40 +135,6 @@ struct ContrastAwareBackgroundModifier: ViewModifier {
     }
 }
 
-// MARK: - Navigation Bar Modifiers
-
-extension View {
-    /// Apply themed navigation bar appearance
-    func themedNavigationBar(_ themeManager: ThemeManager) -> some View {
-        self.modifier(ThemedNavigationBarModifier(themeManager: themeManager))
-    }
-}
-
-struct ThemedNavigationBarModifier: ViewModifier {
-    let themeManager: ThemeManager
-    @Environment(\.colorScheme) private var colorScheme
-    
-    func body(content: Content) -> some View {
-        content
-            .onAppear {
-                applyNavigationBarTheme()
-            }
-            .onChange(of: colorScheme) {
-                applyNavigationBarTheme()
-            }
-            .onChange(of: themeManager.darkThemeMode) {
-                applyNavigationBarTheme()
-            }
-            .onChange(of: themeManager.colorSchemeOverride) {
-                applyNavigationBarTheme()
-            }
-    }
-    
-    private func applyNavigationBarTheme() {
-        // Navigation bar typography and accent tint are owned by ThemeManager.applyTheme().
-    }
-}
-
 // MARK: - Helper Views for Theme Access
 
 struct ThemedContrastAwareBackground: View {
