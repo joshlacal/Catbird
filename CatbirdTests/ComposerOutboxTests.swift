@@ -1341,10 +1341,13 @@ struct ComposerOutboxTests {
       private var completion: CheckedContinuation<Bool, Never>?
       private(set) var saved: [ComposerOutboxItem] = []
       private(set) var stagedID: UUID?
+      private var isFirstWrite = true
       var failLaterWrites = false
 
       func save(_ items: [ComposerOutboxItem], revision: UInt64) async -> Bool {
-        if revision == 1 {
+        // A rejected edit or discard retries the same revision. Block only the first attempt.
+        if isFirstWrite {
+          isFirstWrite = false
           stagedID = items.last?.id
           let accepted: Bool = await withCheckedContinuation { continuation in
             completion = continuation
