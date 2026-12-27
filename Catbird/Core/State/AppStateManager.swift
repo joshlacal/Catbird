@@ -165,7 +165,7 @@ final class AppStateManager {
         if let client = lifecycle.appState?.atProtoClient {
           Task { @MainActor in
             if let account = await client.getCurrentAccount(), account.did == newDID,
-               self.lifecycle.userDID == newDID
+              self.lifecycle.userDID == newDID
             {
               CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
                 accountDID: newDID,

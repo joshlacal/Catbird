@@ -86,7 +86,8 @@ enum UserFacingError {
   static func isCustomServerAuthorizationError(
     _ error: Error,
     target: ServerTarget? = nil,
-    mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch? = CatbirdOAuthScopes.activeServerAuthorizationMismatch()
+    mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch? =
+      CatbirdOAuthScopes.activeServerAuthorizationMismatch()
   ) -> Bool {
     if case ChatManager.ChatError.customServerUnauthorized = error {
       return target == nil || target == .chat
@@ -108,30 +109,44 @@ enum UserFacingError {
   static func customServerRecoveryMessage(
     action: String? = nil,
     target: ServerTarget? = nil,
-    mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch? = CatbirdOAuthScopes.activeServerAuthorizationMismatch()
+    mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch? =
+      CatbirdOAuthScopes.activeServerAuthorizationMismatch()
   ) -> String {
-    let isChatOnly = target == .chat
+    let isChatOnly =
+      target == .chat
       || (target == nil && mismatch?.chatUnsupported == true && mismatch?.appViewUnsupported == false)
     if let action, !action.isEmpty {
       if isChatOnly {
         return String(
-          localized: "Couldn’t \(action). Your custom chat server isn’t authorized by this sign-in session. Open Servers settings or reset to Bluesky.",
+          localized: """
+            Couldn’t \(action). Your custom chat server isn’t authorized by this sign-in session. \
+            Open Servers settings or reset to Bluesky.
+            """,
           comment: "Custom chat server mismatch error sentence — variable is the attempted action."
         )
       }
       return String(
-        localized: "Couldn’t \(action). Your custom server isn’t authorized by this sign-in session. Open Servers settings or reset to Bluesky.",
+        localized: """
+          Couldn’t \(action). Your custom server isn’t authorized by this sign-in session. \
+          Open Servers settings or reset to Bluesky.
+          """,
         comment: "Custom server mismatch error sentence — variable is the attempted action."
       )
     }
     if isChatOnly {
       return String(
-        localized: "Your custom chat server isn’t authorized by this sign-in session. Open Servers settings or reset to Bluesky.",
+        localized: """
+          Your custom chat server isn’t authorized by this sign-in session. \
+          Open Servers settings or reset to Bluesky.
+          """,
         comment: "Custom chat server mismatch error sentence without an action phrase."
       )
     }
     return String(
-      localized: "Your custom server isn’t authorized by this sign-in session. Open Servers settings or reset to Bluesky.",
+      localized: """
+        Your custom server isn’t authorized by this sign-in session. \
+        Open Servers settings or reset to Bluesky.
+        """,
       comment: "Custom server mismatch error sentence without an action phrase."
     )
   }

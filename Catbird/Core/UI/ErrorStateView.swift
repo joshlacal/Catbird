@@ -293,7 +293,9 @@ struct ErrorStateView: View {
       }
     }
   }
+}
 
+extension ErrorStateView {
   @MainActor
   private func openServersSettings() {
     sceneContext?.navigationManager.settingsPresenter?(.servers)

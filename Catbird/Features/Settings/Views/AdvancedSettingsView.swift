@@ -123,11 +123,11 @@ struct AdvancedSettingsView: View {
     grantedScopes: Set<String>?
   ) -> CatbirdOAuthScopes.ServerAudienceKind? {
     guard let grantedScopes,
-          let mismatch = CatbirdOAuthScopes.customServerMismatch(
-            appViewDID: appViewDID,
-            chatDID: chatDID,
-            grantedScopes: grantedScopes
-          )
+      let mismatch = CatbirdOAuthScopes.customServerMismatch(
+        appViewDID: appViewDID,
+        chatDID: chatDID,
+        grantedScopes: grantedScopes
+      )
     else { return nil }
     if mismatch.appViewUnsupported { return .appView }
     if mismatch.chatUnsupported { return .chat }
@@ -136,9 +136,9 @@ struct AdvancedSettingsView: View {
 
   private var isAppViewScopeUnsupported: Bool {
     guard selectedAppViewOption == .custom,
-          let grantedScopes,
-          appViewAddressError == nil,
-          !CatbirdOAuthScopes.isDefaultBlueskyServer(customAppViewDID, kind: .appView)
+      let grantedScopes,
+      appViewAddressError == nil,
+      !CatbirdOAuthScopes.isDefaultBlueskyServer(customAppViewDID, kind: .appView)
     else { return false }
     return CatbirdOAuthScopes.appViewCoverage(
       forServiceDID: customAppViewDID,
@@ -147,9 +147,9 @@ struct AdvancedSettingsView: View {
   }
   private var isChatScopeUnsupported: Bool {
     guard selectedChatOption == .custom,
-          let grantedScopes,
-          chatAddressError == nil,
-          !CatbirdOAuthScopes.isDefaultBlueskyServer(customChatDID, kind: .chat)
+      let grantedScopes,
+      chatAddressError == nil,
+      !CatbirdOAuthScopes.isDefaultBlueskyServer(customChatDID, kind: .chat)
     else { return false }
     return CatbirdOAuthScopes.chatCoverage(
       forServiceDID: customChatDID,
@@ -323,7 +323,10 @@ struct AdvancedSettingsView: View {
             CatbirdNotice(
               tone: .warning,
               title: "Not supported with current sign-in",
-              message: "This sign-in session only authorizes Bluesky, Blacksky, and Eurosky app servers. Choose a preset above to save."
+              message: """
+                This sign-in session only authorizes Bluesky, Blacksky, and Eurosky app servers. \
+                Choose a preset above to save.
+                """
             )
           }
         }
@@ -396,17 +399,27 @@ struct AdvancedSettingsView: View {
     switch (mismatch.appViewUnsupported, mismatch.chatUnsupported) {
     case (true, true):
       return String(
-        localized: "Your saved custom app and chat servers aren’t authorized by this sign-in session. Reset to Bluesky to restore timelines and messages.",
-        comment: "Recovery notice when both saved custom AppView and chat servers are unsupported by the active session."
+        localized: """
+          Your saved custom app and chat servers aren’t authorized by this sign-in session. \
+          Reset to Bluesky to restore timelines and messages.
+          """,
+        comment:
+          "Recovery notice when both saved custom AppView and chat servers are unsupported by the active session."
       )
     case (true, false):
       return String(
-        localized: "Your saved custom app server isn’t authorized by this sign-in session. Reset to Bluesky or choose a supported preset to restore timelines.",
+        localized: """
+          Your saved custom app server isn’t authorized by this sign-in session. \
+          Reset to Bluesky or choose a supported preset to restore timelines.
+          """,
         comment: "Recovery notice when the saved custom AppView server is unsupported by the active session."
       )
     case (false, true):
       return String(
-        localized: "Your saved custom chat server isn’t authorized by this sign-in session. Reset to Bluesky to restore direct messages.",
+        localized: """
+          Your saved custom chat server isn’t authorized by this sign-in session. \
+          Reset to Bluesky to restore direct messages.
+          """,
         comment: "Recovery notice when the saved custom chat server is unsupported by the active session."
       )
     case (false, false):
@@ -525,36 +538,16 @@ struct AdvancedSettingsView: View {
       }
       guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision) else { return false }
 
-      // Determine AppView option
-      let resolvedAppView = AppViewOption.resolve(did: account.bskyAppViewDID)
-      selectedAppViewOption = resolvedAppView.option
-      customAppViewDID = resolvedAppView.customDID
-      
-      // Determine Chat option
-      if account.bskyChatDID == "did:web:api.bsky.chat#bsky_chat" {
-        selectedChatOption = .blueskyPBC
-        customChatDID = ""
-      } else {
-        selectedChatOption = .custom
-        customChatDID = account.bskyChatDID
-      }
-      
-      baseline = currentDraft
-      if case .gateway = await client.currentAuthMode {
-        let resolvedScopes = Set(await expectedAppState.resolveGrantedOAuthScopes())
-        guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision) else {
-          return false
-        }
-        grantedScopes = resolvedScopes.isEmpty ? nil : resolvedScopes
-      } else {
-        grantedScopes = nil
-      }
-      CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
-        accountDID: account.did,
-        appViewDID: account.bskyAppViewDID,
-        chatDID: account.bskyChatDID,
-        grantedScopes: grantedScopes
-      )
+      applyLoadedAccountSelection(account)
+      guard
+        await syncLoadedGrantedScopes(
+          for: account,
+          client: client,
+          expectedAppState: expectedAppState,
+          expectedDID: expectedDID,
+          expectedRevision: expectedRevision
+        )
+      else { return false }
       if reconcileRuntime { saveOutcomeUnconfirmed = false; error = nil }
       return true
     } catch {
@@ -564,6 +557,49 @@ struct AdvancedSettingsView: View {
       }
       return false
     }
+  }
+
+  private func applyLoadedAccountSelection(_ account: Account) {
+    let resolvedAppView = AppViewOption.resolve(did: account.bskyAppViewDID)
+    selectedAppViewOption = resolvedAppView.option
+    customAppViewDID = resolvedAppView.customDID
+
+    if account.bskyChatDID == "did:web:api.bsky.chat#bsky_chat" {
+      selectedChatOption = .blueskyPBC
+      customChatDID = ""
+    } else {
+      selectedChatOption = .custom
+      customChatDID = account.bskyChatDID
+    }
+
+    baseline = currentDraft
+  }
+
+  private func syncLoadedGrantedScopes(
+    for account: Account,
+    client: ATProtoClient,
+    expectedAppState: AppState,
+    expectedDID: String,
+    expectedRevision: Int
+  ) async -> Bool {
+    if case .gateway = await client.currentAuthMode {
+      let resolvedScopes = Set(await expectedAppState.resolveGrantedOAuthScopes())
+      guard !Task.isCancelled,
+        SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision)
+      else {
+        return false
+      }
+      grantedScopes = resolvedScopes.isEmpty ? nil : resolvedScopes
+    } else {
+      grantedScopes = nil
+    }
+    CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+      accountDID: account.did,
+      appViewDID: account.bskyAppViewDID,
+      chatDID: account.bskyChatDID,
+      grantedScopes: grantedScopes
+    )
+    return true
   }
   
   private func resetToDefaults() {
@@ -642,7 +678,10 @@ struct AdvancedSettingsView: View {
         code: -6,
         userInfo: [
           NSLocalizedDescriptionKey: String(
-            localized: "This sign-in session only authorizes Bluesky, Blacksky, and Eurosky app servers. Choose a preset above to save.",
+            localized: """
+              This sign-in session only authorizes Bluesky, Blacksky, and Eurosky app servers. \
+              Choose a preset above to save.
+              """,
             comment: "Error when attempting to save an unauthorized custom AppView DID on a granular session."
           )
         ]

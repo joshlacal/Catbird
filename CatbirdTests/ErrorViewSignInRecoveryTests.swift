@@ -185,10 +185,13 @@ struct ErrorViewSignInRecoveryTests {
     }
     #expect(ErrorStateView(error: WrittenError()).resolvedDescription == "This list is private.")
   }
+}
 
-  // MARK: - Custom Server Authorization Recovery
-
-  @Test("HTTP 401 and 403 surface custom-server recovery only for the mismatching server and preserve sign-in/retry actions")
+@Suite("Custom Server Authorization Recovery Tests")
+struct CustomServerAuthorizationRecoveryTests {
+  @Test(
+    "HTTP 401 and 403 surface custom-server recovery only for the mismatching server and preserve actions"
+  )
   @MainActor
   func customServerMismatchTargetsMatchingServerAndPreservesActions() {
     let appViewMismatch = CatbirdOAuthScopes.CustomServerAuthorizationMismatch(
@@ -199,7 +202,7 @@ struct ErrorViewSignInRecoveryTests {
       (Petrel.NetworkError.responseError(statusCode: 401), .signInAndRetry),
       (Petrel.NetworkError.responseError(statusCode: 403), .retryOnly),
       (ATProtoXRPCError(error: "AuthRequired", statusCode: 401), .signInAndRetry),
-      (ATProtoXRPCError(error: "Forbidden", statusCode: 403), .retryOnly),
+      (ATProtoXRPCError(error: "Forbidden", statusCode: 403), .retryOnly)
     ]
 
     for (error, expectedMode) in authErrors {
@@ -245,8 +248,15 @@ struct ErrorViewSignInRecoveryTests {
         ) == expectedMode
       )
     }
+  }
 
-    // Verify ErrorStateView scopes showsCustomServerRecovery to the mismatching server while keeping actionMode intact.
+  @Test("ErrorStateView scopes custom-server recovery to the mismatching server and ignores non-auth errors")
+  @MainActor
+  func errorStateViewScopesCustomServerRecoveryToMatchingServer() {
+    let appViewMismatch = CatbirdOAuthScopes.CustomServerAuthorizationMismatch(
+      appViewUnsupported: true,
+      chatUnsupported: false
+    )
     let accountDID = "did:plc:errorstateview-test"
     defer { CatbirdOAuthScopes.clearActiveServerAuthorizationContext(for: accountDID) }
     CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
