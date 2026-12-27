@@ -9,7 +9,7 @@ struct EnhancedResultsSection<Content: View>: View {
     let showDivider: Bool
     let alignment: HorizontalAlignment
     @ViewBuilder let content: () -> Content
-    @Environment(\.catbirdTheme) private var theme
+  @Environment(\.catbirdTheme) private var theme
     
     init(
         title: LocalizedStringResource,
@@ -31,7 +31,7 @@ struct EnhancedResultsSection<Content: View>: View {
         VStack(alignment: alignment, spacing: 0) {
             HStack {
                 Image(systemName: icon)
-                    .foregroundStyle(theme.accentText)
+          .foregroundStyle(theme.accentText)
                     .appFont(AppTextRole.headline)
                 
                 Text(title)
@@ -40,29 +40,29 @@ struct EnhancedResultsSection<Content: View>: View {
                 if let count = count {
                     Text(verbatim: "(\(count.formatted(.number)))")
                         .appFont(AppTextRole.subheadline)
-                        .foregroundStyle(theme.text(.secondary))
-                        .padding(.leading, Space.hairline)
+            .foregroundStyle(theme.text(.secondary))
+            .padding(.leading, Space.hairline)
                 }
                 
                 Spacer()
             }
-            .padding(.vertical, Space.md)
-            .padding(.horizontal, Space.screenMargin)
-            .background(theme.surface(.card))
+      .padding(.vertical, Space.md)
+      .padding(.horizontal, Space.screenMargin)
+      .background(theme.surface(.card))
             
             if showDivider {
-                CatbirdHairline(extent: .fullWidth)
+        CatbirdHairline(extent: .fullWidth)
             }
             
             content()
-                .padding(.horizontal, Space.screenMargin)
-                .padding(.vertical, Space.sm)
-        }
-        .background(theme.surface(.card))
-        .catbirdClip(.md)
-        .catbirdElevation(.raised)
         .padding(.horizontal, Space.screenMargin)
         .padding(.vertical, Space.sm)
+        }
+    .background(theme.surface(.card))
+    .catbirdClip(.md)
+    .catbirdElevation(.raised)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.vertical, Space.sm)
     }
 }
 

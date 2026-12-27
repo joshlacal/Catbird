@@ -88,7 +88,7 @@ struct ProfileRowView: View {
                 )
 
                 // Profile info
-                VStack(alignment: .leading, spacing: Space.hairline) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
                     nameLine
                     handleLine
                     descriptionText
@@ -100,10 +100,10 @@ struct ProfileRowView: View {
                 // Follow button if logged in and not self
                 if appState.isAuthenticated && !isSelf {
                     followButton()
-                        .padding(.top, Space.hairline)
+            .padding(.top, Space.hairline)
                 }
             }
-            .foregroundStyle(.primary)
+      .foregroundStyle(.primary)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -149,7 +149,7 @@ struct ProfileRowView: View {
             if let pronouns = profile.pronouns, !pronouns.isEmpty {
                 Text(pronouns)
                     .appFont(AppTextRole.caption)
-                    .foregroundStyle(.secondary)
+          .foregroundStyle(.secondary)
                     .textScale(.secondary)
                     .lineLimit(1)
           .nameBaselineAnchor()
@@ -159,10 +159,10 @@ struct ProfileRowView: View {
 
     @ViewBuilder
     private var handleLine: some View {
-        HStack(spacing: Space.sm) {
+    HStack(spacing: Space.sm) {
             Text(verbatim: "@\(profile.handle)")
                 .appFont(AppTextRole.subheadline)
-                .foregroundStyle(.secondary)
+        .foregroundStyle(.secondary)
                 .lineLimit(1)
 
             if showsFollowsBadge {
@@ -176,9 +176,9 @@ struct ProfileRowView: View {
         if let descriptionString {
             Text(descriptionString)
                 .multilineTextAlignment(.leading)
-                .appFont(AppTextRole.subheadline.weight(.regular))
-                .foregroundStyle(.secondary)
-                .padding(.top, Space.xs)
+        .appFont(AppTextRole.subheadline.weight(.regular))
+        .foregroundStyle(.secondary)
+        .padding(.top, Space.xs)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
         }

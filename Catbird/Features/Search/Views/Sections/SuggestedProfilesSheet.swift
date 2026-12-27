@@ -21,7 +21,7 @@ struct SuggestedProfilesSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.catbirdTheme) private var theme
+  @Environment(\.catbirdTheme) private var theme
     @Environment(\.locale) private var locale
     
     private let logger = Logger(subsystem: "blue.catbird", category: "SuggestedProfilesSheet")
@@ -38,7 +38,7 @@ struct SuggestedProfilesSheet: View {
   var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: Space.lg) {
+        VStack(spacing: Space.lg) {
           if isLoading && visibleProfiles.isEmpty {
                         loadingView
           } else if visibleProfiles.isEmpty {
@@ -47,7 +47,7 @@ struct SuggestedProfilesSheet: View {
                         profilesListView
                     }
                 }
-                .padding(.vertical, Space.lg)
+        .padding(.vertical, Space.lg)
             }
             .background(Color.dynamicGroupedBackground(appState.themeManager, currentScheme: colorScheme))
             .navigationTitle("Find Friends")
@@ -95,20 +95,20 @@ struct SuggestedProfilesSheet: View {
     }
     
     private var loadingView: some View {
-        VStack(spacing: Space.md) {
+    VStack(spacing: Space.md) {
             ProgressView()
                 .scaleEffect(1.2)
             
             Text("Finding profiles for you…")
                 .appFont(AppTextRole.subheadline)
-                .foregroundStyle(theme.text(.secondary))
+        .foregroundStyle(theme.text(.secondary))
         }
-        .padding(.vertical, Space.xxl)
+    .padding(.vertical, Space.xxl)
         .frame(maxWidth: .infinity)
         .background(Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme))
     .catbirdClip(.md)
         .mainContentFrame()
-        .padding(.horizontal, Space.lg)
+    .padding(.horizontal, Space.lg)
     }
     
   private var emptyStateView: some View {
@@ -124,21 +124,21 @@ struct SuggestedProfilesSheet: View {
   }
 
     private var profilesListView: some View {
-        VStack(spacing: Space.md) {
+    VStack(spacing: Space.md) {
       ForEach(visibleProfiles, id: \.did) { profile in
                 profileCard(profile: profile)
             }
         }
         .mainContentFrame()
-        .padding(.horizontal, Space.lg)
+    .padding(.horizontal, Space.lg)
     }
     
     private func profileCard(profile: AppBskyActorDefs.ProfileView) -> some View {
-        HStack(alignment: .top, spacing: Space.md) {
+    HStack(alignment: .top, spacing: Space.md) {
             Button {
                 onSelect(profile)
             } label: {
-                HStack(alignment: .top, spacing: Space.md) {
+        HStack(alignment: .top, spacing: Space.md) {
                     AsyncProfileImage(
             url: URL(string: profile.avatar?.uriString() ?? ""),
             displayName: profile.displayName,
@@ -148,11 +148,11 @@ struct SuggestedProfilesSheet: View {
             labels: profile.labels
           )
                 
-                    VStack(alignment: .leading, spacing: Space.xs) {
-                        HStack(alignment: .center, spacing: Space.xs) {
+          VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(alignment: .center, spacing: Space.xs) {
                             Text(profile.displayName ?? profile.handle.description)
                                 .appFont(AppTextRole.body.weight(.semibold))
-                                .foregroundStyle(theme.text(.primary))
+                .foregroundStyle(theme.text(.primary))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
 
@@ -167,20 +167,20 @@ struct SuggestedProfilesSheet: View {
                     
                         Text(verbatim: "@\(profile.handle)")
                             .appFont(AppTextRole.subheadline)
-                            .foregroundStyle(theme.text(.secondary))
+              .foregroundStyle(theme.text(.secondary))
                             .lineLimit(1)
                             .truncationMode(.middle)
                     
                         if let description = profile.description, !description.isEmpty {
                             Text(description)
                                 .appFont(AppTextRole.footnote)
-                                .foregroundStyle(theme.text(.tertiary))
+                .foregroundStyle(theme.text(.tertiary))
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
-                                .padding(.top, Space.hairline)
+                .padding(.top, Space.hairline)
                         }
                     
-                        HStack(spacing: Space.md) {
+            HStack(spacing: Space.md) {
                             if let viewer = profile.viewer, let knownFollowers = viewer.knownFollowers, knownFollowers.count > 0 {
                                 Label {
                                     Text(
@@ -190,9 +190,9 @@ struct SuggestedProfilesSheet: View {
                                         .appFont(AppTextRole.caption)
                                 } icon: {
                                     Image(systemName: "person.2.fill")
-                                        .appFont(AppTextRole.caption2)
+                    .appFont(AppTextRole.caption2)
                                 }
-                                .foregroundStyle(theme.text(.secondary))
+                .foregroundStyle(theme.text(.secondary))
                             }
                         
                             if let createdAt = profile.createdAt {
@@ -204,12 +204,12 @@ struct SuggestedProfilesSheet: View {
                                         .appFont(AppTextRole.caption)
                                 } icon: {
                                     Image(systemName: "calendar")
-                                        .appFont(AppTextRole.caption2)
+                    .appFont(AppTextRole.caption2)
                                 }
-                                .foregroundStyle(theme.text(.secondary))
+                .foregroundStyle(theme.text(.secondary))
                             }
                         }
-                        .padding(.top, Space.xs)
+            .padding(.top, Space.xs)
                     }
                 
                     Spacer(minLength: 0)
@@ -222,14 +222,14 @@ struct SuggestedProfilesSheet: View {
             // Keep Follow outside the profile-navigation button so each action has its own hit target.
             EnhancedFollowButton(profile: profile)
         }
-        .padding(Space.lg)
+    .padding(Space.lg)
         .frame(maxWidth: .infinity)
         .background(
             Color.dynamicSecondaryBackground(appState.themeManager, currentScheme: colorScheme)
         )
         .overlay(
       Radius.md.shape
-                .stroke(theme.border(.subtle), lineWidth: 0.5)
+        .stroke(theme.border(.subtle), lineWidth: 0.5)
         )
     .catbirdClip(.md)
     }

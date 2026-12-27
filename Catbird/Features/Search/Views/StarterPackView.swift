@@ -316,12 +316,12 @@ struct StarterPackView: View {
     // MARK: - Loading & Error States
     
     private var loadingView: some View {
-        VStack(spacing: Space.xxl) {
+    VStack(spacing: Space.xxl) {
             ProgressView()
                 .controlSize(.large)
             
             Text("Loading starter pack…")
-                .foregroundStyle(theme.text(.secondary))
+        .foregroundStyle(theme.text(.secondary))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -593,18 +593,18 @@ struct StarterPackView: View {
                     await followAllAction(pack)
                 }
             } label: {
-                HStack(spacing: Space.sm) {
+        HStack(spacing: Space.sm) {
                     if isFollowingAll {
                         ProgressView()
                             .progressViewStyle(.circular)
-                            .tint(theme.onAccent)
+              .tint(theme.onAccent)
                         Text("Following…")
-                            .appFont(AppTextRole.subheadline.weight(.semibold))
+              .appFont(AppTextRole.subheadline.weight(.semibold))
                     } else if allFollowed {
                         Image(systemName: "checkmark")
-                            .appFont(AppTextRole.subheadline.weight(.bold))
+              .appFont(AppTextRole.subheadline.weight(.bold))
                         Text("All Followed")
-                            .appFont(AppTextRole.subheadline.weight(.semibold))
+              .appFont(AppTextRole.subheadline.weight(.semibold))
                     } else {
                         Image(systemName: "person.badge.plus")
                         if count > 0 {
@@ -612,10 +612,10 @@ struct StarterPackView: View {
                                 "Follow All (\(count))",
                                 comment: "Button to follow all unfollowed accounts in a starter pack — variable is the number of accounts"
                             )
-                                .appFont(AppTextRole.subheadline.weight(.semibold))
+              .appFont(AppTextRole.subheadline.weight(.semibold))
                         } else {
                             Text("Follow All", comment: "Button to follow all accounts in a starter pack")
-                                .appFont(AppTextRole.subheadline.weight(.semibold))
+                .appFont(AppTextRole.subheadline.weight(.semibold))
                         }
                     }
                 }

@@ -21,8 +21,8 @@ struct ResultsSection<Content: View>: View {
         } header: {
             Text(title)
                 .appFont(AppTextRole.headline)
-                .padding(.vertical, Space.sm)
-                .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.sm)
+        .padding(.horizontal, Space.lg)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
         }
@@ -39,7 +39,7 @@ struct NoResultsView: View {
     let action: (() -> Void)?
     let isAnimationRepeating: Bool
 
-    @Environment(\.catbirdTheme) private var theme
+  @Environment(\.catbirdTheme) private var theme
     @State private var isAnimating = false
     
     init(
@@ -61,11 +61,11 @@ struct NoResultsView: View {
     }
     
     var body: some View {
-        VStack(spacing: Space.xl) {
+    VStack(spacing: Space.xl) {
             // SRCH-011: Enhanced icon with animation
             ZStack {
                 Circle()
-                    .fill(theme.surface(.elevated))
+          .fill(theme.surface(.elevated))
                     .frame(width: 96, height: 96)
                     .scaleEffect(isAnimating ? 1.1 : 1.0)
                     .opacity(isAnimating ? 0.5 : 0.8)
@@ -77,21 +77,21 @@ struct NoResultsView: View {
                 
                 Image(systemName: icon)
                     .appFont(size: 48)
-                    .foregroundStyle(theme.accentText)
+          .foregroundStyle(theme.accentText)
           .catbirdSymbolPulse(options: isAnimationRepeating ? .repeating : .nonRepeating)
             }
-            .padding(.bottom, Space.sm)
+      .padding(.bottom, Space.sm)
             
-            VStack(spacing: Space.sm) {
+      VStack(spacing: Space.sm) {
                 Text("No \(type) found")
                     .appFont(AppTextRole.title3.weight(.semibold))
-                    .foregroundStyle(theme.text(.primary))
+          .foregroundStyle(theme.text(.primary))
                 
                 // SRCH-011: Show query in a subtle way
                 if !query.isEmpty {
                     Text("for \"\(query)\"")
                         .appFont(AppTextRole.subheadline)
-                        .foregroundStyle(theme.text(.secondary))
+            .foregroundStyle(theme.text(.secondary))
                 }
             }
             
@@ -99,13 +99,13 @@ struct NoResultsView: View {
             if let message = message {
                 Text(message)
                     .appFont(AppTextRole.body)
-                    .foregroundStyle(theme.text(.secondary))
+          .foregroundStyle(theme.text(.secondary))
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, Space.x3l)
-                    .padding(.top, Space.xs)
+          .padding(.horizontal, Space.x3l)
+          .padding(.top, Space.xs)
             } else {
                 // Default suggestions
-                VStack(spacing: Space.md) {
+        VStack(spacing: Space.md) {
                     suggestionRow(
                         icon: "checkmark.circle",
                         text: LocalizedStringResource("Try different keywords", comment: "Search empty state suggestion")
@@ -119,7 +119,7 @@ struct NoResultsView: View {
                         text: LocalizedStringResource("Use fewer or more general words", comment: "Search empty state suggestion")
                     )
                 }
-                .padding(.horizontal, Space.x3l)
+        .padding(.horizontal, Space.x3l)
             }
             
             // SRCH-011: Enhanced action button with glass effect
@@ -131,11 +131,11 @@ struct NoResultsView: View {
                     }
                 }
                 .buttonStyle(.catbird(.primary, size: .lg))
-                .padding(.top, Space.sm)
+        .padding(.top, Space.sm)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, Space.x6l)
+    .padding(.vertical, Space.x6l)
         .padding(.horizontal)
         .onAppear {
             isAnimating = true
@@ -144,18 +144,18 @@ struct NoResultsView: View {
     
     // SRCH-011: Helper view for suggestions
     private func suggestionRow(icon: String, text: LocalizedStringResource) -> some View {
-        HStack(spacing: Space.sm) {
+    HStack(spacing: Space.sm) {
             Image(systemName: icon)
                 .appFont(AppTextRole.caption)
-                .foregroundStyle(theme.accentText)
+        .foregroundStyle(theme.accentText)
             
             Text(text)
                 .appFont(AppTextRole.subheadline)
-                .foregroundStyle(theme.text(.secondary))
+        .foregroundStyle(theme.text(.secondary))
             
             Spacer()
         }
-        .padding(.vertical, Space.xs)
+    .padding(.vertical, Space.xs)
     }
 }
 
@@ -187,7 +187,7 @@ struct SearchErrorView: View {
 }
 
 #Preview("Results Section") {
-    VStack(spacing: Space.lg) {
+  VStack(spacing: Space.lg) {
         ResultsSection(title: "Profiles") {
             Text("Profile results would go here")
                 .padding()

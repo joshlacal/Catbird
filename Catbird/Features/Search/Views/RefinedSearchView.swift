@@ -427,15 +427,15 @@ struct RefinedSearchView: View {
 
             // Edge-to-edge content; individual rows constrain via .mainContentFrame()
             VStack(spacing: 0) {
-                if shouldShowFilterBar {
+        if shouldShowFilterBar {
                     SearchFilterBar(
                         filterState: viewModel.filterState,
                         locale: locale,
-                        onUpdateFilters: { updated in
-                            if let client = appState.atProtoClient {
-                                viewModel.applyFilterState(updated, client: client)
-                            }
-                        },
+            onUpdateFilters: { updated in
+              if let client = appState.atProtoClient {
+                viewModel.applyFilterState(updated, client: client)
+              }
+            },
                         onFiltersTap: { isShowingFiltersSheet = true },
                         onResetFilters: {
                             if let client = appState.atProtoClient {
@@ -446,7 +446,7 @@ struct RefinedSearchView: View {
                             }
                         }
                     )
-                    .catbirdTransition(.move(edge: .top).combined(with: .opacity))
+          .catbirdTransition(.move(edge: .top).combined(with: .opacity))
                 } else if shouldShowPostFiltersScopeNote {
                     postFiltersScopeNoteBanner
                 }
@@ -581,7 +581,7 @@ struct RefinedSearchView: View {
                     .onAppear { logger.debug("Showing loadingView") }
             }
         }
-        .catbirdAnimation(Motion.enter, value: viewModel.searchState)
+    .catbirdAnimation(Motion.enter, value: viewModel.searchState)
         .onChange(of: viewModel.searchState) { oldState, newState in
             logger.debug("Search state changed from \(String(describing: oldState)) to \(String(describing: newState))")
         }
@@ -935,7 +935,7 @@ struct RefinedSearchView: View {
             }
 
             if !matchingRecent.isEmpty || !profiles.isEmpty {
-                CatbirdHairline(extent: .leadingInset(Space.screenMargin))
+        CatbirdHairline(extent: .leadingInset(Space.screenMargin))
             }
         }
         .modifier(SearchSuggestionRowModifier())
@@ -953,7 +953,7 @@ struct RefinedSearchView: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("Recent search")
 
-                CatbirdHairline(extent: .leadingInset(Space.x5l + Space.sm))
+        CatbirdHairline(extent: .leadingInset(Space.x5l + Space.sm))
             }
             .modifier(SearchSuggestionRowModifier())
         }
@@ -964,12 +964,12 @@ struct RefinedSearchView: View {
             let lastProfileDID = profiles.last?.did
             VStack(alignment: .leading, spacing: 0) {
                 Text("Profiles")
-                    .appFont(AppTextRole.subheadline.weight(.semibold))
+          .appFont(AppTextRole.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, Space.screenMargin)
-                    .padding(.top, Space.md)
-                    .padding(.bottom, Space.sm)
+          .padding(.horizontal, Space.screenMargin)
+          .padding(.top, Space.md)
+          .padding(.bottom, Space.sm)
 
                 ForEach(profiles, id: \.did) { profile in
                     VStack(spacing: 0) {
@@ -982,7 +982,7 @@ struct RefinedSearchView: View {
                         .buttonStyle(.plain)
 
                         if profile.did != lastProfileDID {
-                            CatbirdHairline(extent: .leadingInset(Space.screenMargin + ControlHeight.minHitTarget + Space.md))
+              CatbirdHairline(extent: .leadingInset(Space.screenMargin + ControlHeight.minHitTarget + Space.md))
                         }
                     }
                 }
@@ -1189,7 +1189,7 @@ struct RefinedSearchView: View {
     #endif
 
     private func profileSuggestionRow(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
-        HStack(spacing: Space.md) {
+    HStack(spacing: Space.md) {
             AsyncProfileImage(
         url: URL(string: profile.avatar?.uriString() ?? ""),
         displayName: profile.displayName,
@@ -1198,10 +1198,10 @@ struct RefinedSearchView: View {
         did: profile.did.didString(),
         labels: profile.labels
             )
-            VStack(alignment: .leading, spacing: Space.hairline) {
-                HStack(spacing: Space.xs) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        HStack(spacing: Space.xs) {
                     Text(profile.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? "@\(profile.handle)")
-                        .appFont(AppTextRole.body.weight(.semibold))
+            .appFont(AppTextRole.body.weight(.semibold))
                         .foregroundStyle(Color.dynamicText(appState.themeManager, style: .primary, currentScheme: colorScheme))
                         .lineLimit(1)
 
@@ -1215,7 +1215,7 @@ struct RefinedSearchView: View {
                     }
                 }
 
-                HStack(spacing: Space.sm) {
+        HStack(spacing: Space.sm) {
                     Text(verbatim: "@\(profile.handle)")
                         .appFont(AppTextRole.subheadline)
                         .foregroundStyle(Color.dynamicText(appState.themeManager, style: .secondary, currentScheme: colorScheme))
@@ -1226,15 +1226,15 @@ struct RefinedSearchView: View {
                     }
                 }
             }
-            Spacer(minLength: Space.sm)
+      Spacer(minLength: Space.sm)
             Image(systemName: "chevron.forward")
                 .appFont(AppTextRole.caption.weight(.semibold))
                 .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, Space.screenMargin)
-        .padding(.vertical, Space.md)
-        .frame(minHeight: Space.x6l)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.vertical, Space.md)
+    .frame(minHeight: Space.x6l)
         .accessibilityElement(children: .combine)
     }
     

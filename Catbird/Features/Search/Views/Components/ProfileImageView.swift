@@ -5,13 +5,13 @@ import NukeUI
 struct ProfileImageView: View {
     let url: URL?
     let size: CGFloat
-    @Environment(\.catbirdTheme) private var theme
+  @Environment(\.catbirdTheme) private var theme
     @Environment(\.displayScale) private var displayScale
     
     var body: some View {
         ZStack {
             Circle()
-                .fill(theme.surface(.elevated))
+        .fill(theme.surface(.elevated))
                 .frame(width: size, height: size)
             
             if let url = url {

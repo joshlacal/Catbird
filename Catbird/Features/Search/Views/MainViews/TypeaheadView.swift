@@ -42,7 +42,7 @@ struct TypeaheadView: View {
                 suggestionsList
             }
         }
-        .catbirdAnimation(Motion.instant, value: viewModel.typeaheadResultsCount)
+    .catbirdAnimation(Motion.instant, value: viewModel.typeaheadResultsCount)
     }
     
     private var emptyStateView: some View {
@@ -85,7 +85,7 @@ struct TypeaheadView: View {
                         VStack(spacing: 0) {
                             ProfileRowView(profile: profile, path: $path)
                                 .mainContentFrame()
-                                .padding(.top, Space.sm)
+                .padding(.top, Space.sm)
                                 .onTapGesture {
                                     viewModel.addRecentProfileSearchBasic(profile: profile)
                                 }

@@ -9,11 +9,11 @@ import SwiftUI
 
 /// Skeleton loading view shown during search operations
 struct SearchLoadingSkeletonView: View {
-    @Environment(\.catbirdTheme) private var theme
+  @Environment(\.catbirdTheme) private var theme
     
     var body: some View {
         ScrollView {
-            VStack(spacing: Space.lg) {
+      VStack(spacing: Space.lg) {
                 // Profiles section skeleton
                 SearchSectionSkeleton(
                     title: LocalizedStringResource("Profiles", comment: "Search loading skeleton section header for user profiles"),
@@ -39,9 +39,9 @@ struct SearchLoadingSkeletonView: View {
                 )
             }
             .mainContentFrame()
-            .padding(.top, Space.sm)
+      .padding(.top, Space.sm)
         }
-        .background(theme.surface(.grouped))
+    .background(theme.surface(.grouped))
     }
 }
 
@@ -52,33 +52,33 @@ struct SearchSectionSkeleton: View {
     let itemCount: Int
     let itemType: SearchSkeletonItemType
     
-    @Environment(\.catbirdTheme) private var theme
+  @Environment(\.catbirdTheme) private var theme
     
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
+    VStack(alignment: .leading, spacing: Space.md) {
             // Section header
             HStack {
                 Image(systemName: icon)
-                    .foregroundStyle(theme.text(.secondary))
+          .foregroundStyle(theme.text(.secondary))
                     .appFont(AppTextRole.subheadline)
                 
                 Text(title)
-                    .appFont(AppTextRole.headline.weight(.semibold))
+          .appFont(AppTextRole.headline.weight(.semibold))
                 
                 Spacer()
             }
-            .padding(.horizontal, Space.screenMargin)
-            .padding(.top, Space.md)
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.top, Space.md)
             
             // Skeleton items
-            VStack(spacing: Space.sm) {
+      VStack(spacing: Space.sm) {
                 ForEach(0..<itemCount, id: \.self) { _ in
                     SkeletonItemView(type: itemType)
                 }
             }
         }
-        .background(theme.surface(.card))
-        .catbirdClip(.md)
+    .background(theme.surface(.card))
+    .catbirdClip(.md)
     }
 }
 
@@ -86,46 +86,46 @@ struct SearchSectionSkeleton: View {
 struct SkeletonItemView: View {
     let type: SearchSkeletonItemType
     
-    @Environment(\.catbirdTheme) private var theme
+  @Environment(\.catbirdTheme) private var theme
     
     var body: some View {
-        HStack(spacing: Space.md) {
+    HStack(spacing: Space.md) {
             // Avatar/Icon
             Circle()
-                .fill(theme.surface(.elevated))
+        .fill(theme.surface(.elevated))
                 .frame(width: avatarSize, height: avatarSize)
-                .catbirdShimmer()
+        .catbirdShimmer()
             
             // Content
-            VStack(alignment: .leading, spacing: Space.sm) {
+      VStack(alignment: .leading, spacing: Space.sm) {
                 // Title
-                Radius.xs.shape
-                    .fill(theme.surface(.elevated))
+        Radius.xs.shape
+          .fill(theme.surface(.elevated))
                     .frame(height: titleHeight)
                     .frame(maxWidth: titleWidth)
-                    .catbirdShimmer()
+          .catbirdShimmer()
                 
                 // Subtitle
-                Radius.xs.shape
-                    .fill(theme.border(.subtle))
+        Radius.xs.shape
+          .fill(theme.border(.subtle))
                     .frame(height: subtitleHeight)
                     .frame(maxWidth: subtitleWidth)
-                    .catbirdShimmer()
+          .catbirdShimmer()
                 
                 // Additional content for posts
                 if type == .post {
-                    Radius.xs.shape
-                        .fill(theme.border(.subtle))
-                        .frame(height: Space.md)
+          Radius.xs.shape
+            .fill(theme.border(.subtle))
+            .frame(height: Space.md)
                         .frame(maxWidth: .infinity)
-                        .catbirdShimmer()
+            .catbirdShimmer()
                 }
             }
             
             Spacer()
         }
-        .padding(.horizontal, Space.screenMargin)
-        .padding(.vertical, Space.md)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.vertical, Space.md)
     }
     
     // Type-specific sizing

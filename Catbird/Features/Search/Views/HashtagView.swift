@@ -115,7 +115,7 @@ struct HashtagView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
+    VStack(alignment: .leading, spacing: Space.md) {
             sortPicker
                 .frame(maxWidth: 320)
                 .frame(maxWidth: .infinity)
@@ -135,7 +135,7 @@ struct HashtagView: View {
 
             if !relatedTags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Space.sm) {
+          HStack(spacing: Space.sm) {
                         ForEach(relatedTags, id: \.self) { relatedTag in
                             CatbirdChip(title: Text(verbatim: "#\(relatedTag)")) {
                                 path.append(NavigationDestination.hashtag(relatedTag))
@@ -146,7 +146,7 @@ struct HashtagView: View {
                 .accessibilityLabel("Related hashtags")
             }
         }
-        .padding(.vertical, Space.sm)
+    .padding(.vertical, Space.sm)
     }
 
     @ViewBuilder
@@ -249,7 +249,7 @@ struct HashtagView: View {
             }
         }
         .buttonStyle(.borderless)
-        .padding(.vertical, Space.xxl)
+    .padding(.vertical, Space.xxl)
     }
 
     private var postsList: some View {

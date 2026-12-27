@@ -288,7 +288,7 @@ struct DiscoveryToolsSection: View {
                     .foregroundStyle(.tertiary)
             }
             .multilineTextAlignment(.leading)
-            .padding(.horizontal, Space.screenMargin)
+      .padding(.horizontal, Space.screenMargin)
             .padding(.vertical, Space.md)
             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
             .contentShape(Rectangle())
