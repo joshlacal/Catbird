@@ -430,7 +430,7 @@ final class UnreadReconciliationFakeService {
   var listRequests: [ListRequest] = []
   var spamLabelRequests: [[String]] = []
   var spamLabelsByDID: [String: [ComAtprotoLabelDefs.Label]] = [:]
-  var heldList: (String, UnreadSuspendedResponse<AppBskyNotificationListNotifications.Output>)?
+  fileprivate var heldList: (String, UnreadSuspendedResponse<AppBskyNotificationListNotifications.Output>)?
 
   var operations: NotificationPreferencesService {
     .init(
