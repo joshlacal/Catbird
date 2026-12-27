@@ -937,8 +937,7 @@ struct ProfileHeader: View {
             profileStatistic(
         count: count,
         title: LocalizedStringResource(
-          "Posts",
-          comment: "Profile statistic label for the number of posts published by this user."
+          "Posts", comment: "Profile statistic label for the number of posts published by this user."
         ),
         isHighlighted: isPostsSelected,
         isHorizontal: isHorizontal
@@ -952,6 +951,7 @@ struct ProfileHeader: View {
       }
     }
     .buttonStyle(.plain)
+    .accessibilityIdentifier("profile.postsCount")
     .accessibilityHint("Switches to the Posts tab and scrolls to posts")
   }
 

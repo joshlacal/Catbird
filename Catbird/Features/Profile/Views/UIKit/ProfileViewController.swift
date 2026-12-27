@@ -62,6 +62,7 @@
     var isHeaderScrolledPast = false
     var lastReportedScrolledPast: Bool?
     var scrollToTopRequestID = 0
+    var scrollToPinnedHeaderRequestID = 0
     var isBlocking = false
     var isMuting = false
     var isShowingCopilot = false
