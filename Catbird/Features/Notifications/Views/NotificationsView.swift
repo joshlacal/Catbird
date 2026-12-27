@@ -1548,7 +1548,7 @@ struct NotificationCard: View, Equatable {
   
   /// Resolves the original post URI for a like-via-repost or repost-via-repost notification
   /// when `subjectPost` wasn't hydrated, avoiding navigating to the repost record URI itself.
-  static func resolvedViaRepostPostURI(
+  nonisolated static func resolvedViaRepostPostURI(
     from notification: AppBskyNotificationListNotifications.Notification?
   ) -> ATProtocolURI? {
     guard let notification else { return nil }

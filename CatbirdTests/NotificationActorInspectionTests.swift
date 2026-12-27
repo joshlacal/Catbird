@@ -13,7 +13,7 @@ struct NotificationActorInspectionTests {
     index: Int,
     reason: String,
     reasonSubject: ATProtocolURI? = nil,
-    record: ATProtocolValueContainer = .data(.object([:]))
+    record: ATProtocolUnknown = .data(.object([:]))
   ) throws -> AppBskyNotificationListNotifications.Notification {
     let did = try DID(didString: "did:web:actor\(index).test")
     let handle = try Handle(handleString: "actor\(index).test")
@@ -45,7 +45,7 @@ struct NotificationActorInspectionTests {
     reportedCount: Int? = nil,
     subjectPostURI: ATProtocolURI? = nil,
     reasonSubject: ATProtocolURI? = nil,
-    record: ATProtocolValueContainer = .data(.object([:]))
+    record: ATProtocolUnknown = .data(.object([:]))
   ) throws -> GroupedNotification {
     let notifications = try (1...sampleCount).map { idx in
       try makeNotification(index: idx, reason: reason, reasonSubject: reasonSubject, record: record)
