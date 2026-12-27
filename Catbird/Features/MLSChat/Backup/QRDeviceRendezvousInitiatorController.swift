@@ -72,23 +72,7 @@ final class QRDeviceRendezvousInitiatorController {
 
     do {
       let stagedIdentity = resolvePreStagedIdentity()
-      let bindingNonce = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
-      let boundJkt = MLSQrRendezvousOfferPayload.boundJkt(
-        bindingNonce: bindingNonce,
-        deviceIdentity: stagedIdentity.deviceIdentity
-      )
-      let label = QRDeviceRendezvousConfig.currentDeviceLabel()
-      let initiator = try QrRendezvousInitiatorHandle.start(
-        jktNew: boundJkt,
-        clientId: CatbirdOAuthScopes.clientID,
-        deviceLabel: label
-      )
-      let rawOfferBytes = try initiator.offerBytes()
-      let framedOfferBytes = try MLSQrRendezvousOfferPayload.encode(
-        offerBytes: rawOfferBytes,
-        deviceIdentity: stagedIdentity.deviceIdentity,
-        bindingNonce: bindingNonce
-      )
+      let (initiator, framedOfferBytes) = try createFramedStage1Offer(for: stagedIdentity)
       let created = try await relay.createChannel(
         relayBaseURL: relayBaseURL,
         offerBytes: framedOfferBytes
@@ -121,6 +105,29 @@ final class QRDeviceRendezvousInitiatorController {
           ?? String(localized: "Couldn’t start QR sign-in. Check your connection and try again.")
       )
     }
+  }
+
+  private func createFramedStage1Offer(
+    for stagedIdentity: QRDeviceRendezvousPreStagedIdentity
+  ) throws -> (QrRendezvousInitiatorHandle, Data) {
+    let bindingNonce = QRDeviceRendezvousConfig.generateBindingNonceBase64URL()
+    let boundJkt = MLSQrRendezvousOfferPayload.boundJkt(
+      bindingNonce: bindingNonce,
+      deviceIdentity: stagedIdentity.deviceIdentity
+    )
+    let label = QRDeviceRendezvousConfig.currentDeviceLabel()
+    let initiator = try QrRendezvousInitiatorHandle.start(
+      jktNew: boundJkt,
+      clientId: CatbirdOAuthScopes.clientID,
+      deviceLabel: label
+    )
+    let rawOfferBytes = try initiator.offerBytes()
+    let framedOfferBytes = try MLSQrRendezvousOfferPayload.encode(
+      offerBytes: rawOfferBytes,
+      deviceIdentity: stagedIdentity.deviceIdentity,
+      bindingNonce: bindingNonce
+    )
+    return (initiator, framedOfferBytes)
   }
 
   private func resolvePreStagedIdentity() -> QRDeviceRendezvousPreStagedIdentity {

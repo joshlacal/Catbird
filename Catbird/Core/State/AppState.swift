@@ -2571,7 +2571,7 @@ final class AppState {
         if let handoff = PendingPartridgeHandoffStore.shared.take(forDID: targetUserDID) {
           let applied = await self.applyStagedPartridgeAdmissionProof(handoff, using: coordinator)
           if !applied {
-            self.logger.warning("MLS: Staged Partridge proof needs retry (\(coordinator.accountDidHash, privacy: .public))")
+            self.logger.warning("MLS: Staged Partridge proof failed (\(coordinator.accountDidHash, privacy: .public))")
           }
         }
         // An open that was cancelled, or that a reset overtook, must not be installed:

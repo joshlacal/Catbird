@@ -973,12 +973,11 @@ private struct LinkAuthorizedDeviceStepView: View {
         payload: scan.payload,
         rawJSON: scan.rawJSON,
         accountDID: appState?.userDID ?? viewModel.coordinator?.accountDid ?? "",
-        coordinator: viewModel.coordinator,
-        onCompleted: { message in
-          viewModel.statusBanner = message
-          onApproved(message)
-        }
-      )
+        coordinator: viewModel.coordinator
+      ) { message in
+        viewModel.statusBanner = message
+        onApproved(message)
+      }
     }
     .task {
       await prepareAndLoadSessions()

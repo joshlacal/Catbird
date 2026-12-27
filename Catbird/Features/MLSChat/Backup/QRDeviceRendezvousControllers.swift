@@ -79,15 +79,11 @@ final class QRDeviceRendezvousApprover {
         qrJson: rawQRJSON,
         offerBytes: decodedOffer.offerBytes
       )
-      do {
-        try MLSQrRendezvousOfferPayload.verifyIntegrity(
-          decoded: decodedOffer,
-          requestedJkt: try responder.requestedJkt()
-        )
-      } catch {
-        await relay.deleteChannel(url: channelURL)
-        throw QRDeviceRendezvousError.invalidOfferIntegrity
-      }
+      try await verifyStage1OfferIntegrity(
+        decodedOffer: decodedOffer,
+        responder: responder,
+        channelURL: channelURL
+      )
 
       let kemAcceptBytes = try responder.kemAcceptBytes()
       let putOutcome = try await relay.putChannel(
@@ -113,6 +109,22 @@ final class QRDeviceRendezvousApprover {
         UserFacingError.message(for: error, action: String(localized: "connect to your new device"))
           ?? String(localized: "Couldn’t connect to your new device. Try scanning the QR code again.")
       )
+    }
+  }
+
+  private func verifyStage1OfferIntegrity(
+    decodedOffer: MLSQrRendezvousOfferPayload.DecodedOffer,
+    responder: QrRendezvousResponderHandle,
+    channelURL: URL
+  ) async throws {
+    do {
+      try MLSQrRendezvousOfferPayload.verifyIntegrity(
+        decoded: decodedOffer,
+        requestedJkt: try responder.requestedJkt()
+      )
+    } catch {
+      await relay.deleteChannel(url: channelURL)
+      throw QRDeviceRendezvousError.invalidOfferIntegrity
     }
   }
 

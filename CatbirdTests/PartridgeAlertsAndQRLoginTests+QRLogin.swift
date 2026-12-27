@@ -198,11 +198,7 @@ extension PartridgeAlertsAndQRLoginTests {
     let checkCode = try #require(await waitForCheckCode(on: initiatorController))
     #expect(checkCode.count == 2)
 
-    let expectedHandoff = PartridgeAppHandoff(
-      partridgeEpochRoot: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
-      siblingApproveSig: "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
-      siblingLeafCertJson: "{\"deviceId\":\"12345678-1234-4123-8123-123456789abc\"}"
-    )
+    let expectedHandoff = makeSampleHandoff(deviceId: "12345678-1234-4123-8123-123456789abc")
     var receivedIdentity: MLSQrRendezvousDeviceIdentity?
     await approver.confirmAndSeal(
       enteredCheckCode: checkCode,
@@ -226,11 +222,11 @@ extension PartridgeAlertsAndQRLoginTests {
   }
 }
 
-private func makeSampleHandoff() -> PartridgeAppHandoff {
+private func makeSampleHandoff(deviceId: String = "sample-device-1") -> PartridgeAppHandoff {
   PartridgeAppHandoff(
     partridgeEpochRoot: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     siblingApproveSig: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
-    siblingLeafCertJson: "{\"deviceId\":\"sample-device-1\"}"
+    siblingLeafCertJson: "{\"deviceId\":\"\(deviceId)\"}"
   )
 }
 
