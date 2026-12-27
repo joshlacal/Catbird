@@ -222,6 +222,23 @@ struct AskCatbirdRuntimeTaintGateTests {
     #expect(await registry.contains(publicURL))
   }
 
+  @Test func privateReadsInEarlierTurnsKeepTheConversationOffTheWeb() {
+    let question = CopilotStoredTurn(id: UUID(), role: .user, text: "catch me up", createdAt: Date())
+    var answer = CopilotStoredTurn(id: UUID(), role: .assistant, text: "Your timeline…", createdAt: Date())
+    #expect(![question, answer].carriesPrivateData)
+
+    answer.researchSteps = [
+      CopilotToolActivity(
+        toolName: "get_following_timeline", phase: .completed, label: "Read")
+    ]
+    #expect([question, answer].carriesPrivateData)
+
+    answer.researchSteps = [
+      CopilotToolActivity(toolName: "search_posts", phase: .completed, label: "Found")
+    ]
+    #expect(![question, answer].carriesPrivateData)
+  }
+
   @Test func taintLatchIsMonotonic() async {
     let latch = AskCatbirdPrivateDataTaintLatch()
     #expect(await !latch.isTainted)

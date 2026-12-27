@@ -131,8 +131,8 @@ struct WebPageFetchTool: Tool {
   typealias Output = String
 
     static let privateDataTaintUnavailableMessage = """
-      Data unavailable: web pages cannot be opened during a turn that reads private account data. \
-      Summarize what is available from Bluesky and invite the user to open or ask about the link in a separate turn. \
+      Data unavailable: web pages cannot be opened in a conversation that has read private account data. \
+      Summarize what is available from Bluesky and invite the user to ask about the link in a new conversation. \
       Do not infer the page contents.
       """
 

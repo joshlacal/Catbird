@@ -620,7 +620,8 @@ actor BlueskyIntelligenceAgent {
             contextSize: contextSize
         )
         // The narrowed retry may not call tools that return raw, unnarrowed post lists.
-      let initiallyTainted = context.isPrivateContext || (narrowed?.wasTaintedByPrivateData ?? false)
+      let initiallyTainted =
+        context.isPrivateContext || history.carriesPrivateData || (narrowed?.wasTaintedByPrivateData ?? false)
       let basePlan =
         narrowed == nil
             ? fullPlan
@@ -895,7 +896,9 @@ actor BlueskyIntelligenceAgent {
         let localContextSize = model?.contextSize
         let proposalSink = TurnProposalSink()
         let sourceCollector = TurnSourceCollector()
-      let initiallyTainted = context.isPrivateContext || (fallbackCarryover?.wasTaintedByPrivateData ?? false)
+      let initiallyTainted =
+        context.isPrivateContext || history.carriesPrivateData
+        || (fallbackCarryover?.wasTaintedByPrivateData ?? false)
       let basePlan = CopilotTurnPlan.make(
             prompt: prompt,
             context: context,
