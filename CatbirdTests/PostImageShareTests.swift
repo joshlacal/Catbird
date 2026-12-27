@@ -231,8 +231,8 @@
     }
   }
 
-  private extension PostImageShareTests {
-    func makeExternalEmbed(thumb: URI?) -> AppBskyFeedDefs.PostViewEmbedUnion {
+  extension PostImageShareTests {
+    fileprivate func makeExternalEmbed(thumb: URI?) -> AppBskyFeedDefs.PostViewEmbedUnion {
       .appBskyEmbedExternalView(
         AppBskyEmbedExternal.View(
           external: AppBskyEmbedExternal.ViewExternal(
@@ -240,7 +240,7 @@
             title: "Example Article", description: "Article summary", thumb: thumb)))
     }
 
-    func makeVideoEmbed(thumbnail: URI?) -> AppBskyFeedDefs.PostViewEmbedUnion {
+    fileprivate func makeVideoEmbed(thumbnail: URI?) -> AppBskyFeedDefs.PostViewEmbedUnion {
       .appBskyEmbedVideoView(
         AppBskyEmbedVideo.View(
           cid: CIDString(CID.fromDAGCBOR(Data("video".utf8))),
@@ -248,7 +248,7 @@
           thumbnail: thumbnail, alt: nil, aspectRatio: nil, presentation: nil))
     }
 
-    func makePost(
+    fileprivate func makePost(
       text: String, embed: AppBskyFeedDefs.PostViewEmbedUnion? = nil
     ) throws -> AppBskyFeedDefs.PostView {
       let author = try ModerationFixtures.profile("alice")
@@ -260,7 +260,7 @@
         indexedAt: ATProtocolDate(date: Date()))
     }
 
-    func makeQuotedRecord(
+    fileprivate func makeQuotedRecord(
       embed: AppBskyEmbedRecord.ViewRecordEmbedsUnion? = nil
     ) throws -> AppBskyEmbedRecord.ViewRecord {
       let author = try ModerationFixtures.profile("bob")
