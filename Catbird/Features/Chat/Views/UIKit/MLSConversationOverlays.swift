@@ -111,7 +111,6 @@
         onLeave: self.onLeave,
         onDone: self.onDone,
         peerKeyChangeDIDs: Set(self.controller.peerKeyChangeDIDs.map { MLSProfileEnricher.canonicalDID($0) }),
-        verifiedPeerDIDs: self.controller.verifiedPeerDIDs,
         onVerifyMember: self.onVerifyMember,
         settings: {
           self.settingsContent
