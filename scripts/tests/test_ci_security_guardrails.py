@@ -179,6 +179,70 @@ class BranchPinsAndSandboxingTests(unittest.TestCase):
     )
     self.assertNotIn("branch", pins["bluemojikit"])
 
+  def _parse_shell_script_phases(self, pbxproj_text: str) -> list[dict[str, object]]:
+    section_match = re.search(
+        r"/\* Begin PBXShellScriptBuildPhase section \*/(.*?)/\* End PBXShellScriptBuildPhase section \*/",
+        pbxproj_text,
+        re.S,
+    )
+    if not section_match:
+      return []
+    phases = []
+    block_re = re.compile(
+        r"([0-9A-F]{24})\s*/\*\s*(.*?)\s*\*/\s*=\s*\{(.*?)\n\t\t\};",
+        re.S,
+    )
+    for match in block_re.finditer(section_match.group(1)):
+      body = match.group(3)
+      script_match = re.search(r'shellScript = "(.*?)";', body, re.S)
+      raw_script = script_match.group(1) if script_match else ""
+      decoded = raw_script.replace(r"\n", "\n").replace(r"\"", '"').replace(r"\\", "\\")
+      has_inputs = bool(
+          re.search(r"input(?:FileList)?Paths = \(\s*[^)]+\S", body, re.S)
+      )
+      has_outputs = bool(
+          re.search(r"output(?:FileList)?Paths = \(\s*[^)]+\S", body, re.S)
+      )
+      phases.append(
+          {
+              "id": match.group(1),
+              "name": match.group(2),
+              "script": decoded,
+              "has_inputs": has_inputs,
+              "has_outputs": has_outputs,
+          }
+      )
+    return phases
+
+  def _find_undeclared_directory_scans(self, script: str) -> list[str]:
+    violations: list[str] = []
+    forbidden_patterns = (
+        (
+            re.compile(r"(?:^|[;&|`(\s])find\s+"),
+            "uses `find` to crawl directories",
+        ),
+        (
+            re.compile(
+                r"(?:^|[;&|`(\s])(?:ls|tree|du)\s+[^\n]*(?:BUILT_PRODUCTS_DIR|TARGET_BUILD_DIR|CONFIGURATION_BUILD_DIR|FRAMEWORKS_FOLDER_PATH)"
+            ),
+            "lists build output directories",
+        ),
+        (
+            re.compile(
+                r"\bfor\s+\w+\s+in\s+[^\n]*(?:BUILT_PRODUCTS_DIR|TARGET_BUILD_DIR|CONFIGURATION_BUILD_DIR|FRAMEWORKS_FOLDER_PATH)[^\n]*\*"
+            ),
+            "iterates wildcard glob over build output directory",
+        ),
+    )
+    for lineno, raw_line in enumerate(script.splitlines(), start=1):
+      stripped = raw_line.strip()
+      if not stripped or stripped.startswith("#"):
+        continue
+      for pattern, desc in forbidden_patterns:
+        if pattern.search(stripped):
+          violations.append(f"line {lineno}: {desc} ({stripped})")
+    return violations
+
   def test_pbxproj_enables_script_sandboxing_everywhere_and_declares_xcfilelists(self):
     pbxproj = (REPO_ROOT / "Catbird.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
     self.assertNotIn("ENABLE_USER_SCRIPT_SANDBOXING = NO", pbxproj)
@@ -187,11 +251,39 @@ class BranchPinsAndSandboxingTests(unittest.TestCase):
     self.assertIn("$(SRCROOT)/scripts/xcode/dsym-outputs.xcfilelist", pbxproj)
     self.assertTrue((REPO_ROOT / "scripts/xcode/dsym-inputs.xcfilelist").is_file())
     self.assertTrue((REPO_ROOT / "scripts/xcode/dsym-outputs.xcfilelist").is_file())
-    self.assertNotIn(
-        'find \\"$BUILT_PRODUCTS_DIR\\"',
-        pbxproj,
-        msg="Run Script phase must not crawl BUILT_PRODUCTS_DIR under ENABLE_USER_SCRIPT_SANDBOXING=YES",
+
+    phases = self._parse_shell_script_phases(pbxproj)
+    self.assertGreaterEqual(len(phases), 1, msg="Expected at least one PBXShellScriptBuildPhase")
+    for phase in phases:
+      self.assertTrue(
+          phase["has_inputs"],
+          msg=f"PBXShellScriptBuildPhase {phase['name']} must declare inputPaths or inputFileListPaths",
+      )
+      self.assertTrue(
+          phase["has_outputs"],
+          msg=f"PBXShellScriptBuildPhase {phase['name']} must declare outputPaths or outputFileListPaths",
+      )
+      scans = self._find_undeclared_directory_scans(str(phase["script"]))
+      self.assertEqual(
+          scans,
+          [],
+          msg=(
+              f"PBXShellScriptBuildPhase {phase['name']} must not perform undeclared "
+              f"directory scans under ENABLE_USER_SCRIPT_SANDBOXING=YES: {scans}"
+          ),
+      )
+
+  def test_directory_scan_detector_rejects_find_ls_and_globs(self):
+    bad_script = '\n'.join(
+        [
+            '# Comment mentioning find "$BUILT_PRODUCTS_DIR" is allowed',
+            'find "$BUILT_PRODUCTS_DIR" -name "*.framework"',
+            'ls "$BUILT_PRODUCTS_DIR"',
+            'for fw in "$BUILT_PRODUCTS_DIR"/*.framework; do echo "$fw"; done',
+        ]
     )
+    violations = self._find_undeclared_directory_scans(bad_script)
+    self.assertEqual(len(violations), 3, msg=f"Expected 3 violations, got: {violations}")
 
   def test_zero_skip_macro_validation_in_github_dir(self):
     for path in (REPO_ROOT / ".github").rglob("*.yml"):
