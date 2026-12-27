@@ -1414,7 +1414,7 @@ struct LoginView: View {
       || advancedChatFormatError != nil
   }
 
-    private func appViewAdvancedFields(geometry: GeometryProxy) -> some View {
+  private func appViewAdvancedFields(geometry: GeometryProxy) -> some View {
     VStack(alignment: .leading, spacing: Space.lg) {
             Text(verbatim: "Configure custom service endpoints")
                 .appFont(AppTextRole.caption)
@@ -1427,9 +1427,7 @@ struct LoginView: View {
           .foregroundStyle(catbirdTheme.text(.secondary))
 
         Picker("App Server", selection: loginAppViewPresetBinding) {
-          ForEach(
-            AdvancedSettingsView.AppViewOption.allCases.filter { $0 != .custom }
-          ) { option in
+          ForEach(AdvancedSettingsView.AppViewOption.allCases.filter { $0 != .custom }) { option in
             Text(option.displayName).tag(option)
           }
         }
@@ -1478,10 +1476,8 @@ struct LoginView: View {
           CatbirdNotice(
             tone: .warning,
             title: "Custom server may not work with this sign-in",
-            message: """
-              Standard sign-in only authorizes Bluesky, Blacksky, and Eurosky app servers. \
-              You can still continue, or choose a preset above.
-              """
+            message:
+              "Standard sign-in only authorizes Bluesky, Blacksky, and Eurosky app servers. You can still continue, or choose a preset above."
           )
         }
             }
@@ -1527,10 +1523,8 @@ struct LoginView: View {
           CatbirdNotice(
             tone: .warning,
             title: "Custom chat server may not work with this sign-in",
-            message: """
-              Standard sign-in only authorizes Bluesky’s chat server. \
-              You can still continue, or reset to Bluesky.
-              """
+            message:
+              "Standard sign-in only authorizes Bluesky’s chat server. You can still continue, or reset to Bluesky."
           )
         }
             }

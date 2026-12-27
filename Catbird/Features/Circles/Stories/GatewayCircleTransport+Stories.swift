@@ -113,18 +113,40 @@ extension GatewayCircleTransport {
     return try CircleStoryRecord.storedRecords(fromResponse: data, authorDID: repo)
   }
 
+  static let maxStoryDeleteBatchSize = 100
+
   func deleteStoryRecord(space: SpaceRef, story: ATProtocolURI) async throws {
-    let repo = try await requireOwnRepo(story)
-    let delete = try JSONSerialization.data(withJSONObject: [
-      "$type": "com.atproto.space.applyWrites#delete",
-      "collection": CircleStoryRecord.collection,
-      "rkey": story.recordKey ?? ""
-    ])
-    let body = try Self.rawBody(
-      fields: [("space", space.uriString()), ("repo", repo), ("validate", false)],
-      rawMember: "writes",
-      rawJSON: "[" + (String(bytes: delete, encoding: .utf8) ?? "") + "]")
-    _ = try await rawXRPC.procedure("com.atproto.space.applyWrites", body: body)
+    try await deleteStoryRecords(space: space, stories: [story])
+  }
+
+  func deleteStoryRecords(space: SpaceRef, stories: [ATProtocolURI]) async throws {
+    guard !stories.isEmpty else { return }
+    let repo = try await repoDID()
+    for story in stories {
+      guard !story.isSpace, story.collection == CircleStoryRecord.collection, story.authority == repo else {
+        throw CircleStoryError.notOwner
+      }
+    }
+    var index = stories.startIndex
+    while index < stories.endIndex {
+      try Task.checkCancellation()
+      let nextIndex =
+        stories.index(index, offsetBy: Self.maxStoryDeleteBatchSize, limitedBy: stories.endIndex) ?? stories.endIndex
+      let writes = stories[index..<nextIndex].map { story in
+        [
+          "$type": "com.atproto.space.applyWrites#delete",
+          "collection": CircleStoryRecord.collection,
+          "rkey": story.recordKey ?? ""
+        ]
+      }
+      let writesData = try JSONSerialization.data(withJSONObject: writes)
+      let body = try Self.rawBody(
+        fields: [("space", space.uriString()), ("repo", repo), ("validate", false)],
+        rawMember: "writes",
+        rawJSON: String(bytes: writesData, encoding: .utf8) ?? "[]")
+      _ = try await rawXRPC.procedure("com.atproto.space.applyWrites", body: body)
+      index = nextIndex
+    }
   }
 
   /// Ciphertext straight from the service. Unlike `media`, nothing about it

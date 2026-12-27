@@ -68,10 +68,7 @@ extension ChatManager {
                 logger.error("Error getting conversation: HTTP \(responseCode)")
                 // Lexicon errors (e.g. the recipient only accepts messages from
                 // people they follow) arrive as HTTP 400 with the body dropped.
-        handleConversationStartHTTPFailure(
-          responseCode: responseCode,
-          badRequestError: .recipientNotAccepting
-        )
+        surfaceStartFailure(status: responseCode, refused: .recipientNotAccepting)
                 return nil
             }
             
@@ -101,7 +98,7 @@ extension ChatManager {
             
         } catch {
             logger.error("Error starting conversation: \(error.localizedDescription)")
-      handleConversationStartCatchError(error, operation: "start this conversation")
+      surfaceStartError(error, operation: "start this conversation")
             return nil
         }
     }
@@ -160,10 +157,7 @@ extension ChatManager {
 
             guard responseCode >= 200 && responseCode < 300 else {
                 logger.error("Error creating group conversation: HTTP \(responseCode)")
-        handleConversationStartHTTPFailure(
-          responseCode: responseCode,
-          badRequestError: .groupMembersUnavailable
-        )
+        surfaceStartFailure(status: responseCode, refused: .groupMembersUnavailable)
                 return nil
             }
 
@@ -188,21 +182,20 @@ extension ChatManager {
             return convo.id
         } catch {
             logger.error("Error creating group conversation: \(error.localizedDescription)")
-      handleConversationStartCatchError(error, operation: "create this group")
+      surfaceStartError(error, operation: "create this group")
             return nil
         }
     }
 
+  /// A 400 carries a lexicon refusal whose body is dropped; other statuses may be the
+  /// session's custom chat server refusing it.
   @MainActor
-  private func handleConversationStartHTTPFailure(
-    responseCode: Int,
-    badRequestError: ChatError
-  ) {
-    if responseCode == 400 {
-      errorState = badRequestError
+  private func surfaceStartFailure(status: Int, refused: ChatError) {
+    if status == 400 {
+      errorState = refused
       return
     }
-    let authError = chatAuthorizationError(forStatusCode: responseCode)
+    let authError = chatAuthorizationError(forStatusCode: status)
     if authError == .customServerUnauthorized {
       _ = surfaceCustomServerUnauthorized(isBackgroundPoll: false)
     } else {
@@ -211,7 +204,7 @@ extension ChatManager {
   }
 
   @MainActor
-  private func handleConversationStartCatchError(_ error: Error, operation: String) {
+  private func surfaceStartError(_ error: Error, operation: String) {
     if UserFacingError.isCustomServerAuthorizationError(error, target: .chat) {
       _ = surfaceCustomServerUnauthorized(isBackgroundPoll: false)
     } else if UserFacingError.kind(of: error) != .cancelled {

@@ -118,35 +118,27 @@ enum UserFacingError {
     if let action, !action.isEmpty {
       if isChatOnly {
         return String(
-          localized: """
-            Couldn’t \(action). Your custom chat server isn’t authorized by this sign-in session. \
-            Open Servers settings or reset to Bluesky.
-            """,
+          localized:
+            "Couldn’t \(action). Your custom chat server isn’t authorized by this sign-in session. Open Servers settings or reset to Bluesky.",
           comment: "Custom chat server mismatch error sentence — variable is the attempted action."
         )
       }
       return String(
-        localized: """
-          Couldn’t \(action). Your custom server isn’t authorized by this sign-in session. \
-          Open Servers settings or reset to Bluesky.
-          """,
+        localized:
+          "Couldn’t \(action). Your custom server isn’t authorized by this sign-in session. Open Servers settings or reset to Bluesky.",
         comment: "Custom server mismatch error sentence — variable is the attempted action."
       )
     }
     if isChatOnly {
       return String(
-        localized: """
-          Your custom chat server isn’t authorized by this sign-in session. \
-          Open Servers settings or reset to Bluesky.
-          """,
+        localized:
+          "Your custom chat server isn’t authorized by this sign-in session. Open Servers settings or reset to Bluesky.",
         comment: "Custom chat server mismatch error sentence without an action phrase."
       )
     }
     return String(
-      localized: """
-        Your custom server isn’t authorized by this sign-in session. \
-        Open Servers settings or reset to Bluesky.
-        """,
+      localized:
+        "Your custom server isn’t authorized by this sign-in session. Open Servers settings or reset to Bluesky.",
       comment: "Custom server mismatch error sentence without an action phrase."
     )
   }

@@ -57,7 +57,7 @@ extension CatbirdOAuthScopes {
     if hasExplicitScopeGrant(
       forAudience: audience,
       includePrefix: "include:app.bsky.authFullApp?",
-      lexiconPrefix: "app.bsky.",
+      requiredMethod: "app.bsky.feed.getTimeline",
       in: grantedScopes
     ) {
       return .granted
@@ -85,7 +85,7 @@ extension CatbirdOAuthScopes {
     if hasExplicitScopeGrant(
       forAudience: audience,
       includePrefix: "include:chat.bsky.authFullChatClient?",
-      lexiconPrefix: "chat.bsky.",
+      requiredMethod: "chat.bsky.convo.listConvos",
       in: grantedScopes
     ) {
       return .granted
@@ -123,25 +123,23 @@ extension CatbirdOAuthScopes {
     }
     switch kind {
     case .appView:
-      return audience == defaultBlueskyAppViewDID
+      return isDefaultBlueskyServer(audience, kind: .appView)
         || GatewayPermission.appViewPermission(forServiceDID: audience) != nil
     case .chat:
-      return audience == defaultBlueskyChatDID
+      return isDefaultBlueskyServer(audience, kind: .chat)
     }
   }
 
-  /// Returns `true` when `did` is Bluesky's canonical default server for `kind`.
+  /// Returns `true` when `did` names Bluesky's default server for `kind`: the full service
+  /// DID, the same DID without its `#service` fragment, or nothing (which means default).
   public static func isDefaultBlueskyServer(
     _ did: String,
     kind: ServerAudienceKind
   ) -> Bool {
     let audience = did.trimmingCharacters(in: .whitespacesAndNewlines)
-    switch kind {
-    case .appView:
-      return audience == defaultBlueskyAppViewDID
-    case .chat:
-      return audience == defaultBlueskyChatDID
-    }
+    let canonical = kind == .appView ? defaultBlueskyAppViewDID : defaultBlueskyChatDID
+    return audience.isEmpty || audience == canonical
+      || audience == String(canonical.prefix { $0 != "#" })
   }
 
   /// Returns a mismatch descriptor when `grantedScopes` is known (non-empty) and fails
@@ -167,11 +165,13 @@ extension CatbirdOAuthScopes {
   }
 
   /// Matches exact `include:` grants, wildcard `rpc:*` grants, or expanded `rpc` grants
-  /// targeting `audience` (either percent-encoded `#` as `%23` or raw `#`).
+  /// targeting `audience` (either percent-encoded `#` as `%23` or raw `#`). An expanded
+  /// grant counts only if it names `requiredMethod`, which the server's whole permission
+  /// set includes: a grant for one narrow method does not authorize the server.
   static func hasExplicitScopeGrant(
     forAudience audience: String,
     includePrefix: String,
-    lexiconPrefix: String,
+    requiredMethod: String,
     in grantedScopes: Set<String>
   ) -> Bool {
     let encodedAudience = "aud=" + audience.replacingOccurrences(of: "#", with: "%23")
@@ -192,8 +192,8 @@ extension CatbirdOAuthScopes {
         return true
       }
       if scope.hasPrefix("rpc") {
-        return scope.hasPrefix("rpc:\(lexiconPrefix)")
-          || queryParams.contains { $0.hasPrefix("lxm=\(lexiconPrefix)") }
+        return scope.hasPrefix("rpc:\(requiredMethod)?")
+          || queryParams.contains { $0 == "lxm=\(requiredMethod)" || $0 == "lxm=*" }
       }
       return false
     }

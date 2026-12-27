@@ -59,7 +59,7 @@ public enum GatewayPermission: String, CaseIterable, Sendable, Hashable, Equatab
     return CatbirdOAuthScopes.hasExplicitScopeGrant(
       forAudience: audience,
       includePrefix: "include:app.bsky.authFullApp?",
-      lexiconPrefix: "app.bsky.",
+      requiredMethod: "app.bsky.feed.getTimeline",
       in: grantedScopes
     )
   }

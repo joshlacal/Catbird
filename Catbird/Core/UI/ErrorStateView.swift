@@ -33,11 +33,11 @@ struct ErrorStateView: View {
   }
 
   @Environment(\.catbirdTheme) private var theme
-  @Environment(AppStateManager.self) private var appStateManager: AppStateManager?
-  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
+  @Environment(AppStateManager.self) var appStateManager: AppStateManager?
+  @Environment(SceneNavigationContext.self) var sceneContext: SceneNavigationContext?
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-  @State private var isSigningIn = false
-  @State private var isResettingServers = false
+  @State var isSigningIn = false
+  @State var isResettingServers = false
   let error: Error?
   let title: String?
   let action: String?
@@ -141,29 +141,7 @@ struct ErrorStateView: View {
         action: compactAction
       )
       if showsCustomServerRecovery {
-        HStack(spacing: Space.sm) {
-          Button("Reset to Bluesky") {
-            performResetServersToBluesky()
-          }
-          .disabled(isResettingServers || isSigningIn)
-          .buttonStyle(.catbird(.primary, size: .sm, isLoading: isResettingServers))
-
-          if sceneContext != nil {
-            Button("Open Servers Settings") {
-              openServersSettings()
-            }
-            .disabled(isResettingServers || isSigningIn)
-            .buttonStyle(.catbird(.tonal, size: .sm))
-          }
-
-          if actionMode == .signInAndRetry, let retryAction {
-            Button("Try Again") {
-              retryAction()
-            }
-            .disabled(isSigningIn || isResettingServers)
-            .buttonStyle(.catbird(.quiet, size: .sm))
-          }
-        }
+        compactServerRecovery
       }
     }
     .accessibilityElement(children: .contain)
@@ -190,73 +168,10 @@ struct ErrorStateView: View {
     return retryAction != nil ? .retryOnly : .none
   }
 
-  private var compactTitle: String? {
-    guard let title, !title.isEmpty else { return nil }
-    return title
-  }
-
-  private var compactActionTitle: String? {
-    switch actionMode {
-    case .signInAndRetry, .signInOnly:
-      return String(
-        localized: "Sign In Again", comment: "Primary recovery button in compact error banner when sign-in is required."
-      )
-    case .retryOnly:
-      return String(localized: "Try Again", comment: "Retry button in compact error banner.")
-    case .none:
-      return nil
-    }
-  }
-
-  private var compactAction: (() -> Void)? {
-    switch actionMode {
-    case .signInAndRetry, .signInOnly:
-      return {
-        Task { @MainActor in
-          performSignIn()
-        }
-      }
-    case .retryOnly:
-      return retryAction
-    case .none:
-      return nil
-    }
-  }
-
   @ViewBuilder
   private var actionButtons: some View {
     if showsCustomServerRecovery {
-      VStack(spacing: Space.sm) {
-        Button("Reset to Bluesky") {
-          performResetServersToBluesky()
-        }
-        .disabled(isResettingServers || isSigningIn)
-        .buttonStyle(.catbird(.primary, size: .md, isLoading: isResettingServers))
-
-        if sceneContext != nil {
-          Button("Open Servers Settings") {
-            openServersSettings()
-          }
-          .disabled(isResettingServers || isSigningIn)
-          .buttonStyle(.catbird(.tonal, size: .md))
-        }
-
-        if actionMode == .signInAndRetry || actionMode == .signInOnly {
-          Button("Sign In Again") {
-            performSignIn()
-          }
-          .disabled(isSigningIn || isResettingServers)
-          .buttonStyle(.catbird(.tonal, size: .md, isLoading: isSigningIn))
-        }
-
-        if let retryAction {
-          Button("Try Again") {
-            retryAction()
-          }
-          .disabled(isSigningIn || isResettingServers)
-          .buttonStyle(.catbird(.quiet, size: .md))
-        }
-      }
+      serverRecoveryButtons
     } else {
       switch actionMode {
       case .signInAndRetry:
@@ -293,32 +208,9 @@ struct ErrorStateView: View {
       }
     }
   }
-}
-
-extension ErrorStateView {
-  @MainActor
-  private func openServersSettings() {
-    sceneContext?.navigationManager.settingsPresenter?(.servers)
-  }
 
   @MainActor
-  private func performResetServersToBluesky() {
-    guard !isResettingServers, let appState = appStateManager?.lifecycle.appState else {
-      openServersSettings()
-      return
-    }
-    isResettingServers = true
-    Task { @MainActor in
-      defer { self.isResettingServers = false }
-      let didReset = await appState.resetServersToBlueskyDefaults()
-      if didReset {
-        self.retryAction?()
-      }
-    }
-  }
-
-  @MainActor
-  private func performSignIn() {
+  func performSignIn() {
     if let signInAction {
       signInAction()
       return

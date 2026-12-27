@@ -105,6 +105,9 @@ final class MLSUnifiedListController {
         return nil
       }
       logger.error("MLS initialization failed: \(error.localizedDescription)")
+      if CatbirdModeration.isAccountRestricted(error) {
+        appState.isCatbirdAccountRestricted = true
+      }
       let message = ChatFailureMessage.text(for: error, context: .turnOnEncryptedChat)
       recordLoadFailure(message: message, in: coordinator)
       return message

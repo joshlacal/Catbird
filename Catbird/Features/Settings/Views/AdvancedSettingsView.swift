@@ -323,10 +323,8 @@ struct AdvancedSettingsView: View {
             CatbirdNotice(
               tone: .warning,
               title: "Not supported with current sign-in",
-              message: """
-                This sign-in session only authorizes Bluesky, Blacksky, and Eurosky app servers. \
-                Choose a preset above to save.
-                """
+              message:
+                "This sign-in session only authorizes Bluesky, Blacksky, and Eurosky app servers. Choose a preset above to save."
             )
           }
         }
@@ -399,27 +397,21 @@ struct AdvancedSettingsView: View {
     switch (mismatch.appViewUnsupported, mismatch.chatUnsupported) {
     case (true, true):
       return String(
-        localized: """
-          Your saved custom app and chat servers aren’t authorized by this sign-in session. \
-          Reset to Bluesky to restore timelines and messages.
-          """,
+        localized:
+          "Your saved custom app and chat servers aren’t authorized by this sign-in session. Reset to Bluesky to restore timelines and messages.",
         comment:
           "Recovery notice when both saved custom AppView and chat servers are unsupported by the active session."
       )
     case (true, false):
       return String(
-        localized: """
-          Your saved custom app server isn’t authorized by this sign-in session. \
-          Reset to Bluesky or choose a supported preset to restore timelines.
-          """,
+        localized:
+          "Your saved custom app server isn’t authorized by this sign-in session. Reset to Bluesky or choose a supported preset to restore timelines.",
         comment: "Recovery notice when the saved custom AppView server is unsupported by the active session."
       )
     case (false, true):
       return String(
-        localized: """
-          Your saved custom chat server isn’t authorized by this sign-in session. \
-          Reset to Bluesky to restore direct messages.
-          """,
+        localized:
+          "Your saved custom chat server isn’t authorized by this sign-in session. Reset to Bluesky to restore direct messages.",
         comment: "Recovery notice when the saved custom chat server is unsupported by the active session."
       )
     case (false, false):
@@ -538,55 +530,38 @@ struct AdvancedSettingsView: View {
       }
       guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision) else { return false }
 
-      applyLoadedAccountSelection(account)
+      showSavedServers(of: account)
+
+      baseline = currentDraft
       guard
-        await syncLoadedGrantedScopes(
-          for: account,
-          client: client,
-          expectedAppState: expectedAppState,
-          expectedDID: expectedDID,
-          expectedRevision: expectedRevision
-        )
+        await refreshGrantedScopes(
+          client: client, account: account, appState: expectedAppState, revision: expectedRevision)
       else { return false }
       if reconcileRuntime { saveOutcomeUnconfirmed = false; error = nil }
       return true
     } catch {
       guard SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision) else { return false }
       if reconcileRuntime {
-        self.error = NSError(domain: "AdvancedSettings", code: -4, userInfo: [NSLocalizedDescriptionKey: String(localized: "Couldn’t reload saved servers. Your choices are still here. Try again.", comment: "Error when reloading saved service providers fails.")])
+        self.error = NSError(
+          domain: "AdvancedSettings", code: -4,
+          userInfo: [
+            NSLocalizedDescriptionKey: String(
+              localized: "Couldn’t reload saved servers. Your choices are still here. Try again.",
+              comment: "Error when reloading saved service providers fails.")
+          ])
       }
       return false
     }
   }
 
-  private func applyLoadedAccountSelection(_ account: Account) {
-    let resolvedAppView = AppViewOption.resolve(did: account.bskyAppViewDID)
-    selectedAppViewOption = resolvedAppView.option
-    customAppViewDID = resolvedAppView.customDID
-
-    if account.bskyChatDID == "did:web:api.bsky.chat#bsky_chat" {
-      selectedChatOption = .blueskyPBC
-      customChatDID = ""
-    } else {
-      selectedChatOption = .custom
-      customChatDID = account.bskyChatDID
-    }
-
-    baseline = currentDraft
-  }
-
-  private func syncLoadedGrantedScopes(
-    for account: Account,
-    client: ATProtoClient,
-    expectedAppState: AppState,
-    expectedDID: String,
-    expectedRevision: Int
+  /// Reads what this session may reach, for the unsupported-server notices.
+  /// Returns false when the account changed while asking.
+  private func refreshGrantedScopes(
+    client: ATProtoClient, account: Account, appState expectedAppState: AppState, revision: UInt64
   ) async -> Bool {
     if case .gateway = await client.currentAuthMode {
       let resolvedScopes = Set(await expectedAppState.resolveGrantedOAuthScopes())
-      guard !Task.isCancelled,
-        SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision)
-      else {
+      guard !Task.isCancelled, SettingsAccountBoundary.isCurrent(account.did, revision: revision) else {
         return false
       }
       grantedScopes = resolvedScopes.isEmpty ? nil : resolvedScopes
@@ -601,7 +576,21 @@ struct AdvancedSettingsView: View {
     )
     return true
   }
-  
+
+  private func showSavedServers(of account: Account) {
+    let resolvedAppView = AppViewOption.resolve(did: account.bskyAppViewDID)
+    selectedAppViewOption = resolvedAppView.option
+    customAppViewDID = resolvedAppView.customDID
+
+    if account.bskyChatDID == "did:web:api.bsky.chat#bsky_chat" {
+      selectedChatOption = .blueskyPBC
+      customChatDID = ""
+    } else {
+      selectedChatOption = .custom
+      customChatDID = account.bskyChatDID
+    }
+  }
+
   private func resetToDefaults() {
     selectedAppViewOption = .blueskyPBC
     selectedChatOption = .blueskyPBC
@@ -615,7 +604,62 @@ struct AdvancedSettingsView: View {
     resetToDefaults()
     await saveChanges()
   }
-  
+
+  private func unsupportedServerError(appViewDID: String, chatDID: String) -> NSError? {
+    let kind = Self.unsupportedCustomServerKind(
+      appViewDID: appViewDID, chatDID: chatDID, grantedScopes: grantedScopes)
+    let code: Int
+    let message: String
+    switch kind {
+    case .appView:
+      code = -6
+      message = String(
+        localized:
+          "This sign-in session only authorizes Bluesky, Blacksky, and Eurosky app servers. Choose a preset above to save.",
+        comment: "Error when attempting to save an unauthorized custom AppView DID on a granular session.")
+    case .chat:
+      code = -7
+      message = String(
+        localized: "This sign-in session only authorizes Bluesky’s chat server. Choose Bluesky PBC above to save.",
+        comment: "Error when attempting to save an unauthorized custom chat DID on a granular session.")
+    case nil:
+      return nil
+    }
+    return NSError(domain: "AdvancedSettings", code: code, userInfo: [NSLocalizedDescriptionKey: message])
+  }
+
+  /// A session signed in with granular permissions holds Bluesky app access for the
+  /// Bluesky AppView only. Ask for the chosen preset before switching to it, so the
+  /// switch never leaves the account unable to load anything.
+  private func ensureAppViewPermission(
+    _ permission: GatewayPermission, accountDID: String, revision: UInt64, appState expectedAppState: AppState
+  ) async -> Bool {
+    do {
+      try await AppStateManager.shared.authentication.ensureGatewayPermission(permission) { authURL in
+        try await webAuthenticationSession.authenticateCatbird(
+          using: authURL,
+          callbackRoute: .permissionCallback,
+          preferredBrowserSession: .shared
+        )
+      }
+    } catch is CancellationError {
+      return false
+    } catch GatewayPermissionError.cancelled {
+      return false
+    } catch {
+      self.error = error
+      return false
+    }
+    guard SettingsAccountBoundary.isCurrent(accountDID, revision: revision),
+      expectedAppState.userDID == accountDID
+    else { return false }
+    let refreshedScopes = Set(await expectedAppState.resolveGrantedOAuthScopes())
+    if !refreshedScopes.isEmpty {
+      grantedScopes = refreshedScopes
+    }
+    return true
+  }
+
   @discardableResult
   private func saveChanges() async -> Bool {
     // A queued Save or departure resolver cannot mutate the owning save's state.
@@ -624,11 +668,16 @@ struct AdvancedSettingsView: View {
     let expectedAppState = appState
     let expectedRevision = AppStateManager.shared.settingsAccountContextRevision
     guard let expectedDID = originDID, SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision),
-          let savedDraft = baseline, expectedAppState.userDID == expectedDID, let client = expectedAppState.atProtoClient else {
+      let savedDraft = baseline, expectedAppState.userDID == expectedDID, let client = expectedAppState.atProtoClient
+    else {
       error = NSError(
         domain: "AdvancedSettings",
         code: -1,
-        userInfo: [NSLocalizedDescriptionKey: String(localized: "Sign in again to change servers.", comment: "Error when saving service providers without an active session.")]
+        userInfo: [
+          NSLocalizedDescriptionKey: String(
+            localized: "Sign in again to change servers.",
+            comment: "Error when saving service providers without an active session.")
+        ]
       )
       return false
     }
@@ -640,7 +689,7 @@ struct AdvancedSettingsView: View {
     } else {
       finalAppViewDID = requestedDraft.customAppView
     }
-    
+
     let finalChatDID: String
     if let predefinedDID = requestedDraft.chat.did {
       finalChatDID = predefinedDID
@@ -657,7 +706,7 @@ struct AdvancedSettingsView: View {
       )
       return false
     }
-    
+
     guard Self.serverAddressError(finalChatDID) == nil else {
       error = NSError(
         domain: "AdvancedSettings",
@@ -667,70 +716,18 @@ struct AdvancedSettingsView: View {
       return false
     }
 
-    switch Self.unsupportedCustomServerKind(
-      appViewDID: finalAppViewDID,
-      chatDID: finalChatDID,
-      grantedScopes: grantedScopes
-    ) {
-    case .appView:
-      error = NSError(
-        domain: "AdvancedSettings",
-        code: -6,
-        userInfo: [
-          NSLocalizedDescriptionKey: String(
-            localized: """
-              This sign-in session only authorizes Bluesky, Blacksky, and Eurosky app servers. \
-              Choose a preset above to save.
-              """,
-            comment: "Error when attempting to save an unauthorized custom AppView DID on a granular session."
-          )
-        ]
-      )
+    if let refusal = unsupportedServerError(appViewDID: finalAppViewDID, chatDID: finalChatDID) {
+      error = refusal
       return false
-    case .chat:
-      error = NSError(
-        domain: "AdvancedSettings",
-        code: -7,
-        userInfo: [
-          NSLocalizedDescriptionKey: String(
-            localized: "This sign-in session only authorizes Bluesky’s chat server. Choose Bluesky PBC above to save.",
-            comment: "Error when attempting to save an unauthorized custom chat DID on a granular session."
-          )
-        ]
-      )
-      return false
-    case nil:
-      break
     }
-    
-    // A session signed in with granular permissions holds Bluesky app access for the
-    // Bluesky AppView only. Ask for the chosen preset before switching to it, so the
-    // switch never leaves the account unable to load anything.
+
     if finalAppViewDID != (savedDraft.appView.did ?? savedDraft.customAppView),
        let permission = GatewayPermission.appViewPermission(forServiceDID: finalAppViewDID),
        case .gateway = await client.currentAuthMode {
-      do {
-        try await AppStateManager.shared.authentication.ensureGatewayPermission(permission) { authURL in
-          try await webAuthenticationSession.authenticateCatbird(
-            using: authURL,
-            callbackRoute: .permissionCallback,
-            preferredBrowserSession: .shared
-          )
-        }
-      } catch is CancellationError {
-        return false
-      } catch GatewayPermissionError.cancelled {
-        return false
-      } catch {
-        self.error = error
-        return false
-      }
-      guard SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision),
-            expectedAppState.userDID == expectedDID else { return false }
-      let refreshedScopes = Set(await expectedAppState.resolveGrantedOAuthScopes())
-      if !refreshedScopes.isEmpty {
-        grantedScopes = refreshedScopes
-      }
+      guard
+        await ensureAppViewPermission(
+          permission, accountDID: expectedDID, revision: expectedRevision, appState: expectedAppState)
+      else { return false }
     }
 
     let saveID = UUID()
@@ -746,7 +743,8 @@ struct AdvancedSettingsView: View {
 
     do {
       // Update and persist the DIDs
-      let original = SettingsProviderServiceDIDs(appView: savedDraft.appView.did ?? savedDraft.customAppView, chat: savedDraft.chat.did ?? savedDraft.customChat)
+      let original = SettingsProviderServiceDIDs(
+        appView: savedDraft.appView.did ?? savedDraft.customAppView, chat: savedDraft.chat.did ?? savedDraft.customChat)
       let requested = SettingsProviderServiceDIDs(appView: finalAppViewDID, chat: finalChatDID)
       try await expectedAppState.performSettingsAccountOperation {
         try await SettingsProviderTransaction.apply(accountDID: expectedDID, requested: requested, original: original,
@@ -754,11 +752,12 @@ struct AdvancedSettingsView: View {
           persist: { values in
             didAttemptSDKSave = true
             try await client.updateAndPersistServiceDIDs(bskyAppViewDID: values.appView, bskyChatDID: values.chat)
-          }, restoreRuntime: { values in
+          },
+          restoreRuntime: { values in
             await client.updateServiceDIDs(bskyAppViewDID: values.appView, bskyChatDID: values.chat)
           })
       }
-      
+
       guard activeSaveID == saveID, !Task.isCancelled,
             SettingsAccountBoundary.isCurrent(expectedDID, revision: expectedRevision) else { return false }
       baseline = requestedDraft

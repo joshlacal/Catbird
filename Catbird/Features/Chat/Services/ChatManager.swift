@@ -191,7 +191,9 @@ final class ChatManager: StateInvalidationSubscriber {
 
   /// Identifies an `(accountDID, chatDID)` pair for one-time background custom-server alerts.
   struct CustomServerAlertKey: Hashable, Sendable {
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let accountDID: String
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let chatDID: String
   }
 
