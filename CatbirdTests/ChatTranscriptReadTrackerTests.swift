@@ -55,6 +55,39 @@ struct ChatTranscriptReadTrackerTests {
     #expect(!tracker.isEligible)
   }
 
+  @Test("A locked app reads nothing, and reads again once unlocked")
+  func lockedAppDoesNotMarkRead() async throws {
+    let suite = "ChatTranscriptReadTrackerTests.\(UUID().uuidString)"
+    let store = AppLockPreferenceStore(
+      keychain: FakeAppLockKeychain(), accessGroup: "test.blue.catbird.shared",
+      legacyDefaults: try #require(UserDefaults(suiteName: suite)))
+    defer { UserDefaults().removePersistentDomain(forName: suite) }
+    store.setEnabled(true)
+    let lock = AppLockCoordinator(
+      preferenceStore: store, authenticator: FakeAppLockAuthenticator(outcomes: [.success]))
+    let recorder = Recorder()
+    let tracker = ChatTranscriptReadTracker(
+      appLock: lock,
+      setEligible: { recorder.eligibility.append($0) },
+      markRead: { recorder.markReadCount += 1 })
+
+    tracker.observeScene(SceneToken(), isActive: true, center: center)
+    tracker.update(isOnScreen: true, isAtBottom: true)
+    try await settle()
+    #expect(!tracker.isEligible)
+    #expect(recorder.markReadCount == 0)
+
+    #expect(await lock.unlock())
+    try await settle()
+    #expect(tracker.isEligible)
+    #expect(recorder.markReadCount == 1)
+
+    lock.lockNow()
+    #expect(!tracker.isEligible)
+    tracker.incomingMessageArrived()
+    #expect(recorder.markReadCount == 1)
+  }
+
   @Test("Becoming active again marks read once")
   func reactivationMarksRead() async throws {
     let recorder = Recorder()

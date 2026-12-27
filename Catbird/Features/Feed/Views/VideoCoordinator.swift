@@ -43,6 +43,7 @@ final class VideoCoordinator {
   private let playbackAudioOwner = UUID()
   private var ownsPlaybackAudio = false
   private var isApplicationActive = true
+  private var isCoveredByAppLock = false
 
   private let logger = Logger(subsystem: "blue.catbird", category: "VideoCoordinator")
   /// Serial utility queue for tearing down detached `AVPlayer` instances off the main thread so
@@ -514,7 +515,7 @@ final class VideoCoordinator {
     Task { @MainActor [weak self] in
       guard let self else { return }
       self.playbackUpdateScheduled = false
-      guard !Task.isCancelled, self.isApplicationActive else { return }
+      guard !Task.isCancelled, self.isApplicationActive, !self.isCoveredByAppLock else { return }
       defer { self.updateAudioSessionOwnership() }
 
       let autoplayEnabled = self.shouldAutoplayVideos()
@@ -793,6 +794,21 @@ final class VideoCoordinator {
     #endif
   }
 
+  /// Videos stay mounted under the lock screen and must not be heard from there.
+  /// Picture in Picture is the system's window and is left alone.
+  func setAppLockCovered(_ covered: Bool) {
+    guard covered != isCoveredByAppLock else { return }
+    isCoveredByAppLock = covered
+    if covered {
+      for modelId in activeVideos.keys where !pipActiveVideoIDs.contains(modelId) {
+        pauseVideo(modelId)
+      }
+      updateAudioSessionOwnership()
+    } else {
+      updatePlaybackStates()
+    }
+  }
+
   /// Handle transition to background mode
   private func handleBackgroundTransition() {
     isApplicationActive = false
@@ -872,7 +888,7 @@ final class VideoCoordinator {
   /// Mute preference belongs to the model; session ownership belongs only to a
   /// visible, running player. Fullscreen/PiP hold their own scoped leases.
   private func updateAudioSessionOwnership() {
-    let needsAudio = isApplicationActive && activeVideos.contains { id, entry in
+    let needsAudio = isApplicationActive && !isCoveredByAppLock && activeVideos.contains { id, entry in
       visibleVideoIDs.contains(id) && !pipActiveVideoIDs.contains(id)
         && !entry.model.isMuted && !entry.player.isMuted
         && entry.player.timeControlStatus != .paused

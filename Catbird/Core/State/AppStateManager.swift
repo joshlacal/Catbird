@@ -344,6 +344,9 @@ final class AppStateManager {
   func syncAppLockRoutingState() {
     let withholding = appLock.shouldWithholdContent(for: lifecycle)
     SceneRouteCoordinator.shared.setDeliveryPaused(withholding)
+    #if os(iOS)
+      VideoCoordinator.shared.setAppLockCovered(withholding)
+    #endif
     if case .unauthenticated = lifecycle {
       DeferredNotificationTapQueue.shared.clear()
       return
