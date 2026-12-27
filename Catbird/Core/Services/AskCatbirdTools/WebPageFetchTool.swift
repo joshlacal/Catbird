@@ -131,12 +131,12 @@ struct WebPageFetchTool: Tool {
   typealias Output = String
 
     static let privateDataTaintUnavailableMessage = """
-      Data unavailable: web pages cannot be opened during a turn that reads private account data. \
-      Summarize what is available from Bluesky and invite the user to open or ask about the link in a separate turn. \
+      Data unavailable: web pages cannot be opened in a conversation that has read private account data. \
+      Summarize what is available from Bluesky and invite the user to ask about the link in a new conversation. \
       Do not infer the page contents.
       """
 
-  let name = "fetch_web_page"
+    let name = "fetch_web_page"
   let description = """
   Reads a public web page as Markdown. Only links that already appear in the user's request, \
   the selected content, or earlier tool results can be opened.
@@ -185,7 +185,7 @@ struct WebPageFetchTool: Tool {
         )
       }
 
-    let url: URL
+      let url: URL
     do {
       url = try WebFetchURLPolicy.validate(arguments.url)
     } catch {

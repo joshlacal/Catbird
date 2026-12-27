@@ -84,6 +84,18 @@ extension CopilotContext {
   }
 }
 
+extension [CopilotStoredTurn] {
+  /// Whether an earlier answer in this conversation read private account data. That answer is
+  /// part of every later prompt, so the whole rest of the conversation stays off the web.
+  /// `researchSteps` outlives the trimming of old evidence; both are checked.
+  var carriesPrivateData: Bool {
+    contains { turn in
+      turn.researchSteps?.contains { CopilotTurnPlan.ToolKind.isPrivateReadToolName($0.toolName) } == true
+        || turn.evidence?.contains { CopilotTurnPlan.ToolKind.isPrivateReadToolName($0.origin) } == true
+    }
+  }
+}
+
 extension CopilotTurnPlan {
   /// Mutually exclusive capability partition for read tools in a single turn.
   ///

@@ -465,5 +465,44 @@ struct ReportingFlowTests {
     #expect(items[1].0.reason == CatbirdModeration.chatReason)
     #expect(items[2].0.reason == CatbirdModeration.chatReason)
   }
+
+  @Test("A restricted account's appeal goes to Catbird's Ozone labeler about the account itself")
+  func catbirdAccountAppealRouting() async throws {
+    let configuredDID = try #require(CatbirdModeration.serviceDID)
+    actor RecordedReports {
+      var items: [(ComAtprotoModerationCreateReport.Input, String)] = []
+      func append(_ input: ComAtprotoModerationCreateReport.Input, destination: String) {
+        items.append((input, destination))
+      }
+    }
+    let recorded = RecordedReports()
+    let userDID = "did:plc:appealer1234567890abcd"
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let service = ReportingService(
+      client: client,
+      reportTransport: { input, destination in
+        await recorded.append(input, destination: destination)
+        return true
+      },
+      activeAccountDID: { userDID }
+    )
+
+    let sent = try await service.submitAccountAppeal(
+      userDID: userDID, details: "I was reported by mistake.", labelerDid: configuredDID
+    )
+    #expect(sent)
+
+    let items = await recorded.items
+    #expect(items.count == 1)
+    let (input, destination) = try #require(items.first)
+    #expect(destination == "did:plc:mft43fafzctumiclpx7l7ux4#atproto_labeler")
+    #expect(input.reasonType == .toolsozonereportdefsreasonappeal)
+    #expect(input.reason == "I was reported by mistake.")
+    guard case .comAtprotoAdminDefsRepoRef(let ref) = input.subject else {
+      Issue.record("An account appeal's subject is the account itself")
+      return
+    }
+    #expect(ref.did.didString() == userDID)
+  }
 }
 

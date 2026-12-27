@@ -549,7 +549,117 @@ struct CopilotAgentTurnIntegrationTests {
   enum Stage: String, CaseIterable, Sendable { case read, load, count, stream }
   enum Invalidation: String, CaseIterable, Sendable { case client, context, conversation }
 
-  private func collect(_ stream: AsyncThrowingStream<CopilotTurnEvent, Error>) async throws -> [CopilotTurnEvent] {
+    // MARK: - The saved private-read mark
+
+    private actor TaintSeen {
+      private(set) var values: [Bool] = []
+      func record(_ value: Bool) { values.append(value) }
+    }
+
+    private func makeHistoryDirectory() -> URL {
+      FileManager.default.temporaryDirectory
+        .appendingPathComponent("CopilotPrivateReadTests-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    /// Runs one on-device turn with no history and reports whether it started off the web.
+    @available(iOS 26.0, macOS 26.0, *)
+    private func nextTurnIsTainted(
+      conversationID: UUID, accountDID: String = "did:plc:a", directory: URL, client: ATProtoClient,
+      history: [CopilotStoredTurn] = []
+    ) async throws -> Bool {
+      let seen = TaintSeen()
+      let fixture = Fixture(toolActivityAction: { context in
+        await seen.record(await context.isTaintedByPrivateData)
+      })
+      // A new store and agent each time, as after a relaunch.
+      let agent = BlueskyIntelligenceAgent(
+        client: client, turnHooks: fixture.hooks(), historyStore: CopilotHistoryStore(baseDirectory: directory))
+      _ = try await collect(
+        await agent.streamTurn(
+          conversationID: conversationID, accountDID: accountDID, prompt: "Read https://example.com/a",
+          context: .search(query: "text"), history: history, route: .onDevice, currentClient: client,
+          imageAuthorization: .denied))
+      return try #require(await seen.values.last)
+    }
+
+    @Test(.enabled(if: supported))
+    func aPrivateReadMarksTheConversationAcrossRelaunchButNotOtherAccountsOrConversations() async throws {
+      guard #available(iOS 26.0, macOS 26.0, *) else { return }
+      let directory = makeHistoryDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let client = await ATProtoClient(baseURL: URL(string: "https://private-mark.invalid")!)
+      let conversation = UUID()
+      #expect(try await !nextTurnIsTainted(conversationID: conversation, directory: directory, client: client))
+
+      let fixture = Fixture(toolActivityAction: { context in
+        _ = try await context.read("get_notifications") { "{}" }
+      })
+      let agent = BlueskyIntelligenceAgent(
+        client: client, turnHooks: fixture.hooks(), historyStore: CopilotHistoryStore(baseDirectory: directory))
+      _ = try await collect(
+        await agent.streamTurn(
+          conversationID: conversation, accountDID: "did:plc:a", prompt: "Catch me up",
+          context: .search(query: "text"), history: [], route: .onDevice, currentClient: client,
+          imageAuthorization: .denied))
+
+      // Nothing in the history says so any more: only the saved mark does.
+      #expect(try await nextTurnIsTainted(conversationID: conversation, directory: directory, client: client))
+      #expect(
+        try await !nextTurnIsTainted(
+          conversationID: conversation, accountDID: "did:plc:b", directory: directory, client: client))
+      #expect(try await !nextTurnIsTainted(conversationID: UUID(), directory: directory, client: client))
+    }
+
+    @Test(.enabled(if: supported))
+    func privateReadsInTheHistoryTaintTheTurnAndSaveTheMark() async throws {
+      guard #available(iOS 26.0, macOS 26.0, *) else { return }
+      let directory = makeHistoryDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let client = await ATProtoClient(baseURL: URL(string: "https://private-history.invalid")!)
+      let conversation = UUID()
+      var answer = CopilotStoredTurn(role: .assistant, text: "Your timeline")
+      answer.researchSteps = [
+        CopilotToolActivity(toolName: "get_following_timeline", phase: .completed, label: "Read")
+      ]
+      #expect(
+        try await nextTurnIsTainted(
+          conversationID: conversation, directory: directory, client: client, history: [answer]))
+      #expect(try await nextTurnIsTainted(conversationID: conversation, directory: directory, client: client))
+    }
+
+    @Test(.enabled(if: imageSupported))
+    func aPrivateReadBeforeASafetyRetryStillMarksTheConversation() async throws {
+      guard #available(iOS 27.0, macOS 27.0, *) else { return }
+      let directory = makeHistoryDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let client = await ATProtoClient(baseURL: URL(string: "https://private-retry.invalid")!)
+      let conversation = UUID()
+      let posts = searchEvidenceAction()
+      let seen = TaintSeen()
+      let fixture = Fixture(
+        toolActivityAction: { context in
+          if await seen.values.isEmpty {
+            _ = try await context.read("get_notifications") { "{}" }
+            try await posts(context)
+          }
+          await seen.record(await context.isTaintedByPrivateData)
+        },
+        cloudStreamErrors: [CopilotCloudTurnError.safetyBlocked, nil]
+      )
+      let agent = BlueskyIntelligenceAgent(
+        client: client, turnHooks: fixture.hooks(withCloud: true),
+        historyStore: CopilotHistoryStore(baseDirectory: directory))
+      _ = try await collect(
+        await agent.streamTurn(
+          conversationID: conversation, accountDID: "did:plc:a", prompt: "What are people saying?",
+          context: .search(query: "Senate briefing"), history: [], route: .privateCloudCompute,
+          currentClient: client, imageAuthorization: .denied))
+
+      #expect(await seen.values == [true, true])
+      #expect(try await nextTurnIsTainted(conversationID: conversation, directory: directory, client: client))
+    }
+
+    private func collect(_ stream: AsyncThrowingStream<CopilotTurnEvent, Error>) async throws -> [CopilotTurnEvent] {
     var events: [CopilotTurnEvent] = []
     for try await event in stream { events.append(event) }
     return events

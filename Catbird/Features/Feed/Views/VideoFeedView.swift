@@ -159,6 +159,9 @@ public struct VideoFeedView: View {
       // A new policy re-filters the loaded items and re-evaluates playback.
       publishItems(items)
     }
+    .onChange(of: isCoveredByAppLock) {
+      updatePlaybackForActiveIndex(activeIndex)
+    }
     .onChange(of: scenePhase) { previous, phase in
       if phase == .active {
         if isVisible {
@@ -174,6 +177,11 @@ public struct VideoFeedView: View {
       pagination.cancel()
       playerPool.pauseAll()
     }
+  }
+
+  /// App Lock keeps the feed mounted under its cover.
+  private var isCoveredByAppLock: Bool {
+    AppStateManager.shared.appLock.isLocked
   }
 
   private var activeIndex: Int {
@@ -360,7 +368,7 @@ public struct VideoFeedView: View {
 
   private func updatePlaybackForActiveIndex(_ index: Int) {
     playbackIntent.select(activeItemID)
-    guard isVisible, scenePhase == .active, items.indices.contains(index),
+    guard isVisible, scenePhase == .active, !isCoveredByAppLock, items.indices.contains(index),
           items[index].id == activeItemID else {
       playerPool.pauseAll()
       return

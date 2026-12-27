@@ -302,4 +302,44 @@ struct CircleStoryViewerTests {
     #expect(model.stories.count == 2)
     #expect(model.current?.uri.recordKey == "3b")
   }
+
+  @Test("Spacebar pause toggles timer, resets on next story, and coordinates with reply/ALT focus")
+  func manualPauseAndReplyCoordination() async {
+    let model = await viewer(Viewing())
+    #expect(!model.isManuallyPaused && !model.isPaused)
+
+    model.togglePause()
+    #expect(model.isManuallyPaused && model.isPaused)
+    model.tick(elapsed: 7)
+    #expect(model.index == 0 && model.progress == 0)
+
+    // Focusing reply or opening ALT while manually paused keeps playback paused after dismissing.
+    model.setAsking(true)
+    #expect(model.isPaused)
+    model.setAsking(false)
+    #expect(model.isManuallyPaused && model.isPaused)
+    model.tick(elapsed: 3)
+    #expect(model.progress == 0)
+
+    // Resuming manual pause lets the 6-second timer advance again.
+    model.togglePause()
+    #expect(!model.isManuallyPaused && !model.isPaused)
+    model.tick(elapsed: 3)
+    #expect(model.progress == 0.5)
+
+    // Focusing reply pauses playback and unfocusing resumes cleanly.
+    model.setAsking(true)
+    model.tick(elapsed: 5)
+    #expect(model.progress == 0.5)
+    model.setAsking(false)
+    model.tick(elapsed: 1.5)
+    #expect(model.progress == 0.75)
+
+    // Advancing to the next story clears manual pause.
+    model.togglePause()
+    #expect(model.isManuallyPaused)
+    model.next()
+    await model.settle()
+    #expect(model.index == 1 && !model.isManuallyPaused)
+  }
 }

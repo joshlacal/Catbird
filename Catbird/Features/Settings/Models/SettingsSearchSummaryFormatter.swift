@@ -18,15 +18,18 @@ enum SettingsSearchSummaryFormatter {
   static func summary(
     for entry: SettingsSearchEntry,
     appState: AppState,
-    appLockEnabled: Bool? = nil
+    appLockEnabled: Bool? = nil,
+    appLockTimeout: AppLockTimeout? = nil
   ) -> String {
     let resolvedAppLockEnabled = appLockEnabled ?? AppStateManager.shared.appLock.isEnabled
+    let resolvedAppLockTimeout = appLockTimeout ?? AppStateManager.shared.appLock.timeout
     return summary(
       for: entry,
       confirmedValue: confirmedValue(
         for: entry.target,
         appState: appState,
-        appLockEnabled: resolvedAppLockEnabled
+        appLockEnabled: resolvedAppLockEnabled,
+        appLockTimeout: resolvedAppLockTimeout
       )
     )
   }
@@ -36,13 +39,16 @@ enum SettingsSearchSummaryFormatter {
   static func confirmedValue(
     for target: SettingsTarget,
     appState: AppState,
-    appLockEnabled: Bool? = nil
+    appLockEnabled: Bool? = nil,
+    appLockTimeout: AppLockTimeout? = nil
   ) -> String? {
     guard let controlID = target.control?.rawValue else {
       return target.screen == .notifications ? appState.notificationManager.settingsSummary : nil
     }
     if controlID == "account.appLock" {
-      return booleanLabel(appLockEnabled ?? AppStateManager.shared.appLock.isEnabled)
+      let enabled = appLockEnabled ?? AppStateManager.shared.appLock.isEnabled
+      let timeout = appLockTimeout ?? AppStateManager.shared.appLock.timeout
+      return appLockLabel(isEnabled: enabled, timeout: timeout)
     }
     guard appState.appSettings.persistenceState == .ready else { return nil }
     return persistedControlValue(
@@ -50,6 +56,13 @@ enum SettingsSearchSummaryFormatter {
       settings: appState.appSettings,
       isLanguageFilterEnabled: appState.feedFilterSettings.isFilterEnabled(name: "Filter by Language")
     )
+  }
+
+  static func appLockLabel(isEnabled: Bool, timeout: AppLockTimeout) -> String {
+    guard isEnabled else {
+      return booleanLabel(false)
+    }
+    return "\(booleanLabel(true)) · \(timeout.displayName)"
   }
 
   static func booleanLabel(_ enabled: Bool) -> String {
@@ -110,5 +123,21 @@ enum SettingsSearchSummaryFormatter {
     ]
     guard let enabled = toggleStates[controlID] else { return nil }
     return booleanLabel(enabled)
+  }
+}
+
+extension SettingsCatalog {
+  static func search(_ query: String) -> [SettingsSearchEntry] {
+    let terms =
+      query
+      .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+      .split(whereSeparator: \.isWhitespace)
+    guard !terms.isEmpty else { return [] }
+    return entries.filter { entry in
+      let text = ([entry.title, entry.breadcrumb] + entry.aliases)
+        .joined(separator: " ")
+        .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+      return terms.allSatisfy { text.contains($0) }
+    }
   }
 }
