@@ -170,7 +170,7 @@ struct ComposerOutboxTests {
       let enqueued = try #require(enqueuedResult)
 
     let reloaded = ComposerOutbox(queueURL: queueURL)
-    await reloaded.ensureLoaded()
+      await reloaded.ensureLoaded()
     let aliceItems = reloaded.items(for: "did:plc:alice")
     #expect(aliceItems.count == 1)
     let restored = try #require(aliceItems.first)
@@ -649,7 +649,7 @@ struct ComposerOutboxTests {
     try encoded.write(to: legacyURL, options: .atomic)
 
     let migrated = ComposerOutbox(queueURL: queueURL, legacyQueueURL: legacyURL)
-    await migrated.ensureLoaded()
+      await migrated.ensureLoaded()
 
     #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
     #expect(FileManager.default.fileExists(atPath: queueURL.path))
@@ -687,7 +687,7 @@ struct ComposerOutboxTests {
       cleanedForAlice = urls
       #expect(!outbox.hasPendingItems(for: "did:plc:alice"))
     }
-    await outbox.flushPersistence()
+      await outbox.flushPersistence()
     _ = await sandbox.janitor().removeUnreferenced(cleanedForAlice)
 
     #expect(removedAliceMedia == [alicePhoto.absoluteString])
@@ -702,7 +702,7 @@ struct ComposerOutboxTests {
     outbox.removeAll(accountDID: "did:plc:bob") { urls in
       cleanedForBob = urls
     }
-    await outbox.flushPersistence()
+      await outbox.flushPersistence()
     _ = await sandbox.janitor().removeUnreferenced(cleanedForBob)
     #expect(outbox.items.isEmpty)
     #expect(!FileManager.default.fileExists(atPath: sandbox.outboxQueue.path))
@@ -769,167 +769,167 @@ struct ComposerOutboxTests {
     #expect(cancelCount == 3)
   }
 
-  @Test("init() does not block @MainActor with synchronous disk reads and hydrates via ensureLoaded()")
-  func initDoesNotLoadSynchronouslyAndHydratesAsynchronously() async throws {
-    let (dir, queueURL) = try makeTempQueueURL()
-    defer { try? FileManager.default.removeItem(at: dir) }
+    @Test("init() does not block @MainActor with synchronous disk reads and hydrates via ensureLoaded()")
+    func initDoesNotLoadSynchronouslyAndHydratesAsynchronously() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
 
-    let diskItem = ComposerOutboxItem(
-      accountDID: "did:plc:alice",
-      draft: sampleDraft(text: "Persisted before launch"),
-      recordKeys: ["3lprelaunch001"]
-    )
-    try JSONEncoder().encode([diskItem]).write(to: queueURL, options: .atomic)
-
-    let outbox = ComposerOutbox(queueURL: queueURL)
-    #expect(outbox.items.isEmpty)
-
-    await outbox.ensureLoaded()
-    #expect(outbox.items.map(\.id) == [diskItem.id])
-  }
-
-  @Test("Pre-hydration enqueuePrepared merges cleanly with loaded disk items and persists both")
-  func preHydrationEnqueueMergesWithDiskItems() async throws {
-    let (dir, queueURL) = try makeTempQueueURL()
-    defer { try? FileManager.default.removeItem(at: dir) }
-
-    let diskItem = ComposerOutboxItem(
-      accountDID: "did:plc:alice",
-      draft: sampleDraft(text: "Existing disk post"),
-      recordKeys: ["3ldisk00000001"]
-    )
-    try JSONEncoder().encode([diskItem]).write(to: queueURL, options: .atomic)
-
-    let outbox = ComposerOutbox(queueURL: queueURL)
-    let newItem = try #require(
-      await outbox.enqueuePrepared(
-        draft: sampleDraft(text: "Enqueued before hydration"),
+      let diskItem = ComposerOutboxItem(
         accountDID: "did:plc:alice",
-        recordKeys: ["3lnew000000001"]
+        draft: sampleDraft(text: "Persisted before launch"),
+        recordKeys: ["3lprelaunch001"]
       )
-    )
-    #expect(outbox.items.map(\.id) == [diskItem.id, newItem.id])
+      try JSONEncoder().encode([diskItem]).write(to: queueURL, options: .atomic)
 
-    let reloaded = ComposerOutbox(queueURL: queueURL)
-    await reloaded.ensureLoaded()
-    #expect(reloaded.items.map(\.id) == [diskItem.id, newItem.id])
-  }
+      let outbox = ComposerOutbox(queueURL: queueURL)
+      #expect(outbox.items.isEmpty)
 
-  @Test("Pre-hydration removeAll purges departing account items from disk without dropping other accounts")
-  func preHydrationRemoveAllPurgesOnlyTargetAccount() async throws {
-    let (dir, queueURL) = try makeTempQueueURL()
-    defer { try? FileManager.default.removeItem(at: dir) }
+      await outbox.ensureLoaded()
+      #expect(outbox.items.map(\.id) == [diskItem.id])
+    }
 
-    let aliceItem = ComposerOutboxItem(
-      accountDID: "did:plc:alice",
-      draft: sampleDraft(text: "Alice disk post"),
-      recordKeys: ["3lalicedisk001"]
-    )
-    let bobItem = ComposerOutboxItem(
-      accountDID: "did:plc:bob",
-      draft: sampleDraft(text: "Bob disk post"),
-      recordKeys: ["3lbobdisk00001"]
-    )
-    try JSONEncoder().encode([aliceItem, bobItem]).write(to: queueURL, options: .atomic)
+    @Test("Pre-hydration enqueuePrepared merges cleanly with loaded disk items and persists both")
+    func preHydrationEnqueueMergesWithDiskItems() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
 
-    let outbox = ComposerOutbox(queueURL: queueURL)
-    _ = outbox.removeAll(accountDID: "did:plc:alice")
+      let diskItem = ComposerOutboxItem(
+        accountDID: "did:plc:alice",
+        draft: sampleDraft(text: "Existing disk post"),
+        recordKeys: ["3ldisk00000001"]
+      )
+      try JSONEncoder().encode([diskItem]).write(to: queueURL, options: .atomic)
 
-    let flushed = await outbox.flushPersistence()
-    #expect(flushed)
-    #expect(outbox.items.map(\.id) == [bobItem.id])
+      let outbox = ComposerOutbox(queueURL: queueURL)
+      let newItem = try #require(
+        await outbox.enqueuePrepared(
+          draft: sampleDraft(text: "Enqueued before hydration"),
+          accountDID: "did:plc:alice",
+          recordKeys: ["3lnew000000001"]
+        )
+      )
+      #expect(outbox.items.map(\.id) == [diskItem.id, newItem.id])
 
-    let reloaded = ComposerOutbox(queueURL: queueURL)
-    await reloaded.ensureLoaded()
-    #expect(reloaded.items.map(\.id) == [bobItem.id])
-  }
+      let reloaded = ComposerOutbox(queueURL: queueURL)
+      await reloaded.ensureLoaded()
+      #expect(reloaded.items.map(\.id) == [diskItem.id, newItem.id])
+    }
 
-  @Test("ComposerOutboxStore ignores stale revisions so older snapshots never overwrite newer writes")
-  func storeRejectsStaleRevisions() async throws {
-    let (dir, queueURL) = try makeTempQueueURL()
-    defer { try? FileManager.default.removeItem(at: dir) }
+    @Test("Pre-hydration removeAll purges departing account items from disk without dropping other accounts")
+    func preHydrationRemoveAllPurgesOnlyTargetAccount() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
 
-    let store = ComposerOutboxStore(queueURL: queueURL)
-    let olderItem = ComposerOutboxItem(
-      accountDID: "did:plc:alice",
-      draft: sampleDraft(text: "Older snapshot"),
-      recordKeys: ["3lolder0000001"]
-    )
-    let newerItem = ComposerOutboxItem(
-      accountDID: "did:plc:alice",
-      draft: sampleDraft(text: "Newer snapshot"),
-      recordKeys: ["3lnewer0000001"]
-    )
+      let aliceItem = ComposerOutboxItem(
+        accountDID: "did:plc:alice",
+        draft: sampleDraft(text: "Alice disk post"),
+        recordKeys: ["3lalicedisk001"]
+      )
+      let bobItem = ComposerOutboxItem(
+        accountDID: "did:plc:bob",
+        draft: sampleDraft(text: "Bob disk post"),
+        recordKeys: ["3lbobdisk00001"]
+      )
+      try JSONEncoder().encode([aliceItem, bobItem]).write(to: queueURL, options: .atomic)
 
-    let savedNewer = await store.save([newerItem], revision: 2)
-    #expect(savedNewer)
+      let outbox = ComposerOutbox(queueURL: queueURL)
+      _ = outbox.removeAll(accountDID: "did:plc:alice")
 
-    let skippedOlder = await store.save([olderItem], revision: 1)
-    #expect(skippedOlder)
+      let flushed = await outbox.flushPersistence()
+      #expect(flushed)
+      #expect(outbox.items.map(\.id) == [bobItem.id])
 
-    let loaded = await store.load()
-    #expect(loaded.map(\.id) == [newerItem.id])
-  }
+      let reloaded = ComposerOutbox(queueURL: queueURL)
+      await reloaded.ensureLoaded()
+      #expect(reloaded.items.map(\.id) == [bobItem.id])
+    }
 
-  @Test("enqueuePrepared rolls back and returns nil when store persistence fails")
-  func failedEnqueuePreparedRollsBack() async throws {
-    let (dir, blockerFile) = try makeTempQueueURL()
-    defer { try? FileManager.default.removeItem(at: dir) }
-    try Data().write(to: blockerFile)
+    @Test("ComposerOutboxStore ignores stale revisions so older snapshots never overwrite newer writes")
+    func storeRejectsStaleRevisions() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
 
-    let outbox = ComposerOutbox(queueURL: blockerFile.appendingPathComponent("queue.json"))
-    let account = "did:plc:alice"
-    let item = await outbox.enqueuePrepared(
-      draft: sampleDraft(text: "Should roll back on write failure"),
-      accountDID: account,
-      recordKeys: ["3lfailprepared1"]
-    )
-    #expect(item == nil)
-    #expect(!outbox.hasPendingItems)
-    #expect(!outbox.hasRetryableItems(for: account))
-    #expect(!outbox.hasUnpersistedChanges)
-  }
+      let store = ComposerOutboxStore(queueURL: queueURL)
+      let olderItem = ComposerOutboxItem(
+        accountDID: "did:plc:alice",
+        draft: sampleDraft(text: "Older snapshot"),
+        recordKeys: ["3lolder0000001"]
+      )
+      let newerItem = ComposerOutboxItem(
+        accountDID: "did:plc:alice",
+        draft: sampleDraft(text: "Newer snapshot"),
+        recordKeys: ["3lnewer0000001"]
+      )
 
-  @Test("Failed persistence does not advance persistedRevision and retries on subsequent flush")
-  func failedPersistenceRetriesOnSubsequentFlush() async throws {
-    let (dir, queueURL) = try makeTempQueueURL()
-    defer { try? FileManager.default.removeItem(at: dir) }
+      let savedNewer = await store.save([newerItem], revision: 2)
+      #expect(savedNewer)
 
-    let firstItem = ComposerOutboxItem(
-      accountDID: "did:plc:alice",
-      draft: sampleDraft(text: "First post"),
-      recordKeys: ["3lretryfirst001"]
-    )
-    let secondItem = ComposerOutboxItem(
-      accountDID: "did:plc:alice",
-      draft: sampleDraft(text: "Second post"),
-      recordKeys: ["3lretrysecond01"]
-    )
-    try JSONEncoder().encode([firstItem, secondItem]).write(to: queueURL, options: .atomic)
+      let skippedOlder = await store.save([olderItem], revision: 1)
+      #expect(skippedOlder)
 
-    let outbox = ComposerOutbox(queueURL: queueURL)
-    await outbox.ensureLoaded()
-    #expect(outbox.items.map(\.id) == [firstItem.id, secondItem.id])
+      let loaded = await store.load()
+      #expect(loaded.map(\.id) == [newerItem.id])
+    }
 
-    // Replace queue file with a directory so atomic writes fail deterministically.
-    try FileManager.default.removeItem(at: queueURL)
-    try FileManager.default.createDirectory(at: queueURL, withIntermediateDirectories: true)
+    @Test("enqueuePrepared rolls back and returns nil when store persistence fails")
+    func failedEnqueuePreparedRollsBack() async throws {
+      let (dir, blockerFile) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+      try Data().write(to: blockerFile)
 
-    outbox.discard(id: firstItem.id, cleanupMedia: { _ in })
-    let firstFlush = await outbox.flushPersistence()
-    #expect(!firstFlush)
-    #expect(outbox.hasUnpersistedChanges)
+      let outbox = ComposerOutbox(queueURL: blockerFile.appendingPathComponent("queue.json"))
+      let account = "did:plc:alice"
+      let item = await outbox.enqueuePrepared(
+        draft: sampleDraft(text: "Should roll back on write failure"),
+        accountDID: account,
+        recordKeys: ["3lfailprepared1"]
+      )
+      #expect(item == nil)
+      #expect(!outbox.hasPendingItems)
+      #expect(!outbox.hasRetryableItems(for: account))
+      #expect(!outbox.hasUnpersistedChanges)
+    }
 
-    // Remove the blocking directory and verify a subsequent flush retries and persists.
-    try FileManager.default.removeItem(at: queueURL)
-    let retryFlush = await outbox.flushPersistence()
-    #expect(retryFlush)
-    #expect(!outbox.hasUnpersistedChanges)
+    @Test("Failed persistence does not advance persistedRevision and retries on subsequent flush")
+    func failedPersistenceRetriesOnSubsequentFlush() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
 
-    let reloaded = ComposerOutbox(queueURL: queueURL)
-    await reloaded.ensureLoaded()
-    #expect(reloaded.items.map(\.id) == [secondItem.id])
-  }
+      let firstItem = ComposerOutboxItem(
+        accountDID: "did:plc:alice",
+        draft: sampleDraft(text: "First post"),
+        recordKeys: ["3lretryfirst001"]
+      )
+      let secondItem = ComposerOutboxItem(
+        accountDID: "did:plc:alice",
+        draft: sampleDraft(text: "Second post"),
+        recordKeys: ["3lretrysecond01"]
+      )
+      try JSONEncoder().encode([firstItem, secondItem]).write(to: queueURL, options: .atomic)
+
+      let outbox = ComposerOutbox(queueURL: queueURL)
+      await outbox.ensureLoaded()
+      #expect(outbox.items.map(\.id) == [firstItem.id, secondItem.id])
+
+      // Replace queue file with a directory so atomic writes fail deterministically.
+      try FileManager.default.removeItem(at: queueURL)
+      try FileManager.default.createDirectory(at: queueURL, withIntermediateDirectories: true)
+
+      outbox.discard(id: firstItem.id, cleanupMedia: { _ in })
+      let firstFlush = await outbox.flushPersistence()
+      #expect(!firstFlush)
+      #expect(outbox.hasUnpersistedChanges)
+
+      // Remove the blocking directory and verify a subsequent flush retries and persists.
+      try FileManager.default.removeItem(at: queueURL)
+      let retryFlush = await outbox.flushPersistence()
+      #expect(retryFlush)
+      #expect(!outbox.hasUnpersistedChanges)
+
+      let reloaded = ComposerOutbox(queueURL: queueURL)
+      await reloaded.ensureLoaded()
+      #expect(reloaded.items.map(\.id) == [secondItem.id])
+    }
 }
 
 @Suite("Post composer drafts button visibility")
