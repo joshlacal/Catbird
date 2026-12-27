@@ -32,28 +32,34 @@ struct FeedViewportAnchor {
     return nil
   }
 
-  func restore(in collectionView: UICollectionView, indexPath: IndexPath) {
-    if isAtTop {
-      collectionView.contentOffset.y = -collectionView.adjustedContentInset.top
-      return
-    }
-    // Materializing a distant self-sizing row can change its estimated origin.
-    // Resolve and correct in one nonanimated transaction, without item alignment.
-    UIView.performWithoutAnimation {
-      for _ in 0..<3 {
-        collectionView.layoutIfNeeded()
-        guard let attributes = collectionView.layoutAttributesForItem(at: indexPath) else { return }
-        let top = -collectionView.adjustedContentInset.top
-        let bottom = max(top, collectionView.contentSize.height
-          - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
-        let target = min(bottom, max(top,
-          attributes.frame.minY - viewportY - collectionView.adjustedContentInset.top))
-        if abs(target - collectionView.contentOffset.y) > 0.5 {
-          collectionView.contentOffset.y = target
+    func restore(
+      in collectionView: UICollectionView, indexPath: IndexPath, titleAnchor: FeedTitleCollapseAnchor? = nil
+    ) {
+      if isAtTop {
+        collectionView.contentOffset.y = -collectionView.adjustedContentInset.top
+        return
+      }
+      // Materializing a distant self-sizing row can change its estimated origin.
+      // Resolve and correct in one nonanimated transaction, without item alignment.
+      UIView.performWithoutAnimation {
+        for _ in 0..<3 {
+          collectionView.layoutIfNeeded()
+          guard let attributes = collectionView.layoutAttributesForItem(at: indexPath) else { return }
+          let top = -collectionView.adjustedContentInset.top
+          let bottom = max(
+            top,
+            collectionView.contentSize.height
+              - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
+          // Setting the offset can collapse a large title during the first pass. Resolve
+          // the post's position with the new inset before the next frame can be drawn.
+          let rowY = titleAnchor?.afterCollapse(in: collectionView)?.viewportY ?? viewportY
+          let target = min(bottom, max(top, attributes.frame.minY - rowY + top))
+          if abs(target - collectionView.contentOffset.y) > 0.5 {
+            collectionView.contentOffset.y = target
+          }
         }
       }
     }
-  }
 }
 
 /// A new controller and a reused controller share this one-shot restoration
