@@ -238,6 +238,7 @@ private struct ThreadMainPostPresentationsModifier: ViewModifier {
         isShowingBlockSheet = true
       }
       .modifier(PostRevisionPresenter(state: postState, viewModel: viewModel, menu: contextMenuViewModel))
+      .modifier(PostTranslationPresenter(state: postState, post: post.value))
       .sheet(isPresented: $postState.showingReportView) {
         if case .circle(let circle) = visibilityContext {
           CircleReportView(post: post.value, circle: circle)
@@ -908,6 +909,8 @@ private struct ThreadMainPostOptionsMenu: View {
 
         Divider()
       }
+
+        PostTranslationMenuButton(post: post.value, postState: postState, appState: appState)
 
       if !postState.isOwnPost {
         Menu {
