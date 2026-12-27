@@ -14,7 +14,6 @@ import ImageIO
 import OSLog
 import Petrel
 import PetrelCatbird
-import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 #if os(iOS)
@@ -1110,19 +1109,6 @@ enum MLSImagePreparationError: UserFacingLocalizedError, Equatable {
   }
 }
 
-private struct MLSPhotoPickerTransferable: Transferable {
-  let data: Data
-
-  static var transferRepresentation: some TransferRepresentation {
-    DataRepresentation(importedContentType: .image) { data in
-      MLSPhotoPickerTransferable(data: data)
-    }
-    FileRepresentation(importedContentType: .image) { received in
-      MLSPhotoPickerTransferable(data: try Data(contentsOf: received.file))
-    }
-  }
-}
-
 @Observable
 final class MLSImageSender {
   struct PreparedImage: Sendable, Equatable {
@@ -1149,33 +1135,12 @@ final class MLSImageSender {
     self.coordinator = coordinator
   }
 
+  /// Picked, imported, and pasted images share the same metadata stripping and size limits.
   @MainActor
   func processImage(
-    from item: PhotosPickerItem,
+    data imageData: Data,
     convoId: String,
     coordinator overrideCoordinator: MLSClientCoordinator? = nil
-  ) async -> MLSImageEmbed? {
-    await processImage(convoId: convoId, coordinator: overrideCoordinator) {
-      try await Self.loadImageData(from: item)
-    }
-  }
-
-  /// Image bytes pasted into the composer. They take the same path as a picked
-  /// photo: `prepareImageForUpload` strips EXIF/GPS and enforces the size ceiling.
-  @MainActor
-  func processImage(
-    data: Data,
-    convoId: String,
-    coordinator overrideCoordinator: MLSClientCoordinator? = nil
-  ) async -> MLSImageEmbed? {
-    await processImage(convoId: convoId, coordinator: overrideCoordinator) { data }
-  }
-
-  @MainActor
-  private func processImage(
-    convoId: String,
-    coordinator overrideCoordinator: MLSClientCoordinator?,
-    loadData: () async throws -> Data?
   ) async -> MLSImageEmbed? {
     isUploading = true
     uploadError = nil
@@ -1183,7 +1148,7 @@ final class MLSImageSender {
     defer { isUploading = false }
 
     do {
-      guard let imageData = try await loadData(), !imageData.isEmpty else {
+      guard !imageData.isEmpty else {
         uploadError = String(localized: "Could not load image", comment: "Error when loading a selected image attachment fails")
         return nil
       }
@@ -1249,15 +1214,6 @@ final class MLSImageSender {
       )
       return nil
     }
-  }
-
-  private static func loadImageData(from item: PhotosPickerItem) async throws -> Data? {
-    if let transferable = try? await item.loadTransferable(type: MLSPhotoPickerTransferable.self),
-       !transferable.data.isEmpty
-    {
-      return transferable.data
-    }
-    return try await item.loadTransferable(type: Data.self)
   }
 
   /// Normalizes picked image bytes for cross-platform encrypted MLS attachments:

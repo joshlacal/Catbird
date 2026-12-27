@@ -1812,32 +1812,6 @@ final class ChatManager: StateInvalidationSubscriber {
     resolvedMentionDIDsByHandle[normalized] = did
   }
 
-  /// Looks up a previously cached or conversation-local DID for `handle`.
-  @MainActor
-  func cachedMentionDID(for handle: String, convoId: String? = nil) -> DID? {
-    guard let normalized = ChatMentionCandidate.normalizedHandle(handle)?.lowercased() else {
-      return nil
-    }
-    if let cached = resolvedMentionDIDsByHandle[normalized] {
-      return cached
-    }
-    if let convoId {
-      if let convo = conversation(withID: convoId),
-        let member = convo.members.first(where: {
-          $0.handle.description.lowercased() == normalized
-        })
-      {
-        return member.did
-      }
-      if let related = relatedProfilesMap[convoId]?.values.first(where: {
-        $0.handle.description.lowercased() == normalized
-      }) {
-        return related.did
-      }
-    }
-    return nil
-  }
-
   /// Queries `app.bsky.actor.searchActorsTypeahead` for Bluesky DM mention suggestions.
   /// Never called from encrypted MLS chats.
   @MainActor

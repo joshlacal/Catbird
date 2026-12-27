@@ -180,6 +180,7 @@
       on chatVC: ChatCollectionViewController<MLSConversationDataSource>,
       dataSource: MLSConversationDataSource
     ) {
+      chatVC.onRetryMessage = dataSource.retryMessageHandler
       chatVC.onEditMessage = { [weak self, weak dataSource] message in
         guard let self, message.canEdit else { return }
         dataSource?.replyTarget = nil

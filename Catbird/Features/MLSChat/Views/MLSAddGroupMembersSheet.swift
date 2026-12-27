@@ -6,7 +6,6 @@
   /// and Smart Split (direct add for eligible contacts + Private Invite Link routing for others).
   struct MLSAddGroupMembersSheet: View {
     @Environment(AppState.self) private var appState
-    @Environment(\.catbirdTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
     let conversationId: String
@@ -32,7 +31,8 @@
 
     private var newSelectedDIDs: [String] {
       selectionOrder.filter { did in
-        !existingMemberDIDs.contains(MLSProfileEnricher.canonicalDID(did))
+        selectedDIDs.contains(did)
+          && !existingMemberDIDs.contains(MLSProfileEnricher.canonicalDID(did))
           && !existingMemberDIDs.contains(did.lowercased())
       }
     }

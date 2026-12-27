@@ -3057,12 +3057,12 @@ extension MLSConversationDataSource {
   }
 
   #if DEBUG
+    // periphery:ignore - MLSChatFailureChannelsTests.swift:140 simulates a pending initial load.
     func setTranscriptLoadStateForTesting(_ state: ChatTranscriptLoadState) {
       transcriptLoadState = state
     }
 
-    func currentObservationIDForTesting() -> UUID {
-      observationID
-    }
+    // periphery:ignore - MLSChatFailureChannelsTests.swift:138,163 distinguish current and stale observers.
+    func currentObservationIDForTesting() -> UUID { observationID }
   #endif
 }

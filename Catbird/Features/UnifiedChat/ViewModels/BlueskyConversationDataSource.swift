@@ -90,20 +90,6 @@ final class BlueskyConversationDataSource: UnifiedChatDataSource {
   var messageLoadState: ChatManager.MessageLoadState {
     chatManager.messageLoadStates[convoID] ?? .idle
   }
-  var transcriptLoadState: ChatTranscriptLoadState {
-    switch messageLoadState {
-    case .idle:
-      return .idle
-    case .loading:
-      return .loading
-    case .loaded:
-      return .loaded
-    case .interrupted:
-      return .interrupted
-    case .failed(let error):
-      return .failed(message: ChatFailureMessage.text(for: error, context: .loadMessages))
-    }
-  }
   var isLoading: Bool { messageLoadState == .loading }
   private(set) var hasMoreMessages: Bool = true
   private(set) var error: Error?

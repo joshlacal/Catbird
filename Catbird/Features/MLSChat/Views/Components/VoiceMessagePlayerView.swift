@@ -2,7 +2,6 @@ import AVFoundation
 import CatbirdMLSCore
 import OSLog
 import Petrel
-import PetrelCatbird
 import SwiftUI
 
 private let voicePlayerLogger = Logger(subsystem: "blue.catbird", category: "VoicePlayer")

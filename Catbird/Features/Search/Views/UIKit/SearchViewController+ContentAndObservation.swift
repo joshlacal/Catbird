@@ -191,10 +191,14 @@
     func reconcileSuggestionsOverlay() {
       // The suggestions cover the result controller. Keep the search field accessible
       // and update the underlying child even if it was replaced while the field had focus.
-      let showingSuggestions = self.bridgeState.isSearchFieldFocused
-      self.hostedContentController?.view.accessibilityElementsHidden = showingSuggestions
-      self.activePostListController?.view.accessibilityElementsHidden = showingSuggestions
-      guard showingSuggestions else {
+      let focused = self.bridgeState.isSearchFieldFocused
+      let hidesResults = SearchSuggestionsOverlayGate.hidesPageContent(
+        suggestionsFillPage: SearchSuggestionsOverlayGate.suggestionsFillPage,
+        isSearchFieldFocused: focused
+      )
+      self.hostedContentController?.view.accessibilityElementsHidden = hidesResults
+      self.activePostListController?.view.accessibilityElementsHidden = hidesResults
+      guard focused else {
         if let overlay = self.suggestionsController {
           overlay.willMove(toParent: nil)
           overlay.view.removeFromSuperview()

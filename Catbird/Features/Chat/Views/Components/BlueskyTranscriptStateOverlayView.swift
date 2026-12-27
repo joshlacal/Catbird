@@ -14,13 +14,15 @@ struct BlueskyTranscriptStateOverlayView: View {
   private let overlayProvider: () -> BlueskyConversationDetailController.TranscriptOverlayState
   let onRetry: () -> Void
 
-  init(
-    overlay: BlueskyConversationDetailController.TranscriptOverlayState,
-    onRetry: @escaping () -> Void
-  ) {
-    self.overlayProvider = { overlay }
-    self.onRetry = onRetry
-  }
+  #if os(macOS)
+    init(
+      overlay: BlueskyConversationDetailController.TranscriptOverlayState,
+      onRetry: @escaping () -> Void
+    ) {
+      self.overlayProvider = { overlay }
+      self.onRetry = onRetry
+    }
+  #endif
 
   init(
     state: BlueskyOverlayUIState,

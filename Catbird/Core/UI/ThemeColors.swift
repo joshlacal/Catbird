@@ -1222,7 +1222,6 @@ extension Color {
     static let systemBrown = Color(platformColor: PlatformColor.platformSystemBrown)
     static let systemGray = Color(platformColor: PlatformColor.platformSystemGray)
     static let systemGray2 = Color(platformColor: PlatformColor.platformSystemGray2)
-    static let systemGray3 = Color(platformColor: PlatformColor.platformSystemGray3)
     static let systemGray4 = Color(platformColor: PlatformColor.platformSystemGray4)
     static let systemGray5 = Color(platformColor: PlatformColor.platformSystemGray5)
     static let systemGray6 = Color(platformColor: PlatformColor.platformSystemGray6)

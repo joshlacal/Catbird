@@ -666,8 +666,6 @@ private struct ThreadRailHitBand: View {
   let onToggleBranchCollapse: ((String) -> Void)?
   let onHighlightBranch: ((String?) -> Void)?
 
-  @State private var isHighlighting = false
-
   private var resolvedHeight: CGFloat {
     max(ControlHeight.minHitTarget, bandHeight)
   }
@@ -686,7 +684,6 @@ private struct ThreadRailHitBand: View {
       .modifier(
         RailLongPressHighlightModifier(
           isEnabled: onHighlightBranch != nil,
-          isHighlighting: $isHighlighting,
           onHighlight: { highlighted in
             if highlighted {
               PlatformHaptics.light()
@@ -704,8 +701,9 @@ private struct ThreadRailHitBand: View {
 
 private struct RailLongPressHighlightModifier: ViewModifier {
   let isEnabled: Bool
-  @Binding var isHighlighting: Bool
   let onHighlight: (Bool) -> Void
+
+  @State private var isHighlighting = false
 
   func body(content: Content) -> some View {
     if isEnabled {

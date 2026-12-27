@@ -14,11 +14,7 @@
     func fillRecentSearch(_ entry: RecentSearchEntry) {
       let query = entry.query
       self.refillTask?.cancel()
-      self.isApplyingHistoryRefill = true
-      let token = self.refillState.begin(
-        query: query,
-        isCurrentlyFocused: self.bridgeState.isSearchFieldFocused
-      )
+      let token = self.refillState.begin(query: query, isCurrentlyFocused: self.bridgeState.isSearchFieldFocused)
 
       self.setSearchBarText(query)
       self.applySearchTextChange(query)
@@ -29,18 +25,27 @@
 
       self.refillTask = Task { @MainActor [weak self] in
         defer {
-          self?.isApplyingHistoryRefill = false
-          self?.refillState.complete(token: token)
+          if let self, self.refillState.isPending(token: token) {
+            self.refillState.complete(token: token)
+            self.refillTask = nil
+          }
         }
         try? await Task.sleep(for: .milliseconds(50))
         guard !Task.isCancelled, let self else { return }
-        if self.searchController.searchBar.text != query {
+        let searchBar = self.searchController.searchBar
+        let focused = searchBar.searchTextField.isFirstResponder
+        guard
+          self.refillState.shouldRestoreFocus(
+            token: token, currentText: searchBar.text ?? "", isCurrentlyFocused: focused
+          )
+        else { return }
+        if searchBar.text != query {
           self.setSearchBarText(query)
           self.applySearchTextChange(query)
         }
-        if !self.searchController.searchBar.isFirstResponder {
+        if !focused {
           self.searchController.isActive = true
-          self.searchController.searchBar.becomeFirstResponder()
+          searchBar.becomeFirstResponder()
         }
         self.moveCaretToEndIfFocused()
       }
@@ -49,7 +54,6 @@
     func cancelPendingRefill() {
       self.refillTask?.cancel()
       self.refillTask = nil
-      self.isApplyingHistoryRefill = false
       self.refillState.cancel()
     }
 

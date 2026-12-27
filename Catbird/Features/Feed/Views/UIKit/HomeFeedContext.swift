@@ -15,9 +15,6 @@
     var likeRecordURI: ATProtocolURI?
     var isLiking = false
     var isUpdatingMembership = false
-    var showingFeedInfo = false
-    var showingCopilot = false
-    var showingReportSheet = false
     var pendingDedicatedProposal: CopilotProposal?
     var pendingInfoFollowUp: InfoFollowUp?
 
@@ -117,22 +114,6 @@
         return URL(string: "https://bsky.app/profile/\(authority)/lists/\(rkey)")
       default:
         return nil
-      }
-    }
-
-    func requestFromInfo(_ followUp: InfoFollowUp) {
-      pendingInfoFollowUp = followUp
-      showingFeedInfo = false
-    }
-
-    func presentPendingInfoFollowUp() {
-      guard let followUp = pendingInfoFollowUp else { return }
-      pendingInfoFollowUp = nil
-      switch followUp {
-      case .askCatbird:
-        showingCopilot = true
-      case .report:
-        showingReportSheet = true
       }
     }
 

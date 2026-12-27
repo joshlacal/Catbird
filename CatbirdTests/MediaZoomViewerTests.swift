@@ -172,18 +172,18 @@
       page.view.frame = viewport
       page.view.layoutIfNeeded()
 
-      await MediaZoomTestFactory.waitUntil { page.loadState == .failed && !page.isLoadTaskActiveForTesting }
+      await MediaZoomTestFactory.waitUntil { page.loadState == .failed && !page.isLoadTaskActive }
       #expect(attempts == 1)
       #expect(!page.spinner.isAnimating)
-      #expect(!page.errorContainerForTesting.isHidden)
-      #expect(page.compactRetryButtonForTesting.isHidden)
-      #expect(page.retryButtonForTesting is UIControl)
+      #expect(!page.errorContainerView.isHidden)
+      #expect(page.compactRetryButton.isHidden)
+      #expect(page.retryButton.isEnabled)
 
-      page.retryLoad()
-      await MediaZoomTestFactory.waitUntil { page.loadState == .loaded && !page.isLoadTaskActiveForTesting }
+      page.retryButton.sendActions(for: .touchUpInside)
+      await MediaZoomTestFactory.waitUntil { page.loadState == .loaded && !page.isLoadTaskActive }
       #expect(attempts == 2)
       #expect(page.loadedImage === fullImage)
-      #expect(page.errorContainerForTesting.isHidden)
+      #expect(page.errorContainerView.isHidden)
       #expect(page.scrollViewForTesting.contentInsetAdjustmentBehavior == .never)
       let expected = AVMakeRect(aspectRatio: CGSize(width: 1600, height: 900), insideRect: viewport)
       #expect(abs(page.imageViewForTesting.frame.width - expected.width) < 0.05)
@@ -213,16 +213,16 @@
       page.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
       page.view.layoutIfNeeded()
 
-      await MediaZoomTestFactory.waitUntil { page.loadState == .failed && !page.isLoadTaskActiveForTesting }
+      await MediaZoomTestFactory.waitUntil { page.loadState == .failed && !page.isLoadTaskActive }
       #expect(page.imageViewForTesting.image === placeholder)
-      #expect(page.errorContainerForTesting.isHidden)
-      #expect(!page.compactRetryButtonForTesting.isHidden)
+      #expect(page.errorContainerView.isHidden)
+      #expect(!page.compactRetryButton.isHidden)
 
       page.preloadImageIfNeeded()
-      await MediaZoomTestFactory.waitUntil { page.loadState == .loaded && !page.isLoadTaskActiveForTesting }
+      await MediaZoomTestFactory.waitUntil { page.loadState == .loaded && !page.isLoadTaskActive }
       #expect(attempts == 2)
       #expect(page.loadedImage === fullImage)
-      #expect(page.compactRetryButtonForTesting.isHidden)
+      #expect(page.compactRetryButton.isHidden)
     }
 
     @Test("Share payload prefers loaded image, falls back to placeholder/cache, then fullURL")
