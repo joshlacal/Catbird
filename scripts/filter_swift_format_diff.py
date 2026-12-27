@@ -9,6 +9,7 @@ without third-party packages.
 
 Usage:
   scripts/filter_swift_format_diff.py --diff-range BASE...HEAD -- File1.swift File2.swift
+  scripts/filter_swift_format_diff.py --staged -- File1.swift File2.swift
   scripts/filter_swift_format_diff.py --diff-file diff.patch --diagnostics-file lint.txt
 """
 
@@ -216,11 +217,20 @@ def _has_tool_error(non_diagnostic_lines: Sequence[str]) -> bool:
 
 
 def _run_git_diff(
-    diff_range: str,
+    diff_range: str | None,
     files: Sequence[str],
     repo_root: pathlib.Path,
+    *,
+    staged: bool = False,
 ) -> str:
-    cmd = ["git", "-c", "core.quotepath=false", "diff", "-U0", diff_range, "--", *files]
+    cmd = ["git", "-c", "core.quotepath=false", "diff"]
+    if staged:
+        cmd.append("--cached")
+    cmd.append("-U0")
+    if diff_range is not None:
+        cmd.append(diff_range)
+    if files:
+        cmd.extend(["--", *files])
     proc = subprocess.run(
         cmd,
         cwd=repo_root,
@@ -230,7 +240,8 @@ def _run_git_diff(
     )
     if proc.returncode != 0:
         detail = proc.stderr.strip() or proc.stdout.strip() or f"exit code {proc.returncode}"
-        raise RuntimeError(f"git diff failed ({diff_range}): {detail}")
+        label = "--cached" if staged else (diff_range or "")
+        raise RuntimeError(f"git diff failed ({label}): {detail}")
     return proc.stdout
 
 
@@ -280,6 +291,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Git diff range passed to `git diff -U0` (e.g. BASE...HEAD or BEFORE..HEAD).",
     )
     diff_group.add_argument(
+        "--staged",
+        action="store_true",
+        help="Read staged changes via `git diff --cached -U0` instead of a commit range.",
+    )
+    diff_group.add_argument(
         "--diff-file",
         type=pathlib.Path,
         help="Path to a unified diff file (`git diff -U0` output) instead of invoking git.",
@@ -321,13 +337,15 @@ def main(
     args = parser.parse_args(list(argv) if argv is not None else None)
     repo_root = (args.repo_root if args.repo_root is not None else pathlib.Path.cwd()).resolve()
 
-    if args.diff_range is not None and not args.files and args.diagnostics_file is None:
+    if (args.diff_range is not None or args.staged) and not args.files and args.diagnostics_file is None:
         print("No modified Swift files to format-check.")
         return 0
 
     try:
         if args.diff_file is not None:
             diff_text = args.diff_file.read_text(encoding="utf-8")
+        elif args.staged:
+            diff_text = _run_git_diff(None, args.files, repo_root=repo_root, staged=True)
         else:
             diff_text = _run_git_diff(args.diff_range, args.files, repo_root=repo_root)
     except (OSError, RuntimeError) as exc:

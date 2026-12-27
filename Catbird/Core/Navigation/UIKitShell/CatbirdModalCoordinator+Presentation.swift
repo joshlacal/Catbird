@@ -288,7 +288,7 @@
       onCapture: @escaping @MainActor (CapturedMedia) -> Void
     ) -> UIViewController {
       guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-        return AgeProtectedContainerViewController(
+        let fallback = AgeProtectedContainerViewController(
           operation: .generalContent,
           appState: self.appState,
           appStateManager: self.appStateManager,
@@ -296,6 +296,11 @@
           shellEnvironment: self.environment,
           makeContentController: { UIViewController() }
         )
+        let wrapper = CatbirdModalContainerController(child: fallback)
+        wrapper.onDismissed = { [weak self, weak wrapper] in
+          if let self, let wrapper, self.activeCameraController === wrapper { self.activeCameraController = nil }
+        }
+        return wrapper
       }
       let capabilities = self.cameraCapabilities
       let cameraView = PlatformAgeProtectedContent(operation: .generalContent) {

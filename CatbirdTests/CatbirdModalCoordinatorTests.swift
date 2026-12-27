@@ -303,7 +303,7 @@
   }
 
   @MainActor
-  private final class ModalCoordinatorTestHarness {
+  final class ModalCoordinatorTestHarness {
     let window: UIWindow
     let hostViewController: UIViewController
     let fabSourceView: UIView

@@ -23,7 +23,18 @@
     }
 
     var onPrimaryTabSelected: (@MainActor (Int) -> Void)?
-    var onModalBlockedChange: (@MainActor (Bool) -> Void)?
+    var onModalBlockedChange: (@MainActor (Bool) -> Void)? {
+      didSet {
+        if self.onModalBlockedChange != nil {
+          self.modalCoordinator.onModalBlockedChange = { [weak self] blocked in
+            guard let self, let callback = self.onModalBlockedChange else { return }
+            Task { @MainActor in callback(blocked) }
+          }
+        } else {
+          self.modalCoordinator.onModalBlockedChange = nil
+        }
+      }
+    }
 
     private var isInspectorMounted = false
     private var isInspectorVisible = false
@@ -89,10 +100,6 @@
       super.init(nibName: nil, bundle: nil)
 
       weakSelf = self
-      self.modalCoordinator.onModalBlockedChange = { [weak self] blocked in
-        guard let self, let callback = self.onModalBlockedChange else { return }
-        Task { @MainActor in callback(blocked) }
-      }
       closeCopilotProxy = { [weak self] in self?.sceneContext.copilotRequest = nil }
       feedSelectedProxy = { [weak self] feed, name in self?.mainTabBarController.selectFeedFromDrawer(feed, name: name)
       }
