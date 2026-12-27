@@ -122,7 +122,6 @@ struct ViewImageGridView: View {
           dismissAltDrawer()
         }
         .padding(.top, Space.sm)
-        .catbirdTransition(.opacity.combined(with: .move(edge: .top)))
       }
     }
     // Use fixed sizing to prevent layout jumps
@@ -152,14 +151,14 @@ struct ViewImageGridView: View {
 
   private func toggleAltDrawer(for image: AppBskyEmbedImages.ViewImage) {
     let isClosing = expandedAltImage?.id == image.id
-    Motion.withAnimation(isClosing ? .exit : .enter, reduceMotion: effectiveReduceMotion) {
+    withoutRevealAnimation {
       expandedAltImage = isClosing ? nil : image
     }
     invalidateFeedRowHeight?()
   }
 
   private func dismissAltDrawer() {
-    Motion.withAnimation(.exit, reduceMotion: effectiveReduceMotion) {
+    withoutRevealAnimation {
       expandedAltImage = nil
     }
     invalidateFeedRowHeight?()
@@ -310,7 +309,7 @@ struct ViewImageGridView: View {
     .imagePreviewContextMenu(viewImage, isEnabled: !isBlurred) {
       openViewer(for: viewImage, index: index, targetSize: slotSize)
     }
-    .simultaneousGesture(holdToPeekGesture)
+    .simultaneousGesture(holdToPeekGesture, isEnabled: shouldBlur && isBlurred)
     .onTapGesture {
       if shouldBlur {
         toggleSensitiveBlur()
@@ -421,7 +420,7 @@ struct ViewImageGridView: View {
       .imagePreviewContextMenu(viewImage, isEnabled: !isBlurred) {
         openViewer(for: viewImage, index: 0, targetSize: slotSize)
       }
-      .simultaneousGesture(holdToPeekGesture)
+      .simultaneousGesture(holdToPeekGesture, isEnabled: shouldBlur && isBlurred)
       .onTapGesture {
         if shouldBlur {
           toggleSensitiveBlur()
@@ -803,7 +802,6 @@ struct EnhancedImageViewer: View {
   @State private var liveTextEnabled = false
   @Environment(\.horizontalSizeClass) var horizontalSizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.catbirdTheme) private var theme
 
   private let logger = Logger(subsystem: "blue.catbird", category: "EnhancedImageViewer")
   @State private var pagerViewControllers: [Int: NSViewController] = [:]
@@ -830,7 +828,7 @@ struct EnhancedImageViewer: View {
   var body: some View {
     GeometryReader { _ in
       ZStack {
-          theme.surface(.canvas)
+          CatbirdScrim.backdrop
           .opacity(opacity)
           .ignoresSafeArea()
 
@@ -866,7 +864,7 @@ struct EnhancedImageViewer: View {
                 "\(currentIndex + 1) of \(images.count)",
                 comment: "Image viewer header counter — first variable is current image number, second is total images"
               )
-                .foregroundStyle(theme.text(.primary))
+                .foregroundStyle(CatbirdScrim.inkPrimary)
               .padding(.leading)
 
               Spacer()
@@ -875,7 +873,7 @@ struct EnhancedImageViewer: View {
                 self.isPresented = false
               } label: {
                 Image(systemName: "xmark")
-                    .foregroundStyle(theme.text(.primary))
+                    .foregroundStyle(CatbirdScrim.inkPrimary)
                   .appFont(AppTextRole.title2)
                   .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
                   .contentShape(Rectangle())
@@ -885,7 +883,7 @@ struct EnhancedImageViewer: View {
             }
             .background(
               LinearGradient(
-                  colors: [theme.surface(.canvas), .clear],
+                  colors: [CatbirdScrim.backdrop, .clear],
                 startPoint: .top,
                 endPoint: .bottom
               )
@@ -909,7 +907,8 @@ struct EnhancedImageViewer: View {
           }
         }
       }
-        .background(theme.surface(.canvas))
+        .background(CatbirdScrim.backdrop)
+        .catbirdForcedDarkTheme()
       .task {
         let urls = images.compactMap { $0.fullsize.url }
         await ImageLoadingManager.shared.prefetchImages(urls: urls)

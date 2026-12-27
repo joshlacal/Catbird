@@ -866,7 +866,6 @@ struct ThreadAnchorPostView: View {
   let opThreadPostIndex: Int?
   let opThreadPostCount: Int?
   let onSelectOPPost: ((Int) -> Void)?
-  let onToggleBranchCollapse: ((String) -> Void)?
   let onHighlightBranch: ((String?) -> Void)?
 
   init(
@@ -880,7 +879,6 @@ struct ThreadAnchorPostView: View {
     opThreadPostIndex: Int? = nil,
     opThreadPostCount: Int? = nil,
     onSelectOPPost: ((Int) -> Void)? = nil,
-    onToggleBranchCollapse: ((String) -> Void)? = nil,
     onHighlightBranch: ((String?) -> Void)? = nil
   ) {
     self.post = EquatableBox(post)
@@ -893,7 +891,6 @@ struct ThreadAnchorPostView: View {
     self.opThreadPostIndex = opThreadPostIndex
     self.opThreadPostCount = opThreadPostCount
     self.onSelectOPPost = onSelectOPPost
-    self.onToggleBranchCollapse = onToggleBranchCollapse
     self.onHighlightBranch = onHighlightBranch
   }
 
@@ -925,7 +922,6 @@ struct ThreadAnchorPostView: View {
         isVisible: showsLineFromParent,
         isHighlighted: isParentRailHighlighted,
         parentRowID: parentRowID,
-        onToggleBranchCollapse: onToggleBranchCollapse,
         onHighlightBranch: onHighlightBranch
       )
     }
@@ -937,7 +933,6 @@ struct ThreadAnchorLineIn: View {
   let isVisible: Bool
   var isHighlighted: Bool = false
   var parentRowID: String?
-  var onToggleBranchCollapse: ((String) -> Void)?
   var onHighlightBranch: ((String?) -> Void)?
   @Environment(\.catbirdTheme) private var theme
 

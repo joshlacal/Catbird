@@ -701,9 +701,6 @@
               onSelectOPPost: { [weak self] index in
                 self?.selectOPPost(at: index)
               },
-              onToggleBranchCollapse: { [weak self] parentID in
-                self?.toggleBranchCollapse(parentID)
-              },
               onHighlightBranch: { [weak self] rowID in
                 self?.setHighlightedBranch(rowID)
               },

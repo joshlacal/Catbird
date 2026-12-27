@@ -41,13 +41,7 @@ struct ExternalEmbedView: View {
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
     @Environment(\.embedCornerRadius) private var embedCornerRadius
   @Environment(\.catbirdTheme) private var theme
-  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
     @State private var hostingWindowSize = CGSize.zero
-
-  private var effectiveReduceMotion: Bool {
-    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
-  }
 
     private var thumbnailRadius: Radius {
         ConcentricCornerRadius.inner(
@@ -263,7 +257,7 @@ struct ExternalEmbedView: View {
                             consentSaveFailed = true
                             return
                         }
-            Motion.withAnimation(.enter, reduceMotion: effectiveReduceMotion) {
+            withoutRevealAnimation {
                             userTappedToShowEmbed = true
                             retryAttempt += 1
                         }
@@ -409,7 +403,7 @@ struct ExternalEmbedView: View {
           .accessibilityLabel("Open \(embedTypeLabel(embedType)) in browser")
 
           Button("Collapse") {
-            Motion.withAnimation(.exit, reduceMotion: effectiveReduceMotion) {
+            withoutRevealAnimation {
               userTappedToShowEmbed = false
             }
             invalidateFeedRowHeight?()
@@ -1000,7 +994,7 @@ struct ExternalEmbedView: View {
                     retryAttempt += 1
 
         } else if appSettings.useWebViewEmbeds, (embedType ?? ExternalMediaType.detect(from: url)) != nil {
-          Motion.withAnimation(.enter, reduceMotion: effectiveReduceMotion) {
+          withoutRevealAnimation {
                         userTappedToShowEmbed = true
                     }
                     invalidateFeedRowHeight?()
