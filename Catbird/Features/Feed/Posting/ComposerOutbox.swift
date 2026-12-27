@@ -314,6 +314,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   @ObservationIgnored private var lastPersistSucceeded = true
   @ObservationIgnored private var needsPersistAfterHydration = false
   @ObservationIgnored private var removals: [UUID: ItemWrite] = [:]
+  @ObservationIgnored private var reservedEdits: [UUID: ComposerOutboxItem] = [:]
   @ObservationIgnored private var preHydrationPurgedAccountDIDs: Set<String> = []
   private(set) var lastPauseEvent: ComposerOutboxPauseEvent?
   // Coalesce only within the account whose publish and cleanup callbacks are running.
@@ -349,6 +350,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   var heldDraftMediaURLStrings: [String] {
     items.flatMap { $0.draft.referencedFileURLStrings }
       + firstWrites.flatMap { $0.item.draft.referencedFileURLStrings }
+      + reservedEdits.values.flatMap { $0.draft.referencedFileURLStrings }
   }
 
   /// Legacy location in Documents from builds predating protected Application Support storage.
@@ -567,10 +569,12 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     let removedItems =
       items.filter { $0.accountDID == accountDID }
       + firstWrites.map(\.item).filter { $0.accountDID == accountDID }
+      + reservedEdits.values.filter { $0.accountDID == accountDID }
     guard !removedItems.isEmpty else { return [] }
 
     items.removeAll { $0.accountDID == accountDID }
     removals = removals.filter { $0.value.item.accountDID != accountDID }
+    reservedEdits = reservedEdits.filter { $0.value.accountDID != accountDID }
     firstWrites.removeAll { $0.item.accountDID == accountDID }
     recordMutationAndSchedulePersist()
 
@@ -582,6 +586,30 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       cleanupMedia?(removedMediaURLs)
     }
     return removedMediaURLs
+  }
+
+  /// Hold the original until the editor or a closed scene's archive owns it.
+  /// Purging the account revokes this reservation even after the queue write completes.
+  func moveToEditor(_ item: ComposerOutboxItem, session: SceneComposerEditingSession) async throws
+    -> ComposerDraftClaim?
+  {
+    let id = item.id
+    guard reservedEdits[id] == nil, let item = actionableItem(id: id, for: session.accountDID) else { return nil }
+    reservedEdits[id] = item
+    defer {
+      reservedEdits[id] = nil
+      LiveDraftMediaReferences.recordMutation()
+    }
+    return try await session.beginOutboxEdit(draft: item.draft) {
+      let removed = await self.takeForEditing(id: id)
+      return removed != nil && self.reservedEdits[id] != nil
+    } restorePaused: {
+      guard var original = self.reservedEdits[id] else { return true }
+      original.status = .paused
+      self.items.append(original)
+      self.recordMutationAndSchedulePersist()
+      return await self.flushPersistence()
+    }
   }
 
   /// Removes an item from the outbox without deleting its media files.
@@ -702,8 +730,10 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
           break
         }
 
-        guard removals[itemID] == nil, let startIndex = items.firstIndex(where: { $0.id == itemID }),
-          items[startIndex].accountDID == accountDID
+        // An edit may have paused this ID while an earlier item was publishing.
+        guard removals[itemID] == nil, reservedEdits[itemID] == nil,
+          let startIndex = items.firstIndex(where: { $0.id == itemID }),
+          items[startIndex].accountDID == accountDID, items[startIndex].status != .paused
         else {
           continue
         }

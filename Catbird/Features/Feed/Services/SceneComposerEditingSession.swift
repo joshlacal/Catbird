@@ -918,18 +918,25 @@ extension SceneComposerEditingSession {
   // An account switch can recreate the session before its predecessor finishes writing.
   private static var pendingOutboxEdits: [UUID: PendingOutboxEdit] = [:]
 
-  func beginOutboxEdit(draft: PostComposerDraft, removeFromOutbox: @MainActor () async -> Bool) async throws
-    -> ComposerDraftClaim?
-  {
+  func beginOutboxEdit(
+    draft: PostComposerDraft, removeFromOutbox: @MainActor () async -> Bool,
+    restorePaused: @MainActor () async -> Bool
+  ) async throws -> ComposerDraftClaim? {
     let claim = try beginNew(draft: draft)
     guard let staged = snapshot() else { throw ComposerEditingError.staleClaim }
     Self.pendingOutboxEdits[claim.token] = PendingOutboxEdit(revision: staged.revision)
     let removed = await removeFromOutbox()
     let pending = Self.pendingOutboxEdits.removeValue(forKey: claim.token)
     if pending?.sceneClosed == true {
-      // Archive only a committed edit. A failed archive leaves the recovery envelope intact.
-      let savedID = removed ? try archiveRecovery(staged) : nil
-      if !removed || savedID != nil { removeRecovery(ownedBy: claim) }
+      do {
+        if removed, try archiveRecovery(staged) == nil { throw ComposerEditingError.persistenceUnavailable }
+        removeRecovery(ownedBy: claim)
+      } catch {
+        // A newer composition can already own this scene's recovery slot.
+        // Restore the original without making it eligible for automatic publication.
+        if await restorePaused() { removeRecovery(ownedBy: claim) }
+        throw error
+      }
     } else if !removed, owns(claim), revision == staged.revision {
       finish(snapshot: staged)
     }
