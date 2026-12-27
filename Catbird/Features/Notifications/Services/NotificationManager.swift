@@ -2169,18 +2169,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       guard deviceId != AppState.unpersistedLockedDeviceID else { return false }
       let tokenHex = hexString(from: token)
 
-      #if DEBUG
-      let platform: BlueCatbirdPushRegisterKey.InputPlatform = .value_apnsSandbox
-      #else
-      let platform: BlueCatbirdPushRegisterKey.InputPlatform = .value_apns
-      #endif
+        // The gateway sends only to the push service named here and does not try the other.
+        let pushService = APNsEnvironment.ofThisBuild
 
       await client.setServiceDID(notificationServiceDIDString, for: "blue.catbird.push.registerKey")
       let (regCode, regOutput) = try await client.blue.catbird.push.registerKey(
         input: BlueCatbirdPushRegisterKey.Input(
           deviceId: deviceId,
           appId: pushAppID,
-          platform: platform,
+            platform: pushService.pushGatewayPlatform,
           nativeToken: tokenHex
         )
       )
@@ -2222,7 +2219,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
           accountDID: account
         ) else { return false }
       }
-      notificationLogger.info("Push gateway registration updated (enabled=\(desired))")
+        notificationLogger.info(
+          "Push gateway registration updated (enabled=\(desired), service=\(pushService.rawValue, privacy: .public))"
+        )
       return true
     } catch {
       guard appState.userDID == account else { return false }
@@ -2407,7 +2406,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       completionHandler([])
       return
     }
-
 
     // Skip already-decrypted MLS notifications (prevent infinite loop)
     if userInfo["_mls_decrypted"] as? Bool == true {
@@ -3116,7 +3114,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       completionHandler()
       return
     }
-
 
     let targetDid = userInfo["did"] as? String
     let uriString = userInfo["uri"] as? String
