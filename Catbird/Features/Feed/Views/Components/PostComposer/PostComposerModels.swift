@@ -530,8 +530,10 @@ struct CodableThreadEntry: Codable, Hashable {
     entry.urlCards = urlCards
     // Provider responses omit sourceURL when encoded. Restore the user's exact
     // address (including fragments) from our local key, never provider JSON.
-    for address in urlCards.keys where PostComposerViewModel.isEligibleForURLCard(address) {
-      entry.urlCards[address]?.sourceURL = address
+    for (address, card) in urlCards where !card.resolvedURL.utf8.elementsEqual(address.utf8) {
+      if PostComposerViewModel.isEligibleForURLCard(address) {
+        entry.urlCards[address]?.sourceURL = address
+      }
     }
     entry.selectedEmbedURL = selectedEmbedURL
     entry.urlsKeptForEmbed = urlsKeptForEmbed
