@@ -162,7 +162,7 @@ extension AppLockCoordinator {
     }
   }
 
-  static var defaultAllowsShorterRelock: Bool {
+  nonisolated static var defaultAllowsShorterRelock: Bool {
     #if os(macOS)
       return false
     #else
@@ -170,7 +170,7 @@ extension AppLockCoordinator {
     #endif
   }
 
-  static var defaultAuthPromptDeactivatesApp: Bool {
+  nonisolated static var defaultAuthPromptDeactivatesApp: Bool {
     #if os(macOS)
       return true
     #else

@@ -441,7 +441,6 @@ actor BlueskyIntelligenceAgent {
       conversationID: UUID, accountDID: String, alreadyPrivate: Bool
     ) async -> AskCatbirdPrivateDataTaintLatch {
       let store = historyStore
-      let logger = self.logger
       let save: @Sendable () async -> Void = {
         do {
           try await store.markPrivateRead(conversationID: conversationID, accountDID: accountDID)
