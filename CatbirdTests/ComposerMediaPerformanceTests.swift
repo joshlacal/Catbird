@@ -562,10 +562,27 @@ struct ComposerMediaPerformanceTests {
   }
 
   #if DEBUG
+    /// The passive platform check normally runs when a scene becomes active.
+    /// Complete it locally so the test reaches the simulated image download.
+    private func makeThumbnailModel() async throws -> PostComposerViewModel {
+      let client = await ATProtoClient(baseURL: URL(string: "http://127.0.0.1:1")!)
+      let checker = AgeAccessControlledChecker()
+      let state = AppState(userDID: "did:plc:composerthumbnailtest", client: client, regulatoryChecker: checker)
+      let joined = await ageAccessJoinedRefresh(state.ageAccess)
+      await checker.waitForCalls(1)
+      await checker.resolve(1, with: .none)
+      await joined.value
+      try #require(state.ageAccess.allows(.generalContent))
+      return PostComposerViewModel(appState: state)
+    }
+
     @Test("A new attachment during a thumbnail download prevents a redundant upload")
     func photoDuringThumbnailDownload() async throws {
-      let model = await makeViewModel()
-      defer { model.clearAll() }
+      let model = try await makeThumbnailModel()
+      defer {
+        model.clearAll()
+        model.appState.cleanup()
+      }
       let image = try jpeg(color: .orange)
       let card = linkCard("https://example.com/a", image: "https://example.com/a.jpeg")
       model.thumbnailDownloadForTesting = { [weak model] url in
@@ -584,6 +601,35 @@ struct ComposerMediaPerformanceTests {
       let upload = try #require(model.thumbnailUploadTasks[card.resolvedURL])
       let blob = await upload.value
       #expect(model.mediaItems.count == 1)
+      #expect(blob == nil)
+      #expect(model.thumbnailCache.isEmpty)
+    }
+
+    @Test("Suspending access while a thumbnail downloads prevents an upload")
+    func suspensionDuringThumbnailDownload() async throws {
+      let model = try await makeThumbnailModel()
+      defer {
+        model.clearAll()
+        model.appState.cleanup()
+      }
+      let image = try jpeg(color: .orange)
+      let card = linkCard("https://example.com/a", image: "https://example.com/a.jpeg")
+      model.thumbnailDownloadForTesting = { [weak model] url in
+        guard let model else { throw CancellationError() }
+        await MainActor.run { model.appState.ageAccess.suspend() }
+        let response = try #require(
+          HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/jpeg"]))
+        return (image, response)
+      }
+      model.imageBlobUploadForTesting = { _, _ in
+        Issue.record("The account was suspended during the download")
+        throw CancellationError()
+      }
+      model.urlCards[card.url] = card
+      model.selectedEmbedURL = card.url
+      let upload = try #require(model.thumbnailUploadTasks[card.resolvedURL])
+      let blob = await upload.value
+      #expect(!model.appState.ageAccess.allows(.generalContent))
       #expect(blob == nil)
       #expect(model.thumbnailCache.isEmpty)
     }
