@@ -1,6 +1,8 @@
+import CatbirdShared
 import Foundation
 import Intents
 import OSLog
+import SwiftData
 
 /// How much of an account's on-device data a purge erases.
 enum AccountLocalDataPurgeScope: Sendable {
@@ -11,8 +13,10 @@ enum AccountLocalDataPurgeScope: Sendable {
   /// listed and can sign back in, so data only this device holds must survive.
   case rebuildableCachesOnly
   /// Everything in `rebuildableCachesOnly` plus Ask Catbird conversation
-  /// history and queued composer outbox drafts, which exist only on this
-  /// device. Used when the user signs out, removes the account, or deletes it.
+  /// history, queued composer outbox drafts, account-scoped SwiftData rows
+  /// (settings, preferences, drafts, backups, parsed repositories), and local
+  /// CAR archive files, which exist only on this device. Used when the user
+  /// signs out, removes the account with local erasure, or deletes it.
   case allLocalData
 }
 
@@ -35,6 +39,9 @@ enum AccountLocalDataPurger {
     defaults: UserDefaults = .standard,
     askCatbirdSettings: AskCatbirdSettings? = nil,
     composerOutbox: ComposerOutbox? = nil,
+    modelContainer: ModelContainer? = nil,
+    backupDocumentsDirectory: URL? = nil,
+    draftImagesDirectory: URL? = CodableMediaItem.draftImagesDirectory,
     cleanupOutboxMedia: (@MainActor @Sendable (Set<String>) -> Void)? = nil,
     refreshBackgroundTasks: (@MainActor @Sendable () -> Void)? = nil,
     deleteSiriInteractions: @Sendable (String) async -> Void = Self.defaultDeleteSiriInteractions
@@ -48,27 +55,18 @@ enum AccountLocalDataPurger {
       await deleteSiriInteractions(accountDidHash)
     }
     if scope == .allLocalData {
-      await copilotHistory.clear(accountDID: accountDID)
-      ChatSmartReplyPreference.clear(for: accountDID, in: defaults)
-      CircleStoryLocalStore(accountDID: accountDID, defaults: defaults).erase()
-      CopilotRoutePreference(defaults: defaults).clearOverride(for: accountDID)
-      if let askCatbirdSettings {
-        await askCatbirdSettings.clear(for: accountDID)
-      } else {
-        AskCatbirdSettings.clear(for: accountDID, in: defaults)
-        if defaults === UserDefaults.standard {
-          await MainActor.run {
-            AskCatbirdSettings.shared.notifyPreferencesChanged()
-          }
-        }
-      }
-      let outbox = await MainActor.run { composerOutbox ?? ComposerOutbox.shared }
-      await outbox.ensureLoaded()
-      await MainActor.run {
-        let cleanup = cleanupOutboxMedia ?? Self.defaultCleanupOutboxMedia
-        outbox.removeAll(accountDID: accountDID, cleanupMedia: cleanup)
-      }
-      await outbox.flushPersistence()
+      let context = LocalOnlyPurgeContext(
+        accountDID: accountDID,
+        copilotHistory: copilotHistory,
+        defaultsBox: SendableDefaultsBox(defaults: defaults),
+        askCatbirdSettings: askCatbirdSettings,
+        composerOutbox: composerOutbox,
+        modelContainer: modelContainer,
+        backupDocumentsDirectory: backupDocumentsDirectory,
+        draftImagesDirectory: draftImagesDirectory,
+        cleanupOutboxMedia: cleanupOutboxMedia
+      )
+      await purgeLocalOnlyData(context)
     } else {
       let outbox = await MainActor.run { composerOutbox ?? ComposerOutbox.shared }
       await outbox.ensureLoaded()
@@ -76,6 +74,117 @@ enum AccountLocalDataPurger {
     await MainActor.run {
       (refreshBackgroundTasks ?? Self.defaultRefreshBackgroundTasks)()
     }
+  }
+
+  private struct SendableDefaultsBox: @unchecked Sendable {
+    let defaults: UserDefaults
+  }
+
+  private struct LocalOnlyPurgeContext: Sendable {
+    let accountDID: String
+    let copilotHistory: CopilotHistoryStore
+    let defaultsBox: SendableDefaultsBox
+    let askCatbirdSettings: AskCatbirdSettings?
+    let composerOutbox: ComposerOutbox?
+    let modelContainer: ModelContainer?
+    let backupDocumentsDirectory: URL?
+    let draftImagesDirectory: URL?
+    let cleanupOutboxMedia: (@MainActor @Sendable (Set<String>) -> Void)?
+  }
+
+  private static func purgeLocalOnlyData(_ context: LocalOnlyPurgeContext) async {
+    let accountDID = context.accountDID
+    let defaults = context.defaultsBox.defaults
+    await context.copilotHistory.clear(accountDID: accountDID)
+    ChatSmartReplyPreference.clear(for: accountDID, in: defaults)
+    CircleStoryLocalStore(accountDID: accountDID, defaults: defaults).erase()
+    CopilotRoutePreference(defaults: defaults).clearOverride(for: accountDID)
+    if let askCatbirdSettings = context.askCatbirdSettings {
+      await askCatbirdSettings.clear(for: accountDID)
+    } else {
+      AskCatbirdSettings.clear(for: accountDID, in: defaults)
+      if defaults === UserDefaults.standard {
+        await MainActor.run {
+          AskCatbirdSettings.shared.notifyPreferencesChanged()
+        }
+      }
+    }
+
+    let resolvedContainer: ModelContainer? =
+      if let modelContainer = context.modelContainer {
+        modelContainer
+      } else {
+        await MainActor.run { AppStateManager.shared.modelContainerState.container }
+      }
+    let draftMediaURLs = await purgeSwiftDataIfAvailable(
+      accountDID: accountDID,
+      modelContainer: resolvedContainer,
+      backupDocumentsDirectory: context.backupDocumentsDirectory,
+      draftImagesDirectory: context.draftImagesDirectory
+    )
+
+    let outbox = await MainActor.run { context.composerOutbox ?? ComposerOutbox.shared }
+    await outbox.ensureLoaded()
+    let outboxMediaURLs = await MainActor.run {
+      outbox.removeAll(accountDID: accountDID)
+    }
+    await outbox.flushPersistence()
+
+    let mediaURLsToClean = draftMediaURLs.union(outboxMediaURLs)
+    guard !mediaURLsToClean.isEmpty else { return }
+    if let cleanupOutboxMedia = context.cleanupOutboxMedia {
+      await MainActor.run {
+        cleanupOutboxMedia(mediaURLsToClean)
+      }
+    } else {
+      await cleanupDraftMedia(
+        mediaURLsToClean,
+        modelContainer: resolvedContainer,
+        defaultsBox: context.defaultsBox,
+        draftImagesDirectory: context.draftImagesDirectory
+      )
+    }
+  }
+
+  private static func purgeSwiftDataIfAvailable(
+    accountDID: String,
+    modelContainer: ModelContainer?,
+    backupDocumentsDirectory: URL?,
+    draftImagesDirectory: URL?
+  ) async -> Set<String> {
+    guard let modelContainer else { return [] }
+    return await MainActor.run {
+      AccountSwiftDataPurger.purge(
+        accountDID: accountDID,
+        in: modelContainer.mainContext,
+        backupDocumentsDirectory: backupDocumentsDirectory,
+        draftImagesDirectory: draftImagesDirectory
+      )
+    }
+  }
+
+  private static func cleanupDraftMedia(
+    _ mediaURLs: Set<String>,
+    modelContainer: ModelContainer?,
+    defaultsBox: SendableDefaultsBox,
+    draftImagesDirectory: URL?
+  ) async {
+    guard !mediaURLs.isEmpty else { return }
+    let janitor = await MainActor.run {
+      let persistence = modelContainer.map { DraftPersistence(modelContext: $0.mainContext) }
+      let recoveryDefaults = defaultsBox.defaults
+      let handoffDefaults: UserDefaults? =
+        recoveryDefaults === UserDefaults.standard
+        ? UserDefaults(suiteName: AppGroupConstants.suiteName)
+        : recoveryDefaults
+      return DraftImageFileJanitor.standard(
+        persistence: persistence,
+        recoveryDefaults: recoveryDefaults,
+        handoffDefaults: handoffDefaults,
+        directory: draftImagesDirectory
+      )
+    }
+    _ = await janitor.removeUnreferenced(mediaURLs)
   }
 
   @MainActor

@@ -577,7 +577,8 @@ struct AccountDeletionCoordinator {
   ///    authenticated (unless explicitly performing a local-only wipe), plus Nest
   ///    gateway session/push revocation via `POST /auth/logout` using tokens resolved *before*
   ///    `removeAccount` wipes credentials.
-  /// 2. Local SwiftData: `modelContext.delete` for `AppSettingsModel`, `Preferences`, `DraftPost` matching DID.
+  /// 2 & 3. Local SwiftData, CAR backups, and filesystem: Delegated to
+  ///    `AccountLocalDataPurger.purge(..., scope: .allLocalData)`.
   /// 3. Filesystem & MLS Caches: purge draft/widget/spotlight caches + `MLSImageCache` + unconditional
   ///    local MLS SQLCipher DB (`<did_hash>.db*` + legacy `mls-state*`/`MLS*`) and Keychain key wipe.
   /// 4. Keychain & State: sign out and remove account from Petrel/Keychain and AppState.
@@ -625,14 +626,21 @@ struct AccountDeletionCoordinator {
     // 1c. Remote: Revoke Nest gateway session and push registrations.
     await revokeNestGatewaySession(forDID: did, tokens: resolvedTokens)
 
-    // 2. Local SwiftData: Purge account-scoped models.
+    // 2 & 3. Local SwiftData, CAR backups, filesystem & MLS artifacts: Purge via the unified
+    // AccountLocalDataPurger path unconditionally (even when mlsCoordinator == nil).
     if let context = modelContext {
-      purgeSwiftData(forDID: did, in: context)
+      if context.hasChanges {
+        try? context.save()
+      }
+      await AccountLocalDataPurger.purge(
+        accountDID: did,
+        scope: .allLocalData,
+        modelContainer: context.container
+      )
+      await purgeAuxiliaryFilesystemData(forDID: did)
+    } else {
+      await purgeFilesystemData(forDID: did)
     }
-
-    // 3. Filesystem & MLS artifacts: Purge local caches, image cache, SQLCipher DB, and Keychain keys
-    // unconditionally (even when mlsCoordinator == nil).
-    await purgeFilesystemData(forDID: did)
     await MLSImageCache.shared.purge(for: did)
     try? CircleKeyStore.wipe(accountDID: did, keychain: circleKeychain)
     await CircleKeyStoreRegistry.shared.invalidate(accountDID: did)
@@ -970,21 +978,17 @@ struct AccountDeletionCoordinator {
     }
   }
 
-  private static func purgeSwiftData(forDID did: String, in context: ModelContext) {
-    let settingsId = AppSettingsModel.settingsId(for: did)
-    do {
-      try context.delete(model: AppSettingsModel.self, where: #Predicate { $0.id == settingsId })
-      try context.delete(model: Preferences.self, where: #Predicate { $0.accountDID == did })
-      try context.delete(model: DraftPost.self, where: #Predicate { $0.accountDID == did })
-      try context.save()
-      logger.info("✅ SwiftData purged for account \(did)")
-    } catch {
-      logger.error("Failed to purge SwiftData for account \(did): \(error.localizedDescription)")
-    }
-  }
-
   private static func purgeFilesystemData(forDID did: String) async {
     await AccountLocalDataPurger.purge(accountDID: did, scope: .allLocalData)
+    SensitiveTempFileStore.purgeAll()
+    LabelerDefinitionsDiskCache.remove(accountDID: did)
+    TrendingTopicsDiskCache.remove(accountDID: did)
+    FeedWidgetDataProvider.shared.clearWidgetData(for: did)
+    await SpotlightEntityDonator.shared.removeAll()
+    ThreadManager.clearPrefillCache()
+  }
+
+  private static func purgeAuxiliaryFilesystemData(forDID did: String) async {
     SensitiveTempFileStore.purgeAll()
     LabelerDefinitionsDiskCache.remove(accountDID: did)
     TrendingTopicsDiskCache.remove(accountDID: did)
