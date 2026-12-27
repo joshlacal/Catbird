@@ -219,8 +219,8 @@ private struct PostPickerRow: View {
             } icon: {
               Image(systemName: "heart")
             }
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(.secondary)
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(.secondary)
           }
 
           if let replyCount = post.replyCount, replyCount > 0 {
@@ -229,8 +229,8 @@ private struct PostPickerRow: View {
             } icon: {
               Image(systemName: "bubble.left")
             }
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(.secondary)
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(.secondary)
           }
         }
       }

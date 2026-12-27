@@ -54,28 +54,13 @@
           }
         },
         onReport: { [weak self] member in
-          self?.dismissPresentedThen {
-            self?.presentReportSheet(
-              did: member.id,
-              handle: member.handle,
-              displayName: MLSConversationInfoSheet<EmptyView>.name(of: member),
-              messageId: nil
-            )
-          }
+          self?.presentGroupInfoReport(for: member)
         },
         onBlock: { [weak self] member in
-          self?.dismissPresentedThen {
-            self?.presentBlockSheet(
-              did: member.id,
-              handle: member.handle,
-              displayName: MLSConversationInfoSheet<EmptyView>.name(of: member)
-            )
-          }
+          self?.presentGroupInfoBlock(for: member)
         },
         onVerifyMember: { [weak self] member in
-          self?.dismissPresentedThen {
-            self?.presentPeerRepinSheet(peerDID: member.id)
-          }
+          self?.dismissPresentedThen { self?.presentPeerRepinSheet(peerDID: member.id) }
         },
         onLeave: { [weak self] in
           self?.dismissPresentedThen {
@@ -87,6 +72,27 @@
         }
       )
       self.presentHostedSheet(sheet)
+    }
+
+    private func presentGroupInfoReport(for member: MLSParticipantViewModel) {
+      self.dismissPresentedThen {
+        self.presentReportSheet(
+          did: member.id,
+          handle: member.handle,
+          displayName: MLSConversationInfoSheet<EmptyView>.name(of: member),
+          messageId: nil
+        )
+      }
+    }
+
+    private func presentGroupInfoBlock(for member: MLSParticipantViewModel) {
+      self.dismissPresentedThen {
+        self.presentBlockSheet(
+          did: member.id,
+          handle: member.handle,
+          displayName: MLSConversationInfoSheet<EmptyView>.name(of: member)
+        )
+      }
     }
 
     private func dismissPresentedThen(_ action: @escaping @MainActor () -> Void) {

@@ -210,7 +210,7 @@ struct MLSGroupAvatarView: View {
 #if DEBUG
 #Preview {
   AsyncPreviewContent { appState in
-    VStack(spacing: Space.xl) {
+      VStack(spacing: Space.xl) {
       MLSGroupAvatarView(
         participants: [
           MLSParticipantViewModel(

@@ -71,14 +71,14 @@ struct MLSFullscreenImageView: View {
       )
       .ignoresSafeArea()
       .onTapGesture {
-        Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) { showControls.toggle() }
+          Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) { showControls.toggle() }
       }
       #else
       Image(nsImage: displayImage)
         .resizable()
         .aspectRatio(contentMode: .fit)
         .onTapGesture {
-          Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) { showControls.toggle() }
+            Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) { showControls.toggle() }
         }
       #endif
 
@@ -196,7 +196,7 @@ struct MLSFullscreenImageView: View {
         LinearGradient(
           colors: [
             CatbirdThemeColors.resolve(colorScheme: .dark, darkThemeMode: .dim).shadowColor(),
-            .clear,
+            .clear
           ],
           startPoint: .top,
           endPoint: .bottom

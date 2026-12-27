@@ -121,7 +121,7 @@ struct MLSEncryptedRequestUIFixture: View {
       if openedGroup {
         Text("Group invitation remains pending").accessibilityIdentifier("fixture-group-pending")
       } else if accepted {
-        VStack(alignment: .leading, spacing: Space.xl) {
+          VStack(alignment: .leading, spacing: Space.xl) {
           Text("Hello, Bob").accessibilityIdentifier("request-first-message")
           TextEditor(text: $composer).accessibilityLabel("Message composer")
           if invitation != nil { Button("View group invitation") { openedGroup = true } }
