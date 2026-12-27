@@ -73,19 +73,6 @@ struct FeedMenuDescriptor: Equatable, Sendable {
     self.sections.isEmpty
   }
 
-  var flattenedActionIDs: [FeedMenuActionID] {
-    self.sections.flatMap { section in
-      section.items.map { item in
-        switch item {
-        case .action(let action):
-          return action.id
-        case .shareLink(let url, _, _):
-          return .shareFeed(url)
-        }
-      }
-    }
-  }
-
   static func overflowMenu(context: FeedMenuContext) -> FeedMenuDescriptor {
     var sections: [FeedMenuSection] = []
     if let homeSection = Self.makeHomeSection(context: context) {

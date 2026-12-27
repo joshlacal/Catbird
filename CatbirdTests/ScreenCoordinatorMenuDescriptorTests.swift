@@ -264,8 +264,11 @@ struct ScreenCoordinatorMenuDescriptorTests {
     func profileSwiftUIChromeStateSyncsFromController() async throws {
       let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
       let appState = AppState(userDID: "did:plc:viewer", client: client)
-      defer { appState.cleanup() }
-      let sceneContext = SceneNavigationContext(appState: appState)
+      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
       var path = CatbirdNavigationPath()
       let pathBinding = Binding(get: { path }, set: { path = $0 })
 
@@ -278,11 +281,12 @@ struct ScreenCoordinatorMenuDescriptorTests {
         shellEnvironment: CatbirdShellEnvironment(),
         pathBinding: pathBinding
       )
-      controller.viewModel.profile = try AppBskyActorDefs.ProfileViewDetailed(
+      let profile = try AppBskyActorDefs.ProfileViewDetailed(
         did: DID(didString: "did:plc:otheruser"),
         handle: Handle(handleString: "other.bsky.social"),
         displayName: "Other User"
       )
+      controller.viewModel.seedPostsForTesting(.init(profile: profile))
       controller.isHeaderScrolledPast = true
 
       let chrome = ProfileScreenSwiftUIChromeState()
@@ -311,3 +315,37 @@ struct ScreenCoordinatorMenuDescriptorTests {
     }
   }
 #endif
+
+extension ProfileMenuDescriptor {
+  fileprivate var flattenedActionIDs: [ProfileMenuActionID] {
+    self.sections.flatMap { section in
+      section.items.flatMap { item -> [ProfileMenuActionID] in
+        switch item {
+        case .action(let action):
+          return [action.id]
+        case .shareLink(let url, _, _):
+          return [.shareProfile(url)]
+        case .timelineAuthorChoices:
+          return []
+        case .muteSubmenu(_, _, let durations):
+          return durations.map { .muteUser($0) }
+        }
+      }
+    }
+  }
+}
+
+extension FeedMenuDescriptor {
+  fileprivate var flattenedActionIDs: [FeedMenuActionID] {
+    self.sections.flatMap { section in
+      section.items.map { item in
+        switch item {
+        case .action(let action):
+          return action.id
+        case .shareLink(let url, _, _):
+          return .shareFeed(url)
+        }
+      }
+    }
+  }
+}

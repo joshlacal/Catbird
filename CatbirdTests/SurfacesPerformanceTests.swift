@@ -489,8 +489,8 @@ struct SurfacesPerformanceTests {
         pathBinding: .constant(CatbirdNavigationPath())
       )
       let viewModel = controller.viewModel
-      viewModel.profile = profile
-      viewModel.posts = boxedPosts
+      let seed = ProfileViewModel.TestingPostSeed(profile: profile, posts: boxedPosts.map(\.value))
+      viewModel.seedPostsForTesting(seed)
       controller.bridgeState.hasAttemptedLoadPosts = true
       controller.bridgeState.hasAttemptedLoadReplies = true
       controller.bridgeState.hasAttemptedLoadMedia = true

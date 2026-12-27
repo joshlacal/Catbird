@@ -32,7 +32,7 @@ struct UnifiedProfileContentRenderTests {
       shellEnvironment: CatbirdShellEnvironment(),
       pathBinding: .constant(CatbirdNavigationPath())
     )
-    controller.viewModel.profile = profile
+    controller.viewModel.seedPostsForTesting(.init(profile: profile))
     controller.loadViewIfNeeded()
     controller.syncPostListFromViewModel()
     controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
@@ -63,7 +63,7 @@ struct UnifiedProfileContentRenderTests {
       shellEnvironment: CatbirdShellEnvironment(),
       pathBinding: .constant(CatbirdNavigationPath())
     )
-    controller.viewModel.profile = profile
+    controller.viewModel.seedPostsForTesting(.init(profile: profile))
     controller.bridgeState.hasAttemptedLoadPosts = true
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
     window.rootViewController = controller

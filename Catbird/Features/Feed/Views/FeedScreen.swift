@@ -567,16 +567,16 @@ struct FeedScreenMetadataHeader: View {
   }
 }
 
-// MARK: - FeedHeaderInjector
+#if os(macOS)
+  private struct FeedHeaderInjector: ViewModifier {
+    let header: AnyView?
 
-struct FeedHeaderInjector: ViewModifier {
-  let header: AnyView?
-
-  func body(content: Content) -> some View {
-    content
-      .environment(\.feedHeaderView, header)
+    func body(content: Content) -> some View {
+      content
+        .environment(\.feedHeaderView, header)
+    }
   }
-}
+#endif
 
 extension EnvironmentValues {
   @Entry var feedHeaderView: AnyView? = nil

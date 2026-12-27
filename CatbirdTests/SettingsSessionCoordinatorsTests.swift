@@ -147,7 +147,7 @@ struct SettingsSessionCoordinatorsTests {
       save: true,
       draftGuard: draftGuard,
       pendingStore: pendingStore
-    ) { completed.append($0) }
+    ) { completed.append($0) }?.value
 
     #expect(completed.isEmpty)
     #expect(!resolvedCalled)
@@ -196,7 +196,7 @@ struct SettingsSessionCoordinatorsTests {
       save: shouldSave,
       draftGuard: draftGuard,
       pendingStore: pendingStore
-    ) { completed.append($0) }
+    ) { completed.append($0) }?.value
 
     #expect(draftDecision == shouldSave)
     #expect(settingsDecision == (shouldSave ? .save : .discard))
@@ -228,7 +228,7 @@ struct SettingsSessionCoordinatorsTests {
     }
     await coordinator.resolveDeparture(save: true, draftGuard: draftGuard, pendingStore: pendingStore) {
       completed.append($0)
-    }
+    }?.value
 
     #expect(completed.isEmpty)
     #expect(coordinator.departureError != nil)
@@ -241,7 +241,7 @@ struct SettingsSessionCoordinatorsTests {
     }
     await coordinator.resolveDeparture(save: false, draftGuard: draftGuard, pendingStore: pendingStore) {
       completed.append($0)
-    }
+    }?.value
 
     #expect(completed.isEmpty)
     #expect(coordinator.departureError != nil)
