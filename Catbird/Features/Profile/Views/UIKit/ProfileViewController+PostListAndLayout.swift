@@ -82,7 +82,6 @@
     func selectPostsTabAndScrollToFeedHeader() {
       if self.viewModel.selectedProfileTab != .posts {
         self.viewModel.selectedProfileTab = .posts
-        self.handleTabChange(.posts)
         self.syncPostListFromViewModel()
       }
       self.postListController.scrollToPinnedHeader(animated: !UIAccessibility.isReduceMotionEnabled)

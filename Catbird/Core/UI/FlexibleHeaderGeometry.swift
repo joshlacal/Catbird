@@ -179,17 +179,13 @@ struct ConcentricBannerClip: ViewModifier {
     self.minimumCornerRadius = minimumCornerRadius
   }
 
-  private struct ResolvedCornerRadius {
-    let value: CGFloat
-  }
-
-  private var resolvedCornerRadius: ResolvedCornerRadius {
-    ResolvedCornerRadius(value: max(resolvedTopRadius ?? 0, minimumCornerRadius))
+  private var cornerRadius: CGFloat {
+    max(resolvedTopRadius ?? 0, minimumCornerRadius)
   }
 
   func body(content: Content) -> some View {
     content
-      .clipShape(RoundedRectangle(cornerRadius: resolvedCornerRadius.value, style: .continuous))
+      .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
       .onGeometryChange(for: CGFloat.self) { proxy in
         #if compiler(>=6.4)
         if #available(anyAppleOS 27.0, *),
