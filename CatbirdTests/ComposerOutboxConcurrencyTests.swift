@@ -7,6 +7,32 @@
   @testable import Catbird
 
   extension ComposerOutboxTests {
+    @Test("Pause notifications are unique and Review requires a matching active, paused item")
+    func pauseEventRequiresCurrentItemAndAccount() {
+      let account = "did:plc:alice"
+      var item = ComposerOutboxItem(
+        accountDID: account, draft: sampleDraft(text: "Queued"), recordKeys: ["3lpaused00001"],
+        status: .paused, lastErrorMessage: "Rejected"
+      )
+      func pause() -> ComposerOutboxPauseEvent {
+        ComposerOutboxPauseEvent(
+          itemID: item.id, accountDID: account, isThread: false, errorMessage: item.lastErrorMessage
+        )
+      }
+      let event = pause()
+      let copy = event
+      #expect(copy == event)
+      #expect(pause() != event)
+      #expect(event.isCurrent(in: [item], for: account))
+      #expect(!event.isCurrent(in: [item], for: "did:plc:bob"))
+      #expect(!event.isCurrent(in: [], for: account))
+      item.status = .pending
+      #expect(!event.isCurrent(in: [item], for: account))
+      item.status = .paused
+      item.lastErrorMessage = "Another failure"
+      #expect(!event.isCurrent(in: [item], for: account))
+    }
+
     @Test("A retry during another upload keeps its target, including when several requests overlap")
     func targetedRetriesDuringDrain() async throws {
       let (dir, queueURL) = try makeTempQueueURL()

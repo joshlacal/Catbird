@@ -652,11 +652,17 @@ extension MainContentView {
   }
 
   private func handleOutboxPauseEvent(_ event: ComposerOutboxPauseEvent?) {
-    guard let event,
+    guard let event, event.isCurrent(in: ComposerOutbox.shared.items, for: appState.userDID),
       let toast = ComposerOutboxPauseToast.makeToast(
         for: event,
         activeAccountDID: appState.userDID,
-        onReview: { openDraftsBrowser() }
+        onReview: {
+          // A retry, discard or account switch may occur while the toast is visible.
+          guard ComposerOutbox.shared.lastPauseEvent == event,
+            event.isCurrent(in: ComposerOutbox.shared.items, for: appState.userDID)
+          else { return }
+          openDraftsBrowser()
+        }
       )
     else { return }
     appState.toastManager.show(toast)

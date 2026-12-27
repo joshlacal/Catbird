@@ -246,24 +246,30 @@ actor ComposerOutboxStore {
 
 /// Main-actor event emitted whenever `ComposerOutbox.processAll` transitions a queued item to `.paused`.
 struct ComposerOutboxPauseEvent: Equatable, Sendable {
-  let eventID: UUID
+  private let eventID = UUID()
   let itemID: UUID
   let accountDID: String
   let isThread: Bool
   let errorMessage: String?
 
-  init(
-    eventID: UUID = UUID(),
-    itemID: UUID,
-    accountDID: String,
-    isThread: Bool,
-    errorMessage: String?
-  ) {
-    self.eventID = eventID
+  init(itemID: UUID, accountDID: String, isThread: Bool, errorMessage: String?) {
     self.itemID = itemID
     self.accountDID = accountDID
     self.isThread = isThread
     self.errorMessage = errorMessage
+  }
+
+  // Retrying the same post can produce the same error twice. Each pause needs its own notification.
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.eventID == rhs.eventID
+  }
+
+  func isCurrent(in items: [ComposerOutboxItem], for activeAccountDID: String) -> Bool {
+    guard !accountDID.isEmpty, activeAccountDID == accountDID else { return false }
+    return items.contains { item in
+      item.id == itemID && item.accountDID == accountDID && item.status == .paused
+        && item.lastErrorMessage == errorMessage && item.isThread == isThread
+    }
   }
 }
 
