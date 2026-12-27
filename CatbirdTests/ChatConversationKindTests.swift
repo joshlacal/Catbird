@@ -341,6 +341,18 @@ struct ChatConversationKindPresentationTests {
     #expect(ChatFailureMessage.serviceRefusalCode(in: "Invalid state: a b") == nil)
   }
 
+  @Test("Only the delivery service's AccountTakedown marks the account restricted")
+  func accountTakedownMarksRestriction() {
+    #expect(CatbirdModeration.isAccountRestricted(MlsError.InvalidState(message: "Invalid state: AccountTakedown")))
+    #expect(CatbirdModeration.isAccountRestricted(MlsError.InvalidState(message: "AccountTakedown")))
+    #expect(!CatbirdModeration.isAccountRestricted(MlsError.InvalidState(message: "Invalid state: NotAuthorized")))
+    #expect(!CatbirdModeration.isAccountRestricted(MlsError.InvalidState(message: "Invalid state: AccountTakedown later")))
+    #expect(!CatbirdModeration.isAccountRestricted(MlsError.Internal(message: "AccountTakedown")))
+    let text = ChatFailureMessage.text(
+      for: MlsError.InvalidState(message: "Invalid state: AccountTakedown"), context: .sendMessage)
+    #expect(text == ChatFailureMessage.text(forServiceCode: "AccountTakedown"))
+  }
+
   @Test("Group setup exposes only known recovery codes")
   func groupSetupSupportCodes() {
     for code in ["CreationStateUnverified", "CreationAttemptsMayStillCommit", "UnverifiableGroupCreationAnswer"] {

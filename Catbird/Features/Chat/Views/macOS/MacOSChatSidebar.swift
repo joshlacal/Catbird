@@ -90,6 +90,13 @@ struct MacOSChatSidebar: View {
         if !session.searchText.isEmpty {
           searchResultsContent
         } else {
+          if appState.isMLSRuntimeAllowed, appState.isCatbirdAccountRestricted {
+            Section {
+              CatbirdAccountRestrictedNotice()
+                .listRowSeparator(.hidden)
+                .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+            }
+          }
           if appState.isMLSRuntimeAllowed,
             let eligibility = appState.spacesEligibility,
             !eligibility.eligible,

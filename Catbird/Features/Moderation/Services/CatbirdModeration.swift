@@ -1,3 +1,4 @@
+import CatbirdMLSCore
 import Foundation
 import Petrel
 
@@ -35,6 +36,63 @@ enum CatbirdModeration {
     String(
       localized: "Report sent to Catbird.",
       comment: "Confirmation after an encrypted chat or Circle report is sent."
+    )
+  }
+
+  // MARK: - Taken-down accounts
+
+  /// True when encrypted chat or Circles refused this account because Catbird's
+  /// moderators took it down in Ozone. mls-ds answers `AccountTakedown`; the
+  /// Circle AppView's refusal becomes `CircleError.accountRestricted`.
+  static func isAccountRestricted(_ error: any Error) -> Bool {
+    if let circleError = error as? CircleError {
+      return circleError == .accountRestricted
+    }
+    if let mlsError = error as? MlsError, case .InvalidState(let message) = mlsError {
+      return ChatFailureMessage.serviceRefusalCode(in: message) == "AccountTakedown"
+    }
+    return false
+  }
+
+  static var restrictedTitle: String {
+    String(
+      localized: "Your account is restricted",
+      comment: "Title of the notice shown when Catbird's moderators restricted the account from encrypted chat and Circles."
+    )
+  }
+
+  static var restrictedMessage: String {
+    String(
+      localized: "Catbird’s moderators restricted this account, so it can’t use encrypted chat or Circles. Your Bluesky account isn’t affected.",
+      comment: "Notice shown when Catbird's moderators restricted the account from encrypted chat and Circles."
+    )
+  }
+
+  static var appealExplanation: String {
+    String(
+      localized: "Your appeal goes to Catbird’s moderators with your account name. If they lift the restriction, encrypted chat and Circles work again.",
+      comment: "Footer on the appeal sheet for an account restricted by Catbird's moderators."
+    )
+  }
+
+  static var appealSent: String {
+    String(
+      localized: "Catbird’s moderators will review your appeal. If they lift the restriction, encrypted chat and Circles work again.",
+      comment: "Confirmation after an appeal to Catbird's moderators is sent."
+    )
+  }
+
+  static var alreadyAppealed: String {
+    String(
+      localized: "You’ve already appealed, and Catbird’s moderators haven’t finished reviewing it yet.",
+      comment: "Error when the account already has an open appeal with Catbird's moderators."
+    )
+  }
+
+  static var appealUnavailable: String {
+    String(
+      localized: "Appeals aren’t available yet. Try again later.",
+      comment: "Error on the appeal sheet when Catbird's moderation service is not configured."
     )
   }
 

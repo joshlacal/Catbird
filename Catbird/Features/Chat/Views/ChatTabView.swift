@@ -522,6 +522,14 @@ struct ChatTabView: View {
     if !session.searchText.isEmpty {
       searchResultsContent
     } else {
+      if mlsChatEnabledForCurrentAccount, appState.isCatbirdAccountRestricted {
+        Section {
+          CatbirdAccountRestrictedNotice()
+            .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
+            .listRowSeparator(.hidden)
+            .themedListRowBackground(appState.themeManager, appSettings: appState.appSettings)
+        }
+      }
       if coordinator.shouldShowLabyrinthBackupBanner {
         Section {
           LabyrinthBackupInlineBanner(

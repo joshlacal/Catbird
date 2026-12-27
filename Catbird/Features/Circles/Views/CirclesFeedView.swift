@@ -138,9 +138,15 @@ struct CirclesFeedView: View {
       model = newModel
       do {
         try await newModel.load()
+        if appState.isCatbirdAccountRestricted {
+          appState.isCatbirdAccountRestricted = false
+        }
       } catch {
         if newModel.accountDID == appState.userDID && !newModel.isInvalidated {
           let typed = error as? CircleError
+          if typed == .accountRestricted {
+            appState.isCatbirdAccountRestricted = true
+          }
           if newModel.accessState == .needsAuthorization || newModel.accessState == .expired {
             if typed == .authRequired || typed == .notAuthorized || typed == .accessExpired,
               !authCoordinator.needsAuthorization(for: currentDID)
@@ -213,7 +219,11 @@ struct CirclesFeedView: View {
           CatbirdHairline()
         }
 
-        if let error = model.error {
+        if model.error == .accountRestricted {
+          CatbirdAccountRestrictedNotice()
+            .padding(.horizontal, Space.screenMargin)
+            .padding(.top, Space.sm)
+        } else if let error = model.error {
           errorBanner(error: error, model: model)
         } else if let errorMessage {
           errorBanner(message: errorMessage, model: model)

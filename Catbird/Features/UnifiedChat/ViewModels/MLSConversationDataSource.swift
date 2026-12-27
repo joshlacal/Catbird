@@ -2201,11 +2201,17 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       confirmedMessages = MLSMessageAdapter.sortedForDisplay(confirmedMessages)
       _ = prunePendingSendsSupersededByConfirmed()
       rebuildVisibleMessages()
+      if appState?.isCatbirdAccountRestricted == true {
+        appState?.isCatbirdAccountRestricted = false
+      }
     } catch {
       self.error = error
       logger.error(
         "MLS send failed conversation=\(self.conversationId, privacy: .public) error=\(String(describing: error), privacy: .public)"
       )
+      if CatbirdModeration.isAccountRestricted(error) {
+        appState?.isCatbirdAccountRestricted = true
+      }
       var reason = ChatFailureMessage.text(for: error, context: .sendMessage)
       if Self.isStaleCoordinatesOrRemovalError(error) || ChatFailureMessage.isRecipientNotReady(error) {
         await syncCurrentConversationAfterSendFailure(using: coordinator)
