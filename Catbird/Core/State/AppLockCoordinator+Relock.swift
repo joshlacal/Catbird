@@ -7,6 +7,36 @@ import Foundation
 #endif
 
 extension AppLockCoordinator {
+  func endAuthentication() {
+    isAuthenticating = false
+    guard deactivatedByAuthPrompt else {
+      if inactiveSince != nil, !isAppActive() {
+        #if os(macOS)
+          scheduleInactivityRelockTimerIfNeeded()
+        #endif
+      }
+      return
+    }
+    if isAppActive() {
+      deactivatedByAuthPrompt = false
+      return
+    }
+    // macOS usually reactivates the app a moment after the dialog closes. If it doesn't,
+    // the person left during the prompt and that counts as time away.
+    let sleeper = sleep
+    promptReturnTask?.cancel()
+    promptReturnTask = Task { @MainActor [weak self] in
+      do {
+        try await sleeper(AppLockCoordinator.promptReturnGrace)
+      } catch {
+        return
+      }
+      guard let self, !Task.isCancelled, self.deactivatedByAuthPrompt else { return }
+      self.deactivatedByAuthPrompt = false
+      self.appDidBecomeInactive()
+    }
+  }
+
   static let preferenceKey = "biometric_auth_enabled"
   /// How long macOS may take to reactivate the app after a prompt closes.
   nonisolated static let promptReturnGrace: TimeInterval = 2

@@ -50,7 +50,7 @@ final class AppLockCoordinator {
   /// iOS captures an App Switcher snapshot, without triggering biometric prompts.
   var isPrivacyShieldActive = false
   /// An unlock or preference-change prompt is on screen.
-  private(set) var isAuthenticating = false
+  var isAuthenticating = false
   /// Outcome of the last failed attempt, for user-facing messaging.
   private(set) var lastFailure: AppLockAuthOutcome?
   /// Whether `AppLockOverlay` should trigger an automatic system prompt on appear.
@@ -75,8 +75,8 @@ final class AppLockCoordinator {
   /// window's content when a sheet is open, and these would do that far more often.
   @ObservationIgnored let allowsShorterRelock: Bool
   /// The app resigned active because of our own prompt; not yet counted as time away.
-  @ObservationIgnored private var deactivatedByAuthPrompt = false
-  @ObservationIgnored private var promptReturnTask: Task<Void, Never>?
+  @ObservationIgnored var deactivatedByAuthPrompt = false
+  @ObservationIgnored var promptReturnTask: Task<Void, Never>?
   @ObservationIgnored var inactiveSince: Date?
   @ObservationIgnored var pendingAutoPromptOnActivation = false
   @ObservationIgnored var isDisplayAsleep = false
@@ -88,7 +88,7 @@ final class AppLockCoordinator {
   #endif
   @ObservationIgnored var lockStateObservers: [UUID: @MainActor (Bool) -> Void] = [:]
   @ObservationIgnored var enabledStateObservers: [UUID: @MainActor (Bool) -> Void] = [:]
-  private let logger = Logger(subsystem: "blue.catbird", category: "AppLock")
+  let logger = Logger(subsystem: "blue.catbird", category: "AppLock")
 
   init(
     preferenceStore: AppLockPreferenceStore = .shared,
@@ -193,36 +193,6 @@ final class AppLockCoordinator {
     isLocked = false
     hasUnlockedThisProcess = true
     return true
-  }
-
-  private func endAuthentication() {
-    isAuthenticating = false
-    guard deactivatedByAuthPrompt else {
-      if inactiveSince != nil, !isAppActive() {
-        #if os(macOS)
-          scheduleInactivityRelockTimerIfNeeded()
-        #endif
-      }
-      return
-    }
-    if isAppActive() {
-      deactivatedByAuthPrompt = false
-      return
-    }
-    // macOS usually reactivates the app a moment after the dialog closes. If it doesn't,
-    // the person left during the prompt and that counts as time away.
-    let sleeper = sleep
-    promptReturnTask?.cancel()
-    promptReturnTask = Task { @MainActor [weak self] in
-      do {
-        try await sleeper(AppLockCoordinator.promptReturnGrace)
-      } catch {
-        return
-      }
-      guard let self, !Task.isCancelled, self.deactivatedByAuthPrompt else { return }
-      self.deactivatedByAuthPrompt = false
-      self.appDidBecomeInactive()
-    }
   }
 
   // MARK: - Preference

@@ -17,27 +17,27 @@ final class ChatTranscriptReadTracker {
   /// `willDeactivateNotification` UIKit still reports `.foregroundActive`, so
   /// re-reading `activationState` there would never see the scene go inactive.
   private var isSceneActive = false
-  /// The transcript stays mounted under the lock screen, where nobody is reading it.
-  private let appLock: AppLockCoordinator
-  private var lockObserver: UUID?
+    /// The transcript stays mounted under the lock screen, where nobody is reading it.
+    private let appLock: AppLockCoordinator
+    private var lockObserver: UUID?
 
-  init(
-    appLock: AppLockCoordinator = AppStateManager.shared.appLock,
-    setEligible: @escaping (Bool) -> Void, markRead: @escaping () -> Void
-  ) {
-    self.appLock = appLock
+    init(
+      appLock: AppLockCoordinator = AppStateManager.shared.appLock,
+      setEligible: @escaping (Bool) -> Void, markRead: @escaping () -> Void
+    ) {
+      self.appLock = appLock
     self.setEligible = setEligible
     self.markRead = markRead
-    lockObserver = appLock.addLockStateObserver { [weak self] _ in
-      guard let self else { return }
-      self.sceneActivationChanged(isActive: self.isSceneActive)
-    }
+      lockObserver = appLock.addLockStateObserver { [weak self] _ in
+        guard let self else { return }
+        self.sceneActivationChanged(isActive: self.isSceneActive)
+      }
   }
 
   isolated deinit {
     settleTask?.cancel()
     for observer in sceneObservers { notificationCenter.removeObserver(observer) }
-    if let lockObserver { appLock.removeLockStateObserver(lockObserver) }
+      if let lockObserver { appLock.removeLockStateObserver(lockObserver) }
   }
 
   var isEligible: Bool { gate.isEligible }
@@ -77,7 +77,7 @@ final class ChatTranscriptReadTracker {
     var conditions = gate.conditions
     conditions.isOnScreen = isOnScreen
     conditions.isAtBottom = isAtBottom
-    conditions.isSceneActive = isSceneActive && !appLock.isLocked
+      conditions.isSceneActive = isSceneActive && !appLock.isLocked
     perform(gate.update(conditions))
   }
 
@@ -89,7 +89,7 @@ final class ChatTranscriptReadTracker {
   private func sceneActivationChanged(isActive: Bool) {
     isSceneActive = isActive
     var conditions = gate.conditions
-    conditions.isSceneActive = isActive && !appLock.isLocked
+      conditions.isSceneActive = isActive && !appLock.isLocked
     perform(gate.update(conditions))
   }
 

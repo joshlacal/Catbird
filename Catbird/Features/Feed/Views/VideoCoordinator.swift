@@ -888,7 +888,10 @@ final class VideoCoordinator {
   /// Mute preference belongs to the model; session ownership belongs only to a
   /// visible, running player. Fullscreen/PiP hold their own scoped leases.
   private func updateAudioSessionOwnership() {
-    let needsAudio = isApplicationActive && !isCoveredByAppLock && activeVideos.contains { id, entry in
+    let audible = isApplicationActive && !isCoveredByAppLock
+    let needsAudio =
+      audible
+      && activeVideos.contains { id, entry in
       visibleVideoIDs.contains(id) && !pipActiveVideoIDs.contains(id)
         && !entry.model.isMuted && !entry.player.isMuted
         && entry.player.timeControlStatus != .paused
