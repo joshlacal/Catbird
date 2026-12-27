@@ -1645,40 +1645,6 @@
       "struct:KeyboardToolbarView:unused": 1,
       "var.instance:lastTextSnapshot:unused": 1
     },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Components/LinkEditingOverlay.swift": {
-      "var.instance:tappedLinkRange:unused": 1,
-      "var.instance:textSelection:assignOnlyProperty": 1,
-      "var.instance:url:assignOnlyProperty": 2,
-      "var.parameter:range:unused": 1
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Components/UserMentionSuggestionView.swift": {
-      "function.constructor:init(profile:):unused": 3,
-      "function.method.instance:clearSuggestions():unused": 1,
-      "function.method.instance:performSearch(query:client:):unused": 1,
-      "function.method.instance:searchUsers(query:client:):unused": 1,
-      "struct:MentionDetectionUtils:unused": 1,
-      "struct:MentionSuggestionRow:unused": 1,
-      "struct:UserMentionSuggestionView:unused": 1,
-      "struct:UserMentionSuggestionViewLegacy:unused": 1,
-      "struct:UserMentionSuggestionViewResolver:unused": 1,
-      "var.global:mentionLogger:unused": 1,
-      "var.instance:avatarURL:unused": 1,
-      "var.instance:displayName:unused": 1,
-      "var.instance:handle:unused": 1
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/EnhancedTextEditor.swift": {
-      "function.method.instance:createLink(url:displayText:):unused": 1,
-      "function.method.instance:ctb_keepOnlyLinkAttribute():unused": 1,
-      "function.method.instance:handleImagePaste(_:):unused": 1,
-      "function.method.instance:setForegroundColor(_:):unused": 1,
-      "function.method.instance:toggleBold():unused": 1,
-      "function.method.instance:toggleItalic():unused": 1,
-      "function.method.instance:toggleUnderline():unused": 1,
-      "struct:EnhancedTextEditor:unused": 1,
-      "var.instance:fontResolutionContext:unused": 1,
-      "var.instance:isShowingFormatting:unused": 1,
-      "var.instance:onLinkCreationRequested:assignOnlyProperty": 1
-    },
     "Catbird/Features/Feed/Views/Components/PostComposer/GifPickerView.swift": {
       "struct:GifGridItemView:unused": 1
     },
@@ -1759,47 +1725,9 @@
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/RichEditorContainer.swift": {
       "var.instance:onGenmojiDetected:assignOnlyProperty": 1
     },
-    "Catbird/Features/Feed/Views/Components/PostComposer/RichTextEditor.swift": {
-      "function.method.instance:getAttributedTextWithoutGenmoji():unused": 1,
-      "function.method.instance:getPlainText():unused": 1,
-      "function.method.instance:getPlainTextWithoutGenmoji():unused": 1,
-      "function.method.instance:handleAsyncImagePaste(from:):unused": 1,
-      "function.method.instance:insertAttributedString(_:):unused": 1,
-      "function.method.instance:scaleImageToFit(maxWidth:):unused": 1,
-      "struct:RichTextDisplayView:unused": 1,
-      "var.instance:contentDescription:assignOnlyProperty": 1,
-      "var.instance:placeholder:assignOnlyProperty": 1,
-      "var.instance:range:assignOnlyProperty": 1,
-      "var.instance:uniqueIdentifier:assignOnlyProperty": 1
-    },
     "Catbird/Features/Feed/Views/Components/PostComposer/Utils/LanguageHelpers.swift": {
       "function.free:getDisplayName(for:in:):unused": 1,
       "function.method.instance:uniqued():unused": 1
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Utils/LinkCreationIntegration.swift": {
-      "function.method.instance:createLinkFallback(url:displayText:range:):unused": 1,
-      "function.method.instance:createLinkWithURLCardIntegration(url:displayText:range:):unused": 1,
-      "function.method.instance:dismissLinkCreationDialog():unused": 1,
-      "function.method.instance:dismissLinkEditingDialog():unused": 1,
-      "function.method.instance:getLinkContextMenuActions(for:):unused": 1,
-      "function.method.instance:handleLinkCreationKeyboardShortcut(selectedRange:):unused": 1,
-      "function.method.instance:insertLinkWithURLCardIntegration(url:displayText:at:):unused": 1,
-      "function.method.instance:loadURLCardWithPreviewGeneration(for:):unused": 1,
-      "function.method.instance:presentLinkCreationDialog(selectedText:range:):unused": 1,
-      "function.method.instance:presentLinkEditingDialog(linkFacet:):unused": 1,
-      "function.method.instance:removeLinkFacet(_:):unused": 1,
-      "function.method.instance:removeLinkFromAttributedString(_:):unused": 1,
-      "function.method.instance:removeLinkFromNSAttributedString(_:):unused": 1,
-      "function.method.instance:removeLinkWithAnimation(linkFacet:):unused": 1,
-      "function.method.instance:requestLinkEdit(for:):unused": 2,
-      "function.method.instance:requestLinkRemoval(for:):unused": 2,
-      "function.method.instance:showLinkEditDialog(linkFacet:):unused": 1,
-      "function.method.instance:triggerURLCardGeneration(for:):unused": 1,
-      "function.method.static:shortenURLForDisplay(_:):unused": 1,
-      "struct:LinkContextMenuAction:unused": 1,
-      "var.instance:logger:unused": 1,
-      "var.parameter:range:unused": 1,
-      "var.parameter:selectedText:unused": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Utils/LinkCreationPerformanceEnhancer.swift": {
       "enum:LinkCreationPerformanceEnhancer:unused": 1
@@ -3136,5 +3064,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 2156
+  "totalUnused": 2089
 }

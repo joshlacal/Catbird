@@ -5,6 +5,7 @@
 //  Created by Claude Code on 1/2/25.
 //
 
+#if os(macOS)
 import SwiftUI
 import Foundation
 
@@ -180,4 +181,4 @@ struct LegacyLinkEditingOverlay: View {
         let text: String
     }
 }
-
+#endif
