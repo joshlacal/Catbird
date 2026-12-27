@@ -1077,7 +1077,17 @@ struct MLSOrdinaryConversationDetailView: View {
         showingGroupInfo = false
         Task { await leaveCurrentConversation() }
       },
-      onDone: { showingGroupInfo = false }
+      onDone: { showingGroupInfo = false },
+      peerKeyChangeDIDs: Set(controller.peerKeyChangeDIDs.map { MLSProfileEnricher.canonicalDID($0) }),
+      verifiedPeerDIDs: controller.verifiedPeerDIDs,
+      onVerifyMember: { member in
+        showingGroupInfo = false
+        peerRepinTarget = MLSPeerRepinTarget(
+          peerDID: member.id,
+          displayName: MLSConversationInfoSheet<EmptyView>.name(of: member),
+          handle: member.handle
+        )
+      }
     ) {
       MLSGroupInviteSettingsSection(
         conversationId: conversationId,

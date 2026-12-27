@@ -16,6 +16,8 @@ struct MLSRequestPresentation: View {
   let onRefresh: () -> Void
   var onOpenInvitation: ((GroupInvitationReference) -> Void)?
 
+  @Environment(\.catbirdTheme) private var catbirdTheme
+
   /// The decision last tapped, so the bar can show progress on that button
   /// while `busy` is true.
   @State private var tapped: MessageRequestDecision?
@@ -51,7 +53,7 @@ struct MLSRequestPresentation: View {
         } else if consent == .accepted {
           ProgressView("Request accepted. Setting up secure access on this device…")
         }
-        if let error { Text(error).foregroundStyle(.red) }
+        if let error { Text(error).foregroundStyle(catbirdTheme.semantic(.danger)) }
         HStack(spacing: Space.md) {
           if consent == .incomingPending {
             Button(role: .destructive, action: onBlock) {
@@ -119,7 +121,7 @@ struct MLSEncryptedRequestUIFixture: View {
       if openedGroup {
         Text("Group invitation remains pending").accessibilityIdentifier("fixture-group-pending")
       } else if accepted {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: Space.xl) {
           Text("Hello, Bob").accessibilityIdentifier("request-first-message")
           TextEditor(text: $composer).accessibilityLabel("Message composer")
           if invitation != nil { Button("View group invitation") { openedGroup = true } }

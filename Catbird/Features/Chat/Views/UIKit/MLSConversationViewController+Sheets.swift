@@ -72,6 +72,11 @@
             )
           }
         },
+        onVerifyMember: { [weak self] member in
+          self?.dismissPresentedThen {
+            self?.presentPeerRepinSheet(peerDID: member.id)
+          }
+        },
         onLeave: { [weak self] in
           self?.dismissPresentedThen {
             Task { @MainActor in await self?.leaveCurrentConversation() }
@@ -197,7 +202,8 @@
     func presentPeerRepinSheet(peerDID: String) {
       let target = MLSPeerRepinTarget(
         peerDID: peerDID,
-        displayName: self.controller.peerDisplayName(for: peerDID)
+        displayName: self.controller.peerDisplayName(for: peerDID),
+        handle: self.controller.peerHandle(for: peerDID)
       )
       let sheet = MLSPeerRepinSheet(
         target: target,

@@ -128,6 +128,7 @@
     let onStartGroup: (MLSParticipantViewModel) -> Void
     let onReport: (MLSParticipantViewModel) -> Void
     let onBlock: (MLSParticipantViewModel) -> Void
+    let onVerifyMember: (MLSParticipantViewModel) -> Void
     let onLeave: () -> Void
     let onDone: () -> Void
 
@@ -142,6 +143,7 @@
       onStartGroup: @escaping (MLSParticipantViewModel) -> Void,
       onReport: @escaping (MLSParticipantViewModel) -> Void,
       onBlock: @escaping (MLSParticipantViewModel) -> Void,
+      onVerifyMember: @escaping (MLSParticipantViewModel) -> Void,
       onLeave: @escaping () -> Void,
       onDone: @escaping () -> Void
     ) {
@@ -153,6 +155,7 @@
       self.onStartGroup = onStartGroup
       self.onReport = onReport
       self.onBlock = onBlock
+      self.onVerifyMember = onVerifyMember
       self.onLeave = onLeave
       self.onDone = onDone
     }
@@ -180,6 +183,9 @@
         },
         onLeave: self.onLeave,
         onDone: self.onDone,
+        peerKeyChangeDIDs: Set(self.controller.peerKeyChangeDIDs.map { MLSProfileEnricher.canonicalDID($0) }),
+        verifiedPeerDIDs: self.controller.verifiedPeerDIDs,
+        onVerifyMember: self.onVerifyMember,
         settings: {
           self.settingsContent
         }

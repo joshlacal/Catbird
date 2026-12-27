@@ -29,7 +29,7 @@ import SwiftUI
                     onAccept: { run(.accept, onAccept) },
                     onDecline: { run(.decline, onDecline) }
                 ) {
-                    VStack(spacing: 2) {
+                    VStack(spacing: Space.hairline) {
                         Text("This is a message request")
                             .appFont(AppTextRole.subheadline).fontWeight(.semibold)
                         Text("Accept to continue the conversation")

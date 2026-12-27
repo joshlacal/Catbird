@@ -30,12 +30,12 @@ import SwiftUI
                 reactorRow(reactor: reactor, emoji: group.emoji)
               }
             } header: {
-              HStack(spacing: 8) {
+              HStack(spacing: Space.sm) {
                 Text(verbatim: group.emoji)
                   .appFont(AppTextRole.title2)
                 Text(group.reactors.count, format: .number)
                   .appFont(AppTextRole.subheadline)
-                  .foregroundColor(.secondary)
+                  .foregroundStyle(.secondary)
               }
             }
           }
@@ -102,7 +102,7 @@ import SwiftUI
 
     @ViewBuilder
     private func reactorRow(reactor: ReactorInfo, emoji: String) -> some View {
-      HStack(spacing: 12) {
+      HStack(spacing: Space.md) {
         // Avatar
       CatbirdAvatar(
         url: reactor.avatarURL,
@@ -113,7 +113,7 @@ import SwiftUI
       )
 
         // Name/Handle
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
           if let displayName = reactor.displayName, !displayName.isEmpty {
             Text(displayName)
               .appFont(AppTextRole.body)
@@ -123,12 +123,12 @@ import SwiftUI
           if let handle = reactor.handle {
             Text(verbatim: "@\(handle)")
               .appFont(AppTextRole.subheadline)
-              .foregroundColor(.secondary)
+              .foregroundStyle(.secondary)
           } else {
             // Fallback to showing truncated DID
             Text(verbatim: truncatedDID(reactor.did))
               .appFont(AppTextRole.subheadline)
-              .foregroundColor(.secondary)
+              .foregroundStyle(.secondary)
           }
         }
 
@@ -145,7 +145,7 @@ import SwiftUI
           .buttonStyle(.catbird(.destructive, size: .sm))
         }
       }
-      .padding(.vertical, 4)
+      .padding(.vertical, Space.xs)
     }
 
     private func truncatedDID(_ did: String) -> String {
