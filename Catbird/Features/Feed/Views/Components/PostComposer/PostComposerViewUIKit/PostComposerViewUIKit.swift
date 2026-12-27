@@ -100,9 +100,7 @@ struct PostComposerViewUIKit: View {
   /// The scroll view's unobscured height (after navigation, keyboard and footer
   /// insets). The reply area fills exactly this so the editor can sit at the top
   /// without leaving scrollable blank space below it.
-  @State private var replyVisibleHeight: CGFloat = 0
-  @State private var scrollVisibleMinY: CGFloat = 0
-  @State private var scrollVisibleMaxY: CGFloat = 0
+  @State private var scrollVisibleHeight: CGFloat = 0
   @State var attachmentContainerFrame: CGRect = .zero
   // periphery:ignore - passed by binding to the reply source preview.
   @State private var replySourcePath = CatbirdNavigationPath()
@@ -390,11 +388,9 @@ struct PostComposerViewUIKit: View {
           }
 
           if shouldShowDraftsButton {
-            #if compiler(>=6.2)
             if #available(iOS 26.0, macOS 26.0, *) {
               ToolbarSpacer(.fixed, placement: .topBarLeading)
             }
-            #endif
             ToolbarItem(placement: .topBarLeading) {
               Button(action: {
                 showingDrafts = true
@@ -570,22 +566,17 @@ struct PostComposerViewUIKit: View {
           .coordinateSpace(name: Self.composerScrollCoordinateSpace)
           .accessibilityIdentifier("reply-composer-scroll")
           .scrollDismissesKeyboard(vm.isEditingPollPost ? .interactively : .automatic)
-          .onScrollGeometryChange(for: ComposerScrollViewportMetrics.self) { scrollGeometry in
-            let top = scrollGeometry.contentInsets.top
-            let bottom = scrollGeometry.containerSize.height - scrollGeometry.contentInsets.bottom
-            return ComposerScrollViewportMetrics(
-              visibleMinY: top,
-              visibleMaxY: bottom,
-              visibleHeight: max(0, bottom - top)
-            )
-          } action: { _, metrics in
-            replyVisibleHeight = metrics.visibleHeight
-            scrollVisibleMinY = metrics.visibleMinY
-            scrollVisibleMaxY = metrics.visibleMaxY
+          .onScrollGeometryChange(for: CGFloat.self) { scrollGeometry in
+            // The named space starts below the toolbar. The container already excludes
+            // the keyboard and accessory stack, so subtracting the insets here counts them twice.
+            scrollGeometry.containerSize.height
+          } action: { _, height in
+            scrollVisibleHeight = height
           }
           .onScrollPhaseChange { _, phase in
             if phase == .tracking || phase == .interacting || phase == .decelerating {
               userScrolledReplyClaim = vm.editingClaim
+              pendingAttachmentScroll = nil
             }
           }
           .task(id: initialPosition) {
@@ -601,18 +592,12 @@ struct PostComposerViewUIKit: View {
           .onChange(of: vm.currentThreadIndex) { _, _ in
             if vm.isThreadMode { scrollToReplyEditor(proxy, vm: vm) }
           }
-          .onChange(of: attachmentSnapshot(vm: vm)) { previous, current in
-            if let request = ComposerAttachmentScrollPolicy.scrollRequest(
-              from: previous,
-              to: current,
-              nextRevision: attachmentScrollRevision + 1
-            ) {
-              attachmentScrollRevision = request.revision
-              pendingAttachmentScroll = request
-            }
+          .onChange(of: attachmentSnapshot(vm: vm), updateAttachmentScroll)
+          .task(id: measuredAttachmentReveal) {
+            await scrollToAttachmentIfNeeded(proxy)
           }
           .task(id: pendingAttachmentScroll) {
-            await scrollToAttachmentIfNeeded(proxy)
+            await expireAttachmentScroll()
           }
         }
       }
@@ -647,23 +632,36 @@ struct PostComposerViewUIKit: View {
     )
   }
 
-  private func scrollToAttachmentIfNeeded(_ proxy: ScrollViewProxy) async {
+  private func updateAttachmentScroll(
+    from previous: ComposerAttachmentScrollPolicy.Snapshot, to current: ComposerAttachmentScrollPolicy.Snapshot
+  ) {
+    // A removal or a change of draft or thread entry cancels the old request.
+    pendingAttachmentScroll = ComposerAttachmentScrollPolicy.scrollRequest(
+      from: previous, to: current, nextRevision: attachmentScrollRevision + 1)
+    if let request = pendingAttachmentScroll { attachmentScrollRevision = request.revision }
+    if !current.hasAttachments { attachmentContainerFrame = .zero }
+  }
+
+  private func expireAttachmentScroll() async {
+    // Let the row and keyboard settle without pulling a later edit back to the preview.
     guard let request = pendingAttachmentScroll else { return }
-    // Let SwiftUI + UIKit commit the new media row height before scrolling it into view
-    // above the software keyboard and composer accessory bar.
-    await Task.yield()
-    try? await Task.sleep(for: .milliseconds(60))
+    try? await Task.sleep(for: .seconds(2))
     guard !Task.isCancelled, pendingAttachmentScroll == request else { return }
-    let reveal = ComposerAttachmentScrollPolicy.revealAnchor(
-      targetMinY: attachmentContainerFrame.minY,
-      targetMaxY: attachmentContainerFrame.maxY,
-      visibleMinY: scrollVisibleMinY,
-      visibleMaxY: scrollVisibleMaxY
-    )
-    guard let reveal else { return }
-    let anchor: UnitPoint = reveal == .top ? .top : .bottom
+    pendingAttachmentScroll = nil
+  }
+
+  private var measuredAttachmentReveal: ComposerAttachmentScrollPolicy.MeasuredReveal? {
+    guard let request = pendingAttachmentScroll else { return nil }
+    return .init(request: request, preview: attachmentContainerFrame, containerHeight: scrollVisibleHeight)
+  }
+
+  private func scrollToAttachmentIfNeeded(_ proxy: ScrollViewProxy) async {
+    guard let reveal = measuredAttachmentReveal else { return }
+    await Task.yield()
+    guard !Task.isCancelled, measuredAttachmentReveal == reveal else { return }
+    let anchor: UnitPoint = reveal.anchor == .top ? .top : .bottom
     Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
-      proxy.scrollTo(request.verticalAnchor, anchor: anchor)
+      proxy.scrollTo(reveal.request.verticalAnchor, anchor: anchor)
     }
   }
 
@@ -676,7 +674,7 @@ struct PostComposerViewUIKit: View {
   }
 
   private func replyMinimumHeight(fallback: CGFloat) -> CGFloat {
-    replyVisibleHeight > 1 ? min(replyVisibleHeight, fallback) : fallback
+    scrollVisibleHeight > 1 ? min(scrollVisibleHeight, fallback) : fallback
   }
 
   private func scrollToReplyEditor(_ proxy: ScrollViewProxy, vm: PostComposerViewModel) {
@@ -1003,12 +1001,6 @@ struct PostComposerViewUIKit: View {
 }
 // MARK: - Isolated Keystroke Leaf Views (P175)
 
-private struct ComposerScrollViewportMetrics: Equatable {
-  let visibleMinY: CGFloat
-  let visibleMaxY: CGFloat
-  let visibleHeight: CGFloat
-}
-
 struct ComposerPostToolbarButton: View {
   let vm: PostComposerViewModel
   let isSubmitting: Bool
@@ -1021,7 +1013,6 @@ struct ComposerPostToolbarButton: View {
   }
 
   var body: some View {
-    #if compiler(>=6.2)
     if #available(iOS 26.0, macOS 26.0, *) {
       Button(action: action) {
         if isSubmitting {
@@ -1061,26 +1052,6 @@ struct ComposerPostToolbarButton: View {
           : Text(LocalizedStringResource("composer.publish.button", defaultValue: "Post", comment: "Button to publish a post (a verb, not the noun)."))
       )
     }
-    #else
-    Button(action: action) {
-      if isSubmitting {
-        ProgressView()
-          .progressViewStyle(.circular)
-          .tint(.white)
-      } else {
-        Image(systemName: "arrow.up")
-      }
-    }
-    .disabled(!canSubmitPost || isSubmitting)
-    .opacity(isSubmitting ? 0.7 : 1)
-    .buttonStyle(.catbird(.primary, size: .md))
-    .keyboardShortcut(.return, modifiers: .command)
-    .accessibilityLabel(
-      vm.isThreadMode
-        ? Text("Post All", comment: "Accessibility label for button that publishes all posts in a thread")
-        : Text(LocalizedStringResource("composer.publish.button", defaultValue: "Post", comment: "Button to publish a post (a verb, not the noun)."))
-    )
-    #endif
   }
 }
 

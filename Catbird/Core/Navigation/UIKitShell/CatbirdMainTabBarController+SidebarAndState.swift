@@ -111,7 +111,7 @@
           comment: "iPadOS sidebar section title for Bookmarks, Lists, and Circles."),
         image: UIImage(systemName: "books.vertical"),
         identifier: Self.libraryGroupIdentifier,
-        children: self.currentLibraryChildren(),
+        children: self.libraryChildren(circlesEnabled: self.appState.circlesEnabled),
         viewControllerProvider: nil
       )
       let libraryNav = UINavigationController()
@@ -134,9 +134,9 @@
       return tab
     }
 
-    private func currentLibraryChildren() -> [UITab] {
+    private func libraryChildren(circlesEnabled: Bool) -> [UITab] {
       var children: [UITab] = [self.bookmarksTab, self.listsTab]
-      if self.appState.circlesEnabled { children.append(self.circlesTab) }
+      if circlesEnabled { children.append(self.circlesTab) }
       return children
     }
 
@@ -156,16 +156,16 @@
       self.lastSidebarTabsSnapshot = snapshot
 
       let selectedIdentifier = self.selectedTab?.identifier
-      self.libraryGroup.children = self.currentLibraryChildren()
+      self.libraryGroup.children = self.libraryChildren(circlesEnabled: snapshot.circlesEnabled)
 
       var nextFeedEntriesByID: [String: IPadSidebarFeedEntry] = [:]
       let pinnedTabs = self.makeSidebarFeedTabs(
-        entries: self.sidebarFeedStore.pinnedEntries,
+        entries: snapshot.pinnedEntries,
         identifierPrefix: Self.pinnedFeedTabIdentifier(for:),
         entryStore: &nextFeedEntriesByID
       )
       let savedTabs = self.makeSidebarFeedTabs(
-        entries: self.sidebarFeedStore.savedEntries,
+        entries: snapshot.savedEntries,
         identifierPrefix: Self.savedFeedTabIdentifier(for:),
         entryStore: &nextFeedEntriesByID
       )

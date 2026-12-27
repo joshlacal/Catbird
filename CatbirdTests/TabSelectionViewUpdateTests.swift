@@ -252,58 +252,36 @@
     }
 
     func testSideDrawerPanGestureStrictlyGatesToHomeTab() {
-      // Compile-time guard: `DrawerPanGesture` must implement SwiftUI's exact
-      // `updateUIGestureRecognizer(_:context:)` protocol hook (not misspelled `updateGestureRecognizer`).
-      let _: (DrawerPanGesture) -> (DrawerPanGestureRecognizer, DrawerPanGesture.Context) -> Void =
-        DrawerPanGesture.updateUIGestureRecognizer
-
-      typealias Drawer = SideDrawer<Color, Color>
-      XCTAssertTrue(Drawer.allowsSwipeGesture(isEnabled: true, isHomeSelected: true, isRootView: true))
-      XCTAssertFalse(Drawer.allowsSwipeGesture(isEnabled: true, isHomeSelected: false, isRootView: true))
-      XCTAssertFalse(Drawer.allowsSwipeGesture(isEnabled: true, isHomeSelected: true, isRootView: false))
-      XCTAssertFalse(Drawer.allowsSwipeGesture(isEnabled: false, isHomeSelected: true, isRootView: true))
-
-      func gesture(onHome: Bool) -> DrawerPanGesture {
-        let allowed = Drawer.allowsSwipeGesture(isEnabled: true, isHomeSelected: onHome, isRootView: true)
-        return DrawerPanGesture(
-          canRecognize: allowed, isOpenState: false, onChanged: { _ in }, onEnded: { _, _ in },
-          canOpen: { allowed }, isDrawerOpen: { false }
-        )
-      }
+      typealias Recognizer = DrawerPanGestureRecognizer
+      XCTAssertTrue(Recognizer.allowsSwipeGesture(isEnabled: true, isHomeSelected: true, isRootView: true))
+      XCTAssertFalse(Recognizer.allowsSwipeGesture(isEnabled: true, isHomeSelected: false, isRootView: true))
+      XCTAssertFalse(Recognizer.allowsSwipeGesture(isEnabled: true, isHomeSelected: true, isRootView: false))
+      XCTAssertFalse(Recognizer.allowsSwipeGesture(isEnabled: false, isHomeSelected: true, isRootView: true))
+      XCTAssertTrue(Recognizer.shouldEnableRecognizer(canRecognize: true, isOpenState: false))
+      XCTAssertTrue(Recognizer.shouldEnableRecognizer(canRecognize: false, isOpenState: true))
+      XCTAssertFalse(Recognizer.shouldEnableRecognizer(canRecognize: false, isOpenState: false))
 
       let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
       let otherPan = UIPanGestureRecognizer()
-      let homeGesture = gesture(onHome: true)
-      let coordinator = DrawerPanGesture.Coordinator(
-        onChanged: homeGesture.onChanged,
-        onEnded: homeGesture.onEnded,
-        canOpen: homeGesture.canOpen,
-        isDrawerOpen: homeGesture.isDrawerOpen
+      var isHomeSelected = true
+      let coordinator = DrawerPanGestureCoordinator(
+        onChanged: { _ in },
+        onEnded: { _, _ in },
+        canOpen: { Recognizer.allowsSwipeGesture(isEnabled: true, isHomeSelected: isHomeSelected, isRootView: true) },
+        isDrawerOpen: { false }
       )
-      let recognizer = DrawerPanGestureRecognizer(
-        target: coordinator,
-        action: #selector(DrawerPanGesture.Coordinator.handlePan(_:))
-      )
+      let recognizer = Recognizer(target: coordinator, action: #selector(DrawerPanGestureCoordinator.handlePan(_:)))
+      recognizer.coordinator = coordinator
       hostView.addGestureRecognizer(recognizer)
 
-      // Home root: gesture is enabled and recognizes pans.
-      homeGesture.applyState(to: recognizer, coordinator: coordinator)
-      XCTAssertTrue(recognizer.isEnabled, "Drawer pan gesture should be enabled on Home root")
-      XCTAssertTrue(coordinator.canRecognizeGesture(in: hostView))
-      XCTAssertFalse(recognizer.shouldRequireFailure(of: otherPan))
-
-      // Switch to a non-Home tab (e.g. Messages): gesture disables and yields to tab pans.
-      let messagesGesture = gesture(onHome: false)
-      messagesGesture.applyState(to: recognizer, coordinator: coordinator)
-      XCTAssertFalse(recognizer.isEnabled, "Drawer pan gesture must be disabled off the Home tab")
-      XCTAssertFalse(coordinator.canRecognizeGesture(in: hostView))
-      XCTAssertTrue(recognizer.shouldRequireFailure(of: otherPan))
-
-      // Return to Home root: gesture re-enables cleanly.
-      homeGesture.applyState(to: recognizer, coordinator: coordinator)
-      XCTAssertTrue(recognizer.isEnabled, "Drawer pan gesture must re-enable when returning to Home root")
-      XCTAssertTrue(coordinator.canRecognizeGesture(in: hostView))
-      XCTAssertFalse(recognizer.shouldRequireFailure(of: otherPan))
+      for (homeSelected, expected) in [(true, true), (false, false), (true, true)] {
+        isHomeSelected = homeSelected
+        let canOpen = coordinator.canOpen()
+        recognizer.isEnabled = Recognizer.shouldEnableRecognizer(canRecognize: canOpen, isOpenState: false)
+        XCTAssertEqual(recognizer.isEnabled, expected)
+        XCTAssertEqual(coordinator.canRecognizeGesture(in: hostView), expected)
+        XCTAssertEqual(recognizer.shouldRequireFailure(of: otherPan), !expected)
+      }
     }
   }
 

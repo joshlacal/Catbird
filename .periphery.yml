@@ -10,9 +10,15 @@ retain_objc_accessible: true
 retain_codable_properties: true
 report_include:
   - Catbird/Features/**
+  - Catbird/Core/**
+  - Catbird/App/**
 report_exclude:
   - Catbird/Features/**/*Tests.swift
   - Catbird/Features/**/*Preview*.swift
+  - Catbird/Core/**/*Tests.swift
+  - Catbird/Core/**/*Preview*.swift
+  - Catbird/App/**/*Tests.swift
+  - Catbird/App/**/*Preview*.swift
 # The restored build cache can hold the test targets' index. Leave tests out, so the result never depends on it.
 index_exclude:
   - CatbirdTests/**

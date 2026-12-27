@@ -62,11 +62,16 @@ enum AccountLocalDataPurger {
           }
         }
       }
+      let outbox = await MainActor.run { composerOutbox ?? ComposerOutbox.shared }
+      await outbox.ensureLoaded()
       await MainActor.run {
-        let outbox = composerOutbox ?? ComposerOutbox.shared
         let cleanup = cleanupOutboxMedia ?? Self.defaultCleanupOutboxMedia
         outbox.removeAll(accountDID: accountDID, cleanupMedia: cleanup)
       }
+      await outbox.flushPersistence()
+    } else {
+      let outbox = await MainActor.run { composerOutbox ?? ComposerOutbox.shared }
+      await outbox.ensureLoaded()
     }
     await MainActor.run {
       (refreshBackgroundTasks ?? Self.defaultRefreshBackgroundTasks)()
