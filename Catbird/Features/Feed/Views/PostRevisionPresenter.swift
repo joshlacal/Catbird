@@ -25,7 +25,8 @@ struct PostRevisionPresenter: ViewModifier {
             state.currentPost = updated
             viewModel.configure(post: updated, appState: appState)
             menu.configure(
-              appState: appState, post: updated, allowsThreadSummary: menu.allowsThreadSummary,
+              appState: appState, post: updated, allowsThreadSummary: menu.threadSummaryRequested,
+              visibilityContext: menu.visibilityContext,
               rootPostURI: menu.rootPostURI, rootAuthorDID: menu.rootAuthorDID,
               isReplyHiddenByThreadgate: menu.isReplyHiddenByThreadgate)
           }
