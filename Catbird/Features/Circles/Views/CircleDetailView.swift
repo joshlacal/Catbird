@@ -68,17 +68,15 @@ struct CircleDetailView: View {
       if isActive {
         ToolbarItem(placement: .primaryAction) {
           Menu {
-            #if os(iOS)
-              if circle.owner.didString() == appState.userDID, circle.isEncrypted,
-                storyRow?.isSupported == true
-              {
-                Button {
-                  storyEditor = CircleStoryEditorRequest(circle: circle)
-                } label: {
-                  Label("New Story", systemImage: "plus.circle")
-                }
+            if circle.owner.didString() == appState.userDID, circle.isEncrypted,
+              storyRow?.isSupported == true
+            {
+              Button {
+                storyEditor = CircleStoryEditorRequest(circle: circle)
+              } label: {
+                Label("New Story", systemImage: "plus.circle")
               }
-            #endif
+            }
             if circle.owner.didString() == appState.userDID {
               Button {
                 Task { await prepareEncryptedGroupFromCircle() }

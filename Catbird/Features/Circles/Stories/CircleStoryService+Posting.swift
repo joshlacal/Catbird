@@ -31,7 +31,7 @@ extension CircleStoryService {
   /// Throws `CircleStoryError`, the `CircleError` that Circle posting uses
   /// for member list and key problems, or cancellation.
   func post(
-    jpeg: Data, width: Int, height: Int, to circle: CircleSummary,
+    jpeg: Data, width: Int, height: Int, alt: String? = nil, to circle: CircleSummary,
     confirm: @Sendable (CircleStoryExclusions) async -> Bool,
     unconfirmed: @Sendable (ATProtocolURI) async -> Void = { _ in }
   ) async throws -> CircleStoryPostResult {
@@ -45,8 +45,10 @@ extension CircleStoryService {
     }
     guard circle.isEncrypted, circle.owner.didString() == accountDID else { throw CircleStoryError.notOwner }
 
+    let normalizedAlt = alt?.trimmingCharacters(in: .whitespacesAndNewlines)
     let prepared = try await prepare(
-      jpeg: jpeg, width: width, height: height, circle: circle, token: token)
+      jpeg: jpeg, width: width, height: height, alt: normalizedAlt?.isEmpty == false ? normalizedAlt : nil,
+      circle: circle, token: token)
 
     let (media, story, outcome) = (prepared.media, prepared.story, prepared.outcome)
     let exclusions = CircleStoryExclusions(
@@ -118,7 +120,7 @@ extension CircleStoryService {
 
   /// Encrypts and uploads the picture, then seals the story under a new key.
   private func prepare(
-    jpeg: Data, width: Int, height: Int, circle: CircleSummary, token: UInt64
+    jpeg: Data, width: Int, height: Int, alt: String?, circle: CircleSummary, token: UInt64
   ) async throws -> PreparedStory {
     let transport = dependencies.transport
     let upload: @Sendable (Data, String) async throws -> Blob = { ciphertext, _ in
@@ -133,7 +135,7 @@ extension CircleStoryService {
       guard let context = await dependencies.context() else { throw CircleError.encryptionUnavailable }
       try check(token)
       let media = try await CircleMediaSealer.encryptAndUpload(
-        jpeg: jpeg, alt: nil, width: width, height: height, upload: upload)
+        jpeg: jpeg, alt: alt, width: width, height: height, upload: upload)
       try check(token)
       let audience = try await context.audience(circle)
       try check(token)

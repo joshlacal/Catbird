@@ -44,7 +44,7 @@ final class CircleStoryPostingModel {
   }
 
   /// Ignored while a post is under way or done.
-  func post(jpeg: Data, width: Int, height: Int, to circle: CircleSummary) {
+  func post(jpeg: Data, width: Int, height: Int, alt: String? = nil, to circle: CircleSummary) {
     guard !isBusy else { return }
     state = .posting
     let ask: @Sendable (CircleStoryExclusions) async -> Bool = { [weak self] exclusions in
@@ -69,7 +69,7 @@ final class CircleStoryPostingModel {
           }
         }
         let result = try await service.post(
-          jpeg: jpeg, width: width, height: height, to: circle, confirm: ask, unconfirmed: remember)
+          jpeg: jpeg, width: width, height: height, alt: alt, to: circle, confirm: ask, unconfirmed: remember)
         switch result {
         case .posted(let story):
           state = .posted

@@ -302,4 +302,66 @@ struct CircleStoryViewerTests {
     #expect(model.stories.count == 2)
     #expect(model.current?.uri.recordKey == "3b")
   }
+
+  @Test("Spacebar pause toggles timer, resets on next story, and coordinates with reply/ALT focus")
+  func manualPauseAndReplyCoordination() async {
+    let model = await viewer(Viewing())
+    #expect(!model.isManuallyPaused && !model.isPaused)
+
+    model.togglePause()
+    #expect(model.isManuallyPaused && model.isPaused)
+    model.tick(elapsed: 7)
+    #expect(model.index == 0 && model.progress == 0)
+
+    // Focusing reply or opening ALT while manually paused keeps playback paused after dismissing.
+    model.setAsking(true)
+    #expect(model.isPaused)
+    model.setAsking(false)
+    #expect(model.isManuallyPaused && model.isPaused)
+    model.tick(elapsed: 3)
+    #expect(model.progress == 0)
+
+    // Resuming manual pause lets the 6-second timer advance again.
+    model.togglePause()
+    #expect(!model.isManuallyPaused && !model.isPaused)
+    model.tick(elapsed: 3)
+    #expect(model.progress == 0.5)
+
+    // Focusing reply pauses playback and unfocusing resumes cleanly.
+    model.setAsking(true)
+    model.tick(elapsed: 5)
+    #expect(model.progress == 0.5)
+    model.setAsking(false)
+    model.tick(elapsed: 1.5)
+    #expect(model.progress == 0.75)
+
+    // Advancing to the next story clears manual pause.
+    model.togglePause()
+    #expect(model.isManuallyPaused)
+    model.next()
+    await model.settle()
+    #expect(model.index == 1 && !model.isManuallyPaused)
+  }
+
+  @Test("Private reply formatter includes Circle name and relative time without media")
+  func replyFormatting() {
+    let createdAt = StoryFixtures.serverStart
+    let twoHoursLater = createdAt.addingTimeInterval(7200)
+
+    let reply = CircleStoryReplyFormatter.replyMessage(
+      body: "  Looks amazing!  ", circleName: "Weekend Hikers", createdAt: createdAt, now: twoHoursLater)
+    #expect(reply?.contains("Weekend Hikers") == true)
+    #expect(reply?.contains("Looks amazing!") == true)
+    #expect(reply?.contains("2h") == true)
+
+    let blank = CircleStoryReplyFormatter.replyMessage(
+      body: "   \n ", circleName: "Weekend Hikers", createdAt: createdAt, now: twoHoursLater)
+    #expect(blank == nil)
+
+    let reaction = CircleStoryReplyFormatter.reactionMessage(
+      emoji: "🔥", circleName: "Weekend Hikers", createdAt: createdAt, now: createdAt.addingTimeInterval(20))
+    #expect(reaction.contains("🔥"))
+    #expect(reaction.contains("Weekend Hikers"))
+    #expect(reaction.contains("just now"))
+  }
 }
