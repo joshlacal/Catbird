@@ -1,5 +1,8 @@
 import Foundation
 import Testing
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @testable import Catbird
 
@@ -15,6 +18,11 @@ private actor RecordingAgeChecker: AgeRegulatoryChecking {
     callCount += 1
     return PlatformAgeSignal(requirement: requirement)
   }
+
+  #if canImport(UIKit)
+  @MainActor
+  func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? { nil }
+  #endif
 }
 
 @Suite("IntentClientProvider App Lock enforcement")

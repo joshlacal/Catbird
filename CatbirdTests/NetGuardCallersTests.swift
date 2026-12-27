@@ -164,10 +164,14 @@ struct NetGuardCallersTests {
       urlPrefix: "https://video.bsky.app/xrpc/app.bsky.video.uploadVideo",
       plan: .body(data: Data(repeating: 0x22, count: 4 * 1_024 * 1_024 + 1))
     )
-    await #expect(throws: VideoUploadError.uploadFailed) {
+    let oversized = await #expect(throws: VideoUploadError.self) {
       _ = try await manager.performLegacyVideoUpload(
         request: redirectReq, fileURL: tempFile, byteCount: 100, uploadID: uploadID
       )
+    }
+    if case .uploadFailed = oversized {
+    } else {
+      Issue.record("Expected uploadFailed, got \(String(describing: oversized))")
     }
   }
 

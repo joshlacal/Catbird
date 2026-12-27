@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import Petrel
 import Testing
 
 @testable import Catbird
