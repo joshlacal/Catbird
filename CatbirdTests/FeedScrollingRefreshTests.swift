@@ -236,6 +236,41 @@
       #expect(state.newPostsCount == 0, "Reaching the actual newest row should dismiss the button")
     }
 
+    @MainActor
+    private final class CollapsingTitle: NSObject, UICollectionViewDelegate {
+      func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView.contentOffset.y > 0, scrollView.contentInset.top == 152 {
+          scrollView.contentInset.top = 100
+        }
+      }
+    }
+
+    @Test("A title that shrinks during the first offset change is accounted for before returning")
+    func titleShrinksDuringRestore() async throws {
+      let fixture = try await Fixture(initialScenePhase: .background, fetch: FeedManager(client: nil))
+      defer { fixture.close() }
+      let collection = try #require(fixture.controller.collectionView)
+      collection.contentInsetAdjustmentBehavior = .never
+      collection.contentInset.top = 152
+      collection.contentOffset.y = -152
+      collection.layoutIfNeeded()
+      let delegate = CollapsingTitle()
+      collection.delegate = delegate
+      defer { collection.delegate = fixture.controller }
+      // The former first post is now five rows down. Trigger the inset change from the
+      // offset setter itself, without relying on when UIKit schedules a navigation layout.
+      let path = IndexPath(item: 5, section: 0)
+      let post = FeedViewportAnchor(postID: fixture.state.posts[5].id, viewportY: 0, isAtTop: false)
+      let title = try #require(FeedTitleCollapseAnchor(post, in: collection))
+      let originalY = collection.convert(CGPoint.zero, to: fixture.window).y
+      withExtendedLifetime(delegate) {
+        post.restore(in: collection, indexPath: path, titleAnchor: title)
+      }
+      #expect(collection.adjustedContentInset.top == 100)
+      let row = try #require(collection.layoutAttributesForItem(at: path))
+      #expect(abs(collection.convert(row.frame, to: fixture.window).minY - originalY) < 1)
+    }
+
     @Test("A stationary touch releases pending work only when the last finger leaves")
     func stationaryTouchRelease() {
       var releases = 0

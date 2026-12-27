@@ -1526,7 +1526,7 @@ import os
           interactionGeneration == viewportInteractionGeneration, !isScrollingToTop,
           !scrollOwnsViewport
         else { return }
-        readingAnchor.restore(in: collectionView, indexPath: path)
+        readingAnchor.restore(in: collectionView, indexPath: path, titleAnchor: collapseAnchor)
       }
 
       updateDiagnostics?.snapshotApplications += 1
