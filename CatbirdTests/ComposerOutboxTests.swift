@@ -1216,6 +1216,45 @@ struct ComposerOutboxTests {
 }
 
   extension ComposerOutboxTests {
+    @Test("Retrying after an account switch uses the new account's sender and leaves paused posts alone")
+    func concurrentDrainsKeepRetriesAccountScoped() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+      let alice = "did:plc:alice"
+      let bob = "did:plc:bob"
+      let active = ComposerOutboxItem(accountDID: alice, draft: sampleDraft(), recordKeys: ["active"])
+      let delayed = ComposerOutboxItem(
+        accountDID: alice, draft: sampleDraft(), recordKeys: ["delayed"], nextRetryAt: .distantFuture
+      )
+      let retry = ComposerOutboxItem(
+        accountDID: bob, draft: sampleDraft(), recordKeys: ["retry"], nextRetryAt: .distantFuture
+      )
+      let paused = ComposerOutboxItem(accountDID: bob, draft: sampleDraft(), recordKeys: ["paused"], status: .paused)
+      try JSONEncoder().encode([active, delayed, retry, paused]).write(to: queueURL)
+      let outbox = ComposerOutbox(queueURL: queueURL, feedbackHandler: {})
+      var aliceSends: [UUID] = []
+      var bobSends: [UUID] = []
+      await outbox.processAll(
+        accountDID: alice,
+        publish: { item in
+          aliceSends.append(item.id)
+          guard item.id == active.id else { return }
+          await outbox.processAll(
+            accountDID: bob, forceRetry: true,
+            publish: { bobSends.append($0.id) },
+            cleanupMedia: { _ in }
+          )
+        },
+        cleanupMedia: { _ in }
+      )
+      #expect(aliceSends == [active.id])
+      #expect(bobSends == [retry.id])
+      #expect(await outbox.flushPersistence())
+      let reloaded = ComposerOutbox(queueURL: queueURL)
+      await reloaded.ensureLoaded()
+      #expect(reloaded.items == [delayed, paused])
+    }
+
     /// Hold the first snapshot at the same suspension point as the disk actor.
     @MainActor
     private final class WriteGate {

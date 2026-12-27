@@ -306,7 +306,6 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   @ObservationIgnored private let feedbackHandler: @MainActor () -> Void
 
   private(set) var items: [ComposerOutboxItem] = []
-  private(set) var isProcessing = false
   @ObservationIgnored private var isLoaded = false
   @ObservationIgnored private var hydrationTask: Task<Void, Never>?
   @ObservationIgnored private var persistTask: Task<Bool, Never>?
@@ -317,8 +316,13 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   @ObservationIgnored private var preHydrationRemovedIDs: Set<UUID> = []
   @ObservationIgnored private var preHydrationPurgedAccountDIDs: Set<String> = []
   private(set) var lastPauseEvent: ComposerOutboxPauseEvent?
-  @ObservationIgnored private var pendingDrainPass = false
-  @ObservationIgnored private var pendingDrainForceRetry = false
+  // Coalesce only within the account whose publish and cleanup callbacks are running.
+  private final class Drain {
+    var needsAnotherPass = false
+    var forceRetry = false
+  }
+
+  @ObservationIgnored private var activeDrains: [String: Drain] = [:]
 
   /// True when any queued item exists across accounts.
   var hasPendingItems: Bool {
@@ -658,6 +662,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     targetItemID: UUID? = nil,
     forceRetry: Bool = false
   ) async {
+    guard !appState.isAccountSwitchSuspended else { return }
     let publishHandler = defaultPublishHandler
     await processAll(
       accountDID: appState.userDID,
@@ -684,27 +689,22 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     cleanupMedia: @MainActor (Set<String>) -> Void
   ) async {
     guard !accountDID.isEmpty else { return }
-    guard !isProcessing else {
-      pendingDrainPass = true
-      if forceRetry {
-        pendingDrainForceRetry = true
-      }
+    if let active = activeDrains[accountDID] {
+      active.needsAnotherPass = true
+      active.forceRetry = active.forceRetry || forceRetry
       logger.debug("Outbox: coalesced concurrent drain request into follow-up pass")
       return
     }
 
-    isProcessing = true
-    defer {
-      isProcessing = false
-      pendingDrainPass = false
-      pendingDrainForceRetry = false
-    }
+    let drain = Drain()
+    activeDrains[accountDID] = drain
+    defer { activeDrains[accountDID] = nil }
 
     var effectiveForceRetry = forceRetry
     var effectiveTargetItemID = targetItemID
 
     repeat {
-      pendingDrainPass = false
+      drain.needsAnotherPass = false
       // Publishing suspends. A reconnect may have requested another pass while
       // a new post, removal or retry decision was still being written.
       guard await flushPersistence(), !Task.isCancelled else { return }
@@ -796,12 +796,12 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
         }
       }
 
-      if pendingDrainPass {
-        effectiveForceRetry = pendingDrainForceRetry
-        pendingDrainForceRetry = false
+      if drain.needsAnotherPass {
+        effectiveForceRetry = drain.forceRetry
+        drain.forceRetry = false
         effectiveTargetItemID = nil
       }
-    } while pendingDrainPass && !Task.isCancelled
+    } while drain.needsAnotherPass && !Task.isCancelled
   }
 
   static func backoffDelay(forAttempt attempt: Int) -> TimeInterval {
