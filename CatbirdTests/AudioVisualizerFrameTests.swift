@@ -16,14 +16,26 @@ struct AudioVisualizerFrameTests {
         data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
         space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
 
-    AudioVisualizerService().renderMemoryEfficientFrameContent(
-      context: context, currentTime: 0, duration: 1, waveformPoints: [], username: "wren.test",
-      accentColor: Color(.sRGB, red: 0.2, green: 0.6, blue: 0.4), videoSize: size)
+    let expected: [UInt8] = [51, 153, 102]
+    let components = expected.map { CGFloat($0) / 255 } + [1]
+    let sample = CGColor(colorSpace: colorSpace, components: components)
+    let background = try #require(sample)
+    AudioVisualizerService().renderStudioFrameContent(
+      context: context,
+      spec: AudioVisualizerFrameSpec(
+        currentTime: 0,
+        duration: 1,
+        waveformPoints: [],
+        username: "wren.test",
+        accentColor: Color(cgColor: background),
+        videoSize: size
+      )
+    )
 
     let data = try #require(context.data)
     let pixels = data.assumingMemoryBound(to: UInt8.self)
     let lowerCorner = pixels + (Int(size.height) - 1) * context.bytesPerRow
-    #expect([lowerCorner[0], lowerCorner[1], lowerCorner[2]] == [51, 153, 102])
+    #expect([lowerCorner[0], lowerCorner[1], lowerCorner[2]] == expected)
   }
 
   @Test("Toggling profile overlay draws or omits the avatar ring in the rendered frame")

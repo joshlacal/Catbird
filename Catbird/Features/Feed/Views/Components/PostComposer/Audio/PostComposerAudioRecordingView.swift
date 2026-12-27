@@ -8,9 +8,6 @@
 import SwiftUI
 import AVFoundation
 import Observation
-import OSLog
-
-private let composerAudioLogger = Logger(subsystem: "blue.catbird", category: "ComposerAudio")
 
 #if os(iOS)
 import UIKit

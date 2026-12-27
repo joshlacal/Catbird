@@ -59,12 +59,9 @@
 
     var shareableImage: UIImage? { loadedImage ?? imageView.image }
     var zoomScale: CGFloat { scrollView.zoomScale }
+    var isLoadTaskActive: Bool { loadTask != nil }
     var scrollViewForTesting: UIScrollView { scrollView }
     var imageViewForTesting: UIImageView { imageView }
-    var isLoadTaskActiveForTesting: Bool { loadTask != nil }
-    var retryButtonForTesting: UIButton { retryButton }
-    var compactRetryButtonForTesting: UIButton { compactRetryButton }
-    var errorContainerForTesting: UIView { errorContainerView }
 
     init(
       index: Int,
@@ -108,7 +105,7 @@
       registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
         self.applyErrorTypography()
       }
-      if loadedImage == nil && loadTask == nil {
+      if loadedImage == nil && !isLoadTaskActive {
         seedSynchronousCacheAndLoadFullImage()
       } else {
         updateErrorStateUI()
@@ -131,12 +128,12 @@
     }
 
     func preloadImageIfNeeded() {
-      guard loadTask == nil, loadedImage == nil else { return }
+      guard !isLoadTaskActive, loadedImage == nil else { return }
       seedSynchronousCacheAndLoadFullImage()
     }
 
     @objc func retryLoad() {
-      guard loadTask == nil, loadedImage == nil else { return }
+      guard !isLoadTaskActive, loadedImage == nil else { return }
       seedSynchronousCacheAndLoadFullImage()
     }
 
