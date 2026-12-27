@@ -258,7 +258,6 @@ enum AccountMenuFilterIndicator {
 private struct AccountMenuAvatarLabel: View {
   @Environment(AppState.self) private var appState
   @Environment(AppStateManager.self) private var appStateManager
-  @Environment(\.catbirdTheme) private var catbirdTheme
 
   let activeFilterCount: Int
   let showsQuickFilters: Bool
@@ -314,7 +313,9 @@ private struct AccountMenuFilterDecoration: View {
     let fill: Color
     let edge: Color
     let scale: CGFloat
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let fontGeneration: Int
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let isBold: Bool
   }
 
