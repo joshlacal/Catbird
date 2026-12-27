@@ -81,7 +81,7 @@ private enum Fixtures {
 @Suite("MessagesSchema recipient & conversation resolution")
 struct MessagesSchemaResolutionTests {
 
-#if os(iOS) && canImport(GeoToolbox)
+  #if os(iOS) && canImport(GeoToolbox)
   // MARK: - conversationID(matching:) — pure member-set matcher
 
   @Test func oneToOneConversationMatchesBySingleRecipient() {

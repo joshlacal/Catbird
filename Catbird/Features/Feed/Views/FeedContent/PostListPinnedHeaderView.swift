@@ -44,29 +44,29 @@ final class PostListPinnedHeaderView: UICollectionViewListCell {
         traitCollection: traitCollection
       )
 
-    if #available(iOS 26.0, *), !useOpaque {
-      // Installing the background can deliver a pending trait change. A refresh must see
-      // the new pin state, even when the same header is reused across appearances.
-      self.isPinned = isPinned
-      self.barHeight = barHeight
-      updateEdgeElementContainer(isPinned: isPinned, scrollView: scrollView)
-      backdrop?.alpha = 0
+      if #available(iOS 26.0, *), !useOpaque {
+        // Installing the background can deliver a pending trait change. A refresh must see
+        // the new pin state, even when the same header is reused across appearances.
+        self.isPinned = isPinned
+        self.barHeight = barHeight
+        updateEdgeElementContainer(isPinned: isPinned, scrollView: scrollView)
+        backdrop?.alpha = 0
 
-      var background = UIBackgroundConfiguration.clear()
-      if isPinned {
-        background.backgroundColor = CatbirdUIKitBackdrop.opaqueFillColor(
-          themeManager: themeManager, traitCollection: traitCollection, surface: .canvas
-        )
+        var background = UIBackgroundConfiguration.clear()
+        if isPinned {
+          background.backgroundColor = CatbirdUIKitBackdrop.opaqueFillColor(
+            themeManager: themeManager, traitCollection: traitCollection, surface: .canvas
+          )
+        }
+        backgroundConfiguration = background
+        return
       }
-      backgroundConfiguration = background
-      return
+      if #available(iOS 26.0, *) {
+        backgroundConfiguration = .clear()
+        updateEdgeElementContainer(isPinned: false, scrollView: scrollView)
+      }
+      updateBackdrop(isPinned: isPinned, barHeight: barHeight)
     }
-    if #available(iOS 26.0, *) {
-      backgroundConfiguration = .clear()
-      updateEdgeElementContainer(isPinned: false, scrollView: scrollView)
-    }
-    updateBackdrop(isPinned: isPinned, barHeight: barHeight)
-  }
 
     private func ensureBackdropObserver() {
       guard backdropObserver == nil else { return }
