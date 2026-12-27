@@ -362,6 +362,8 @@ extension IncomingSharedDraftHandlerOffMainTests {
   ) async -> SceneFixture {
     let client = await ATProtoClient(baseURL: URL(string: "https://offmain-shared-draft-test.invalid")!)
     let appState = AppState(userDID: accountDID, client: client)
+    // SceneNavigationContext holds AppState weakly; the app keeps it alive elsewhere.
+    retainedSharedDraftTestStates.append(appState)
     let sceneID = UUID()
     let context = SceneNavigationContext(appState: appState, sceneID: sceneID)
     let routeCoordinator = coordinator ?? SceneRouteCoordinator()

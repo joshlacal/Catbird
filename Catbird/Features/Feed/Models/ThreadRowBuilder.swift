@@ -101,6 +101,12 @@ enum ThreadRowBuilder {
     while let parent = parentByID[current], chain.insert(parent).inserted {
       current = parent
     }
+    // Top-level replies carry no parent row ID, so add the anchor they answer.
+    if rows.first(where: { $0.id == current })?.depth == 1,
+      let anchor = rows.first(where: { $0.kind == .anchor })
+    {
+      chain.insert(anchor.id)
+    }
     return chain
   }
 

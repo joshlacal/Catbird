@@ -66,6 +66,11 @@ struct PostEditPropagationTests {
     let appState = AppState(userDID: Self.authorDID, client: client)
     defer { appState.cleanup() }
 
+    // The fixture repeats one post on its own and as the parent of a reply. A loaded feed would
+    // already have dropped the duplicate, so turn that filter off while patching is tested.
+    appState.feedFilterSettings.setFilter(id: "Hide Duplicate Posts", enabled: false)
+    defer { appState.feedFilterSettings.setFilter(id: "Hide Duplicate Posts", enabled: true) }
+
     let feedModel = FeedModel(feedManager: FeedManager(client: nil, fetchType: .timeline), appState: appState)
     let original = try Self.makePost(rkey: "shared", text: "Before edit", cidSeed: "shared-v1")
     let updated = try Self.makePost(rkey: "shared", text: "After edit", cidSeed: "shared-v2", editedAt: Date())
@@ -93,7 +98,7 @@ struct PostEditPropagationTests {
 
     await feedModel.handleStateInvalidation(.postEdited(updated))
 
-    #expect(feedModel.posts.count == 2)
+    try #require(feedModel.posts.count == 2)
     let patchedTop = try feedModel.posts[0].feedViewPost
     #expect(patchedTop.post.cid == updated.cid)
     #expect(patchedTop.post.editedAt != nil)

@@ -207,12 +207,28 @@
       kind: IPadSidebarLibraryRootView.Kind,
       slot: SidebarRouteSlot
     ) -> UIViewController {
-      CatbirdHostingController(
-        appState: self.appState,
-        appStateManager: self.appStateManager,
-        sceneContext: self.sceneContext,
-        shellEnvironment: self.shellEnvironment,
-        rootView: IPadSidebarLibraryRootView(kind: kind, slot: slot)
+      let capturedAppState = self.appState
+      let capturedManager = self.appStateManager
+      let capturedSceneContext = self.sceneContext
+      let capturedEnv = self.shellEnvironment
+      let makeHosted: @MainActor () -> UIViewController = {
+        CatbirdHostingController(
+          appState: capturedAppState,
+          appStateManager: capturedManager,
+          sceneContext: capturedSceneContext,
+          shellEnvironment: capturedEnv,
+          rootView: AnyView(IPadSidebarLibraryRootView(kind: kind, slot: slot))
+        )
+      }
+      guard kind == .bookmarks else { return makeHosted() }
+      // Saved posts stay behind the UIKit age gate, as they were with the native screen.
+      return AgeProtectedContainerViewController(
+        operation: .generalContent,
+        appState: capturedAppState,
+        appStateManager: capturedManager,
+        sceneContext: capturedSceneContext,
+        shellEnvironment: capturedEnv,
+        makeContentController: makeHosted
       )
     }
 

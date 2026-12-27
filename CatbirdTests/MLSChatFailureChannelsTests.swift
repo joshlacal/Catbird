@@ -278,7 +278,10 @@ struct MLSChatActionFailureChannelsTests {
     let dataSource = MLSConversationDataSource(
       conversationId: "convo-1",
       currentUserDID: "did:plc:tester",
-      appState: nil
+      appState: nil,
+      // The consent seam is only for data sources with injected actions.
+      actionPerformer: MLSMessageActionPerformer(
+        edit: { _, _, _ in }, unsend: { _, _ in }, listMessages: { _, _, _ in [] })
     )
     dataSource.setActionConsentForTesting(resolved: true, pending: false)
 

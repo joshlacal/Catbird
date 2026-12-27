@@ -4,7 +4,11 @@
 
   extension CatbirdModalCoordinator {
     func presentPostComposer(_ request: ScenePostComposerRequest) {
-      guard self.canPresentModals else { return }
+      // A full-screen camera takes the host out of the window, so dismissing it must not wait for the host.
+      let canReplacePicker =
+        self.activeTransientPickerController() != nil && !self.sceneContext.isInvalidated
+        && !self.isAppLockWithholdingContent
+      guard self.canPresentModals || canReplacePicker else { return }
       if self.sceneContext.postComposerRequest?.id != request.id {
         self.sceneContext.postComposerRequest = request
       }

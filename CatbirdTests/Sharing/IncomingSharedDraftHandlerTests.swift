@@ -5,6 +5,8 @@ import Testing
 
 @testable import Catbird
 
+@MainActor var retainedSharedDraftTestStates: [AppState] = []
+
 @Suite("IncomingSharedDraftHandler account isolation", .serialized)
 @MainActor
 struct IncomingSharedDraftHandlerTests {
@@ -351,6 +353,8 @@ extension IncomingSharedDraftHandlerTests {
       baseURL: URL(string: "https://incoming-shared-draft-test.invalid")!
     )
     let appState = AppState(userDID: accountDID, client: client)
+    // SceneNavigationContext holds AppState weakly; the app keeps it alive elsewhere.
+    retainedSharedDraftTestStates.append(appState)
     let sceneID = UUID()
     let context = SceneNavigationContext(appState: appState, sceneID: sceneID)
     let coordinator = SceneRouteCoordinator()

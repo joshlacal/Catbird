@@ -380,7 +380,7 @@ extension NotificationUnreadReconciliationTests {
     let promoBot = "did:plc:promospam1"
     let funnelBot = "did:plc:solicitation1"
     let followSpam = try AutomatedFunnelTestFixtures.label(val: "follow-spam", uri: followBot)
-    let promoSpam = try AutomatedFunnelTestFixtures.label(val: "automated-promo-funnel", uri: promoBot)
+    let promoSpam = try AutomatedFunnelTestFixtures.label(val: "mention-spam", uri: promoBot)
     let solicitation = try AutomatedFunnelTestFixtures.label(val: "solicitation-funnel", uri: funnelBot)
 
     fixture.service.rawUnreadCounts[fixture.didA] = 3
@@ -418,7 +418,7 @@ extension NotificationUnreadReconciliationTests {
     let followBot = "did:plc:followspam1"
     let promoBot = "did:plc:promospam1"
     let followSpam = try AutomatedFunnelTestFixtures.label(val: "follow-spam", uri: followBot)
-    let promoSpam = try AutomatedFunnelTestFixtures.label(val: "automated-promo-funnel", uri: promoBot)
+    let promoSpam = try AutomatedFunnelTestFixtures.label(val: "mention-spam", uri: promoBot)
     await fixture.manager.updateClient(fixture.clientA)
     fixture.service.rawUnreadCounts[fixture.didA] = 4
     fixture.service.pages[fixture.didA] = [
@@ -555,7 +555,7 @@ extension NotificationUnreadReconciliationTests {
     defer { fixture.removeDefaultsSuite() }
 
     let promoBot = "did:plc:foldedspam1"
-    let promoLabel = try AutomatedFunnelTestFixtures.label(val: "automated-promo-funnel", uri: promoBot)
+    let promoLabel = try AutomatedFunnelTestFixtures.label(val: "mention-spam", uri: promoBot)
     let spamUnread = try fixture.makeNotification(
       reason: "mention", token: "folded-1", isRead: false,
       options: .init(authorDID: promoBot, labels: [promoLabel]))

@@ -1,5 +1,6 @@
 import CatbirdShared
 import Foundation
+import SwiftData
 import Petrel
 import Testing
 
@@ -117,17 +118,54 @@ struct IncomingSharedDraftVideoCleanupTests {
     let firstCopied = try capturedMediaFiles(in: sharedDraftsDir)
     #expect(firstCopied.count == 1)
 
-    scene.coordinator.setActive(sceneID: scene.sceneID, isActive: true)
     defaults.set(try JSONEncoder().encode(secondPayload), forKey: IncomingSharedDraftHandler.payloadKey)
     await IncomingSharedDraftHandler.importIfAvailable(
       defaults: defaults, accountDID: accountA, coordinator: scene.coordinator,
       preferredSceneID: scene.sceneID, now: 101, sharedDraftsDirectory: sharedDraftsDir
     )?.value
 
+    scene.coordinator.setActive(sceneID: scene.sceneID, isActive: true)
     let remaining = try capturedMediaFiles(in: sharedDraftsDir)
     #expect(remaining.count == 1)
     #expect(remaining != firstCopied)
     #expect(scene.context.composerEditingSession.snapshot()?.draft.postText == "Second video")
+  }
+
+  @Test func replacingAnOpenSharedVideoKeepsItForTheArchivedDraft() async throws {
+    let suiteName = "test.video-cleanup.replace.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let sharedDraftsDir = try makeTempSharedDraftsDir()
+    defer { try? FileManager.default.removeItem(at: sharedDraftsDir) }
+
+    let scene = await makeScene(accountDID: accountA)
+    // Replacing an open composer archives it first, which needs draft storage as in the app.
+    let container = try ModelContainer(for: DraftPost.self, configurations: .init(isStoredInMemoryOnly: true))
+    let appState = try #require(retainedSharedDraftTestStates.last)
+    appState.composerDraftManager.configureForTesting(modelContext: container.mainContext)
+
+    var firstCopied: [String] = []
+    for (index, name) in ["first", "second"].enumerated() {
+      let videoURL = try makeIncomingVideoFile(
+        accountDID: accountA, name: "\(name).mov", sharedDraftsDir: sharedDraftsDir
+      )
+      let payload = SharedIncomingPayload(
+        accountDID: accountA, text: "\(name) video", urls: [],
+        imageURLs: [], images: nil, videoURLs: [videoURL.absoluteString]
+      )
+      defaults.set(try JSONEncoder().encode(payload), forKey: IncomingSharedDraftHandler.payloadKey)
+      await IncomingSharedDraftHandler.importIfAvailable(
+        defaults: defaults, accountDID: accountA, coordinator: scene.coordinator,
+        preferredSceneID: scene.sceneID, now: 100 + Double(index), sharedDraftsDirectory: sharedDraftsDir
+      )?.value
+      if index == 0 { firstCopied = try capturedMediaFiles(in: sharedDraftsDir) }
+    }
+
+    let remaining = try capturedMediaFiles(in: sharedDraftsDir)
+    #expect(remaining.count == 2)
+    #expect(Set(firstCopied).isSubset(of: Set(remaining)))
+    #expect(scene.context.composerEditingSession.snapshot()?.draft.postText == "second video")
   }
 
   @Test func accountMismatchRemovesQueuedCopiedVideoWhilePreservingSource() async throws {
@@ -179,6 +217,8 @@ extension IncomingSharedDraftVideoCleanupTests {
   ) async -> SceneFixture {
     let client = await ATProtoClient(baseURL: URL(string: "https://video-cleanup-test.invalid")!)
     let appState = AppState(userDID: accountDID, client: client)
+    // SceneNavigationContext holds AppState weakly; the app keeps it alive elsewhere.
+    retainedSharedDraftTestStates.append(appState)
     let sceneID = UUID()
     let context = SceneNavigationContext(appState: appState, sceneID: sceneID)
     let routeCoordinator = coordinator ?? SceneRouteCoordinator()
