@@ -465,7 +465,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   }
 
   @ObservationIgnored private var activePreferenceLoad: ActivePreferenceLoad?
-  var activePreferenceLoadWaiterCount: Int { activePreferenceLoad?.waiterCount ?? 0 }
+  @MainActor var activePreferenceLoadWaiterCount: Int { activePreferenceLoad?.waiterCount ?? 0 }
   @ObservationIgnored private weak var routedNotificationClient: ATProtoClient?
 
   /// Current active mutation task to serialize PUT operations

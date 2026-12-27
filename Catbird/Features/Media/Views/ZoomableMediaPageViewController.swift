@@ -74,7 +74,7 @@
       imageLoader: MediaImageLoader,
       spinnerColor: UIColor,
       fontManager: FontManager = .environmentDefault,
-      theme: CatbirdThemeColors = MediaZoomCoordinator.defaultDarkViewerTheme()
+      theme: CatbirdThemeColors? = nil
     ) {
       self.pageIndex = index
       self.totalCount = totalCount
@@ -83,7 +83,7 @@
       self.imageLoader = imageLoader
       self.spinnerColor = spinnerColor
       self.fontManager = fontManager
-      self.viewerTheme = theme
+      self.viewerTheme = theme ?? MediaZoomCoordinator.defaultDarkViewerTheme()
       super.init(nibName: nil, bundle: nil)
     }
 

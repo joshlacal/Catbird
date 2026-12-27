@@ -137,7 +137,7 @@ enum ProfileScreenCoordinator {
 
   static func germAction(
     for profile: AppBskyActorDefs.ProfileViewDetailed,
-    loadedForViewerDID: String,
+    loadedForViewerDID: String?,
     appState: AppState,
     sceneContext: SceneNavigationContext,
     platform: String
@@ -146,7 +146,7 @@ enum ProfileScreenCoordinator {
       sceneContext.accountDID == appState.userDID,
       AppStateManager.shared.lifecycle.appState === appState,
       !AppStateManager.shared.authentication.isSwitchingAccount,
-      loadedForViewerDID == appState.userDID
+      let loadedForViewerDID, loadedForViewerDID == appState.userDID
     else { return nil }
     return GermProfileAction.make(
       metadata: profile.associated?.germ,

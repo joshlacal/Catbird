@@ -21,12 +21,12 @@ enum FeedScreenCoordinator {
   static func overflowMenuDescriptor(
     metadata: FeedScreenMetadata,
     hasShowInHome: Bool,
-    isCopilotAvailable: Bool = CopilotAvailability.isAvailable
+    isCopilotAvailable: Bool? = nil
   ) -> FeedMenuDescriptor {
     FeedMenuDescriptor.overflowMenu(
       context: FeedMenuContext(
         hasShowInHome: hasShowInHome,
-        isCopilotAvailable: isCopilotAvailable,
+        isCopilotAvailable: isCopilotAvailable ?? CopilotAvailability.isAvailable,
         generatorURI: metadata.generator?.uri.uriString(),
         likeMenuTitle: metadata.likeMenuTitle,
         isLiked: metadata.isLiked,
@@ -40,7 +40,7 @@ enum FeedScreenCoordinator {
   static func hasOverflowMenuItems(
     metadata: FeedScreenMetadata,
     hasShowInHome: Bool,
-    isCopilotAvailable: Bool = CopilotAvailability.isAvailable
+    isCopilotAvailable: Bool? = nil
   ) -> Bool {
     !Self.overflowMenuDescriptor(
       metadata: metadata,
