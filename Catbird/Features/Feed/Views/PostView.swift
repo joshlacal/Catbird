@@ -172,7 +172,29 @@ enum PostAvatarScale: Equatable, Sendable {
   }
 
   var containerWidth: CGFloat {
-    avatarSize + 6
+    switch self {
+    case .regular: avatarSize + 6
+    case .tree: avatarSize + Space.xs
+    }
+  }
+
+  var columnHorizontalPadding: CGFloat {
+    switch self {
+    case .regular: PostView.baseUnit
+    case .tree: Space.hairline
+    }
+  }
+
+  var columnTopPadding: CGFloat {
+    switch self {
+    case .regular: PostView.baseUnit
+    case .tree: Space.xs
+    }
+  }
+
+  /// Leading distance from `PostView`'s edge to the avatar's leading edge.
+  var avatarLeadingInset: CGFloat {
+    (containerWidth - avatarSize) / 2 + columnHorizontalPadding
   }
 }
 
@@ -1416,8 +1438,8 @@ struct AuthorAvatarColumn: View {
     }
     .frame(maxHeight: .infinity, alignment: .top)
     .frame(width: avatarContainerWidth)
-    .padding(.horizontal, Self.baseUnit)
-    .padding(.top, Self.baseUnit)
+    .padding(.horizontal, avatarScale.columnHorizontalPadding)
+    .padding(.top, avatarScale.columnTopPadding)
     .background(parentPostIndicator)
     .modifier(AuthorAvatarAccessibility(
       label: isReadOnlyPreview
@@ -1548,7 +1570,7 @@ extension PostView {
     isSelectable: Bool = true,
     avatarScale: PostAvatarScale = .regular
   ) -> PostView? {
-    guard let feedViewPost = item.post.feedViewPost ?? opened?.feedViewPost else { return nil }
+    guard let feedViewPost = CircleFeedItemRow.resolvedFeedViewPost(item: item, opened: opened) else { return nil }
     return PostView(
       post: feedViewPost.post,
       grandparentAuthor: nil,

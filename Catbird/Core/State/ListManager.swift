@@ -768,29 +768,63 @@ final class ListManager {
     }
   }
   
+  /// Result of a single `app.bsky.graph.getList` page fetch containing list metadata and members.
+  struct ListPage: Sendable {
+    let list: AppBskyGraphDefs.ListView
+    let members: [AppBskyActorDefs.ProfileView]
+    let items: [AppBskyGraphDefs.ListItemView]
+    let cursor: String?
+  }
+
+  /// Fetches list metadata and a member page in one request, updating the metadata cache.
+  func getListPage(
+    _ listURI: String,
+    cursor: String? = nil,
+    limit: Int = 50
+  ) async throws -> ListPage {
+    guard let client = client else {
+      throw ListError.clientNotInitialized
+    }
+
+    do {
+      let (responseCode, listData) = try await client.app.bsky.graph.getList(
+        input: .init(
+          list: try ATProtocolURI(uriString: listURI),
+          limit: limit,
+          cursor: cursor
+        )
+      )
+
+      guard responseCode == 200, let listData = listData else {
+        throw responseCode == 404 ? ListError.listNotFound : ListError.invalidResponse
+      }
+
+      await MainActor.run {
+        listDetails[listURI] = listData.list
+        listDetailUpdateTimes[listURI] = Date()
+      }
+
+      let members = listData.items.map { $0.subject }
+      return ListPage(
+        list: listData.list,
+        members: members,
+        items: listData.items,
+        cursor: listData.cursor
+      )
+    } catch {
+      logger.error("Failed to get list page: \(error.localizedDescription)")
+      throw ListError.wrapping(error)
+    }
+  }
+
   /// Page members of a specific list lazily
   func getListMembersPage(
     _ listURI: String,
     cursor: String? = nil,
     limit: Int = 50
   ) async throws -> (members: [AppBskyActorDefs.ProfileView], items: [AppBskyGraphDefs.ListItemView], cursor: String?) {
-    guard let client = client else {
-      throw ListError.clientNotInitialized
-    }
-    
-    let (responseCode, listData) = try await client.app.bsky.graph.getList(
-      input: .init(
-        list: try ATProtocolURI(uriString: listURI),
-        limit: limit,
-        cursor: cursor
-      )
-    )
-    guard responseCode == 200, let listData = listData else {
-      throw ListError.invalidResponse
-    }
-    
-    let members = listData.items.map { $0.subject }
-    return (members: members, items: listData.items, cursor: listData.cursor)
+    let page = try await getListPage(listURI, cursor: cursor, limit: limit)
+    return (members: page.members, items: page.items, cursor: page.cursor)
   }
   
   // MARK: - Convenience Methods

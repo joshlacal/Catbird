@@ -31,7 +31,8 @@
   final class SearchViewController: UIViewController,
     UISearchResultsUpdating,
     UISearchBarDelegate,
-    CatbirdShellChildController
+    CatbirdShellChildController,
+    UIAdaptivePresentationControllerDelegate
   {
     let appState: AppState
     let appStateManager: AppStateManager
@@ -45,7 +46,9 @@
     var hostedContentController: CatbirdHostingController<AnyView>?
     var suggestionsController: CatbirdHostingController<AnyView>?
     var activeContentMode: ContentMode?
+    var settingsAvatarToolbarHost: CatbirdHostingController<SettingsAvatarToolbarButton>?
     var settingsAvatarBarItem: UIBarButtonItem?
+    var activeSheetController: UIViewController?
 
     let bridgeState = SearchUIKitBridgeState()
     let searchLogger = Logger(subsystem: "blue.catbird", category: "SearchViewController")
@@ -57,7 +60,7 @@
 
     var isTabVisible = false
     var isApplyingPendingSearchRequest = false
-    var isApplyingHistoryRefill = false
+    var isApplyingHistoryRefill: Bool { self.refillState.activeToken != nil }
     var isUpdatingSearchBarProgrammatically = false
     var lastHandledSearchRequestID: UUID?
     var lastReselectionCount: Int
@@ -156,11 +159,13 @@
       if self.isUpdatingSearchBarProgrammatically {
         return
       }
-      if self.isApplyingHistoryRefill, newText.isEmpty {
-        return
-      }
-      if self.refillState.cancelIfTextDiverged(newText, isFocused: self.bridgeState.isSearchFieldFocused) {
-        self.cancelPendingRefill()
+      if self.isApplyingHistoryRefill {
+        // UIKit can clear the field during deactivation. A focused clear belongs to the user.
+        let focused = searchController.searchBar.searchTextField.isFirstResponder
+        if newText.isEmpty, !focused { return }
+        if self.refillState.cancelIfTextDiverged(newText, isFocused: focused) {
+          self.cancelPendingRefill()
+        }
       }
       self.applySearchTextChange(newText)
     }

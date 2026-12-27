@@ -382,11 +382,11 @@ struct ReportingFlowTests {
         #expect(cExecuted)
     }
 
-  @Test("CatbirdModeration routes private Circle and MLS chat reports to first-party Nest moderation service")
+  @Test("CatbirdModeration routes private Circle and MLS chat reports to Catbird's Ozone labeler")
   func testCatbirdModerationFirstPartyRouting() async throws {
     let configuredDID = try #require(CatbirdModeration.serviceDID)
-    #expect(configuredDID == "did:web:api.catbird.blue#atproto_labeler")
-    #expect(ReportingService.labelerServiceDID(configuredDID) == "did:web:api.catbird.blue#atproto_labeler")
+    #expect(configuredDID == "did:plc:mft43fafzctumiclpx7l7ux4#atproto_labeler")
+    #expect(ReportingService.labelerServiceDID(configuredDID) == "did:plc:mft43fafzctumiclpx7l7ux4#atproto_labeler")
     #expect(configuredDID != ReportingService.officialBlueskyDID)
     #expect(
       ReportingService.labelerServiceDID(configuredDID)
@@ -410,7 +410,7 @@ struct ReportingFlowTests {
       }
     )
 
-    // 1. Circle post report routes to did:web:api.catbird.blue#atproto_labeler with IDs + Space URI only
+    // 1. Circle post report routes to did:plc:mft43fafzctumiclpx7l7ux4#atproto_labeler with IDs + Space URI only
     let circlePostURI = try ATProtocolURI(
       uriString:
         "at:space/did:plc:alice1234567890abcdef/blue.catbird.circle/3abc/did:plc:bob1234567890abcdefgh/app.bsky.feed.post/post123"
@@ -425,7 +425,7 @@ struct ReportingFlowTests {
     )
     #expect(circleSent)
 
-    // 2. MLS encrypted chat message report routes to did:web:api.catbird.blue#atproto_labeler with IDs only
+    // 2. MLS encrypted chat message report routes to did:plc:mft43fafzctumiclpx7l7ux4#atproto_labeler with IDs only
     let chatMsgSubject = try CatbirdModeration.chatSubject(
       senderDID: "did:plc:bob1234567890abcdefgh",
       conversationID: "convo-mls-123",
@@ -456,7 +456,7 @@ struct ReportingFlowTests {
     let items = await recorded.items
     #expect(items.count == 3)
     for (input, destination) in items {
-      #expect(destination == "did:web:api.catbird.blue#atproto_labeler")
+      #expect(destination == "did:plc:mft43fafzctumiclpx7l7ux4#atproto_labeler")
       let encoded = String(data: try JSONEncoder().encode(input), encoding: .utf8) ?? ""
       #expect(!encoded.contains(ReportingService.officialBlueskyDID))
     }

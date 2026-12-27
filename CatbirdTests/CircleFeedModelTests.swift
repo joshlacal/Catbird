@@ -628,12 +628,13 @@ struct CircleFeedModelTests {
 extension CircleFeedModelTests {
   private func makeModel(
     harness: OpenerHarness,
-    items: [BlueCatbirdCircleDefs.FeedItem]
+    items: [BlueCatbirdCircleDefs.FeedItem],
+    space: SpaceRef = CircleOpenFixtures.spaceURI
   ) -> CircleFeedModel {
     let opener = harness.opener
     return CircleFeedModel(
       service: CircleService(transport: MockCircleTransport(feedItems: items)),
-      space: CircleOpenFixtures.spaceURI,
+      space: space,
       accountDID: CircleOpenFixtures.accountDID,
       cache: harness.cache,
       openerProvider: { opener },
@@ -729,7 +730,8 @@ extension CircleFeedModelTests {
   func plaintextItemsBypassOpener() async throws {
     let harness = OpenerHarness()
     let plain = makeFeedItem(circle: CircleTestFixtures.family, rkey: "p1", text: "plain")
-    let model = makeModel(harness: harness, items: [plain])
+    // A selected Circle only shows its own items, so view the Circle the item is in.
+    let model = makeModel(harness: harness, items: [plain], space: plain.circle.uri)
     try await model.load()
     #expect(model.items.count == 1)
     #expect(model.opened.isEmpty)

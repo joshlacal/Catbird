@@ -220,7 +220,7 @@ struct UnifiedEmbedView: View {
           if let thumbnailURL = link.thumbnailURL, mayLoadThumbnail(thumbnailURL) {
             ChatEmbedImage(url: thumbnailURL, isApproved: approvedThumbnailURL == thumbnailURL) {
               Rectangle()
-                .fill(Color.gray.opacity(0.2))
+                .fill(.quaternary)
             }
             .frame(height: Self.linkThumbnailHeight)
             .frame(maxWidth: .infinity)
@@ -293,10 +293,8 @@ private struct UnifiedGIFView: View {
   @State private var playerObservers: [NSObjectProtocol] = []
 
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.scenePhase) private var scenePhase
-
-  /// Corner radius matches the bubble in `UnifiedMessageBubble`.
-  private let bubbleCornerRadius: CGFloat = 18
 
   private let logger = Logger(subsystem: "blue.catbird", category: "UnifiedGIFView")
 
@@ -373,9 +371,8 @@ private struct UnifiedGIFView: View {
       if let previewURL {
         ChatEmbedImage(url: previewURL, isApproved: false) { Color.clear }
           .clipped()
-          .opacity(0.8)
       } else {
-        Color.black.opacity(0.1)
+        theme.surface(.card)
       }
 
       PlayerLayerView(
@@ -388,7 +385,7 @@ private struct UnifiedGIFView: View {
     }
     .frame(maxWidth: .infinity)
     .clipped()
-    .clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
+    .catbirdClip(.lg)
   }
 
   // MARK: - Loading State
@@ -396,13 +393,12 @@ private struct UnifiedGIFView: View {
   @ViewBuilder
   private var loadingView: some View {
     ZStack {
-      RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous)
-        .fill(Color.gray.opacity(0.1))
+      Radius.lg.shape
+        .fill(.quaternary)
 
       if let previewURL {
         ChatEmbedImage(url: previewURL, isApproved: false) { Color.clear }
           .clipped()
-          .opacity(0.8)
       } else {
         // With a poster frame there is nothing to wait for visually; the
         // spinner only stands in when there is no still to show.
@@ -411,7 +407,7 @@ private struct UnifiedGIFView: View {
     }
     .frame(maxWidth: .infinity)
     .clipped()
-    .clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
+    .catbirdClip(.lg)
   }
 
   // MARK: - Error State
@@ -419,13 +415,13 @@ private struct UnifiedGIFView: View {
   @ViewBuilder
   private func errorView(_ error: String) -> some View {
     ZStack {
-      RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous)
-        .fill(Color.red.opacity(0.1))
+      Radius.lg.shape
+        .fill(theme.surface(.card))
 
-      VStack(spacing: 8) {
+      VStack(spacing: Space.sm) {
         Image(systemName: "exclamationmark.triangle.fill")
-          .font(.system(size: 32))
-          .foregroundStyle(.red)
+          .appFont(AppTextRole.title1)
+          .foregroundStyle(theme.semantic(.danger))
 
         Text("Couldn’t load GIF")
           .appFont(AppTextRole.callout)
@@ -440,13 +436,14 @@ private struct UnifiedGIFView: View {
       .padding()
     }
     .frame(maxWidth: .infinity)
+    .catbirdClip(.lg)
   }
 
   // MARK: - Placeholder State
 
   @ViewBuilder
   private var placeholderView: some View {
-    VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       Label("Tenor GIF", systemImage: "play.rectangle.fill")
         .appFont(AppTextRole.callout)
         .foregroundStyle(Color.accentColor)
@@ -455,10 +452,10 @@ private struct UnifiedGIFView: View {
         .appFont(AppTextRole.caption2)
         .foregroundStyle(.secondary)
     }
-    .padding(12)
+    .padding(Space.md)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Color.gray.opacity(0.1))
-    .clipShape(RoundedRectangle(cornerRadius: bubbleCornerRadius, style: .continuous))
+    .background(.quaternary)
+    .catbirdClip(.lg)
     .onTapGesture {
       Task { await setupPlayerIfNeeded(force: true) }
     }
@@ -605,6 +602,7 @@ private struct RecordEmbedContainer: View {
   private var uriString: String { card.uri }
 
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.colorScheme) private var colorScheme
   #if DEBUG
   @Environment(\.chatPresentationFixtureRecords) private var fixtureRecords
@@ -779,7 +777,7 @@ private struct RecordEmbedContainer: View {
       VStack(alignment: .leading, spacing: Space.sm) {
         Label(message, systemImage: "exclamationmark.triangle")
           .appFont(AppTextRole.caption)
-          .foregroundStyle(.orange)
+          .foregroundStyle(theme.semantic(.warning))
 
         Text("Check your connection, then tap to try again.")
           .appFont(AppTextRole.caption2)
@@ -827,29 +825,30 @@ private struct RecordEmbedContainer: View {
 
 // MARK: - Embed Card Style
 
+private struct EmbedCardStyleModifier: ViewModifier {
+  @Environment(\.catbirdTheme) private var theme
+
+  func body(content: Content) -> some View {
+    let shape = Radius.md.shape
+    content
+      .background(shape.fill(theme.surface(.card)))
+      .overlay(shape.strokeBorder(theme.border(.subtle), lineWidth: 1))
+      .clipShape(shape)
+  }
+}
+
 extension View {
   /// Radius.md continuous, matching `.catbirdCard(.embed)` on the loaded quote card,
-  /// so a shared post keeps its shape when it finishes loading. The fill stays
-  /// bubble-specific (it sits on a message bubble); radius and stroke follow the kit.
-  func embedCardStyle(colorScheme: ColorScheme) -> some View {
-    let shape = Radius.md.shape
-    return self
-      .background(
-        shape
-          .fill(colorScheme == .dark ? Color.black.opacity(0.3) : Color.white.opacity(0.8))
-      )
-      .overlay(
-        shape
-          .strokeBorder(Color.gray.opacity(0.3), lineWidth: 1)
-      )
-      .clipShape(shape)
+  /// so a shared post keeps its shape when it finishes loading.
+  func embedCardStyle(colorScheme _: ColorScheme) -> some View {
+    modifier(EmbedCardStyleModifier())
   }
 }
 
 // MARK: - Preview
 
 #Preview {
-  VStack(spacing: 16) {
+  VStack(spacing: Space.lg) {
     UnifiedEmbedView(
       embed: .link(
         LinkEmbedData(

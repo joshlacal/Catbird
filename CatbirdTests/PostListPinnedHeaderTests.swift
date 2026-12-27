@@ -175,7 +175,6 @@ struct PostListPinnedHeaderTests {
     #expect(abs(try PostListTestSupport.headerScreenY(in: collection) - 300) < 1)
   }
 
-  #if compiler(>=6.2)
   @Test("The edge effect reaches behind the header only while it is pinned; other lists keep their edge style")
   func edgeEffectFollowsThePinnedHeader() async throws {
     guard #available(iOS 26.0, *) else { return }
@@ -205,7 +204,6 @@ struct PostListPinnedHeaderTests {
     plain.loadViewIfNeeded()
     #expect(try #require(plain.collectionView).topEdgeEffect.style == .automatic)
   }
-  #endif
 
   @Test("Switching keys keeps a pinned header pinned and an unpinned header in place")
   func pinnedHeaderSurvivesKeySwitches() async throws {
@@ -370,4 +368,32 @@ extension PostListPinnedHeaderTests {
     #expect(collection.numberOfSections == 1)
   }
 }
+
+  extension PostListPinnedHeaderTests {
+    @Test("The Posts count pins the picker instead of restoring an unpinned tab offset")
+    func postsCountPinOverridesTabRestoration() async throws {
+      let list = try await PostListTestSupport.makePinnedProfileList()
+      let controller = list.controller
+      defer { controller.cancelTasks() }
+      let entries = try PostListTestSupport.bookmarkEntries(count: 60)
+      let layout = try #require(list.collection.collectionViewLayout as? PostListPinnedHeaderLayout)
+      let pinOffset = try #require(layout.pinOffset)
+      try #require(pinOffset > 0)
+
+      controller.updateScrollPosition(key: "profile/replies", requestID: 0)
+      controller.setEntries(Array(entries.prefix(12)), hasMore: false, isLoadingMore: false, footerState: .hidden)
+      try await PostListTestSupport.expectOffset(0, in: controller)
+
+      controller.updateScrollPosition(key: "profile/posts", requestID: 0, pinnedHeaderRequestID: 1)
+      controller.setEntries(entries, hasMore: false, isLoadingMore: false, footerState: .hidden)
+      try await PostListTestSupport.expectOffset(pinOffset, in: controller)
+      #expect(abs(try PostListTestSupport.headerScreenY(in: list.collection) - layout.pinInset) < 1)
+
+      // A later refresh must respect the reader's scroll, not replay the same count tap.
+      try await PostListTestSupport.scrollAndLayout(list.collection, to: 0)
+      controller.updateScrollPosition(key: "profile/posts", requestID: 0, pinnedHeaderRequestID: 1)
+      controller.setEntries(entries, hasMore: false, isLoadingMore: false, footerState: .hidden)
+      try await PostListTestSupport.expectOffset(0, in: controller)
+    }
+  }
 #endif
