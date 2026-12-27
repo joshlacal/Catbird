@@ -446,25 +446,25 @@ struct NativeFeedRowContent {
     let embed: NativeFeedRowEmbedContent?
     let presentation: Presentation?
 
-    init(
-      postBox: NativeFeedRowPostBox,
-      hasAppliedShadow: Bool = false,
-      text: NSAttributedString,
-      displayName: String,
-      handle: String,
-      timeText: String,
-      timeAccessibilityLabel: String,
-      verification: VerificationBadgeKind?,
-      isAutomated: Bool = false,
-      pronouns: String? = nil,
-      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      init(
+        postBox: NativeFeedRowPostBox,
+        hasAppliedShadow: Bool = false,
+        text: NSAttributedString,
+        displayName: String,
+        handle: String,
+        timeText: String,
+        timeAccessibilityLabel: String,
+        verification: VerificationBadgeKind?,
+        isAutomated: Bool = false,
+        pronouns: String? = nil,
+        replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
         languageLine: NativeFeedRowLanguageLineContent? = nil,
-      actionBarState: FeedActionBarState,
-      actionBarCounts: FeedActionBarCounts?,
-      avatarURL: URL?,
-      embed: NativeFeedRowEmbedContent?,
-      presentation: Presentation?
-    ) {
+        actionBarState: FeedActionBarState,
+        actionBarCounts: FeedActionBarCounts?,
+        avatarURL: URL?,
+        embed: NativeFeedRowEmbedContent?,
+        presentation: Presentation?
+      ) {
       self.postBox = postBox
       self.hasAppliedShadow = hasAppliedShadow
       self.text = text
@@ -484,25 +484,25 @@ struct NativeFeedRowContent {
       self.presentation = presentation
     }
 
-    init(
-      post: AppBskyFeedDefs.PostView,
-      hasAppliedShadow: Bool = false,
-      text: NSAttributedString,
-      displayName: String,
-      handle: String,
-      timeText: String,
-      timeAccessibilityLabel: String,
-      verification: VerificationBadgeKind?,
-      isAutomated: Bool = false,
-      pronouns: String? = nil,
-      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      init(
+        post: AppBskyFeedDefs.PostView,
+        hasAppliedShadow: Bool = false,
+        text: NSAttributedString,
+        displayName: String,
+        handle: String,
+        timeText: String,
+        timeAccessibilityLabel: String,
+        verification: VerificationBadgeKind?,
+        isAutomated: Bool = false,
+        pronouns: String? = nil,
+        replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
         languageLine: NativeFeedRowLanguageLineContent? = nil,
-      actionBarState: FeedActionBarState,
-      actionBarCounts: FeedActionBarCounts?,
-      avatarURL: URL?,
-      embed: NativeFeedRowEmbedContent?,
-      presentation: Presentation?
-    ) {
+        actionBarState: FeedActionBarState,
+        actionBarCounts: FeedActionBarCounts?,
+        avatarURL: URL?,
+        embed: NativeFeedRowEmbedContent?,
+        presentation: Presentation?
+      ) {
       self.init(
         postBox: NativeFeedRowPostBox(post),
         hasAppliedShadow: hasAppliedShadow,
@@ -559,33 +559,33 @@ struct NativeFeedRowContent {
   }
   var presentation: Presentation?
 
-  init(
-    postBox: NativeFeedRowPostBox,
-    postID: String? = nil,
-    hasAppliedShadow: Bool = false,
-    layout: FeedRowLayout,
-    text: NSAttributedString,
-    displayName: String,
-    handle: String,
-    timeText: String,
-    timeAccessibilityLabel: String,
-    verification: VerificationBadgeKind?,
-    isAutomated: Bool = false,
-    actionBarState: FeedActionBarState,
-    metadataColor: UIColor,
-    actionBarCounts: FeedActionBarCounts?,
-    avatarURL: URL?,
-    repost: NativeFeedRowRepostContent? = nil,
-    pronouns: String? = nil,
-    replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+    init(
+      postBox: NativeFeedRowPostBox,
+      postID: String? = nil,
+      hasAppliedShadow: Bool = false,
+      layout: FeedRowLayout,
+      text: NSAttributedString,
+      displayName: String,
+      handle: String,
+      timeText: String,
+      timeAccessibilityLabel: String,
+      verification: VerificationBadgeKind?,
+      isAutomated: Bool = false,
+      actionBarState: FeedActionBarState,
+      metadataColor: UIColor,
+      actionBarCounts: FeedActionBarCounts?,
+      avatarURL: URL?,
+      repost: NativeFeedRowRepostContent? = nil,
+      pronouns: String? = nil,
+      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
       languageLine: NativeFeedRowLanguageLineContent? = nil,
-    embed: NativeFeedRowEmbedContent? = nil,
-    cardColors: NativeFeedRowCardColors = .fallback,
-    largerAltTextBadges: Bool = false,
-    autoplayVideos: Bool = true,
-    parentPost: ParentPostContent? = nil,
-    presentation: Presentation? = nil
-  ) {
+      embed: NativeFeedRowEmbedContent? = nil,
+      cardColors: NativeFeedRowCardColors = .fallback,
+      largerAltTextBadges: Bool = false,
+      autoplayVideos: Bool = true,
+      parentPost: ParentPostContent? = nil,
+      presentation: Presentation? = nil
+    ) {
     self.postBox = postBox
     self.postID = postID
     self.hasAppliedShadow = hasAppliedShadow
@@ -612,34 +612,34 @@ struct NativeFeedRowContent {
     self.parentPost = parentPost
     self.presentation = presentation
   }
-}
+  }
 
-extension NativeFeedRowContent {
-  init(
-    post: AppBskyFeedDefs.PostView,
-    layout: FeedRowLayout,
-    text: NSAttributedString,
-    displayName: String,
-    handle: String,
-    timeText: String,
-    timeAccessibilityLabel: String,
-    verification: VerificationBadgeKind?,
-    isAutomated: Bool = false,
-    actionBarState: FeedActionBarState,
-    metadataColor: UIColor,
-    actionBarCounts: FeedActionBarCounts?,
-    avatarURL: URL?,
-    repost: NativeFeedRowRepostContent? = nil,
-    pronouns: String? = nil,
-    replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+  extension NativeFeedRowContent {
+    init(
+      post: AppBskyFeedDefs.PostView,
+      layout: FeedRowLayout,
+      text: NSAttributedString,
+      displayName: String,
+      handle: String,
+      timeText: String,
+      timeAccessibilityLabel: String,
+      verification: VerificationBadgeKind?,
+      isAutomated: Bool = false,
+      actionBarState: FeedActionBarState,
+      metadataColor: UIColor,
+      actionBarCounts: FeedActionBarCounts?,
+      avatarURL: URL?,
+      repost: NativeFeedRowRepostContent? = nil,
+      pronouns: String? = nil,
+      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
       languageLine: NativeFeedRowLanguageLineContent? = nil,
-    embed: NativeFeedRowEmbedContent? = nil,
-    cardColors: NativeFeedRowCardColors = .fallback,
-    largerAltTextBadges: Bool = false,
-    autoplayVideos: Bool = true,
-    parentPost: ParentPostContent? = nil,
-    presentation: Presentation? = nil
-  ) {
+      embed: NativeFeedRowEmbedContent? = nil,
+      cardColors: NativeFeedRowCardColors = .fallback,
+      largerAltTextBadges: Bool = false,
+      autoplayVideos: Bool = true,
+      parentPost: ParentPostContent? = nil,
+      presentation: Presentation? = nil
+    ) {
     self.init(
       postBox: NativeFeedRowPostBox(post),
       layout: layout,

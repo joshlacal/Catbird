@@ -105,34 +105,34 @@ final class NativeFeedRowCoordinator {
       }
     }
 
-    init(
-      postID: String,
-      postBox: NativeFeedRowPostBox,
-      postURIString: String,
-      authorDIDString: String,
-      contentAccessibilityIdentifier: String,
-      avatarAccessibilityLabel: String,
-      createdAt: Date,
-      displayName: String,
-      handle: String,
-      nameAttributedText: NSAttributedString,
-      handleAttributedText: NSAttributedString,
-      verification: VerificationBadgeKind?,
-      isAutomated: Bool = false,
-      pronouns: String? = nil,
-      pronounSize: CGSize? = nil,
-      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      init(
+        postID: String,
+        postBox: NativeFeedRowPostBox,
+        postURIString: String,
+        authorDIDString: String,
+        contentAccessibilityIdentifier: String,
+        avatarAccessibilityLabel: String,
+        createdAt: Date,
+        displayName: String,
+        handle: String,
+        nameAttributedText: NSAttributedString,
+        handleAttributedText: NSAttributedString,
+        verification: VerificationBadgeKind?,
+        isAutomated: Bool = false,
+        pronouns: String? = nil,
+        pronounSize: CGSize? = nil,
+        replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
         languageLine: NativeFeedRowLanguageLineContent? = nil,
-      text: NSAttributedString,
-      signature: FeedPostContentSignature,
-      counts: FeedActionBarCounts,
-      canCopyLink: Bool,
-      avatarURL: URL?,
-      avatarRequest: ImageRequest? = nil,
-      repost: NativeFeedRowRepostContent?,
-      embed: PreparedEmbed?,
-      parentPost: PreparedParentPost?
-    ) {
+        text: NSAttributedString,
+        signature: FeedPostContentSignature,
+        counts: FeedActionBarCounts,
+        canCopyLink: Bool,
+        avatarURL: URL?,
+        avatarRequest: ImageRequest? = nil,
+        repost: NativeFeedRowRepostContent?,
+        embed: PreparedEmbed?,
+        parentPost: PreparedParentPost?
+      ) {
       self.postID = postID
       self.postBox = postBox
       self.postURIString = postURIString
@@ -162,34 +162,34 @@ final class NativeFeedRowCoordinator {
       self.parentPost = parentPost
     }
 
-    convenience init(
-      postID: String,
-      post: AppBskyFeedDefs.PostView,
-      postURIString: String,
-      authorDIDString: String,
-      contentAccessibilityIdentifier: String,
-      avatarAccessibilityLabel: String,
-      createdAt: Date,
-      displayName: String,
-      handle: String,
-      nameAttributedText: NSAttributedString,
-      handleAttributedText: NSAttributedString,
-      verification: VerificationBadgeKind?,
-      isAutomated: Bool = false,
-      pronouns: String? = nil,
-      pronounSize: CGSize? = nil,
-      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      convenience init(
+        postID: String,
+        post: AppBskyFeedDefs.PostView,
+        postURIString: String,
+        authorDIDString: String,
+        contentAccessibilityIdentifier: String,
+        avatarAccessibilityLabel: String,
+        createdAt: Date,
+        displayName: String,
+        handle: String,
+        nameAttributedText: NSAttributedString,
+        handleAttributedText: NSAttributedString,
+        verification: VerificationBadgeKind?,
+        isAutomated: Bool = false,
+        pronouns: String? = nil,
+        pronounSize: CGSize? = nil,
+        replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
         languageLine: NativeFeedRowLanguageLineContent? = nil,
-      text: NSAttributedString,
-      signature: FeedPostContentSignature,
-      counts: FeedActionBarCounts,
-      canCopyLink: Bool,
-      avatarURL: URL?,
-      avatarRequest: ImageRequest? = nil,
-      repost: NativeFeedRowRepostContent?,
-      embed: PreparedEmbed?,
-      parentPost: PreparedParentPost?
-    ) {
+        text: NSAttributedString,
+        signature: FeedPostContentSignature,
+        counts: FeedActionBarCounts,
+        canCopyLink: Bool,
+        avatarURL: URL?,
+        avatarRequest: ImageRequest? = nil,
+        repost: NativeFeedRowRepostContent?,
+        embed: PreparedEmbed?,
+        parentPost: PreparedParentPost?
+      ) {
       self.init(
         postID: postID, postBox: NativeFeedRowPostBox(post), postURIString: postURIString,
         authorDIDString: authorDIDString, contentAccessibilityIdentifier: contentAccessibilityIdentifier,
@@ -227,30 +227,30 @@ final class NativeFeedRowCoordinator {
       let avatarRequest: ImageRequest?
       let embed: PreparedEmbed?
 
-      init(
-        postBox: NativeFeedRowPostBox,
-        postURIString: String,
-        authorDIDString: String,
-        contentAccessibilityIdentifier: String,
-        avatarAccessibilityLabel: String,
-        createdAt: Date,
-        displayName: String,
-        handle: String,
-        nameAttributedText: NSAttributedString,
-        handleAttributedText: NSAttributedString,
-        verification: VerificationBadgeKind?,
-        isAutomated: Bool = false,
-        pronouns: String? = nil,
-        pronounSize: CGSize? = nil,
-        replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+        init(
+          postBox: NativeFeedRowPostBox,
+          postURIString: String,
+          authorDIDString: String,
+          contentAccessibilityIdentifier: String,
+          avatarAccessibilityLabel: String,
+          createdAt: Date,
+          displayName: String,
+          handle: String,
+          nameAttributedText: NSAttributedString,
+          handleAttributedText: NSAttributedString,
+          verification: VerificationBadgeKind?,
+          isAutomated: Bool = false,
+          pronouns: String? = nil,
+          pronounSize: CGSize? = nil,
+          replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
           languageLine: NativeFeedRowLanguageLineContent? = nil,
-        text: NSAttributedString,
-        counts: FeedActionBarCounts,
-        canCopyLink: Bool,
-        avatarURL: URL?,
-        avatarRequest: ImageRequest? = nil,
-        embed: PreparedEmbed?
-      ) {
+          text: NSAttributedString,
+          counts: FeedActionBarCounts,
+          canCopyLink: Bool,
+          avatarURL: URL?,
+          avatarRequest: ImageRequest? = nil,
+          embed: PreparedEmbed?
+        ) {
         self.postBox = postBox
         self.postURIString = postURIString
         self.authorDIDString = authorDIDString
@@ -275,30 +275,30 @@ final class NativeFeedRowCoordinator {
         self.embed = embed
       }
 
-      convenience init(
-        post: AppBskyFeedDefs.PostView,
-        postURIString: String,
-        authorDIDString: String,
-        contentAccessibilityIdentifier: String,
-        avatarAccessibilityLabel: String,
-        createdAt: Date,
-        displayName: String,
-        handle: String,
-        nameAttributedText: NSAttributedString,
-        handleAttributedText: NSAttributedString,
-        verification: VerificationBadgeKind?,
-        isAutomated: Bool = false,
-        pronouns: String? = nil,
-        pronounSize: CGSize? = nil,
-        replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+        convenience init(
+          post: AppBskyFeedDefs.PostView,
+          postURIString: String,
+          authorDIDString: String,
+          contentAccessibilityIdentifier: String,
+          avatarAccessibilityLabel: String,
+          createdAt: Date,
+          displayName: String,
+          handle: String,
+          nameAttributedText: NSAttributedString,
+          handleAttributedText: NSAttributedString,
+          verification: VerificationBadgeKind?,
+          isAutomated: Bool = false,
+          pronouns: String? = nil,
+          pronounSize: CGSize? = nil,
+          replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
           languageLine: NativeFeedRowLanguageLineContent? = nil,
-        text: NSAttributedString,
-        counts: FeedActionBarCounts,
-        canCopyLink: Bool,
-        avatarURL: URL?,
-        avatarRequest: ImageRequest? = nil,
-        embed: PreparedEmbed?
-      ) {
+          text: NSAttributedString,
+          counts: FeedActionBarCounts,
+          canCopyLink: Bool,
+          avatarURL: URL?,
+          avatarRequest: ImageRequest? = nil,
+          embed: PreparedEmbed?
+        ) {
         self.init(
           postBox: NativeFeedRowPostBox(post), postURIString: postURIString,
           authorDIDString: authorDIDString, contentAccessibilityIdentifier: contentAccessibilityIdentifier,

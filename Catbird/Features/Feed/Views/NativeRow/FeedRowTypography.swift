@@ -298,38 +298,38 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   private let widthCache = SingleLineWidthCache()
 
   @MainActor
-  init(
-    body: UIFont,
-    name: UIFont,
-    metadata: UIFont,
-    subheadline: UIFont? = nil,
-    caption: UIFont? = nil,
+    init(
+      body: UIFont,
+      name: UIFont,
+      metadata: UIFont,
+      subheadline: UIFont? = nil,
+      caption: UIFont? = nil,
       languageLabel: UIFont? = nil,
       translateLabel: UIFont? = nil,
-    altBadgeRegular: UIFont? = nil,
-    altBadgeLarge: UIFont? = nil,
-    bodyLineSpacing: CGFloat,
-    subheadlineLineSpacing: CGFloat? = nil,
-    captionLineSpacing: CGFloat? = nil,
+      altBadgeRegular: UIFont? = nil,
+      altBadgeLarge: UIFont? = nil,
+      bodyLineSpacing: CGFloat,
+      subheadlineLineSpacing: CGFloat? = nil,
+      captionLineSpacing: CGFloat? = nil,
       languageLabelLineSpacing: CGFloat? = nil,
       translateLabelLineSpacing: CGFloat? = nil,
-    bodyLine: AppLineHeightPlacement?,
-    nameLine: AppLineHeightPlacement?,
-    metadataLine: AppLineHeightPlacement?,
-    subheadlineLine: AppLineHeightPlacement? = nil,
-    captionLine: AppLineHeightPlacement? = nil,
-    lineHeightFactor: CGFloat? = nil,
-    kerning: CGFloat,
-    optionsGlyphSize: CGSize,
-    separatorLineHeight: CGFloat,
-    quoteSeparatorLineHeight: CGFloat? = nil,
-    automationBadgeSide: CGFloat = 13,
-    generationKey: Int,
-    secondaryBodyResolved: SecondaryTextScaleFont.Resolved? = nil,
-    quoteNameResolved: SecondaryTextScaleFont.Resolved? = nil,
-    quoteMetadataResolved: SecondaryTextScaleFont.Resolved? = nil,
-    fontManager: FontManager? = nil
-  ) {
+      bodyLine: AppLineHeightPlacement?,
+      nameLine: AppLineHeightPlacement?,
+      metadataLine: AppLineHeightPlacement?,
+      subheadlineLine: AppLineHeightPlacement? = nil,
+      captionLine: AppLineHeightPlacement? = nil,
+      lineHeightFactor: CGFloat? = nil,
+      kerning: CGFloat,
+      optionsGlyphSize: CGSize,
+      separatorLineHeight: CGFloat,
+      quoteSeparatorLineHeight: CGFloat? = nil,
+      automationBadgeSide: CGFloat = 13,
+      generationKey: Int,
+      secondaryBodyResolved: SecondaryTextScaleFont.Resolved? = nil,
+      quoteNameResolved: SecondaryTextScaleFont.Resolved? = nil,
+      quoteMetadataResolved: SecondaryTextScaleFont.Resolved? = nil,
+      fontManager: FontManager? = nil
+    ) {
     self.body = body
     self.name = name
     self.metadata = metadata

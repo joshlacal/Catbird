@@ -128,18 +128,18 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     let text: NSAttributedString
     let embed: FeedRowEmbedLayoutInput?
 
-    init(
-      displayName: String,
-      handle: String,
-      timeText: String,
-      verificationSymbol: String?,
-      isAutomated: Bool = false,
-      pronounSize: CGSize? = nil,
-      hasReplyIndicator: Bool = false,
+      init(
+        displayName: String,
+        handle: String,
+        timeText: String,
+        verificationSymbol: String?,
+        isAutomated: Bool = false,
+        pronounSize: CGSize? = nil,
+        hasReplyIndicator: Bool = false,
         languageLine: LanguageLineInput? = nil,
-      text: NSAttributedString,
-      embed: FeedRowEmbedLayoutInput?
-    ) {
+        text: NSAttributedString,
+        embed: FeedRowEmbedLayoutInput?
+      ) {
       self.displayName = displayName
       self.handle = handle
       self.timeText = timeText
