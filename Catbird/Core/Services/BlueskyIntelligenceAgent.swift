@@ -2636,7 +2636,7 @@ struct PCCFallbackCarryover: Sendable {
     let evidence: [CopilotEvidence]
     let sources: [CopilotSource]
     let entities: [CopilotEntity]
-    var wasTaintedByPrivateData: Bool = false
+    let wasTaintedByPrivateData: Bool
 }
 
 @available(iOS 26.0, macOS 26.0, *)

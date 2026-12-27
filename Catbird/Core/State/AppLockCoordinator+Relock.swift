@@ -215,7 +215,7 @@ extension AppLockCoordinator {
     return await unlock(reason: reason)
   }
 
-  // periphery:ignore - only macOS calls this, and the scan builds for iOS.
+  // periphery:ignore - only macOS calls this; dormant under the 5-minute fallback (#931).
   func promptPendingUnlockOnActivationIfNeeded() {
     guard pendingAutoPromptOnActivation, isEnabled, isLocked, !isDisplayAsleep else { return }
     pendingAutoPromptOnActivation = false
@@ -224,7 +224,7 @@ extension AppLockCoordinator {
     }
   }
 
-  // periphery:ignore - only macOS calls this, and the scan builds for iOS.
+  // periphery:ignore - only macOS calls this; dormant under the 5-minute fallback (#931).
   /// Locks immediately when the display sleeps while App Lock is enabled, deferring
   /// authentication until the display wakes and the app is active.
   func handleScreenDidSleep() {
@@ -236,7 +236,7 @@ extension AppLockCoordinator {
     isLocked = true
   }
 
-  // periphery:ignore - only macOS calls this, and the scan builds for iOS.
+  // periphery:ignore - only macOS calls this; dormant under the 5-minute fallback (#931).
   /// Clears display-sleep state and triggers any deferred unlock prompt if the app is active.
   func handleScreenDidWake() {
     isDisplayAsleep = false
@@ -245,7 +245,7 @@ extension AppLockCoordinator {
     }
   }
 
-  // periphery:ignore - only macOS calls this, and the scan builds for iOS.
+  // periphery:ignore - only macOS calls this; dormant under the 5-minute fallback (#931).
   func scheduleInactivityRelockTimerIfNeeded() {
     guard allowsShorterRelock, isEnabled, !isLocked, inactivityRelockTask == nil else { return }
     let elapsed = inactiveSince.map { now().timeIntervalSince($0) } ?? 0
