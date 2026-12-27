@@ -75,7 +75,7 @@ final class AppLockCoordinator {
   @ObservationIgnored private var deactivatedByAuthPrompt = false
   @ObservationIgnored private var promptReturnTask: Task<Void, Never>?
   /// How long macOS may take to reactivate the app after a prompt closes.
-  static let promptReturnGrace: TimeInterval = 2
+  nonisolated static let promptReturnGrace: TimeInterval = 2
   @ObservationIgnored var inactiveSince: Date?
   @ObservationIgnored var pendingAutoPromptOnActivation = false
   @ObservationIgnored var isDisplayAsleep = false

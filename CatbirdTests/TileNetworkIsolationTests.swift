@@ -189,6 +189,7 @@
     }
 
     /// A real `TileWebView`, hosted and loaded from in-memory blobs.
+    @MainActor
     private struct TileUnderTest {
       let webView: WKWebView
       let host: UIViewController
