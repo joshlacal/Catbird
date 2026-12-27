@@ -281,6 +281,7 @@ extension BluemojiPicker {
     ) { item, duplicate in
       searchFocused = false
       duplicateAlias = duplicate
+      if selection == item && failedImage { retryPreview() }
       selection = item
       failedImage = false
     }
@@ -292,13 +293,24 @@ extension BluemojiPicker {
 // MARK: - Selection and delivery
 
 extension BluemojiPicker {
+  private func retryPreview() {
+    artwork = nil
+    failedImage = false
+    previewAttempt += 1
+  }
+
+  private func receivePreview(_ frame: BluemojiArtwork.Frame?, for item: BluemojiItem, attempt: Int) {
+    guard selection == item, previewAttempt == attempt else { return }
+    artwork = frame.map { (item, $0) }
+    failedImage = frame == nil
+  }
+
   private func preview(_ item: BluemojiItem, forImage: Bool = false, showArtwork: Bool = true) -> some View {
     HStack(spacing: Space.md) {
       if showArtwork {
-        BluemojiThumbnail(item: item, large: forImage) { frame in
-          guard case .image = destination, selection == item else { return }
-          artwork = frame.map { (item, $0) }
-          failedImage = frame == nil
+        BluemojiThumbnail(item: item, large: forImage) { [previewAttempt] frame in
+          guard forImage || item.stickerURL == item.imageURL else { return }
+          receivePreview(frame, for: item, attempt: previewAttempt)
         }
         .id(previewAttempt)
         .frame(width: AvatarSize.xl, height: AvatarSize.xl)
@@ -331,21 +343,20 @@ extension BluemojiPicker {
       CatbirdHairline()
       switch destination {
       case .post(let canAttach, let select):
-        let allowsSticker = canAttach()
-        let options = BluemojiPostOptions(item: item, allowsSticker: allowsSticker) { sticker in
+        let state = BluemojiStickerPreview(
+          ready: artwork?.item == item, failed: failedImage, retry: retryPreview,
+          receive: { [previewAttempt] in receivePreview($0, for: item, attempt: previewAttempt) })
+        let options = BluemojiPostOptions(item: item, allowsSticker: canAttach(), preview: state) { sticker in
+          guard selection == item, !sticker || artwork?.item == item else { return }
           if select(item, sticker) { dismiss() } else { staleDraft = true }
         }
         preview(item, showArtwork: !options.comparesArtwork)
-        options
+        options.id(previewAttempt)
       case .image(let title, let onImage):
         preview(item, forImage: true)
         BluemojiImageAction(
           title: title, frame: artwork?.item == item ? artwork?.frame : nil, failed: failedImage, fetching: fetching,
-          retry: {
-            artwork = nil
-            failedImage = false
-            previewAttempt += 1
-          },
+          retry: retryPreview,
           attach: { attach(item, frame: $0, onImage: onImage) })
       }
     }

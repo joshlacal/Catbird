@@ -38,9 +38,19 @@
 
     private static func asset(_ name: String) -> String { CID.fromDAGCBOR(Data(name.utf8)).string }
 
+    // Only the full-size variant fails. The tiny smile should still work.
+    @MainActor private static var failFirstSticker =
+      ProcessInfo.processInfo.arguments.contains("--bluemoji-fail-first-sticker")
+
     @MainActor
     private static func artwork(_ url: URL) throws -> Data {
-      if url.lastPathComponent == asset("smile-sticker") { return drawing("🥳") }
+      if url.lastPathComponent == asset("smile-sticker") {
+        if failFirstSticker {
+          failFirstSticker = false
+          throw URLError(.cannotDecodeContentData)
+        }
+        return drawing("🥳")
+      }
       guard let row = examples.first(where: { asset($0.0) == url.lastPathComponent })
       else { throw URLError(.badServerResponse) }
       if row.0 == "bubble" { return try animatedBubbles() }

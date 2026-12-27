@@ -198,6 +198,41 @@ final class BluemojiUITests: XCTestCase {
 }
 
 extension BluemojiUITests {
+  func testStickerFailureKeepsInlineAvailableUntilStickerPreviewSucceeds() {
+    let app = open("composer", failFirstSticker: true)
+    tap(app, "composer-attachments-menu")
+    tap(app, "composer-keyboard-menu-bluemoji")
+    tap(app, "bluemoji-item-:smile:")
+    let retry = app.buttons["bluemoji-retry-sticker"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["bluemoji-insert"].isEnabled)
+    let sticker = app.buttons["bluemoji-add-sticker"]
+    XCTAssertFalse(sticker.exists)
+    capture(app, "Bluemoji__retry")
+    retry.tap()
+    XCTAssertTrue(sticker.waitForExistence(timeout: 10))
+    XCTAssertTrue(sticker.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    XCTAssertFalse(retry.exists)
+    sticker.tap()
+    XCTAssertTrue(app.buttons["bluemoji-remove-sticker"].waitForExistence(timeout: 10))
+  }
+
+  func testTappingSameChatTileRetriesItsFailedPreview() {
+    let app = open("chatComposer", failFirstSticker: true)
+    tap(app, "Add attachment")
+    tap(app, "chat.composer.keyboardMenu-bluemoji")
+    tap(app, "bluemoji-item-:smile:")
+    let retry = app.buttons["bluemoji-retry-image"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["bluemoji-add-image"].exists)
+    capture(app, "Bluemoji__retryChat")
+    tap(app, "bluemoji-item-:smile:")
+    XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+    tap(app, "bluemoji-add-image")
+    XCTAssertTrue(app.buttons["Remove attachment"].waitForExistence(timeout: 10))
+    XCTAssertEqual(app.textViews["chat.composer.textInput"].value as? String, "Look what I found")
+  }
+
   func testDifferentInlineAndStickerPreviews() {
     let app = open("composer")
     tap(app, "composer-attachments-menu")
@@ -205,6 +240,7 @@ extension BluemojiUITests {
     tap(app, "bluemoji-item-:smile:")
     let sticker = app.buttons["bluemoji-add-sticker"]
     XCTAssertTrue(sticker.waitForExistence(timeout: 10))
+    XCTAssertTrue(sticker.wait(for: \.isEnabled, toEqual: true, timeout: 10))
     let emoji = app.buttons["bluemoji-insert"]
     XCTAssertTrue(emoji.isHittable && sticker.isHittable)
     XCTAssertFalse(emoji.frame.intersects(sticker.frame))
@@ -281,10 +317,11 @@ extension BluemojiUITests {
 }
 
 extension BluemojiUITests {
-  fileprivate func open(_ surface: String, largeText: Bool = false) -> XCUIApplication {
+  fileprivate func open(_ surface: String, largeText: Bool = false, failFirstSticker: Bool = false) -> XCUIApplication {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["--social-actions-ui-fixture", "-AppleLanguages", "(en)"]
+    if failFirstSticker { app.launchArguments.append("--bluemoji-fail-first-sticker") }
     if surface == "composer" { app.launchArguments.append("--social-fixture-circles") }
     if largeText {
       app.launchArguments += [
@@ -306,6 +343,7 @@ extension BluemojiUITests {
   fileprivate func tap(_ app: XCUIApplication, _ identifier: String) {
     let button = app.buttons[identifier].firstMatch
     XCTAssertTrue(button.waitForExistence(timeout: 20), "Missing \(identifier)")
+    XCTAssertTrue(button.wait(for: \.isEnabled, toEqual: true, timeout: 10), "Disabled \(identifier)")
     button.tap()
   }
 }

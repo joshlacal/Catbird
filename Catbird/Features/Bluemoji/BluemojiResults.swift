@@ -246,10 +246,18 @@ struct BluemojiThumbnail: View {
   }
 }
 
+struct BluemojiStickerPreview {
+  let ready: Bool
+  let failed: Bool
+  let retry: () -> Void
+  let receive: (BluemojiArtwork.Frame?) -> Void
+}
+
 /// The full-size sticker may depict something entirely different from the inline emoji.
 struct BluemojiPostOptions: View {
   let item: BluemojiItem
   let allowsSticker: Bool
+  let preview: BluemojiStickerPreview
   let select: (Bool) -> Void
   @Environment(\.catbirdTheme) private var theme
 
@@ -284,15 +292,23 @@ struct BluemojiPostOptions: View {
     if allowsSticker && item.stickerURL != nil {
       VStack(spacing: Space.xs) {
         if comparesArtwork { example(sticker: true) }
-        Button("Add Sticker") { select(true) }
-          .buttonStyle(.catbird(.tonal))
-          .accessibilityIdentifier("bluemoji-add-sticker")
+        if preview.failed {
+          Button("Retry Sticker", action: preview.retry)
+            .buttonStyle(.catbird(.tonal))
+            .accessibilityHint("The sticker preview couldn’t load.")
+            .accessibilityIdentifier("bluemoji-retry-sticker")
+        } else {
+          Button("Add Sticker") { select(true) }
+            .buttonStyle(.catbird(.tonal))
+            .disabled(!preview.ready)
+            .accessibilityIdentifier("bluemoji-add-sticker")
+        }
       }
     }
   }
 
   private func example(sticker: Bool) -> some View {
-    BluemojiThumbnail(item: item, large: sticker)
+    BluemojiThumbnail(item: item, large: sticker, onPreview: sticker ? preview.receive : nil)
       .frame(width: AvatarSize.xl, height: AvatarSize.xl)
   }
 }
@@ -312,6 +328,7 @@ struct BluemojiImageAction: View {
         CatbirdNotice(tone: .warning, message: "Couldn’t load this image. Try again or choose another.")
         Button("Try Again", action: retry)
           .buttonStyle(.catbird(.primary))
+          .accessibilityIdentifier("bluemoji-retry-image")
       } else if let frame {
         if frame.animated {
           Text("Only the first frame will be added.")

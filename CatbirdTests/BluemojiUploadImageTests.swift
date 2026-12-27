@@ -31,7 +31,9 @@ struct BluemojiUploadImageTests {
       let wave = try #require(items.first { $0.name == ":wave:" })
       let sprout = try #require(items.first { $0.name == ":sprout:" })
       func compare(_ item: BluemojiItem, canAttach: Bool = true) -> Bool {
-        BluemojiPostOptions(item: item, allowsSticker: canAttach, select: { _ in }).comparesArtwork
+        let preview = BluemojiStickerPreview(ready: false, failed: false, retry: {}, receive: { _ in })
+        return BluemojiPostOptions(item: item, allowsSticker: canAttach, preview: preview, select: { _ in })
+          .comparesArtwork
       }
       #expect(compare(smile))
       #expect(!compare(smile, canAttach: false))
