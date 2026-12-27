@@ -37,117 +37,120 @@ struct ChatToolbarMenu: View {
   }
 }
 
-/// Toolbar menu for individual conversations
-struct ConversationToolbarMenu: View {
-  @Environment(AppState.self) private var appState
-  @Environment(SceneNavigationContext.self) private var sceneContext
-  let conversation: ChatBskyConvoDefs.ConvoView?
-  @State private var showingSettings = false
-  @State private var showingUpgradeToEncrypted = false
-  @State private var showingStartEncryptedGroup = false
+#if os(macOS)
+  /// Toolbar menu for individual conversations
+  struct ConversationToolbarMenu: View {
+    @Environment(AppState.self) private var appState
+    @Environment(SceneNavigationContext.self) private var sceneContext
+    let conversation: ChatBskyConvoDefs.ConvoView?
+    @State private var showingSettings = false
+    @State private var showingUpgradeToEncrypted = false
+    @State private var showingStartEncryptedGroup = false
 
-  private var directPeerParticipant: MLSParticipantViewModel? {
-    guard let convo = conversation,
-          !convo.isGroupConversation,
-          let member = convo.directDisplayMember(currentUserDID: appState.userDID),
-          !member.isDeletedBlueskyChatAccount else {
-      return nil
+    private var directPeerParticipant: MLSParticipantViewModel? {
+      guard let convo = conversation,
+        !convo.isGroupConversation,
+        let member = convo.directDisplayMember(currentUserDID: appState.userDID),
+        !member.isDeletedBlueskyChatAccount
+      else {
+        return nil
+      }
+      return MLSParticipantViewModel(
+        id: member.did.didString(),
+        handle: member.handle.description,
+        displayName: member.displayName,
+        avatarURL: member.finalAvatarURL()
+      )
     }
-    return MLSParticipantViewModel(
-      id: member.did.didString(),
-      handle: member.handle.description,
-      displayName: member.displayName,
-      avatarURL: member.finalAvatarURL()
-    )
+
+    var body: some View {
+      Menu {
+        if let convo = conversation {
+          Button {
+            Task {
+              await appState.chatManager.markConversationAsRead(convoId: convo.id)
+            }
+          } label: {
+            Label("Mark as Read", systemImage: "envelope.open")
+          }
+          .disabled(convo.unreadCount == 0)
+
+          Button {
+            if convo.muted {
+              Task { await appState.chatManager.unmuteConversation(convoId: convo.id) }
+            } else {
+              Task { await appState.chatManager.muteConversation(convoId: convo.id) }
+            }
+          } label: {
+            if convo.muted {
+              Label("Unmute", systemImage: "bell")
+            } else {
+              Label("Mute", systemImage: "bell.slash")
+            }
+          }
+
+          Divider()
+
+          if convo.isGroupConversation {
+            Button {
+              showingUpgradeToEncrypted = true
+            } label: {
+              Label("Upgrade to Encrypted Group", systemImage: "lock.shield.fill")
+            }
+          } else if directPeerParticipant != nil {
+            Button {
+              showingUpgradeToEncrypted = true
+            } label: {
+              Label("Upgrade to Encrypted Chat", systemImage: "lock.shield.fill")
+            }
+
+            Button {
+              showingStartEncryptedGroup = true
+            } label: {
+              Label("Start Encrypted Group", systemImage: "person.2.fill")
+            }
+          }
+
+          Divider()
+
+          Button {
+            showingSettings = true
+          } label: {
+            Label("Conversation Info", systemImage: "info.circle")
+          }
+        }
+      } label: {
+        Label("More", systemImage: "ellipsis")
+      }
+      .sheet(isPresented: $showingSettings) {
+        if let convo = conversation {
+          ConversationManagementView(conversation: convo)
+        }
+      }
+      .sheet(isPresented: $showingUpgradeToEncrypted) {
+        if let convo = conversation {
+          UpgradeBlueskyChatSheet(
+            conversation: convo,
+            currentUserDID: appState.userDID
+          )
+          .platformAgeProtected(.groupMessaging)
+          .applyAppStateEnvironment(appState)
+          .environment(sceneContext)
+        }
+      }
+      .sheet(isPresented: $showingStartEncryptedGroup) {
+        if let peer = directPeerParticipant {
+          NewConversationView(
+            initialGroupPrefill: EncryptedGroupPrefill(participants: [peer])
+          )
+          .platformAgeProtected(.groupMessaging)
+          .applyAppStateEnvironment(appState)
+          .environment(sceneContext)
+        }
+      }
+    }
   }
-
-  var body: some View {
-    Menu {
-      if let convo = conversation {
-        Button {
-          Task {
-            await appState.chatManager.markConversationAsRead(convoId: convo.id)
-          }
-        } label: {
-          Label("Mark as Read", systemImage: "envelope.open")
-        }
-        .disabled(convo.unreadCount == 0)
-
-        Button {
-          if convo.muted {
-            Task { await appState.chatManager.unmuteConversation(convoId: convo.id) }
-          } else {
-            Task { await appState.chatManager.muteConversation(convoId: convo.id) }
-          }
-        } label: {
-          if convo.muted {
-            Label("Unmute", systemImage: "bell")
-          } else {
-            Label("Mute", systemImage: "bell.slash")
-          }
-        }
-
-        Divider()
-
-        if convo.isGroupConversation {
-          Button {
-            showingUpgradeToEncrypted = true
-          } label: {
-            Label("Upgrade to Encrypted Group", systemImage: "lock.shield.fill")
-          }
-        } else if directPeerParticipant != nil {
-          Button {
-            showingUpgradeToEncrypted = true
-          } label: {
-            Label("Upgrade to Encrypted Chat", systemImage: "lock.shield.fill")
-          }
-
-          Button {
-            showingStartEncryptedGroup = true
-          } label: {
-            Label("Start Encrypted Group", systemImage: "person.2.fill")
-          }
-        }
-
-        Divider()
-
-        Button {
-          showingSettings = true
-        } label: {
-          Label("Conversation Info", systemImage: "info.circle")
-        }
-      }
-    } label: {
-      Label("More", systemImage: "ellipsis")
-    }
-    .sheet(isPresented: $showingSettings) {
-      if let convo = conversation {
-        ConversationManagementView(conversation: convo)
-      }
-    }
-    .sheet(isPresented: $showingUpgradeToEncrypted) {
-      if let convo = conversation {
-        UpgradeBlueskyChatSheet(
-          conversation: convo,
-          currentUserDID: appState.userDID
-        )
-        .platformAgeProtected(.groupMessaging)
-        .applyAppStateEnvironment(appState)
-        .environment(sceneContext)
-      }
-    }
-    .sheet(isPresented: $showingStartEncryptedGroup) {
-      if let peer = directPeerParticipant {
-        NewConversationView(
-          initialGroupPrefill: EncryptedGroupPrefill(participants: [peer])
-        )
-        .platformAgeProtected(.groupMessaging)
-        .applyAppStateEnvironment(appState)
-        .environment(sceneContext)
-      }
-    }
-  }
-}
+#endif
 
 /// Context menu plus its confirmation alerts/sheet for conversation rows.
 ///

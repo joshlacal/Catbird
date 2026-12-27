@@ -44,16 +44,10 @@ extension PartridgeAlertsAndQRLoginTests {
     #expect(MLSPeerRepinFormatting.holdElapsedFraction(remainingMs: 0) == 1.0)
     #expect(MLSPeerRepinFormatting.unlockTimestampDescription(eligibleAtMs: eligibleAtMs, now: now) != nil)
 
-    let payload = MLSPeerRepinFormatting.qrFingerprintPayload(
-      peerDID: "did:plc:alice",
-      offeredSeq: 3,
-      offeredHeadHex: String(repeating: "AB", count: 32)
-    )
-    #expect(payload.contains("catbird-mls-key://v1"))
-    #expect(payload.contains("did=did:plc:alice"))
-    #expect(payload.contains("seq=3"))
-    #expect(payload.contains("head=\(String(repeating: "ab", count: 32))"))
-    #expect(MLSPeerRepinFormatting.generateQRCode(from: payload) != nil)
+    // The review presents every digit, including leading zeroes, in the order supplied by the SDK.
+    #expect(MLSPeerRepinFormatting.safetyNumberBlocks(from: proposal.safetyNumber).joined(separator: " ") == current)
+    #expect(MLSPeerRepinFormatting.safetyNumberBlocks(from: proposal.oldSafetyNumber ?? "")[1] == "04921")
+    #expect(MLSPeerRepinFormatting.safetyNumberBlocks(from: "01234-56789-01234-56789-01234-56789").count == 6)
   }
 
   @Test("Peer review requires a pending change and never marks other peers as reviewed")
@@ -90,6 +84,9 @@ extension PartridgeAlertsAndQRLoginTests {
     #expect(head("did:plc:bob", at: unlocked) == nil)
     #expect(head(proposal.did, previous: true, at: unlocked) == nil)
     #expect(head(proposal.did, at: unlocked) == Data(repeating: 0xab, count: 32))
+    var empty = proposal
+    empty.safetyNumber = "  "
+    #expect(MLSPeerRepinFormatting.confirmableHead(for: empty, peerDID: empty.did, showingPrevious: false) == nil)
   }
 
   @Test("MLSDiagnosticCategory filters events and MLSDiagnosticInspector pairs newest-first failures with recoveries")

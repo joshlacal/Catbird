@@ -192,66 +192,6 @@ extension MLSPeerRepinSheet {
     return parts.joined(separator: ", ")
   }
 
-  // MARK: - QR Fingerprint Card
-
-  func qrFingerprintCard(_ proposal: PeerRepinProposalInfo) -> some View {
-    VStack(spacing: Space.md) {
-      fingerprintImage
-
-      Text(
-        "This code shows the safety key for \(target.displayName) at Epoch \(proposal.offeredSeq). Compare it with them before confirming.",
-        comment: "Instruction below the safety key QR fingerprint"
-      )
-      .appFont(AppTextRole.footnote)
-      .foregroundStyle(catbirdTheme.text(.secondary))
-      .multilineTextAlignment(.center)
-      .fixedSize(horizontal: false, vertical: true)
-
-      if !proposal.offeredHeadHex.isEmpty {
-        Text(verbatim: String(proposal.offeredHeadHex.prefix(16)).uppercased())
-          .appFont(AppTextRole.caption2.monospaced())
-          .foregroundStyle(catbirdTheme.text(.tertiary))
-          .textSelection(.enabled)
-      }
-    }
-    .frame(maxWidth: .infinity)
-    .padding(Space.xl)
-    .catbirdCard(.embed, radius: .lg)
-  }
-
-  private var fingerprintImage: some View {
-    let lightBackdrop = CatbirdThemeColors.resolve(colorScheme: .light).surface(.canvas)
-
-    return Group {
-      if let qrImage = cachedQRImage {
-        Image(decorative: qrImage, scale: 1.0)
-          .interpolation(.none)
-          .resizable()
-          .scaledToFit()
-          .frame(width: 200, height: 200)
-          .accessibilityLabel(
-            Text(
-              "Safety key QR fingerprint for \(target.displayName)",
-              comment: "VoiceOver label for safety key QR fingerprint"
-            )
-          )
-      } else {
-        Image(systemName: "qrcode")
-          .catbirdSymbol(.hero)
-          .foregroundStyle(catbirdTheme.text(.tertiary))
-          .frame(width: 200, height: 200)
-      }
-    }
-    .padding(Space.lg)
-    .background(lightBackdrop)
-    .catbirdClip(.md)
-    .overlay {
-      Radius.md.shape
-        .strokeBorder(catbirdTheme.border(.subtle), lineWidth: 1)
-    }
-    .accessibilityIdentifier("mls-peer-repin-qr-code")
-  }
-
   func holdCountdownCard(
     _ proposal: PeerRepinProposalInfo,
     remainingMs: Int64,
