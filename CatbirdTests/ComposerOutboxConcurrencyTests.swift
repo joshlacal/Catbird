@@ -1,5 +1,6 @@
 #if os(iOS)
   import Foundation
+  import Petrel
   import SwiftData
   import Testing
 
@@ -133,6 +134,96 @@
         #expect(restored.referencedFileURLStrings.contains(photo.absoluteString))
       }
       #expect(DraftPhotoSandbox.exists(photo))
+    }
+
+    @Test("A failed archive keeps the original paused unless the account was purged", arguments: [false, true])
+    func replacedEditCannotLoseOrResendOriginal(purge: Bool) async throws {
+      let sandbox = try DraftPhotoSandbox()
+      defer { sandbox.remove() }
+      let account = "did:plc:alice"
+      let item = ComposerOutboxItem(accountDID: account, draft: sampleDraft(), recordKeys: ["original"])
+      try JSONEncoder().encode([item]).write(to: sandbox.outboxQueue)
+      let gate = WriteGate()
+      let outbox = ComposerOutbox(queueURL: sandbox.outboxQueue, saveItems: gate.save, feedbackHandler: {})
+      await outbox.ensureLoaded()
+      // The departed account no longer has a manager allowed to write its draft library.
+      let manager = ComposerDraftManager()
+      let sceneID = UUID()
+      func openScene() -> SceneComposerEditingSession {
+        SceneComposerEditingSession(
+          manager: manager, accountDID: account, sceneID: sceneID, defaults: sandbox.recoveryDefaults
+        )
+      }
+      let session = openScene()
+      let edit = Task { @MainActor in try await outbox.moveToEditor(item, session: session) }
+      await gate.waitForFirstWrite()
+      session.invalidate()
+      let newer = sampleDraft(text: "Newer draft")
+      let newClaim = try? openScene().beginNew(draft: newer)
+      #expect(newClaim != nil)
+      if purge { outbox.removeAll(accountDID: account) }
+      gate.finishFirstWrite(succeeded: true)
+      do {
+        let claim = try await edit.value
+        #expect(purge && claim == nil)
+      } catch ComposerEditingError.wrongAccount {
+        #expect(!purge)
+      }
+      var paused = item
+      paused.status = .paused
+      let expected = purge ? [] : [paused]
+      #expect(openScene().snapshot()?.draft == newer)
+      #expect(outbox.items == expected)
+      #expect(gate.saved == expected)
+      await outbox.processAll(
+        accountDID: account, forceRetry: true,
+        publish: { _ in Issue.record("Restored post sent on reconnect") }, cleanupMedia: { _ in }
+      )
+      #expect(outbox.items == expected)
+    }
+
+    @Test("A restored edit skips an already selected batch until the user retries it")
+    func restoredEditSkipsInFlightBatch() async throws {
+      let sandbox = try DraftPhotoSandbox()
+      defer { sandbox.remove() }
+      let account = "did:plc:alice"
+      let first = ComposerOutboxItem(accountDID: account, draft: sampleDraft(), recordKeys: ["first"])
+      let second = ComposerOutboxItem(accountDID: account, draft: sampleDraft(), recordKeys: ["second"])
+      try JSONEncoder().encode([first, second]).write(to: sandbox.outboxQueue)
+      let gate = WriteGate()
+      var published: [UUID] = []
+      let outbox = ComposerOutbox(
+        queueURL: sandbox.outboxQueue, saveItems: gate.save,
+        publishHandler: { item, _ in published.append(item.id) }, feedbackHandler: {}
+      )
+      let session = SceneComposerEditingSession(
+        manager: ComposerDraftManager(), accountDID: account, sceneID: UUID(), defaults: sandbox.recoveryDefaults
+      )
+      await outbox.processAll(
+        accountDID: account,
+        publish: { item in
+          published.append(item.id)
+          guard item.id == first.id else { return }
+          let edit = Task { @MainActor in try await outbox.moveToEditor(second, session: session) }
+          await gate.waitForFirstWrite()
+          session.invalidate()
+          gate.finishFirstWrite(succeeded: true)
+          do {
+            _ = try await edit.value
+            Issue.record("Expected the closed scene's archive to be unavailable")
+          } catch ComposerEditingError.wrongAccount {}
+        },
+        cleanupMedia: { _ in }
+      )
+      #expect(published == [first.id])
+      #expect(outbox.items.first?.status == .paused)
+      let url = try #require(URL(string: "https://outbox-retry-test.invalid"))
+      let client = await ATProtoClient(baseURL: url)
+      let appState = AppState(userDID: account, client: client)
+      await outbox.retryNow(id: second.id, appState: appState)
+      #expect(published == [first.id, second.id])
+      #expect(await outbox.flushPersistence())
+      #expect(gate.saved.isEmpty)
     }
 
     @Test("Retrying after an account switch uses the new account's sender and leaves paused posts alone")

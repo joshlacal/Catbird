@@ -24,15 +24,6 @@ extension ComposerOutbox {
     return claim
   }
 
-  func moveToEditor(_ item: ComposerOutboxItem, session: SceneComposerEditingSession) async throws
-    -> ComposerDraftClaim?
-  {
-    guard let item = actionableItem(id: item.id, for: session.accountDID) else { return nil }
-    return try await session.beginOutboxEdit(draft: item.draft) {
-      await self.takeForEditing(id: item.id) != nil
-    }
-  }
-
   private func showRemovalFailure(for account: String, appState: AppState) {
     guard !appState.isAccountSwitchSuspended, appState.userDID == account else { return }
     appState.toastManager.show(
