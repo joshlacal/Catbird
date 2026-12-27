@@ -23,7 +23,7 @@ extension MLSPeerRepinSheet {
 
         LazyVGrid(columns: Self.gridColumns, spacing: Space.sm) {
           ForEach(Array(currentBlocks.enumerated()), id: \.offset) { index, currentBlock in
-            let isVerified = !showPreviousNumber && verifiedBlockIndices.contains(index)
+            let isCompared = !showPreviousNumber && comparedBlockIndices.contains(index)
             let isChanged = changedIndices.contains(index)
             let displayedText =
               (showPreviousNumber && index < previousBlocks.count)
@@ -33,7 +33,7 @@ extension MLSPeerRepinSheet {
             safetyNumberTile(
               text: displayedText,
               index: index,
-              isVerified: isVerified,
+              isCompared: isCompared,
               isChanged: isChanged,
               showingPrevious: showPreviousNumber && hasPrevious
             )
@@ -83,18 +83,18 @@ extension MLSPeerRepinSheet {
       Spacer(minLength: Space.xs)
 
       if !showPreviousNumber && blockCount > 0 {
-        Text("\(verifiedBlockIndices.count)/\(blockCount)")
+        Text("\(comparedBlockIndices.count)/\(blockCount)")
           .appFont(AppTextRole.caption.monospaced().weight(.semibold))
           .monospacedDigit()
           .foregroundStyle(
-            verifiedBlockIndices.count == blockCount
+            comparedBlockIndices.count == blockCount
               ? catbirdTheme.semantic(.success)
               : catbirdTheme.text(.tertiary)
           )
           .accessibilityLabel(
             Text(
-              "\(verifiedBlockIndices.count) of \(blockCount) blocks verified",
-              comment: "VoiceOver count of verified safety number blocks"
+              "\(comparedBlockIndices.count) of \(blockCount) blocks compared",
+              comment: "VoiceOver count of compared safety number blocks"
             )
           )
       }
@@ -118,19 +118,19 @@ extension MLSPeerRepinSheet {
   private func safetyNumberTile(
     text: String,
     index: Int,
-    isVerified: Bool,
+    isCompared: Bool,
     isChanged: Bool,
     showingPrevious: Bool
   ) -> some View {
-    let tileStyle: CatbirdCardStyle = isVerified ? .notice(.success) : (isChanged ? .notice(.warning) : .embed)
-    let textColor = isChanged && !isVerified ? catbirdTheme.semantic(.warning) : catbirdTheme.text(.primary)
+    let tileStyle: CatbirdCardStyle = isCompared ? .notice(.success) : (isChanged ? .notice(.warning) : .embed)
+    let textColor = isChanged && !isCompared ? catbirdTheme.semantic(.warning) : catbirdTheme.text(.primary)
 
     return Button {
       Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
-        if verifiedBlockIndices.contains(index) {
-          verifiedBlockIndices.remove(index)
+        if comparedBlockIndices.contains(index) {
+          comparedBlockIndices.remove(index)
         } else {
-          verifiedBlockIndices.insert(index)
+          comparedBlockIndices.insert(index)
         }
       }
     } label: {
@@ -144,7 +144,7 @@ extension MLSPeerRepinSheet {
           .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget)
           .padding(.horizontal, Space.xs)
 
-        if isVerified {
+        if isCompared {
           Image(systemName: "checkmark.circle")
             .catbirdSymbol(.inline, weight: .semibold)
             .foregroundStyle(catbirdTheme.semantic(.success))
@@ -160,19 +160,19 @@ extension MLSPeerRepinSheet {
       tileAccessibilityLabel(
         text: text,
         index: index,
-        isVerified: isVerified,
+        isCompared: isCompared,
         isChanged: isChanged,
         showingPrevious: showingPrevious
       )
     )
-    .accessibilityAddTraits(isVerified ? .isSelected : [])
+    .accessibilityAddTraits(isCompared ? .isSelected : [])
     .accessibilityIdentifier("mls-peer-repin-block-\(index)")
   }
 
   private func tileAccessibilityLabel(
     text: String,
     index: Int,
-    isVerified: Bool,
+    isCompared: Bool,
     isChanged: Bool,
     showingPrevious: Bool
   ) -> String {
@@ -186,8 +186,8 @@ extension MLSPeerRepinSheet {
     if isChanged {
       parts.append(String(localized: "Changed", comment: "VoiceOver state when safety number block changed"))
     }
-    if isVerified {
-      parts.append(String(localized: "Verified", comment: "VoiceOver state when safety number block is checked"))
+    if isCompared {
+      parts.append(String(localized: "Compared", comment: "VoiceOver state when safety number block is checked"))
     }
     return parts.joined(separator: ", ")
   }
@@ -196,7 +196,7 @@ extension MLSPeerRepinSheet {
 
   func qrFingerprintCard(_ proposal: PeerRepinProposalInfo) -> some View {
     VStack(spacing: Space.md) {
-      fingerprintImage(proposal)
+      fingerprintImage
 
       Text(
         "This code shows the safety key for \(target.displayName) at Epoch \(proposal.offeredSeq). Compare it with them before confirming.",
@@ -219,17 +219,11 @@ extension MLSPeerRepinSheet {
     .catbirdCard(.embed, radius: .lg)
   }
 
-  private func fingerprintImage(_ proposal: PeerRepinProposalInfo) -> some View {
-    let payload = MLSPeerRepinFormatting.qrFingerprintPayload(
-      peerDID: target.peerDID,
-      offeredSeq: proposal.offeredSeq,
-      offeredHeadHex: proposal.offeredHeadHex
-    )
-    let qrImage = MLSPeerRepinFormatting.generateQRCode(from: payload)
+  private var fingerprintImage: some View {
     let lightBackdrop = CatbirdThemeColors.resolve(colorScheme: .light).surface(.canvas)
 
     return Group {
-      if let qrImage {
+      if let qrImage = cachedQRImage {
         Image(decorative: qrImage, scale: 1.0)
           .interpolation(.none)
           .resizable()
@@ -256,5 +250,52 @@ extension MLSPeerRepinSheet {
         .strokeBorder(catbirdTheme.border(.subtle), lineWidth: 1)
     }
     .accessibilityIdentifier("mls-peer-repin-qr-code")
+  }
+
+  func holdCountdownCard(
+    _ proposal: PeerRepinProposalInfo,
+    remainingMs: Int64,
+    now: Date
+  ) -> some View {
+    let remainingText = MLSPeerRepinFormatting.holdRemainingDescription(milliseconds: remainingMs) ?? ""
+    let elapsedFraction = MLSPeerRepinFormatting.holdElapsedFraction(remainingMs: remainingMs)
+    let unlockText = MLSPeerRepinFormatting.unlockTimestampDescription(eligibleAtMs: proposal.eligibleAtMs, now: now)
+
+    return VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+        Text(String(localized: "Waiting Period Active", comment: "Heading for active 72-hour chain-reset hold"))
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.primary))
+        Spacer(minLength: Space.sm)
+        Text(verbatim: remainingText)
+          .appFont(AppTextRole.caption.monospaced())
+          .monospacedDigit()
+          .foregroundStyle(catbirdTheme.semantic(.warning))
+      }
+
+      GeometryReader { proxy in
+        ZStack(alignment: .leading) {
+          Capsule(style: .continuous)
+            .fill(catbirdTheme.surface(.elevated))
+          Capsule(style: .continuous)
+            .fill(catbirdTheme.accentChrome)
+            .frame(width: max(Space.xs, proxy.size.width * elapsedFraction))
+        }
+      }
+      .frame(height: Space.sm)
+      .accessibilityHidden(true)
+
+      Text(
+        verbatim: unlockText
+          ?? String(localized: "Full key-chain resets wait 72 hours before they can be permanently re-pinned.")
+      )
+      .appFont(AppTextRole.footnote)
+      .foregroundStyle(catbirdTheme.text(.secondary))
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(Space.lg)
+    .catbirdCard(.embed, radius: .lg)
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("mls-peer-repin-hold-notice")
   }
 }

@@ -1,15 +1,7 @@
 import CatbirdMLSCore
+import CoreGraphics
+import Foundation
 import SwiftUI
-
-// MARK: - Peer Safety Key Review & Re-Pin Sheet
-
-struct MLSPeerRepinTarget: Identifiable, Equatable, Sendable {
-  let peerDID: String
-  let displayName: String
-  var handle: String?
-
-  var id: String { peerDID }
-}
 
 private enum MLSVerificationMode: String, CaseIterable, Identifiable {
   case compareNumbers
@@ -31,6 +23,7 @@ private enum MLSVerificationMode: String, CaseIterable, Identifiable {
 struct MLSPeerRepinSheet: View {
   let target: MLSPeerRepinTarget
   let coordinator: MLSClientCoordinator?
+  let isReviewCurrent: @MainActor () -> Bool
   let onConfirmed: (String) -> Void
 
   @Environment(\.catbirdTheme) var catbirdTheme
@@ -38,11 +31,13 @@ struct MLSPeerRepinSheet: View {
   @Environment(\.dismiss) private var dismiss
 
   @State private var proposal: PeerRepinProposalInfo?
+  @State var cachedQRImage: CGImage?
+  @State private var reviewingCoordinatorID: ObjectIdentifier?
   @State private var isLoading = true
   @State private var isConfirming = false
   @State private var errorMessage: String?
   @State private var verificationMode: MLSVerificationMode = .compareNumbers
-  @State var verifiedBlockIndices: Set<Int> = []
+  @State var comparedBlockIndices: Set<Int> = []
   @State var showPreviousNumber = false
 
   static let gridColumns = Array(
@@ -52,29 +47,27 @@ struct MLSPeerRepinSheet: View {
 
   var body: some View {
     NavigationStack {
-      TimelineView(.periodic(from: .now, by: 30)) { timeline in
-        ScrollView {
-          VStack(alignment: .leading, spacing: Space.lg) {
-            identityHeader
+      ScrollView {
+        VStack(alignment: .leading, spacing: Space.lg) {
+          identityHeader
 
-            if let errorMessage {
-              CatbirdNotice(tone: .danger, message: Text(errorMessage))
-                .accessibilityIdentifier("mls-peer-repin-error")
-            }
-
-            if isLoading {
-              loadingCard
-            } else if let proposal {
-              proposalDetails(proposal, now: timeline.date)
-            }
+          if let errorMessage {
+            CatbirdNotice(tone: .danger, message: Text(errorMessage))
+              .accessibilityIdentifier("mls-peer-repin-error")
           }
-          .padding(Space.screenMargin)
+
+          if isLoading {
+            loadingCard
+          } else if let proposal {
+            proposalDetails(proposal)
+          }
         }
-        .background(catbirdTheme.surface(.canvas))
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-          if let proposal {
-            confirmFooter(proposal, now: timeline.date)
-          }
+        .padding(Space.screenMargin)
+      }
+      .background(catbirdTheme.surface(.canvas))
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        if let proposal {
+          confirmFooterContainer(proposal)
         }
       }
       .navigationTitle(String(localized: "Review Safety Key"))
@@ -92,8 +85,6 @@ struct MLSPeerRepinSheet: View {
       await loadProposal()
     }
   }
-
-  // MARK: - Identity Header
 
   private var identityHeader: some View {
     VStack(alignment: .leading, spacing: Space.md) {
@@ -152,8 +143,6 @@ struct MLSPeerRepinSheet: View {
     )
   }
 
-  // MARK: - Loading Card
-
   private var loadingCard: some View {
     HStack(spacing: Space.sm) {
       ProgressView()
@@ -166,12 +155,10 @@ struct MLSPeerRepinSheet: View {
     .catbirdCard(.embed, radius: .lg)
   }
 
-  // MARK: - Proposal Content
-
   @ViewBuilder
-  private func proposalDetails(_ proposal: PeerRepinProposalInfo, now: Date) -> some View {
+  private func proposalDetails(_ proposal: PeerRepinProposalInfo) -> some View {
     Picker(
-      String(localized: "Verification Method", comment: "Accessibility label for Compare Numbers / Scan QR toggle"),
+      String(localized: "Verification Method", comment: "Accessibility label for Compare Numbers / Show QR toggle"),
       selection: $verificationMode
     ) {
       ForEach(MLSVerificationMode.allCases) { mode in
@@ -190,92 +177,41 @@ struct MLSPeerRepinSheet: View {
       qrFingerprintCard(proposal)
     }
 
-    let remainingMs = MLSPeerRepinFormatting.liveHoldRemainingMs(for: proposal, now: now)
-    if remainingMs > 0 {
-      holdCountdownCard(proposal, remainingMs: remainingMs, now: now)
-    }
-  }
-
-  // MARK: - Live 72-Hour Hold Countdown Card
-
-  private func holdCountdownCard(
-    _ proposal: PeerRepinProposalInfo,
-    remainingMs: Int64,
-    now: Date
-  ) -> some View {
-    let remainingText = MLSPeerRepinFormatting.holdRemainingDescription(milliseconds: remainingMs) ?? ""
-    let elapsedFraction = MLSPeerRepinFormatting.holdElapsedFraction(remainingMs: remainingMs)
-    let unlockText = MLSPeerRepinFormatting.unlockTimestampDescription(
-      eligibleAtMs: proposal.eligibleAtMs,
-      now: now
-    )
-
-    return VStack(alignment: .leading, spacing: Space.sm) {
-      HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-        Text(String(localized: "Waiting Period Active", comment: "Heading for active 72-hour chain-reset hold"))
-          .appFont(AppTextRole.subheadline.weight(.semibold))
-          .foregroundStyle(catbirdTheme.text(.primary))
-
-        Spacer(minLength: Space.sm)
-
-        Text(verbatim: remainingText)
-          .appFont(AppTextRole.caption.monospaced())
-          .monospacedDigit()
-          .foregroundStyle(catbirdTheme.semantic(.warning))
-      }
-
-      GeometryReader { proxy in
-        ZStack(alignment: .leading) {
-          Capsule(style: .continuous)
-            .fill(catbirdTheme.surface(.elevated))
-
-          Capsule(style: .continuous)
-            .fill(catbirdTheme.accentChrome)
-            .frame(width: max(Space.xs, proxy.size.width * elapsedFraction))
+    if proposal.holdRemainingMs > 0 {
+      TimelineView(.periodic(from: .now, by: 30)) { timeline in
+        let remainingMs = MLSPeerRepinFormatting.liveHoldRemainingMs(for: proposal, now: timeline.date)
+        if remainingMs > 0 {
+          holdCountdownCard(proposal, remainingMs: remainingMs, now: timeline.date)
         }
       }
-      .frame(height: Space.sm)
-      .accessibilityHidden(true)
-
-      if let unlockText {
-        Text(verbatim: unlockText)
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-      } else {
-        Text("Full key-chain resets wait 72 hours before they can be permanently re-pinned.")
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-      }
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(Space.lg)
-    .catbirdCard(.embed, radius: .lg)
-    .accessibilityElement(children: .combine)
-    .accessibilityIdentifier("mls-peer-repin-hold-notice")
   }
 
-  // MARK: - Pinned Confirm Footer
+  @ViewBuilder
+  private func confirmFooterContainer(_ proposal: PeerRepinProposalInfo) -> some View {
+    if proposal.holdRemainingMs > 0 {
+      TimelineView(.periodic(from: .now, by: 30)) { timeline in
+        confirmFooter(proposal, now: timeline.date)
+      }
+    } else {
+      confirmFooter(proposal, now: Date())
+    }
+  }
 
   private func confirmFooter(_ proposal: PeerRepinProposalInfo, now: Date) -> some View {
-    let remainingMs = MLSPeerRepinFormatting.liveHoldRemainingMs(for: proposal, now: now)
-    let isDisabled =
-      isConfirming
-      || showPreviousNumber
-      || remainingMs > 0
-      || MLSPeerRepinFormatting.decodeHeadHex(proposal.offeredHeadHex) == nil
+    let head = MLSPeerRepinFormatting.confirmableHead(
+      for: proposal, peerDID: target.peerDID, showingPrevious: showPreviousNumber, now: now
+    )
+    let isDisabled = isConfirming || head == nil || !isReviewCurrent()
 
     return VStack(spacing: 0) {
       CatbirdHairline()
-
       Button {
         Task { @MainActor in
           await confirmRepin(proposal)
         }
       } label: {
-        Label(
-          String(localized: "Confirm & Re-Pin Safety Key"),
-          systemImage: "checkmark.shield.fill"
-        )
+        Label(String(localized: "Confirm & Re-Pin Safety Key"), systemImage: "checkmark.shield.fill")
       }
       .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isConfirming))
       .disabled(isDisabled)
@@ -287,23 +223,35 @@ struct MLSPeerRepinSheet: View {
     .background(catbirdTheme.surface(.canvas))
   }
 
-}
-
-extension MLSPeerRepinSheet {
-  fileprivate func loadProposal() async {
-    guard let coordinator else {
+  private func loadProposal() async {
+    proposal = nil
+    reviewingCoordinatorID = nil
+    guard let coordinator, isReviewCurrent(), !coordinator.isClosedForSession, !coordinator.isHandleClosed else {
       isLoading = false
       errorMessage = String(localized: "Encrypted chat isn’t ready right now. Try again in a moment.")
       return
     }
     isLoading = true
     errorMessage = nil
-    verifiedBlockIndices = []
+    cachedQRImage = nil
+    comparedBlockIndices = []
     showPreviousNumber = false
     defer { isLoading = false }
 
     do {
-      proposal = try await coordinator.proposePeerRepin(peerDid: target.peerDID)
+      let loaded = try await coordinator.proposePeerRepin(peerDid: target.peerDID)
+      guard !Task.isCancelled, isReviewCurrent(), loaded.did == target.peerDID else {
+        errorMessage = String(localized: "This review is no longer current. Close it and reopen the conversation.")
+        return
+      }
+      reviewingCoordinatorID = ObjectIdentifier(coordinator)
+      proposal = loaded
+      let payload = MLSPeerRepinFormatting.qrFingerprintPayload(
+        peerDID: target.peerDID,
+        offeredSeq: loaded.offeredSeq,
+        offeredHeadHex: loaded.offeredHeadHex
+      )
+      cachedQRImage = MLSPeerRepinFormatting.generateQRCode(from: payload)
     } catch {
       errorMessage =
         UserFacingError.message(
@@ -313,18 +261,22 @@ extension MLSPeerRepinSheet {
     }
   }
 
-  fileprivate func confirmRepin(_ proposal: PeerRepinProposalInfo) async {
-    guard let coordinator,
-      let headBytes = MLSPeerRepinFormatting.decodeHeadHex(proposal.offeredHeadHex)
-    else {
-      return
-    }
+  private func confirmRepin(_ proposal: PeerRepinProposalInfo) async {
+    guard !isConfirming, !Task.isCancelled, isReviewCurrent(), let coordinator,
+      reviewingCoordinatorID == ObjectIdentifier(coordinator),
+      !coordinator.isClosedForSession, !coordinator.isHandleClosed,
+      self.proposal?.offeredHeadHex == proposal.offeredHeadHex,
+      let headBytes = MLSPeerRepinFormatting.confirmableHead(
+        for: proposal, peerDID: target.peerDID, showingPrevious: showPreviousNumber
+      )
+    else { return }
     isConfirming = true
     errorMessage = nil
     defer { isConfirming = false }
 
     do {
       try await coordinator.repinPeer(peerDid: target.peerDID, confirmedHead: headBytes)
+      guard !Task.isCancelled, isReviewCurrent() else { return }
       onConfirmed(target.peerDID)
       dismiss()
     } catch {

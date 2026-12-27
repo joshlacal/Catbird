@@ -56,6 +56,42 @@ extension PartridgeAlertsAndQRLoginTests {
     #expect(MLSPeerRepinFormatting.generateQRCode(from: payload) != nil)
   }
 
+  @Test("Peer review requires a pending change and never marks other peers as reviewed")
+  @MainActor
+  func peerReviewOnlyTargetsChangedMembers() {
+    let controller = MLSConversationDetailController(conversationId: "convo-1")
+    #expect(!controller.hasPendingPeerKeyChange("did:plc:alice"))
+    controller.peerKeyChangeDIDs = ["did:plc:alice", "did:plc:bob"]
+    #expect(controller.hasPendingPeerKeyChange("did:plc:alice#phone"))
+    #expect(!controller.hasPendingPeerKeyChange("did:plc:carol"))
+    controller.markPeerRepinned("did:plc:alice#phone")
+    #expect(!controller.hasPendingPeerKeyChange("did:plc:alice"))
+    #expect(controller.hasPendingPeerKeyChange("did:plc:bob"))
+  }
+
+  @Test("Only an unlocked current safety number for the selected peer can be confirmed")
+  func peerReviewChecksTargetAndHold() {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let unlocked = now.addingTimeInterval(1)
+    let proposal = PeerRepinProposalInfo(
+      did: "did:plc:alice",
+      previousSeq: 2,
+      oldSafetyNumber: "12345",
+      offeredSeq: 3,
+      offeredHeadHex: String(repeating: "ab", count: 32),
+      safetyNumber: "54321",
+      eligibleAtMs: 1_700_000_001_000,
+      holdRemainingMs: 1_000
+    )
+    func head(_ peer: String, previous: Bool = false, at date: Date) -> Data? {
+      MLSPeerRepinFormatting.confirmableHead(for: proposal, peerDID: peer, showingPrevious: previous, now: date)
+    }
+    #expect(head(proposal.did, at: now) == nil)
+    #expect(head("did:plc:bob", at: unlocked) == nil)
+    #expect(head(proposal.did, previous: true, at: unlocked) == nil)
+    #expect(head(proposal.did, at: unlocked) == Data(repeating: 0xab, count: 32))
+  }
+
   @Test("MLSDiagnosticCategory filters events and MLSDiagnosticInspector pairs newest-first failures with recoveries")
   func diagnosticFilteringAndRecoveryPairing() {
     #expect(MLSDiagnosticCategory.all.matches(.sendFailed))

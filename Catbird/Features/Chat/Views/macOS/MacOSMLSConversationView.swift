@@ -250,12 +250,17 @@
           .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
         }
         .sheet(item: $peerRepinTarget) { target in
+          let coordinator = appState.mlsCoordinator
           MLSPeerRepinSheet(
             target: target,
-            coordinator: appState.mlsCoordinator
-          ) { repinnedDID in
-            controller.markPeerRepinned(repinnedDID)
-          }
+            coordinator: coordinator,
+            isReviewCurrent: {
+              !sceneContext.isInvalidated && sceneContext.accountDID == appState.userDID
+                && !appState.isAccountSwitchSuspended && appState.mlsCoordinator === coordinator
+                && coordinator?.accountDid == appState.userDID && controller.hasPendingPeerKeyChange(target.peerDID)
+            },
+            onConfirmed: { repinnedDID in controller.markPeerRepinned(repinnedDID) }
+          )
           .environment(appState)
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSOpenConversationInfo"))) { note in

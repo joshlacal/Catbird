@@ -10,6 +10,8 @@ enum MLSPeerRepinFormatting {
   /// Standard 72-hour chain-reset hold duration in milliseconds.
   static let holdDurationMs: Int64 = 72 * 3_600 * 1_000
 
+  private static let qrContext = CIContext()
+
   /// Parses a 64-character hexadecimal SHA-256 head into 32 raw bytes.
   static func decodeHeadHex(_ hex: String) -> Data? {
     let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -82,6 +84,16 @@ enum MLSPeerRepinFormatting {
     return proposal.holdRemainingMs
   }
 
+  /// Confirm only the current proposal for the peer whose key changed.
+  static func confirmableHead(
+    for proposal: PeerRepinProposalInfo, peerDID: String, showingPrevious: Bool, now: Date = Date()
+  ) -> Data? {
+    guard !showingPrevious, !peerDID.isEmpty, proposal.did == peerDID,
+      liveHoldRemainingMs(for: proposal, now: now) == 0
+    else { return nil }
+    return decodeHeadHex(proposal.offeredHeadHex)
+  }
+
   /// Clamped 0...1 elapsed progress fraction across the 72-hour chain-reset hold.
   static func holdElapsedFraction(remainingMs: Int64, totalMs: Int64 = holdDurationMs) -> Double {
     guard totalMs > 0 else { return 1.0 }
@@ -122,9 +134,11 @@ enum MLSPeerRepinFormatting {
   }
 
   /// Human-readable unlock timestamp for the 72-hour hold (e.g. "Unlocks tomorrow at 4:15 PM").
-  static func unlockTimestampDescription(eligibleAtMs: Int64, now: Date = Date(), calendar: Calendar = .current)
-    -> String?
-  {
+  static func unlockTimestampDescription(
+    eligibleAtMs: Int64,
+    now: Date = Date(),
+    calendar: Calendar = .current
+  ) -> String? {
     guard eligibleAtMs > 0 else { return nil }
     let unlockDate = Date(timeIntervalSince1970: TimeInterval(eligibleAtMs) / 1_000)
     let timeText = unlockDate.formatted(date: .omitted, time: .shortened)
@@ -165,13 +179,12 @@ enum MLSPeerRepinFormatting {
 
   /// Generates a crisp QR code image from the given safety key fingerprint payload.
   static func generateQRCode(from payload: String) -> CGImage? {
-    let context = CIContext()
     let filter = CIFilter.qrCodeGenerator()
     filter.message = Data(payload.utf8)
     filter.correctionLevel = "M"
     guard let output = filter.outputImage else { return nil }
     let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
-    return context.createCGImage(scaled, from: scaled.extent)
+    return qrContext.createCGImage(scaled, from: scaled.extent)
   }
 }
 
@@ -242,4 +255,14 @@ struct MLSConversationSecurityBanners: View {
       }
     }
   }
+}
+
+// MARK: - Peer Safety Key Target
+
+struct MLSPeerRepinTarget: Identifiable, Equatable, Sendable {
+  let peerDID: String
+  let displayName: String
+  var handle: String?
+
+  var id: String { peerDID }
 }

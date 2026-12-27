@@ -203,7 +203,10 @@
       self.presentHostedSheet(sheet)
     }
 
-    func presentPeerRepinSheet(peerDID: String) {
+    func presentPeerRepinSheet(peerDID rawDID: String) {
+      let peerDID = MLSProfileEnricher.canonicalDID(rawDID)
+      guard self.isCurrentScene, self.controller.hasPendingPeerKeyChange(peerDID) else { return }
+      let coordinator = self.appState.mlsCoordinator
       let target = MLSPeerRepinTarget(
         peerDID: peerDID,
         displayName: self.controller.peerDisplayName(for: peerDID),
@@ -211,10 +214,15 @@
       )
       let sheet = MLSPeerRepinSheet(
         target: target,
-        coordinator: self.appState.mlsCoordinator
-      ) { [weak self] repinnedDID in
-        self?.controller.markPeerRepinned(repinnedDID)
-      }
+        coordinator: coordinator,
+        isReviewCurrent: { [weak self] in
+          guard let self, self.isCurrentScene, !self.appState.isAccountSwitchSuspended,
+            self.appState.mlsCoordinator === coordinator, coordinator?.accountDid == self.appState.userDID
+          else { return false }
+          return self.controller.hasPendingPeerKeyChange(peerDID)
+        },
+        onConfirmed: { [weak self] repinnedDID in self?.controller.markPeerRepinned(repinnedDID) }
+      )
       self.presentHostedSheet(sheet)
     }
 
