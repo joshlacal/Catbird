@@ -340,6 +340,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
   @ObservationIgnored private let preferencesService: NotificationPreferencesService
   @ObservationIgnored private let accountDIDProvider: (() -> String?)?
+  @ObservationIgnored private let moderationPolicyProvider: (@MainActor () -> ModerationPolicy)?
   @ObservationIgnored private var failedPreferencesMutation: FailedPreferencesMutation?
 
   private struct FailedPreferencesMutation {
@@ -393,7 +394,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     private var waiters: [UUID: CheckedContinuation<AppBskyNotificationDefs.Preferences, Error>] = [:]
     private var cancelledWaiterIDs: Set<UUID> = []
     private var outcome: Result<AppBskyNotificationDefs.Preferences, Error>?
-
+    // periphery:ignore - NotificationPreferencesPersistenceTests observes coalesced callers through the manager.
     var waiterCount: Int { waiters.count }
 
     init(
@@ -462,11 +463,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       }
     }
   }
-
   @ObservationIgnored private var activePreferenceLoad: ActivePreferenceLoad?
-  // periphery:ignore - read by NotificationPreferencesPersistenceTests.
-  @MainActor
-  var activePreferenceLoadWaiterCount: Int { activePreferenceLoad?.waiterCount ?? 0 }
+  // periphery:ignore - NotificationPreferencesPersistenceTests checks individual waiter cancellation.
+  @MainActor var activePreferenceLoadWaiterCount: Int { activePreferenceLoad?.waiterCount ?? 0 }
   @ObservationIgnored private weak var routedNotificationClient: ATProtoClient?
 
   /// Current active mutation task to serialize PUT operations
@@ -711,12 +710,16 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
   /// Current count of unread notifications
   var unreadCount: Int = 0
+  /// Distinguishes a mark-as-seen reset from a reconciled zero count so Catch-Up stays visible on open.
+  @ObservationIgnored private(set) var isUnreadCountResetByMarkSeen = false
 
   /// Timer for checking unread notifications
   private var unreadCheckTimer: Timer?
   @ObservationIgnored private let pollingBarrier = AccountPollingBarrier()
   @ObservationIgnored private var unreadCheckTask: Task<Void, Never>?
   @ObservationIgnored private var unreadCheckGeneration: UInt64 = 0
+  // Direct background checks also need to discard results from before a mark-as-seen reset.
+  @ObservationIgnored private var markSeenGeneration: UInt64 = 0
   @ObservationIgnored private var foregroundCheckTask: Task<Void, Never>?
   @ObservationIgnored private var resumeUnreadChecking = false
   @ObservationIgnored private var lastUnreadCheckAt: Date?
@@ -809,12 +812,14 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     notificationDefaults: UserDefaults? = AppGroupConstants.sharedDefaults,
     preferencesService: NotificationPreferencesService = .live,
     accountDIDProvider: (() -> String?)? = nil,
+    moderationPolicyProvider: (@MainActor () -> ModerationPolicy)? = nil,
     seedsDebugWidgetData: Bool = true
   ) {
     self.notificationServiceDIDString = notificationServiceDIDString
     self.notificationDefaults = notificationDefaults
     self.preferencesService = preferencesService
     self.accountDIDProvider = accountDIDProvider
+    self.moderationPolicyProvider = moderationPolicyProvider
     super.init()
 
     // Chat notification preference will be enabled after initial load in updateClient
@@ -839,6 +844,42 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         object: nil
       )
     #endif
+
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleModerationPolicyDidChange(_:)),
+      name: .moderationPolicyDidChange,
+      object: nil
+    )
+  }
+
+  @MainActor
+  private func activeModerationPolicy(for accountDID: String) -> ModerationPolicy {
+    if let moderationPolicyProvider {
+      return moderationPolicyProvider()
+    }
+    if let policy = appState?.moderationPolicy, policy.accountDID == accountDID {
+      return policy
+    }
+    return ModerationPolicy(
+      accountDID: accountDID,
+      serverAdultContentEnabled: false,
+      contentLabelPrefs: [],
+      labelerDIDs: [],
+      labelerDefinitions: [:],
+      isConfirmed: false
+    )
+  }
+
+  @objc private func handleModerationPolicyDidChange(_ notification: Notification) {
+    let changedAccountDID = notification.userInfo?["accountDID"] as? String
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      if let changedAccountDID, let currentDID = self.currentAccountDID, changedAccountDID != currentDID {
+        return
+      }
+      self.reconcileUnreadCountForPreferenceChange()
+    }
   }
 
   /// Configure with app state reference for navigation
@@ -875,6 +916,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     unreadCheckTask?.cancel()
     unreadCheckTask = nil
     lastUnreadCheckAt = nil
+    isUnreadCountResetByMarkSeen = false
     activePreferenceMutationTask?.cancel()
     activePreferenceMutationTask = nil
     activePreferenceLoad?.cancelAll()
@@ -1688,6 +1730,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     // Reset state
     status = .unknown
     notificationsEnabled = false
+    isUnreadCountResetByMarkSeen = false
     unreadCount = 0
     preferences = NotificationPreferences()
     preferencesState = .unavailable
@@ -1725,29 +1768,33 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       return
     }
 
-    let generation = clientGeneration
+    let generation = UnreadGeneration(client: clientGeneration, seen: markSeenGeneration)
     guard let did = currentAccountDID else { return }
 
     do {
       await configureNotificationServiceRouting(on: client)
       let authenticatedDID = try await preferencesService.authenticatedDID(client)
-      guard !Task.isCancelled, authenticatedDID == did,
-        pollingBarrier.isCurrent(pollingTicket, accountDID: did),
-        isCurrentNotificationClient(client, generation: generation, accountDID: did)
-      else { return }
+      guard authenticatedDID == did else { return }
+      try verifyUnreadReconciliationActive(
+        client: client, pollingTicket: pollingTicket, generation: generation, accountDID: did
+      )
       let rawCount = try await preferencesService.unreadCount(client)
 
-      guard !Task.isCancelled,
-        pollingBarrier.isCurrent(pollingTicket, accountDID: did),
-        isCurrentNotificationClient(client, generation: generation, accountDID: did)
-      else { return }
+      try verifyUnreadReconciliationActive(
+        client: client, pollingTicket: pollingTicket, generation: generation, accountDID: did
+      )
 
       let activePreferences = preferences
+      let activePolicy = activeModerationPolicy(for: did)
+      let filterContext = UnreadFilterContext(
+        preferences: activePreferences,
+        moderationPolicy: activePolicy
+      )
       let count: Int
-      if rawCount > 0, activePreferences.hasInAppVisibilityRestrictions {
+      if rawCount > 0 {
         count = try await countVisibleUnreadNotifications(
           using: client,
-          preferences: activePreferences,
+          filterContext: filterContext,
           pollingTicket: pollingTicket,
           generation: generation,
           accountDID: did
@@ -1756,15 +1803,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         count = rawCount
       }
 
-      guard !Task.isCancelled,
-        pollingBarrier.isCurrent(pollingTicket, accountDID: did),
-        isCurrentNotificationClient(client, generation: generation, accountDID: did)
-      else { return }
-      guard activePreferences == preferences else {
+      try verifyUnreadReconciliationActive(
+        client: client, pollingTicket: pollingTicket, generation: generation, accountDID: did
+      )
+      guard activePreferences == preferences, activePolicy == activeModerationPolicy(for: did) else {
         scheduleUnreadCheck(ignoringThrottle: true)
         return
       }
       lastUnreadCheckAt = Date()
+      isUnreadCountResetByMarkSeen = false
       if count != unreadCount {
         unreadCount = count
 
@@ -1791,23 +1838,34 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     } catch is CancellationError {
       return
     } catch {
-      guard !Task.isCancelled,
+      guard !Task.isCancelled, generation.seen == markSeenGeneration,
         pollingBarrier.isCurrent(pollingTicket, accountDID: did),
-        isCurrentNotificationClient(client, generation: generation, accountDID: did)
+        isCurrentNotificationClient(client, generation: generation.client, accountDID: did)
       else { return }
       notificationLogger.error("Error checking unread notifications: \(error.localizedDescription)")
       lastUnreadCheckAt = Date()
     }
   }
 
+  private struct UnreadGeneration {
+    let client: UInt64
+    let seen: UInt64
+  }
+
+  private struct UnreadFilterContext {
+    let preferences: NotificationPreferences
+    let moderationPolicy: ModerationPolicy
+  }
+
   /// Scans bounded unread pages from `listNotifications` and counts unread items allowed by
-  /// `NotificationListVisibilityPolicy` without altering upstream read state.
+  /// `NotificationListVisibilityPolicy` and `NotificationModeration` without altering upstream
+  /// read state.
   @MainActor
   private func countVisibleUnreadNotifications(
     using client: ATProtoClient,
-    preferences: NotificationPreferences,
+    filterContext: UnreadFilterContext,
     pollingTicket: AccountPollingBarrier.Ticket,
-    generation: UInt64,
+    generation: UnreadGeneration,
     accountDID: String
   ) async throws -> Int {
     var visibleUnreadCount = 0
@@ -1815,12 +1873,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     var pagesFetched = 0
 
     while pagesFetched < Self.unreadReconciliationPageLimit {
-      try Task.checkCancellation()
-      guard pollingBarrier.isCurrent(pollingTicket, accountDID: accountDID),
-        isCurrentNotificationClient(client, generation: generation, accountDID: accountDID)
-      else {
-        throw CancellationError()
-      }
+      try verifyUnreadReconciliationActive(
+        client: client, pollingTicket: pollingTicket, generation: generation, accountDID: accountDID
+      )
 
       let page = try await preferencesService.listNotifications(
         client,
@@ -1829,22 +1884,26 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       )
       pagesFetched += 1
 
-      try Task.checkCancellation()
-      guard pollingBarrier.isCurrent(pollingTicket, accountDID: accountDID),
-        isCurrentNotificationClient(client, generation: generation, accountDID: accountDID)
-      else {
-        throw CancellationError()
+      try verifyUnreadReconciliationActive(
+        client: client, pollingTicket: pollingTicket, generation: generation, accountDID: accountDID
+      )
+
+      let encounteredReadNotification = page.notifications.contains(where: \.isRead)
+      var unreadNotifications = page.notifications.filter { !$0.isRead }
+
+      if !unreadNotifications.isEmpty {
+        unreadNotifications = try await hydrateUnreadSpamLabels(
+          unreadNotifications,
+          using: client,
+          pollingTicket: pollingTicket,
+          generation: generation,
+          accountDID: accountDID
+        )
       }
 
-      var encounteredReadNotification = false
-      for notification in page.notifications {
-        if notification.isRead {
-          encounteredReadNotification = true
-          continue
-        }
-        if NotificationListVisibilityPolicy.allows(notification, preferences: preferences, accountDID: accountDID) {
-          visibleUnreadCount += 1
-        }
+      visibleUnreadCount += unreadNotifications.count { item in
+        NotificationListVisibilityPolicy.allows(item, preferences: filterContext.preferences, accountDID: accountDID)
+          && !NotificationModeration.isListFiltered(item, policy: filterContext.moderationPolicy)
       }
 
       if encounteredReadNotification {
@@ -1860,6 +1919,39 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     return visibleUnreadCount
   }
 
+  @MainActor
+  private func verifyUnreadReconciliationActive(
+    client: ATProtoClient,
+    pollingTicket: AccountPollingBarrier.Ticket,
+    generation: UnreadGeneration,
+    accountDID: String
+  ) throws {
+    try Task.checkCancellation()
+    guard generation.seen == markSeenGeneration,
+      pollingBarrier.isCurrent(pollingTicket, accountDID: accountDID),
+      isCurrentNotificationClient(client, generation: generation.client, accountDID: accountDID)
+    else {
+      throw CancellationError()
+    }
+  }
+
+  @MainActor
+  private func hydrateUnreadSpamLabels(
+    _ unreadNotifications: [AppBskyNotificationListNotifications.Notification],
+    using client: ATProtoClient,
+    pollingTicket: AccountPollingBarrier.Ticket,
+    generation: UnreadGeneration,
+    accountDID: String
+  ) async throws -> [AppBskyNotificationListNotifications.Notification] {
+    let unreadAuthorDIDs = unreadNotifications.map { $0.author.did.didString() }
+    let spamLabels = await preferencesService.hydrateSpamLabels(client, unreadAuthorDIDs)
+    try verifyUnreadReconciliationActive(
+      client: client, pollingTicket: pollingTicket, generation: generation, accountDID: accountDID
+    )
+    guard !spamLabels.isEmpty else { return unreadNotifications }
+    return CatbirdSpamLabelHydrator.hydrateNotifications(unreadNotifications, labelsByDID: spamLabels)
+  }
+
   /// Update unread count after notifications are marked as seen
   func updateUnreadCountAfterSeen() {
     let generation = clientGeneration
@@ -1868,6 +1960,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       guard !pollingBarrier.isSuspended, clientGeneration == generation, currentAccountDID == accountDID else { return }
       // The badge can be non-zero while unreadCount is already 0 (a push set it
       // while the app was suspended), so the badge reset must not be skipped.
+      markSeenGeneration &+= 1
+      isUnreadCountResetByMarkSeen = true
       if unreadCount != 0 { unreadCount = 0 }
 
       // Update app badge
@@ -3330,6 +3424,10 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       return
     }
 
+    if (userInfo[NotificationSpamShield.suppressedForSpamCloakKey] as? Bool) == true {
+      handleFoldedSpamNotificationTap(userInfo: userInfo, completionHandler: completionHandler)
+      return
+    }
 
     let targetDid = userInfo["did"] as? String
     let uriString = userInfo["uri"] as? String
@@ -3481,6 +3579,46 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     completionHandler()
+  }
+
+  @MainActor
+  private func handleFoldedSpamNotificationTap(
+    userInfo: [AnyHashable: Any],
+    completionHandler: @escaping () -> Void
+  ) {
+    let explicitRecipientDid = (userInfo["recipientDid"] as? String)
+      .flatMap { $0.isEmpty ? nil : $0 }
+    let hasRecipientKey =
+      explicitRecipientDid != nil
+      || (userInfo["recipient_did"] as? String).map { !$0.isEmpty } == true
+      || (userInfo["recipient_account"] as? String).map { !$0.isEmpty } == true
+    let recipientDid = explicitRecipientDid ?? resolveRecipientDID(from: userInfo)
+    if hasRecipientKey && recipientDid == nil {
+      notificationLogger.warning("Folded spam notification rejected: recipient account could not be resolved")
+      completionHandler()
+      return
+    }
+
+    Task { @MainActor in
+      defer { completionHandler() }
+      guard let target = captureNavigationTarget(accountDID: recipientDid) else { return }
+      await ensureActiveAccount(for: target.accountDID)
+      guard case .authenticated(let state) = AppStateManager.shared.lifecycle,
+        state.userDID == target.accountDID
+      else {
+        notificationLogger.warning("Folded spam notification rejected: recipient account is not authenticated")
+        return
+      }
+
+      notificationLogger.info("Folded spam notification tapped - opening Notifications tab")
+      SceneRouteCoordinator.shared.submit(
+        SceneRouteRequest(
+          accountDID: target.accountDID,
+          command: .showTab(2, resetPath: false),
+          preferredSceneID: target.preferredSceneID
+        )
+      )
+    }
   }
   /// The notification extension's `type` for a new device that enrolled on the account.
   nonisolated static let deviceAddedNotificationType = "mls_device_added"
@@ -4012,7 +4150,11 @@ struct NotificationPreferencesService: Sendable {
     @MainActor @Sendable (ATProtoClient, NotificationPreferencePatch) async throws -> AppBskyNotificationDefs
       .Preferences?
   var unreadCount: @MainActor @Sendable (ATProtoClient) async throws -> Int
+  typealias SpamLabelHydrator =
+    @MainActor @Sendable (ATProtoClient, [String]) async -> [String: [ComAtprotoLabelDefs.Label]]
+
   var listNotifications: @MainActor @Sendable (ATProtoClient, String?, Int) async throws -> AppBskyNotificationListNotifications.Output
+  var hydrateSpamLabels: SpamLabelHydrator
   var registerPush: @MainActor @Sendable (ATProtoClient, AppBskyNotificationRegisterPush.Input) async throws -> Int = {
     try await $0.app.bsky.notification.registerPush(input: $1)
   }
@@ -4029,13 +4171,15 @@ struct NotificationPreferencesService: Sendable {
     unreadCount: @escaping @MainActor @Sendable (ATProtoClient) async throws -> Int,
     listNotifications: @escaping @MainActor @Sendable (ATProtoClient, String?, Int) async throws -> AppBskyNotificationListNotifications.Output = { _, _, _ in
       AppBskyNotificationListNotifications.Output(cursor: nil, notifications: [])
-    }
+      },
+    hydrateSpamLabels: @escaping SpamLabelHydrator = { _, _ in [:] }
   ) {
     self.authenticatedDID = authenticatedDID
     self.fetch = fetch
     self.save = save
     self.unreadCount = unreadCount
     self.listNotifications = listNotifications
+    self.hydrateSpamLabels = hydrateSpamLabels
   }
 
   static let live = Self(
@@ -4067,16 +4211,11 @@ struct NotificationPreferencesService: Sendable {
           "Couldn’t load unread notifications (HTTP \(code))."
         )
       }
-      let authorDIDs = output.notifications.map { $0.author.did.didString() }
-      let spamLabels = await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: authorDIDs, client: client)
-      guard !spamLabels.isEmpty else { return output }
-      let hydrated = CatbirdSpamLabelHydrator.hydrateNotifications(output.notifications, labelsByDID: spamLabels)
-      return AppBskyNotificationListNotifications.Output(
-        cursor: output.cursor,
-        notifications: hydrated,
-        priority: output.priority,
-        seenAt: output.seenAt
-      )
+      return output
+    },
+    hydrateSpamLabels: { client, dids in
+      guard !dids.isEmpty else { return [:] }
+      return await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: dids, client: client)
     }
   )
 }

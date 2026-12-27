@@ -726,6 +726,19 @@ struct PostShareMenu: View {
   #else
     private var menu: some View {
       Menu {
+        if appState.isAuthenticated || onChooseChat != nil {
+          Button {
+            guard isValidOrigin else { return }
+            if let onChooseChat {
+              onChooseChat()
+            } else {
+              destination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
+            }
+          } label: {
+            Label("Send via Chat", systemImage: "paperplane")
+          }
+          .accessibilityIdentifier("sendPostViaChat")
+        }
         copyLinkButton
         if let url = PostSharePolicy.publicLink(for: postBox.value) {
           ShareLink(item: url) {
@@ -838,35 +851,37 @@ private struct PostShareSheetModifier: ViewModifier {
 
   @ViewBuilder
   private func shareDestination(_ destination: PostShareDestination) -> some View {
-    #if os(iOS)
-      if !destination.sceneContext.isInvalidated,
-        destination.sceneContext.accountDID == appState.userDID
-      {
-        switch destination.kind {
-        case .chat:
-          LivePostShareSheet(
-            postBox: postBox, appState: appState, sceneContext: destination.sceneContext,
-            openedAt: destination.openedAt,
-            onChoose: { kind in
-              self.destination = PostShareDestination(kind: kind, sceneContext: destination.sceneContext)
-            },
-            onDone: { self.destination = nil }
-          )
-          .applyAppStateEnvironment(appState)
-          .environment(destination.sceneContext)
-        case .image:
+    if !destination.sceneContext.isInvalidated,
+      destination.sceneContext.accountDID == appState.userDID
+    {
+      switch destination.kind {
+      case .chat:
+        LivePostShareSheet(
+          postBox: postBox, appState: appState, sceneContext: destination.sceneContext,
+          openedAt: destination.openedAt,
+          onChoose: { kind in
+            self.destination = PostShareDestination(kind: kind, sceneContext: destination.sceneContext)
+          },
+          onDone: { self.destination = nil }
+        )
+        .applyAppStateEnvironment(appState)
+        .environment(destination.sceneContext)
+      case .image:
+        #if os(iOS)
           if PostImagePolicy.canShare(postBox.value, appState: appState) {
             PostImageShareSheet(post: postBox.value)
               .applyAppStateEnvironment(appState)
           }
-        case .native:
+        #endif
+      case .native:
+        #if os(iOS)
           NativePostShareSheet(post: postBox.value)
-        }
+        #else
+          if let url = PostSharePolicy.publicLink(for: postBox.value) {
+            ShareLink(item: url)
+          }
+        #endif
       }
-    #else
-      if let url = PostSharePolicy.publicLink(for: postBox.value) {
-        ShareLink(item: url)
-      }
-    #endif
+    }
   }
 }

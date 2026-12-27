@@ -105,15 +105,15 @@ struct AppStateSwitchRefreshTests {
     let state = account.appState
     let postURI = "at://\(did)/app.bsky.feed.post/1"
 
-    await state.prefetchedFeedCache.set([], cursor: "stale-cursor", for: .timeline)
+    await state.storePrefetchedFeed([], cursor: "stale-cursor", for: .timeline)
     await state.postShadowManager.setLiked(postUri: postURI, isLiked: true)
-    #expect(await state.prefetchedFeedCache.get(for: .timeline) != nil)
+    #expect(await state.getPrefetchedFeed(.timeline) != nil)
     #expect(state.postShadowManager.getShadow(forUri: postURI) != nil)
 
     await state.refreshAfterAccountSwitch()
 
     #expect(!state.isTransitioningAccounts)
-    #expect(await state.prefetchedFeedCache.get(for: .timeline) == nil)
+    #expect(await state.getPrefetchedFeed(.timeline) == nil)
     #expect(state.postShadowManager.getShadow(forUri: postURI) == nil)
   }
 

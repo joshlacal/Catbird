@@ -40,9 +40,7 @@ struct NewPostsIndicator: View {
   }
 
   private var glassStyle: CatbirdGlassStyle {
-    #if compiler(>=6.2)
     if #available(iOS 26.0, macOS 26.0, *) { return .clear }
-    #endif
     return .prominent
   }
 

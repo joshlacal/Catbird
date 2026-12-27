@@ -5952,6 +5952,7 @@ final class AppState {
     _circleNotificationsModel = nil
     grantedScopeResolver.invalidate()
     client = newClient
+    activitySubscriptionServiceStorage?.updateClient(newClient)
     resetModerationInboxModel()
     ageAccess.startPreflight()
     #if DEBUG

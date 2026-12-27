@@ -2,155 +2,35 @@ import CatbirdMLSCore
 import Foundation
 import SwiftUI
 
-// MARK: - Formatting Helpers (Pure & Unit-Testable)
-
-enum MLSPeerRepinFormatting {
-  /// Parses a 64-character hexadecimal SHA-256 head into 32 raw bytes.
-  static func decodeHeadHex(_ hex: String) -> Data? {
-    let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard trimmed.count == 64 else { return nil }
-    var data = Data()
-    data.reserveCapacity(32)
-    var index = trimmed.startIndex
-    while index < trimmed.endIndex {
-      let next = trimmed.index(index, offsetBy: 2)
-      guard let byte = UInt8(trimmed[index..<next], radix: 16) else { return nil }
-      data.append(byte)
-      index = next
-    }
-    return data.count == 32 ? data : nil
-  }
-
-  /// Human-readable remaining hold duration when the 72-hour chain-reset hold is active.
-  static func holdRemainingDescription(milliseconds: Int64) -> String? {
-    guard milliseconds > 0 else { return nil }
-    let totalMinutes = max(1, Int((milliseconds + 59_999) / 60_000))
-    let hours = totalMinutes / 60
-    let minutes = totalMinutes % 60
-    if hours >= 24 {
-      let days = hours / 24
-      let remHours = hours % 24
-      if remHours > 0 {
-        return String(
-          localized: "\(days)d \(remHours)h remaining",
-          comment: "Remaining 72-hour hold time in days and hours before peer re-pin is allowed"
-        )
-      }
-      return String(
-        localized: "\(days)d remaining",
-        comment: "Remaining 72-hour hold time in days before peer re-pin is allowed"
-      )
-    }
-    if hours > 0 {
-      return String(
-        localized: "\(hours)h \(minutes)m remaining",
-        comment: "Remaining hold time in hours and minutes before peer re-pin is allowed"
-      )
-    }
-    return String(
-      localized: "\(minutes)m remaining",
-      comment: "Remaining hold time in minutes before peer re-pin is allowed"
-    )
-  }
-}
-
-// MARK: - Reusable Non-Blocking Thread Security Banners (iOS & macOS)
-
-struct MLSConversationSecurityBanners: View {
-  let unexpectedOwnLeafDeviceIDs: [String]
-  let peerKeyChangeDIDs: [String]
-  let peerDisplayName: (String) -> String
-  let onReviewDevices: () -> Void
-  let onReviewPeerKey: (String) -> Void
-
-  var body: some View {
-    VStack(spacing: Space.sm) {
-      if !unexpectedOwnLeafDeviceIDs.isEmpty {
-        CatbirdNotice(
-          tone: .danger,
-          title: Text(
-            String(
-              localized: "Unrecognized Device Joined This Chat",
-              comment: "Thread banner title when an unrecognized own-account device leaf joins the conversation."
-            )
-          ),
-          message: Text(
-            String(
-              localized:
-                "A device on your account that this device doesn’t recognize was added to this conversation. Review and revoke it immediately if it isn’t yours.",
-              comment: "Thread banner message when an unrecognized own-account leaf joins the conversation."
-            )
-          ),
-          actionTitle: Text(
-            String(
-              localized: "Review & Revoke",
-              comment: "Thread banner button opening device management to revoke an unrecognized device."
-            )
-          ),
-          action: onReviewDevices
-        )
-        .accessibilityIdentifier("mls-unexpected-own-leaf-banner")
-      }
-
-      ForEach(peerKeyChangeDIDs, id: \.self) { peerDID in
-        let name = peerDisplayName(peerDID)
-        CatbirdNotice(
-          tone: .warning,
-          title: Text(
-            String(
-              localized: "\(name)’s Safety Key Changed",
-              comment: "Thread banner title when a conversation peer's identity/safety key changes."
-            )
-          ),
-          message: Text(
-            String(
-              localized:
-                "You can keep chatting, or review and re-pin \(name)’s new safety key to confirm it’s really them.",
-              comment: "Thread banner body explaining non-blocking peer safety key review and re-pin."
-            )
-          ),
-          actionTitle: Text(
-            String(
-              localized: "Review Safety Key",
-              comment: "Thread banner button opening the peer safety key re-pin sheet."
-            )
-          ),
-          action: { onReviewPeerKey(peerDID) }
-        )
-        .accessibilityIdentifier("mls-peer-key-changed-banner-\(peerDID)")
-      }
-    }
-  }
-}
-
-// MARK: - Peer Safety Key Review & Re-Pin Sheet
-
-struct MLSPeerRepinTarget: Identifiable, Equatable, Sendable {
-  let peerDID: String
-  let displayName: String
-
-  var id: String { peerDID }
-}
-
 @MainActor
 struct MLSPeerRepinSheet: View {
   let target: MLSPeerRepinTarget
   let coordinator: MLSClientCoordinator?
+  let isReviewCurrent: @MainActor () -> Bool
   let onConfirmed: (String) -> Void
 
-  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.catbirdTheme) var catbirdTheme
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.dismiss) private var dismiss
 
   @State private var proposal: PeerRepinProposalInfo?
+  @State private var reviewingCoordinatorID: ObjectIdentifier?
   @State private var isLoading = true
   @State private var isConfirming = false
   @State private var errorMessage: String?
+  @State var comparedBlockIndices: Set<Int> = []
+  @State var showPreviousNumber = false
+
+  static let gridColumns = Array(
+    repeating: GridItem(.flexible(), spacing: Space.sm),
+    count: 3
+  )
 
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: Space.lg) {
-          headerCard
+          identityHeader
 
           if let errorMessage {
             CatbirdNotice(tone: .danger, message: Text(errorMessage))
@@ -158,15 +38,7 @@ struct MLSPeerRepinSheet: View {
           }
 
           if isLoading {
-            HStack(spacing: Space.sm) {
-              ProgressView()
-              Text("Checking safety key…")
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(catbirdTheme.text(.secondary))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Space.lg)
-            .catbirdCard(.embed, radius: .lg)
+            loadingCard
           } else if let proposal {
             proposalDetails(proposal)
           }
@@ -174,6 +46,11 @@ struct MLSPeerRepinSheet: View {
         .padding(Space.screenMargin)
       }
       .background(catbirdTheme.surface(.canvas))
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        if let proposal {
+          confirmFooterContainer(proposal)
+        }
+      }
       .navigationTitle(String(localized: "Review Safety Key"))
       .modifier(BackupInlineTitleModifier())
       .toolbar {
@@ -190,30 +67,69 @@ struct MLSPeerRepinSheet: View {
     }
   }
 
-  private var headerCard: some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-      HStack(spacing: Space.sm) {
-        Image(systemName: "key.viewfinder")
-          .catbirdSymbol(.row, weight: .semibold)
-          .foregroundStyle(catbirdTheme.semantic(.warning))
-          .accessibilityHidden(true)
+  private var identityHeader: some View {
+    VStack(alignment: .leading, spacing: Space.md) {
+      HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          Text(target.displayName)
+            .appFont(AppTextRole.headline)
+            .foregroundStyle(catbirdTheme.text(.primary))
+            .lineLimit(1)
 
-        Text(target.displayName)
-          .appFont(AppTextRole.headline)
-          .foregroundStyle(catbirdTheme.text(.primary))
+          if let subtitle = identitySubtitle {
+            Text(verbatim: subtitle)
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(catbirdTheme.text(.secondary))
+              .lineLimit(1)
+              .textSelection(.enabled)
+          }
+        }
+
+        Spacer(minLength: Space.sm)
+
+        if let epochLine = epochTransitionLine {
+          Text(epochLine)
+            .appFont(AppTextRole.footnote)
+            .monospacedDigit()
+            .foregroundStyle(catbirdTheme.text(.secondary))
+            .multilineTextAlignment(.trailing)
+        }
       }
 
-      Text(verbatim: target.peerDID)
-        .appFont(AppTextRole.caption2.monospaced())
-        .foregroundStyle(catbirdTheme.text(.tertiary))
-        .textSelection(.enabled)
+      CatbirdHairline()
+    }
+  }
 
-      Text(
-        "Compare the new safety number below with \(target.displayName) out of band (in person or on a call) before re-pinning."
+  private var identitySubtitle: String? {
+    if let handle = target.handle?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !handle.isEmpty,
+      !handle.hasPrefix("did:")
+    {
+      return handle.hasPrefix("@") ? handle : "@\(handle)"
+    }
+    return target.peerDID
+  }
+
+  private var epochTransitionLine: String? {
+    guard let proposal else { return nil }
+    if let previousSeq = proposal.previousSeq {
+      return String(
+        localized: "Epoch \(previousSeq) to Epoch \(proposal.offeredSeq)",
+        comment: "Quiet inline epoch transition shown in the Review Safety Key header"
       )
-      .appFont(AppTextRole.footnote)
-      .foregroundStyle(catbirdTheme.text(.secondary))
-      .fixedSize(horizontal: false, vertical: true)
+    }
+    return String(
+      localized: "Epoch \(proposal.offeredSeq)",
+      comment: "Quiet inline epoch label shown in the Review Safety Key header"
+    )
+  }
+
+  private var loadingCard: some View {
+    HStack(spacing: Space.sm) {
+      ProgressView()
+      Text("Checking safety key…")
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(catbirdTheme.text(.secondary))
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(Space.lg)
@@ -222,90 +138,76 @@ struct MLSPeerRepinSheet: View {
 
   @ViewBuilder
   private func proposalDetails(_ proposal: PeerRepinProposalInfo) -> some View {
-    safetyNumbersCard(proposal)
+    compareNumbersCard(proposal)
 
-    if let holdText = MLSPeerRepinFormatting.holdRemainingDescription(milliseconds: proposal.holdRemainingMs) {
-      CatbirdNotice(
-        tone: .info,
-        title: Text(String(localized: "Waiting Period Active")),
-        message: Text(
-          String(
-            localized:
-              "Full key-chain resets wait 72 hours before they can be permanently re-pinned (\(holdText)). Check back after the hold finishes."
-          )
-        )
-      )
-      .accessibilityIdentifier("mls-peer-repin-hold-notice")
-    }
-
-    Button {
-      Task { @MainActor in
-        await confirmRepin(proposal)
+    if proposal.holdRemainingMs > 0 {
+      TimelineView(.periodic(from: .now, by: 30)) { timeline in
+        let remainingMs = MLSPeerRepinFormatting.liveHoldRemainingMs(for: proposal, now: timeline.date)
+        if remainingMs > 0 {
+          holdCountdownCard(proposal, remainingMs: remainingMs, now: timeline.date)
+        }
       }
-    } label: {
-      Label(
-        String(localized: "Confirm & Re-Pin Safety Key"),
-        systemImage: "checkmark.shield.fill"
-      )
     }
-    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isConfirming))
-    .disabled(
-      isConfirming
-        || proposal.holdRemainingMs > 0
-        || MLSPeerRepinFormatting.decodeHeadHex(proposal.offeredHeadHex) == nil
-    )
-    .accessibilityIdentifier("mls-peer-repin-confirm-button")
   }
 
-  private func safetyNumbersCard(_ proposal: PeerRepinProposalInfo) -> some View {
-    VStack(alignment: .leading, spacing: Space.md) {
-      if let oldNumber = proposal.oldSafetyNumber, !oldNumber.isEmpty {
-        VStack(alignment: .leading, spacing: Space.xs) {
-          Text("Previous Safety Number")
-            .appFont(AppTextRole.footnote.weight(.semibold))
-            .foregroundStyle(catbirdTheme.text(.secondary))
-          Text(verbatim: oldNumber)
-            .appFont(AppTextRole.caption.monospaced())
-            .foregroundStyle(catbirdTheme.text(.secondary))
-            .textSelection(.enabled)
-        }
+  @ViewBuilder
+  private func confirmFooterContainer(_ proposal: PeerRepinProposalInfo) -> some View {
+    if proposal.holdRemainingMs > 0 {
+      TimelineView(.periodic(from: .now, by: 30)) { timeline in
+        confirmFooter(proposal, now: timeline.date)
       }
-
-      VStack(alignment: .leading, spacing: Space.xs) {
-        Text("New Safety Number")
-          .appFont(AppTextRole.footnote.weight(.semibold))
-          .foregroundStyle(catbirdTheme.text(.primary))
-        Text(verbatim: proposal.safetyNumber)
-          .appFont(AppTextRole.subheadline.monospaced().weight(.semibold))
-          .foregroundStyle(catbirdTheme.text(.primary))
-          .textSelection(.enabled)
-          .accessibilityIdentifier("mls-peer-repin-safety-number")
-      }
-
-      HStack(spacing: Space.sm) {
-        if let previousSeq = proposal.previousSeq {
-          CatbirdBadge(Text("Previous Epoch \(previousSeq)"), tone: .neutral)
-        }
-        CatbirdBadge(Text("New Epoch \(proposal.offeredSeq)"), tone: .warning)
-      }
+    } else {
+      confirmFooter(proposal, now: Date())
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(Space.lg)
-    .catbirdCard(.embed, radius: .lg)
+  }
+
+  private func confirmFooter(_ proposal: PeerRepinProposalInfo, now: Date) -> some View {
+    let head = MLSPeerRepinFormatting.confirmableHead(
+      for: proposal, peerDID: target.peerDID, showingPrevious: showPreviousNumber, now: now
+    )
+    let isDisabled = isConfirming || head == nil || !isReviewCurrent()
+
+    return VStack(spacing: 0) {
+      CatbirdHairline()
+      Button {
+        Task { @MainActor in
+          await confirmRepin(proposal)
+        }
+      } label: {
+        Label(String(localized: "Confirm & Re-Pin Safety Key"), systemImage: "checkmark.shield.fill")
+      }
+      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: isConfirming))
+      .disabled(isDisabled)
+      .accessibilityIdentifier("mls-peer-repin-confirm-button")
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.top, Space.md)
+      .padding(.bottom, Space.lg)
+    }
+    .background(catbirdTheme.surface(.canvas))
   }
 
   private func loadProposal() async {
-    guard let coordinator else {
+    proposal = nil
+    reviewingCoordinatorID = nil
+    guard let coordinator, isReviewCurrent(), !coordinator.isClosedForSession, !coordinator.isHandleClosed else {
       isLoading = false
       errorMessage = String(localized: "Encrypted chat isn’t ready right now. Try again in a moment.")
       return
     }
     isLoading = true
     errorMessage = nil
+    comparedBlockIndices = []
+    showPreviousNumber = false
     defer { isLoading = false }
 
     do {
-      proposal = try await coordinator.proposePeerRepin(peerDid: target.peerDID)
+      let loaded = try await coordinator.proposePeerRepin(peerDid: target.peerDID)
+      guard !Task.isCancelled, isReviewCurrent(), loaded.did == target.peerDID else {
+        errorMessage = String(localized: "This review is no longer current. Close it and reopen the conversation.")
+        return
+      }
+      reviewingCoordinatorID = ObjectIdentifier(coordinator)
+      proposal = loaded
     } catch {
       errorMessage =
         UserFacingError.message(
@@ -316,17 +218,21 @@ struct MLSPeerRepinSheet: View {
   }
 
   private func confirmRepin(_ proposal: PeerRepinProposalInfo) async {
-    guard let coordinator,
-      let headBytes = MLSPeerRepinFormatting.decodeHeadHex(proposal.offeredHeadHex)
-    else {
-      return
-    }
+    guard !isConfirming, !Task.isCancelled, isReviewCurrent(), let coordinator,
+      reviewingCoordinatorID == ObjectIdentifier(coordinator),
+      !coordinator.isClosedForSession, !coordinator.isHandleClosed,
+      self.proposal?.offeredHeadHex == proposal.offeredHeadHex,
+      let headBytes = MLSPeerRepinFormatting.confirmableHead(
+        for: proposal, peerDID: target.peerDID, showingPrevious: showPreviousNumber
+      )
+    else { return }
     isConfirming = true
     errorMessage = nil
     defer { isConfirming = false }
 
     do {
       try await coordinator.repinPeer(peerDid: target.peerDID, confirmedHead: headBytes)
+      guard !Task.isCancelled, isReviewCurrent() else { return }
       onConfirmed(target.peerDID)
       dismiss()
     } catch {

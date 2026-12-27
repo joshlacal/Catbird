@@ -30,20 +30,4 @@ extension View {
     self
     #endif
   }
-  
-  /// Applies the zoom navigation transition to a presented composer when the
-  /// shared namespace is available (iOS 26+ only). No-ops otherwise.
-  @ViewBuilder
-  func composerZoomTransition(namespace: Namespace.ID?) -> some View {
-    #if os(iOS)
-    if #available(iOS 26.0, *), let ns = namespace {
-      self.navigationTransition(.zoom(sourceID: "compose", in: ns))
-    } else {
-      self
-    }
-    #else
-    self
-    #endif
-  }
 }
-

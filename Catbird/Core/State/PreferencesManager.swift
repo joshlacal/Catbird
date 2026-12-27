@@ -148,7 +148,7 @@ final class PreferencesManager {
       items = try await transport.getPreferences()
     } else {
       guard let client = operation.client else { throw PreferencesManagerError.clientNotInitialized }
-      let response = try await client.app.bsky.actor.getPreferences(input: .init())
+      let response = try await client.getPreferencesCancellably()
       guard response.responseCode >= 200 && response.responseCode < 300,
             let fetched = response.data?.preferences.items else { throw PreferencesManagerError.invalidData }
       items = fetched
@@ -964,7 +964,7 @@ final class PreferencesManager {
     let pending = store.entries(accountDID: operation.accountDID)
     let pendingOrder = store.pinnedOrder(accountDID: operation.accountDID)
     let pendingSavedOrder = store.savedOrder(accountDID: operation.accountDID)
-    let response = try await client.app.bsky.actor.getPreferences(input: .init())
+    let response = try await client.getPreferencesCancellably()
     try validatePreferenceOperation(operation)
     guard (200..<300).contains(response.responseCode), let server = response.data else {
       throw PreferencesManagerError.invalidData
@@ -1423,8 +1423,7 @@ final class PreferencesManager {
       items = try await transport.getPreferences()
     } else {
       guard let client = operation.client else { throw PreferencesManagerError.clientNotInitialized }
-      let params = AppBskyActorGetPreferences.Parameters()
-      let serverPrefs = try await client.app.bsky.actor.getPreferences(input: params)
+      let serverPrefs = try await client.getPreferencesCancellably()
       guard serverPrefs.responseCode >= 200 && serverPrefs.responseCode < 300,
             let fetchedItems = serverPrefs.data?.preferences.items else {
         throw NSError(
@@ -1845,8 +1844,7 @@ final class PreferencesManager {
     let finishAccountIO = try beginSettingsAccountIO()
     defer { finishAccountIO?() }
     let feedRevisionAtRequest = feedLibraryWriteRevision
-    let params = AppBskyActorGetPreferences.Parameters()
-    let serverPrefs = try await client.app.bsky.actor.getPreferences(input: params)
+    let serverPrefs = try await client.getPreferencesCancellably()
 
     try validatePreferenceOperation(operation)
     guard (200..<300).contains(serverPrefs.responseCode), serverPrefs.data != nil else {
@@ -2389,6 +2387,21 @@ enum PreferencesManagerError: Error, LocalizedError {
       )
     case .accountChanged:
       return String(localized: "The account changed. Reload these settings before saving.", comment: "Preferences error when active account changed while editing settings.")
+    }
+  }
+}
+
+extension ATProtoClient {
+  /// `app.bsky.actor.getPreferences` for account-bound work that must stop on an account switch.
+  ///
+  /// Petrel coalesces identical GETs into an unstructured task that a cancelled caller cannot stop,
+  /// so a held read would outlive the switch and fail its drain. A response-limit scope opts the
+  /// read out of coalescing, which keeps cancellation connected to the request.
+  nonisolated func getPreferencesCancellably() async throws -> (
+    responseCode: Int, data: AppBskyActorGetPreferences.Output?
+  ) {
+    try await NetworkService.withResponseLimits(.default) {
+      try await self.app.bsky.actor.getPreferences(input: .init())
     }
   }
 }
