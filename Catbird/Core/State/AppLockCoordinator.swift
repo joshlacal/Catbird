@@ -70,6 +70,10 @@ final class AppLockCoordinator {
   @ObservationIgnored private let isAppAway: @MainActor () -> Bool
   /// macOS resigns active while the system's authentication dialog is up.
   @ObservationIgnored private let authPromptDeactivatesApp: Bool
+  /// Lock Now, a choice of delay, and locking on screen sleep or while away. Off on the
+  /// Mac, which locks only on returning after five minutes: locking there removes a
+  /// window's content when a sheet is open, and these would do that far more often.
+  @ObservationIgnored let allowsShorterRelock: Bool
   /// The app resigned active because of our own prompt; not yet counted as time away.
   @ObservationIgnored private var deactivatedByAuthPrompt = false
   @ObservationIgnored private var promptReturnTask: Task<Void, Never>?
@@ -96,6 +100,7 @@ final class AppLockCoordinator {
     isAppActive: @escaping @MainActor () -> Bool = AppLockCoordinator.defaultIsAppActive,
     isAppAway: @escaping @MainActor () -> Bool = AppLockCoordinator.defaultIsAppAway,
     authPromptDeactivatesApp: Bool = AppLockCoordinator.defaultAuthPromptDeactivatesApp,
+    allowsShorterRelock: Bool = AppLockCoordinator.defaultAllowsShorterRelock,
     observeLifecycle: Bool = false,
     honorsSavedPreference: Bool = true
   ) {
@@ -106,10 +111,12 @@ final class AppLockCoordinator {
     self.isAppActive = isAppActive
     self.isAppAway = isAppAway
     self.authPromptDeactivatesApp = authPromptDeactivatesApp
+    self.allowsShorterRelock = allowsShorterRelock
     // Synchronous read: the very first frame already knows whether to lock.
     let enabled = honorsSavedPreference && preferenceStore.isEnabled()
     self.isEnabled = enabled
-    self.timeout = preferenceStore.timeout()
+    // Without the choice, a stored delay neither shortens nor lengthens the wait.
+    self.timeout = allowsShorterRelock ? preferenceStore.timeout() : .defaultTimeout
     self.isLocked = enabled
     self.hasUnlockedThisProcess = !enabled
     if observeLifecycle {
@@ -272,6 +279,7 @@ final class AppLockCoordinator {
   /// A rejected prompt sets `lastFailure`; a failed save does not.
   @discardableResult
   func setTimeout(_ timeout: AppLockTimeout) async -> Bool {
+    guard allowsShorterRelock else { return false }
     guard timeout != self.timeout else { return true }
     guard !isAuthenticating else { return false }
     lastFailure = nil
@@ -300,7 +308,7 @@ final class AppLockCoordinator {
 
   /// Immediately locks all open windows when App Lock is enabled.
   func lockNow() {
-    guard isEnabled else { return }
+    guard isEnabled, allowsShorterRelock else { return }
     cancelInactivityRelockTimer()
     pendingAutoPromptOnActivation = false
     inactiveSince = nil

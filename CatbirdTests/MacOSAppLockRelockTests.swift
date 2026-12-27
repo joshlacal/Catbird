@@ -137,7 +137,8 @@ struct MacOSAppLockRelockTests {
       now: { clock.current },
       sleep: { duration in try await sleeper.sleep(duration) },
       isAppActive: isAppActive,
-      isAppAway: { !isAppActive() }
+      isAppAway: { !isAppActive() },
+      allowsShorterRelock: true
     )
     return CoordinatorFixture(
       coordinator: coordinator,

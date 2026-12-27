@@ -230,15 +230,17 @@
         }
         .disabled(!isAuthenticated)
 
-        Divider()
+        if appStateManager.appLock.allowsShorterRelock {
+          Divider()
 
-        Button {
-          appStateManager.appLock.lockNow()
-        } label: {
-          Text("Lock Catbird", comment: "macOS app menu item to immediately lock Catbird.")
+          Button {
+            appStateManager.appLock.lockNow()
+          } label: {
+            Text("Lock Catbird", comment: "macOS app menu item to immediately lock Catbird.")
+          }
+          .keyboardShortcut("l", modifiers: [.command, .shift])
+          .disabled(!canLockNow)
         }
-        .keyboardShortcut("l", modifiers: [.command, .shift])
-        .disabled(!canLockNow)
       }
 
       // File → New Window / New Post / New Conversation / Switch Account

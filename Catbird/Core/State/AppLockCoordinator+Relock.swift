@@ -132,6 +132,14 @@ extension AppLockCoordinator {
     }
   }
 
+  static var defaultAllowsShorterRelock: Bool {
+    #if os(macOS)
+      return false
+    #else
+      return true
+    #endif
+  }
+
   static var defaultAuthPromptDeactivatesApp: Bool {
     #if os(macOS)
       return true
@@ -189,7 +197,7 @@ extension AppLockCoordinator {
   /// authentication until the display wakes and the app is active.
   func handleScreenDidSleep() {
     isDisplayAsleep = true
-    guard isEnabled else { return }
+    guard isEnabled, allowsShorterRelock else { return }
     cancelInactivityRelockTimer()
     inactiveSince = nil
     pendingAutoPromptOnActivation = true
@@ -205,7 +213,7 @@ extension AppLockCoordinator {
   }
 
   func scheduleInactivityRelockTimerIfNeeded() {
-    guard isEnabled, !isLocked, inactivityRelockTask == nil else { return }
+    guard allowsShorterRelock, isEnabled, !isLocked, inactivityRelockTask == nil else { return }
     let elapsed = inactiveSince.map { now().timeIntervalSince($0) } ?? 0
     if timeout == .immediately || elapsed > timeout.interval || elapsed < 0 {
       if !isAppActive() || isDisplayAsleep {

@@ -29,7 +29,7 @@ struct AppLockSettingsControls: View {
       ProgressView("Updating app unlock…")
     }
 
-    if appLock.isEnabled {
+    if appLock.isEnabled, appLock.allowsShorterRelock {
       Picker(
         "Auto-Lock",
         selection: Binding(
