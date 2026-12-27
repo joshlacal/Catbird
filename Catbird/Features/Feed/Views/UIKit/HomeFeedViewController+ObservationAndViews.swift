@@ -111,16 +111,6 @@
         }
       )
 
-      self.outboxObserver = UIKitStateObserver(
-        observing: ComposerOutbox.shared,
-        tracking: { outbox in
-          _ = outbox.items
-        },
-        onChange: { [weak self] _ in
-          self?.refreshTopBannerState()
-        }
-      )
-
       var lastReselectionCount = self.sceneContext.navigationManager.reselectionCount(for: 0)
       self.reselectionObserver = UIKitStateObserver(
         observing: self.sceneContext.navigationManager,
@@ -257,7 +247,6 @@
       self.appStateObserver?.stopObserving()
       self.feedPostsObserver?.stopObserving()
       self.onboardingObserver?.stopObserving()
-      self.outboxObserver?.stopObserving()
       self.reselectionObserver?.stopObserving()
       self.shellEnvObserver?.stopObserving()
       self.askSettingsObserver?.stopObserving()
@@ -267,7 +256,6 @@
       self.appStateObserver = nil
       self.feedPostsObserver = nil
       self.onboardingObserver = nil
-      self.outboxObserver = nil
       self.reselectionObserver = nil
       self.shellEnvObserver = nil
       self.askSettingsObserver = nil
@@ -284,16 +272,14 @@
     var pendingRetry: PendingCommitRetryState?
     var isRetryingCommit = false
     var showResumableLensPill = false
-    var hasOutboxItems = false
 
     var hasAnyBanner: Bool {
-      self.pendingRetry != nil || self.showResumableLensPill || self.hasOutboxItems
+      self.pendingRetry != nil || self.showResumableLensPill
     }
   }
 
   struct HomeTopBannerView: View {
     let bannerState: HomeTopBannerState
-    let onReviewQueue: () -> Void
     let onRetryCommit: () -> Void
     let onDismissCommit: () -> Void
     let onOpenResumableLens: () -> Void
@@ -314,11 +300,6 @@
             onOpen: self.onOpenResumableLens,
             onDismiss: self.onDismissResumableLens
           )
-        }
-        if self.bannerState.hasOutboxItems {
-          ComposerOutboxBanner(onReviewQueue: self.onReviewQueue)
-            .padding(.horizontal, Space.screenMargin)
-            .padding(.vertical, Space.sm)
         }
       }
     }

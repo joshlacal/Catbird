@@ -37,117 +37,120 @@ struct ChatToolbarMenu: View {
   }
 }
 
-/// Toolbar menu for individual conversations
-struct ConversationToolbarMenu: View {
-  @Environment(AppState.self) private var appState
-  @Environment(SceneNavigationContext.self) private var sceneContext
-  let conversation: ChatBskyConvoDefs.ConvoView?
-  @State private var showingSettings = false
-  @State private var showingUpgradeToEncrypted = false
-  @State private var showingStartEncryptedGroup = false
+#if os(macOS)
+  /// Toolbar menu for individual conversations
+  struct ConversationToolbarMenu: View {
+    @Environment(AppState.self) private var appState
+    @Environment(SceneNavigationContext.self) private var sceneContext
+    let conversation: ChatBskyConvoDefs.ConvoView?
+    @State private var showingSettings = false
+    @State private var showingUpgradeToEncrypted = false
+    @State private var showingStartEncryptedGroup = false
 
-  private var directPeerParticipant: MLSParticipantViewModel? {
-    guard let convo = conversation,
-          !convo.isGroupConversation,
-          let member = convo.directDisplayMember(currentUserDID: appState.userDID),
-          !member.isDeletedBlueskyChatAccount else {
-      return nil
+    private var directPeerParticipant: MLSParticipantViewModel? {
+      guard let convo = conversation,
+        !convo.isGroupConversation,
+        let member = convo.directDisplayMember(currentUserDID: appState.userDID),
+        !member.isDeletedBlueskyChatAccount
+      else {
+        return nil
+      }
+      return MLSParticipantViewModel(
+        id: member.did.didString(),
+        handle: member.handle.description,
+        displayName: member.displayName,
+        avatarURL: member.finalAvatarURL()
+      )
     }
-    return MLSParticipantViewModel(
-      id: member.did.didString(),
-      handle: member.handle.description,
-      displayName: member.displayName,
-      avatarURL: member.finalAvatarURL()
-    )
+
+    var body: some View {
+      Menu {
+        if let convo = conversation {
+          Button {
+            Task {
+              await appState.chatManager.markConversationAsRead(convoId: convo.id)
+            }
+          } label: {
+            Label("Mark as Read", systemImage: "envelope.open")
+          }
+          .disabled(convo.unreadCount == 0)
+
+          Button {
+            if convo.muted {
+              Task { await appState.chatManager.unmuteConversation(convoId: convo.id) }
+            } else {
+              Task { await appState.chatManager.muteConversation(convoId: convo.id) }
+            }
+          } label: {
+            if convo.muted {
+              Label("Unmute", systemImage: "bell")
+            } else {
+              Label("Mute", systemImage: "bell.slash")
+            }
+          }
+
+          Divider()
+
+          if convo.isGroupConversation {
+            Button {
+              showingUpgradeToEncrypted = true
+            } label: {
+              Label("Upgrade to Encrypted Group", systemImage: "lock.shield.fill")
+            }
+          } else if directPeerParticipant != nil {
+            Button {
+              showingUpgradeToEncrypted = true
+            } label: {
+              Label("Upgrade to Encrypted Chat", systemImage: "lock.shield.fill")
+            }
+
+            Button {
+              showingStartEncryptedGroup = true
+            } label: {
+              Label("Start Encrypted Group", systemImage: "person.2.fill")
+            }
+          }
+
+          Divider()
+
+          Button {
+            showingSettings = true
+          } label: {
+            Label("Conversation Info", systemImage: "info.circle")
+          }
+        }
+      } label: {
+        Label("More", systemImage: "ellipsis")
+      }
+      .sheet(isPresented: $showingSettings) {
+        if let convo = conversation {
+          ConversationManagementView(conversation: convo)
+        }
+      }
+      .sheet(isPresented: $showingUpgradeToEncrypted) {
+        if let convo = conversation {
+          UpgradeBlueskyChatSheet(
+            conversation: convo,
+            currentUserDID: appState.userDID
+          )
+          .platformAgeProtected(.groupMessaging)
+          .applyAppStateEnvironment(appState)
+          .environment(sceneContext)
+        }
+      }
+      .sheet(isPresented: $showingStartEncryptedGroup) {
+        if let peer = directPeerParticipant {
+          NewConversationView(
+            initialGroupPrefill: EncryptedGroupPrefill(participants: [peer])
+          )
+          .platformAgeProtected(.groupMessaging)
+          .applyAppStateEnvironment(appState)
+          .environment(sceneContext)
+        }
+      }
+    }
   }
-
-  var body: some View {
-    Menu {
-      if let convo = conversation {
-        Button {
-          Task {
-            await appState.chatManager.markConversationAsRead(convoId: convo.id)
-          }
-        } label: {
-          Label("Mark as Read", systemImage: "envelope.open")
-        }
-        .disabled(convo.unreadCount == 0)
-
-        Button {
-          if convo.muted {
-            Task { await appState.chatManager.unmuteConversation(convoId: convo.id) }
-          } else {
-            Task { await appState.chatManager.muteConversation(convoId: convo.id) }
-          }
-        } label: {
-          if convo.muted {
-            Label("Unmute", systemImage: "bell")
-          } else {
-            Label("Mute", systemImage: "bell.slash")
-          }
-        }
-
-        Divider()
-
-        if convo.isGroupConversation {
-          Button {
-            showingUpgradeToEncrypted = true
-          } label: {
-            Label("Upgrade to Encrypted Group", systemImage: "lock.shield.fill")
-          }
-        } else if directPeerParticipant != nil {
-          Button {
-            showingUpgradeToEncrypted = true
-          } label: {
-            Label("Upgrade to Encrypted Chat", systemImage: "lock.shield.fill")
-          }
-
-          Button {
-            showingStartEncryptedGroup = true
-          } label: {
-            Label("Start Encrypted Group", systemImage: "person.2.fill")
-          }
-        }
-
-        Divider()
-
-        Button {
-          showingSettings = true
-        } label: {
-          Label("Conversation Info", systemImage: "info.circle")
-        }
-      }
-    } label: {
-      Label("More", systemImage: "ellipsis")
-    }
-    .sheet(isPresented: $showingSettings) {
-      if let convo = conversation {
-        ConversationManagementView(conversation: convo)
-      }
-    }
-    .sheet(isPresented: $showingUpgradeToEncrypted) {
-      if let convo = conversation {
-        UpgradeBlueskyChatSheet(
-          conversation: convo,
-          currentUserDID: appState.userDID
-        )
-        .platformAgeProtected(.groupMessaging)
-        .applyAppStateEnvironment(appState)
-        .environment(sceneContext)
-      }
-    }
-    .sheet(isPresented: $showingStartEncryptedGroup) {
-      if let peer = directPeerParticipant {
-        NewConversationView(
-          initialGroupPrefill: EncryptedGroupPrefill(participants: [peer])
-        )
-        .platformAgeProtected(.groupMessaging)
-        .applyAppStateEnvironment(appState)
-        .environment(sceneContext)
-      }
-    }
-  }
-}
+#endif
 
 /// Context menu plus its confirmation alerts/sheet for conversation rows.
 ///
@@ -158,9 +161,9 @@ struct ConversationToolbarMenu: View {
 struct ConversationContextMenu: ViewModifier {
   @Environment(AppState.self) private var appState
   let conversation: ChatBskyConvoDefs.ConvoView
+  var onRequestLeave: ((ChatBskyConvoDefs.ConvoView, Bool) -> Void)?
   @State private var showingSettings = false
-  @State private var showingDeleteAlert = false
-  @State private var showingOwnerLeaveAlert = false
+  @State private var localLeavePrompt: ChatInboxPrompt?
 
   /// Group owners can't leave until the group is locked (`OwnerCannotLeave`),
   /// so they get the lock-then-leave confirmation instead.
@@ -203,10 +206,10 @@ struct ConversationContextMenu: ViewModifier {
         }
 
         Button(role: .destructive) {
-          if isOwnedGroup {
-            showingOwnerLeaveAlert = true
+          if let onRequestLeave {
+            onRequestLeave(conversation, isOwnedGroup)
           } else {
-            showingDeleteAlert = true
+            localLeavePrompt = .leaveBluesky(conversation, isOwnedGroup: isOwnedGroup)
           }
         } label: {
           if isOwnedGroup {
@@ -219,25 +222,31 @@ struct ConversationContextMenu: ViewModifier {
       .sheet(isPresented: $showingSettings) {
         ConversationManagementView(conversation: conversation)
       }
-      .alert("Leave Conversation?", isPresented: $showingDeleteAlert) {
-        Button("Cancel", role: .cancel) { }
-        Button("Leave", role: .destructive) {
-          Task {
-            await appState.chatManager.leaveConversation(convoId: conversation.id)
+      .alert(
+        localLeavePrompt?.title ?? "",
+        isPresented: Binding(
+          get: { localLeavePrompt != nil },
+          set: { if !$0 { localLeavePrompt = nil } }
+        ),
+        presenting: localLeavePrompt
+      ) { prompt in
+        Button(prompt.cancelButtonTitle, role: .cancel) {
+          localLeavePrompt = nil
+        }
+        Button(prompt.confirmButtonTitle, role: .destructive) {
+          localLeavePrompt = nil
+          if case .confirmLeaveBluesky(let convo, let ownedGroup) = prompt.kind {
+            Task {
+              if ownedGroup {
+                await appState.chatManager.lockAndLeaveConversation(convoId: convo.id)
+              } else {
+                await appState.chatManager.leaveConversation(convoId: convo.id)
+              }
+            }
           }
         }
-      } message: {
-        Text("The conversation will be removed from your list. Your messages will be deleted for you, but not for the other participants.")
-      }
-      .alert("Lock & Leave Group", isPresented: $showingOwnerLeaveAlert) {
-        Button("Cancel", role: .cancel) { }
-        Button("Lock & Leave", role: .destructive) {
-          Task {
-            await appState.chatManager.lockAndLeaveConversation(convoId: conversation.id)
-          }
-        }
-      } message: {
-        Text("As the owner, you must lock this group before leaving. Your messages will be deleted for you, but not for the other participants.")
+      } message: { prompt in
+        Text(verbatim: prompt.message)
       }
   }
 }

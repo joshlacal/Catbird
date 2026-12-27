@@ -5,6 +5,7 @@ import Petrel
 /// Events that can trigger state invalidation across the app
 enum StateInvalidationEvent {
   case postCreated(AppBskyFeedDefs.PostView)
+  case postEdited(AppBskyFeedDefs.PostView)
   case replyCreated(AppBskyFeedDefs.PostView, parentUri: String)
   case postLiked(uri: String)
   case postUnliked(uri: String)
@@ -54,6 +55,7 @@ final class StateInvalidationBus {
   /// Zero-allocation throttle key avoiding String interpolation on hot event bursts.
   private enum ThrottleKey: Hashable {
     case postCreated
+    case postEdited(String)
     case replyCreated
     case postLiked
     case postUnliked
@@ -174,6 +176,12 @@ final class StateInvalidationBus {
   func notifyPostCreated(_ post: AppBskyFeedDefs.PostView) {
     notify(.postCreated(post))
   }
+
+  /// Convenience method for confirmed post edit events
+  @MainActor
+  func notifyPostEdited(_ post: AppBskyFeedDefs.PostView) {
+    notify(.postEdited(post))
+  }
   
   /// Convenience method for reply creation events
   @MainActor
@@ -256,6 +264,8 @@ final class StateInvalidationBus {
     switch event {
     case .postCreated:
       return .postCreated
+    case .postEdited(let post):
+      return .postEdited(post.uri.uriString())
     case .replyCreated:
       return .replyCreated
     case .postLiked:
@@ -291,6 +301,8 @@ final class StateInvalidationBus {
     switch event {
     case .postCreated(let post):
       return "postCreated(uri: \(post.uri))"
+    case .postEdited(let post):
+      return "postEdited(uri: \(post.uri), cid: \(post.cid.string))"
     case .replyCreated(let reply, let parentUri):
       return "replyCreated(uri: \(reply.uri), parent: \(parentUri))"
     case .postLiked(let uri):

@@ -42,13 +42,13 @@ struct ShareExtensionHandoffTests {
     )
     defaults.set(try JSONEncoder().encode(payload), forKey: IncomingSharedDraftHandler.payloadKey)
 
-    IncomingSharedDraftHandler.importIfAvailable(
+    await IncomingSharedDraftHandler.importIfAvailable(
       defaults: defaults,
       accountDID: accountA,
       coordinator: coordinator,
       preferredSceneID: sceneID,
       sharedDraftsDirectory: sharedDraftsDir
-    )
+    )?.value
 
     let newRequestID = try #require(context.postComposerRequest?.id)
     #expect(newRequestID != previousRequestID)
@@ -82,14 +82,16 @@ struct ShareExtensionHandoffTests {
         sharedDraftsDir: sharedDraftsDir
       )
 
-      let imported = SharedDraftImporter.makeDraftWithManagedMedia(
-        text: nil,
-        urls: nil,
-        imageURLs: [incomingURL],
-        imagesData: nil,
-        videoURLs: nil,
-        managedDraftsDirectory: sharedDraftsDir
-      )
+      let imported = await Task.detached(priority: .userInitiated) {
+        SharedDraftImporter.makeDraftWithManagedMedia(
+          text: nil,
+          urls: nil,
+          imageURLs: [incomingURL],
+          imagesData: nil,
+          videoURLs: nil,
+          managedDraftsDirectory: sharedDraftsDir
+        )
+      }.value
 
       let media = try #require(imported.draft.mediaItems.first)
       let restored = media.toMediaItem()
@@ -112,14 +114,16 @@ struct ShareExtensionHandoffTests {
       let legacyBytes = try Data(contentsOf: savedLegacyURL)
       #expect(SharedImageAttachmentExtractor.isValidImageData(legacyBytes))
 
-      let imported = SharedDraftImporter.makeDraftWithManagedMedia(
-        text: "From image viewer",
-        urls: nil,
-        imageURLs: [savedLegacyURL],
-        imagesData: nil,
-        videoURLs: nil,
-        managedDraftsDirectory: destDir
-      )
+      let imported = await Task.detached(priority: .userInitiated) {
+        SharedDraftImporter.makeDraftWithManagedMedia(
+          text: "From image viewer",
+          urls: nil,
+          imageURLs: [savedLegacyURL],
+          imagesData: nil,
+          videoURLs: nil,
+          managedDraftsDirectory: destDir
+        )
+      }.value
       let restored = try #require(imported.draft.mediaItems.first).toMediaItem()
       #expect(restored.image != nil)
       #expect(restored.rawData != nil)
@@ -181,13 +185,13 @@ struct ShareExtensionHandoffTests {
       }
       try #require(rootVC.presentedViewController === blockingViewer)
 
-      IncomingSharedDraftHandler.importIfAvailable(
+      await IncomingSharedDraftHandler.importIfAvailable(
         defaults: defaults,
         accountDID: accountA,
         coordinator: coordinator,
         preferredSceneID: windowState.sceneID,
         sharedDraftsDirectory: sharedDraftsDir
-      )
+      )?.value
 
       for _ in 0..<60 where context.postComposerRequest == nil || rootVC.presentedViewController != nil {
         try await Task.sleep(for: .milliseconds(25))
@@ -259,13 +263,13 @@ struct ShareExtensionHandoffTests {
         environment: CatbirdShellEnvironment()
       )
       defer { rootVC.dismiss(animated: false) }
-      IncomingSharedDraftHandler.importIfAvailable(
+      await IncomingSharedDraftHandler.importIfAvailable(
         defaults: defaults,
         accountDID: accountA,
         coordinator: coordinator,
         preferredSceneID: windowState.sceneID,
         sharedDraftsDirectory: sharedDraftsDir
-      )
+      )?.value
 
       for _ in 0..<120 where modals.activeComposerController?.isBeingPresented != false {
         try await Task.sleep(for: .milliseconds(25))

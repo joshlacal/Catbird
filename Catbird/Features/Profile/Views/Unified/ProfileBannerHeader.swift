@@ -26,6 +26,7 @@ struct ProfileBannerHeader: View {
 
   @Environment(\.moderationPolicy) private var moderationPolicy
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.catbirdTheme) private var theme
 
   init(bannerURL: URL?, did: String? = nil, labels: [ComAtprotoLabelDefs.Label]? = nil) {
     self.bannerURL = bannerURL
@@ -61,7 +62,7 @@ struct ProfileBannerHeader: View {
                   .aspectRatio(contentMode: .fill)
               }
               .overlay {
-                Color.black.opacity(0.15)
+                theme.bannerScrimGradient
               }
               .clipped()
           } else {
@@ -78,11 +79,11 @@ struct ProfileBannerHeader: View {
   /// Shown in place of a banner the moderation policy blurs.
   private var concealedPlaceholder: some View {
     Rectangle()
-      .fill(Color.gray.opacity(0.2))
+      .fill(theme.surface(.elevated))
       .overlay {
         Image(systemName: "eye.slash.fill")
           .appFont(AppTextRole.title2)
-          .foregroundStyle(Color.secondary.opacity(0.5))
+          .foregroundStyle(theme.text(.tertiary))
       }
   }
 }
@@ -94,6 +95,6 @@ struct ProfileBannerFallback: View {
 
   var body: some View {
     theme.surface(.canvas)
-      .overlay { theme.accentChrome.opacity(0.25) }
+      .overlay { theme.bannerFallbackTint }
   }
 }

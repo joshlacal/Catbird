@@ -350,15 +350,17 @@ struct ListsManagerView: View {
   /// stack, so rows push there instead of onto the tab behind the sheet, and only moderation
   /// lists are shown to match the Settings row.
   private let isHostedInSettings: Bool
-  
-  init(isHostedInSettings: Bool = false) {
+  private let path: Binding<CatbirdNavigationPath>?
+
+  init(isHostedInSettings: Bool = false, path: Binding<CatbirdNavigationPath>? = nil) {
     self.isHostedInSettings = isHostedInSettings
+    self.path = path
   }
-  
+
   var body: some View {
     Group {
       if let viewModel {
-        ListsManagerContent(viewModel: viewModel, isHostedInSettings: isHostedInSettings)
+        ListsManagerContent(viewModel: viewModel, isHostedInSettings: isHostedInSettings, path: path)
       } else {
         ProgressView()
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -393,6 +395,7 @@ private struct ListsManagerContent: SettingsFormContent {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Bindable var viewModel: ListsManagerViewModel
   let isHostedInSettings: Bool
+  let path: Binding<CatbirdNavigationPath>?
   @State private var localDestination: ListLocalDestination?
 
   var body: some View {
@@ -442,7 +445,8 @@ private struct ListsManagerContent: SettingsFormContent {
         ListsManagerPresentations(
           viewModel: viewModel,
           isHostedInSettings: isHostedInSettings,
-          onOpenList: { uri in navigate(to: .detail(uri)) }
+          onOpenList: { uri in navigate(to: .detail(uri)) },
+          onOpenStarterPack: { uri in push(.starterPack(uri)) }
         )
       )
   }
@@ -534,7 +538,7 @@ private struct ListsManagerContent: SettingsFormContent {
         Section {
           ForEach(viewModel.filteredStarterPacks, id: \.uri) { pack in
             Button {
-              sceneContext.navigationManager.navigate(to: .starterPack(pack.uri))
+              push(.starterPack(pack.uri))
             } label: {
               StarterPackRowView(pack: pack, hasMargins: false)
                 .contentShape(Rectangle())
@@ -585,11 +589,19 @@ private struct ListsManagerContent: SettingsFormContent {
     }
     switch destination {
     case .detail(let uri):
-      sceneContext.navigationManager.navigate(to: .listFeed(uri))
+      push(.listFeed(uri))
     case .edit(let uri):
-      sceneContext.navigationManager.navigate(to: .editList(uri))
+      push(.editList(uri))
     case .members(let uri):
-      sceneContext.navigationManager.navigate(to: .listMembers(uri))
+      push(.listMembers(uri))
+    }
+  }
+
+  private func push(_ destination: NavigationDestination) {
+    if let path {
+      path.wrappedValue.append(destination)
+    } else {
+      sceneContext.navigationManager.navigate(to: destination)
     }
   }
 }
@@ -598,10 +610,10 @@ private struct ListsManagerContent: SettingsFormContent {
 
 /// Error and delete alerts plus the create-list sheet.
 private struct ListsManagerPresentations: ViewModifier {
-  @Environment(SceneNavigationContext.self) private var sceneContext
   @Bindable var viewModel: ListsManagerViewModel
   let isHostedInSettings: Bool
   let onOpenList: (ATProtocolURI) -> Void
+  let onOpenStarterPack: (ATProtocolURI) -> Void
 
   func body(content: Content) -> some View {
     content
@@ -665,7 +677,7 @@ private struct ListsManagerPresentations: ViewModifier {
       }
       .sheet(isPresented: $viewModel.showingCreateStarterPack) {
         StarterPackWizardView(mode: .create) { uri in
-          sceneContext.navigationManager.navigate(to: .starterPack(uri))
+          onOpenStarterPack(uri)
           Task { await viewModel.loadStarterPacks() }
         }
       }

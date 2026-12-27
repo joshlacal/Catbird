@@ -72,23 +72,13 @@ final class ListMemberManagementViewModel {
       }
       
       logger.debug("ATProto client available, proceeding with data load")
-      
-      // Load list details and members concurrently
-      async let listDetailsTask = appState.listManager.getListDetails(listURI)
-      async let membersPageTask = appState.listManager.getListMembersPage(listURI, cursor: nil, limit: 50)
-      
-      listDetails = try await listDetailsTask
-      let page = try await membersPageTask
-      members = page.members
-      memberItemURIs.removeAll()
-      for item in page.items {
-        memberItemURIs[item.subject.did.didString()] = item.uri
-      }
-      membersCursor = page.cursor
-      hasMoreMembers = page.cursor != nil && !page.items.isEmpty
-      
+
+      let page = try await appState.listManager.getListPage(listURI, cursor: nil, limit: 50)
+      listDetails = page.list
+      applyFirstMembersPage(page)
+
       logger.info("Successfully loaded list data: \(self.members.count) members for list '\(self.listDetails?.name ?? "Unknown")'")
-      
+
     } catch {
       logger.error("Failed to load list data: \(error.localizedDescription)")
       reportLoadFailure(
@@ -98,6 +88,16 @@ final class ListMemberManagementViewModel {
     }
 
     isLoading = false
+  }
+
+  private func applyFirstMembersPage(_ page: ListManager.ListPage) {
+    members = page.members
+    memberItemURIs.removeAll()
+    for item in page.items {
+      memberItemURIs[item.subject.did.didString()] = item.uri
+    }
+    membersCursor = page.cursor
+    hasMoreMembers = page.cursor != nil && !page.items.isEmpty
   }
 
   /// An alert when members already show, otherwise an error in their place.
@@ -110,19 +110,20 @@ final class ListMemberManagementViewModel {
       showingError = true
     }
   }
-  
+
   @MainActor
   func loadMoreMembersIfNeeded() async {
     guard !isLoadingMoreMembers, hasMoreMembers, !isLoading else { return }
     isLoadingMoreMembers = true
     defer { isLoadingMoreMembers = false }
-    
+
     do {
-      let page = try await appState.listManager.getListMembersPage(
+      let page = try await appState.listManager.getListPage(
         listURI,
         cursor: membersCursor,
         limit: 50
       )
+      listDetails = page.list
       let existingDIDs = Set(members.map { $0.did.didString() })
       let newMembers = page.members.filter { !existingDIDs.contains($0.did.didString()) }
       members.append(contentsOf: newMembers)
@@ -135,26 +136,16 @@ final class ListMemberManagementViewModel {
       logger.error("Failed to load more members: \(error.localizedDescription)")
     }
   }
-  
+
   @MainActor
   func refreshData() async {
     do {
-      // Force refresh from server
-      listDetails = try await appState.listManager.getListDetails(listURI, forceRefresh: true)
-      membersCursor = nil
-      hasMoreMembers = true
-      let page = try await appState.listManager.getListMembersPage(listURI, cursor: nil, limit: 50)
-      members = page.members
-      memberItemURIs.removeAll()
-      for item in page.items {
-        memberItemURIs[item.subject.did.didString()] = item.uri
-      }
-      membersCursor = page.cursor
-      hasMoreMembers = page.cursor != nil && !page.items.isEmpty
-      
+      let page = try await appState.listManager.getListPage(listURI, cursor: nil, limit: 50)
+      listDetails = page.list
+      applyFirstMembersPage(page)
+
       loadErrorMessage = nil
       logger.info("Refreshed list data: \(self.members.count) members")
-      
     } catch {
       logger.error("Failed to refresh list data: \(error.localizedDescription)")
       reportLoadFailure(

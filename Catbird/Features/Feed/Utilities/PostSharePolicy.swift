@@ -26,9 +26,13 @@ enum PostSharePolicy {
     }
   }
 
-  /// The post's link on bsky.app. A post in a private space has none.
+  /// Links and chat embeds are limited to public post records.
+  static func isPublicPost(_ post: AppBskyFeedDefs.PostView) -> Bool {
+    post.uri.spaceRef == nil && post.uri.collectionNSID == AppBskyFeedPost.typeNSID
+  }
+
   static func publicLink(for post: AppBskyFeedDefs.PostView) -> URL? {
-    guard post.uri.spaceRef == nil, post.uri.collectionNSID == AppBskyFeedPost.typeNSID else { return nil }
+    guard isPublicPost(post) else { return nil }
     return ActionButtonViewModel.shareURL(for: post)
   }
 }

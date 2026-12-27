@@ -5,10 +5,10 @@
 //  Created by Claude on 8/26/25.
 //
 
-import OSLog
-import SwiftUI
 import AVFoundation
+import OSLog
 import Observation
+import SwiftUI
 
 struct AudioVisualizerPreview: View {
   @Environment(AppState.self) private var appState
@@ -22,29 +22,28 @@ struct AudioVisualizerPreview: View {
   @State private var generationError: String?
   @State private var showingErrorAlert = false
 
+  @State private var selectedBackdrop: AudioVisualizerBackdrop = .catbirdBlue
+  @State private var showProfilePictureOverlay = true
+
   let audioURL: URL
   let audioDuration: TimeInterval
   let onVideoGenerated: (URL) -> Void
   let onCancel: () -> Void
 
-  // Waveform data
   @State private var waveformAnalyzer = AudioWaveformAnalyzer()
   @State private var waveformData: [WaveformPoint] = []
 
+  private static let skipStep: TimeInterval = 5
+  private static let previewLogger = Logger(subsystem: "blue.catbird", category: "AudioVisualizerPreview")
+
   var body: some View {
     NavigationStack {
-      ScrollView {
-        VStack(spacing: Space.xxl) {
-          videoPreview
-          if isGeneratingVideo {
-            generationSection
-          } else {
-            controlsSection
-          }
-        }
-        .padding(Space.screenMargin)
+      ViewThatFits(in: .vertical) {
+        studioLayout
+        ScrollView { studioLayout }
+          .scrollBounceBehavior(.basedOnSize)
       }
-      .scrollBounceBehavior(.basedOnSize)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
       .navigationTitle("Audio Visualizer")
       .toolbarTitleDisplayMode(.inline)
       .toolbar {
@@ -54,71 +53,150 @@ struct AudioVisualizerPreview: View {
           }
           .disabled(isGeneratingVideo)
         }
-      }
-      .alert("Generation Error", isPresented: $showingErrorAlert) {
-        Button("OK") { }
-      } message: {
-        if let generationError {
-          Text(generationError)
-        } else {
-          Text("An unknown error occurred")
+
+        ToolbarItem(placement: .primaryAction) {
+          Button("Generate Video") {
+            generateVideo()
+          }
+          .disabled(isGeneratingVideo)
         }
       }
-      .task {
-        await loadWaveformData()
+      .alert("Generation Error", isPresented: $showingErrorAlert) {
+        Button("OK") {}
+      } message: {
+        Text(generationError ?? "An unknown error occurred")
       }
-      .task {
-        await visualizerService.loadAvatar(from: avatarAddress)
-      }
+      .task { await loadWaveformData() }
+      .task { await visualizerService.loadAvatar(from: avatarAddress) }
       .onDisappear {
         audioPlaybackService.stop()
         generationTask?.cancel()
         generationTask = nil
       }
     }
+    .catbirdSheetChrome()
   }
 
-  // MARK: - View Sections
+  // MARK: - Studio Layout
 
-  /// The frame of the video that belongs to the moment being played.
+  private var studioLayout: some View {
+    VStack(spacing: 0) {
+      VStack(spacing: Space.xxl) {
+        videoPreview
+        if isGeneratingVideo {
+          generationSection
+        } else {
+          scrubberSection
+          transportCapsule
+        }
+      }
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.top, Space.xl)
+      .padding(.bottom, Space.lg)
+
+      Spacer(minLength: Space.lg)
+
+      if !isGeneratingVideo {
+        AudioVisualizerExportShelf(
+          selectedBackdrop: $selectedBackdrop,
+          showProfilePictureOverlay: $showProfilePictureOverlay
+        )
+      }
+    }
+  }
+
   private var videoPreview: some View {
     let video = visualizerService.getVideoSize(for: audioDuration)
-    let time = min(audioPlaybackService.progress, audioDuration)
+    let time = clampedCurrentTime
     let hasAvatar = visualizerService.profileImageCache != nil
+    let backdropColor = selectedBackdrop.backgroundColor
+    let foregroundColor = selectedBackdrop.foregroundColor
+    let showOverlay = showProfilePictureOverlay
+
     return Canvas { context, size in
       context.withCGContext { drawing in
         drawing.scaleBy(x: size.width / video.width, y: size.height / video.height)
         drawing.drawText {
-          visualizerService.renderMemoryEfficientFrameContent(
-            context: drawing, currentTime: time, duration: audioDuration, waveformPoints: waveformData,
-            username: username, accentColor: videoColor, videoSize: video)
+          visualizerService.renderStudioFrameContent(
+            context: drawing,
+            spec: AudioVisualizerFrameSpec(
+              currentTime: time,
+              duration: audioDuration,
+              waveformPoints: waveformData,
+              username: username,
+              accentColor: backdropColor,
+              videoSize: video,
+              showProfileOverlay: showOverlay,
+              foregroundColor: foregroundColor
+            )
+          )
         }
       }
     }
-    .id(hasAvatar)
+    .id("\(hasAvatar)-\(selectedBackdrop.rawValue)-\(showOverlay)")
     .aspectRatio(video.width / video.height, contentMode: .fit)
     .catbirdClip(.lg)
+    .catbirdElevation(.raised)
     .accessibilityElement()
     .accessibilityLabel("Video preview")
   }
 
-  private var controlsSection: some View {
-    VStack(spacing: Space.md) {
-      Button(action: togglePlayback) {
-        Label(
-          audioPlaybackService.isPlaying ? "Pause Preview" : "Play Preview",
-          systemImage: audioPlaybackService.isPlaying ? "pause.fill" : "play.fill"
-        )
-        .frame(maxWidth: .infinity)
-      }
-      .buttonStyle(.catbird(.tonal, size: .lg))
+  private var scrubberSection: some View {
+    VStack(spacing: Space.sm) {
+      AudioWaveformScrubber(
+        waveformPoints: waveformData,
+        currentTime: clampedCurrentTime,
+        duration: audioDuration,
+        onSeek: { target in
+          audioPlaybackService.seek(to: target, duration: audioDuration)
+        }
+      )
 
-      Button(action: generateVideo) {
-        Text("Generate Video")
-          .frame(maxWidth: .infinity)
+      HStack {
+        Text(verbatim: formatTime(clampedCurrentTime))
+          .appFont(AppTextRole.footnote.monospacedDigits())
+          .foregroundStyle(theme.text(.secondary))
+        Spacer()
+        Text(verbatim: formatTime(audioDuration))
+          .appFont(AppTextRole.footnote.monospacedDigits())
+          .foregroundStyle(theme.text(.secondary))
       }
-      .buttonStyle(.catbird(.primary, size: .lg))
     }
+  }
+
+  private var transportCapsule: some View {
+    HStack(spacing: Space.xxl) {
+      CatbirdIconButton(
+        systemImage: "gobackward.5",
+        label: "Skip back 5 seconds",
+        size: .md,
+        style: .quiet
+      ) {
+        skip(by: -Self.skipStep)
+      }
+
+      CatbirdIconButton(
+        systemImage: audioPlaybackService.isPlaying ? "pause.fill" : "play.fill",
+        label: audioPlaybackService.isPlaying ? "Pause" : "Play",
+        size: .lg,
+        style: .primary
+      ) {
+        togglePlayback()
+      }
+
+      CatbirdIconButton(
+        systemImage: "goforward.5",
+        label: "Skip forward 5 seconds",
+        size: .md,
+        style: .quiet
+      ) {
+        skip(by: Self.skipStep)
+      }
+    }
+    .padding(.horizontal, Space.xl)
+    .padding(.vertical, Space.sm)
+    .catbirdGlass(.regular, in: Capsule(style: .continuous), interactive: true)
+    .catbirdElevation(.floating)
   }
 
   private var generationSection: some View {
@@ -145,6 +223,12 @@ struct AudioVisualizerPreview: View {
 
   // MARK: - Computed Properties
 
+  private var clampedCurrentTime: TimeInterval {
+    let safeDuration = audioDuration.isFinite ? max(0, audioDuration) : 0
+    let safeProgress = audioPlaybackService.progress.isFinite ? max(0, audioPlaybackService.progress) : 0
+    return min(safeProgress, safeDuration)
+  }
+
   private var username: String {
     appState.currentUserProfile?.handle.description ?? "user"
   }
@@ -153,96 +237,91 @@ struct AudioVisualizerPreview: View {
     appState.currentUserProfile?.avatar?.description
   }
 
-  /// The deep shade of the reader's accent, in every appearance: the wave, the time and the name are white.
-  private var videoColor: Color {
-    CatbirdThemeColors.resolve(colorScheme: .light, accent: appState.themeManager.currentAccentColor).accentText
-  }
-
   private var progressText: LocalizedStringResource {
-    let progress = visualizerService.progress
-
-    switch progress {
-    case 0..<0.2:
-      return "Analyzing audio waveform…"
-    case 0.2..<0.4:
-      return "Setting up video encoder…"
-    case 0.4..<0.8:
-      return "Rendering video frames…"
-    case 0.8..<0.9:
-      return "Adding audio track…"
-    case 0.9..<1.0:
-      return "Finalizing video…"
-    default:
-      return "Almost done…"
+    switch visualizerService.progress {
+    case 0..<0.2: return "Analyzing audio waveform…"
+    case 0.2..<0.4: return "Setting up video encoder…"
+    case 0.4..<0.8: return "Rendering video frames…"
+    case 0.8..<0.9: return "Adding audio track…"
+    case 0.9..<1.0: return "Finalizing video…"
+    default: return "Almost done…"
     }
   }
+}
 
-  // MARK: - Waveform Loading
-  
+// MARK: - Actions
+
+extension AudioVisualizerPreview {
   private func loadWaveformData() async {
     do {
       waveformData = try await waveformAnalyzer.analyzeAudioFile(at: audioURL).waveformPoints
     } catch {
-      // Without its data the video draws a moving wave, and so does its preview.
-      logger.debug("Failed to analyze audio waveform: \(error)")
+      Self.previewLogger.debug("Failed to analyze audio waveform: \(error)")
     }
   }
 
-  // MARK: - Actions
-  
   private func togglePlayback() {
     if audioPlaybackService.isPlaying {
-      stopPreview()
+      audioPlaybackService.pause()
+    } else if audioPlaybackService.hasLoadedAudio {
+      resumePreview()
     } else {
-      startPreview()
+      startPreview(from: clampedCurrentTime)
     }
   }
-  
-  private func startPreview() {
+
+  private func skip(by delta: TimeInterval) {
+    audioPlaybackService.seek(to: clampedCurrentTime + delta, duration: audioDuration)
+  }
+
+  private func startPreview(from startTime: TimeInterval) {
     do {
-      try audioPlaybackService.play(url: audioURL)
+      try audioPlaybackService.play(url: audioURL, from: startTime)
     } catch {
-      Logger(subsystem: "blue.catbird", category: "AudioVisualizerPreview")
-        .error("Failed to start audio preview playback: \(error.localizedDescription, privacy: .public)")
-      if let message = UserFacingError.message(
-        for: error,
-        action: String(localized: "play this audio preview", comment: "Action phrase when audio preview playback fails")
-      ) {
-        generationError = message
-        showingErrorAlert = true
-      }
+      presentPlaybackError(error)
     }
   }
-  
-  private func stopPreview() {
-    audioPlaybackService.stop()
+
+  private func resumePreview() {
+    do {
+      try audioPlaybackService.resume()
+    } catch {
+      presentPlaybackError(error)
+    }
   }
-  
-  private func resetPreview() {
-    stopPreview()
+
+  private func presentPlaybackError(_ error: Error) {
+    let action = String(
+      localized: "play this audio preview",
+      comment: "Action phrase when audio preview playback fails"
+    )
+    presentError(error, action: action)
   }
-  
+
   private func generateVideo() {
     guard !isGeneratingVideo else { return }
-    
-    stopPreview()
+
+    audioPlaybackService.pause()
     isGeneratingVideo = true
     generationTask?.cancel()
-    
+
+    let backdropColor = selectedBackdrop.backgroundColor
+    let foregroundColor = selectedBackdrop.foregroundColor
+    let showOverlay = showProfilePictureOverlay
+
     generationTask = Task { @MainActor in
-      defer {
-        generationTask = nil
-      }
+      defer { generationTask = nil }
       do {
         let videoURL = try await visualizerService.generateVisualizerVideo(
           audioURL: audioURL,
           profileImage: nil,
           username: username,
-          accentColor: videoColor,
+          accentColor: backdropColor,
           duration: audioDuration,
-          avatarURL: avatarAddress
+          avatarURL: showOverlay ? avatarAddress : nil,
+          showProfileOverlay: showOverlay,
+          foregroundColor: foregroundColor
         )
-
         guard !Task.isCancelled else {
           isGeneratingVideo = false
           try? FileManager.default.removeItem(at: videoURL)
@@ -254,61 +333,56 @@ struct AudioVisualizerPreview: View {
       } catch is CancellationError {
         isGeneratingVideo = false
       } catch {
-        guard !Task.isCancelled else {
-          isGeneratingVideo = false
-          return
-        }
-        isGeneratingVideo = false
-        Logger(subsystem: "blue.catbird", category: "AudioVisualizerPreview")
-          .error("Failed to generate audio visualizer video: \(error.localizedDescription, privacy: .public)")
-        if let message = UserFacingError.message(
-          for: error,
-          action: String(localized: "generate the audio video", comment: "Action phrase when generating an audio visualizer video fails")
-        ) {
-          generationError = message
-          showingErrorAlert = true
-        }
+        handleGenerationFailure(error)
       }
     }
   }
-  
+
+  private func handleGenerationFailure(_ error: Error) {
+    guard !Task.isCancelled else {
+      isGeneratingVideo = false
+      return
+    }
+    isGeneratingVideo = false
+    presentError(
+      error,
+      action: String(
+        localized: "generate the audio video",
+        comment: "Action phrase when generating an audio visualizer video fails"
+      )
+    )
+  }
+
+  private func presentError(_ error: Error, action: String) {
+    Self.previewLogger.error("Audio visualizer error: \(error.localizedDescription, privacy: .public)")
+    if let message = UserFacingError.message(for: error, action: action) {
+      generationError = message
+      showingErrorAlert = true
+    }
+  }
+
+  private func formatTime(_ timeInterval: TimeInterval) -> String {
+    let safeSeconds = timeInterval.isFinite ? max(0, Int(timeInterval.rounded())) : 0
+    return Duration.seconds(safeSeconds).formatted(.time(pattern: .minuteSecond))
+  }
+
   private func handleCancel() {
     generationTask?.cancel()
     generationTask = nil
     isGeneratingVideo = false
-    resetPreview()
+    audioPlaybackService.stop()
     onCancel()
     dismiss()
   }
 }
 
-// MARK: - Drawing
-
-extension CGContext {
-  /// Runs `draw` with this context as the one that text is drawn in.
-  fileprivate func drawText(_ draw: () -> Void) {
-    #if os(iOS)
-      UIGraphicsPushContext(self)
-      defer { UIGraphicsPopContext() }
-    #else
-      NSGraphicsContext.saveGraphicsState()
-      NSGraphicsContext.current = NSGraphicsContext(cgContext: self, flipped: true)
-      defer { NSGraphicsContext.restoreGraphicsState() }
-    #endif
-    draw()
-  }
-}
-
-// MARK: - Preview
-
 #if DEBUG
   #Preview("AudioVisualizerPreview") {
     AudioVisualizerPreview(
       audioURL: URL(fileURLWithPath: "/tmp/test.m4a"),
-      audioDuration: 30.0,
+      audioDuration: 42.0,
       onVideoGenerated: { _ in },
       onCancel: {}
     )
-}
-
+  }
 #endif

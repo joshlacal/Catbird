@@ -39,7 +39,7 @@ struct WaveformView: View {
   }
   
   var body: some View {
-    HStack(alignment: .center, spacing: 3) {
+    HStack(alignment: .center, spacing: Space.xs) {
       ForEach(0..<barCount, id: \.self) { index in
         waveformBar(for: index)
       }
@@ -63,9 +63,9 @@ struct WaveformView: View {
     let height = calculateBarHeight(for: index)
     let opacity = calculateBarOpacity(for: index)
     
-    return RoundedRectangle(cornerRadius: 2)
+    return Capsule(style: .continuous)
       .fill(accentColor.opacity(opacity))
-      .frame(width: 4, height: height)
+      .frame(width: Space.xs, height: height)
       .catbirdAnimation(Motion.instant, reducedFallback: nil, value: height)
   }
   
@@ -143,8 +143,10 @@ struct StaticWaveformView: View {
   
   private let waveformHeight: CGFloat = 80
   
+  private let waveformOpacity: Double = 0.8
+
   var body: some View {
-    GeometryReader { geometry in
+    GeometryReader { _ in
       Canvas { context, size in
         drawWaveform(in: context, size: size)
         drawPlayhead(in: context, size: size)
@@ -152,30 +154,30 @@ struct StaticWaveformView: View {
     }
     .frame(height: waveformHeight)
   }
-  
+
   private func drawWaveform(in context: GraphicsContext, size: CGSize) {
     guard !waveformData.isEmpty else { return }
-    
+
     let centerY = size.height / 2
     let maxAmplitude = size.height * 0.4
     let pointWidth = size.width / CGFloat(waveformData.count)
-    
+
     var path = Path()
-    
+
     for (index, point) in waveformData.enumerated() {
-      let x = CGFloat(index) * pointWidth
+      let xPos = CGFloat(index) * pointWidth
       let amplitude = CGFloat(point.amplitude) * maxAmplitude
-      
+
       // Draw positive wave
-      path.move(to: CGPoint(x: x, y: centerY))
-      path.addLine(to: CGPoint(x: x, y: centerY - amplitude))
-      
+      path.move(to: CGPoint(x: xPos, y: centerY))
+      path.addLine(to: CGPoint(x: xPos, y: centerY - amplitude))
+
       // Draw negative wave
-      path.move(to: CGPoint(x: x, y: centerY))
-      path.addLine(to: CGPoint(x: x, y: centerY + amplitude))
+      path.move(to: CGPoint(x: xPos, y: centerY))
+      path.addLine(to: CGPoint(x: xPos, y: centerY + amplitude))
     }
-    
-    context.stroke(path, with: .color(accentColor.opacity(0.8)), lineWidth: 2)
+
+    context.stroke(path, with: .color(accentColor.opacity(waveformOpacity)), lineWidth: Space.hairline)
   }
   
   private func drawPlayhead(in context: GraphicsContext, size: CGSize) {
@@ -209,8 +211,10 @@ struct FrequencyVisualizerView: View {
     accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
   }
   
+  private let gradientBaseOpacity: Double = 0.3
+
   var body: some View {
-    HStack(alignment: .bottom, spacing: 2) {
+    HStack(alignment: .bottom, spacing: Space.hairline) {
       ForEach(0..<min(binCount, frequencyBins.count), id: \.self) { index in
         frequencyBar(for: index)
       }
@@ -219,23 +223,22 @@ struct FrequencyVisualizerView: View {
       startFrequencyAnimation()
     }
   }
-  
+
   private func frequencyBar(for index: Int) -> some View {
     let height = calculateFrequencyBarHeight(for: index)
-    let hue = Double(index) / Double(binCount) * 0.8 // Rainbow effect
-    
-    return RoundedRectangle(cornerRadius: 1)
+
+    return Capsule(style: .continuous)
       .fill(
         LinearGradient(
           colors: [
-            accentColor.opacity(0.3),
+            accentColor.opacity(gradientBaseOpacity),
             accentColor
           ],
           startPoint: .bottom,
           endPoint: .top
         )
       )
-      .frame(width: 8, height: height)
+      .frame(width: Space.sm, height: height)
       .catbirdAnimation(Motion.instant, reducedFallback: nil, value: height)
   }
   
@@ -267,8 +270,8 @@ struct FrequencyVisualizerView: View {
 
 #if DEBUG
   private func generateSampleWaveform() -> [Float] {
-    (0..<100).map { i in
-      Float(sin(Double(i) * 0.1) * 0.5 + 0.5) * Float.random(in: 0.3...1.0)
+    (0..<100).map { index in
+      Float(sin(Double(index) * 0.1) * 0.5 + 0.5) * Float.random(in: 0.3...1.0)
     }
   }
 
@@ -278,48 +281,47 @@ struct FrequencyVisualizerView: View {
 
   #Preview("Waveform Gallery") {
     Group {
-      VStack(spacing: 20) {
+      VStack(spacing: Space.xl) {
         Text("Recording Waveform")
-          .font(.headline)
+          .appFont(AppTextRole.headline)
 
         WaveformView(
           samples: [],
           currentLevel: 0.7,
           isRecording: true,
-          accentColor: .blue
+          accentColor: .accentColor
         )
 
         Text("Static Waveform")
-          .font(.headline)
+          .appFont(AppTextRole.headline)
 
         WaveformView(
           samples: generateSampleWaveform(),
           currentLevel: 0,
           isRecording: false,
-          accentColor: .blue
+          accentColor: .accentColor
         )
 
         Text("Frequency Visualizer")
-          .font(.headline)
+          .appFont(AppTextRole.headline)
 
         FrequencyVisualizerView(
           frequencyBins: generateSampleFrequencies(),
-          accentColor: .purple
+          accentColor: .accentColor
         )
+      }
+      .padding(Space.lg)
     }
-      .padding()
   }
-}
 
-#Preview("WaveformView") {
-  WaveformView(
-    samples: (0..<50).map { _ in Float.random(in: 0...1) },
-    currentLevel: 0.6,
-    isRecording: true,
-    accentColor: .blue
-  )
-  .frame(height: 60)
-  .padding()
-}
-
+  #Preview("WaveformView") {
+    WaveformView(
+      samples: (0..<50).map { _ in Float.random(in: 0...1) },
+      currentLevel: 0.6,
+      isRecording: true,
+      accentColor: .accentColor
+    )
+    .frame(height: Space.x6l)
+    .padding(Space.lg)
+  }
 #endif
