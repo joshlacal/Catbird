@@ -100,9 +100,9 @@ struct PostShareLiveServices {
     _ = try await coordinator.sendMessage(conversationId: conversationID, messageId: messageID, text: body)
   }
 
-  /// A post in a private space stays there. Its share controls are hidden, so this is only a backstop.
+  /// Recheck the record at send time even if the sheet hid its share controls.
   static func checkShareable(_ post: AppBskyFeedDefs.PostView) throws {
-    guard post.uri.spaceRef == nil else {
+    guard PostSharePolicy.isPublicPost(post) else {
       throw PostShareSendError(message: ChatFailureMessage.genericText(for: .sendMessage))
     }
   }
