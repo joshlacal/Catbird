@@ -72,6 +72,16 @@ struct MLSConversationModerationTarget: Identifiable, Equatable, Sendable {
   let displayName: String?
   let messageId: String?
 
+  var reportDisplayName: String {
+    if let name = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+      return name
+    }
+    if let handle = handle?.trimmingCharacters(in: .whitespacesAndNewlines), !handle.isEmpty {
+      return handle.hasPrefix("@") ? handle : "@\(handle)"
+    }
+    return did
+  }
+
   init(
     id: UUID = UUID(),
     did: String,
@@ -90,29 +100,45 @@ struct MLSConversationModerationTarget: Identifiable, Equatable, Sendable {
 struct MLSMessageEditSession {
   private(set) var message: MLSMessageAdapter?
   private(set) var draftText: String?
+  private(set) var failureMessage: String?
 
   internal init() {}
 
   mutating func begin(_ message: MLSMessageAdapter) {
     self.message = message
     draftText = message.text
+    failureMessage = nil
+  }
+
+  mutating func updateDraft(_ draftText: String) {
+    guard message != nil else { return }
+    if self.draftText != draftText {
+      self.draftText = draftText
+      failureMessage = nil
+    }
   }
 
   mutating func prepareSubmission(draftText: String) -> MLSMessageAdapter? {
     guard let message else { return nil }
     self.draftText = draftText
+    failureMessage = nil
     return message
   }
 
-  mutating func finish(succeeded: Bool) {
-    guard succeeded else { return }
-    message = nil
-    draftText = nil
+  mutating func finish(succeeded: Bool, failureMessage: String? = nil) {
+    if succeeded {
+      message = nil
+      draftText = nil
+      self.failureMessage = nil
+    } else {
+      self.failureMessage = failureMessage ?? ChatFailureMessage.genericText(for: .editMessage)
+    }
   }
 
   mutating func cancel() {
     message = nil
     draftText = nil
+    failureMessage = nil
   }
 }
 

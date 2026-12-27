@@ -1375,15 +1375,68 @@ struct LoginView: View {
         }
     }
     
-    private func appViewAdvancedFields(geometry: GeometryProxy) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+  private var loginAppViewPresetBinding: Binding<AdvancedSettingsView.AppViewOption> {
+    Binding(
+      get: { AdvancedSettingsView.AppViewOption.resolve(did: customAppViewDID).option },
+      set: { option in
+        if let presetDID = option.did {
+          customAppViewDID = presetDID
+        }
+      }
+    )
+  }
+
+  private var advancedAppViewFormatError: String? {
+    let trimmed = customAppViewDID.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    return AdvancedSettingsView.serverAddressError(trimmed)
+  }
+
+  private var advancedChatFormatError: String? {
+    let trimmed = customChatDID.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    return AdvancedSettingsView.serverAddressError(trimmed)
+  }
+
+  private var isAdvancedAppViewUnsupported: Bool {
+    advancedAppViewFormatError == nil
+      && !CatbirdOAuthScopes.isServiceDIDSupportedForSignIn(customAppViewDID, kind: .appView)
+  }
+
+  private var isAdvancedChatUnsupported: Bool {
+    advancedChatFormatError == nil
+      && !CatbirdOAuthScopes.isServiceDIDSupportedForSignIn(customChatDID, kind: .chat)
+  }
+
+  private var hasInvalidAdvancedServiceDIDs: Bool {
+    guard showAppViewAdvancedOptions else { return false }
+    return advancedAppViewFormatError != nil
+      || advancedChatFormatError != nil
+  }
+
+  private func appViewAdvancedFields(geometry: GeometryProxy) -> some View {
+    VStack(alignment: .leading, spacing: Space.lg) {
             Text(verbatim: "Configure custom service endpoints")
                 .appFont(AppTextRole.caption)
                 .foregroundStyle(catbirdTheme.text(.secondary))
                 .frame(maxWidth: min(geometry.size.width * 0.9, 400), alignment: .leading)
+
+      VStack(alignment: .leading, spacing: Space.xs) {
+        Text("App Server")
+          .appFont(AppTextRole.caption2)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+
+        Picker("App Server", selection: loginAppViewPresetBinding) {
+          ForEach(AdvancedSettingsView.AppViewOption.allCases.filter { $0 != .custom }) { option in
+            Text(option.displayName).tag(option)
+          }
+        }
+        .pickerStyle(.segmented)
+        .disabled(isLoggingIn)
+      }
             
             // AppView DID field
-            VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: Space.xs) {
                 Text(verbatim: "Bluesky AppView DID")
                     .appFont(AppTextRole.caption2)
                     .foregroundStyle(catbirdTheme.text(.secondary))
@@ -1394,7 +1447,7 @@ struct LoginView: View {
                         text: $customAppViewDID,
                         prompt: "did:web:api.bsky.app#bsky_appview",
                         icon: "server.rack",
-                        validationError: nil,
+              validationError: advancedAppViewFormatError,
                         isDisabled: isLoggingIn,
                         keyboardType: .URL,
                         submitLabel: .next,
@@ -1407,7 +1460,7 @@ struct LoginView: View {
                         text: $customAppViewDID,
                         prompt: "did:web:api.bsky.app#bsky_appview",
                         icon: "server.rack",
-                        validationError: nil,
+              validationError: advancedAppViewFormatError,
                         isDisabled: isLoggingIn,
                         submitLabel: .next,
                         onSubmit: {
@@ -1418,10 +1471,19 @@ struct LoginView: View {
                 }
                 .focused($focusedField, equals: .appviewdid)
                 .frame(maxWidth: min(geometry.size.width * 0.9, 400))
+
+        if isAdvancedAppViewUnsupported {
+          CatbirdNotice(
+            tone: .warning,
+            title: "Custom server may not work with this sign-in",
+            message:
+              "Standard sign-in only authorizes Bluesky, Blacksky, and Eurosky app servers. You can still continue, or choose a preset above."
+          )
+        }
             }
             
             // Chat DID field
-            VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: Space.xs) {
                 Text(verbatim: "Bluesky Chat DID")
                     .appFont(AppTextRole.caption2)
                     .foregroundStyle(catbirdTheme.text(.secondary))
@@ -1432,7 +1494,7 @@ struct LoginView: View {
                         text: $customChatDID,
                         prompt: "did:web:api.bsky.chat#bsky_chat",
                         icon: "bubble.left.and.bubble.right",
-                        validationError: nil,
+              validationError: advancedChatFormatError,
                         isDisabled: isLoggingIn,
                         keyboardType: .URL,
                         submitLabel: .go,
@@ -1445,7 +1507,7 @@ struct LoginView: View {
                         text: $customChatDID,
                         prompt: "did:web:api.bsky.chat#bsky_chat",
                         icon: "bubble.left.and.bubble.right",
-                        validationError: nil,
+              validationError: advancedChatFormatError,
                         isDisabled: isLoggingIn,
                         submitLabel: .go,
                         onSubmit: {
@@ -1456,16 +1518,25 @@ struct LoginView: View {
                 }
                 .focused($focusedField, equals: .chatdid)
                 .frame(maxWidth: min(geometry.size.width * 0.9, 400))
+
+        if isAdvancedChatUnsupported {
+          CatbirdNotice(
+            tone: .warning,
+            title: "Custom chat server may not work with this sign-in",
+            message:
+              "Standard sign-in only authorizes Bluesky’s chat server. You can still continue, or reset to Bluesky."
+          )
+        }
             }
             
             // Reset to defaults button
             Button {
                 Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
-                    customAppViewDID = "did:web:api.bsky.app#bsky_appview"
-                    customChatDID = "did:web:api.bsky.chat#bsky_chat"
+          customAppViewDID = CatbirdOAuthScopes.defaultBlueskyAppViewDID
+          customChatDID = CatbirdOAuthScopes.defaultBlueskyChatDID
                 }
             } label: {
-                Text(verbatim: "Reset to Defaults")
+        Text("Reset to Bluesky")
             }
             .buttonStyle(.catbird(.quiet, size: .sm))
         }
@@ -1723,6 +1794,9 @@ struct LoginView: View {
     private func isButtonDisabled() -> Bool {
         switch authMode {
         case .login:
+      if hasInvalidAdvancedServiceDIDs {
+        return true
+      }
             if showLoginProviderPicker {
                 if providerChoice == .custom {
                     return SignInIdentifierParser.parsePDSURL(pdsURL) == nil
@@ -1842,6 +1916,10 @@ struct LoginView: View {
     }
 
     private func startLogin(target: LoginTarget) {
+    if hasInvalidAdvancedServiceDIDs {
+      triggerInvalidFieldShake()
+      return
+    }
         switch target {
         case .handle(let normalizedHandle):
             logger.info("Starting login for handle: \(normalizedHandle)")

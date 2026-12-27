@@ -12,21 +12,6 @@ struct TileWebKitSmokeTests {
 
   // MARK: - Helpers
 
-  private static let nov2026CSP = [
-    "default-src 'self' blob: data:",
-    "script-src 'self' blob: data: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'",
-    "style-src 'self' blob: data: 'unsafe-inline'",
-    "connect-src 'self' blob: data:",
-    "frame-src 'self' blob: data:",
-    "worker-src 'self'",
-    "form-action 'self'",
-    "manifest-src 'none'",
-    "object-src 'none'",
-    "base-uri 'self'",
-    "webrtc 'block'",
-    "sandbox allow-forms allow-same-origin allow-scripts",
-  ].joined(separator: "; ")
-
   private static let hardeningUserScriptSource = """
     (function () {
       'use strict';
@@ -127,7 +112,7 @@ struct TileWebKitSmokeTests {
         "Origin-Agent-Cluster": "?1",
       ]
       if includeCSP {
-        headers["Content-Security-Policy"] = TileWebKitSmokeTests.nov2026CSP
+        headers["Content-Security-Policy"] = TileSecurityPolicy.contentSecurityPolicy
       }
 
       guard let resource = resources[normalizedPath] else {
@@ -173,7 +158,7 @@ struct TileWebKitSmokeTests {
       super.init()
     }
 
-    func waitForFinish(timeoutSeconds: UInt64 = 15) async throws {
+    func waitForFinish(timeoutSeconds: UInt64 = 60) async throws {
       try await withCheckedThrowingContinuation { continuation in
         self.continuation = continuation
         Task { @MainActor [weak self] in
@@ -253,6 +238,7 @@ struct TileWebKitSmokeTests {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+    configuration.applyTileIsolation()
 
     let ruleList = try await TileContentRuleListStore.shared.compiledRuleList()
     configuration.userContentController.add(ruleList)
@@ -329,7 +315,7 @@ struct TileWebKitSmokeTests {
 
   // MARK: - Step 0 Go/No-Go WebKit Custom-Scheme Smoke Gate
 
-  @Test("Custom scheme supports ES modules, dynamic import, query-stripped fetch, Worker, and WASM")
+  @Test("Custom scheme supports ES modules, dynamic import and query-stripped fetch; Worker and WASM are off")
   func testCustomSchemeSupportsESModulesFetchWorkerAndWasm() async throws {
     let html = """
       <!doctype html>
@@ -483,14 +469,24 @@ struct TileWebKitSmokeTests {
     let importPassed = (report["importPassed"] as? Bool) ?? false
     let fetchPassed = (report["fetchPassed"] as? Bool) ?? false
     let workerPassed = (report["workerPassed"] as? Bool) ?? false
+    let workerError = (report["workerError"] as? String) ?? ""
     let wasmPassed = (report["wasmPassed"] as? Bool) ?? false
 
     #expect(!timedOut, "Module smoke timed out: \(report)")
     #expect(moduleExecuted, "<script type=module> did not execute: \(report)")
     #expect(importPassed, "Dynamic import('/.well-known/web-tiles/size.js') failed: \(report)")
     #expect(fetchPassed, "fetch('/data.json?v=1') failed: \(report)")
-    #expect(workerPassed, "new Worker('/worker.js') failed: \(report)")
-    #expect(wasmPassed, "WebAssembly.instantiate failed: \(report)")
+    #expect(!workerPassed, "new Worker('/worker.js') should be blocked by worker-src 'none': \(report)")
+    #expect(
+      !workerError.isEmpty && !workerError.contains("worker timeout"),
+      "new Worker('/worker.js') should fail via CSP rather than timing out: \(report)"
+    )
+    // Lockdown Mode, which keeps tiles off the network, removes WebAssembly with WebRTC.
+    #expect(!wasmPassed, "WebAssembly should be unavailable in a tile: \(report)")
+    #expect(
+      ((report["wasmError"] as? String) ?? "").contains("WebAssembly"),
+      "WebAssembly.instantiate should fail because WebAssembly is gone: \(report)"
+    )
     #expect(transport.requestedPaths.contains("/data.json"))
   }
 

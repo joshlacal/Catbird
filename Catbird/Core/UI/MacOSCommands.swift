@@ -193,6 +193,22 @@
         && !appStateManager.appLock.shouldWithholdContent(for: appStateManager.lifecycle)
     }
 
+    static func canLockNow(
+      isAuthenticated: Bool,
+      appLockEnabled: Bool,
+      isLocked: Bool
+    ) -> Bool {
+      isAuthenticated && appLockEnabled && !isLocked
+    }
+
+    private var canLockNow: Bool {
+      Self.canLockNow(
+        isAuthenticated: isAuthenticated,
+        appLockEnabled: appStateManager.appLock.isEnabled,
+        isLocked: appStateManager.appLock.isLocked
+      )
+    }
+
     var body: some Commands {
       // Wire the standard macOS App Menu → Settings… (`⌘,`) to the Settings window.
       CommandGroup(replacing: .appSettings) {
@@ -213,6 +229,18 @@
           Text("Support Catbird…", comment: "macOS app menu item to open Support Catbird in Settings.")
         }
         .disabled(!isAuthenticated)
+
+        if appStateManager.appLock.allowsShorterRelock {
+          Divider()
+
+          Button {
+            appStateManager.appLock.lockNow()
+          } label: {
+            Text("Lock Catbird", comment: "macOS app menu item to immediately lock Catbird.")
+          }
+          .keyboardShortcut("l", modifiers: [.command, .shift])
+          .disabled(!canLockNow)
+        }
       }
 
       // File → New Window / New Post / New Conversation / Switch Account
@@ -243,7 +271,7 @@
         Button {
           windowActions?.openDrafts()
         } label: {
-          Text("Drafts…", comment: "macOS File menu item to open saved drafts and queued posts.")
+          Text("Drafts and Outbox…", comment: "macOS File menu item to open saved drafts and queued outbox posts.")
         }
         .keyboardShortcut("d", modifiers: [.command, .shift])
         .disabled(!isAuthenticated || windowActions == nil)

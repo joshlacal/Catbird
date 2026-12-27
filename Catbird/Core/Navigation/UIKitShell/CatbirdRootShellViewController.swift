@@ -23,13 +23,23 @@
     }
 
     var onPrimaryTabSelected: (@MainActor (Int) -> Void)?
-    var onModalBlockedChange: (@MainActor (Bool) -> Void)?
+    var onModalBlockedChange: (@MainActor (Bool) -> Void)? {
+      didSet {
+        if self.onModalBlockedChange != nil {
+          self.modalCoordinator.onModalBlockedChange = { [weak self] blocked in
+            guard let self, let callback = self.onModalBlockedChange else { return }
+            Task { @MainActor in callback(blocked) }
+          }
+        } else {
+          self.modalCoordinator.onModalBlockedChange = nil
+        }
+      }
+    }
 
     private var isInspectorMounted = false
     private var isInspectorVisible = false
     private var isHomeAtRoot = true
     private(set) var currentPrimaryTabIndex: Int?
-    private var lastReportedModalBlocked: Bool?
     private var copilotObserver: UIKitStateObserver<SceneNavigationContext>?
     private var traitRegistration: (any UITraitChangeRegistration)?
 
@@ -148,6 +158,11 @@
       self.startObservingCopilot()
       self.syncDrawerGestureGate()
       self.reconcileInspectorLayout(animated: false)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+      super.viewDidAppear(animated)
+      self.modalCoordinator.reconcilePendingModals()
     }
 
     override func viewDidLayoutSubviews() {
@@ -289,11 +304,6 @@
         self.hideInspectorLayout(in: bounds, animated: canAnimate, wasVisible: wasVisible)
       } else if self.mainTabBarController.view.frame != bounds {
         self.mainTabBarController.view.frame = bounds
-      }
-      let blocked = self.modalCoordinator.isBlockedByOtherModal
-      if self.lastReportedModalBlocked != blocked {
-        self.lastReportedModalBlocked = blocked
-        if let callback = self.onModalBlockedChange { Task { @MainActor in callback(blocked) } }
       }
     }
 

@@ -62,26 +62,46 @@
 
     var cameraCapabilities: CameraCaptureCapabilities = .live
     var onExternalComposeIntent: (@MainActor (String?) -> Void)?
+    var onModalBlockedChange: (@MainActor (Bool) -> Void)? {
+      didSet {
+        if self.onModalBlockedChange != nil {
+          self.notifyModalBlockedIfNeeded()
+        }
+      }
+    }
 
     weak var activeComposerController: UIViewController?
     weak var activeSettingsController: UIViewController?
     weak var activeAccountSwitcherController: UIViewController?
     weak var activeCopilotController: UIViewController?
-    weak var activeDraftsController: UIViewController?
-    weak var activeCameraController: UIViewController?
-    weak var activeNewConversationController: UIViewController?
-    weak var activeExternalIntentController: UIViewController?
+    weak var activeDraftsController: UIViewController? {
+      didSet { self.notifyModalBlockedIfNeeded() }
+    }
+    weak var activeCameraController: UIViewController? {
+      didSet { self.notifyModalBlockedIfNeeded() }
+    }
+    weak var activeNewConversationController: UIViewController? {
+      didSet { self.notifyModalBlockedIfNeeded() }
+    }
+    weak var activeExternalIntentController: UIViewController? {
+      didSet { self.notifyModalBlockedIfNeeded() }
+    }
 
     var presentedComposerRequestID: UUID?
     var presentedSettingsRequestID: UUID?
     var presentedCopilotRequestID: UUID?
     var presentedExternalIntent: ExternalURLIntent?
 
+    private var lastReportedModalBlocked = false
+    private var wasAppLockWithholdingContent = false
+
     private var composerObserver: UIKitStateObserver<SceneNavigationContext>?
     private var settingsObserver: UIKitStateObserver<SceneNavigationContext>?
     private var switcherObserver: UIKitStateObserver<SceneNavigationContext>?
     private var copilotObserver: UIKitStateObserver<SceneNavigationContext>?
     private var intentObserver: UIKitStateObserver<ExternalURLIntentPresenter>?
+    private var appLockObserver: UIKitStateObserver<AppLockCoordinator>?
+    private var lifecycleObserver: UIKitStateObserver<AppStateManager>?
 
     init(
       hostViewController: UIViewController,
@@ -90,7 +110,8 @@
       sceneContext: SceneNavigationContext,
       environment: CatbirdShellEnvironment,
       usesInspectorForCopilot: @escaping @MainActor () -> Bool = { false },
-      activeFABZoomSource: @escaping @MainActor () -> UIView? = { nil }
+      activeFABZoomSource: @escaping @MainActor () -> UIView? = { nil },
+      onModalBlockedChange: (@MainActor (Bool) -> Void)? = nil
     ) {
       self.hostViewController = hostViewController
       self.appState = appState
@@ -99,8 +120,10 @@
       self.environment = environment
       self.usesInspectorForCopilot = usesInspectorForCopilot
       self.activeFABZoomSource = activeFABZoomSource
+      self.onModalBlockedChange = onModalBlockedChange
       super.init()
       self.startObserving()
+      self.reconcilePendingModals()
     }
 
     isolated deinit {
@@ -119,6 +142,31 @@
       self.appStateManager.appLock.shouldWithholdContent(for: self.appStateManager.lifecycle)
     }
 
+    var isHostAttachedToWindow: Bool {
+      self.hostViewController?.viewIfLoaded?.window != nil
+    }
+
+    var canPresentModals: Bool {
+      !self.sceneContext.isInvalidated && !self.isAppLockWithholdingContent && self.isHostAttachedToWindow
+    }
+
+    func notifyModalBlockedIfNeeded() {
+      guard let handler = self.onModalBlockedChange else { return }
+      let blocked = self.isBlockedByOtherModal
+      guard self.lastReportedModalBlocked != blocked else { return }
+      self.lastReportedModalBlocked = blocked
+      handler(blocked)
+    }
+
+    func reconcilePendingModals() {
+      guard self.canPresentModals else { return }
+      self.reconcileComposerRequest(self.sceneContext.postComposerRequest)
+      self.reconcileSettingsRequest(self.sceneContext.settingsRequest)
+      self.reconcileAccountSwitcher(showing: self.sceneContext.showingAccountSwitcher)
+      self.reconcileCopilotRequest(self.sceneContext.copilotRequest)
+      self.reconcileExternalIntent(self.sceneContext.urlHandler.externalIntentPresenter.activeIntent)
+    }
+
     /// Where a composer grows from and shrinks back to: the button that asked for it, or else the page's own.
     func composerZoomSource(for requestID: UUID) -> (@MainActor () -> UIView?)? {
       let bridge = SceneComposerPresentationBridge.shared
@@ -135,6 +183,7 @@
       self.sceneContext.copilotRequest = nil
       self.sceneContext.urlHandler.externalIntentPresenter.clearActiveIntent()
       self.dismissAllModals(animated: false)
+      self.notifyModalBlockedIfNeeded()
     }
 
     func updateAccount(appState: AppState, sceneContext: SceneNavigationContext) {
@@ -143,8 +192,80 @@
       self.appState = appState
       self.sceneContext = sceneContext
       self.startObserving()
+      self.reconcilePendingModals()
+      self.notifyModalBlockedIfNeeded()
     }
 
+    func startObserving() {
+      self.wasAppLockWithholdingContent = self.isAppLockWithholdingContent
+      self.composerObserver = UIKitStateObserver(
+        observing: self.sceneContext,
+        tracking: { _ = $0.postComposerRequest?.id },
+        onChange: { [weak self] in self?.reconcileComposerRequest($0.postComposerRequest) }
+      )
+      self.settingsObserver = UIKitStateObserver(
+        observing: self.sceneContext,
+        tracking: { _ = $0.settingsRequest?.id },
+        onChange: { [weak self] in self?.reconcileSettingsRequest($0.settingsRequest) }
+      )
+      self.switcherObserver = UIKitStateObserver(
+        observing: self.sceneContext,
+        tracking: {
+          _ = $0.showingAccountSwitcher
+          _ = $0.isAccountSwitcherPresented
+        },
+        onChange: { [weak self] context in
+          guard let self else { return }
+          self.reconcileAccountSwitcher(showing: context.showingAccountSwitcher)
+          self.notifyModalBlockedIfNeeded()
+        }
+      )
+      self.copilotObserver = UIKitStateObserver(
+        observing: self.sceneContext,
+        tracking: { _ = $0.copilotRequest?.id },
+        onChange: { [weak self] in self?.reconcileCopilotRequest($0.copilotRequest) }
+      )
+      self.intentObserver = UIKitStateObserver(
+        observing: self.sceneContext.urlHandler.externalIntentPresenter,
+        tracking: { _ = $0.activeIntent },
+        onChange: { [weak self] presenter in
+          self?.reconcileExternalIntent(presenter.activeIntent)
+        }
+      )
+      self.appLockObserver = UIKitStateObserver(
+        observing: self.appStateManager.appLock,
+        tracking: {
+          _ = $0.isEnabled
+          _ = $0.isLocked
+        },
+        onChange: { [weak self] _ in self?.handleAppLockStateChanged() }
+      )
+      self.lifecycleObserver = UIKitStateObserver(
+        observing: self.appStateManager,
+        tracking: { _ = $0.lifecycle },
+        onChange: { [weak self] _ in self?.handleAppLockStateChanged() }
+      )
+    }
+
+    func stopObserving() {
+      self.composerObserver?.stopObserving()
+      self.settingsObserver?.stopObserving()
+      self.switcherObserver?.stopObserving()
+      self.copilotObserver?.stopObserving()
+      self.intentObserver?.stopObserving()
+      self.appLockObserver?.stopObserving()
+      self.lifecycleObserver?.stopObserving()
+      self.composerObserver = nil
+      self.settingsObserver = nil
+      self.switcherObserver = nil
+      self.copilotObserver = nil
+      self.intentObserver = nil
+      self.appLockObserver = nil
+      self.lifecycleObserver = nil
+    }
+  }
+
+  extension CatbirdModalCoordinator {
     func dismissCompactCopilotIfNeeded() {
       guard let copilot = self.activeCopilotController else { return }
       self.activeCopilotController = nil
@@ -175,57 +296,13 @@
       }
     }
 
-    func startObserving() {
-      self.composerObserver = UIKitStateObserver(
-        observing: self.sceneContext,
-        tracking: { _ = $0.postComposerRequest?.id },
-        onChange: { [weak self] in self?.reconcileComposerRequest($0.postComposerRequest) }
-      )
-      self.settingsObserver = UIKitStateObserver(
-        observing: self.sceneContext,
-        tracking: { _ = $0.settingsRequest?.id },
-        onChange: { [weak self] in self?.reconcileSettingsRequest($0.settingsRequest) }
-      )
-      self.switcherObserver = UIKitStateObserver(
-        observing: self.sceneContext,
-        tracking: { _ = $0.showingAccountSwitcher },
-        onChange: { [weak self] in self?.reconcileAccountSwitcher(showing: $0.showingAccountSwitcher) }
-      )
-      self.copilotObserver = UIKitStateObserver(
-        observing: self.sceneContext,
-        tracking: { _ = $0.copilotRequest?.id },
-        onChange: { [weak self] in self?.reconcileCopilotRequest($0.copilotRequest) }
-      )
-      self.intentObserver = UIKitStateObserver(
-        observing: self.sceneContext.urlHandler.externalIntentPresenter,
-        tracking: { _ = $0.activeIntent },
-        onChange: { [weak self] presenter in
-          guard let self, let intent = presenter.activeIntent else { return }
-          self.presentExternalIntent(intent)
-        }
-      )
-    }
-
-    func stopObserving() {
-      self.composerObserver?.stopObserving()
-      self.settingsObserver?.stopObserving()
-      self.switcherObserver?.stopObserving()
-      self.copilotObserver?.stopObserving()
-      self.intentObserver?.stopObserving()
-      self.composerObserver = nil
-      self.settingsObserver = nil
-      self.switcherObserver = nil
-      self.copilotObserver = nil
-      self.intentObserver = nil
-    }
-
     func isActive(_ controller: UIViewController?) -> Bool {
       guard let controller else { return false }
       return controller.presentingViewController != nil || controller.isBeingPresented
     }
 
     func topMostPresenter() -> UIViewController? {
-      guard let root = self.hostViewController else { return nil }
+      guard let root = self.hostViewController, root.viewIfLoaded?.window != nil else { return nil }
       var current = root
       while let presented = current.presentedViewController, !presented.isBeingDismissed {
         current = presented
@@ -237,7 +314,7 @@
       presenter.viewIfLoaded?.window != nil && !CatbirdUIMotion.isReduceMotionEnabled
     }
 
-    private func reconcileComposerRequest(_ request: ScenePostComposerRequest?) {
+    fileprivate func reconcileComposerRequest(_ request: ScenePostComposerRequest?) {
       if let request {
         if self.presentedComposerRequestID != request.id { self.presentPostComposer(request) }
       } else if let active = self.activeComposerController {
@@ -251,7 +328,7 @@
       }
     }
 
-    private func reconcileSettingsRequest(_ request: SceneSettingsRequest?) {
+    fileprivate func reconcileSettingsRequest(_ request: SceneSettingsRequest?) {
       if let request {
         if self.presentedSettingsRequestID != request.id { self.presentSettings(request) }
       } else if let active = self.activeSettingsController {
@@ -261,7 +338,7 @@
       }
     }
 
-    private func reconcileAccountSwitcher(showing: Bool) {
+    fileprivate func reconcileAccountSwitcher(showing: Bool) {
       if showing {
         if self.activeAccountSwitcherController == nil { self.presentAccountSwitcher() }
       } else if let active = self.activeAccountSwitcherController {
@@ -270,7 +347,7 @@
       }
     }
 
-    private func reconcileCopilotRequest(_ request: SceneCopilotRequest?) {
+    fileprivate func reconcileCopilotRequest(_ request: SceneCopilotRequest?) {
       guard !self.usesInspectorForCopilot() else {
         self.dismissCompactCopilotIfNeeded()
         return
@@ -282,7 +359,21 @@
       }
     }
 
-    private func dismissAllModals(animated: Bool) {
+    fileprivate func reconcileExternalIntent(_ intent: ExternalURLIntent?) {
+      guard let intent else { return }
+      self.presentExternalIntent(intent)
+    }
+
+    fileprivate func handleAppLockStateChanged() {
+      let isWithholding = self.isAppLockWithholdingContent
+      let wasWithholding = self.wasAppLockWithholdingContent
+      self.wasAppLockWithholdingContent = isWithholding
+      if wasWithholding && !isWithholding {
+        self.reconcilePendingModals()
+      }
+    }
+
+    fileprivate func dismissAllModals(animated: Bool) {
       if let oldID = self.presentedComposerRequestID { SceneComposerPresentationBridge.shared.clear(requestID: oldID) }
       self.activeComposerController = nil
       self.activeSettingsController = nil

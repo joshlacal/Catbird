@@ -170,6 +170,9 @@ import os
         }
         if Task.isCancelled { return false }
 
+        await ComposerOutbox.shared.ensureLoaded()
+        if Task.isCancelled { return false }
+
         // Signal-style background defense: keep batches small while backgrounded.
         let didDrain = await drainWhenPublishingAllowed(ageAccess: activeState.ageAccess) {
           await ComposerOutbox.shared.processAll(appState: activeState, maxItems: 1)
@@ -191,6 +194,9 @@ import os
 
       Task {
         let success = await retryWork.value
+        // Ensure outbox hydration and any pending disk writes complete before rescheduling
+        // and handing control back to the system.
+        await ComposerOutbox.shared.flushPersistence()
         // Decided after the work, when the account is restored and the queue is current:
         // keep a next run only while retryable items remain (P186/P314).
         await MainActor.run {

@@ -5,13 +5,14 @@ struct SensitiveContentModalView: View {
   let canReveal: Bool
   let onReveal: () -> Void
   let onDismiss: () -> Void
+  @Environment(\.catbirdTheme) private var catbirdTheme
 
   var body: some View {
     NavigationStack {
-      VStack(spacing: 24) {
+      VStack(spacing: Space.xxl) {
         Image(systemName: "exclamationmark.triangle.fill")
-          .font(.system(size: 48))
-          .foregroundStyle(.yellow)
+          .catbirdSymbol(.hero)
+          .foregroundStyle(catbirdTheme.semantic(.warning))
 
         Text("This image may contain sensitive content")
           .appFont(AppTextRole.headline)
@@ -31,7 +32,7 @@ struct SensitiveContentModalView: View {
 
         Spacer()
 
-        VStack(spacing: 12) {
+        VStack(spacing: Space.md) {
           Button("Go Back", role: .cancel, action: onDismiss)
             .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
 
@@ -42,7 +43,7 @@ struct SensitiveContentModalView: View {
           }
         }
       }
-      .padding(32)
+      .padding(Space.x3l)
       #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)
       #endif

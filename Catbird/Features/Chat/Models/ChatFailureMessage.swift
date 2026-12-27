@@ -16,6 +16,10 @@ enum ChatFailureContext: Sendable {
   case loadEncryptedChats
   case markAsRead
   case sendMessage
+  case reactToMessage
+  case editMessage
+  case unsendMessage
+  case deleteMessageForMe
   case turnOnEncryptedChat
   case turnOffEncryptedChat
   /// Any other action from a chat's info screen.
@@ -140,6 +144,26 @@ enum ChatFailureMessage {
       return String(
         localized: "Couldn’t send message. Try again.",
         comment: "Generic error when sending an encrypted chat message fails"
+      )
+    case .reactToMessage:
+      return String(
+        localized: "Couldn’t update your reaction. Try again.",
+        comment: "Generic error when adding or removing a chat message reaction fails"
+      )
+    case .editMessage:
+      return String(
+        localized: "Couldn’t edit this message. Try again.",
+        comment: "Generic error when editing a sent chat message fails"
+      )
+    case .unsendMessage:
+      return String(
+        localized: "Message could not be unsent. Try again.",
+        comment: "Generic error when unsending an encrypted chat message fails"
+      )
+    case .deleteMessageForMe:
+      return String(
+        localized: "Couldn’t delete this message. Try again.",
+        comment: "Generic error when deleting a chat message for the current account fails"
       )
     case .turnOnEncryptedChat:
       return String(
@@ -656,8 +680,11 @@ enum ChatFailureMessage {
       )
     case "AccountTakedown":
       return String(
-        localized: "This account can’t use encrypted chat.",
-        comment: "Error when the account was taken down by moderators and cannot use encrypted chat"
+        localized: """
+          Catbird’s moderators restricted this account, so it can’t use encrypted chat. Your Bluesky account \
+          isn’t affected.
+          """,
+        comment: "Error when Catbird's moderators took the account down and it cannot use encrypted chat"
       )
     case "BlockedRelationship":
       return String(

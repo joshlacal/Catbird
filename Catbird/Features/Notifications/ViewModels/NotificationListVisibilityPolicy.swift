@@ -6,6 +6,7 @@ import Petrel
 enum NotificationListVisibilityPolicy {
   struct PartitionedGroups {
     let visible: [GroupedNotification]
+    let filteredAutomated: [GroupedNotification]
     let filteredSpam: [GroupedNotification]
   }
 
@@ -56,11 +57,13 @@ enum NotificationListVisibilityPolicy {
     return matched?.val.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
   }
 
-  private static func isFilteredAutomatedAccount(
+  /// Returns `true` when `filterAutomatedAccounts` filters this notification based on
+  /// an active self-declared `"bot"` label on the author.
+  static func isFilteredAutomatedAccount(
     _ notification: AppBskyNotificationListNotifications.Notification,
     preferences: NotificationPreferences,
-    accountDID: String?,
-    now: Date
+    accountDID: String? = nil,
+    now: Date = Date()
   ) -> Bool {
     let follows = notification.author.viewer?.following != nil
     let hideBots =
@@ -106,8 +109,8 @@ enum NotificationListVisibilityPolicy {
     }
   }
 
-  /// Partitions groups into visible inbox rows and inspectable `filteredSpam` groups caught by
-  /// `filterSuspectedSpam`, without changing the original groups or their members.
+  /// Partitions groups into visible inbox rows and inspectable `filteredAutomated` / `filteredSpam`
+  /// groups caught by Activity Filters, without changing the original groups or their members.
   static func partitionGroups(
     _ groups: [GroupedNotification],
     preferences: NotificationPreferences,
@@ -115,12 +118,16 @@ enum NotificationListVisibilityPolicy {
     now: Date = Date()
   ) -> PartitionedGroups {
     var visibleEntries: [(index: Int, group: GroupedNotification)] = []
+    var automatedEntries: [(index: Int, group: GroupedNotification)] = []
     var spamEntries: [(index: Int, group: GroupedNotification)] = []
 
     for (index, group) in groups.enumerated() {
       let projected = projectGroup(group, preferences: preferences, accountDID: accountDID, now: now)
       if let visible = projected.visible {
         visibleEntries.append((index, visible))
+      }
+      if let automated = projected.automated {
+        automatedEntries.append((index, automated))
       }
       if let spam = projected.spam {
         spamEntries.append((index, spam))
@@ -129,8 +136,15 @@ enum NotificationListVisibilityPolicy {
 
     return PartitionedGroups(
       visible: sortProjectedEntries(visibleEntries),
+      filteredAutomated: sortProjectedEntries(automatedEntries),
       filteredSpam: sortProjectedEntries(spamEntries)
     )
+  }
+
+  private struct ProjectedGroup {
+    let visible: GroupedNotification?
+    let automated: GroupedNotification?
+    let spam: GroupedNotification?
   }
 
   private static func projectGroup(
@@ -138,16 +152,16 @@ enum NotificationListVisibilityPolicy {
     preferences: NotificationPreferences,
     accountDID: String?,
     now: Date
-  ) -> (visible: GroupedNotification?, spam: GroupedNotification?) {
+  ) -> ProjectedGroup {
     var kept: [AppBskyNotificationListNotifications.Notification] = []
+    var caughtAutomated: [AppBskyNotificationListNotifications.Notification] = []
     var caughtSpam: [AppBskyNotificationListNotifications.Notification] = []
 
     for item in group.notifications {
       guard categoryAllows(item, preferences: preferences) else { continue }
       if isFilteredAutomatedAccount(item, preferences: preferences, accountDID: accountDID, now: now) {
-        continue
-      }
-      if matchedSuspectedSpamLabel(item, preferences: preferences, accountDID: accountDID, now: now) != nil {
+        caughtAutomated.append(item)
+      } else if matchedSuspectedSpamLabel(item, preferences: preferences, accountDID: accountDID, now: now) != nil {
         caughtSpam.append(item)
       } else {
         kept.append(item)
@@ -155,8 +169,9 @@ enum NotificationListVisibilityPolicy {
     }
 
     let visible = projectedGroup(from: group, items: kept, idSuffix: nil)
+    let automated = projectedGroup(from: group, items: caughtAutomated, idSuffix: "_filteredAutomated")
     let spam = projectedGroup(from: group, items: caughtSpam, idSuffix: "_filteredSpam")
-    return (visible, spam)
+    return ProjectedGroup(visible: visible, automated: automated, spam: spam)
   }
 
   private static func projectedGroup(
@@ -220,5 +235,55 @@ enum NotificationListVisibilityPolicy {
     guard preference.include == "follows" else { return true }
     // Missing relationship data cannot establish that the viewer follows this author.
     return author.viewer?.following != nil
+  }
+}
+
+extension NotificationsViewModel {
+  static func projectNotificationGroups(
+    _ groups: [GroupedNotification],
+    preferences: NotificationPreferences,
+    policy: ModerationPolicy,
+    accountDID: String? = nil,
+    now: Date = Date()
+  ) -> (visible: [GroupedNotification], foldedSpam: [GroupedNotification]) {
+    let preferencePartition = NotificationListVisibilityPolicy.partitionGroups(
+      groups,
+      preferences: preferences,
+      accountDID: accountDID,
+      now: now
+    )
+    let partitioned = NotificationModeration.partitionGroups(
+      preferencePartition.visible,
+      policy: policy,
+      now: now
+    )
+    let foldedSpam = mergeFoldedGroups(
+      NotificationModeration.filterPolicyDroppedGroups(preferencePartition.filteredAutomated, policy: policy),
+      NotificationModeration.filterPolicyDroppedGroups(preferencePartition.filteredSpam, policy: policy),
+      partitioned.foldedSpam
+    )
+    return (partitioned.visible, foldedSpam)
+  }
+
+  static func mergeFoldedGroups(_ sources: [GroupedNotification]...) -> [GroupedNotification] {
+    var seen = Set<String>()
+    var combined: [GroupedNotification] = []
+    for source in sources {
+      for group in source where seen.insert(group.id).inserted {
+        combined.append(group)
+      }
+    }
+    guard combined.count > 1 else { return combined }
+    return combined.enumerated().sorted { lhs, rhs in
+      if lhs.element.pageNumber != rhs.element.pageNumber {
+        return lhs.element.pageNumber < rhs.element.pageNumber
+      }
+      let lhsDate = lhs.element.latestNotification.indexedAt.date
+      let rhsDate = rhs.element.latestNotification.indexedAt.date
+      if lhsDate != rhsDate {
+        return lhsDate > rhsDate
+      }
+      return lhs.offset < rhs.offset
+    }.map(\.element)
   }
 }

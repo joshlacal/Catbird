@@ -607,6 +607,11 @@ final class AppState {
   /// Toast manager for displaying temporary notifications
   @ObservationIgnored let toastManager = ToastManager()
 
+  /// Story reply drafts and sends. Here so they outlive the story viewer.
+  @MainActor @ObservationIgnored lazy var circleStoryReplies = CircleStoryReplyModel { [toastManager] message in
+    toastManager.show(ToastItem(message: message, icon: "exclamationmark.bubble"))
+  }
+
   /// List manager for handling list operations
   @ObservationIgnored var listManager: ListManager
 
@@ -639,6 +644,12 @@ final class AppState {
 
   /// Account's Spaces eligibility (`I15` Spaces-required gate; Bluesky DMs remain active when unavailable)
   private(set) var spacesEligibility: SpacesEligibilityStatus?
+
+  /// Set when encrypted chat or Circles refused this account because Catbird's
+  /// moderators took it down in Ozone (`CatbirdModeration.isAccountRestricted`).
+  /// Drives the restriction notice in the chat list; cleared when either
+  /// service accepts the account again.
+  var isCatbirdAccountRestricted = false
 
   /// A revocation report that still needs an explicit "saved" acknowledgement.
   /// Loaded from this-device-only Keychain storage on each account launch.
@@ -1361,19 +1372,21 @@ final class AppState {
 
     postManager.updateClient(client)
     preferencesManager.updateClient(client)
-    // Seed accept-labelers from the stored confirmed preferences before any feed request.
+    chatManager.updateAppState(self)
+    listManager.updateClient(client)
+    listManager.updateAppState(self)
+    timedMuteManager.activate(environment: makeTimedMuteEnvironment())
+
+    // Seed accept-labelers from the stored confirmed preferences strictly before any client starts
+    // issuing requests (live events, notifications, chat polling, or feeds).
     // No-op until `initializePreferencesManager` has configured the account's row.
     await preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
+
     liveEventService.start()
     // P128: notification-client setup moved off launch critical path
     accountServiceWork.start { [self] in
       await notificationManager.updateClient(client)
     }
-    listManager.updateClient(client)
-    listManager.updateAppState(self)
-    timedMuteManager.activate(environment: makeTimedMuteEnvironment())
-
-    chatManager.updateAppState(self)
     await chatManager.updateClient(client)
     updateChatUnreadCount()
 
@@ -1470,23 +1483,24 @@ final class AppState {
     }
     ageAccess.startPreflight()
     resumeCircleStoryWork()
-    // Clear old prefetched data and any shadowed interactions
-    await prefetchedFeedCache.clear()
-    await postShadowManager.clearAll()
-
     postManager.updateClient(client)
     preferencesManager.updateClient(client)
-    // The shared client still carries the previous account's labelers; seed this account's
-    // confirmed ones before the feed load below.
-    await preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
+    chatManager.updateAppState(self)
+
+    // Clear old prefetched data and shadowed interactions while seeding this account's
+    // confirmed labelers before any client starts issuing network requests.
+    async let clearPrefetchedFeeds: Void = prefetchedFeedCache.clear()
+    async let clearPostShadows: Void = postShadowManager.clearAll()
+    async let applyLabelers: Void = preferencesManager.applyAcceptLabelersHeaderFromConfirmedPreferences()
+    _ = await (clearPrefetchedFeeds, clearPostShadows, applyLabelers)
+
+    await chatManager.updateClient(client)
     liveEventService.start()
     // P128: notification-client setup moved off account-switch critical path
     accountServiceWork.start { [self] in
       await notificationManager.updateClient(client)
     }
 
-    chatManager.updateAppState(self)
-    await chatManager.updateClient(client)
     updateChatUnreadCount()
     accountServiceWork.start { [weak self] in
       guard let self else { return }
@@ -1538,6 +1552,7 @@ final class AppState {
   private func refreshPreferencesAfterAccountSwitch() async {
     guard let operation = accountServiceWork.beginOperation() else { return }
     defer { accountServiceWork.endOperation(operation) }
+    async let subscriptionsRefresh: Void = activitySubscriptionService.refreshSubscriptions()
     do {
       try await preferencesManager.fetchPreferences(forceRefresh: true, sharingQueuedRead: true)
       await postHidingManager.loadFromPreferences()
@@ -1545,14 +1560,14 @@ final class AppState {
 
       try await preferencesManager.syncPreferencesWithAppSettings(self)
       logger.info("Successfully synchronized preferences with app settings after account switch")
-
-      await activitySubscriptionService.refreshSubscriptions()
-      nuxPresenter.evaluateAndPresentIfNeeded(
-        isWelcomeShowing: onboardingManager.showWelcomeSheet
-      )
     } catch {
       logger.error("Failed to refresh preferences after account switch: \(error)")
     }
+    await subscriptionsRefresh
+    guard !Task.isCancelled, !accountServiceWork.isSuspended else { return }
+    nuxPresenter.evaluateAndPresentIfNeeded(
+      isWelcomeShowing: onboardingManager.showWelcomeSheet
+    )
   }
 
   @MainActor
@@ -2381,7 +2396,7 @@ final class AppState {
     #endif
   }
 
-  private static var grantDefaults: UserDefaults {
+  static var grantDefaults: UserDefaults {
     UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
   }
 
@@ -2393,6 +2408,7 @@ final class AppState {
       account.spacesEligibility = nil
     }
     MLSGrantedScopeCache.remove(for: did, defaults: grantDefaults)
+    CatbirdOAuthScopes.clearActiveServerAuthorizationContext(for: did)
   }
 
   /// Every successful gateway upgrade replaces this session's complete grant.
@@ -2400,6 +2416,12 @@ final class AppState {
   func recordGrantedOAuthScopes(_ granted: Set<String>) {
     grantedScopeResolver.record(granted)
     MLSGrantedScopeCache.store(granted, for: userDID, defaults: Self.grantDefaults)
+    if AppStateManager.shared.lifecycle.userDID == userDID {
+      CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+        accountDID: userDID,
+        grantedScopes: granted
+      )
+    }
   }
 
   /// The last gateway answer for this account is usable while offline. With no
@@ -2423,12 +2445,60 @@ final class AppState {
     if let scopes {
       guard !scopes.isEmpty else {
         MLSGrantedScopeCache.remove(for: did, defaults: Self.grantDefaults)
+        if AppStateManager.shared.lifecycle.userDID == did {
+          CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+            accountDID: did,
+            grantedScopes: []
+          )
+        }
         return []
       }
-      MLSGrantedScopeCache.store(Set(scopes), for: did, defaults: Self.grantDefaults)
+      let grantedSet = Set(scopes)
+      MLSGrantedScopeCache.store(grantedSet, for: did, defaults: Self.grantDefaults)
+      if AppStateManager.shared.lifecycle.userDID == did {
+        CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+          accountDID: did,
+          grantedScopes: grantedSet
+        )
+      }
       return scopes
     }
-    return MLSGrantedScopeCache.load(for: did, defaults: Self.grantDefaults) ?? []
+    let cached = MLSGrantedScopeCache.load(for: did, defaults: Self.grantDefaults) ?? []
+    if !cached.isEmpty, AppStateManager.shared.lifecycle.userDID == did {
+      CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+        accountDID: did,
+        grantedScopes: Set(cached)
+      )
+    }
+    return cached
+  }
+
+  /// Resets the active account's AppView and chat service DIDs back to Bluesky defaults
+  /// and persists the change to the SDK account store.
+  @MainActor
+  @discardableResult
+  func resetServersToBlueskyDefaults() async -> Bool {
+    guard let client = atProtoClient else { return false }
+    let did = userDID
+    let defaultAppView = CatbirdOAuthScopes.defaultBlueskyAppViewDID
+    let defaultChat = CatbirdOAuthScopes.defaultBlueskyChatDID
+    do {
+      try await client.updateAndPersistServiceDIDs(
+        bskyAppViewDID: defaultAppView,
+        bskyChatDID: defaultChat
+      )
+      if AppStateManager.shared.lifecycle.userDID == did {
+        CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+          accountDID: did,
+          appViewDID: defaultAppView,
+          chatDID: defaultChat
+        )
+      }
+      return true
+    } catch {
+      logger.error("Failed to reset servers to Bluesky defaults: \(error.localizedDescription)")
+      return false
+    }
   }
 
   /// Read-only preflight for automatic member previews. Only a user action may start OAuth.
@@ -4018,114 +4088,14 @@ final class AppState {
     homeDsDid: String,
     deviceId: String
   ) -> PetrelPlatformTransport {
-    let strippedHomeDid = homeDsDid.split(separator: "#").first.map(String.init) ?? homeDsDid
-    return PetrelPlatformTransport(
-      atProtoClient: nil,
-      homeDsEndpoint: homeDsEndpoint,
-      homeDsDid: strippedHomeDid,
-      ownPdsEndpoint: gatewayOrigin,
-      actorDeviceId: deviceId,
-      httpOverride: { request in
-        guard let url = URL(string: request.url),
-          url.scheme?.lowercased() == "https",
-          let host = url.host?.lowercased(),
-          host == gatewayOrigin.host?.lowercased() || host == homeDsEndpoint.host?.lowercased()
-        else {
-          throw CatbirdMLS.MlsError.InvalidInput(message: "Disallowed secondary retirement URL")
-        }
-        let nsid = url.path.hasPrefix("/xrpc/") ? String(url.path.dropFirst("/xrpc/".count)) : ""
-        guard nsid.hasPrefix("blue.catbird.") || nsid.hasPrefix("com.atproto.repo.") else {
-          throw CatbirdMLS.MlsError.InvalidInput(message: "Disallowed secondary retirement NSID")
-        }
-
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 2.5
-        config.timeoutIntervalForResource = 2.5
-        config.urlCache = nil
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
-
-        func performSync(_ req: URLRequest) throws -> (Data, HTTPURLResponse) {
-          final class SyncBox: @unchecked Sendable {
-            var result: Result<(Data, HTTPURLResponse), Error>?
-          }
-          let box = SyncBox()
-          let sema = DispatchSemaphore(value: 0)
-          let task = session.dataTask(with: req) { data, response, error in
-            defer { sema.signal() }
-            if let error {
-              box.result = .failure(error)
-              return
-            }
-            guard let http = response as? HTTPURLResponse else {
-              box.result = .failure(URLError(.badServerResponse))
-              return
-            }
-            box.result = .success((data ?? Data(), http))
-          }
-          task.resume()
-          if sema.wait(timeout: .now() + 2.7) == .timedOut {
-            task.cancel()
-            throw URLError(.timedOut)
-          }
-          return try (box.result ?? .failure(URLError(.unknown))).get()
-        }
-
-        var urlRequest = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2.5)
-        urlRequest.httpMethod = request.method
-        urlRequest.httpBody = request.body
-        var hasAuth = false
-        for header in request.headers {
-          if header.name.caseInsensitiveCompare("Authorization") == .orderedSame {
-            hasAuth = true
-          }
-          urlRequest.setValue(header.value, forHTTPHeaderField: header.name)
-        }
-
-        if !hasAuth {
-          if url.host?.caseInsensitiveCompare(gatewayOrigin.host ?? "") == .orderedSame {
-            urlRequest.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
-          } else if url.host?.caseInsensitiveCompare(homeDsEndpoint.host ?? "") == .orderedSame,
-            nsid.hasPrefix("blue.catbird.chat.")
-          {
-            var components = URLComponents(
-              url: gatewayOrigin.appendingPathComponent("xrpc/com.atproto.server.getServiceAuth"),
-              resolvingAgainstBaseURL: false
-            )
-            components?.queryItems = [
-              URLQueryItem(name: "aud", value: MLSEnvironment.chatAudience(for: strippedHomeDid)),
-              URLQueryItem(name: "lxm", value: nsid)
-            ]
-            guard let authURL = components?.url else {
-              throw CatbirdMLS.MlsError.Internal(message: "Invalid secondary getServiceAuth URL")
-            }
-            var authReq = URLRequest(url: authURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2.5)
-            authReq.httpMethod = "GET"
-            authReq.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
-            authReq.setValue("application/json", forHTTPHeaderField: "Accept")
-            let (authData, authHTTP) = try performSync(authReq)
-            guard (200..<300).contains(authHTTP.statusCode),
-              let json = try? JSONSerialization.jsonObject(with: authData) as? [String: Any],
-              let serviceJwt = json["token"] as? String,
-              !serviceJwt.isEmpty
-            else {
-              throw CatbirdMLS.MlsError.Internal(
-                message: "Secondary getServiceAuth(\(nsid)) failed closed with HTTP \(authHTTP.statusCode)"
-              )
-            }
-            urlRequest.setValue("Bearer \(serviceJwt)", forHTTPHeaderField: "Authorization")
-          }
-        }
-
-        let (data, http) = try performSync(urlRequest)
-        var headers: [PlatformHttpHeader] = []
-        for (rawName, rawValue) in http.allHeaderFields {
-          headers.append(PlatformHttpHeader(name: String(describing: rawName), value: String(describing: rawValue)))
-        }
-        return PlatformHttpResponse(status: UInt16(clamping: http.statusCode), headers: headers, body: data)
-      }
+    makeSecondaryAccountGatewayTransport(
+      context: SecondaryAccountGatewayContext(
+        bearerToken: bearerToken,
+        gatewayOrigin: gatewayOrigin,
+        homeDsEndpoint: homeDsEndpoint,
+        homeDsDid: homeDsDid,
+        deviceId: deviceId
+      )
     )
   }
 
@@ -5948,6 +5918,7 @@ final class AppState {
     _circleNotificationsModel = nil
     grantedScopeResolver.invalidate()
     client = newClient
+    activitySubscriptionServiceStorage?.updateClient(newClient)
     resetModerationInboxModel()
     ageAccess.startPreflight()
     #if DEBUG

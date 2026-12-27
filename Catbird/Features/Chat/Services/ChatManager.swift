@@ -166,6 +166,9 @@ final class ChatManager: StateInvalidationSubscriber {
   ) async throws -> (Int, ChatBskyConvoGetMessages.Output?)
   @ObservationIgnored private let messagePageLoader: MessagePageLoader
 
+  typealias MentionHandleResolver = @Sendable (ATProtoClient, String) async -> DID?
+  @ObservationIgnored private let mentionHandleResolver: MentionHandleResolver
+
   /// A shared post a getMessages page returned, with the accept-labelers DIDs (sorted) the page was
   /// hydrated under.
   struct SharedPostHydration: Equatable, Sendable {
@@ -185,6 +188,18 @@ final class ChatManager: StateInvalidationSubscriber {
   }
 
   var errorState: ChatError?
+
+  /// Identifies an `(accountDID, chatDID)` pair for one-time background custom-server alerts.
+  struct CustomServerAlertKey: Hashable, Sendable {
+    // periphery:ignore - read only through the synthesized Hashable conformance.
+    let accountDID: String
+    // periphery:ignore - read only through the synthesized Hashable conformance.
+    let chatDID: String
+  }
+
+  /// Tracks `(accountDID, chatDID)` pairs that have already surfaced a custom-server mismatch alert,
+  /// preventing background polls from re-raising the alert after dismissal.
+  @ObservationIgnored private var alertedCustomServerKeys: Set<CustomServerAlertKey> = []
 
   // Search-related state
   private(set) var filteredConversations: [ChatBskyConvoDefs.ConvoView] = []
@@ -363,10 +378,14 @@ final class ChatManager: StateInvalidationSubscriber {
     messagePageLoader: @escaping MessagePageLoader = { client, parameters in
       try await client.chat.bsky.convo.getMessages(input: parameters)
     },
-    appliedAcceptLabelers: (@MainActor () -> [String]?)? = nil
+    appliedAcceptLabelers: (@MainActor () -> [String]?)? = nil,
+    mentionHandleResolver: @escaping MentionHandleResolver = { client, handle in
+      await ChatManager.defaultResolveMentionHandle(client: client, handle: handle)
+    }
   ) {
     self.messagePageLoader = messagePageLoader
     self.appliedAcceptLabelersReader = appliedAcceptLabelers
+    self.mentionHandleResolver = mentionHandleResolver
     self.client = client
     self.appState = appState
     logger.debug("ChatManager initialized")
@@ -564,7 +583,7 @@ final class ChatManager: StateInvalidationSubscriber {
         }
       }
       
-    case .postCreated, .replyCreated, .threadUpdated:
+    case .postCreated, .postEdited, .replyCreated, .threadUpdated:
       // These don't affect chat content
       break
       
@@ -702,7 +721,11 @@ final class ChatManager: StateInvalidationSubscriber {
         if responseCode == 429 {
           increaseConversationsPollBackoff()
         }
-        setNetworkError(code: responseCode, context: "loadConversations")
+        setNetworkError(
+          code: responseCode,
+          context: "loadConversations",
+          isBackgroundPoll: !userInitiated
+        )
         recordConversationsLoad(failed: true)
         loadingConversations = false
         return
@@ -778,8 +801,11 @@ final class ChatManager: StateInvalidationSubscriber {
         return
       }
       logger.error("Error loading conversations: \(error.localizedDescription)")
-      if UserFacingError.kind(of: error) == .signInRequired || (userInitiated && alertsOnFailure()) {
-        setErrorState(error)
+      if UserFacingError.kind(of: error) == .signInRequired
+        || UserFacingError.isCustomServerAuthorizationError(error, target: .chat)
+        || (userInitiated && alertsOnFailure())
+      {
+        setErrorState(error, isBackgroundPoll: !userInitiated)
       } else if !userInitiated {
         increaseConversationsPollBackoff()
       }
@@ -915,7 +941,11 @@ final class ChatManager: StateInvalidationSubscriber {
           increaseMessagePollBackoff(for: convoId)
         }
         messageLoadStates[convoId] = .failed(.networkError(code: responseCode))
-        setNetworkError(code: responseCode, context: "loadMessages(\(convoId))")
+        setNetworkError(
+          code: responseCode,
+          context: "loadMessages(\(convoId))",
+          isBackgroundPoll: !userInitiated
+        )
         loadingMessages[convoId] = false
         return
       }
@@ -1057,8 +1087,11 @@ final class ChatManager: StateInvalidationSubscriber {
         return
       }
       logger.error("Error loading messages for \(convoId): \(error.localizedDescription)")
-      if userInitiated || UserFacingError.kind(of: error) == .signInRequired {
-        setErrorState(error)
+      if userInitiated
+        || UserFacingError.kind(of: error) == .signInRequired
+        || UserFacingError.isCustomServerAuthorizationError(error, target: .chat)
+      {
+        setErrorState(error, isBackgroundPoll: !userInitiated)
       } else {
         increaseMessagePollBackoff(for: convoId)
       }
@@ -1805,25 +1838,6 @@ final class ChatManager: StateInvalidationSubscriber {
     resolvedMentionDIDsByHandle[normalized] = did
   }
 
-  /// Looks up a previously cached or conversation-local DID for `handle`.
-  @MainActor
-  func cachedMentionDID(for handle: String, convoId: String? = nil) -> DID? {
-    guard let normalized = ChatMentionCandidate.normalizedHandle(handle)?.lowercased() else {
-      return nil
-    }
-    if let cached = resolvedMentionDIDsByHandle[normalized] {
-      return cached
-    }
-    if let convoId, let convo = conversation(withID: convoId) {
-      if let member = convo.members.first(where: {
-        $0.handle.description.lowercased() == normalized
-      }) {
-        return member.did
-      }
-    }
-    return nil
-  }
-
   /// Queries `app.bsky.actor.searchActorsTypeahead` for Bluesky DM mention suggestions.
   /// Never called from encrypted MLS chats.
   @MainActor
@@ -1870,21 +1884,88 @@ final class ChatManager: StateInvalidationSubscriber {
   }
 
   // MARK: - Chat Facets (Mentions, Links, Hashtags)
+
+  private static let facetLogger = Logger(subsystem: "blue.catbird", category: "ChatManager")
+
+  private static let linkDetector = try? NSDataDetector(
+    types: NSTextCheckingResult.CheckingType.link.rawValue
+  )
+
+  private static let mentionRegex = try? NSRegularExpression(
+    pattern: #"(?<![a-zA-Z0-9])@([a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(\.[a-zA-Z]{2,})+)"#,
+    options: []
+  )
+
+  private static let hashtagRegex = try? NSRegularExpression(
+    pattern: #"(?<![a-zA-Z0-9])#([^\s\p{P}][^\s]*[^\s\p{P}]|[^\s\p{P}])"#,
+    options: []
+  )
+
+  private static func defaultResolveMentionHandle(client: ATProtoClient, handle: String) async -> DID? {
+    do {
+      let params = AppBskyActorSearchActors.Parameters(q: handle, limit: 1)
+      let (code, response) = try await client.app.bsky.actor.searchActors(input: params)
+      guard !Task.isCancelled else { return nil }
+      if code >= 200 && code < 300, let profile = response?.actors.first,
+        profile.handle.description.lowercased() == handle.lowercased()
+      {
+        return profile.did
+      }
+    } catch {
+      guard !Task.isCancelled else { return nil }
+      Self.facetLogger.debug("Failed to resolve mention @\(handle) via searchActors: \(error.localizedDescription)")
+    }
+
+    guard !Task.isCancelled, let parsedHandle = try? Handle(handleString: handle) else {
+      return nil
+    }
+
+    do {
+      let (code, output) = try await client.com.atproto.identity.resolveHandle(
+        input: ComAtprotoIdentityResolveHandle.Parameters(handle: parsedHandle)
+      )
+      guard !Task.isCancelled else { return nil }
+      if code >= 200 && code < 300, let did = output?.did {
+        return did
+      }
+    } catch {
+      guard !Task.isCancelled else { return nil }
+      Self.facetLogger.debug("Failed to resolve mention @\(handle) via resolveHandle: \(error.localizedDescription)")
+    }
+
+    return nil
+  }
+
+  private struct MentionFacetMatch {
+    let handle: String
+    let lowercasedHandle: String
+    let byteStart: Int
+    let byteEnd: Int
+  }
+
   @MainActor
   func buildChatFacets(for text: String, convoId: String? = nil) async -> [AppBskyRichtextFacet] {
     guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return [] }
     defer { pollingBarrier.finish(ticket) }
 
-    var facets: [AppBskyRichtextFacet] = MLSInviteLinkDefaults.linkFacets(in: text)
+    let mayContainLink = ChatTextRenderer.mayContainLink(text)
+    let hasAtSign = text.contains("@")
+    let hasHash = text.contains("#")
+    guard mayContainLink || hasAtSign || hasHash else { return [] }
+
+    var facets: [AppBskyRichtextFacet] = mayContainLink ? MLSInviteLinkDefaults.linkFacets(in: text) : []
+    let nsText = text as NSString
+    let fullNSRange = NSRange(location: 0, length: nsText.length)
 
     // --- Mention facets (@handle) ---
     // Resolve mentions BEFORE NSDataDetector link detection so custom-domain handles
     // (e.g. `@alice.com`, `@bob.dev`) are emitted strictly as Mention facets rather than
     // producing overlapping Link + Mention facets on the same byte range.
-    let mentionPattern = #"(?<![a-zA-Z0-9])@([a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(\.[a-zA-Z]{2,})+)"#
-    if let regex = try? NSRegularExpression(pattern: mentionPattern, options: []) {
-      let ns = text as NSString
-      let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
+    if hasAtSign, let regex = Self.mentionRegex {
+      let matches = regex.matches(in: text, options: [], range: fullNSRange)
+      var mentionMatches: [MentionFacetMatch] = []
+      mentionMatches.reserveCapacity(matches.count)
+
       for m in matches {
         guard m.numberOfRanges > 1 else { continue }
         let fullRange = m.range(at: 0)
@@ -1900,50 +1981,79 @@ final class ChatManager: StateInvalidationSubscriber {
         guard !overlapsExistingFacet else { continue }
 
         let handle = String(text[swiftRange])
+        mentionMatches.append(
+          MentionFacetMatch(
+            handle: handle,
+            lowercasedHandle: handle.lowercased(),
+            byteStart: byteStart,
+            byteEnd: byteEnd
+          )
+        )
+      }
 
-        var resolvedDID: DID? = cachedMentionDID(for: handle, convoId: convoId)
-
-        if resolvedDID == nil, let client {
-          do {
-            let params = AppBskyActorSearchActors.Parameters(q: handle, limit: 1)
-            let (code, response) = try await client.app.bsky.actor.searchActors(input: params)
-            guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return [] }
-            if code >= 200 && code < 300, let profile = response?.actors.first,
-              profile.handle.description.lowercased() == handle.lowercased()
-            {
-              resolvedDID = profile.did
-              resolvedMentionDIDsByHandle[handle.lowercased()] = profile.did
+      if !mentionMatches.isEmpty {
+        var localMentionDIDs: [String: DID] = [:]
+        if let convoId {
+          if let relatedProfiles = relatedProfilesMap[convoId] {
+            for profile in relatedProfiles.values {
+              localMentionDIDs[profile.handle.description.lowercased()] = profile.did
             }
-          } catch {
-            guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return [] }
-            logger.debug("Failed to resolve mention @\(handle) via searchActors: \(error.localizedDescription)")
           }
-
-          if resolvedDID == nil, let parsedHandle = try? Handle(handleString: handle) {
-            do {
-              let (code, output) = try await client.com.atproto.identity.resolveHandle(
-                input: ComAtprotoIdentityResolveHandle.Parameters(handle: parsedHandle)
-              )
-              guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID)
-              else {
-                return []
-              }
-              if code >= 200 && code < 300, let did = output?.did {
-                resolvedDID = did
-                resolvedMentionDIDsByHandle[handle.lowercased()] = did
-              }
-            } catch {
-              guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID)
-              else {
-                return []
-              }
-              logger.debug("Failed to resolve mention @\(handle) via resolveHandle: \(error.localizedDescription)")
+          if let convo = conversation(withID: convoId) {
+            for member in convo.members {
+              localMentionDIDs[member.handle.description.lowercased()] = member.did
             }
           }
         }
 
-        if let resolvedDID {
-          let slice = AppBskyRichtextFacet.ByteSlice(byteStart: byteStart, byteEnd: byteEnd)
+        var resolvedByLowercasedHandle: [String: DID] = [:]
+        var unresolvedHandles: [(lowercased: String, original: String)] = []
+        var seenUnresolved: Set<String> = []
+
+        for match in mentionMatches {
+          let key = match.lowercasedHandle
+          if resolvedByLowercasedHandle[key] != nil {
+            continue
+          }
+          if let localDID = resolvedMentionDIDsByHandle[key] ?? localMentionDIDs[key] {
+            resolvedByLowercasedHandle[key] = localDID
+          } else if seenUnresolved.insert(key).inserted {
+            unresolvedHandles.append((lowercased: key, original: match.handle))
+          }
+        }
+
+        if !unresolvedHandles.isEmpty, let client {
+          let resolver = mentionHandleResolver
+          let remoteResolutions = await withTaskGroup(of: (String, DID?).self) { group in
+            for entry in unresolvedHandles {
+              group.addTask {
+                guard !Task.isCancelled else { return (entry.lowercased, nil) }
+                let did = await resolver(client, entry.original)
+                return (entry.lowercased, did)
+              }
+            }
+            var results: [String: DID] = [:]
+            for await (lowercased, did) in group {
+              if let did {
+                results[lowercased] = did
+              }
+            }
+            return results
+          }
+
+          guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else {
+            return []
+          }
+
+          for (lowercased, did) in remoteResolutions {
+            resolvedByLowercasedHandle[lowercased] = did
+            resolvedMentionDIDsByHandle[lowercased] = did
+          }
+        }
+
+        for match in mentionMatches {
+          guard let resolvedDID = resolvedByLowercasedHandle[match.lowercasedHandle] else { continue }
+          let slice = AppBskyRichtextFacet.ByteSlice(byteStart: match.byteStart, byteEnd: match.byteEnd)
           let mention = AppBskyRichtextFacet.Mention(did: resolvedDID)
           let feature = AppBskyRichtextFacet.AppBskyRichtextFacetFeaturesUnion.appBskyRichtextFacetMention(mention)
           facets.append(AppBskyRichtextFacet(index: slice, features: [feature]))
@@ -1952,12 +2062,12 @@ final class ChatManager: StateInvalidationSubscriber {
     }
 
     // --- Link facets (via NSDataDetector) ---
-    if let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
-      let nsText = text as NSString
-      let linkMatches = linkDetector.matches(in: text, options: [], range: NSRange(location: 0, length: nsText.length))
+    if mayContainLink, let linkDetector = Self.linkDetector {
+      let linkMatches = linkDetector.matches(in: text, options: [], range: fullNSRange)
       for match in linkMatches {
         guard let url = match.url,
-              let swiftRange = Range(match.range, in: text) else { continue }
+          let swiftRange = Range(match.range, in: text)
+        else { continue }
         let byteStart = text[text.startIndex..<swiftRange.lowerBound].utf8.count
         let byteEnd = byteStart + text[swiftRange].utf8.count
         let overlapsExistingFacet = facets.contains { existing in
@@ -1977,16 +2087,15 @@ final class ChatManager: StateInvalidationSubscriber {
     }
 
     // --- Hashtag facets (#tag) ---
-    let hashtagPattern = #"(?<![a-zA-Z0-9])#([^\s\p{P}][^\s]*[^\s\p{P}]|[^\s\p{P}])"#
-    if let regex = try? NSRegularExpression(pattern: hashtagPattern, options: []) {
-      let ns = text as NSString
-      let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
+    if hasHash, let regex = Self.hashtagRegex {
+      let matches = regex.matches(in: text, options: [], range: fullNSRange)
       for m in matches {
         guard m.numberOfRanges > 1 else { continue }
         let fullRange = m.range(at: 0)
         let tagRange = m.range(at: 1)
         guard let fullSwiftRange = Range(fullRange, in: text),
-              let tagSwiftRange = Range(tagRange, in: text) else { continue }
+          let tagSwiftRange = Range(tagRange, in: text)
+        else { continue }
         let tag = String(text[tagSwiftRange])
         // Skip if the hashtag is inside a URL (overlaps with a link facet)
         let byteStart = text[text.startIndex..<fullSwiftRange.lowerBound].utf8.count
@@ -2218,7 +2327,11 @@ final class ChatManager: StateInvalidationSubscriber {
       }
 
       guard responseCode >= 200 && responseCode < 300 else {
-        setNetworkError(code: responseCode, context: "getConversationLog")
+        setNetworkError(
+          code: responseCode,
+          context: "getConversationLog",
+          isBackgroundPoll: true
+        )
         return (nil, nil, ChatLogPollPolicy.outcome(forStatusCode: responseCode))
       }
 
@@ -2237,9 +2350,11 @@ final class ChatManager: StateInvalidationSubscriber {
       }
       logger.error("Error getting conversation log: \(error.localizedDescription)")
       // getLog only runs from background polls, which back off through `logPollPolicy`.
-      // Like a background conversation load, only a failure that needs sign-in is shown.
-      if UserFacingError.kind(of: error) == .signInRequired {
-        setErrorState(error)
+      // Like a background conversation load, only a failure that needs sign-in or custom-server recovery is shown.
+      if UserFacingError.kind(of: error) == .signInRequired
+        || UserFacingError.isCustomServerAuthorizationError(error, target: .chat)
+      {
+        setErrorState(error, isBackgroundPoll: true)
       }
       if case let Petrel.NetworkError.responseError(statusCode) = error {
         return (nil, nil, ChatLogPollPolicy.outcome(forStatusCode: statusCode))
@@ -3577,6 +3692,8 @@ final class ChatManager: StateInvalidationSubscriber {
   enum ChatError: Error, UserFacingLocalizedError, Equatable {
     case noClient
     case networkError(code: Int)
+    /// The active account's configured custom chat server DID is not authorized by its OAuth session.
+    case customServerUnauthorized
     case emptyResponse
     case generalError(Error)
     case ownerCannotLeave
@@ -3604,8 +3721,14 @@ final class ChatManager: StateInvalidationSubscriber {
       case .networkError(let code):
         switch code {
         case 401:
+          if CatbirdOAuthScopes.activeServerAuthorizationMismatch()?.chatUnsupported == true {
+            return UserFacingError.customServerRecoveryMessage(target: .chat)
+          }
           return String(localized: "Your session expired. Sign in again.", comment: "Chat error on HTTP 401")
         case 403:
+          if CatbirdOAuthScopes.activeServerAuthorizationMismatch()?.chatUnsupported == true {
+            return UserFacingError.customServerRecoveryMessage(target: .chat)
+          }
           return String(localized: "You don’t have permission to do that.", comment: "Chat error on HTTP 403")
         case 400:
           return String(localized: "This action isn’t allowed right now.", comment: "Chat error on HTTP 400")
@@ -3617,6 +3740,8 @@ final class ChatManager: StateInvalidationSubscriber {
             comment: "Chat network error"
           )
         }
+      case .customServerUnauthorized:
+        return UserFacingError.customServerRecoveryMessage(target: .chat)
       case .emptyResponse:
         return String(
           localized: "Bluesky chat didn’t respond. Try again.",
@@ -3744,6 +3869,8 @@ final class ChatManager: StateInvalidationSubscriber {
         return true
       case (.networkError(let lCode), .networkError(let rCode)):
         return lCode == rCode
+      case (.customServerUnauthorized, .customServerUnauthorized):
+        return true
       case (.emptyResponse, .emptyResponse):
         return true
       case (.generalError(let lError), .generalError(let rError)):
@@ -3806,13 +3933,59 @@ final class ChatManager: StateInvalidationSubscriber {
     return true
   }
   
+  /// Resolves the `(accountDID, chatDID)` key used to deduplicate background custom-server alerts.
+  func currentCustomServerAlertKey() -> CustomServerAlertKey? {
+    if let identity = CatbirdOAuthScopes.activeChatServerIdentity() {
+      let accountDID = pollingAccountDID ?? identity.accountDID
+      return CustomServerAlertKey(accountDID: accountDID, chatDID: identity.chatDID)
+    }
+    guard let accountDID = pollingAccountDID else { return nil }
+    return CustomServerAlertKey(accountDID: accountDID, chatDID: "")
+  }
+
+  /// Surfaces `.customServerUnauthorized`, suppressing repeat background-poll alerts for the
+  /// same `(accountDID, chatDID)` pair after it has already been shown once.
+  @discardableResult
+  func surfaceCustomServerUnauthorized(
+    isBackgroundPoll: Bool,
+    key: CustomServerAlertKey? = nil
+  ) -> Bool {
+    let resolvedKey = key ?? currentCustomServerAlertKey()
+    if let resolvedKey {
+      let isFirstForAccountAndServer = alertedCustomServerKeys.insert(resolvedKey).inserted
+      if isBackgroundPoll && !isFirstForAccountAndServer {
+        return false
+      }
+    }
+    errorState = .customServerUnauthorized
+    return true
+  }
+
+  /// Maps an HTTP 401/403 status code to `.customServerUnauthorized` when the active account's
+  /// configured custom chat server DID is not authorized by its granted OAuth scopes.
+  func chatAuthorizationError(
+    forStatusCode code: Int,
+    mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch? =
+      CatbirdOAuthScopes.activeServerAuthorizationMismatch()
+  ) -> ChatError {
+    if code == 401 || code == 403, mismatch?.chatUnsupported == true {
+      return .customServerUnauthorized
+    }
+    return .networkError(code: code)
+  }
+
   /// Helper method to safely set error state for network errors, filtering transient issues
-  private func setNetworkError(code: Int, context: String) {
+  private func setNetworkError(code: Int, context: String, isBackgroundPoll: Bool = false) {
     // Only show errors that require user action
-    // Auth errors (401, 403) need user to re-authenticate
+    // Auth errors (401, 403) need user to re-authenticate or reset an unauthorized custom chat server
     if code == 401 || code == 403 {
       logger.error("\(context): Authentication error (HTTP \(code))")
-      errorState = .networkError(code: code)
+      let authError = chatAuthorizationError(forStatusCode: code)
+      if authError == .customServerUnauthorized {
+        _ = surfaceCustomServerUnauthorized(isBackgroundPoll: isBackgroundPoll)
+      } else {
+        errorState = authError
+      }
       return
     }
     
@@ -3839,7 +4012,12 @@ final class ChatManager: StateInvalidationSubscriber {
   ) {
     if code == 401 || code == 403 {
       logger.error("\(context): Authentication error (HTTP \(code))")
-      errorState = .networkError(code: code)
+      let authError = chatAuthorizationError(forStatusCode: code)
+      if authError == .customServerUnauthorized {
+        _ = surfaceCustomServerUnauthorized(isBackgroundPoll: false)
+      } else {
+        errorState = authError
+      }
       return
     }
 
@@ -3869,7 +4047,12 @@ final class ChatManager: StateInvalidationSubscriber {
       return
     }
     if case Petrel.NetworkError.authenticationRequired = error {
-      errorState = .networkError(code: 401)
+      let authError = chatAuthorizationError(forStatusCode: 401)
+      if authError == .customServerUnauthorized {
+        _ = surfaceCustomServerUnauthorized(isBackgroundPoll: false)
+      } else {
+        errorState = authError
+      }
       return
     }
     errorState = .operationFailed(operation: operation)
@@ -3922,7 +4105,11 @@ final class ChatManager: StateInvalidationSubscriber {
   }
   
   /// Helper method to safely set error state, filtering out cancellation and transient errors
-  private func setErrorState(_ error: Error) {
+  private func setErrorState(_ error: Error, isBackgroundPoll: Bool = false) {
+    if UserFacingError.isCustomServerAuthorizationError(error, target: .chat) {
+      _ = surfaceCustomServerUnauthorized(isBackgroundPoll: isBackgroundPoll)
+      return
+    }
     if shouldShowError(error) {
       errorState = .generalError(error)
     }

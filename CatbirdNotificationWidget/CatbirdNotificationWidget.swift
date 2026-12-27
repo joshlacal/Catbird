@@ -57,66 +57,64 @@ struct NotificationEntry: TimelineEntry {
   var lastUpdated: Date? = nil
   /// False when no account is signed in to Catbird.
   var isSignedIn: Bool = true
+    /// True when App Lock is enabled and unread count must stay hidden.
+    var isLocked = false
   var configuration: NotificationWidgetIntent
 }
 
 // Provider class for the widget timeline
 struct Provider: AppIntentTimelineProvider {
+    private let sharedDefaults: UserDefaults?
+    private let appLockReader: SharedAppLockReader
+
+    init(
+      sharedDefaults: UserDefaults? = AppGroupConstants.sharedDefaults,
+      appLockReader: SharedAppLockReader = .shared
+    ) {
+      self.sharedDefaults = sharedDefaults
+      self.appLockReader = appLockReader
+    }
+
     func snapshot(for configuration: NotificationWidgetIntent, in context: Context) async -> NotificationEntry {
-        let entry = getNotificationEntry(configuration: configuration)
-        // A sample count is only for the widget gallery preview; a real widget never shows one.
-        if context.isPreview && entry.lastUpdated == nil {
-          return NotificationEntry(date: Date(), count: 3, lastUpdated: Date(), configuration: configuration)
-        }
-        return entry
+      let entry = getNotificationEntry(configuration: configuration)
+      // A sample count is only for the widget gallery preview; a real widget never shows one.
+      if context.isPreview && !entry.isLocked && entry.lastUpdated == nil {
+        return NotificationEntry(date: Date(), count: 3, lastUpdated: Date(), configuration: configuration)
     }
-    
-    func timeline(for configuration: NotificationWidgetIntent, in context: Context) async -> Timeline<NotificationEntry> {
-        let entry = getNotificationEntry(configuration: configuration)
-        let nextUpdate = Calendar.current.date(byAdding: .minute, value: 15, to: Date())!
-        return Timeline(entries: [entry], policy: .after(nextUpdate))
+      return entry
     }
-    
-  private let sharedDefaults = AppGroupConstants.sharedDefaults
+
+    func timeline(
+      for configuration: NotificationWidgetIntent,
+      in context: Context
+    ) async -> Timeline<NotificationEntry> {
+      let entry = getNotificationEntry(configuration: configuration)
+      let nextUpdate = Calendar.current.date(byAdding: .minute, value: 15, to: Date())!
+      return Timeline(entries: [entry], policy: .after(nextUpdate))
+    }
 
   func placeholder(in context: Context) -> NotificationEntry {
     NotificationEntry(date: Date(), count: 0, configuration: NotificationWidgetIntent())
   }
-  
+
   func recommendations() -> [AppIntentRecommendation<NotificationWidgetIntent>] {
     let intent = NotificationWidgetIntent()
     return [AppIntentRecommendation(intent: intent, description: "Notifications")]
   }
 
   private func getNotificationEntry(configuration: NotificationWidgetIntent) -> NotificationEntry {
-    guard let sharedDefaults = sharedDefaults else {
-      logger.debug("Widget: Failed to access UserDefaults with suite '\(AppGroupConstants.suiteName)'")
-      return NotificationEntry(date: Date(), count: 0, isSignedIn: false, configuration: configuration)
-    }
-
-    guard sharedDefaults.string(forKey: AppGroupConstants.UserDefaultsKeys.activeAccountDID) != nil else {
-      logger.debug("Widget: No signed-in account")
-      return NotificationEntry(date: Date(), count: 0, isSignedIn: false, configuration: configuration)
-    }
-
-    guard let data = sharedDefaults.data(forKey: AppGroupConstants.UserDefaultsKeys.notificationWidgetData) else {
-      logger.debug("Widget: No notification data found in UserDefaults")
-      return NotificationEntry(date: Date(), count: 0, configuration: configuration)
-    }
-
-    do {
-      let widgetData = try SharedIPCSerialization.makeDecoder().decode(NotificationWidgetData.self, from: data)
-      logger.debug("Widget found data: count=\(widgetData.count), lastUpdated=\(widgetData.lastUpdated)")
+      let snapshot = SharedWidgetAppLockGate.loadNotificationSnapshot(
+        defaults: sharedDefaults,
+        appLockReader: appLockReader
+      )
       return NotificationEntry(
         date: Date(),
-        count: widgetData.count,
-        lastUpdated: widgetData.lastUpdated,
+        count: snapshot.count,
+        lastUpdated: snapshot.lastUpdated,
+        isSignedIn: snapshot.isSignedIn,
+        isLocked: snapshot.isLocked,
         configuration: configuration
       )
-    } catch {
-      logger.debug("Widget failed to decode data: \(error.localizedDescription)")
-      return NotificationEntry(date: Date(), count: 0, configuration: configuration)
-    }
   }
 }
 
@@ -149,7 +147,9 @@ struct NotificationWidgetEntryView: View {
         circularWidgetView
       } else if family == .accessoryInline {
         Group {
-          if entry.isSignedIn {
+            if entry.isLocked {
+              Text("Catbird: Locked", comment: "Lock Screen inline widget text when App Lock is enabled.")
+            } else if entry.isSignedIn {
             Text("Catbird: \(entry.count) unread", comment: "Lock Screen inline widget text showing unread notification count.")
           } else {
             Text("Catbird: Not signed in", comment: "Lock Screen inline widget text when no account is signed in.")
@@ -186,7 +186,9 @@ struct NotificationWidgetEntryView: View {
           .widgetAccentable()
           .minimumScaleFactor(0.8)
 
-        if entry.isSignedIn {
+          if entry.isLocked {
+            lockedMessage
+          } else if entry.isSignedIn {
           Text(entry.count, format: .number)
             .notificationWidgetFont(.heroCount)
             .minimumScaleFactor(0.5)
@@ -206,7 +208,7 @@ struct NotificationWidgetEntryView: View {
       .frame(maxWidth: .infinity)
 
       // Timestamp area
-      if let lastUpdated = entry.lastUpdated, entry.isSignedIn {
+        if let lastUpdated = entry.lastUpdated, entry.isSignedIn, !entry.isLocked {
         Text("Updated \(lastUpdated.formatted(.relative(presentation: .named)))", comment: "Relative timestamp in the notification widget — variable is a relative time phrase such as '2 minutes ago'.")
           .notificationWidgetFont(.timestamp)
           .textScale(.secondary)
@@ -231,7 +233,7 @@ struct NotificationWidgetEntryView: View {
 
         Spacer()
 
-        if let lastUpdated = entry.lastUpdated, entry.isSignedIn {
+          if let lastUpdated = entry.lastUpdated, entry.isSignedIn, !entry.isLocked {
           Text("Updated \(lastUpdated.formatted(.relative(presentation: .named)))", comment: "Relative timestamp in the notification widget — variable is a relative time phrase such as '2 minutes ago'.")
             .notificationWidgetFont(.timestamp)
             .foregroundStyle(.tertiary)
@@ -242,7 +244,9 @@ struct NotificationWidgetEntryView: View {
 
       // Right section with large count
       VStack(alignment: .trailing) {
-        if entry.isSignedIn {
+          if entry.isLocked {
+            lockedMessage
+          } else if entry.isSignedIn {
           Text(entry.count, format: .number)
             .notificationWidgetFont(.heroCount)
             .minimumScaleFactor(0.6)
@@ -268,12 +272,12 @@ struct NotificationWidgetEntryView: View {
   private var circularWidgetView: some View {
     VStack(spacing: 0) {
       // Icon area
-      Image(systemName: "bell.badge.fill")
+        Image(systemName: entry.isLocked ? "lock.fill" : "bell.badge.fill")
         .notificationWidgetFont(.circularIcon)
         .widgetAccentable()
 
       // Count with large font
-      if entry.isSignedIn {
+        if entry.isSignedIn, !entry.isLocked {
         Text(entry.count, format: .number)
           .notificationWidgetFont(.circularCount)
           .lineLimit(1)
@@ -286,6 +290,12 @@ struct NotificationWidgetEntryView: View {
   }
 
   private var countAccessibilityLabel: String {
+      if entry.isLocked {
+        return String(
+          localized: "Catbird is locked",
+          comment: "Accessibility label for the notification widget when App Lock is enabled."
+        )
+      }
     guard entry.isSignedIn else {
       return String(localized: "Not signed in to Catbird", comment: "Accessibility label for the notification widget when no account is signed in.")
     }
@@ -296,11 +306,17 @@ struct NotificationWidgetEntryView: View {
   private var rectangularWidgetView: some View {
     HStack(spacing: NotificationWidgetSpacing.sm) {
       // Icon area
-      Image(systemName: "bell.badge.fill")
+        Image(systemName: entry.isLocked ? "lock.fill" : "bell.badge.fill")
         .notificationWidgetFont(.rectangularIcon)
         .widgetAccentable()
 
-      if entry.isSignedIn {
+        if entry.isLocked {
+          Text("Catbird is locked", comment: "Lock Screen rectangular widget label when App Lock is enabled.")
+            .notificationWidgetFont(.rectangularBody)
+            .widgetAccentable()
+            .lineLimit(2)
+            .minimumScaleFactor(0.8)
+        } else if entry.isSignedIn {
         Text("**\(entry.count)** unread notifications", comment: "Lock Screen rectangular widget label showing unread notification count.")
           .notificationWidgetFont(.rectangularBody)
           .widgetAccentable()
@@ -324,6 +340,19 @@ struct NotificationWidgetEntryView: View {
       .foregroundStyle(.secondary)
       .minimumScaleFactor(0.8)
   }
+
+    private var lockedMessage: some View {
+      VStack(spacing: NotificationWidgetSpacing.hairline) {
+        Image(systemName: "lock.fill")
+          .notificationWidgetFont(.circularIcon)
+          .foregroundStyle(.secondary)
+        Text("Catbird is locked", comment: "Prompt shown in the notification widget when App Lock is enabled.")
+          .notificationWidgetFont(.signedOut)
+          .multilineTextAlignment(.center)
+          .foregroundStyle(.secondary)
+          .minimumScaleFactor(0.8)
+      }
+    }
 }
 
 // Widget configuration

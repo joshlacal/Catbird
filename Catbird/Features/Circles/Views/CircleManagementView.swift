@@ -9,7 +9,6 @@ struct CircleManagementView: View {
   let circle: CircleSummary
 
   @Environment(AppState.self) private var appState
-  @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
   @Environment(AppStateManager.self) private var appStateManager
@@ -73,9 +72,7 @@ struct CircleManagementView: View {
       .scrollContentBackground(.hidden)
       .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
       .navigationTitle("Circle Settings")
-      #if os(iOS)
-      .navigationBarTitleDisplayMode(.inline)
-      #endif
+      .platformInlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Done") {
@@ -158,55 +155,14 @@ struct CircleManagementView: View {
           upgradeSheet(vm: vm)
         }
       }
-      .sheet(isPresented: $showingBackupSetup, onDismiss: {
-          Task { await activeViewModel?.loadEncryptionState() }
-      }) {
-        NavigationStack {
-          LabyrinthSettingsAndRestoreView(
-            coordinator: appState.mlsCoordinator,
-            currentDeviceId: appState.resolvedMLSDeviceID()
-          )
-          .id(appState.mlsCoordinator?.accountDidHash)
-          .task {
-            if appState.mlsCoordinator == nil, appState.isMLSRuntimeAllowed {
-              _ = await appState.getOrOpenMLSCoordinator()
-            }
-          }
-          .catbirdSheetToolbar(cancelTitle: "Done", onCancel: {
-            showingBackupSetup = false
-          })
-        }
-        .environment(appState)
-        .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
+      .circleBackupSetupSheet(isPresented: $showingBackupSetup) {
+        Task { await activeViewModel?.loadEncryptionState() }
       }
-      .sheet(item: $encryptedGroupPrefill) { prefill in
-        NewConversationView(initialGroupPrefill: prefill)
-          .platformAgeProtected(.groupMessaging)
-          .applyAppStateEnvironment(appState)
-          .environment(sceneContext)
-      }
-      .alert(
-        "Group Member Limit",
-        isPresented: Binding(
-          get: { pendingOverflowPrefill != nil },
-          set: { if !$0 { pendingOverflowPrefill = nil } }
-        )
-      ) {
-        Button("Cancel", role: .cancel) { pendingOverflowPrefill = nil }
-        Button("Continue with 99 Members") {
-          if let prefill = pendingOverflowPrefill {
-            pendingOverflowPrefill = nil
-            encryptedGroupPrefill = prefill
-          }
-        }
-      } message: {
-        if let overflow = pendingOverflowPrefill?.truncatedCount {
-          Text(
-            "Encrypted groups support up to 99 other members. The first 99 members from \(circle.name) will be selected (\(overflow) omitted).",
-            comment: "Alert when starting an encrypted group from CircleManagementView with more than 99 members"
-          )
-        }
-      }
+      .circleEncryptedGroupSheet(
+        circleName: circle.name,
+        prefill: $encryptedGroupPrefill,
+        pendingOverflow: $pendingOverflowPrefill
+      )
       .alert(CircleManagementCopy.rotateKeyNow, isPresented: $showingRotateConfirmation) {
         Button(CircleManagementCopy.rotateKeyNow) {
           Task {
@@ -259,34 +215,16 @@ struct CircleManagementView: View {
   // MARK: - Sections
 
   private var ownerSubtitleText: String {
-    let isOwner = circle.owner.didString() == appState.userDID
-    let handle = ownerHandle ?? (isOwner ? appState.currentUserProfile?.handle.description : nil)
-    if isOwner {
-      if let handle, !handle.isEmpty {
-        return String(
-          localized: "Owned by you (@\(handle))",
-          comment: "Circle settings owner label when the signed-in user owns the Circle — %1$@ is their handle."
-        )
-      }
-      return String(localized: "Owned by you", comment: "Circle settings owner label when the signed-in user owns the Circle.")
-    }
-    if let handle, !handle.isEmpty {
-      return String(
-        localized: "Owner: @\(handle)",
-        comment: "Circle settings owner label — %1$@ is the owner's handle."
-      )
-    }
-    return String(localized: "Private Circle", comment: "Fallback Circle owner label while handle resolves.")
+    CircleOwnerSubtitleHelper.subtitle(
+      for: circle,
+      appState: appState,
+      ownerHandle: ownerHandle
+    )
   }
 
   @MainActor
   private func resolveOwnerHandle() async {
-    if circle.owner.didString() == appState.userDID,
-       let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty {
-      ownerHandle = handle
-      return
-    }
-    if let resolved = await appState.circleOwnerHandleResolver(circle.owner), !resolved.isEmpty {
+    if let resolved = await CircleOwnerSubtitleHelper.resolveOwnerHandle(for: circle, appState: appState) {
       ownerHandle = resolved
     }
   }
@@ -524,9 +462,7 @@ struct CircleManagementView: View {
         }
       }
       .navigationTitle(CircleManagementCopy.upgradeToEncrypted)
-      #if os(iOS)
-      .navigationBarTitleDisplayMode(.inline)
-      #endif
+      .platformInlineNavigationTitle()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel") {
@@ -842,19 +778,12 @@ struct CircleManagementView: View {
   // MARK: - Profile Hydration
 
   private func startEncryptedGroupFromMembers(_ memberDIDs: [DID]) {
-    let nonSelf = memberDIDs.map { $0.didString() }.filter { $0 != appState.userDID }
-    let participants = nonSelf.map { did -> MLSParticipantViewModel in
-      if let profile = memberProfiles[did] {
-        return MLSParticipantViewModel(
-          id: did,
-          handle: profile.handle.description,
-          displayName: profile.displayName,
-          avatarURL: profile.avatar.flatMap { URL(string: $0.uriString()) }
-        )
-      }
-      return MLSParticipantViewModel(id: did, handle: did, displayName: nil, avatarURL: nil)
-    }
-    let prefill = EncryptedGroupPrefill(initialTitle: circle.name, participants: participants)
+    let prefill = CircleMemberProfileHydrator.makePrefill(
+      circleName: circle.name,
+      memberDIDs: memberDIDs.map { $0.didString() },
+      excluding: appState.userDID,
+      profiles: memberProfiles
+    )
     if prefill.truncatedCount > 0 {
       pendingOverflowPrefill = prefill
     } else {
@@ -866,31 +795,20 @@ struct CircleManagementView: View {
   /// (25 per request, the endpoint's cap). Unresolvable DIDs keep their raw
   /// DID row; a failed batch never clears profiles already loaded.
   private func hydrateMemberProfiles() async {
-    guard let vm = viewModel else { return }
-    await hydrateProfiles(of: vm.displayedDIDs)
+    guard let model = viewModel else { return }
+    await hydrateProfiles(of: model.displayedDIDs)
   }
 
   private func hydrateProfiles(of dids: [DID]) async {
-    guard let vm = viewModel, let client = appState.atProtoClient else { return }
-    let missing = dids.filter { memberProfiles[$0.didString()] == nil }
-    guard !missing.isEmpty else { return }
-
-    for chunkStart in stride(from: 0, to: missing.count, by: 25) {
-      let chunk = Array(missing[chunkStart..<min(chunkStart + 25, missing.count)])
-      do {
-        let actors = try chunk.map { try ATIdentifier(string: $0.didString()) }
-        let (code, response) = try await client.app.bsky.actor.getProfiles(
-          input: AppBskyActorGetProfiles.Parameters(actors: actors)
-        )
-        guard (200..<300).contains(code), let profiles = response?.profiles else { continue }
-        for profile in profiles {
-          memberProfiles[profile.did.didString()] = profile
-          vm.knownHandles[profile.did.didString()] = "\(profile.handle)"
-        }
-      } catch {
-        // Leave this chunk's rows as raw DIDs; the next appearance retries.
-        continue
-      }
+    guard let model = viewModel else { return }
+    let missing = dids.map { $0.didString() }.filter { memberProfiles[$0] == nil }
+    let fetched = await CircleMemberProfileHydrator.fetchProfiles(
+      for: missing,
+      client: appState.atProtoClient
+    )
+    for (didString, profile) in fetched {
+      memberProfiles[didString] = profile
+      model.knownHandles[didString] = "\(profile.handle)"
     }
   }
 }

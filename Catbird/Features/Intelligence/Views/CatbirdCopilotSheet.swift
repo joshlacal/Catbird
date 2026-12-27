@@ -1464,7 +1464,10 @@ struct CatbirdCopilotSheet: View {
                   var persisted = turns[turnIndex].researchSteps ?? []
                   if let existingIndex = persisted.firstIndex(where: { $0.id == activity.id }) {
                     persisted[existingIndex] = activity
-                  } else if persisted.count < 10 {
+                  } else if persisted.count < 10
+                    || CopilotTurnPlan.ToolKind.isPrivateReadToolName(activity.toolName)
+                  {
+                    // Private reads are always kept: they decide whether later turns may use the web.
                     persisted.append(activity)
                   }
                   turns[turnIndex].researchSteps = persisted
@@ -2284,15 +2287,11 @@ private struct AskCatbirdSheetSurfaceModifier: ViewModifier {
 
 private struct AskCatbirdSoftScrollEdgeModifier: ViewModifier {
   func body(content: Content) -> some View {
-    #if compiler(>=6.2)
-      if #available(iOS 26.0, macOS 26.0, *) {
-        content.scrollEdgeEffectStyle(.soft, for: .all)
-      } else {
-        content
-      }
-    #else
+    if #available(iOS 26.0, macOS 26.0, *) {
+      content.scrollEdgeEffectStyle(.soft, for: .all)
+    } else {
       content
-    #endif
+    }
   }
 }
 
@@ -2310,15 +2309,11 @@ struct AskCatbirdEdgeBar<Bar: View>: ViewModifier {
   }
 
   func body(content: Content) -> some View {
-    #if compiler(>=6.2)
-      if #available(iOS 26.0, macOS 26.0, *) {
-        content.safeAreaBar(edge: edge, spacing: 0) { chrome }
-      } else {
-        content.safeAreaInset(edge: edge, spacing: 0) { chrome }
-      }
-    #else
+    if #available(iOS 26.0, macOS 26.0, *) {
+      content.safeAreaBar(edge: edge, spacing: 0) { chrome }
+    } else {
       content.safeAreaInset(edge: edge, spacing: 0) { chrome }
-    #endif
+    }
   }
 }
 

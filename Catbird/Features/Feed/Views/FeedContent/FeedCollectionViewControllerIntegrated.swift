@@ -17,51 +17,6 @@ import os
 #endif
 
 #if os(iOS)
-  /// Opt-in aggregate counters used by controlled feed update measurements.
-  struct FeedCollectionUpdateDiagnostics {
-    var updateRequests = 0
-    var snapshotConstructions = 0
-    var snapshotApplications = 0
-    var skippedSnapshots = 0
-    var postConfigurations = 0
-    var trendingConfigurations = 0
-    var reconfiguredItems = 0
-  }
-
-  /// UIKit snapshot application is asynchronous and does not stop when its
-  /// caller is cancelled. Drain publications behind one apply, using the newest
-  /// state for the next pass instead of overlapping collection mutations.
-  @MainActor
-  final class FeedSnapshotUpdateScheduler {
-    private var task: Task<Void, Never>?
-    private var needsUpdate = false
-    private(set) var requestCount = 0
-
-    func perform(_ apply: @escaping @MainActor () async -> Void) async {
-      requestCount += 1
-      needsUpdate = true
-      if let task {
-        await task.value
-        return
-      }
-      let task = Task { @MainActor in
-        defer { self.task = nil }
-        while self.needsUpdate && !Task.isCancelled {
-          self.needsUpdate = false
-          await apply()
-        }
-      }
-      self.task = task
-      await task.value
-    }
-
-    /// Discard queued publications. UIKit still owns the in-flight apply; a
-    /// request arriving afterward must be allowed to drain behind its completion.
-    func cancel() {
-      needsUpdate = false
-    }
-  }
-
   /// Row height cache keyed by post ID + width + font generation + content size category + content signature + reveal generation (P068 / feed-perf step 1)
   final class FeedRowHeightCache {
     struct Key: Hashable {
@@ -372,11 +327,17 @@ import os
     private var appliedFooterState: FeedPaginationFooterState?
     private var appliedPostSignatures: [String: FeedPostContentSignature] = [:]
     private var prefetchTasks: [String: (token: UUID, task: Task<Void, Never>)] = [:]
-    private var viewportInteractionGeneration = 0
+    private var titleAnchor: FeedTitleCollapseAnchor?
+    private var viewportInteractionGeneration = 0 {
+      didSet { titleAnchor = nil }
+    }
+    private var isUserScrolling = false
+    private var hasDeferredChanges = false
     private var resumeTask: Task<Void, Never>?
     private var resumePagesRemaining = FeedHeadMerge.maxConnectingPages
     private var feedGeneration = 0
     private var appliedSnapshotGeneration: Int?
+    private var settledHeadID: String?
     private let scrollRestoration: FeedViewportRestoration
     private let scrollToTopDriver = ScrollToTopDriver()
     /// True while UIKit runs the scroll a status-bar tap started.
@@ -696,6 +657,8 @@ import os
 
     override func viewWillDisappear(_ animated: Bool) {
       cancelScrollToTop()
+      viewportInteractionGeneration += 1
+      isUserScrolling = false
       setScrollHighFrameRateActive(false)
       // Capture before navigation changes the outgoing view's effective insets.
       captureCurrentScrollPosition()
@@ -796,6 +759,12 @@ import os
         if let bgView = collectionView.backgroundView {
           bgView.frame = collectionView.bounds
         }
+        if let anchor = titleAnchor, let adjusted = anchor.afterCollapse(in: collectionView) {
+          titleAnchor = nil
+          if !scrollOwnsViewport, !isTransitioningSize, !isRefreshing {
+            anchor.restoreIfStillAtTop(adjusted, in: collectionView, postIDAt: postIDAt)
+          }
+        }
       }
       restoreScrollPositionIfReady()
       #if DEBUG
@@ -808,7 +777,6 @@ import os
       }
       #endif
     }
-
 
     isolated deinit {
       cancelScrollToTop()
@@ -849,6 +817,7 @@ import os
       collectionView.backgroundColor = .clear
       collectionView.delegate = self
       collectionView.prefetchDataSource = self
+      collectionView.addGestureRecognizer(FeedTouchEndObserver { [weak self] in self?.resumeDeferredChanges() })
 
       // Remove all margins and insets
       collectionView.layoutMargins = .zero
@@ -860,12 +829,10 @@ import os
       collectionView.alwaysBounceVertical = true
       collectionView.keyboardDismissMode = .onDrag
       collectionView.showsVerticalScrollIndicator = true
-      #if compiler(>=6.2)
       if #available(iOS 26.0, *) {
         collectionView.topEdgeEffect.style = .soft
         collectionView.bottomEdgeEffect.style = .soft
       }
-      #endif
 
       // Performance optimizations
       collectionView.isPrefetchingEnabled = true
@@ -1097,7 +1064,6 @@ import os
         // Annotate the cell so Siri's 'View AppIntents Payload' walk can collect
         // onscreen PostEntity references. SwiftUI modifiers inside
         // UIHostingConfiguration are NOT collected; UIKit cell annotation is required.
-#if compiler(>=6.4)
         if #available(anyAppleOS 26.0, *) {
           if let entityURI = AppEntityAnnotationIdentifiers.postURI(for: post) {
             cell.appEntityIdentifier = EntityIdentifier(
@@ -1106,7 +1072,6 @@ import os
             cell.appEntityIdentifier = nil
           }
         }
-#endif
 
         // Remove cell state handler to reduce memory overhead
         cell.configurationUpdateHandler = nil
@@ -1352,14 +1317,51 @@ import os
       }
       syncNewPostsPill()
     }
+  }
 
-    // MARK: - State Management
+  // MARK: - Feed snapshots
 
+  extension FeedCollectionViewControllerIntegrated {
     @MainActor
     func performUpdate() async {
       updateDiagnostics?.updateRequests += 1
       await updateScheduler.perform { [weak self] in
         await self?.applyCurrentState()
+      }
+    }
+
+    private var scrollOwnsViewport: Bool {
+      isUserScrolling || collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating
+    }
+
+    private func captureSnapshotContent() -> (FeedSnapshotPosts, TrendingFeedContent)? {
+      let source = stateManager.posts
+      let invalidated = stateManager.consumeSmartFilterChangedPostIDs()
+      let keepOrder =
+        scrollOwnsViewport && !shouldReloadDataOnce && !shouldReconfigureAllOnce && !isScrollingToTop
+        && !stateManager.appState.isAccountSwitchSuspended
+        && (!isRefreshing || ScrollToTopDriver.distanceFromTop(in: collectionView) > 1)
+      let result = FeedSnapshotPosts(
+        source, previous: appliedPostSignatures, invalidated: invalidated,
+        preservingOrderOf: keepOrder ? postIDsInOrder : nil)
+      for id in invalidated where result.byID[id] == nil {
+        rowHeightCache.invalidate(postID: id)
+      }
+      // Trending can arrive independently and insert a whole card above the reader.
+      let holdTrending =
+        keepOrder && !trendingContent.isEmpty && result.posts.count >= 7
+        && dataSource.indexPath(for: .trendingInterstitial) == nil
+      hasDeferredChanges = result.deferredPosts != .none || holdTrending
+      guard result.deferredPosts != .replacement else { return nil }
+      return (result, holdTrending ? TrendingFeedContent() : trendingContent)
+    }
+
+    private func resumeDeferredChanges() {
+      guard hasDeferredChanges, !isUserScrolling else { return }
+      // Let UIKit finish dispatching touch-up before checking its tracking flags.
+      Task { @MainActor [weak self] in
+        guard let self, self.hasDeferredChanges, !self.scrollOwnsViewport else { return }
+        await self.performUpdate()
       }
     }
 
@@ -1384,37 +1386,13 @@ import os
         // A failed supplemental request can still have accepted cached rows to display.
       }
 
-      let explicitSmartFilterChangedIDs = manager.consumeSmartFilterChangedPostIDs()
-      let capturedPosts = manager.posts
-      var capturedPostsByID: [String: CachedFeedViewPost] = [:]
-      capturedPostsByID.reserveCapacity(capturedPosts.count)
-      var capturedSignatures: [String: FeedPostContentSignature] = [:]
-      capturedSignatures.reserveCapacity(capturedPosts.count)
-      var changedSignatureIDs: Set<String> = []
-      for post in capturedPosts {
-        let id = post.id
-        guard capturedPostsByID[id] == nil else { continue }
-        capturedPostsByID[id] = post
-        if !explicitSmartFilterChangedIDs.contains(id),
-          let existing = appliedPostSignatures[id],
-          existing.matches(post)
-        {
-          capturedSignatures[id] = existing
-        } else {
-          capturedSignatures[id] = FeedPostContentSignature(post)
-          changedSignatureIDs.insert(id)
-        }
-      }
-      if !explicitSmartFilterChangedIDs.isEmpty {
-        for id in explicitSmartFilterChangedIDs where capturedPostsByID[id] == nil {
-          rowHeightCache.invalidate(postID: id)
-        }
-      }
+      guard let (captured, capturedTrendingContent) = captureSnapshotContent() else { return }
+      let capturedPosts = captured.posts
+      let changedSignatureIDs = captured.changedIDs
       nativeRows.update(
         appState: manager.appState, sceneContext: sceneContext, feedInteractionTarget: manager.feedInteractionTarget)
       nativeRows.beginSnapshot(
-        posts: capturedPostsByID, signatures: capturedSignatures, traits: collectionView.traitCollection)
-      let capturedTrendingContent = trendingContent
+        posts: captured.byID, signatures: captured.signatures, traits: collectionView.traitCollection)
       let capturedFooterState = currentFooterState
       let capturedHeaderPresent = FeedDiscoveryHeaderVisibility.shouldShowHeader(
         headerIsPresent: headerView != nil, postCount: capturedPosts.count)
@@ -1472,7 +1450,7 @@ import os
           return shouldReconfigureAllOnce
         }
       } : []
-      postsByID = capturedPostsByID
+      postsByID = captured.byID
       if !itemsUnchanged || postIDsInOrder.count != capturedPosts.count {
         postIndicesByID = Dictionary(
           capturedPosts.enumerated().map { ($1.id, $0) },
@@ -1503,14 +1481,21 @@ import os
       let offsetBefore = collectionView.contentOffset.y
       let heightBefore = collectionView.contentSize.height
       let interactionGeneration = viewportInteractionGeneration
-      var readingAnchor = FeedViewportAnchor.capture(in: collectionView, postIDAt: postIDAt)
-      if let anchor = readingAnchor, anchor.isAtTop, viewportState.keepsPlace,
+      let shouldPreserveReadingAnchor =
+        !scrollRestoration.isPending && !isScrollingToTop
+        && !scrollOwnsViewport
+      var capturedAnchor = FeedViewportAnchor.capture(in: collectionView, postIDAt: postIDAt)
+      var collapseAnchor: FeedTitleCollapseAnchor?
+      if let anchor = capturedAnchor, anchor.isAtTop, viewportState.keepsPlace,
         manager.feedModel.retainedHeadID == anchor.postID, capturedPosts.first?.id != anchor.postID
       {
-        readingAnchor = anchor.pinnedToPost
+        capturedAnchor = anchor.pinnedToPost
+        if shouldPreserveReadingAnchor, !shouldReloadDataOnce, !isRefreshing, !isTransitioningSize {
+          collapseAnchor = FeedTitleCollapseAnchor(anchor.pinnedToPost, in: collectionView)
+          titleAnchor = collapseAnchor
+        }
       }
-      let shouldPreserveReadingAnchor = !scrollRestoration.isPending && !isScrollingToTop
-        && !collectionView.isTracking && !collectionView.isDragging && !collectionView.isDecelerating
+      var readingAnchor: FeedViewportAnchor? { collapseAnchor?.afterCollapse(in: collectionView) ?? capturedAnchor }
       let signpost = PerformanceSignposts.beginFeedSnapshot(
         itemCount: items.count, reconfiguredCount: reconfiguredItems.count)
       var anchorDeltaBeforeRestore: Double?
@@ -1523,6 +1508,23 @@ import os
           anchorDeltaAfterRestore: anchorDeltaAfterRestore)
       }
 
+      func restoreReadingAnchorIfNeeded() {
+        guard let readingAnchor,
+          let path = dataSource.indexPath(
+            for: .post(account: accountID, feed: feedID, id: readingAnchor.postID)),
+          let attributes = collectionView.layoutAttributesForItem(at: path)
+        else { return }
+        let delta =
+          attributes.frame.minY - collectionView.contentOffset.y
+          - collectionView.adjustedContentInset.top - readingAnchor.viewportY
+        if anchorDeltaBeforeRestore == nil { anchorDeltaBeforeRestore = Double(delta) }
+        guard shouldPreserveReadingAnchor, !readingAnchor.isAtTop, abs(delta) > 0.5,
+          interactionGeneration == viewportInteractionGeneration, !isScrollingToTop,
+          !scrollOwnsViewport
+        else { return }
+        readingAnchor.restore(in: collectionView, indexPath: path, titleAnchor: collapseAnchor)
+      }
+
       updateDiagnostics?.snapshotApplications += 1
       shouldReconfigureAllOnce = false
       if shouldReloadDataOnce {
@@ -1532,7 +1534,20 @@ import os
         updateDiagnostics?.reconfiguredItems += reconfiguredItems.count
         snapshot.reconfigureItems(reconfiguredItems.filter { !reloadedItems.contains($0) })
         snapshot.reloadItems(Array(reloadedItems))
-        await dataSource.apply(snapshot, animatingDifferences: false)
+        if !itemsUnchanged, shouldPreserveReadingAnchor, readingAnchor?.isAtTop == false {
+          // Awaiting apply first can display the new head for one frame before snapping back.
+          // Restore in the same turn as the nonanimated diff, still serializing the next update
+          // behind UIKit's completion.
+          await withCheckedContinuation { continuation in
+            UIView.performWithoutAnimation {
+              dataSource.apply(snapshot, animatingDifferences: false) { continuation.resume() }
+              collectionView.layoutIfNeeded()
+              restoreReadingAnchorIfNeeded()
+            }
+          }
+        } else {
+          await dataSource.apply(snapshot, animatingDifferences: false)
+        }
       }
       if let state = firstFeedContentSignpostState, !capturedPosts.isEmpty {
         PerformanceSignposts.endInterval("FirstFeedContent", state)
@@ -1540,24 +1555,15 @@ import os
       }
       guard !Task.isCancelled, generation == feedGeneration, manager === stateManager else { return }
 
-      appliedPostSignatures = capturedSignatures
+      appliedPostSignatures = captured.signatures
       appliedTrendingContent = capturedTrendingContent
       appliedFooterState = capturedFooterState
       appliedSnapshotGeneration = generation
       collectionView.layoutIfNeeded()
-      if let readingAnchor,
-        let indexPath = dataSource.indexPath(for: .post(
-          account: accountID, feed: feedID, id: readingAnchor.postID)),
-        let attributes = collectionView.layoutAttributesForItem(at: indexPath) {
-        anchorDeltaBeforeRestore = Double(attributes.frame.minY - collectionView.contentOffset.y
-          - collectionView.adjustedContentInset.top - readingAnchor.viewportY)
-        if shouldPreserveReadingAnchor && !readingAnchor.isAtTop
-          && interactionGeneration == viewportInteractionGeneration && !isScrollingToTop
-          && !collectionView.isTracking && !collectionView.isDragging && !collectionView.isDecelerating {
-          readingAnchor.restore(in: collectionView, indexPath: indexPath)
-        }
-      }
+      // Self-sizing rows can settle again at completion.
+      restoreReadingAnchorIfNeeded()
       restoreScrollPositionIfReady()
+      settledHeadID = capturedPosts.first?.id
       if let offered = scrollReturnPill.offer.anchor {
         scrollReturnPill.offer.dismissIfFeedChanged(anchorPostOrdinal: postOrdinal(of: offered.postID))
       }
@@ -1571,7 +1577,9 @@ import os
       updateBackgroundState()
       scheduleFirstUsePreparation()
     }
+  }
 
+  extension FeedCollectionViewControllerIntegrated {
     @MainActor
     func loadInitialData() async {
       if let existing = initialLoadTask {
@@ -1671,7 +1679,29 @@ import os
       // Taking over from a status-bar scroll suppresses UIKit's completion callback, so clear
       // the system flag before starting our own driver.
       clearSystemScrollToTop()
-      scrollToTopDriver.start(in: collectionView)
+      if !revealDeferredPostsBeforeScrollingToTop() {
+        scrollToTopDriver.start(in: collectionView)
+      }
+    }
+
+    /// Home, the status bar and New Posts should reach the new first post even when a tap
+    /// interrupts momentum. Let a subsequent drag or feed change supersede the tap.
+    private func revealDeferredPostsBeforeScrollingToTop() -> Bool {
+      guard hasDeferredChanges else { return false }
+      isUserScrolling = false
+      setScrollHighFrameRateActive(false)
+      collectionView.stopScrollingAndZooming()
+      let interaction = viewportInteractionGeneration
+      let generation = feedGeneration
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        await self.performUpdate()
+        guard self.feedGeneration == generation, self.viewportInteractionGeneration == interaction,
+          !self.isAppInBackground
+        else { return }
+        self.scrollToTopDriver.start(in: self.collectionView)
+      }
+      return true
     }
 
     private func installScrollReturnPill() {
@@ -1803,53 +1833,21 @@ import os
       scrollReturnPill.offer.trackPull(overscroll: overscroll, isTouching: scrollView.isTracking)
     }
     
-    /// Scrolls to top and refreshes to get the latest posts
-    /// This is the behavior when the user taps the home tab while already on the home tab
+    /// A second Home tap refreshes only once the newest row is visible.
     func scrollToTopAndRefresh() {
-      guard let collectionView = collectionView else { return }
+      guard let collectionView else { return }
+      guard ScrollToTopDriver.distanceFromTop(in: collectionView) <= 1, !hasDeferredChanges else {
+        scrollToTopAnimated()
+        return
+      }
+      guard !isScrollingToTop else { return }
       scrollRestoration.cancel()
-      
       // An explicit Home tap wins over any pull still waiting for the network.
       viewportInteractionGeneration += 1
-      // Only refresh when we're truly already at the top.
-      let topOffset = -collectionView.adjustedContentInset.top
-      let isAtTop = collectionView.contentOffset.y <= topOffset + 1.0
-      
-      controllerLogger.debug("🔝 Home tab tapped - isAtTop: \(isAtTop), currentOffset: \(collectionView.contentOffset.y), topOffset: \(topOffset)")
-      
-      if isAtTop {
-        // Ignore a second tap that arrives while a scroll-to-top pass is still settling at top.
-        guard !isScrollingToTop else { return }
-        // Already at top - refresh to get new posts
-        controllerLogger.debug("🔝 Already at top - refreshing feed")
-        scrollReturnPill.offer.dismiss()
-        Task { @MainActor in
-          await stateManager.refreshUserInitiated(displayScale: self.traitCollection.displayScale)
-        }
-      } else {
-        // Not at top - just scroll to top (no refresh)
-        controllerLogger.debug("🔝 Not at top - scrolling to top")
-        scrollToTopAnimated()
+      scrollReturnPill.offer.dismiss()
+      Task { @MainActor in
+        await stateManager.refreshUserInitiated(displayScale: self.traitCollection.displayScale)
       }
-    }
-    
-    /// Scrolls to the absolute top of the content (no animation, no protection)
-    private func scrollToAbsoluteTop() {
-      guard let collectionView = collectionView else { return }
-      
-      // Force layout to ensure contentSize is accurate
-      collectionView.layoutIfNeeded()
-      
-      let minOffsetY = -collectionView.adjustedContentInset.top
-      let minOffsetX = -collectionView.adjustedContentInset.left
-        controllerLogger.debug("🔝 Scrolling to absolute top: (\(minOffsetX), \(minOffsetY)), contentSize: \(collectionView.contentSize.debugDescription)")
-      collectionView.setContentOffset(CGPoint(x: minOffsetX, y: minOffsetY), animated: false)
-    }
-
-    private func scrollToTop() {
-      // Fix 1: Scroll to Offset, Not the Item
-      // Relying on scrollToItem is unreliable with dynamic layouts.
-      scrollToTopAnimated()
     }
 
     // MARK: - Scroll Position Management
@@ -1857,9 +1855,7 @@ import os
     /// Captures this scene's position without mutating the shared feed manager.
     private func captureCurrentScrollPosition() {
       guard !scrollRestoration.isPending, let collectionView else { return }
-      #if os(iOS)
-        viewportState.captureScrollAnchor(from: collectionView, postIDAt: postIDAt)
-      #endif
+      viewportState.captureScrollAnchor(from: collectionView, postIDAt: postIDAt)
     }
 
     private func postIDAt(_ indexPath: IndexPath) -> String? {
@@ -1978,50 +1974,34 @@ import os
     }
     
     private func triggerLoadMoreIfNeeded(at indexPath: IndexPath) {
-      // Reaching the footer while more pages exist means an earlier page
-      // request finished without filling the screen; ask for the next one.
-      if case .footer = dataSource.itemIdentifier(for: indexPath) {
-        guard currentFooterState == .loading, !isLoadMoreRequestInFlight else { return }
-        isLoadMoreRequestInFlight = true
-        loadMoreTask = Task { @MainActor [weak self] in
-          guard let self else { return }
-          defer {
-            self.loadMoreTask = nil
-            self.isLoadMoreRequestInFlight = false
-          }
-          guard !self.stateManager.posts.isEmpty, !self.isAppInBackground else { return }
-          await self.stateManager.loadMore()
-        }
-        return
-      }
-      guard let postIndex = postIndexForRow(at: indexPath) else { return }
-      let totalItems = stateManager.posts.count
-      guard totalItems > .zero else { return }
-      
-      let triggerIndex = max(.zero, totalItems - loadMorePrefetchThreshold)
-      guard postIndex >= triggerIndex else { return }
       guard !isLoadMoreRequestInFlight else { return }
-      
-      let triggerPostID = stateManager.posts[postIndex].id
-      let now = Date().timeIntervalSinceReferenceDate
-      if triggerPostID == lastLoadMoreTriggerPostID,
-         now - lastLoadMoreTriggerTimestamp < loadMoreTriggerDedupInterval
-      {
-        return
+      if case .footer = dataSource.itemIdentifier(for: indexPath) {
+        // The last page may have been too short to fill the screen.
+        guard currentFooterState == .loading else { return }
+      } else {
+        // The model may already include rows held back until the end of this scroll.
+        guard let postIndex = postIndexForRow(at: indexPath), postIDsInOrder.indices.contains(postIndex),
+          postIndex >= postIDsInOrder.count - loadMorePrefetchThreshold
+        else { return }
+        let triggerPostID = postIDsInOrder[postIndex]
+        let now = Date().timeIntervalSinceReferenceDate
+        if triggerPostID == lastLoadMoreTriggerPostID,
+          now - lastLoadMoreTriggerTimestamp < loadMoreTriggerDedupInterval
+        {
+          return
+        }
+        lastLoadMoreTriggerPostID = triggerPostID
+        lastLoadMoreTriggerTimestamp = now
       }
-      
-      lastLoadMoreTriggerPostID = triggerPostID
-      lastLoadMoreTriggerTimestamp = now
-      
+
       isLoadMoreRequestInFlight = true
-      
       loadMoreTask = Task { @MainActor [weak self] in
         guard let self else { return }
         defer {
           self.loadMoreTask = nil
           self.isLoadMoreRequestInFlight = false
         }
-        
+
         guard !self.stateManager.posts.isEmpty, !self.isAppInBackground else { return }
         await self.stateManager.loadMore()
       }
@@ -2053,6 +2033,9 @@ import os
       controllerLogger.debug("📱 App entering background")
       if viewportState.keepsPlace, viewIfLoaded?.window != nil { captureCurrentScrollPosition() }
       isAppInBackground = true
+      viewportInteractionGeneration += 1
+      isUserScrolling = false
+      if hasDeferredChanges { hasSkippedBackgroundUpdate = true }
       cancelScrollToTop()
       setScrollHighFrameRateActive(false)
       cancelPendingLoadMoreRequest()
@@ -2069,20 +2052,13 @@ import os
 
     // MARK: - State Manager Updates
 
-    func updateStateManager(_ newStateManager: FeedStateManager, viewportState newViewportState: FeedViewportState) {
-      let dataManagerChanged = newStateManager !== stateManager
-      guard dataManagerChanged || newViewportState !== viewportState else { return }
-
-      controllerLogger.info(
-        "🔄 Fast switching state manager: \\(self.stateManager.currentFeedType.identifier) → \\(newStateManager.currentFeedType.identifier)"
-      )
-
-      // Capture scroll position for the current feed before switching
-      captureCurrentScrollPosition()
-      viewportState.unregisterScrollToTopHandler(ownerID: viewportOwnerID)
-
-      // Cancel ongoing operations and invalidate completions from the old feed.
+    /// Invalidate outstanding work before changing either the account or the window.
+    private func cancelOutgoingFeedUpdates() {
       feedGeneration += 1
+      settledHeadID = nil
+      titleAnchor = nil
+      isUserScrolling = false
+      hasDeferredChanges = false
       resumeTask?.cancel()
       resumeTask = nil
       resumePagesRemaining = FeedHeadMerge.maxConnectingPages
@@ -2112,6 +2088,21 @@ import os
       feedbackObserver?.stopObserving()
       appStateObserver?.stopObserving()
       tabTapObserver?.stopObserving()
+    }
+
+    func updateStateManager(_ newStateManager: FeedStateManager, viewportState newViewportState: FeedViewportState) {
+      let dataManagerChanged = newStateManager !== stateManager
+      guard dataManagerChanged || newViewportState !== viewportState else { return }
+
+      controllerLogger.info(
+        "🔄 Fast switching state manager: \\(self.stateManager.currentFeedType.identifier) → \\(newStateManager.currentFeedType.identifier)"
+      )
+
+      // Capture scroll position for the current feed before switching
+      captureCurrentScrollPosition()
+      viewportState.unregisterScrollToTopHandler(ownerID: viewportOwnerID)
+
+      cancelOutgoingFeedUpdates()
 
       // Update the state manager
       stateManager = newStateManager
@@ -2228,7 +2219,6 @@ import os
     }
 
     private func annotateNativeCell(_ cell: NativeFeedPostCell, entityURI: String?) {
-#if compiler(>=6.4)
       if #available(anyAppleOS 26.0, *) {
           guard !cell.hasAppliedEntityAnnotation || cell.appliedEntityURI != entityURI else { return }
           cell.hasAppliedEntityAnnotation = true
@@ -2239,7 +2229,6 @@ import os
           cell.appEntityIdentifier = nil
         }
       }
-#endif
     }
 
     /// Configures `cell` for `row` as the cell provider does.
@@ -2313,25 +2302,28 @@ import os
       scrollRestoration.cancel()
       cancelScrollToTop()
       viewportInteractionGeneration += 1
+      isUserScrolling = true
       setScrollHighFrameRateActive(true, velocity: abs(scrollView.panGestureRecognizer.velocity(in: scrollView).y))
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-      if !decelerate {
-        setScrollHighFrameRateActive(false)
-        captureCurrentScrollPosition()
-      }
+      if !decelerate { finishScrolling() }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-      setScrollHighFrameRateActive(false)
-      captureCurrentScrollPosition()
+      finishScrolling()
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
       scrollToTopDriver.scrollingAnimationDidEnd()
+      finishScrolling()
+    }
+
+    private func finishScrolling() {
+      isUserScrolling = false
       setScrollHighFrameRateActive(false)
       captureCurrentScrollPosition()
+      resumeDeferredChanges()
     }
 
     /// A status-bar tap keeps UIKit's own scroll, which also expands a large title. It gets the
@@ -2344,6 +2336,7 @@ import os
       scrollToTopDriver.cancel()
       // UIKit can stop a system animation without delivering its completion.
       clearSystemScrollToTop()
+      if revealDeferredPostsBeforeScrollingToTop() { return false }
       if ScrollToTopDriver.distanceFromTop(in: collectionView) > 0.5 {
         systemScrollToTopTimeout = Task { @MainActor [weak self] in
           do {
@@ -2379,7 +2372,10 @@ import os
       onScrollOffsetChanged?(scrollView.contentOffset.y)
       VideoCoordinator.shared.viewportDidScroll()
       let distanceFromTop = max(0, scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
-      stateManager.updateScrollPosition(distanceFromTop: distanceFromTop)
+      // UIKit can report the old top during insertion, before the reading position settles.
+      if !stateManager.insertedPostsAreVisible || settledHeadID == stateManager.posts.first?.id {
+        stateManager.updateScrollPosition(distanceFromTop: distanceFromTop)
+      }
       dismissScrollReturnOfferIfScrolledAway(in: scrollView)
       trackScrollReturnPull(in: scrollView)
     }
@@ -2507,8 +2503,6 @@ import os
 
   // MARK: - Background State (Loading / Empty)
 
-  // MARK: - Background State Management
-
   enum FeedBackgroundState {
     case content
     case loading(message: String)
@@ -2581,6 +2575,7 @@ import os
         ErrorStateView(
           error: error,
           title: String(localized: "Couldn’t Load Feed", comment: "Error state title when loading a feed fails"),
+          serverTarget: .appView,
           retryAction: retry
         )
         .background(Color.clear)

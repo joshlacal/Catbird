@@ -234,9 +234,6 @@ extension PostComposerViewUIKit {
         imageAltTexts: entry.mediaItems.map(\.altText),
         videoAltText: entry.videoItem?.altText
       )
-    let entryTags = entry.outlineTags.isEmpty ? entry.hashtags : entry.outlineTags
-    let showsCharPill = remaining <= 40
-
     VStack(alignment: .leading, spacing: Space.sm) {
       inactiveThreadEntryHeader(index: index)
 
@@ -257,17 +254,15 @@ extension PostComposerViewUIKit {
       if let topic = entry.topic {
         CatbirdBadge(Text(verbatim: topic.value), systemImage: "tag", tone: .info)
       }
-      if showsCharPill || isMissingAltText || !entryTags.isEmpty || !entry.selectedLanguages.isEmpty {
+      if remaining <= 40 || isMissingAltText || !entry.outlineTags.isEmpty || !entry.hashtags.isEmpty
+        || !entry.selectedLanguages.isEmpty
+      {
         inactiveThreadBadges(
-          InactiveThreadBadgeContext(
-            entry: entry,
-            index: index,
-            viewModel: vm,
-            remaining: remaining,
-            showsCharPill: showsCharPill,
-            isMissingAltText: isMissingAltText,
-            entryTags: entryTags
-          )
+          entry: entry,
+          index: index,
+          viewModel: vm,
+          remaining: remaining,
+          isMissingAltText: isMissingAltText
         )
       }
     }
@@ -293,33 +288,25 @@ extension PostComposerViewUIKit {
     }
   }
 
-  private struct InactiveThreadBadgeContext {
-    let entry: ThreadEntry
-    let index: Int
-    let viewModel: PostComposerViewModel
-    let remaining: Int
-    let showsCharPill: Bool
-    let isMissingAltText: Bool
-    let entryTags: [String]
-  }
-
   @ViewBuilder
-  private func inactiveThreadBadges(_ context: InactiveThreadBadgeContext) -> some View {
+  private func inactiveThreadBadges(
+    entry: ThreadEntry,
+    index: Int,
+    viewModel: PostComposerViewModel,
+    remaining: Int,
+    isMissingAltText: Bool
+  ) -> some View {
+    let entryTags = entry.outlineTags.isEmpty ? entry.hashtags : entry.outlineTags
     FlowLayout(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) {
       inactiveThreadCharacterBadge(
-        index: context.index,
-        viewModel: context.viewModel,
-        remaining: context.remaining,
-        showsCharPill: context.showsCharPill
+        index: index,
+        viewModel: viewModel,
+        remaining: remaining
       )
 
-      if context.isMissingAltText {
+      if isMissingAltText {
         Button {
-          activateThreadEntryForMissingAlt(
-            entry: context.entry,
-            index: context.index,
-            viewModel: context.viewModel
-          )
+          activateThreadEntryForMissingAlt(entry: entry, index: index, viewModel: viewModel)
         } label: {
           CatbirdBadge(
             Text(
@@ -337,11 +324,11 @@ extension PostComposerViewUIKit {
         .accessibilityHint("Switches to this post and opens the alt text editor.")
       }
 
-      ForEach(context.entryTags.prefix(3), id: \.self) { tag in
+      ForEach(entryTags.prefix(3), id: \.self) { tag in
         CatbirdBadge(Text(verbatim: "#\(tag)"), tone: .neutral)
       }
 
-      ForEach(context.entry.selectedLanguages, id: \.self) { lang in
+      ForEach(entry.selectedLanguages, id: \.self) { lang in
         CatbirdBadge(
           Text(ComposerChipsStrip.languageDisplayName(lang, locale: locale)),
           systemImage: "globe",
@@ -355,8 +342,7 @@ extension PostComposerViewUIKit {
   private func inactiveThreadCharacterBadge(
     index: Int,
     viewModel: PostComposerViewModel,
-    remaining: Int,
-    showsCharPill: Bool
+    remaining: Int
   ) -> some View {
     if remaining < 0 {
       let over = -remaining
@@ -379,7 +365,7 @@ extension PostComposerViewUIKit {
       .buttonStyle(.plain)
       .disabled(hasPendingMediaIntent)
       .accessibilityHint("Switches to this post and focuses the text editor.")
-    } else if showsCharPill {
+    } else if remaining <= 40 {
       CatbirdBadge(
         Text(
           "\(remaining) left",

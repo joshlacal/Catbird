@@ -8,6 +8,7 @@ struct MLSPostPickerView: View {
   let onSelect: (AppBskyFeedDefs.PostView) -> Void
 
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
 
   @State private var posts: [AppBskyFeedDefs.PostView] = []
@@ -57,7 +58,7 @@ struct MLSPostPickerView: View {
 
       Text("Loading your posts…")
         .appFont(AppTextRole.body)
-        .foregroundColor(.secondary)
+        .foregroundStyle(catbirdTheme.text(.secondary))
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
@@ -68,15 +69,15 @@ struct MLSPostPickerView: View {
   private func errorView(_ errorMessage: String) -> some View {
     VStack(spacing: Space.md) {
       Image(systemName: "exclamationmark.triangle")
-        .font(.system(size: 48))
-        .foregroundColor(.red)
+        .catbirdSymbol(.hero)
+        .foregroundStyle(catbirdTheme.semantic(.danger))
 
       Text("Failed to Load Posts")
         .appFont(AppTextRole.title2)
 
       Text(errorMessage)
         .appFont(AppTextRole.body)
-        .foregroundColor(.secondary)
+        .foregroundStyle(catbirdTheme.text(.secondary))
         .multilineTextAlignment(.center)
         .padding(.horizontal)
 
@@ -96,15 +97,15 @@ struct MLSPostPickerView: View {
   private var emptyView: some View {
     VStack(spacing: Space.md) {
       Image(systemName: "text.bubble")
-        .font(.system(size: 48))
-        .foregroundColor(.secondary)
+        .catbirdSymbol(.hero)
+        .foregroundStyle(catbirdTheme.text(.secondary))
 
       Text("No Posts Found")
         .appFont(AppTextRole.title2)
 
       Text("You don't have any recent posts to share.")
         .appFont(AppTextRole.body)
-        .foregroundColor(.secondary)
+        .foregroundStyle(catbirdTheme.text(.secondary))
         .multilineTextAlignment(.center)
         .padding(.horizontal)
     }
@@ -210,7 +211,7 @@ private struct PostPickerRow: View {
         HStack(spacing: Space.sm) {
           Text(post.indexedAt.date.formatted(date: .abbreviated, time: .omitted))
             .appFont(AppTextRole.caption)
-            .foregroundColor(.secondary)
+            .foregroundStyle(.secondary)
 
           if let likeCount = post.likeCount, likeCount > 0 {
             Label {
@@ -219,7 +220,7 @@ private struct PostPickerRow: View {
               Image(systemName: "heart")
             }
               .appFont(AppTextRole.caption)
-              .foregroundColor(.secondary)
+            .foregroundStyle(.secondary)
           }
 
           if let replyCount = post.replyCount, replyCount > 0 {
@@ -229,7 +230,7 @@ private struct PostPickerRow: View {
               Image(systemName: "bubble.left")
             }
               .appFont(AppTextRole.caption)
-              .foregroundColor(.secondary)
+            .foregroundStyle(.secondary)
           }
         }
       }
@@ -237,8 +238,8 @@ private struct PostPickerRow: View {
       // Indicator that a post has images but no inline thumbnail (e.g. galleries)
       if thumbURL == nil, let embed = post.embed, hasImages(embed) {
         Image(systemName: "photo")
-          .font(.system(size: 20))
-          .foregroundColor(.secondary)
+          .catbirdSymbol(.row)
+          .foregroundStyle(.secondary)
       }
     }
   }

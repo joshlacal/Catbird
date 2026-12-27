@@ -8,16 +8,9 @@ struct SettingsView: View {
     @State private var draftGuard = SettingsDraftGuard()
     @State private var path: [SettingsTarget] = []
     @State private var searchQuery = ""
-    @State private var profile: AppBskyActorDefs.ProfileViewDetailed?
-    @State private var profileError: String?
-    @State private var isLoadingProfile = false
+  @State private var profileLoader = SettingsProfileLoader()
     @State private var showingAccounts = false
-    @State private var showingDeparture = false
-    @State private var departure: Departure?
-    @State private var pendingAccountRevision: UInt64?
-    @State private var pendingAccountDID: String?
-    @State private var resolvingDeparture = false
-    @State private var departureError: String?
+  @State private var departureCoordinator = SettingsDepartureCoordinator<Departure>()
     /// The account whose settings were last loaded; a change of account resets navigation.
     @State private var loadedDID: String?
     private enum Departure { case close, accounts, profile }
@@ -40,7 +33,10 @@ struct SettingsView: View {
                 .onChange(of: appNavigationDepth) { oldDepth, newDepth in
                     if newDepth > oldDepth { requestDeparture(.close) }
                 }
-                .interactiveDismissDisabled(appState.appSettings.hasPendingChanges || draftGuard.hasChanges || resolvingDeparture)
+        .interactiveDismissDisabled(
+          appState.appSettings.hasPendingChanges || draftGuard.hasChanges
+            || departureCoordinator.resolvingDeparture
+        )
         }
     }
 
@@ -74,7 +70,7 @@ struct SettingsView: View {
                     }
                 } else {
                     Section("Search Results") {
-                        let results = SettingsCatalog.search(searchQuery).filter { $0.target.control?.rawValue != "account.appLock" || AppStateManager.shared.authentication.biometricType != .none }
+            let results = SettingsCatalog.search(searchQuery)
                         if results.isEmpty {
                             Text("No settings found. Try a setting name, such as autoplay, muted words, or text size.")
                                 .foregroundStyle(.secondary)
@@ -84,8 +80,8 @@ struct SettingsView: View {
                 SettingsNavigationRow(
                   localizedTitle: entry.title,
                   summary: SettingsSearchSummaryFormatter.summary(for: entry, appState: appState),
-                  systemImage: symbol(for: entry.target.screen),
-                  family: family(for: entry.target.screen)
+                  systemImage: entry.target.screen.systemImage,
+                  family: entry.target.screen.iconFamily
                 )
                             }
                             .accessibilityIdentifier("settings.result." + (entry.target.control?.rawValue ?? entry.target.screen.rawValue))
@@ -117,7 +113,7 @@ struct SettingsView: View {
                     Button("Close Settings", systemImage: "xmark") { requestDeparture(.close) }
                         .labelStyle(.iconOnly)
                         .accessibilityIdentifier("settings.close")
-                        .disabled(resolvingDeparture)
+            .disabled(departureCoordinator.resolvingDeparture)
                 }
             }
         }
@@ -126,21 +122,19 @@ struct SettingsView: View {
                 .environment(AppStateManager.shared)
                 .environment(sceneContext)
         }
-        .confirmationDialog("Unsaved Settings", isPresented: $showingDeparture, titleVisibility: .visible) {
-            Button("Save") { resolveDeparture(save: true) }
-            Button("Discard Changes", role: .destructive) { resolveDeparture(save: false) }
-            Button("Stay", role: .cancel) { departure = nil; pendingAccountDID = nil }
-        } message: { Text("Save or discard changes for this account before leaving Settings or choosing another account.") }
-        .alert("Settings Couldn’t Be Saved", isPresented: Binding(get: { departureError != nil }, set: { if !$0 { departureError = nil } })) {
-            Button("OK", role: .cancel) { departureError = nil }
-        } message: { Text(departureError ?? "") }
+    .modifier(
+      SettingsDepartureAlertsModifier(
+        coordinator: departureCoordinator,
+        dialogMessage: "Save or discard changes for this account before leaving Settings or choosing another account.",
+        onResolve: resolveDeparture(save:)
+      )
+    )
         .task(id: appState.userDID) {
             // Keep a deep-linked starting screen on first load; reset only when the account changes.
             if loadedDID != nil, loadedDID != appState.userDID { path = [] }
             loadedDID = appState.userDID
-            profile = nil
-            profileError = nil
-            await loadProfile(for: appState.userDID)
+      profileLoader.reset()
+      await profileLoader.loadProfile(for: appState.userDID, appState: appState)
         }
     }
 
@@ -154,6 +148,7 @@ struct SettingsView: View {
 
     private var accountHeader: some View {
         let cached = AppStateManager.shared.authentication.getCachedProfileData(for: appState.userDID)
+    let profile = profileLoader.profile
         let handle = profile?.handle.description ?? cached?.handle
         let displayName = (profile?.displayName ?? cached?.displayName).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         // Without a display name the handle becomes the title, so it isn't repeated underneath.
@@ -165,8 +160,12 @@ struct SettingsView: View {
                     Text(name).appFont(AppTextRole.headline).foregroundStyle(Color.primary)
                     if let handle, displayName != nil { Text(verbatim: "@\(handle)").appFont(AppTextRole.subheadline).foregroundStyle(Color.secondary) }
                     Text("Switch or add an account").appFont(AppTextRole.caption).foregroundStyle(Color.secondary)
-                    if isLoadingProfile && handle == nil { Text("Loading account…").appFont(AppTextRole.caption).foregroundStyle(Color.secondary) }
-                    if let profileError { Text(profileError).appFont(AppTextRole.caption).foregroundStyle(Color.secondary) }
+          if profileLoader.isLoadingProfile && handle == nil {
+            Text("Loading account…").appFont(AppTextRole.caption).foregroundStyle(Color.secondary)
+          }
+          if let profileError = profileLoader.profileError {
+            Text(profileError).appFont(AppTextRole.caption).foregroundStyle(Color.secondary)
+          }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.forward").appFont(AppTextRole.footnote).fontWeight(.semibold).foregroundStyle(Color(platformColor: PlatformColor.platformTertiaryLabel)).accessibilityHidden(true)
@@ -175,78 +174,24 @@ struct SettingsView: View {
         .accessibilityIdentifier("settings.accountSwitcher")
         .accessibilityElement(children: .combine)
     }
-    @MainActor private func loadProfile(for did: String) async {
-        let revision = AppStateManager.shared.settingsAccountContextRevision
-        guard SettingsAccountBoundary.isCurrent(did, revision: revision),
-              let client = appState.atProtoClient else { return }
-        isLoadingProfile = true
-        defer { if SettingsAccountBoundary.isCurrent(did, revision: revision) { isLoadingProfile = false } }
-        do {
-            let originatingAppState = appState
-            try await originatingAppState.performSettingsAccountOperation {
-                try Task.checkCancellation()
-                let parameters = try AppBskyActorGetProfile.Parameters(actor: ATIdentifier(string: did))
-                let (_, fetched) = try await client.app.bsky.actor.getProfile(input: parameters)
-                try Task.checkCancellation()
-                guard appState.userDID == did, SettingsAccountBoundary.isCurrent(did, revision: revision) else { return }
-                profile = fetched
-                if let fetched {
-                    AppStateManager.shared.authentication.cacheProfileData(for: did, handle: fetched.handle.description, displayName: fetched.displayName, avatarURL: fetched.finalAvatarURL())
-                }
-            }
-        } catch is CancellationError { }
-        catch {
-            guard appState.userDID == did, SettingsAccountBoundary.isCurrent(did, revision: revision) else { return }
-            profileError = String(localized: "Couldn’t refresh account details.", comment: "Error caption when loading account profile in Settings fails.")
-        }
-    }
 
-    private func requestDeparture(_ action: Departure) {
-        pendingAccountRevision = AppStateManager.shared.settingsAccountContextRevision
-        if draftGuard.hasChanges, let did = draftGuard.accountDID {
-            pendingAccountDID = did
-            departure = action
-            showingDeparture = true
-        } else if let pending = appState.appSettings.pendingChangesSummary {
-            pendingAccountDID = pending.accountDID
-            departure = action
-            showingDeparture = true
-        } else { completeDeparture(action) }
-    }
-    private func resolveDeparture(save: Bool) {
-        guard let did = pendingAccountDID, let revision = pendingAccountRevision, let action = departure, SettingsAccountBoundary.isCurrent(did, revision: revision) else { return }
-        departure = nil
-        showingDeparture = false
-        resolvingDeparture = true
-        Task { @MainActor in
-            if draftGuard.hasChanges {
-                guard draftGuard.accountDID == did, let resolve = draftGuard.resolve, await resolve(save) else {
-                    resolvingDeparture = false
-                    departureError = String(localized: "The staged changes could not be saved. Stay in Settings and review them.", comment: "Error alert message when staged settings changes fail to save before leaving.")
-                    return
-                }
-            }
-            guard appState.userDID == did, SettingsAccountBoundary.isCurrent(did, revision: revision) else {
-                resolvingDeparture = false
-                departureError = String(localized: "The originating account has changed. Review the current account before leaving.", comment: "Error alert message when the active account changed while resolving settings.")
-                return
-            }
-            guard appState.appSettings.hasPendingChanges else {
-                resolvingDeparture = false
-                pendingAccountDID = nil
-                completeDeparture(action)
-                return
-            }
-            let result = await appState.appSettings.resolvePendingChanges(for: did, decision: save ? .save : .discard)
-            resolvingDeparture = false
-            pendingAccountDID = nil
-            switch result {
-            case .resolved: completeDeparture(action)
-            case .saveFailed: departureError = String(localized: "Your changes are still pending. Try saving again or discard them to continue.", comment: "Error alert message when pending settings changes fail to save.")
-            case .accountChanged, .unavailable: departureError = String(localized: "The originating account is no longer available. Stay in Settings and review the current account.", comment: "Error alert message when the originating account becomes unavailable.")
-            }
-        }
-    }
+  private func requestDeparture(_ action: Departure) {
+    departureCoordinator.requestDeparture(
+      action,
+      draftGuard: draftGuard,
+      appState: appState,
+      onComplete: completeDeparture
+    )
+  }
+
+  private func resolveDeparture(save: Bool) {
+    departureCoordinator.resolveDeparture(
+      save: save,
+      draftGuard: draftGuard,
+      appState: appState,
+      onComplete: completeDeparture
+    )
+  }
     private func completeDeparture(_ action: Departure) {
         switch action {
         case .close:
@@ -267,13 +212,18 @@ struct SettingsView: View {
                 HStack {
           SettingsNavigationRow(
             localizedTitle: screen.title, summary: summary(for: screen),
-            systemImage: symbol(for: screen), family: family(for: screen))
+            systemImage: screen.systemImage, family: screen.iconFamily)
                     Spacer(minLength: 0)
                     ModerationInboxUnreadBadge()
                 }
             }
         } else {
-            SettingsLink(screen: screen, summary: summary(for: screen), systemImage: symbol(for: screen), family: family(for: screen))
+      SettingsLink(
+        screen: screen,
+        summary: summary(for: screen),
+        systemImage: screen.systemImage,
+        family: screen.iconFamily
+      )
         }
     }
 
@@ -294,40 +244,6 @@ struct SettingsView: View {
         case .supportCatbird: String(localized: "Leave an optional tip to support Catbird", comment: "Settings home row summary.")
         case .advanced: String(localized: "Servers, storage, troubleshooting", comment: "Settings home row summary.")
         default: ""
-        }
-    }
-
-    private func symbol(for screen: SettingsScreenID) -> String {
-        if screen == .messages { return "bubble.left.and.bubble.right" }
-        if screen == .askCatbird { return "sparkles" }
-        if screen == .supportCatbird { return "heart.fill" }
-        return switch family(for: screen) {
-        case .account: "person.fill"
-        case .privacy: "hand.raised.fill"
-        case .notifications: "bell.fill"
-        case .feeds: "rectangle.stack.fill"
-        case .moderation: "shield.fill"
-        case .media: "play.rectangle.fill"
-        case .language: "character.bubble.fill"
-        case .appearance: "paintbrush.fill"
-        case .accessibility: "accessibility"
-        case .support: "questionmark.circle.fill"
-        case .advanced: "gearshape.2.fill"
-        }
-    }
-    private func family(for screen: SettingsScreenID) -> SettingsIconFamily {
-        switch screen {
-        case .accountSecurity, .accountDetails, .automationLabel: .account
-        case .privacyInteractions, .visibility, .activityPrivacy, .messages, .defaultPostInteractions: .privacy
-        case .notifications, .activitySubscriptions: .notifications
-        case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests, .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification, .askCatbird: .feeds
-        case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .mutedThreads, .blockedAccounts: .moderation
-        case .mediaLinks, .externalMedia: .media
-        case .language: .language
-        case .appearance, .appIcon: .appearance
-        case .accessibility, .textReadability: .accessibility
-        case .helpAbout, .supportCatbird, .help, .blueskyHelpCenter, .about, .licenses, .home: .support
-        case .advanced, .providers, .troubleshooting, .systemLogs, .cache: .advanced
         }
     }
 }

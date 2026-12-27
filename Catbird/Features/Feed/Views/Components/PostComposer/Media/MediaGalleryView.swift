@@ -10,71 +10,74 @@ import SwiftUI
 
 /// A horizontally scrolling gallery of media items with an option to add more
 struct MediaGalleryView: View {
-  @Binding var mediaItems: [PostComposerViewModel.MediaItem]
-  @Binding var currentEditingMediaId: UUID?
-  @Binding var isAltTextEditorPresented: Bool
-  let maxImagesAllowed: Int
-  let onAddMore: () -> Void
-  var onRetry: ((UUID) -> Void)? = nil
-  var onEditImage: ((UUID) -> Void)? = nil
-  /// The composer's removal (PostComposerViewModel.removeMediaItem). Without it the gallery
-  /// only edits its binding.
-  var onRemove: ((UUID) -> Void)? = nil
-  var onMoveLeft: ((UUID) -> Void)? = nil
-  var onMoveRight: ((UUID) -> Void)? = nil
-  var onCropSquare: ((UUID) -> Void)? = nil
-  var onPaste: (() -> Void)?
-  var hasClipboardMedia: Bool = false
-  var onReorder: ((Int, Int) -> Void)? = nil
+    @Binding var mediaItems: [PostComposerViewModel.MediaItem]
+    @Binding var currentEditingMediaId: UUID?
+    @Binding var isAltTextEditorPresented: Bool
+    let maxImagesAllowed: Int
+    let onAddMore: () -> Void
+    var onRetry: ((UUID) -> Void)? = nil
+    var onEditImage: ((UUID) -> Void)? = nil
+    /// The composer's removal (PostComposerViewModel.removeMediaItem). Without it the gallery
+    /// only edits its binding.
+    var onRemove: ((UUID) -> Void)? = nil
+    var onMoveLeft: ((UUID) -> Void)? = nil
+    var onMoveRight: ((UUID) -> Void)? = nil
+    var onCropSquare: ((UUID) -> Void)? = nil
+    var onPaste: (() -> Void)?
+    var hasClipboardMedia: Bool = false
+    var onReorder: ((Int, Int) -> Void)? = nil
 
-  @Environment(\.catbirdTheme) private var theme
+    @Environment(\.catbirdTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
-  @State private var draggingId: UUID?
+    @State private var draggingId: UUID?
   @State private var dropTargetId: UUID?
   @State private var selectedMediaId: UUID?
   @State private var isInlineAltTextExpanded = false
 
   private let itemHeight: CGFloat = 160
   private let accessoryTileWidth: CGFloat = 112
-  private let spacing: CGFloat = Space.md
+    private let spacing: CGFloat = Space.md
 
   private var effectiveReduceMotion: Bool {
     accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
   }
 
-  private var activeAltTextItem: PostComposerViewModel.MediaItem? {
-    if let selectedMediaId,
-      let selected = mediaItems.first(where: { $0.id == selectedMediaId }),
-      !selected.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    {
-      return selected
+  /// Before selection the first described photo is highlighted. Once selected,
+  /// a photo with no description must never borrow another photo's caption.
+  static func activeAltTextItem(
+    in items: [PostComposerViewModel.MediaItem], selectedID: UUID?
+  ) -> PostComposerViewModel.MediaItem? {
+    items.first { item in
+      (selectedID == nil || item.id == selectedID)
+        && !item.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    return mediaItems.first { !$0.altText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-      // Header with count
-      HStack {
-        Text("Media")
-          .appFont(AppTextRole.headline)
+    let activeItem = Self.activeAltTextItem(in: mediaItems, selectedID: selectedMediaId)
+    let highlightedID = selectedMediaId ?? activeItem?.id
+    return VStack(alignment: .leading, spacing: Space.sm) {
+            // Header with count
+            HStack {
+                Text("Media")
+                    .appFont(AppTextRole.headline)
           .foregroundStyle(theme.text(.primary))
 
         Spacer(minLength: 0)
 
-        Text(verbatim: "\(mediaItems.count.formatted(.number))/\(maxImagesAllowed.formatted(.number))")
+                Text(verbatim: "\(mediaItems.count.formatted(.number))/\(maxImagesAllowed.formatted(.number))")
           .appFont(AppTextRole.subheadline.monospacedDigits())
           .foregroundStyle(theme.text(.secondary))
-      }
+            }
       .padding(.horizontal, Space.lg)
 
       // Aspect-ratio-preserving horizontal photo carousel
-      ScrollViewReader { horizontalProxy in
-        ScrollView(.horizontal, showsIndicators: false) {
+            ScrollViewReader { horizontalProxy in
+                ScrollView(.horizontal, showsIndicators: false) {
           HStack(alignment: .center, spacing: spacing) {
-            ForEach(Array(mediaItems.enumerated()), id: \.element.id) { index, item in
-              let isHighlighted = (selectedMediaId ?? activeAltTextItem?.id) == item.id && mediaItems.count > 1
+                        ForEach(Array(mediaItems.enumerated()), id: \.element.id) { index, item in
+              let isHighlighted = highlightedID == item.id && mediaItems.count > 1
               let isDropTargeted = dropTargetId == item.id && draggingId != item.id
 
               MediaItemView(
@@ -100,12 +103,12 @@ struct MediaGalleryView: View {
               .scaleEffect(isDropTargeted ? 0.96 : 1.0)
               .catbirdAnimation(MotionIntent.gesture, value: isDropTargeted)
               .draggable(item.id.uuidString) {
-                MediaItemView(
-                  item: item,
+                                MediaItemView(
+                                    item: item,
                   onRemove: {},
                   onEditAlt: {},
                   tileHeight: itemHeight
-                )
+                                )
                 .onAppear {
                   draggingId = item.id
                   PlatformHaptics.light()
@@ -124,11 +127,11 @@ struct MediaGalleryView: View {
                 }
                 Motion.withAnimation(MotionIntent.gesture, reduceMotion: effectiveReduceMotion) {
                   if let onReorder {
-                    onReorder(sourceIndex, index)
-                  } else {
-                    reorderLocal(from: sourceIndex, to: index)
-                  }
-                }
+                                        onReorder(sourceIndex, index)
+                                    } else {
+                                        reorderLocal(from: sourceIndex, to: index)
+                                    }
+                                }
                 PlatformHaptics.selection()
                 return true
               } isTargeted: { targeted in
@@ -137,9 +140,9 @@ struct MediaGalleryView: View {
                     dropTargetId = item.id
                   } else if dropTargetId == item.id {
                     dropTargetId = nil
-                  }
-                }
-              }
+                                    }
+                                }
+                            }
               .modifier(
                 GalleryReorderAccessibilityModifier(
                   canMoveEarlier: mediaItems.count > 1 && index > 0,
@@ -148,32 +151,32 @@ struct MediaGalleryView: View {
                   onMoveLater: { moveItemLater(item: item, index: index) }
                 )
               )
-              .id(item.id)
-            }
+                            .id(item.id)
+                        }
 
-            // Paste button (if clipboard has media and we can add more)
+                        // Paste button (if clipboard has media and we can add more)
             if canAddMoreMedia && hasClipboardMedia, let onPaste {
-              pasteButton(action: onPaste)
-            }
+                            pasteButton(action: onPaste)
+                        }
 
-            // Add more button
-            if canAddMoreMedia {
-              addMoreButton
-            }
-          }
-          .padding(.horizontal, Space.lg)
+                        // Add more button
+                        if canAddMoreMedia {
+                            addMoreButton
+                        }
+                    }
+                    .padding(.horizontal, Space.lg)
           .padding(.vertical, Space.xs)
-        }
-        .scrollClipDisabled()
-        .onChange(of: mediaItems.count) { oldCount, newCount in
-          guard newCount > oldCount, let latestID = mediaItems.last?.id else { return }
+                }
+                .scrollClipDisabled()
+                .onChange(of: mediaItems.count) { oldCount, newCount in
+                    guard newCount > oldCount, let latestID = mediaItems.last?.id else { return }
           selectedMediaId = latestID
-          horizontalProxy.scrollTo(latestID, anchor: .trailing)
-        }
-      }
+                    horizontalProxy.scrollTo(latestID, anchor: .trailing)
+                }
+            }
 
       // Inline translucent liquid-glass alt-text preview card beneath active photo
-      if let activeItem = activeAltTextItem {
+      if let activeItem {
         ExpandableAltTextCaption(
           text: activeItem.altText,
           isExpanded: $isInlineAltTextExpanded,
@@ -182,72 +185,72 @@ struct MediaGalleryView: View {
           horizontalPadding: 0
         )
         .padding(.horizontal, Space.lg)
-        .onChange(of: activeItem.id) { _, _ in
-          isInlineAltTextExpanded = false
-        }
       }
+    }
+    .onChange(of: activeItem?.id) { _, _ in
+      isInlineAltTextExpanded = false
     }
   }
 
-  /// Button to paste media from clipboard
-  private func pasteButton(action: @escaping () -> Void) -> some View {
-    Button(action: action) {
+    /// Button to paste media from clipboard
+    private func pasteButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
       VStack(spacing: Space.sm) {
-        Image(systemName: "doc.on.clipboard")
+                Image(systemName: "doc.on.clipboard")
           .catbirdSymbol(.toolbar)
 
-        Text("Paste")
+                Text("Paste")
           .appFont(AppTextRole.caption.weight(.medium))
-      }
+            }
       .frame(width: accessoryTileWidth, height: itemHeight)
       .foregroundStyle(theme.accentText)
       .catbirdCard(.notice(.accent), radius: .md)
-    }
+        }
     .buttonStyle(.plain)
-    .accessibilityLabel("Paste media from clipboard")
-  }
+        .accessibilityLabel("Paste media from clipboard")
+    }
 
-  /// Button to add more media
-  private var addMoreButton: some View {
-    Button(action: onAddMore) {
+    /// Button to add more media
+    private var addMoreButton: some View {
+        Button(action: onAddMore) {
       VStack(spacing: Space.sm) {
-        Image(systemName: "plus.circle")
+                Image(systemName: "plus.circle")
           .catbirdSymbol(.toolbar)
 
-        Text("Add Media")
+                Text("Add Media")
           .appFont(AppTextRole.caption.weight(.medium))
-      }
+            }
       .frame(width: accessoryTileWidth, height: itemHeight)
       .foregroundStyle(theme.accentText)
       .catbirdCard(.embed, radius: .md)
-    }
+        }
     .buttonStyle(.plain)
-    .accessibilityLabel("Add more images")
-  }
+        .accessibilityLabel("Add more images")
+    }
 
-  // Helper computed property to check if more media can be added
-  private var canAddMoreMedia: Bool {
+    // Helper computed property to check if more media can be added
+    private var canAddMoreMedia: Bool {
     mediaItems.count < maxImagesAllowed
-  }
+    }
 
-  /// Removes through the composer when it supplies `onRemove`, so a load in flight for the
-  /// attachment is cancelled and the thread entry and recovery draft see the removal at once.
-  func removeMediaItem(withId id: UUID) {
+    /// Removes through the composer when it supplies `onRemove`, so a load in flight for the
+    /// attachment is cancelled and the thread entry and recovery draft see the removal at once.
+    func removeMediaItem(withId id: UUID) {
     if selectedMediaId == id {
       selectedMediaId = nil
     }
-    if let onRemove {
-      onRemove(id)
-    } else {
-      mediaItems.removeAll(where: { $0.id == id })
+        if let onRemove {
+            onRemove(id)
+        } else {
+            mediaItems.removeAll(where: { $0.id == id })
+        }
     }
-  }
 
-  // Begin editing alt text for a specific item
-  private func beginEditingAltText(for id: UUID) {
-    currentEditingMediaId = id
-    isAltTextEditorPresented = true
-  }
+    // Begin editing alt text for a specific item
+    private func beginEditingAltText(for id: UUID) {
+        currentEditingMediaId = id
+        isAltTextEditorPresented = true
+    }
 
   private func moveItemEarlier(item: PostComposerViewModel.MediaItem, index: Int) {
     guard index > 0 else { return }
@@ -275,16 +278,15 @@ struct MediaGalleryView: View {
       }
     }
     PlatformHaptics.selection()
-  }
+    }
 
-  private func reorderLocal(from sourceIndex: Int, to destinationIndex: Int) {
-    guard sourceIndex != destinationIndex,
-      mediaItems.indices.contains(sourceIndex),
-      mediaItems.indices.contains(destinationIndex)
-    else { return }
-    let item = mediaItems.remove(at: sourceIndex)
-    mediaItems.insert(item, at: destinationIndex)
-  }
+    private func reorderLocal(from sourceIndex: Int, to destinationIndex: Int) {
+        guard sourceIndex != destinationIndex,
+              mediaItems.indices.contains(sourceIndex),
+              mediaItems.indices.contains(destinationIndex) else { return }
+        let item = mediaItems.remove(at: sourceIndex)
+        mediaItems.insert(item, at: destinationIndex)
+    }
 }
 
 private struct GalleryReorderAccessibilityModifier: ViewModifier {
@@ -330,21 +332,21 @@ private struct OptionalAccessibilityAction: ViewModifier {
 }
 
 #if DEBUG
-  #Preview(traits: .catbirdEnvironment) {
+#Preview(traits: .catbirdEnvironment) {
     MediaGalleryView(
-      mediaItems: .constant([
-        {
-          var item = PostComposerViewModel.MediaItem()
-          item.image = Image(systemName: "photo")
-          item.altText = ""
-          item.isLoading = false
-          return item
-        }()
-      ]),
-      currentEditingMediaId: .constant(nil),
-      isAltTextEditorPresented: .constant(false),
-      maxImagesAllowed: 4,
-      onAddMore: {}
+        mediaItems: .constant([
+            {
+                var item = PostComposerViewModel.MediaItem()
+                item.image = Image(systemName: "photo")
+                item.altText = ""
+                item.isLoading = false
+                return item
+            }()
+        ]),
+        currentEditingMediaId: .constant(nil),
+        isAltTextEditorPresented: .constant(false),
+        maxImagesAllowed: 4,
+        onAddMore: {}
     )
-  }
+}
 #endif

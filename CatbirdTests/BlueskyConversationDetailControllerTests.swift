@@ -171,4 +171,21 @@ struct BlueskyConversationDetailControllerTests {
     #expect(!controller.showingDeleteAlert)
     #expect(controller.messageToDelete == nil)
   }
+
+  @Test("Canonical deleteMessagePrompt provides consistent title, body, and button labels")
+  func deleteMessagePromptCopy() {
+    let controller = BlueskyConversationDetailController(convoId: "convo-del")
+    let prompt = controller.deleteMessagePrompt
+
+    #expect(prompt.title == String(localized: "Delete for Me?", comment: "Alert title confirming local message delete"))
+    #expect(prompt.message.contains("removed for you"))
+    #expect(
+      prompt.confirmButtonTitle
+        == String(localized: "Delete", comment: "Destructive action confirming local message deletion")
+    )
+    #expect(
+      prompt.cancelButtonTitle
+        == String(localized: "Cancel", comment: "Cancel action dismissing local message deletion alert")
+    )
+  }
 }

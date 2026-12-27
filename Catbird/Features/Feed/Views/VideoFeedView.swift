@@ -71,12 +71,13 @@ public struct VideoFeedView: View {
   }
   public var body: some View {
     ZStack {
-      Color.black.ignoresSafeArea()
+      CatbirdScrim.backdrop.ignoresSafeArea()
 
       if items.isEmpty {
         VideoFeedEmptyState(isLoading: isInitialLoading, errorMessage: errorMessage) {
           initialLoadAttempt += 1
         }
+        .catbirdForcedDarkTheme()
       } else {
         VideoFeedPager(items: items, selection: $activeItemID) { item, size in
           if let index = items.firstIndex(where: { $0.id == item.id }) {
@@ -112,31 +113,19 @@ public struct VideoFeedView: View {
         }
       }
     }
-    .safeAreaInset(edge: .top, spacing: 0) {
+    .overlay(alignment: .top) {
       navigationControls
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if !items.isEmpty, let error = errorMessage ?? pagination.errorMessage {
-        HStack(spacing: 12) {
-          Text(error)
-            .font(.footnote)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          Button {
-            if errorMessage != nil {
-              initialLoadAttempt += 1
-            } else {
-              requestNextPageIfNeeded(retrying: true)
-            }
-          } label: {
-            Text("Retry")
-              .frame(minWidth: 44, minHeight: 44)
-              .contentShape(Rectangle())
+        VideoFeedErrorBanner(message: error) {
+          if errorMessage != nil {
+            initialLoadAttempt += 1
+          } else {
+            requestNextPageIfNeeded(retrying: true)
           }
-          .accessibilityIdentifier("videoLoadMoreRetry")
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 16)
-        .background(.black)
+        .catbirdForcedDarkTheme()
       }
     }
     .modifier(VideoFeedNavigationModifier())
@@ -170,6 +159,9 @@ public struct VideoFeedView: View {
       // A new policy re-filters the loaded items and re-evaluates playback.
       publishItems(items)
     }
+    .onChange(of: isCoveredByAppLock) {
+      updatePlaybackForActiveIndex(activeIndex)
+    }
     .onChange(of: scenePhase) { previous, phase in
       if phase == .active {
         if isVisible {
@@ -185,6 +177,11 @@ public struct VideoFeedView: View {
       pagination.cancel()
       playerPool.pauseAll()
     }
+  }
+
+  /// App Lock keeps the feed mounted under its cover.
+  private var isCoveredByAppLock: Bool {
+    AppStateManager.shared.appLock.isLocked
   }
 
   private var activeIndex: Int {
@@ -371,7 +368,7 @@ public struct VideoFeedView: View {
 
   private func updatePlaybackForActiveIndex(_ index: Int) {
     playbackIntent.select(activeItemID)
-    guard isVisible, scenePhase == .active, items.indices.contains(index),
+    guard isVisible, scenePhase == .active, !isCoveredByAppLock, items.indices.contains(index),
           items[index].id == activeItemID else {
       playerPool.pauseAll()
       return
@@ -425,37 +422,37 @@ private struct VideoFeedEmptyState: View {
 
   var body: some View {
     if isLoading {
-      VStack(spacing: 16) {
+      VStack(spacing: Space.lg) {
         ProgressView()
-          .tint(.white)
+          .tint(CatbirdScrim.inkPrimary)
         Text("Loading Video Feed…")
-          .font(.subheadline)
-          .foregroundStyle(.white.opacity(0.8))
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(CatbirdScrim.inkSecondary)
       }
     } else if let error = errorMessage {
-      VStack(spacing: 16) {
+      VStack(spacing: Space.lg) {
         Image(systemName: "exclamationmark.triangle")
-          .font(.largeTitle)
-          .foregroundStyle(.white.opacity(0.8))
+          .appFont(AppTextRole.largeTitle)
+          .foregroundStyle(CatbirdScrim.inkSecondary)
 
         Text(error)
-          .font(.subheadline)
-          .foregroundStyle(.white.opacity(0.8))
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(CatbirdScrim.inkSecondary)
           .multilineTextAlignment(.center)
-          .padding(.horizontal, 32)
+          .padding(.horizontal, Space.x3l)
 
         Button("Retry", action: onRetry)
           .buttonStyle(.catbird(.glass, size: .md))
           .catbirdForcedDarkTheme()
       }
     } else {
-      VStack(spacing: 12) {
+      VStack(spacing: Space.md) {
         Image(systemName: "video.slash")
-          .font(.largeTitle)
-          .foregroundStyle(.white.opacity(0.6))
+          .appFont(AppTextRole.largeTitle)
+          .foregroundStyle(CatbirdScrim.inkMuted)
         Text("No videos found")
-          .font(.subheadline)
-          .foregroundStyle(.white.opacity(0.8))
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(CatbirdScrim.inkSecondary)
       }
     }
   }
@@ -517,6 +514,28 @@ struct VideoFeedNavigationModifier: ViewModifier {
   }
 }
 
+private struct VideoFeedErrorBanner: View {
+  let message: String
+  let onRetry: () -> Void
+
+  var body: some View {
+    HStack(spacing: Space.md) {
+      Text(message)
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(CatbirdScrim.inkPrimary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Button("Retry", action: onRetry)
+        .buttonStyle(.catbird(.glass, size: .sm))
+        .accessibilityIdentifier("videoLoadMoreRetry")
+    }
+    .padding(.horizontal, Space.lg)
+    .padding(.vertical, Space.sm)
+    .catbirdGlass(.regular, in: Radius.lg.shape)
+    .padding(.horizontal, Space.lg)
+    .padding(.bottom, Space.sm)
+  }
+}
+
 // MARK: - Single Video Item View
 
 private struct VideoFeedItemView: View {
@@ -539,11 +558,19 @@ private struct VideoFeedItemView: View {
   var onPostHidden: ((String) -> Void)? = nil
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   @State private var actions: VideoFeedPostActions?
   @State private var contextMenuViewModel: PostContextMenuViewModel?
   @State private var shareDestination: PostShareDestination?
   @State private var showingReportSheet = false
   @State private var showingMuteUserConfirmation = false
+  @State private var isCaptionExpanded = false
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
 
   private var postText: String {
     if let postRecord = item.post.record.decoded(AppBskyFeedPost.self) {
@@ -554,11 +581,12 @@ private struct VideoFeedItemView: View {
 
   var body: some View {
     ZStack(alignment: .bottom) {
-      Color.black
+      CatbirdScrim.backdrop
       Group {
         if !isRevealed {
           // No player is attached while covered, so nothing prewarms or plays.
           VideoFeedModerationCover(ui: moderation.playback, onShow: onRevealRequested)
+            .catbirdForcedDarkTheme()
         } else {
           ZStack {
             if attachesPlayer {
@@ -589,7 +617,7 @@ private struct VideoFeedItemView: View {
               }
               .buttonStyle(.catbird(.glass, size: .sm))
               .catbirdForcedDarkTheme()
-              .padding(.top, Space.sm)
+              .padding(.top, ControlHeight.minHitTarget + Space.lg)
               .padding(.trailing, Space.lg)
               .accessibilityHint("Covers the video again")
             }
@@ -599,12 +627,8 @@ private struct VideoFeedItemView: View {
       .id(item.revealIdentity)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-      LinearGradient(
-        colors: [.clear, .black.opacity(0.25), .black.opacity(0.85)],
-        startPoint: .center,
-        endPoint: .bottom
-      )
-      .allowsHitTesting(false)
+      CatbirdScrim.bottomGradient
+        .allowsHitTesting(false)
 
       VideoFeedPageOverlays(
         status: {
@@ -614,6 +638,7 @@ private struct VideoFeedItemView: View {
         },
         footer: { footer }
       )
+      .catbirdForcedDarkTheme()
     }
     .clipped()
     .task(id: appState.userDID) {
@@ -624,7 +649,10 @@ private struct VideoFeedItemView: View {
       await model.observe()
     }
     .onChange(of: isActive) { _, active in
-      if !active { actions?.cancel() }
+      if !active {
+        actions?.cancel()
+        isCaptionExpanded = false
+      }
     }
     .onDisappear {
       actions?.cancel()
@@ -685,48 +713,113 @@ private struct VideoFeedItemView: View {
   }
   private func author(compact: Bool) -> some View {
     Button { onProfileTap(item.post.author.did.didString()) } label: {
-      HStack(spacing: 8) {
+      HStack(spacing: Space.sm) {
         // Drawn through the engine's `avatar` context: a moderated author keeps
         // the neutral placeholder and no image is requested.
         AsyncProfileImage(
           url: item.post.author.finalAvatarURL(),
           displayName: item.post.author.displayName,
           handle: item.post.author.handle.description,
-          size: 38,
+          size: AvatarSize.md,
           did: item.post.author.did.didString(),
           labels: item.post.author.labels
         )
-        .frame(width: 38, height: 38)
-        VStack(alignment: .leading, spacing: 1) {
+        .frame(width: AvatarSize.md, height: AvatarSize.md)
+        VStack(alignment: .leading, spacing: Space.hairline) {
           Text(item.post.author.displayName ?? item.post.author.handle.description)
-            .font(.subheadline.bold())
+            .appFont(AppTextRole.subheadline.weight(.semibold))
             .lineLimit(1)
           if !compact {
             Text(verbatim: "@\(item.post.author.handle)")
-              .font(.caption2)
-              .foregroundStyle(.white.opacity(0.8))
+              .appFont(AppTextRole.caption2)
+              .foregroundStyle(CatbirdScrim.inkSecondary)
               .lineLimit(1)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }
-      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
   }
 
+  @ViewBuilder
   private func postCaption(lines: Int) -> some View {
-    Button { onPostTap(item.post.uri) } label: {
+    if isCaptionExpanded {
+      expandedCaptionBlock
+    } else {
+      Button {
+        Motion.withAnimation(Motion.enter, reduceMotion: effectiveReduceMotion) {
+          isCaptionExpanded = true
+        }
+      } label: {
+        Text(postText)
+          .appFont(AppTextRole.subheadline)
+          .lineLimit(lines)
+          .multilineTextAlignment(.leading)
+          .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityHint("Expands caption")
+    }
+  }
+
+  private var expandedCaptionBlock: some View {
+    // This view owns the sheet presenters, so its environment follows the app.
+    // Resolve only the caption colors against the video backdrop.
+    let captionTheme = CatbirdThemeColors.resolve(
+      colorScheme: .dark,
+      darkThemeMode: theme.darkThemeMode,
+      accent: theme.accentOption,
+      isHighContrast: theme.isHighContrast
+    )
+    let maxCaptionHeight = min(max(pageSize.height * 0.32, ControlHeight.lg * 2), 220)
+    return VStack(alignment: .leading, spacing: Space.xs) {
+      ViewThatFits(in: .vertical) {
+        captionCollapseButton
+        ScrollView(.vertical) {
+          captionCollapseButton
+        }
+        .scrollIndicators(.hidden)
+      }
+      .frame(maxHeight: maxCaptionHeight)
+
+      Button {
+        onPostTap(item.post.uri)
+      } label: {
+        Text("View thread")
+          .appFont(AppTextRole.footnote.weight(.semibold))
+          .foregroundStyle(captionTheme.accentText)
+          .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("videoViewThread")
+      .accessibilityHint("Opens the thread")
+    }
+    .padding(Space.md)
+    .background(CatbirdScrim.captionBackdrop, in: Radius.md.shape)
+    .overlay(Radius.md.shape.strokeBorder(captionTheme.border(.subtle), lineWidth: 1))
+    .catbirdTransition(.opacity)
+  }
+
+  private var captionCollapseButton: some View {
+    Button {
+      Motion.withAnimation(Motion.enter, reduceMotion: effectiveReduceMotion) {
+        isCaptionExpanded = false
+      }
+    } label: {
       Text(postText)
-        .font(.subheadline)
-        .lineLimit(lines)
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(CatbirdScrim.inkPrimary)
         .multilineTextAlignment(.leading)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityHint("Opens the thread")
+    .accessibilityHint("Collapses caption")
   }
 
   private var isOwnPost: Bool {
@@ -824,16 +917,16 @@ private struct VideoFeedModerationCover: View {
   let onShow: () -> Void
 
   var body: some View {
-    VStack(spacing: 12) {
+    VStack(spacing: Space.md) {
       Image(systemName: "eye.slash.fill")
-        .font(.largeTitle)
+        .appFont(AppTextRole.largeTitle)
         .accessibilityHidden(true)
       Text(ModerationPresentation.title(for: ui))
-        .font(.headline)
+        .appFont(AppTextRole.headline)
       Text(ModerationGateText.explanation(for: ui))
-        .font(.subheadline)
+        .appFont(AppTextRole.subheadline)
         .multilineTextAlignment(.center)
-        .foregroundStyle(.white.opacity(0.85))
+        .foregroundStyle(CatbirdScrim.inkSecondary)
       if !ui.noOverride {
         Button("Show", action: onShow)
           .buttonStyle(.catbird(.glass, size: .md))
@@ -841,10 +934,10 @@ private struct VideoFeedModerationCover: View {
           .accessibilityHint("Shows the video")
       }
     }
-    .foregroundStyle(.white)
-    .padding(32)
+    .foregroundStyle(CatbirdScrim.inkPrimary)
+    .padding(Space.x3l)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(Color.black)
+    .background(CatbirdScrim.backdrop)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("moderation.videoCover")
   }
@@ -872,7 +965,7 @@ struct VideoFeedPageOverlays<Status: View, Footer: View>: View {
       // If even the minimum status control and footer cannot fit, keep all
       // controls reachable by scrolling instead of clipping the Retry target.
       ScrollView(.vertical) {
-        VStack(spacing: 8) {
+        VStack(spacing: Space.sm) {
           status()
           footer()
         }
@@ -892,14 +985,14 @@ private struct VideoFeedOverlayLayout: Layout {
     let width = proposal.replacingUnspecifiedDimensions().width
     let footerSize = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
     let minimumStatus = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: 0))
-    let minimumHeight = footerSize.height + minimumStatus.height + 8
+    let minimumHeight = footerSize.height + minimumStatus.height + Space.sm
     return CGSize(width: width, height: max(proposal.height ?? minimumHeight, minimumHeight))
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
     guard subviews.count == 2 else { return }
     let footerSize = subviews[1].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
-    let statusHeight = max(0, bounds.height - footerSize.height - 8)
+    let statusHeight = max(0, bounds.height - footerSize.height - Space.sm)
     subviews[0].place(
       at: CGPoint(x: bounds.midX, y: bounds.minY + statusHeight / 2),
       anchor: .center,
@@ -922,37 +1015,37 @@ struct VideoFeedPlaybackStatus: View {
     case .loading:
       ViewThatFits(in: .vertical) {
         ProgressView("Loading video")
-          .padding(16)
-          .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+          .padding(Space.lg)
+          .background(CatbirdScrim.statusBackdrop, in: Radius.md.shape)
         ProgressView().accessibilityLabel("Loading video")
       }
-      .tint(.white)
-      .foregroundStyle(.white)
+      .tint(CatbirdScrim.inkPrimary)
+      .foregroundStyle(CatbirdScrim.inkPrimary)
       .allowsHitTesting(false)
     case .failed:
       ViewThatFits(in: .vertical) {
-        VStack(spacing: 12) {
+        VStack(spacing: Space.md) {
           failureText
           retryButton
         }
-        .padding(16)
-        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
+        .padding(Space.lg)
+        .background(CatbirdScrim.statusBackdrop, in: Radius.md.shape)
 
-        HStack(spacing: 12) {
+        HStack(spacing: Space.md) {
           failureText.lineLimit(1)
           retryButton
         }
-        .padding(8)
-        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
+        .padding(Space.sm)
+        .background(CatbirdScrim.statusBackdrop, in: Radius.md.shape)
 
         retryButton
       }
-      .foregroundStyle(.white)
+      .foregroundStyle(CatbirdScrim.inkPrimary)
     case .paused:
       Image(systemName: "play.fill")
-        .font(.system(size: 48))
-        .foregroundStyle(.white.opacity(0.9))
-        .shadow(radius: 8)
+        .catbirdSymbol(.hero)
+        .foregroundStyle(CatbirdScrim.inkPrimary)
+        .catbirdElevation(.floating)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     case .idle, .playing:
@@ -962,7 +1055,7 @@ struct VideoFeedPlaybackStatus: View {
 
   private var failureText: some View {
     Text("Unable to play this video")
-      .font(.subheadline)
+      .appFont(AppTextRole.subheadline)
       .multilineTextAlignment(.center)
   }
 
@@ -1018,10 +1111,14 @@ struct VideoFeedNavigationControls: View {
         action: onMute
       )
     }
-    .foregroundStyle(.white)
+    .foregroundStyle(CatbirdScrim.inkPrimary)
     .padding(.horizontal, Space.lg)
     .padding(.vertical, Space.xs)
-    .background(.black)
+    .background {
+      CatbirdScrim.topGradient
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+    }
     .catbirdForcedDarkTheme()
   }
 }
@@ -1059,14 +1156,14 @@ struct VideoFeedOverlayControls<Author: View, Caption: View, Actions: View, Prog
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       if compact {
         author(true)
         if hasCaption, pageSize.height >= 320 { caption(1) }
         actions(true)
       } else {
-        HStack(alignment: .bottom, spacing: 12) {
-          VStack(alignment: .leading, spacing: 8) {
+        HStack(alignment: .bottom, spacing: Space.md) {
+          VStack(alignment: .leading, spacing: Space.sm) {
             author(false)
             if hasCaption { caption(3) }
           }
@@ -1076,9 +1173,9 @@ struct VideoFeedOverlayControls<Author: View, Caption: View, Actions: View, Prog
       }
       progress()
     }
-    .padding(.horizontal, 16)
-    .padding(.bottom, 8)
-    .foregroundStyle(.white)
+    .padding(.horizontal, Space.lg)
+    .padding(.bottom, Space.sm)
+    .foregroundStyle(CatbirdScrim.inkPrimary)
   }
 }
 
@@ -1115,6 +1212,8 @@ struct VideoFeedReactionControls: View {
   let onRepost: () -> Void
   var secondaryActions: VideoFeedSecondaryActions? = nil
 
+  @Environment(\.catbirdTheme) private var theme
+
   var body: some View {
     let safeReplyCount = max(0, replyCount)
     let safeLikeCount = max(0, likeCount)
@@ -1127,7 +1226,8 @@ struct VideoFeedReactionControls: View {
           localized: "Comments, \(safeReplyCount) replies",
           comment: "Accessibility label for the Comments button in the video feed — variable is the reply count"
         ),
-        color: .white,
+        color: CatbirdScrim.inkPrimary,
+        isActive: false,
         identifier: "videoComments",
         action: onComments
       )
@@ -1145,9 +1245,13 @@ struct VideoFeedReactionControls: View {
             localized: "Like, \(safeLikeCount) likes",
             comment: "Accessibility label for the Like button — variable is the number of likes"
           ),
-        color: isLiked ? .red : .white,
+        color: isLiked ? theme.semantic(.danger) : CatbirdScrim.inkPrimary,
+        isActive: isLiked,
         identifier: "videoLike",
-        action: onLike
+        action: {
+          CatbirdFeedback.play(isLiked ? .unlike : .like)
+          onLike()
+        }
       )
       .disabled(!canAct)
       .opacity(canAct ? 1 : 0.45)
@@ -1164,9 +1268,13 @@ struct VideoFeedReactionControls: View {
             localized: "Repost, \(safeRepostCount) reposts",
             comment: "Accessibility label for the Repost button in the video feed — variable is the repost count"
           ),
-        color: isReposted ? .green : .white,
+        color: isReposted ? theme.semantic(.success) : CatbirdScrim.inkPrimary,
+        isActive: isReposted,
         identifier: "videoRepost",
-        action: onRepost
+        action: {
+          CatbirdFeedback.play(isReposted ? .unrepost : .repost)
+          onRepost()
+        }
       )
       .disabled(!canAct)
       .opacity(canAct ? 1 : 0.45)
@@ -1230,9 +1338,10 @@ private struct VideoFeedShareMenuButton: View {
   private var icon: some View {
     Image(systemName: "square.and.arrow.up")
       .appFont(AppTextRole.title3.weight(.semibold))
-      .foregroundStyle(Color.primary)
-      .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-      .contentShape(Rectangle())
+      .foregroundStyle(CatbirdScrim.inkPrimary)
+      .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
+      .catbirdGlass(.regular, in: Circle())
+      .contentShape(Circle())
   }
 }
 
@@ -1280,9 +1389,10 @@ private struct VideoFeedMoreMenuButton: View {
     } label: {
       Image(systemName: "ellipsis")
         .appFont(AppTextRole.title3.weight(.semibold))
-        .foregroundStyle(Color.primary)
-        .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-        .contentShape(Rectangle())
+        .foregroundStyle(CatbirdScrim.inkPrimary)
+        .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
+        .catbirdGlass(.regular, in: Circle())
+        .contentShape(Circle())
     }
     .buttonStyle(.plain)
     .catbirdForcedDarkTheme()
@@ -1298,7 +1408,7 @@ private struct VideoFeedMoreMenuButton: View {
 /// as the full-width row it replaces did.
 private struct VideoFeedReactionLayout: Layout {
   let horizontal: Bool
-  private var spacing: CGFloat { horizontal ? 12 : 8 }
+  private var spacing: CGFloat { horizontal ? Space.md : Space.sm }
 
   /// Each button's slot: its ideal size rounded up to whole points.
   private func slots(_ subviews: Subviews) -> [CGSize] {
@@ -1342,29 +1452,50 @@ private struct VideoFeedReactionLayout: Layout {
   }
 }
 
+private struct VideoFeedReactionButtonStyle: ButtonStyle {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+
+  func makeBody(configuration: Configuration) -> some View {
+    let reduceMotion = accessibilityPolicy.effectiveReduceMotion(
+      systemReduceMotion: systemReduceMotion
+    )
+    configuration.label
+      .scaleEffect(configuration.isPressed && !reduceMotion ? 0.90 : 1.0)
+      .catbirdAnimation(Motion.instant, value: configuration.isPressed)
+  }
+}
+
 private struct VideoFeedReactionButton: View {
   let icon: String
   let count: Int
   let accessibilityLabel: String
   let color: Color
+  let isActive: Bool
   let identifier: String
   let action: () -> Void
 
   var body: some View {
     Button(action: action) {
-      VStack(spacing: 2) {
+      VStack(spacing: Space.hairline) {
         Image(systemName: icon)
-          .font(.system(size: 22, weight: .semibold))
+          .appFont(AppTextRole.title3.weight(.semibold))
           .foregroundStyle(color)
+          .catbirdSymbolBounce(value: isActive)
+          .frame(width: ControlHeight.minHitTarget, height: ControlHeight.minHitTarget)
+          .catbirdGlass(.regular, in: Circle())
+          .catbirdReactionGlow(color: color, isActive: isActive)
         Text(max(0, count), format: .number.notation(.compactName))
-          .font(.caption2.bold())
-          .foregroundStyle(.white)
+          .appFont(AppTextRole.caption2.weight(.semibold))
+          .monospacedDigit()
+          .foregroundStyle(CatbirdScrim.inkPrimary)
           .lineLimit(1)
       }
-      .frame(minWidth: 44, minHeight: 52)
+      .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(VideoFeedReactionButtonStyle())
+    .catbirdForcedDarkTheme()
     .accessibilityLabel(accessibilityLabel)
     .accessibilityIdentifier(identifier)
   }
