@@ -63,9 +63,101 @@ enum UserFacingError {
     }
   }
 
+  enum ServerTarget: Equatable, Sendable {
+    case appView
+    case chat
+  }
+
+  private static func mismatchMatchesTarget(
+    _ mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch?,
+    target: ServerTarget
+  ) -> Bool {
+    guard let mismatch, mismatch.hasMismatch else { return false }
+    switch target {
+    case .appView:
+      return mismatch.appViewUnsupported
+    case .chat:
+      return mismatch.chatUnsupported
+    }
+  }
+
+  /// Returns `true` when `error` is an authorization failure (HTTP 401 or 403) from the server
+  /// identified by `target` and that server has an uncovered custom server DID mismatch.
+  static func isCustomServerAuthorizationError(
+    _ error: Error,
+    target: ServerTarget? = nil,
+    mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch? = CatbirdOAuthScopes.activeServerAuthorizationMismatch()
+  ) -> Bool {
+    if case ChatManager.ChatError.customServerUnauthorized = error {
+      return target == nil || target == .chat
+    }
+    if case AuthenticationError.sessionExpired = error {
+      return false
+    }
+    guard let target else {
+      return false
+    }
+    let errorKind = kind(of: error)
+    guard errorKind == .signInRequired || errorKind == .notAllowed else {
+      return false
+    }
+    return mismatchMatchesTarget(mismatch, target: target)
+  }
+
+  /// Plain-language recovery copy when an uncovered custom server DID triggers an authorization error.
+  static func customServerRecoveryMessage(
+    action: String? = nil,
+    target: ServerTarget? = nil,
+    mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch? = CatbirdOAuthScopes.activeServerAuthorizationMismatch()
+  ) -> String {
+    let isChatOnly = target == .chat
+      || (target == nil && mismatch?.chatUnsupported == true && mismatch?.appViewUnsupported == false)
+    if let action, !action.isEmpty {
+      if isChatOnly {
+        return String(
+          localized: "Couldn’t \(action). Your custom chat server isn’t authorized by this sign-in session. Open Servers settings or reset to Bluesky.",
+          comment: "Custom chat server mismatch error sentence — variable is the attempted action."
+        )
+      }
+      return String(
+        localized: "Couldn’t \(action). Your custom server isn’t authorized by this sign-in session. Open Servers settings or reset to Bluesky.",
+        comment: "Custom server mismatch error sentence — variable is the attempted action."
+      )
+    }
+    if isChatOnly {
+      return String(
+        localized: "Your custom chat server isn’t authorized by this sign-in session. Open Servers settings or reset to Bluesky.",
+        comment: "Custom chat server mismatch error sentence without an action phrase."
+      )
+    }
+    return String(
+      localized: "Your custom server isn’t authorized by this sign-in session. Open Servers settings or reset to Bluesky.",
+      comment: "Custom server mismatch error sentence without an action phrase."
+    )
+  }
+
   /// A complete sentence for `action`, phrased to follow "Couldn't", e.g. `"load this post"`.
   /// Returns `nil` for cancellations, which should not be reported to the user.
-  static func message(for error: Error, action: String) -> String? {
+  static func message(
+    for error: Error,
+    action: String,
+    serverTarget: ServerTarget? = nil
+  ) -> String? {
+    message(
+      for: error,
+      action: action,
+      serverTarget: serverTarget,
+      mismatch: CatbirdOAuthScopes.activeServerAuthorizationMismatch()
+    )
+  }
+
+  /// Overload accepting an explicit custom-server mismatch for deterministic unit testing.
+  static func message(
+    for error: Error,
+    action: String,
+    serverTarget: ServerTarget? = nil,
+    mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch?
+  ) -> String? {
     let errorKind = kind(of: error)
     if errorKind == .cancelled {
       return nil
@@ -75,6 +167,9 @@ enum UserFacingError {
        !description.isEmpty
     {
       return description
+    }
+    if isCustomServerAuthorizationError(error, target: serverTarget, mismatch: mismatch) {
+      return customServerRecoveryMessage(action: action, target: serverTarget, mismatch: mismatch)
     }
     switch errorKind {
     case .offline:

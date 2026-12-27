@@ -68,7 +68,16 @@ extension ChatManager {
                 logger.error("Error getting conversation: HTTP \(responseCode)")
                 // Lexicon errors (e.g. the recipient only accepts messages from
                 // people they follow) arrive as HTTP 400 with the body dropped.
-                errorState = responseCode == 400 ? .recipientNotAccepting : .networkError(code: responseCode)
+                if responseCode == 400 {
+                    errorState = .recipientNotAccepting
+                } else {
+                    let authError = chatAuthorizationError(forStatusCode: responseCode)
+                    if authError == .customServerUnauthorized {
+                        _ = surfaceCustomServerUnauthorized(isBackgroundPoll: false)
+                    } else {
+                        errorState = authError
+                    }
+                }
                 return nil
             }
             
@@ -98,7 +107,9 @@ extension ChatManager {
             
         } catch {
             logger.error("Error starting conversation: \(error.localizedDescription)")
-            if UserFacingError.kind(of: error) != .cancelled {
+            if UserFacingError.isCustomServerAuthorizationError(error, target: .chat) {
+                _ = surfaceCustomServerUnauthorized(isBackgroundPoll: false)
+            } else if UserFacingError.kind(of: error) != .cancelled {
                 errorState = .operationFailed(operation: "start this conversation")
             }
             return nil
@@ -159,7 +170,16 @@ extension ChatManager {
 
             guard responseCode >= 200 && responseCode < 300 else {
                 logger.error("Error creating group conversation: HTTP \(responseCode)")
-                errorState = responseCode == 400 ? .groupMembersUnavailable : .networkError(code: responseCode)
+                if responseCode == 400 {
+                    errorState = .groupMembersUnavailable
+                } else {
+                    let authError = chatAuthorizationError(forStatusCode: responseCode)
+                    if authError == .customServerUnauthorized {
+                        _ = surfaceCustomServerUnauthorized(isBackgroundPoll: false)
+                    } else {
+                        errorState = authError
+                    }
+                }
                 return nil
             }
 
@@ -184,7 +204,9 @@ extension ChatManager {
             return convo.id
         } catch {
             logger.error("Error creating group conversation: \(error.localizedDescription)")
-            if UserFacingError.kind(of: error) != .cancelled {
+            if UserFacingError.isCustomServerAuthorizationError(error, target: .chat) {
+                _ = surfaceCustomServerUnauthorized(isBackgroundPoll: false)
+            } else if UserFacingError.kind(of: error) != .cancelled {
                 errorState = .operationFailed(operation: "create this group")
             }
             return nil

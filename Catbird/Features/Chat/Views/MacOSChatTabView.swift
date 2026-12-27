@@ -140,6 +140,20 @@ struct MacOSChatContentView: View {
       session.handleMLSConversationDeletedNotification(note, appState: appState)
     }
     .alert("Chat Error", isPresented: $session.isShowingErrorAlert) {
+      if session.isCustomServerUnauthorizedError {
+        Button("Reset to Bluesky") {
+          session.dismissErrorAlert(appState: appState)
+          Task { @MainActor in
+            if await appState.resetServersToBlueskyDefaults() {
+              await session.refreshAllConversations(appState: appState)
+            }
+          }
+        }
+        Button("Open Servers Settings") {
+          session.dismissErrorAlert(appState: appState)
+          sceneContext.navigationManager.settingsPresenter?(.servers)
+        }
+      }
       Button("OK", role: .cancel) {
         session.dismissErrorAlert(appState: appState)
       }

@@ -189,6 +189,16 @@ final class ChatManager: StateInvalidationSubscriber {
 
   var errorState: ChatError?
 
+  /// Identifies an `(accountDID, chatDID)` pair for one-time background custom-server alerts.
+  struct CustomServerAlertKey: Hashable, Sendable {
+    let accountDID: String
+    let chatDID: String
+  }
+
+  /// Tracks `(accountDID, chatDID)` pairs that have already surfaced a custom-server mismatch alert,
+  /// preventing background polls from re-raising the alert after dismissal.
+  @ObservationIgnored private var alertedCustomServerKeys: Set<CustomServerAlertKey> = []
+
   // Search-related state
   private(set) var filteredConversations: [ChatBskyConvoDefs.ConvoView] = []
   private(set) var filteredProfiles: [ChatBskyActorDefs.ProfileViewBasic] = []
@@ -709,7 +719,11 @@ final class ChatManager: StateInvalidationSubscriber {
         if responseCode == 429 {
           increaseConversationsPollBackoff()
         }
-        setNetworkError(code: responseCode, context: "loadConversations")
+        setNetworkError(
+          code: responseCode,
+          context: "loadConversations",
+          isBackgroundPoll: !userInitiated
+        )
         recordConversationsLoad(failed: true)
         loadingConversations = false
         return
@@ -785,8 +799,11 @@ final class ChatManager: StateInvalidationSubscriber {
         return
       }
       logger.error("Error loading conversations: \(error.localizedDescription)")
-      if UserFacingError.kind(of: error) == .signInRequired || (userInitiated && alertsOnFailure()) {
-        setErrorState(error)
+      if UserFacingError.kind(of: error) == .signInRequired
+        || UserFacingError.isCustomServerAuthorizationError(error, target: .chat)
+        || (userInitiated && alertsOnFailure())
+      {
+        setErrorState(error, isBackgroundPoll: !userInitiated)
       } else if !userInitiated {
         increaseConversationsPollBackoff()
       }
@@ -922,7 +939,11 @@ final class ChatManager: StateInvalidationSubscriber {
           increaseMessagePollBackoff(for: convoId)
         }
         messageLoadStates[convoId] = .failed(.networkError(code: responseCode))
-        setNetworkError(code: responseCode, context: "loadMessages(\(convoId))")
+        setNetworkError(
+          code: responseCode,
+          context: "loadMessages(\(convoId))",
+          isBackgroundPoll: !userInitiated
+        )
         loadingMessages[convoId] = false
         return
       }
@@ -1064,8 +1085,11 @@ final class ChatManager: StateInvalidationSubscriber {
         return
       }
       logger.error("Error loading messages for \(convoId): \(error.localizedDescription)")
-      if userInitiated || UserFacingError.kind(of: error) == .signInRequired {
-        setErrorState(error)
+      if userInitiated
+        || UserFacingError.kind(of: error) == .signInRequired
+        || UserFacingError.isCustomServerAuthorizationError(error, target: .chat)
+      {
+        setErrorState(error, isBackgroundPoll: !userInitiated)
       } else {
         increaseMessagePollBackoff(for: convoId)
       }
@@ -2301,7 +2325,11 @@ final class ChatManager: StateInvalidationSubscriber {
       }
 
       guard responseCode >= 200 && responseCode < 300 else {
-        setNetworkError(code: responseCode, context: "getConversationLog")
+        setNetworkError(
+          code: responseCode,
+          context: "getConversationLog",
+          isBackgroundPoll: true
+        )
         return (nil, nil, ChatLogPollPolicy.outcome(forStatusCode: responseCode))
       }
 
@@ -2320,9 +2348,11 @@ final class ChatManager: StateInvalidationSubscriber {
       }
       logger.error("Error getting conversation log: \(error.localizedDescription)")
       // getLog only runs from background polls, which back off through `logPollPolicy`.
-      // Like a background conversation load, only a failure that needs sign-in is shown.
-      if UserFacingError.kind(of: error) == .signInRequired {
-        setErrorState(error)
+      // Like a background conversation load, only a failure that needs sign-in or custom-server recovery is shown.
+      if UserFacingError.kind(of: error) == .signInRequired
+        || UserFacingError.isCustomServerAuthorizationError(error, target: .chat)
+      {
+        setErrorState(error, isBackgroundPoll: true)
       }
       if case let Petrel.NetworkError.responseError(statusCode) = error {
         return (nil, nil, ChatLogPollPolicy.outcome(forStatusCode: statusCode))
@@ -3660,6 +3690,8 @@ final class ChatManager: StateInvalidationSubscriber {
   enum ChatError: Error, UserFacingLocalizedError, Equatable {
     case noClient
     case networkError(code: Int)
+    /// The active account's configured custom chat server DID is not authorized by its OAuth session.
+    case customServerUnauthorized
     case emptyResponse
     case generalError(Error)
     case ownerCannotLeave
@@ -3687,8 +3719,14 @@ final class ChatManager: StateInvalidationSubscriber {
       case .networkError(let code):
         switch code {
         case 401:
+          if CatbirdOAuthScopes.activeServerAuthorizationMismatch()?.chatUnsupported == true {
+            return UserFacingError.customServerRecoveryMessage(target: .chat)
+          }
           return String(localized: "Your session expired. Sign in again.", comment: "Chat error on HTTP 401")
         case 403:
+          if CatbirdOAuthScopes.activeServerAuthorizationMismatch()?.chatUnsupported == true {
+            return UserFacingError.customServerRecoveryMessage(target: .chat)
+          }
           return String(localized: "You don’t have permission to do that.", comment: "Chat error on HTTP 403")
         case 400:
           return String(localized: "This action isn’t allowed right now.", comment: "Chat error on HTTP 400")
@@ -3700,6 +3738,8 @@ final class ChatManager: StateInvalidationSubscriber {
             comment: "Chat network error"
           )
         }
+      case .customServerUnauthorized:
+        return UserFacingError.customServerRecoveryMessage(target: .chat)
       case .emptyResponse:
         return String(
           localized: "Bluesky chat didn’t respond. Try again.",
@@ -3827,6 +3867,8 @@ final class ChatManager: StateInvalidationSubscriber {
         return true
       case (.networkError(let lCode), .networkError(let rCode)):
         return lCode == rCode
+      case (.customServerUnauthorized, .customServerUnauthorized):
+        return true
       case (.emptyResponse, .emptyResponse):
         return true
       case (.generalError(let lError), .generalError(let rError)):
@@ -3889,13 +3931,58 @@ final class ChatManager: StateInvalidationSubscriber {
     return true
   }
   
+  /// Resolves the `(accountDID, chatDID)` key used to deduplicate background custom-server alerts.
+  func currentCustomServerAlertKey() -> CustomServerAlertKey? {
+    if let identity = CatbirdOAuthScopes.activeChatServerIdentity() {
+      let accountDID = pollingAccountDID ?? identity.accountDID
+      return CustomServerAlertKey(accountDID: accountDID, chatDID: identity.chatDID)
+    }
+    guard let accountDID = pollingAccountDID else { return nil }
+    return CustomServerAlertKey(accountDID: accountDID, chatDID: "")
+  }
+
+  /// Surfaces `.customServerUnauthorized`, suppressing repeat background-poll alerts for the
+  /// same `(accountDID, chatDID)` pair after it has already been shown once.
+  @discardableResult
+  func surfaceCustomServerUnauthorized(
+    isBackgroundPoll: Bool,
+    key: CustomServerAlertKey? = nil
+  ) -> Bool {
+    let resolvedKey = key ?? currentCustomServerAlertKey()
+    if let resolvedKey {
+      let isFirstForAccountAndServer = alertedCustomServerKeys.insert(resolvedKey).inserted
+      if isBackgroundPoll && !isFirstForAccountAndServer {
+        return false
+      }
+    }
+    errorState = .customServerUnauthorized
+    return true
+  }
+
+  /// Maps an HTTP 401/403 status code to `.customServerUnauthorized` when the active account's
+  /// configured custom chat server DID is not authorized by its granted OAuth scopes.
+  func chatAuthorizationError(
+    forStatusCode code: Int,
+    mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch? = CatbirdOAuthScopes.activeServerAuthorizationMismatch()
+  ) -> ChatError {
+    if (code == 401 || code == 403), mismatch?.chatUnsupported == true {
+      return .customServerUnauthorized
+    }
+    return .networkError(code: code)
+  }
+
   /// Helper method to safely set error state for network errors, filtering transient issues
-  private func setNetworkError(code: Int, context: String) {
+  private func setNetworkError(code: Int, context: String, isBackgroundPoll: Bool = false) {
     // Only show errors that require user action
-    // Auth errors (401, 403) need user to re-authenticate
+    // Auth errors (401, 403) need user to re-authenticate or reset an unauthorized custom chat server
     if code == 401 || code == 403 {
       logger.error("\(context): Authentication error (HTTP \(code))")
-      errorState = .networkError(code: code)
+      let authError = chatAuthorizationError(forStatusCode: code)
+      if authError == .customServerUnauthorized {
+        _ = surfaceCustomServerUnauthorized(isBackgroundPoll: isBackgroundPoll)
+      } else {
+        errorState = authError
+      }
       return
     }
     
@@ -3922,7 +4009,12 @@ final class ChatManager: StateInvalidationSubscriber {
   ) {
     if code == 401 || code == 403 {
       logger.error("\(context): Authentication error (HTTP \(code))")
-      errorState = .networkError(code: code)
+      let authError = chatAuthorizationError(forStatusCode: code)
+      if authError == .customServerUnauthorized {
+        _ = surfaceCustomServerUnauthorized(isBackgroundPoll: false)
+      } else {
+        errorState = authError
+      }
       return
     }
 
@@ -3952,7 +4044,12 @@ final class ChatManager: StateInvalidationSubscriber {
       return
     }
     if case Petrel.NetworkError.authenticationRequired = error {
-      errorState = .networkError(code: 401)
+      let authError = chatAuthorizationError(forStatusCode: 401)
+      if authError == .customServerUnauthorized {
+        _ = surfaceCustomServerUnauthorized(isBackgroundPoll: false)
+      } else {
+        errorState = authError
+      }
       return
     }
     errorState = .operationFailed(operation: operation)
@@ -4005,7 +4102,11 @@ final class ChatManager: StateInvalidationSubscriber {
   }
   
   /// Helper method to safely set error state, filtering out cancellation and transient errors
-  private func setErrorState(_ error: Error) {
+  private func setErrorState(_ error: Error, isBackgroundPoll: Bool = false) {
+    if UserFacingError.isCustomServerAuthorizationError(error, target: .chat) {
+      _ = surfaceCustomServerUnauthorized(isBackgroundPoll: isBackgroundPoll)
+      return
+    }
     if shouldShowError(error) {
       errorState = .generalError(error)
     }

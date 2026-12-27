@@ -34,11 +34,14 @@ struct ErrorStateView: View {
 
   @Environment(\.catbirdTheme) private var theme
   @Environment(AppStateManager.self) private var appStateManager: AppStateManager?
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @State private var isSigningIn = false
+  @State private var isResettingServers = false
   let error: Error?
   let title: String?
   let action: String?
+  let serverTarget: UserFacingError.ServerTarget?
   let messageOverride: String?
   let systemImage: String?
   let style: Style
@@ -49,6 +52,7 @@ struct ErrorStateView: View {
     error: Error,
     title: String? = nil,
     action: String? = nil,
+    serverTarget: UserFacingError.ServerTarget? = nil,
     style: Style = .fullScreen,
     retryAction: (() -> Void)? = nil,
     signInAction: (() -> Void)? = nil
@@ -56,6 +60,7 @@ struct ErrorStateView: View {
     self.error = error
     self.title = title
     self.action = action
+    self.serverTarget = serverTarget
     self.messageOverride = nil
     self.systemImage = nil
     self.style = style
@@ -74,6 +79,7 @@ struct ErrorStateView: View {
     self.error = nil
     self.title = title
     self.action = nil
+    self.serverTarget = nil
     self.messageOverride = message
     self.systemImage = systemImage
     self.style = style
@@ -126,17 +132,52 @@ struct ErrorStateView: View {
   }
 
   private var compactBody: some View {
-    CatbirdNotice(
-      tone: .warning,
-      title: compactTitle.map { Text($0) },
-      message: Text(resolvedDescription),
-      actionTitle: compactActionTitle.map { Text($0) },
-      action: compactAction
-    )
+    VStack(alignment: .leading, spacing: Space.sm) {
+      CatbirdNotice(
+        tone: .warning,
+        title: compactTitle.map { Text($0) },
+        message: Text(resolvedDescription),
+        actionTitle: compactActionTitle.map { Text($0) },
+        action: compactAction
+      )
+      if showsCustomServerRecovery {
+        HStack(spacing: Space.sm) {
+          Button("Reset to Bluesky") {
+            performResetServersToBluesky()
+          }
+          .disabled(isResettingServers || isSigningIn)
+          .buttonStyle(.catbird(.primary, size: .sm, isLoading: isResettingServers))
+
+          if sceneContext != nil {
+            Button("Open Servers Settings") {
+              openServersSettings()
+            }
+            .disabled(isResettingServers || isSigningIn)
+            .buttonStyle(.catbird(.tonal, size: .sm))
+          }
+
+          if actionMode == .signInAndRetry, let retryAction {
+            Button("Try Again") {
+              retryAction()
+            }
+            .disabled(isSigningIn || isResettingServers)
+            .buttonStyle(.catbird(.quiet, size: .sm))
+          }
+        }
+      }
+    }
     .accessibilityElement(children: .contain)
   }
 
   // MARK: - Actions
+
+  var showsCustomServerRecovery: Bool {
+    guard let error else { return false }
+    return UserFacingError.isCustomServerAuthorizationError(
+      error,
+      target: serverTarget
+    )
+  }
 
   var actionMode: ErrorRecoveryActionMode {
     if let error {
@@ -184,38 +225,93 @@ struct ErrorStateView: View {
 
   @ViewBuilder
   private var actionButtons: some View {
-    switch actionMode {
-    case .signInAndRetry:
+    if showsCustomServerRecovery {
       VStack(spacing: Space.sm) {
-        Button("Sign In Again") {
-          performSignIn()
+        Button("Reset to Bluesky") {
+          performResetServersToBluesky()
         }
-        .disabled(isSigningIn)
-        .buttonStyle(.catbird(.primary, size: .md, isLoading: isSigningIn))
+        .disabled(isResettingServers || isSigningIn)
+        .buttonStyle(.catbird(.primary, size: .md, isLoading: isResettingServers))
+
+        if sceneContext != nil {
+          Button("Open Servers Settings") {
+            openServersSettings()
+          }
+          .disabled(isResettingServers || isSigningIn)
+          .buttonStyle(.catbird(.tonal, size: .md))
+        }
+
+        if actionMode == .signInAndRetry || actionMode == .signInOnly {
+          Button("Sign In Again") {
+            performSignIn()
+          }
+          .disabled(isSigningIn || isResettingServers)
+          .buttonStyle(.catbird(.tonal, size: .md, isLoading: isSigningIn))
+        }
 
         if let retryAction {
           Button("Try Again") {
             retryAction()
           }
+          .disabled(isSigningIn || isResettingServers)
+          .buttonStyle(.catbird(.quiet, size: .md))
+        }
+      }
+    } else {
+      switch actionMode {
+      case .signInAndRetry:
+        VStack(spacing: Space.sm) {
+          Button("Sign In Again") {
+            performSignIn()
+          }
           .disabled(isSigningIn)
-          .buttonStyle(.catbird(.tonal, size: .md))
+          .buttonStyle(.catbird(.primary, size: .md, isLoading: isSigningIn))
+
+          if let retryAction {
+            Button("Try Again") {
+              retryAction()
+            }
+            .disabled(isSigningIn)
+            .buttonStyle(.catbird(.tonal, size: .md))
+          }
         }
-      }
-    case .signInOnly:
-      Button("Sign In Again") {
-        performSignIn()
-      }
-      .disabled(isSigningIn)
-      .buttonStyle(.catbird(.primary, size: .md, isLoading: isSigningIn))
-    case .retryOnly:
-      if let retryAction {
-        Button("Try Again") {
-          retryAction()
+      case .signInOnly:
+        Button("Sign In Again") {
+          performSignIn()
         }
-        .buttonStyle(.catbird(.primary, size: .md))
+        .disabled(isSigningIn)
+        .buttonStyle(.catbird(.primary, size: .md, isLoading: isSigningIn))
+      case .retryOnly:
+        if let retryAction {
+          Button("Try Again") {
+            retryAction()
+          }
+          .buttonStyle(.catbird(.primary, size: .md))
+        }
+      case .none:
+        EmptyView()
       }
-    case .none:
-      EmptyView()
+    }
+  }
+
+  @MainActor
+  private func openServersSettings() {
+    sceneContext?.navigationManager.settingsPresenter?(.servers)
+  }
+
+  @MainActor
+  private func performResetServersToBluesky() {
+    guard !isResettingServers, let appState = appStateManager?.lifecycle.appState else {
+      openServersSettings()
+      return
+    }
+    isResettingServers = true
+    Task { @MainActor in
+      defer { self.isResettingServers = false }
+      let didReset = await appState.resetServersToBlueskyDefaults()
+      if didReset {
+        self.retryAction?()
+      }
     }
   }
 
@@ -268,7 +364,7 @@ struct ErrorStateView: View {
       return String(localized: "Please try again.", comment: "Generic fallback error state explanation.")
     }
     if let action, !action.isEmpty {
-      return UserFacingError.message(for: error, action: action)
+      return UserFacingError.message(for: error, action: action, serverTarget: serverTarget)
         ?? String(
           localized: "Couldn’t \(action). Try again.",
           comment: "Fallback error state explanation when error maps to nil."
@@ -277,6 +373,9 @@ struct ErrorStateView: View {
     // Errors that carry copy written for people keep it, as they do when an action is named.
     if let description = (error as? any UserFacingLocalizedError)?.errorDescription, !description.isEmpty {
       return description
+    }
+    if showsCustomServerRecovery {
+      return UserFacingError.customServerRecoveryMessage(target: serverTarget)
     }
     switch UserFacingError.kind(of: error) {
     case .offline:
