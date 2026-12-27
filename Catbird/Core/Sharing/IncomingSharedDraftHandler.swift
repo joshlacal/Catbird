@@ -230,6 +230,9 @@ extension IncomingSharedDraftHandler {
     guard !Task.isCancelled, pendingImport?.request.id == context.request.id,
       context.defaults.data(forKey: payloadKey) == context.data
     else {
+      // An external writer can change the slot without staging a replacement here.
+      // Let the same bytes start a fresh import if they reappear during the retry window.
+      if pendingImport?.request.id == context.request.id { pendingImport = nil }
       if let videoCleanup = scheduleCopiedVideoCleanup(
         files: imported.copiedManagedVideoURLs,
         sharedDraftsDirectory: context.sharedDraftsDirectory, fileManager: context.fileManager
