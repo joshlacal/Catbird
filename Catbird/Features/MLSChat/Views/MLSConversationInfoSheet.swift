@@ -26,6 +26,12 @@ struct MLSConversationInfoSheet<Settings: View>: View {
   let onRemove: (MLSParticipantViewModel) async -> Void
   let onLeave: () -> Void
   let onDone: () -> Void
+    /// Canonical DIDs of members whose safety key changed and needs review.
+    var peerKeyChangeDIDs: Set<String> = []
+    /// Canonical DIDs of members whose safety key has been verified.
+    var verifiedPeerDIDs: Set<String> = []
+    /// Opens `MLSPeerRepinSheet` directly for a specific member.
+    var onVerifyMember: ((MLSParticipantViewModel) -> Void)?
   /// Invite links, history backup and other per-chat settings.
   @ViewBuilder let settings: () -> Settings
 
@@ -95,23 +101,133 @@ struct MLSConversationInfoSheet<Settings: View>: View {
     }
   }
 
+    // MARK: - Verification State
+
+    enum MemberVerificationState: Equatable, Sendable {
+      case verified
+      case keyChanged
+      case unverified
+    }
+
+    private func verificationState(for member: MLSParticipantViewModel) -> MemberVerificationState {
+      let canonical = MLSProfileEnricher.canonicalDID(member.id)
+      if peerKeyChangeDIDs.contains(canonical) || peerKeyChangeDIDs.contains(member.id) {
+        return .keyChanged
+      }
+      if verifiedPeerDIDs.contains(canonical) || verifiedPeerDIDs.contains(member.id) {
+        return .verified
+      }
+      return .unverified
+    }
+
+    private var verifiedMemberCount: Int {
+      members.filter { verificationState(for: $0) == .verified }.count
+    }
+
+    private var keyChangedMembers: [MLSParticipantViewModel] {
+      members.filter { verificationState(for: $0) == .keyChanged }
+    }
+
+    private var nextMemberToVerify: MLSParticipantViewModel? {
+      keyChangedMembers.first ?? members.first { verificationState(for: $0) != .verified }
+    }
+
   // MARK: - Sections
 
   private var kindSection: some View {
     Section {
-      Label {
-        VStack(alignment: .leading, spacing: Space.hairline) {
-          Text(ChatConversationKind.encrypted.infoTitle)
-          Text(ChatConversationKind.encrypted.infoDetail)
-            .appFont(AppTextRole.footnote)
-            .foregroundStyle(theme.text(.secondary))
+        VStack(alignment: .leading, spacing: Space.md) {
+          Label {
+            VStack(alignment: .leading, spacing: Space.hairline) {
+              Text(ChatConversationKind.encrypted.infoTitle)
+              Text(ChatConversationKind.encrypted.infoDetail)
+                .appFont(AppTextRole.footnote)
+                .foregroundStyle(theme.text(.secondary))
+            }
+          } icon: {
+            Image(systemName: "lock.shield.fill")
+              .foregroundStyle(theme.semantic(.encryptionShield))
+          }
+
+          if !members.isEmpty {
+            CatbirdHairline()
+
+            HStack(alignment: .center, spacing: Space.sm) {
+              VStack(alignment: .leading, spacing: Space.hairline) {
+                Text(verificationSummaryTitle)
+                  .appFont(AppTextRole.subheadline.weight(.semibold))
+                  .monospacedDigit()
+                  .foregroundStyle(
+                    keyChangedMembers.isEmpty
+                      ? (verifiedMemberCount == members.count
+                        ? theme.semantic(.success)
+                        : theme.text(.primary))
+                      : theme.semantic(.warning)
+                  )
+
+                Text(verificationSummarySubtitle)
+                  .appFont(AppTextRole.caption)
+                  .foregroundStyle(theme.text(.secondary))
+              }
+
+              Spacer(minLength: Space.sm)
+
+              if let onVerifyMember, let nextMember = nextMemberToVerify {
+                Button {
+                  onVerifyMember(nextMember)
+                } label: {
+                  Text(
+                    keyChangedMembers.isEmpty
+                      ? String(
+                        localized: "Verify",
+                        comment: "Button in chat info header to start verifying a member's safety key")
+                      : String(
+                        localized: "Review", comment: "Button in chat info header to review a changed safety key")
+                  )
+                }
+                .buttonStyle(.catbird(.tonal, size: .sm))
+                .accessibilityIdentifier("chatInfo.verifySummaryAction")
+              }
+            }
+            .accessibilityIdentifier("chatInfo.verificationSummary")
+          }
         }
-      } icon: {
-        Image(systemName: "lock.fill").foregroundStyle(theme.semantic(.encryptionShield))
-      }
+        .padding(.vertical, Space.xs)
       .accessibilityIdentifier("chatInfo.kind")
     }
   }
+
+    private var verificationSummaryTitle: String {
+      if !keyChangedMembers.isEmpty {
+        return String(
+          localized: "\(keyChangedMembers.count) safety key change to review",
+          comment: "Encryption header summary when one or more group members have changed safety keys"
+        )
+      }
+      return String(
+        localized: "\(verifiedMemberCount) of \(members.count) verified",
+        comment: "Encryption header summary showing how many members have verified safety keys"
+      )
+    }
+
+    private var verificationSummarySubtitle: String {
+      if !keyChangedMembers.isEmpty {
+        return String(
+          localized: "Compare safety keys out of band to re-pin changed devices.",
+          comment: "Subtitle when safety key changes need review"
+        )
+      }
+      if verifiedMemberCount == members.count {
+        return String(
+          localized: "Every member’s safety key in this chat is verified.",
+          comment: "Subtitle when all members are verified"
+        )
+      }
+      return String(
+        localized: "Verify safety keys out of band to confirm each member’s identity.",
+        comment: "Subtitle inviting the user to verify unverified members"
+      )
+    }
 
   private var membersSection: some View {
     Section {
@@ -134,7 +250,9 @@ struct MLSConversationInfoSheet<Settings: View>: View {
   }
 
   private func memberRow(_ member: MLSParticipantViewModel) -> some View {
-    HStack(spacing: Space.md) {
+      let state = verificationState(for: member)
+
+      return HStack(spacing: Space.sm) {
       Button {
         onSelectMember(member)
       } label: {
@@ -158,8 +276,9 @@ struct MLSConversationInfoSheet<Settings: View>: View {
                 .foregroundStyle(theme.text(.secondary))
                 .lineLimit(1)
             }
-          }
-          Spacer(minLength: Space.sm)
+              memberVerificationStatusLine(state)
+            }
+            Spacer(minLength: Space.xs)
         }
         .frame(minHeight: ControlHeight.minHitTarget)
         .contentShape(Rectangle())
@@ -167,7 +286,49 @@ struct MLSConversationInfoSheet<Settings: View>: View {
       .buttonStyle(.plain)
       .accessibilityHint(Text("Opens profile", comment: "Accessibility hint on a participant row in encrypted chat info"))
 
+        if let onVerifyMember {
+          Button {
+            onVerifyMember(member)
+          } label: {
+            Image(systemName: state == .keyChanged ? "exclamationmark.shield.fill" : "key.viewfinder")
+              .catbirdSymbol(.row, weight: .medium)
+              .foregroundStyle(
+                state == .keyChanged
+                  ? theme.semantic(.warning)
+                  : (state == .verified ? theme.semantic(.success) : theme.accentText)
+              )
+              .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(
+            Text(
+              state == .keyChanged
+                ? "Review safety key for \(Self.name(of: member))"
+                : "Verify safety key for \(Self.name(of: member))",
+              comment: "VoiceOver label for the safety key verification button on a member row"
+            )
+          )
+          .accessibilityIdentifier("chatInfo.verifyMember.\(member.id)")
+        }
+
       Menu {
+          if let onVerifyMember {
+            Button {
+              onVerifyMember(member)
+            } label: {
+              Label {
+                Text(
+                  state == .keyChanged
+                    ? "Review Safety Key"
+                    : "Verify Safety Key",
+                  comment: "Menu action to open the safety key sheet for a member"
+                )
+              } icon: {
+                Image(systemName: "key.viewfinder")
+              }
+            }
+          }
         Button {
           onSelectMember(member)
         } label: {
@@ -209,6 +370,37 @@ struct MLSConversationInfoSheet<Settings: View>: View {
     }
     .accessibilityElement(children: .contain)
   }
+
+    private func memberVerificationStatusLine(_ state: MemberVerificationState) -> some View {
+      HStack(spacing: Space.xs) {
+        switch state {
+        case .verified:
+          Image(systemName: "checkmark.seal.fill")
+            .catbirdSymbol(.inline)
+            .foregroundStyle(theme.semantic(.success))
+            .accessibilityHidden(true)
+          Text("Verified", comment: "Member safety key verification status when verified")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.semantic(.success))
+        case .keyChanged:
+          Image(systemName: "exclamationmark.triangle.fill")
+            .catbirdSymbol(.inline)
+            .foregroundStyle(theme.semantic(.warning))
+            .accessibilityHidden(true)
+          Text("Key changed", comment: "Member safety key verification status when key needs review")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.semantic(.warning))
+        case .unverified:
+          Image(systemName: "shield")
+            .catbirdSymbol(.inline)
+            .foregroundStyle(theme.text(.tertiary))
+            .accessibilityHidden(true)
+          Text("Unverified", comment: "Member safety key verification status when not yet verified")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.tertiary))
+        }
+      }
+    }
 
   private var actionsSection: some View {
     Section {

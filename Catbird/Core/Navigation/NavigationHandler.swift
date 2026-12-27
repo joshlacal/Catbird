@@ -263,19 +263,21 @@ struct NavigationHandler {
         .id("settings-\(route.rawValue)")
 
     #if os(iOS)
-    case .conversation(let convoId):
-      ConversationView(convoId: convoId)
+      case .conversation(let convoId):
+        BlueskyConversationRepresentable(convoId: convoId)
+          .ignoresSafeArea(.keyboard)
+          .id(convoId)
+
+      case .mlsConversation(let convoId):
+        MLSRequestConversationGate(conversationID: convoId) {
+          MLSConversationRepresentable(conversationId: convoId)
+            .ignoresSafeArea(.keyboard)
+        }
         .id(convoId)
 
-    case .mlsConversation(let convoId):
-      MLSRequestConversationGate(conversationID: convoId) {
-        MLSConversationDetailView(conversationId: convoId)
-      }
-      .id(convoId)
-
-    case .chatTab:
-      ChatTabView()
-        .id("chatTab")
+      case .chatTab:
+        ChatListHostViewControllerRepresentable()
+          .id("chatTab")
     #else
       case .conversation, .mlsConversation:
         EmptyView()

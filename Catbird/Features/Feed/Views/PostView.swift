@@ -1548,7 +1548,7 @@ extension PostView {
     isSelectable: Bool = true,
     avatarScale: PostAvatarScale = .regular
   ) -> PostView? {
-    guard let feedViewPost = item.post.feedViewPost ?? opened?.feedViewPost else { return nil }
+    guard let feedViewPost = CircleFeedItemRow.resolvedFeedViewPost(item: item, opened: opened) else { return nil }
     return PostView(
       post: feedViewPost.post,
       grandparentAuthor: nil,

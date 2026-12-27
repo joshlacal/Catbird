@@ -11,6 +11,13 @@ import SwiftUI
 @MainActor
 @Observable
 final class MLSConversationDetailController {
+  enum TranscriptOverlayState: Equatable, Sendable {
+    case none
+    case empty
+    case interrupted
+    case failed(message: String)
+  }
+
   let conversationId: String
 
   var dataSource: MLSConversationDataSource?
@@ -34,6 +41,8 @@ final class MLSConversationDetailController {
   var unexpectedOwnLeafDeviceIDs: [String] = []
   /// Peer DIDs in this conversation whose identity/safety key changed (`P0 S4`).
   var peerKeyChangeDIDs: [String] = []
+  /// Peer DIDs verified/re-pinned in this conversation.
+  var verifiedPeerDIDs: Set<String> = []
   var editSession = MLSMessageEditSession()
   var deleteForMeMessageID: String?
   var reportTarget: MLSConversationModerationTarget?
@@ -191,6 +200,20 @@ final class MLSConversationDetailController {
   func markPeerRepinned(_ peerDID: String) {
     let canonical = MLSProfileEnricher.canonicalDID(peerDID)
     peerKeyChangeDIDs.removeAll { MLSProfileEnricher.canonicalDID($0) == canonical }
+    if !canonical.isEmpty {
+      verifiedPeerDIDs.insert(canonical)
+    }
+  }
+
+  func peerHandle(for peerDID: String) -> String? {
+    let canonical = MLSProfileEnricher.canonicalDID(peerDID)
+    guard let handle = dataSource?.enrichedProfilesSnapshot[canonical]?.handle,
+      !handle.isEmpty,
+      !handle.hasPrefix("did:")
+    else {
+      return nil
+    }
+    return handle
   }
 
   func peerDisplayName(for peerDID: String) -> String {

@@ -84,6 +84,10 @@ struct MLSMessageActionPerformer {
   var react: (@MainActor (_ conversationID: String, _ messageID: String, _ emoji: String, _ action: MLSReactionPayload.ReactionAction) async throws -> Void)? = nil
   var deleteForMe: (@MainActor (_ conversationID: String, _ messageID: String) async throws -> Void)? = nil
   var warmSendServiceAuth: (@MainActor (_ conversationID: String) -> Void)? = nil
+  var listMessages:
+    (
+      @MainActor (_ conversationID: String, _ beforeSeq: Int64?, _ limit: Int) async throws -> [MLSMessageRow]
+    )?
 }
 
 private enum DecodedMLSRowEvent {
@@ -249,6 +253,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   private(set) var isLoading = false
   private(set) var hasMoreMessages = false
   private(set) var error: Error?
+  private(set) var transcriptLoadState: ChatTranscriptLoadState = .idle
+  private(set) var actionStatus: ChatActionStatus?
   private(set) var showsTypingIndicator = false
   private(set) var typingParticipantAvatarURL: URL?
   private(set) var scrollToBottomTrigger = 0
@@ -957,7 +963,56 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     rebuildVisibleMessages()
   }
 
+  private func loadFromActionPerformer(
+    _ listMessages:
+      @escaping @MainActor (
+        _ conversationID: String,
+        _ beforeSeq: Int64?,
+        _ limit: Int
+      ) async throws -> [MLSMessageRow]
+  ) async {
+    if !hasReceivedInitialMessages && messages.isEmpty {
+      transcriptLoadState = .loading
+    }
+    do {
+      let window = try await Self.readMessageWindow(
+        minimumCount: requestedRowCount,
+        through: oldestLoadedSeq
+      ) { cursor, limit in
+        try await listMessages(self.conversationId, cursor, limit)
+      }
+      if Task.isCancelled {
+        if !hasReceivedInitialMessages && messages.isEmpty {
+          transcriptLoadState = .interrupted
+        }
+        return
+      }
+      self.error = nil
+      self.transcriptLoadState = .loaded
+      applyWindowReloadForTesting(window.rows)
+      hasReceivedInitialMessages = true
+      hasMoreMessages = window.hasMore
+    } catch {
+      if error is CancellationError || Task.isCancelled {
+        if !hasReceivedInitialMessages && messages.isEmpty {
+          transcriptLoadState = .interrupted
+        }
+        return
+      }
+      self.error = error
+      transcriptLoadState = .failed(message: ChatFailureMessage.text(for: error, context: .loadMessages))
+      logger.error("Failed to load MLS messages: \(error.localizedDescription)")
+    }
+  }
+
   private func performLoadMessages() async {
+    if let listMessages = actionPerformer?.listMessages {
+      await loadFromActionPerformer(listMessages)
+      return
+    }
+    if !hasReceivedInitialMessages && messages.isEmpty {
+      transcriptLoadState = .loading
+    }
     let coordinator: MLSClientCoordinator?
     if let existing = activeCoordinator {
       coordinator = existing
@@ -966,7 +1021,20 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     } else {
       coordinator = nil
     }
-    guard let coordinator, !Task.isCancelled else { return }
+    if Task.isCancelled {
+      if !hasReceivedInitialMessages && messages.isEmpty && transcriptLoadState == .loading {
+        transcriptLoadState = .interrupted
+      }
+      return
+    }
+    guard let coordinator else {
+      if appState != nil {
+        transcriptLoadState = .failed(message: ChatFailureMessage.genericText(for: .loadMessages))
+      } else if transcriptLoadState == .loading {
+        transcriptLoadState = .idle
+      }
+      return
+    }
 
     let currentObservation = observationID
     startObservingCoordinatorIfNeeded(coordinator, observationID: currentObservation)
@@ -987,6 +1055,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     }
 
     guard self.observationID == currentObservation, !Task.isCancelled, !coordinator.isHandleClosed else {
+      if Task.isCancelled, !hasReceivedInitialMessages && messages.isEmpty && transcriptLoadState == .loading {
+        transcriptLoadState = .interrupted
+      }
       return
     }
 
@@ -1300,6 +1371,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         updateMembers(members)
       }
     }
+    if !hasReceivedInitialMessages && messages.isEmpty {
+      transcriptLoadState = .loading
+    }
     do {
       let window = try await Self.readMessageWindow(minimumCount: requestedRowCount, through: oldestLoadedSeq) { cursor, limit in
         try await coordinator.listMessages(conversationId: self.conversationId, beforeSeq: cursor, limit: limit)
@@ -1307,6 +1381,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       // Another notification or pagination request may have read a newer SQLite state.
       guard self.observationID == observationID, refreshRequest == request else { return }
 
+      self.error = nil
+      self.transcriptLoadState = .loaded
       let maxSeq = window.rows.lazy.map(\.seq).max() ?? 0
       pendingReadSeq = max(pendingReadSeq, maxSeq)
 
@@ -1423,7 +1499,14 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       }
     } catch {
       guard self.observationID == observationID, refreshRequest == request else { return }
+      if error is CancellationError || Task.isCancelled {
+        if !hasReceivedInitialMessages && messages.isEmpty {
+          transcriptLoadState = .interrupted
+        }
+        return
+      }
       self.error = error
+      transcriptLoadState = .failed(message: ChatFailureMessage.text(for: error, context: .loadMessages))
       logger.error("Failed to load MLS messages from SDK: \(error.localizedDescription)")
     }
   }
@@ -2309,6 +2392,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         }
       } catch {
         self.error = error
+        self.actionStatus = ChatActionStatus(
+          message: ChatFailureMessage.text(for: error, context: .reactToMessage),
+          tone: .failure
+        )
         self.logger.error("Failed to send MLS reaction: \(error.localizedDescription)")
         self.optimisticReactionsByMessageID[messageID] = nil
         if !self.sortedLoadedRows.isEmpty {
@@ -2397,9 +2484,16 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         refreshReplyContexts(referencing: resolvedMessageID, rebuildVisible: false)
         rebuildVisibleMessages()
       }
+      if actionStatus?.tone == .failure {
+        actionStatus = nil
+      }
       return true
     } catch {
       self.error = error
+      actionStatus = ChatActionStatus(
+        message: ChatFailureMessage.text(for: error, context: .editMessage),
+        tone: .failure
+      )
       logger.error("Failed to edit MLS message: \(error.localizedDescription)")
       await refreshRecoveryState()
       return false
@@ -2432,9 +2526,20 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       }
 
       purgeErasedMessage(resolvedMessageID, blobIDs: Self.attachmentBlobIDs(for: target.mlsEmbed))
+      actionStatus = ChatActionStatus(
+        message: String(
+          localized: "Message unsent for everyone.",
+          comment: "Status banner when an encrypted message is successfully unsent"
+        ),
+        tone: .success
+      )
       return true
     } catch {
       self.error = error
+      actionStatus = ChatActionStatus(
+        message: ChatFailureMessage.text(for: error, context: .unsendMessage),
+        tone: .failure
+      )
       logger.error("Failed to unsend MLS message: \(error.localizedDescription)")
       await refreshRecoveryState()
       return false
@@ -2486,8 +2591,16 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       purgeErasedMessage(resolvedMessageID, blobIDs: blobIDs)
     } catch {
       self.error = error
+      actionStatus = ChatActionStatus(
+        message: ChatFailureMessage.text(for: error, context: .deleteMessageForMe),
+        tone: .failure
+      )
       logger.error("Failed to delete MLS message for me: \(error.localizedDescription)")
     }
+  }
+
+  func dismissActionStatus() {
+    actionStatus = nil
   }
 
   /// Blob IDs of the decrypted attachments a message references, for the local cache purge.

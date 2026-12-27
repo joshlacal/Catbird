@@ -350,8 +350,11 @@ final class CircleFeedModel {
     activeAccountCheck: (@MainActor () -> String?)?
   ) async {
     guard !isInvalidated, generation == currentGeneration else { return }
-    let targets = items.filter { $0.post.isEncrypted && $0.post.postURI != nil }
+    let targets = items.filter(\.requiresEncryptedOpening)
     guard !targets.isEmpty else { return }
+    for uri in targets.compactMap(\.unencryptedURIInEncryptedCircle) {
+      opened[uri] = .unverifiable(uri: uri)
+    }
     // No opener yet (the MLS client is still starting): the items stay
     // unopened ("Opening…") and are opened by the next load.
     guard let opener = openerProvider?() else { return }

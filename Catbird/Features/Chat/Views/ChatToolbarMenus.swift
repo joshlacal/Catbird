@@ -158,9 +158,9 @@ struct ConversationToolbarMenu: View {
 struct ConversationContextMenu: ViewModifier {
   @Environment(AppState.self) private var appState
   let conversation: ChatBskyConvoDefs.ConvoView
+  var onRequestLeave: ((ChatBskyConvoDefs.ConvoView, Bool) -> Void)?
   @State private var showingSettings = false
-  @State private var showingDeleteAlert = false
-  @State private var showingOwnerLeaveAlert = false
+  @State private var localLeavePrompt: ChatInboxPrompt?
 
   /// Group owners can't leave until the group is locked (`OwnerCannotLeave`),
   /// so they get the lock-then-leave confirmation instead.
@@ -203,10 +203,10 @@ struct ConversationContextMenu: ViewModifier {
         }
 
         Button(role: .destructive) {
-          if isOwnedGroup {
-            showingOwnerLeaveAlert = true
+          if let onRequestLeave {
+            onRequestLeave(conversation, isOwnedGroup)
           } else {
-            showingDeleteAlert = true
+            localLeavePrompt = .leaveBluesky(conversation, isOwnedGroup: isOwnedGroup)
           }
         } label: {
           if isOwnedGroup {
@@ -219,25 +219,31 @@ struct ConversationContextMenu: ViewModifier {
       .sheet(isPresented: $showingSettings) {
         ConversationManagementView(conversation: conversation)
       }
-      .alert("Leave Conversation?", isPresented: $showingDeleteAlert) {
-        Button("Cancel", role: .cancel) { }
-        Button("Leave", role: .destructive) {
-          Task {
-            await appState.chatManager.leaveConversation(convoId: conversation.id)
+      .alert(
+        localLeavePrompt?.title ?? "",
+        isPresented: Binding(
+          get: { localLeavePrompt != nil },
+          set: { if !$0 { localLeavePrompt = nil } }
+        ),
+        presenting: localLeavePrompt
+      ) { prompt in
+        Button(prompt.cancelButtonTitle, role: .cancel) {
+          localLeavePrompt = nil
+        }
+        Button(prompt.confirmButtonTitle, role: .destructive) {
+          localLeavePrompt = nil
+          if case .confirmLeaveBluesky(let convo, let ownedGroup) = prompt.kind {
+            Task {
+              if ownedGroup {
+                await appState.chatManager.lockAndLeaveConversation(convoId: convo.id)
+              } else {
+                await appState.chatManager.leaveConversation(convoId: convo.id)
+              }
+            }
           }
         }
-      } message: {
-        Text("The conversation will be removed from your list. Your messages will be deleted for you, but not for the other participants.")
-      }
-      .alert("Lock & Leave Group", isPresented: $showingOwnerLeaveAlert) {
-        Button("Cancel", role: .cancel) { }
-        Button("Lock & Leave", role: .destructive) {
-          Task {
-            await appState.chatManager.lockAndLeaveConversation(convoId: conversation.id)
-          }
-        }
-      } message: {
-        Text("As the owner, you must lock this group before leaving. Your messages will be deleted for you, but not for the other participants.")
+      } message: { prompt in
+        Text(verbatim: prompt.message)
       }
   }
 }

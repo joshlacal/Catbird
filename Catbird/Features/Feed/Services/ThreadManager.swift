@@ -168,14 +168,14 @@ final class ThreadManager {
         let threadPage = try await service.getPostThread(uri: uri, space: circle.uri)
         guard requestGeneration == circleGeneration, !Task.isCancelled else { return }
         var threadItems = Self.flattenThreadViewPost(threadPage.thread)
-        if circle.isEncrypted {
+        if CircleThreadOpening.shouldOpen(circle: circle, pageCircle: threadPage.circle) {
           let resolveHandle = appState.circleOwnerHandleResolver
-          let owner = circle.owner
+          let openingCircle = CircleThreadOpening.openingCircle(circle: circle, pageCircle: threadPage.circle)
           threadItems = await CircleThreadOpening.open(
             threadItems,
-            circle: circle,
+            circle: openingCircle,
             opener: await appState.circlePostOpener(),
-            ownerHandle: { await resolveHandle(owner) }
+            ownerHandle: { await resolveHandle(openingCircle.owner) }
           )
           guard requestGeneration == circleGeneration, !Task.isCancelled else { return }
         }

@@ -156,6 +156,34 @@ final class BlueskyConversationDetailController {
 
   // MARK: - Delete Message Alert
 
+  struct DeleteMessagePrompt: Equatable, Sendable {
+    let title: String
+    let message: String
+    let confirmButtonTitle: String
+    let cancelButtonTitle: String
+  }
+
+  var deleteMessagePrompt: DeleteMessagePrompt {
+    DeleteMessagePrompt(
+      title: String(
+        localized: "Delete for Me?",
+        comment: "Alert title confirming local message delete"
+      ),
+      message: String(
+        localized: "The message will be removed for you. Others in the conversation will still see it.",
+        comment: "Alert message explaining local DM deletion"
+      ),
+      confirmButtonTitle: String(
+        localized: "Delete",
+        comment: "Destructive action confirming local message deletion"
+      ),
+      cancelButtonTitle: String(
+        localized: "Cancel",
+        comment: "Cancel action dismissing local message deletion alert"
+      )
+    )
+  }
+
   func requestDeleteMessage(id: String) {
     messageToDelete = id
     showingDeleteAlert = true

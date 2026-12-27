@@ -388,6 +388,7 @@ enum MLSDirectComposeSendGate {
 
 struct MLSDirectComposeView: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
 
   let draft: MLSDirectComposeDraft
@@ -442,7 +443,7 @@ struct MLSDirectComposeView: View {
         if let errorMessage {
           Section {
             Text(errorMessage)
-              .foregroundStyle(.red)
+              .foregroundStyle(catbirdTheme.semantic(.danger))
               .appFont(AppTextRole.footnote)
           }
         }
@@ -603,6 +604,7 @@ struct MLSRequestConversationGate<Content: View>: View {
   @ViewBuilder let content: () -> Content
 
   @State private var pendingRequest: MLSRequestRow?
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @State private var senderModerationWarning: MessageRequestModerationWarning?
   @State private var hasChecked = false
   @State private var isMutating = false
@@ -653,30 +655,30 @@ struct MLSRequestConversationGate<Content: View>: View {
   }
 
   private func requestGateBody(_ request: MLSRequestRow) -> some View {
-    VStack(spacing: 20) {
+    VStack(spacing: Space.xl) {
       Spacer()
       Image(systemName: "lock.shield")
-        .font(.system(size: 44))
+        .catbirdSymbol(.hero)
         .foregroundStyle(.secondary)
       Text("Encrypted Chat Request")
         .appFont(AppTextRole.title3).bold()
       if let previewText = request.previewText {
         Text(verbatim: previewText)
           .multilineTextAlignment(.center)
-          .padding(.horizontal, 24)
+          .padding(.horizontal, Space.xxl)
       } else {
         Text("Wants to start an end-to-end encrypted chat.")
           .multilineTextAlignment(.center)
-          .padding(.horizontal, 24)
+          .padding(.horizontal, Space.xxl)
       }
       moderationNotice
       if let errorMessage {
         Text(errorMessage)
           .appFont(AppTextRole.footnote)
-          .foregroundStyle(.red)
+          .foregroundStyle(catbirdTheme.semantic(.danger))
       }
       Spacer()
-      HStack(spacing: 12) {
+      HStack(spacing: Space.md) {
         Button(role: .destructive) {
           Task { await decline(request) }
         } label: {
@@ -792,6 +794,7 @@ struct MLSRequestConversationGate<Content: View>: View {
 
 struct BlockChatSenderSheet: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
 
   let senderDid: String
@@ -825,7 +828,7 @@ struct BlockChatSenderSheet: View {
         if let errorMessage {
           Section {
             Text(errorMessage)
-              .foregroundStyle(.red)
+              .foregroundStyle(catbirdTheme.semantic(.danger))
               .appFont(AppTextRole.footnote)
           }
         }
@@ -1920,6 +1923,7 @@ struct MLSPendingGroupCreationBanner: View {
 
 struct MLSOptionalGroupIntroductionSection: View {
   @Binding var text: String
+  @Environment(\.catbirdTheme) private var catbirdTheme
 
   var body: some View {
     Section {
@@ -1927,7 +1931,7 @@ struct MLSOptionalGroupIntroductionSection: View {
         .lineLimit(3...6)
       if text.utf8.count > 16_384 {
         Text("Use at most 16 KiB of text.")
-          .foregroundStyle(.red)
+          .foregroundStyle(catbirdTheme.semantic(.danger))
       }
     } header: {
       Text("Separate encrypted introductions")
@@ -2053,7 +2057,7 @@ struct SelectedParticipantsSummaryList: View {
     if participants.isEmpty {
       Text("No participants selected")
         .appFont(AppTextRole.caption)
-        .foregroundColor(.secondary)
+        .foregroundStyle(.secondary)
     } else {
       VStack(alignment: .leading, spacing: Space.sm) {
         ForEach(participants, id: \.id) { participant in
@@ -2066,14 +2070,14 @@ struct SelectedParticipantsSummaryList: View {
               did: participant.id
             )
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Space.hairline) {
               Text(participant.displayName ?? participant.handle)
                 .appFont(AppTextRole.callout)
-                .foregroundColor(.primary)
+                .foregroundStyle(.primary)
                 .lineLimit(1)
               Text(verbatim: "@\(participant.handle)")
                 .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
             }
             Spacer()

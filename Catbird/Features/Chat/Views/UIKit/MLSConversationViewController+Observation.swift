@@ -189,6 +189,8 @@
           _ = (
             source.messages.count,
             source.isLoading,
+            source.transcriptLoadState,
+            source.actionStatus,
             source.isPendingRequest,
             source.hasResolvedConsent,
             source.isRemovedFromGroup,
@@ -222,11 +224,28 @@
     func refreshAllUIState() {
       self.configureShellNavigationItem(self.shellNavigationItem)
       guard let dataSource = self.controller.dataSource else { return }
-      self.emptyState.isVisible = self.shouldShowEmptyCompanion(for: dataSource)
-      self.bannerState.isUploading = (self.imageSender?.isUploading == true)
-      self.bannerState.syncIncomplete = self.appState.mlsSyncIncompleteConversationIDs.contains(
-        self.conversationId
+      let syncIncomplete = self.appState.mlsSyncIncompleteConversationIDs.contains(self.conversationId)
+      let nextOverlay = self.controller.transcriptOverlayState(
+        for: dataSource,
+        syncIncomplete: syncIncomplete
       )
+      self.overlayState.overlay = nextOverlay
+      switch nextOverlay {
+      case .interrupted, .failed:
+        self.emptyHostController?.view.isUserInteractionEnabled = true
+      case .none, .empty:
+        self.emptyHostController?.view.isUserInteractionEnabled = false
+      }
+      self.syncActionStatus(dataSource.actionStatus)
+      self.bannerState.uploadKind =
+        if self.voiceSender.isUploading {
+          .voice
+        } else if self.imageSender?.isUploading == true {
+          .image
+        } else {
+          nil
+        }
+      self.bannerState.syncIncomplete = syncIncomplete
       self.bannerState.revision &+= 1
       self.updateTopBannerInset()
 
@@ -235,22 +254,6 @@
         self.editSession.cancel()
       }
       self.updateComposer()
-    }
-
-    private func shouldShowEmptyCompanion(for dataSource: MLSConversationDataSource) -> Bool {
-      dataSource.messages.isEmpty
-        && !dataSource.isLoading
-        && !dataSource.isPendingRequest
-        && dataSource.hasResolvedConsent
-        && self.controller.hasLocalConversationRow
-        && !MLSAwaitingWelcomeBannerStore.shared.isAwaitingWelcome(self.conversationId)
-        && self.controller.pendingCreationStatus == nil
-        && !self.appState.mlsSyncIncompleteConversationIDs.contains(self.conversationId)
-        && !SendBlockedNotice.hidesComposer(
-          for: dataSource.conversationRecoveryState,
-          leave: dataSource.leavePresentation
-        )
-        && MLSSoloGroupInviteBannerStore.shared.link(for: self.conversationId) == nil
     }
 
     func updateTopBannerInset() {
