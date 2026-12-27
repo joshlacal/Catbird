@@ -248,4 +248,86 @@
       }
     }
   }
+
+  struct MacOSMLSShareAndSecurityModifier: ViewModifier {
+    @Bindable var controller: MLSConversationDetailController
+    let appState: AppState
+    let sceneContext: SceneNavigationContext
+    @Binding var attachmentError: String?
+    @Binding var showingDeviceManagementSheet: Bool
+    @Binding var peerRepinTarget: MLSPeerRepinTarget?
+
+    private var deleteForMeMessage: LocalizedStringKey {
+      "This erases the message and its attachments from this device. Others in the conversation will still have it."
+    }
+
+    func body(content: Content) -> some View {
+      applySheets(to: applyAlerts(to: content))
+    }
+
+    private func applyAlerts(to content: Content) -> some View {
+      content
+        .alert(
+          "Delete for Me?",
+          isPresented: Binding(
+            get: { controller.deleteForMeMessageID != nil },
+            set: { if !$0 { controller.cancelDeleteForMe() } }
+          )
+        ) {
+          Button("Cancel", role: .cancel) { controller.cancelDeleteForMe() }
+          Button("Delete", role: .destructive) {
+            Task { await controller.confirmDeleteForMe() }
+          }
+        } message: {
+          Text(deleteForMeMessage)
+        }
+        .alert(
+          "Attachment Error",
+          isPresented: Binding(
+            get: { attachmentError != nil },
+            set: { if !$0 { attachmentError = nil } }
+          )
+        ) {
+          Button("OK", role: .cancel) { attachmentError = nil }
+        } message: {
+          Text(attachmentError ?? "")
+        }
+        .alert("Replace Shared Post?", isPresented: $controller.showingShareReplacementAlert) {
+          Button("Keep Current", role: .cancel) {
+            controller.keepCurrentSharedPost(
+              sceneContext: sceneContext,
+              currentUserDID: appState.userDID
+            )
+          }
+          Button("Replace Post") {
+            controller.confirmReplaceSharedPost(
+              sceneContext: sceneContext,
+              currentUserDID: appState.userDID
+            )
+          }
+        } message: {
+          Text("Your message already has an attachment. Your typed text will be kept.")
+        }
+    }
+
+    private func applySheets<V: View>(to content: V) -> some View {
+      content
+        .sheet(isPresented: $showingDeviceManagementSheet) {
+          NavigationStack {
+            DeviceManagementView(showsModalDoneButton: true)
+          }
+          .environment(appState)
+          .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
+        }
+        .sheet(item: $peerRepinTarget) { target in
+          MLSPeerRepinSheet(
+            target: target,
+            coordinator: appState.mlsCoordinator
+          ) { repinnedDID in
+            controller.markPeerRepinned(repinnedDID)
+          }
+          .environment(appState)
+        }
+    }
+  }
 #endif

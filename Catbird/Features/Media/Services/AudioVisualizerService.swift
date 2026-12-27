@@ -63,6 +63,8 @@ final class AudioVisualizerService {
   // Profile image cache
   private(set) var profileImageCache: CGImage?
   private var currentAvatarURL: String?
+  private var exportShowProfileOverlay: Bool = true
+  private var exportForegroundColor: Color = .white
   
   // Memory management
   private var pixelBufferPool: CVPixelBufferPool?
@@ -285,7 +287,9 @@ final class AudioVisualizerService {
     username: String,
     accentColor: Color,
     duration: TimeInterval,
-    avatarURL: String? = nil
+    avatarURL: String? = nil,
+    showProfileOverlay: Bool = true,
+    foregroundColor: Color = .white
   ) async throws -> URL {
     
     // Safety check: limit duration to prevent excessive processing
@@ -296,8 +300,10 @@ final class AudioVisualizerService {
       logger.debug("Duration clamped from \(duration)s to \(clampedDuration)s for performance")
     }
     
-    // Store avatar URL for profile image loading
-    currentAvatarURL = avatarURL
+    // Store avatar URL and styling options for profile image loading
+    currentAvatarURL = showProfileOverlay ? avatarURL : nil
+    exportShowProfileOverlay = showProfileOverlay
+    exportForegroundColor = foregroundColor
     
     isGenerating = true
     progress = 0.0
@@ -606,15 +612,11 @@ final class AudioVisualizerService {
                     UIGraphicsPushContext(context)
                     #endif
 
-                    self.renderMemoryEfficientFrameContent(
-                      context: context,
-                      currentTime: currentTime,
-                      duration: duration,
-                      waveformPoints: waveformPoints,
-                      username: username,
-                      accentColor: accentColor,
-                      videoSize: videoSize
-                    )
+                    let frameSpec = AudioVisualizerFrameSpec(
+                      currentTime: currentTime, duration: duration, waveformPoints: waveformPoints,
+                      username: username, accentColor: accentColor, videoSize: videoSize,
+                      showProfileOverlay: self.exportShowProfileOverlay, foregroundColor: self.exportForegroundColor)
+                    self.renderStudioFrameContent(context: context, spec: frameSpec)
 
                     #if os(iOS)
                     UIGraphicsPopContext()
@@ -726,31 +728,11 @@ final class AudioVisualizerService {
     accentColor: Color,
     videoSize: CGSize
   ) {
-    // A background in the accent color, which is blue unless the reader chose another palette
-    #if os(iOS)
-      context.setFillColor(UIColor(accentColor).cgColor)
-    #else
-      context.setFillColor(NSColor(accentColor).cgColor)
-    #endif
-    context.fill(CGRect(origin: .zero, size: videoSize))
-    
-    // Enhanced waveform visualization (colorful and prominent)
-    drawSimpleWaveform(
-      context: context,
-      waveformPoints: waveformPoints,
-      currentTime: currentTime,
-      duration: duration,
-      videoSize: videoSize
-    )
-    
-    // Profile picture with cached image or simple placeholder
-    drawProfileImage(context: context, cachedImage: profileImageCache, videoSize: videoSize)
-    
-    // Timer and username with bright text for visibility
-    let timeRemaining = duration - currentTime
-    let timerText = formatTime(timeRemaining)
-    drawSimpleText(context: context, text: timerText, position: .topLeft, size: 32, videoSize: videoSize)
-    drawSimpleText(context: context, text: "@\(username)", position: .topRight, size: 32, videoSize: videoSize)
+    let frameSpec = AudioVisualizerFrameSpec(
+      currentTime: currentTime, duration: duration, waveformPoints: waveformPoints,
+      username: username, accentColor: accentColor, videoSize: videoSize,
+      showProfileOverlay: exportShowProfileOverlay, foregroundColor: exportForegroundColor)
+    renderStudioFrameContent(context: context, spec: frameSpec)
   }
   
   // Synchronous memory-efficient frame rendering for on-demand generation

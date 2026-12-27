@@ -47,7 +47,6 @@
     var appStateObserver: UIKitStateObserver<AppState>?
     var feedPostsObserver: UIKitStateObserver<FeedStateManager>?
     var onboardingObserver: UIKitStateObserver<OnboardingManager>?
-    var outboxObserver: UIKitStateObserver<ComposerOutbox>?
     var reselectionObserver: UIKitStateObserver<AppNavigationManager>?
     var shellEnvObserver: UIKitStateObserver<CatbirdShellEnvironment>?
     var askSettingsObserver: UIKitStateObserver<AskCatbirdSettings>?

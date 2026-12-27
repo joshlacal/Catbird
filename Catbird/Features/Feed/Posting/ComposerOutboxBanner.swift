@@ -82,15 +82,18 @@ struct ComposerOutboxBanner: View {
   private let outbox: ComposerOutbox
   private let onEditedItem: (() -> Void)?
   private let onReviewQueue: (() -> Void)?
+  private let onDismiss: (() -> Void)?
 
   init(
     outbox: ComposerOutbox = .shared,
     onEditedItem: (() -> Void)? = nil,
-    onReviewQueue: (() -> Void)? = nil
+    onReviewQueue: (() -> Void)? = nil,
+    onDismiss: (() -> Void)? = nil
   ) {
     self.outbox = outbox
     self.onEditedItem = onEditedItem
     self.onReviewQueue = onReviewQueue
+    self.onDismiss = onDismiss
   }
 
   private var accountItems: [ComposerOutboxItem] {
@@ -121,6 +124,7 @@ struct ComposerOutboxBanner: View {
               tone: bannerTone(for: accountItems),
               title: Text(bannerTitle(for: primaryItem, items: accountItems)),
               message: Text(bannerMessage(for: primaryItem, totalCount: 1)),
+              onDismiss: onDismiss,
               actionTitle: primaryItem.status == .sending
                 ? nil
                 : Text(
@@ -149,7 +153,8 @@ struct ComposerOutboxBanner: View {
             CatbirdNotice(
               tone: bannerTone(for: accountItems),
               title: Text(bannerTitle(for: primaryItem, items: accountItems)),
-              message: Text(bannerMessage(for: primaryItem, totalCount: accountItems.count))
+              message: Text(bannerMessage(for: primaryItem, totalCount: accountItems.count)),
+              onDismiss: onDismiss
             )
 
             multiItemActions(for: accountItems)

@@ -4,7 +4,7 @@ import os
 import Petrel
 
 /// A queued post or thread stored in `composer_outbox.json` for automatic offline retry.
-struct ComposerOutboxItem: Codable, Identifiable, Equatable {
+struct ComposerOutboxItem: Codable, Identifiable, Equatable, Sendable {
   enum Status: String, Codable, Equatable, Sendable {
     case pending
     case sending
@@ -91,20 +91,202 @@ private struct LossyOutboxItem: Decodable {
   }
 }
 
+/// Background actor responsible for all disk I/O, JSON coding, legacy migration, and file
+/// protection for `composer_outbox.json`.
+actor ComposerOutboxStore {
+  private let logger = Logger(subsystem: "blue.catbird", category: "ComposerOutboxStore")
+  private let configuredQueueURL: URL?
+  private let configuredLegacyQueueURL: URL?
+  private var cachedURLs: (queueURL: URL, legacyQueueURL: URL?)?
+  private var highestPersistedRevision: UInt64 = 0
+
+  init(queueURL: URL? = nil, legacyQueueURL: URL? = nil) {
+    self.configuredQueueURL = queueURL
+    self.configuredLegacyQueueURL = legacyQueueURL
+  }
+
+  /// Loads persisted outbox items from disk, migrating the legacy Documents file when present.
+  func load() -> [ComposerOutboxItem] {
+    let (queueURL, legacyQueueURL) = resolveURLs()
+    let fileManager = FileManager.default
+    let hasPrimary = fileManager.fileExists(atPath: queueURL.path)
+
+    if hasPrimary {
+      let loaded = decodeItems(from: queueURL) ?? []
+      applyQueueFileProtection(at: queueURL)
+      removeLegacyQueueFileIfPresent(queueURL: queueURL, legacyQueueURL: legacyQueueURL)
+      return loaded
+    }
+
+    if let legacyQueueURL,
+      legacyQueueURL.standardizedFileURL != queueURL.standardizedFileURL,
+      fileManager.fileExists(atPath: legacyQueueURL.path)
+    {
+      guard let migrated = decodeItems(from: legacyQueueURL) else {
+        return []
+      }
+      if migrated.isEmpty {
+        removeLegacyQueueFileIfPresent(queueURL: queueURL, legacyQueueURL: legacyQueueURL)
+      } else if writeItems(migrated, to: queueURL) {
+        removeLegacyQueueFileIfPresent(queueURL: queueURL, legacyQueueURL: legacyQueueURL)
+        logger.info("Outbox: migrated \(migrated.count) legacy item(s) to protected storage")
+      }
+      return migrated
+    }
+
+    return []
+  }
+
+  /// Persists `items` atomically if `revision` is at least as new as the latest persisted revision.
+  @discardableResult
+  func save(_ items: [ComposerOutboxItem], revision: UInt64) -> Bool {
+    guard revision >= highestPersistedRevision else {
+      logger.debug(
+        "Outbox: skipped stale persistence revision=\(revision) latest=\(self.highestPersistedRevision)")
+      return true
+    }
+    let (queueURL, _) = resolveURLs()
+    let succeeded = writeItems(items, to: queueURL)
+    if succeeded {
+      highestPersistedRevision = revision
+    }
+    return succeeded
+  }
+
+  private func resolveURLs() -> (queueURL: URL, legacyQueueURL: URL?) {
+    if let cachedURLs {
+      return cachedURLs
+    }
+    let defaultQueueURL = ComposerOutbox.queueFileURL
+    let queueURL = configuredQueueURL ?? defaultQueueURL
+    let legacyURL: URL?
+    if let configuredLegacyQueueURL {
+      legacyURL = configuredLegacyQueueURL
+    } else if queueURL.standardizedFileURL == defaultQueueURL.standardizedFileURL {
+      legacyURL = ComposerOutbox.legacyQueueFileURL
+    } else {
+      legacyURL = nil
+    }
+    let resolved = (queueURL: queueURL, legacyQueueURL: legacyURL)
+    cachedURLs = resolved
+    return resolved
+  }
+
+  private func writeItems(_ items: [ComposerOutboxItem], to queueURL: URL) -> Bool {
+    if items.isEmpty {
+      do {
+        try FileManager.default.removeItem(at: queueURL)
+      } catch let error as CocoaError where error.code == .fileNoSuchFile {
+        return true
+      } catch {
+        logger.error("Outbox: failed to remove empty queue file: \(error.localizedDescription)")
+        return false
+      }
+      return true
+    }
+
+    do {
+      let parentDir = queueURL.deletingLastPathComponent()
+      try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+      let data = try JSONEncoder().encode(items)
+      #if os(iOS)
+        let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+      #else
+        let writeOptions: Data.WritingOptions = [.atomic]
+      #endif
+      try data.write(to: queueURL, options: writeOptions)
+      applyQueueFileProtection(at: queueURL)
+      return true
+    } catch {
+      logger.error("Outbox: persist failed: \(error.localizedDescription)")
+      return false
+    }
+  }
+
+  private func applyQueueFileProtection(at url: URL) {
+    LocalCacheFileProtection.protect(url, logger: logger)
+    do {
+      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    } catch {
+      logger.debug("Outbox: could not set POSIX permissions: \(error.localizedDescription)")
+    }
+  }
+
+  private func decodeItems(from url: URL) -> [ComposerOutboxItem]? {
+    do {
+      let data = try Data(contentsOf: url)
+      let decoded = try JSONDecoder().decode([LossyOutboxItem].self, from: data).compactMap(\.value)
+      return decoded.map { item in
+        var normalized = item
+        if normalized.status == .sending {
+          normalized.status = .pending
+        }
+        return normalized
+      }
+    } catch {
+      logger.error("Outbox: load failed for \(url.lastPathComponent): \(error.localizedDescription)")
+      return nil
+    }
+  }
+
+  private func removeLegacyQueueFileIfPresent(queueURL: URL, legacyQueueURL: URL?) {
+    guard let legacyQueueURL,
+      legacyQueueURL.standardizedFileURL != queueURL.standardizedFileURL,
+      FileManager.default.fileExists(atPath: legacyQueueURL.path)
+    else { return }
+    do {
+      try FileManager.default.removeItem(at: legacyQueueURL)
+    } catch let error as CocoaError where error.code == .fileNoSuchFile {
+      return
+    } catch {
+      logger.error("Outbox: could not remove legacy queue file: \(error.localizedDescription)")
+    }
+  }
+}
+
+/// Main-actor event emitted whenever `ComposerOutbox.processAll` transitions a queued item to `.paused`.
+struct ComposerOutboxPauseEvent: Equatable, Sendable {
+  let eventID: UUID
+  let itemID: UUID
+  let accountDID: String
+  let isThread: Bool
+  let errorMessage: String?
+
+  init(
+    eventID: UUID = UUID(),
+    itemID: UUID,
+    accountDID: String,
+    isThread: Bool,
+    errorMessage: String?
+  ) {
+    self.eventID = eventID
+    self.itemID = itemID
+    self.accountDID = accountDID
+    self.isThread = isThread
+    self.errorMessage = errorMessage
+  }
+}
+
 /// Account-scoped, full-fidelity outbox that persists `PostComposerDraft` snapshots with
 /// pre-assigned TID record keys and drains them automatically on reconnect, foregrounding,
 /// and background refresh.
 @MainActor
 @Observable
 final class ComposerOutbox: DraftMediaReferenceHolder {
+  private struct WeakOutboxBox {
+    weak var outbox: ComposerOutbox?
+  }
+
+  private static var liveInstances: [ObjectIdentifier: WeakOutboxBox] = [:]
+
   static let shared = ComposerOutbox()
   static let maxRetryAttempts = 5
   static let baseBackoffSeconds: TimeInterval = 15
   static let maxBackoffSeconds: TimeInterval = 15 * 60
 
   @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "ComposerOutbox")
-  @ObservationIgnored private let queueURL: URL
-  @ObservationIgnored private let legacyQueueURL: URL?
+  @ObservationIgnored private let store: ComposerOutboxStore
+  @ObservationIgnored private let configuredQueueURL: URL?
   @ObservationIgnored private let now: @MainActor () -> Date
   @ObservationIgnored private let isConnectedProvider: @MainActor () -> Bool
   @ObservationIgnored private let defaultPublishHandler: (@MainActor (ComposerOutboxItem, AppState) async throws -> Void)
@@ -112,6 +294,16 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
 
   private(set) var items: [ComposerOutboxItem] = []
   private(set) var isProcessing = false
+  @ObservationIgnored private var isLoaded = false
+  @ObservationIgnored private var hydrationTask: Task<Void, Never>?
+  @ObservationIgnored private var persistTask: Task<Bool, Never>?
+  @ObservationIgnored private var persistenceRevision: UInt64 = 0
+  @ObservationIgnored private var persistedRevision: UInt64 = 0
+  @ObservationIgnored private var lastPersistSucceeded = true
+  @ObservationIgnored private var needsPersistAfterHydration = false
+  @ObservationIgnored private var preHydrationRemovedIDs: Set<UUID> = []
+  @ObservationIgnored private var preHydrationPurgedAccountDIDs: Set<String> = []
+  private(set) var lastPauseEvent: ComposerOutboxPauseEvent?
   @ObservationIgnored private var pendingDrainPass = false
   @ObservationIgnored private var pendingDrainForceRetry = false
 
@@ -123,6 +315,11 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   /// True when at least one non-paused item is eligible for automatic or background retry.
   var hasRetryableItems: Bool {
     items.contains { $0.status != .paused }
+  }
+
+  /// True when in-memory state has mutations not yet durably written to disk.
+  var hasUnpersistedChanges: Bool {
+    persistedRevision < persistenceRevision
   }
 
   /// Draft photo/video URLs currently held by queued outbox items, protecting them from
@@ -150,7 +347,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   }
 
   init(
-    queueURL: URL = ComposerOutbox.queueFileURL,
+    queueURL: URL? = nil,
     legacyQueueURL: URL? = nil,
     now: @escaping @MainActor () -> Date = { Date() },
     isConnectedProvider: @escaping @MainActor () -> Bool = { NetworkMonitor.shared.isConnected },
@@ -164,20 +361,62 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     },
     feedbackHandler: @escaping @MainActor () -> Void = { CatbirdFeedback.play(.postPublished) }
   ) {
-    self.queueURL = queueURL
-    if let legacyQueueURL {
-      self.legacyQueueURL = legacyQueueURL
-    } else if queueURL.standardizedFileURL == Self.queueFileURL.standardizedFileURL {
-      self.legacyQueueURL = Self.legacyQueueFileURL
-    } else {
-      self.legacyQueueURL = nil
-    }
+    self.configuredQueueURL = queueURL
+    self.store = ComposerOutboxStore(queueURL: queueURL, legacyQueueURL: legacyQueueURL)
     self.now = now
     self.isConnectedProvider = isConnectedProvider
     self.defaultPublishHandler = publishHandler
     self.feedbackHandler = feedbackHandler
-    load()
+    Self.registerLiveInstance(self)
     LiveDraftMediaReferences.register(self)
+    self.hydrationTask = Task { [weak self] in
+      await self?.performInitialLoad()
+    }
+  }
+
+  /// Suspends until initial asynchronous hydration from disk has completed.
+  func ensureLoaded() async {
+    if isLoaded { return }
+    await hydrationTask?.value
+  }
+
+  /// Suspends until initial hydration and all pending background disk writes have completed.
+  /// Retries any unpersisted changes if a previous write failed.
+  /// Returns `true` if all changes are durably persisted on disk.
+  @discardableResult
+  func flushPersistence() async -> Bool {
+    await ensureLoaded()
+    retryPendingPersistIfNeeded()
+    while let task = persistTask {
+      let succeeded = await task.value
+      if !succeeded {
+        return false
+      }
+    }
+    return !hasUnpersistedChanges && lastPersistSucceeded
+  }
+
+  /// Flushes pending persistence on any live `ComposerOutbox` backed by `queueURL` without
+  /// forcing `ComposerOutbox.shared` to initialize if it is not yet active.
+  nonisolated static func flushPersistence(for queueURL: URL) async {
+    let standardizedTarget = queueURL.standardizedFileURL
+    let defaultStandardized = Self.queueFileURL.standardizedFileURL
+    let matchingOutboxes: [ComposerOutbox] = await MainActor.run {
+      liveInstances = liveInstances.filter { $0.value.outbox != nil }
+      return liveInstances.values.compactMap { box in
+        guard let outbox = box.outbox else { return nil }
+        let outboxStandardized = outbox.configuredQueueURL?.standardizedFileURL ?? defaultStandardized
+        return outboxStandardized == standardizedTarget ? outbox : nil
+      }
+    }
+    for outbox in matchingOutboxes {
+      await outbox.flushPersistence()
+    }
+  }
+
+  private static func registerLiveInstance(_ outbox: ComposerOutbox) {
+    liveInstances = liveInstances.filter { $0.value.outbox != nil }
+    liveInstances[ObjectIdentifier(outbox)] = WeakOutboxBox(outbox: outbox)
   }
 
   // MARK: - Account-Scoped Queries
@@ -193,6 +432,26 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
 
   func hasRetryableItems(for accountDID: String) -> Bool {
     items.contains { $0.accountDID == accountDID && $0.status != .paused }
+  }
+
+  /// Number of non-paused items (pending or sending) queued for `accountDID`.
+  func pendingItemCount(for accountDID: String) -> Int {
+    guard !accountDID.isEmpty else { return 0 }
+    return items.reduce(into: 0) { count, item in
+      if item.accountDID == accountDID && item.status != .paused {
+        count += 1
+      }
+    }
+  }
+
+  /// Number of paused items requiring user attention for `accountDID`.
+  func pausedItemCount(for accountDID: String) -> Int {
+    guard !accountDID.isEmpty else { return 0 }
+    return items.reduce(into: 0) { count, item in
+      if item.accountDID == accountDID && item.status == .paused {
+        count += 1
+      }
+    }
   }
 
   // MARK: - Enqueue & Management
@@ -216,16 +475,17 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       resolvedKeys = generated
     }
 
-    return enqueuePrepared(draft: draft, accountDID: accountDID, recordKeys: resolvedKeys)
+    return await enqueuePrepared(draft: draft, accountDID: accountDID, recordKeys: resolvedKeys)
   }
 
-  /// Synchronous so the editor can verify ownership and transfer the original
-  /// submission in one main-actor turn, without a second account-switch window.
+  /// Appends a prepared draft to the outbox and awaits durable disk persistence.
+  /// Rolls back the in-memory item and returns `nil` if the write fails.
+  @discardableResult
   func enqueuePrepared(
     draft: PostComposerDraft,
     accountDID: String,
     recordKeys: [String]
-  ) -> ComposerOutboxItem? {
+  ) async -> ComposerOutboxItem? {
     guard !accountDID.isEmpty, !recordKeys.isEmpty, draft.poll == nil,
       draft.circleDestination == nil
     else { return nil }
@@ -240,11 +500,26 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       status: .pending,
       lastErrorMessage: nil
     )
+    let hadUnpersistedChangesBefore = hasUnpersistedChanges
     items.append(item)
-    guard persist() else {
-      items.removeLast()
+    recordMutationAndSchedulePersist()
+    let enqueuedRevision = persistenceRevision
+
+    let persisted = await flushPersistence()
+    guard persisted else {
+      if let index = items.firstIndex(where: { $0.id == item.id }) {
+        items.remove(at: index)
+        LiveDraftMediaReferences.recordMutation()
+        if !hadUnpersistedChangesBefore && persistenceRevision == enqueuedRevision {
+          persistenceRevision = persistedRevision
+          lastPersistSucceeded = true
+        } else {
+          recordMutationAndSchedulePersist()
+        }
+      }
       return nil
     }
+
     logger.info(
       "Outbox: enqueued \(item.isThread ? "thread" : "post") id=\(item.id.uuidString) rkeys=\(recordKeys.count)")
     return item
@@ -259,9 +534,17 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
 
   /// Removes an item from the outbox and invokes `cleanupMedia` with its referenced file URLs.
   func discard(id: UUID, cleanupMedia: @MainActor (Set<String>) -> Void) {
-    guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+    if !isLoaded {
+      preHydrationRemovedIDs.insert(id)
+    }
+    guard let index = items.firstIndex(where: { $0.id == id }) else {
+      if !isLoaded {
+        needsPersistAfterHydration = true
+      }
+      return
+    }
     let removed = items.remove(at: index)
-    persist()
+    recordMutationAndSchedulePersist()
     logger.info("Outbox: discarded item id=\(removed.id.uuidString)")
     let mediaURLs = removed.referencedFileURLStrings
     if !mediaURLs.isEmpty {
@@ -278,11 +561,15 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     cleanupMedia: (@MainActor (Set<String>) -> Void)? = nil
   ) -> Set<String> {
     guard !accountDID.isEmpty else { return [] }
+    if !isLoaded {
+      preHydrationPurgedAccountDIDs.insert(accountDID)
+      needsPersistAfterHydration = true
+    }
     let removedItems = items.filter { $0.accountDID == accountDID }
     guard !removedItems.isEmpty else { return [] }
 
     items.removeAll { $0.accountDID == accountDID }
-    persist()
+    recordMutationAndSchedulePersist()
 
     let removedMediaURLs = removedItems.reduce(into: Set<String>()) { result, item in
       result.formUnion(item.referencedFileURLStrings)
@@ -299,15 +586,19 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
   /// `LiveDraftMediaReferences` continues protecting the media files.
   @discardableResult
   func takeForEditing(id: UUID) -> ComposerOutboxItem? {
+    if !isLoaded {
+      preHydrationRemovedIDs.insert(id)
+    }
     guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
     let removed = items.remove(at: index)
-    persist()
+    recordMutationAndSchedulePersist()
     logger.info("Outbox: moved item id=\(removed.id.uuidString) back to composer")
     return removed
   }
 
   /// Resets backoff/paused state for a single item and attempts to publish it immediately.
   func retryNow(id: UUID, appState: AppState) async {
+    await ensureLoaded()
     guard let index = items.firstIndex(where: { $0.id == id }),
           items[index].accountDID == appState.userDID else { return }
     if items[index].attemptCount >= Self.maxRetryAttempts {
@@ -316,13 +607,14 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     items[index].status = .pending
     items[index].nextRetryAt = nil
     items[index].lastErrorMessage = nil
-    persist()
+    recordMutationAndSchedulePersist()
     await processAll(appState: appState, targetItemID: id, forceRetry: true)
   }
 
   /// Unpauses and retries all items for the active account immediately.
   func retryAll(for accountDID: String, appState: AppState) async {
-    guard accountDID == appState.userDID else { return }
+    await ensureLoaded()
+    guard accountDID == appState.userDID, !appState.isAccountSwitchSuspended else { return }
     var mutated = false
     for index in items.indices where items[index].accountDID == accountDID {
       if items[index].attemptCount >= Self.maxRetryAttempts {
@@ -337,7 +629,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       }
     }
     if mutated {
-      persist()
+      recordMutationAndSchedulePersist()
     }
     await processAll(appState: appState, forceRetry: true)
   }
@@ -393,6 +685,10 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       pendingDrainForceRetry = false
     }
 
+    // Enqueue can suspend on the disk actor. Never send a draft while its first
+    // durable write can still fail and return ownership to the editor.
+    guard await flushPersistence() else { return }
+
     var effectiveForceRetry = forceRetry
     var effectiveTargetItemID = targetItemID
 
@@ -402,11 +698,10 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
       let eligibleIDs: [UUID] = items.compactMap { item in
         guard item.accountDID == accountDID else { return nil }
         if let effectiveTargetItemID, item.id != effectiveTargetItemID { return nil }
-        if !effectiveForceRetry {
-          guard item.status != .paused else { return nil }
-          if let nextRetryAt = item.nextRetryAt, nextRetryAt > currentTime {
-            return nil
-          }
+        // Reconnecting skips backoff. Only an explicit retry can unpause an item.
+        guard item.status != .paused else { return nil }
+        if !effectiveForceRetry, let nextRetryAt = item.nextRetryAt, nextRetryAt > currentTime {
+          return nil
         }
         return item.id
       }
@@ -439,7 +734,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
 
           if let doneIndex = items.firstIndex(where: { $0.id == itemID }) {
             let publishedItem = items.remove(at: doneIndex)
-            persist()
+            recordMutationAndSchedulePersist()
             logger.info("Outbox: published item id=\(publishedItem.id.uuidString)")
             feedbackHandler()
             let mediaURLs = publishedItem.referencedFileURLStrings
@@ -468,6 +763,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
               localized: "This post couldn’t be sent. Edit it or try again.",
               comment: "Fallback error message when a queued outbox post hits a terminal failure."
             )
+            emitPauseEvent(for: items[failIndex])
             logger.error("Outbox: paused item id=\(itemID.uuidString) after terminal error: \(error.localizedDescription)")
           case .transient:
             let nextAttempt = items[failIndex].attemptCount + 1
@@ -477,6 +773,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
             if nextAttempt >= Self.maxRetryAttempts {
               items[failIndex].status = .paused
               items[failIndex].nextRetryAt = nil
+              emitPauseEvent(for: items[failIndex])
               logger.warning("Outbox: paused item id=\(itemID.uuidString) after \(nextAttempt) transient attempts")
             } else {
               items[failIndex].status = .pending
@@ -485,7 +782,7 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
               logger.info("Outbox: scheduled retry #\(nextAttempt) for item id=\(itemID.uuidString) in \(Int(delay))s")
             }
           }
-          persist()
+          recordMutationAndSchedulePersist()
         }
       }
 
@@ -503,112 +800,92 @@ final class ComposerOutbox: DraftMediaReferenceHolder {
     return min(baseBackoffSeconds * multiplier, maxBackoffSeconds)
   }
 
-  // MARK: - Persistence
+  private func emitPauseEvent(for item: ComposerOutboxItem) {
+    lastPauseEvent = ComposerOutboxPauseEvent(
+      itemID: item.id,
+      accountDID: item.accountDID,
+      isThread: item.isThread,
+      errorMessage: item.lastErrorMessage
+    )
+  }
 
-  @discardableResult
-  private func persist() -> Bool {
-    if items.isEmpty {
-      do {
-        try FileManager.default.removeItem(at: queueURL)
-      } catch let error as CocoaError where error.code == .fileNoSuchFile {
-        LiveDraftMediaReferences.recordMutation()
-        return true
-      } catch {
-        logger.error("Outbox: failed to remove empty queue file: \(error.localizedDescription)")
-        return false
-      }
+  // MARK: - Persistence Coordination
+
+  private func recordMutationAndSchedulePersist() {
+    persistenceRevision &+= 1
+    LiveDraftMediaReferences.recordMutation()
+    schedulePersist()
+  }
+
+  private func performInitialLoad() async {
+    let loadedItems = await store.load()
+    applyHydratedItems(loadedItems)
+  }
+
+  private func applyHydratedItems(_ loadedItems: [ComposerOutboxItem]) {
+    guard !isLoaded else { return }
+    let existingIDs = Set(items.map(\.id))
+    let filteredLoaded = loadedItems.filter { item in
+      !existingIDs.contains(item.id)
+        && !preHydrationRemovedIDs.contains(item.id)
+        && !preHydrationPurgedAccountDIDs.contains(item.accountDID)
+    }
+    let droppedAnyLoadedItem = filteredLoaded.count != loadedItems.count
+    if !filteredLoaded.isEmpty {
+      items = filteredLoaded + items
       LiveDraftMediaReferences.recordMutation()
-      return true
     }
+    isLoaded = true
+    preHydrationRemovedIDs.removeAll()
+    preHydrationPurgedAccountDIDs.removeAll()
 
-    do {
-      let parentDir = queueURL.deletingLastPathComponent()
-      try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
-      let data = try JSONEncoder().encode(items)
-      #if os(iOS)
-        let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-      #else
-        let writeOptions: Data.WritingOptions = [.atomic]
-      #endif
-      try data.write(to: queueURL, options: writeOptions)
-      applyQueueFileProtection(at: queueURL)
-      LiveDraftMediaReferences.recordMutation()
-      return true
-    } catch {
-      logger.error("Outbox: persist failed: \(error.localizedDescription)")
-      return false
+    if needsPersistAfterHydration || droppedAnyLoadedItem {
+      needsPersistAfterHydration = false
+      if persistenceRevision == persistedRevision {
+        persistenceRevision &+= 1
+      }
+      schedulePersist()
     }
   }
 
-  private func applyQueueFileProtection(at url: URL) {
-    LocalCacheFileProtection.protect(url, logger: logger)
-    do {
-      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-    } catch {
-      logger.debug("Outbox: could not set POSIX permissions: \(error.localizedDescription)")
-    }
-  }
-
-  private func load() {
-    let fileManager = FileManager.default
-    let hasPrimary = fileManager.fileExists(atPath: queueURL.path)
-
-    if hasPrimary {
-      items = decodeItems(from: queueURL) ?? []
-      applyQueueFileProtection(at: queueURL)
-      removeLegacyQueueFileIfPresent()
+  private func schedulePersist() {
+    guard isLoaded else {
+      needsPersistAfterHydration = true
       return
     }
-
-    if let legacyQueueURL,
-      legacyQueueURL.standardizedFileURL != queueURL.standardizedFileURL,
-      fileManager.fileExists(atPath: legacyQueueURL.path)
-    {
-      guard let migrated = decodeItems(from: legacyQueueURL) else {
-        items = []
-        return
-      }
-      items = migrated
-      if items.isEmpty {
-        removeLegacyQueueFileIfPresent()
-      } else if persist() {
-        removeLegacyQueueFileIfPresent()
-        logger.info("Outbox: migrated \(self.items.count) legacy item(s) to protected storage")
-      }
+    if persistTask != nil {
       return
     }
-
-    items = []
-  }
-
-  private func decodeItems(from url: URL) -> [ComposerOutboxItem]? {
-    do {
-      let data = try Data(contentsOf: url)
-      let decoded = try JSONDecoder().decode([LossyOutboxItem].self, from: data).compactMap(\.value)
-      return decoded.map { item in
-        var normalized = item
-        if normalized.status == .sending {
-          normalized.status = .pending
-        }
-        return normalized
-      }
-    } catch {
-      logger.error("Outbox: load failed for \(url.lastPathComponent): \(error.localizedDescription)")
-      return nil
+    persistTask = Task { [weak self] in
+      guard let self else { return true }
+      return await self.runPersistLoop()
     }
   }
 
-  private func removeLegacyQueueFileIfPresent() {
-    guard let legacyQueueURL,
-      legacyQueueURL.standardizedFileURL != queueURL.standardizedFileURL,
-      FileManager.default.fileExists(atPath: legacyQueueURL.path)
-    else { return }
-    do {
-      try FileManager.default.removeItem(at: legacyQueueURL)
-    } catch let error as CocoaError where error.code == .fileNoSuchFile {
-      return
-    } catch {
-      logger.error("Outbox: could not remove legacy queue file: \(error.localizedDescription)")
+  private func retryPendingPersistIfNeeded() {
+    if persistTask == nil && hasUnpersistedChanges {
+      schedulePersist()
     }
+  }
+
+  private func runPersistLoop() async -> Bool {
+    var overallResult = true
+    while persistedRevision < persistenceRevision {
+      let targetRevision = persistenceRevision
+      let snapshot = items
+      let succeeded = await store.save(snapshot, revision: targetRevision)
+      overallResult = succeeded
+      if succeeded {
+        persistedRevision = max(persistedRevision, targetRevision)
+      } else {
+        break
+      }
+    }
+    lastPersistSucceeded = overallResult
+    persistTask = nil
+    if overallResult && persistedRevision < persistenceRevision {
+      schedulePersist()
+    }
+    return overallResult
   }
 }

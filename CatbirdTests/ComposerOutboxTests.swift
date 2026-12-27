@@ -132,7 +132,7 @@ struct ComposerOutboxTests {
     }
 
     @Test("The public outbox refuses local polls and Circle drafts")
-    func localAndPrivateDraftsCannotBeQueued() throws {
+    func localAndPrivateDraftsCannotBeQueued() async throws {
       let (dir, queueURL) = try makeTempQueueURL()
       defer { try? FileManager.default.removeItem(at: dir) }
       let outbox = ComposerOutbox(queueURL: queueURL)
@@ -145,8 +145,8 @@ struct ComposerOutboxTests {
          "circleID":"example","name":"Friends","ownerDID":"did:plc:alice"}
         """
       circle.circleDestination = try JSONDecoder().decode(CircleDraftDestination.self, from: Data(destination.utf8))
-      let localItem = outbox.enqueuePrepared(draft: poll, accountDID: account, recordKeys: ["one"])
-      let privateItem = outbox.enqueuePrepared(draft: circle, accountDID: account, recordKeys: ["two"])
+      let localItem = await outbox.enqueuePrepared(draft: poll, accountDID: account, recordKeys: ["one"])
+      let privateItem = await outbox.enqueuePrepared(draft: circle, accountDID: account, recordKeys: ["two"])
       #expect(localItem == nil)
       #expect(privateItem == nil)
       #expect(!outbox.hasPendingItems)
@@ -170,6 +170,7 @@ struct ComposerOutboxTests {
       let enqueued = try #require(enqueuedResult)
 
     let reloaded = ComposerOutbox(queueURL: queueURL)
+      await reloaded.ensureLoaded()
     let aliceItems = reloaded.items(for: "did:plc:alice")
     #expect(aliceItems.count == 1)
     let restored = try #require(aliceItems.first)
@@ -648,6 +649,7 @@ struct ComposerOutboxTests {
     try encoded.write(to: legacyURL, options: .atomic)
 
     let migrated = ComposerOutbox(queueURL: queueURL, legacyQueueURL: legacyURL)
+      await migrated.ensureLoaded()
 
     #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
     #expect(FileManager.default.fileExists(atPath: queueURL.path))
@@ -685,6 +687,7 @@ struct ComposerOutboxTests {
       cleanedForAlice = urls
       #expect(!outbox.hasPendingItems(for: "did:plc:alice"))
     }
+      await outbox.flushPersistence()
     _ = await sandbox.janitor().removeUnreferenced(cleanedForAlice)
 
     #expect(removedAliceMedia == [alicePhoto.absoluteString])
@@ -699,6 +702,7 @@ struct ComposerOutboxTests {
     outbox.removeAll(accountDID: "did:plc:bob") { urls in
       cleanedForBob = urls
     }
+      await outbox.flushPersistence()
     _ = await sandbox.janitor().removeUnreferenced(cleanedForBob)
     #expect(outbox.items.isEmpty)
     #expect(!FileManager.default.fileExists(atPath: sandbox.outboxQueue.path))
@@ -764,6 +768,427 @@ struct ComposerOutboxTests {
     #expect(submitCount == 1)
     #expect(cancelCount == 3)
   }
+
+    @Test("init() does not block @MainActor with synchronous disk reads and hydrates via ensureLoaded()")
+    func initDoesNotLoadSynchronouslyAndHydratesAsynchronously() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+
+      let diskItem = ComposerOutboxItem(
+        accountDID: "did:plc:alice",
+        draft: sampleDraft(text: "Persisted before launch"),
+        recordKeys: ["3lprelaunch001"]
+      )
+      try JSONEncoder().encode([diskItem]).write(to: queueURL, options: .atomic)
+
+      let outbox = ComposerOutbox(queueURL: queueURL)
+      #expect(outbox.items.isEmpty)
+
+      await outbox.ensureLoaded()
+      #expect(outbox.items.map(\.id) == [diskItem.id])
+    }
+
+    @Test("Pre-hydration enqueuePrepared merges cleanly with loaded disk items and persists both")
+    func preHydrationEnqueueMergesWithDiskItems() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+
+      let diskItem = ComposerOutboxItem(
+        accountDID: "did:plc:alice",
+        draft: sampleDraft(text: "Existing disk post"),
+        recordKeys: ["3ldisk00000001"]
+      )
+      try JSONEncoder().encode([diskItem]).write(to: queueURL, options: .atomic)
+
+      let outbox = ComposerOutbox(queueURL: queueURL)
+      let newItem = try #require(
+        await outbox.enqueuePrepared(
+          draft: sampleDraft(text: "Enqueued before hydration"),
+          accountDID: "did:plc:alice",
+          recordKeys: ["3lnew000000001"]
+        )
+      )
+      #expect(outbox.items.map(\.id) == [diskItem.id, newItem.id])
+
+      let reloaded = ComposerOutbox(queueURL: queueURL)
+      await reloaded.ensureLoaded()
+      #expect(reloaded.items.map(\.id) == [diskItem.id, newItem.id])
+    }
+
+    @Test("Pre-hydration removeAll purges departing account items from disk without dropping other accounts")
+    func preHydrationRemoveAllPurgesOnlyTargetAccount() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+
+      let aliceItem = ComposerOutboxItem(
+        accountDID: "did:plc:alice",
+        draft: sampleDraft(text: "Alice disk post"),
+        recordKeys: ["3lalicedisk001"]
+      )
+      let bobItem = ComposerOutboxItem(
+        accountDID: "did:plc:bob",
+        draft: sampleDraft(text: "Bob disk post"),
+        recordKeys: ["3lbobdisk00001"]
+      )
+      try JSONEncoder().encode([aliceItem, bobItem]).write(to: queueURL, options: .atomic)
+
+      let outbox = ComposerOutbox(queueURL: queueURL)
+      _ = outbox.removeAll(accountDID: "did:plc:alice")
+
+      let flushed = await outbox.flushPersistence()
+      #expect(flushed)
+      #expect(outbox.items.map(\.id) == [bobItem.id])
+
+      let reloaded = ComposerOutbox(queueURL: queueURL)
+      await reloaded.ensureLoaded()
+      #expect(reloaded.items.map(\.id) == [bobItem.id])
+    }
+
+    @Test("ComposerOutboxStore ignores stale revisions so older snapshots never overwrite newer writes")
+    func storeRejectsStaleRevisions() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+
+      let store = ComposerOutboxStore(queueURL: queueURL)
+      let olderItem = ComposerOutboxItem(
+        accountDID: "did:plc:alice",
+        draft: sampleDraft(text: "Older snapshot"),
+        recordKeys: ["3lolder0000001"]
+      )
+      let newerItem = ComposerOutboxItem(
+        accountDID: "did:plc:alice",
+        draft: sampleDraft(text: "Newer snapshot"),
+        recordKeys: ["3lnewer0000001"]
+      )
+
+      let savedNewer = await store.save([newerItem], revision: 2)
+      #expect(savedNewer)
+
+      let skippedOlder = await store.save([olderItem], revision: 1)
+      #expect(skippedOlder)
+
+      let loaded = await store.load()
+      #expect(loaded.map(\.id) == [newerItem.id])
+    }
+
+    @Test("enqueuePrepared rolls back and returns nil when store persistence fails")
+    func failedEnqueuePreparedRollsBack() async throws {
+      let (dir, blockerFile) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+      try Data().write(to: blockerFile)
+
+      let outbox = ComposerOutbox(queueURL: blockerFile.appendingPathComponent("queue.json"))
+      let account = "did:plc:alice"
+      let item = await outbox.enqueuePrepared(
+        draft: sampleDraft(text: "Should roll back on write failure"),
+        accountDID: account,
+        recordKeys: ["3lfailprepared1"]
+      )
+      #expect(item == nil)
+      #expect(!outbox.hasPendingItems)
+      #expect(!outbox.hasRetryableItems(for: account))
+      #expect(!outbox.hasUnpersistedChanges)
+    }
+
+    @Test("Failed persistence does not advance persistedRevision and retries on subsequent flush")
+    func failedPersistenceRetriesOnSubsequentFlush() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+
+      let firstItem = ComposerOutboxItem(
+        accountDID: "did:plc:alice",
+        draft: sampleDraft(text: "First post"),
+        recordKeys: ["3lretryfirst001"]
+      )
+      let secondItem = ComposerOutboxItem(
+        accountDID: "did:plc:alice",
+        draft: sampleDraft(text: "Second post"),
+        recordKeys: ["3lretrysecond01"]
+      )
+      try JSONEncoder().encode([firstItem, secondItem]).write(to: queueURL, options: .atomic)
+
+      let outbox = ComposerOutbox(queueURL: queueURL)
+      await outbox.ensureLoaded()
+      #expect(outbox.items.map(\.id) == [firstItem.id, secondItem.id])
+
+      // Replace queue file with a directory so atomic writes fail deterministically.
+      try FileManager.default.removeItem(at: queueURL)
+      try FileManager.default.createDirectory(at: queueURL, withIntermediateDirectories: true)
+
+      outbox.discard(id: firstItem.id, cleanupMedia: { _ in })
+      let firstFlush = await outbox.flushPersistence()
+      #expect(!firstFlush)
+      #expect(outbox.hasUnpersistedChanges)
+
+      var sentDuringFailure = false
+      await outbox.processAll(
+        accountDID: secondItem.accountDID,
+        publish: { _ in sentDuringFailure = true },
+        cleanupMedia: { _ in }
+      )
+      #expect(!sentDuringFailure)
+      #expect(outbox.items.map(\.id) == [secondItem.id])
+
+      // Remove the blocking directory and verify a subsequent flush retries and persists.
+      try FileManager.default.removeItem(at: queueURL)
+      let retryFlush = await outbox.flushPersistence()
+      #expect(retryFlush)
+      #expect(!outbox.hasUnpersistedChanges)
+
+      let reloaded = ComposerOutbox(queueURL: queueURL)
+      await reloaded.ensureLoaded()
+      #expect(reloaded.items.map(\.id) == [secondItem.id])
+    }
+
+    @Test("processAll ignores cancellation and emits lastPauseEvent on terminal failure without AppState")
+    func processAllEmitsPauseEventOnTerminalFailure() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+
+      let outbox = ComposerOutbox(
+        queueURL: queueURL,
+        isConnectedProvider: { true },
+        feedbackHandler: {}
+      )
+
+      let terminalItem = try #require(
+        await outbox.enqueue(
+          draft: sampleDraft(text: "Terminal failure post"),
+          accountDID: "did:plc:alice",
+          recordKeys: ["3lterm0000001"]
+        )
+      )
+
+      #expect(outbox.lastPauseEvent == nil)
+
+      // Cancellation must NOT emit a pause event.
+      await outbox.processAll(
+        accountDID: "did:plc:alice",
+        targetItemID: terminalItem.id,
+        publish: { _ in throw CancellationError() },
+        cleanupMedia: { _ in }
+      )
+      #expect(outbox.lastPauseEvent == nil)
+
+      // Terminal error immediately pauses and emits a pause event.
+      await outbox.processAll(
+        accountDID: "did:plc:alice",
+        targetItemID: terminalItem.id,
+        publish: { _ in throw Catbird.AuthError.badResponse(400) },
+        cleanupMedia: { _ in }
+      )
+      let firstEvent = try #require(outbox.lastPauseEvent)
+      #expect(firstEvent.itemID == terminalItem.id)
+      #expect(firstEvent.accountDID == "did:plc:alice")
+      #expect(!firstEvent.isThread)
+      #expect(firstEvent.errorMessage != nil)
+
+      // Network restoration retries pending sends immediately, but a paused post
+      // must remain under the user's control even when another item is eligible.
+      let pending = await outbox.enqueue(
+        draft: sampleDraft(text: "Ready after reconnect"),
+        accountDID: terminalItem.accountDID,
+        recordKeys: ["3lready000001"]
+      )
+      let pendingItem = try #require(pending)
+      var sent: [UUID] = []
+      await outbox.processAll(
+        accountDID: terminalItem.accountDID, forceRetry: true,
+        publish: { sent.append($0.id) }, cleanupMedia: { _ in }
+      )
+      #expect(sent == [pendingItem.id])
+      #expect(outbox.items.map(\.id) == [terminalItem.id])
+      #expect(outbox.items.first?.status == .paused)
+      await outbox.flushPersistence()
+    }
+
+    @Test("processAll emits lastPauseEvent only after transient retry exhaustion without AppState")
+    func processAllEmitsPauseEventOnTransientRetryExhaustion() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+
+      var fakeNow = Date(timeIntervalSince1970: 1_750_000_000)
+      let outbox = ComposerOutbox(
+        queueURL: queueURL,
+        now: { fakeNow },
+        isConnectedProvider: { true },
+        feedbackHandler: {}
+      )
+
+      let transientItem = try #require(
+        await outbox.enqueue(
+          draft: sampleDraft(text: "Transient failure thread", isThread: true),
+          accountDID: "did:plc:alice",
+          recordKeys: ["3ltran0000001", "3ltran0000002"]
+        )
+      )
+
+      // Transient failures below maxRetryAttempts must NOT emit a pause event.
+      for attempt in 1..<ComposerOutbox.maxRetryAttempts {
+        await outbox.processAll(
+          accountDID: "did:plc:alice",
+          targetItemID: transientItem.id,
+          forceRetry: true,
+          publish: { _ in throw URLError(.timedOut) },
+          cleanupMedia: { _ in }
+        )
+        #expect(outbox.lastPauseEvent == nil, "Attempt \(attempt) should not emit a pause event")
+        fakeNow = fakeNow.addingTimeInterval(ComposerOutbox.maxBackoffSeconds + 1)
+      }
+
+      // Final transient attempt pauses the thread and emits a pause event.
+      await outbox.processAll(
+        accountDID: "did:plc:alice",
+        targetItemID: transientItem.id,
+        forceRetry: true,
+        publish: { _ in throw URLError(.timedOut) },
+        cleanupMedia: { _ in }
+      )
+      let secondEvent = try #require(outbox.lastPauseEvent)
+      #expect(secondEvent.itemID == transientItem.id)
+      #expect(secondEvent.accountDID == "did:plc:alice")
+      #expect(secondEvent.isThread)
+    }
+
+    @Test("Account-scoped pendingItemCount and pausedItemCount isolate accounts strictly")
+    func accountScopedPendingAndPausedCounts() async throws {
+      let (dir, queueURL) = try makeTempQueueURL()
+      defer { try? FileManager.default.removeItem(at: dir) }
+
+      let outbox = ComposerOutbox(
+        queueURL: queueURL,
+        isConnectedProvider: { true },
+        feedbackHandler: {}
+      )
+
+      let alicePaused = try #require(
+        await outbox.enqueue(
+          draft: sampleDraft(text: "Alice paused"),
+          accountDID: "did:plc:alice",
+          recordKeys: ["3lalice0000001"]
+        )
+      )
+      _ = await outbox.enqueue(
+        draft: sampleDraft(text: "Alice pending"),
+        accountDID: "did:plc:alice",
+        recordKeys: ["3lalice0000002"]
+      )
+      _ = await outbox.enqueue(
+        draft: sampleDraft(text: "Bob pending"),
+        accountDID: "did:plc:bob",
+        recordKeys: ["3lbob00000001"]
+      )
+
+      await outbox.processAll(
+        accountDID: "did:plc:alice",
+        targetItemID: alicePaused.id,
+        publish: { _ in throw Catbird.AuthError.badResponse(400) },
+        cleanupMedia: { _ in }
+      )
+
+      #expect(outbox.pausedItemCount(for: "did:plc:alice") == 1)
+      #expect(outbox.pendingItemCount(for: "did:plc:alice") == 1)
+      #expect(outbox.pausedItemCount(for: "did:plc:bob") == 0)
+      #expect(outbox.pendingItemCount(for: "did:plc:bob") == 1)
+      #expect(outbox.pausedItemCount(for: "") == 0)
+      #expect(outbox.pendingItemCount(for: "") == 0)
+    }
+
+    @Test("ComposerOutboxBannerDismissalState dismisses per account and re-shows on new pause or queue empty")
+    func bannerDismissalStateLifecycle() {
+      var state = ComposerOutboxBannerDismissalState()
+      #expect(!state.isDismissed(for: "did:plc:alice"))
+      #expect(!state.isDismissed(for: "did:plc:bob"))
+
+      state.dismiss(for: "did:plc:alice")
+      #expect(state.isDismissed(for: "did:plc:alice"))
+      #expect(!state.isDismissed(for: "did:plc:bob"))
+
+      // Pause event for another account does not un-dismiss Alice.
+      state.handlePauseEvent(
+        ComposerOutboxPauseEvent(
+          itemID: UUID(),
+          accountDID: "did:plc:bob",
+          isThread: false,
+          errorMessage: nil
+        )
+      )
+      #expect(state.isDismissed(for: "did:plc:alice"))
+
+      // Pause event for Alice re-shows Alice's banner.
+      state.handlePauseEvent(
+        ComposerOutboxPauseEvent(
+          itemID: UUID(),
+          accountDID: "did:plc:alice",
+          isThread: false,
+          errorMessage: nil
+        )
+      )
+      #expect(!state.isDismissed(for: "did:plc:alice"))
+
+      // Dismissing again and then emptying the queue resets dismissal for future items.
+      state.dismiss(for: "did:plc:alice")
+      state.reconcile(accountDID: "did:plc:alice", hasItems: true)
+      #expect(state.isDismissed(for: "did:plc:alice"))
+      state.reconcile(accountDID: "did:plc:alice", hasItems: false)
+      #expect(!state.isDismissed(for: "did:plc:alice"))
+    }
+
+    @Test("ComposerOutboxPauseToast scopes strictly to active account and wires Review action")
+    func pauseToastScopingAndAction() {
+      let event = ComposerOutboxPauseEvent(
+        itemID: UUID(),
+        accountDID: "did:plc:alice",
+        isThread: false,
+        errorMessage: "Rejected"
+      )
+      var reviewTapped = false
+
+      // Non-active account receives no toast.
+      let wrongAccountToast = ComposerOutboxPauseToast.makeToast(
+        for: event,
+        activeAccountDID: "did:plc:bob",
+        onReview: { reviewTapped = true }
+      )
+      #expect(wrongAccountToast == nil)
+
+      // Active account receives actionable warning toast.
+      let toast = ComposerOutboxPauseToast.makeToast(
+        for: event,
+        activeAccountDID: "did:plc:alice",
+        onReview: { reviewTapped = true }
+      )
+      #expect(toast != nil)
+      #expect(toast?.icon == "exclamationmark.triangle.fill")
+      #expect(toast?.actionTitle == "Review")
+      toast?.action?()
+      #expect(reviewTapped)
+    }
+
+    @Test("ComposeButtonOutboxBadge prioritizes paused over pending and FAB announces outbox counts")
+    func composeBadgeResolutionAndAccessibility() {
+      #expect(ComposeButtonOutboxBadge.resolve(pendingCount: 0, pausedCount: 0) == .none)
+      #expect(ComposeButtonOutboxBadge.resolve(pendingCount: 2, pausedCount: 0) == .pending(2))
+      #expect(ComposeButtonOutboxBadge.resolve(pendingCount: 2, pausedCount: 1) == .paused(1))
+      #expect(ComposeButtonOutboxBadge.resolve(pendingCount: 0, pausedCount: 3) == .paused(3))
+
+      #expect(FAB.composeAccessibilityLabel(hasMinimizedComposer: false) == "Compose post")
+      #expect(FAB.composeAccessibilityLabel(hasMinimizedComposer: true) == "Resume draft")
+      #expect(
+        FAB.composeAccessibilityLabel(
+          hasMinimizedComposer: false,
+          outboxPendingCount: 1,
+          outboxPausedCount: 0
+        ).contains("waiting to send")
+      )
+      #expect(
+        FAB.composeAccessibilityLabel(
+          hasMinimizedComposer: false,
+          outboxPendingCount: 1,
+          outboxPausedCount: 2
+        ).contains("2 queued posts paused")
+      )
+    }
 }
 
 @Suite("Post composer drafts button visibility")

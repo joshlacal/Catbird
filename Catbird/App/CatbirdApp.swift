@@ -745,6 +745,7 @@ struct CatbirdApp: App {
       // (BGTask handlers were already registered synchronously above before launch completes).
       Task { @MainActor in
         try? await Task.sleep(for: .seconds(1))
+          await ComposerOutbox.shared.ensureLoaded()
         BGTaskSchedulerManager.schedule()
         ChatBackgroundRefreshManager.schedule()
         BackgroundCacheRefreshManager.schedule()
@@ -1748,9 +1749,9 @@ private extension CatbirdApp {
       }
     }
 
-    Task(priority: .background) {
-      IncomingSharedDraftHandler.importIfAvailable()
-    }
+    // Materialization and incoming media cleanup run off MainActor inside
+    // IncomingSharedDraftHandler; avoid hopping through a background Task first.
+    IncomingSharedDraftHandler.importIfAvailable()
   }
 
 #if os(iOS)
@@ -1846,8 +1847,8 @@ private extension CatbirdApp {
       } else if newPhase == .active && oldPhase != .active {
         await resumeMLSAfterReturningToForeground(transitionToken: sceneTransitionToken)
         if let activeAppState = appStateManager.lifecycle.appState,
-           activeAppState.networkMonitor.isConnected,
-           ComposerOutbox.shared.hasRetryableItems(for: activeAppState.userDID) {
+          activeAppState.networkMonitor.isConnected
+        {
           Task { @MainActor in
             await ComposerOutbox.shared.processAll(appState: activeAppState)
           }
@@ -1866,6 +1867,7 @@ private extension CatbirdApp {
         if !otherScenesActive {
           ChatBackgroundRefreshManager.schedule()
           BackgroundCacheRefreshManager.schedule()
+            await ComposerOutbox.shared.flushPersistence()
           BGTaskSchedulerManager.schedule()
           logger.info("Background work scheduled after MLS SQLite checkpoint and close")
         }

@@ -70,24 +70,21 @@
       alert.addAction(
         UIAlertAction(title: String(localized: "Keep Current"), style: .cancel) { [weak self] _ in
           guard let self else { return }
-          if self.isCurrentScene, let pending = self.shareAwaitingReplacement {
-            PendingChatShareStore.shared.consume(
-              sceneID: self.sceneContext.sceneID,
-              accountDID: self.sceneContext.accountDID,
-              convoId: self.conversationId,
-              expectedID: pending.id
-            )
-          }
-          self.shareAwaitingReplacement = nil
+          self.controller.keepCurrentSharedPost(
+            sceneContext: self.sceneContext,
+            currentUserDID: self.appState.userDID
+          )
         }
       )
       alert.addAction(
         UIAlertAction(title: String(localized: "Replace Post"), style: .default) { [weak self] _ in
           guard let self else { return }
-          if let pending = self.shareAwaitingReplacement {
-            self.applyPendingShare(pending)
+          self.controller.confirmReplaceSharedPost(
+            sceneContext: self.sceneContext,
+            currentUserDID: self.appState.userDID
+          ) { [weak self] in
+            self?.embedPreviewUIImage = nil
           }
-          self.shareAwaitingReplacement = nil
         }
       )
       self.present(alert, animated: !CatbirdUIMotion.isReduceMotionEnabled)
@@ -102,34 +99,16 @@
     // MARK: - Pending Share, Draft & Leave Helpers
 
     func consumePendingShareIfNeeded() {
-      guard self.isCurrentScene,
-        let dataSource = self.controller.dataSource,
-        let pending = PendingChatShareStore.shared.peek(
-          sceneID: self.sceneContext.sceneID,
-          accountDID: self.sceneContext.accountDID,
-          convoId: self.conversationId
-        )
-      else { return }
-      if dataSource.attachedEmbed != nil {
-        self.shareAwaitingReplacement = pending
+      let needsReplacementAlert = self.controller.consumePendingShareIfNeeded(
+        sceneContext: self.sceneContext,
+        currentUserDID: self.appState.userDID,
+        onApplied: { [weak self] in
+          self?.embedPreviewUIImage = nil
+        }
+      )
+      if needsReplacementAlert {
         self.presentReplaceShareAlert()
-        return
       }
-      self.applyPendingShare(pending)
-    }
-
-    func applyPendingShare(_ pending: PendingChatShare) {
-      guard self.isCurrentScene,
-        let dataSource = self.controller.dataSource,
-        let owned = PendingChatShareStore.shared.consume(
-          sceneID: self.sceneContext.sceneID,
-          accountDID: self.sceneContext.accountDID,
-          convoId: self.conversationId,
-          expectedID: pending.id
-        )
-      else { return }
-      dataSource.attachedEmbed = .post(owned.resolvedMLSPostEmbed())
-      self.embedPreviewUIImage = nil
     }
 
     func consumePendingChatDraft() {

@@ -31,7 +31,6 @@
     let overlayState = BlueskyOverlayUIState()
     var draftAccountDID: String?
     var draftSceneID: UUID?
-    var shareAwaitingReplacement: PendingChatShare?
     private var loadTask: Task<Void, Never>?
     private var lastLoadedAccountDID: String?
 

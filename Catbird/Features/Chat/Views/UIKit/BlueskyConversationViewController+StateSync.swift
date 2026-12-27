@@ -52,7 +52,7 @@
         },
         onChange: { [weak self] context in
           if context.isInvalidated {
-            self?.shareAwaitingReplacement = nil
+            self?.controller.clearShareReplacementPrompt()
           }
         }
       )
@@ -316,35 +316,14 @@
     func consumePendingShareIfNeeded() {
       guard self.isCurrentScene,
         self.draftAccountDID == self.sceneContext.accountDID,
-        self.draftSceneID == self.sceneContext.sceneID,
-        let pending = PendingChatShareStore.shared.peek(
-          sceneID: self.sceneContext.sceneID,
-          accountDID: self.sceneContext.accountDID,
-          convoId: self.convoId
-        ),
-        let draft = self.controller.dataSource?.draft
+        self.draftSceneID == self.sceneContext.sceneID
       else { return }
-      if let existing = draft.value.postRef, existing != pending.postRef {
-        self.shareAwaitingReplacement = pending
+      if self.controller.consumePendingShareIfNeeded(
+        sceneContext: self.sceneContext,
+        currentUserDID: self.appState.userDID
+      ) {
         self.presentReplaceShareAlert()
-        return
       }
-      self.applyPendingShare(pending)
-    }
-
-    func applyPendingShare(_ pending: PendingChatShare) {
-      guard self.isCurrentScene,
-        self.draftAccountDID == self.sceneContext.accountDID,
-        self.draftSceneID == self.sceneContext.sceneID,
-        let draft = self.controller.dataSource?.draft,
-        let owned = PendingChatShareStore.shared.consume(
-          sceneID: self.sceneContext.sceneID,
-          accountDID: self.sceneContext.accountDID,
-          convoId: self.convoId,
-          expectedID: pending.id
-        )
-      else { return }
-      owned.apply(to: &draft.value)
     }
 
     func attachPickedPost(_ post: AppBskyFeedDefs.PostView) {

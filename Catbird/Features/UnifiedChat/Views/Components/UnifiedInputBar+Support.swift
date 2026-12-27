@@ -1,8 +1,40 @@
 import SwiftUI
 
-// MARK: - Embed Copy Helpers
+// MARK: - Attached Embed Preview & Copy Helpers
 
 extension UnifiedInputBar {
+  @ViewBuilder
+  func attachedEmbedPreview(_ embed: UnifiedEmbed) -> some View {
+    HStack(spacing: Space.sm) {
+      VStack(alignment: .leading, spacing: Space.xs) {
+        Text(embedTitle(for: embed))
+          .appFont(AppTextRole.caption)
+          .fontWeight(.medium)
+          .lineLimit(1)
+
+        Text(embedSubtitle(for: embed))
+          .appFont(AppTextRole.caption2)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
+
+      Spacer()
+
+      CatbirdIconButton(
+        systemImage: "xmark.circle.fill",
+        label: "Remove attached item",
+        size: .sm,
+        style: .quiet
+      ) {
+        self.onRemoveEmbed?()
+      }
+      .accessibilityHint("Removes the current attachment")
+    }
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.sm)
+    .catbirdCard(.embed)
+  }
+
   func embedTitle(for embed: UnifiedEmbed) -> String {
     switch embed {
     case .blueskyRecord:

@@ -251,13 +251,14 @@ struct PostComposerAudioRecordingView: View {
       return (min(audioRecorder.recordingDuration, audioRecorder.maxDuration), audioRecorder.maxDuration)
     case .finished:
       let length = audioRecorder.recordingDuration
-      return (isReviewing ? length : min(audioPlaybackService.progress, length), length)
+      let hasActivePosition = audioPlaybackService.isPlaying || audioPlaybackService.progress > 0
+      return (hasActivePosition ? min(audioPlaybackService.progress, length) : length, length)
     }
   }
 
-  /// The recording is finished and not playing.
+  /// The recording is finished and not playing or paused mid-preview.
   private var isReviewing: Bool {
-    recordingPhase == .finished && !audioPlaybackService.isPlaying
+    recordingPhase == .finished && !audioPlaybackService.isPlaying && audioPlaybackService.progress == 0
   }
 
   private var recordingStatusText: LocalizedStringResource {
@@ -288,9 +289,11 @@ struct PostComposerAudioRecordingView: View {
       return audioPlaybackService.isPlaying ? "Pause" : "Preview"
     }
   }
+}
 
-  // MARK: - Actions
-  
+// MARK: - Actions
+
+extension PostComposerAudioRecordingView {
   private func handleMainButtonTap() {
     switch recordingPhase {
     case .ready:
@@ -326,9 +329,11 @@ struct PostComposerAudioRecordingView: View {
   
   private func togglePlayback() {
     guard let url = audioRecorder.currentRecordingURL else { return }
-    
+
     if audioPlaybackService.isPlaying {
-      audioPlaybackService.stop()
+      audioPlaybackService.pause()
+    } else if audioPlaybackService.hasLoadedAudio {
+      try? audioPlaybackService.resume()
     } else {
       try? audioPlaybackService.play(url: url)
     }
@@ -370,184 +375,10 @@ struct PostComposerAudioRecordingView: View {
 
 // MARK: - Supporting Types
 
-/// Owns one activation attempt for this recording sheet, including its teardown.
-@MainActor
-@Observable
-final class ComposerRecordingStart {
-  private(set) var isPending = false
-  private(set) var isPresented = false
-  @ObservationIgnored private var task: Task<Void, Never>?
-  @ObservationIgnored private var cancelOperation: (@MainActor () -> Void)?
-  @ObservationIgnored private var requestID: UUID?
-
-  func activate() { isPresented = true }
-
-  @discardableResult
-  func start(operation: @escaping @MainActor () async throws -> Bool,
-             cancel: @escaping @MainActor () -> Void,
-             onStarted: @escaping @MainActor () -> Void,
-             onFailure: @escaping @MainActor () -> Void) -> Bool {
-    guard isPresented, task == nil else { return false }
-    let request = UUID()
-    requestID = request
-    isPending = true
-    cancelOperation = cancel
-    task = Task { @MainActor in
-      defer {
-        isPending = false
-        cancelOperation = nil
-        requestID = nil
-        task = nil
-      }
-      guard requestID == request, isPresented, !Task.isCancelled else { return }
-      do {
-        let started = try await operation()
-        guard requestID == request, !Task.isCancelled, isPresented else {
-          cancel()
-          return
-        }
-        if started { onStarted() } else { onFailure() }
-      } catch {
-        cancel()
-        guard requestID == request, !Task.isCancelled, isPresented else { return }
-        onFailure()
-      }
-    }
-    return true
-  }
-
-  func cancelPendingStart() {
-    requestID = nil
-    task?.cancel()
-    cancelOperation?()
-    // Keep the attempt occupied until its suspension returns and cleanup ends.
-  }
-
-  func invalidate() {
-    isPresented = false
-    cancelPendingStart()
-  }
-}
-
 enum RecordingPhase {
   case ready
   case recording
   case finished
-}
-
-// MARK: - Audio Playback Service
-
-@MainActor
-protocol ComposerAudioPreviewPlayer: AnyObject {
-  var delegate: (any AVAudioPlayerDelegate)? { get set }
-  var currentTime: TimeInterval { get }
-  @discardableResult func prepareToPlay() -> Bool
-  func play() -> Bool
-  func stop()
-}
-
-extension AVAudioPlayer: ComposerAudioPreviewPlayer { }
-
-@MainActor @Observable
-final class AudioPlaybackService: NSObject, AVAudioPlayerDelegate {
-  private var audioPlayer: (any ComposerAudioPreviewPlayer)?
-  private var progressTimer: Timer?
-  private let audioSession: any ImmediatePlaybackAudioSession
-  private let makePlayer: (URL) throws -> any ComposerAudioPreviewPlayer
-  private var playbackOwner: UUID?
-
-  init(audioSession: any ImmediatePlaybackAudioSession = AudioSessionManager.shared,
-       makePlayer: @escaping (URL) throws -> any ComposerAudioPreviewPlayer = { try AVAudioPlayer(contentsOf: $0) }) {
-    self.audioSession = audioSession
-    self.makePlayer = makePlayer
-    super.init()
-  }
-
-  var isPlaying = false
-  var progress: TimeInterval = 0.0
-  
-  func play(url: URL) throws {
-    // Stop any current playback
-    stop()
-    
-    let owner = UUID()
-    do {
-      try audioSession.acquireImmediatePlayback(owner: owner)
-      playbackOwner = owner
-      let player = try makePlayer(url)
-      audioPlayer = player
-      player.delegate = self
-      guard player.prepareToPlay() else { throw AudioPlaybackError.playbackFailed }
-      guard !Task.isCancelled, playbackOwner == owner else { throw CancellationError() }
-      guard player.play() else { throw AudioPlaybackError.playbackFailed }
-      isPlaying = true
-      
-      // Start progress timer
-      progressTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-        Task { @MainActor in
-          guard let self, self.playbackOwner == owner, let player = self.audioPlayer else { return }
-          self.progress = player.currentTime
-        }
-      }
-      
-    } catch {
-      if playbackOwner == owner { stop() }
-      throw error
-    }
-  }
-  
-  func stop() {
-    audioPlayer?.stop()
-    audioPlayer = nil
-    isPlaying = false
-    progressTimer?.invalidate()
-    progressTimer = nil
-    progress = 0.0
-    
-    if let owner = playbackOwner {
-      playbackOwner = nil
-      audioSession.releaseVideoPlayback(owner: owner)
-    }
-  }
-  
-  // MARK: - AVAudioPlayerDelegate
-
-  func retirePlayback(_ player: any ComposerAudioPreviewPlayer) {
-    guard audioPlayer === player else { return }
-    stop()
-  }
-  
-  nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-    Task { @MainActor in
-      self.retirePlayback(player)
-    }
-  }
-  
-  nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
-    Task { @MainActor in
-      self.retirePlayback(player)
-      if let error { composerAudioLogger.debug("Audio playback decode error: \(error)") }
-    }
-  }
-
-  isolated deinit {
-    audioPlayer?.stop()
-    progressTimer?.invalidate()
-    if let owner = playbackOwner { audioSession.releaseVideoPlayback(owner: owner) }
-  }
-}
-
-// MARK: - Audio Playback Errors
-
-enum AudioPlaybackError: LocalizedError {
-  case playbackFailed
-  
-  var errorDescription: String? {
-    switch self {
-    case .playbackFailed:
-      return String(localized: "Failed to start audio playback", comment: "Error message when audio preview playback fails to start")
-    }
-  }
 }
 
 // MARK: - Preview

@@ -247,7 +247,7 @@ extension PostComposerViewUIKit {
           return
         case .transient where isPublicDestination && !appState.userDID.isEmpty:
           pcActionsLogger.info("PostComposerActions: Transient submit failure; queueing in ComposerOutbox - error: \(String(describing: error), privacy: .public)")
-          enqueueToOutboxAndDismiss(vm: vm, snapshot: snapshot, content: content, recordKeys: preassignedRKeys)
+          await enqueueToOutboxAndDismiss(vm: vm, snapshot: snapshot, content: content, recordKeys: preassignedRKeys)
         case .transient, .terminal:
           isSubmitting = false
           pcActionsLogger.error("PostComposerActions: Submit failed - error: \(String(describing: error), privacy: .public)")
@@ -273,13 +273,13 @@ extension PostComposerViewUIKit {
   private func enqueueToOutboxAndDismiss(
     vm: PostComposerViewModel, snapshot: ComposerEditingSnapshot,
     content: PostComposerViewModel.EditingContent, recordKeys: [String]
-  ) {
+  ) async {
     guard stillOwnsSubmission(vm, snapshot: snapshot, content: content) else {
       isSubmitting = false
       return
     }
     guard
-      let item = ComposerOutbox.shared.enqueuePrepared(
+      let item = await ComposerOutbox.shared.enqueuePrepared(
         draft: snapshot.draft, accountDID: snapshot.claim.accountDID, recordKeys: recordKeys
       )
     else {
@@ -293,7 +293,9 @@ extension PostComposerViewUIKit {
       return
     }
 
-    guard vm.completeEditingSubmission(snapshot, content: content) else {
+    guard stillOwnsSubmission(vm, snapshot: snapshot, content: content),
+      vm.completeEditingSubmission(snapshot, content: content)
+    else {
       isSubmitting = false
       appState.toastManager.show(
         ToastItem(

@@ -48,7 +48,6 @@
     var voiceSender = MLSVoiceSender()
     var embedPreviewUIImage: PlatformImage?
     var pendingDraftText: String?
-    var shareAwaitingReplacement: PendingChatShare?
     var hasResolvedRequestGate = false
     var isGateBlocking = false
     var lastLoadedAccountDID: String?

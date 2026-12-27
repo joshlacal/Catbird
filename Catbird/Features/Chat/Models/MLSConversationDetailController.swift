@@ -37,6 +37,8 @@ final class MLSConversationDetailController {
   var editSession = MLSMessageEditSession()
   var deleteForMeMessageID: String?
   var reportTarget: MLSConversationModerationTarget?
+  var shareAwaitingReplacement: PendingChatShare?
+  var showingShareReplacementAlert: Bool = false
   var imageSender: MLSImageSender?
   var imageSenderAccountDID: String?
   @ObservationIgnored weak var imageSenderCoordinator: MLSClientCoordinator?
