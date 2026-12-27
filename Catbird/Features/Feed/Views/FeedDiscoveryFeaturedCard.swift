@@ -201,9 +201,12 @@ struct FeedDiscoveryFeaturedCard: View {
         }
       }
     } else if isPreviewForThisFeed, case .failed(let message) = preview.state {
-      ErrorStateView(message: message, style: .compact) {
-        Task { await preview.load(feed: feed, forceRefresh: true) }
-      }
+      ErrorStateView(
+        message: message, style: .compact,
+        retryAction: {
+          Task { await preview.load(feed: feed, forceRefresh: true) }
+        }
+      )
     } else {
       Text("No recent posts available to preview.")
         .appFont(AppTextRole.footnote)
