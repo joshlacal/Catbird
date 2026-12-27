@@ -151,4 +151,20 @@ extension CircleStoryViewerTests {
     replies.dismissError(for: first.id)
     #expect(!replies.holdsPlayback(first.id))
   }
+
+  @Test("A cancelled reply is not reported as sent")
+  func cancelledReplyKeepsDraft() async {
+    let first = StoryFixtures.story("3a")
+    let replies = CircleStoryReplyModel()
+    replies.appeared(storyID: first.id)
+    replies.setDraft("Still here", for: first.id)
+
+    replies.sendTextReply(
+      for: first, serverNow: StoryFixtures.serverStart, sender: { _, _ in throw CancellationError() })
+    await replies.settle(storyID: first.id)
+
+    #expect(replies.confirmation(for: first.id) == nil)
+    #expect(replies.draft(for: first.id) == "Still here")
+    #expect(replies.errorNotice(for: first.id) != nil)
+  }
 }

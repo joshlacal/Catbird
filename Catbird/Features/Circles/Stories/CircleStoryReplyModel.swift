@@ -164,15 +164,21 @@ final class CircleStoryReplyModel {
     let recipientDID = story.circle.owner.didString()
     let circleName = story.circle.name
     sendTasks[storyID] = Task { @MainActor [weak self] in
+      // Cancellation has no user-facing message, but the reply still was not sent.
+      let notSent = String(
+        localized: "Your reply wasn’t sent.", comment: "Shown when a private story reply fails without a reason.")
       let failure: String?
       do {
         let delivery = try await sender(recipientDID, outgoing.text)
-        failure = delivery.delivered ? nil : delivery.notice
+        failure = delivery.delivered ? nil : delivery.notice ?? notSent
       } catch {
         storyReplyLogger.error("Story private reply failed: \(error.localizedDescription, privacy: .public)")
-        failure = UserFacingError.message(
-          for: error,
-          action: String(localized: "send your reply", comment: "Action phrase when replying to a Circle Story fails."))
+        failure =
+          UserFacingError.message(
+            for: error,
+            action: String(
+              localized: "send your reply", comment: "Action phrase when replying to a Circle Story fails."))
+          ?? notSent
       }
       guard let self else { return }
       self.replies[storyID]?.isSending = false
