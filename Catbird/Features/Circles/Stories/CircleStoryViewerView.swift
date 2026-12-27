@@ -49,6 +49,8 @@ private struct CircleStoryStage: View {
   @GestureState private var isTouching = false
   @State private var drag: CGFloat = 0
   @State private var isHeaderAsking = false
+  @State private var isReplyHoldingPlayback = false
+  @State private var wasReplyFocusedOnTouchStart = false
   @State private var presentedAltText: AltTextSheetItem?
   @FocusState private var isFocused: Bool
   @FocusState private var isReplyFocused: Bool
@@ -59,7 +61,11 @@ private struct CircleStoryStage: View {
   }
 
   private var isAsking: Bool {
-    isHeaderAsking || presentedAltText != nil || isReplyFocused
+    isHeaderAsking || presentedAltText != nil || isReplyFocused || isReplyHoldingPlayback
+  }
+
+  private var isShowingPicture: Bool {
+    if case .showing = model.phase { true } else { false }
   }
 
   private static let holdThreshold: Duration = .milliseconds(300)
@@ -104,8 +110,10 @@ private struct CircleStoryStage: View {
           CircleStoryReplyBar(
             story: story,
             serverNow: model.serverNow,
-            isFocused: $isReplyFocused
+            isFocused: $isReplyFocused,
+            isHoldingPlayback: $isReplyHoldingPlayback
           )
+          .id(story.id)
         }
       }
       .padding(.vertical, Space.sm)
@@ -155,6 +163,10 @@ private struct CircleStoryStage: View {
     .onChange(of: model.current?.id) {
       presentedAltText = nil
       isReplyFocused = false
+      isReplyHoldingPlayback = false
+    }
+    .onChange(of: isShowingPicture) {
+      if !isShowingPicture { presentedAltText = nil }
     }
     .onChange(of: isTouching) {
       if !isTouching { releaseTouch() }
@@ -178,6 +190,7 @@ private struct CircleStoryStage: View {
 
   private func releaseTouch() {
     touchStarted = nil
+    wasReplyFocusedOnTouchStart = false
     model.setHolding(false)
     if drag != 0 {
       Motion.withAnimation(.gesture, reduceMotion: reduceMotion) { drag = 0 }
@@ -212,13 +225,16 @@ private struct CircleStoryStage: View {
             .onChanged { value in
               if touchStarted == nil {
                 touchStarted = .now
+                wasReplyFocusedOnTouchStart = isReplyFocused
                 model.setHolding(true)
               }
               drag = max(0, value.translation.height)
             }
             .onEnded { value in
               let held = touchStarted.map { ContinuousClock.now - $0 } ?? .zero
+              let replyWasFocused = isReplyFocused || wasReplyFocusedOnTouchStart
               touchStarted = nil
+              wasReplyFocusedOnTouchStart = false
               model.setHolding(false)
               let distance = hypot(value.translation.width, value.translation.height)
               if value.translation.height > Self.dismissDistance {
@@ -226,6 +242,10 @@ private struct CircleStoryStage: View {
               } else {
                 Motion.withAnimation(.gesture, reduceMotion: reduceMotion) { drag = 0 }
                 guard distance < Space.lg, held < Self.holdThreshold else { return }
+                if replyWasFocused {
+                  isReplyFocused = false
+                  return
+                }
                 if value.location.x < proxy.size.width / 3 { model.previous() } else { model.next() }
               }
             }
@@ -299,26 +319,37 @@ private struct CircleStoryAltTextSheet: View {
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.scenePhase) private var scenePhase
+
+  private var isCovered: Bool {
+    let manager = AppStateManager.shared
+    return scenePhase != .active || manager.appLock.shouldWithholdContent(for: manager.lifecycle)
+  }
 
   var body: some View {
-    NavigationStack {
-      ScrollView {
-        Text(verbatim: altText)
-          .appFont(AppTextRole.body)
-          .foregroundStyle(theme.text(.primary))
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .textSelection(.enabled)
-          .padding(Space.screenMargin)
-      }
-      .navigationTitle(Text("Image Description", comment: "Title of the alt-text reader sheet in the story viewer."))
-      .toolbar {
-        ToolbarItem(placement: .confirmationAction) {
-          Button {
-            dismiss()
-          } label: {
-            Text("Done", comment: "Closes the story image description sheet.")
+    ZStack {
+      NavigationStack {
+        ScrollView {
+          Text(verbatim: altText)
+            .appFont(AppTextRole.body)
+            .foregroundStyle(theme.text(.primary))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+            .padding(Space.screenMargin)
+        }
+        .navigationTitle(Text("Image Description", comment: "Title of the alt-text reader sheet in the story viewer."))
+        .toolbar {
+          ToolbarItem(placement: .confirmationAction) {
+            Button {
+              dismiss()
+            } label: {
+              Text("Done", comment: "Closes the story image description sheet.")
+            }
           }
         }
+      }
+      if isCovered {
+        CircleStoryPrivacyCover()
       }
     }
     .environment(\.catbirdTheme, theme)

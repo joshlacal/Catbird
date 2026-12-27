@@ -20,10 +20,9 @@ struct StoryEditorView: View {
       StoryEditorTopBar(
         model: model,
         onClose: close,
-        onEditAltText: { isEditingAltText = true },
         onNext: finish
       )
-      StoryCanvasView(model: model)
+      StoryCanvasView(model: model, onEditAltText: { isEditingAltText = true })
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       StoryEditorPanel(model: model)
     }
@@ -80,7 +79,6 @@ struct StoryEditorView: View {
 private struct StoryEditorTopBar: View {
   let model: StoryEditorModel
   let onClose: () -> Void
-  let onEditAltText: () -> Void
   let onNext: () -> Void
 
   var body: some View {
@@ -92,7 +90,6 @@ private struct StoryEditorTopBar: View {
         undoButton
         CatbirdIconButton(systemImage: "arrow.uturn.forward", label: "Redo", style: .muted) { model.redo() }
           .disabled(!model.history.canRedo)
-        altTextButton
         Button(action: onNext) {
           Text("Next", comment: "Finishes the story and goes on to choosing who sees it.")
         }
@@ -116,20 +113,6 @@ private struct StoryEditorTopBar: View {
     }
     .padding(.horizontal, Space.screenMargin)
     .modifier(WindowControlsClearance())
-  }
-
-  private var altTextButton: some View {
-    let hasAltText = model.trimmedAltText != nil
-    return Button(action: onEditAltText) {
-      Text("ALT", comment: "Button in the story editor top bar to add or edit image alt text.")
-    }
-    .buttonStyle(.catbird(hasAltText ? .tonal : .muted, size: .sm))
-    .accessibilityLabel(
-      hasAltText
-        ? Text("Edit alt text", comment: "Accessibility label when the story already has alt text.")
-        : Text("Add alt text", comment: "Accessibility label when the story has no alt text yet."))
-    .accessibilityValue(hasAltText ? Text(verbatim: model.trimmedAltText ?? "") : Text(""))
-    .accessibilityIdentifier("story.alt")
   }
 
   private var undoButton: some View {
@@ -156,79 +139,89 @@ private struct StoryAltTextSheet: View {
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.scenePhase) private var scenePhase
   @State private var draft = ""
   @FocusState private var isFocused: Bool
 
   private var characterCount: Int { draft.count }
   private var isAtLimit: Bool { characterCount >= StoryEditorModel.maxAltTextLength }
+  private var isCovered: Bool {
+    let manager = AppStateManager.shared
+    return scenePhase != .active || manager.appLock.shouldWithholdContent(for: manager.lifecycle)
+  }
 
   var body: some View {
-    NavigationStack {
-      VStack(alignment: .leading, spacing: Space.md) {
-        Text(
-          "Describe this story so blind, low-vision, and sighted readers can understand the image.",
-          comment: "Helper copy in the story alt-text editor sheet."
-        )
-        .appFont(AppTextRole.footnote)
-        .foregroundStyle(theme.text(.secondary))
+    ZStack {
+      NavigationStack {
+        VStack(alignment: .leading, spacing: Space.md) {
+          Text(
+            "Describe this story so blind, low-vision, and sighted readers can understand the image.",
+            comment: "Helper copy in the story alt-text editor sheet."
+          )
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.secondary))
 
-        ZStack(alignment: .topLeading) {
-          if draft.isEmpty {
-            Text(
-              "Describe what’s in this story…",
-              comment: "Placeholder in the story alt-text editor."
-            )
-            .appFont(AppTextRole.body)
-            .foregroundStyle(theme.text(.tertiary))
-            .padding(.horizontal, Space.md)
-            .padding(.vertical, Space.md)
-            .allowsHitTesting(false)
-          }
-          TextEditor(text: $draft)
-            .appFont(AppTextRole.body)
-            .foregroundStyle(theme.text(.primary))
-            .scrollContentBackground(.hidden)
-            .focused($isFocused)
-            .padding(Space.sm)
-            .accessibilityLabel(Text("Image description", comment: "Accessibility label for the alt-text field."))
-            .accessibilityIdentifier("story.alt.field")
-        }
-        .frame(minHeight: 160, maxHeight: .infinity)
-        .background(theme.surface(.elevated), in: Radius.md.shape)
-        .overlay(
-          Radius.md.shape
-            .strokeBorder(theme.border(.subtle), lineWidth: 1)
-        )
-
-        HStack {
-          Text(verbatim: "\(characterCount) / \(StoryEditorModel.maxAltTextLength)")
-            .appFont(AppTextRole.caption)
-            .monospacedDigit()
-            .foregroundStyle(isAtLimit ? theme.semantic(.warning) : theme.text(.secondary))
-            .accessibilityIdentifier("story.alt.count")
-          Spacer()
-          if !draft.isEmpty {
-            Button {
-              draft = ""
-            } label: {
-              Text("Clear", comment: "Clears the story alt-text description.")
+          ZStack(alignment: .topLeading) {
+            if draft.isEmpty {
+              Text(
+                "Describe what’s in this story…",
+                comment: "Placeholder in the story alt-text editor."
+              )
+              .appFont(AppTextRole.body)
+              .foregroundStyle(theme.text(.tertiary))
+              .padding(.horizontal, Space.md)
+              .padding(.vertical, Space.md)
+              .allowsHitTesting(false)
             }
-            .buttonStyle(.catbird(.quiet, size: .sm))
-            .accessibilityIdentifier("story.alt.clear")
+            TextEditor(text: $draft)
+              .appFont(AppTextRole.body)
+              .foregroundStyle(theme.text(.primary))
+              .scrollContentBackground(.hidden)
+              .focused($isFocused)
+              .padding(Space.sm)
+              .accessibilityLabel(Text("Image description", comment: "Accessibility label for the alt-text field."))
+              .accessibilityIdentifier("story.alt.field")
+          }
+          .frame(minHeight: 160, maxHeight: .infinity)
+          .background(theme.surface(.elevated), in: Radius.md.shape)
+          .overlay(
+            Radius.md.shape
+              .strokeBorder(theme.border(.subtle), lineWidth: 1)
+          )
+
+          HStack {
+            Text(verbatim: "\(characterCount) / \(StoryEditorModel.maxAltTextLength)")
+              .appFont(AppTextRole.caption)
+              .monospacedDigit()
+              .foregroundStyle(isAtLimit ? theme.semantic(.warning) : theme.text(.secondary))
+              .accessibilityIdentifier("story.alt.count")
+            Spacer()
+            if !draft.isEmpty {
+              Button {
+                draft = ""
+              } label: {
+                Text("Clear", comment: "Clears the story alt-text description.")
+              }
+              .buttonStyle(.catbird(.quiet, size: .sm))
+              .accessibilityIdentifier("story.alt.clear")
+            }
           }
         }
+        .padding(Space.screenMargin)
+        .navigationTitle(Text("Alt Text", comment: "Title of the story alt-text editor sheet."))
+        .catbirdSheetToolbar(
+          cancelTitle: "Cancel",
+          onCancel: { dismiss() },
+          confirmTitle: "Done",
+          onConfirm: {
+            model.altText = draft
+            dismiss()
+          }
+        )
       }
-      .padding(Space.screenMargin)
-      .navigationTitle(Text("Alt Text", comment: "Title of the story alt-text editor sheet."))
-      .catbirdSheetToolbar(
-        cancelTitle: "Cancel",
-        onCancel: { dismiss() },
-        confirmTitle: "Done",
-        onConfirm: {
-          model.altText = draft
-          dismiss()
-        }
-      )
+      if isCovered {
+        CircleStoryPrivacyCover()
+      }
     }
     .catbirdSheetChrome(detents: [.medium, .large])
     .onAppear {
@@ -247,6 +240,7 @@ private struct StoryAltTextSheet: View {
 
 private struct StoryCanvasView: View {
   let model: StoryEditorModel
+  let onEditAltText: () -> Void
 
   private static let ratio = StoryDocument.canvasSize.x / StoryDocument.canvasSize.y
 
@@ -259,6 +253,11 @@ private struct StoryCanvasView: View {
         .allowsHitTesting(false)
       }
       .catbirdClip(.lg)
+      .overlay(alignment: .bottomLeading) {
+        if model.mode == .arrange {
+          altTextButton
+        }
+      }
       .overlay {
         if model.isLoadingPhoto { BirdSpinner() }
       }
@@ -266,6 +265,21 @@ private struct StoryCanvasView: View {
       .accessibilityElement(children: .contain)
       .accessibilityLabel(Text("Story", comment: "The picture being made in the story editor."))
       .accessibilityIdentifier("story.canvas")
+  }
+
+  private var altTextButton: some View {
+    let hasAltText = model.trimmedAltText != nil
+    return Button(action: onEditAltText) {
+      Text("ALT", comment: "Button on the story canvas to add or edit image alt text.")
+    }
+    .buttonStyle(.catbird(hasAltText ? .tonal : .muted, size: .sm))
+    .padding(Space.md)
+    .accessibilityLabel(
+      hasAltText
+        ? Text("Edit alt text", comment: "Accessibility label when the story already has alt text.")
+        : Text("Add alt text", comment: "Accessibility label when the story has no alt text yet."))
+    .accessibilityValue(hasAltText ? Text(verbatim: model.trimmedAltText ?? "") : Text(""))
+    .accessibilityIdentifier("story.alt")
   }
 }
 

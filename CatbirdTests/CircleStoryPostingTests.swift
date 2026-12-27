@@ -228,6 +228,38 @@ struct CircleStoryPostingTests {
     let draft = try #require(await harness.crypto.drafts.first)
     #expect(draft.picture.alt == "Mountain ridge at sunrise")
   }
+
+  @Test("Retrying an unconfirmed post reports when only the alt text changed")
+  @MainActor
+  func unconfirmedRetryDetectsAltTextChange() async throws {
+    let harness = StoryHarness()
+    await harness.transport.setPublishLandsAnyway()
+    await harness.transport.fail(.publish, CircleStoryWriteError.unknown)
+    let down = URLError(.timedOut)
+    await harness.transport.fail(.exists, down, down, down)
+
+    let model = CircleStoryPostingModel(service: harness.service)
+    model.post(
+      jpeg: StoryFixtures.jpeg, width: 4, height: 8,
+      alt: "Original description", to: StoryFixtures.circle)
+    await model.settle()
+    guard case .failed = model.state else {
+      Issue.record("expected unconfirmed failure, got \(model.state)")
+      return
+    }
+    #expect(!model.canRetry)
+
+    // Retry with the exact same JPEG but updated alt text: must not treat the earlier post as this edit.
+    model.post(
+      jpeg: StoryFixtures.jpeg, width: 4, height: 8,
+      alt: "Updated description", to: StoryFixtures.circle)
+    await model.settle()
+    guard case .failed = model.state else {
+      Issue.record("expected earlier-posted notice for alt-text edit, got \(model.state)")
+      return
+    }
+    #expect(model.canRetry)
+  }
 }
 
 @Suite("Circle story transport")

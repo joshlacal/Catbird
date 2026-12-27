@@ -364,4 +364,83 @@ struct CircleStoryViewerTests {
     #expect(reaction.contains("Weekend Hikers"))
     #expect(reaction.contains("just now"))
   }
+
+  @Test("A failed reply after the story changes does not restore text or show an error on the next story")
+  func failedReplyAfterStoryChange() async throws {
+    @MainActor final class Probe {
+      var recipient: String?
+      var gate: CheckedContinuation<CircleStoryReplyDelivery, any Error>?
+    }
+
+    let ownerCircle = CircleSummary(
+      uri: StoryFixtures.space, circleId: try TID(tidString: "3l7familycirc"), name: "Close",
+      owner: try DID(didString: StoryFixtures.bob), memberCount: 2, muted: false)
+    // Intentionally give the listing a different author DID than circle.owner to verify owner routing.
+    let first = StoryFixtures.story("3a", circle: ownerCircle)
+    let second = StoryFixtures.story("3b", circle: StoryFixtures.other)
+
+    let replyModel = CircleStoryReplyModel(storyID: first.id)
+    #expect(!replyModel.holdsPlayback)
+
+    replyModel.draft = "Love this photo!"
+    #expect(replyModel.holdsPlayback)
+
+    let probe = Probe()
+    replyModel.sendTextReply(
+      for: first,
+      serverNow: StoryFixtures.serverStart,
+      sender: { recipientDID, _ in
+        probe.recipient = recipientDID
+        return try await withCheckedThrowingContinuation { continuation in
+          probe.gate = continuation
+        }
+      }
+    )
+
+    while probe.gate == nil { try await Task.sleep(for: .milliseconds(2)) }
+    #expect(probe.recipient == StoryFixtures.bob)
+    #expect(replyModel.isSending)
+    #expect(replyModel.draft.isEmpty)
+    #expect(replyModel.holdsPlayback)
+
+    // Viewer moves on to the next story while the first reply is still in flight.
+    replyModel.select(storyID: second.id)
+    #expect(!replyModel.isSending)
+    #expect(replyModel.draft.isEmpty)
+    #expect(replyModel.errorNotice == nil)
+    #expect(!replyModel.holdsPlayback)
+
+    // The in-flight send for the first story now fails.
+    probe.gate?.resume(throwing: URLError(.timedOut))
+    await replyModel.settle()
+
+    #expect(replyModel.draft.isEmpty)
+    #expect(replyModel.errorNotice == nil)
+    #expect(!replyModel.isSending)
+    #expect(!replyModel.holdsPlayback)
+  }
+
+  @Test("A failed reply on the same story restores the draft and holds playback until dismissed")
+  func failedReplyRestoresDraftOnSameStory() async {
+    let first = StoryFixtures.story("3a")
+    let replyModel = CircleStoryReplyModel(storyID: first.id)
+    replyModel.draft = "Still here"
+
+    replyModel.sendTextReply(
+      for: first,
+      serverNow: StoryFixtures.serverStart,
+      sender: { _, _ in throw URLError(.notConnectedToInternet) }
+    )
+    await replyModel.settle()
+
+    #expect(!replyModel.isSending)
+    #expect(replyModel.draft == "Still here")
+    #expect(replyModel.errorNotice != nil)
+    #expect(replyModel.holdsPlayback)
+
+    replyModel.draft = ""
+    #expect(replyModel.holdsPlayback)
+    replyModel.dismissError()
+    #expect(!replyModel.holdsPlayback)
+  }
 }

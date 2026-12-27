@@ -262,7 +262,11 @@ struct CirclesFeedView: View {
   }
 
   private var postableStoryCircles: [CircleSummary] {
-    storyRow?.isSupported == true ? ownedCircles.filter(\.isEncrypted) : []
+    #if os(iOS)
+      storyRow?.isSupported == true ? ownedCircles.filter(\.isEncrypted) : []
+    #else
+      []
+    #endif
   }
 
   @ViewBuilder

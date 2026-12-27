@@ -21,6 +21,7 @@ final class CircleStoryPostingModel {
     let story: ATProtocolURI
     let space: SpaceRef
     let jpeg: Data
+    let alt: String?
   }
 
   /// False when trying again could post the same picture twice.
@@ -47,11 +48,12 @@ final class CircleStoryPostingModel {
   func post(jpeg: Data, width: Int, height: Int, alt: String? = nil, to circle: CircleSummary) {
     guard !isBusy else { return }
     state = .posting
+    let normalizedAlt = Self.normalizedAlt(alt)
     let ask: @Sendable (CircleStoryExclusions) async -> Bool = { [weak self] exclusions in
       await self?.confirm(exclusions) ?? false
     }
     let remember: @Sendable (ATProtocolURI) async -> Void = { [weak self] story in
-      await self?.remember(story, in: circle.uri, jpeg: jpeg)
+      await self?.remember(story, in: circle.uri, jpeg: jpeg, alt: normalizedAlt)
     }
     let token = service.currentGeneration
     task = Task { [service] in
@@ -62,14 +64,15 @@ final class CircleStoryPostingModel {
           }
           unconfirmed = nil
           if posted {
-            if jpeg == earlier.jpeg { state = .posted }
+            let isSameSubmission = jpeg == earlier.jpeg && normalizedAlt == earlier.alt
+            if isSameSubmission { state = .posted }
             await show(earlier.story, since: token)
-            if jpeg != earlier.jpeg { reportEarlierPosted() }
+            if !isSameSubmission { reportEarlierPosted() }
             return
           }
         }
         let result = try await service.post(
-          jpeg: jpeg, width: width, height: height, alt: alt, to: circle, confirm: ask, unconfirmed: remember)
+          jpeg: jpeg, width: width, height: height, alt: normalizedAlt, to: circle, confirm: ask, unconfirmed: remember)
         switch result {
         case .posted(let story):
           state = .posted
@@ -126,8 +129,15 @@ final class CircleStoryPostingModel {
         comment: "Shown when an edited story picture was not sent because the one before the edit had been posted."))
   }
 
-  private func remember(_ story: ATProtocolURI, in space: SpaceRef, jpeg: Data) {
-    unconfirmed = Unconfirmed(story: story, space: space, jpeg: jpeg)
+  private func remember(_ story: ATProtocolURI, in space: SpaceRef, jpeg: Data, alt: String?) {
+    unconfirmed = Unconfirmed(story: story, space: space, jpeg: jpeg, alt: alt)
+  }
+
+  private static func normalizedAlt(_ alt: String?) -> String? {
+    guard let trimmed = alt?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+      return nil
+    }
+    return trimmed
   }
 
   private func confirm(_ exclusions: CircleStoryExclusions) async -> Bool {
