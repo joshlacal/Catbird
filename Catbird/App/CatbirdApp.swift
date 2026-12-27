@@ -1544,13 +1544,15 @@ private extension CatbirdApp {
       host: host,
       activeAccountDID: appState.userDID
     )
-    let beforeDelivery: SceneRouteCoordinator.BeforeDelivery? =
-      resolution.opensComposer
-      ? { context in
+    let beforeDelivery: SceneRouteCoordinator.BeforeDelivery?
+    if resolution.opensComposer {
+      beforeDelivery = { context in
         context.presentPostComposer()
         return true
       }
-      : nil
+    } else {
+      beforeDelivery = nil
+    }
 
     SceneRouteCoordinator.shared.submit(
       SceneRouteRequest(
