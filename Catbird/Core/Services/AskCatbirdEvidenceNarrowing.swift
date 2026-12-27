@@ -46,6 +46,8 @@ enum AskCatbirdEvidenceNarrowing {
     let keptPostCount: Int
     let droppedPostCount: Int
     let hasTrendDescription: Bool
+    /// Preserves private-data taint from the failed attempt across the narrowed retry.
+    let wasTaintedByPrivateData: Bool
 
     /// A retry is worth its cost only when something the filter may accept is left.
     var canRetry: Bool { hadPostEvidence && (keptPostCount > 0 || hasTrendDescription) }
@@ -60,6 +62,7 @@ enum AskCatbirdEvidenceNarrowing {
     evidence: [CopilotEvidence],
     sources: [CopilotSource],
     entities: [CopilotEntity],
+    wasTaintedByPrivateData: Bool = false,
     expand: (String) -> String = { $0 }
   ) -> Result {
     var narrowed: [CopilotEvidence] = []
@@ -103,6 +106,9 @@ enum AskCatbirdEvidenceNarrowing {
     }
 
     let withheld = droppedURIs.subtracting(keptURIs)
+    let tainted =
+      wasTaintedByPrivateData
+      || evidence.contains { CopilotTurnPlan.ToolKind.isPrivateReadToolName($0.origin) }
     return Result(
       evidence: narrowed.map { item in
         CopilotEvidence(
@@ -116,7 +122,8 @@ enum AskCatbirdEvidenceNarrowing {
       hadPostEvidence: hadPostEvidence,
       keptPostCount: keptURIs.count,
       droppedPostCount: droppedCount,
-      hasTrendDescription: hasTrendDescription
+      hasTrendDescription: hasTrendDescription,
+      wasTaintedByPrivateData: tainted
     )
   }
 

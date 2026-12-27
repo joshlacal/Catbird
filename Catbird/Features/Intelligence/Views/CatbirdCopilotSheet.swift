@@ -1464,7 +1464,10 @@ struct CatbirdCopilotSheet: View {
                   var persisted = turns[turnIndex].researchSteps ?? []
                   if let existingIndex = persisted.firstIndex(where: { $0.id == activity.id }) {
                     persisted[existingIndex] = activity
-                  } else if persisted.count < 10 {
+                  } else if persisted.count < 10
+                    || CopilotTurnPlan.ToolKind.isPrivateReadToolName(activity.toolName)
+                  {
+                    // Private reads are always kept: they decide whether later turns may use the web.
                     persisted.append(activity)
                   }
                   turns[turnIndex].researchSteps = persisted

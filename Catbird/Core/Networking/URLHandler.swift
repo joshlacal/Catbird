@@ -174,10 +174,7 @@ final class URLHandler {
         }
 
         if URLSchemePolicy.isWeb(url) {
-            if useInAppBrowser && openInAppBrowser(url) {
-                return .handled
-            }
-            return .openInSystem
+      return handleWebURLOutcome(url)
         }
 
         if URLSchemePolicy.allowsSystemOpen(url) {
@@ -236,23 +233,23 @@ final class URLHandler {
                 return true
             }
             // No native screen: show the page instead of silently doing nothing.
-            if URLSchemePolicy.isWeb(url) {
-                if useInAppBrowser && openInAppBrowser(url) {
-                    return true
-                }
-                return await openInSystemBrowser(url)
-            }
-            return false
+      if URLSchemePolicy.isValidatedWebURL(url) {
+        if useInAppBrowser && openInAppBrowser(url) {
+          return true
+        }
+        return await openInSystemBrowser(url)
+      }
+      return false
         }
 
-        if URLSchemePolicy.isWeb(url) {
-            if useInAppBrowser {
-                return openInAppBrowser(url)
-            }
-            return false
-        }
+    if URLSchemePolicy.isValidatedWebURL(url) {
+      if useInAppBrowser {
+        return openInAppBrowser(url)
+      }
+      return false
+    }
 
-        return false
+    return false
     }
 
     private func isBlueskyOrBskyAppURL(_ url: URL) -> Bool {
@@ -707,7 +704,11 @@ final class URLHandler {
     
     @MainActor
     private func openInAppBrowser(_ url: URL) -> Bool {
-        #if os(iOS)
+    guard URLSchemePolicy.isValidatedWebURL(url) else {
+      logger.warning("Refusing to open invalid web URL in browser")
+      return false
+    }
+    #if os(iOS)
         guard let window = presentationAnchor.attachedWindow else {
             logger.warning("Cannot open in-app browser without an attached originating window")
             return false
@@ -773,6 +774,20 @@ final class URLHandler {
 
 }
 
+extension URLHandler {
+  @MainActor
+  fileprivate func handleWebURLOutcome(_ url: URL) -> URLHandlingOutcome {
+    guard URLSchemePolicy.isValidatedWebURL(url) else {
+      logger.warning("❓ Rejecting invalid web URL")
+      return .discarded
+    }
+    if useInAppBrowser && openInAppBrowser(url) {
+      return .handled
+    }
+    return .openInSystem
+  }
+}
+
 #if os(iOS)
 // MARK: - Link Previews
 
@@ -782,9 +797,10 @@ extension URLHandler: LinkPreviewBrowsing {
     /// A live page for a long-pressed web link. It is the system browser view, so the preview
     /// shares Safari's privacy and content-blocking behavior.
     func makeLinkPreview(for url: URL) -> UIViewController? {
-        guard !isInvalidated, URLSchemePolicy.isWeb(url),
-              ExternalURLIntent.parse(from: url) == nil else { return nil }
-        return Self.makeBrowser(for: url)
+      guard !isInvalidated, URLSchemePolicy.isValidatedWebURL(url),
+        ExternalURLIntent.parse(from: url) == nil
+      else { return nil }
+      return Self.makeBrowser(for: url)
     }
 
     /// Presents the preview the viewer tapped, so the page they were looking at opens without
@@ -792,8 +808,8 @@ extension URLHandler: LinkPreviewBrowsing {
     /// and links with a native intent (such as an encrypted group invite) open their native
     /// screen, and with "Open Links in Catbird" off links open in the default browser.
     func commitLinkPreview(_ preview: UIViewController, for url: URL) -> Bool {
-        guard !isInvalidated, useInAppBrowser,
-              URLSchemePolicy.isWeb(url), !URLSchemePolicy.isBluesky(url),
+      guard !isInvalidated, useInAppBrowser,
+        URLSchemePolicy.isValidatedWebURL(url), !URLSchemePolicy.isBluesky(url),
               ExternalURLIntent.parse(from: url) == nil,
               let safariVC = preview as? SFSafariViewController,
               safariVC.presentingViewController == nil,

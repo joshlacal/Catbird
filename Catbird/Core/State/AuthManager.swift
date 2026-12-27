@@ -1345,6 +1345,11 @@ final class AuthenticationManager: AuthProgressDelegate {
       if let client, let account = await client.getCurrentAccount() {
         await client.updateServiceDIDs(
           bskyAppViewDID: account.bskyAppViewDID, bskyChatDID: account.bskyChatDID)
+        CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+          accountDID: account.did,
+          appViewDID: account.bskyAppViewDID,
+          chatDID: account.bskyChatDID
+        )
       }
     }
 

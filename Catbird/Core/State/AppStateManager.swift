@@ -156,6 +156,28 @@ final class AppStateManager {
       guard lifecycle != oldValue else { return }
       let newDID = lifecycle.userDID
       Self.activeUserDIDBox.withLock { $0 = newDID }
+      if let newDID {
+        let cachedScopes = MLSGrantedScopeCache.load(for: newDID, defaults: AppState.grantDefaults)
+        CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+          accountDID: newDID,
+          grantedScopes: cachedScopes.map(Set.init)
+        )
+        if let client = lifecycle.appState?.atProtoClient {
+          Task { @MainActor in
+            if let account = await client.getCurrentAccount(), account.did == newDID,
+              self.lifecycle.userDID == newDID
+            {
+              CatbirdOAuthScopes.updateActiveServerAuthorizationContext(
+                accountDID: newDID,
+                appViewDID: account.bskyAppViewDID,
+                chatDID: account.bskyChatDID
+              )
+            }
+          }
+        }
+      } else {
+        CatbirdOAuthScopes.clearActiveServerAuthorizationContext()
+      }
       publishPushPresence()
       syncAppLockRoutingState()
     }
@@ -319,9 +341,12 @@ final class AppStateManager {
 
   /// Keeps `SceneRouteCoordinator` paused while App Lock withholds content and
   /// replays any deferred notification taps once unlock succeeds and an account is active.
-  private func syncAppLockRoutingState() {
+  func syncAppLockRoutingState() {
     let withholding = appLock.shouldWithholdContent(for: lifecycle)
     SceneRouteCoordinator.shared.setDeliveryPaused(withholding)
+    #if os(iOS)
+      VideoCoordinator.shared.setAppLockCovered(withholding)
+    #endif
     if case .unauthenticated = lifecycle {
       DeferredNotificationTapQueue.shared.clear()
       return
@@ -350,7 +375,7 @@ final class AppStateManager {
   private init(appLock: AppLockCoordinator? = nil) {
     self.appLock = appLock ?? AppLockCoordinator.makeForApp()
     logger.info("AppStateManager initialized")
-    syncAppLockRoutingState()
+    configureAppLockEnabledObserver()
     _ = self.appLock.addLockStateObserver { [weak self] _ in
       self?.syncAppLockRoutingState()
     }
@@ -1045,6 +1070,7 @@ final class AppStateManager {
       TrendingTopicsDiskCache.remove(accountDID: loggingOutDID)
       FeedWidgetDataProvider.shared.clearWidgetData(for: loggingOutDID)
       IncomingSharedDraftHandler.clearStagedDrafts(for: loggingOutDID)
+      WidgetHandoffStore.purgeTokens(forAccountDID: loggingOutDID)
       await IntentClientProvider.shared.invalidateClient(for: loggingOutDID)
       await SpotlightEntityDonator.shared.removeAll()
     }
@@ -1072,6 +1098,7 @@ final class AppStateManager {
     TrendingTopicsDiskCache.remove(accountDID: did)
     FeedWidgetDataProvider.shared.clearWidgetData(for: did)
     IncomingSharedDraftHandler.clearStagedDrafts(for: did)
+    WidgetHandoffStore.purgeTokens(forAccountDID: did)
     await IntentClientProvider.shared.invalidateClient(for: did)
     ThreadManager.clearPrefillCache()
     await MLSInviteLinkPreviewCache.shared.invalidateAll()
@@ -1729,6 +1756,7 @@ final class AppStateManager {
     // Stop showing the removed account's posts in widgets and Spotlight
     FeedWidgetDataProvider.shared.clearWidgetData(for: userDID)
     IncomingSharedDraftHandler.clearStagedDrafts(for: userDID)
+    WidgetHandoffStore.purgeTokens(forAccountDID: userDID)
     await IntentClientProvider.shared.invalidateClient(for: userDID)
     await SpotlightEntityDonator.shared.removeAll()
   }
