@@ -842,27 +842,33 @@ struct MLSChatPerformanceTests {
   }
 
   #if targetEnvironment(simulator) || os(macOS)
-  @Test("The chat tab requests full conversation discovery only for pull to refresh")
-  func accountInventoryIsWiredOnlyToManualChatListRefresh() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    @Test("The chat tab requests full conversation discovery only for pull to refresh")
+    func accountInventoryIsWiredOnlyToManualChatListRefresh() throws {
+      let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       let chat = root.appendingPathComponent("Catbird/Features/Chat")
-      let source = try String(contentsOf: chat.appendingPathComponent("Views/ChatTabView.swift"), encoding: .utf8)
+      let source = try String(
+        contentsOf: chat.appendingPathComponent("Views/ChatConversationListView.swift"),
+        encoding: .utf8
+      )
       let controller = chat.appendingPathComponent("Models/ChatTabSessionController.swift")
       let session = try String(contentsOf: controller, encoding: .utf8)
-    let refresh = try #require(source.range(of: ".refreshable {"))
-    let refreshEnd = try #require(source[refresh.upperBound...].range(of: ".overlay {"))
-    let manualRefresh = source[refresh.upperBound..<refreshEnd.lowerBound]
-      #expect(manualRefresh.contains("await session.refreshAllConversations(appState: appState)"))
+      let refresh = try #require(source.range(of: ".refreshable {"))
+      let refreshEnd = try #require(source[refresh.upperBound...].range(of: ".overlay {"))
+      let manualRefresh = source[refresh.upperBound..<refreshEnd.lowerBound]
+      #expect(manualRefresh.contains("await self.session.refreshAllConversations(appState: self.appState)"))
       #expect(!source.contains("appState.reloadMLSConversations("))
-      // The other reload runs only for an account change, which the iOS chat tab does not ask for.
+      // Account-change reload is an opt-in for the Mac tab only.
       let reloads = session.components(separatedBy: "appState.reloadMLSConversations(")
       #expect(reloads.count == 3)
-      #expect(reloads[0].hasSuffix("if behavior.reloadMLSOnAccountChange {\n          await "))
-      #expect(!ChatTabSessionBehavior().reloadMLSOnAccountChange)
+      #expect(reloads[0].contains("#if os(macOS)\n    func handleAccountContextChanged("))
+      #expect(reloads[0].hasSuffix("if behavior.reloadMLSOnAccountChange {\n            await "))
+      #if os(macOS)
+        #expect(!ChatTabSessionBehavior().reloadMLSOnAccountChange)
+      #endif
       #expect(!source.contains("ChatTabSessionBehavior("))
-    #expect(!source.contains("appState.syncMLS("))
-    #expect(!source.contains("mlsCoordinator.sync("))
-  }
+      #expect(!source.contains("appState.syncMLS("))
+      #expect(!source.contains("mlsCoordinator.sync("))
+    }
   #endif
 
   @Test("WP-4 send service-auth pre-warm fires on healthy thread appear/composer focus and suppresses when blocked or bursty")

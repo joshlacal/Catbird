@@ -229,7 +229,7 @@ struct TrendingTopicsSection: View {
     } label: {
       TrendingTopicRowLabel(item: item)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(TrendingTopicRowButtonStyle())
     .accessibilityElement(children: .combine)
     .accessibilityHint(item.accessibilityHintText)
     .contentShape(Rectangle())

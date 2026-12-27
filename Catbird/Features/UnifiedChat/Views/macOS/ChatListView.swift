@@ -26,6 +26,8 @@
     var onCancelReply: (() -> Void)?
     var isEditing: Bool = false
     var editingPreviewText: String?
+    var editingErrorMessage: String?
+    var onEditDraftChanged: ((String) -> Void)?
     var onCancelEdit: (() -> Void)?
     var onSendOverride: ((String) -> Void)?
     var composerPlaceholder: String?
@@ -34,8 +36,10 @@
     var onDeleteMessageForMe: ((String) -> Void)?
     var isOtherMemberDeleted: Bool = false
     var unavailableComposerReason: String?
+    var characterLimit: Int?
     var mentionSource: ChatMentionSource?
     var mentionSourceID: String?
+    var showsActionStatusBanner: Bool = true
 
     private let chatLogger = Logger(subsystem: "blue.catbird", category: "ChatListView")
 
@@ -79,8 +83,7 @@
     @State private var hasPerformedInitialScroll = false
     @State private var lastScrollToBottomTrigger: Int = 0
     @State private var isLoadingOlderMessages = false
-    @State var unsendStatus: UnsendStatus?
-    @State var unsendDismissTask: Task<Void, Never>?
+    @State var actionStatusDismissTask: Task<Void, Never>?
 
     // MARK: - Body
 
@@ -134,42 +137,21 @@
         }
       }
       .overlay(alignment: .top) {
-        if let unsendStatus {
-          HStack(spacing: Space.sm) {
-            Label {
-              Text(unsendStatus.message)
-            } icon: {
-              Image(systemName: unsendStatus.systemImage)
-                .foregroundStyle(unsendStatus == .failed ? theme.semantic(.danger) : theme.semantic(.success))
-            }
-            .appFont(AppTextRole.footnote)
-
-            Button {
-              dismissUnsendStatus()
-            } label: {
-              Image(systemName: "xmark")
-                .appFont(AppTextRole.caption2.weight(.semibold))
-                .foregroundStyle(theme.text(.secondary))
-                .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(
-              Text("Dismiss status", comment: "Accessibility label for dismissing the unsend confirmation pill"))
+        if showsActionStatusBanner, let status = dataSource.actionStatus {
+          ChatActionStatusBanner(status: status) {
+            dismissActionStatus()
           }
-          .padding(.leading, Space.md)
-          .padding(.trailing, Space.xs)
-          .catbirdGlass(.regular, in: Capsule())
           .padding(.top, Space.sm)
-          .accessibilityLabel(Text(unsendStatus.message))
-          .accessibilityIdentifier("mls-unsend-status")
-          .transition(.opacity)
         }
       }
-      .catbirdAnimation(Motion.exit, value: unsendStatus)
+      .catbirdAnimation(Motion.exit, value: dataSource.actionStatus)
+      .onChange(of: dataSource.actionStatus?.id) { _, newID in
+        guard showsActionStatusBanner else { return }
+        scheduleActionStatusDismiss(for: newID)
+      }
       .onDisappear {
-        unsendDismissTask?.cancel()
-        unsendDismissTask = nil
+        actionStatusDismissTask?.cancel()
+        actionStatusDismissTask = nil
       }
       .safeAreaInset(edge: .bottom) {
         if let unavailableReason = resolvedUnavailableComposerReason {
@@ -190,6 +172,9 @@
               set: { newVal in
                 let wasEmpty = dataSource.draftText.isEmpty
                 dataSource.draftText = newVal
+                if isEditing {
+                  onEditDraftChanged?(newVal)
+                }
                 if wasEmpty && !newVal.isEmpty {
                   dataSource.warmSendServiceAuthIfNeeded()
                 }
@@ -219,11 +204,13 @@
             onCancelReply: onCancelReply,
             isEditing: isEditing,
             editingPreviewText: editingPreviewText,
+            editingErrorMessage: editingErrorMessage,
             onCancelEdit: onCancelEdit,
             placeholder: composerPlaceholder
               ?? String(localized: "Message", comment: "Placeholder text in the chat message input bar"),
             isDisabled: isComposerDisabled,
             clearsDraftOnSend: false,
+            characterLimit: characterLimit,
             mentionSource: mentionSource,
             mentionSourceID: mentionSourceID
           )

@@ -24,6 +24,7 @@ struct QuotesView: View {
   @Binding var path: CatbirdNavigationPath
 
     private let logger = Logger(subsystem: "blue.catbird", category: "QuotesView")
+  private static let contentFilterService = ContentFilterService()
     
     var body: some View {
         VStack {
@@ -104,8 +105,13 @@ struct QuotesView: View {
                 throw NSError(domain: "QuotesView", code: responseCode, userInfo: [NSLocalizedDescriptionKey: "Unexpected response \(responseCode)"])
             }
             
-            var seen = Set<String>()
-            quotes = result.posts.filter { seen.insert($0.uri.uriString()).inserted }
+      let settings = await appState.buildFilterSettings()
+      let visiblePosts = await Self.contentFilterService.filterPostViews(
+        result.posts,
+        settings: settings
+      )
+      var seen = Set<String>()
+      quotes = visiblePosts.filter { seen.insert($0.uri.uriString()).inserted }
             cursor = result.cursor
             hasLoaded = true
         } catch {
@@ -144,8 +150,13 @@ struct QuotesView: View {
                 throw NSError(domain: "QuotesView", code: responseCode, userInfo: [NSLocalizedDescriptionKey: "Unexpected response \(responseCode)"])
             }
             
-            var seen = Set(quotes.map { $0.uri.uriString() })
-            quotes.append(contentsOf: result.posts.filter { seen.insert($0.uri.uriString()).inserted })
+      let settings = await appState.buildFilterSettings()
+      let visiblePosts = await Self.contentFilterService.filterPostViews(
+        result.posts,
+        settings: settings
+      )
+      var seen = Set(quotes.map { $0.uri.uriString() })
+      quotes.append(contentsOf: visiblePosts.filter { seen.insert($0.uri.uriString()).inserted })
             if result.cursor == currentCursor || result.posts.isEmpty {
                 cursor = nil
             } else {

@@ -13,18 +13,18 @@ struct SideDrawerDragStateTests {
   private final class Calls {
     var changed: [CGFloat] = []
     var ended: [(CGFloat, CGFloat)] = []
-    var cancelled = 0
-  }
+      var cancelled = 0
+    }
 
-  private func makeCoordinator(canOpen: @escaping () -> Bool, calls: Calls) -> DrawerPanGesture.Coordinator {
-    DrawerPanGesture.Coordinator(
-      onChanged: { calls.changed.append($0) },
-      onEnded: { calls.ended.append(($0, $1)) },
-      onCancelled: { calls.cancelled += 1 },
-      canOpen: canOpen,
-      isDrawerOpen: { false }
-    )
-  }
+    private func makeCoordinator(canOpen: @escaping () -> Bool, calls: Calls) -> DrawerPanGestureCoordinator {
+      DrawerPanGestureCoordinator(
+        onChanged: { calls.changed.append($0) },
+        onEnded: { calls.ended.append(($0, $1)) },
+        onCancelled: { calls.cancelled += 1 },
+        canOpen: canOpen,
+        isDrawerOpen: { false }
+      )
+    }
 
   @Test("Tracking clamps toward the allowed direction")
   func trackClamps() {
