@@ -7,39 +7,6 @@ import UIKit
 import AppKit
 #endif
 
-// MARK: - TileViewportZoomCalculator
-
-/// Computes viewport/transform scale factors to fit fixed-width desktop tiles inside narrower
-/// viewports without shrinking responsive tiles or disturbing 1.0x CSS border/flex layout.
-enum TileViewportZoomCalculator {
-  static let defaultMinZoom: CGFloat = 0.35
-  static let maxTargetViewportWidth = 16_384
-
-  static func targetZoom(currentZoom: CGFloat, viewportWidth: CGFloat, contentWidth: CGFloat, minZoom: CGFloat = defaultMinZoom) -> CGFloat? {
-    guard currentZoom.isFinite, currentZoom > 0, viewportWidth.isFinite, viewportWidth > 2,
-          contentWidth.isFinite, contentWidth > 0, minZoom.isFinite, minZoom > 0, minZoom <= 1.0,
-          contentWidth > viewportWidth + 1 else { return nil }
-    let rawNext = currentZoom * ((viewportWidth - 2) / contentWidth)
-    guard rawNext.isFinite else { return nil }
-    let clamped = max(minZoom, min(1.0, rawNext))
-    return abs(clamped - currentZoom) > 0.01 ? clamped : nil
-  }
-
-  static func clampedTargetViewportWidth(contentWidth: CGFloat, boundsWidth: CGFloat) -> Int? {
-    guard contentWidth.isFinite, contentWidth > 0, boundsWidth.isFinite, boundsWidth > 0 else { return nil }
-    let clamped = min(CGFloat(maxTargetViewportWidth), max(ceil(contentWidth), ceil(boundsWidth)))
-    return clamped.isFinite && clamped >= 1 ? min(maxTargetViewportWidth, max(1, Int(clamped))) : nil
-  }
-
-  static func scalePlan(currentZoom: CGFloat, boundsWidth: CGFloat, viewportWidth: CGFloat, contentWidth: CGFloat, minZoom: CGFloat = defaultMinZoom) -> (zoom: CGFloat, targetViewportWidth: Int)? {
-    guard viewportWidth.isFinite, viewportWidth > 2, contentWidth.isFinite, contentWidth > viewportWidth + 1, boundsWidth.isFinite, boundsWidth > 2,
-          let zoom = targetZoom(currentZoom: currentZoom, viewportWidth: min(viewportWidth, boundsWidth), contentWidth: contentWidth, minZoom: minZoom),
-          let targetWidth = clampedTargetViewportWidth(contentWidth: contentWidth, boundsWidth: boundsWidth)
-    else { return nil }
-    return (zoom: zoom, targetViewportWidth: targetWidth)
-  }
-}
-
 enum TileWebViewLoadState: Equatable, Sendable { case loading, ready, failed(String) }
 
 /// Cross-platform hardened `WKWebView` host for running an isolated DASL Web Tile.
@@ -66,29 +33,7 @@ struct TileWebView: View {
 
 // MARK: - Platform Representable
 
-@MainActor
-private protocol TileBoundsNotifyingWebView: AnyObject {
-  var onBoundsWidthChange: ((CGFloat) -> Void)? { get set }
-}
-
 #if os(iOS)
-/// `WKWebView` subclass that pauses media playback when detached and reports width changes.
-final class TileAutoPausingWKWebView: WKWebView, TileBoundsNotifyingWebView {
-  var onBoundsWidthChange: ((CGFloat) -> Void)?
-  private var lastReportedBoundsWidth: CGFloat = 0
-
-  override func didMoveToWindow() {
-    super.didMoveToWindow()
-    if window == nil { pauseAllMediaPlayback() }
-  }
-
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    let width = bounds.width
-    if abs(width - lastReportedBoundsWidth) > 1 { lastReportedBoundsWidth = width; onBoundsWidthChange?(width) }
-  }
-}
-
 private struct TilePlatformWebViewRepresentable: UIViewRepresentable {
   let config: TileWebView
   func makeCoordinator() -> TileWebViewCoordinator { TileWebViewCoordinator(config: config) }
@@ -120,17 +65,6 @@ private struct TilePlatformWebViewRepresentable: UIViewRepresentable {
   static func dismantleUIView(_ webView: WKWebView, coordinator: TileWebViewCoordinator) { coordinator.teardown(webView: webView) }
 }
 #elseif os(macOS)
-private final class TileBoundsObservingWKWebView: WKWebView, TileBoundsNotifyingWebView {
-  var onBoundsWidthChange: ((CGFloat) -> Void)?
-  private var lastReportedBoundsWidth: CGFloat = 0
-
-  override func layout() {
-    super.layout()
-    let width = bounds.width
-    if abs(width - lastReportedBoundsWidth) > 1 { lastReportedBoundsWidth = width; onBoundsWidthChange?(width) }
-  }
-}
-
 private struct TilePlatformWebViewRepresentable: NSViewRepresentable {
   let config: TileWebView
   func makeCoordinator() -> TileWebViewCoordinator { TileWebViewCoordinator(config: config) }
@@ -182,9 +116,21 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
 
   init(config: TileWebView) {
     let scheme = config.bridge?.expectedScheme ?? TileSchemeGenerator.makeEphemeralScheme()
+    let token = config.bridge?.bridgeToken ?? TileSchemeGenerator.makeBridgeToken()
     self.manifest = config.manifest
-    self.transport = TileWKURLSchemeHandler(scheme: scheme, manifest: config.manifest, authorDID: config.authorDID, pdsURL: config.pdsURL, resourceLoader: config.resourceLoader, capabilities: config.capabilities)
-    self.bridge = config.bridge ?? TileProtocolBridge(expectedScheme: scheme, sizing: config.manifest.sizing, limits: config.limits)
+    self.transport = TileWKURLSchemeHandler(
+      scheme: scheme, bridgeToken: token, manifest: config.manifest,
+      authorDID: config.authorDID, pdsURL: config.pdsURL,
+      resourceLoader: config.resourceLoader, capabilities: config.capabilities
+    )
+    self.bridge =
+      config.bridge
+      ?? TileProtocolBridge(
+        expectedScheme: scheme,
+        bridgeToken: token,
+        sizing: config.manifest.sizing,
+        limits: config.limits
+      )
     self.lastLimits = config.limits
     self.onTitleChange = config.onTitleChange; self.onLoadStateChange = config.onLoadStateChange
     self.onBridgeReady = config.onBridgeReady; self.onWebViewCreated = config.onWebViewCreated
@@ -197,14 +143,21 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
     configuration.websiteDataStore = .nonPersistent()
     configuration.defaultWebpagePreferences.allowsContentJavaScript = true
     configuration.suppressesIncrementalRendering = false
-    let hardeningScript = WKUserScript(source: TileRuntimeScripts.documentStartHardeningScript(fit: manifest.sizing?.fit), injectionTime: .atDocumentStart, forMainFrameOnly: false)
+    let scriptSource = TileRuntimeScripts.documentStartHardeningScript(
+      fit: manifest.sizing?.fit, bridgeToken: bridge.bridgeToken
+    )
+    let hardeningScript = WKUserScript(source: scriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: false)
     configuration.userContentController.addUserScript(hardeningScript)
     configuration.userContentController.add(bridge.makeWeakHandler(), contentWorld: .page, name: TileRuntimeScripts.bridgeHandlerName)
     transport.attach(to: configuration)
     return configuration
   }
 
+  func recordNativeUserInteraction() { if !hasTornDown { bridge.recordNativeUserInteraction() } }
+
   func startLoading(webView: WKWebView) {
+    let view = webView as? any TileBoundsNotifyingWebView
+    view?.onUserInteraction = { [weak self] in self?.recordNativeUserInteraction() }
     bridge.attach(to: webView)
     titleObservation = webView.observe(\.title, options: [.new]) { [weak self] observed, _ in
       Task { @MainActor [weak self] in
@@ -252,7 +205,9 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
     overflowFitTask?.cancel(); overflowFitTask = nil
     hasFinishedNavigation = false; lastMeasuredBoundsWidth = 0; appliedOverflowZoom = 1.0
     titleObservation?.invalidate(); titleObservation = nil
-    (webView as? any TileBoundsNotifyingWebView)?.onBoundsWidthChange = nil
+    let view = webView as? any TileBoundsNotifyingWebView
+    view?.onBoundsWidthChange = nil
+    view?.onUserInteraction = nil
     webView.pauseAllMediaPlayback(); webView.stopLoading()
     webView.navigationDelegate = nil; webView.uiDelegate = nil
     let controller = webView.configuration.userContentController
@@ -265,15 +220,20 @@ final class TileWebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate
   // MARK: - WKNavigationDelegate & WKUIDelegate
 
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-    guard let url = navigationAction.request.url, !navigationAction.shouldPerformDownload else { decisionHandler(.cancel); return }
-    let scheme = url.scheme?.lowercased() ?? ""
-    if transport.isExpectedOrigin(url) { decisionHandler(.allow); return }
-    let isSubframe = navigationAction.targetFrame?.isMainFrame == false
-    if isSubframe && (scheme == "blob" || scheme == "data" || url.absoluteString.lowercased() == "about:blank") { decisionHandler(.allow); return }
-    if !isSubframe && navigationAction.navigationType == .linkActivated && (scheme == "http" || scheme == "https") {
+    let decision = TileNavigationPolicyEvaluator.decide(
+      url: navigationAction.request.url,
+      shouldPerformDownload: navigationAction.shouldPerformDownload,
+      isSubframe: navigationAction.targetFrame?.isMainFrame == false,
+      isExpectedOrigin: navigationAction.request.url.map { transport.isExpectedOrigin($0) } ?? false,
+      navigationType: navigationAction.navigationType
+    )
+    switch decision {
+    case .allow: decisionHandler(.allow)
+    case .cancel: decisionHandler(.cancel)
+    case .openExternalLink(let url):
       bridge.submitNavigationLinkRequest(url)
+      decisionHandler(.cancel)
     }
-    decisionHandler(.cancel)
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
