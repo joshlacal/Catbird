@@ -51,11 +51,12 @@ swiftc -typecheck -sdk $(xcrun --show-sdk-path --sdk iphonesimulator) \
 swiftc -typecheck -sdk $(xcrun --show-sdk-path --sdk macosx) \
   -target arm64-apple-macos15.6 <file.swift>
 
-# Install local git hooks once (runs swift format lint, design_lint.sh --file, and swiftlint in parallel)
+# Install local git hooks once (runs diff-scoped check_swift_format.sh, design_lint.sh --file, swiftlint, and check_swiftlint_baseline_hook.sh in parallel)
 lefthook install
 
-# Manual pre-review hook check (required for jj users since jj does not trigger git hooks automatically)
+# Manual pre-review hook checks (required for jj users since jj does not trigger git hooks automatically)
 lefthook run pre-commit
+lefthook run pre-push
 
 # Format check & auto-format using Apple's built-in swift format (.swift-format, 2-space indentation)
 xcrun swift format lint --strict --configuration .swift-format <file.swift>
