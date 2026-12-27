@@ -53,6 +53,15 @@ struct AccountMenu: View, Equatable {
   }
 
   var body: some View {
+    let showsQuickFilters = onOpenQuickFilters != nil
+    let accessibilityValue = AccountMenuFilterIndicator.accessibilityValue(
+      activeFilterCount: activeFilterCount,
+      showsQuickFilters: showsQuickFilters
+    )
+    let accessibilityHint = AccountMenuFilterIndicator.accessibilityHint(
+      showsQuickFilters: showsQuickFilters
+    )
+
     Menu {
       navigationSection()
 
@@ -70,15 +79,15 @@ struct AccountMenu: View, Equatable {
       }
       .accessibilityIdentifier("toolbar.accountMenu.settings")
     } label: {
-      AccountMenuAvatarLabel().macOSHitTarget()
+      AccountMenuAvatarLabel(
+        activeFilterCount: activeFilterCount,
+        showsQuickFilters: showsQuickFilters
+      )
+      .macOSHitTarget()
     }
     .accessibilityLabel(Text("Account menu", comment: "Accessibility label for the toolbar avatar menu button."))
-    .accessibilityHint(
-      Text(
-        "Opens Profile, account switching, and Settings.",
-        comment: "Accessibility hint for the toolbar avatar menu button."
-      )
-    )
+    .accessibilityValue(Text(verbatim: accessibilityValue))
+    .accessibilityHint(Text(verbatim: accessibilityHint))
     .accessibilityIdentifier("toolbar.accountMenu")
     .sheet(isPresented: $showingFallbackAccountSwitcher) {
       AccountSwitcherView()
@@ -207,11 +216,52 @@ struct AccountMenu: View, Equatable {
   }
 }
 
+// MARK: - Filter Indicator
+
+/// Pure presentation helpers for the avatar trigger's active Quick Filter badge and VoiceOver copy.
+enum AccountMenuFilterIndicator {
+  static func badgeText(activeFilterCount: Int, showsQuickFilters: Bool) -> String? {
+    guard showsQuickFilters, activeFilterCount > 0 else { return nil }
+    return activeFilterCount > 9 ? "9+" : "\(activeFilterCount)"
+  }
+
+  static func accessibilityValue(activeFilterCount: Int, showsQuickFilters: Bool) -> String {
+    guard showsQuickFilters, activeFilterCount > 0 else { return "" }
+    if activeFilterCount == 1 {
+      return String(
+        localized: "1 quick filter active",
+        comment: "Accessibility value announcing one active feed quick filter on the toolbar avatar menu button."
+      )
+    }
+    return String(
+      localized: "\(activeFilterCount) quick filters active",
+      comment: "Accessibility value announcing multiple active feed quick filters on the toolbar avatar menu button."
+    )
+  }
+
+  static func accessibilityHint(showsQuickFilters: Bool) -> String {
+    if showsQuickFilters {
+      return String(
+        localized: "Opens Profile, Quick Filters, account switching, and Settings.",
+        comment: "Accessibility hint for the toolbar avatar menu button on feed screens."
+      )
+    }
+    return String(
+      localized: "Opens Profile, account switching, and Settings.",
+      comment: "Accessibility hint for the toolbar avatar menu button."
+    )
+  }
+}
+
 /// The active account's avatar. A view of its own so a profile or avatar update redraws
 /// only the button face, not the menu behind it.
 private struct AccountMenuAvatarLabel: View {
   @Environment(AppState.self) private var appState
   @Environment(AppStateManager.self) private var appStateManager
+  @Environment(\.catbirdTheme) private var catbirdTheme
+
+  let activeFilterCount: Int
+  let showsQuickFilters: Bool
 
   var body: some View {
     // Only trust a loaded profile that belongs to the account being shown.
@@ -221,6 +271,10 @@ private struct AccountMenuAvatarLabel: View {
     let account = appStateManager.authentication.availableAccounts
       .first { $0.did == appState.userDID }
     let avatarURL = profile?.finalAvatarURL() ?? account?.cachedAvatarURL
+    let badgeText = AccountMenuFilterIndicator.badgeText(
+      activeFilterCount: activeFilterCount,
+      showsQuickFilters: showsQuickFilters
+    )
 
     AvatarView(
       did: appState.userDID,
@@ -234,5 +288,39 @@ private struct AccountMenuAvatarLabel: View {
     .frame(width: AvatarSize.sm, height: AvatarSize.sm)
     .clipShape(Circle())
     .id("\(appState.userDID)-\(avatarURL?.absoluteString ?? "noavatar")")
+    .overlay {
+      if badgeText != nil {
+        Circle()
+          .strokeBorder(catbirdTheme.accentChrome, lineWidth: Space.hairline)
+      }
+    }
+    .overlay(alignment: .bottomTrailing) {
+      if let badgeText {
+        AccountMenuFilterCountBadge(text: badgeText)
+          .offset(x: Space.xs, y: Space.xs)
+      }
+    }
+    .padding(Space.xs)
+  }
+}
+
+private struct AccountMenuFilterCountBadge: View {
+  @Environment(\.catbirdTheme) private var catbirdTheme
+
+  let text: String
+
+  var body: some View {
+    Text(verbatim: text)
+      .appFont(AppTextRole.caption2.weight(.semibold), monospacedDigits: true)
+      .foregroundStyle(catbirdTheme.onAccent)
+      .lineLimit(1)
+      .minimumScaleFactor(0.75)
+      .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+      .padding(.horizontal, Space.xs)
+      .frame(minWidth: Space.lg, minHeight: Space.lg)
+      .background(Radius.capsule.fill(catbirdTheme.accentChrome))
+      .padding(Space.hairline)
+      .background(Radius.capsule.fill(catbirdTheme.surface(.canvas)))
+      .accessibilityHidden(true)
   }
 }
