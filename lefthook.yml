@@ -5,15 +5,15 @@
 #   lefthook install
 #
 # Note for Jujutsu (jj) users: jj does not invoke git hooks automatically.
-# Run `lefthook run pre-commit` manually before pushing or opening a PR.
+# Run `lefthook run pre-commit` and `lefthook run pre-push` manually before pushing or opening a PR.
 
 pre-commit:
   parallel: true
   commands:
     swift-format:
       glob: "*.swift"
-      exclude: "(^|/)(\\.build|DerivedData|Pods|build|_trash)/"
-      run: xcrun swift format lint --strict --configuration .swift-format {staged_files}
+      exclude: "(^|/)(\\.build|DerivedData|Pods|build|_trash)/|^Catbird/Features/Settings/Models/OpenSourceLicenseCatalog\\.swift$"
+      run: ./scripts/check_swift_format.sh --staged
       fail_text: "Swift formatting check failed. Fix with: xcrun swift format --in-place --configuration .swift-format <file.swift>"
 
     design-lint:
@@ -30,6 +30,11 @@ pre-commit:
       glob: "{Catbird,CatbirdFeedWidget,CatbirdNotificationWidget,NotificationServiceExtension,SharedDraftImporter,CatbirdTests,CatbirdUITests,Packages/CatbirdShared,Packages/CatbirdMacros,Packages/CatbirdStoryCanvas}/**.swift"
       run: swiftlint lint --strict --baseline .swiftlint-baseline.json --force-exclude {staged_files}
       fail_text: "SwiftLint failed. Fix the reported violations above (do not add to .swiftlint-baseline.json unless intentionally grandfathering debt)."
+
+    swiftlint-baseline:
+      glob: ".swiftlint-baseline.json"
+      run: ./scripts/check_swiftlint_baseline_hook.sh --staged
+      fail_text: "SwiftLint baseline ratchet failed. Fix violations in code instead of growing .swiftlint-baseline.json."
 
     dependency-guardrails:
       glob: "{**/Package.resolved,**/Package.swift,Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift,.github/ci/ios-dependencies.json,ci_scripts/**,scripts/verify_ios_ci_dependencies.py,scripts/check_branch_pins.py,scripts/generate_open_source_licenses.py}"
