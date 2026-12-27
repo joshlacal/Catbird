@@ -210,7 +210,7 @@ Rejected: depending on the FastCanvas package, which would add its fonts and mod
 Chose: a tap on share opens one sheet of recent chats, with Send in place and Copy Link, Image and More in one row. Because: a chat took four or five taps and moved the reader to Messages. Links to individual apps moved to the system sheet behind More, which already lists the installed ones. Encrypted chats are listed only from a session that is already open, and a tap on their tile opens it, so looking at a share sheet never starts one. Rejected: opening the session with the sheet, and staging the post in the conversation for a second Send.
 Reversible until: merge. Override by: restoring the previous menu and pickers from history; `PendingChatShareStore` and the conversations that read it are unchanged.
 
-## 2026-12-26 · iPhone and iPad feeds · Let a swipe finish before inserting posts above the reader
+## iPhone and iPad feeds · Let a swipe finish before inserting posts above the reader
 
 A refresh could replace every visible post during a swipe. At rest, the newest posts could briefly appear before the feed moved back. Both problems occurred when a background check added posts above the reading position.
 
