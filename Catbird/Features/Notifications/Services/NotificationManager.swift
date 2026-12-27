@@ -394,7 +394,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     private var waiters: [UUID: CheckedContinuation<AppBskyNotificationDefs.Preferences, Error>] = [:]
     private var cancelledWaiterIDs: Set<UUID> = []
     private var outcome: Result<AppBskyNotificationDefs.Preferences, Error>?
-
+    // periphery:ignore - NotificationPreferencesPersistenceTests observes coalesced callers through the manager.
     var waiterCount: Int { waiters.count }
 
     init(
@@ -463,8 +463,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       }
     }
   }
-
   @ObservationIgnored private var activePreferenceLoad: ActivePreferenceLoad?
+  // periphery:ignore - NotificationPreferencesPersistenceTests checks individual waiter cancellation.
   @MainActor var activePreferenceLoadWaiterCount: Int { activePreferenceLoad?.waiterCount ?? 0 }
   @ObservationIgnored private weak var routedNotificationClient: ATProtoClient?
 

@@ -1478,8 +1478,8 @@ import AppKit
 
     return anyChanged
   }
-
   #if DEBUG
+    // periphery:ignore - PostEditPropagationTests and SurfacesPerformanceTests seed private profile collections.
     struct TestingPostSeed {
       var profile: AppBskyActorDefs.ProfileViewDetailed?
       var posts: [AppBskyFeedDefs.FeedViewPost] = []
@@ -1489,7 +1489,7 @@ import AppKit
       var likes: [AppBskyFeedDefs.FeedViewPost] = []
       var otherUserLikes: [AppBskyFeedDefs.PostView] = []
     }
-
+    // periphery:ignore - PostEditPropagationTests.profileViewModelPatchesAllCollectionsInPlace seeds the model.
     @MainActor
     func seedPostsForTesting(_ seed: TestingPostSeed) {
       if let profile = seed.profile {

@@ -20,14 +20,6 @@ struct ProfileMicroBadge: View {
   private var increased: Bool { theme.isHighContrast || contrast == .increased }
 
   init(
-    _ text: LocalizedStringKey,
-    systemImage: String? = nil,
-    tone: CatbirdTone = .neutral
-  ) {
-    self.init(Text(text), systemImage: systemImage, tone: tone)
-  }
-
-  init(
     _ text: Text,
     systemImage: String? = nil,
     tone: CatbirdTone = .neutral

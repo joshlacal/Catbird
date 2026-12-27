@@ -124,6 +124,34 @@
       #expect(searchVC.searchController.searchBar.text == "catbird mls")
     }
 
+    @Test func supersededHistoryRefillKeepsTheNewerSearchPending() async throws {
+      let (appState, sceneContext) = await self.makeTestAccount(didSuffix: "refillhandoff")
+      defer {
+        sceneContext.invalidate()
+        appState.cleanup()
+      }
+
+      let search = SearchViewController(
+        appState: appState, appStateManager: .isolatedForTesting(), sceneContext: sceneContext,
+        shellEnvironment: CatbirdShellEnvironment(), pathBinding: .constant(CatbirdNavigationPath())
+      )
+      search.loadViewIfNeeded()
+      search.fillRecentSearch(RecentSearchEntry(query: "first", timestamp: Date()))
+      let first = try #require(search.refillTask)
+      first.cancel()
+
+      // Start a replacement without scheduling its timer. Only the old task can finish.
+      let newer = search.refillState.begin(query: "second", isCurrentlyFocused: false)
+      search.setSearchBarText("second")
+      await first.value
+      #expect(search.refillState.isPending(token: newer))
+      #expect(search.isApplyingHistoryRefill)
+      #expect(search.searchController.searchBar.text == "second")
+
+      search.cancelPendingRefill()
+      #expect(!search.isApplyingHistoryRefill)
+    }
+
     @Test func destinationFactoryRoutesUnifiedSecondaryScreensToHostingAndKeepsCoreUIKitControllers()
       async throws
     {
