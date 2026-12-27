@@ -27,6 +27,9 @@ on:
       - ".github/workflows/periphery-dead-code.yml"
       - "scripts/ci/resolve_pr_base.sh"
   workflow_dispatch:
+  schedule:
+    # Weekly Monday 07:00 UTC full-repository monotonic ratchet audit
+    - cron: "0 7 * * 1"
 
 concurrency:
   group: periphery-dead-code-${{ github.event.pull_request.number || github.ref }}
@@ -161,6 +164,9 @@ jobs:
 
           # Bash 3.2 treats an empty array as unset under nounset.
           check_args=(--check)
+          if [[ "$EVENT_NAME" == "schedule" ]]; then
+            check_args+=(--check-ratchet)
+          fi
           is_initialized="$(python3 -c 'import json; print("true" if json.load(open(".periphery-baseline.json")).get("initialized") else "false")')"
           if [[ "$EVENT_NAME" == "pull_request" && "$is_initialized" != "true" ]]; then
             git diff --name-only --diff-filter=ACMR "${BASE_SHA}...HEAD" -- 'Catbird/*.swift' 'Catbird/**/*.swift' \
@@ -189,8 +195,12 @@ jobs:
             exit 0
           fi
           git show "${BASE_SHA}:.periphery-baseline.json" > "$VALIDATION_DIR/base-periphery-baseline.json"
-          python3 scripts/check_periphery_baseline.py \
-            --diff-budgets "$VALIDATION_DIR/base-periphery-baseline.json" .periphery-baseline.json
+          diff_args=(--diff-budgets "$VALIDATION_DIR/base-periphery-baseline.json" .periphery-baseline.json)
+          if git cat-file -e "${BASE_SHA}:.periphery.yml" 2>/dev/null; then
+            git show "${BASE_SHA}:.periphery.yml" > "$VALIDATION_DIR/base-periphery.yml"
+            diff_args+=(--base-config "$VALIDATION_DIR/base-periphery.yml" --head-config .periphery.yml)
+          fi
+          python3 scripts/check_periphery_baseline.py "${diff_args[@]}"
 
       - name: Preserve Periphery reports
         if: always()

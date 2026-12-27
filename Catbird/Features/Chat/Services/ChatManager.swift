@@ -166,6 +166,9 @@ final class ChatManager: StateInvalidationSubscriber {
   ) async throws -> (Int, ChatBskyConvoGetMessages.Output?)
   @ObservationIgnored private let messagePageLoader: MessagePageLoader
 
+  typealias MentionHandleResolver = @Sendable (ATProtoClient, String) async -> DID?
+  @ObservationIgnored private let mentionHandleResolver: MentionHandleResolver
+
   /// A shared post a getMessages page returned, with the accept-labelers DIDs (sorted) the page was
   /// hydrated under.
   struct SharedPostHydration: Equatable, Sendable {
@@ -363,10 +366,14 @@ final class ChatManager: StateInvalidationSubscriber {
     messagePageLoader: @escaping MessagePageLoader = { client, parameters in
       try await client.chat.bsky.convo.getMessages(input: parameters)
     },
-    appliedAcceptLabelers: (@MainActor () -> [String]?)? = nil
+    appliedAcceptLabelers: (@MainActor () -> [String]?)? = nil,
+    mentionHandleResolver: @escaping MentionHandleResolver = { client, handle in
+      await ChatManager.defaultResolveMentionHandle(client: client, handle: handle)
+    }
   ) {
     self.messagePageLoader = messagePageLoader
     self.appliedAcceptLabelersReader = appliedAcceptLabelers
+    self.mentionHandleResolver = mentionHandleResolver
     self.client = client
     self.appState = appState
     logger.debug("ChatManager initialized")
@@ -564,7 +571,7 @@ final class ChatManager: StateInvalidationSubscriber {
         }
       }
       
-    case .postCreated, .replyCreated, .threadUpdated:
+    case .postCreated, .postEdited, .replyCreated, .threadUpdated:
       // These don't affect chat content
       break
       
@@ -1805,25 +1812,6 @@ final class ChatManager: StateInvalidationSubscriber {
     resolvedMentionDIDsByHandle[normalized] = did
   }
 
-  /// Looks up a previously cached or conversation-local DID for `handle`.
-  @MainActor
-  func cachedMentionDID(for handle: String, convoId: String? = nil) -> DID? {
-    guard let normalized = ChatMentionCandidate.normalizedHandle(handle)?.lowercased() else {
-      return nil
-    }
-    if let cached = resolvedMentionDIDsByHandle[normalized] {
-      return cached
-    }
-    if let convoId, let convo = conversation(withID: convoId) {
-      if let member = convo.members.first(where: {
-        $0.handle.description.lowercased() == normalized
-      }) {
-        return member.did
-      }
-    }
-    return nil
-  }
-
   /// Queries `app.bsky.actor.searchActorsTypeahead` for Bluesky DM mention suggestions.
   /// Never called from encrypted MLS chats.
   @MainActor
@@ -1870,21 +1858,88 @@ final class ChatManager: StateInvalidationSubscriber {
   }
 
   // MARK: - Chat Facets (Mentions, Links, Hashtags)
+
+  private static let facetLogger = Logger(subsystem: "blue.catbird", category: "ChatManager")
+
+  private static let linkDetector = try? NSDataDetector(
+    types: NSTextCheckingResult.CheckingType.link.rawValue
+  )
+
+  private static let mentionRegex = try? NSRegularExpression(
+    pattern: #"(?<![a-zA-Z0-9])@([a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(\.[a-zA-Z]{2,})+)"#,
+    options: []
+  )
+
+  private static let hashtagRegex = try? NSRegularExpression(
+    pattern: #"(?<![a-zA-Z0-9])#([^\s\p{P}][^\s]*[^\s\p{P}]|[^\s\p{P}])"#,
+    options: []
+  )
+
+  private static func defaultResolveMentionHandle(client: ATProtoClient, handle: String) async -> DID? {
+    do {
+      let params = AppBskyActorSearchActors.Parameters(q: handle, limit: 1)
+      let (code, response) = try await client.app.bsky.actor.searchActors(input: params)
+      guard !Task.isCancelled else { return nil }
+      if code >= 200 && code < 300, let profile = response?.actors.first,
+        profile.handle.description.lowercased() == handle.lowercased()
+      {
+        return profile.did
+      }
+    } catch {
+      guard !Task.isCancelled else { return nil }
+      Self.facetLogger.debug("Failed to resolve mention @\(handle) via searchActors: \(error.localizedDescription)")
+    }
+
+    guard !Task.isCancelled, let parsedHandle = try? Handle(handleString: handle) else {
+      return nil
+    }
+
+    do {
+      let (code, output) = try await client.com.atproto.identity.resolveHandle(
+        input: ComAtprotoIdentityResolveHandle.Parameters(handle: parsedHandle)
+      )
+      guard !Task.isCancelled else { return nil }
+      if code >= 200 && code < 300, let did = output?.did {
+        return did
+      }
+    } catch {
+      guard !Task.isCancelled else { return nil }
+      Self.facetLogger.debug("Failed to resolve mention @\(handle) via resolveHandle: \(error.localizedDescription)")
+    }
+
+    return nil
+  }
+
+  private struct MentionFacetMatch {
+    let handle: String
+    let lowercasedHandle: String
+    let byteStart: Int
+    let byteEnd: Int
+  }
+
   @MainActor
   func buildChatFacets(for text: String, convoId: String? = nil) async -> [AppBskyRichtextFacet] {
     guard let ticket = pollingBarrier.begin(accountDID: pollingAccountDID) else { return [] }
     defer { pollingBarrier.finish(ticket) }
 
-    var facets: [AppBskyRichtextFacet] = MLSInviteLinkDefaults.linkFacets(in: text)
+    let mayContainLink = ChatTextRenderer.mayContainLink(text)
+    let hasAtSign = text.contains("@")
+    let hasHash = text.contains("#")
+    guard mayContainLink || hasAtSign || hasHash else { return [] }
+
+    var facets: [AppBskyRichtextFacet] = mayContainLink ? MLSInviteLinkDefaults.linkFacets(in: text) : []
+    let nsText = text as NSString
+    let fullNSRange = NSRange(location: 0, length: nsText.length)
 
     // --- Mention facets (@handle) ---
     // Resolve mentions BEFORE NSDataDetector link detection so custom-domain handles
     // (e.g. `@alice.com`, `@bob.dev`) are emitted strictly as Mention facets rather than
     // producing overlapping Link + Mention facets on the same byte range.
-    let mentionPattern = #"(?<![a-zA-Z0-9])@([a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(\.[a-zA-Z]{2,})+)"#
-    if let regex = try? NSRegularExpression(pattern: mentionPattern, options: []) {
-      let ns = text as NSString
-      let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
+    if hasAtSign, let regex = Self.mentionRegex {
+      let matches = regex.matches(in: text, options: [], range: fullNSRange)
+      var mentionMatches: [MentionFacetMatch] = []
+      mentionMatches.reserveCapacity(matches.count)
+
       for m in matches {
         guard m.numberOfRanges > 1 else { continue }
         let fullRange = m.range(at: 0)
@@ -1900,50 +1955,79 @@ final class ChatManager: StateInvalidationSubscriber {
         guard !overlapsExistingFacet else { continue }
 
         let handle = String(text[swiftRange])
+        mentionMatches.append(
+          MentionFacetMatch(
+            handle: handle,
+            lowercasedHandle: handle.lowercased(),
+            byteStart: byteStart,
+            byteEnd: byteEnd
+          )
+        )
+      }
 
-        var resolvedDID: DID? = cachedMentionDID(for: handle, convoId: convoId)
-
-        if resolvedDID == nil, let client {
-          do {
-            let params = AppBskyActorSearchActors.Parameters(q: handle, limit: 1)
-            let (code, response) = try await client.app.bsky.actor.searchActors(input: params)
-            guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return [] }
-            if code >= 200 && code < 300, let profile = response?.actors.first,
-              profile.handle.description.lowercased() == handle.lowercased()
-            {
-              resolvedDID = profile.did
-              resolvedMentionDIDsByHandle[handle.lowercased()] = profile.did
+      if !mentionMatches.isEmpty {
+        var localMentionDIDs: [String: DID] = [:]
+        if let convoId {
+          if let relatedProfiles = relatedProfilesMap[convoId] {
+            for profile in relatedProfiles.values {
+              localMentionDIDs[profile.handle.description.lowercased()] = profile.did
             }
-          } catch {
-            guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else { return [] }
-            logger.debug("Failed to resolve mention @\(handle) via searchActors: \(error.localizedDescription)")
           }
-
-          if resolvedDID == nil, let parsedHandle = try? Handle(handleString: handle) {
-            do {
-              let (code, output) = try await client.com.atproto.identity.resolveHandle(
-                input: ComAtprotoIdentityResolveHandle.Parameters(handle: parsedHandle)
-              )
-              guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID)
-              else {
-                return []
-              }
-              if code >= 200 && code < 300, let did = output?.did {
-                resolvedDID = did
-                resolvedMentionDIDsByHandle[handle.lowercased()] = did
-              }
-            } catch {
-              guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID)
-              else {
-                return []
-              }
-              logger.debug("Failed to resolve mention @\(handle) via resolveHandle: \(error.localizedDescription)")
+          if let convo = conversation(withID: convoId) {
+            for member in convo.members {
+              localMentionDIDs[member.handle.description.lowercased()] = member.did
             }
           }
         }
 
-        if let resolvedDID {
-          let slice = AppBskyRichtextFacet.ByteSlice(byteStart: byteStart, byteEnd: byteEnd)
+        var resolvedByLowercasedHandle: [String: DID] = [:]
+        var unresolvedHandles: [(lowercased: String, original: String)] = []
+        var seenUnresolved: Set<String> = []
+
+        for match in mentionMatches {
+          let key = match.lowercasedHandle
+          if resolvedByLowercasedHandle[key] != nil {
+            continue
+          }
+          if let localDID = resolvedMentionDIDsByHandle[key] ?? localMentionDIDs[key] {
+            resolvedByLowercasedHandle[key] = localDID
+          } else if seenUnresolved.insert(key).inserted {
+            unresolvedHandles.append((lowercased: key, original: match.handle))
+          }
+        }
+
+        if !unresolvedHandles.isEmpty, let client {
+          let resolver = mentionHandleResolver
+          let remoteResolutions = await withTaskGroup(of: (String, DID?).self) { group in
+            for entry in unresolvedHandles {
+              group.addTask {
+                guard !Task.isCancelled else { return (entry.lowercased, nil) }
+                let did = await resolver(client, entry.original)
+                return (entry.lowercased, did)
+              }
+            }
+            var results: [String: DID] = [:]
+            for await (lowercased, did) in group {
+              if let did {
+                results[lowercased] = did
+              }
+            }
+            return results
+          }
+
+          guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else {
+            return []
+          }
+
+          for (lowercased, did) in remoteResolutions {
+            resolvedByLowercasedHandle[lowercased] = did
+            resolvedMentionDIDsByHandle[lowercased] = did
+          }
+        }
+
+        for match in mentionMatches {
+          guard let resolvedDID = resolvedByLowercasedHandle[match.lowercasedHandle] else { continue }
+          let slice = AppBskyRichtextFacet.ByteSlice(byteStart: match.byteStart, byteEnd: match.byteEnd)
           let mention = AppBskyRichtextFacet.Mention(did: resolvedDID)
           let feature = AppBskyRichtextFacet.AppBskyRichtextFacetFeaturesUnion.appBskyRichtextFacetMention(mention)
           facets.append(AppBskyRichtextFacet(index: slice, features: [feature]))
@@ -1952,12 +2036,12 @@ final class ChatManager: StateInvalidationSubscriber {
     }
 
     // --- Link facets (via NSDataDetector) ---
-    if let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
-      let nsText = text as NSString
-      let linkMatches = linkDetector.matches(in: text, options: [], range: NSRange(location: 0, length: nsText.length))
+    if mayContainLink, let linkDetector = Self.linkDetector {
+      let linkMatches = linkDetector.matches(in: text, options: [], range: fullNSRange)
       for match in linkMatches {
         guard let url = match.url,
-              let swiftRange = Range(match.range, in: text) else { continue }
+          let swiftRange = Range(match.range, in: text)
+        else { continue }
         let byteStart = text[text.startIndex..<swiftRange.lowerBound].utf8.count
         let byteEnd = byteStart + text[swiftRange].utf8.count
         let overlapsExistingFacet = facets.contains { existing in
@@ -1977,16 +2061,15 @@ final class ChatManager: StateInvalidationSubscriber {
     }
 
     // --- Hashtag facets (#tag) ---
-    let hashtagPattern = #"(?<![a-zA-Z0-9])#([^\s\p{P}][^\s]*[^\s\p{P}]|[^\s\p{P}])"#
-    if let regex = try? NSRegularExpression(pattern: hashtagPattern, options: []) {
-      let ns = text as NSString
-      let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
+    if hasHash, let regex = Self.hashtagRegex {
+      let matches = regex.matches(in: text, options: [], range: fullNSRange)
       for m in matches {
         guard m.numberOfRanges > 1 else { continue }
         let fullRange = m.range(at: 0)
         let tagRange = m.range(at: 1)
         guard let fullSwiftRange = Range(fullRange, in: text),
-              let tagSwiftRange = Range(tagRange, in: text) else { continue }
+          let tagSwiftRange = Range(tagRange, in: text)
+        else { continue }
         let tag = String(text[tagSwiftRange])
         // Skip if the hashtag is inside a URL (overlaps with a link facet)
         let byteStart = text[text.startIndex..<fullSwiftRange.lowerBound].utf8.count

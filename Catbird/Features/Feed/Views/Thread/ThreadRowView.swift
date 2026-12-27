@@ -34,7 +34,10 @@ struct ThreadRowView: View {
   let measureRole: MeasureRole?
   /// Loading state of the action behind `.readMoreUp` / `.showOtherReplies`.
   let isActionLoading: Bool
+  let highlightedBranchIDs: Set<String>
   let onAction: (() -> Void)?
+  let onToggleBranchCollapse: ((String) -> Void)?
+  let onHighlightBranch: ((String?) -> Void)?
   @Environment(\.catbirdTheme) private var theme
 
   init(
@@ -46,7 +49,10 @@ struct ThreadRowView: View {
     visibilityContext: PostVisibilityContext = .public,
     measureRole: MeasureRole? = nil,
     isActionLoading: Bool = false,
-    onAction: (() -> Void)? = nil
+    highlightedBranchIDs: Set<String> = [],
+    onAction: (() -> Void)? = nil,
+    onToggleBranchCollapse: ((String) -> Void)? = nil,
+    onHighlightBranch: ((String?) -> Void)? = nil
   ) {
     self.row = row
     if let threadItem {
@@ -67,7 +73,10 @@ struct ThreadRowView: View {
     self.visibilityContext = visibilityContext
     self.measureRole = measureRole
     self.isActionLoading = isActionLoading
+    self.highlightedBranchIDs = highlightedBranchIDs
     self.onAction = onAction
+    self.onToggleBranchCollapse = onToggleBranchCollapse
+    self.onHighlightBranch = onHighlightBranch
   }
 
   private var metrics: ThreadRowMetrics { ThreadRowMetrics(row: row) }
@@ -89,14 +98,20 @@ struct ThreadRowView: View {
       .padding(
         .trailing,
         row.isPost
-          ? ThreadReplyGeometry.rowInset - ThreadReplyGeometry.postAvatarLeadingInset
+          ? ThreadReplyGeometry.rowInset
+            - (row.usesTreeGeometry ? PostAvatarScale.tree : PostAvatarScale.regular).avatarLeadingInset
           : ThreadReplyGeometry.rowInset
       )
       .padding(.top, metrics.topPadding)
       .padding(.bottom, metrics.bottomPadding)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(alignment: .topLeading) {
-        ThreadRowConnectors(metrics: metrics)
+        ThreadRowConnectors(
+          metrics: metrics,
+          highlightedBranchIDs: highlightedBranchIDs,
+          onToggleBranchCollapse: onToggleBranchCollapse,
+          onHighlightBranch: onHighlightBranch
+        )
       }
   }
 
@@ -106,6 +121,7 @@ struct ThreadRowView: View {
     case .ancestor, .reply:
       if let itemPost {
         ThreadReplyPostRow(
+          rowID: row.id,
           itemPost: itemPost,
           parentAuthor: parentAuthor,
           // A connected parent is visible right above; otherwise name it.
@@ -113,9 +129,14 @@ struct ThreadRowView: View {
           isReply: row.kind == .reply,
           usesTreeGeometry: row.usesTreeGeometry,
           indentLevel: row.indentLevel,
+          hasCollapsibleBranch: row.kind == .reply && row.lineOut,
+          hasHighlightableChain: row.lineIn || row.lineOut,
+          isHighlighted: highlightedBranchIDs.contains(row.id),
           path: $path,
           appState: appState,
-          visibilityContext: visibilityContext
+          visibilityContext: visibilityContext,
+          onToggleBranchCollapse: onToggleBranchCollapse,
+          onHighlightBranch: onHighlightBranch
         )
       } else {
         tombstoneContent
@@ -144,7 +165,7 @@ struct ThreadRowView: View {
           path.append(NavigationDestination.circlePost(target, circle))
         }
       } label: {
-        HStack(spacing: 6) {
+        HStack(spacing: Space.sm) {
           Text("Show \(count) More Replies", comment: "Button to expand nested replies in a thread — variable is the number of additional replies.")
             .appFont(AppTextRole.subheadline)
           Image(systemName: "chevron.forward")
@@ -174,6 +195,20 @@ struct ThreadRowView: View {
         onToggle: { onAction?() }
       )
 
+    case .collapsedBranch(let parentID, let hiddenCount):
+      ThreadCollapsedBranchRow(
+        parentID: parentID,
+        hiddenCount: hiddenCount,
+        onExpand: {
+          PlatformHaptics.selection()
+          if let onToggleBranchCollapse {
+            onToggleBranchCollapse(parentID)
+          } else {
+            onAction?()
+          }
+        }
+      )
+
     case .anchor:
       EmptyView()
     }
@@ -197,16 +232,18 @@ struct ThreadRowView: View {
   }
 
   /// Extra hit area around compact text controls so they reach the 44pt minimum.
-  private static let hitAreaOutset: CGFloat = max(0, (44 - ThreadReplyGeometry.readMoreHeight) / 2)
+  private static let hitAreaOutset: CGFloat = max(
+    0,
+    (ControlHeight.minHitTarget - ThreadReplyGeometry.readMoreHeight) / 2
+  )
 
   private func actionButton(title: LocalizedStringResource, loadingTitle: LocalizedStringResource, alignment: Alignment) -> some View {
     Button {
       onAction?()
     } label: {
-      HStack(spacing: 8) {
+      HStack(spacing: Space.sm) {
         Text(isActionLoading ? loadingTitle : title)
-          .appFont(AppTextRole.subheadline)
-          .fontWeight(.medium)
+          .appFont(AppTextRole.subheadline.weight(.medium))
         if isActionLoading {
           ProgressView()
             .controlSize(.small)
@@ -247,9 +284,61 @@ private func threadRootURI(for post: AppBskyFeedDefs.PostView) -> ATProtocolURI?
 
 // MARK: - Row content
 
+/// Single-line summary card shown in place of a collapsed reply branch.
+private struct ThreadCollapsedBranchRow: View {
+  let parentID: String
+  let hiddenCount: Int
+  let onExpand: () -> Void
+  @Environment(\.catbirdTheme) private var theme
+
+  private var summaryText: String {
+    if hiddenCount == 1 {
+      return String(
+        localized: "1 reply hidden · Tap to expand",
+        comment: "Summary row shown when a single reply in a thread branch is collapsed"
+      )
+    }
+    return String(
+      localized: "\(hiddenCount) replies hidden · Tap to expand",
+      comment: "Summary row shown when multiple replies in a thread branch are collapsed"
+    )
+  }
+
+  var body: some View {
+    Button(action: onExpand) {
+      HStack(spacing: Space.sm) {
+        Text(summaryText)
+          .appFont(AppTextRole.footnote.weight(.medium))
+          .monospacedDigit()
+          .foregroundStyle(theme.text(.secondary))
+          .lineLimit(1)
+        Spacer(minLength: Space.sm)
+        Image(systemName: "chevron.down")
+          .appFont(AppTextRole.caption2.weight(.semibold))
+          .foregroundStyle(theme.text(.tertiary))
+          .accessibilityHidden(true)
+      }
+      .padding(.horizontal, Space.md)
+      .frame(minHeight: ControlHeight.minHitTarget)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .catbirdCard(.panel, radius: .md)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(summaryText)
+    .accessibilityHint(
+      Text(
+        "Expands hidden replies in this branch",
+        comment: "Accessibility hint for expanding a collapsed reply branch"
+      )
+    )
+    .accessibilityIdentifier("thread.collapsedBranch.\(parentID)")
+  }
+}
+
 /// A post row's `PostView`. Its own view, so the row's body only holds these
 /// few fields; the post view and its modifiers are built in this body alone.
 private struct ThreadReplyPostRow: View {
+  let rowID: String
   let itemPost: EquatableBox<AppBskyUnspeccedDefs.ThreadItemPost>
   let parentAuthor: EquatableBox<AppBskyActorDefs.ProfileViewBasic>?
   /// Names the parent as "in reply to" because it is not the row directly above.
@@ -257,9 +346,14 @@ private struct ThreadReplyPostRow: View {
   let isReply: Bool
   let usesTreeGeometry: Bool
   let indentLevel: Int
+  let hasCollapsibleBranch: Bool
+  let hasHighlightableChain: Bool
+  let isHighlighted: Bool
   @Binding var path: CatbirdNavigationPath
   let appState: AppState
   let visibilityContext: PostVisibilityContext
+  let onToggleBranchCollapse: ((String) -> Void)?
+  let onHighlightBranch: ((String?) -> Void)?
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
   @Environment(\.moderationPolicy) private var moderationPolicy
 
@@ -317,6 +411,16 @@ private struct ThreadReplyPostRow: View {
         path.append(NavigationDestination.circlePost(itemPost.value.post.uri, circle))
       }
     }
+    .modifier(
+      ThreadRowAccessibilityActions(
+        rowID: rowID,
+        hasCollapsibleBranch: hasCollapsibleBranch,
+        hasHighlightableChain: hasHighlightableChain,
+        isHighlighted: isHighlighted,
+        onToggleBranchCollapse: onToggleBranchCollapse,
+        onHighlightBranch: onHighlightBranch
+      )
+    )
     .accessibilityCustomContent(AccessibilityCustomContentKey("Replying to"), replyingTo, importance: .high)
     .accessibilityCustomContent(AccessibilityCustomContentKey("Reply level"), replyLevel)
   }
@@ -336,6 +440,7 @@ private struct ThreadTombstoneRow: View {
   let threadItem: EquatableBox<AppBskyUnspeccedGetPostThreadV2.ThreadItem>?
   @Binding var path: CatbirdNavigationPath
   let appState: AppState
+  @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
     if let threadItem {
@@ -355,7 +460,7 @@ private struct ThreadTombstoneRow: View {
       case .noUnauthenticated:
         Text("Only visible to signed-in users")
           .appFont(AppTextRole.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
 
       case .circlePlaceholder(let placeholder):
         CircleEncryptedStatusRow(state: placeholder.state, ownerHandle: placeholder.ownerHandle)
@@ -363,7 +468,7 @@ private struct ThreadTombstoneRow: View {
       case .unexpected:
         Text("This post can’t be displayed")
           .appFont(AppTextRole.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
       }
     }
   }
@@ -435,23 +540,246 @@ private struct ThreadNotFoundTombstone: View {
 /// The connector pieces one row owns: rails of ancestors that continue past
 /// it, the line or elbow entering it, and the line leaving it. Every x is a
 /// fixed geometry value, so neighbouring rows meet without measuring each other.
+///
+/// Each visible 2pt rail is paired with an invisible 44pt hit band so readers
+/// can tap to collapse/expand a branch or press-and-hold to highlight the
+/// ancestor chain up to the anchor post.
 struct ThreadRowConnectors: View {
   let metrics: ThreadRowMetrics
+  var highlightedBranchIDs: Set<String> = []
+  var onToggleBranchCollapse: ((String) -> Void)?
+  var onHighlightBranch: ((String?) -> Void)?
+  @Environment(\.catbirdTheme) private var theme
+
+  private var isInteractive: Bool {
+    onToggleBranchCollapse != nil || onHighlightBranch != nil
+  }
 
   var body: some View {
-    ThreadRowConnectorShape(metrics: metrics)
+    ZStack(alignment: .topLeading) {
+      ThreadRowConnectorShape(
+        metrics: metrics,
+        highlightedBranchIDs: highlightedBranchIDs,
+        includeHighlighted: false
+      )
       .stroke(
-        Color.secondary.opacity(0.4),
+        theme.border(.prominent),
         style: StrokeStyle(lineWidth: ThreadReplyGeometry.lineWidth, lineCap: .butt, lineJoin: .round)
       )
-      .flipsForRightToLeftLayoutDirection(true)
       .allowsHitTesting(false)
-      .accessibilityHidden(true)
+
+      if !highlightedBranchIDs.isEmpty {
+        ThreadRowConnectorShape(
+          metrics: metrics,
+          highlightedBranchIDs: highlightedBranchIDs,
+          includeHighlighted: true
+        )
+        .stroke(
+          theme.accentChrome,
+          style: StrokeStyle(lineWidth: ThreadReplyGeometry.lineWidth, lineCap: .butt, lineJoin: .round)
+        )
+        .allowsHitTesting(false)
+      }
+
+      if isInteractive {
+        ThreadRowRailHitBands(
+          metrics: metrics,
+          onToggleBranchCollapse: onToggleBranchCollapse,
+          onHighlightBranch: onHighlightBranch
+        )
+      }
+    }
+    .flipsForRightToLeftLayoutDirection(true)
+    .accessibilityHidden(true)
+  }
+}
+
+private struct ThreadRowRailHitBands: View {
+  let metrics: ThreadRowMetrics
+  let onToggleBranchCollapse: ((String) -> Void)?
+  let onHighlightBranch: ((String?) -> Void)?
+
+  var body: some View {
+    GeometryReader { proxy in
+      let height = proxy.size.height
+      let row = metrics.row
+      ZStack(alignment: .topLeading) {
+        ForEach(Array(row.continuingRails.enumerated()), id: \.offset) { level, continues in
+          if continues, let ownerID = railOwnerID(at: level, in: row) {
+            ThreadRailHitBand(
+              ownerID: ownerID,
+              railX: ThreadReplyGeometry.railX(level: level),
+              topY: 0,
+              bandHeight: height,
+              onToggleBranchCollapse: onToggleBranchCollapse,
+              onHighlightBranch: onHighlightBranch
+            )
+          }
+        }
+
+        if row.lineIn, let parentID = row.parentID {
+          let incomingHeight =
+            metrics.incomingLineBends
+            ? metrics.markerCenterY + ThreadReplyGeometry.lineGap
+            : max(0, metrics.markerTop - ThreadReplyGeometry.lineGap)
+          let canCollapseParent = row.depth > 1
+          ThreadRailHitBand(
+            ownerID: parentID,
+            railX: metrics.incomingLineX,
+            topY: 0,
+            bandHeight: incomingHeight,
+            onToggleBranchCollapse: canCollapseParent ? onToggleBranchCollapse : nil,
+            onHighlightBranch: onHighlightBranch
+          )
+        }
+
+        if row.lineOut {
+          let startY = metrics.outgoingLineStartY(rowHeight: height)
+          if startY < height {
+            let canCollapseSelf = row.kind == .reply
+            ThreadRailHitBand(
+              ownerID: row.id,
+              railX: metrics.outgoingLineX,
+              topY: startY,
+              bandHeight: height - startY,
+              onToggleBranchCollapse: canCollapseSelf ? onToggleBranchCollapse : nil,
+              onHighlightBranch: onHighlightBranch
+            )
+          }
+        }
+      }
+    }
+  }
+
+  private func railOwnerID(at level: Int, in row: ThreadRow) -> String? {
+    guard row.railOwnerIDs.indices.contains(level) else { return nil }
+    let owner = row.railOwnerIDs[level]
+    return owner.isEmpty ? nil : owner
+  }
+}
+
+private struct ThreadRailHitBand: View {
+  let ownerID: String
+  let railX: CGFloat
+  let topY: CGFloat
+  let bandHeight: CGFloat
+  let onToggleBranchCollapse: ((String) -> Void)?
+  let onHighlightBranch: ((String?) -> Void)?
+
+  private var resolvedHeight: CGFloat {
+    max(ControlHeight.minHitTarget, bandHeight)
+  }
+
+  var body: some View {
+    Color.clear
+      .frame(width: ControlHeight.minHitTarget, height: resolvedHeight)
+      .contentShape(Rectangle())
+      .catbirdAccessibleContainerAction(
+        String(localized: "Collapse replies", comment: "VoiceOver action to collapse replies under a thread post"),
+        isEnabled: onToggleBranchCollapse != nil
+      ) {
+        PlatformHaptics.selection()
+        onToggleBranchCollapse?(ownerID)
+      }
+      .modifier(
+        RailLongPressHighlightModifier(
+          isEnabled: onHighlightBranch != nil,
+          onHighlight: { highlighted in
+            if highlighted {
+              PlatformHaptics.light()
+              onHighlightBranch?(ownerID)
+            } else {
+              onHighlightBranch?(nil)
+            }
+          }
+        )
+      )
+      // Position last so both gestures stay within the 44pt rail.
+      .position(x: railX, y: topY + resolvedHeight / 2)
+  }
+}
+
+private struct RailLongPressHighlightModifier: ViewModifier {
+  let isEnabled: Bool
+  let onHighlight: (Bool) -> Void
+
+  @State private var isHighlighting = false
+
+  func body(content: Content) -> some View {
+    if isEnabled {
+      content.onLongPressGesture(
+        minimumDuration: 0.3,
+        pressing: { isPressing in
+          if !isPressing && isHighlighting {
+            isHighlighting = false
+            onHighlight(false)
+          }
+        },
+        perform: {
+          isHighlighting = true
+          onHighlight(true)
+        }
+      )
+    } else {
+      content
+    }
+  }
+}
+
+private struct ThreadRowAccessibilityActions: ViewModifier {
+  let rowID: String
+  let hasCollapsibleBranch: Bool
+  let hasHighlightableChain: Bool
+  let isHighlighted: Bool
+  let onToggleBranchCollapse: ((String) -> Void)?
+  let onHighlightBranch: ((String?) -> Void)?
+
+  func body(content: Content) -> some View {
+    content
+      .modifier(
+        ConditionalAccessibilityAction(
+          isEnabled: hasCollapsibleBranch && onToggleBranchCollapse != nil,
+          title: Text("Collapse replies", comment: "VoiceOver action to collapse replies under a thread post")
+        ) {
+          PlatformHaptics.selection()
+          onToggleBranchCollapse?(rowID)
+        }
+      )
+      .modifier(
+        ConditionalAccessibilityAction(
+          isEnabled: hasHighlightableChain && onHighlightBranch != nil,
+          title: isHighlighted
+            ? Text("Clear highlighted reply chain", comment: "VoiceOver action to clear ancestor rail highlighting")
+            : Text(
+              "Highlight reply chain",
+              comment: "VoiceOver action to highlight ancestor rails up to the anchor post"
+            )
+        ) {
+          PlatformHaptics.light()
+          onHighlightBranch?(isHighlighted ? nil : rowID)
+        }
+      )
+  }
+}
+
+private struct ConditionalAccessibilityAction: ViewModifier {
+  let isEnabled: Bool
+  let title: Text
+  let action: () -> Void
+
+  func body(content: Content) -> some View {
+    if isEnabled {
+      content.accessibilityAction(named: title, action)
+    } else {
+      content
+    }
   }
 }
 
 private struct ThreadRowConnectorShape: Shape {
   let metrics: ThreadRowMetrics
+  let highlightedBranchIDs: Set<String>
+  let includeHighlighted: Bool
 
   func path(in rect: CGRect) -> Path {
     let height = rect.height
@@ -459,33 +787,44 @@ private struct ThreadRowConnectorShape: Shape {
     var path = Path()
 
     for (level, continues) in row.continuingRails.enumerated() where continues {
+      let ownerID = row.railOwnerIDs.indices.contains(level) ? row.railOwnerIDs[level] : ""
+      let isHighlighted = !ownerID.isEmpty && highlightedBranchIDs.contains(ownerID)
+      guard isHighlighted == includeHighlighted else { continue }
       let railX = ThreadReplyGeometry.railX(level: level)
       path.move(to: CGPoint(x: railX, y: 0))
       path.addLine(to: CGPoint(x: railX, y: height))
     }
 
     if row.lineIn {
-      let lineX = metrics.incomingLineX
-      if metrics.incomingLineBends {
-        let elbowY = metrics.markerCenterY
-        let endX = metrics.markerLeading - ThreadReplyGeometry.lineGap
-        let radius = min(ThreadReplyGeometry.elbowRadius, max(0, endX - lineX), elbowY)
-        path.move(to: CGPoint(x: lineX, y: 0))
-        path.addLine(to: CGPoint(x: lineX, y: elbowY - radius))
-        path.addQuadCurve(to: CGPoint(x: lineX + radius, y: elbowY), control: CGPoint(x: lineX, y: elbowY))
-        path.addLine(to: CGPoint(x: endX, y: elbowY))
-      } else {
-        path.move(to: CGPoint(x: lineX, y: 0))
-        path.addLine(to: CGPoint(x: lineX, y: max(0, metrics.markerTop - ThreadReplyGeometry.lineGap)))
+      let isHighlighted =
+        highlightedBranchIDs.contains(row.id)
+        && (row.parentID.map { highlightedBranchIDs.contains($0) } ?? false)
+      if isHighlighted == includeHighlighted {
+        let lineX = metrics.incomingLineX
+        if metrics.incomingLineBends {
+          let elbowY = metrics.markerCenterY
+          let endX = metrics.markerLeading - ThreadReplyGeometry.lineGap
+          let radius = min(ThreadReplyGeometry.elbowRadius, max(0, endX - lineX), elbowY)
+          path.move(to: CGPoint(x: lineX, y: 0))
+          path.addLine(to: CGPoint(x: lineX, y: elbowY - radius))
+          path.addQuadCurve(to: CGPoint(x: lineX + radius, y: elbowY), control: CGPoint(x: lineX, y: elbowY))
+          path.addLine(to: CGPoint(x: endX, y: elbowY))
+        } else {
+          path.move(to: CGPoint(x: lineX, y: 0))
+          path.addLine(to: CGPoint(x: lineX, y: max(0, metrics.markerTop - ThreadReplyGeometry.lineGap)))
+        }
       }
     }
 
     if row.lineOut {
-      let lineX = metrics.outgoingLineX
-      let startY = metrics.outgoingLineStartY(rowHeight: height)
-      if startY < height {
-        path.move(to: CGPoint(x: lineX, y: startY))
-        path.addLine(to: CGPoint(x: lineX, y: height))
+      let isHighlighted = highlightedBranchIDs.contains(row.id)
+      if isHighlighted == includeHighlighted {
+        let lineX = metrics.outgoingLineX
+        let startY = metrics.outgoingLineStartY(rowHeight: height)
+        if startY < height {
+          path.move(to: CGPoint(x: lineX, y: startY))
+          path.addLine(to: CGPoint(x: lineX, y: height))
+        }
       }
     }
 
@@ -497,7 +836,7 @@ private struct ThreadRowConnectorShape: Shape {
 
 /// The anchor post with the line entering its avatar from the ancestor above.
 ///
-/// The main post view pins its avatar to its top edge, 6pt in from its leading
+/// The main post view pins its avatar to its top edge, 4pt in from its leading
 /// edge, so this padding puts the avatar on the linear line x and at
 /// `ThreadReplyGeometry.anchorAvatarTop`. Replies below draw their own branch
 /// divider, so the anchor has none.
@@ -506,28 +845,40 @@ struct ThreadAnchorPostView: View {
   /// otherwise carry a copy of it.
   private let post: EquatableBox<AppBskyFeedDefs.PostView>
   let showsLineFromParent: Bool
+  let isParentRailHighlighted: Bool
+  let parentRowID: String?
   @Binding var path: CatbirdNavigationPath
   let appState: AppState
   let visibilityContext: PostVisibilityContext
   let opThreadPostIndex: Int?
   let opThreadPostCount: Int?
+  let onSelectOPPost: ((Int) -> Void)?
+  let onHighlightBranch: ((String?) -> Void)?
 
   init(
     post: AppBskyFeedDefs.PostView,
     showsLineFromParent: Bool,
+    isParentRailHighlighted: Bool = false,
+    parentRowID: String? = nil,
     path: Binding<CatbirdNavigationPath>,
     appState: AppState,
     visibilityContext: PostVisibilityContext = .public,
     opThreadPostIndex: Int? = nil,
-    opThreadPostCount: Int? = nil
+    opThreadPostCount: Int? = nil,
+    onSelectOPPost: ((Int) -> Void)? = nil,
+    onHighlightBranch: ((String?) -> Void)? = nil
   ) {
     self.post = EquatableBox(post)
     self.showsLineFromParent = showsLineFromParent
+    self.isParentRailHighlighted = isParentRailHighlighted
+    self.parentRowID = parentRowID
     self._path = path
     self.appState = appState
     self.visibilityContext = visibilityContext
     self.opThreadPostIndex = opThreadPostIndex
     self.opThreadPostCount = opThreadPostCount
+    self.onSelectOPPost = onSelectOPPost
+    self.onHighlightBranch = onHighlightBranch
   }
 
   var body: some View {
@@ -539,7 +890,8 @@ struct ThreadAnchorPostView: View {
         appState: appState,
         visibilityContext: visibilityContext,
         opThreadPostIndex: opThreadPostIndex,
-        opThreadPostCount: opThreadPostCount
+        opThreadPostCount: opThreadPostCount,
+        onSelectOPPost: onSelectOPPost
       )
 
       AskCatbirdThreadDigestCard(
@@ -553,7 +905,12 @@ struct ThreadAnchorPostView: View {
     .padding(.top, ThreadReplyGeometry.anchorAvatarTop)
     .padding(.bottom, ThreadReplyGeometry.postAvatarLeadingInset)
     .background(alignment: .topLeading) {
-      ThreadAnchorLineIn(isVisible: showsLineFromParent)
+      ThreadAnchorLineIn(
+        isVisible: showsLineFromParent,
+        isHighlighted: isParentRailHighlighted,
+        parentRowID: parentRowID,
+        onHighlightBranch: onHighlightBranch
+      )
     }
   }
 }
@@ -561,19 +918,39 @@ struct ThreadAnchorPostView: View {
 /// The line that enters the anchor post's avatar from the ancestor above.
 struct ThreadAnchorLineIn: View {
   let isVisible: Bool
+  var isHighlighted: Bool = false
+  var parentRowID: String?
+  var onHighlightBranch: ((String?) -> Void)?
+  @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
     if isVisible {
-      Path { path in
-        let lineX = ThreadReplyGeometry.linearLineX
-        path.move(to: CGPoint(x: lineX, y: 0))
-        path.addLine(
-          to: CGPoint(x: lineX, y: ThreadReplyGeometry.anchorAvatarTop - ThreadReplyGeometry.lineGap))
+      ZStack(alignment: .topLeading) {
+        Path { path in
+          let lineX = ThreadReplyGeometry.linearLineX
+          path.move(to: CGPoint(x: lineX, y: 0))
+          path.addLine(
+            to: CGPoint(x: lineX, y: ThreadReplyGeometry.anchorAvatarTop - ThreadReplyGeometry.lineGap))
+        }
+        .stroke(
+          isHighlighted ? theme.accentChrome : theme.border(.prominent),
+          lineWidth: ThreadReplyGeometry.lineWidth
+        )
+        .allowsHitTesting(false)
+
+        if let parentRowID, onHighlightBranch != nil {
+          ThreadRailHitBand(
+            ownerID: parentRowID,
+            railX: ThreadReplyGeometry.linearLineX,
+            topY: 0,
+            bandHeight: ThreadReplyGeometry.anchorAvatarTop,
+            onToggleBranchCollapse: nil,
+            onHighlightBranch: onHighlightBranch
+          )
+        }
       }
-      .stroke(Color.secondary.opacity(0.4), lineWidth: ThreadReplyGeometry.lineWidth)
       .frame(height: ThreadReplyGeometry.anchorAvatarTop, alignment: .top)
       .flipsForRightToLeftLayoutDirection(true)
-      .allowsHitTesting(false)
       .accessibilityHidden(true)
     }
   }

@@ -78,9 +78,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tools/design-lint/.build
-          key: design-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/design-lint/Package.swift', 'tools/design-lint/Package.resolved', 'tools/design-lint/Sources/**') }}
+          key: design-lint-${{ runner.os }}-${{ runner.arch }}-xcode27.1-${{ hashFiles('tools/design-lint/Package.swift', 'tools/design-lint/Package.resolved', 'tools/design-lint/Sources/**') }}
           restore-keys: |
-            design-lint-${{ runner.os }}-${{ runner.arch }}-
+            design-lint-${{ runner.os }}-${{ runner.arch }}-xcode27.1-
 
       - name: Run tools/design-lint unit tests
         working-directory: tools/design-lint

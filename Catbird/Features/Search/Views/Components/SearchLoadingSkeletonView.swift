@@ -9,12 +9,11 @@ import SwiftUI
 
 /// Skeleton loading view shown during search operations
 struct SearchLoadingSkeletonView: View {
-    @Environment(AppState.self) private var appState
-    @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var theme
     
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
+      VStack(spacing: Space.lg) {
                 // Profiles section skeleton
                 SearchSectionSkeleton(
                     title: LocalizedStringResource("Profiles", comment: "Search loading skeleton section header for user profiles"),
@@ -40,9 +39,9 @@ struct SearchLoadingSkeletonView: View {
                 )
             }
             .mainContentFrame()
-            .padding(.top, 8)
+      .padding(.top, Space.sm)
         }
-        .background(Color.dynamicGroupedBackground(appState.themeManager, currentScheme: colorScheme))
+    .background(theme.surface(.grouped))
     }
 }
 
@@ -53,37 +52,33 @@ struct SearchSectionSkeleton: View {
     let itemCount: Int
     let itemType: SearchSkeletonItemType
     
-    @Environment(AppState.self) private var appState
-    @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var theme
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: Space.md) {
             // Section header
             HStack {
                 Image(systemName: icon)
-                    .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
                     .appFont(AppTextRole.subheadline)
                 
                 Text(title)
-                    .appFont(AppTextRole.headline)
-                    .fontWeight(.semibold)
+          .appFont(AppTextRole.headline.weight(.semibold))
                 
                 Spacer()
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.top, Space.md)
             
             // Skeleton items
-            VStack(spacing: 8) {
+      VStack(spacing: Space.sm) {
                 ForEach(0..<itemCount, id: \.self) { _ in
                     SkeletonItemView(type: itemType)
                 }
             }
         }
-        .background(
-            Color.dynamicGroupedBackground(appState.themeManager, currentScheme: colorScheme).opacity(0.8)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+    .background(theme.surface(.card))
+    .catbirdClip(.md)
     }
 }
 
@@ -91,38 +86,37 @@ struct SearchSectionSkeleton: View {
 struct SkeletonItemView: View {
     let type: SearchSkeletonItemType
     
-    @Environment(AppState.self) private var appState
-    @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var theme
     
     var body: some View {
-        HStack(spacing: 12) {
+    HStack(spacing: Space.md) {
             // Avatar/Icon
             Circle()
-                .fill(Color.secondary.opacity(0.3))
+        .fill(theme.surface(.elevated))
                 .frame(width: avatarSize, height: avatarSize)
         .catbirdShimmer()
             
             // Content
-            VStack(alignment: .leading, spacing: 6) {
+      VStack(alignment: .leading, spacing: Space.sm) {
                 // Title
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color.secondary.opacity(0.3))
+        Radius.xs.shape
+          .fill(theme.surface(.elevated))
                     .frame(height: titleHeight)
                     .frame(maxWidth: titleWidth)
           .catbirdShimmer()
                 
                 // Subtitle
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color.secondary.opacity(0.2))
+        Radius.xs.shape
+          .fill(theme.border(.subtle))
                     .frame(height: subtitleHeight)
                     .frame(maxWidth: subtitleWidth)
           .catbirdShimmer()
                 
                 // Additional content for posts
                 if type == .post {
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color.secondary.opacity(0.15))
-                        .frame(height: 12)
+          Radius.xs.shape
+            .fill(theme.border(.subtle))
+            .frame(height: Space.md)
                         .frame(maxWidth: .infinity)
             .catbirdShimmer()
                 }
@@ -130,8 +124,8 @@ struct SkeletonItemView: View {
             
             Spacer()
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.vertical, Space.md)
     }
     
     // Type-specific sizing

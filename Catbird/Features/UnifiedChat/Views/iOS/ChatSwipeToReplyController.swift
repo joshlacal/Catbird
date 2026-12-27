@@ -67,6 +67,10 @@ final class ChatSwipeToReplyController: NSObject, UIGestureRecognizerDelegate {
     let translation = pan.translation(in: collectionView)
     let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
     guard let target = resolveTarget(start) else { return false }
+      let startInCell = collectionView.convert(start, to: target.cell.contentView)
+      guard !Self.containsSwipeExclusion(in: target.cell.contentView, at: startInCell) else {
+        return false
+      }
     let rule = ChatSwipeReplyRule(
       isOutgoing: target.isOutgoing,
       isRightToLeft: collectionView.effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -145,5 +149,35 @@ final class ChatSwipeToReplyController: NSObject, UIGestureRecognizerDelegate {
     let x = rule.direction > 0 ? travel : target.cell.bounds.width - travel
     return CGPoint(x: x, y: target.bubbleFrame.midY)
   }
-}
+
+    /// Returns true when `point` (in `root`'s coordinate space) lands inside an
+    /// interactive horizontal scrub region that owns horizontal drags.
+    private static func containsSwipeExclusion(in root: UIView, at point: CGPoint) -> Bool {
+      if root is ChatSwipeExclusionUIView {
+        return root.bounds.contains(point)
+      }
+      for subview in root.subviews where !subview.isHidden && subview.alpha > 0.01 {
+        let localPoint = subview.convert(point, from: root)
+        if containsSwipeExclusion(in: subview, at: localPoint) {
+          return true
+        }
+      }
+      return false
+    }
+  }
+
+  /// Marker view embedded behind horizontally scrubbable controls (such as the
+  /// voice waveform track) so `ChatSwipeToReplyController` yields horizontal pans.
+  final class ChatSwipeExclusionUIView: UIView {
+    override init(frame: CGRect) {
+      super.init(frame: frame)
+      isUserInteractionEnabled = false
+      backgroundColor = .clear
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+      fatalError("init(coder:) has not been implemented")
+    }
+  }
 #endif

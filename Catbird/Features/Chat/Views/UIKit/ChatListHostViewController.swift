@@ -214,7 +214,7 @@
         appState: self.appState,
         hasPushedDestination: self.hasPushedDetailRoute,
         onMLSInitError: { [weak self] errorMessage in
-          self?.uiState.mlsConversationPrompt = .status(
+          self?.uiState.inboxPrompt = .status(
             title: String(
               localized: "Encrypted Chat",
               comment: "Alert title when encrypted chat setup fails"
@@ -294,6 +294,6 @@
   @Observable
   final class ChatListHostUIState {
     var isSplitActive = false
-    var mlsConversationPrompt: MLSConversationPrompt?
+    var inboxPrompt: ChatInboxPrompt?
   }
 #endif

@@ -276,13 +276,23 @@ private struct SocialFixtureProfile: View {
     @State private var path = CatbirdNavigationPath()
 
   var body: some View {
-    UnifiedProfileView(
-      did: SocialActionsFixtureData.profile.did.didString(),
-      appState: appState,
-      path: $path
-    )
-    .environment(appState)
-    .environment(sceneContext)
+      #if os(iOS)
+        ProfileScreenRepresentable(
+          did: SocialActionsFixtureData.profile.did.didString(),
+          appState: appState,
+          path: $path
+        )
+        .environment(appState)
+        .environment(sceneContext)
+      #else
+        UnifiedProfileView(
+          did: SocialActionsFixtureData.profile.did.didString(),
+          appState: appState,
+          path: $path
+        )
+        .environment(appState)
+        .environment(sceneContext)
+      #endif
   }
 }
 

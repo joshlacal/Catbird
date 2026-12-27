@@ -43,9 +43,12 @@
   }
 
   struct PostImageMedia {
-    var photos: [URI] = []
+    var requiredPhotos: [URI] = []
+    var optionalThumbnails: [URI] = []
     var external: AppBskyEmbedExternal.ViewExternal?
     var video = false
+
+    var photos: [URI] { requiredPhotos + optionalThumbnails }
 
     init(_ embed: AppBskyFeedDefs.PostViewEmbedUnion?) {
       switch embed {
@@ -72,18 +75,18 @@
     private init(media: AppBskyEmbedRecordWithMedia.ViewMediaUnion?) {
       switch media {
       case .appBskyEmbedImagesView(let images):
-        photos = images.images.map(\.fullsize)
+        requiredPhotos = images.images.map(\.fullsize)
       case .appBskyEmbedGalleryView(let gallery):
-        photos = gallery.items.compactMap {
+        requiredPhotos = gallery.items.compactMap {
           guard case .appBskyEmbedGalleryViewImage(let image) = $0 else { return nil }
           return image.fullsize
         }
       case .appBskyEmbedExternalView(let link):
         external = link.external
-        if let thumb = link.external.thumb { photos = [thumb] }
+        if let thumb = link.external.thumb { optionalThumbnails = [thumb] }
       case .appBskyEmbedVideoView(let view):
         video = true
-        if let thumbnail = view.thumbnail { photos = [thumbnail] }
+        if let thumbnail = view.thumbnail { optionalThumbnails = [thumbnail] }
       default: break
       }
     }
@@ -98,6 +101,18 @@
       case .portrait: "Portrait"
       case .story: "Story"
       }
+    }
+
+    var switchTitle: LocalizedStringKey {
+      switch self {
+      case .square: "Switch to Square"
+      case .portrait: "Switch to Portrait"
+      case .story: "Switch to Story"
+      }
+    }
+
+    var tallerFormats: [PostImageFormat] {
+      Self.allCases.filter { $0.pixels.height > pixels.height }
     }
 
     /// Export at a fixed system text size while keeping Catbird's typography choices.

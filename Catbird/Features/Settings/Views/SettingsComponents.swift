@@ -23,6 +23,62 @@ enum SettingsIconFamily: CaseIterable {
   }
 }
 
+extension SettingsScreenID {
+  var systemImage: String {
+    switch self {
+    case .messages:
+      "bubble.left.and.bubble.right"
+    case .askCatbird:
+      "sparkles"
+    case .supportCatbird:
+      "heart.fill"
+    default:
+      switch iconFamily {
+      case .account: "person.fill"
+      case .privacy: "hand.raised.fill"
+      case .notifications: "bell.fill"
+      case .feeds: "rectangle.stack.fill"
+      case .moderation: "shield.fill"
+      case .media: "play.rectangle.fill"
+      case .language: "character.bubble.fill"
+      case .appearance: "paintbrush.fill"
+      case .accessibility: "accessibility"
+      case .support: "questionmark.circle.fill"
+      case .advanced: "gearshape.2.fill"
+      }
+    }
+  }
+
+  var iconFamily: SettingsIconFamily {
+    switch self {
+    case .accountSecurity, .accountDetails, .automationLabel:
+      .account
+    case .privacyInteractions, .visibility, .activityPrivacy, .messages, .defaultPostInteractions:
+      .privacy
+    case .notifications, .activitySubscriptions:
+      .notifications
+    case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
+      .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification, .askCatbird:
+      .feeds
+    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers,
+      .mutedAccounts, .mutedThreads, .blockedAccounts:
+      .moderation
+    case .mediaLinks, .externalMedia:
+      .media
+    case .language:
+      .language
+    case .appearance, .appIcon:
+      .appearance
+    case .accessibility, .textReadability:
+      .accessibility
+    case .helpAbout, .supportCatbird, .help, .blueskyHelpCenter, .about, .licenses, .home:
+      .support
+    case .advanced, .providers, .troubleshooting, .systemLogs, .cache:
+      .advanced
+    }
+  }
+}
+
 /// A solid category tile with a white glyph in every theme.
 struct SettingsCategoryIcon: View {
   let systemImage: String
@@ -219,4 +275,38 @@ extension EnvironmentValues {
     static func isCurrent(_ did: String, revision: UInt64) -> Bool {
         isCurrent(did) && AppStateManager.shared.settingsAccountContextRevision == revision
     }
+}
+
+/// Presents the shared unsaved-settings confirmation dialog and save error alert
+/// backed by `SettingsDepartureCoordinator`.
+struct SettingsDepartureAlertsModifier<Action>: ViewModifier {
+  @Bindable var coordinator: SettingsDepartureCoordinator<Action>
+  let dialogMessage: LocalizedStringKey
+  let onResolve: (Bool) -> Void
+
+  func body(content: Content) -> some View {
+    content
+      .confirmationDialog(
+        "Unsaved Settings",
+        isPresented: $coordinator.showingDeparture,
+        titleVisibility: .visible
+      ) {
+        Button("Save") { onResolve(true) }
+        Button("Discard Changes", role: .destructive) { onResolve(false) }
+        Button("Stay", role: .cancel) { coordinator.cancelDeparture() }
+      } message: {
+        Text(dialogMessage)
+      }
+      .alert(
+        "Settings Couldn’t Be Saved",
+        isPresented: Binding(
+          get: { coordinator.departureError != nil },
+          set: { if !$0 { coordinator.departureError = nil } }
+        )
+      ) {
+        Button("OK", role: .cancel) { coordinator.departureError = nil }
+      } message: {
+        Text(coordinator.departureError ?? "")
+      }
+  }
 }

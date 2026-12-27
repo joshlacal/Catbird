@@ -83,4 +83,34 @@ struct ThreadPostNumberTests {
     #expect(ThreadPostNumberView(index: Optional(1), count: nil) == nil)
     #expect(ThreadPostNumberView(index: nil, count: nil) == nil)
   }
+
+  // MARK: - OP Scrubber Tests
+
+  @Test("Clamped index stays within 1...count")
+  func clampedIndexBounds() {
+    #expect(ThreadPostNumberFormatter.clampedIndex(0, count: 4) == 1)
+    #expect(ThreadPostNumberFormatter.clampedIndex(-3, count: 4) == 1)
+    #expect(ThreadPostNumberFormatter.clampedIndex(2, count: 4) == 2)
+    #expect(ThreadPostNumberFormatter.clampedIndex(7, count: 4) == 4)
+    #expect(ThreadPostNumberFormatter.clampedIndex(2, count: 1) == 1)
+  }
+
+  @Test("Horizontal drag translation scrubs cleanly across OP post indices")
+  func scrubbedIndexMapping() {
+    // 4 posts with 30pt per step
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: 0, stepWidth: 30) == 2)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: 30, stepWidth: 30) == 3)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: 60, stepWidth: 30) == 4)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: 120, stepWidth: 30) == 4)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: -30, stepWidth: 30) == 1)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: -90, stepWidth: 30) == 1)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 1, count: 1, translationWidth: 40, stepWidth: 30) == 1)
+    #expect(ThreadPostNumberFormatter.scrubbedIndex(from: 2, count: 4, translationWidth: 24) == 3)
+  }
+
+  @Test("Interactive ThreadPostNumberView accepts onSelectIndex callback")
+  func interactiveViewInit() {
+    let view = ThreadPostNumberView(index: Optional(2), count: Optional(4)) { _ in }
+    #expect(view != nil)
+  }
 }
