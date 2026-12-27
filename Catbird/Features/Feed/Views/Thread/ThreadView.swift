@@ -446,16 +446,17 @@ private struct SwiftUIThreadView: View {
             ThreadAnchorPostView(
                 post: post,
                 showsLineFromParent: row.lineIn,
-                isParentRailHighlighted: row.parentID.map { highlightedBranchIDs.contains($0) } ?? false,
-                parentRowID: row.parentID,
+          isParentRailHighlighted: row.parentID.map { highlightedBranchIDs.contains($0) }
+            ?? false,
+          parentRowID: row.parentID,
                 path: $path,
                 appState: appState,
                 visibilityContext: visibilityContext,
-                opThreadPostIndex: mainPostIndex,
-                opThreadPostCount: mainPostCount,
-                onSelectOPPost: { selectOPPost(at: $0) },
-                onToggleBranchCollapse: { toggleBranchCollapse($0) },
-                onHighlightBranch: { setHighlightedBranch($0) }
+          opThreadPostIndex: mainPostIndex,
+          opThreadPostCount: mainPostCount,
+          onSelectOPPost: { selectOPPost(at: $0) },
+          onToggleBranchCollapse: { toggleBranchCollapse($0) },
+          onHighlightBranch: { setHighlightedBranch($0) }
             )
         } else if let blocked = blockedAnchorItem {
             BlockedContentCard(

@@ -85,21 +85,21 @@ struct ThreadSeparatorView: View {
 
 #if DEBUG
 #Preview {
-  AsyncPreviewContent { _ in
-    VStack(spacing: Space.xl) {
-      ThreadSeparatorView(hiddenPostCount: 5) {
-        logger.debug("Tapped thread continuation")
-      }
+    AsyncPreviewContent { _ in
+      VStack(spacing: Space.xl) {
+        ThreadSeparatorView(hiddenPostCount: 5) {
+          logger.debug("Tapped thread continuation")
+        }
 
-      ThreadSeparatorView(hiddenPostCount: 1) {
-        logger.debug("Tapped thread continuation")
-      }
+        ThreadSeparatorView(hiddenPostCount: 1) {
+          logger.debug("Tapped thread continuation")
+        }
 
-      ThreadSeparatorView(hiddenPostCount: 0) {
-        logger.debug("Tapped thread continuation")
+        ThreadSeparatorView(hiddenPostCount: 0) {
+          logger.debug("Tapped thread continuation")
+        }
       }
-    }
-    .padding(Space.lg)
+      .padding(Space.lg)
   }
 }
 #endif

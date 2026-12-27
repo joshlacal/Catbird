@@ -682,7 +682,8 @@ enum ThreadRowBuilder {
       }
 
       let children = showsChildren ? node.children : []
-      let readMoreCount = showsChildren
+      let readMoreCount =
+        showsChildren
         ? item.moreReplies
         : forest.readMoreCount(for: index, hidden: (start + 1)..<end)
       let hasReadMore = readMoreCount > 0

@@ -417,13 +417,14 @@ struct ThreadReplyLayoutTests {
     ]
 
     let collapsed = build(items, mode: .tree, collapsedBranchIDs: [Self.id("b")])
-    #expect(collapsed.map(\.id) == [
-      Self.id("anchor"),
-      Self.id("a"),
-      Self.id("b"),
-      ThreadRowBuilder.collapsedBranchID(for: Self.id("b")),
-      Self.id("c")
-    ])
+    #expect(
+      collapsed.map(\.id) == [
+        Self.id("anchor"),
+        Self.id("a"),
+        Self.id("b"),
+        ThreadRowBuilder.collapsedBranchID(for: Self.id("b")),
+        Self.id("c")
+      ])
 
     let summary = try #require(collapsed.first { $0.id == ThreadRowBuilder.collapsedBranchID(for: Self.id("b")) })
     #expect(summary.kind == .collapsedBranch(parentID: Self.id("b"), hiddenCount: 2))
@@ -448,12 +449,13 @@ struct ThreadReplyLayoutTests {
       post("d", depth: 4, parent: "c")
     ]
     let collapsed = build(items, mode: .linear, collapsedBranchIDs: [Self.id("b")])
-    #expect(collapsed.map(\.id) == [
-      Self.id("anchor"),
-      Self.id("a"),
-      Self.id("b"),
-      ThreadRowBuilder.collapsedBranchID(for: Self.id("b"))
-    ])
+    #expect(
+      collapsed.map(\.id) == [
+        Self.id("anchor"),
+        Self.id("a"),
+        Self.id("b"),
+        ThreadRowBuilder.collapsedBranchID(for: Self.id("b"))
+      ])
     let replyB = try row("b", in: collapsed)
     #expect(replyB.lineIn)
     #expect(replyB.lineOut)

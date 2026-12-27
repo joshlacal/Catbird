@@ -204,7 +204,9 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
   var isPost: Bool {
     switch kind {
     case .ancestor, .anchor, .reply: true
-    case .readMoreUp, .collapsedCycle, .tombstone, .readMore, .showOtherReplies, .automatedFunnelDisclosure, .collapsedBranch: false
+    case .readMoreUp, .collapsedCycle, .tombstone, .readMore, .showOtherReplies,
+      .automatedFunnelDisclosure, .collapsedBranch:
+      false
     }
   }
 
@@ -219,18 +221,18 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
   }
 
   static func == (lhs: ThreadRow, rhs: ThreadRow) -> Bool {
-    lhs.cachedHash == rhs.cachedHash &&
-    lhs.id == rhs.id &&
-    lhs.kind == rhs.kind &&
-    lhs.depth == rhs.depth &&
-    lhs.parentID == rhs.parentID &&
-    lhs.indentLevel == rhs.indentLevel &&
-    lhs.continuingRails == rhs.continuingRails &&
-    lhs.railOwnerIDs == rhs.railOwnerIDs &&
-    lhs.lineIn == rhs.lineIn &&
-    lhs.lineOut == rhs.lineOut &&
-    lhs.startsBranch == rhs.startsBranch &&
-    lhs.mode == rhs.mode
+    lhs.cachedHash == rhs.cachedHash
+      && lhs.id == rhs.id
+      && lhs.kind == rhs.kind
+      && lhs.depth == rhs.depth
+      && lhs.parentID == rhs.parentID
+      && lhs.indentLevel == rhs.indentLevel
+      && lhs.continuingRails == rhs.continuingRails
+      && lhs.railOwnerIDs == rhs.railOwnerIDs
+      && lhs.lineIn == rhs.lineIn
+      && lhs.lineOut == rhs.lineOut
+      && lhs.startsBranch == rhs.startsBranch
+      && lhs.mode == rhs.mode
   }
 
   func hash(into hasher: inout Hasher) {

@@ -232,7 +232,10 @@ struct ThreadRowView: View {
   }
 
   /// Extra hit area around compact text controls so they reach the 44pt minimum.
-  private static let hitAreaOutset: CGFloat = max(0, (ControlHeight.minHitTarget - ThreadReplyGeometry.readMoreHeight) / 2)
+  private static let hitAreaOutset: CGFloat = max(
+    0,
+    (ControlHeight.minHitTarget - ThreadReplyGeometry.readMoreHeight) / 2
+  )
 
   private func actionButton(title: LocalizedStringResource, loadingTitle: LocalizedStringResource, alignment: Alignment) -> some View {
     Button {
@@ -323,7 +326,10 @@ private struct ThreadCollapsedBranchRow: View {
     .buttonStyle(.plain)
     .accessibilityLabel(summaryText)
     .accessibilityHint(
-      Text("Expands hidden replies in this branch", comment: "Accessibility hint for expanding a collapsed reply branch")
+      Text(
+        "Expands hidden replies in this branch",
+        comment: "Accessibility hint for expanding a collapsed reply branch"
+      )
     )
     .accessibilityIdentifier("thread.collapsedBranch.\(parentID)")
   }
@@ -612,7 +618,8 @@ private struct ThreadRowRailHitBands: View {
         }
 
         if row.lineIn, let parentID = row.parentID {
-          let incomingHeight = metrics.incomingLineBends
+          let incomingHeight =
+            metrics.incomingLineBends
             ? metrics.markerCenterY + ThreadReplyGeometry.lineGap
             : max(0, metrics.markerTop - ThreadReplyGeometry.lineGap)
           let canCollapseParent = row.depth > 1
@@ -756,7 +763,10 @@ private struct ThreadRowAccessibilityActions: ViewModifier {
           isEnabled: hasHighlightableChain && onHighlightBranch != nil,
           title: isHighlighted
             ? Text("Clear highlighted reply chain", comment: "VoiceOver action to clear ancestor rail highlighting")
-            : Text("Highlight reply chain", comment: "VoiceOver action to highlight ancestor rails up to the anchor post")
+            : Text(
+              "Highlight reply chain",
+              comment: "VoiceOver action to highlight ancestor rails up to the anchor post"
+            )
         ) {
           PlatformHaptics.light()
           onHighlightBranch?(isHighlighted ? nil : rowID)
