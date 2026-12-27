@@ -3,7 +3,11 @@ name: Dependency Guardrails
 # Cheap Linux checks on Swift package changes (no Xcode, no macOS runner):
 #   1. No dependency may track a mutable branch, except the explicit
 #      allowlist in scripts/check_branch_pins.py.
-#   2. The Open Source Licenses catalog must list every shipped package at
+#   2. Every in-repo workspace Package.swift manifest must be satisfied by
+#      Catbird.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved,
+#      and shared pins in sub-package lockfiles (e.g. Packages/CatbirdMacros)
+#      must match the workspace lockfile in version and revision.
+#   3. The Open Source Licenses catalog must list every shipped package at
 #      the version and URL in Package.resolved. The full license-text check
 #      runs in iOS Keychain Tests, which already resolves the packages.
 
@@ -17,6 +21,7 @@ on:
       - ".github/ci/ios-dependencies.json"
       - "ci_scripts/**"
       - "scripts/check_branch_pins.py"
+      - "scripts/check_package_lockfile.py"
       - "scripts/generate_open_source_licenses.py"
       - "scripts/verify_ios_ci_dependencies.py"
       - ".github/workflows/dependency-guardrails.yml"
@@ -30,6 +35,7 @@ on:
       - ".github/ci/ios-dependencies.json"
       - "ci_scripts/**"
       - "scripts/check_branch_pins.py"
+      - "scripts/check_package_lockfile.py"
       - "scripts/generate_open_source_licenses.py"
       - "scripts/verify_ios_ci_dependencies.py"
       - ".github/workflows/dependency-guardrails.yml"
@@ -54,6 +60,9 @@ jobs:
 
       - name: Reject mutable branch pins
         run: python3 scripts/check_branch_pins.py
+
+      - name: Verify Package.swift manifests match Package.resolved
+        run: python3 scripts/check_package_lockfile.py
 
       - name: Check the license catalog against Package.resolved
         run: python3 scripts/generate_open_source_licenses.py --check-metadata
