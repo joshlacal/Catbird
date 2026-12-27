@@ -56,7 +56,7 @@ extension PostComposerViewUIKit {
   @ViewBuilder
   func mediaAttachmentsSection(vm: PostComposerViewModel) -> some View {
     let hasMedia = hasActiveAttachments(vm: vm)
-    VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: Space.md) {
       pendingAudioAttachmentSection(vm: vm)
       if let item = vm.bluemoji.sticker {
         BluemojiAttachment(item: item, remove: vm.removeSticker)
@@ -74,7 +74,7 @@ extension PostComposerViewUIKit {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 16)
+    .padding(.horizontal, Space.screenMargin)
     .padding(.bottom, hasMedia ? Space.md : .zero)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier(ComposerAttachmentScrollPolicy.Anchor.singlePost)

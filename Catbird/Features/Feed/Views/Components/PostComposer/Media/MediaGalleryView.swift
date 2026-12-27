@@ -139,7 +139,7 @@ struct MediaGalleryView: View {
       .frame(minHeight: thumbnail.side)
       .contentShape(Rectangle())
       .foregroundStyle(theme.accentText)
-      .background(theme.accentChrome.opacity(0.1))
+      .background(theme.surface(.grouped))
       .catbirdClip(.md)
     }
     .accessibilityLabel("Paste media from clipboard")
