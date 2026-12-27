@@ -108,12 +108,12 @@ struct FeedRowLayoutInput: @unchecked Sendable {
   /// Pixels per point of the screen the row is drawn on. The text's height is rounded up to a
   /// whole pixel, as SwiftUI and `UILabel` size text; `1` rounds to whole points.
   let displayScale: CGFloat
-  /// The line under a post written in a language the reader may not read: the language's name, or
-  /// "Translate from" that language behind a globe.
-  struct LanguageLineInput: @unchecked Sendable {
-    let text: NSAttributedString
-    let showsTranslateIcon: Bool
-  }
+    /// The line under a post written in a language the reader may not read: the language's name, or
+    /// "Translate from" that language behind a globe.
+    struct LanguageLineInput: @unchecked Sendable {
+      let text: NSAttributedString
+      let showsTranslateIcon: Bool
+    }
 
   /// Optional parent post layout input for native 2-post reply context rows (`item.reply != nil`).
   struct ParentPostInput: @unchecked Sendable {
@@ -124,7 +124,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     let isAutomated: Bool
     let pronounSize: CGSize?
     let hasReplyIndicator: Bool
-    let languageLine: LanguageLineInput?
+      let languageLine: LanguageLineInput?
     let text: NSAttributedString
     let embed: FeedRowEmbedLayoutInput?
 
@@ -136,7 +136,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
       isAutomated: Bool = false,
       pronounSize: CGSize? = nil,
       hasReplyIndicator: Bool = false,
-      languageLine: LanguageLineInput? = nil,
+        languageLine: LanguageLineInput? = nil,
       text: NSAttributedString,
       embed: FeedRowEmbedLayoutInput?
     ) {
@@ -147,7 +147,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
       self.isAutomated = isAutomated
       self.pronounSize = pronounSize
       self.hasReplyIndicator = hasReplyIndicator
-      self.languageLine = languageLine
+        self.languageLine = languageLine
       self.text = text
       self.embed = embed
     }
@@ -157,8 +157,8 @@ struct FeedRowLayoutInput: @unchecked Sendable {
   let pronounSize: CGSize?
   /// Whether the main post shows an "In reply to @handle" indicator below its header.
   let hasReplyIndicator: Bool
-  /// The language name or "Translate from" line below the main post's text, if it shows one.
-  let languageLine: LanguageLineInput?
+    /// The language name or "Translate from" line below the main post's text, if it shows one.
+    let languageLine: LanguageLineInput?
   /// Whether the row shows a "Reposted by …" banner above the post.
   let hasRepostBanner: Bool
     let hasKnownLikers: Bool
@@ -190,7 +190,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     self.displayScale = max(displayScale, 1)
     self.pronounSize = pronounSize
     self.hasReplyIndicator = hasReplyIndicator
-    self.languageLine = languageLine
+      self.languageLine = languageLine
     self.hasRepostBanner = hasRepostBanner
       self.hasKnownLikers = hasKnownLikers
     self.embed = embed
@@ -277,7 +277,7 @@ struct FeedRowPostSectionLayout: Equatable, Sendable {
   let optionsButtonFrame: CGRect
   let replyIndicatorFrame: CGRect?
   let textFrame: CGRect
-  let languageLineFrame: CGRect?
+    let languageLineFrame: CGRect?
   let embedLayout: FeedRowEmbedLayout?
   let actionBarFrame: CGRect
 }
@@ -299,7 +299,7 @@ struct FeedRowLayout: Equatable, Sendable {
   let optionsButtonFrame: CGRect
   let replyIndicatorFrame: CGRect?
   let textFrame: CGRect         // .zero height when the post has no text
-  let languageLineFrame: CGRect?
+    let languageLineFrame: CGRect?
   let embedLayout: FeedRowEmbedLayout?
   let actionBarFrame: CGRect
   let dividerFrame: CGRect
@@ -439,7 +439,7 @@ enum FeedRowLayoutEngine {
         timeText: parentInput.timeText, verificationSymbol: parentInput.verificationSymbol,
         isAutomated: parentInput.isAutomated,
         pronounSize: parentInput.pronounSize, hasReplyIndicator: parentInput.hasReplyIndicator,
-        languageLine: parentInput.languageLine,
+          languageLine: parentInput.languageLine,
         text: parentInput.text, embed: parentInput.embed, typography: t, scale: scale)
       parentPostLayout = parentSection
       // Mirrors AuthorAvatarColumn.parentPostIndicator: 2pt vertical bar centered under the
@@ -473,7 +473,7 @@ enum FeedRowLayoutEngine {
       timeText: input.timeText, verificationSymbol: input.verificationSymbol,
       isAutomated: input.isAutomated,
       pronounSize: input.pronounSize, hasReplyIndicator: input.hasReplyIndicator,
-      languageLine: input.languageLine,
+        languageLine: input.languageLine,
         text: input.text, embed: input.embed, typography: t, scale: scale,
         hasKnownLikers: input.hasKnownLikers)
 
@@ -499,7 +499,7 @@ enum FeedRowLayoutEngine {
       optionsButtonFrame: mainSection.optionsButtonFrame,
       replyIndicatorFrame: mainSection.replyIndicatorFrame,
       textFrame: mainSection.textFrame,
-      languageLineFrame: mainSection.languageLineFrame,
+        languageLineFrame: mainSection.languageLineFrame,
       embedLayout: mainSection.embedLayout,
       actionBarFrame: mainSection.actionBarFrame,
       dividerFrame: dividerFrame)
@@ -656,20 +656,20 @@ enum FeedRowLayoutEngine {
       x: contentX + m.textHorizontal, y: afterHeaderY + m.textTop - missingTextInset,
       width: textWidth, height: measuredTextHeight)
 
-    let languageLineFrame: CGRect?
-    let belowTextY: CGFloat
-    if let languageLine, text.length > 0 {
-      let frame = CGRect(
-        x: textFrame.minX,
-        y: textFrame.maxY + m.languageLineTop + (languageLine.showsTranslateIcon ? m.translateLineExtraTop : 0),
-        width: textWidth,
-        height: languageLineHeight(languageLine, width: textWidth, typography: t, scale: scale))
-      languageLineFrame = frame
-      belowTextY = frame.maxY + m.languageLineBottom
-    } else {
-      languageLineFrame = nil
-      belowTextY = textFrame.maxY + m.textBottom - missingTextInset
-    }
+      let languageLineFrame: CGRect?
+      let belowTextY: CGFloat
+      if let languageLine, text.length > 0 {
+        let frame = CGRect(
+          x: textFrame.minX,
+          y: textFrame.maxY + m.languageLineTop + (languageLine.showsTranslateIcon ? m.translateLineExtraTop : 0),
+          width: textWidth,
+          height: languageLineHeight(languageLine, width: textWidth, typography: t, scale: scale))
+        languageLineFrame = frame
+        belowTextY = frame.maxY + m.languageLineBottom
+      } else {
+        languageLineFrame = nil
+        belowTextY = textFrame.maxY + m.textBottom - missingTextInset
+      }
     let embedLayout: FeedRowEmbedLayout?
     let actionTop: CGFloat
     if let embedInput = embed {
@@ -707,22 +707,22 @@ enum FeedRowLayoutEngine {
       optionsButtonFrame: optionsFrame,
       replyIndicatorFrame: replyIndicatorFrame,
       textFrame: textFrame,
-      languageLineFrame: languageLineFrame,
+          languageLineFrame: languageLineFrame,
       embedLayout: embedLayout,
       actionBarFrame: actionBarFrame), sectionBottom)
-  }
-
-  /// The line wraps, as `Text` does in the SwiftUI row, so a large text size grows the row instead
-  /// of cutting the language's name.
-  private static func languageLineHeight(
-    _ line: FeedRowLayoutInput.LanguageLineInput, width: CGFloat, typography: FeedRowTypography, scale: CGFloat
-  ) -> CGFloat {
-    guard line.showsTranslateIcon else {
-      return pixelCeil(textHeight(line.text, width: width), scale: scale)
     }
-    let icon = typography.translateIconSize
-    let labelWidth = max(0, width - icon.width - FeedRowMetrics.translateIconSpacing)
-    return pixelCeil(max(icon.height, textHeight(line.text, width: labelWidth)), scale: scale)
+
+    /// The line wraps, as `Text` does in the SwiftUI row, so a large text size grows the row instead
+    /// of cutting the language's name.
+    private static func languageLineHeight(
+      _ line: FeedRowLayoutInput.LanguageLineInput, width: CGFloat, typography: FeedRowTypography, scale: CGFloat
+    ) -> CGFloat {
+      guard line.showsTranslateIcon else {
+        return pixelCeil(textHeight(line.text, width: width), scale: scale)
+      }
+      let icon = typography.translateIconSize
+      let labelWidth = max(0, width - icon.width - FeedRowMetrics.translateIconSpacing)
+      return pixelCeil(max(icon.height, textHeight(line.text, width: labelWidth)), scale: scale)
   }
 
   // MARK: - Embed Layouts

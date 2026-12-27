@@ -86,8 +86,9 @@ enum FeedRowTestPosts {
         rootUnion = .appBskyFeedDefsBlockedPost(blocked)
       } else {
         let parent = try postView(
-          uri: parentURI, text: replyParentText, likeCount: 3,
-          author: parentAuthor, langs: replyParentLangs, tags: nil, facets: nil, embed: replyParentEmbed, viewerState: nil,
+            uri: parentURI, text: replyParentText, likeCount: 3,
+            author: parentAuthor, langs: replyParentLangs, tags: nil, facets: nil, embed: replyParentEmbed,
+            viewerState: nil,
           replyCount: 2, repostCount: 1, createdAt: Date(timeIntervalSince1970: 0))
         parentUnion = .appBskyFeedDefsPostView(parent)
         rootUnion = .appBskyFeedDefsPostView(parent)

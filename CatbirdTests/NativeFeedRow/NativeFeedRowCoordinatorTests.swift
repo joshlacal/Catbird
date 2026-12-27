@@ -683,50 +683,50 @@ struct NativeFeedRowCoordinatorTests {
       for: galleryRow, layout: galleryContent.layout, scale: 3)
     #expect(galleryPrefetches.contains { $0.url?.absoluteString == "https://cdn.example.test/gallery-thumb-0.jpg" })
     #expect(galleryPrefetches.contains { $0.url?.absoluteString == "https://cdn.example.test/gallery-thumb-3.jpg" })
-  }
+    }
 
-  @Test("Translate from hosts only the tapped post, once, and lets go when it leaves the feed")
-  func translateRequestHostsOnePost() async throws {
-    let fixture = try await Fixture()
-    defer { fixture.tearDown() }
-    let french = "Bonjour tout le monde, je suis très content de vous retrouver ce matin."
-    let first = try FeedRowTestPosts.cachedPost(text: french, langs: ["fr"], postKey: "fr-1")
-    let second = try FeedRowTestPosts.cachedPost(text: french + " Encore.", langs: ["fr"], postKey: "fr-2")
-    fixture.show([first, second])
-    var requests = 0
-    fixture.coordinator.onNeedsReconfigure = { requests += 1 }
+    @Test("Translate from hosts only the tapped post, once, and lets go when it leaves the feed")
+    func translateRequestHostsOnePost() async throws {
+      let fixture = try await Fixture()
+      defer { fixture.tearDown() }
+      let french = "Bonjour tout le monde, je suis très content de vous retrouver ce matin."
+      let first = try FeedRowTestPosts.cachedPost(text: french, langs: ["fr"], postKey: "fr-1")
+      let second = try FeedRowTestPosts.cachedPost(text: french + " Encore.", langs: ["fr"], postKey: "fr-2")
+      fixture.show([first, second])
+      var requests = 0
+      fixture.coordinator.onNeedsReconfigure = { requests += 1 }
 
-    let row = try #require(fixture.coordinator.nativeRow(forPostID: first.id))
-    let content = try #require(fixture.coordinator.content(for: row, width: 402))
-    #expect(content.languageLine?.offersTranslation == true)
-    #expect(content.languageLine?.attributedText.string.contains("French") == true)
-    #expect(content.layout.languageLineFrame != nil)
-    #expect(fixture.coordinator.isCachedNativeRow(forPostID: first.id))
+      let row = try #require(fixture.coordinator.nativeRow(forPostID: first.id))
+      let content = try #require(fixture.coordinator.content(for: row, width: 402))
+      #expect(content.languageLine?.offersTranslation == true)
+      #expect(content.languageLine?.attributedText.string.contains("French") == true)
+      #expect(content.layout.languageLineFrame != nil)
+      #expect(fixture.coordinator.isCachedNativeRow(forPostID: first.id))
 
-    let translate = try #require(fixture.coordinator.actions(for: row).translateForRow)
-    translate(first.id, false)
-    translate(first.id, false)
-    #expect(requests == 1)
-    #expect(fixture.coordinator.takeReconfigureRequest(postID: first.id))
-    #expect(fixture.coordinator.nativeRow(forPostID: first.id) == nil)
-    #expect(!fixture.coordinator.isCachedNativeRow(forPostID: first.id))
-    #expect(fixture.coordinator.nativeRow(forPostID: second.id) != nil)
-    #expect(fixture.coordinator.translationRequest(forPostID: second.id) == nil)
+      let translate = try #require(fixture.coordinator.actions(for: row).translateForRow)
+      translate(first.id, false)
+      translate(first.id, false)
+      #expect(requests == 1)
+      #expect(fixture.coordinator.takeReconfigureRequest(postID: first.id))
+      #expect(fixture.coordinator.nativeRow(forPostID: first.id) == nil)
+      #expect(!fixture.coordinator.isCachedNativeRow(forPostID: first.id))
+      #expect(fixture.coordinator.nativeRow(forPostID: second.id) != nil)
+      #expect(fixture.coordinator.translationRequest(forPostID: second.id) == nil)
 
-    let request = try #require(fixture.coordinator.translationRequest(forPostID: first.id))
-    let firstPost = try #require(try first.feedViewPost.post.record.decoded(AppBskyFeedPost.self))
-    let secondPost = try #require(try second.feedViewPost.post.record.decoded(AppBskyFeedPost.self))
-    #expect(!request.consume(for: secondPost))
-    #expect(request.consume(for: firstPost))
-    #expect(!request.consume(for: firstPost), "scrolling away and back must not translate again")
+      let request = try #require(fixture.coordinator.translationRequest(forPostID: first.id))
+      let firstPost = try #require(try first.feedViewPost.post.record.decoded(AppBskyFeedPost.self))
+      let secondPost = try #require(try second.feedViewPost.post.record.decoded(AppBskyFeedPost.self))
+      #expect(!request.consume(for: secondPost))
+      #expect(request.consume(for: firstPost))
+      #expect(!request.consume(for: firstPost), "scrolling away and back must not translate again")
 
-    // Still hosted after another snapshot that holds the post, so the translation stays on screen.
-    fixture.show([first, second])
-    #expect(fixture.coordinator.nativeRow(forPostID: first.id) == nil)
-    fixture.show([second])
-    #expect(fixture.coordinator.translationRequest(forPostID: first.id) == nil)
-    fixture.show([first, second])
-    #expect(fixture.coordinator.nativeRow(forPostID: first.id) != nil)
+      // Still hosted after another snapshot that holds the post, so the translation stays on screen.
+      fixture.show([first, second])
+      #expect(fixture.coordinator.nativeRow(forPostID: first.id) == nil)
+      fixture.show([second])
+      #expect(fixture.coordinator.translationRequest(forPostID: first.id) == nil)
+      fixture.show([first, second])
+      #expect(fixture.coordinator.nativeRow(forPostID: first.id) != nil)
   }
 
   @Test("Pronouns, reposted replies, and quoted web link cards resolve natively with sized image prefetches")
