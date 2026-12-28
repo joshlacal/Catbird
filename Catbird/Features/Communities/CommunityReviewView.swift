@@ -215,7 +215,7 @@ struct CommunityReviewView: View {
       injected
       ?? .live(
         appState: appState, service: service, communityID: communityID, followSources: followSources,
-        feedSources: feedSources, recoverySources: recoverySources)
+        feedSources: feedSources, recoverySources: recoverySources, identity: .init(people: people, feeds: feeds))
     let created = CommunityReviewSession(
       accountDID: viewerDID, catalogVersion: catalogVersion,
       people: people, feeds: feeds, dependencies: dependencies)
@@ -237,7 +237,7 @@ struct CommunityReviewView: View {
           person, viewerDID: viewerDID, catalogVersion: catalogVersion,
           dependencies: .live(
             appState: appState, service: service, communityID: communityID, followSources: followSources,
-            feedSources: feedSources, purpose: .profile)
+            feedSources: feedSources, identity: .init(people: [person], feeds: []), purpose: .profile)
         ) {
           self.session === session && session.current === model && path.isEmpty
             && checkedRevision == revision && revision == CommunityVisibility.revision(for: appState)

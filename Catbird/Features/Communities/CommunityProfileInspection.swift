@@ -22,7 +22,8 @@ final class CommunityProfileInspection {
   static func canInspect(_ person: HydratedRecommendedProfile, in session: CommunityReviewSession) -> Bool {
     let model = session.current
     guard session.prepared, !session.ended, !session.isBusy, !session.needsCheck,
-      !model.accountChanged, !model.catalogChanged, !model.reviewSuperseded, model.people.contains(person)
+      model.canDisplay(.follow(person.did)), !model.accountChanged, !model.catalogChanged, !model.reviewSuperseded,
+      model.people.contains(person)
     else { return false }
     switch model.followStatus(person.did) {
     case .checking, .pendingSync, .unavailable: return false

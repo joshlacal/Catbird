@@ -5,7 +5,8 @@ extension CommunityReviewView {
   static func canManagePin(_ uri: String, in session: CommunityReviewSession) -> Bool {
     let model = session.current
     return session.hasResults && !session.isBusy && !session.needsCheck && !model.catalogChanged
-      && !model.reviewSuperseded && model.feeds.contains { $0.uri == uri } && model.pinStatus(uri) == .confirmed
+      && model.canDisplay(.pin(uri)) && !model.reviewSuperseded && model.feeds.contains { $0.uri == uri }
+      && model.pinStatus(uri) == .confirmed
   }
 
   /// This is a read only. PreferencesManager merges pending unpins and preserves

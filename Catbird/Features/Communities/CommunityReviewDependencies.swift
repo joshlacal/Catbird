@@ -126,19 +126,19 @@ extension CommunityReviewDependencies {
     communityID: Int? = nil,
     followSources: [String: Int] = [:],
     feedSources: [String: Int] = [:],
-    recoverySources: Set<Int> = [],
+    recoverySources: Set<Int> = [], identity: CommunityReviewIdentity,
     purpose: CommunityReviewSources.Purpose = .review
   ) -> Self {
     let origin = CommunityReviewSources.Origin(
       communityID: communityID, followSources: followSources, feedSources: feedSources)
     let account = CommunityReviewAccount(
-      state: appState, service: service, origin: origin)
+      state: appState, service: service, origin: origin, identity: identity)
     return Self(
       accountDID: appState.userDID,
       isCurrent: { account.isCurrent },
       inspect: { try await account.inspect($0, catalogVersion: $1, purpose: purpose) },
       submit: { try await account.submit($0, stillCurrent: $1) },
-      receipts: CommunityReviewReceiptStore(),
+      receipts: CommunityReviewReceiptStore(), identity: identity,
       sourceID: origin.sourceID,
       recoverySources: purpose == .review ? (communityID.map { Set([$0]) } ?? recoverySources) : [],
       confirmOmittedFollows: { try await account.confirmFollows($0, catalogVersion: $1) })
@@ -157,17 +157,19 @@ private final class CommunityReviewAccount {
   private let client: ATProtoClient
   private let service: any CatbirdIntelligenceServicing
   private let origin: CommunityReviewSources.Origin
+  private let identity: CommunityReviewIdentity?
   private var approval: (target: Target, revision: CommunityVisibility.Revision)?
 
   init(
     state: AppState, service: any CatbirdIntelligenceServicing,
-    origin: CommunityReviewSources.Origin
+    origin: CommunityReviewSources.Origin, identity: CommunityReviewIdentity? = nil
   ) {
     self.state = state
     self.client = state.client
     self.accountDID = state.userDID
     self.service = service
     self.origin = origin
+    self.identity = identity
   }
 
   var isCurrent: Bool {
@@ -249,7 +251,7 @@ private final class CommunityReviewAccount {
           return
         }
         result[target] = self.eligibility(
-          target, permitted: sources.permitted.contains(target), resolved: resolved, pinned: pinned)
+          target, permitted: sources.permitted.contains(target), resolved: resolved, pinned: pinned, purpose: purpose)
       }
       if purpose == .review, targets.count == 1, let first = targets.first, checks[first] == .ready {
         self.approval = (first, revision)
@@ -284,16 +286,21 @@ private final class CommunityReviewAccount {
   }
 
   private func eligibility(
-    _ target: Target, permitted: Bool, resolved: CommunityVisibility.Resolved, pinned: Set<String>?
+    _ target: Target, permitted: Bool, resolved: CommunityVisibility.Resolved, pinned: Set<String>?,
+    purpose: CommunityReviewSources.Purpose = .review
   ) -> Eligibility {
+    let status: Eligibility
     switch target {
     case .follow(let did):
-      return .person(did, profiles: resolved.people, failed: resolved.peopleFailed, permitted: permitted)
+      status = .person(did, profiles: resolved.people, failed: resolved.peopleFailed, permitted: permitted)
     case .pin(let uri):
       guard !resolved.feedsFailed else { return .unknown }
       guard permitted, resolved.feeds.contains(where: { $0.uri == uri }) else { return .unavailable }
-      return .pin(intent: pendingIntent(uri), serverPinned: pinned?.contains(uri))
+      status = .pin(intent: pendingIntent(uri), serverPinned: pinned?.contains(uri))
     }
+    if purpose == .confirmation { return status }
+    return identity?.validate(status, target: target, permitted: permitted, resolved: resolved, purpose: purpose)
+      ?? .unavailable
   }
 
   private static func feed(_ raw: String) -> ATProtocolURI? {

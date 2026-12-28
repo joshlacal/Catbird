@@ -147,7 +147,9 @@ struct CommunityReadingView: View {
         else { return }
         let result = await inspection.verify(
           person, viewerDID: id.viewerDID, catalogVersion: id.catalogVersion,
-          dependencies: .live(appState: appState, service: service, communityID: id.communityID, purpose: .profile)
+          dependencies: .live(
+            appState: appState, service: service, communityID: id.communityID,
+            identity: .init(people: [person], feeds: []), purpose: .profile)
         ) {
           path.wrappedValue == origin && review == nil && visible.id == request
             && reading.checked(for: visible.id) != nil && model.acceptsExamples(from: visible.id.epoch)

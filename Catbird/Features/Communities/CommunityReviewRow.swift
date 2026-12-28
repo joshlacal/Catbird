@@ -54,6 +54,14 @@ struct CommunityReviewRow: View {
   var body: some View {
     Group {
       switch status {
+      case _ where !session.current.canDisplay(item.target):
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Label("Suggestion changed. Reopen the community for current details.", systemImage: "eye.slash")
+            .foregroundStyle(theme.text(.secondary))
+          if status == .confirmed || status == .alreadySatisfied || status == .pendingSync {
+            statusView
+          }
+        }
       case .unavailable:
         Label(item.isPerson ? "Account unavailable" : "Feed unavailable", systemImage: "eye.slash")
           .foregroundStyle(theme.text(.secondary))

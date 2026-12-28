@@ -24,6 +24,7 @@ struct CommunityReviewDependencies {
   let inspect: @MainActor ([Target], String) async throws -> [Target: CommunityReviewEligibility]
   let submit: @MainActor (Target, @escaping @MainActor () -> Bool) async throws -> CommunityReviewStatus
   let receipts: CommunityReviewReceiptStore
+  var identity: CommunityReviewIdentity?
   var sourceID: (Target) -> Int? = { _ in nil }
   var recoverySources: Set<Int> = []
   var confirmOmittedFollows: (@MainActor ([String: Int], String) async throws -> Set<String>)?
@@ -117,7 +118,9 @@ final class CommunityReviewModel {
     if rateLimited && (status == .pending || status == .failed) { return .checking }
     return unverifiedCompletions.contains(target) ? .checking : status
   }
-
+  func canDisplay(_ target: CommunityReviewTarget) -> Bool {
+    dependencies.isCurrent() && dependencies.identity?.canDisplay(target) != false
+  }
   func followStatus(_ did: String) -> CommunityReviewStatus { displayedStatus(.follow(did)) }
 
   func pinStatus(_ uri: String) -> CommunityReviewStatus { displayedStatus(.pin(uri)) }
