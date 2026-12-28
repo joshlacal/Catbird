@@ -146,19 +146,6 @@ struct NativeFeedRowSupportTests {
     #expect(classify(noThumb) == .native)
   }
 
-  @Test("GIF and rich third-party external embeds stay hosted", arguments: [
-    "https://media.tenor.com/abc123AAAAC/cat.gif?ww=480&hh=270",
-    "https://media.giphy.com/media/abc/giphy.gif",
-    "https://static.klipy.com/gifs/abc.gif",
-    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-    "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
-  ])
-  func specialExternalEmbedsHost(urlString: String) throws {
-    let post = try FeedRowTestPosts.cachedPost(
-      text: "rich media", langs: ["en"], embed: FeedRowTestPosts.externalEmbed(uri: urlString))
-    #expect(classify(post) == .hosted(.embed))
-  }
-
   @Test("Web Tile external links stay hosted")
   func webTileExternalHosts() throws {
     let tilePost = try FeedRowTestPosts.cachedPost(
@@ -254,7 +241,7 @@ struct NativeFeedRowSupportTests {
     let tenorParent = try FeedRowTestPosts.cachedPost(
       text: "reply to gif", langs: ["en"], asReply: true,
       replyParentEmbed: FeedRowTestPosts.externalEmbed(uri: "https://media.tenor.com/abc/cat.gif"))
-    #expect(classify(tenorParent) == .hosted(.replyContext))
+      #expect(classify(tenorParent) == .native)
 
     let botParent = try FeedRowTestPosts.cachedPost(
       text: "reply to bot", langs: ["en"], asReply: true, replyParentSelfDeclaredBot: true)
@@ -413,11 +400,20 @@ struct NativeFeedRowSupportTests {
     private static let frenchText = "Bonjour tout le monde, je suis très content de vous retrouver ce matin."
     private static let englishText = "Good morning everyone, I am very happy to see you all again today."
 
-  @Test("Posts offering translation are hosted")
-  func translationHosts() throws {
-      let post = try FeedRowTestPosts.cachedPost(text: Self.frenchText, langs: ["fr"])
-    #expect(classify(post) == .hosted(.translationOffered))
+    /// The line the native row draws under the post's text.
+    private func languageLine(
+      _ post: CachedFeedViewPost, settings: NativeFeedRowSupport.Settings? = nil
+    ) throws -> NativeFeedRowSupport.LanguageLine? {
+      let feedPost = try #require(try post.feedViewPost.post.record.decoded(AppBskyFeedPost.self))
+      return NativeFeedRowSupport.languageLine(for: feedPost, settings: settings ?? self.settings)
   }
+
+    @Test("Posts offering translation are native and carry the translate line")
+    func translationIsNative() throws {
+      let post = try FeedRowTestPosts.cachedPost(text: Self.frenchText, langs: ["fr"])
+      #expect(classify(post) == .native)
+      #expect(try languageLine(post) == .translate(from: "fr"))
+    }
 
     @Test("Readable text tagged with another language stays native")
     func mistaggedReadableTextStaysNative() throws {
@@ -425,12 +421,15 @@ struct NativeFeedRowSupportTests {
       #expect(classify(post) == .native)
       let mixed = try FeedRowTestPosts.cachedPost(text: Self.englishText, langs: ["en", "fr"])
       #expect(classify(mixed) == .native)
+      #expect(try languageLine(post) == nil)
+      #expect(try languageLine(mixed) == nil)
     }
 
-    @Test("Foreign text is hosted when its tag is readable or missing", arguments: [["en"], []])
-    func foreignTextHostsWhateverItsTag(langs: [String]) throws {
+    @Test("Foreign text offers translation when its tag is readable or missing", arguments: [["en"], []])
+    func foreignTextOffersTranslationWhateverItsTag(langs: [String]) throws {
       let post = try FeedRowTestPosts.cachedPost(text: Self.frenchText, langs: langs)
-    #expect(classify(post) == .hosted(.translationOffered))
+      #expect(classify(post) == .native)
+      #expect(try languageLine(post) == .translate(from: "fr"))
   }
 
     @Test("The device language and the account's content languages are both readable")
@@ -440,24 +439,28 @@ struct NativeFeedRowSupportTests {
       showLanguageIndicators: false, showReadingTimeEstimates: false)
       let post = try FeedRowTestPosts.cachedPost(text: Self.frenchText, langs: ["fr-CA"])
     #expect(classify(post, settings: french) == .native)
+      #expect(try languageLine(post, settings: french) == nil)
       let english = try FeedRowTestPosts.cachedPost(text: Self.englishText, langs: ["en"])
       #expect(classify(english, settings: french) == .native)
+      #expect(try languageLine(english, settings: french) == nil)
   }
 
   @Test("A blank post offers no translation")
   func blankPostOffersNoTranslation() throws {
     let post = try FeedRowTestPosts.cachedPost(text: "  \n", langs: ["fr"])
     #expect(classify(post) == .native)
+      #expect(try languageLine(post) == nil)
   }
 
-    @Test("A language indicator on text too short to judge is hosted")
-  func languageIndicatorHosts() throws {
+    @Test("Text too short to judge shows its declared language natively")
+    func languageIndicatorIsNative() throws {
     let indicators = NativeFeedRowSupport.Settings(
       isEnabled: true, deviceLanguageCode: "en", preferredContentLanguages: ["en"],
       showLanguageIndicators: true, showReadingTimeEstimates: false)
       let post = try FeedRowTestPosts.cachedPost(text: "ok", langs: ["fr"])
-    #expect(classify(post, settings: indicators) == .hosted(.languageIndicator))
-      #expect(classify(post) == .native, "with indicators off the post shows no label")
+      #expect(classify(post, settings: indicators) == .native)
+      #expect(try languageLine(post, settings: indicators) == .label(declaredIndex: 0))
+      #expect(try languageLine(post) == nil, "with indicators off the post shows no label")
     }
 
     @Test("Posts with no words show no indicator", arguments: ["", "👏👏👏😭😭", "#mawile"])
@@ -467,6 +470,7 @@ struct NativeFeedRowSupportTests {
         showLanguageIndicators: true, showReadingTimeEstimates: false)
       let post = try FeedRowTestPosts.cachedPost(text: text, langs: ["ja"])
       #expect(classify(post, settings: indicators) == .native)
+      #expect(try languageLine(post, settings: indicators) == nil)
     }
 
     @Test("Readable text shows no indicator for a foreign tag", arguments: [["de"], ["en", "fr"]])
@@ -476,8 +480,11 @@ struct NativeFeedRowSupportTests {
         showLanguageIndicators: true, showReadingTimeEstimates: false)
       let post = try FeedRowTestPosts.cachedPost(text: Self.englishText, langs: langs)
       #expect(classify(post, settings: indicators) == .native)
+      #expect(try languageLine(post, settings: indicators) == nil)
       let tooShort = try FeedRowTestPosts.cachedPost(text: "ok", langs: langs)
-      #expect(classify(tooShort, settings: indicators) == .hosted(.languageIndicator))
+      #expect(classify(tooShort, settings: indicators) == .native)
+      let declaredIndex = try #require(langs.firstIndex { $0 != "en" })
+      #expect(try languageLine(tooShort, settings: indicators) == .label(declaredIndex: declaredIndex))
   }
 
   @Test("A language the account reads shows no indicator")
@@ -487,6 +494,7 @@ struct NativeFeedRowSupportTests {
       showLanguageIndicators: true, showReadingTimeEstimates: false)
       let post = try FeedRowTestPosts.cachedPost(text: "ok", langs: ["fr"])
     #expect(classify(post, settings: indicators) == .native)
+      #expect(try languageLine(post, settings: indicators) == nil)
   }
 
   // MARK: - Header and footer extras

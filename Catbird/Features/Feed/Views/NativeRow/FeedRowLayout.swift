@@ -11,8 +11,9 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   case external(ExternalInput)
   case quote(QuoteInput)
   case recordWithMedia(mediaAspectRatio: CGFloat, mediaCount: Int, quote: QuoteInput)
-  case video(aspectRatio: CGFloat)
-  case recordWithVideo(videoAspectRatio: CGFloat, quote: QuoteInput)
+    /// `maximumHeight` is given for a GIF from a link, which keeps its own shape under that height.
+    case video(aspectRatio: CGFloat, maximumHeight: CGFloat? = nil)
+    case recordWithVideo(videoAspectRatio: CGFloat, maximumHeight: CGFloat? = nil, quote: QuoteInput)
   case recordWithExternal(external: ExternalInput, quote: QuoteInput)
   case galleryCarousel(height: CGFloat)
   case recordWithGallery(galleryHeight: CGFloat, quote: QuoteInput)
@@ -22,6 +23,8 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
     let authorityText: NSAttributedString
     let titleText: NSAttributedString?
     let descriptionText: NSAttributedString?
+      /// "Play on YouTube", when the card has a player to open.
+      var playText: NSAttributedString?
   }
 
   struct QuoteInput: @unchecked Sendable {
@@ -35,19 +38,27 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
     let mediaCount: Int
     var external: ExternalInput?
     var videoAspectRatio: CGFloat?
+      /// Height of a quoted gallery of five or more photos, drawn as a carousel.
+      var galleryHeight: CGFloat?
 
-    init(
-      displayName: String = "",
-      handle: String = "",
-      timeText: String = "",
-      verificationSymbol: String? = nil,
-      isAutomated: Bool = false,
-      text: NSAttributedString?,
-      mediaAspectRatio: CGFloat?,
-      mediaCount: Int,
-      external: ExternalInput? = nil,
-      videoAspectRatio: CGFloat? = nil
-    ) {
+      /// The quote shows only text, which the SwiftUI card insets further than one with media.
+      var isTextOnly: Bool {
+        mediaCount == 0 && external == nil && videoAspectRatio == nil && galleryHeight == nil
+      }
+
+      init(
+        displayName: String = "",
+        handle: String = "",
+        timeText: String = "",
+        verificationSymbol: String? = nil,
+        isAutomated: Bool = false,
+        text: NSAttributedString?,
+        mediaAspectRatio: CGFloat?,
+        mediaCount: Int,
+        external: ExternalInput? = nil,
+        videoAspectRatio: CGFloat? = nil,
+        galleryHeight: CGFloat? = nil
+      ) {
       self.displayName = displayName
       self.handle = handle
       self.timeText = timeText
@@ -58,13 +69,14 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
       self.mediaCount = mediaCount
       self.external = external
       self.videoAspectRatio = videoAspectRatio
+        self.galleryHeight = galleryHeight
     }
   }
 
   var quoteTimeText: String? {
     switch self {
     case .quote(let quote), .recordWithMedia(_, _, let quote),
-         .recordWithVideo(_, let quote), .recordWithExternal(_, let quote),
+        .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
          .recordWithGallery(_, let quote):
       return quote.timeText
     case .images, .external, .video, .galleryCarousel:
@@ -75,7 +87,7 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   var quoteIsAutomated: Bool {
     switch self {
     case .quote(let quote), .recordWithMedia(_, _, let quote),
-         .recordWithVideo(_, let quote), .recordWithExternal(_, let quote),
+        .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
          .recordWithGallery(_, let quote):
       return quote.isAutomated
     case .images, .external, .video, .galleryCarousel:
@@ -108,6 +120,13 @@ struct FeedRowLayoutInput: @unchecked Sendable {
   /// Pixels per point of the screen the row is drawn on. The text's height is rounded up to a
   /// whole pixel, as SwiftUI and `UILabel` size text; `1` rounds to whole points.
   let displayScale: CGFloat
+    /// The line under a post written in a language the reader may not read: the language's name, or
+    /// "Translate from" that language behind a globe.
+    struct LanguageLineInput: @unchecked Sendable {
+      let text: NSAttributedString
+      let showsTranslateIcon: Bool
+    }
+
   /// Optional parent post layout input for native 2-post reply context rows (`item.reply != nil`).
   struct ParentPostInput: @unchecked Sendable {
     let displayName: String
@@ -117,20 +136,22 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     let isAutomated: Bool
     let pronounSize: CGSize?
     let hasReplyIndicator: Bool
+      let languageLine: LanguageLineInput?
     let text: NSAttributedString
     let embed: FeedRowEmbedLayoutInput?
 
-    init(
-      displayName: String,
-      handle: String,
-      timeText: String,
-      verificationSymbol: String?,
-      isAutomated: Bool = false,
-      pronounSize: CGSize? = nil,
-      hasReplyIndicator: Bool = false,
-      text: NSAttributedString,
-      embed: FeedRowEmbedLayoutInput?
-    ) {
+      init(
+        displayName: String,
+        handle: String,
+        timeText: String,
+        verificationSymbol: String?,
+        isAutomated: Bool = false,
+        pronounSize: CGSize? = nil,
+        hasReplyIndicator: Bool = false,
+        languageLine: LanguageLineInput? = nil,
+        text: NSAttributedString,
+        embed: FeedRowEmbedLayoutInput?
+      ) {
       self.displayName = displayName
       self.handle = handle
       self.timeText = timeText
@@ -138,6 +159,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
       self.isAutomated = isAutomated
       self.pronounSize = pronounSize
       self.hasReplyIndicator = hasReplyIndicator
+        self.languageLine = languageLine
       self.text = text
       self.embed = embed
     }
@@ -147,6 +169,8 @@ struct FeedRowLayoutInput: @unchecked Sendable {
   let pronounSize: CGSize?
   /// Whether the main post shows an "In reply to @handle" indicator below its header.
   let hasReplyIndicator: Bool
+    /// The language name or "Translate from" line below the main post's text, if it shows one.
+    let languageLine: LanguageLineInput?
   /// Whether the row shows a "Reposted by …" banner above the post.
   let hasRepostBanner: Bool
     let hasKnownLikers: Bool
@@ -160,6 +184,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
       timeText: String, verificationSymbol: String?, isAutomated: Bool = false, text: NSAttributedString,
       contentSignature: FeedPostContentSignature, maxContentWidth: CGFloat? = nil, displayScale: CGFloat = 1,
       pronounSize: CGSize? = nil, hasReplyIndicator: Bool = false,
+      languageLine: LanguageLineInput? = nil,
       hasRepostBanner: Bool = false, embed: FeedRowEmbedLayoutInput? = nil,
       parentPost: ParentPostInput? = nil, hasKnownLikers: Bool = false
     ) {
@@ -177,6 +202,7 @@ struct FeedRowLayoutInput: @unchecked Sendable {
     self.displayScale = max(displayScale, 1)
     self.pronounSize = pronounSize
     self.hasReplyIndicator = hasReplyIndicator
+      self.languageLine = languageLine
     self.hasRepostBanner = hasRepostBanner
       self.hasKnownLikers = hasKnownLikers
     self.embed = embed
@@ -226,6 +252,8 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     /// Local to `frame`.
     let titleFrame: CGRect?
     let descriptionFrame: CGRect?
+      /// The "Play on" line, its icon included.
+      let playLineFrame: CGRect?
   }
 
   struct QuoteLayout: Equatable, Sendable {
@@ -246,6 +274,8 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     let externalLayout: ExternalLayout?
     /// Nested inline video/GIF frame in local coordinates of `frame`, if present.
     let videoFrame: CGRect?
+      /// Nested carousel frame, for a quoted gallery of five or more photos, in local coordinates of `frame`.
+      var galleryFrame: CGRect?
   }
 }
 
@@ -263,6 +293,7 @@ struct FeedRowPostSectionLayout: Equatable, Sendable {
   let optionsButtonFrame: CGRect
   let replyIndicatorFrame: CGRect?
   let textFrame: CGRect
+    let languageLineFrame: CGRect?
   let embedLayout: FeedRowEmbedLayout?
   let actionBarFrame: CGRect
 }
@@ -284,6 +315,7 @@ struct FeedRowLayout: Equatable, Sendable {
   let optionsButtonFrame: CGRect
   let replyIndicatorFrame: CGRect?
   let textFrame: CGRect         // .zero height when the post has no text
+    let languageLineFrame: CGRect?
   let embedLayout: FeedRowEmbedLayout?
   let actionBarFrame: CGRect
   let dividerFrame: CGRect
@@ -301,6 +333,7 @@ struct FeedRowLayout: Equatable, Sendable {
         optionsButtonFrame: optionsButtonFrame,
         replyIndicatorFrame: replyIndicatorFrame,
         textFrame: textFrame,
+        languageLineFrame: languageLineFrame,
         embedLayout: embedLayout,
         actionBarFrame: actionBarFrame)
     }
@@ -422,6 +455,7 @@ enum FeedRowLayoutEngine {
         timeText: parentInput.timeText, verificationSymbol: parentInput.verificationSymbol,
         isAutomated: parentInput.isAutomated,
         pronounSize: parentInput.pronounSize, hasReplyIndicator: parentInput.hasReplyIndicator,
+          languageLine: parentInput.languageLine,
         text: parentInput.text, embed: parentInput.embed, typography: t, scale: scale)
       parentPostLayout = parentSection
       // Mirrors AuthorAvatarColumn.parentPostIndicator: 2pt vertical bar centered under the
@@ -455,6 +489,7 @@ enum FeedRowLayoutEngine {
       timeText: input.timeText, verificationSymbol: input.verificationSymbol,
       isAutomated: input.isAutomated,
       pronounSize: input.pronounSize, hasReplyIndicator: input.hasReplyIndicator,
+        languageLine: input.languageLine,
         text: input.text, embed: input.embed, typography: t, scale: scale,
         hasKnownLikers: input.hasKnownLikers)
 
@@ -480,6 +515,7 @@ enum FeedRowLayoutEngine {
       optionsButtonFrame: mainSection.optionsButtonFrame,
       replyIndicatorFrame: mainSection.replyIndicatorFrame,
       textFrame: mainSection.textFrame,
+        languageLineFrame: mainSection.languageLineFrame,
       embedLayout: mainSection.embedLayout,
       actionBarFrame: mainSection.actionBarFrame,
       dividerFrame: dividerFrame)
@@ -501,6 +537,7 @@ enum FeedRowLayoutEngine {
       isAutomated: Bool,
       pronounSize: CGSize?,
       hasReplyIndicator: Bool,
+      languageLine: FeedRowLayoutInput.LanguageLineInput?,
       text: NSAttributedString,
       embed: FeedRowEmbedLayoutInput?,
       typography t: FeedRowTypography,
@@ -635,7 +672,20 @@ enum FeedRowLayoutEngine {
       x: contentX + m.textHorizontal, y: afterHeaderY + m.textTop - missingTextInset,
       width: textWidth, height: measuredTextHeight)
 
-    let belowTextY = textFrame.maxY + m.textBottom - missingTextInset
+      let languageLineFrame: CGRect?
+      let belowTextY: CGFloat
+      if let languageLine, text.length > 0 {
+        let frame = CGRect(
+          x: textFrame.minX,
+          y: textFrame.maxY + m.languageLineTop + (languageLine.showsTranslateIcon ? m.translateLineExtraTop : 0),
+          width: textWidth,
+          height: languageLineHeight(languageLine, width: textWidth, typography: t, scale: scale))
+        languageLineFrame = frame
+        belowTextY = frame.maxY + m.languageLineBottom
+      } else {
+        languageLineFrame = nil
+        belowTextY = textFrame.maxY + m.textBottom - missingTextInset
+      }
     let embedLayout: FeedRowEmbedLayout?
     let actionTop: CGFloat
     if let embedInput = embed {
@@ -673,71 +723,99 @@ enum FeedRowLayoutEngine {
       optionsButtonFrame: optionsFrame,
       replyIndicatorFrame: replyIndicatorFrame,
       textFrame: textFrame,
+          languageLineFrame: languageLineFrame,
       embedLayout: embedLayout,
       actionBarFrame: actionBarFrame), sectionBottom)
+    }
+
+    /// The line wraps, as `Text` does in the SwiftUI row, so a large text size grows the row instead
+    /// of cutting the language's name.
+    private static func languageLineHeight(
+      _ line: FeedRowLayoutInput.LanguageLineInput, width: CGFloat, typography: FeedRowTypography, scale: CGFloat
+    ) -> CGFloat {
+      guard line.showsTranslateIcon else {
+        return pixelCeil(textHeight(line.text, width: width), scale: scale)
+      }
+      let icon = typography.translateIconSize
+      let labelWidth = max(0, width - icon.width - FeedRowMetrics.translateIconSpacing)
+      return pixelCeil(max(icon.height, textHeight(line.text, width: labelWidth)), scale: scale)
   }
 
   // MARK: - Embed Layouts
 
-  private static func layoutEmbed(
-    _ input: FeedRowEmbedLayoutInput,
-    origin: CGPoint,
-    width: CGFloat,
-    typography: FeedRowTypography,
-    displayScale: CGFloat
-  ) -> FeedRowEmbedLayout {
-    switch input {
-    case .images(let aspectRatio, let count):
-      return .images(layoutImages(origin: origin, width: width, aspectRatio: aspectRatio, count: count))
+    private static func layoutEmbed(
+      _ input: FeedRowEmbedLayoutInput,
+      origin: CGPoint,
+      width: CGFloat,
+      typography: FeedRowTypography,
+      displayScale: CGFloat
+    ) -> FeedRowEmbedLayout {
+      switch input {
+      case .images(let aspectRatio, let count):
+        return .images(layoutImages(origin: origin, width: width, aspectRatio: aspectRatio, count: count))
 
-    case .external(let external):
-      return .external(layoutExternal(
-        external, origin: origin, width: width, displayScale: displayScale))
+      case .external(let external):
+        return .external(
+          layoutExternal(
+            external, origin: origin, width: width, typography: typography, displayScale: displayScale))
 
-    case .quote(let quote):
-      return .quote(layoutQuote(
-        quote, origin: origin, width: width, typography: typography, displayScale: displayScale))
+      case .quote(let quote):
+        return .quote(
+          layoutQuote(
+            quote, origin: origin, width: width, typography: typography, displayScale: displayScale))
 
-    case .recordWithMedia(let mediaAspectRatio, let mediaCount, let quote):
-      let mediaLayout = layoutImages(origin: origin, width: width, aspectRatio: mediaAspectRatio, count: mediaCount)
-      let quoteOrigin = CGPoint(x: origin.x, y: mediaLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
-      let quoteLayout = layoutQuote(
-        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
-      return .recordWithMedia(media: mediaLayout, quote: quoteLayout)
+      case .recordWithMedia(let mediaAspectRatio, let mediaCount, let quote):
+        let mediaLayout = layoutImages(origin: origin, width: width, aspectRatio: mediaAspectRatio, count: mediaCount)
+        let quoteOrigin = CGPoint(x: origin.x, y: mediaLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+        let quoteLayout = layoutQuote(
+          quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+        return .recordWithMedia(media: mediaLayout, quote: quoteLayout)
 
-    case .video(let aspectRatio):
-      return .video(layoutVideo(origin: origin, width: width, aspectRatio: aspectRatio))
+      case .video(let aspectRatio, let maximumHeight):
+        return .video(
+          layoutVideo(origin: origin, width: width, aspectRatio: aspectRatio, maximumHeight: maximumHeight))
 
-    case .recordWithVideo(let videoAspectRatio, let quote):
-      let videoFrame = layoutVideo(origin: origin, width: width, aspectRatio: videoAspectRatio)
-      let quoteOrigin = CGPoint(x: origin.x, y: videoFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
-      let quoteLayout = layoutQuote(
-        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
-      return .recordWithVideo(videoFrame: videoFrame, quote: quoteLayout)
+      case .recordWithVideo(let videoAspectRatio, let maximumHeight, let quote):
+        let videoFrame = layoutVideo(
+          origin: origin, width: width, aspectRatio: videoAspectRatio, maximumHeight: maximumHeight)
+        let quoteOrigin = CGPoint(x: origin.x, y: videoFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+        let quoteLayout = layoutQuote(
+          quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+        return .recordWithVideo(videoFrame: videoFrame, quote: quoteLayout)
 
-    case .recordWithExternal(let external, let quote):
-      let externalLayout = layoutExternal(
-        external, origin: origin, width: width, displayScale: displayScale)
-      let quoteOrigin = CGPoint(x: origin.x, y: externalLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
-      let quoteLayout = layoutQuote(
-        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
-      return .recordWithExternal(external: externalLayout, quote: quoteLayout)
+      case .recordWithExternal(let external, let quote):
+        let externalLayout = layoutExternal(
+          external, origin: origin, width: width, typography: typography, displayScale: displayScale)
+        let quoteOrigin = CGPoint(x: origin.x, y: externalLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+        let quoteLayout = layoutQuote(
+          quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+        return .recordWithExternal(external: externalLayout, quote: quoteLayout)
 
-    case .galleryCarousel(let height):
-      return .galleryCarousel(CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, height)))
+      case .galleryCarousel(let height):
+        return .galleryCarousel(CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, height)))
 
-    case .recordWithGallery(let galleryHeight, let quote):
-      let galleryFrame = CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, galleryHeight))
-      let quoteOrigin = CGPoint(x: origin.x, y: galleryFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
-      let quoteLayout = layoutQuote(
-        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
-      return .recordWithGallery(galleryFrame: galleryFrame, quote: quoteLayout)
+      case .recordWithGallery(let galleryHeight, let quote):
+        let galleryFrame = CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, galleryHeight))
+        let quoteOrigin = CGPoint(x: origin.x, y: galleryFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+        let quoteLayout = layoutQuote(
+          quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+        return .recordWithGallery(galleryFrame: galleryFrame, quote: quoteLayout)
+      }
     }
-  }
 
-  /// Mirrors `PostVideoEmbedContent` / `ModernVideoPlayerView`: aspect ratio clamped to `3:4...2:1`.
-  static func layoutVideo(origin: CGPoint, width: CGFloat, aspectRatio: CGFloat) -> CGRect {
+    /// Mirrors `PostVideoEmbedContent` / `ModernVideoPlayerView`: aspect ratio clamped to `3:4...2:1`.
+    /// With a `maximumHeight`, mirrors `ExternalEmbedView`'s GIF instead: its own aspect ratio, in the
+    /// middle of the row when the height leaves it narrower.
+    static func layoutVideo(
+      origin: CGPoint, width: CGFloat, aspectRatio: CGFloat, maximumHeight: CGFloat? = nil
+    ) -> CGRect {
     let safeWidth = max(0, width)
+      if let maximumHeight {
+        let ratio = max(aspectRatio, 0.1)
+        let height = min(safeWidth / ratio, max(0, maximumHeight))
+        let fittedWidth = min(safeWidth, height * ratio)
+        return CGRect(x: origin.x + (safeWidth - fittedWidth) / 2, y: origin.y, width: fittedWidth, height: height)
+      }
     let safeRatio = min(max(aspectRatio, 0.75), 2.0)
     let height = safeWidth > 0 ? safeWidth / safeRatio : 0
     return CGRect(x: origin.x, y: origin.y, width: safeWidth, height: height)
@@ -788,12 +866,13 @@ enum FeedRowLayoutEngine {
   }
 
   /// Mirrors `ExternalEmbedView.linkCardContent()` (`VStack(spacing: 4)` inside `.padding(4)`).
-  private static func layoutExternal(
-    _ input: FeedRowEmbedLayoutInput.ExternalInput,
-    origin: CGPoint,
-    width: CGFloat,
-    displayScale: CGFloat
-  ) -> FeedRowEmbedLayout.ExternalLayout {
+    private static func layoutExternal(
+      _ input: FeedRowEmbedLayoutInput.ExternalInput,
+      origin: CGPoint,
+      width: CGFloat,
+      typography: FeedRowTypography,
+      displayScale: CGFloat
+    ) -> FeedRowEmbedLayout.ExternalLayout {
     let m = FeedRowMetrics.self
     let pad = m.externalCardPadding
     let innerWidth = max(0, width - pad * 2)
@@ -849,6 +928,16 @@ enum FeedRowLayoutEngine {
       descriptionFrame = CGRect(x: detailsTextX, y: cursorY, width: detailsTextW, height: descH)
       cursorY += descH
     }
+      var playLineFrame: CGRect?
+      if let playText = input.playText {
+        if titleFrame != nil || descriptionFrame != nil { cursorY += m.externalCardInnerSpacing }
+        cursorY += m.externalPlayLineTop
+        let icon = typography.playIconSize
+        let labelW = max(0, detailsTextW - icon.width - m.externalPlayIconSpacing)
+        let lineH = pixelCeil(max(icon.height, textHeight(playText, width: labelW)), scale: displayScale)
+        playLineFrame = CGRect(x: detailsTextX, y: cursorY, width: detailsTextW, height: lineH)
+        cursorY += lineH
+      }
 
     cursorY += detailsPad + pad
     let frame = CGRect(x: origin.x, y: origin.y, width: width, height: cursorY)
@@ -858,10 +947,12 @@ enum FeedRowLayoutEngine {
       noThumbIconFrame: noThumbIconFrame,
       noThumbAuthorityFrame: noThumbAuthorityFrame,
       titleFrame: titleFrame,
-      descriptionFrame: descriptionFrame)
+        descriptionFrame: descriptionFrame,
+        playLineFrame: playLineFrame)
   }
 
-  /// Mirrors `RecordEmbedView.quotedPostView` (feed compact card inside `.padding(8)` with `Radius.lg`).
+    /// Mirrors `RecordEmbedView.quotedPostView` (feed compact card with `Radius.lg`, inside
+    /// `quotedPostPadding(for:)`: 8pt with media, 12pt for text alone).
   private static func layoutQuote(
     _ input: FeedRowEmbedLayoutInput.QuoteInput,
     origin: CGPoint,
@@ -870,7 +961,7 @@ enum FeedRowLayoutEngine {
     displayScale: CGFloat
   ) -> FeedRowEmbedLayout.QuoteLayout {
     let m = FeedRowMetrics.self
-    let pad = m.quoteCardPadding
+      let pad = input.isTextOnly ? m.textOnlyQuoteCardPadding : m.quoteCardPadding
     let innerWidth = max(0, width - pad * 2)
 
     // Author header row: HStack(spacing: 8) { 20pt avatar; PostHeaderView.textScale(.secondary); Spacer() }
@@ -951,6 +1042,7 @@ enum FeedRowLayoutEngine {
     let imagesLayout: FeedRowEmbedLayout.ImagesLayout?
     let externalLayout: FeedRowEmbedLayout.ExternalLayout?
     let videoFrame: CGRect?
+      var galleryFrame: CGRect?
     if let aspectRatio = input.mediaAspectRatio, input.mediaCount > 0 {
       cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
       let nested = layoutImages(
@@ -962,7 +1054,8 @@ enum FeedRowLayoutEngine {
     } else if let extInput = input.external {
       cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
       let nested = layoutExternal(
-        extInput, origin: CGPoint(x: pad, y: cursorY), width: innerWidth, displayScale: displayScale)
+          extInput, origin: CGPoint(x: pad, y: cursorY), width: innerWidth, typography: typography,
+          displayScale: displayScale)
       imagesLayout = nil
       externalLayout = nested
       videoFrame = nil
@@ -974,6 +1067,14 @@ enum FeedRowLayoutEngine {
       externalLayout = nil
       videoFrame = nested
       cursorY = nested.maxY
+      } else if let galleryHeight = input.galleryHeight {
+        cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
+        let nested = CGRect(x: pad, y: cursorY, width: innerWidth, height: max(0, galleryHeight))
+        imagesLayout = nil
+        externalLayout = nil
+        videoFrame = nil
+        galleryFrame = nested
+        cursorY = nested.maxY
     } else {
       imagesLayout = nil
       externalLayout = nil
@@ -994,7 +1095,8 @@ enum FeedRowLayoutEngine {
       textFrame: textFrame,
       imagesLayout: imagesLayout,
       externalLayout: externalLayout,
-      videoFrame: videoFrame)
+        videoFrame: videoFrame,
+        galleryFrame: galleryFrame)
   }
 }
 #endif
