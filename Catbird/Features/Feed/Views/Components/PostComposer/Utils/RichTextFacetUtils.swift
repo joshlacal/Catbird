@@ -308,3 +308,11 @@ extension RichTextFacetUtils.LinkFacet {
     url.scheme == "tag" || [displayText, "http://" + displayText].contains(url.absoluteString)
   }
 }
+
+// MARK: - NSRange Debug Description
+
+extension NSRange {
+  var debugDescription: String {
+    "NSRange(location: \(location), length: \(length))"
+  }
+}
