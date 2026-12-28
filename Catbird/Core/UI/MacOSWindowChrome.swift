@@ -48,22 +48,6 @@ extension View {
   func platformBorderlessIconMenu(tone: CatbirdSemanticTone = .neutral) -> some View {
     modifier(PlatformBorderlessIconMenuModifier(tone: tone))
   }
-
-  /// Hides the default opaque AppKit scroll background on macOS text editors so they blend
-  /// cleanly with Light, Dim, and True Black surfaces. Pass-through on iOS.
-  func platformClearScrollBackground() -> some View {
-    modifier(PlatformClearScrollBackgroundModifier())
-  }
-}
-
-private struct PlatformClearScrollBackgroundModifier: ViewModifier {
-  func body(content: Content) -> some View {
-    #if os(macOS)
-    content.scrollContentBackground(.hidden)
-    #else
-    content
-    #endif
-  }
 }
 
 // MARK: - macOS-Only Window & Hover Chrome
@@ -146,6 +130,12 @@ extension View {
   func macOSThemedWindowSurface() -> some View {
     modifier(MacOSThemedWindowSurfaceModifier())
   }
+
+    /// Hides the default opaque AppKit scroll background on macOS text editors so they blend
+    /// cleanly with Light, Dim, and True Black surfaces.
+    func platformClearScrollBackground() -> some View {
+      scrollContentBackground(.hidden)
+    }
 }
 
 extension Optional where Wrapped == String {
