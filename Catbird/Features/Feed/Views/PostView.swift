@@ -593,6 +593,7 @@ struct PostView: View, Identifiable {
 /// presentation state changes.
 private struct PostContentLayout: View {
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.feedInteractionTarget) private var feedInteractionTarget
@@ -930,16 +931,20 @@ private struct PostContentLayout: View {
   }
 
   #if os(iOS)
-  private var optionsMenuContext: PostOptionsMenuContext {
-    PostOptionsMenuContext(
-      postState: postState, contextMenuViewModel: contextMenuViewModel, viewModel: viewModel,
-      appState: appState, feedInteractionTarget: feedInteractionTarget, visibilityContext: visibilityContext)
-  }
+    private var optionsMenuContext: PostOptionsMenuContext {
+      PostOptionsMenuContext(
+        postState: postState, contextMenuViewModel: contextMenuViewModel, viewModel: viewModel,
+        appState: appState, feedInteractionTarget: feedInteractionTarget, visibilityContext: visibilityContext,
+        sceneContext: sceneContext
+      )
+    }
   #endif
 
   // periphery:ignore - shown by the macOS build, which uses the SwiftUI options menu.
   private var swiftUIPostOptionsMenu: some View {
     Menu {
+      PinDetailPaneMenuButton(post: displayed.value, visibilityContext: visibilityContext)
+
       if visibilityContext == .public {
         Button {
           contextMenuViewModel.toggleBookmark()

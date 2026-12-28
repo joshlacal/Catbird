@@ -187,14 +187,20 @@
       self.listsRouteSlot.path = CatbirdNavigationPath()
       self.circlesRouteSlot.path = CatbirdNavigationPath()
       for slot in self.feedRouteSlots.values { slot.path = CatbirdNavigationPath() }
-      self.homeSplitController.apply(routes: [], animated: false)
-      self.notificationsSplitController.apply(routes: [], animated: false)
-      self.profileSplitController.apply(routes: [], animated: false)
+      let allSplits: [CatbirdAdaptiveSplitController] =
+        [
+          self.homeSplitController,
+          self.notificationsSplitController,
+          self.profileSplitController,
+          self.bookmarksSplitController,
+          self.listsSplitController,
+          self.circlesSplitController
+        ] + Array(self.feedSplitControllers.values)
+      for split in allSplits {
+        split.unpinDetail(animated: false)
+        split.apply(routes: [], animated: false)
+      }
       self.searchNavigationController.apply(routes: [], animated: false)
-      self.bookmarksSplitController.apply(routes: [], animated: false)
-      self.listsSplitController.apply(routes: [], animated: false)
-      self.circlesSplitController.apply(routes: [], animated: false)
-      for split in self.feedSplitControllers.values { split.apply(routes: [], animated: false) }
     }
 
     func closeAndResetSideDrawer(appState: AppState, sceneContext: SceneNavigationContext) {

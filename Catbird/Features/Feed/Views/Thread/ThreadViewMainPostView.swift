@@ -808,19 +808,22 @@ private struct ThreadMainPostOptionsMenu: View {
   }
 
   #if os(iOS)
-  private var optionsMenuContext: PostOptionsMenuContext {
-    PostOptionsMenuContext(
-      postState: postState,
-      contextMenuViewModel: contextMenuViewModel,
-      viewModel: viewModel,
-      appState: appState,
-      feedInteractionTarget: nil,
-      visibilityContext: visibilityContext
-    )
-  }
+    private var optionsMenuContext: PostOptionsMenuContext {
+      PostOptionsMenuContext(
+        postState: postState,
+        contextMenuViewModel: contextMenuViewModel,
+        viewModel: viewModel,
+        appState: appState,
+        feedInteractionTarget: nil,
+        visibilityContext: visibilityContext,
+        sceneContext: sceneContext
+      )
+    }
   #else
   private var macOSOptionsMenu: some View {
     Menu {
+        PinDetailPaneMenuButton(post: post.value, visibilityContext: visibilityContext)
+
       if visibilityContext == .public,
          CopilotAvailability.isAvailable,
          !appState.userDID.isEmpty,

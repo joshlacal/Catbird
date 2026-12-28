@@ -1416,7 +1416,8 @@ final class NativeFeedRowCoordinator {
     let context = PostOptionsMenuContext(
       postState: models.postState, contextMenuViewModel: models.contextMenuViewModel,
       viewModel: models.postViewModel, appState: appState, feedInteractionTarget: feedInteractionTarget,
-      visibilityContext: .public)
+        visibilityContext: .public,
+        sceneContext: sceneContext)
     return PostOptionsMenuBuilder.elements(post: models.postState.currentPost, context: context)
   }
 
