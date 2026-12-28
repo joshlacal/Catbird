@@ -200,25 +200,42 @@ struct ThreadSettingsView: View {
       SettingsPersistenceStatusSection(settings: appState.appSettings)
       Section {
         if hasLoaded {
-          Picker("Reply Order", selection: Binding(
-            get: { sort },
-            set: { value in pendingSort = value; savePreferences() }
-          )) {
+          Picker(
+            "Reply Order",
+            selection: Binding(
+              get: { sort },
+              set: { value in
+                pendingSort = value
+                savePreferences()
+              }
+            )
+          ) {
             Text("Top").tag("top")
             Text("Latest").tag("newest")
             Text("Oldest").tag("oldest")
           }.disabled(isSaving || hasPendingChange)
             .settingsControl(.init(rawValue: "feed.threadSort"))
 
-          Toggle("Prioritize Followed Accounts", isOn: Binding(
-            get: { prioritizeFollowedUsers },
-            set: { value in pendingPrioritizeFollowedUsers = value; savePreferences() }
-          ))
+          Toggle(
+            "Prioritize Followed Accounts",
+            isOn: Binding(
+              get: { prioritizeFollowedUsers },
+              set: { value in
+                pendingPrioritizeFollowedUsers = value
+                savePreferences()
+              }
+            )
+          )
           .disabled(isSaving || hasPendingChange)
           .settingsControl(.init(rawValue: "feed.prioritizeFollowedUsers"))
-        } else if isLoading { ProgressView("Loading Bluesky preferences…") }
-        else { Button("Retry Loading") { Task { await loadPreferences() } } }
-      } header: { FeedSettingsSourceHeader(title: "Reply Order", source: .synced) } footer: {
+        } else if isLoading {
+          ProgressView("Loading Bluesky preferences…")
+        } else {
+          Button("Retry Loading") { Task { await loadPreferences() } }
+        }
+      } header: {
+        FeedSettingsSourceHeader(title: "Reply Order", source: .synced)
+      } footer: {
         Text("When Prioritize Followed Accounts is on, replies from people you follow appear first in threads.")
       }
       Section {

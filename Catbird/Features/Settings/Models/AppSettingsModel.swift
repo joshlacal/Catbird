@@ -17,14 +17,14 @@ import Observation
         "letterSpacing",
     ],
     unscopedMigrationKeys: ["appLanguage"],
-    ignoredKeys: [
-        "id",
-        "externalMediaConsents",
-        "longPressDuration",
-        "shakeToUndo",
-        "showSavedFeedSamples",
-        "mlsMessageRetentionDays"
-    ],
+  ignoredKeys: [
+    "id",
+    "externalMediaConsents",
+    "longPressDuration",
+    "shakeToUndo",
+    "showSavedFeedSamples",
+    "mlsMessageRetentionDays"
+  ],
     computedStringArrayDefaults: ["contentLanguages": ["en"]],
     hasCustomHooks: true
 )
@@ -235,9 +235,9 @@ final class AppSettingsModel {
     
     // Interaction Settings
     var confirmBeforeActions: Bool = false
-    /// Deprecated: Retained in SwiftData schema for store compatibility; not tracked by `AppSettings`.
+  /// Deprecated: Retained in SwiftData schema for store compatibility; not tracked by `AppSettings`.
     var longPressDuration: Double = 0.5
-    /// Deprecated: Retained in SwiftData schema for store compatibility; shake honors Reduce Motion only.
+  /// Deprecated: Retained in SwiftData schema for store compatibility; shake honors Reduce Motion only.
     var shakeToUndo: Bool = true
     
     // Attribution Settings
@@ -258,7 +258,7 @@ final class AppSettingsModel {
     var showHiddenPosts: Bool = false  // Auto-load posts hidden by threadgate (otherwise shows button)
     
     // Local Feed Preferences (used in addition to server preferences)
-    /// Deprecated: Retained in SwiftData schema for store compatibility; not tracked by `AppSettings`.
+  /// Deprecated: Retained in SwiftData schema for store compatibility; not tracked by `AppSettings`.
     var showSavedFeedSamples: Bool = false
     
     // External Media Preferences (Tri-state consent per provider, default .undecided)
@@ -301,7 +301,7 @@ final class AppSettingsModel {
     var loggedOutVisibility: Bool = true
 
     // MLS Chat Settings
-    /// Deprecated: Retained in SwiftData schema for store compatibility; not tracked by `AppSettings`.
+  /// Deprecated: Retained in SwiftData schema for store compatibility; not tracked by `AppSettings`.
     var mlsMessageRetentionDays: Int = 30  // Default: 30 days (balanced policy)
 
     // Developer Settings

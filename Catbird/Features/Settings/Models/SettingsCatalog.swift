@@ -75,7 +75,6 @@ public struct SettingsTarget: Hashable, Sendable {
         self.control = control
     }
 }
-
 struct SettingsSearchEntry: Identifiable {
     let title: String
     let breadcrumb: String
@@ -84,7 +83,6 @@ struct SettingsSearchEntry: Identifiable {
     let target: SettingsTarget
     var id: SettingsTarget { target }
 }
-
 /// Only retained controls are indexed. Account names, muted words and private list contents are excluded.
 enum SettingsCatalog {
     static var homeGroups: [(String, [SettingsScreenID])] {
@@ -95,7 +93,6 @@ enum SettingsCatalog {
             (String(localized: "Help", comment: "Settings home section header."), [.supportCatbird, .helpAbout, .advanced])
         ]
     }
-
     private static var hasAppLanguageControl: Bool {
         #if os(iOS)
         return true
@@ -103,13 +100,11 @@ enum SettingsCatalog {
         return InterfaceLanguagePreferences.availableLanguages().count > 1
         #endif
     }
-
     static let entries: [SettingsSearchEntry] = {
         let currentAccountScope = String(localized: "Current account", comment: "Settings search scope label.")
         let thisDeviceScope = String(localized: "This device", comment: "Settings search scope label.")
         let appScope = String(localized: "App", comment: "Settings search scope label.")
         let newPostsScope = String(localized: "New posts", comment: "Settings search scope label.")
-
         var rows: [SettingsSearchEntry] = []
         func add(_ title: String, _ screen: SettingsScreenID, _ control: String?, _ breadcrumb: String, _ scope: String = currentAccountScope, _ aliases: [String] = []) {
             rows.append(SettingsSearchEntry(title: title, breadcrumb: breadcrumb, scope: scope, aliases: aliases,
@@ -181,17 +176,10 @@ enum SettingsCatalog {
         add(String(localized: "Who Can Message You", comment: "Settings search entry."), .messages, "privacy.messages", SettingsScreenID.messages.title, currentAccountScope, ["Who Can Message You", "Direct Messages & Group Invitations", "Chat Settings", "DM", "chat", "invites", "group invitations"])
         add(String(localized: "Encrypted Messages From", comment: "Settings search entry."), .messages, "privacy.encryptedMessages", SettingsScreenID.messages.title, currentAccountScope, ["Encrypted Messages From", "encrypted chat privacy", "MLS message requests", "who can send encrypted messages"])
         add(String(localized: "Encrypted Chat", comment: "Settings search entry."), .messages, "messages.encryptedChat", SettingsScreenID.messages.title, currentAccountScope, ["Encrypted Chat", "Turn Off Encrypted Chat", "Disable MLS Encrypted Chat", "MLS", "end-to-end"])
-        add(
-            String(localized: "Scan Encrypted Chat Images", comment: "Settings search entry."),
-            .messages,
-            "messages.sensitiveContentScanning",
-            SettingsScreenID.messages.title,
-            currentAccountScope,
-            [
-                "Scan Encrypted Chat Images", "Encrypted Chat Safety", "sensitive content",
-                "sensitive", "scan", "blur", "on-device scanning", "encrypted chat images"
-            ]
-        )
+    add(
+      String(localized: "Scan Encrypted Chat Images", comment: "Settings search entry."), .messages,
+      "messages.sensitiveContentScanning", SettingsScreenID.messages.title, currentAccountScope,
+      ["Scan Encrypted Chat Images", "Encrypted Chat Safety", "sensitive content", "scan", "blur", "on-device"])
         if ChatSmartReplyPreference.isAvailable {
             add(String(localized: "Smart Reply in Encrypted Chats", comment: "Settings search entry."), .messages, "messages.encryptedSmartReply", SettingsScreenID.messages.title, thisDeviceScope, ["Smart Reply in Encrypted Chats", "Smart Reply", "reply suggestions", "suggested replies", "Apple Intelligence", "keyboard suggestions"])
         }
@@ -237,14 +225,11 @@ enum SettingsCatalog {
         }
         let threadRows: [(String, String, [String])] = [
             (String(localized: "Reply Order", comment: "Settings search entry."), "threadSort", ["Reply Order", "thread sort"]),
-            (
-                String(localized: "Prioritize Followed Accounts", comment: "Settings search entry."),
-                "prioritizeFollowedUsers",
-                [
-                    "Prioritize Followed Accounts", "prioritize followed", "followed",
-                    "followed accounts", "replies from followed", "Prioritize Users I Follow"
-                ]
-            ),
+      (
+        String(localized: "Prioritize Followed Accounts", comment: "Settings search entry."),
+        "prioritizeFollowedUsers",
+        ["Prioritize Followed Accounts", "prioritize followed", "followed accounts", "replies from followed"]
+      ),
             (String(localized: "Threaded Reply Layout", comment: "Settings search entry."), "threadLayout", ["Threaded Reply Layout", "thread layout"]),
             (String(localized: "Load Author-Hidden Replies Automatically", comment: "Settings search entry."), "hiddenReplies", ["Load Author-Hidden Replies Automatically", "hidden replies"])
         ]
@@ -274,11 +259,9 @@ enum SettingsCatalog {
       add(
         String(
           localized: "Keep My Place",
-          comment: "Settings search entry for the reading position in Following and lists."
-        ),
+          comment: "Settings search entry for the reading position in Following and lists."),
         .feedsDiscovery, "feed.keepPlace", SettingsScreenID.feedsDiscovery.title, thisDeviceScope,
-        ["Following", "lists", "timeline", "scroll position", "remember", "resume", "pull to refresh"]
-      )
+        ["Following", "lists", "timeline", "scroll position", "remember", "resume", "pull to refresh"])
     #endif
         add(SettingsScreenID.feedLibrary.title, .feedLibrary, nil, SettingsScreenID.feedsDiscovery.title, currentAccountScope, ["Feed Library", "saved feeds", "pin", "reorder"])
         add(SettingsScreenID.verification.title, .verification, nil, SettingsScreenID.moderation.title, currentAccountScope, ["Verification Badges"])

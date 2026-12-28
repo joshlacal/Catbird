@@ -196,4 +196,13 @@ struct SettingsPolishTests {
     )
     #expect(combined == expectedSinglePass)
   }
+
+  @Test("Deprecated SwiftData properties retain default values on AppSettingsModel for store compatibility")
+  func deprecatedModelFieldsRetainDefaults() {
+    let model = AppSettingsModel(accountDID: "did:plc:deprecated-schema-check")
+    #expect(model.longPressDuration == 0.5)
+    #expect(model.shakeToUndo == true)
+    #expect(model.showSavedFeedSamples == false)
+    #expect(model.mlsMessageRetentionDays == 30)
+  }
 }

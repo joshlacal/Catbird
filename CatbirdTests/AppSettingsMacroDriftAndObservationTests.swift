@@ -193,15 +193,6 @@ struct AppSettingsMacroDriftAndObservationTests {
     #expect(try fixture.storedRow()?.prioritizeFollowedUsers == true)
   }
 
-  @Test("Deprecated SwiftData properties retain default values on AppSettingsModel for store compatibility")
-  func deprecatedModelFieldsRetainDefaults() {
-    let model = AppSettingsModel(accountDID: "did:plc:deprecated-schema-check")
-    #expect(model.longPressDuration == 0.5)
-    #expect(model.shakeToUndo == true)
-    #expect(model.showSavedFeedSamples == false)
-    #expect(model.mlsMessageRetentionDays == 30)
-  }
-
   // MARK: - Per-Key @Observable Isolation & Fallbacks
 
   @Test("Per-key @Observable tracking isolates unrelated settings and ignores no-op writes")

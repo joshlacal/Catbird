@@ -907,7 +907,7 @@ private enum SettingsPersistenceValues {
     ("loggedOutVisibility", \.loggedOutVisibility, \.loggedOutVisibility)
   ]
   private static let doubleFields: [(String, ReferenceWritableKeyPath<AppSettingsModel, Double>, ReferenceWritableKeyPath<AppSettings, Double>)] = [
-    ("displayScale", \.displayScale, \.displayScale)
+      ("displayScale", \.displayScale, \.displayScale)
   ]
 
   static func sample(accountDID: String, revision: Int) -> AppSettingsModel {
