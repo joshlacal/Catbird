@@ -9,15 +9,15 @@
 //
 
 import CatbirdMLS
-@testable import CatbirdMLSCore
 import CatbirdMLSTestSupport
-import Darwin
 import CryptoKit
-import PetrelCrypto
+import Darwin
 import Foundation
+import PetrelCrypto
 import Security
 import Testing
 @testable import Catbird
+@testable import CatbirdMLSCore
 
 private final class BulkheadKeychainBackend: KeychainBackend, @unchecked Sendable {
   private let lock = NSLock()
