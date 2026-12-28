@@ -1179,214 +1179,559 @@ struct KeyboardToolbarView: View {
 }
 
 #else
+  import AppKit
 
-// MARK: - macOS EnhancedRichTextEditor (NSTextView-based)
+  // MARK: - macOS EnhancedRichTextEditor (NSTextView-based)
 
-struct EnhancedRichTextEditor: View {
-  @Binding var attributedText: NSAttributedString
-  @Binding var linkFacets: [RichTextFacetUtils.LinkFacet]
-  @Binding var pendingSelectionRange: NSRange?
+  struct EnhancedRichTextEditor: View {
+    @Binding var attributedText: NSAttributedString
+    @Binding var linkFacets: [RichTextFacetUtils.LinkFacet]
+    @Binding var pendingSelectionRange: NSRange?
 
-  let placeholder: String
-  let onImagePasted: (NSImage) -> Void
-  let onGenmojiDetected: ([String]) -> Void
-  let onTextChanged: (NSAttributedString, Int) -> Void
-  let onLinkCreationRequested: (String, NSRange) -> Void
-  var focusOnAppear: Bool = false
-  var focusActivationID: UUID = UUID()
-  var onPhotosAction: (() -> Void)? = nil
-  var onVideoAction: (() -> Void)? = nil
-  var onAudioAction: (() -> Void)? = nil
-  var onGifAction: (() -> Void)? = nil
-  var onLabelsAction: (() -> Void)? = nil
-  var onThreadgateAction: (() -> Void)? = nil
-  var onLanguageAction: (() -> Void)? = nil
-  var onThreadAction: (() -> Void)? = nil
-  var onLinkAction: (() -> Void)? = nil
-  var allowTenor: Bool = false
-  var onTextViewCreated: ((Any) -> Void)? = nil
-  var onHeightChange: ((CGFloat) -> Void)? = nil
+    let placeholder: String
+    let onMediaPasted: ([NSItemProvider]) -> Void
+    let onTextChanged: (NSAttributedString, Int) -> Void
+    let onLinkCreationRequested: (String, NSRange) -> Void
+    var focusOnAppear = false
+    var focusActivationID: UUID?
+    var onPhotosAction: (() -> Void)?
+    var onVideoAction: (() -> Void)?
+    var onAudioAction: (() -> Void)?
+    var onGifAction: (() -> Void)?
+    var onLabelsAction: (() -> Void)?
+    var onThreadgateAction: (() -> Void)?
+    var onLanguageAction: (() -> Void)?
+    var onThreadAction: (() -> Void)?
+    var onLinkAction: (() -> Void)?
+    var allowTenor = false
+    var textOnly = false
+    var onTextViewCreated: ((Any) -> Void)?
+    var onHeightChange: ((CGFloat) -> Void)?
+    var minHeight: CGFloat = 1
 
-  var body: some View {
-    VStack(spacing: 0) {
+    var body: some View {
       MacOSTextEditorBridge(
         attributedText: $attributedText,
+        linkFacets: $linkFacets,
+        pendingSelectionRange: $pendingSelectionRange,
         placeholder: placeholder,
+        onMediaPasted: onMediaPasted,
+        onTextChanged: onTextChanged,
+        onLinkCreationRequested: onLinkCreationRequested,
         focusOnAppear: focusOnAppear,
         focusActivationID: focusActivationID,
-        onTextChanged: onTextChanged,
-        onTextViewCreated: onTextViewCreated
+        textOnly: textOnly,
+        onTextViewCreated: onTextViewCreated,
+        onHeightChange: onHeightChange,
+        minHeight: minHeight
       )
-      .frame(minHeight: 140)
-
-      macOSActionBar
+      .frame(minHeight: minHeight, alignment: .topLeading)
     }
   }
 
-  private var macOSActionBar: some View {
-    HStack(spacing: 4) {
-      if let onPhotosAction {
-        Button { onPhotosAction() } label: {
-          Image(systemName: "photo")
-        }
-        .help("Add photo")
+  // MARK: - NSTextView bridge
+
+  struct MacOSTextEditorBridge: NSViewRepresentable {
+    @Binding var attributedText: NSAttributedString
+    @Binding var linkFacets: [RichTextFacetUtils.LinkFacet]
+    @Binding var pendingSelectionRange: NSRange?
+
+    let placeholder: String
+    let onMediaPasted: ([NSItemProvider]) -> Void
+    let onTextChanged: (NSAttributedString, Int) -> Void
+    let onLinkCreationRequested: (String, NSRange) -> Void
+    var focusOnAppear = false
+    var focusActivationID: UUID?
+    var textOnly = false
+    var onTextViewCreated: ((Any) -> Void)?
+    var onHeightChange: ((CGFloat) -> Void)?
+    var minHeight: CGFloat = 1
+
+    func makeNSView(context: Context) -> NSScrollView {
+      let (scrollView, textView) = LinkEditableTextView.makeScrollableTextView()
+      configureTextView(textView, context: context)
+      installPlaceholder(in: textView, coordinator: context.coordinator)
+
+      if attributedText.length > 0 {
+        let styled = Self.applyingDefaultAttributes(to: attributedText, defaultFont: Self.defaultBodyFont)
+        textView.textStorage?.setAttributedString(styled)
+        context.coordinator.lastAppliedSource = NSAttributedString(attributedString: attributedText)
+        let endOffset = (textView.string as NSString).length
+        textView.setSelectedRange(NSRange(location: endOffset, length: 0))
+        context.coordinator.hasPerformedInitialCursorPositioning = true
       }
-      if let onVideoAction {
-        Button { onVideoAction() } label: {
-          Image(systemName: "video")
+
+      context.coordinator.updatePlaceholder(placeholder, in: textView)
+      onTextViewCreated?(textView)
+      context.coordinator.updateHeight(for: textView, force: true)
+
+      if focusOnAppear {
+        textView.requestFocusOnAttach = true
+        DispatchQueue.main.async { [weak textView] in
+          guard let textView, textView.isEditable, textView.window?.firstResponder !== textView else { return }
+          textView.window?.makeFirstResponder(textView)
         }
-        .help("Add video")
       }
-      if let onGifAction {
-        Button { onGifAction() } label: {
-          Image(systemName: "gift")
-        }
-        .help("Add GIF")
-      }
-      if let onThreadAction {
-        Button { onThreadAction() } label: {
-          Image(systemName: "text.append")
-        }
-        .help("Add thread post")
-      }
-      if let onLanguageAction {
-        Button { onLanguageAction() } label: {
-          Image(systemName: "globe")
-        }
-        .help("Set language")
-      }
-      if let onLabelsAction {
-        Button { onLabelsAction() } label: {
-          Image(systemName: "tag")
-        }
-        .help("Add content label")
-      }
-      Spacer()
+
+      return scrollView
     }
-    .buttonStyle(.borderless)
-    .padding(.horizontal, 8)
-    .padding(.vertical, 6)
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+      guard let textView = scrollView.documentView as? LinkEditableTextView else { return }
+
+      context.coordinator.parent = self
+      syncEditableAndCallbacks(on: textView, context: context)
+
+      // Preserve active IME composition (marked text) without touching storage or selection.
+      if textView.hasMarkedText() {
+        return
+      }
+
+      let textChanged = syncDocumentText(in: textView, coordinator: context.coordinator)
+      context.coordinator.updatePlaceholder(placeholder, in: textView)
+
+      if !textChanged, textView.string == attributedText.string {
+        context.coordinator.applyVisualAttributes(from: attributedText, to: textView)
+      }
+
+      context.coordinator.applyFocusActivation(focusActivationID, to: textView)
+      if let requested = pendingSelectionRange {
+        Self.applyPendingSelection(requested, to: textView) {
+          self.pendingSelectionRange = nil
+        }
+      }
+
+      let needsMeasurement = textChanged || context.coordinator.lastMeasuredWidth == 0
+      context.coordinator.updateHeight(for: textView, force: needsMeasurement)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+      guard let textView = nsView.documentView as? NSTextView else { return nil }
+      let width = proposal.width ?? nsView.bounds.width
+      guard width.isFinite, width > 0 else { return nil }
+      let measured = Self.measureHeight(for: textView, width: width)
+      return CGSize(width: width, height: max(measured, minHeight, 1))
+    }
+
+    func makeCoordinator() -> Coordinator {
+      Coordinator(self)
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate, LinkCreationDelegate {
+      var parent: MacOSTextEditorBridge
+      var placeholderLabel: NSTextField?
+      var lastFocusID: UUID?
+      var lastAppliedSource: NSAttributedString?
+      var hasPerformedInitialCursorPositioning = false
+      var lastMeasuredWidth: CGFloat = 0
+      var lastReportedHeight: CGFloat = 0
+      var isSanitizing = false
+
+      init(_ parent: MacOSTextEditorBridge) {
+        self.parent = parent
+      }
+
+      func textDidChange(_ notification: Notification) {
+        guard let textView = notification.object as? NSTextView else { return }
+        if textView.hasMarkedText() {
+          updatePlaceholder(parent.placeholder, in: textView)
+          return
+        }
+
+        let selectedRange = textView.selectedRange()
+        let attrStr = NSAttributedString(attributedString: textView.attributedString())
+        parent.attributedText = attrStr
+        updateLinkFacetsForTextChange(in: attrStr)
+        parent.onTextChanged(attrStr, selectedRange.location)
+        updatePlaceholder(parent.placeholder, in: textView)
+        updateHeight(for: textView, force: true)
+        resetTypingAttributesIfNeeded(textView, at: selectedRange.location)
+      }
+
+      func textDidEndEditing(_ notification: Notification) {
+        guard let textView = notification.object as? NSTextView else { return }
+        sanitizeTextViewIfNeeded(textView)
+      }
+
+      func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        true
+      }
+
+      func requestLinkCreation(for text: String, in range: NSRange) {
+        parent.onLinkCreationRequested(text, range)
+      }
+    }
   }
-}
 
-// MARK: - NSTextView bridge
-
-struct MacOSTextEditorBridge: NSViewRepresentable {
-  @Binding var attributedText: NSAttributedString
-  let placeholder: String
-  let focusOnAppear: Bool
-  let focusActivationID: UUID
-  let onTextChanged: (NSAttributedString, Int) -> Void
-  var onTextViewCreated: ((Any) -> Void)?
-
-  func makeNSView(context: Context) -> NSScrollView {
-    let scrollView = NSTextView.scrollableTextView()
-    guard let textView = scrollView.documentView as? NSTextView else { return scrollView }
-
-    textView.delegate = context.coordinator
-    textView.isRichText = false
-    textView.importsGraphics = false
-    textView.unregisterDraggedTypes()
-    textView.registerForDraggedTypes([.string])
-    textView.allowsUndo = true
-    textView.isAutomaticSpellingCorrectionEnabled = true
-    textView.isAutomaticQuoteSubstitutionEnabled = false
-    textView.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-    textView.textColor = NSColor.labelColor
-    textView.drawsBackground = false
-    textView.isVerticallyResizable = true
-    textView.isHorizontallyResizable = false
-    textView.autoresizingMask = [.width]
-    textView.textContainer?.widthTracksTextView = true
-
-    scrollView.drawsBackground = false
-    scrollView.hasVerticalScroller = false
-    scrollView.hasHorizontalScroller = false
-
-    context.coordinator.placeholderLabel = makePlaceholderLabel()
-    if let placeholderLabel = context.coordinator.placeholderLabel {
-      textView.addSubview(placeholderLabel)
+  extension MacOSTextEditorBridge {
+    static var defaultBodyFont: NSFont {
+      NSFont.systemFont(ofSize: NSFont.systemFontSize)
     }
 
-    if attributedText.length > 0 {
-      textView.textStorage?.setAttributedString(attributedText)
-      context.coordinator.updatePlaceholder(textView: textView)
-    }
-
-    onTextViewCreated?(textView)
-
-    if focusOnAppear {
-      DispatchQueue.main.async {
-        textView.window?.makeFirstResponder(textView)
+    func configureTextView(_ textView: LinkEditableTextView, context: Context) {
+      let bodyFont = Self.defaultBodyFont
+      textView.delegate = context.coordinator
+      textView.linkCreationDelegate = textOnly ? nil : context.coordinator
+      textView.isTextOnly = textOnly
+      textView.onMediaPasted = onMediaPasted
+      textView.onRichTextPasted = { [weak coordinator = context.coordinator] pastedTextView in
+        coordinator?.sanitizeTextViewIfNeeded(pastedTextView)
       }
-    }
-
-    return scrollView
-  }
-
-  func updateNSView(_ scrollView: NSScrollView, context: Context) {
-    guard let textView = scrollView.documentView as? NSTextView else { return }
-
-    if textView.registeredDraggedTypes != [.string] {
+      textView.onBoundsWidthChanged = { [weak coordinator = context.coordinator] resizedTextView in
+        coordinator?.updateHeight(for: resizedTextView)
+      }
+      textView.isRichText = true
+      textView.importsGraphics = false
       textView.unregisterDraggedTypes()
       textView.registerForDraggedTypes([.string])
+      textView.allowsUndo = true
+      textView.isAutomaticSpellingCorrectionEnabled = true
+      textView.isAutomaticQuoteSubstitutionEnabled = false
+      textView.isEditable = context.environment.isEnabled
+      textView.isSelectable = context.environment.isEnabled
+      textView.font = bodyFont
+      textView.textColor = NSColor.labelColor
+      textView.typingAttributes = [
+        .font: bodyFont,
+        .foregroundColor: NSColor.labelColor
+      ]
+      textView.linkTextAttributes = [
+        .foregroundColor: NSColor(context.environment.catbirdTheme.accentText),
+        .underlineStyle: NSUnderlineStyle.single.rawValue,
+        .cursor: NSCursor.pointingHand
+      ]
+      textView.drawsBackground = false
+      textView.textContainerInset = .zero
+      textView.setAccessibilityLabel(placeholder)
     }
 
-    // Sync attributedText only when it differs to avoid cursor jumps
-    if textView.attributedString() != attributedText {
-      let selectedRange = textView.selectedRange()
-      textView.textStorage?.setAttributedString(attributedText)
-      let safeRange = NSRange(
-        location: min(selectedRange.location, textView.string.count),
-        length: 0
-      )
-      textView.setSelectedRange(safeRange)
+    func installPlaceholder(in textView: NSTextView, coordinator: Coordinator) {
+      let label = NSTextField(wrappingLabelWithString: placeholder)
+      label.textColor = NSColor.placeholderTextColor
+      label.font = Self.defaultBodyFont
+      label.isEditable = false
+      label.isSelectable = false
+      label.isBezeled = false
+      label.drawsBackground = false
+      label.lineBreakMode = .byWordWrapping
+      label.maximumNumberOfLines = 0
+      label.translatesAutoresizingMaskIntoConstraints = false
+      label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      textView.addSubview(label)
+      NSLayoutConstraint.activate([
+        label.topAnchor.constraint(equalTo: textView.topAnchor),
+        label.leadingAnchor.constraint(equalTo: textView.leadingAnchor),
+        label.trailingAnchor.constraint(lessThanOrEqualTo: textView.trailingAnchor)
+      ])
+      coordinator.placeholderLabel = label
     }
 
-    // Focus when activation ID changes
-    if context.coordinator.lastFocusID != focusActivationID, focusOnAppear {
-      context.coordinator.lastFocusID = focusActivationID
+    func syncEditableAndCallbacks(on textView: LinkEditableTextView, context: Context) {
+      let enabled = context.environment.isEnabled
+      if textView.isEditable != enabled {
+        if !enabled, textView.window?.firstResponder === textView {
+          textView.window?.makeFirstResponder(nil)
+        }
+        textView.isEditable = enabled
+        textView.isSelectable = enabled
+      }
+
+      textView.isTextOnly = textOnly
+      textView.onMediaPasted = onMediaPasted
+      textView.linkCreationDelegate = textOnly ? nil : context.coordinator
+      textView.linkTextAttributes = [
+        .foregroundColor: NSColor(context.environment.catbirdTheme.accentText),
+        .underlineStyle: NSUnderlineStyle.single.rawValue,
+        .cursor: NSCursor.pointingHand
+      ]
+
+      if textView.registeredDraggedTypes != [.string] {
+        textView.unregisterDraggedTypes()
+        textView.registerForDraggedTypes([.string])
+      }
+    }
+
+    func syncDocumentText(in textView: NSTextView, coordinator: Coordinator) -> Bool {
+      let textChanged = textView.string != attributedText.string
+      guard textChanged else { return false }
+
+      let previousSelection = textView.selectedRange()
+      let bodyFont = textView.font ?? Self.defaultBodyFont
+      let styled = Self.applyingDefaultAttributes(to: attributedText, defaultFont: bodyFont)
+      textView.textStorage?.setAttributedString(styled)
+      coordinator.clearTemporaryHighlights(in: textView)
+      coordinator.lastAppliedSource = NSAttributedString(attributedString: attributedText)
+
+      if pendingSelectionRange == nil {
+        let totalUTF16 = (textView.string as NSString).length
+        if !coordinator.hasPerformedInitialCursorPositioning && !attributedText.string.isEmpty {
+          textView.setSelectedRange(NSRange(location: totalUTF16, length: 0))
+          coordinator.hasPerformedInitialCursorPositioning = true
+        } else {
+          textView.setSelectedRange(Self.clampedRange(previousSelection, utf16Length: totalUTF16))
+        }
+      }
+
+      return true
+    }
+
+    static func applyPendingSelection(
+      _ requested: NSRange,
+      to textView: NSTextView,
+      clearSelection: @escaping @MainActor () -> Void
+    ) {
+      let totalUTF16 = (textView.string as NSString).length
+      textView.setSelectedRange(Self.clampedRange(requested, utf16Length: totalUTF16))
+      let bodyFont = textView.font ?? Self.defaultBodyFont
+      textView.typingAttributes = [
+        .font: bodyFont,
+        .foregroundColor: NSColor.labelColor
+      ]
       DispatchQueue.main.async {
+        clearSelection()
+      }
+    }
+
+    static func clampedRange(_ range: NSRange, utf16Length: Int) -> NSRange {
+      let safeLocation = max(0, min(range.location, utf16Length))
+      let safeLength = max(0, min(range.length, utf16Length - safeLocation))
+      return NSRange(location: safeLocation, length: safeLength)
+    }
+
+    static func measureHeight(for textView: NSTextView, width: CGFloat) -> CGFloat {
+      guard let layoutManager = textView.layoutManager,
+        let textContainer = textView.textContainer
+      else {
+        return 1
+      }
+      let inset = textView.textContainerInset
+      let containerWidth = max(width - inset.width * 2, 1)
+      if abs(textContainer.containerSize.width - containerWidth) > 0.5 {
+        textContainer.containerSize = NSSize(width: containerWidth, height: CGFloat.greatestFiniteMagnitude)
+      }
+      layoutManager.ensureLayout(for: textContainer)
+      let usedRect = layoutManager.usedRect(for: textContainer)
+      let lineHeight = textView.font.map { layoutManager.defaultLineHeight(for: $0) } ?? 20
+      return max(ceil(usedRect.height + inset.height * 2), ceil(lineHeight + inset.height * 2), 1)
+    }
+
+    static func applyingDefaultAttributes(
+      to source: NSAttributedString,
+      defaultFont: NSFont
+    ) -> NSAttributedString {
+      let mutable = NSMutableAttributedString(attributedString: source)
+      var location = 0
+      while location < mutable.length {
+        var range = NSRange(location: 0, length: 0)
+        let attrs = mutable.attributes(at: location, effectiveRange: &range)
+        var newAttrs = attrs
+        var needsUpdate = false
+
+        if attrs[.font] == nil {
+          newAttrs[.font] = defaultFont
+          needsUpdate = true
+        }
+        if attrs[.foregroundColor] == nil && attrs[.link] == nil {
+          newAttrs[.foregroundColor] = NSColor.labelColor
+          needsUpdate = true
+        }
+        if needsUpdate {
+          mutable.setAttributes(newAttrs, range: range)
+        }
+        location = range.location + range.length
+      }
+      return mutable
+    }
+  }
+
+  extension MacOSTextEditorBridge.Coordinator {
+    func applyFocusActivation(
+      _ focusActivationID: UUID?,
+      to textView: MacOSTextEditorBridge.LinkEditableTextView
+    ) {
+      guard let focusActivationID else {
+        lastFocusID = nil
+        return
+      }
+      guard lastFocusID != focusActivationID else { return }
+
+      lastFocusID = focusActivationID
+      guard textView.window?.firstResponder !== textView else { return }
+      if textView.window == nil {
+        textView.requestFocusOnAttach = true
+      }
+      DispatchQueue.main.async { [weak textView] in
+        guard let textView, textView.isEditable, textView.window?.firstResponder !== textView else { return }
         textView.window?.makeFirstResponder(textView)
       }
     }
 
-    context.coordinator.updatePlaceholder(textView: textView)
-  }
-
-  func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-  private func makePlaceholderLabel() -> NSTextField {
-    let label = NSTextField(labelWithString: placeholder)
-    label.textColor = NSColor.placeholderTextColor
-    label.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-    label.frame = CGRect(x: 4, y: 0, width: 300, height: 20)
-    label.isHidden = false
-    return label
-  }
-
-  final class Coordinator: NSObject, NSTextViewDelegate {
-    var parent: MacOSTextEditorBridge
-    var placeholderLabel: NSTextField?
-    var lastFocusID: UUID = UUID()
-
-    init(_ parent: MacOSTextEditorBridge) {
-      self.parent = parent
-    }
-
-    func textDidChange(_ notification: Notification) {
-      guard let textView = notification.object as? NSTextView else { return }
-      let attrStr = NSAttributedString(attributedString: textView.attributedString())
-      parent.attributedText = attrStr
-      parent.onTextChanged(attrStr, textView.selectedRange().location)
-      updatePlaceholder(textView: textView)
-    }
-
-    func updatePlaceholder(textView: NSTextView) {
+    func updatePlaceholder(_ placeholder: String, in textView: NSTextView) {
+      placeholderLabel?.stringValue = placeholder
       placeholderLabel?.isHidden = !textView.string.isEmpty
+      textView.setAccessibilityLabel(placeholder)
+    }
+
+    func updateHeight(for textView: NSTextView, force: Bool = false) {
+      let fallbackWidth = textView.enclosingScrollView?.contentSize.width ?? 0
+      let width = textView.bounds.width > 0 ? textView.bounds.width : fallbackWidth
+      guard width.isFinite, width > 0 else { return }
+      let widthChanged = abs(width - lastMeasuredWidth) > 0.5
+      guard force || widthChanged else { return }
+
+      let measuredHeight = MacOSTextEditorBridge.measureHeight(for: textView, width: width)
+      lastMeasuredWidth = width
+
+      if lastReportedHeight == 0 || abs(measuredHeight - lastReportedHeight) >= 0.5 {
+        lastReportedHeight = measuredHeight
+        parent.onHeightChange?(measuredHeight)
+      }
+    }
+
+    func applyVisualAttributes(from source: NSAttributedString, to textView: NSTextView) {
+      guard textView.string == source.string, !textView.hasMarkedText() else { return }
+      guard lastAppliedSource?.isEqual(to: source) != true else { return }
+
+      syncLinkAttributes(from: source, into: textView)
+      applyTemporaryHighlights(from: source, to: textView)
+      resetTypingAttributesIfOutsideLink(textView)
+      lastAppliedSource = NSAttributedString(attributedString: source)
+    }
+
+    func clearTemporaryHighlights(in textView: NSTextView) {
+      guard let layoutManager = textView.layoutManager,
+        let storage = textView.textStorage
+      else {
+        return
+      }
+      let full = NSRange(location: 0, length: storage.length)
+      layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: full)
+      layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: full)
+    }
+
+    func sanitizeTextViewIfNeeded(_ textView: NSTextView) {
+      guard !isSanitizing, let storage = textView.textStorage else { return }
+      let current = NSAttributedString(attributedString: storage)
+      let sanitized = current.ctb_keepOnlyLinkAttribute()
+      guard sanitized != current else { return }
+
+      isSanitizing = true
+      defer { isSanitizing = false }
+
+      let previousRange = textView.selectedRange()
+      let bodyFont = textView.font ?? MacOSTextEditorBridge.defaultBodyFont
+      let withFont = MacOSTextEditorBridge.applyingDefaultAttributes(to: sanitized, defaultFont: bodyFont)
+      storage.setAttributedString(withFont)
+      let totalUTF16 = (textView.string as NSString).length
+      textView.setSelectedRange(MacOSTextEditorBridge.clampedRange(previousRange, utf16Length: totalUTF16))
+
+      let updated = NSAttributedString(attributedString: storage)
+      parent.attributedText = updated
+      updateLinkFacetsForTextChange(in: updated)
+    }
+
+    func updateLinkFacetsForTextChange(in attributedText: NSAttributedString) {
+      let newFacets = RichTextFacetUtils.linkFacets(in: attributedText)
+      if !parent.linkFacets.isEmpty || !newFacets.isEmpty, parent.linkFacets != newFacets {
+        parent.linkFacets = newFacets
+      }
+    }
+
+    private func linkRuns(in text: NSAttributedString) -> [(NSRange, NSObject)] {
+      var runs: [(NSRange, NSObject)] = []
+      text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+        if let link = value as? NSObject {
+          runs.append((range, link))
+        }
+      }
+      return runs
+    }
+
+    private func syncLinkAttributes(from source: NSAttributedString, into textView: NSTextView) {
+      guard let storage = textView.textStorage else { return }
+      let desired = linkRuns(in: source)
+      let current = linkRuns(in: storage)
+      let unchanged = desired.count == current.count
+        && zip(desired, current).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 }
+      guard !unchanged else { return }
+
+      let full = NSRange(location: 0, length: storage.length)
+      storage.beginEditing()
+      storage.removeAttribute(.link, range: full)
+      for (range, link) in desired where NSMaxRange(range) <= storage.length {
+        storage.addAttribute(.link, value: link, range: range)
+      }
+      storage.endEditing()
+    }
+
+    private func applyTemporaryHighlights(from source: NSAttributedString, to textView: NSTextView) {
+      guard let layoutManager = textView.layoutManager,
+        let storage = textView.textStorage
+      else {
+        return
+      }
+      let storageLength = storage.length
+      let full = NSRange(location: 0, length: storageLength)
+      layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: full)
+      layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: full)
+
+      source.enumerateAttributes(in: NSRange(location: 0, length: source.length)) { attrs, range, _ in
+        guard NSMaxRange(range) <= storageLength else { return }
+        var tempAttrs: [NSAttributedString.Key: Any] = [:]
+        if attrs[.link] == nil, let foregroundColor = attrs[.foregroundColor] as? NSColor {
+          tempAttrs[.foregroundColor] = foregroundColor
+        }
+        if let backgroundColor = attrs[.backgroundColor] as? NSColor {
+          tempAttrs[.backgroundColor] = backgroundColor
+        }
+        if !tempAttrs.isEmpty {
+          layoutManager.addTemporaryAttributes(tempAttrs, forCharacterRange: range)
+        }
+      }
+    }
+
+    func resetTypingAttributesIfNeeded(_ textView: NSTextView, at cursorPosition: Int) {
+      guard let storage = textView.textStorage,
+        cursorPosition >= 0,
+        cursorPosition <= storage.length
+      else {
+        return
+      }
+      guard cursorPosition > 0 else {
+        setDefaultTypingAttributesIfNeeded(textView)
+        return
+      }
+
+      var effectiveRange = NSRange(location: 0, length: 0)
+      let attrs = storage.attributes(at: cursorPosition - 1, effectiveRange: &effectiveRange)
+      if attrs[.link] == nil || cursorPosition == NSMaxRange(effectiveRange) {
+        setDefaultTypingAttributesIfNeeded(textView)
+      }
+    }
+
+    private func resetTypingAttributesIfOutsideLink(_ textView: NSTextView) {
+      guard let storage = textView.textStorage else { return }
+      let cursor = textView.selectedRange().location
+      guard cursor > 0, cursor <= storage.length else { return }
+      let attrs = storage.attributes(at: cursor - 1, effectiveRange: nil)
+      guard attrs[.link] == nil else { return }
+      setDefaultTypingAttributesIfNeeded(textView)
+    }
+
+    private func setDefaultTypingAttributesIfNeeded(_ textView: NSTextView) {
+      let bodyFont = textView.font ?? MacOSTextEditorBridge.defaultBodyFont
+      let currentFont = textView.typingAttributes[.font] as? NSFont
+      let currentColor = textView.typingAttributes[.foregroundColor] as? NSColor
+      let hasExtras = textView.typingAttributes.keys.contains { $0 != .font && $0 != .foregroundColor }
+      if currentFont == bodyFont, currentColor == NSColor.labelColor, !hasExtras {
+        return
+      }
+      textView.typingAttributes = [
+        .font: bodyFont,
+        .foregroundColor: NSColor.labelColor
+      ]
     }
   }
-}
 
 #endif
 
