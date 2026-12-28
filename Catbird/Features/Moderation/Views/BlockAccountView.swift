@@ -20,6 +20,8 @@ struct BlockAccountView: View {
 
   @State var affectedMLSConversations: [MLSConversationModel] = []
   @State var mlsMemberCounts: [String: Int] = [:]
+  @State var unverifiedMLSConversationIDs: Set<String> = []
+  @State var isMLSMembershipVerificationUnavailable = false
   @State var selectedMLSConversationIDs: Set<String> = []
   @State var isMLSChecklistExpanded = true
   @State var resolvedMLSAffectedConvoCount: Int?
@@ -52,7 +54,7 @@ struct BlockAccountView: View {
     if !affectedMLSConversations.isEmpty {
       return affectedMLSConversations.count
     }
-    return providedMLSAffectedConvoCount ?? resolvedMLSAffectedConvoCount ?? 0
+    return resolvedMLSAffectedConvoCount ?? providedMLSAffectedConvoCount ?? 0
   }
 
   private var selectionSummary: BlockAccountSelectionSummary {
@@ -104,6 +106,8 @@ struct BlockAccountView: View {
             BlockAccountMLSSectionView(
               conversations: affectedMLSConversations,
               memberCounts: mlsMemberCounts,
+              unverifiedIDs: unverifiedMLSConversationIDs,
+              isVerificationUnavailable: isMLSMembershipVerificationUnavailable,
               selectedIDs: selectedMLSConversationIDs,
               effectiveCount: effectiveMLSAffectedConvoCount,
               isLoading: isLoadingMLSCount,
@@ -219,6 +223,7 @@ struct BlockAccountView: View {
         Task { await executeBatchAndBlock() }
       } label: {
         Text(primaryActionTitle)
+          .multilineTextAlignment(.center)
       }
       .buttonStyle(.catbird(.destructive, size: .lg, fullWidth: true, isLoading: isBlocking))
       .disabled(isBlocking || isLoadingMLSCount)

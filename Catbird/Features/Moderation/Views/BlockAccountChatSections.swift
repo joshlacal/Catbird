@@ -7,6 +7,8 @@ struct BlockAccountMLSSectionView: View {
 
   let conversations: [MLSConversationModel]
   let memberCounts: [String: Int]
+  let unverifiedIDs: Set<String>
+  let isVerificationUnavailable: Bool
   let selectedIDs: Set<String>
   let effectiveCount: Int
   let isLoading: Bool
@@ -98,24 +100,63 @@ struct BlockAccountMLSSectionView: View {
           }
           conversationRow(convo)
         }
+        if isVerificationUnavailable {
+          CatbirdHairline()
+          verificationUnavailableFooter
+        }
       }
     } else if effectiveCount > 0 {
-      Text(
-        "You share \(effectiveCount) end-to-end encrypted conversations with this user.",
-        comment: "Fallback notice when affected encrypted conversation count is known — variable is count."
-      )
-      .appFont(AppTextRole.footnote)
-      .foregroundStyle(theme.text(.secondary))
-      .padding(Space.lg)
-      .frame(maxWidth: .infinity, alignment: .leading)
+      fallbackCountNotice
     }
+  }
+
+  private var verificationUnavailableFooter: some View {
+    Text(
+      "Couldn’t verify current membership for some encrypted chats. Unverified chats are left unselected.",
+      comment: "Notice explaining why encrypted chats with failed membership lookups are not preselected."
+    )
+    .appFont(AppTextRole.footnote)
+    .foregroundStyle(theme.text(.secondary))
+    .padding(.horizontal, Space.lg)
+    .padding(.vertical, Space.md)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityIdentifier("blockAccount.mlsVerificationUnavailable")
+  }
+
+  private var fallbackCountNotice: some View {
+    Group {
+      if isVerificationUnavailable {
+        if effectiveCount == 1 {
+          Text(
+            "Couldn’t verify current membership for 1 encrypted chat. It won’t be left automatically.",
+            comment: "Fallback notice when 1 encrypted chat could not be verified before blocking."
+          )
+        } else {
+          Text(
+            "Couldn’t verify current membership for \(effectiveCount) encrypted chats. They won’t be left automatically.",
+            comment: "Fallback notice when multiple encrypted chats could not be verified before blocking — variable is count."
+          )
+        }
+      } else {
+        Text(
+          "You share \(effectiveCount) end-to-end encrypted conversations with this user.",
+          comment: "Fallback notice when affected encrypted conversation count is known — variable is count."
+        )
+      }
+    }
+    .appFont(AppTextRole.footnote)
+    .foregroundStyle(theme.text(.secondary))
+    .padding(Space.lg)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private func conversationRow(_ convo: MLSConversationModel) -> some View {
     let isSelected = selectedIDs.contains(convo.conversationID)
+    let isUnverified = unverifiedIDs.contains(convo.conversationID)
     let title = BlockAccountBatchExecutor.mlsConversationTitle(convo.title)
     let subtitle = BlockAccountBatchExecutor.mlsConversationSubtitle(
-      memberCount: memberCounts[convo.conversationID]
+      memberCount: memberCounts[convo.conversationID],
+      isVerificationUnavailable: isUnverified
     )
 
     return Button {

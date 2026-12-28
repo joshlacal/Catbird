@@ -44,89 +44,14 @@ struct BlockAccountBatchResult: Equatable, Sendable {
 }
 
 enum BlockAccountBatchExecutor {
-  static func primaryActionTitle(handle: String, selection: BlockAccountSelectionSummary) -> String {
-    if selection.totalSelectedActionCount == 0 {
-      return String(
-        localized: "Block @\(handle)",
-        comment: "Destructive button to block an account without leaving chats — variable is the user's handle."
-      )
-    }
-    if selection.selectedMutualOwnerRemovalCount > 0 && selection.totalSelectedLeaveCount > 0 {
-      return String(
-        localized: "Leave Selected & Block @\(handle)",
-        comment: "Destructive batch button for leaving chats and removing from owned groups — variable is handle."
-      )
-    }
-    if selection.selectedMutualOwnerRemovalCount > 0 {
-      return ownerRemovalActionTitle(handle: handle, count: selection.selectedMutualOwnerRemovalCount)
-    }
-    return leaveChatsActionTitle(handle: handle, count: selection.totalSelectedLeaveCount)
-  }
-
-  private static func ownerRemovalActionTitle(handle: String, count: Int) -> String {
-    if count == 1 {
-      return String(
-        localized: "Remove from 1 Group & Block @\(handle)",
-        comment: "Destructive batch button removing from 1 group and blocking — variable is the user's handle."
-      )
-    }
-    return String(
-      localized: "Remove from \(count) Groups & Block @\(handle)",
-      comment: "Destructive batch button removing from multiple groups and blocking — variables are count and handle."
+  static func executeBlockOnly(actions: BlockAccountBatchActions) async -> BlockAccountBatchResult {
+    let didBlock = await actions.confirmBlock()
+    return BlockAccountBatchResult(
+      succeededMLSIDs: [],
+      succeededGroupIDs: [],
+      failures: [],
+      didBlock: didBlock
     )
-  }
-
-  private static func leaveChatsActionTitle(handle: String, count: Int) -> String {
-    if count == 1 {
-      return String(
-        localized: "Leave 1 Chat & Block @\(handle)",
-        comment: "Destructive batch button leaving 1 chat and blocking — variable is the user's handle."
-      )
-    }
-    return String(
-      localized: "Leave \(count) Chats & Block @\(handle)",
-      comment: "Destructive batch button leaving multiple chats and blocking — variables are count and handle."
-    )
-  }
-
-  static func mlsConversationTitle(_ rawTitle: String?) -> String {
-    if let title = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
-      return title
-    }
-    return String(localized: "Secure Chat", comment: "Fallback title for an unnamed encrypted chat")
-  }
-
-  static func mlsConversationSubtitle(memberCount: Int?) -> String {
-    if let count = memberCount, count > 0 {
-      if count == 1 {
-        return String(
-          localized: "1 member · Encrypted",
-          comment: "Encrypted conversation subtitle for 1 member."
-        )
-      }
-      return String(
-        localized: "\(count) members · Encrypted",
-        comment: "Encrypted conversation subtitle — variable is member count."
-      )
-    }
-    return String(
-      localized: "Encrypted",
-      comment: "Encrypted conversation subtitle when member count is unavailable."
-    )
-  }
-
-  static func deduplicatedMemberCounts(membersByConversationID: [String: [String]]) -> [String: Int] {
-    var counts: [String: Int] = [:]
-    for (convoID, memberDIDs) in membersByConversationID {
-      let uniqueRoots = Set(
-        memberDIDs.map { did -> String in
-          let root = MLSCredentialBinding.credentialRootDID(did)
-          return root.isEmpty ? did : root
-        }
-      )
-      counts[convoID] = uniqueRoots.count
-    }
-    return counts
   }
 
   static func execute(
@@ -233,5 +158,130 @@ enum BlockAccountBatchExecutor {
       )
       return "\(title): \(reason)"
     }
+  }
+}
+
+extension BlockAccountBatchExecutor {
+  static func primaryActionTitle(handle: String, selection: BlockAccountSelectionSummary) -> String {
+    if selection.totalSelectedActionCount == 0 {
+      return String(
+        localized: "Block @\(handle)",
+        comment: "Destructive button to block an account without leaving chats — variable is the user's handle."
+      )
+    }
+    if selection.selectedMutualOwnerRemovalCount > 0 && selection.totalSelectedLeaveCount > 0 {
+      return mixedActionTitle(
+        handle: handle,
+        ownerRemovalCount: selection.selectedMutualOwnerRemovalCount,
+        leaveCount: selection.totalSelectedLeaveCount
+      )
+    }
+    if selection.selectedMutualOwnerRemovalCount > 0 {
+      return ownerRemovalActionTitle(handle: handle, count: selection.selectedMutualOwnerRemovalCount)
+    }
+    return leaveChatsActionTitle(handle: handle, count: selection.totalSelectedLeaveCount)
+  }
+
+  private static func mixedActionTitle(
+    handle: String,
+    ownerRemovalCount: Int,
+    leaveCount: Int
+  ) -> String {
+    switch (ownerRemovalCount, leaveCount) {
+    case (1, 1):
+      return String(
+        localized: "Remove from 1 Group, Leave 1 Chat & Block @\(handle)",
+        comment: "Destructive batch button removing from 1 owned group, leaving 1 chat, and blocking — variable is handle."
+      )
+    case (1, _):
+      return String(
+        localized: "Remove from 1 Group, Leave \(leaveCount) Chats & Block @\(handle)",
+        comment: "Destructive batch button removing from 1 owned group, leaving multiple chats, and blocking — variables are leave count and handle."
+      )
+    case (_, 1):
+      return String(
+        localized: "Remove from \(ownerRemovalCount) Groups, Leave 1 Chat & Block @\(handle)",
+        comment: "Destructive batch button removing from multiple owned groups, leaving 1 chat, and blocking — variables are removal count and handle."
+      )
+    default:
+      return String(
+        localized: "Remove from \(ownerRemovalCount) Groups, Leave \(leaveCount) Chats & Block @\(handle)",
+        comment: "Destructive batch button removing from multiple owned groups, leaving multiple chats, and blocking — variables are counts and handle."
+      )
+    }
+  }
+
+  private static func ownerRemovalActionTitle(handle: String, count: Int) -> String {
+    if count == 1 {
+      return String(
+        localized: "Remove from 1 Group & Block @\(handle)",
+        comment: "Destructive batch button removing from 1 group and blocking — variable is the user's handle."
+      )
+    }
+    return String(
+      localized: "Remove from \(count) Groups & Block @\(handle)",
+      comment: "Destructive batch button removing from multiple groups and blocking — variables are count and handle."
+    )
+  }
+
+  private static func leaveChatsActionTitle(handle: String, count: Int) -> String {
+    if count == 1 {
+      return String(
+        localized: "Leave 1 Chat & Block @\(handle)",
+        comment: "Destructive batch button leaving 1 chat and blocking — variable is the user's handle."
+      )
+    }
+    return String(
+      localized: "Leave \(count) Chats & Block @\(handle)",
+      comment: "Destructive batch button leaving multiple chats and blocking — variables are count and handle."
+    )
+  }
+
+  static func mlsConversationTitle(_ rawTitle: String?) -> String {
+    if let title = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+      return title
+    }
+    return String(localized: "Secure Chat", comment: "Fallback title for an unnamed encrypted chat")
+  }
+
+  static func mlsConversationSubtitle(
+    memberCount: Int?,
+    isVerificationUnavailable: Bool = false
+  ) -> String {
+    if isVerificationUnavailable {
+      return String(
+        localized: "Encrypted · Membership couldn’t be verified",
+        comment: "Encrypted conversation subtitle when current membership verification is unavailable."
+      )
+    }
+    if let count = memberCount, count > 0 {
+      if count == 1 {
+        return String(
+          localized: "1 member · Encrypted",
+          comment: "Encrypted conversation subtitle for 1 member."
+        )
+      }
+      return String(
+        localized: "\(count) members · Encrypted",
+        comment: "Encrypted conversation subtitle — variable is member count."
+      )
+    }
+    return String(
+      localized: "Encrypted",
+      comment: "Encrypted conversation subtitle when member count is unavailable."
+    )
+  }
+
+  static func deduplicatedMemberCounts(membersByConversationID: [String: [String]]) -> [String: Int] {
+    var counts: [String: Int] = [:]
+    for (convoID, memberDIDs) in membersByConversationID {
+      let uniqueRoots = Set(
+        memberDIDs
+          .map(MLSConversationMemberCache.normalizedRootDID)
+          .filter { !$0.isEmpty }
+      )
+      counts[convoID] = uniqueRoots.count
+    }
+    return counts
   }
 }

@@ -47,42 +47,35 @@ extension BlockAccountView {
   }
 
   func loadAffectedMLSConversations() async {
-    if let provided = providedMLSAffectedConversations {
-      affectedMLSConversations = provided
-      resolvedMLSAffectedConvoCount = provided.count
-      selectedMLSConversationIDs = Set(provided.map(\.conversationID))
-      await loadMLSMemberCounts(for: provided)
-      return
-    }
-
-    if let providedCount = providedMLSAffectedConvoCount, providedCount == 0 {
-      resolvedMLSAffectedConvoCount = 0
-      return
-    }
-
     isLoadingMLSCount = true
-    if let coord = appState.mlsBlockCoordinator {
-      let convos = await coord.affectedConversations(for: profile.did.didString())
-      affectedMLSConversations = convos
-      resolvedMLSAffectedConvoCount = convos.count
-      selectedMLSConversationIDs = Set(convos.map(\.conversationID))
-      await loadMLSMemberCounts(for: convos)
-    } else {
-      resolvedMLSAffectedConvoCount = providedMLSAffectedConvoCount ?? 0
-    }
-    isLoadingMLSCount = false
-  }
+    defer { isLoadingMLSCount = false }
 
-  func loadMLSMemberCounts(for conversations: [MLSConversationModel]) async {
-    guard !conversations.isEmpty,
-      let mlsCoordinator = await appState.getOrOpenMLSCoordinator()
-    else { return }
-    let membersByID = await mlsCoordinator.listMembersBatch(
-      conversationIds: conversations.map(\.conversationID)
+    let targetDID = profile.did.didString()
+    let blockCoordinator = appState.mlsBlockCoordinator
+    let reconciliation = await BlockAccountMLSMembershipVerifier.resolveAndVerify(
+      suppliedConversations: providedMLSAffectedConversations,
+      providedCount: providedMLSAffectedConvoCount,
+      targetDID: targetDID,
+      fetchAffectedConversations: {
+        guard let blockCoordinator else { return nil }
+        return await blockCoordinator.affectedConversations(for: targetDID)
+      },
+      fetchMembersBatch: { conversationIDs in
+        guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else { return nil }
+        return await mlsCoordinator.listMembersBatch(conversationIds: conversationIDs)
+      }
     )
-    mlsMemberCounts = BlockAccountBatchExecutor.deduplicatedMemberCounts(
-      membersByConversationID: membersByID
-    )
+
+    affectedMLSConversations = reconciliation.conversations
+    mlsMemberCounts = reconciliation.verifiedMemberCounts
+    unverifiedMLSConversationIDs = reconciliation.unverifiedConversationIDs
+    isMLSMembershipVerificationUnavailable = reconciliation.isVerificationUnavailable
+    selectedMLSConversationIDs = reconciliation.preselectedConversationIDs
+    if reconciliation.conversations.isEmpty && reconciliation.isVerificationUnavailable {
+      resolvedMLSAffectedConvoCount = providedMLSAffectedConvoCount ?? 0
+    } else {
+      resolvedMLSAffectedConvoCount = reconciliation.conversations.count
+    }
   }
 
   func loadMutualGroups() async {
@@ -186,14 +179,8 @@ extension BlockAccountView {
     return (mlsTargets, groupTargets)
   }
 
-  func executeBatchAndBlock() async {
-    isBlocking = true
-    errorMessage = nil
-    batchFailureMessages = []
-
-    let (mlsTargets, groupTargets) = makeBatchTargets()
-    let mlsCoordinator = mlsTargets.isEmpty ? nil : await appState.getOrOpenMLSCoordinator()
-    let actions = BlockAccountBatchActions(
+  func makeBatchActions(mlsCoordinator: MLSClientCoordinator?) -> BlockAccountBatchActions {
+    BlockAccountBatchActions(
       hasMLSCoordinator: mlsCoordinator != nil,
       leaveMLS: { conversationID in
         guard let mlsCoordinator else { throw MlsError.ContextNotInitialized(message: "") }
@@ -215,11 +202,19 @@ extension BlockAccountView {
       },
       confirmBlock: onConfirmBlock
     )
+  }
 
+  func executeBatchAndBlock() async {
+    isBlocking = true
+    errorMessage = nil
+    batchFailureMessages = []
+
+    let (mlsTargets, groupTargets) = makeBatchTargets()
+    let mlsCoordinator = mlsTargets.isEmpty ? nil : await appState.getOrOpenMLSCoordinator()
     let result = await BlockAccountBatchExecutor.execute(
       mlsTargets: mlsTargets,
       mutualGroupTargets: groupTargets,
-      actions: actions
+      actions: makeBatchActions(mlsCoordinator: mlsCoordinator)
     )
     applyBatchResult(result)
   }
@@ -228,6 +223,8 @@ extension BlockAccountView {
     if !result.succeededMLSIDs.isEmpty {
       affectedMLSConversations.removeAll { result.succeededMLSIDs.contains($0.conversationID) }
       selectedMLSConversationIDs.subtract(result.succeededMLSIDs)
+      unverifiedMLSConversationIDs.subtract(result.succeededMLSIDs)
+      isMLSMembershipVerificationUnavailable = !unverifiedMLSConversationIDs.isEmpty
       resolvedMLSAffectedConvoCount = affectedMLSConversations.count
       appState.updateMLSUnreadCount()
     }
@@ -252,9 +249,11 @@ extension BlockAccountView {
     isBlocking = true
     errorMessage = nil
     batchFailureMessages = []
-    let blocked = await onConfirmBlock()
+    let result = await BlockAccountBatchExecutor.executeBlockOnly(
+      actions: makeBatchActions(mlsCoordinator: nil)
+    )
     isBlocking = false
-    if blocked {
+    if result.didBlock {
       dismiss()
     } else {
       errorMessage = blockFailureMessage

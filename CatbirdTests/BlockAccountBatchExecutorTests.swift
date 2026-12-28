@@ -44,7 +44,7 @@ struct BlockAccountBatchExecutorTests {
     )
   }
 
-  @Test func primaryActionTitleOwnerRemovalAndMixedVariants() {
+  @Test func primaryActionTitleOwnerRemovalVariants() {
     #expect(
       BlockAccountBatchExecutor.primaryActionTitle(
         handle: "alice.bsky.social",
@@ -66,16 +66,45 @@ struct BlockAccountBatchExecutorTests {
         )
       ) == "Remove from 2 Groups & Block @alice.bsky.social"
     )
+  }
+
+  @Test func primaryActionTitleMixedOwnerRemovalAndLeaveVariants() {
+    let oneGroupOneChat = BlockAccountSelectionSummary(
+      selectedMLSCount: 1,
+      selectedMutualOwnerRemovalCount: 1,
+      selectedMutualLeaveCount: 0
+    )
+    let oneGroupTwoChats = BlockAccountSelectionSummary(
+      selectedMLSCount: 1,
+      selectedMutualOwnerRemovalCount: 1,
+      selectedMutualLeaveCount: 1
+    )
+    let twoGroupsOneChat = BlockAccountSelectionSummary(
+      selectedMLSCount: 0,
+      selectedMutualOwnerRemovalCount: 2,
+      selectedMutualLeaveCount: 1
+    )
+    let twoGroupsThreeChats = BlockAccountSelectionSummary(
+      selectedMLSCount: 2,
+      selectedMutualOwnerRemovalCount: 2,
+      selectedMutualLeaveCount: 1
+    )
 
     #expect(
-      BlockAccountBatchExecutor.primaryActionTitle(
-        handle: "alice.bsky.social",
-        selection: BlockAccountSelectionSummary(
-          selectedMLSCount: 1,
-          selectedMutualOwnerRemovalCount: 1,
-          selectedMutualLeaveCount: 0
-        )
-      ) == "Leave Selected & Block @alice.bsky.social"
+      BlockAccountBatchExecutor.primaryActionTitle(handle: "alice.bsky.social", selection: oneGroupOneChat)
+        == "Remove from 1 Group, Leave 1 Chat & Block @alice.bsky.social"
+    )
+    #expect(
+      BlockAccountBatchExecutor.primaryActionTitle(handle: "alice.bsky.social", selection: oneGroupTwoChats)
+        == "Remove from 1 Group, Leave 2 Chats & Block @alice.bsky.social"
+    )
+    #expect(
+      BlockAccountBatchExecutor.primaryActionTitle(handle: "alice.bsky.social", selection: twoGroupsOneChat)
+        == "Remove from 2 Groups, Leave 1 Chat & Block @alice.bsky.social"
+    )
+    #expect(
+      BlockAccountBatchExecutor.primaryActionTitle(handle: "alice.bsky.social", selection: twoGroupsThreeChats)
+        == "Remove from 2 Groups, Leave 3 Chats & Block @alice.bsky.social"
     )
   }
 
@@ -106,8 +135,16 @@ struct BlockAccountBatchExecutorTests {
     #expect(BlockAccountBatchExecutor.mlsConversationSubtitle(memberCount: 4) == "4 members · Encrypted")
     #expect(BlockAccountBatchExecutor.mlsConversationSubtitle(memberCount: 0) == "Encrypted")
     #expect(BlockAccountBatchExecutor.mlsConversationSubtitle(memberCount: nil) == "Encrypted")
+    #expect(
+      BlockAccountBatchExecutor.mlsConversationSubtitle(
+        memberCount: nil,
+        isVerificationUnavailable: true
+      ) == "Encrypted · Membership couldn’t be verified"
+    )
   }
+}
 
+extension BlockAccountBatchExecutorTests {
   @Test func executeSucceedsAcrossMLSAndMutualGroupsAndCallsConfirmBlock() async {
     var leftMLS: [String] = []
     var removedGroups: [String] = []
@@ -237,6 +274,38 @@ struct BlockAccountBatchExecutorTests {
 
     #expect(confirmCalls == 1)
     #expect(result.didBlock)
+    #expect(result.failures.isEmpty)
+  }
+
+  @Test func executeBlockOnlyIssuesNoChatActions() async {
+    var leftMLS: [String] = []
+    var removedGroups: [String] = []
+    var leftGroups: [String] = []
+    var confirmCalls = 0
+
+    let result = await BlockAccountBatchExecutor.executeBlockOnly(
+      actions: BlockAccountBatchActions(
+        hasMLSCoordinator: true,
+        leaveMLS: { id in leftMLS.append(id) },
+        removeGroupMember: { id in removedGroups.append(id) },
+        leaveMutualGroup: { id in
+          leftGroups.append(id)
+          return .success
+        },
+        confirmBlock: {
+          confirmCalls += 1
+          return true
+        }
+      )
+    )
+
+    #expect(leftMLS.isEmpty)
+    #expect(removedGroups.isEmpty)
+    #expect(leftGroups.isEmpty)
+    #expect(confirmCalls == 1)
+    #expect(result.didBlock)
+    #expect(result.succeededMLSIDs.isEmpty)
+    #expect(result.succeededGroupIDs.isEmpty)
     #expect(result.failures.isEmpty)
   }
 
