@@ -21,7 +21,6 @@ struct CatbirdSkyThemeIndicator: View {
   let onStep: (Int) -> Void
 
   @Environment(\.catbirdTheme) private var catbirdTheme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var currentIndex: Int {
     InviteTheme.allCases.firstIndex(of: selectedTheme) ?? 0
