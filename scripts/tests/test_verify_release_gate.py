@@ -1,6 +1,7 @@
 """Unit tests for scripts/verify_release_gate.py."""
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 try:
   import yaml as _pyyaml
@@ -983,6 +985,7 @@ class ArtifactEncryptionTests(unittest.TestCase):
       self.assertEqual(enc_proc.returncode, 0, msg=enc_proc.stderr)
       self.assertNotIn(secret, enc_proc.stdout + enc_proc.stderr)
       ciphertext = enc.read_bytes()
+      self.assertTrue(ciphertext.startswith(b"CATBIRD_ENC_V2\x00\x00"))
       self.assertNotIn(b"diagnostics.catbird.blue", ciphertext)
 
       # Round-trip decrypt with matching secret + context succeeds
@@ -1075,6 +1078,60 @@ class ArtifactEncryptionTests(unittest.TestCase):
       self.assertNotEqual(tampered_proc.returncode, 0)
       self.assertIn("authentication failed", tampered_proc.stderr)
       self.assertFalse(wrong_ctx_dst.exists())
+
+  def test_openssl_receives_derived_key_via_stdin_never_argv(self):
+    spec = importlib.util.spec_from_file_location("verify_release_gate_mod", GATE_SCRIPT)
+    self.assertIsNotNone(spec)
+    self.assertIsNotNone(spec.loader)
+    gate_mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = gate_mod
+    try:
+      spec.loader.exec_module(gate_mod)
+      secret = "dedicated-ipa-encryption-secret-material"
+      context = "catbird-release-ios-ipa:v1.2.0:5551234"
+      plaintext = b"PK\x03\x04mock-signed-ipa-content" * 32
+
+      real_run = gate_mod.subprocess.run
+      calls: list[tuple[list[str], dict]] = []
+
+      def spy_run(cmd, *args, **kwargs):
+        calls.append((list(cmd), dict(kwargs)))
+        return real_run(cmd, *args, **kwargs)
+
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        src = tmp_path / "Catbird.ipa"
+        enc = tmp_path / "Catbird.ipa.enc"
+        dst = tmp_path / "Catbird-out.ipa"
+        src.write_bytes(plaintext)
+
+        with mock.patch.object(gate_mod.subprocess, "run", side_effect=spy_run):
+          gate_mod.encrypt_artifact(src, enc, secret, context)
+          gate_mod.decrypt_artifact(enc, dst, secret, context)
+
+        self.assertEqual(dst.read_bytes(), plaintext)
+        raw_enc = enc.read_bytes()
+        magic_len = len(gate_mod.ARTIFACT_ENC_MAGIC)
+        salt = raw_enc[magic_len : magic_len + gate_mod.ARTIFACT_ENC_SALT_LEN]
+        enc_key, _ = gate_mod._derive_artifact_keys(secret, salt, context)
+        enc_key_hex = enc_key.hex()
+
+        self.assertEqual(len(calls), 2)
+        for cmd, kwargs in calls:
+          self.assertEqual(cmd[:3], ["openssl", "enc", "-aes-256-cbc"])
+          self.assertNotIn("-K", cmd)
+          self.assertNotIn("-iv", cmd)
+          joined_argv = " ".join(cmd)
+          self.assertNotIn(enc_key_hex, joined_argv)
+          self.assertNotIn(secret, joined_argv)
+          self.assertIn("-pbkdf2", cmd)
+          self.assertIn("-pass", cmd)
+          pass_idx = cmd.index("-pass")
+          self.assertEqual(cmd[pass_idx + 1], "stdin")
+          self.assertTrue(kwargs.get("text"))
+          self.assertEqual(kwargs.get("input"), f"{enc_key_hex}\n")
+    finally:
+      sys.modules.pop(spec.name, None)
 
 
 if __name__ == "__main__":
