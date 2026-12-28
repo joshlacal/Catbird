@@ -1488,7 +1488,7 @@ private extension CatbirdApp {
     // The share extension saved a draft to the app group and opened Catbird.
     // The import presents it in the composer once an account is ready, and
     // keeps any draft that was already open as a recoverable saved draft.
-      IncomingSharedDraftHandler.importIfAvailable(preferredSceneID: scene.sceneID)
+    handleShareURL(url, components: components, in: scene)
   } else if (scheme == "blue.catbird" || scheme == "catbird") && Self.widgetRouteHosts.contains(host) {
     handleWidgetURL(url, components: components, host: host, in: scene)
   } else if (url.scheme == "blue.catbird" || url.scheme == "catbird") && (url.host == "e2e" || url.host == "test") {

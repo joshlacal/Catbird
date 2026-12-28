@@ -38,6 +38,7 @@ public struct FileRuleExemptions: Sendable {
 
     if normalized.hasSuffix("CatbirdFeedWidget/Shared/WidgetDesignSystem.swift")
       || normalized.hasSuffix("CatbirdNotificationWidget/NotificationWidgetDesignSystem.swift")
+      || normalized.hasSuffix("SharedDraftImporter/ShareDesignSystem.swift")
     {
       exempt.insert(.rawCornerRadius)
       exempt.insert(.rawFont)

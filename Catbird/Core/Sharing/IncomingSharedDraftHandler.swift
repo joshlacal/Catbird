@@ -149,7 +149,7 @@ enum IncomingSharedDraftHandler {
 // MARK: - Payload Decoding & Off-Main Workers
 
 extension IncomingSharedDraftHandler {
-  private enum DecodedPayload: @unchecked Sendable {
+  enum DecodedPayload: @unchecked Sendable {
     case stashedCompose(StashedComposeDraft)
     case sharedIncoming(SharedIncomingPayload)
     case legacyComposerDraft(PostComposerDraft)
@@ -357,7 +357,7 @@ extension IncomingSharedDraftHandler {
     return joinCleanupTasks(videoCleanup, incomingCleanup)
   }
 
-  private static func decodePayload(_ data: Data) -> DecodedPayload? {
+  static func decodePayload(_ data: Data) -> DecodedPayload? {
     let decoder = SharedIPCSerialization.makeDecoder()
     if let envelope = try? decoder.decode(StashedComposeDraft.self, from: data) { return .stashedCompose(envelope) }
     if let payload = SharedIPCSerialization.decode(
