@@ -146,13 +146,16 @@ extension CommunityVisibility {
 
     /// A profile without signed-in relationship data cannot establish follow eligibility.
     func allows(
-      _ subject: some ModerationAccountSubject, handle: String, viewer: AppBskyActorDefs.ViewerState?
+      _ subject: some ModerationAccountSubject, handle: String, viewer: AppBskyActorDefs.ViewerState?,
+      nativeExampleAuthor: Bool = false
     ) -> Bool {
       guard let viewer, CommunityVisibility.validHandle(handle),
+        nativeExampleAuthor || subject.moderationDID != account,
         !settings.mutedUsers.contains(subject.moderationDID),
         !settings.blockedUsers.contains(subject.moderationDID),
         !OnboardingHydrationMapper.hasBlockedLabels(subject.moderationLabels),
-        DiscoverySuggestions.allows(subject, viewer: viewer, account: account, policy: settings.moderationPolicy)
+        DiscoverySuggestions.permitsDisplay(
+          subject, viewer: viewer, account: account, policy: settings.moderationPolicy)
       else { return false }
       let content = settings.moderationPolicy.decide(profile: subject).ui(.contentList)
       return !content.filter && !content.blur
@@ -168,7 +171,7 @@ extension CommunityVisibility {
       quotes: [ATProtocolURI: AppBskyFeedDefs.PostView] = [:],
       rendersNativePosts: Bool = false
     ) -> HydratedSamplePost? {
-      guard permits(post) else { return nil }
+      guard permits(post, nativeExampleAuthor: rendersNativePosts) else { return nil }
       switch post.embed {
       case .appBskyEmbedRecordView, .appBskyEmbedRecordWithMediaView:
         // A deleted, detached or blocked record cannot be shown. Re-read quote viewer
@@ -191,9 +194,8 @@ extension CommunityVisibility {
         else { return nil }
       default: break
       }
-      return OnboardingHydrationMapper.mapPostView(
-        post, currentUserDID: account,
-        nativeMediaAvailable: rendersNativePosts && hasNativeMedia(post))
+      return OnboardingHydrationMapper.mapVisiblePost(
+        post, nativeMediaAvailable: rendersNativePosts && hasNativeMedia(post))
     }
 
     /// EnhancedFeedPost renders video playlists and galleries directly. Compact
@@ -218,16 +220,28 @@ extension CommunityVisibility {
       }
     }
 
-    private func permits(_ post: AppBskyFeedDefs.PostView) -> Bool {
+    private func matchesPostFilters(_ post: AppBskyFeedDefs.PostView) -> Bool {
+      guard filter.shouldShowPostView(post, settings: settings) else { return false }
+      // The ordinary feed exempts the reader's own posts from two feed filters.
+      // A recommended example should still respect both choices.
+      guard post.uri.authority == account else { return true }
+      if settings.hideReplyGatedPosts && post.viewer?.replyDisabled == true { return false }
+      return !settings.hideBlockedEmbeds
+        || !ContentFilterService.containsBlockedEmbed(post, blockedUsers: settings.blockedUsers)
+    }
+
+    private func permits(_ post: AppBskyFeedDefs.PostView, nativeExampleAuthor: Bool = false) -> Bool {
       let uri = post.uri
       guard CommunityVisibility.record(uri, collection: "app.bsky.feed.post"),
         uri.authority == post.author.did.didString(),
         !settings.hiddenPosts.contains(uri.uriString()),
         shadows?.getShadow(forUri: uri.uriString())?.isDeleted != true,
-        allows(post.author, handle: post.author.handle.value, viewer: post.author.viewer),
+        allows(
+          post.author, handle: post.author.handle.value, viewer: post.author.viewer,
+          nativeExampleAuthor: nativeExampleAuthor),
         !OnboardingHydrationMapper.hasBlockedLabels(post.labels),
         post.record.decoded(AppBskyFeedPost.self) != nil,
-        filter.shouldShowPostView(post, settings: settings)
+        matchesPostFilters(post)
       else { return false }
       switch post.embed {
       case .appBskyEmbedExternalView(let link):

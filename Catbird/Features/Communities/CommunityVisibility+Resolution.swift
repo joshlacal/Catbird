@@ -74,6 +74,11 @@ extension CommunityVisibility {
       guard !(service is UnavailableCatbirdIntelligenceService),
         !(service is LoopbackShowcaseIntelligenceService)
       else { return .interrupted }
+      if request.rendersNativePosts,
+        let source = (service as? any CommunityNativeExampleSource)?.nativeExample
+      {
+        return await CommunityNativeExampleFixture.resolve(request, account: source.account, client: source.client)
+      }
       async let profiles = request.people.isEmpty ? [:] : service.hydrateProfiles(dids: request.people)
       async let posts = request.posts.isEmpty ? [] : service.hydratePosts(uris: request.posts, attributionByURI: [:])
       async let feeds = request.feeds.isEmpty ? [] : service.hydrateFeeds(recommended: request.feeds)
@@ -91,7 +96,6 @@ extension CommunityVisibility {
           else { return nil }
           return sample
         },
-        postViews: await CommunityNativeExampleFixture.postViews(for: request, service: service),
         people: request.people.compactMap { visibleProfile(people[$0.didString()], for: $0.didString()) },
         feeds: request.feeds.compactMap { feedsByURI[$0.uri.uriString()] },
         starterPacks: request.starterPacks.compactMap { packsByURI[$0.uri.uriString()] })

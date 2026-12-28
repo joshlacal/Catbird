@@ -13,6 +13,8 @@ Communities helps readers find conversations across public Bluesky posts. People
 
 ## What stays on the device
 
+The native reading page can show the reader’s own public post. The account, post address and signed-in author must agree. The post still goes through the viewer’s filters and moderation checks. When the service also supplies the author as a suggested person, the app requires a single eligible detailed profile before showing the post. The reader never becomes a follow suggestion. Compact previews and embedded quotes retain their existing exclusions.
+
 | Choice | Stored locally | How the reader changes it |
 | --- | --- | --- |
 | [Save a shortcut](../../Catbird/Features/Communities/CommunityShortcutStore.swift) | Account and catalog identity, directory metadata and timestamps. Excludes sample posts, recommendations and follow signals. | Remove the shortcut in the directory or on the page. A background refresh cannot recreate it. |

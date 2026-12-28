@@ -656,8 +656,16 @@ enum OnboardingHydrationMapper {
     _ postView: AppBskyFeedDefs.PostView, currentUserDID: String,
     nativeMediaAvailable: Bool = false
   ) -> HydratedSamplePost? {
+    guard postView.author.did.didString() != currentUserDID else { return nil }
+    return mapVisiblePost(postView, nativeMediaAvailable: nativeMediaAvailable)
+  }
+
+  /// The caller has checked the author for this surface. Keep the same record,
+  /// label, relationship and media checks for suggestions and native examples.
+  static func mapVisiblePost(
+    _ postView: AppBskyFeedDefs.PostView, nativeMediaAvailable: Bool
+  ) -> HydratedSamplePost? {
     let authorDID = postView.author.did.didString()
-    if authorDID == currentUserDID { return nil }
     if isViewerBlockedOrMuted(postView.author.viewer) { return nil }
     if hasBlockedLabels(postView.labels) || hasBlockedLabels(postView.author.labels) { return nil }
 

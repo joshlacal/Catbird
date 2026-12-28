@@ -42,7 +42,11 @@ extension CommunityVisibility {
         // If this author was also a suggested person, prefer the stricter
         // outcome when a deletion or new block raced the two reads.
         if members.contains(view.author.did), !result.people.contains(where: { $0.did == post.authorDID }) {
-          continue
+          // The viewer is excluded from follow suggestions even if their own
+          // example is eligible. Require both records to pass independently.
+          guard request.rendersNativePosts, post.authorDID == viewer.account, let actor = actors[view.author.did],
+            viewer.allows(actor, handle: actor.handle.value, viewer: actor.viewer, nativeExampleAuthor: true)
+          else { continue }
         }
         result.postViews.append(view)
         result.posts.append(post)

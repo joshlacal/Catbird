@@ -203,7 +203,7 @@
         if useOfflineShowcase {
           service = OfflineShowcaseIntelligenceService(
             failPageOnce: arguments.contains("--intel-fail-page-once"),
-            exampleClient: native ? publicAppViewClient : nil)
+            nativeExample: native ? (accountDID, publicAppViewClient) : nil)
         } else {
           service = LoopbackShowcaseIntelligenceService(
             intelOrigin: intelOriginURL,
@@ -425,11 +425,11 @@
     private let pageFailure: PageFailure
     private static let homeFeed = #atURI("at://did:plc:showcasehome1/app.bsky.feed.generator/homes")
 
-    let exampleClient: ATProtoClient?
+    let nativeExample: (account: String, client: ATProtoClient)?
 
-    init(failPageOnce: Bool, exampleClient: ATProtoClient?) {
+    init(failPageOnce: Bool, nativeExample: (account: String, client: ATProtoClient)?) {
       pageFailure = PageFailure(failPageOnce)
-      self.exampleClient = exampleClient
+      self.nativeExample = nativeExample
     }
 
     static var firstExample: HydratedSamplePost? {

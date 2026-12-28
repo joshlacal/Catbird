@@ -88,7 +88,15 @@ enum DiscoverySuggestions {
     _ profile: some ModerationAccountSubject,
     viewer: AppBskyActorDefs.ViewerState?, account: String, policy: ModerationPolicy
   ) -> Bool {
-    guard !account.isEmpty, profile.moderationDID != account,
+    profile.moderationDID != account && permitsDisplay(profile, viewer: viewer, account: account, policy: policy)
+  }
+
+  /// A post can belong to the reader even though a follow suggestion never can.
+  static func permitsDisplay(
+    _ profile: some ModerationAccountSubject,
+    viewer: AppBskyActorDefs.ViewerState?, account: String, policy: ModerationPolicy
+  ) -> Bool {
+    guard !account.isEmpty,
       policy.accountDID == nil || policy.accountDID == account,
       viewer?.blockedBy != true, viewer?.blocking == nil, viewer?.blockingByList == nil,
       viewer?.muted != true, viewer?.mutedByList == nil
