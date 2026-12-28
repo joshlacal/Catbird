@@ -296,6 +296,46 @@ struct CrossPlatformNotificationTapRoutingTests {
     #expect(scene.navigationManager.tabPaths[2]?.count == 1)
   }
 
+  @Test(
+    "Circle activity tap fails closed when manager account differs from active account",
+    .isolatesSharedAccountState
+  )
+  func circleActivityTapFailsOnAccountMismatch() async {
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appStateA = AppState(userDID: Self.viewerDID, client: client)
+    let serviceA = RecordingCircleNotificationService()
+    appStateA.circleNotificationsModel = CircleNotificationsModel(service: serviceA, accountDID: Self.viewerDID)
+
+    let appStateB = AppState(userDID: Self.otherDID, client: client)
+    let serviceB = RecordingCircleNotificationService()
+    appStateB.circleNotificationsModel = CircleNotificationsModel(service: serviceB, accountDID: Self.otherDID)
+    AppStateManager.shared.setLifecycleForTesting(.authenticated(appStateB))
+
+    let sceneB = SceneNavigationContext(appState: appStateB, sceneID: UUID())
+    defer { SceneRouteCoordinator.shared.disconnect(sceneID: sceneB.sceneID) }
+    var selectedTab: Int?
+    sceneB.navigationManager.tabSelection = { selectedTab = $0 }
+    SceneRouteCoordinator.shared.register(sceneB)
+    SceneRouteCoordinator.shared.setActive(sceneID: sceneB.sceneID, isActive: true)
+
+    let managerA = NotificationManager()
+    managerA.configure(with: appStateA)
+    var completionCount = 0
+    await withCheckedContinuation { continuation in
+      managerA.handleNotificationTap(userInfo: ["kind": "circle_activity"]) {
+        completionCount += 1
+        continuation.resume()
+      }
+    }
+
+    let refreshCountA = await serviceA.refreshCount
+    let refreshCountB = await serviceB.refreshCount
+    #expect(selectedTab == nil)
+    #expect(refreshCountA == 0)
+    #expect(refreshCountB == 0)
+    #expect(completionCount == 1)
+  }
+
   @Test("Circle activity tap while unauthenticated fails closed", .isolatesSharedAccountState)
   func circleActivityTapFailsWhenSignedOut() async {
     AppStateManager.shared.setLifecycleForTesting(.unauthenticated)

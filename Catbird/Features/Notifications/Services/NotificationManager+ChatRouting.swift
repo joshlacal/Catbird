@@ -73,18 +73,23 @@ extension NotificationManager {
     userInfo: [AnyHashable: Any],
     completionHandler: @escaping () -> Void
   ) {
+    guard let accountDID = notificationAccountDID, !accountDID.isEmpty else {
+      completionHandler()
+      return
+    }
+    let preferredSceneID = SceneRouteCoordinator.shared.preferredSceneIDForExternalEvent()
     Task { @MainActor in
       defer { completionHandler() }
-      let preferredSceneID = SceneRouteCoordinator.shared.preferredSceneIDForExternalEvent()
-      if case .authenticated(let state) = AppStateManager.shared.lifecycle,
+      guard case .authenticated(let state) = AppStateManager.shared.lifecycle,
         let request = Self.circleActivityNotificationRouteRequest(
-          accountDID: state.userDID,
+          accountDID: accountDID,
           activeAccountDID: state.userDID,
           preferredSceneID: preferredSceneID
         )
-      {
-        SceneRouteCoordinator.shared.submit(request)
+      else {
+        return
       }
+      SceneRouteCoordinator.shared.submit(request)
       await self.handlePush(userInfo)
     }
   }
