@@ -6,312 +6,292 @@
 //
 
 import OSLog
-import SwiftUI
 import Petrel
+import SwiftUI
 
 /// Full-screen interstitial view shown when the authenticated account has been taken down or suspended.
 struct AccountTakedownView: View {
-    let appState: AppState
-    @Environment(AppStateManager.self) private var appStateManager
-    
-    @State private var showingAppealForm: Bool = false
-    @State private var appealDetails: String = ""
-    @State private var isSubmitting: Bool = false
-    @State private var appealSubmitted: Bool = false
-    @State private var errorMessage: String? = nil
-    @State private var isSigningOut: Bool = false
-    @State private var showingAccountSwitcher: Bool = false
-    
-    private let logger = Logger(subsystem: "blue.catbird", category: "AccountTakedownView")
-    private let maxAppealCharacters: Int = 1000
-    
-    private var isOverLimit: Bool {
-        appealDetails.count > maxAppealCharacters
-    }
-    
-    private var canSubmit: Bool {
-        !appealDetails.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isOverLimit && !isSubmitting
-    }
-    
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 24) {
-                    headerView
-                    
-                    if appealSubmitted {
-                        appealSubmittedView
-                    } else if showingAppealForm {
-                        appealFormView
-                    } else {
-                        actionButtonsView
-                    }
-                    
-                    if let errorMessage = errorMessage {
-                        errorBanner(errorMessage)
-                    }
-                    
-                    Spacer(minLength: 32)
-                }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 32)
-                .catbirdMeasure(.prose)
-            }
-            .navigationTitle("Account Status")
-            #if os(iOS)
-            .toolbarTitleDisplayMode(.inline)
-            #endif
-            .sheet(isPresented: $showingAccountSwitcher) {
-                AccountSwitcherView()
-                    .environment(appStateManager)
-            }
-        }
-    }
-    
-    // MARK: - Header
-    
-    private var headerView: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .appFont(size: 64)
-                .foregroundStyle(.red)
-                .padding(.top, 16)
-            
-            Text("Account Taken Down")
-                .appFont(AppTextRole.title1)
-                .fontWeight(.bold)
-                .multilineTextAlignment(.center)
-            
-            Text(statusMessage)
-                .appFont(AppTextRole.body)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 8)
-        }
-    }
-    
-    private var statusMessage: String {
-        let reason = "has been taken down for violating the Terms of Service or Community Guidelines."
-        if let handle = appState.currentUserProfile?.handle.description ?? appStateManager.authentication.handle {
-            return "Your account (@\(handle)) \(reason)"
-        }
-        return "Your account \(reason)"
-    }
-    
-    // MARK: - Initial Actions
-    
-    private var actionButtonsView: some View {
-        VStack(spacing: 12) {
-            Button {
-                errorMessage = nil
-                showingAppealForm = true
-            } label: {
-                HStack {
-          Image(systemName: "doc.badge.plus")
-                    Text("Submit Appeal")
-                }
-                .fontWeight(.semibold)
-            }
-            .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-            
-            Button {
-                showingAccountSwitcher = true
-            } label: {
-                HStack {
-                    Image(systemName: "person.2.circle")
-                    Text("Switch / Add Account")
-                }
-                .fontWeight(.medium)
-            }
-            .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
-            .disabled(isSigningOut)
-            
-            Button {
-                Task {
-                    await handleSignOut()
-                }
-            } label: {
-                HStack {
-                    if isSigningOut {
-                        ProgressView()
-                            .padding(.trailing, 4)
-                    } else {
-                        Image(systemName: "rectangle.portrait.and.arrow.right")
-                    }
-                    Text("Sign Out")
-                }
-                .fontWeight(.medium)
-            }
-            .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
-            .disabled(isSigningOut)
-        }
-        .padding(.top, 16)
-    }
-    
-    // MARK: - Appeal Form
-    
-    private var appealFormView: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Appeal Takedown")
-                .appFont(AppTextRole.headline)
-                .fontWeight(.semibold)
-            
-            Text("Explain why you believe your account should be restored. A moderator will review your appeal.")
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(.secondary)
-            
-            VStack(alignment: .trailing, spacing: 6) {
-                TextEditor(text: $appealDetails)
-                    .frame(minHeight: 140, maxHeight: 220)
-                    .padding(8)
-                    .overlay(
-                        Radius.md.shape
-                            .stroke(isOverLimit ? Color.red : Color.secondary.opacity(0.3), lineWidth: 1)
-                    )
-                
-                Text("\(appealDetails.count)/\(maxAppealCharacters)")
-                    .appFont(AppTextRole.caption)
-                    .foregroundStyle(isOverLimit ? .red : .secondary)
-            }
-            
-            HStack(spacing: 12) {
-                Button("Cancel") {
-                    showingAppealForm = false
-                    errorMessage = nil
-                }
-                .buttonStyle(.catbird(.tonal, size: .md))
-                .disabled(isSubmitting)
-                
-                Spacer()
-                
-                Button {
-                    Task {
-                        await submitAppeal()
-                    }
-                } label: {
-                    Text("Submit Appeal")
-                }
-                .buttonStyle(.catbird(.primary, size: .md, isLoading: isSubmitting))
-                .disabled(!canSubmit && !isSubmitting)
-            }
-        }
-        .padding(16)
-        .background(
-            Radius.md.shape
-                .fill(Color.secondary.opacity(0.08))
-        )
-        .padding(.top, 8)
-    }
-    
-    // MARK: - Submitted State
-    
-    private var appealSubmittedView: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "checkmark.circle.fill")
-                .appFont(size: 48)
-                .foregroundStyle(.green)
-            
-            Text("Appeal Submitted")
-                .appFont(AppTextRole.headline)
-                .fontWeight(.bold)
-            
-            Text("Your appeal was received and is waiting for a moderator to review it. You’ll be notified when a decision is made.")
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            
-            VStack(spacing: Space.md) {
-                Button {
-                    showingAccountSwitcher = true
-                } label: {
-                    HStack(spacing: Space.sm) {
-                        Image(systemName: "person.2.circle")
-                        Text("Switch / Add Account")
-                    }
-                    .appFont(AppTextRole.body.weight(.medium))
-                }
-                .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
-                .disabled(isSigningOut)
+  let appState: AppState
+  @Environment(AppStateManager.self) private var appStateManager
+  @Environment(\.catbirdTheme) private var theme
 
-                Button {
-                    Task {
-                        await handleSignOut()
-                    }
-                } label: {
-                    HStack(spacing: Space.sm) {
-                        if isSigningOut {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "rectangle.portrait.and.arrow.right")
-                        }
-                        Text("Sign Out")
-                    }
-                    .appFont(AppTextRole.body.weight(.medium))
-                }
-                .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
-                .disabled(isSigningOut)
-            }
-            .padding(.top, Space.sm)
+  @State private var showingAppealForm: Bool = false
+  @State private var appealDetails: String = ""
+  @State private var isSubmitting: Bool = false
+  @State private var appealSubmitted: Bool = false
+  @State private var errorMessage: String? = nil
+  @State private var isSigningOut: Bool = false
+  @State private var showingAccountSwitcher: Bool = false
+  @FocusState private var isAppealFieldFocused: Bool
+
+  private let logger = Logger(subsystem: "blue.catbird", category: "AccountTakedownView")
+  private let maxAppealCharacters: Int = 1000
+
+  private var isOverLimit: Bool {
+    appealDetails.count > maxAppealCharacters
+  }
+
+  private var canSubmit: Bool {
+    !appealDetails.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isOverLimit && !isSubmitting
+  }
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(spacing: Space.xxl) {
+          headerView
+
+          if appealSubmitted {
+            appealSubmittedView
+          } else if showingAppealForm {
+            appealFormView
+          } else {
+            actionButtonsView
+          }
+
+          if let errorMessage {
+            errorBanner(errorMessage)
+          }
+
+          Spacer(minLength: Space.x3l)
         }
-        .padding(20)
-        .background(
-            Radius.md.shape
-                .fill(Color.secondary.opacity(0.08))
-        )
-        .padding(.top, 8)
+        .padding(.horizontal, Space.xxl)
+        .padding(.vertical, Space.x3l)
+        .catbirdMeasure(.prose)
+      }
+      .navigationTitle("Account Status")
+      .platformInlineNavigationTitle()
+      .sheet(isPresented: $showingAccountSwitcher) {
+        AccountSwitcherView()
+          .environment(appStateManager)
+      }
     }
-    
-    // MARK: - Error Banner
-    
-    private func errorBanner(_ message: String) -> some View {
-        CatbirdNotice(tone: .error, message: Text(message))
+  }
+
+  // MARK: - Header
+
+  private var headerView: some View {
+    VStack(spacing: Space.lg) {
+      Image(systemName: "exclamationmark.triangle.fill")
+        .catbirdSymbol(.hero)
+        .foregroundStyle(theme.semantic(.danger))
+        .padding(.top, Space.lg)
+        .accessibilityHidden(true)
+
+      Text("Account Taken Down")
+        .appFont(AppTextRole.title1.weight(.bold))
+        .foregroundStyle(theme.text(.primary))
+        .multilineTextAlignment(.center)
+
+      CatbirdNotice(tone: .danger, message: Text(statusMessage))
     }
-    
-    // MARK: - Actions
-    
-    private func submitAppeal() async {
-        guard canSubmit else { return }
-        isSubmitting = true
+  }
+
+  private var statusMessage: String {
+    let reason = "has been taken down for violating the Terms of Service or Community Guidelines."
+    if let handle = appState.currentUserProfile?.handle.description ?? appStateManager.authentication.handle {
+      return "Your account (@\(handle)) \(reason)"
+    }
+    return "Your account \(reason)"
+  }
+
+  // MARK: - Initial Actions
+
+  private var actionButtonsView: some View {
+    VStack(spacing: Space.md) {
+      Button {
         errorMessage = nil
-        
-        guard let client = appState.atProtoClient else {
-            errorMessage = String(localized: "You’re signed out. Sign in again to submit an appeal.", comment: "Account takedown appeal error when signed out.")
-            isSubmitting = false
-            return
+        showingAppealForm = true
+      } label: {
+        Label("Submit Appeal", systemImage: "doc.badge.plus")
+      }
+      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+
+      Button {
+        showingAccountSwitcher = true
+      } label: {
+        Label("Switch / Add Account", systemImage: "person.2.circle")
+      }
+      .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
+      .disabled(isSigningOut)
+
+      Button {
+        Task {
+          await handleSignOut()
         }
-        
-        let reportingService = ReportingService(client: client)
-        
-        do {
-            let success = try await reportingService.submitAccountAppeal(
-                userDID: appState.userDID,
-                details: appealDetails.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-            
-            if success {
-                appealSubmitted = true
-                showingAppealForm = false
-            } else {
-                errorMessage = String(localized: "Couldn’t send your appeal. Try again later.", comment: "Account takedown appeal error.")
-            }
-        } catch let appealError as LabelAppealError {
-            logger.error("Account appeal rejected: \(appealError.localizedDescription, privacy: .public)")
-            if appealError == .alreadyAppealed {
-                errorMessage = String(localized: "You’ve already appealed this decision, and it’s under review.", comment: "Account takedown appeal error when appeal was already submitted.")
-            } else {
-                errorMessage = String(localized: "Couldn’t send your appeal. Check your connection and try again.", comment: "Account takedown appeal error.")
-            }
-        } catch {
-            logger.error("Account appeal failed: \(error.localizedDescription, privacy: .public)")
-            errorMessage = String(localized: "Couldn’t send your appeal. Check your connection and try again.", comment: "Account takedown appeal error.")
+      } label: {
+        Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+      }
+      .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true, isLoading: isSigningOut))
+      .disabled(isSigningOut)
+    }
+    .padding(.top, Space.lg)
+  }
+
+  // MARK: - Appeal Form
+
+  private var appealFormView: some View {
+    VStack(alignment: .leading, spacing: Space.lg) {
+      Text("Appeal Takedown")
+        .appFont(AppTextRole.headline.weight(.semibold))
+        .foregroundStyle(theme.text(.primary))
+
+      Text("Explain why you believe your account should be restored. A moderator will review your appeal.")
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(theme.text(.secondary))
+        .fixedSize(horizontal: false, vertical: true)
+
+      VStack(alignment: .trailing, spacing: Space.sm) {
+        TextField(
+          "Explain why your account should be restored",
+          text: $appealDetails,
+          prompt: Text("Explain why your account should be restored")
+            .foregroundStyle(theme.text(.secondary)),
+          axis: .vertical
+        )
+        .lineLimit(5...10)
+        .appFont(AppTextRole.body)
+        .foregroundStyle(theme.text(.primary))
+        .focused($isAppealFieldFocused)
+        .padding(Space.md)
+        .catbirdTextFieldChrome(isFocused: isAppealFieldFocused, hasError: isOverLimit)
+
+        Text("\(appealDetails.count)/\(maxAppealCharacters)")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(isOverLimit ? theme.semantic(.danger) : theme.text(.secondary))
+          .monospacedDigit()
+      }
+
+      HStack(spacing: Space.md) {
+        Button("Cancel") {
+          isAppealFieldFocused = false
+          showingAppealForm = false
+          errorMessage = nil
         }
-        
-        isSubmitting = false
+        .buttonStyle(.catbird(.tonal, size: .md))
+        .disabled(isSubmitting)
+
+        Spacer()
+
+        Button {
+          isAppealFieldFocused = false
+          Task {
+            await submitAppeal()
+          }
+        } label: {
+          Text("Submit Appeal")
+        }
+        .buttonStyle(.catbird(.primary, size: .md, isLoading: isSubmitting))
+        .disabled(!canSubmit && !isSubmitting)
+      }
     }
-    
-    private func handleSignOut() async {
-        isSigningOut = true
-        await appStateManager.logout()
-        isSigningOut = false
+    .padding(Space.lg)
+    .catbirdCard(.panel)
+    .padding(.top, Space.sm)
+  }
+
+  // MARK: - Submitted State
+
+  private var appealSubmittedView: some View {
+    VStack(spacing: Space.lg) {
+      CatbirdNotice(
+        tone: .success,
+        title: "Appeal Submitted",
+        message: "Your appeal was received and is waiting for a moderator to review it. You’ll be notified when a decision is made."
+      )
+
+      VStack(spacing: Space.md) {
+        Button {
+          showingAccountSwitcher = true
+        } label: {
+          Label("Switch / Add Account", systemImage: "person.2.circle")
+        }
+        .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
+        .disabled(isSigningOut)
+
+        Button {
+          Task {
+            await handleSignOut()
+          }
+        } label: {
+          Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+        }
+        .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true, isLoading: isSigningOut))
+        .disabled(isSigningOut)
+      }
+      .padding(.top, Space.sm)
     }
+    .padding(Space.xl)
+    .catbirdCard(.panel)
+    .padding(.top, Space.sm)
+  }
+
+  // MARK: - Error Banner
+
+  private func errorBanner(_ message: String) -> some View {
+    CatbirdNotice(tone: .error, message: Text(message))
+  }
+
+  // MARK: - Actions
+
+  private func submitAppeal() async {
+    guard canSubmit else { return }
+    isSubmitting = true
+    errorMessage = nil
+
+    guard let client = appState.atProtoClient else {
+      errorMessage = String(
+        localized: "You’re signed out. Sign in again to submit an appeal.",
+        comment: "Account takedown appeal error when signed out."
+      )
+      isSubmitting = false
+      return
+    }
+
+    let reportingService = ReportingService(client: client)
+
+    do {
+      let success = try await reportingService.submitAccountAppeal(
+        userDID: appState.userDID,
+        details: appealDetails.trimmingCharacters(in: .whitespacesAndNewlines)
+      )
+
+      if success {
+        appealSubmitted = true
+        showingAppealForm = false
+      } else {
+        errorMessage = String(
+          localized: "Couldn’t send your appeal. Try again later.",
+          comment: "Account takedown appeal error."
+        )
+      }
+    } catch let appealError as LabelAppealError {
+      logger.error("Account appeal rejected: \(appealError.localizedDescription, privacy: .public)")
+      if appealError == .alreadyAppealed {
+        errorMessage = String(
+          localized: "You’ve already appealed this decision, and it’s under review.",
+          comment: "Account takedown appeal error when appeal was already submitted."
+        )
+      } else {
+        errorMessage = String(
+          localized: "Couldn’t send your appeal. Check your connection and try again.",
+          comment: "Account takedown appeal error."
+        )
+      }
+    } catch {
+      logger.error("Account appeal failed: \(error.localizedDescription, privacy: .public)")
+      errorMessage = String(
+        localized: "Couldn’t send your appeal. Check your connection and try again.",
+        comment: "Account takedown appeal error."
+      )
+    }
+
+    isSubmitting = false
+  }
+
+  private func handleSignOut() async {
+    isSigningOut = true
+    await appStateManager.logout()
+    isSigningOut = false
+  }
 }

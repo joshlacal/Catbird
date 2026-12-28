@@ -22,31 +22,32 @@ struct ModerationHiddenPostRow: View {
   let presentation: PostModerationPresentation
   let onReveal: () -> Void
 
+  @Environment(\.catbirdTheme) private var theme
+
   var body: some View {
-    HStack(alignment: .center, spacing: 10) {
+    HStack(alignment: .center, spacing: Space.md) {
       Image(systemName: "eye.slash")
-        .foregroundStyle(.secondary)
+        .catbirdSymbol(.compact)
+        .foregroundStyle(theme.text(.secondary))
         .accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
         Text(ModerationGateText.hiddenRowHeadline(for: presentation))
           .appFont(AppTextRole.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
         Text(ModerationGateText.hiddenRowDetail(for: presentation))
           .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
       }
       Spacer(minLength: 0)
       if presentation.hiddenRowAllowsReveal {
         Button("Show", action: onReveal)
-          .appFont(AppTextRole.subheadline)
-          .buttonStyle(.borderless)
-          .frame(minWidth: 44, minHeight: 44)
+          .buttonStyle(.catbird(.quiet, size: .sm))
           .accessibilityHint("Shows the hidden post")
       }
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 8)
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.sm)
+    .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
     .accessibilityElement(children: .combine)
     .accessibilityIdentifier("moderation.hiddenRow")
   }
@@ -59,26 +60,26 @@ struct ModerationRevealedPostBar: View {
   let presentation: PostModerationPresentation
   let onHide: () -> Void
 
+  @Environment(\.catbirdTheme) private var theme
+
   var body: some View {
-    HStack(alignment: .center, spacing: 8) {
+    HStack(alignment: .center, spacing: Space.sm) {
       Image(systemName: "eye")
-        .foregroundStyle(.secondary)
+        .catbirdSymbol(.compact)
+        .foregroundStyle(theme.text(.secondary))
         .accessibilityHidden(true)
       Text(ModerationGateText.hiddenRowDetail(for: presentation))
-        .appFont(AppTextRole.subheadline)
-        .fontWeight(.medium)
-        .foregroundStyle(.secondary)
+        .appFont(AppTextRole.subheadline.weight(.medium))
+        .foregroundStyle(theme.text(.secondary))
         .lineLimit(1)
       Spacer(minLength: 0)
       Button("Hide", action: onHide)
-        .appFont(AppTextRole.subheadline)
-        .buttonStyle(.borderless)
-        .frame(minWidth: 44, minHeight: 44)
+        .buttonStyle(.catbird(.quiet, size: .sm))
         .accessibilityHint("Hides the post again")
     }
     .padding(.horizontal, Space.md)
     .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
-    .background(Color(platformColor: .platformSystemGray6), in: Radius.md.shape)
+    .catbirdCard(.embed, radius: .md)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("moderation.revealedRow")
   }
@@ -95,6 +96,7 @@ struct ModerationContentGate<Content: View>: View {
   /// gate starts from `ModerationRevealStore`; setting it re-renders the gate.
   @State private var localReveal: ModerationRevealState?
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   @Environment(\.postID) private var postID
   @Environment(\.moderationRevealSubject) private var revealSubject
   @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
@@ -114,7 +116,7 @@ struct ModerationContentGate<Content: View>: View {
   var body: some View {
     Group {
       if ui.blur {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.sm) {
           gateBar
           if revealed {
             content()
@@ -131,35 +133,33 @@ struct ModerationContentGate<Content: View>: View {
   }
 
   private var gateBar: some View {
-    HStack(alignment: .center, spacing: 8) {
-      Image(systemName: revealed ? "eye" : "eye.slash")
-        .foregroundStyle(.secondary)
+    HStack(alignment: .center, spacing: Space.sm) {
+      Image(systemName: ui.noOverride ? "lock.fill" : (revealed ? "eye" : "eye.slash"))
+        .catbirdSymbol(.compact)
+        .foregroundStyle(ui.noOverride ? theme.semantic(.warning) : theme.text(.secondary))
         .accessibilityHidden(true)
       Text(ModerationPresentation.title(for: ui))
-        .appFont(AppTextRole.subheadline)
-        .fontWeight(.medium)
-        .foregroundStyle(.secondary)
+        .appFont(AppTextRole.subheadline.weight(.medium))
+        .foregroundStyle(ui.noOverride ? theme.text(.primary) : theme.text(.secondary))
         .lineLimit(1)
       Spacer(minLength: 0)
       if ui.noOverride {
         Text(ModerationGateText.lockedLabel(for: ui))
           .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
           .accessibilityHint(ModerationGateText.explanation(for: ui))
       } else {
         Button(revealed ? "Hide" : "Show") {
           setRevealed(!revealed)
         }
-        .appFont(AppTextRole.subheadline)
-        .buttonStyle(.borderless)
-        .frame(minWidth: 44, minHeight: 44)
+        .buttonStyle(.catbird(.quiet, size: .sm))
         .accessibilityHint(revealed ? "Hides the content" : "Shows the content")
         .accessibilityIdentifier("moderation.contentGate.toggle")
       }
     }
     .padding(.horizontal, Space.md)
     .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
-    .background(Color(platformColor: .platformSystemGray6), in: embedCornerRadius.shape)
+    .catbirdCard(ui.noOverride ? .notice(.warning) : .embed, radius: embedCornerRadius)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("moderation.contentGate")
   }
@@ -180,9 +180,9 @@ struct ModerationContentGate<Content: View>: View {
 
 // MARK: - Media gate
 
-/// Conceals images, galleries, video and link cards behind one cover. The
-/// media view is not built while concealed, so nothing loads or plays. Once
-/// shown, a small Hide control conceals it again.
+/// Conceals images, galleries, video and link cards behind a frosted scrim cover.
+/// The media view is not built while concealed, so nothing loads or plays. Overridable
+/// cards support both press-and-hold peek and accessible tap Show / Hide controls.
 struct ModerationMediaGate<Content: View>: View {
   enum Style {
     /// A cover the size of a media block.
@@ -199,7 +199,12 @@ struct ModerationMediaGate<Content: View>: View {
   /// Show or Hide chosen in this view. `nil` until the viewer chooses, so the
   /// gate starts from `ModerationRevealStore`; setting it re-renders the gate.
   @State private var localReveal: ModerationRevealState?
+  @State private var isPeeking: Bool = false
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
   @Environment(\.postID) private var postID
   @Environment(\.moderationRevealSubject) private var revealSubject
   @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
@@ -207,6 +212,14 @@ struct ModerationMediaGate<Content: View>: View {
 
   /// The post `ModerationRevealStore` records this gate's reveal under.
   private var storeSubject: String { revealSubject.isEmpty ? postID : revealSubject }
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
+
+  private var allowsHoldToPeek: Bool {
+    !ui.noOverride && !voiceOverEnabled && !effectiveReduceMotion
+  }
 
   private var revealed: Bool {
     if storeSubject.isEmpty {
@@ -223,7 +236,7 @@ struct ModerationMediaGate<Content: View>: View {
       } else if case .card = style, let ratio = reservedAspectRatio, ratio.isFinite, ratio > 0 {
         // Keep the larger of the image and the warning's intrinsic height on
         // both sides of Show/Hide. Only lightweight warning UI is measured while
-        // concealed; the media closure is still built exclusively after Show.
+        // concealed; the media closure is still built exclusively after Show or Peek.
         ZStack {
           Color.clear.aspectRatio(ratio, contentMode: .fit)
           cover
@@ -241,17 +254,34 @@ struct ModerationMediaGate<Content: View>: View {
     }
     .onChange(of: storeSubject) { _, _ in
       localReveal = nil
+      isPeeking = false
+    }
+    .onDisappear {
+      isPeeking = false
     }
   }
 
   @ViewBuilder
   private var gatedContent: some View {
-    if revealed {
-      content()
-        .overlay(alignment: .topTrailing) { hideControl }
-        .postRevealFade(isEnabled: true)
-    } else {
-      cover
+    ZStack {
+      if revealed || isPeeking {
+        content()
+          .overlay(alignment: .topTrailing) {
+            if revealed {
+              hideControl
+            }
+          }
+          .overlay(alignment: .topLeading) {
+            if isPeeking && !revealed {
+              peekingIndicator
+            }
+          }
+          .postRevealFade(isEnabled: revealed)
+      }
+      if !revealed {
+        cover
+          .opacity(isPeeking ? 0 : 1)
+      }
     }
   }
 
@@ -262,62 +292,137 @@ struct ModerationMediaGate<Content: View>: View {
   private var cover: some View {
     switch style {
     case .card:
-      // The text is the sized content, so the cover is at least the height of
-      // a media block and grows with Dynamic Type instead of clipping.
-      VStack(spacing: 6) {
-        Image(systemName: "eye.slash.fill")
-          .appFont(AppTextRole.title2)
-          .foregroundStyle(.secondary)
+      cardCover
+    case .compact:
+      compactCover
+    }
+  }
+
+  @ViewBuilder
+  private var cardCover: some View {
+    if ui.noOverride {
+      VStack(spacing: Space.sm) {
+        Image(systemName: "lock.fill")
+          .catbirdSymbol(.prominent)
+          .foregroundStyle(theme.semantic(.warning))
           .accessibilityHidden(true)
         Text(title)
-          .appFont(AppTextRole.subheadline)
-          .fontWeight(.medium)
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
           .multilineTextAlignment(.center)
         Text(explanation)
           .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.text(.secondary))
           .multilineTextAlignment(.center)
           .fixedSize(horizontal: false, vertical: true)
-        if !ui.noOverride {
-          Button("Show", action: show)
-            .buttonStyle(.catbird(.muted, size: .sm))
-            .padding(.top, Space.xs)
-            .accessibilityIdentifier("moderation.mediaGate.show")
-        }
       }
       .padding(Space.lg)
       .frame(maxWidth: .infinity, minHeight: 160)
-      .background(Color(platformColor: .platformSystemGray6))
-      .catbirdClip(embedCornerRadius)
+      .catbirdCard(.notice(.warning), radius: embedCornerRadius)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("moderation.mediaGate")
-    case .compact:
-      HStack(alignment: .center, spacing: 8) {
-        Image(systemName: "eye.slash")
-          .foregroundStyle(.secondary)
+    } else {
+      // The text is the sized content, so the cover is at least the height of
+      // a media block and grows with Dynamic Type instead of clipping.
+      VStack(spacing: Space.sm) {
+        Image(systemName: "eye.slash.fill")
+          .catbirdSymbol(.toolbar)
+          .foregroundStyle(CatbirdScrim.inkSecondary)
           .accessibilityHidden(true)
         Text(title)
-          .appFont(AppTextRole.subheadline)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-        Spacer(minLength: 0)
-        if ui.noOverride {
-          Text(ModerationGateText.lockedLabel(for: ui))
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
-            .accessibilityHint(explanation)
-        } else {
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(CatbirdScrim.inkPrimary)
+          .multilineTextAlignment(.center)
+        Text(explanation)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(CatbirdScrim.inkSecondary)
+          .multilineTextAlignment(.center)
+          .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: Space.sm) {
           Button("Show", action: show)
-            .buttonStyle(.catbird(.quiet, size: .sm))
+            .buttonStyle(.catbird(.glass, size: .sm))
             .accessibilityIdentifier("moderation.mediaGate.show")
+
+          if allowsHoldToPeek {
+            holdToPeekControl
+          }
+        }
+        .padding(.top, Space.xs)
+      }
+      .padding(Space.lg)
+      .frame(maxWidth: .infinity, minHeight: 160)
+      .background {
+        ZStack {
+          CatbirdScrim.statusBackdrop
+          CatbirdScrim.bottomGradient
         }
       }
-      .padding(.horizontal, Space.md)
-      .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
-      .background(Color(platformColor: .platformSystemGray6), in: Radius.sm.shape)
+      .catbirdCard(.embed, radius: embedCornerRadius)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("moderation.mediaGate")
     }
+  }
+
+  private var holdToPeekControl: some View {
+    Label("Hold to Peek", systemImage: "hand.tap")
+      .appFont(AppTextRole.footnote.weight(.semibold))
+      .foregroundStyle(CatbirdScrim.inkPrimary)
+      .padding(.horizontal, Space.md)
+      .frame(minHeight: ControlHeight.minHitTarget)
+      .background(CatbirdScrim.captionBackdrop, in: Radius.capsule)
+      .contentShape(Rectangle())
+      .onLongPressGesture(
+        minimumDuration: 0.25,
+        maximumDistance: 12,
+        perform: {},
+        onPressingChanged: { pressing in
+          Motion.withAnimation(MotionIntent.instant, reduceMotion: effectiveReduceMotion) {
+            isPeeking = pressing
+          }
+        }
+      )
+      .accessibilityHidden(true)
+  }
+
+  private var peekingIndicator: some View {
+    Label("Peeking", systemImage: "eye")
+      .appFont(AppTextRole.caption2.weight(.semibold))
+      .foregroundStyle(CatbirdScrim.inkPrimary)
+      .padding(.horizontal, Space.sm)
+      .padding(.vertical, Space.xs)
+      .background(CatbirdScrim.captionBackdrop, in: Radius.capsule)
+      .padding(Space.sm)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+  }
+
+  private var compactCover: some View {
+    HStack(alignment: .center, spacing: Space.sm) {
+      Image(systemName: ui.noOverride ? "lock.fill" : "eye.slash")
+        .catbirdSymbol(.compact)
+        .foregroundStyle(ui.noOverride ? theme.semantic(.warning) : theme.text(.secondary))
+        .accessibilityHidden(true)
+      Text(title)
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(ui.noOverride ? theme.text(.primary) : theme.text(.secondary))
+        .lineLimit(1)
+      Spacer(minLength: 0)
+      if ui.noOverride {
+        Text(ModerationGateText.lockedLabel(for: ui))
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
+          .accessibilityHint(explanation)
+      } else {
+        Button("Show", action: show)
+          .buttonStyle(.catbird(.quiet, size: .sm))
+          .accessibilityIdentifier("moderation.mediaGate.show")
+      }
+    }
+    .padding(.horizontal, Space.md)
+    .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
+    .catbirdCard(ui.noOverride ? .notice(.warning) : .embed, radius: .sm)
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("moderation.mediaGate")
   }
 
   private var hideControl: some View {
@@ -333,6 +438,7 @@ struct ModerationMediaGate<Content: View>: View {
   }
 
   private func show() {
+    isPeeking = false
     setRevealed(true)
   }
 
@@ -464,14 +570,16 @@ enum ModerationGateText {
 struct ModeratedAvatarPlaceholder: View {
   let size: CGFloat
 
+  @Environment(\.catbirdTheme) private var theme
+
   var body: some View {
     Circle()
-      .fill(Color.gray.opacity(0.2))
+      .fill(theme.surface(.elevated))
       .overlay {
         Image(systemName: "person.crop.circle.fill")
           .resizable()
           .scaledToFill()
-          .foregroundColor(.accentColor.opacity(0.5))
+          .foregroundStyle(theme.text(.tertiary))
           .padding(size * 0.08)
       }
       .frame(width: size, height: size)

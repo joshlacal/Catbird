@@ -5,6 +5,7 @@ import OSLog
 struct BlockedConversationFooter: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   let convoId: String
   let isGroup: Bool
   let blockState: BlueskyConversationBlockState
@@ -38,74 +39,76 @@ struct BlockedConversationFooter: View {
   }
 
   var body: some View {
-    VStack(spacing: 10) {
-      if let errorMessage {
-        Text(errorMessage)
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.red)
-          .multilineTextAlignment(.center)
-      }
+    VStack(spacing: 0) {
+      CatbirdHairline(extent: .fullWidth)
 
-      HStack(spacing: 8) {
-        Image(systemName: "person.crop.circle.badge.xmark")
-          .appFont(AppTextRole.title3)
-          .foregroundStyle(.secondary)
-
-        VStack(alignment: .leading, spacing: 2) {
-          Text(statusText)
-            .appFont(AppTextRole.subheadline)
-            .foregroundStyle(.secondary)
-          Text("Message history is readable.")
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(.tertiary)
+      VStack(spacing: Space.md) {
+        if let errorMessage {
+          CatbirdNotice(tone: .error, message: Text(errorMessage))
         }
 
-        Spacer(minLength: 0)
-      }
+        HStack(spacing: Space.sm) {
+          Image(systemName: "person.crop.circle.badge.xmark")
+            .catbirdSymbol(.row)
+            .foregroundStyle(theme.text(.secondary))
+            .accessibilityHidden(true)
 
-      HStack(spacing: 12) {
-        switch blockState {
-        case .directBlock(let did, _, _):
-          Button {
-            unblockDirectly(did: did)
-          } label: {
-            Text("Unblock")
+          VStack(alignment: .leading, spacing: Space.hairline) {
+            Text(statusText)
+              .appFont(AppTextRole.subheadline)
+              .foregroundStyle(theme.text(.secondary))
+            Text("Message history is readable.")
+              .appFont(AppTextRole.caption)
+              .foregroundStyle(theme.text(.tertiary))
           }
-          .buttonStyle(.catbird(.primary, isLoading: isProcessing))
-          .disabled(isProcessing)
 
-        case .listBlock:
-          Button {
-            showingListBlockDialog = true
-          } label: {
-            Text("Unblock")
-          }
-          .buttonStyle(.catbird(.primary))
-          .disabled(isProcessing)
-
-        case .blockedBy, .none:
-          EmptyView()
+          Spacer(minLength: 0)
         }
 
-        Button(role: .destructive) {
-          showingLeaveAlert = true
-        } label: {
-          Group {
-            if isGroup {
-              Text("Leave Group")
-            } else {
-              Text("Leave Chat")
+        HStack(spacing: Space.md) {
+          switch blockState {
+          case .directBlock(let did, _, _):
+            Button {
+              unblockDirectly(did: did)
+            } label: {
+              Text("Unblock")
+            }
+            .buttonStyle(.catbird(.primary, isLoading: isProcessing))
+            .disabled(isProcessing)
+
+          case .listBlock:
+            Button {
+              showingListBlockDialog = true
+            } label: {
+              Text("Unblock")
+            }
+            .buttonStyle(.catbird(.primary))
+            .disabled(isProcessing)
+
+          case .blockedBy, .none:
+            EmptyView()
+          }
+
+          Button(role: .destructive) {
+            showingLeaveAlert = true
+          } label: {
+            Group {
+              if isGroup {
+                Text("Leave Group")
+              } else {
+                Text("Leave Chat")
+              }
             }
           }
+          .buttonStyle(.catbird(.destructive))
+          .disabled(isProcessing)
         }
-        .buttonStyle(.catbird(.destructive))
-        .disabled(isProcessing)
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, Space.lg)
+      .padding(.vertical, Space.md)
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
-    .background(Color(platformColor: .platformSecondarySystemBackground))
+    .background(theme.surface(.elevated))
     .alert("User Blocked by List", isPresented: $showingListBlockDialog) {
       if case .listBlock(_, _, _, let list) = blockState {
         Button("View List") {
