@@ -523,7 +523,6 @@
       "type_body_length": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/EnhancedTextEditor.swift": {
-      "file_length": 1,
       "identifier_name": 11,
       "type_body_length": 1
     },
@@ -3215,11 +3214,7 @@
     "Catbird/Features/Feed/Views/Components/PostComposer/Components/LinkEditingOverlay.swift": {
       "implicit_optional_initialization": 3,
       "multiple_closures_with_trailing_closure": 2,
-      "trailing_newline": 1,
       "unused_closure_parameter": 2
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Components/UserMentionSuggestionView.swift": {
-      "vertical_whitespace": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/DraftsListView.swift": {
       "file_length": 1,
@@ -3229,14 +3224,14 @@
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/EnhancedTextEditor.swift": {
       "file_length": 1,
-      "for_where": 2,
+      "for_where": 1,
       "identifier_name": 16,
       "implicit_optional_initialization": 1,
       "multiple_closures_with_trailing_closure": 1,
       "nesting": 2,
       "non_optional_string_data_conversion": 1,
       "type_body_length": 1,
-      "unused_closure_parameter": 2,
+      "unused_closure_parameter": 1,
       "vertical_whitespace": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/GifPickerView.swift": {
@@ -3410,10 +3405,6 @@
       "cyclomatic_complexity": 1,
       "function_body_length": 1,
       "type_body_length": 1
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/RichTextEditor.swift": {
-      "file_length": 1,
-      "for_where": 2
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/SimpleGifView.swift": {
       "trailing_newline": 1

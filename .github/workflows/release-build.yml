@@ -1,10 +1,12 @@
-name: Release Build
+name: Release Build (iOS)
 
-# Verifies unsigned Release builds for both iOS and macOS with whole-module
-# compilation, product validation, and dwarf-with-dsym generation preserved
-# from Catbird.xcodeproj/project.pbxproj.
-
-# Runs the full iOS + macOS Release matrix on main pushes and workflow_dispatch.
+# Verifies unsigned iOS Release builds with whole-module compilation, product
+# validation, and dwarf-with-dsym generation preserved from
+# Catbird.xcodeproj/project.pbxproj.
+#
+# Runs the iOS Release build on main pushes and workflow_dispatch (macOS Release
+# builds run independently in .github/workflows/release-build-macos.yml so
+# queued universal macOS jobs cannot block or displace iOS Release runs).
 # On pull requests, runs only the iOS Release build when build-configuration
 # paths change or when the PR has the `verify-release` label, keeping routine
 # Swift PRs at zero extra xcode-27 jobs.
@@ -35,11 +37,12 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # Give unrelated PR `labeled` events their own concurrency group and avoid
+  # Keep iOS Release builds in their own concurrency group (separate from
+  # release-build-macos.yml), isolate unrelated PR `labeled` events, and avoid
   # cancelling in-progress Release builds on label events or `main` pushes so
   # adding a non-release label never cancels a running Release check.
   group: >-
-    release-build-${{ github.event.pull_request.number || github.ref }}${{
+    release-build-ios-${{ github.event.pull_request.number || github.ref }}${{
       (github.event_name == 'pull_request' &&
        github.event.action == 'labeled' &&
        github.event.label.name != 'verify-release') &&
@@ -115,8 +118,7 @@ jobs:
     needs: select-targets
     if: needs.select-targets.outputs.should_run == 'true'
     runs-on: xcode-27
-    # Hosted Macs need more than three hours for the universal macOS build.
-    timeout-minutes: 350
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
