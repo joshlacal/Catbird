@@ -14,9 +14,6 @@ import OSLog
 @MainActor
 @Observable
 final class QRDeviceRendezvousApprover {
-  typealias HandoffBuilder =
-    @MainActor @Sendable (QRDeviceRendezvousDeviceIdentity) async throws -> PartridgeAppHandoff?
-
   enum Phase: Equatable {
     case idle
     case loadingOffer
@@ -30,11 +27,9 @@ final class QRDeviceRendezvousApprover {
     let responder: QrRendezvousResponderHandle
     let channelURL: URL
     let kemETag: String
-    let targetDeviceIdentity: QRDeviceRendezvousDeviceIdentity?
   }
 
   private(set) var phase: Phase = .idle
-  private(set) var targetDeviceIdentity: QRDeviceRendezvousDeviceIdentity?
   var checkCodeInput: String = ""
 
   private let relay: any QrRendezvousRelayTransport
@@ -70,18 +65,13 @@ final class QRDeviceRendezvousApprover {
     phase = .loadingOffer
     do {
       let outcome = try await relay.fetchChannel(url: channelURL, ifNoneMatch: nil)
-      guard case .payload(let rawOfferBytes, let offerETag, _) = outcome else {
+      guard case .payload(let offerBytes, let offerETag, _) = outcome else {
         throw QRDeviceRendezvousError.expired
       }
 
-      let decodedOffer = try QRDeviceRendezvousOfferCodec.decode(rawOfferBytes)
       let responder = try QrRendezvousResponderHandle.acceptOffer(
         qrJson: rawQRJSON,
-        offerBytes: decodedOffer.offerBytes
-      )
-      let verifiedIdentity = try QRDeviceRendezvousOfferCodec.verifyIntegrity(
-        decoded: decodedOffer,
-        requestedJkt: try responder.requestedJkt()
+        offerBytes: offerBytes
       )
       let kemAcceptBytes = try responder.kemAcceptBytes()
       let putOutcome = try await relay.putChannel(
@@ -97,7 +87,6 @@ final class QRDeviceRendezvousApprover {
       activeChannelURL = channelURL
       activeKemETag = putOutcome.etag
       activeDeviceLabel = resolvedLabel
-      targetDeviceIdentity = verifiedIdentity
       phase = .awaitingConfirmation(deviceLabel: resolvedLabel)
     } catch {
       logger.error("Failed to open QR rendezvous channel: \(error.localizedDescription, privacy: .public)")
@@ -111,8 +100,7 @@ final class QRDeviceRendezvousApprover {
   func confirmAndSeal(
     enteredCheckCode: String,
     accountDID: String,
-    appHandoff: PartridgeAppHandoff? = nil,
-    handoffBuilder: HandoffBuilder? = nil
+    appHandoff: PartridgeAppHandoff? = nil
   ) async {
     guard let responder = activeResponder,
       let channelURL = activeChannelURL,
@@ -126,12 +114,7 @@ final class QRDeviceRendezvousApprover {
       return
     }
 
-    let channel = ActiveChannel(
-      responder: responder,
-      channelURL: channelURL,
-      kemETag: kemETag,
-      targetDeviceIdentity: targetDeviceIdentity
-    )
+    let channel = ActiveChannel(responder: responder, channelURL: channelURL, kemETag: kemETag)
     phase = .approving
     do {
       try await biometricGate.evaluateApproval(
@@ -149,20 +132,11 @@ final class QRDeviceRendezvousApprover {
         return
       }
 
-      let resolvedHandoff: PartridgeAppHandoff?
-      if let appHandoff {
-        resolvedHandoff = appHandoff
-      } else if let targetIdentity = channel.targetDeviceIdentity, let handoffBuilder {
-        resolvedHandoff = try await handoffBuilder(targetIdentity)
-      } else {
-        resolvedHandoff = nil
-      }
-
       try await publishSealedHandoff(
         channel: channel,
         normalizedCode: normalizedCode,
         accountDID: accountDID,
-        appHandoff: resolvedHandoff
+        appHandoff: appHandoff
       )
     } catch {
       handleApprovalFailure(error)
@@ -201,20 +175,11 @@ final class QRDeviceRendezvousApprover {
       ifMatch: channel.kemETag
     )
     clearActiveHandle()
-    let message: String
-    if appHandoff != nil {
-      message = String(
-        localized:
-          "Approved “\(activeDeviceLabel)”. Continue signing in on your new device to finish setting up encrypted chat.",
-        comment: "Success message after approving a new device with encrypted chat handoff over QR rendezvous"
-      )
-    } else {
-      message = String(
-        localized:
-          "Approved “\(activeDeviceLabel)”. Continue signing in on your new device to finish signing in to your account.",
-        comment: "Success message after approving a new device for account sign-in without encrypted chat handoff"
-      )
-    }
+    let message = String(
+      localized:
+        "Approved “\(activeDeviceLabel)”. Continue signing in on your new device to finish setting up encrypted chat.",
+      comment: "Success message after approving a new device over QR rendezvous"
+    )
     phase = .completed(message: message)
   }
 
@@ -238,7 +203,6 @@ final class QRDeviceRendezvousApprover {
     activeResponder = nil
     activeChannelURL = nil
     activeKemETag = nil
-    targetDeviceIdentity = nil
   }
 
   private func resetState() {

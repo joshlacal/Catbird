@@ -2161,7 +2161,7 @@ final class AppState {
     return nil
   }
 
-  nonisolated static let mlsDeviceIDLock = NSLock()
+  private nonisolated static let mlsDeviceIDLock = NSLock()
 
   /// Resolves or creates a canonical lowercase UUIDv4 `deviceId` for `accountDid`.
   ///
@@ -2575,7 +2575,6 @@ final class AppState {
       return nil
     }
 
-    Self.bindPendingPartridgeProvisionalDeviceIDIfNeeded(for: userDID)
     let deviceId = resolvedMLSDeviceID()
     guard deviceId != Self.unpersistedLockedDeviceID else { return nil }
     mlsServiceState.status = .initializing
@@ -2639,11 +2638,12 @@ final class AppState {
           try? await coordinator.setWitnessEndpoint(witnessEndpoint)
         }
         // Apply any in-memory P2 QR rendezvous sibling leaf admission proof handed off during sign-in.
-        await Self.applyPendingPartridgeAdmissionProof(
-          to: coordinator,
-          for: targetUserDID,
-          logger: self.logger
-        )
+        if let handoff = PendingPartridgeHandoffStore.shared.take(forDID: targetUserDID) {
+          let proofJson = handoff.siblingLeafCertJson.trimmingCharacters(in: .whitespacesAndNewlines)
+          if !proofJson.isEmpty {
+            try? await coordinator.storeOwnAdmissionProof(proofJson: proofJson)
+          }
+        }
         // An open that was cancelled, or that a reset overtook, must not be installed:
         // its database is being erased or already belongs to a newer coordinator.
         if Task.isCancelled || self.isErasingLocalMLSStorage {
