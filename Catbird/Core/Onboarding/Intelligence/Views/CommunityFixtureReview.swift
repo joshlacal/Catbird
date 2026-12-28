@@ -70,8 +70,9 @@
       let result: CommunityReviewStatus
     }
 
+    // The observation macro emits a conformance outside the enclosing type.
     @MainActor @Observable
-    private final class History {
+    fileprivate final class History {
       let defaults: UserDefaults
       private var calls: [Call]
       private static let key = "fixture.calls"
