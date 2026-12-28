@@ -15,7 +15,7 @@
       let lineHeightFactor = fontManager.lineHeightFactor
       let lineMult = fontManager.lineSpacingMultiplier
       self.init(
-        body: body, name: name, metadata: metadata,
+        body: body, name: name, metadata: metadata, playIcon: Self.environmentFont(contentSize: contentSize),
         bodyLineSpacing: Self.bodyLineSpacing(fontManager: fontManager),
         subheadlineLineSpacing: max(0, Typography.Size.subheadline * (lineMult - 1.0)) * lineMult,
         captionLineSpacing: max(0, Typography.Size.caption * (lineMult - 1.0)) * lineMult,

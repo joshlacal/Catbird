@@ -153,7 +153,7 @@
       "raw_color" : 8,
       "raw_corner_radius" : 1,
       "raw_font" : 2,
-      "raw_spacing" : 16,
+      "raw_spacing" : 13,
       "raw_transition" : 4,
       "swiftlint.no_raw_corner_radius" : 1
     },
@@ -296,18 +296,10 @@
       "raw_spacing" : 2,
       "swiftlint.no_raw_corner_radius" : 2
     },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Components/UserMentionSuggestionView.swift" : {
-      "deprecated_foreground_color" : 1,
-      "raw_color" : 4,
-      "raw_corner_radius" : 4,
-      "raw_spacing" : 6,
-      "swiftlint.no_raw_corner_radius" : 4
-    },
     "Catbird/Features/Feed/Views/Components/PostComposer/EnhancedTextEditor.swift" : {
-      "deprecated_foreground_color" : 4,
+      "deprecated_foreground_color" : 3,
       "raw_animation" : 1,
       "raw_color" : 9,
-      "raw_font" : 1,
       "raw_spacing" : 11,
       "raw_transition" : 1
     },
@@ -636,9 +628,6 @@
     "Catbird/Features/Settings/Views/ActivityPrivacySettingsView.swift" : {
       "raw_spacing" : 2
     },
-    "Catbird/Features/Settings/Views/AdvancedSettingsView.swift" : {
-      "raw_spacing" : 2
-    },
     "Catbird/Features/Settings/Views/AppearanceSettingsView.swift" : {
       "raw_color" : 1,
       "raw_spacing" : 1
@@ -719,23 +708,23 @@
     }
   },
   "ruleTotals" : {
-    "deprecated_foreground_color" : 90,
+    "deprecated_foreground_color" : 88,
     "off_grid_spacing" : 51,
     "raw_animation" : 28,
-    "raw_color" : 305,
-    "raw_corner_radius" : 39,
-    "raw_font" : 111,
-    "raw_spacing" : 546,
+    "raw_color" : 301,
+    "raw_corner_radius" : 35,
+    "raw_font" : 110,
+    "raw_spacing" : 535,
     "raw_symbol_effect" : 4,
     "raw_transition" : 19,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 6,
-    "swiftlint.no_raw_corner_radius" : 38,
+    "swiftlint.no_raw_corner_radius" : 34,
     "swiftlint.no_raw_system_font_size" : 16,
     "swiftlint.no_raw_system_text_style_font" : 2,
     "swiftlint.no_raw_text_style_font" : 35,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 1292
+  "totalViolations" : 1266
 }

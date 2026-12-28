@@ -389,6 +389,35 @@ struct FeedRowLayoutEngineTests {
     #expect(abs(layout.actionBarFrame.minY - (quote.frame.maxY + FeedRowMetrics.embedToActionBar)) < 0.001)
   }
 
+    @Test("A text-only quote card is inset like the SwiftUI one, further than a quote with media")
+    func quoteCardPadding() throws {
+      let base = try input(text: "commentary", displayScale: 3)
+      let typography = base.typography
+      let quoteText = NSAttributedString(
+        string: "Short quote.", attributes: [.font: typography.body, .paragraphStyle: typography.bodyParagraphStyle])
+      for (mediaCount, padding) in [
+        (0, ConcentricCornerRadius.textOnlyQuoteCardPadding), (1, ConcentricCornerRadius.quoteCardPadding)
+      ] {
+        let layout = FeedRowLayoutEngine.layout(
+          FeedRowLayoutInput(
+            postID: base.postID, width: base.width, typography: typography, displayName: base.displayName,
+            handle: base.handle, timeText: base.timeText, verificationSymbol: nil, text: base.text,
+            contentSignature: base.contentSignature, displayScale: 3,
+            embed: .quote(
+              .init(text: quoteText, mediaAspectRatio: mediaCount == 0 ? nil : 1.5, mediaCount: mediaCount))))
+        guard case .quote(let quote)? = layout.embedLayout else {
+          Issue.record("Expected a quote layout")
+          return
+        }
+        let text = try #require(quote.textFrame)
+        let contentBottom = quote.imagesLayout?.frame.maxY ?? text.maxY
+        #expect(quote.avatarFrame.minX == padding)
+        #expect(text.minX == padding)
+        #expect(abs(quote.frame.width - text.maxX - padding) < 0.001)
+        #expect(abs(quote.frame.height - contentBottom - padding) < 0.001)
+      }
+    }
+
   @Test("Native 2-post reply context stacks parent above main post with 6pt gap and centered thread line")
   func twoPostReplyContextLayout() throws {
     let base = try input(text: "Reply body text", displayScale: 3)
