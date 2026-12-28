@@ -113,59 +113,162 @@ struct RepositoryAnalyticsCard: View {
   }
 }
 
-// MARK: - Experimental Header
+// MARK: - Archival Folio Primitives
 
-struct RepositoryExperimentalStat {
-  let label: LocalizedStringResource
-  let value: String
+enum ArchivalIdentifierFormatter {
+  static func displayHandle(_ handle: String) -> String {
+    handle.hasPrefix("@") ? handle : "@\(handle)"
+  }
+
+  static func truncatedDID(_ did: String) -> String {
+    guard did.count > 22 else { return did }
+    return "\(did.prefix(12))…\(did.suffix(4))"
+  }
+
+  static func truncatedHash(_ value: String) -> String {
+    guard value.count > 20 else { return value }
+    return "\(value.prefix(12))…\(value.suffix(4))"
+  }
+
+  static func truncatedRecordURI(recordKey: String) -> String {
+    guard recordKey.count > 6 else { return "at://…\(recordKey)" }
+    return "at://…\(recordKey.suffix(4))"
+  }
 }
 
-struct RepositoryExperimentalHeader: View {
+struct ArchivalSectionLabel<Trailing: View>: View {
   let title: LocalizedStringResource
-  let subtitle: Text
-  let stats: [RepositoryExperimentalStat]
+  @ViewBuilder var trailing: () -> Trailing
   @Environment(\.catbirdTheme) private var theme
 
   init(
-    title: LocalizedStringResource,
-    subtitle: Text,
-    stats: [RepositoryExperimentalStat] = []
+    _ title: LocalizedStringResource,
+    @ViewBuilder trailing: @escaping () -> Trailing
   ) {
     self.title = title
-    self.subtitle = subtitle
-    self.stats = stats
+    self.trailing = trailing
   }
 
   var body: some View {
-    let warningColor = CatbirdTone.warning.color(in: theme)
     VStack(spacing: Space.sm) {
-      HStack {
-        Image(systemName: "exclamationmark.triangle.fill")
-          .foregroundStyle(warningColor)
+      HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+        Text(title)
+          .appFont(AppTextRole.caption2.weight(.semibold))
+          .textCase(.uppercase)
+          .foregroundStyle(theme.text(.secondary))
+          .accessibilityAddTraits(.isHeader)
 
-        VStack(alignment: .leading, spacing: Space.hairline) {
-          Text(title)
-            .appFont(AppTextRole.caption.weight(.semibold))
-            .foregroundStyle(warningColor)
+        Spacer(minLength: Space.sm)
 
-          subtitle
-            .appFont(AppTextRole.caption2)
-            .foregroundStyle(theme.text(.secondary))
-        }
-
-        Spacer()
+        trailing()
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
 
-      if !stats.isEmpty {
-        HStack(spacing: Space.lg) {
-          ForEach(Array(stats.enumerated()), id: \.offset) { _, stat in
-            RepositoryStatisticBadge(label: stat.label, value: stat.value)
-          }
-          Spacer()
-        }
+      CatbirdHairline()
+    }
+  }
+}
+
+extension ArchivalSectionLabel where Trailing == EmptyView {
+  init(_ title: LocalizedStringResource) {
+    self.init(title) { EmptyView() }
+  }
+}
+
+struct ArchivalKeyValueRow: View {
+  let label: LocalizedStringResource
+  let value: String
+  var isMonospaced: Bool = false
+  var tone: CatbirdTone?
+  var showsHairline: Bool = true
+  @Environment(\.catbirdTheme) private var theme
+
+  private var valueColor: Color {
+    if let tone {
+      return tone.color(in: theme)
+    }
+    return theme.text(.primary)
+  }
+
+  private var valueFontRole: AppTextRole {
+    isMonospaced
+      ? AppTextRole.caption.monospaced()
+      : AppTextRole.footnote.monospacedDigits()
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(alignment: .firstTextBaseline, spacing: Space.lg) {
+        Text(label)
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.secondary))
+          .layoutPriority(1)
+
+        Spacer(minLength: Space.sm)
+
+        Text(verbatim: value)
+          .appFont(valueFontRole)
+          .foregroundStyle(valueColor)
+          .lineLimit(1)
+          .truncationMode(.middle)
+          .multilineTextAlignment(.trailing)
+      }
+      .padding(.vertical, Space.md)
+
+      if showsHairline {
+        CatbirdHairline()
       }
     }
-    .padding(Space.lg)
+  }
+}
+
+struct ArchivalEmptyState: View {
+  let systemImage: String
+  let title: LocalizedStringResource
+  let message: LocalizedStringResource
+  var actionTitle: LocalizedStringResource?
+  var action: (() -> Void)?
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    VStack(spacing: Space.lg) {
+      Image(systemName: systemImage)
+        .catbirdSymbol(.hero)
+        .foregroundStyle(theme.text(.secondary))
+        .accessibilityHidden(true)
+
+      VStack(spacing: Space.sm) {
+        Text(title)
+          .appFont(AppTextRole.title3.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          .accessibilityAddTraits(.isHeader)
+
+        Text(message)
+          .appFont(AppTextRole.body)
+          .foregroundStyle(theme.text(.secondary))
+          .multilineTextAlignment(.center)
+      }
+
+      if let actionTitle, let action {
+        Button(action: action) {
+          Text(actionTitle)
+        }
+        .buttonStyle(.catbird(.tonal))
+      }
+    }
+    .padding(Space.x3l)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .catbirdMeasure(.prose)
+  }
+}
+
+struct ArchivalInlineTitleDisplayModeModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+    content.toolbarTitleDisplayMode(.inline)
+    #else
+    content
+    #endif
   }
 }
 

@@ -7,85 +7,122 @@ private let repositoryDetailLogger = Logger(subsystem: "blue.catbird", category:
 
 // MARK: - Repository Detail View
 
-/// Comprehensive view for browsing all aspects of a parsed repository
-/// This combines timeline, connections, media, and search functionality
+/// Single-stack archival folio for browsing all aspects of a parsed ATProto CAR repository.
 struct RepositoryDetailView: View {
-    let repositoryID: UUID
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.dismiss) private var dismiss
-    @State private var repository: RepositoryRecord?
-    @State private var selectedTab: DetailTab = .overview
-    @State private var isLoading = true
-    @State private var errorMessage: String?
-    @State private var isExportingAll = false
-    @State private var exportedFileURL: URL?
+  let repositoryID: UUID
+  @Environment(\.modelContext) private var modelContext
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  @State private var repository: RepositoryRecord?
+  @State private var selectedTab: DetailTab = .overview
+  @State private var searchQuery = ""
+  @State private var targetTimelineMonthKey: String?
+  @State private var isLoading = true
+  @State private var errorMessage: String?
+  @State private var isExportingAll = false
+  @State private var exportedFileURL: URL?
 
-    var body: some View {
-        NavigationStack {
-            Group {
-                if let repository = repository {
-                    repositoryDetailContent(repository)
-                } else if isLoading {
-                    loadingView
-                } else {
-                    errorView
-                }
-            }
-            .navigationTitle(
-                repository.map { Text(verbatim: $0.userHandle) }
-                    ?? Text("Repository", comment: "Fallback navigation title for the repository detail screen.")
-            )
-            #if os(iOS)
-            .toolbarTitleDisplayMode(.large)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .automatic) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                }
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
 
-                if repository != nil {
-                    ToolbarItem(placement: .automatic) {
-                        Menu {
-                            Button("Refresh Data", systemImage: "arrow.clockwise") {
-                                loadRepository()
-                            }
+  private var navigationTitleText: Text {
+    if let repository {
+      return Text(verbatim: ArchivalIdentifierFormatter.displayHandle(repository.userHandle))
+    }
+    return Text("Repository", comment: "Fallback navigation title for the repository detail screen.")
+  }
 
-                            Button("Export All Data", systemImage: "square.and.arrow.up") {
-                                if let repository {
-                                    exportAllData(for: repository)
-                                }
-                            }
-                            .disabled(isExportingAll)
+  private var searchPromptText: Text {
+    switch selectedTab {
+    case .overview, .search:
+      return Text("Search archive…", comment: "Search prompt for searching across all repository records.")
+    case .timeline:
+      return Text("Search timeline…", comment: "Search prompt for filtering repository timeline posts.")
+    case .connections:
+      return Text("Search connections…", comment: "Search prompt for filtering repository connections.")
+    case .media:
+      return Text("Search media…", comment: "Search prompt for filtering media blob references.")
+    case .diagnostics:
+      return Text("Search archive…", comment: "Search prompt for searching across all repository records.")
+    }
+  }
 
-                            Button("Repository Info", systemImage: "info.circle") {
-                                selectedTab = .overview
-                            }
-
-                            Button("Run Diagnostics", systemImage: "stethoscope") {
-                                selectedTab = .diagnostics
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                        }
-                    }
-                }
-            }
+  var body: some View {
+    NavigationStack {
+      Group {
+        if let repository {
+          repositoryDetailContent(repository)
+        } else if isLoading {
+          loadingView
+        } else {
+          errorView
         }
-        .onAppear {
-            loadRepository()
+      }
+      .background(theme.surface(.canvas))
+      .navigationTitle(navigationTitleText)
+      .modifier(ArchivalInlineTitleDisplayModeModifier())
+      .searchable(text: $searchQuery, prompt: searchPromptText)
+      .onSubmit(of: .search) {
+        if selectedTab == .overview || selectedTab == .diagnostics {
+          selectTab(.search)
         }
-        .fileExporter(
-            isPresented: Binding(
-                get: { exportedFileURL != nil },
-                set: { if !$0 { exportedFileURL = nil } }
-            ),
-            document: exportedFileURL.map { RepositoryExportFileDocument(url: $0) },
-            contentType: .json,
-            defaultFilename: (repository?.userHandle ?? "repository") + "_export.json"
-        ) { result in
-            if case .failure(let error) = result {
+      }
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Done") {
+            dismiss()
+          }
+        }
+
+        if let repository {
+          ToolbarItem(placement: .automatic) {
+            Button {
+              exportAllData(for: repository)
+            } label: {
+              Image(systemName: "square.and.arrow.up")
+            }
+            .disabled(isExportingAll)
+            .accessibilityLabel(Text("Export All Data"))
+          }
+
+          ToolbarItem(placement: .automatic) {
+            Menu {
+              Button("Refresh Data", systemImage: "arrow.clockwise") {
+                loadRepository()
+              }
+
+              Button("Export All Data", systemImage: "square.and.arrow.up") {
+                exportAllData(for: repository)
+              }
+              .disabled(isExportingAll)
+
+              Button("Run Diagnostics", systemImage: "stethoscope") {
+                selectTab(.diagnostics)
+              }
+            } label: {
+              Image(systemName: "ellipsis.circle")
+            }
+            .accessibilityLabel(Text("More Options"))
+          }
+        }
+      }
+    }
+    .onAppear {
+      loadRepository()
+    }
+    .fileExporter(
+      isPresented: Binding(
+        get: { exportedFileURL != nil },
+        set: { if !$0 { exportedFileURL = nil } }
+      ),
+      document: exportedFileURL.map { RepositoryExportFileDocument(url: $0) },
+      contentType: .json,
+      defaultFilename: (repository?.userHandle ?? "repository") + "_export.json"
+    ) { result in
+      if case .failure(let error) = result {
         repositoryDetailLogger.error("Repository file export failed: \(error.localizedDescription)")
         errorMessage = UserFacingError.message(
           for: error,
@@ -93,133 +130,121 @@ struct RepositoryDetailView: View {
             localized: "export repository data",
             comment: "Action phrase for error alert when exporting parsed repository data fails."
           )
-                )
-            }
-            exportedFileURL = nil
-        }
-        .alert("Repository Error", isPresented: Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )) {
-            Button("OK") {
-                errorMessage = nil
-            }
-        } message: {
-            Text(errorMessage ?? "")
-        }
+        )
+      }
+      exportedFileURL = nil
     }
-
-    // MARK: - Repository Detail Content
-
-    @ViewBuilder
-    private func repositoryDetailContent(_ repository: RepositoryRecord) -> some View {
-        VStack(spacing: 0) {
-            // Header banner
-            RepositoryDetailHeader(repository: repository)
-                .background(Color(platformColor: PlatformColor.platformSystemGroupedBackground))
-
-            // Tab picker
-            Picker("View", selection: $selectedTab) {
-                ForEach(DetailTab.allCases, id: \.self) { tab in
-                    Label(tab.displayName, systemImage: tab.systemImage).tag(tab)
-                }
-            }
-            .pickerStyle(SegmentedPickerStyle())
-            .padding()
-            .background(Color(platformColor: PlatformColor.platformSystemGroupedBackground))
-
-            // Tab content
-            TabView(selection: $selectedTab) {
-                ForEach(DetailTab.allCases, id: \.self) { tab in
-                    tabContent(for: tab, repository: repository)
-                        .tag(tab)
-                }
-            }
-            #if os(iOS)
-            .tabViewStyle(PageTabViewStyle(indexDisplayMode: .never))
-            #endif
-        }
+    .alert(
+      "Repository Error",
+      isPresented: Binding(
+        get: { errorMessage != nil },
+        set: { if !$0 { errorMessage = nil } }
+      )
+    ) {
+      Button("OK") {
+        errorMessage = nil
+      }
+    } message: {
+      Text(errorMessage ?? "")
     }
+  }
 
-    @ViewBuilder
-    private func tabContent(for tab: DetailTab, repository: RepositoryRecord) -> some View {
-        switch tab {
-        case .overview:
-            RepositoryOverviewView(repository: repository)
-        case .timeline:
-            RepositoryTimelineView(repository: repository)
-        case .connections:
-            RepositoryConnectionsView(repository: repository)
-        case .media:
-            RepositoryMediaGalleryView(repository: repository)
-        case .search:
-            RepositoryUniversalSearchView(repository: repository)
-        case .diagnostics:
-            RepositoryDiagnosticsView(repository: repository)
-        }
+  // MARK: - Repository Detail Content
+
+  @ViewBuilder
+  private func repositoryDetailContent(_ repository: RepositoryRecord) -> some View {
+    VStack(spacing: 0) {
+      ArchivalProvenanceStrip(repository: repository)
+
+      ArchivalSectionRail(selectedTab: $selectedTab, onSelect: selectTab)
+
+      tabContent(for: selectedTab, repository: repository)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+  }
 
-    // MARK: - Loading View
+  @ViewBuilder
+  private func tabContent(for tab: DetailTab, repository: RepositoryRecord) -> some View {
+    switch tab {
+    case .overview:
+      RepositoryOverviewView(
+        repository: repository,
+        onSelectTab: { nextTab in
+          selectTab(nextTab)
+        },
+        onJumpToTimelineMonth: { monthKey in
+          targetTimelineMonthKey = monthKey
+          selectTab(.timeline)
+        }
+      )
+    case .timeline:
+      RepositoryTimelineView(
+        repository: repository,
+        searchQuery: $searchQuery,
+        targetMonthKey: $targetTimelineMonthKey
+      )
+    case .connections:
+      RepositoryConnectionsView(repository: repository, searchQuery: $searchQuery)
+    case .media:
+      RepositoryMediaGalleryView(repository: repository, searchQuery: $searchQuery)
+    case .search:
+      RepositoryUniversalSearchView(repository: repository, searchQuery: $searchQuery)
+    case .diagnostics:
+      RepositoryDiagnosticsView(repository: repository)
+    }
+  }
 
-    private var loadingView: some View {
-        VStack(spacing: 16) {
-            ProgressView()
-                .progressViewStyle(CircularProgressViewStyle())
+  private func selectTab(_ tab: DetailTab) {
+    Motion.withAnimation(MotionIntent.instant, reduceMotion: effectiveReduceMotion) {
+      selectedTab = tab
+    }
+  }
+
+  // MARK: - Loading & Error Views
+
+  private var loadingView: some View {
+    VStack(spacing: Space.lg) {
+      ProgressView()
+        .progressViewStyle(.circular)
 
       Text("Loading Repository…")
-                .appFont(AppTextRole.headline)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxHeight: .infinity)
+        .appFont(AppTextRole.headline)
+        .foregroundStyle(theme.text(.secondary))
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
 
-    // MARK: - Error View
+  private var errorView: some View {
+    ArchivalEmptyState(
+      systemImage: "exclamationmark.triangle",
+      title: "Repository Not Found",
+      message: "The requested repository could not be loaded. It may have been deleted or corrupted.",
+      actionTitle: "Retry",
+      action: loadRepository
+    )
+  }
 
-    private var errorView: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "exclamationmark.triangle")
-                .appFont(size: 64)
-                .foregroundStyle(.orange)
+  // MARK: - Repository Loading & Export
 
-            Text("Repository Not Found")
-                .appFont(AppTextRole.title2)
-                .fontWeight(.semibold)
+  private func loadRepository() {
+    isLoading = true
+    errorMessage = nil
 
-            Text("The requested repository could not be loaded. It may have been deleted or corrupted.")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+    do {
+      let descriptor = FetchDescriptor<RepositoryRecord>(
+        predicate: #Predicate { $0.id == repositoryID }
+      )
+      let repositories = try modelContext.fetch(descriptor)
 
-            Button("Retry") {
-                loadRepository()
-            }
-            .buttonStyle(.catbird(.tonal))
-        }
-        .padding()
-        .frame(maxHeight: .infinity)
-    }
-
-    // MARK: - Repository Loading
-
-    private func loadRepository() {
-        isLoading = true
-        errorMessage = nil
-
-        do {
-            let descriptor = FetchDescriptor<RepositoryRecord>(
-                predicate: #Predicate { $0.id == repositoryID }
-            )
-
-            let repositories = try modelContext.fetch(descriptor)
-
-            if let foundRepository = repositories.first {
-                repository = foundRepository
-            } else {
-                errorMessage = String(
-                    localized: "Repository not found",
-                    comment: "Error shown when a parsed repository record cannot be found."
-                )
-            }
-        } catch {
+      if let foundRepository = repositories.first {
+        repository = foundRepository
+      } else {
+        errorMessage = String(
+          localized: "Repository not found",
+          comment: "Error shown when a parsed repository record cannot be found."
+        )
+      }
+    } catch {
       repositoryDetailLogger.error("Failed to load repository record: \(error.localizedDescription)")
       errorMessage = UserFacingError.message(
         for: error,
@@ -227,22 +252,22 @@ struct RepositoryDetailView: View {
           localized: "load repository",
           comment: "Action phrase for error shown when loading a repository record fails."
         )
-            )
-        }
-
-        isLoading = false
+      )
     }
 
-    private func exportAllData(for repository: RepositoryRecord) {
-        guard !isExportingAll else { return }
-        isExportingAll = true
-        let repoData = RepositoryData(from: repository)
-        let vm = RepositoryBrowserViewModel(modelContext: modelContext)
-        Task { @MainActor in
-            defer { isExportingAll = false }
-            do {
-                exportedFileURL = try await vm.exportRepositoryData(repoData, format: .json)
-            } catch {
+    isLoading = false
+  }
+
+  private func exportAllData(for repository: RepositoryRecord) {
+    guard !isExportingAll else { return }
+    isExportingAll = true
+    let repoData = RepositoryData(from: repository)
+    let exportViewModel = RepositoryBrowserViewModel(modelContext: modelContext)
+    Task { @MainActor in
+      defer { isExportingAll = false }
+      do {
+        exportedFileURL = try await exportViewModel.exportRepositoryData(repoData, format: .json)
+      } catch {
         repositoryDetailLogger.error("Repository data export failed: \(error.localizedDescription)")
         errorMessage = UserFacingError.message(
           for: error,
@@ -250,444 +275,619 @@ struct RepositoryDetailView: View {
             localized: "export repository data",
             comment: "Action phrase for error alert when exporting parsed repository data fails."
           )
-                )
-            }
-        }
+        )
+      }
     }
+  }
 }
 
 private struct RepositoryExportFileDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.json, .data] }
-    let url: URL
+  static var readableContentTypes: [UTType] { [.json, .data] }
+  let url: URL
 
-    init(url: URL) {
-        self.url = url
-    }
+  init(url: URL) {
+    self.url = url
+  }
 
-    init(configuration: ReadConfiguration) throws {
-        throw CocoaError(.fileReadNoPermission)
-    }
+  init(configuration: ReadConfiguration) throws {
+    throw CocoaError(.fileReadNoPermission)
+  }
 
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        try FileWrapper(url: url)
+  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+    try FileWrapper(url: url)
+  }
+}
+
+// MARK: - Provenance Strip & Section Rail
+
+private struct ArchivalProvenanceStrip: View {
+  let repository: RepositoryRecord
+  @Environment(\.catbirdTheme) private var theme
+
+  private var confidenceText: String {
+    repository.parsingConfidenceScore.formatted(.percent.precision(.fractionLength(1)))
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: Space.xs) {
+        Text(verbatim: ArchivalIdentifierFormatter.truncatedDID(repository.userDID))
+          .appFont(AppTextRole.caption.monospaced())
+          .foregroundStyle(theme.text(.secondary))
+
+        Text(verbatim: "·")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.tertiary))
+          .accessibilityHidden(true)
+
+        Text(
+          "Parsed \(repository.parsingAgeDescription)",
+          comment: "Compact relative time label showing when the repository backup was parsed."
+        )
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.secondary))
+
+        Text(verbatim: "·")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.tertiary))
+          .accessibilityHidden(true)
+
+        Text(
+          "\(confidenceText) confidence",
+          comment: "Parse confidence percentage in provenance strip."
+        )
+        .appFont(AppTextRole.caption.monospacedDigits())
+        .foregroundStyle(theme.text(.secondary))
+
+        Spacer(minLength: 0)
+      }
+      .lineLimit(1)
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.bottom, Space.sm)
+      .padding(.top, Space.hairline)
+      .catbirdMeasure(.feed)
+
+      CatbirdHairline()
     }
+    .background(theme.surface(.canvas))
+  }
+}
+
+private struct ArchivalSectionRail: View {
+  @Binding var selectedTab: DetailTab
+  let onSelect: (DetailTab) -> Void
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    VStack(spacing: 0) {
+      ScrollViewReader { proxy in
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: Space.xl) {
+            ForEach(DetailTab.allCases, id: \.self) { tab in
+              sectionTabButton(for: tab)
+                .id(tab)
+            }
+          }
+          .padding(.horizontal, Space.screenMargin)
+        }
+        .onChange(of: selectedTab) { _, newTab in
+          proxy.scrollTo(newTab, anchor: .center)
+        }
+      }
+      .catbirdMeasure(.feed)
+
+      CatbirdHairline()
+    }
+    .background(theme.surface(.canvas))
+  }
+
+  private func sectionTabButton(for tab: DetailTab) -> some View {
+    let isActive = selectedTab == tab
+    return Button {
+      onSelect(tab)
+    } label: {
+      VStack(spacing: 0) {
+        Text(tab.displayName)
+          .appFont(AppTextRole.footnote.weight(isActive ? .semibold : .medium))
+          .foregroundStyle(isActive ? theme.accentText : theme.text(.secondary))
+          .fixedSize(horizontal: true, vertical: false)
+          .frame(minHeight: ControlHeight.minHitTarget - Space.hairline)
+
+        Rectangle()
+          .fill(isActive ? theme.accentChrome : Color.clear)
+          .frame(height: Space.hairline)
+      }
+      .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(isActive ? [.isSelected] : [])
+  }
 }
 
 // MARK: - Repository Overview View
 
 private struct RepositoryOverviewView: View {
-    let repository: RepositoryRecord
-    @Environment(\.modelContext) private var modelContext
-    @State private var detailStats: RepositoryDetailStats?
-    @State private var isLoadingStats = true
+  let repository: RepositoryRecord
+  let onSelectTab: (DetailTab) -> Void
+  let onJumpToTimelineMonth: (String?) -> Void
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                // Repository header
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: repository.userHandle)
-                                .appFont(AppTextRole.title1)
-                                .fontWeight(.bold)
+  @Environment(\.modelContext) private var modelContext
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
 
-                            Text(verbatim: repository.userDID)
-                                .appFont(AppTextRole.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+  @State private var recentPosts: [ParsedPost] = []
+  @State private var scrubberStops: [OverviewScrubberStop] = []
+  @State private var isLoadingPreview = true
+  @State private var isLogsExpanded = false
 
-                        Spacer()
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
 
-                        RepositoryStatusBadge(status: repository.parsingStatus)
-                    }
+  private var parsingLogEntries: [String] {
+    repository.parsingLogs
+      .split(whereSeparator: \.isNewline)
+      .map { String($0).trimmingCharacters(in: .whitespaces) }
+      .filter { !$0.isEmpty }
+  }
 
-                    Text("Parsed \(repository.parsingAgeDescription)", comment: "Relative time label showing when the repository backup was parsed, e.g. 'Parsed 2 hr. ago'.")
-                        .appFont(AppTextRole.subheadline)
-                        .foregroundStyle(.secondary)
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: Space.xxl) {
+        ArchiveCompositionStrip(
+          postCount: repository.postCount,
+          connectionCount: repository.connectionCount,
+          mediaCount: repository.mediaCount,
+          onSelectTab: onSelectTab
+        )
+
+        provenanceSection
+
+        recentTimelineSection
+
+        if !parsingLogEntries.isEmpty {
+          parsingLogsDrawer
+        }
+      }
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.vertical, Space.xxl)
+      .catbirdMeasure(.feed)
+    }
+    .background(theme.surface(.canvas))
+    .onAppear {
+      loadOverviewPreview()
+    }
+  }
+
+  // MARK: - Archive Provenance Section
+
+  private var provenanceSection: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      ArchivalSectionLabel("Archive Provenance")
+
+      ArchivalKeyValueRow(
+        label: "Total Records",
+        value: repository.totalRecordCount.formatted(.number)
+      )
+
+      ArchivalKeyValueRow(
+        label: "Parsed Successfully",
+        value: repository.successfullyParsedCount.formatted(.number)
+      )
+
+      ArchivalKeyValueRow(
+        label: "Parse Errors",
+        value: repository.failedParseCount.formatted(.number)
+      )
+
+      if repository.unknownRecordTypeCount > 0 {
+        ArchivalKeyValueRow(
+          label: "Unknown Types",
+          value: repository.unknownRecordTypeCount.formatted(.number)
+        )
+      }
+
+      ArchivalKeyValueRow(
+        label: "Archive Size",
+        value: ByteCountFormatter.string(fromByteCount: repository.originalCarSize, countStyle: .file)
+      )
+
+      if let commit = repository.repositoryCommit, !commit.isEmpty {
+        ArchivalKeyValueRow(
+          label: "Commit Hash",
+          value: ArchivalIdentifierFormatter.truncatedHash(commit),
+          isMonospaced: true
+        )
+      }
+
+      if let lastModified = repository.repositoryLastModified {
+        ArchivalKeyValueRow(
+          label: "Last Modified",
+          value: lastModified.formatted(date: .abbreviated, time: .omitted)
+        )
+      }
+    }
+  }
+
+  // MARK: - Recent Timeline Index Section
+
+  private var recentTimelineSection: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      ArchivalSectionLabel("Recent Timeline Index") {
+        Button {
+          onSelectTab(.timeline)
+        } label: {
+          Text("View all")
+            .appFont(AppTextRole.footnote.weight(.medium))
+            .foregroundStyle(theme.accentText)
+            .frame(minHeight: ControlHeight.minHitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+      }
+
+      if isLoadingPreview {
+        HStack(spacing: Space.sm) {
+          ProgressView()
+            .controlSize(.small)
+          Text("Loading detailed statistics…")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.secondary))
+        }
+        .padding(.vertical, Space.lg)
+        CatbirdHairline()
+      } else if recentPosts.isEmpty {
+        Text("No chronological posts indexed yet.")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.secondary))
+          .padding(.vertical, Space.lg)
+        CatbirdHairline()
+      } else {
+        HStack(alignment: .top, spacing: 0) {
+          VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(recentPosts.enumerated()), id: \.element.id) { index, post in
+              Button {
+                onSelectTab(.timeline)
+              } label: {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                  HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                    Text(post.createdAt.formatted(.dateTime.month(.abbreviated).day()))
+                      .appFont(AppTextRole.caption2.monospacedDigits())
+                      .foregroundStyle(theme.text(.secondary))
+
+                    Spacer(minLength: Space.sm)
+
+                    Text(verbatim: ArchivalIdentifierFormatter.truncatedRecordURI(recordKey: post.recordKey))
+                      .appFont(AppTextRole.caption2.monospaced())
+                      .foregroundStyle(theme.text(.secondary))
+                      .lineLimit(1)
+                  }
+
+                  Text(post.displayText)
+                    .appFont(AppTextRole.subheadline)
+                    .foregroundStyle(theme.text(.primary))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
                 }
+                .padding(.vertical, Space.md)
+                .padding(.trailing, Space.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
 
-                // Quick stats grid
-                LazyVGrid(columns: [
-                    GridItem(.flexible()),
-                    GridItem(.flexible())
-                ], spacing: 16) {
-                    StatCard(
-                        title: "Posts",
-                        value: repository.postCount.formatted(.number),
-                        icon: "text.bubble.fill",
-                        color: .blue
-                    )
-
-                    StatCard(
-                        title: "Connections",
-                        value: repository.connectionCount.formatted(.number),
-                        icon: "person.2.fill",
-                        color: .green
-                    )
-
-                    StatCard(
-                        title: "Media Items",
-                        value: repository.mediaCount.formatted(.number),
-                        icon: "photo.fill",
-                        color: .purple
-                    )
-
-                    StatCard(
-                        title: "Success Rate",
-                        value: repository.successRate,
-                        icon: "checkmark.circle.fill",
-                        color: .orange
-                    )
-                }
-
-                // Parsing information
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Parsing Information")
-                        .appFont(AppTextRole.headline)
-
-                    LazyVGrid(columns: [
-                        GridItem(.flexible()),
-                        GridItem(.flexible())
-                    ], spacing: 12) {
-                        InfoItem(label: "Total Records", value: repository.totalRecordCount.formatted(.number))
-                        InfoItem(label: "Successfully Parsed", value: repository.successfullyParsedCount.formatted(.number))
-                        InfoItem(label: "Failed Parsing", value: repository.failedParseCount.formatted(.number))
-                        InfoItem(label: "Unknown Types", value: repository.unknownRecordTypeCount.formatted(.number))
-                        InfoItem(label: "Confidence Score", value: repository.parsingConfidenceScore.formatted(.percent.precision(.fractionLength(1))))
-                        InfoItem(label: "Original Size", value: ByteCountFormatter.string(fromByteCount: repository.originalCarSize, countStyle: .file))
-                    }
-                }
-
-                // Detailed statistics (if loaded)
-                if let stats = detailStats {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Content Breakdown")
-                            .appFont(AppTextRole.headline)
-
-                        ContentBreakdownChart(stats: stats)
-                    }
-                } else if isLoadingStats {
-                    HStack {
-                        ProgressView()
-                            .scaleEffect(0.8)
-            Text("Loading detailed statistics…")
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding()
-                }
-
-                // Repository commit info
-                if let commit = repository.repositoryCommit {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Repository Information")
-                            .appFont(AppTextRole.headline)
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: "Commit: \(commit)")
-                                .font(.system(.caption, design: .monospaced))
-
-                            if let lastModified = repository.repositoryLastModified {
-                                Text("Last Modified: \(lastModified.formatted(date: .abbreviated, time: .omitted))", comment: "Label showing the last modified date of the repository.")
-                                    .appFont(AppTextRole.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding()
-                        .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-                        .clipShape(Radius.sm.shape)
-                    }
-                }
-
-                // Parsing logs (if available)
-                if !repository.parsingLogs.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Parsing Logs")
-                            .appFont(AppTextRole.headline)
-
-                        ScrollView(.horizontal) {
-                            Text(verbatim: repository.parsingLogs)
-                                .font(.system(.caption, design: .monospaced))
-                                .padding()
-                        }
-                        .frame(maxHeight: 100)
-                        .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-                        .clipShape(Radius.sm.shape)
-                    }
-                }
+              if index < recentPosts.count - 1 {
+                CatbirdHairline()
+                  .padding(.trailing, Space.md)
+              }
             }
-            .padding()
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+
+          if !scrubberStops.isEmpty {
+            CatbirdHairline(axis: .vertical)
+
+            VStack(alignment: .trailing, spacing: Space.xs) {
+              ForEach(scrubberStops) { stop in
+                Button {
+                  onJumpToTimelineMonth(stop.monthKey)
+                } label: {
+                  Text(verbatim: stop.label)
+                    .appFont(AppTextRole.caption2.weight(stop.isYear ? .semibold : .regular).monospacedDigits())
+                    .foregroundStyle(stop.isYear ? theme.accentText : theme.text(.secondary))
+                    .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget, alignment: .trailing)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+              }
+            }
+            .padding(.leading, Space.xs)
+          }
         }
-        .onAppear {
-            loadDetailedStats()
+
+        CatbirdHairline()
+      }
+    }
+  }
+
+  // MARK: - Collapsible Parsing Logs Drawer
+
+  private var parsingLogsDrawer: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      CatbirdHairline()
+
+      Button {
+        Motion.withAnimation(MotionIntent.instant, reduceMotion: effectiveReduceMotion) {
+          isLogsExpanded.toggle()
         }
+      } label: {
+        HStack(spacing: Space.sm) {
+          HStack(spacing: Space.xs) {
+            Text("Parsing Logs")
+              .appFont(AppTextRole.footnote.weight(.medium))
+              .foregroundStyle(theme.text(.primary))
+
+            Text("(\(parsingLogEntries.count) entries)")
+              .appFont(AppTextRole.footnote.monospacedDigits())
+              .foregroundStyle(theme.text(.secondary))
+          }
+
+          Spacer(minLength: Space.sm)
+
+          Image(systemName: isLogsExpanded ? "chevron.down" : "chevron.right")
+            .catbirdSymbol(.inline)
+            .foregroundStyle(theme.text(.secondary))
+        }
+        .frame(minHeight: ControlHeight.minHitTarget)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityAddTraits(.isButton)
+
+      if isLogsExpanded {
+        CatbirdHairline()
+
+        VStack(alignment: .leading, spacing: Space.sm) {
+          ForEach(Array(parsingLogEntries.prefix(40).enumerated()), id: \.offset) { _, line in
+            Text(verbatim: line)
+              .appFont(AppTextRole.caption2.monospaced())
+              .foregroundStyle(theme.text(.secondary))
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+        }
+        .padding(.vertical, Space.md)
+      }
+
+      CatbirdHairline()
+    }
+  }
+
+  // MARK: - Preview Loading
+
+  private func loadOverviewPreview() {
+    isLoadingPreview = true
+    let repoID = repository.id
+    do {
+      var descriptor = FetchDescriptor<ParsedPost>(
+        predicate: #Predicate { $0.repositoryRecordID == repoID },
+        sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+      )
+      descriptor.fetchLimit = 200
+      let posts = try modelContext.fetch(descriptor)
+      recentPosts = Array(posts.prefix(2))
+      scrubberStops = buildScrubberStops(from: posts)
+    } catch {
+      repositoryDetailLogger.error("Failed to load overview timeline preview: \(error.localizedDescription)")
+      recentPosts = []
+      scrubberStops = []
+    }
+    isLoadingPreview = false
+  }
+
+  private func buildScrubberStops(from posts: [ParsedPost]) -> [OverviewScrubberStop] {
+    guard !posts.isEmpty else { return [] }
+    let calendar = Calendar.current
+    var seenKeys: Set<String> = []
+    var stops: [OverviewScrubberStop] = []
+
+    if let firstDate = posts.first?.createdAt {
+      let year = calendar.component(.year, from: firstDate)
+      let month = calendar.component(.month, from: firstDate)
+      stops.append(
+        OverviewScrubberStop(
+          id: "year-\(year)",
+          label: String(year),
+          monthKey: String(format: "%04d-%02d", year, month),
+          isYear: true
+        )
+      )
     }
 
-    private func loadDetailedStats() {
-        isLoadingStats = true
-
-        Task {
-            // Load detailed statistics from SwiftData
-            do {
-                let postDescriptor = FetchDescriptor<ParsedPost>()
-                let allPosts = try modelContext.fetch(postDescriptor)
-                let posts = allPosts.filter { $0.repositoryRecordID == repository.id }
-
-                let connectionDescriptor = FetchDescriptor<ParsedConnection>()
-                let allConnections = try modelContext.fetch(connectionDescriptor)
-                let connections = allConnections.filter { $0.repositoryRecordID == repository.id }
-
-                let mediaDescriptor = FetchDescriptor<ParsedMedia>()
-                let allMedia = try modelContext.fetch(mediaDescriptor)
-                let media = allMedia.filter { $0.repositoryRecordID == repository.id }
-
-                await MainActor.run {
-                    detailStats = RepositoryDetailStats(
-                        posts: posts,
-                        connections: connections,
-                        media: media
-                    )
-                    isLoadingStats = false
-                }
-            } catch {
-                await MainActor.run {
-                    isLoadingStats = false
-                }
-            }
-        }
+    for post in posts {
+      let year = calendar.component(.year, from: post.createdAt)
+      let month = calendar.component(.month, from: post.createdAt)
+      let key = String(format: "%04d-%02d", year, month)
+      if seenKeys.insert(key).inserted {
+        let monthLabel = post.createdAt.formatted(.dateTime.month(.abbreviated))
+        stops.append(
+          OverviewScrubberStop(
+            id: key,
+            label: monthLabel,
+            monthKey: key,
+            isYear: false
+          )
+        )
+      }
+      if stops.count >= 4 {
+        break
+      }
     }
+
+    return stops
+  }
 }
 
-// MARK: - Supporting Views
+// MARK: - Proportional Archive Composition Strip
 
-private struct RepositoryDetailHeader: View {
-    let repository: RepositoryRecord
+private struct ArchiveCompositionStrip: View {
+  let postCount: Int
+  let connectionCount: Int
+  let mediaCount: Int
+  let onSelectTab: (DetailTab) -> Void
+  @Environment(\.catbirdTheme) private var theme
 
-    var body: some View {
-        HStack {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+  private var totalCount: Int {
+    max(postCount + connectionCount + mediaCount, 0)
+  }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("REPOSITORY BROWSER")
-                    .appFont(AppTextRole.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.orange)
-
-                Text("Browsing parsing results. Data accuracy not guaranteed.")
-                    .appFont(AppTextRole.caption2)
-                    .foregroundStyle(.secondary)
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      GeometryReader { geometry in
+        HStack(spacing: Space.hairline) {
+          if totalCount > 0 {
+            if postCount > 0 {
+              Rectangle()
+                .fill(theme.text(.primary))
+                .frame(width: segmentWidth(count: postCount, totalWidth: geometry.size.width))
             }
-
-            Spacer()
-        }
-        .padding()
-    }
-}
-
-private struct StatCard: View {
-    let title: LocalizedStringResource
-    let value: String
-    let icon: String
-    let color: Color
-
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Image(systemName: icon)
-                    .foregroundStyle(color)
-                Text(title)
-                    .appFont(AppTextRole.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
+            if connectionCount > 0 {
+              Rectangle()
+                .fill(theme.text(.secondary))
+                .frame(width: segmentWidth(count: connectionCount, totalWidth: geometry.size.width))
             }
-
-            HStack {
-                Text(verbatim: value)
-                    .appFont(AppTextRole.title2)
-                    .fontWeight(.bold)
-                    .foregroundStyle(color)
-                Spacer()
+            if mediaCount > 0 {
+              Rectangle()
+                .fill(theme.border(.prominent))
+                .frame(width: segmentWidth(count: mediaCount, totalWidth: geometry.size.width))
             }
+          } else {
+            Rectangle()
+              .fill(theme.surface(.card))
+          }
         }
-        .padding()
-        .background(color.opacity(0.1))
-        .clipShape(Radius.sm.shape)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(theme.surface(.card))
+        .catbirdClip(.xs)
+      }
+      .frame(height: Space.sm)
+
+      HStack(spacing: Space.sm) {
+        compositionButton(
+          label: "Posts",
+          count: postCount,
+          swatchColor: theme.text(.primary),
+          targetTab: .timeline
+        )
+
+        Spacer(minLength: Space.xs)
+
+        compositionButton(
+          label: "Connections",
+          count: connectionCount,
+          swatchColor: theme.text(.secondary),
+          targetTab: .connections
+        )
+
+        Spacer(minLength: Space.xs)
+
+        compositionButton(
+          label: "Media",
+          count: mediaCount,
+          swatchColor: theme.border(.prominent),
+          targetTab: .media
+        )
+      }
     }
-}
+  }
 
-private struct InfoItem: View {
-    let label: LocalizedStringResource
-    let value: String
+  private func segmentWidth(count: Int, totalWidth: CGFloat) -> CGFloat {
+    guard totalCount > 0, count > 0, totalWidth > 0 else { return 0 }
+    let ratio = CGFloat(count) / CGFloat(totalCount)
+    let rawWidth = ratio * totalWidth
+    return rawWidth.isFinite && rawWidth > 0 ? rawWidth : 0
+  }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .appFont(AppTextRole.caption)
-                .foregroundStyle(.secondary)
-            Text(verbatim: value)
-                .appFont(AppTextRole.body)
-                .fontWeight(.medium)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground))
-        .clipShape(Radius.sm.shape)
+  private func compositionButton(
+    label: LocalizedStringResource,
+    count: Int,
+    swatchColor: Color,
+    targetTab: DetailTab
+  ) -> some View {
+    Button {
+      onSelectTab(targetTab)
+    } label: {
+      HStack(spacing: Space.xs) {
+        Rectangle()
+          .fill(swatchColor)
+          .frame(width: Space.sm, height: Space.sm)
+          .accessibilityHidden(true)
+
+        Text(label)
+          .appFont(AppTextRole.caption2.weight(.medium))
+          .foregroundStyle(theme.text(.primary))
+
+        Text(count, format: .number)
+          .appFont(AppTextRole.caption2.monospacedDigits())
+          .foregroundStyle(theme.text(.secondary))
+      }
+      .lineLimit(1)
+      .frame(minHeight: ControlHeight.minHitTarget)
+      .contentShape(Rectangle())
     }
-}
-
-private struct ContentBreakdownChart: View {
-    let stats: RepositoryDetailStats
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                ContentBreakdownBar(
-                    segments: [
-                        ("Posts", stats.postTypeBreakdown.values.reduce(0, +), .blue),
-                        ("Connections", stats.connectionTypeBreakdown.values.reduce(0, +), .green),
-                        ("Media", stats.mediaTypeBreakdown.values.reduce(0, +), .purple)
-                    ]
-                )
-            }
-            .frame(height: 20)
-
-            // Legend
-            HStack(spacing: 16) {
-                LegendItem(color: .blue, label: "Posts")
-                LegendItem(color: .green, label: "Connections")
-                LegendItem(color: .purple, label: "Media")
-            }
-        }
-    }
-}
-
-private struct ContentBreakdownBar: View {
-    let segments: [(String, Int, Color)]
-
-    private var total: Int {
-        segments.reduce(0) { $0 + $1.1 }
-    }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                Rectangle()
-                    .fill(segment.2)
-                    .frame(width: calculateWidth(for: segment.1))
-            }
-        }
-        .clipShape(Radius.xs.shape)
-    }
-
-    private func calculateWidth(for value: Int) -> CGFloat {
-        guard total > 0, value >= 0 else { return 0 }
-
-        let ratio = CGFloat(value) / CGFloat(total)
-        let width = ratio * 300
-
-        guard width.isFinite, width >= 0 else { return 0 }
-
-        return width
-    }
-}
-
-private struct LegendItem: View {
-    let color: Color
-    let label: LocalizedStringResource
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(color)
-                .frame(width: 8, height: 8)
-            Text(label)
-                .appFont(AppTextRole.caption)
-        }
-    }
+    .buttonStyle(.plain)
+  }
 }
 
 // MARK: - Supporting Types
 
+private struct OverviewScrubberStop: Identifiable {
+  let id: String
+  let label: String
+  let monthKey: String
+  let isYear: Bool
+}
+
 private enum DetailTab: String, CaseIterable {
-    case overview = "overview"
-    case timeline = "timeline"
-    case connections = "connections"
-    case media = "media"
-    case search = "search"
-    case diagnostics = "diagnostics"
+  case overview
+  case timeline
+  case connections
+  case media
+  case search
+  case diagnostics
 
-    var displayName: String {
-        switch self {
-        case .overview:
-            return String(localized: "Overview", comment: "Repository detail tab title for overview summary.")
-        case .timeline:
-            return String(localized: "Timeline", comment: "Repository detail tab title for chronological post timeline.")
-        case .connections:
-            return String(localized: "Connections", comment: "Repository detail tab title for social connections.")
-        case .media:
-            return String(localized: "Media", comment: "Repository detail tab title for media attachments.")
-        case .search:
-            return String(localized: "Search", comment: "Repository detail tab title for universal record search.")
-        case .diagnostics:
-            return String(localized: "Diagnostics", comment: "Repository detail tab title for parsing diagnostics.")
-        }
+  var displayName: String {
+    switch self {
+    case .overview:
+      return String(localized: "Overview", comment: "Repository detail tab title for overview summary.")
+    case .timeline:
+      return String(localized: "Timeline", comment: "Repository detail tab title for chronological post timeline.")
+    case .connections:
+      return String(localized: "Connections", comment: "Repository detail tab title for social connections.")
+    case .media:
+      return String(localized: "Media", comment: "Repository detail tab title for media attachments.")
+    case .search:
+      return String(localized: "Search", comment: "Repository detail tab title for universal record search.")
+    case .diagnostics:
+      return String(localized: "Diagnostics", comment: "Repository detail tab title for parsing diagnostics.")
     }
-
-    var systemImage: String {
-        switch self {
-        case .overview:
-            return "info.circle"
-        case .timeline:
-            return "calendar"
-        case .connections:
-            return "person.2"
-        case .media:
-            return "photo.stack"
-        case .search:
-            return "magnifyingglass"
-        case .diagnostics:
-            return "stethoscope"
-        }
-    }
+  }
 }
 
-private struct RepositoryDetailStats {
-    let postTypeBreakdown: [String: Int]
-    let connectionTypeBreakdown: [String: Int]
-    let mediaTypeBreakdown: [String: Int]
-    let averageConfidence: Double
-    let parseErrorCount: Int
-
-    init(posts: [ParsedPost], connections: [ParsedConnection], media: [ParsedMedia]) {
-        self.postTypeBreakdown = Dictionary(grouping: posts) { $0.postType }.mapValues { $0.count }
-        self.connectionTypeBreakdown = Dictionary(grouping: connections) { $0.connectionType }.mapValues { $0.count }
-        self.mediaTypeBreakdown = Dictionary(grouping: media) { $0.mediaType }.mapValues { $0.count }
-
-        let postConfidences = posts.map { $0.parseConfidence }
-        let connectionConfidences = connections.map { $0.parseConfidence }
-        let mediaConfidences = media.map { $0.parseConfidence }
-        let allConfidences = postConfidences + connectionConfidences + mediaConfidences
-
-        self.averageConfidence = allConfidences.isEmpty ? 0 : allConfidences.reduce(0, +) / Double(allConfidences.count)
-
-        let postErrors = posts.filter { !$0.parseSuccessful }.count
-        let connectionErrors = connections.filter { !$0.parseSuccessful }.count
-        let mediaErrors = media.filter { !$0.parseSuccessful }.count
-        self.parseErrorCount = postErrors + connectionErrors + mediaErrors
-    }
-}
-
+#if DEBUG
 #Preview {
-    let sampleRepository = RepositoryRecord(
-        backupRecordID: UUID(),
-        userDID: "did:plc:example",
-        userHandle: "alice.bsky.social",
-        originalCarSize: 1024000
-    )
+  let sampleRepository = RepositoryRecord(
+    backupRecordID: UUID(),
+    userDID: "did:plc:z72i7hdynmk6r22z27h6tvur4k9m",
+    userHandle: "alice.bsky.social",
+    originalCarSize: 14_800_000
+  )
 
-    return RepositoryDetailView(repositoryID: sampleRepository.id)
-        .modelContainer(for: [RepositoryRecord.self, ParsedPost.self, ParsedConnection.self, ParsedMedia.self, ParsedProfile.self], inMemory: true)
+  return RepositoryDetailView(repositoryID: sampleRepository.id)
+    .modelContainer(
+      for: [RepositoryRecord.self, ParsedPost.self, ParsedConnection.self, ParsedMedia.self, ParsedProfile.self],
+      inMemory: true
+    )
 }
+#endif
