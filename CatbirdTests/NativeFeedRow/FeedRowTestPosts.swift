@@ -19,6 +19,7 @@ enum FeedRowTestPosts {
       asReply: Bool = false, replyWithGrandparent: Bool = false, replyParentNotFound: Bool = false,
       replyParentBlocked: Bool = false, replyParentEmbed: AppBskyFeedDefs.PostViewEmbedUnion? = nil,
       replyParentSelfDeclaredBot: Bool = false,
+      replyParentText: String = "Parent post body", replyParentLangs: [String] = ["en"],
       asRepost: Bool = false, asPin: Bool = false, tags: [String]? = nil, topic: String? = nil, pronouns: String? = nil,
       selfDeclaredBot: Bool = false, pinned: Bool = false, authorBlockedViewer: Bool = false,
       authorIsLive: Bool = false, facets: [AppBskyRichtextFacet]? = nil, postKey: String = "one",
@@ -85,8 +86,9 @@ enum FeedRowTestPosts {
         rootUnion = .appBskyFeedDefsBlockedPost(blocked)
       } else {
         let parent = try postView(
-          uri: parentURI, text: "Parent post body", likeCount: 3,
-          author: parentAuthor, langs: ["en"], tags: nil, facets: nil, embed: replyParentEmbed, viewerState: nil,
+            uri: parentURI, text: replyParentText, likeCount: 3,
+            author: parentAuthor, langs: replyParentLangs, tags: nil, facets: nil, embed: replyParentEmbed,
+            viewerState: nil,
           replyCount: 2, repostCount: 1, createdAt: Date(timeIntervalSince1970: 0))
         parentUnion = .appBskyFeedDefsPostView(parent)
         rootUnion = .appBskyFeedDefsPostView(parent)
@@ -193,21 +195,22 @@ enum FeedRowTestPosts {
     )
   }
 
-  static func quoteEmbed(
-    text: String = "Quoted post body text",
-    authorDisplayName: String = "Quoted Author",
-    authorHandle: String = "quoted.test",
-    mutedAuthor: Bool = false,
-    withImage: Bool = false,
-    withExternal: Bool = false,
-    withVideo: Bool = false,
-    labels: [ComAtprotoLabelDefs.Label]? = nil
-  ) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
+    static func quoteEmbed(
+      text: String = "Quoted post body text",
+      authorDisplayName: String = "Quoted Author",
+      authorHandle: String = "quoted.test",
+      mutedAuthor: Bool = false,
+      withImage: Bool = false,
+      withExternal: Bool = false,
+      externalURI: String = "https://example.org/quoted-article",
+      withVideo: Bool = false,
+      galleryCount: Int? = nil,
+      galleryBesideRecord: Bool = false,
+      labels: [ComAtprotoLabelDefs.Label]? = nil
+    ) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
     let did = try DID(didString: "did:plc:quotedauthor")
     let author = AppBskyActorDefs.ProfileViewBasic(
-      did: did,
-      handle: try Handle(handleString: authorHandle),
-      displayName: authorDisplayName,
+        did: did, handle: try Handle(handleString: authorHandle), displayName: authorDisplayName,
       pronouns: nil, avatar: nil, associated: nil,
       viewer: mutedAuthor ? AppBskyActorDefs.ViewerState(muted: true) : nil,
       labels: nil, createdAt: nil, verification: nil, status: nil, debug: nil
@@ -216,7 +219,9 @@ enum FeedRowTestPosts {
       text: text, entities: nil, facets: nil, reply: nil, embed: nil, langs: nil, labels: nil,
       tags: nil, createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 0)))
     var nestedEmbeds: [AppBskyEmbedRecord.ViewRecordEmbedsUnion]?
-    if withVideo {
+      if let galleryCount {
+        nestedEmbeds = [try quotedGallery(count: galleryCount, besideRecord: galleryBesideRecord)]
+      } else if withVideo {
       nestedEmbeds = [.appBskyEmbedVideoView(
         AppBskyEmbedVideo.View(
           cid: CIDString(CID.fromDAGCBOR(Data("quoted-video".utf8))),
@@ -234,7 +239,7 @@ enum FeedRowTestPosts {
       nestedEmbeds = [.appBskyEmbedExternalView(
         AppBskyEmbedExternal.View(
           external: AppBskyEmbedExternal.ViewExternal(
-            uri: URI(uriString: "https://example.org/quoted-article"),
+                uri: URI(uriString: externalURI),
             title: "Quoted External Article",
             description: "Summary inside a quoted link card.",
             thumb: URI(uriString: "https://cdn.example.test/quoted-link-thumb.jpg")
@@ -255,6 +260,19 @@ enum FeedRowTestPosts {
     )
   }
 
+    private static func quotedGallery(
+      count: Int, besideRecord: Bool
+    ) throws -> AppBskyEmbedRecord.ViewRecordEmbedsUnion {
+      guard case .appBskyEmbedGalleryView(let gallery) = galleryEmbed(count: count) else {
+        fatalError("Failed to construct quoted gallery fixture")
+      }
+      guard besideRecord, case .appBskyEmbedRecordView(let inner) = try quoteEmbed(text: "Inner quote") else {
+        return .appBskyEmbedGalleryView(gallery)
+      }
+      return .appBskyEmbedRecordWithMediaView(
+        AppBskyEmbedRecordWithMedia.View(record: inner, media: .appBskyEmbedGalleryView(gallery)))
+    }
+
   static func recordWithMediaEmbed(
     imageCount: Int = 1,
     quoteText: String = "Quoted alongside media"
@@ -270,6 +288,16 @@ enum FeedRowTestPosts {
       )
     )
   }
+
+    static func recordWithExternalEmbed(uri: String) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
+      guard case .appBskyEmbedExternalView(let externalView) = externalEmbed(uri: uri),
+        case .appBskyEmbedRecordView(let recordView) = try quoteEmbed()
+      else {
+        fatalError("Failed to construct recordWithMedia fixture")
+      }
+      return .appBskyEmbedRecordWithMediaView(
+        AppBskyEmbedRecordWithMedia.View(record: recordView, media: .appBskyEmbedExternalView(externalView)))
+    }
 
   private static func postView(
       uri: String, text: String, likeCount: Int, author: AppBskyActorDefs.ProfileViewBasic,
