@@ -20,6 +20,7 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
     let feedUris: [String]?
     let entryIntent: StarterPackEntryIntent
   let excludedMemberDIDs: Set<String>?
+  let selectedMemberDIDs: [String]?
   let selectedMemberCount: Int?
     
     var displayTitle: String {
@@ -30,10 +31,10 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
     }
 
   var curatedSummaryText: String? {
-    guard selectedMemberCount != nil || feedUris != nil else {
+    guard selectedMemberCount != nil || selectedMemberDIDs != nil || feedUris != nil else {
       return nil
     }
-    let peopleCount = max(0, selectedMemberCount ?? 0)
+    let peopleCount = max(0, selectedMemberCount ?? selectedMemberDIDs?.count ?? 0)
     let feedsCount = feedUris?.count ?? 0
     guard peopleCount > 0 || feedsCount > 0 else {
       return nil
@@ -84,6 +85,7 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
     feedUris: [String]? = nil,
     entryIntent: StarterPackEntryIntent = .signup,
     excludedMemberDIDs: Set<String>? = nil,
+    selectedMemberDIDs: [String]? = nil,
     selectedMemberCount: Int? = nil
   ) {
         self.flowID = flowID
@@ -95,6 +97,7 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         self.feedUris = feedUris
         self.entryIntent = entryIntent
     self.excludedMemberDIDs = excludedMemberDIDs
+    self.selectedMemberDIDs = selectedMemberDIDs
     self.selectedMemberCount = selectedMemberCount
     }
     
@@ -108,6 +111,7 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         case feedUris
         case entryIntent
     case excludedMemberDIDs
+    case selectedMemberDIDs
     case selectedMemberCount
     }
     
@@ -122,6 +126,7 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         self.feedUris = try container.decodeIfPresent([String].self, forKey: .feedUris)
         self.entryIntent = try container.decodeIfPresent(StarterPackEntryIntent.self, forKey: .entryIntent) ?? .signup
     self.excludedMemberDIDs = try container.decodeIfPresent(Set<String>.self, forKey: .excludedMemberDIDs)
+    self.selectedMemberDIDs = try container.decodeIfPresent([String].self, forKey: .selectedMemberDIDs)
     self.selectedMemberCount = try container.decodeIfPresent(Int.self, forKey: .selectedMemberCount)
     }
 }
@@ -516,37 +521,15 @@ final class StarterPackOnboardingManager {
         
         let strongRef = ComAtprotoRepoStrongRef(uri: starterPackURI, cid: starterPackCID)
         
-        // 1 & 2: Fetch members and feed URIs (skip getStarterPack if listUri is already cached)
-        var memberItems: [AppBskyGraphDefs.ListItemView] = []
-        var feedURIs: [String] = []
-        
-        if let listUriStr = context.listUri, let listUri = try? ATProtocolURI(uriString: listUriStr) {
-            memberItems = try await StarterPackService.shared.fetchAllMembers(
-                client: client,
-                listUri: listUri
-            )
-            feedURIs = context.feedUris ?? []
-        } else {
-            let getPackParams = AppBskyGraphGetStarterPack.Parameters(starterPack: starterPackURI)
-            let (packCode, packData) = try await client.app.bsky.graph.getStarterPack(input: getPackParams)
-            
-            guard packCode == 200, let packView = packData?.starterPack else {
-                logger.error("Failed to fetch starter pack details: HTTP \(packCode)")
-                throw NSError(
-                    domain: "StarterPackOnboarding",
-                    code: packCode,
-                    userInfo: [NSLocalizedDescriptionKey: "Starter pack unavailable (HTTP \(packCode))"]
-                )
-            }
-            
-            if let listUri = packView.list?.uri {
-                memberItems = try await StarterPackService.shared.fetchAllMembers(
-                    client: client,
-                    listUri: listUri
-                )
-            }
-      feedURIs = context.feedUris ?? (packView.feeds?.map { $0.uri.uriString() } ?? [])
-        }
+    // 1 & 2: Resolve target member DIDs and feed URIs.
+    // Confirmed curated selections honor exact DIDs even if the pack list changes later;
+    // legacy contexts without selectedMemberDIDs retain the original list-fetch behavior.
+    let (targetDIDs, feedURIs) = try await resolveFinalizationTargets(
+      client: client,
+      starterPackURI: starterPackURI,
+      context: context,
+      currentAccountDID: appState.userDID
+    )
         
         // 3. Overlap preference pin sync (not a repo write) with bulk follow repo operations
         async let pinFeedsTask: Int = {
@@ -566,27 +549,16 @@ final class StarterPackOnboardingManager {
             return addedCount
         }()
         
-        // 4. Bulk follow members with via strong reference using StarterPackService (idempotent)
-        var followedCount = 0
-        if !memberItems.isEmpty {
-            let eligible = StarterPackService.shared.filterEligibleMembers(
-                memberItems,
-                currentAccountDID: appState.userDID
-            )
-      let curated = Self.filterTargetMembers(
-        eligible,
-        excludedMemberDIDs: context.excludedMemberDIDs
+    // 4. Bulk follow resolved target members with via strong reference (idempotent)
+    var followedCount = 0
+    if !targetDIDs.isEmpty {
+      followedCount = try await StarterPackService.shared.bulkFollow(
+        client: client,
+        dids: targetDIDs,
+        via: strongRef,
+        accountDID: appState.userDID
       )
-      let dids = curated.map { $0.subject.did }
-            if !dids.isEmpty {
-                followedCount = try await StarterPackService.shared.bulkFollow(
-                    client: client,
-                    dids: dids,
-                    via: strongRef,
-                    accountDID: appState.userDID
-                )
-            }
-        }
+    }
         // 5. Update profile with joinedViaStarterPack (new sign-ups only; never stamp existing accounts)
         var updatedProfile = false
         if context.entryIntent == .signup {
@@ -688,4 +660,186 @@ final class StarterPackOnboardingManager {
             updatedProfile: updatedProfile
         )
     }
+}
+
+extension StarterPackOnboardingManager {
+  /// Resolves final follow targets from an explicit confirmed member selection, honoring the confirmed DIDs
+  /// even if the starter pack list later changes, while still filtering out self, already-followed, muted, or blocked accounts.
+  static func resolveConfirmedTargetDIDs(
+    selectedMemberDIDs: [String],
+    profilesByDID: [String: AppBskyActorDefs.ProfileViewDetailed],
+    currentAccountDID: String
+  ) -> [DID] {
+    var seen = Set<String>()
+    var result: [DID] = []
+    for didString in selectedMemberDIDs {
+      guard seen.insert(didString).inserted,
+        didString != currentAccountDID,
+        let did = try? DID(didString: didString)
+      else {
+        continue
+      }
+      let viewer = profilesByDID[didString]?.viewer
+      if StarterPackService.shared.isEligibleToFollow(
+        did: did,
+        viewer: viewer,
+        currentAccountDID: currentAccountDID
+      ) {
+        result.append(did)
+      }
+    }
+    return result
+  }
+
+  /// Resolves final follow targets from either an explicit confirmed selection or a legacy list-based context.
+  static func resolveTargetDIDs(
+    context: StarterPackPendingContext,
+    fetchedListMembers: [AppBskyGraphDefs.ListItemView],
+    profilesByDID: [String: AppBskyActorDefs.ProfileViewDetailed] = [:],
+    currentAccountDID: String
+  ) -> [DID] {
+    if let selectedMemberDIDs = context.selectedMemberDIDs {
+      return resolveConfirmedTargetDIDs(
+        selectedMemberDIDs: selectedMemberDIDs,
+        profilesByDID: profilesByDID,
+        currentAccountDID: currentAccountDID
+      )
+    }
+    let eligible = StarterPackService.shared.filterEligibleMembers(
+      fetchedListMembers,
+      currentAccountDID: currentAccountDID
+    )
+    let curated = filterTargetMembers(
+      eligible,
+      excludedMemberDIDs: context.excludedMemberDIDs
+    )
+    return curated.map { $0.subject.did }
+  }
+
+  fileprivate func resolveFinalizationTargets(
+    client: ATProtoClient,
+    starterPackURI: ATProtocolURI,
+    context: StarterPackPendingContext,
+    currentAccountDID: String
+  ) async throws -> (targetDIDs: [DID], feedURIs: [String]) {
+    if let confirmedMemberDIDs = context.selectedMemberDIDs {
+      let feedURIs = try await resolveFeedURIs(
+        client: client,
+        starterPackURI: starterPackURI,
+        context: context
+      )
+      guard !confirmedMemberDIDs.isEmpty else {
+        return ([], feedURIs)
+      }
+      let profilesByDID = try await fetchProfilesForEligibility(
+        client: client,
+        dids: confirmedMemberDIDs
+      )
+      let targetDIDs = Self.resolveConfirmedTargetDIDs(
+        selectedMemberDIDs: confirmedMemberDIDs,
+        profilesByDID: profilesByDID,
+        currentAccountDID: currentAccountDID
+      )
+      return (targetDIDs, feedURIs)
+    }
+
+    let (memberItems, feedURIs) = try await fetchLegacyMembersAndFeeds(
+      client: client,
+      starterPackURI: starterPackURI,
+      context: context
+    )
+    let targetDIDs = Self.resolveTargetDIDs(
+      context: context,
+      fetchedListMembers: memberItems,
+      currentAccountDID: currentAccountDID
+    )
+    return (targetDIDs, feedURIs)
+  }
+
+  private func resolveFeedURIs(
+    client: ATProtoClient,
+    starterPackURI: ATProtocolURI,
+    context: StarterPackPendingContext
+  ) async throws -> [String] {
+    if let cachedFeeds = context.feedUris {
+      return cachedFeeds
+    }
+    if context.listUri != nil {
+      return []
+    }
+    let packView = try await fetchStarterPackView(client: client, starterPackURI: starterPackURI)
+    return packView.feeds?.map { $0.uri.uriString() } ?? []
+  }
+
+  private func fetchLegacyMembersAndFeeds(
+    client: ATProtoClient,
+    starterPackURI: ATProtocolURI,
+    context: StarterPackPendingContext
+  ) async throws -> (members: [AppBskyGraphDefs.ListItemView], feedURIs: [String]) {
+    if let listUriStr = context.listUri, let listUri = try? ATProtocolURI(uriString: listUriStr) {
+      let memberItems = try await StarterPackService.shared.fetchAllMembers(
+        client: client,
+        listUri: listUri
+      )
+      return (memberItems, context.feedUris ?? [])
+    }
+    let packView = try await fetchStarterPackView(client: client, starterPackURI: starterPackURI)
+    var memberItems: [AppBskyGraphDefs.ListItemView] = []
+    if let listUri = packView.list?.uri {
+      memberItems = try await StarterPackService.shared.fetchAllMembers(
+        client: client,
+        listUri: listUri
+      )
+    }
+    let feedURIs = context.feedUris ?? (packView.feeds?.map { $0.uri.uriString() } ?? [])
+    return (memberItems, feedURIs)
+  }
+
+  private func fetchStarterPackView(
+    client: ATProtoClient,
+    starterPackURI: ATProtocolURI
+  ) async throws -> AppBskyGraphDefs.StarterPackView {
+    let getPackParams = AppBskyGraphGetStarterPack.Parameters(starterPack: starterPackURI)
+    let (packCode, packData) = try await client.app.bsky.graph.getStarterPack(input: getPackParams)
+    guard packCode == 200, let packView = packData?.starterPack else {
+      logger.error("Failed to fetch starter pack details: HTTP \(packCode)")
+      throw NSError(
+        domain: "StarterPackOnboarding",
+        code: packCode,
+        userInfo: [NSLocalizedDescriptionKey: "Starter pack unavailable (HTTP \(packCode))"]
+      )
+    }
+    return packView
+  }
+
+  private func fetchProfilesForEligibility(
+    client: ATProtoClient,
+    dids: [String]
+  ) async throws -> [String: AppBskyActorDefs.ProfileViewDetailed] {
+    let uniqueDIDs = Array(Set(dids))
+    var profilesByDID: [String: AppBskyActorDefs.ProfileViewDetailed] = [:]
+    for start in stride(from: 0, to: uniqueDIDs.count, by: 25) {
+      let chunk = uniqueDIDs[start..<min(start + 25, uniqueDIDs.count)]
+      let actors = chunk.compactMap { try? ATIdentifier(string: $0) }
+      guard !actors.isEmpty else { continue }
+      let (code, output) = try await client.app.bsky.actor.getProfiles(input: .init(actors: actors))
+      guard (200...299).contains(code), let output else {
+        logger.error("Failed to fetch profiles for starter pack eligibility: HTTP \(code)")
+        throw NSError(
+          domain: "StarterPackOnboarding",
+          code: code,
+          userInfo: [
+            NSLocalizedDescriptionKey: String(
+              localized: "Couldn’t verify accounts in this starter pack. Try again.",
+              comment: "Error when verifying selected starter pack accounts before following fails."
+            )
+          ]
+        )
+      }
+      for profile in output.profiles {
+        profilesByDID[profile.did.didString()] = profile
+      }
+    }
+    return profilesByDID
+  }
 }
