@@ -167,31 +167,59 @@ struct SettingsAvatarToolbarButton: View {
 
 /// Text for an account in the quick-switch menu. Never shows a DID: display name,
 /// then handle, then "Loading…" until the account's profile arrives.
+/// For Atmosphere Group sessions (`Session.member`), includes `via @member` attribution.
 struct AccountMenuLabels: Equatable {
   let title: String
   let subtitle: String?
+  let isGroupSession: Bool
 
   init(account: AuthenticationManager.AccountInfo) {
     self.init(
       displayName: account.cachedDisplayName,
       handle: AuthenticationManager.AccountInfo.loginHandleCandidate(account.cachedHandle)
-        ?? AuthenticationManager.AccountInfo.loginHandleCandidate(account.handle)
+        ?? AuthenticationManager.AccountInfo.loginHandleCandidate(account.handle),
+      approvingMemberHandle: account.approvingMemberHandle,
+      approvingMemberDID: account.approvingMemberDID
     )
   }
 
-  init(displayName: String?, handle: String?) {
-    let name = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
-    let validHandle = AuthenticationManager.AccountInfo.loginHandleCandidate(handle)
-    let validName = (name?.isEmpty == false && name?.lowercased().hasPrefix("did:") == false) ? name : nil
+  init(
+    displayName: String?,
+    handle: String?,
+    approvingMemberHandle: String? = nil,
+    approvingMemberDID: String? = nil
+  ) {
+    let validHandle = GroupSessionPresentation.sanitizedHandle(handle)
+    let validName = GroupSessionPresentation.sanitizedDisplayName(displayName)
+    let hasGroupAttribution =
+      GroupSessionPresentation.viaMemberLabel(
+        memberHandle: approvingMemberHandle,
+        memberDID: approvingMemberDID
+      ) != nil
+    isGroupSession = hasGroupAttribution
+
     if let validName {
       title = validName
-      subtitle = validHandle.map { "@\($0)" }
+      subtitle = GroupSessionPresentation.menuSubtitle(
+        hasTitleFromDisplayName: true,
+        groupHandle: validHandle,
+        memberHandle: approvingMemberHandle,
+        memberDID: approvingMemberDID
+      )
     } else if let validHandle {
       title = "@\(validHandle)"
-      subtitle = nil
+      subtitle = GroupSessionPresentation.menuSubtitle(
+        hasTitleFromDisplayName: false,
+        groupHandle: validHandle,
+        memberHandle: approvingMemberHandle,
+        memberDID: approvingMemberDID
+      )
     } else {
       title = String(localized: "Loading…", comment: "Placeholder in account switcher menu while account profile is loading.")
-      subtitle = nil
+      subtitle = GroupSessionPresentation.viaMemberLabel(
+        memberHandle: approvingMemberHandle,
+        memberDID: approvingMemberDID
+      )
     }
   }
 }

@@ -130,7 +130,7 @@
       "off_grid_spacing" : 1,
       "raw_color" : 1,
       "raw_corner_radius" : 1,
-      "raw_spacing" : 3,
+      "raw_spacing" : 2,
       "swiftlint.no_raw_corner_radius" : 1
     },
     "Catbird/Features/Auth/Views/InviteFriendsView.swift" : {
@@ -722,7 +722,7 @@
     "raw_color" : 305,
     "raw_corner_radius" : 39,
     "raw_font" : 111,
-    "raw_spacing" : 541,
+    "raw_spacing" : 540,
     "raw_symbol_effect" : 4,
     "raw_transition" : 19,
     "small_tap_target" : 1,
@@ -734,5 +734,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 1287
+  "totalViolations" : 1286
 }
