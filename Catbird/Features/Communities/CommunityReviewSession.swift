@@ -60,6 +60,10 @@ final class CommunityReviewSession {
       guard completed, self.review == nil else { return }
       self.prepared = true
       self.selection = self.selection.filter { self.offers.status(of: $0) == .pending }
+      if self.offers.rateLimited {
+        self.unfinished = nil
+        return
+      }
       let unfinished = await CommunityReviewModel.resume(
         accountDID: self.offers.accountDID, catalogVersion: self.offers.catalogVersion,
         people: self.offers.people, feeds: self.offers.feeds, dependencies: self.dependencies)

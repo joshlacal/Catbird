@@ -161,7 +161,8 @@ private struct CommunityDetailPage: View {
           message: "Find it in the current directory to check that it’s still the one you want."
         )
         Button("Find again") {
-          let query = model.shortcut?.title ?? ""
+          let query = CommunityDirectoryModel.recoveryQuery(
+            model.shortcut?.title ?? "", sceneTitle: model.shortcut?.sceneTitle ?? "")
           if let path {
             path.wrappedValue.append(NavigationDestination.communities(query: query))
           } else {

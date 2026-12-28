@@ -90,6 +90,21 @@ extension CommunityReviewEligibility {
 }
 
 extension CommunityReviewDependencies {
+  static func isRateLimit(_ error: Error) -> Bool {
+    if case CatbirdIntelligenceError.invalidResponse(429) = error { return true }
+    return UserFacingError.kind(of: error) == .rateLimited
+  }
+
+  static func follow(_ did: String, using graph: GraphManager) async throws -> CommunityReviewStatus {
+    do {
+      return try await graph.follow(did: did) ? .confirmed : .checking
+    } catch GraphError.clientNotInitialized {
+      return .failed
+    } catch GraphError.serverError(let status) where [400, 401, 403, 422].contains(status) {
+      return .failed
+    }
+  }
+
   /// Offline fixtures and public-only clients never open a real profile.
   static func isLive(
     service: any CatbirdIntelligenceServicing, appState: AppState, viewerDID: String
@@ -200,7 +215,12 @@ private final class CommunityReviewAccount {
       let resolved = await CommunityVisibility.recheck(
         dids: dids, feedURIs: feeds, service: self.service)
       try self.check()
-      let pinned = feeds.isEmpty ? nil : try? await self.serverPins()
+      let pinned: Set<String>?
+      do {
+        pinned = feeds.isEmpty ? nil : try await self.serverPins()
+      } catch let error where !CommunityReviewDependencies.isRateLimit(error) {
+        pinned = nil
+      }
       try self.check()
       guard revision == CommunityVisibility.revision(for: state) else { return [:] }
       let checks = targets.reduce(into: [Target: Eligibility]()) { result, target in
@@ -321,13 +341,7 @@ private final class CommunityReviewAccount {
     case .alreadySatisfied: return .alreadySatisfied
     case .ready: break
     }
-    do {
-      return try await state.graphManager.follow(did: did) ? .confirmed : .checking
-    } catch GraphError.clientNotInitialized {
-      return .failed
-    } catch GraphError.serverError(let status) where [400, 401, 403, 422, 429].contains(status) {
-      return .failed
-    }
+    return try await CommunityReviewDependencies.follow(did, using: state.graphManager)
   }
 
   private func submitPin(

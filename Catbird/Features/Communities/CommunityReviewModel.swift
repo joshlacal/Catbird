@@ -47,6 +47,7 @@ final class CommunityReviewModel {
   private(set) var accountChanged = false
   private(set) var catalogChanged = false
   private(set) var reviewSuperseded = false
+  private(set) var rateLimited = false
 
   private let dependencies: CommunityReviewDependencies
   private let isPreviewOnly: Bool
@@ -99,7 +100,7 @@ final class CommunityReviewModel {
   }
 
   var canRetry: Bool {
-    !isPreviewOnly && canStart && hasApplied && authorized.contains { statuses[$0] == .failed }
+    !isPreviewOnly && canStart && hasApplied && !rateLimited && authorized.contains { statuses[$0] == .failed }
   }
 
   var hasUnresolved: Bool {
@@ -110,7 +111,9 @@ final class CommunityReviewModel {
   }
 
   private func displayedStatus(_ target: Target) -> CommunityReviewStatus {
-    unverifiedCompletions.contains(target) ? .checking : (statuses[target] ?? .pending)
+    let status = statuses[target] ?? .pending
+    if rateLimited && (status == .pending || status == .failed) { return .checking }
+    return unverifiedCompletions.contains(target) ? .checking : status
   }
 
   func followStatus(_ did: String) -> CommunityReviewStatus { displayedStatus(.follow(did)) }
@@ -133,6 +136,7 @@ final class CommunityReviewModel {
   func reconcile() async -> Bool {
     guard canInspect() else { return false }
     isApplying = true
+    rateLimited = false
     defer { isApplying = false }
     // The results page also displays choices already satisfied before Apply.
     // Recheck those rows without ever adding them to the authorized writes.
@@ -190,7 +194,7 @@ extension CommunityReviewModel {
       guard validContext() else { break }
       await apply(checks[target] ?? .unknown, to: target)
       guard validContext() else { break }
-      guard saveReceipt() else { break }
+      guard saveReceipt(), !rateLimited else { break }
     }
   }
 
@@ -213,22 +217,18 @@ extension CommunityReviewModel {
         self.isApplying && self.receipt != nil && self.validContext()
       }
       guard validContext() else { return }
-      switch result {
-      case .confirmed, .pendingSync:
-        statuses[target] = result
-        if result == .confirmed { retireOpenFollow(target) }
+      if result != .checking {
+        record(result, for: target)
         return
-      case .failed, .unavailable, .alreadySatisfied, .pending:
-        // Only an explicit rejection or a check before dispatch can clear
-        // this marker. A transport error could follow an accepted write.
-        submitted.remove(target)
-        statuses[target] = result == .pending ? .checking : result
-        return
-      case .checking:
-        break
       }
     } catch let error as CommunityReviewContextError {
       invalidate(error)
+      return
+    } catch let error where CommunityReviewDependencies.isRateLimit(error) {
+      // A rate limit rejects the request. Stop this batch. A subsequent
+      // account check can offer individual retries without resuming writes.
+      submitted.remove(target)
+      rateLimited = true
       return
     } catch {
       // A timeout can arrive after the record was committed.
@@ -237,6 +237,19 @@ extension CommunityReviewModel {
     let checks = await inspect([target])
     guard validContext() else { return }
     reconcile(target, with: checks[target] ?? .unknown)
+  }
+
+  private func record(_ result: CommunityReviewStatus, for target: Target) {
+    switch result {
+    case .confirmed:
+      retireOpenFollow(target)
+    case .failed, .unavailable, .alreadySatisfied, .pending:
+      // Clear the marker only on a definite rejection or a check before dispatch.
+      submitted.remove(target)
+    case .pendingSync, .checking:
+      break
+    }
+    statuses[target] = result == .pending ? .checking : result
   }
 
   /// Other windows may have checked this person before the create succeeded.
@@ -262,6 +275,7 @@ extension CommunityReviewModel {
       invalidate(error)
     } catch {
       // A transport failure is neither evidence of an absent follow nor permission to write.
+      rateLimited = CommunityReviewDependencies.isRateLimit(error)
     }
     return [:]
   }

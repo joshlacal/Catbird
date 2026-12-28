@@ -127,8 +127,8 @@ final class FeedModel: StateInvalidationSubscriber {
   @MainActor var usesCommunityPagination: Bool {
     #if os(iOS)
       guard case .feed(let uri) = lastFeedType else { return false }
-      let value = uri.uriString()
-      return value == OnboardingFirstPartyFeeds.discoverFeedURI || OnboardingFirstPartyFeeds.isTopicFeed(value)
+      return uri.uriString() == OnboardingFirstPartyFeeds.discoverFeedURI
+        || OnboardingFirstPartyFeeds.isTopicFeed(uri.uriString()) || ClusterTrendItem.isClusterTrendFeedURI(uri)
     #else
       return false
     #endif

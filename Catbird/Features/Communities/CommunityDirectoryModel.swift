@@ -103,6 +103,16 @@ final class CommunityDirectoryModel {
     return query.range(of: identifier, options: .regularExpression) == nil
   }
 
+  /// A saved title may resemble a handle, URL or search operator. Use the
+  /// broader scene when available, otherwise browse without sending text.
+  nonisolated static func recoveryQuery(_ text: String, sceneTitle: String = "") -> String {
+    for candidate in [text, sceneTitle] {
+      let query = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !query.isEmpty, isCatalogQuery(query) { return query }
+    }
+    return ""
+  }
+
   func load(query: String = "", category: String? = nil) async {
     guard checkAccess(), !Task.isCancelled else { return }
     request.cancel()

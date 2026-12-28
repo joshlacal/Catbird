@@ -37,6 +37,26 @@ struct CommunitySearchTests {
     }
   }
 
+  @Test func findAgainUsesValidatedSceneOrOpensTheBrowser() {
+    for title in [
+      "Birds: Field notes", "Meet @example.test", "from:someone", "https://example.test",
+      "example.test", String(repeating: "é", count: 81)
+    ] {
+      #expect(!CommunityDirectoryModel.isCatalogQuery(title))
+      #expect(CommunityDirectoryModel.recoveryQuery(title, sceneTitle: "  Nature  ") == "Nature")
+      #expect(CommunityDirectoryModel.recoveryQuery(title, sceneTitle: "lang:en").isEmpty)
+      #expect(CommunityDirectoryModel.recoveryQuery(title).isEmpty)
+    }
+  }
+
+  @Test func categoryAndFindAgainKeepSubmittedUnicodeAndShortQueries() {
+    for query in ["X", "猫", "日本語", "Café  京都", String(repeating: "é", count: 80)] {
+      #expect(CommunityDirectoryModel.recoveryQuery("  \(query)  ") == query)
+      #expect(CommunityDirectoryModel.recoveryQuery(query, sceneTitle: "Nature") == query)
+    }
+    #expect(CommunityDirectoryModel.recoveryQuery("  \n").isEmpty)
+  }
+
   @Test func changingPostPresentationReusesOneLookupAndRejectsOldResults() throws {
     let session = CommunitySearchSession()
     defer { session.discardUnlessCurrent(nil) }

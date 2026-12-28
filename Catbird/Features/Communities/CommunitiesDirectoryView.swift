@@ -235,28 +235,25 @@ private struct CommunityDirectoryPage: View {
     .padding(.top, Space.sm)
   }
 
+  private func categoryOption(_ category: String?) -> some View {
+    let name = category.map(categoryName) ?? String(localized: "All categories")
+    return Button {
+      let query = CommunityDirectoryModel.recoveryQuery(submitted)
+      if query.isEmpty, draft.trimmingCharacters(in: .whitespacesAndNewlines) == submitted { draft = "" }
+      submit(query, category: category)
+    } label: {
+      if model.category == category {
+        Label(name, systemImage: "checkmark")
+      } else {
+        Text(verbatim: name)
+      }
+    }
+  }
+
   private var categoryMenu: some View {
     Menu {
-      Button {
-        submit(submitted, category: nil)
-      } label: {
-        if model.category == nil {
-          Label("All categories", systemImage: "checkmark")
-        } else {
-          Text("All categories")
-        }
-      }
-      ForEach(model.categories, id: \.self) { category in
-        Button {
-          submit(submitted, category: category)
-        } label: {
-          if model.category == category {
-            Label(categoryName(category), systemImage: "checkmark")
-          } else {
-            Text(verbatim: categoryName(category))
-          }
-        }
-      }
+      categoryOption(nil)
+      ForEach(model.categories, id: \.self) { categoryOption($0) }
     } label: {
       HStack(spacing: Space.xs) {
         Text(verbatim: model.category.map(categoryName) ?? String(localized: "All categories"))

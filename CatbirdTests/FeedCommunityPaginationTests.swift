@@ -46,9 +46,10 @@
     }
 
     private func load(
-      _ pages: Pages, app: AppState, slug: String = "test-topic", filterFirstPage: Bool = false
+      _ pages: Pages, app: AppState, feedURI: String = OnboardingFirstPartyFeeds.uri(forSlug: "test-topic"),
+      filterFirstPage: Bool = false
     ) async throws -> FeedModel {
-      let uri = try ATProtocolURI(uriString: OnboardingFirstPartyFeeds.uri(forSlug: slug))
+      let uri = try ATProtocolURI(uriString: feedURI)
       let feed = FetchType.feed(uri)
       let manager = FeedManager(
         client: nil, fetchType: feed,
@@ -139,7 +140,7 @@
         (longerCycle ? ["a", "b", "a", "a"] : ["a", "a", "a"]).map {
           .success(.init(posts: [], cursor: $0))
         })
-      let model = try await load(pages, app: app, slug: "discover")
+      let model = try await load(pages, app: app, feedURI: OnboardingFirstPartyFeeds.discoverFeedURI)
       if longerCycle { await model.loadMore() }
       await model.loadMore()
       #expect(model.pageAction == .refresh)
@@ -176,12 +177,46 @@
       #expect(model.pageAction == nil)
     }
 
-    @Test("For You keeps the regular generator behavior")
-    func unrelatedGenerator() async throws {
+    @Test("Cluster trends continue past empty pages and stop on a cursor cycle", arguments: [false, true])
+    func trendPagination(filtered: Bool) async throws {
+      let app = try await makeApp()
+      defer { app.cleanup() }
+      let hidden = try FeedRowTestPosts.cachedPost(postKey: "hidden").feedViewPostBox.value
+      let visible = try FeedRowTestPosts.cachedPost(postKey: "visible").feedViewPostBox.value
+      let pages = Pages([
+        .success(.init(posts: filtered ? [hidden] : [], cursor: "a")),
+        .success(.init(posts: [visible], cursor: "b")),
+        .success(.init(posts: [], cursor: "a"))
+      ])
+      let model = try await load(
+        pages, app: app, feedURI: ClusterTrendItem.feedURIPrefix + "c105_swift62", filterFirstPage: filtered)
+      let state = FeedStateManager(appState: app, feedModel: model, feedType: model.lastFeedType)
+      defer { state.cleanup() }
+      #expect(model.posts.isEmpty)
+      #expect(model.pageAction == .loadMore)
+      await state.loadMore()
+      #expect(model.posts.count == 1)
+      #expect(model.pageAction == nil)
+      await state.loadMore()
+      #expect(model.pageAction == .refresh)
+      #expect(model.cursor == nil && state.hasReachedEnd)
+      await state.loadMore()
+      #expect(pages.requests == [nil, "a", "b"])
+      #expect(model.posts.count == 1)
+    }
+
+    @Test(
+      "For You and unrelated generators keep regular pagination",
+      arguments: [
+        OnboardingFirstPartyFeeds.forYouFeedURI,
+        ClusterTrendItem.feedURIPrefix + "ab",
+        "at://did:web:example.test/app.bsky.feed.generator/trend-c105_swift62"
+      ])
+    func unrelatedGenerator(feedURI: String) async throws {
       let app = try await makeApp()
       defer { app.cleanup() }
       let pages = Pages([.success(.init(posts: [], cursor: "a"))])
-      let model = try await load(pages, app: app, slug: "for-you")
+      let model = try await load(pages, app: app, feedURI: feedURI)
       #expect(model.pageAction == nil)
       #expect(model.cursor == "a")
     }

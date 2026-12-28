@@ -67,6 +67,9 @@ struct CommunityReviewRecovery: View {
   }
 
   private func recoveryMessage(_ model: CommunityReviewModel) -> LocalizedStringKey {
+    if model.rateLimited {
+      return "The service asked us to pause. Wait a moment, then check again before making more changes."
+    }
     if model.canRetry { return "Some changes failed. Retry individual items above." }
     if model.feeds.contains(where: { model.pinStatus($0.uri) == .pendingSync }) {
       return "Catbird will try to sync pending pins. Check again to verify your account."
