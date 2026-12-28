@@ -203,7 +203,12 @@ final class QRDeviceRendezvousInitiatorController {
     case .notModified:
       return true
     case .notFound:
-      phase = (session.acceptedKemReply && Date() < session.expiresAt) ? .cancelledOrRejected : .expired
+      activeChannelURL = nil
+      if session.acceptedKemReply && Date() < session.expiresAt {
+        phase = .cancelledOrRejected
+      } else {
+        phase = .expired
+      }
       return false
     case .payload(let frameBody, let frameETag, _):
       if let frameETag, frameETag == session.lastETag {

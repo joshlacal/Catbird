@@ -187,6 +187,61 @@ extension PartridgeAlertsAndQRLoginTests {
     }
     #expect(initiatorController.phase == .cancelledOrRejected)
   }
+
+  @Test("QRDeviceRendezvousInitiatorController maps post-Stage-2 wrong check code to .cancelledOrRejected")
+  @MainActor
+  func qrRendezvousInitiatorMapsPostStage2NotFoundToCancelledOrRejected() async throws {
+    let relay = InMemoryRendezvousRelay()
+    let initiatorController = QRDeviceRendezvousInitiatorController(
+      relay: relay,
+      relayBaseURL: URL(string: "https://chat.catbird.blue")!,
+      pollInterval: .milliseconds(25)
+    )
+    await initiatorController.start()
+    guard case .showingQR(let qrJSON, _) = initiatorController.phase else {
+      Issue.record("Expected .showingQR, got \(initiatorController.phase)")
+      return
+    }
+    let payload = try MLSClientCoordinator.parseQrRendezvousPayload(qrJSON)
+    let approver = QRDeviceRendezvousApprover(
+      relay: relay,
+      biometricGate: StubBiometricGate(errorToThrow: nil)
+    )
+    await approver.beginResponding(rawQRJSON: qrJSON, payload: payload)
+
+    let checkCode = try #require(await waitForCheckCode(on: initiatorController))
+    let wrongCode = checkCode == "99" ? "98" : "99"
+    await approver.confirmAndSeal(
+      enteredCheckCode: wrongCode,
+      accountDID: "did:plc:alice",
+      appHandoff: makeSampleHandoff()
+    )
+
+    try await waitForPhase(on: initiatorController) { $0 == .cancelledOrRejected }
+    #expect(initiatorController.phase == .cancelledOrRejected)
+  }
+
+  @Test("QRDeviceRendezvousInitiatorController keeps pre-Stage-2 .notFound mapped to .expired")
+  @MainActor
+  func qrRendezvousInitiatorMapsPreStage2NotFoundToExpired() async throws {
+    let relay = InMemoryRendezvousRelay()
+    let initiatorController = QRDeviceRendezvousInitiatorController(
+      relay: relay,
+      relayBaseURL: URL(string: "https://chat.catbird.blue")!,
+      pollInterval: .milliseconds(25)
+    )
+    await initiatorController.start()
+    guard case .showingQR(let qrJSON, _) = initiatorController.phase else {
+      Issue.record("Expected .showingQR, got \(initiatorController.phase)")
+      return
+    }
+    let payload = try MLSClientCoordinator.parseQrRendezvousPayload(qrJSON)
+    let channelURL = try #require(URL(string: payload.r))
+    await relay.deleteChannel(url: channelURL)
+
+    try await waitForPhase(on: initiatorController) { $0 == .expired }
+    #expect(initiatorController.phase == .expired)
+  }
 }
 
 private actor InMemoryHandoffRelay: QrRendezvousRelayTransport {

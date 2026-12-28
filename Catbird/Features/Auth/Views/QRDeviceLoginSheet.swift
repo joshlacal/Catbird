@@ -267,7 +267,8 @@ extension QRDeviceLoginSheet {
           String(
             localized:
               "The 2-digit check code didn’t match or approval was cancelled on your other device. Generate a new QR code to try again.",
-            comment: "Shown on the new device when the existing device deletes the rendezvous channel after Stage 2"
+            comment:
+              "Shown on the new device when the existing device deletes the rendezvous channel after Stage 2"
           )
         ),
         actionTitle: Text(String(localized: "Get New QR Code"))

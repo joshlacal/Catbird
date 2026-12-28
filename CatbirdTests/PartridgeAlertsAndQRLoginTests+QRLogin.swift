@@ -222,7 +222,7 @@ extension PartridgeAlertsAndQRLoginTests {
   }
 }
 
-private func makeSampleHandoff(deviceId: String = "sample-device-1") -> PartridgeAppHandoff {
+func makeSampleHandoff(deviceId: String = "sample-device-1") -> PartridgeAppHandoff {
   PartridgeAppHandoff(
     partridgeEpochRoot: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     siblingApproveSig: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
@@ -280,7 +280,7 @@ private func makeStage2Channel(
 }
 
 @MainActor
-private func waitForCheckCode(on controller: QRDeviceRendezvousInitiatorController) async throws -> String? {
+func waitForCheckCode(on controller: QRDeviceRendezvousInitiatorController) async throws -> String? {
   for _ in 0..<40 {
     if case .showingCheckCode(let code, _) = controller.phase {
       return code
@@ -292,8 +292,19 @@ private func waitForCheckCode(on controller: QRDeviceRendezvousInitiatorControll
 
 @MainActor
 private func waitForReadyForStandardSignIn(on controller: QRDeviceRendezvousInitiatorController) async throws {
+  try await waitForPhase(on: controller) {
+    if case .readyForStandardSignIn = $0 { return true }
+    return false
+  }
+}
+
+@MainActor
+func waitForPhase(
+  on controller: QRDeviceRendezvousInitiatorController,
+  matching predicate: (QRDeviceRendezvousInitiatorController.Phase) -> Bool
+) async throws {
   for _ in 0..<40 {
-    if case .readyForStandardSignIn = controller.phase {
+    if predicate(controller.phase) {
       return
     }
     try await Task.sleep(for: .milliseconds(25))

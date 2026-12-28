@@ -1,0 +1,228 @@
+name: Release Build (macOS)
+
+# Verifies unsigned universal macOS Release builds with whole-module compilation,
+# product validation, and dwarf-with-dsym generation preserved from
+# Catbird.xcodeproj/project.pbxproj.
+#
+# Runs independently of .github/workflows/release-build.yml on a scheduled main
+# cadence and on-demand workflow_dispatch (against the selected branch or tag)
+# so multi-hour macOS Release queues cannot block or displace iOS Release runs
+# on main while still producing the exact `Release Build (macOS)` check run
+# required by .github/workflows/release-cd.yml and scripts/verify_release_gate.py.
+on:
+  schedule:
+    # Twice daily (01:30 and 13:30 UTC), offset from 07:00 UTC nightly iOS runs
+    # and spaced well beyond the ~3-hour universal macOS build duration.
+    - cron: "30 1,13 * * *"
+  workflow_dispatch:
+
+concurrency:
+  # Dedicated macOS Release concurrency group, separate from iOS Release builds.
+  # Scheduled runs serialize per ref without cancelling in-progress builds, and
+  # manual workflow_dispatch runs get their own run-scoped group so scheduled
+  # ticks never displace or cancel manual release-candidate verifications.
+  group: release-build-macos-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release-build-macos:
+    name: Release Build (macOS)
+    runs-on: xcode-27
+    # Hosted Macs need more than three hours for the universal macOS build.
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+        working-directory: Catbird
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      CATBIRD_MLS_LOCAL_INTEGRATION: "1"
+      VALIDATION_DIR: ${{ github.workspace }}/release-macos-validation
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Catbird
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: Catbird
+          persist-credentials: false
+
+      - name: Setup Xcode workspace
+        id: setup-workspace
+        uses: ./Catbird/.github/actions/setup-xcode-workspace
+        with:
+          dependency_mode: sibling
+          working_directory: Catbird
+          reports_dir: ${{ env.VALIDATION_DIR }}
+          cache_derived_data: "true"
+          derived_data_cache_mode: restore-only
+          platform: macos
+          configuration: release
+
+      - name: Verify Release build settings are preserved
+        run: |
+          set -euo pipefail
+          settings_file="$RUNNER_TEMP/release-settings.txt"
+          xcodebuild -showBuildSettings \
+            -project Catbird.xcodeproj \
+            -scheme Catbird \
+            -configuration Release \
+            -destination "generic/platform=macOS" \
+            -xcconfig ReleaseDeadStrip.xcconfig \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
+            -jobs 3 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ENABLE_CODE_COVERAGE=NO \
+            CLANG_COVERAGE_MAPPING=NO > "$settings_file"
+
+          python3 - "$settings_file" <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          # xcodebuild first echoes the raw -xcconfig values, still unexpanded.
+          # Only the app target's own section holds the values the build uses.
+          output = Path(sys.argv[1]).read_text(encoding="utf-8")
+          section = re.search(
+              r"^Build settings for action build and target Catbird:$(.*?)(?=^Build settings |\Z)",
+              output,
+              re.MULTILINE | re.DOTALL,
+          )
+          if not section:
+              raise SystemExit("No build settings found for target Catbird")
+          text = section.group(1)
+          expected = {
+              "DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym",
+              "SWIFT_COMPILATION_MODE": "wholemodule",
+              "VALIDATE_PRODUCT": "YES",
+          }
+          for key, want in expected.items():
+              m = re.search(rf"^\s*{re.escape(key)}\s*=\s*(.+?)\s*$", text, re.MULTILINE)
+              if not m or m.group(1) != want:
+                  got = m.group(1) if m else "<unset>"
+                  raise SystemExit(f"Release setting {key} mismatch: expected {want!r}, got {got!r}")
+          print("Verified Release build settings:", ", ".join(f"{k}={v}" for k, v in expected.items()))
+          PY
+
+      - name: Build Catbird Release (macOS, unsigned)
+        id: build-release
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project Catbird.xcodeproj \
+            -scheme Catbird \
+            -configuration Release \
+            -destination "generic/platform=macOS" \
+            -xcconfig ReleaseDeadStrip.xcconfig \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
+            -jobs 3 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ENABLE_CODE_COVERAGE=NO \
+            CLANG_COVERAGE_MAPPING=NO \
+            2>&1 | tee "$VALIDATION_DIR/release-macos-build.log"
+
+      - name: Verify dSYM bundles and UUID parity
+        run: |
+          set -euo pipefail
+          products_dir="$RUNNER_TEMP/DerivedData/Build/Products/Release"
+          binary="$products_dir/Catbird.app/Contents/MacOS/Catbird"
+          catbird_dwarf="$products_dir/Catbird.app.dSYM/Contents/Resources/DWARF/Catbird"
+
+          test -f "$binary"
+          test -f "$catbird_dwarf"
+
+          xcrun dwarfdump --uuid "$binary" | tee "$VALIDATION_DIR/binary-uuids.txt"
+          xcrun dwarfdump --uuid "$catbird_dwarf" | tee "$VALIDATION_DIR/dsym-uuids.txt"
+
+          python3 - "$VALIDATION_DIR/binary-uuids.txt" "$VALIDATION_DIR/dsym-uuids.txt" <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          def identities(path):
+              return {
+                  (u.lower(), a)
+                  for u, a in re.findall(r"UUID: ([0-9A-Fa-f-]+) \(([^)]+)\)", Path(path).read_text())
+              }
+
+          binary_ids, dsym_ids = map(identities, sys.argv[1:])
+          if not binary_ids or binary_ids != dsym_ids:
+              raise SystemExit(f"Catbird binary/dSYM UUID mismatch: binary={binary_ids} dsym={dsym_ids}")
+          print("Verified Catbird dSYM UUID parity:", sorted(dsym_ids))
+          PY
+
+          giphy_fw="$products_dir/GiphyUISDK.framework"
+          if [[ -d "$giphy_fw" ]]; then
+            giphy_dwarf="$products_dir/GiphyUISDK.framework.dSYM/Contents/Resources/DWARF/GiphyUISDK"
+            test -f "$giphy_dwarf"
+            xcrun dwarfdump --uuid "$giphy_fw/GiphyUISDK" > "$VALIDATION_DIR/giphy-binary-uuids.txt"
+            xcrun dwarfdump --uuid "$giphy_dwarf" > "$VALIDATION_DIR/giphy-dsym-uuids.txt"
+            python3 - "$VALIDATION_DIR/giphy-binary-uuids.txt" "$VALIDATION_DIR/giphy-dsym-uuids.txt" <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          def identities(path):
+              return {
+                  (u.lower(), a)
+                  for u, a in re.findall(r"UUID: ([0-9A-Fa-f-]+) \(([^)]+)\)", Path(path).read_text())
+              }
+
+          binary_ids, dsym_ids = map(identities, sys.argv[1:])
+          if not binary_ids or binary_ids != dsym_ids:
+              raise SystemExit(f"GiphyUISDK binary/dSYM UUID mismatch: binary={binary_ids} dsym={dsym_ids}")
+          print("Verified GiphyUISDK dSYM UUID parity:", sorted(dsym_ids))
+          PY
+          fi
+
+      - name: Check DerivedData cache save eligibility
+        id: derived-data-save-check
+        if: always() && !cancelled() && steps.setup-workspace.outputs.derived_data_cache_key != '' && steps.setup-workspace.outputs.derived_data_cache_hit != 'true'
+        env:
+          DERIVED_DATA_KEY: ${{ steps.setup-workspace.outputs.derived_data_cache_key }}
+          BUILD_OUTCOME: ${{ steps.build-release.outcome }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ "$BUILD_OUTCOME" == "skipped" ]]; then
+            echo "should_save=false" >> "$GITHUB_OUTPUT"
+            echo "Release build step was skipped; skipping DerivedData cache save."
+            exit 0
+          fi
+          intermediates_dir="$RUNNER_TEMP/DerivedData/Build/Intermediates.noindex"
+          if [[ -d "$intermediates_dir" && -n "$(find "$intermediates_dir" -mindepth 1 -print -quit)" ]]; then
+            echo "should_save=true" >> "$GITHUB_OUTPUT"
+            if [[ "$BUILD_OUTCOME" == "success" ]]; then
+              echo "save_key=$DERIVED_DATA_KEY" >> "$GITHUB_OUTPUT"
+            else
+              echo "save_key=${DERIVED_DATA_KEY}-partial-${RUN_ID}-${RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "should_save=false" >> "$GITHUB_OUTPUT"
+            echo "No compiled DerivedData intermediates found; skipping cache save."
+          fi
+
+      - name: Save DerivedData cache
+        if: always() && !cancelled() && steps.derived-data-save-check.outputs.should_save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/DerivedData
+          key: ${{ steps.derived-data-save-check.outputs.save_key }}
+
+      - name: Preserve validation reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-macos-validation
+          path: ${{ github.workspace }}/release-macos-validation/
+          if-no-files-found: warn
