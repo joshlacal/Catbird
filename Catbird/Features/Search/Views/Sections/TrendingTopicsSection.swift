@@ -251,13 +251,8 @@ struct TrendingTopicsSection: View {
   private func handleSelection(_ item: TrendingTopicDisplayItem) {
     switch item {
     case .community(let trend):
-      if let onSelectClusterTrend {
-        onSelectClusterTrend(trend)
-      } else if let uri = appState.seedClusterTrendFeedPlaceholder(for: trend) {
-        sceneContext.navigationManager.navigate(to: .feed(uri), in: 1)
-      } else {
-        onSelect(trend.resolvedDisplayName)
-      }
+      CommunityTrendNavigation.open(
+        trend, displayed: clusterTrends, appState: appState, scene: sceneContext, onSelect: onSelectClusterTrend)
     case .global(let topic):
       if let onSelectTopic {
         onSelectTopic(topic)
@@ -377,5 +372,29 @@ extension TrendingTopicsSection {
           "Trending in Your Communities", comment: "Discovery section header for localized community trends.")
         : LocalizedStringResource("Trending Topics", comment: "Discovery section header for global trending topics.")
     #endif
+  }
+}
+
+@MainActor
+enum CommunityTrendNavigation {
+  static func open(
+    _ trend: ClusterTrendItem, displayed: [ClusterTrendItem], appState: AppState, scene: SceneNavigationContext,
+    onSelect: ((ClusterTrendItem) -> Void)? = nil
+  ) {
+    guard !scene.isInvalidated, !appState.isAccountSwitchSuspended, scene.accountDID == appState.userDID else { return }
+    guard displayed.contains(trend), TrendingFeedContent.seedCachedClusterTrends(appState: appState).contains(trend),
+      let uri = trend.verifiedTrendFeedURI
+    else {
+      appState.toastManager.show(
+        ToastItem(
+          message: String(localized: "This topic is unavailable. Pull to refresh in Search."), icon: "arrow.clockwise"))
+      return
+    }
+    if let onSelect {
+      onSelect(trend)
+    } else {
+      appState.seedClusterTrendFeedPlaceholder(for: trend)
+      scene.navigationManager.navigate(to: .feed(uri), in: 1)
+    }
   }
 }

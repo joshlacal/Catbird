@@ -73,8 +73,16 @@ enum FeedScreenCoordinator {
     logger: Logger
   ) async {
     guard !metadata.isLoading else { return }
-    if let trendId = ClusterTrendItem.parseTrendFeedURI(uri.uriString()) {
-      await Self.loadClusterTrendPlaceholder(trendId: trendId, metadata: metadata, appState: appState)
+    if uri.uriString().hasPrefix(ClusterTrendItem.feedURIPrefix) {
+      guard let client = appState.atProtoClient else { return }
+      let service = LiveCatbirdIntelligenceService(appState: appState, client: client)
+      await appState.withTopicPreviewAccountOperation {
+        await loadClusterTrendPlaceholder(
+          uri: uri, metadata: metadata,
+          isCurrent: { service.matches(viewer: appState) },
+          fetch: { try await service.getClusterTrendFeed(trendId: $0, limit: 1, cursor: nil) },
+          seed: { _ = appState.seedClusterTrendFeedPlaceholder(for: $0) })
+      }
       return
     }
 
@@ -123,22 +131,27 @@ enum FeedScreenCoordinator {
     return UserFacingError.message(for: error, action: "load this feed’s details")
   }
 
-  private static func loadClusterTrendPlaceholder(
-    trendId: String,
+  /// A seeded title paints the first frame. Only a matching, current response may replace it.
+  static func loadClusterTrendPlaceholder(
+    uri: ATProtocolURI,
     metadata: FeedScreenMetadata,
-    appState: AppState
+    isCurrent: @MainActor () -> Bool,
+    fetch: @MainActor (String) async throws -> ClusterTrendFeedOutput,
+    seed: @MainActor (ClusterTrendItem) -> Void
   ) async {
+    guard let trendID = ClusterTrendItem.parseTrendFeedURI(uri.uriString()), !Task.isCancelled, isCurrent() else {
+      return
+    }
     metadata.error = nil
-    guard metadata.initialTitle == nil, let client = appState.atProtoClient else { return }
     metadata.isLoading = true
     defer { metadata.isLoading = false }
-    let service = LiveCatbirdIntelligenceService(appState: appState, client: client)
-    if let output = try? await service.getClusterTrendFeed(trendId: trendId, limit: 1, cursor: nil),
-      let trend = output.trend
-    {
-      let desc = TrendingTopicPresentation.description(for: trend)
-      metadata.applyClusterTrendPlaceholder(title: trend.resolvedDisplayName, description: desc)
-      _ = appState.seedClusterTrendFeedPlaceholder(for: trend)
-    }
+    guard let output = try? await fetch(trendID),
+      !Task.isCancelled, isCurrent(), output.unauthenticated != true,
+      output.trendId == trendID, let trend = output.trend, trend.verifiedTrendFeedURI == uri,
+      !trend.resolvedDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { return }
+    metadata.applyClusterTrendPlaceholder(
+      title: trend.resolvedDisplayName, description: TrendingTopicPresentation.description(for: trend))
+    seed(trend)
   }
 }

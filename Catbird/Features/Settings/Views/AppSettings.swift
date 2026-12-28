@@ -246,7 +246,7 @@ import AppKit
         bool(String(localized: "Show Trending Topics"), \.showTrendingTopics)
         bool(String(localized: "Show Trending Videos"), \.showTrendingVideos)
         string(String(localized: "Trending Topics Source"), \.trendingTopicsSource, [
-            TrendingTopicsSource.communities.rawValue: String(localized: "Your Communities"),
+            TrendingTopicsSource.communities.rawValue: String(localized: "Communities"),
             TrendingTopicsSource.global.rawValue: String(localized: "Global")
         ])
         string(String(localized: "Thread Sort Order"), \.threadSortOrder, [

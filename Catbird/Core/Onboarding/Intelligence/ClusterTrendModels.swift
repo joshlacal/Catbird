@@ -168,12 +168,12 @@ public struct ClusterTrendItem: Identifiable, Codable, Hashable, Sendable {
     return trimmedLabel.isEmpty ? signalKey : trimmedLabel
   }
 
-  /// Community badge label preferring `communityLabel`, then `sceneTitle`, then formatted `sceneSlug`.
+  /// Only use a supplied label when the scope is known.
   public var resolvedCommunityBadge: String {
+    // A result can carry the requested community even when it was measured elsewhere.
+    guard trendScope != .unknown else { return String(localized: "Community trends") }
     let trimmedLabel = communityLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !trimmedLabel.isEmpty {
-      return trimmedLabel
-    }
+    if !trimmedLabel.isEmpty { return trimmedLabel }
     if let sceneTitle = sceneTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !sceneTitle.isEmpty {
       return sceneTitle
     }
@@ -306,7 +306,7 @@ public struct ClusterTrendItem: Identifiable, Codable, Hashable, Sendable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     self.trendId = try container.decode(String.self, forKey: .trendId)
     self.dedupKey = try container.decodeIfPresent(String.self, forKey: .dedupKey) ?? trendId
-    self.scope = try container.decodeIfPresent(String.self, forKey: .scope) ?? "community"
+    self.scope = try container.decodeIfPresent(String.self, forKey: .scope) ?? ClusterTrendScope.unknown.rawValue
     self.communityId = try container.decodeIfPresent(Int.self, forKey: .communityId) ?? 0
     self.communityLabel = try container.decodeIfPresent(String.self, forKey: .communityLabel) ?? ""
     self.sceneSlug = try container.decodeIfPresent(String.self, forKey: .sceneSlug)

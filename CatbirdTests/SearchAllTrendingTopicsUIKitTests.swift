@@ -15,8 +15,20 @@
       let sceneContext: SceneNavigationContext
       let searchVC: SearchViewController
 
+      func publish(_ trend: ClusterTrendItem) async throws {
+        searchVC.appStateManager.setLifecycleForTesting(.authenticated(appState))
+        searchVC.viewModel.selectedTrendSource = .communities
+        _ = try await appState.trendingTopicMediaStore.lists.fetchOrCoalesceClusterTrends(
+          for: appState.userDID, force: true
+        ) { [trend] }
+        try #require(searchVC.viewModel.clusterTrends == [trend])
+      }
+
       func cleanup() {
-        // The invalid-feed fallback commits a search. Cancel it before releasing the fixture.
+        if searchVC.appStateManager.lifecycle.appState === appState {
+          searchVC.appStateManager.setLifecycleForTesting(.launching)
+        }
+        TrendingTopicsDiskCache.remove(accountDID: appState.userDID)
         self.searchVC.viewModel.resetSearch()
         self.sceneContext.invalidate()
         self.appState.cleanup()
@@ -62,6 +74,7 @@
 
       let trend = Self.makeClusterTrend()
       let expectedURI = try #require(trend.resolvedFeedURI)
+      try await fixture.publish(trend)
 
       let sheet = fixture.searchVC.makeAllTrendingTopicsView()
       let select = try #require(sheet.onSelectClusterTrend)
@@ -70,25 +83,6 @@
       let placeholder = fixture.appState.feedGeneratorInfoCache.placeholder(for: expectedURI.uriString())
       #expect(placeholder?.displayName == trend.resolvedDisplayName)
       #expect(fixture.sceneContext.navigationManager.tabPaths[1]?.routes.last == .destination(.feed(expectedURI)))
-    }
-
-    @Test func handleClusterTrendSelectionFallsBackToSearchWhenFeedURIIsInvalid() async throws {
-      let fixture = try await self.makeSearchController(didSuffix: "clustertrendfallback")
-      defer { fixture.cleanup() }
-      let searchVC = fixture.searchVC
-
-      let fallbackTrend = Self.makeClusterTrend(feedUri: "not a valid uri")
-      #expect(fallbackTrend.resolvedFeedURI == nil)
-
-      let sheet = searchVC.makeAllTrendingTopicsView()
-      let select = try #require(sheet.onSelectClusterTrend)
-      select(fallbackTrend)
-
-      #expect(searchVC.searchController.searchBar.text == fallbackTrend.resolvedDisplayName)
-      #expect(searchVC.bridgeState.searchText == fallbackTrend.resolvedDisplayName)
-      #expect(searchVC.viewModel.searchQuery == fallbackTrend.resolvedDisplayName)
-      #expect(searchVC.viewModel.isCommittedSearch)
-      #expect(fixture.sceneContext.navigationManager.tabPaths[1]?.routes.isEmpty != false)
     }
 
     @Test(
@@ -227,7 +221,9 @@
       return SearchControllerFixture(appState: appState, sceneContext: sceneContext, searchVC: searchVC)
     }
 
-    private static func makeClusterTrend(feedUri: String? = nil) -> ClusterTrendItem {
+    private static func makeClusterTrend(
+      feedUri: String? = nil, title: String = "Swift 6.2 Strict Concurrency", parameters: ClusterTrendFeedParams? = nil
+    ) -> ClusterTrendItem {
       ClusterTrendItem(
         trendId: "c105_swift",
         dedupKey: "tok:swift",
@@ -236,13 +232,109 @@
         communityLabel: "iOS & Swift Developers",
         channel: "anchor",
         signalKey: "swift",
-        displayName: "Swift 6.2 Strict Concurrency",
+        displayName: title,
         description: "Developers discussing compiler fixes.",
         category: "community_meta",
         label: "swift",
         feedUri: feedUri,
-        metrics: ClusterTrendMetrics(authors6h: 18, posts6h: 45, burstZ: 4.1, lift: 6.2)
+        metrics: ClusterTrendMetrics(authors6h: 18, posts6h: 45, burstZ: 4.1, lift: 6.2),
+        feedParams: parameters
       )
+    }
+  }
+
+  extension SearchAllTrendingTopicsUIKitTests {
+    @Test(
+      "A malformed or unrelated topic link never starts a broad search",
+      arguments: [
+        "not a valid uri", "", "at://did:plc:other/app.bsky.feed.generator/topic",
+        ClusterTrendItem.feedURIPrefix + "different"
+      ])
+    func invalidCommunityLink(link: String) async throws {
+      let fixture = try await makeSearchController(didSuffix: "invalidlink")
+      defer { fixture.cleanup() }
+      let searchVC = fixture.searchVC
+      let trend = Self.makeClusterTrend(feedUri: link)
+      try await fixture.publish(trend)
+      let select = try #require(searchVC.makeAllTrendingTopicsView().onSelectClusterTrend)
+      let original = searchVC.searchController.searchBar.text
+      select(trend)
+
+      #expect(trend.verifiedTrendFeedURI == nil)
+      #expect(searchVC.searchController.searchBar.text == original)
+      #expect(searchVC.bridgeState.searchText.isEmpty)
+      #expect(searchVC.viewModel.searchQuery.isEmpty)
+      #expect(!searchVC.viewModel.isCommittedSearch)
+      #expect(fixture.sceneContext.navigationManager.tabPaths[1]?.routes.isEmpty != false)
+      #expect(fixture.appState.toastManager.currentToast?.icon == "arrow.clockwise")
+    }
+
+    @Test("Replacing a topic with the same ID invalidates the old sheet tap")
+    func replacedCommunityRow() async throws {
+      let fixture = try await makeSearchController(didSuffix: "newrow")
+      defer { fixture.cleanup() }
+      let trend = Self.makeClusterTrend()
+      try await fixture.publish(trend)
+      let select = try #require(fixture.searchVC.makeAllTrendingTopicsView().onSelectClusterTrend)
+      try await fixture.publish(Self.makeClusterTrend(title: "Updated topic"))
+      select(trend)
+      #expect(fixture.sceneContext.navigationManager.tabPaths[1]?.routes.isEmpty != false)
+      #expect(fixture.appState.feedGeneratorInfoCache.placeholder(for: trend.resolvedFeedURIString) == nil)
+      #expect(!fixture.searchVC.viewModel.isCommittedSearch)
+    }
+
+    @Test("A callback from an earlier account or scene cannot route even an unchanged row", arguments: [false, true])
+    func earlierViewer(retireScene: Bool) async throws {
+      let fixture = try await makeSearchController(didSuffix: "oldviewer")
+      defer { fixture.cleanup() }
+      let trend = Self.makeClusterTrend()
+      try await fixture.publish(trend)
+      let select = try #require(fixture.searchVC.makeAllTrendingTopicsView().onSelectClusterTrend)
+      if retireScene {
+        fixture.sceneContext.invalidate()
+      } else {
+        fixture.searchVC.appStateManager.setLifecycleForTesting(.launching)
+        fixture.searchVC.appStateManager.setLifecycleForTesting(.authenticated(fixture.appState))
+      }
+      select(trend)
+      #expect(fixture.sceneContext.navigationManager.tabPaths[1]?.routes.isEmpty != false)
+      #expect(fixture.appState.feedGeneratorInfoCache.placeholder(for: trend.resolvedFeedURIString) == nil)
+      #expect(!fixture.searchVC.viewModel.isCommittedSearch)
+    }
+
+    @Test("The feed parameters and optional URI must agree with the topic")
+    func consistentCommunityFeed() {
+      let feed = ClusterTrendItem.feedURIPrefix + "c105_swift"
+      let correct = ClusterTrendFeedParams(feed: feed, trendId: "c105_swift", communityId: 105)
+      #expect(Self.makeClusterTrend(feedUri: feed, parameters: correct).verifiedTrendFeedURI?.uriString() == feed)
+      let mismatches = [
+        ClusterTrendFeedParams(feed: feed + "_v2", trendId: "c105_swift", communityId: 105),
+        ClusterTrendFeedParams(feed: feed, trendId: "different", communityId: 105),
+        ClusterTrendFeedParams(feed: feed, trendId: "c105_swift", communityId: 106)
+      ]
+      for parameters in mismatches {
+        #expect(Self.makeClusterTrend(feedUri: feed, parameters: parameters).verifiedTrendFeedURI == nil)
+      }
+    }
+
+    @Test("The Discovery row rechecks the cache before running a supplied action")
+    func withdrawnSelection() async throws {
+      let fixture = try await makeSearchController(didSuffix: "oldcard")
+      defer { fixture.cleanup() }
+      let trend = Self.makeClusterTrend()
+      try await fixture.publish(trend)
+      var opened: [ClusterTrendItem] = []
+      func tap() {
+        CommunityTrendNavigation.open(
+          trend, displayed: [trend], appState: fixture.appState, scene: fixture.sceneContext
+        ) { opened.append($0) }
+      }
+      tap()
+      #expect(opened == [trend])
+      fixture.appState.trendingTopicMediaStore.lists.invalidate()
+      tap()
+      #expect(opened == [trend])
+      #expect(fixture.appState.toastManager.currentToast?.icon == "arrow.clockwise")
     }
   }
 #endif
