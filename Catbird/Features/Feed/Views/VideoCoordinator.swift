@@ -30,6 +30,7 @@ final class VideoCoordinator {
   internal var visibleVideoIDs: Set<String> = []
   private var currentlyPlayingVideoId: String?
   private var manuallyPlayingVideoID: String?
+  private var manuallyPausedVideoIDs: Set<String> = []
   private var visiblePostDates: [String: Date] = [:]
   #if os(iOS)
   /// The on-screen view of each visible video, used to rank videos by their distance from the
@@ -391,6 +392,7 @@ final class VideoCoordinator {
         visiblePostDates.removeValue(forKey: modelId)
         self.removeViewportAnchor(modelId)
         if manuallyPlayingVideoID == modelId { manuallyPlayingVideoID = nil }
+        manuallyPausedVideoIDs.remove(modelId)
         lastVisibleTimes[modelId] = Date()
         enforceLRUCap()
         // Don't immediately pause, let updatePlaybackStates handle it
@@ -426,6 +428,7 @@ final class VideoCoordinator {
     player.safePlay()
 
     // Update states
+    manuallyPausedVideoIDs.remove(modelId)
     activeVideos[modelId]?.model.isPlaying = true
     currentlyPlayingVideoId = modelId
     if !model.type.isGif { manuallyPlayingVideoID = modelId }
@@ -434,6 +437,13 @@ final class VideoCoordinator {
     visibleVideoIDs.insert(modelId)
     lastVisibleTimes[modelId] = Date()
     updateAudioSessionOwnership()
+  }
+
+  /// Pause an inline video in response to an explicit user play/pause toggle without
+  /// letting autoplay immediately resume it while the cell remains visible.
+  func pauseVideoInline(_ modelId: String) {
+    manuallyPausedVideoIDs.insert(modelId)
+    pauseVideo(modelId)
   }
 
   // MARK: - Private Methods
@@ -602,7 +612,7 @@ final class VideoCoordinator {
             player.configureForFeedPreview()
           }
 
-          let shouldPlay = autoplayEnabled
+          let shouldPlay = autoplayEnabled && !self.manuallyPausedVideoIDs.contains(id)
 
           if !model.isPlaying && shouldPlay {
             player.seek(to: lastPlaybackTime)
@@ -668,6 +678,7 @@ final class VideoCoordinator {
     }
 
     // Clean up looping wrappers
+    manuallyPausedVideoIDs.remove(modelId)
     loopingWrappers.removeValue(forKey: modelId)
 
     // Clean up all related tasks
