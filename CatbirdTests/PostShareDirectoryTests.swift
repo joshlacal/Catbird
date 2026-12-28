@@ -131,4 +131,35 @@ struct PostShareDirectoryTests {
     let unknown = PostShareTarget(encrypted: conversation, participants: nil, currentUserDID: viewer)
     #expect(unknown.isAvailable, "Not knowing who is in a chat is no reason to refuse it")
   }
+
+  @Test("Encrypted unlock is offered only while enabled and not yet ready")
+  func encryptedUnlockAvailability() {
+    let directory = PostShareDirectory(targets: [], encrypted: .off)
+    #expect(!directory.offersEncryptedUnlock)
+    directory.setEncryptedState(.closed)
+    #expect(directory.offersEncryptedUnlock)
+    directory.setEncryptedState(.loading)
+    #expect(directory.offersEncryptedUnlock)
+    directory.setEncryptedState(.failed)
+    #expect(directory.offersEncryptedUnlock)
+    directory.setEncryptedState(.ready)
+    #expect(!directory.offersEncryptedUnlock)
+  }
+
+  @Test("Searching finds encrypted groups immediately once encrypted chats unlock")
+  func searchMatchesAfterUnlock() {
+    let directory = PostShareDirectory(
+      targets: [chat(.bluesky(conversationID: "b1"), title: "Theo Lindqvist")],
+      encrypted: .closed)
+    #expect(directory.offersEncryptedUnlock)
+    #expect(directory.matches("birders").isEmpty)
+
+    directory.setEncryptedState(.loading)
+    #expect(directory.offersEncryptedUnlock)
+
+    directory.setEncrypted([chat(.encrypted(conversationID: "e1"), title: "Saturday Birders")])
+    directory.setEncryptedState(.ready)
+    #expect(!directory.offersEncryptedUnlock)
+    #expect(directory.matches("birders").map(\.title) == ["Saturday Birders"])
+  }
 }
