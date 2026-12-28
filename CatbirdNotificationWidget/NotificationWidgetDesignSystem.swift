@@ -4,19 +4,19 @@
 //
 
 #if os(iOS)
-import CatbirdSharedUI
+  import CatbirdSharedUI
 import SwiftUI
 import UIKit
 
 // MARK: - Spacing (4pt Grid)
 
-/// 4pt widget spacing scale sourced from `CatbirdSharedUI`.
-typealias NotificationWidgetSpacing = SharedWidgetSpacing
+  /// 4pt widget spacing scale sourced from `CatbirdSharedUI`.
+  typealias NotificationWidgetSpacing = SharedWidgetSpacing
 
 // MARK: - Corner Radius (Continuous)
 
-/// Continuous corner radius scale sourced from `CatbirdSharedUI`.
-typealias NotificationWidgetRadius = SharedWidgetRadius
+  /// Continuous corner radius scale sourced from `CatbirdSharedUI`.
+  typealias NotificationWidgetRadius = SharedWidgetRadius
 
 // MARK: - Typography (Dynamic Type Scaled)
 
@@ -100,16 +100,16 @@ enum NotificationWidgetTextRole: Sendable {
 
 extension View {
   func notificationWidgetFont(_ role: NotificationWidgetTextRole) -> some View {
-    modifier(
-      ClampedScaledFontModifier(
-        baseSize: role.baseSize,
-        maxSize: role.maxSize,
-        relativeTo: role.relativeTextStyle,
-        weight: role.weight,
-        design: role.design,
-        usesLowercaseSmallCaps: role.usesLowercaseSmallCaps
+      modifier(
+        ClampedScaledFontModifier(
+          baseSize: role.baseSize,
+          maxSize: role.maxSize,
+          relativeTo: role.relativeTextStyle,
+          weight: role.weight,
+          design: role.design,
+          usesLowercaseSmallCaps: role.usesLowercaseSmallCaps
+        )
       )
-    )
   }
 }
 

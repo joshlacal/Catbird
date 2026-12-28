@@ -6,7 +6,7 @@
   /// 4pt widget spacing scale mirroring `Space` in the main app.
   public enum SharedWidgetSpacing: Sendable {
     public static let hairline: CGFloat = 2
-    // swiftlint:disable identifier_name - Standard 4pt spacing scale token names (xs/sm/md/lg/xl)
+    // swiftlint:disable identifier_name - -- reason: Standard 4pt spacing scale tokens (xs/sm/md/lg/xl) (#707)
     public static let xs: CGFloat = 4
     public static let sm: CGFloat = 8
     public static let md: CGFloat = 12
@@ -20,7 +20,7 @@
 
   /// Continuous corner radius scale mirroring `Radius` in the main app.
   public enum SharedWidgetRadius: CGFloat, CaseIterable, Sendable {
-    // swiftlint:disable identifier_name - Standard corner radius scale token names (xs/sm/md/lg)
+    // swiftlint:disable identifier_name - -- reason: Standard corner radius scale tokens (xs/sm/md/lg) (#707)
     case xs = 4
     case sm = 8
     case md = 12

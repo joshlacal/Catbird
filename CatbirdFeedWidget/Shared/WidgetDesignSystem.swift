@@ -5,7 +5,7 @@
 
 #if os(iOS)
 import CatbirdShared
-import CatbirdSharedUI
+  import CatbirdSharedUI
 import SwiftUI
 
 // MARK: - SF Symbols
@@ -28,13 +28,13 @@ enum WidgetSymbol {
 
 // MARK: - Spacing (4pt Grid)
 
-/// 4pt widget spacing scale sourced from `CatbirdSharedUI`.
-typealias WidgetSpacing = SharedWidgetSpacing
+  /// 4pt widget spacing scale sourced from `CatbirdSharedUI`.
+  typealias WidgetSpacing = SharedWidgetSpacing
 
 // MARK: - Corner Radius (Continuous)
 
-/// Continuous corner radius scale sourced from `CatbirdSharedUI`.
-typealias WidgetRadius = SharedWidgetRadius
+  /// Continuous corner radius scale sourced from `CatbirdSharedUI`.
+  typealias WidgetRadius = SharedWidgetRadius
 
 // MARK: - Avatar Sizes (4pt Grid)
 
@@ -137,15 +137,15 @@ extension View {
     weight: Font.Weight? = nil,
     design: Font.Design? = nil
   ) -> some View {
-    modifier(
-      ClampedScaledFontModifier(
-        baseSize: role.baseSize,
-        maxSize: role.maxSize,
-        relativeTo: role.relativeTextStyle,
-        weight: weight ?? role.defaultWeight,
-        design: design ?? role.defaultDesign
+      modifier(
+        ClampedScaledFontModifier(
+          baseSize: role.baseSize,
+          maxSize: role.maxSize,
+          relativeTo: role.relativeTextStyle,
+          weight: weight ?? role.defaultWeight,
+          design: design ?? role.defaultDesign
+        )
       )
-    )
   }
 }
 
