@@ -98,11 +98,11 @@ struct CopilotTurnPlanTests {
     }
   }
 
-  @Test func privateCloudComputeOffersEveryReadToolLeadingWithTheTask() {
+  @Test func privateCloudComputeOffersEveryReadToolInPartitionLeadingWithTheTask() {
     let plan = CopilotTurnPlan.make(prompt: "Who is this?", context: profile, route: .privateCloudCompute)
-    let reads = CopilotTurnPlan.ToolKind.allCases.filter { $0 != .proposeAction }
-    #expect(Set(plan.toolKinds) == Set(reads))
-    #expect(plan.toolKinds.count == reads.count)
+    let expected = CopilotTurnPlan.ToolKind.publicReadTools.union(CopilotTurnPlan.ToolKind.privateReadTools)
+    #expect(Set(plan.toolKinds) == expected && plan.toolKinds.count == expected.count)
+    #expect(!plan.toolKinds.contains(.fetchWebPage))
     #expect(plan.toolKinds.first == .getProfile)
   }
 

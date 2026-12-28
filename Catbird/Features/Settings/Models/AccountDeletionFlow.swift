@@ -7,6 +7,23 @@ import Security
 import SwiftData
 import os
 
+/// `URLSessionTaskDelegate` that refuses all HTTP redirects so credentials, tokens, and
+/// discovery probes are never replayed to a redirected location.
+final class AccountDeletionRedirectBlocker: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+  static let shared = AccountDeletionRedirectBlocker()
+
+  static func makeEphemeralSession(configuration: URLSessionConfiguration = .ephemeral) -> URLSession {
+    URLSession(configuration: configuration, delegate: shared, delegateQueue: nil)
+  }
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    completionHandler(nil)
+  }
+}
+
 /// Ephemeral, non-persisting direct PDS XRPC client for App Store Guideline 5.1.1(v) account deletion.
 ///
 /// Upstream AT Protocol PDS implementations (`com.atproto.server.requestAccountDelete` &
@@ -24,19 +41,33 @@ struct PDSDirectDeletionClient: Sendable {
     self.timeoutSeconds = timeoutSeconds
   }
 
-  private func withSession<T>(_ body: (URLSession) async throws -> T) async throws -> T {
-    if let sessionOverride {
-      return try await body(sessionOverride)
+  private func validateEndpoint(_ pdsURL: URL) throws {
+    guard AccountDeletionFlow.isSafeDirectPDSEndpoint(pdsURL) else {
+      throw PDSDirectDeletionError.invalidPDSEndpoint
     }
+  }
+
+  private func withSession<T>(_ body: (URLSession) async throws -> T) async throws -> T {
+    if let sessionOverride { return try await body(sessionOverride) }
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
     config.httpShouldSetCookies = false
     config.urlCredentialStorage = nil
     config.urlCache = nil
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
-    let ephemeral = URLSession(configuration: config)
+    let ephemeral = AccountDeletionRedirectBlocker.makeEphemeralSession(configuration: config)
     defer { ephemeral.finishTasksAndInvalidate() }
     return try await body(ephemeral)
+  }
+
+  private func performRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    try await withSession { session in
+      let (data, response) = try await session.data(for: request, delegate: AccountDeletionRedirectBlocker.shared)
+      guard let http = response as? HTTPURLResponse else {
+        throw PDSDirectDeletionError.pdsRejected(statusCode: 0, errorCode: nil, message: nil)
+      }
+      return (data, http)
+    }
   }
 
   func createEphemeralSession(
@@ -45,9 +76,7 @@ struct PDSDirectDeletionClient: Sendable {
     password: String,
     authFactorToken: String? = nil
   ) async throws -> String {
-    guard AccountDeletionFlow.isSafeDirectPDSEndpoint(pdsURL) else {
-      throw PDSDirectDeletionError.invalidPDSEndpoint
-    }
+    try validateEndpoint(pdsURL)
     guard !password.isEmpty else {
       throw PDSDirectDeletionError.missingPassword
     }
@@ -67,67 +96,43 @@ struct PDSDirectDeletionClient: Sendable {
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-    return try await withSession { session in
-      let (data, response) = try await session.data(for: request)
-      guard let http = response as? HTTPURLResponse else {
-        throw PDSDirectDeletionError.pdsRejected(statusCode: 0, errorCode: nil, message: nil)
-      }
-      if (200..<300).contains(http.statusCode) {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let accessJwt = json["accessJwt"] as? String,
-          !accessJwt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else {
-          throw PDSDirectDeletionError.pdsRejected(
-            statusCode: http.statusCode,
-            errorCode: "MalformedCreateSessionResponse",
-            message: "PDS did not return an access token"
-          )
-        }
-        return accessJwt
-      }
-
-      let (errCode, errMsg) = Self.parseXrpcError(from: data)
-      if errCode == "AuthFactorTokenRequired" {
-        throw PDSDirectDeletionError.authFactorTokenRequired(message: errMsg ?? "Email 2FA code required")
-      }
-      if http.statusCode == 400 || http.statusCode == 401 {
-        throw PDSDirectDeletionError.invalidCredentials(
+    let (data, http) = try await performRequest(request)
+    if (200..<300).contains(http.statusCode) {
+      guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let accessJwt = json["accessJwt"] as? String,
+        !accessJwt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      else {
+        throw PDSDirectDeletionError.pdsRejected(
           statusCode: http.statusCode,
-          errorCode: errCode,
-          message: errMsg
+          errorCode: "MalformedCreateSessionResponse",
+          message: "PDS did not return an access token"
         )
       }
-      throw PDSDirectDeletionError.pdsRejected(
-        statusCode: http.statusCode,
-        errorCode: errCode,
-        message: errMsg
-      )
+      return accessJwt
     }
+
+    let (errCode, errMsg) = Self.parseXrpcError(from: data)
+    if errCode == "AuthFactorTokenRequired" {
+      throw PDSDirectDeletionError.authFactorTokenRequired(message: errMsg ?? "Email 2FA code required")
+    }
+    if http.statusCode == 400 || http.statusCode == 401 {
+      throw PDSDirectDeletionError.invalidCredentials(statusCode: http.statusCode, errorCode: errCode, message: errMsg)
+    }
+    throw PDSDirectDeletionError.pdsRejected(statusCode: http.statusCode, errorCode: errCode, message: errMsg)
   }
 
   func requestAccountDelete(pdsURL: URL, accessJwt: String) async throws {
-    guard AccountDeletionFlow.isSafeDirectPDSEndpoint(pdsURL) else {
-      throw PDSDirectDeletionError.invalidPDSEndpoint
-    }
+    try validateEndpoint(pdsURL)
     let endpoint = pdsURL.appendingPathComponent("xrpc/com.atproto.server.requestAccountDelete")
     var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutSeconds)
     request.httpMethod = "POST"
     request.setValue("Bearer \(accessJwt)", forHTTPHeaderField: "Authorization")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-    try await withSession { session in
-      let (data, response) = try await session.data(for: request)
-      guard let http = response as? HTTPURLResponse else {
-        throw PDSDirectDeletionError.pdsRejected(statusCode: 0, errorCode: nil, message: nil)
-      }
-      guard (200..<300).contains(http.statusCode) else {
-        let (errCode, errMsg) = Self.parseXrpcError(from: data)
-        throw PDSDirectDeletionError.pdsRejected(
-          statusCode: http.statusCode,
-          errorCode: errCode,
-          message: errMsg
-        )
-      }
+    let (data, http) = try await performRequest(request)
+    guard (200..<300).contains(http.statusCode) else {
+      let (errCode, errMsg) = Self.parseXrpcError(from: data)
+      throw PDSDirectDeletionError.pdsRejected(statusCode: http.statusCode, errorCode: errCode, message: errMsg)
     }
   }
 
@@ -138,9 +143,7 @@ struct PDSDirectDeletionClient: Sendable {
     token: String,
     accessJwt: String
   ) async throws {
-    guard AccountDeletionFlow.isSafeDirectPDSEndpoint(pdsURL) else {
-      throw PDSDirectDeletionError.invalidPDSEndpoint
-    }
+    try validateEndpoint(pdsURL)
     let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedToken.isEmpty else {
       throw PDSDirectDeletionError.missingConfirmationToken
@@ -162,32 +165,21 @@ struct PDSDirectDeletionClient: Sendable {
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-    try await withSession { session in
-      let (data, response) = try await session.data(for: request)
-      guard let http = response as? HTTPURLResponse else {
-        throw PDSDirectDeletionError.pdsRejected(statusCode: 0, errorCode: nil, message: nil)
+    let (data, http) = try await performRequest(request)
+    guard (200..<300).contains(http.statusCode) else {
+      let (errCode, errMsg) = Self.parseXrpcError(from: data)
+      if errCode == "ExpiredToken" {
+        throw PDSDirectDeletionError.expiredToken(message: errMsg)
       }
-      guard (200..<300).contains(http.statusCode) else {
-        let (errCode, errMsg) = Self.parseXrpcError(from: data)
-        if errCode == "ExpiredToken" {
-          throw PDSDirectDeletionError.expiredToken(message: errMsg)
-        }
-        if errCode == "InvalidToken" {
-          throw PDSDirectDeletionError.invalidToken(message: errMsg)
-        }
-        if http.statusCode == 401 || errCode == "AuthenticationRequired" {
-          throw PDSDirectDeletionError.invalidCredentials(
-            statusCode: http.statusCode,
-            errorCode: errCode,
-            message: errMsg
-          )
-        }
-        throw PDSDirectDeletionError.pdsRejected(
-          statusCode: http.statusCode,
-          errorCode: errCode,
-          message: errMsg
+      if errCode == "InvalidToken" {
+        throw PDSDirectDeletionError.invalidToken(message: errMsg)
+      }
+      if http.statusCode == 401 || errCode == "AuthenticationRequired" {
+        throw PDSDirectDeletionError.invalidCredentials(
+          statusCode: http.statusCode, errorCode: errCode, message: errMsg
         )
       }
+      throw PDSDirectDeletionError.pdsRejected(statusCode: http.statusCode, errorCode: errCode, message: errMsg)
     }
   }
 
@@ -965,10 +957,10 @@ struct AccountDeletionCoordinator {
       request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-      let session = URLSession(configuration: .ephemeral)
+      let session = AccountDeletionRedirectBlocker.makeEphemeralSession()
       defer { session.finishTasksAndInvalidate() }
       do {
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await session.data(for: request, delegate: AccountDeletionRedirectBlocker.shared)
         if let http = response as? HTTPURLResponse {
           logger.info("🚪 Gateway logout for \(did, privacy: .private) returned status \(http.statusCode)")
         }

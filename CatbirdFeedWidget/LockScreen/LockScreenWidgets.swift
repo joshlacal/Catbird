@@ -14,6 +14,7 @@ struct FeedRectangularEntry: TimelineEntry {
   let date: Date
   let posts: [WidgetPost]
   let isSignedIn: Bool
+    var isLocked = false
 }
 
 // MARK: - Feed Rectangular Provider
@@ -40,6 +41,9 @@ struct FeedRectangularProvider: TimelineProvider {
   }
 
   private func currentEntry() -> FeedRectangularEntry {
+      if WidgetDataReader.isAppLockEnabled() {
+        return FeedRectangularEntry(date: Date(), posts: [], isSignedIn: true, isLocked: true)
+      }
     let activeDID = WidgetDataReader.activeAccountDID() ?? ""
     let posts = WidgetDataReader.feedData(
       accountDID: activeDID, configKey: FeedWidgetConstants.timelineConfigKey
@@ -120,6 +124,12 @@ struct FeedRectangularView: View {
   let entry: FeedRectangularEntry
 
   private var emptyStatePrompt: LocalizedStringResource {
+      if entry.isLocked {
+        return LocalizedStringResource(
+          "Catbird is locked",
+          comment: "Empty-state prompt in the lock-screen widget when App Lock is enabled."
+        )
+      }
     if entry.isSignedIn {
       return LocalizedStringResource(
         "Open Catbird to load posts",

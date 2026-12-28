@@ -15,6 +15,7 @@ struct CatbirdSharedTests {
     #expect(AppGroupConstants.UserDefaultsKeys.knownAccountDIDs == "knownAccountDIDs")
     #expect(AppGroupConstants.UserDefaultsKeys.notificationWidgetData == "notificationWidgetData")
     #expect(AppGroupConstants.UserDefaultsKeys.incomingSharedDraft == "incoming_shared_draft")
+    #expect(AppGroupConstants.UserDefaultsKeys.widgetHandoffTokens == "widgetHandoffTokens")
     #expect(FeedWidgetConstants.feedDataKey == "feedWidgetData")
     #expect(FeedWidgetConstants.timelineConfigKey == "widgetData_timeline")
     #expect(FeedWidgetConstants.updateInterval == 15 * 60)

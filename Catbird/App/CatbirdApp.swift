@@ -1544,70 +1544,51 @@ private extension CatbirdApp {
   /// Hosts emitted by the Compose and Feed widgets (and post links from widget timelines).
   static let widgetRouteHosts: Set<String> = ["compose", "feed", "profile", "post"]
 
-  /// Routes widget taps such as `blue.catbird://compose?account=<did>`, `blue.catbird://feed/timeline`,
-  /// `blue.catbird://feed?url=<feed>`, `blue.catbird://profile/<handle>` and `blue.catbird://post?uri=<at-uri>`.
+  /// Routes widget taps such as `blue.catbird://compose?token=<opaque>`, `blue.catbird://feed/timeline`,
+  /// `blue.catbird://feed?url=<at-uri>`, `blue.catbird://profile/<handle>` and `blue.catbird://post?uri=<at-uri>`.
   /// Requests go through the scene route coordinator so they wait for an account switch to finish.
   func handleWidgetURL(_ url: URL, components: URLComponents, host: String, in scene: SceneWindowState) {
     guard let appState = self.appState else {
       scene.retainLaunchURL(url)
       return
     }
-    let queryItems = components.queryItems ?? []
-    let requestedDID = queryItems.first(where: { $0.name == "account" })?.value
-    let targetDID = (requestedDID?.isEmpty == false ? requestedDID : nil) ?? appState.userDID
-
-    let command: SceneRouteCommand
-    var beforeDelivery: SceneRouteCoordinator.BeforeDelivery?
-    switch host {
-    case "compose":
-      command = .showTab(0, resetPath: false)
+    let resolution = WidgetURLRouter.resolve(
+      components: components,
+      host: host,
+      activeAccountDID: appState.userDID
+    )
+    if resolution.isRefusedCompose {
+      appState.toastManager.show(
+        ToastItem(
+          message: String(
+            localized: "That widget is out of date. Choose the account, then write your post.",
+            comment: "Shown when a compose widget tap cannot be matched to its account."),
+          icon: "person.crop.circle.badge.questionmark"))
+    }
+    let beforeDelivery: SceneRouteCoordinator.BeforeDelivery?
+    if resolution.opensComposer {
       beforeDelivery = { context in
         context.presentPostComposer()
         return true
       }
-    case "profile":
-      let actor = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-      guard !actor.isEmpty else {
-        command = .showTab(0, resetPath: false)
-        break
-      }
-      command = .navigate(.profile(actor), tabIndex: 0)
-    case "post":
-      guard let rawURI = queryItems.first(where: { $0.name == "uri" })?.value,
-            let uri = try? ATProtocolURI(uriString: rawURI) else {
-        command = .showTab(0, resetPath: false)
-        break
-      }
-      command = .navigate(.post(uri), tabIndex: 0)
-    default:
-      // feed: a custom feed or list arrives as `?url=`; anything else opens the Home timeline.
-      if let rawFeed = queryItems.first(where: { $0.name == "url" })?.value, !rawFeed.isEmpty {
-        if let uri = try? ATProtocolURI(uriString: rawFeed) {
-          command = .navigate(uri.collection == "app.bsky.graph.list" ? .listFeed(uri) : .feed(uri), tabIndex: 0)
-        } else if let webURL = URL(string: rawFeed), URLSchemePolicy.isWeb(webURL) {
-          command = .showTab(0, resetPath: false)
-          beforeDelivery = { context in
-            _ = context.urlHandler.handle(webURL, tabIndex: 0)
-            return true
-          }
-        } else {
-          command = .showTab(0, resetPath: true)
-        }
-      } else {
-        command = .showTab(0, resetPath: true)
-      }
+    } else {
+      beforeDelivery = nil
     }
 
     SceneRouteCoordinator.shared.submit(
-      SceneRouteRequest(accountDID: targetDID, command: command, preferredSceneID: scene.sceneID),
+      SceneRouteRequest(
+        accountDID: resolution.targetDID,
+        command: resolution.command,
+        preferredSceneID: scene.sceneID
+      ),
       beforeDelivery: beforeDelivery
     )
 
     // A widget configured for another signed-in account switches to it first; the request
     // above is delivered once this window shows that account.
-    if targetDID != appState.userDID {
+    if resolution.targetDID != appState.userDID {
       Task { @MainActor in
-        let outcome = await appStateManager.switchAccount(to: targetDID)
+        let outcome = await appStateManager.switchAccount(to: resolution.targetDID)
         if case .failed = outcome {
           logger.error("Widget deep link could not switch to the requested account")
         }
