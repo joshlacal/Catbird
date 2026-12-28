@@ -123,6 +123,7 @@
         let host = UIHostingController(
           rootView: Post(post: post, isSelectable: false, path: .constant(CatbirdNavigationPath()))
             .environment(context.appState)
+            .environment(context.sceneContext)
             .environment(\.fontManager, context.appState.fontManager)
             .environment(\.dynamicTypeSize, parity.dynamicTypeSize)
             .fixedSize(horizontal: false, vertical: true))
