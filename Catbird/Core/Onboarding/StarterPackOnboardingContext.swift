@@ -19,6 +19,8 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
     let listUri: String?
     let feedUris: [String]?
     let entryIntent: StarterPackEntryIntent
+  let excludedMemberDIDs: Set<String>?
+  let selectedMemberCount: Int?
     
     var displayTitle: String {
         if let name, !name.isEmpty {
@@ -26,17 +28,64 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         }
         return String(localized: "Starter Pack", comment: "Fallback title for a Bluesky Starter Pack.")
     }
+
+  var curatedSummaryText: String? {
+    guard selectedMemberCount != nil || feedUris != nil else {
+      return nil
+    }
+    let peopleCount = max(0, selectedMemberCount ?? 0)
+    let feedsCount = feedUris?.count ?? 0
+    guard peopleCount > 0 || feedsCount > 0 else {
+      return nil
+    }
+    if peopleCount > 0 && feedsCount > 0 {
+      let peopleLabel =
+        peopleCount == 1
+        ? String(localized: "1 Person", comment: "Singular count of selected people in a starter pack.")
+        : String(
+          localized: "\(peopleCount) People",
+          comment: "Plural count of selected people in a starter pack."
+        )
+      let feedsLabel =
+        feedsCount == 1
+        ? String(localized: "1 Feed", comment: "Singular count of selected feeds in a starter pack.")
+        : String(
+          localized: "\(feedsCount) Feeds",
+          comment: "Plural count of selected feeds in a starter pack."
+        )
+      return String(
+        localized: "\(peopleLabel) & \(feedsLabel)",
+        comment: "Curated starter pack selection summary combining people and feed counts."
+      )
+    }
+    if peopleCount > 0 {
+      return peopleCount == 1
+        ? String(localized: "1 Person", comment: "Singular count of selected people in a starter pack.")
+        : String(
+          localized: "\(peopleCount) People",
+          comment: "Plural count of selected people in a starter pack."
+        )
+    }
+    return feedsCount == 1
+      ? String(localized: "1 Feed", comment: "Singular count of selected feeds in a starter pack.")
+      : String(
+        localized: "\(feedsCount) Feeds",
+        comment: "Plural count of selected feeds in a starter pack."
+      )
+  }
     
-    init(
-        flowID: UUID = UUID(),
-        uri: String,
-        cid: String,
-        name: String? = nil,
-        creatorDID: String? = nil,
-        listUri: String? = nil,
-        feedUris: [String]? = nil,
-        entryIntent: StarterPackEntryIntent = .signup
-    ) {
+  init(
+    flowID: UUID = UUID(),
+    uri: String,
+    cid: String,
+    name: String? = nil,
+    creatorDID: String? = nil,
+    listUri: String? = nil,
+    feedUris: [String]? = nil,
+    entryIntent: StarterPackEntryIntent = .signup,
+    excludedMemberDIDs: Set<String>? = nil,
+    selectedMemberCount: Int? = nil
+  ) {
         self.flowID = flowID
         self.uri = uri
         self.cid = cid
@@ -45,6 +94,8 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         self.listUri = listUri
         self.feedUris = feedUris
         self.entryIntent = entryIntent
+    self.excludedMemberDIDs = excludedMemberDIDs
+    self.selectedMemberCount = selectedMemberCount
     }
     
     enum CodingKeys: String, CodingKey {
@@ -56,6 +107,8 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         case listUri
         case feedUris
         case entryIntent
+    case excludedMemberDIDs
+    case selectedMemberCount
     }
     
     init(from decoder: Decoder) throws {
@@ -68,6 +121,8 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         self.listUri = try container.decodeIfPresent(String.self, forKey: .listUri)
         self.feedUris = try container.decodeIfPresent([String].self, forKey: .feedUris)
         self.entryIntent = try container.decodeIfPresent(StarterPackEntryIntent.self, forKey: .entryIntent) ?? .signup
+    self.excludedMemberDIDs = try container.decodeIfPresent(Set<String>.self, forKey: .excludedMemberDIDs)
+    self.selectedMemberCount = try container.decodeIfPresent(Int.self, forKey: .selectedMemberCount)
     }
 }
 
@@ -297,6 +352,17 @@ final class StarterPackOnboardingManager {
         return profileCreatedAt.map { now.timeIntervalSince($0) < 24 * 60 * 60 } ?? false
     }
     
+  /// Filters eligible starter pack members by removing any DIDs explicitly deselected by the user.
+  static func filterTargetMembers(
+    _ eligibleMembers: [AppBskyGraphDefs.ListItemView],
+    excludedMemberDIDs: Set<String>?
+  ) -> [AppBskyGraphDefs.ListItemView] {
+    guard let excludedMemberDIDs, !excludedMemberDIDs.isEmpty else {
+      return eligibleMembers
+    }
+    return eligibleMembers.filter { !excludedMemberDIDs.contains($0.subject.did.didString()) }
+  }
+
     /// Starts background starter pack finalization and surfaces observable status, confirmation toasts, and retryable errors.
     func startCoordinatedFinalization(
         client: ATProtoClient,
@@ -479,7 +545,7 @@ final class StarterPackOnboardingManager {
                     listUri: listUri
                 )
             }
-            feedURIs = packView.feeds?.map { $0.uri.uriString() } ?? []
+      feedURIs = context.feedUris ?? (packView.feeds?.map { $0.uri.uriString() } ?? [])
         }
         
         // 3. Overlap preference pin sync (not a repo write) with bulk follow repo operations
@@ -507,7 +573,11 @@ final class StarterPackOnboardingManager {
                 memberItems,
                 currentAccountDID: appState.userDID
             )
-            let dids = eligible.map { $0.subject.did }
+      let curated = Self.filterTargetMembers(
+        eligible,
+        excludedMemberDIDs: context.excludedMemberDIDs
+      )
+      let dids = curated.map { $0.subject.did }
             if !dids.isEmpty {
                 followedCount = try await StarterPackService.shared.bulkFollow(
                     client: client,
