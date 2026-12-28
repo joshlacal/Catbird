@@ -3487,15 +3487,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
           completionHandler()
           return
         }
-        SceneRouteCoordinator.shared.submit(SceneRouteRequest(
-          accountDID: target.accountDID,
-          command: .showTab(AppNavigationManager.chatTabIndex, resetPath: true),
-          preferredSceneID: target.preferredSceneID
-        ))
-        if opensDevices {
-          // Messages presents Devices, where the new device can be removed.
-          NotificationCenter.default.post(name: RecoveryDeviceNotifier.openDevicesNotification, object: nil)
-        }
+        SceneRouteCoordinator.shared.submit(
+          SceneRouteRequest(
+            accountDID: target.accountDID,
+            command: opensDevices
+              ? .openEncryptedChatDevices
+              : .showTab(AppNavigationManager.chatTabIndex, resetPath: true),
+            preferredSceneID: target.preferredSceneID
+          )
+        )
         completionHandler()
       }
       return

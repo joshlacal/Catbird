@@ -48,7 +48,7 @@ struct MacOSChatSidebar: View {
       .listStyle(.plain)
       .scrollContentBackground(.hidden)
       .background(theme.surface(.canvas))
-      .modifier(DeviceApprovalTracking(model: deviceApproval))
+      .modifier(DeviceApprovalTracking(model: deviceApproval, handlesDevicesRoute: true))
       .onChange(of: session.searchText) { _, newValue in
         appState.chatManager.searchLocal(searchTerm: newValue, currentUserDID: appState.userDID)
       }

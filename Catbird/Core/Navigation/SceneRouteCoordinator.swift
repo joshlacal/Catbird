@@ -5,11 +5,13 @@ enum SceneRouteCommand: Equatable, Sendable {
   case navigate(NavigationDestination, tabIndex: Int)
   case showTab(Int, resetPath: Bool)
   case openCopilot(prompt: String?, attachedURL: URL?)
+  case openEncryptedChatDevices
 
   var tabIndex: Int {
     switch self {
     case .navigate(_, let tabIndex), .showTab(let tabIndex, _): return tabIndex
     case .openCopilot: return 0
+    case .openEncryptedChatDevices: return AppNavigationManager.chatTabIndex
     }
   }
 }
@@ -279,6 +281,13 @@ final class SceneRouteCoordinator {
       }
     case .openCopilot:
       break
+    case .openEncryptedChatDevices:
+      #if os(iOS)
+        manager.requestChatRoot()
+      #else
+        manager.clearPath(for: AppNavigationManager.chatTabIndex)
+      #endif
+      context.enqueueEncryptedChatDevicesRoute(id: request.id)
     }
     return .delivered(sceneID: context.sceneID)
   }

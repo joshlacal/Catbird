@@ -113,6 +113,7 @@ final class SceneNavigationContext {
   /// `isAccountSwitcherPresented` stays accurate regardless of which view presented it.
   private(set) var presentedAccountSwitcherIDs: Set<UUID> = []
   var pendingCopilotRoute: ScenePendingCopilotRoute?
+  var pendingEncryptedChatDevicesRoute: UUID?
 
   var isAccountSwitcherPresented: Bool {
     showingAccountSwitcher || !presentedAccountSwitcherIDs.isEmpty
@@ -254,6 +255,18 @@ final class SceneNavigationContext {
     return current
   }
 
+  func enqueueEncryptedChatDevicesRoute(id: UUID = UUID()) {
+    guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
+    pendingEncryptedChatDevicesRoute = id
+  }
+
+  @discardableResult
+  func consumePendingEncryptedChatDevicesRoute() -> UUID? {
+    let current = pendingEncryptedChatDevicesRoute
+    pendingEncryptedChatDevicesRoute = nil
+    return current
+  }
+
   /// Retire an account's scene context before replacing or disconnecting it.
   func invalidate() {
     guard !isInvalidated else { return }
@@ -270,6 +283,7 @@ final class SceneNavigationContext {
     showingAccountSwitcher = false
     presentedAccountSwitcherIDs.removeAll()
     pendingCopilotRoute = nil
+    pendingEncryptedChatDevicesRoute = nil
     inspectorOfferedContext = nil
     pendingSearchRequest = nil
     tabTappedAgain = nil
