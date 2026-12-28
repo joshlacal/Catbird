@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Catbird
 
@@ -151,5 +152,231 @@ struct RepositoryBrowserSingleStackFlowTests {
       .deletingLastPathComponent()
       .appending(path: "Catbird/Features/RepositoryBrowser/Views")
     return try String(contentsOf: viewsDirectory.appending(path: fileName), encoding: .utf8)
+  }
+}
+
+@MainActor
+@Suite("Repository universal search")
+struct RepositoryUniversalSearchTests {
+  @Test("Search returns matches across all record types, isolates repositoryID, and ranks exact title matches first")
+  func searchMatchesAllTypesAndRanksByRelevance() async throws {
+    let repositoryID = UUID()
+    let otherRepositoryID = UUID()
+    let container = try makeInMemoryContainer()
+    let context = ModelContext(container)
+    try seedMultiTypeRecords(in: context, repositoryID: repositoryID, otherRepositoryID: otherRepositoryID)
+
+    let viewModel = UniversalSearchViewModel(repositoryID: repositoryID)
+    let results = try await viewModel.performUniversalSearch(query: "atproto", context: context)
+
+    #expect(results.count == 5)
+    #expect(results.first?.recordKey == "post-exact")
+    #expect(!results.contains { $0.recordKey == "post-other-repo" })
+    #expect(Set(results.map(\.type)) == [.post, .connection, .media, .profile])
+  }
+
+  @Test("Filtering by result type, parse status, confidence, and sort order preserves expected grouping")
+  func filteringAndSortingGroupedResults() async throws {
+    let repositoryID = UUID()
+    let container = try makeInMemoryContainer()
+    let context = ModelContext(container)
+    try seedFilterableRecords(in: context, repositoryID: repositoryID)
+
+    let viewModel = UniversalSearchViewModel(repositoryID: repositoryID)
+    viewModel.searchResults = try await viewModel.performUniversalSearch(query: "folio", context: context)
+
+    // Default excludes parse errors.
+    #expect(viewModel.groupedResults.flatMap(\.results).map(\.recordKey).count == 2)
+    #expect(!viewModel.groupedResults.flatMap(\.results).contains { $0.recordKey == "post-newer-error" })
+
+    // Type filter narrows to media only.
+    viewModel.resultTypeFilter = .media
+    #expect(viewModel.groupedResults.count == 1)
+    #expect(viewModel.groupedResults.first?.type == .media)
+
+    // Including parse errors and sorting by dateAscending surfaces both posts in chronological order.
+    viewModel.resultTypeFilter = .post
+    viewModel.includeParseErrors = true
+    viewModel.sortOrder = .dateAscending
+    let postKeys = viewModel.groupedResults.flatMap(\.results).map(\.recordKey)
+    #expect(postKeys == ["post-older", "post-newer-error"])
+
+    // Confidence threshold filters out low-confidence matches.
+    viewModel.confidenceThreshold = 0.8
+    #expect(viewModel.groupedResults.flatMap(\.results).map(\.recordKey) == ["post-older"])
+  }
+
+  @Test("Unmatched or empty queries yield empty search results and empty grouped results")
+  func emptyResultsBehavior() async throws {
+    let repositoryID = UUID()
+    let container = try makeInMemoryContainer()
+    let context = ModelContext(container)
+
+    context.insert(
+      ParsedPost(
+        repositoryRecordID: repositoryID,
+        recordKey: "post-1",
+        text: "hello archival world",
+        createdAt: Date(),
+        rawCBORData: Data(),
+        recordCID: "cid-1"
+      )
+    )
+    try context.save()
+
+    let viewModel = UniversalSearchViewModel(repositoryID: repositoryID)
+    viewModel.setModelContext(context)
+
+    let unmatched = try await viewModel.performUniversalSearch(query: "nonexistent-token", context: context)
+    #expect(unmatched.isEmpty)
+
+    viewModel.searchResults = unmatched
+    #expect(viewModel.groupedResults.isEmpty)
+
+    viewModel.searchResults = try await viewModel.performUniversalSearch(query: "archival", context: context)
+    #expect(!viewModel.searchResults.isEmpty)
+
+    viewModel.searchQuery = ""
+    viewModel.performSearch()
+    #expect(viewModel.searchResults.isEmpty)
+    #expect(viewModel.groupedResults.isEmpty)
+  }
+
+  private func seedMultiTypeRecords(
+    in context: ModelContext,
+    repositoryID: UUID,
+    otherRepositoryID: UUID
+  ) throws {
+    let now = Date()
+    context.insert(
+      ParsedPost(
+        repositoryRecordID: repositoryID,
+        recordKey: "post-exact",
+        text: "atproto",
+        createdAt: now,
+        rawCBORData: Data(),
+        recordCID: "cid-post-exact"
+      )
+    )
+    context.insert(
+      ParsedPost(
+        repositoryRecordID: repositoryID,
+        recordKey: "post-mentions",
+        text: "Exploring decentralized storage built on atproto archives",
+        createdAt: now.addingTimeInterval(-3600 * 24 * 45),
+        rawCBORData: Data(),
+        recordCID: "cid-post-mentions"
+      )
+    )
+    context.insert(
+      ParsedPost(
+        repositoryRecordID: otherRepositoryID,
+        recordKey: "post-other-repo",
+        text: "atproto from another repository",
+        createdAt: now,
+        rawCBORData: Data(),
+        recordCID: "cid-post-other"
+      )
+    )
+    try seedSecondaryMultiTypeRecords(in: context, repositoryID: repositoryID, now: now)
+  }
+
+  private func seedSecondaryMultiTypeRecords(
+    in context: ModelContext,
+    repositoryID: UUID,
+    now: Date
+  ) throws {
+    context.insert(
+      ParsedConnection(
+        repositoryRecordID: repositoryID,
+        recordKey: "conn-atproto",
+        targetUserDID: "did:plc:atprotofriend",
+        connectionType: "follow",
+        createdAt: now,
+        rawCBORData: Data(),
+        recordCID: "cid-conn"
+      )
+    )
+    context.insert(
+      ParsedMedia(
+        repositoryRecordID: repositoryID,
+        recordKey: "media-1",
+        mediaType: "image",
+        mimeType: "image/png",
+        blobCID: "bafy-atproto-blob",
+        altText: "Diagram of atproto archive",
+        rawCBORData: Data(),
+        discoveredAt: now
+      )
+    )
+    context.insert(
+      ParsedProfile(
+        repositoryRecordID: repositoryID,
+        recordKey: "self",
+        displayName: "Archivist",
+        description: "Cataloging atproto CAR exports",
+        rawCBORData: Data(),
+        recordCID: "cid-profile",
+        updatedAt: now
+      )
+    )
+    try context.save()
+  }
+
+  private func seedFilterableRecords(in context: ModelContext, repositoryID: UUID) throws {
+    let older = Date(timeIntervalSince1970: 1_700_000_000)
+    let newer = Date(timeIntervalSince1970: 1_710_000_000)
+
+    context.insert(
+      ParsedPost(
+        repositoryRecordID: repositoryID,
+        recordKey: "post-older",
+        text: "folio snapshot one",
+        createdAt: older,
+        rawCBORData: Data(),
+        recordCID: "cid-1",
+        parseSuccessful: true,
+        parseConfidence: 0.95
+      )
+    )
+    context.insert(
+      ParsedPost(
+        repositoryRecordID: repositoryID,
+        recordKey: "post-newer-error",
+        text: "folio snapshot two",
+        createdAt: newer,
+        rawCBORData: Data(),
+        recordCID: "cid-2",
+        parseSuccessful: false,
+        parseConfidence: 0.40
+      )
+    )
+    context.insert(
+      ParsedMedia(
+        repositoryRecordID: repositoryID,
+        recordKey: "media-folio",
+        mediaType: "image",
+        mimeType: "image/jpeg",
+        blobCID: "bafy-folio",
+        altText: "folio cover",
+        rawCBORData: Data(),
+        parseSuccessful: true,
+        parseConfidence: 0.85,
+        discoveredAt: newer
+      )
+    )
+    try context.save()
+  }
+
+  private func makeInMemoryContainer() throws -> ModelContainer {
+    let schema = Schema([
+      RepositoryRecord.self,
+      ParsedPost.self,
+      ParsedConnection.self,
+      ParsedMedia.self,
+      ParsedProfile.self
+    ])
+    let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+    return try ModelContainer(for: schema, configurations: [configuration])
   }
 }

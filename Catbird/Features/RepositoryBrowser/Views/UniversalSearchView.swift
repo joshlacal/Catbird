@@ -389,127 +389,12 @@ final class UniversalSearchViewModel {
     }
   }
 
-  private func performUniversalSearch(query: String, context: ModelContext) async throws -> [SearchResult] {
+  func performUniversalSearch(query: String, context: ModelContext) async throws -> [SearchResult] {
     var allResults: [SearchResult] = []
-
-    let postDescriptor = FetchDescriptor<ParsedPost>()
-    let allPosts = try context.fetch(postDescriptor)
-    let posts = allPosts.filter { post in
-      post.repositoryRecordID == repositoryID
-        && (post.text.localizedStandardContains(query)
-          || post.recordKey.localizedStandardContains(query))
-    }
-    allResults.append(
-      contentsOf: posts.map { post in
-        SearchResult(
-          id: post.id,
-          type: .post,
-          title: String(post.text.prefix(100)),
-          subtitle: post.postType,
-          content: post.text,
-          date: post.createdAt,
-          confidence: post.parseConfidence,
-          parseSuccessful: post.parseSuccessful,
-          recordKey: post.recordKey,
-          originalObject: .post(post)
-        )
-      }
-    )
-
-    let connectionDescriptor = FetchDescriptor<ParsedConnection>()
-    let allConnections = try context.fetch(connectionDescriptor)
-    let connections = allConnections.filter { connection in
-      connection.repositoryRecordID == repositoryID
-        && (connection.targetUserDID.localizedStandardContains(query)
-          || connection.recordKey.localizedStandardContains(query))
-    }
-    allResults.append(
-      contentsOf: connections.map { connection in
-        SearchResult(
-          id: connection.id,
-          type: .connection,
-          title: connection.targetUserDID,
-          subtitle: connection.connectionType.capitalized,
-          content: String(
-            localized: "Connection to \(connection.targetUserDID)",
-            comment: "Search result content describing a social connection to a target DID."
-          ),
-          date: connection.createdAt,
-          confidence: connection.parseConfidence,
-          parseSuccessful: connection.parseSuccessful,
-          recordKey: connection.recordKey,
-          originalObject: .connection(connection)
-        )
-      }
-    )
-
-    let mediaDescriptor = FetchDescriptor<ParsedMedia>()
-    let allMediaItems = try context.fetch(mediaDescriptor)
-    let mediaItems = allMediaItems.filter { media in
-      media.repositoryRecordID == repositoryID
-        && (media.altText?.localizedStandardContains(query) == true
-          || media.mediaType.localizedStandardContains(query)
-          || media.mimeType?.localizedStandardContains(query) == true
-          || media.blobCID.localizedStandardContains(query)
-          || media.recordKey.localizedStandardContains(query))
-    }
-    allResults.append(
-      contentsOf: mediaItems.map { media in
-        SearchResult(
-          id: media.id,
-          type: .media,
-          title: media.altText ?? media.mediaType,
-          subtitle: media.mimeType
-            ?? String(localized: "Unknown type", comment: "Fallback media MIME type in repository search results."),
-          content: media.altText
-            ?? String(
-              localized: "Media attachment",
-              comment: "Fallback content description for a media search result without alt text."
-            ),
-          date: media.discoveredAt,
-          confidence: media.parseConfidence,
-          parseSuccessful: media.parseSuccessful,
-          recordKey: media.recordKey,
-          originalObject: .media(media)
-        )
-      }
-    )
-
-    let profileDescriptor = FetchDescriptor<ParsedProfile>()
-    let allProfiles = try context.fetch(profileDescriptor)
-    let profiles = allProfiles.filter { profile in
-      profile.repositoryRecordID == repositoryID
-        && (profile.displayName?.localizedStandardContains(query) == true
-          || profile.profileDescription?.localizedStandardContains(query) == true
-          || profile.recordKey.localizedStandardContains(query))
-    }
-    allResults.append(
-      contentsOf: profiles.map { profile in
-        SearchResult(
-          id: profile.id,
-          type: .profile,
-          title: profile.displayName
-            ?? String(
-              localized: "Profile",
-              comment: "Fallback title for a profile search result without a display name."
-            ),
-          subtitle: String(
-            localized: "Profile information",
-            comment: "Subtitle for a profile record in repository search results."
-          ),
-          content: profile.profileDescription
-            ?? String(
-              localized: "User profile",
-              comment: "Fallback content description for a profile search result without a bio."
-            ),
-          date: profile.updatedAt,
-          confidence: profile.parseConfidence,
-          parseSuccessful: profile.parseSuccessful,
-          recordKey: profile.recordKey,
-          originalObject: .profile(profile)
-        )
-      }
-    )
+    allResults.append(contentsOf: try searchPosts(query: query, context: context))
+    allResults.append(contentsOf: try searchConnections(query: query, context: context))
+    allResults.append(contentsOf: try searchMedia(query: query, context: context))
+    allResults.append(contentsOf: try searchProfiles(query: query, context: context))
 
     return allResults.sorted { lhs, rhs in
       let lhsScore = calculateAdvancedRelevanceScore(for: lhs, query: query)
@@ -693,6 +578,127 @@ final class UniversalSearchViewModel {
 
   private func saveSearchHistory() {
     UserDefaults.standard.set(searchHistory, forKey: "RepositorySearchHistory")
+  }
+}
+
+extension UniversalSearchViewModel {
+  private func searchPosts(query: String, context: ModelContext) throws -> [SearchResult] {
+    let allPosts = try context.fetch(FetchDescriptor<ParsedPost>())
+    let posts = allPosts.filter { post in
+      post.repositoryRecordID == repositoryID
+        && (post.text.localizedStandardContains(query)
+          || post.recordKey.localizedStandardContains(query))
+    }
+
+    return posts.map { post in
+      SearchResult(
+        id: post.id,
+        type: .post,
+        title: String(post.text.prefix(100)),
+        subtitle: post.postType,
+        content: post.text,
+        date: post.createdAt,
+        confidence: post.parseConfidence,
+        parseSuccessful: post.parseSuccessful,
+        recordKey: post.recordKey,
+        originalObject: .post(post)
+      )
+    }
+  }
+
+  private func searchConnections(query: String, context: ModelContext) throws -> [SearchResult] {
+    let allConnections = try context.fetch(FetchDescriptor<ParsedConnection>())
+    let connections = allConnections.filter { connection in
+      connection.repositoryRecordID == repositoryID
+        && (connection.targetUserDID.localizedStandardContains(query)
+          || connection.recordKey.localizedStandardContains(query))
+    }
+
+    return connections.map { connection in
+      SearchResult(
+        id: connection.id,
+        type: .connection,
+        title: connection.targetUserDID,
+        subtitle: connection.connectionType.capitalized,
+        content: String(
+          localized: "Connection to \(connection.targetUserDID)",
+          comment: "Search result content describing a social connection to a target DID."
+        ),
+        date: connection.createdAt,
+        confidence: connection.parseConfidence,
+        parseSuccessful: connection.parseSuccessful,
+        recordKey: connection.recordKey,
+        originalObject: .connection(connection)
+      )
+    }
+  }
+
+  private func searchMedia(query: String, context: ModelContext) throws -> [SearchResult] {
+    let allMediaItems = try context.fetch(FetchDescriptor<ParsedMedia>())
+    let mediaItems = allMediaItems.filter { media in
+      media.repositoryRecordID == repositoryID
+        && (media.altText?.localizedStandardContains(query) == true
+          || media.mediaType.localizedStandardContains(query)
+          || media.mimeType?.localizedStandardContains(query) == true
+          || media.blobCID.localizedStandardContains(query)
+          || media.recordKey.localizedStandardContains(query))
+    }
+
+    return mediaItems.map { media in
+      SearchResult(
+        id: media.id,
+        type: .media,
+        title: media.altText ?? media.mediaType,
+        subtitle: media.mimeType
+          ?? String(localized: "Unknown type", comment: "Fallback media MIME type in repository search results."),
+        content: media.altText
+          ?? String(
+            localized: "Media attachment",
+            comment: "Fallback content description for a media search result without alt text."
+          ),
+        date: media.discoveredAt,
+        confidence: media.parseConfidence,
+        parseSuccessful: media.parseSuccessful,
+        recordKey: media.recordKey,
+        originalObject: .media(media)
+      )
+    }
+  }
+
+  private func searchProfiles(query: String, context: ModelContext) throws -> [SearchResult] {
+    let allProfiles = try context.fetch(FetchDescriptor<ParsedProfile>())
+    let profiles = allProfiles.filter { profile in
+      profile.repositoryRecordID == repositoryID
+        && (profile.displayName?.localizedStandardContains(query) == true
+          || profile.profileDescription?.localizedStandardContains(query) == true
+          || profile.recordKey.localizedStandardContains(query))
+    }
+
+    return profiles.map { profile in
+      SearchResult(
+        id: profile.id,
+        type: .profile,
+        title: profile.displayName
+          ?? String(
+            localized: "Profile",
+            comment: "Fallback title for a profile search result without a display name."
+          ),
+        subtitle: String(
+          localized: "Profile information",
+          comment: "Subtitle for a profile record in repository search results."
+        ),
+        content: profile.profileDescription
+          ?? String(
+            localized: "User profile",
+            comment: "Fallback content description for a profile search result without a bio."
+          ),
+        date: profile.updatedAt,
+        confidence: profile.parseConfidence,
+        parseSuccessful: profile.parseSuccessful,
+        recordKey: profile.recordKey,
+        originalObject: .profile(profile)
+      )
+    }
   }
 }
 
