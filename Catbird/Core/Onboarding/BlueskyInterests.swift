@@ -64,8 +64,17 @@ enum NewAccountOnboardingMarker {
   /// Sign-up happens in a browser sheet; allow time for email verification and a relaunch.
   private static let validity: TimeInterval = 60 * 60
 
-  static func markSignupStarted(defaults: UserDefaults = .standard) {
-    defaults.set(Date().timeIntervalSince1970, forKey: key)
+  @discardableResult
+  static func markSignupStarted(defaults: UserDefaults = .standard) -> TimeInterval {
+    let startedAt = Date().timeIntervalSince1970
+    defaults.set(startedAt, forKey: key)
+    return startedAt
+  }
+
+  /// An older browser session may finish cancelling after a new signup starts.
+  static func finishAttempt(startedAt: TimeInterval, signedIn: Bool, defaults: UserDefaults = .standard) {
+    guard !signedIn, defaults.double(forKey: key) == startedAt else { return }
+    defaults.removeObject(forKey: key)
   }
 
   /// Returns whether a sign-up started recently on this device, and clears the marker.

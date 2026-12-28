@@ -18,7 +18,6 @@ public enum OnboardingCohortBranch: Equatable, Sendable {
 public enum OnboardingFlowState: Equatable, Sendable {
   case spatialPrimer(cohort: OnboardingCohortBranch)
   case lensCalibration(cohort: OnboardingCohortBranch)
-  case offlineFallbackSuggestedAccounts  // ONLY entered if CatbirdIntelligenceService is unreachable
   case completed
 }
 
@@ -57,7 +56,7 @@ public enum DiscourseTemperature: Int, CaseIterable, Identifiable, Sendable {
 public enum EditorialCalmFeedGenerator {
   public static let defaultURIString = "at://did:plc:jfhpnnst6flqway4eaeqzj2a/app.bsky.feed.generator/for-science"
   public static let displayName = "Calm Starter · Craft & Science"
-  public static let resumablePillCopy = "Ready to focus your lens? Tune anytime in 30 seconds."
+  public static let resumablePillCopy = String(localized: "Find feeds and people using your public follows")
 
   public static var defaultURI: ATProtocolURI {
     // Validated static AT-URI constant
@@ -96,24 +95,37 @@ public struct LensCalibrationCommitPayload: Equatable, Sendable {
   }
 }
 
-/// Account-scoped pending retry state for onboarding follow chunks and pinned feeds that failed.
-public struct PendingCommitRetryState: Codable, Equatable, Sendable {
-  public var failedFollowDIDs: [String]
-  public var failedPinnedFeedURIs: [String]
+/// A previous version could leave unconfirmed follow or pin attempts on this
+/// device. Their outcome is unknown. Never replay them or create a new receipt.
+struct PreviousSetupNotice: Equatable, Sendable {
+  let accountDID: String
 
-  public var isEmpty: Bool {
-    failedFollowDIDs.isEmpty && failedPinnedFeedURIs.isEmpty
+  private struct Record: Decodable {
+    let failedFollowDIDs: [String]
+    let failedPinnedFeedURIs: [String]
   }
 
-  public init(failedFollowDIDs: [String] = [], failedPinnedFeedURIs: [String] = []) {
-    self.failedFollowDIDs = failedFollowDIDs
-    self.failedPinnedFeedURIs = failedPinnedFeedURIs
+  private nonisolated static func key(_ did: String) -> String {
+    "onboarding.\(did).onboarding.pendingCommitRetry"
+  }
+
+  init?(accountDID: String, defaults: UserDefaults) {
+    guard !accountDID.isEmpty,
+      let data = defaults.data(forKey: Self.key(accountDID)),
+      let record = try? JSONDecoder().decode(Record.self, from: data),
+      !record.failedFollowDIDs.isEmpty || !record.failedPinnedFeedURIs.isEmpty
+    else { return nil }
+    self.accountDID = accountDID
+  }
+
+  nonisolated static func erase(accountDID: String, in defaults: UserDefaults) {
+    guard !accountDID.isEmpty else { return }
+    defaults.removeObject(forKey: key(accountDID))
   }
 }
 
 extension Notification.Name {
   static let onboardingRouteToEditorialCalmFeed = Notification.Name("OnboardingRouteToEditorialCalmFeed")
-  static let onboardingFirstFollowBatchApplied = Notification.Name("OnboardingFirstFollowBatchApplied")
 }
 
 /// Manages user onboarding state and progress tracking
@@ -138,11 +150,9 @@ final class OnboardingManager {
   /// Optional one-shot starting step when launching welcome onboarding manually (0...3).
   var requestedWelcomeStartStep: Int?
 
-  // Non-modal resumable Tune Lens pill shown when a cold-start user skips to Editorial Calm feed
   var showResumableLensPill: Bool = false
-  /// Account-scoped pending retry state when background onboarding writes fail.
-  var pendingCommitRetry: PendingCommitRetryState?
-  var isRetryingPendingCommit: Bool = false
+  private(set) var previousSetupNotice: PreviousSetupNotice?
+  @ObservationIgnored private var dismissedPreviousSetups: Set<String> = []
 
   // Signup Queue Gate (G67)
   var isSignupQueued: Bool = false
@@ -150,25 +160,25 @@ final class OnboardingManager {
   // TipKit instance
   let settingsAccessTip = SettingsAccessTip()
 
-  @ObservationIgnored private var detachedCommitTasks: [String: Task<Void, Never>] = [:]
-  @ObservationIgnored private var activeCommitIDs: [String: UUID] = [:]
-
   // UserDefaults keys for persistence
   private enum UserDefaultsKeys {
     static let hasCompletedWelcome = "onboarding.hasCompletedWelcome"
     static let hasSeenSettingsTip = "onboarding.hasSeenSettingsTip"
     static let onboardingVersion = "onboarding.version"
+    static let welcomeInProgress = "onboarding.welcomeInProgress"
     static let currentStep = "onboarding.currentStep"
     static let pendingWelcomeReplay = "onboarding.pendingWelcomeReplay"
     static let explorerSnapshot = "onboarding.explorerSnapshot"
     static let skippedAtStep = "onboarding.skippedAtStep"
     static let editorialCalmLanding = "onboarding.editorialCalmLanding"
-    static let pendingCommitRetry = "onboarding.pendingCommitRetry"
   }
 
   /// Account-scoped snapshot of Step 1 (`Choose Topics`) selections so resuming onboarding on
   /// Step 2 (`Feeds & Accounts`) restores the chosen topics, groups, feeds, and accounts.
   public struct ExplorerSelectionSnapshot: Codable, Equatable, Sendable {
+    /// Absent on older snapshots. Never apply a group ID to an unverified generation.
+    public var catalogVersion: String?
+
     public struct PickedCommunity: Codable, Equatable, Sendable {
       public let communityId: Int
       public let weight: Int
@@ -280,28 +290,8 @@ final class OnboardingManager {
 
   /// Configure manager for a specific account DID
   func configure(accountDID: String) {
-    if let previousDID = self.accountDID, previousDID != accountDID {
-      cancelDetachedCommitTask(for: previousDID)
-    }
     self.accountDID = accountDID
     loadOnboardingState()
-  }
-
-  /// Cancels any active detached background onboarding commit task for `did` (or the current account).
-  func cancelDetachedCommitTask(for did: String? = nil) {
-    guard let targetDID = did ?? accountDID, !targetDID.isEmpty else { return }
-    detachedCommitTasks[targetDID]?.cancel()
-    detachedCommitTasks.removeValue(forKey: targetDID)
-    activeCommitIDs.removeValue(forKey: targetDID)
-  }
-
-  /// Cancels all active detached background onboarding commit tasks across accounts.
-  func cancelAllDetachedCommitTasks() {
-    for task in detachedCommitTasks.values {
-      task.cancel()
-    }
-    detachedCommitTasks.removeAll()
-    activeCommitIDs.removeAll()
   }
 
   /// Helper to generate scoped UserDefaults keys
@@ -327,7 +317,10 @@ final class OnboardingManager {
     self.hasCompletedWelcome = defaults.bool(forKey: welcomeKey)
     self.hasSeenSettingsTip = defaults.bool(forKey: UserDefaultsKeys.hasSeenSettingsTip)
     self.showResumableLensPill = defaults.bool(forKey: scopedKey(UserDefaultsKeys.editorialCalmLanding))
-    self.pendingCommitRetry = pendingCommitRetryState(for: accountDID)
+    previousSetupNotice = accountDID.flatMap { did in
+      guard !dismissedPreviousSetups.contains(did) else { return nil }
+      return PreviousSetupNotice(accountDID: did, defaults: defaults)
+    }
 
     // Invalidate tip if already seen
     Task {
@@ -368,15 +361,28 @@ final class OnboardingManager {
   func setCompletedWelcome(_ completed: Bool, for did: String) {
     let key = scopedKey(UserDefaultsKeys.hasCompletedWelcome, for: did)
     defaults.set(completed, forKey: key)
+    defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.welcomeInProgress, for: did))
     if accountDID == did || accountDID == nil {
       hasCompletedWelcome = completed
     }
   }
 
+  /// Persist the signed-in first run before the signup queue check can suspend.
+  /// Only versioned selections identify a Communities draft from before this marker.
+  func beginOrResumeWelcome(for did: String, isSignup: Bool) -> Bool {
+    guard accountDID == did, !did.isEmpty, !hasCompletedWelcome(for: did) else { return false }
+    let key = scopedKey(UserDefaultsKeys.welcomeInProgress, for: did)
+    guard
+      isSignup || defaults.bool(forKey: key)
+        || (savedStep(for: did) == 2 && savedExplorerSnapshot(for: did)?.catalogVersion?.isEmpty == false)
+    else { return false }
+    defaults.set(true, forKey: key)
+    return true
+  }
+
   /// Get saved step for an account DID
   func savedStep(for did: String) -> Int {
-    let key = scopedKey(UserDefaultsKeys.currentStep, for: did)
-    return defaults.integer(forKey: key)
+    defaults.integer(forKey: scopedKey(UserDefaultsKeys.currentStep, for: did))
   }
 
   /// Save step progress for an account DID
@@ -609,9 +615,7 @@ final class OnboardingManager {
     return nil
   }
 
-  // MARK: - Two-Pillar Zero-Tax Skip & Atomic Detached Commit
-
-  public static let maxFollowWriteBatchSize = 25
+  // MARK: - Welcome completion and optional setup
 
   func markWelcomeComplete(for did: String?, skippedAtStep: String?) {
     let targetDID = did ?? accountDID
@@ -665,368 +669,10 @@ final class OnboardingManager {
     OnboardingTelemetry.emitCalibrationCommitted(batchCount: 0, skipped: true)
   }
 
-  /// Load account-scoped pending retry state for failed background onboarding writes.
-  func pendingCommitRetryState(for did: String? = nil) -> PendingCommitRetryState? {
-    guard let targetDID = did ?? accountDID, !targetDID.isEmpty else { return nil }
-    let key = scopedKey(UserDefaultsKeys.pendingCommitRetry, for: targetDID)
-    guard let data = defaults.data(forKey: key),
-      let decoded = try? JSONDecoder().decode(PendingCommitRetryState.self, from: data),
-      !decoded.isEmpty
-    else {
-      return nil
-    }
-    return decoded
+  /// Hiding the notice for this session leaves the original record untouched.
+  func dismissPreviousSetupNotice(_ notice: PreviousSetupNotice) {
+    guard accountDID == notice.accountDID, previousSetupNotice == notice else { return }
+    dismissedPreviousSetups.insert(notice.accountDID)
+    previousSetupNotice = nil
   }
-
-  /// Saves or clears pending retry state for `did` and syncs the observable property when scoped.
-  @MainActor
-  func recordPendingCommitRetry(
-    failedFollowDIDs: [String],
-    failedPinnedFeedURIs: [String],
-    for did: String
-  ) {
-    guard !did.isEmpty else { return }
-    let state = PendingCommitRetryState(
-      failedFollowDIDs: failedFollowDIDs,
-      failedPinnedFeedURIs: failedPinnedFeedURIs
-    )
-    let key = scopedKey(UserDefaultsKeys.pendingCommitRetry, for: did)
-    if state.isEmpty {
-      defaults.removeObject(forKey: key)
-      if accountDID == did || accountDID == nil {
-        pendingCommitRetry = nil
-      }
-    } else {
-      if let encoded = try? JSONEncoder().encode(state) {
-        defaults.set(encoded, forKey: key)
-      }
-      if accountDID == did || accountDID == nil {
-        pendingCommitRetry = state
-      }
-    }
-  }
-
-  /// Clears any pending retry state for `did` (or the current account).
-  @MainActor
-  func clearPendingCommitRetry(for did: String? = nil) {
-    guard let targetDID = did ?? accountDID, !targetDID.isEmpty else { return }
-    defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.pendingCommitRetry, for: targetDID))
-    if accountDID == targetDID || accountDID == nil {
-      pendingCommitRetry = nil
-    }
-  }
-
-  /// Atomically persists local Lens settings (<15ms) and dispatches `com.atproto.repo.applyWrites`
-  /// in detached batches of `<= 25` so sheet dismissal or backgrounding never drops follows (`P302`/`P308`).
-  @discardableResult
-  @MainActor
-  func commitLensCalibration(
-    payload: LensCalibrationCommitPayload,
-    preferencesManager: PreferencesManager? = nil,
-    feedFilterSettings: FeedFilterSettings? = nil,
-    atProtoClient: ATProtoClient? = nil,
-    graphManager: GraphManager? = nil,
-    feedLibraryActions: FeedLibraryActions? = nil,
-    sharedDefaultsOverride: UserDefaults? = nil,
-    smartFilterDefaultsOverride: UserDefaults? = nil,
-    customBatchExecutor: (@Sendable ([String], String) async throws -> Void)? = nil,
-    customFeedPinExecutor: (@Sendable (String) async throws -> Void)? = nil
-  ) -> Task<Void, Never> {
-    let userDID = payload.userDID
-    cancelDetachedCommitTask(for: userDID)
-    clearPendingCommitRetry(for: userDID)
-
-    persistLocalLensCalibration(
-      payload: payload,
-      preferencesManager: preferencesManager,
-      feedFilterSettings: feedFilterSettings,
-      sharedDefaultsOverride: sharedDefaultsOverride,
-      smartFilterDefaultsOverride: smartFilterDefaultsOverride
-    )
-
-    defaults.set(false, forKey: scopedKey(UserDefaultsKeys.editorialCalmLanding, for: userDID))
-    showResumableLensPill = false
-    markWelcomeComplete(for: userDID, skippedAtStep: nil)
-
-    let cleanedDIDs = payload.didsToFollow.filter { !$0.isEmpty }
-    let chunks = Self.chunkFollowDIDs(cleanedDIDs)
-    OnboardingTelemetry.emitCalibrationCommitted(batchCount: chunks.count, skipped: false)
-
-    if chunks.isEmpty && payload.pinnedFeedURIs.isEmpty {
-      OnboardingHaptics.success()
-    }
-
-    let request = BackgroundCommitRequest(
-      userDID: userDID,
-      followChunks: chunks,
-      pinnedFeedURIs: payload.pinnedFeedURIs,
-      atProtoClient: atProtoClient,
-      feedLibraryActions: feedLibraryActions,
-      customBatchExecutor: customBatchExecutor,
-      customFeedPinExecutor: customFeedPinExecutor,
-      isRetry: false
-    )
-    return startBackgroundCommitTask(request: request, graphManager: graphManager)
-  }
-
-  /// Retries any follow chunks and pinned feeds that previously failed during background onboarding commit.
-  @discardableResult
-  @MainActor
-  func retryPendingCommit(
-    for did: String? = nil,
-    atProtoClient: ATProtoClient? = nil,
-    graphManager: GraphManager? = nil,
-    feedLibraryActions: FeedLibraryActions? = nil,
-    customBatchExecutor: (@Sendable ([String], String) async throws -> Void)? = nil,
-    customFeedPinExecutor: (@Sendable (String) async throws -> Void)? = nil
-  ) -> Task<Void, Never>? {
-    guard let targetDID = did ?? accountDID, !targetDID.isEmpty,
-      let pending = pendingCommitRetryState(for: targetDID), !pending.isEmpty
-    else {
-      return nil
-    }
-    cancelDetachedCommitTask(for: targetDID)
-    isRetryingPendingCommit = true
-
-    let chunks = Self.chunkFollowDIDs(pending.failedFollowDIDs.filter { !$0.isEmpty })
-    let request = BackgroundCommitRequest(
-      userDID: targetDID,
-      followChunks: chunks,
-      pinnedFeedURIs: pending.failedPinnedFeedURIs,
-      atProtoClient: atProtoClient,
-      feedLibraryActions: feedLibraryActions,
-      customBatchExecutor: customBatchExecutor,
-      customFeedPinExecutor: customFeedPinExecutor,
-      isRetry: true
-    )
-    return startBackgroundCommitTask(request: request, graphManager: graphManager)
-  }
-
-  @MainActor
-  private func persistLocalLensCalibration(
-    payload: LensCalibrationCommitPayload,
-    preferencesManager: PreferencesManager?,
-    feedFilterSettings: FeedFilterSettings?,
-    sharedDefaultsOverride: UserDefaults?,
-    smartFilterDefaultsOverride: UserDefaults?
-  ) {
-    let sharedStore = sharedDefaultsOverride ?? (UserDefaults(suiteName: "group.blue.catbird.shared") ?? .standard)
-    let smartFilterDefaults = smartFilterDefaultsOverride ?? defaults
-
-    // 1. Synchronous local persistence (<15ms) — eliminates Placebo Sliders across relaunch
-    if let preferencesManager {
-      preferencesManager.setOriginalsOnlyDIDs(payload.originalsOnlyDIDs, for: payload.userDID)
-    } else if !payload.userDID.isEmpty {
-      let key = AppSettingsModel.scopedKey("MutedRepostAuthorDIDs", accountDID: payload.userDID)
-      let existing = Set(sharedStore.stringArray(forKey: key) ?? [])
-      let merged = existing.union(payload.originalsOnlyDIDs.filter { !$0.isEmpty })
-      sharedStore.set(Array(merged).sorted(), forKey: key)
-    }
-
-    if let feedFilterSettings, feedFilterSettings.accountDID == payload.userDID {
-      feedFilterSettings.mergeMutedRepostAuthors(payload.originalsOnlyDIDs)
-    }
-
-    SmartFilterRuleStore.applyOnboardingQuietClustersSync(
-      defaults: smartFilterDefaults,
-      accountDID: payload.userDID,
-      quietedClusterIDs: payload.quietedClusterIDs,
-      quietedClusterTitles: payload.quietedClusterTitles,
-      maxRageBaitPermille: payload.temperature.rawValue
-    )
-
-    Task {
-      try? await SmartFilterRuleStore.shared.applyOnboardingQuietClusters(
-        accountDID: payload.userDID,
-        quietedClusterIDs: payload.quietedClusterIDs,
-        quietedClusterTitles: payload.quietedClusterTitles,
-        maxRageBaitPermille: payload.temperature.rawValue
-      )
-    }
-  }
-
-  private nonisolated static func chunkFollowDIDs(_ dids: [String]) -> [[String]] {
-    stride(from: 0, to: dids.count, by: maxFollowWriteBatchSize).map {
-      Array(dids[$0..<min($0 + maxFollowWriteBatchSize, dids.count)])
-    }
-  }
-
-  @MainActor
-  private func startBackgroundCommitTask(
-    request: BackgroundCommitRequest,
-    graphManager: GraphManager?
-  ) -> Task<Void, Never> {
-    let commitID = UUID()
-    let userDID = request.userDID
-    activeCommitIDs[userDID] = commitID
-
-    let task = Task(priority: .userInitiated) { @MainActor [weak self, weak graphManager] in
-      let outcome = await Self.executeBackgroundWrites(request)
-      guard !Task.isCancelled else {
-        if let self, self.activeCommitIDs[userDID] == commitID, request.isRetry {
-          self.isRetryingPendingCommit = false
-        }
-        return
-      }
-
-      if outcome.anyFollowChunkSucceeded, let graphManager {
-        _ = try? await graphManager.refreshFollowingCache()
-      }
-
-      guard !Task.isCancelled, let self, self.activeCommitIDs[userDID] == commitID else {
-        return
-      }
-
-      if request.isRetry {
-        self.isRetryingPendingCommit = false
-      }
-      self.recordPendingCommitRetry(
-        failedFollowDIDs: outcome.failedFollowDIDs,
-        failedPinnedFeedURIs: outcome.failedPinnedFeedURIs,
-        for: userDID
-      )
-      self.detachedCommitTasks.removeValue(forKey: userDID)
-      self.activeCommitIDs.removeValue(forKey: userDID)
-    }
-
-    detachedCommitTasks[userDID] = task
-    return task
-  }
-
-  private nonisolated static func executeBackgroundWrites(
-    _ request: BackgroundCommitRequest
-  ) async -> BackgroundWriteOutcome {
-    var outcome = BackgroundWriteOutcome()
-    var signaledInitialSuccess = false
-
-    for (index, chunk) in request.followChunks.enumerated() {
-      guard !Task.isCancelled else { return outcome }
-      let succeeded = await applyFollowChunkWithRetry(
-        dids: chunk,
-        userDID: request.userDID,
-        client: request.atProtoClient,
-        customBatchExecutor: request.customBatchExecutor
-      )
-      guard !Task.isCancelled else { return outcome }
-      if succeeded {
-        outcome.anyFollowChunkSucceeded = true
-        if index == 0 {
-          signaledInitialSuccess = true
-          await MainActor.run {
-            OnboardingHaptics.success()
-            NotificationCenter.default.post(name: .onboardingFirstFollowBatchApplied, object: request.userDID)
-          }
-        }
-      } else {
-        outcome.failedFollowDIDs.append(contentsOf: chunk)
-      }
-    }
-
-    if !request.pinnedFeedURIs.isEmpty {
-      guard !Task.isCancelled else { return outcome }
-      outcome.failedPinnedFeedURIs = await pinFeedURIs(
-        request.pinnedFeedURIs,
-        feedLibraryActions: request.feedLibraryActions,
-        customFeedPinExecutor: request.customFeedPinExecutor
-      )
-    }
-
-    if !signaledInitialSuccess, request.followChunks.isEmpty, !request.pinnedFeedURIs.isEmpty,
-      outcome.failedPinnedFeedURIs.isEmpty, !Task.isCancelled
-    {
-      await MainActor.run { OnboardingHaptics.success() }
-    }
-
-    return outcome
-  }
-
-  private nonisolated static func pinFeedURIs(
-    _ uriStrings: [String],
-    feedLibraryActions: FeedLibraryActions?,
-    customFeedPinExecutor: (@Sendable (String) async throws -> Void)?
-  ) async -> [String] {
-    var seen = Set<String>()
-    let parsedFeedURIs: [ATProtocolURI] = uriStrings.compactMap { uriString in
-      guard let uri = try? ATProtocolURI(uriString: uriString) else { return nil }
-      guard seen.insert(uri.uriString()).inserted else { return nil }
-      return uri
-    }
-    guard !parsedFeedURIs.isEmpty else { return [] }
-
-    if let customFeedPinExecutor {
-      var failed: [String] = []
-      for uri in parsedFeedURIs {
-        guard !Task.isCancelled else { return failed }
-        let canonical = uri.uriString()
-        do {
-          try await customFeedPinExecutor(canonical)
-        } catch {
-          failed.append(canonical)
-        }
-      }
-      return failed
-    }
-
-    guard let feedLibraryActions else { return [] }
-    do {
-      _ = try await feedLibraryActions.add(parsedFeedURIs, to: .pinned)
-      return []
-    } catch {
-      return parsedFeedURIs.map { $0.uriString() }
-    }
-  }
-
-  @discardableResult
-  nonisolated static func applyFollowChunkWithRetry(
-    dids: [String],
-    userDID: String,
-    client: ATProtoClient?,
-    customBatchExecutor: (@Sendable ([String], String) async throws -> Void)? = nil
-  ) async -> Bool {
-    guard !dids.isEmpty, !userDID.isEmpty else { return false }
-    let bounded = Array(dids.prefix(maxFollowWriteBatchSize))
-
-    for attempt in 0..<3 {
-      if Task.isCancelled { return false }
-      do {
-        if let customBatchExecutor {
-          try await customBatchExecutor(bounded, userDID)
-          return true
-        }
-        guard let client else { return false }
-        let parsedDIDs = bounded.compactMap { try? DID(didString: $0) }
-        guard !parsedDIDs.isEmpty else { return false }
-        _ = try await StarterPackService.shared.bulkFollow(
-          client: client,
-          dids: parsedDIDs,
-          via: nil,
-          accountDID: userDID,
-          batchSize: maxFollowWriteBatchSize
-        )
-        return true
-      } catch {
-        if attempt < 2 && !Task.isCancelled {
-          try? await Task.sleep(for: .milliseconds(250 * (attempt + 1)))
-        }
-      }
-    }
-    return false
-  }
-}
-
-private struct BackgroundCommitRequest: Sendable {
-  let userDID: String
-  let followChunks: [[String]]
-  let pinnedFeedURIs: [String]
-  let atProtoClient: ATProtoClient?
-  let feedLibraryActions: FeedLibraryActions?
-  let customBatchExecutor: (@Sendable ([String], String) async throws -> Void)?
-  let customFeedPinExecutor: (@Sendable (String) async throws -> Void)?
-  let isRetry: Bool
-}
-
-private struct BackgroundWriteOutcome: Sendable {
-  var failedFollowDIDs: [String] = []
-  var failedPinnedFeedURIs: [String] = []
-  var anyFollowChunkSucceeded = false
 }

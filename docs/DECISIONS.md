@@ -217,3 +217,15 @@ A refresh could replace every visible post during a swipe. At rest, the newest p
 Keep fetching while the reader scrolls. Each window keeps the surviving posts in their current order until the drag and any remaining motion end. It can still show older pages, removals and edits. When the feed settles, each window inserts the new rows and restores the post within the same screen update. If the large navigation title shrinks, the post keeps its position on the screen. An explicit request to jump to the newest post takes priority.
 
 Delaying the whole refresh would also hold back removals and older pages. Saving the position when a response arrives would undo the rest of the swipe. The provisional choice is reversible before merge in [the feed controller](../Catbird/Features/Feed/Views/FeedContent/FeedCollectionViewControllerIntegrated.swift) and [the snapshot preparation code](../Catbird/Features/Feed/Views/FeedContent/FeedSnapshotUpdate.swift). The [reading position setting](#2026-12-14--keep-my-place-in-following-and-lists) and stored data stay unchanged.
+
+## Communities on iPhone
+
+On December 28, 2026 we chose to make Communities available from Search and setup. A reader can open a group and return to it even if nobody has published a feed for it. Browsing a topic does not imply membership. The [iPhone plan](execution-plans/2026-12-28-ios-communities.md) describes the journeys and release checks.
+
+**Chose** a shared page with viewer checks, private shortcuts and a separate review of each follow and feed pin. Keep hidden examples scoped to this account and service on this device. Retain an unfinished review for up to 24 hours to reconcile a possible success after a timeout. Require renewed checks before retry and clear the records on account removal.
+
+**Rejected** automatic follows and pins, inferring membership from activity, synchronizing hidden examples through global post preferences and reusing numeric community identifiers across catalog changes. Each could misrepresent a reader’s intent.
+
+**Reversible until** distribution for the new local records. The reading route can be revised independently of the account changes a reader already confirmed.
+
+**Override by** adopting a stable identifier and an explicit preference contract with equivalent viewer checks, removal behavior and recovery tests. Broader use of these choices requires a separate product decision.

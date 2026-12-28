@@ -564,6 +564,12 @@ final class FeedStateManager: StateInvalidationSubscriber {
     @MainActor
     func loadInitialData() async {
         guard !isLoadingInitialData else { return }
+    // Returning from a detail view should not reset an empty page's next cursor.
+    if posts.isEmpty, feedModel.lastFeedType == feedType, feedModel.hasLoadedInitialResponse,
+      feedModel.pageAction != nil, feedLoadError == nil
+    {
+      return
+    }
         switch loadingState {
         case .idle, .error:
             break
@@ -881,64 +887,37 @@ final class FeedStateManager: StateInvalidationSubscriber {
         try? await refreshTask?.value
     }
     
-    /// Loads more posts for infinite scroll (user-initiated)
-    @MainActor
-    func loadMore() async {
-        // A reconnect owns the first-page request until its account task completes.
-        guard reconnectRetryTask == nil,
-              !isLoadingInitialData,
-              loadingState != .loadingMore,
-              !hasReachedEnd,
-              !isAppInBackground else {
-            logger.debug("loadMore skipped - state: \(String(describing: self.loadingState)), hasReachedEnd: \(self.hasReachedEnd)")
-            return
-        }
-        
-        // Mark this as a user-initiated action
-        markUserAction()
-        
-        // Cancel any existing load more task
-        loadMoreTask?.cancel()
-        
-        loadMoreTask = Task {
-            guard !Task.isCancelled && !isAppInBackground else { return }
-            
-            loadingState = .loadingMore
-            paginationError = nil
-            
-            let previousCount = posts.count
-            
-            await feedModel.loadMore()
-            
-            guard !Task.isCancelled && !isAppInBackground else { return }
+  /// Load a single page from the current feed, either automatically or on tap.
+  func loadMore() async {
+    guard !Task.isCancelled, !isCleanedUp, !appState.isAccountSwitchSuspended,
+      reconnectRetryTask == nil, !isLoadingInitialData, loadingState != .loadingMore,
+      !hasReachedEnd, !isAppInBackground
+    else { return }
+    if feedModel.usesCommunityPagination && (isLoading || feedModel.isBackgroundRefreshing) { return }
 
-            if let error = feedModel.loadMoreError {
-                logger.error("Loading more posts failed: \(error.localizedDescription)")
-                paginationError = error
-            }
-
-            await updatePostsFromModel(immediate: true)
-            guard !Task.isCancelled && !isAppInBackground else { return }
-            
-            // Check if we've reached the end
-            // Only set hasReachedEnd if feedModel says there's no more data
-            if !feedModel.hasMore {
-                hasReachedEnd = true
-                logger.debug("Reached end of feed - no more cursor")
-            } else if posts.count == previousCount {
-                // Posts were filtered out, but there might be more
-                logger.debug("No new posts after filtering, but more data available")
-            }
-            
-            logger.debug("Loaded more posts successfully - total posts: \(self.posts.count)")
-            
-            // Always reset state to idle
-            loadingState = .idle
-        }
-        
-        try? await loadMoreTask?.value
+    markUserAction()
+    loadMoreTask?.cancel()
+    // Reserve the request before yielding so two simultaneous taps cannot race.
+    loadingState = .loadingMore
+    paginationError = nil
+    loadMoreTask = Task {
+      defer {
+        if !Task.isCancelled, loadingState == .loadingMore { loadingState = .idle }
+      }
+      guard !Task.isCancelled, !isAppInBackground, !appState.isAccountSwitchSuspended else { return }
+      await feedModel.loadMore()
+      guard !Task.isCancelled, !isAppInBackground, !appState.isAccountSwitchSuspended else { return }
+      if let error = feedModel.loadMoreError {
+        logger.error("Loading more posts failed: \(error.localizedDescription)")
+        paginationError = error
+      }
+      await updatePostsFromModel(immediate: true)
+      guard !Task.isCancelled, !isAppInBackground, !appState.isAccountSwitchSuspended else { return }
+      hasReachedEnd = !feedModel.hasMore
     }
-    
+    try? await loadMoreTask?.value
+  }
+
     /// Retries the last failed operation
     @MainActor
     func retry() async {
@@ -2437,6 +2416,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
         // Update the feed type
         self.feedType = newFetchType
+    paginationError = nil
     followingLastCheck = nil
         resetTrendingState()
         startHeadPeekMonitoring()
@@ -2502,6 +2482,8 @@ extension FeedStateManager {
       logger.debug("Feed list changed, but skipping automatic refresh")
 
     case .accountSwitched:
+      loadMoreTask?.cancel()
+      paginationError = nil
       cancelReconnectRetry()
       resetTrendingState()
       // Account switches are critical - always clear and reload

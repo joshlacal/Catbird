@@ -124,19 +124,6 @@
     private func makeTopBannerView() -> HomeTopBannerView {
       HomeTopBannerView(
         bannerState: self.bannerState,
-        onRetryCommit: { [weak self] in
-          guard let self else { return }
-          self.appState.onboardingManager.retryPendingCommit(
-            for: self.appState.userDID,
-            atProtoClient: self.appState.atProtoClient,
-            graphManager: self.appState.graphManager,
-            feedLibraryActions: self.appState.feedLibraryActions
-          )
-        },
-        onDismissCommit: { [weak self] in
-          guard let self else { return }
-          self.appState.onboardingManager.clearPendingCommitRetry(for: self.appState.userDID)
-        },
         onOpenResumableLens: { [weak self] in
           self?.presentResumableLensTuner()
         },
@@ -148,9 +135,7 @@
     }
 
     func refreshTopBannerState() {
-      let pendingRetry = self.appState.onboardingManager.pendingCommitRetry
-      self.bannerState.pendingRetry = pendingRetry?.isEmpty == false ? pendingRetry : nil
-      self.bannerState.isRetryingCommit = self.appState.onboardingManager.isRetryingPendingCommit
+      self.bannerState.previousSetupNotice = self.appState.onboardingManager.previousSetupNotice
       self.bannerState.showResumableLensPill = self.appState.onboardingManager.showResumableLensPill
 
       let hasVisibleBanner = self.bannerState.hasAnyBanner

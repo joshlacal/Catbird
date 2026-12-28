@@ -652,7 +652,9 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
   // MARK: Actions
 
   @objc private func topicCardTapped(_ card: TrendingTopicCardView) {
-    guard let link = card.trendLink, let configuration else { return }
+      guard let link = card.trendLink, let configuration,
+        !configuration.appState.isAccountSwitchSuspended
+      else { return }
     if let topic = model.topics.first(where: { $0.item.previewKey == link }) {
       switch topic.item {
       case .community(let trend):
@@ -666,6 +668,9 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
           return
         }
       }
+      } else {
+        // The card was removed before the selection reached us.
+        return
     }
     guard let url = URL(string: link, relativeTo: URL(string: "https://bsky.app")) else { return }
     _ = configuration.sceneContext.urlHandler.handle(url.absoluteURL)
@@ -751,17 +756,28 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
 
   private func optionsMenuItems() -> [UIMenuElement] {
     var items: [UIMenuElement] = []
-    if model.showTopics && model.canSwitchTopicSource {
-      let targetSource: TrendingTopicsSource = model.effectiveSource == .communities ? .global : .communities
-      let title = targetSource == .global
-        ? String(localized: "Show Global Trends", comment: "Menu action to switch Home trending interstitial to Bluesky global trends")
-        : String(localized: "Show Your Communities", comment: "Menu action to switch Home trending interstitial to localized community trends")
-      let imageName = targetSource == .global ? "globe" : "sparkles"
-      items.append(UIAction(title: title, image: UIImage(systemName: imageName)) { [weak self] _ in
-        MainActor.assumeIsolated {
-          self?.configuration?.appState.appSettings.resolvedTrendingTopicsSource = targetSource
+      if model.showTopics, !model.availableSources.isEmpty, let appState = configuration?.appState {
+        let sources: [TrendingTopicsSource] = [.global, .communities]
+        let actions = sources.map { source in
+          let title = source == .global ? String(localized: "Global") : String(localized: "Communities")
+          let image = UIImage(systemName: source == .global ? "globe" : "sparkles")
+          let available = model.availableSources.contains(source)
+          let enabled = available && appState.appSettings.canEditPersistedSettings
+          return UIAction(
+            title: title, subtitle: available ? nil : String(localized: "No topics available"),
+            image: image, attributes: enabled ? [] : .disabled, state: model.effectiveSource == source ? .on : .off
+          ) { [weak self, weak appState] _ in
+            MainActor.assumeIsolated {
+              guard let self, let appState, self.configuration?.appState === appState,
+                !appState.isAccountSwitchSuspended, appState.appSettings.canEditPersistedSettings,
+                self.model.availableSources.contains(source)
+              else { return }
+              appState.appSettings.resolvedTrendingTopicsSource = source
+            }
         }
-      })
+        }
+        items.append(
+          UIMenu(title: String(localized: "Showing trends from"), options: .displayInline, children: actions))
     }
     if model.showTopics {
       items.append(UIAction(title: HideTarget.topics.menuActionTitle, image: UIImage(systemName: "eye.slash")) { [weak self] _ in

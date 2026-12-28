@@ -89,6 +89,119 @@
       #expect(fixture.sceneContext.navigationManager.tabPaths[1]?.routes.isEmpty != false)
     }
 
+    @Test(
+      "Both source chips remain selectable while Discovery has no community topics",
+      arguments: [false, true])
+    func discoverySources(loading: Bool) async throws {
+      let fixture = try await makeSearchController(didSuffix: "emptytrends")
+      defer { fixture.cleanup() }
+      let topic = Self.globalFixture
+      let section = TrendingTopicsSection(
+        topics: [topic], isLoading: loading, onSelect: { _ in }, onSeeAll: {},
+        selectedSource: .communities, onSelectSource: { fixture.searchVC.viewModel.selectedTrendSource = $0 })
+      try await withHost(section, fixture: fixture) { view in
+        let elements = try await self.readSource(.communities, in: view)
+        let text = elements.compactMap(\.label).joined(separator: " ")
+        #expect(!text.contains(topic.displayName))
+        #expect(!text.contains("Your Communities"))
+        if !loading {
+          #expect(text.contains("Try Global"))
+          try self.capture(view, named: "discovery-empty-communities")
+        }
+        let global = try #require(elements.first { $0.identifier == "trends.source.global" })
+        #expect(global.object.accessibilityActivate())
+        #expect(fixture.searchVC.viewModel.selectedTrendSource == .global)
+      }
+    }
+
+    @Test("All Topics honors an empty choice, live invalidation and source changes")
+    func allTopicsLiveSources() async throws {
+      let fixture = try await makeSearchController(didSuffix: "switchtrends")
+      defer { fixture.cleanup() }
+      let model = fixture.searchVC.viewModel
+      model.trendingTopics = [Self.globalFixture]
+      model.selectedTrendSource = .communities
+      let sheet = fixture.searchVC.makeAllTrendingTopicsView()
+      try await withHost(sheet, fixture: fixture) { view in
+        let initial = try await self.readSource(.communities, in: view)
+        #expect(initial.contains { $0.label?.contains("Try Global") == true })
+        let global = try #require(initial.first { $0.identifier == "trends.source.global" })
+        #expect(global.object.accessibilityActivate())
+        _ = try await self.readSource(.global, in: view)
+        #expect(model.selectedTrendSource == .global)
+        model.trendingTopics = []
+        model.clusterTrends = [Self.makeClusterTrend()]
+        #expect(sheet.topics.isEmpty)
+        #expect(sheet.clusterTrends == model.clusterTrends)
+        let emptied = try await self.readSource(.global, in: view, containing: "Try Communities")
+        let communities = try #require(emptied.first { $0.identifier == "trends.source.communities" })
+        #expect(communities.object.accessibilityActivate())
+        _ = try await self.readSource(.communities, in: view, containing: "across the network")
+        #expect(model.selectedTrendSource == .communities)
+        try self.capture(view, named: "all-topics-communities")
+      }
+    }
+
+    private func readSource(
+      _ source: TrendingTopicsSource, in view: UIView, containing text: String? = nil
+    ) async throws -> [AppAccessibility.Element] {
+      let expected = "trends.source.\(source.rawValue)"
+      let deadline = ContinuousClock.now + .seconds(4)
+      var elements: [AppAccessibility.Element] = []
+      repeat {
+        view.layoutIfNeeded()
+        elements = AppAccessibility.elements(in: view)
+        let chips = elements.filter { $0.identifier?.hasPrefix("trends.source.") == true }
+        let selected = chips.first { $0.traits.contains(.selected) }
+        let hasText = text.map { needle in elements.contains { $0.label?.contains(needle) == true } } ?? true
+        if selected?.identifier == expected, chips.count == 2, hasText {
+          #expect(chips.compactMap(\.identifier) == ["trends.source.global", "trends.source.communities"])
+          #expect(chips.allSatisfy { $0.traits.contains(.button) && $0.frame.height >= 44 })
+          return elements
+        }
+        try await Task.sleep(for: .milliseconds(15))
+      } while ContinuousClock.now < deadline
+      Issue.record("Missing source selection \(expected) or expected trend text")
+      return elements
+    }
+
+    private func withHost(
+      _ content: some View, fixture: SearchControllerFixture, perform: (UIView) async throws -> Void
+    ) async throws {
+      let restore = AppAccessibility.enable()
+      defer { restore() }
+      let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+      let host = UIHostingController(
+        rootView:
+          content
+          .applyAppStateEnvironment(fixture.appState)
+          .environment(fixture.sceneContext)
+          .environment(\.fontManager, fixture.appState.fontManager))
+      let window = UIWindow(windowScene: scene)
+      window.frame = CGRect(x: 0, y: 0, width: 390, height: 820)
+      window.rootViewController = host
+      window.isHidden = false
+      defer {
+        window.isHidden = true
+        window.rootViewController = nil
+      }
+      window.layoutIfNeeded()
+      try await perform(host.view)
+    }
+
+    private func capture(_ view: UIView, named name: String) throws {
+      let image = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in
+        _ = view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+      }
+      Attachment.record(Array(try #require(image.pngData())), named: "\(name).png")
+    }
+
+    private static var globalFixture: AppBskyUnspeccedDefs.TrendView {
+      .init(
+        topic: "astronomy", displayName: "Meteor shower", description: nil, link: "",
+        startedAt: ATProtocolDate(date: Date()), postCount: 3, status: "hot", category: "science", actors: [])
+    }
+
     private func makeSearchController(didSuffix: String) async throws -> SearchControllerFixture {
       let baseURL = try #require(URL(string: "https://search-all-topics-test.invalid"))
       let client = await ATProtoClient(baseURL: baseURL)

@@ -49,12 +49,33 @@ enum TrendingTopicDisplayItem: Identifiable, Hashable, Sendable {
     }
   }
 
+  // A broader result can carry the requested community ID. Its scene
+  // describes where the conversation was measured.
+  private func scopeLabel(for trend: ClusterTrendItem) -> String {
+    #if os(iOS)
+      switch trend.trendScope {
+      case .scene, .sceneRollup:
+        let title = trend.sceneTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let title, !title.isEmpty {
+          return String(localized: "Across \(title)", comment: "Trend across a wider subject")
+        }
+        return String(localized: "Across communities")
+      case .unknown:
+        return String(localized: "Community trends")
+      case .community:
+        return trend.resolvedCommunityBadge
+      }
+    #else
+      return trend.resolvedCommunityBadge
+    #endif
+  }
+
   var eyebrowText: String? {
     switch self {
     case .global(let topic):
       return topic.category.map(TrendingTopicCategoryStyle.name(for:))
     case .community(let trend):
-      return trend.resolvedCommunityBadge
+      return scopeLabel(for: trend)
     }
   }
 
@@ -157,6 +178,11 @@ enum TrendingTopicDisplayItem: Identifiable, Hashable, Sendable {
     case .global:
       return String(localized: "Open posts about this topic")
     case .community(let trend):
+      #if os(iOS)
+        if trend.trendScope != .community {
+          return String(localized: "Open posts about this topic")
+        }
+      #endif
       return String(
         localized: "Open posts trending in \(trend.resolvedCommunityBadge)",
         comment: "Accessibility hint for a localized community trending topic row."
@@ -169,7 +195,12 @@ enum TrendingTopicDisplayItem: Identifiable, Hashable, Sendable {
     case .global(let topic):
       return topic.category
     case .community(let trend):
-      return trend.resolvedCommunityBadge
+      #if os(iOS)
+        if trend.trendScope == .scene || trend.trendScope == .sceneRollup {
+          return "scene-" + (trend.sceneSlug ?? scopeLabel(for: trend))
+        }
+      #endif
+      return scopeLabel(for: trend)
     }
   }
 
@@ -178,7 +209,7 @@ enum TrendingTopicDisplayItem: Identifiable, Hashable, Sendable {
     case .global(let topic):
       return topic.category.map(TrendingTopicCategoryStyle.name(for:))
     case .community(let trend):
-      return trend.resolvedCommunityBadge
+      return scopeLabel(for: trend)
     }
   }
 }

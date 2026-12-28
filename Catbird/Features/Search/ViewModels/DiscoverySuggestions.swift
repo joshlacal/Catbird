@@ -84,7 +84,7 @@ enum DiscoverySuggestions {
 
   /// The rows render names and bios directly, so omit any recommendation
   /// requiring a moderation interstitial. This is local to suggestions.
-  private static func allows(
+  static func allows(
     _ profile: some ModerationAccountSubject,
     viewer: AppBskyActorDefs.ViewerState?, account: String, policy: ModerationPolicy
   ) -> Bool {

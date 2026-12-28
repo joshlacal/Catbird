@@ -110,6 +110,61 @@ final class FeedModel: StateInvalidationSubscriber {
     didSet { if cursor != nil { restoredRowsLackCursor = false } }
   }
   
+  // A generator can return an entire page without a visible post. Only a
+  // successful response advances the cursor. A failed request can retry it.
+  enum PageAction: Equatable {
+    case loadMore
+    case refresh
+
+    var title: String {
+      switch self {
+      case .loadMore: String(localized: "Load More", comment: "Read the next page of a community feed")
+      case .refresh: String(localized: "Refresh", comment: "Restart a community feed after a repeated cursor")
+      }
+    }
+  }
+
+  @MainActor var usesCommunityPagination: Bool {
+    #if os(iOS)
+      guard case .feed(let uri) = lastFeedType else { return false }
+      let value = uri.uriString()
+      return value == OnboardingFirstPartyFeeds.discoverFeedURI || OnboardingFirstPartyFeeds.isTopicFeed(value)
+    #else
+      return false
+    #endif
+  }
+
+  @ObservationIgnored @MainActor private var pageCursors: Set<String> = []
+  @MainActor private var pageOwner: String?
+  @MainActor private var pausedPage: PageAction?
+  @MainActor var pageAction: PageAction? {
+    guard pageOwner == cacheKey(for: lastFeedType.identifier), usesCommunityPagination else { return nil }
+    return pausedPage ?? (posts.isEmpty && cursor != nil ? .loadMore : nil)
+  }
+
+  @MainActor
+  private func publishCursor(_ next: String?, addedPosts: Bool, replacing: Bool) {
+    cursor = next
+    hasMore = next != nil
+    if replacing {
+      pageCursors.removeAll()
+      pageOwner = nil
+      pausedPage = nil
+    }
+    guard usesCommunityPagination else { return }
+    pageOwner = cacheKey(for: lastFeedType.identifier)
+    loadMoreError = nil
+    pausedPage = nil
+    guard let next else { return }
+    guard !next.isEmpty, pageCursors.insert(next).inserted else {
+      cursor = nil
+      hasMore = false
+      pausedPage = .refresh
+      return
+    }
+    if !addedPosts { pausedPage = .loadMore }
+  }
+
   // A replacement or account reset invalidates work suspended in preparation.
   @MainActor private var publicationGeneration: UInt64 = 0
 
@@ -181,6 +236,7 @@ final class FeedModel: StateInvalidationSubscriber {
   private func checkPublication(_ identity: PublicationIdentity) throws {
     try Task.checkCancellation()
     guard identity.generation == publicationGeneration,
+      !usesCommunityPagination || !appState.isAccountSwitchSuspended,
           identity.feedKey == cacheKey(for: identity.fetchIdentifier),
           identity.fetchIdentifier == lastFeedType.identifier,
           identity.fetchIdentifier == feedManager.fetchType.identifier else {
@@ -494,9 +550,9 @@ final class FeedModel: StateInvalidationSubscriber {
     self.posts = visiblePosts
     markPersisted()
     // Without a cursor, loadMore reloads the head instead of appending page 1.
-    self.hasMore = cursor != nil || !posts.isEmpty
-    self.cursor = cursor
+    publishCursor(cursor, addedPosts: !visiblePosts.isEmpty, replacing: true)
     self.restoredRowsLackCursor = cursor == nil && !posts.isEmpty
+    if restoredRowsLackCursor { hasMore = true }
     
     logger.debug("Restored \(visiblePosts.count) persisted posts to FeedModel (from \(posts.count) cached)")
 
@@ -741,8 +797,7 @@ final class FeedModel: StateInvalidationSubscriber {
           // A truncated cache or prewarmed page has no usable tail cursor.
           // Continue from the overlapping server page and let pagination deduplicate.
           if cursor == nil && hasMore {
-            cursor = head.cursor
-            hasMore = head.cursor != nil
+            publishCursor(head.cursor, addedPosts: !head.posts.isEmpty, replacing: true)
             restoredRowsLackCursor = false
           }
           retainedHeadID = posts.first?.id
@@ -754,8 +809,7 @@ final class FeedModel: StateInvalidationSubscriber {
       } else {
         self.posts = newPosts
         self.headGaps = []
-        self.cursor = newCursor
-        self.hasMore = newCursor != nil
+        publishCursor(newCursor, addedPosts: !newPosts.isEmpty, replacing: true)
         self.restoredRowsLackCursor = false
       }
 
@@ -837,8 +891,7 @@ final class FeedModel: StateInvalidationSubscriber {
     guard let prepared = try? await prepareCachedPosts(slices, publication: publication) else { return }
     self.lastRawFetchedCount = cachedPosts.count
     self.posts = prepared
-    self.cursor = cursor
-    self.hasMore = cursor != nil
+    publishCursor(cursor, addedPosts: !prepared.isEmpty, replacing: true)
     FeedWidgetDataProvider.shared.updateWidgetData(from: self.posts, feedType: lastFeedType)
   }
 
@@ -864,6 +917,7 @@ final class FeedModel: StateInvalidationSubscriber {
       return
     }
 
+    guard canContinuePagination else { return }
     let publication = publicationIdentity(for: feedManager.fetchType)
     defer {
       if publication.generation == publicationGeneration { isLoadingMore = false }
@@ -874,6 +928,7 @@ final class FeedModel: StateInvalidationSubscriber {
 
     guard appState.atProtoClient != nil else {
       logger.warning("🔥 No AT Proto client available for loadMore")
+      if usesCommunityPagination { loadMoreError = FeedError.clientNotAvailable }
       isLoadingMore = false
       return
     }
@@ -886,6 +941,7 @@ final class FeedModel: StateInvalidationSubscriber {
         cursor: cursor
       )
 
+      try checkPublication(publication)
       // Process new posts using FeedTuner
       let filterSettings = await getFilterSettings(for: fetchType)
       let newSlices = await feedTuner.tune(fetchedPosts, filterSettings: filterSettings)
@@ -895,8 +951,7 @@ final class FeedModel: StateInvalidationSubscriber {
 
       self.lastRawFetchedCount = max(self.lastRawFetchedCount, fetchedPosts.count)
       self.posts.append(contentsOf: uniqueNewPosts)
-      self.cursor = newCursor
-      self.hasMore = newCursor != nil
+      publishCursor(newCursor, addedPosts: !uniqueNewPosts.isEmpty, replacing: false)
       // Release isLoadingMore immediately after appending/publishing (P055)
       if publication.generation == publicationGeneration {
         isLoadingMore = false
@@ -907,21 +962,33 @@ final class FeedModel: StateInvalidationSubscriber {
 
       scheduleLoadMorePostPublicationWork(
         newPostsToPersist: uniqueNewPosts,
-        cursor: newCursor,
+        cursor: cursor,
         fetchedPosts: fetchedPosts,
         publication: publication
       )
     } catch {
-      // Use standardized error handling
-      error.logError(context: "Load more for \(fetchType.identifier)", operation: "loadMore")
-      
-      // Only show errors to user if they're not cancellations
-      if publication.generation == publicationGeneration && error.shouldShowToUser(isBackgroundOperation: false) {
-        self.error = error
-        self.loadMoreError = error
-      }
+      handlePaginationError(error, for: fetchType, publication: publication)
     }
+  }
 
+  @MainActor private var canContinuePagination: Bool {
+    guard usesCommunityPagination else { return true }
+    return !isBackgroundRefreshing && !appState.isAccountSwitchSuspended
+      && pageOwner == cacheKey(for: lastFeedType.identifier) && cursor != nil
+  }
+
+  @MainActor
+  private func handlePaginationError(_ error: Error, for fetchType: FetchType, publication: PublicationIdentity) {
+    error.logError(context: "Load more for \(fetchType.identifier)", operation: "loadMore")
+    guard (try? checkPublication(publication)) != nil, !error.isCancellation else { return }
+    if usesCommunityPagination {
+      // Keep the first page successful so an empty-screen retry continues
+      // at this cursor instead of reloading the head.
+      loadMoreError = error
+    } else if error.shouldShowToUser(isBackgroundOperation: false) {
+      self.error = error
+      self.loadMoreError = error
+    }
   }
 
   // MARK: - Head Gaps
@@ -1377,8 +1444,7 @@ final class FeedModel: StateInvalidationSubscriber {
       successfulResponseFeedKey = publication.feedKey
 
       if replacedAllRows {
-        cursor = newCursor
-        hasMore = newCursor != nil
+        publishCursor(newCursor, addedPosts: !filteredPosts.isEmpty, replacing: true)
       }
       lastRefreshTime = Date()
 
@@ -1395,6 +1461,10 @@ final class FeedModel: StateInvalidationSubscriber {
   // Enhanced loadMore method with filtering capabilities
   @MainActor
   func loadMoreWithFiltering(filterSettings: FeedFilterSettings) async {
+    if usesCommunityPagination {
+      await loadMore()
+      return
+    }
     guard !Task.isCancelled else { return }
     // Check if we can load more
     guard !isLoading && !isLoadingMore && hasMore && cursor != nil else {
@@ -1557,7 +1627,7 @@ final class FeedModel: StateInvalidationSubscriber {
     successfulResponseFeedKey = nil
     // Clear current posts
     posts.removeAll()
-    cursor = nil
+    publishCursor(nil, addedPosts: false, replacing: true)
     restoredRowsLackCursor = false
     hasMore = true
     error = nil

@@ -58,14 +58,6 @@ struct TrendingTopicsSection: View {
     self.onSelectClusterTrend = onSelectClusterTrend
   }
 
-  private var effectiveSource: TrendingTopicsSource {
-    ClusterTrendFilter.effectiveSource(
-      requested: selectedSource,
-      clusterTrends: clusterTrends,
-      isClusterTrendsAvailable: isClusterTrendsAvailable
-    )
-  }
-
   private var displayItems: [TrendingTopicDisplayItem] {
     switch effectiveSource {
     case .communities:
@@ -84,12 +76,6 @@ struct TrendingTopicsSection: View {
     return "\(effectiveSource.rawValue)|" + appState.topicPreviewPrefetchIdentity(links: links)
   }
 
-  private var headerTitle: LocalizedStringResource {
-    effectiveSource == .communities
-      ? LocalizedStringResource("Trending in Your Communities", comment: "Discovery section header for localized community trends.")
-      : LocalizedStringResource("Trending Topics", comment: "Discovery section header for global trending topics.")
-  }
-
   var body: some View {
     VStack(alignment: .leading, spacing: Space.md) {
       DiscoverySectionHeader(headerTitle) {
@@ -103,10 +89,18 @@ struct TrendingTopicsSection: View {
         }
       }
 
-      if isClusterTrendsAvailable && !clusterTrends.isEmpty {
+      if showSourceBar {
         ClusterTrendSourceBar(selectedSource: effectiveSource) { source in
           onSelectSource?(source)
         }
+        #if os(iOS)
+          if !displayItems.isEmpty {
+            Text(effectiveSource.trendSourceDescription)
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(catbirdTheme.text(.secondary))
+              .padding(.horizontal, Space.screenMargin)
+          }
+        #endif
       }
 
       if displayItems.isEmpty && isLoading {
@@ -202,8 +196,17 @@ struct TrendingTopicsSection: View {
     .padding(.vertical, Space.md)
   }
 
+  private var emptyMessage: LocalizedStringResource {
+    #if os(iOS)
+      if showSourceBar, !topics.isEmpty || !clusterTrends.isEmpty {
+        return effectiveSource.emptyTrendsMessage
+      }
+    #endif
+    return "No trending topics right now. Pull to refresh."
+  }
+
   private var emptyStateView: some View {
-    Text("No trending topics right now. Pull to refresh.")
+    Text(emptyMessage)
       .appFont(AppTextRole.subheadline)
       .foregroundStyle(catbirdTheme.text(.secondary))
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -341,5 +344,38 @@ struct DiscoverySectionHeader<Actions: View>: View {
       .foregroundStyle(catbirdTheme.text(.primary))
       .fixedSize(horizontal: false, vertical: true)
       .accessibilityAddTraits(.isHeader)
+  }
+}
+
+extension TrendingTopicsSection {
+  private var effectiveSource: TrendingTopicsSource {
+    #if os(iOS)
+      selectedSource
+    #else
+      ClusterTrendFilter.effectiveSource(
+        requested: selectedSource,
+        clusterTrends: clusterTrends,
+        isClusterTrendsAvailable: isClusterTrendsAvailable
+      )
+    #endif
+  }
+
+  private var showSourceBar: Bool {
+    #if os(iOS)
+      onSelectSource != nil
+    #else
+      isClusterTrendsAvailable && !clusterTrends.isEmpty
+    #endif
+  }
+
+  private var headerTitle: LocalizedStringResource {
+    #if os(iOS)
+      return effectiveSource == .communities ? "Community trends" : "Global trends"
+    #else
+      return effectiveSource == .communities
+        ? LocalizedStringResource(
+          "Trending in Your Communities", comment: "Discovery section header for localized community trends.")
+        : LocalizedStringResource("Trending Topics", comment: "Discovery section header for global trending topics.")
+    #endif
   }
 }

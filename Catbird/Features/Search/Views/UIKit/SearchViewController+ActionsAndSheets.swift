@@ -340,9 +340,7 @@
 
     func makeAllTrendingTopicsView() -> AllTrendingTopicsView {
       AllTrendingTopicsView(
-        topics: self.viewModel.trendingTopics,
-        clusterTrends: self.viewModel.clusterTrends,
-        selectedSource: self.viewModel.effectiveTrendingSource,
+        liveModel: self.viewModel,
         onSelect: { [weak self] topic in
           self?.dismissActiveSheet {
             self?.handleTopicSelection(topic)
@@ -354,7 +352,8 @@
           }
         },
         onSelectSource: { [weak self] source in
-          self?.viewModel.selectedTrendSource = source
+          guard let self, !self.appState.isAccountSwitchSuspended else { return }
+          self.viewModel.selectedTrendSource = source
         }
       )
     }

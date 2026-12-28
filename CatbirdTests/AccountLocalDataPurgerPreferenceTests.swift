@@ -74,6 +74,23 @@ struct AccountLocalDataPurgerPreferenceTests {
     return settings
   }
 
+  @Test("Only full local data erasure removes an old setup record, and only for that account")
+  @MainActor
+  func previousSetupErasureIsScoped() async throws {
+    let fixture = try Fixture()
+    let firstKey = "onboarding.\(accountA).onboarding.pendingCommitRetry"
+    let secondKey = "onboarding.\(accountB).onboarding.pendingCommitRetry"
+    let bytes = Data(#"{"failedFollowDIDs":["did:plc:prior"],"failedPinnedFeedURIs":[]}"#.utf8)
+    fixture.defaults.set(bytes, forKey: firstKey)
+    fixture.defaults.set(bytes, forKey: secondKey)
+
+    await fixture.purge(accountA, scope: .rebuildableCachesOnly)
+    #expect(fixture.defaults.data(forKey: firstKey) == bytes)
+    await fixture.purge(accountA, scope: .allLocalData)
+    #expect(fixture.defaults.data(forKey: firstKey) == nil)
+    #expect(fixture.defaults.data(forKey: secondKey) == bytes)
+  }
+
   @Test("A rebuildable-caches purge keeps scoped Smart Reply, Ask Catbird, and route preferences intact")
   @MainActor
   func rebuildableCachesPurgePreservesScopedPreferences() async throws {
@@ -115,5 +132,23 @@ struct AccountLocalDataPurgerPreferenceTests {
     #expect(!settings.showComposerWritingTools(for: accountB))
     #expect(settings.offerCatchUpAfterTimeAway(for: accountB))
     #expect(settings.lastFeedVisitDate(for: accountB) == visitDate)
+  }
+
+  @Test("Hidden examples survive cache cleanup and leave with the right account")
+  @MainActor
+  func purgeHiddenExamples() async throws {
+    let fixture = try Fixture()
+    let uri = "at://did:web:publisher.test/app.bsky.feed.post/one"
+    let first = CommunityExampleHideStore(
+      viewerDID: accountA, serviceDID: "did:web:intel.test", defaults: fixture.defaults)
+    let second = CommunityExampleHideStore(
+      viewerDID: accountB, serviceDID: "did:web:intel.test", defaults: fixture.defaults)
+    #expect(first.apply(.hide(uri)))
+    #expect(second.apply(.hide(uri)))
+    await fixture.purge(accountA, scope: .rebuildableCachesOnly)
+    #expect(first.read().contains(uri))
+    await fixture.purge(accountA, scope: .allLocalData)
+    #expect(first.read().isEmpty)
+    #expect(second.read().contains(uri))
   }
 }
