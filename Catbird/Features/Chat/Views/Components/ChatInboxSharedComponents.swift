@@ -2,6 +2,67 @@ import CatbirdMLSCore
 import Petrel
 import SwiftUI
 
+// MARK: - Which Notices Show
+
+/// A notice above the inbox's conversations, in the order shown.
+enum ChatInboxNotice: CaseIterable {
+  case accountRestricted, historyBackup, spacesUnavailable, deviceApproval, chatsUnavailable
+
+  /// The one answer to which notices are on screen. The banners are drawn from it, and the
+  /// loading, empty and failure states move below them whenever it isn't empty.
+  @MainActor
+  static func visible(
+    appState: AppState, session: ChatTabSessionController, deviceApproval: DeviceApprovalModel
+  ) -> [ChatInboxNotice] {
+    allCases.filter { notice in
+      switch notice {
+      case .accountRestricted:
+        return appState.isMLSRuntimeAllowed && appState.isCatbirdAccountRestricted
+      case .historyBackup:
+        return session.coordinator.shouldShowLabyrinthBackupBanner
+      case .spacesUnavailable:
+        guard appState.isMLSRuntimeAllowed, let eligibility = appState.spacesEligibility else { return false }
+        return !eligibility.eligible
+          && !session.isSpacesNoticeDismissed(for: eligibility, userDID: appState.userDID)
+      case .deviceApproval:
+        return appState.isMLSRuntimeAllowed && deviceApproval.hasVisibleBanner
+      case .chatsUnavailable:
+        if case .partialFailure = session.coordinator.inboxLoadStatus { return true }
+        return false
+      }
+    }
+  }
+}
+
+/// Where the inbox's loading, empty or full-failure state goes.
+enum ChatInboxStatePlacement: Equatable {
+  /// There are conversations to show instead.
+  case hidden
+  /// Centered over the empty list.
+  case overlay
+  /// A row under the notices, so it never covers one.
+  case row
+
+  static func of(_ status: UnifiedChatCoordinator.InboxLoadStatus, hasNotices: Bool) -> Self {
+    switch status {
+    case .ready, .partialFailure:
+      return .hidden
+    case .loading, .empty, .fullFailure:
+      return hasNotices ? .row : .overlay
+    }
+  }
+}
+
+/// A list row that holds the inbox state under the notices.
+struct ChatInboxStateRowStyle: ViewModifier {
+  func body(content: Content) -> some View {
+    content
+      .frame(maxWidth: .infinity)
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
+  }
+}
+
 // MARK: - Shared Inbox Notice Banners
 
 /// Shared inline notice banners for the chat inbox across iOS `ChatConversationListView`
@@ -18,7 +79,17 @@ struct ChatInboxNoticeBanners: View {
   }
 
   var body: some View {
-    if self.coordinator.shouldShowLabyrinthBackupBanner {
+    let notices = ChatInboxNotice.visible(
+      appState: self.appState, session: self.session, deviceApproval: self.deviceApproval)
+
+    if notices.contains(.accountRestricted) {
+      Section {
+        CatbirdAccountRestrictedNotice()
+          .modifier(ChatInboxNoticeRowStyle(appState: self.appState))
+      }
+    }
+
+    if notices.contains(.historyBackup) {
       Section {
         LabyrinthBackupInlineBanner(
           userDID: self.appState.userDID,
@@ -30,11 +101,7 @@ struct ChatInboxNoticeBanners: View {
       }
     }
 
-    if self.appState.isMLSRuntimeAllowed,
-      let eligibility = self.appState.spacesEligibility,
-      !eligibility.eligible,
-      !self.session.isSpacesNoticeDismissed(for: eligibility, userDID: self.appState.userDID)
-    {
+    if notices.contains(.spacesUnavailable), let eligibility = self.appState.spacesEligibility {
       Section {
         MLSSpacesNoticeCard(
           eligibility: eligibility,
@@ -57,7 +124,7 @@ struct ChatInboxNoticeBanners: View {
       }
     }
 
-    if self.appState.isMLSRuntimeAllowed, self.deviceApproval.hasVisibleBanner {
+    if notices.contains(.deviceApproval) {
       Section {
         DeviceApprovalCard(model: self.deviceApproval)
           .modifier(ChatInboxNoticeRowStyle(appState: self.appState))

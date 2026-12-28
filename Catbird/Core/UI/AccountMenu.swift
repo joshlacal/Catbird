@@ -53,6 +53,15 @@ struct AccountMenu: View, Equatable {
   }
 
   var body: some View {
+    let showsQuickFilters = onOpenQuickFilters != nil
+    let accessibilityValue = AccountMenuFilterIndicator.accessibilityValue(
+      activeFilterCount: activeFilterCount,
+      showsQuickFilters: showsQuickFilters
+    )
+    let accessibilityHint = AccountMenuFilterIndicator.accessibilityHint(
+      showsQuickFilters: showsQuickFilters
+    )
+
     Menu {
       navigationSection()
 
@@ -70,15 +79,15 @@ struct AccountMenu: View, Equatable {
       }
       .accessibilityIdentifier("toolbar.accountMenu.settings")
     } label: {
-      AccountMenuAvatarLabel().macOSHitTarget()
+      AccountMenuAvatarLabel(
+        activeFilterCount: activeFilterCount,
+        showsQuickFilters: showsQuickFilters
+      )
+      .macOSHitTarget()
     }
     .accessibilityLabel(Text("Account menu", comment: "Accessibility label for the toolbar avatar menu button."))
-    .accessibilityHint(
-      Text(
-        "Opens Profile, account switching, and Settings.",
-        comment: "Accessibility hint for the toolbar avatar menu button."
-      )
-    )
+    .accessibilityValue(Text(verbatim: accessibilityValue))
+    .accessibilityHint(Text(verbatim: accessibilityHint))
     .accessibilityIdentifier("toolbar.accountMenu")
     .sheet(isPresented: $showingFallbackAccountSwitcher) {
       AccountSwitcherView()
@@ -207,11 +216,51 @@ struct AccountMenu: View, Equatable {
   }
 }
 
+// MARK: - Filter Indicator
+
+/// Pure presentation helpers for the avatar trigger's active Quick Filter badge and VoiceOver copy.
+enum AccountMenuFilterIndicator {
+  static func badgeText(activeFilterCount: Int, showsQuickFilters: Bool) -> String? {
+    guard showsQuickFilters, activeFilterCount > 0 else { return nil }
+    return activeFilterCount > 9 ? "9+" : "\(activeFilterCount)"
+  }
+
+  static func accessibilityValue(activeFilterCount: Int, showsQuickFilters: Bool) -> String {
+    guard showsQuickFilters, activeFilterCount > 0 else { return "" }
+    if activeFilterCount == 1 {
+      return String(
+        localized: "1 quick filter active",
+        comment: "Accessibility value announcing one active feed quick filter on the toolbar avatar menu button."
+      )
+    }
+    return String(
+      localized: "\(activeFilterCount) quick filters active",
+      comment: "Accessibility value announcing multiple active feed quick filters on the toolbar avatar menu button."
+    )
+  }
+
+  static func accessibilityHint(showsQuickFilters: Bool) -> String {
+    if showsQuickFilters {
+      return String(
+        localized: "Opens Profile, Quick Filters, account switching, and Settings.",
+        comment: "Accessibility hint for the toolbar avatar menu button on feed screens."
+      )
+    }
+    return String(
+      localized: "Opens Profile, account switching, and Settings.",
+      comment: "Accessibility hint for the toolbar avatar menu button."
+    )
+  }
+}
+
 /// The active account's avatar. A view of its own so a profile or avatar update redraws
 /// only the button face, not the menu behind it.
 private struct AccountMenuAvatarLabel: View {
   @Environment(AppState.self) private var appState
   @Environment(AppStateManager.self) private var appStateManager
+
+  let activeFilterCount: Int
+  let showsQuickFilters: Bool
 
   var body: some View {
     // Only trust a loaded profile that belongs to the account being shown.
@@ -221,6 +270,10 @@ private struct AccountMenuAvatarLabel: View {
     let account = appStateManager.authentication.availableAccounts
       .first { $0.did == appState.userDID }
     let avatarURL = profile?.finalAvatarURL() ?? account?.cachedAvatarURL
+    let badgeText = AccountMenuFilterIndicator.badgeText(
+      activeFilterCount: activeFilterCount,
+      showsQuickFilters: showsQuickFilters
+    )
 
     AvatarView(
       did: appState.userDID,
@@ -234,5 +287,101 @@ private struct AccountMenuAvatarLabel: View {
     .frame(width: AvatarSize.sm, height: AvatarSize.sm)
     .clipShape(Circle())
     .id("\(appState.userDID)-\(avatarURL?.absoluteString ?? "noavatar")")
+    .overlay {
+      if let badgeText {
+        AccountMenuFilterDecoration(text: badgeText)
+      }
+    }
+  }
+}
+
+/// The ring and count over the avatar while Quick Filters are on. Toolbar glass recolors shapes
+/// and text, which washes the count out, so they are drawn into one picture that it leaves alone.
+/// It overhangs the avatar without taking layout space, so the toolbar button stays round.
+private struct AccountMenuFilterDecoration: View {
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.fontManager) private var fontManager
+  @Environment(\.displayScale) private var displayScale
+  @Environment(\.legibilityWeight) private var legibilityWeight
+
+  let text: String
+
+  /// Everything the picture depends on. The colors stand for the theme and the accent.
+  private struct Look: Hashable {
+    let text: String
+    let ring: Color
+    let fill: Color
+    let edge: Color
+    let scale: CGFloat
+    // periphery:ignore - read only through the synthesized Hashable conformance.
+    let fontGeneration: Int
+    // periphery:ignore - read only through the synthesized Hashable conformance.
+    let isBold: Bool
+  }
+
+  /// Drawn once for each look, so a redraw of the toolbar doesn't run the renderer again.
+  @MainActor private static var pictures: [Look: CGImage] = [:]
+
+  var body: some View {
+    if let picture {
+      Image(decorative: picture, scale: displayScale)
+        .renderingMode(.original)
+        .allowsHitTesting(false)
+    }
+  }
+
+  private var picture: CGImage? {
+    let look = Look(
+      text: text,
+      ring: catbirdTheme.accentChrome,
+      fill: catbirdTheme.accentText,
+      edge: catbirdTheme.surface(.canvas),
+      scale: displayScale,
+      fontGeneration: fontManager.generation,
+      isBold: legibilityWeight == .bold
+    )
+    if let drawn = Self.pictures[look] { return drawn }
+    let drawn = draw(look)
+    Self.pictures[look] = drawn
+    return drawn
+  }
+
+  private func draw(_ look: Look) -> CGImage? {
+    // The renderer starts from a default environment. The colors are fixed values that are
+    // already resolved for this theme and contrast; only the font settings need passing in.
+    let artwork = ZStack(alignment: .bottomTrailing) {
+      Circle()
+        .strokeBorder(look.ring, lineWidth: Space.hairline)
+        .frame(width: AvatarSize.sm, height: AvatarSize.sm)
+        .padding(Space.xs)
+      AccountMenuFilterCountBadge(text: look.text, ink: look.edge, fill: look.fill, edge: look.edge)
+    }
+    .environment(\.fontManager, fontManager)
+    .environment(\.legibilityWeight, legibilityWeight)
+    let renderer = ImageRenderer(content: artwork)
+    renderer.scale = look.scale
+    return renderer.cgImage
+  }
+}
+
+private struct AccountMenuFilterCountBadge: View {
+  let text: String
+  /// The canvas color on `accentText`, a pair that keeps at least 4.5 to 1 in every theme and accent.
+  let ink: Color
+  let fill: Color
+  let edge: Color
+
+  var body: some View {
+    // A fixed size: a larger one would hide the avatar. VoiceOver speaks the count.
+    Text(verbatim: text)
+      .appFont(fixedSize: 11, weight: .semibold)
+      .monospacedDigit()
+      .foregroundStyle(ink)
+      .lineLimit(1)
+      .padding(.horizontal, Space.xs)
+      .frame(minWidth: Space.lg, minHeight: Space.lg)
+      .background(Radius.capsule.fill(fill))
+      .padding(Space.hairline)
+      .background(Radius.capsule.fill(edge))
   }
 }

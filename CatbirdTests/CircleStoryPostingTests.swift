@@ -2,6 +2,7 @@ import CatbirdMLSCore
 import Foundation
 import Petrel
 import PetrelCatbird
+import Synchronization
 import Testing
 
 @testable import Catbird
@@ -16,7 +17,10 @@ struct CircleStoryPostingTests {
     let result = try await harness.post()
 
     #expect(result == .posted(try ATProtocolURI(uriString: firstStory)))
-    #expect(await harness.transport.calls == ["list", "upload", "put", "publish"])
+    let calls = await harness.transport.calls
+    #expect(calls.count == 4)
+    #expect(Set(calls.prefix(2)) == ["list", "upload"])
+    #expect(Array(calls.dropFirst(2)) == ["put", "publish"])
     let upload = try #require(await harness.transport.uploads.first)
     #expect(upload != StoryFixtures.jpeg)
     let record = try #require(await harness.transport.records[firstStory])
@@ -49,7 +53,9 @@ struct CircleStoryPostingTests {
       return false
     }
     #expect(result == .cancelled)
-    #expect(await harness.transport.calls == ["list", "upload"])
+    let calls = await harness.transport.calls
+    #expect(calls.count == 2)
+    #expect(Set(calls) == ["list", "upload"])
   }
 
   @Test("Stories switched off posts nothing")
@@ -76,7 +82,10 @@ struct CircleStoryPostingTests {
     let harness = StoryHarness()
     await harness.transport.fail(.put, CircleStoryWriteError.unknown)
     _ = try await harness.post()
-    #expect(await harness.transport.calls == ["list", "upload", "put", "put", "publish"])
+    let calls = await harness.transport.calls
+    #expect(calls.count == 5)
+    #expect(Set(calls.prefix(2)) == ["list", "upload"])
+    #expect(Array(calls.dropFirst(2)) == ["put", "put", "publish"])
     let puts = await harness.transport.puts
     #expect(puts[0].story == puts[1].story)
     #expect(puts[0].serviceHalf == puts[1].serviceHalf)
@@ -88,7 +97,10 @@ struct CircleStoryPostingTests {
     await harness.transport.fail(
       .put, CircleStoryWriteError.unknown, CircleStoryWriteError.unknown, CircleStoryWriteError.unknown)
     await #expect(throws: CircleStoryError.network) { try await harness.post() }
-    #expect(await harness.transport.calls == ["list", "upload", "put", "put", "put", "end"])
+    let calls = await harness.transport.calls
+    #expect(calls.count == 6)
+    #expect(Set(calls.prefix(2)) == ["list", "upload"])
+    #expect(Array(calls.dropFirst(2)) == ["put", "put", "put", "end"])
     #expect(harness.store.pending.isEmpty)
   }
 
@@ -97,7 +109,10 @@ struct CircleStoryPostingTests {
     let harness = StoryHarness()
     await harness.transport.fail(.put, CircleStoryWriteError.rejected)
     await #expect(throws: CircleStoryError.postFailed) { try await harness.post() }
-    #expect(await harness.transport.calls == ["list", "upload", "put"])
+    let calls = await harness.transport.calls
+    #expect(calls.count == 3)
+    #expect(Set(calls.prefix(2)) == ["list", "upload"])
+    #expect(Array(calls.dropFirst(2)) == ["put"])
     #expect(harness.store.pending.isEmpty)
   }
 
@@ -106,7 +121,10 @@ struct CircleStoryPostingTests {
     let harness = StoryHarness()
     await harness.transport.fail(.publish, CircleStoryWriteError.rejected)
     await #expect(throws: CircleStoryError.postFailed) { try await harness.post() }
-    #expect(await harness.transport.calls == ["list", "upload", "put", "publish", "exists", "end"])
+    let calls = await harness.transport.calls
+    #expect(calls.count == 6)
+    #expect(Set(calls.prefix(2)) == ["list", "upload"])
+    #expect(Array(calls.dropFirst(2)) == ["put", "publish", "exists", "end"])
     #expect(harness.store.pending.isEmpty)
   }
 
@@ -170,7 +188,13 @@ struct CircleStoryPostingTests {
     let call = try #require(StoryTransport.Call(rawValue: step))
     await harness.transport.on(call) { harness.switchAccount() }
     await #expect(throws: CancellationError.self) { try await harness.post() }
-    #expect(await harness.transport.calls.last == step)
+    let calls = await harness.transport.calls
+    #expect(calls.contains(step))
+    if step == "put" {
+      #expect(calls.last == "put")
+    } else {
+      #expect(await harness.transport.count(.put) == 0)
+    }
     #expect(await harness.transport.count(.publish) == 0)
   }
 
@@ -202,6 +226,32 @@ struct CircleStoryPostingTests {
     model.resolve(postWithoutThem: true)
     await model.settle()
     #expect(model.state == .posted)
+  }
+
+  @Test("Preparation overlaps server-time lookup, picture upload, and audience resolution")
+  func concurrentPreparationOverlap() async throws {
+    let audienceStarted = Mutex(false)
+    let harness = StoryHarness(audience: { _ in
+      audienceStarted.withLock { $0 = true }
+      return CircleStoryAudience(memberDIDs: [StoryFixtures.bob], highestKeyVersion: 4)
+    })
+    await harness.transport.hold(.list)
+    let postTask = Task { try await harness.post() }
+    for _ in 0..<200 {
+      if await harness.transport.isHolding(.list),
+        await harness.transport.count(.upload) == 1,
+        audienceStarted.withLock({ $0 })
+      {
+        break
+      }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(await harness.transport.isHolding(.list))
+    #expect(await harness.transport.count(.upload) == 1)
+    #expect(audienceStarted.withLock { $0 })
+    await harness.transport.release(.list)
+    let result = try await postTask.value
+    #expect(result == .posted(try ATProtocolURI(uriString: firstStory)))
   }
 }
 
