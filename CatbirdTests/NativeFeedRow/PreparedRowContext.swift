@@ -39,6 +39,7 @@
       let scale =
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.scale }.first ?? 3
       traits = UITraitCollection { traits in
+        traits.horizontalSizeClass = .compact
         traits.displayScale = scale
         traits.preferredContentSizeCategory = contentSize
       }
