@@ -44,6 +44,8 @@ UPLOAD_SCRIPT = REPO_ROOT / "scripts/upload-glitchtip-symbols.sh"
 TELEMETRY_SCRIPT = REPO_ROOT / "scripts/generate_telemetry_xcconfig.py"
 VERIFY_SCRIPT = REPO_ROOT / "scripts/verify_glitchtip_symbols.py"
 RELEASE_BUILD_WORKFLOW = REPO_ROOT / ".github/workflows/release-build.yml"
+RELEASE_BUILD_MACOS_WORKFLOW = REPO_ROOT / ".github/workflows/release-build-macos.yml"
+MACOS_BUILD_WORKFLOW = REPO_ROOT / ".github/workflows/macos-build.yml"
 RELEASE_CD_WORKFLOW = REPO_ROOT / ".github/workflows/release-cd.yml"
 ENTITLEMENT_AUDIT_WORKFLOW = REPO_ROOT / ".github/workflows/entitlement-audit.yml"
 
@@ -459,6 +461,7 @@ class WorkflowValidationTests(unittest.TestCase):
     self.assertIn("main", on_block["push"]["branches"])
 
     concurrency = data["concurrency"]
+    self.assertIn("release-build-ios-", concurrency["group"])
     self.assertIn("github.event.action == 'labeled'", concurrency["group"])
     self.assertIn("github.event.label.name != 'verify-release'", concurrency["group"])
     self.assertIn("-label-noop", concurrency["group"])
@@ -504,6 +507,83 @@ class WorkflowValidationTests(unittest.TestCase):
     self.assertIn("VALIDATE_PRODUCT", workflow_text)
     self.assertIn("verify_ios_ci_dependencies.py", workflow_text)
 
+  def test_release_build_macos_workflow_structure_and_shell_syntax(self):
+    ios_data = load_yaml(RELEASE_BUILD_WORKFLOW)
+    data = self._check_workflow_shell_steps(RELEASE_BUILD_MACOS_WORKFLOW)
+    on_block = data.get("on", data.get(True, data.get("true")))
+    self.assertIn("schedule", on_block)
+    self.assertTrue(
+        any(isinstance(entry, dict) and entry.get("cron") for entry in on_block["schedule"]),
+        msg="release-build-macos.yml must define at least one cron schedule",
+    )
+    self.assertIn("workflow_dispatch", on_block)
+    # macOS Release builds must not run on routine PRs or every main push.
+    self.assertNotIn("pull_request", on_block)
+    self.assertNotIn("push", on_block)
+
+    concurrency = data["concurrency"]
+    self.assertIn("release-build-macos-", concurrency["group"])
+    self.assertNotEqual(concurrency["group"], ios_data["concurrency"]["group"])
+    self.assertIn("workflow_dispatch", concurrency["group"])
+    self.assertIn("github.run_id", concurrency["group"])
+    self.assertIs(concurrency["cancel-in-progress"], False)
+
+    job = data["jobs"]["release-build-macos"]
+    self.assertEqual(job["name"], "Release Build (macOS)")
+    self.assertEqual(job["runs-on"], "xcode-27")
+    self.assertGreaterEqual(job["timeout-minutes"], 300)
+
+    setup_steps = [
+        s
+        for s in job["steps"]
+        if s.get("uses") == "./Catbird/.github/actions/setup-xcode-workspace"
+    ]
+    self.assertEqual(len(setup_steps), 1)
+    self.assertEqual(setup_steps[0]["with"]["platform"], "macos")
+    self.assertEqual(setup_steps[0]["with"]["cache_derived_data"], "true")
+    self.assertEqual(setup_steps[0]["with"]["derived_data_cache_mode"], "restore-only")
+    self.assertEqual(setup_steps[0]["with"]["configuration"], "release")
+
+    save_steps = [
+        s
+        for s in job["steps"]
+        if str(s.get("uses", "")).startswith("actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+    ]
+    self.assertEqual(len(save_steps), 1)
+    self.assertIn("always()", save_steps[0].get("if", ""))
+    self.assertIn("!cancelled()", save_steps[0].get("if", ""))
+
+    workflow_text = RELEASE_BUILD_MACOS_WORKFLOW.read_text(encoding="utf-8")
+    self.assertNotIn("DEBUG_INFORMATION_FORMAT=dwarf\n", workflow_text)
+    self.assertNotIn("DEBUG_INFORMATION_FORMAT=dwarf ", workflow_text)
+    self.assertIn("dwarf-with-dsym", workflow_text)
+    self.assertIn("wholemodule", workflow_text)
+    self.assertIn("VALIDATE_PRODUCT", workflow_text)
+    self.assertIn("generic/platform=macOS", workflow_text)
+    self.assertIn("Catbird.app/Contents/MacOS/Catbird", workflow_text)
+    self.assertIn("dwarfdump --uuid", workflow_text)
+
+  def test_macos_build_workflow_concurrency_and_schedule(self):
+    data = self._check_workflow_shell_steps(MACOS_BUILD_WORKFLOW)
+    on_block = data.get("on", data.get(True, data.get("true")))
+    self.assertIn("push", on_block)
+    self.assertIn("main", on_block["push"]["branches"])
+    self.assertIn("staging", on_block["push"]["branches"])
+    self.assertIn("schedule", on_block)
+    self.assertTrue(
+        any(isinstance(entry, dict) and entry.get("cron") for entry in on_block["schedule"]),
+        msg="macos-build.yml must define a scheduled cron fallback",
+    )
+    self.assertIn("workflow_dispatch", on_block)
+
+    concurrency = data["concurrency"]
+    self.assertIn("macos-build-", concurrency["group"])
+    cancel_expr = concurrency["cancel-in-progress"]
+    self.assertIsNot(cancel_expr, True)
+    cancel_text = str(cancel_expr)
+    self.assertIn("github.ref != 'refs/heads/main'", cancel_text)
+    self.assertIn("github.ref != 'refs/heads/staging'", cancel_text)
+
   def test_setup_xcode_workspace_action_uses_node24_cache_and_valid_shell(self):
     action_path = REPO_ROOT / ".github/actions/setup-xcode-workspace/action.yml"
     data = load_yaml(action_path)
@@ -524,14 +604,16 @@ class WorkflowValidationTests(unittest.TestCase):
     self.assertIn("actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", cache_uses)
 
   def test_release_build_pr_fanout_constraints(self):
-    # push to main and workflow_dispatch keep the full iOS + macOS matrix
+    # push to main and workflow_dispatch run ONLY iOS (macOS runs in release-build-macos.yml)
     for event_name in ("push", "workflow_dispatch"):
       decision = select_release_build_targets.select_targets(event_name=event_name)
       self.assertTrue(decision["should_run"])
       self.assertEqual(
-          {item["platform"] for item in decision["matrix"]},
-          {"ios", "macos"},
+          [item["platform"] for item in decision["matrix"]],
+          ["ios"],
       )
+      self.assertEqual(decision["matrix"][0]["label"], "iOS")
+      self.assertEqual(decision["matrix"][0]["setup_platform"], "ios-device")
 
     # Routine Swift PR without verify-release label schedules zero xcode-27 jobs
     swift_only = select_release_build_targets.select_targets(
