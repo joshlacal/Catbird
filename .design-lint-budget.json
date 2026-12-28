@@ -235,10 +235,6 @@
       "raw_color" : 1,
       "raw_spacing" : 6
     },
-    "Catbird/Features/Circles/Views/CircleReportView.swift" : {
-      "raw_color" : 1,
-      "raw_font" : 1
-    },
     "Catbird/Features/Circles/Views/CreateCircleView.swift" : {
       "raw_font" : 2
     },
@@ -711,9 +707,9 @@
     "deprecated_foreground_color" : 88,
     "off_grid_spacing" : 51,
     "raw_animation" : 28,
-    "raw_color" : 301,
+    "raw_color" : 300,
     "raw_corner_radius" : 35,
-    "raw_font" : 110,
+    "raw_font" : 109,
     "raw_spacing" : 535,
     "raw_symbol_effect" : 4,
     "raw_transition" : 19,
@@ -726,5 +722,5 @@
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 1266
+  "totalViolations" : 1264
 }
