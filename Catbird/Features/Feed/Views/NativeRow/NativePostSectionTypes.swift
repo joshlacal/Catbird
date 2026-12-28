@@ -22,6 +22,7 @@
     let isAutomated: Bool
     let pronouns: String?
     let replyIndicator: NativeFeedRowReplyIndicatorContent?
+    let languageLine: NativeFeedRowLanguageLineContent?
     let actionBarState: FeedActionBarState
     let actionBarCounts: FeedActionBarCounts?
     let avatarURL: URL?
@@ -45,6 +46,7 @@
       self.isAutomated = content.isAutomated
       self.pronouns = content.pronouns
       self.replyIndicator = content.replyIndicator
+      self.languageLine = content.languageLine
       self.actionBarState = content.actionBarState
       self.actionBarCounts = content.actionBarCounts
       self.avatarURL = content.avatarURL
@@ -69,6 +71,7 @@
       self.isAutomated = content.isAutomated
       self.pronouns = content.pronouns
       self.replyIndicator = content.replyIndicator
+      self.languageLine = content.languageLine
       self.actionBarState = content.actionBarState
       self.actionBarCounts = content.actionBarCounts
       self.avatarURL = content.avatarURL
