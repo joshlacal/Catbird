@@ -140,7 +140,8 @@ extension GifLightTableTests {
       Issue.record("Expected search token for query A")
       return
     }
-    #expect(state.applySearchSuccess(searchA, results: [gifA1], nextCursor: "cursor-a-1"))
+    let appliedSearchA = state.applySearchSuccess(searchA, results: [gifA1], nextCursor: "cursor-a-1")
+    #expect(appliedSearchA)
 
     guard let pageA = state.beginPagination() else {
       Issue.record("Expected pagination token for query A")
@@ -152,7 +153,8 @@ extension GifLightTableTests {
       Issue.record("Expected search token for query B")
       return
     }
-    #expect(state.applySearchSuccess(searchB, results: [gifB1], nextCursor: "cursor-b-1"))
+    let appliedSearchB = state.applySearchSuccess(searchB, results: [gifB1], nextCursor: "cursor-b-1")
+    #expect(appliedSearchB)
 
     guard let pageB = state.beginPagination() else {
       Issue.record("Expected pagination token for query B")
@@ -160,15 +162,18 @@ extension GifLightTableTests {
     }
     #expect(state.isLoadingMore)
 
-    #expect(!state.applyPaginationSuccess(pageA, results: [gifA2], nextCursor: "cursor-a-2"))
+    let appliedStalePageA = state.applyPaginationSuccess(pageA, results: [gifA2], nextCursor: "cursor-a-2")
+    #expect(!appliedStalePageA)
     #expect(state.gifs.map(\.id) == ["b-1"])
     #expect(state.nextCursor == "cursor-b-1")
     #expect(state.isLoadingMore)
 
-    #expect(!state.applyPaginationFailure(pageA))
+    let appliedStaleFailureA = state.applyPaginationFailure(pageA)
+    #expect(!appliedStaleFailureA)
     #expect(state.isLoadingMore)
 
-    #expect(state.applyPaginationSuccess(pageB, results: [gifB1, gifB2], nextCursor: "cursor-b-2"))
+    let appliedPageB = state.applyPaginationSuccess(pageB, results: [gifB1, gifB2], nextCursor: "cursor-b-2")
+    #expect(appliedPageB)
     #expect(state.gifs.map(\.id) == ["b-1", "b-2"])
     #expect(state.nextCursor == "cursor-b-2")
     #expect(!state.isLoadingMore)
@@ -184,7 +189,8 @@ extension GifLightTableTests {
       Issue.record("Expected search token for query A")
       return
     }
-    #expect(state.applySearchSuccess(searchA, results: [gifA1], nextCursor: "cursor-a-1"))
+    let appliedSearchA = state.applySearchSuccess(searchA, results: [gifA1], nextCursor: "cursor-a-1")
+    #expect(appliedSearchA)
 
     guard let pageA = state.beginPagination() else {
       Issue.record("Expected pagination token for query A")
@@ -198,8 +204,10 @@ extension GifLightTableTests {
     #expect(!state.showingSearch)
     #expect(!state.isLoadingMore)
 
-    #expect(!state.applyPaginationSuccess(pageA, results: [gifA2], nextCursor: "cursor-a-2"))
-    #expect(!state.applyPaginationFailure(pageA))
+    let appliedStalePageA = state.applyPaginationSuccess(pageA, results: [gifA2], nextCursor: "cursor-a-2")
+    let appliedStaleFailureA = state.applyPaginationFailure(pageA)
+    #expect(!appliedStalePageA)
+    #expect(!appliedStaleFailureA)
     #expect(state.gifs.isEmpty)
     #expect(state.nextCursor == nil)
     #expect(!state.showingSearch)
@@ -216,7 +224,8 @@ extension GifLightTableTests {
       Issue.record("Expected first search token")
       return
     }
-    #expect(state.applySearchSuccess(firstSearch, results: [staleGif], nextCursor: "cursor-1"))
+    let appliedFirstSearch = state.applySearchSuccess(firstSearch, results: [staleGif], nextCursor: "cursor-1")
+    #expect(appliedFirstSearch)
 
     guard let stalePage = state.beginPagination() else {
       Issue.record("Expected first pagination token")
@@ -228,23 +237,32 @@ extension GifLightTableTests {
       return
     }
 
-    #expect(!state.applySearchFailure(firstSearch))
+    let appliedStaleSearchFailure = state.applySearchFailure(firstSearch)
+    #expect(!appliedStaleSearchFailure)
     #expect(!state.searchFailed)
     #expect(state.isLoading)
 
-    #expect(state.applySearchSuccess(secondSearch, results: [freshGif], nextCursor: "cursor-1"))
+    let appliedSecondSearch = state.applySearchSuccess(secondSearch, results: [freshGif], nextCursor: "cursor-1")
+    #expect(appliedSecondSearch)
     guard let freshPage = state.beginPagination() else {
       Issue.record("Expected second pagination token")
       return
     }
 
-    #expect(!state.applyPaginationSuccess(stalePage, results: [staleGif], nextCursor: "stale-next"))
-    #expect(!state.applyPaginationFailure(stalePage))
+    let appliedStalePageSuccess = state.applyPaginationSuccess(
+      stalePage,
+      results: [staleGif],
+      nextCursor: "stale-next"
+    )
+    let appliedStalePageFailure = state.applyPaginationFailure(stalePage)
+    #expect(!appliedStalePageSuccess)
+    #expect(!appliedStalePageFailure)
     #expect(state.gifs.map(\.id) == ["fresh-cat"])
     #expect(state.nextCursor == "cursor-1")
     #expect(state.isLoadingMore)
 
-    #expect(state.applyPaginationFailure(freshPage))
+    let appliedFreshPageFailure = state.applyPaginationFailure(freshPage)
+    #expect(appliedFreshPageFailure)
     #expect(!state.isLoadingMore)
     #expect(state.nextCursor == "cursor-1")
   }
@@ -276,31 +294,38 @@ extension GifLightTableTests {
   func reduceMotionTrackScrubKeepsStateAndLabelSynced() {
     var playback = GifLightTablePlaybackState()
 
-    #expect(
-      playback.configureInitialPlayback(hasInitialExternalScrub: false, reduceMotion: true)
-        == .pause
+    let initial = playback.configureInitialPlayback(
+      hasInitialExternalScrub: false,
+      reduceMotion: true
     )
+    #expect(initial == .pause)
     #expect(!playback.isPlaying)
     #expect(playback.toggleAccessibilityLabel == "Play GIF preview")
 
-    #expect(playback.togglePlayback() == .play)
+    let started = playback.togglePlayback()
+    #expect(started == .play)
     #expect(playback.isPlaying)
     #expect(playback.toggleAccessibilityLabel == "Pause GIF preview")
 
-    #expect(playback.beginTrackScrub() == .pause)
+    let pausedForScrub = playback.beginTrackScrub()
+    #expect(pausedForScrub == .pause)
     #expect(!playback.isPlaying)
     #expect(playback.toggleAccessibilityLabel == "Play GIF preview")
 
-    #expect(playback.endTrackScrub(reduceMotion: true) == .pause)
+    let stayedPaused = playback.endTrackScrub(reduceMotion: true)
+    #expect(stayedPaused == .pause)
     #expect(!playback.isPlaying)
     #expect(playback.toggleAccessibilityLabel == "Play GIF preview")
 
-    #expect(playback.togglePlayback() == .play)
+    let resumedManually = playback.togglePlayback()
+    #expect(resumedManually == .play)
     #expect(playback.isPlaying)
     #expect(playback.toggleAccessibilityLabel == "Pause GIF preview")
 
-    #expect(playback.beginTrackScrub() == .pause)
-    #expect(playback.endTrackScrub(reduceMotion: false) == .play)
+    let pausedAgain = playback.beginTrackScrub()
+    let resumedAfterScrub = playback.endTrackScrub(reduceMotion: false)
+    #expect(pausedAgain == .pause)
+    #expect(resumedAfterScrub == .play)
     #expect(playback.isPlaying)
     #expect(playback.toggleAccessibilityLabel == "Pause GIF preview")
   }
