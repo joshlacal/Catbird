@@ -113,6 +113,18 @@ struct DiscoverySettingsView: View {
         Toggle("Show Trending Topics", isOn: Binding(
           get: { appState.appSettings.showTrendingTopics }, set: { appState.appSettings.showTrendingTopics = $0 }
         )).settingsControl(.init(rawValue: "feed.trendingTopics"))
+        Picker(
+          "Trending Topics Source",
+          selection: Binding(
+            get: { appState.appSettings.resolvedTrendingTopicsSource },
+            set: { appState.appSettings.resolvedTrendingTopicsSource = $0 }
+          )
+        ) {
+          Text("Your Communities").tag(TrendingTopicsSource.communities)
+          Text("Global").tag(TrendingTopicsSource.global)
+        }
+        .disabled(!appState.appSettings.showTrendingTopics || !appState.appSettings.canEditPersistedSettings)
+        .settingsControl(.init(rawValue: "feed.trendingTopicsSource"))
         Toggle("Show Trending Videos", isOn: Binding(
           get: { appState.appSettings.showTrendingVideos }, set: { appState.appSettings.showTrendingVideos = $0 }
         )).settingsControl(.init(rawValue: "feed.trendingVideos"))

@@ -71,21 +71,29 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   public private(set) var isClusterTrendsLoading: Bool = false
   public private(set) var hasLoadedClusterTrends: Bool = false
   public private(set) var isClusterTrendsAvailable: Bool = false
-  @ObservationIgnored private var ephemeralTrendSource: TrendingTopicsSource?
+  private var ephemeralTrendSource: TrendingTopicsSource?
+  private var ephemeralTrendSourceAccountDID: String?
   public var selectedTrendSource: TrendingTopicsSource {
     get {
       if appState.appSettings.canEditPersistedSettings {
         return appState.appSettings.resolvedTrendingTopicsSource
       }
-      return ephemeralTrendSource ?? appState.appSettings.resolvedTrendingTopicsSource
+      if ephemeralTrendSourceAccountDID == appState.userDID, let ephemeralTrendSource {
+        return ephemeralTrendSource
+      }
+      return appState.appSettings.resolvedTrendingTopicsSource
     }
     set {
       if appState.appSettings.canEditPersistedSettings {
+        resetEphemeralTrendSourceIfNeeded()
         guard appState.appSettings.resolvedTrendingTopicsSource != newValue else { return }
         appState.appSettings.resolvedTrendingTopicsSource = newValue
       } else {
-        guard ephemeralTrendSource != newValue else { return }
+        let sameSelection =
+          ephemeralTrendSourceAccountDID == appState.userDID && ephemeralTrendSource == newValue
+        guard !sameSelection else { return }
         ephemeralTrendSource = newValue
+        ephemeralTrendSourceAccountDID = appState.userDID
       }
       if isSubscribed {
         let scale = lastKnownDisplayScale ?? 1.0
@@ -155,6 +163,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   private var lastKnownDisplayScale: CGFloat?
   private var appliedHardInvalidationVersion: UInt64
   @ObservationIgnored private var trendingCacheObserverID: UUID?
+  @ObservationIgnored private var appSettingsObserver: NSObjectProtocol?
   private var hasLoadedLocalPreferencesAndStoredSearches = false
   private var isSubscribed = false
   /// Set when filters were restored from a recent or saved search, so typing a new query starts
@@ -190,12 +199,36 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     trendingCacheObserverID = appState.trendingTopicMediaStore.lists.addObserver(owner: self) { [weak self] accountDID in
       self?.handleSharedTrendingCacheUpdate(for: accountDID)
     }
+    appSettingsObserver = NotificationCenter.default.addObserver(
+      forName: NSNotification.Name("AppSettingsChanged"),
+      object: appState.appSettings,
+      queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.resetEphemeralTrendSourceIfNeeded()
+      }
+    }
     rebuildNormalizedTrendingTerms()
   }
 
   isolated deinit {
     if let trendingCacheObserverID {
       appState.trendingTopicMediaStore.lists.removeObserver(trendingCacheObserverID)
+    }
+    if let appSettingsObserver {
+      NotificationCenter.default.removeObserver(appSettingsObserver)
+    }
+  }
+
+  private func resetEphemeralTrendSourceIfNeeded() {
+    guard appState.appSettings.canEditPersistedSettings || ephemeralTrendSourceAccountDID != appState.userDID else {
+      return
+    }
+    if ephemeralTrendSource != nil {
+      ephemeralTrendSource = nil
+    }
+    if ephemeralTrendSourceAccountDID != nil {
+      ephemeralTrendSourceAccountDID = nil
     }
   }
 
@@ -318,6 +351,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   @discardableResult
   public func syncCachedTrendingContent(displayScale: CGFloat? = nil) -> Bool {
     guard !appState.isAccountSwitchSuspended else { return false }
+    resetEphemeralTrendSourceIfNeeded()
     let viewerDID = appState.userDID
     guard !viewerDID.isEmpty else { return false }
     let clearedForHardInvalidation = clearIfHardInvalidated()
@@ -1724,6 +1758,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         isClusterTrendsAvailable = false
         hasLoadedClusterTrends = false
         ephemeralTrendSource = nil
+        ephemeralTrendSourceAccountDID = nil
         trendingVideos = []
         hasLoadedTrendingTopics = false
         appliedTrendsVersion = nil

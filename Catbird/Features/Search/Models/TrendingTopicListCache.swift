@@ -144,7 +144,7 @@ final class TrendingTopicListCache {
     let fetchedAt = now()
     trends[accountDID] = Cached(value: list, fetchedAt: fetchedAt, version: allocateVersion())
     if list.isEmpty {
-      disk.remove(accountDID: accountDID)
+      disk.removeGlobalTrends(accountDID: accountDID)
     } else {
       disk.store(list, accountDID: accountDID, savedAt: fetchedAt)
     }

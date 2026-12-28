@@ -61,6 +61,21 @@ struct SettingsPolishTests {
     #expect(legacyFeedServerMatches.contains { $0.target.screen == .providers && $0.target.control?.rawValue == "advanced.appView" })
   }
 
+  @Test("SettingsCatalog indexes Trending Topics Source with Discovery control ID and aliases")
+  func settingsCatalogTrendingTopicsSourceSearch() {
+    let expectedTarget = SettingsTarget(
+      screen: .discovery,
+      control: SettingsControlID(rawValue: "feed.trendingTopicsSource")
+    )
+    for query in ["Trending Topics Source", "communities", "global", "trending source"] {
+      let matches = SettingsCatalog.search(query)
+      #expect(
+        matches.contains { $0.title == "Trending Topics Source" && $0.target == expectedTarget },
+        "Expected query '\(query)' to resolve to Discovery's Trending Topics Source picker"
+      )
+    }
+  }
+
   // MARK: - #21 Image & Web Cache Storage Usage
 
   @Test("SettingsCacheUsage computes total bytes from image and web caches")

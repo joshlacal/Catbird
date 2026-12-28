@@ -162,6 +162,50 @@ struct TrendingTopicListCacheTests {
     #expect(env.makeStore().cachedTrends(for: accountA) == nil)
   }
 
+  @Test("Empty global trends response clears only global disk cache while preserving cluster trends")
+  func emptyGlobalTrendsPreservesClusterTrendsOnDisk() async throws {
+    let env = try Environment()
+    defer { env.tearDown() }
+    let store = env.makeStore()
+    let clusterTrend = makeClusterTrend("c101_swift")
+
+    _ = try await store.fetchOrCoalesceTrends(for: accountA) { [makeTrend("alpha")] }
+    _ = try await store.fetchOrCoalesceClusterTrends(for: accountA) { [clusterTrend] }
+    #expect(env.storedData(for: accountA) != nil)
+    #expect(env.storedClusterData(for: accountA) != nil)
+
+    _ = try await store.fetchOrCoalesceTrends(for: accountA, force: true) { [] }
+
+    #expect(env.storedData(for: accountA) == nil)
+    #expect(env.storedClusterData(for: accountA) != nil)
+    #expect(env.makeStore().cachedTrends(for: accountA) == nil)
+    #expect(env.makeStore().cachedClusterTrends(for: accountA)?.trends == [clusterTrend])
+  }
+
+  @Test("Full account removal deletes both global and cluster trend keys for that account only")
+  func fullAccountRemovalDeletesGlobalAndClusterKeys() async throws {
+    let env = try Environment()
+    defer { env.tearDown() }
+    let store = env.makeStore()
+    let clusterA = makeClusterTrend("c101_alice")
+    let clusterB = makeClusterTrend("c102_bob")
+
+    _ = try await store.fetchOrCoalesceTrends(for: accountA) { [makeTrend("alpha")] }
+    _ = try await store.fetchOrCoalesceClusterTrends(for: accountA) { [clusterA] }
+    _ = try await store.fetchOrCoalesceTrends(for: accountB) { [makeTrend("beta")] }
+    _ = try await store.fetchOrCoalesceClusterTrends(for: accountB) { [clusterB] }
+
+    TrendingTopicsDiskCache.remove(accountDID: accountA, defaults: env.defaults)
+
+    #expect(env.storedData(for: accountA) == nil)
+    #expect(env.storedClusterData(for: accountA) == nil)
+    #expect(env.storedData(for: accountB) != nil)
+    #expect(env.storedClusterData(for: accountB) != nil)
+    #expect(env.makeStore().cachedTrends(for: accountA) == nil)
+    #expect(env.makeStore().cachedClusterTrends(for: accountA) == nil)
+    #expect(env.makeStore().cachedClusterTrends(for: accountB)?.trends == [clusterB])
+  }
+
   @Test("Stored trends older than 24 hours, or dated in the future, are ignored and removed")
   func staleEntriesAreIgnored() throws {
     let env = try Environment()
@@ -410,6 +454,18 @@ struct TrendingTopicListCacheTests {
       postCount: 1200, status: "hot", category: "science", actors: actors)
   }
 
+  private func makeClusterTrend(_ id: String) -> ClusterTrendItem {
+    ClusterTrendItem(
+      trendId: id,
+      dedupKey: "tok:\(id)",
+      communityId: 101,
+      communityLabel: "Swift & Indie Apple",
+      displayName: "Cluster \(id)",
+      label: "Cluster \(id)",
+      metrics: ClusterTrendMetrics(authors6h: 24, posts6h: 64, burstZ: 3.2, lift: 2.8)
+    )
+  }
+
   private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
     for _ in 0..<500 where !condition() {
       try await Task.sleep(for: .milliseconds(10))
@@ -465,6 +521,10 @@ private struct Environment {
 
   func storedData(for accountDID: String) -> Data? {
     defaults.data(forKey: TrendingTopicsDiskCache.key(for: accountDID))
+  }
+
+  func storedClusterData(for accountDID: String) -> Data? {
+    defaults.data(forKey: TrendingTopicsDiskCache.clusterKey(for: accountDID))
   }
 
   func tearDown() {

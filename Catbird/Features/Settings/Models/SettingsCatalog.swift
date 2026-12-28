@@ -231,6 +231,14 @@ enum SettingsCatalog {
         ]
         for (title, id, aliases) in threadRows { add(title, .threads, "feed.\(id)", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.threads.title)", currentAccountScope, aliases) }
         add(String(localized: "Show Trending Topics", comment: "Settings search entry."), .discovery, "feed.trendingTopics", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.discovery.title)", currentAccountScope, ["Show Trending Topics", "trending"])
+        add(
+          String(localized: "Trending Topics Source", comment: "Settings search entry."),
+          .discovery,
+          "feed.trendingTopicsSource",
+          "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.discovery.title)",
+          currentAccountScope,
+          ["Trending Topics Source", "communities", "global", "trending source", "Your Communities"]
+        )
         add(String(localized: "Show Trending Videos", comment: "Settings search entry."), .discovery, "feed.trendingVideos", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.discovery.title)", currentAccountScope, ["Show Trending Videos", "trending"])
         if CatbirdFeatures.live {
             add(String(localized: "Show Live Event Banners", comment: "Settings search entry."), .discovery, "feed.liveEventBanners", "\(SettingsScreenID.feedsDiscovery.title) › \(SettingsScreenID.discovery.title)", currentAccountScope, ["Show Live Event Banners", "live events", "live banners", "events"])
