@@ -167,24 +167,19 @@ extension GifPickerView {
   func searchGifs(query: String) async {
     guard !query.isEmpty else { return }
 
-    await MainActor.run {
+    let token = await MainActor.run { () -> GifSearchRequestToken? in
       searchTask?.cancel()
-      isLoading = true
-      hasSearched = false
-      searchFailed = false
-      showingSearch = true
-      isLoadingMore = false
-      nextCursor = nil
-      currentQuery = query
       clearInspectedGif()
+      return searchState.beginSearch(query: query)
     }
+    guard let token else { return }
 
     do {
       guard
         let url = klipyURL(
           "search",
           query: [
-            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "q", value: token.query),
             URLQueryItem(name: "limit", value: "20")
           ]
         )
@@ -193,42 +188,30 @@ extension GifPickerView {
       let response = try JSONDecoder().decode(TenorSearchResponse.self, from: data)
 
       await MainActor.run {
-        guard self.currentQuery == query else { return }
-        self.gifs = response.results
-        self.nextCursor = response.next
-        self.isLoading = false
-        self.hasSearched = true
-        self.showingSearch = true
+        searchState.applySearchSuccess(token, results: response.results, nextCursor: response.next)
       }
     } catch {
       await MainActor.run {
-        guard self.currentQuery == query else { return }
-        self.isLoading = false
-        self.hasSearched = true
-        self.searchFailed = true
-        self.showingSearch = true
+        searchState.applySearchFailure(token)
       }
       logger.debug("Failed to search GIFs: \(error)")
     }
   }
 
   func loadMoreGifs() async {
-    guard let cursor = nextCursor, !isLoadingMore, let query = currentQuery else {
-      return
+    let token = await MainActor.run {
+      searchState.beginPagination()
     }
-
-    await MainActor.run {
-      isLoadingMore = true
-    }
+    guard let token else { return }
 
     do {
       guard
         let url = klipyURL(
           "search",
           query: [
-            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "q", value: token.query),
             URLQueryItem(name: "limit", value: "20"),
-            URLQueryItem(name: "pos", value: cursor)
+            URLQueryItem(name: "pos", value: token.cursor)
           ]
         )
       else { throw URLError(.badURL) }
@@ -236,16 +219,15 @@ extension GifPickerView {
       let response = try JSONDecoder().decode(TenorSearchResponse.self, from: data)
 
       await MainActor.run {
-        let existingIDs = Set(self.gifs.map { $0.id })
-        let newGifs = response.results.filter { !existingIDs.contains($0.id) }
-
-        self.gifs.append(contentsOf: newGifs)
-        self.nextCursor = response.next
-        self.isLoadingMore = false
+        searchState.applyPaginationSuccess(
+          token,
+          results: response.results,
+          nextCursor: response.next
+        )
       }
     } catch {
       await MainActor.run {
-        self.isLoadingMore = false
+        searchState.applyPaginationFailure(token)
       }
       logger.debug("Failed to load more GIFs: \(error)")
     }
@@ -255,7 +237,7 @@ extension GifPickerView {
 
   var searchResultsSection: some View {
     Group {
-      if isLoading {
+      if searchState.isLoading {
         VStack {
           ProgressView()
           Text("Searching GIFs…")
@@ -264,13 +246,13 @@ extension GifPickerView {
             .padding(.top, Space.sm)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else if searchFailed {
+      } else if searchState.searchFailed {
         loadErrorView {
-          if let query = currentQuery {
+          if let query = searchState.currentQuery {
             await searchGifs(query: query)
           }
         }
-      } else if hasSearched && !isLoading && gifs.isEmpty {
+      } else if searchState.hasSearched && !searchState.isLoading && searchState.gifs.isEmpty {
         VStack(spacing: Space.sm) {
           Image(systemName: "magnifyingglass")
             .catbirdSymbol(.hero)
@@ -292,8 +274,8 @@ extension GifPickerView {
   var gifGridSection: some View {
     #if os(iOS)
       GifWaterfallCollectionView(
-        gifs: gifs,
-        isLoadingMore: isLoadingMore,
+        gifs: searchState.gifs,
+        isLoadingMore: searchState.isLoadingMore,
         selectedGifID: inspectedGif?.id,
         onInspectGif: { gif, scrubFraction in
           inspectGif(gif, initialScrubFraction: scrubFraction)
@@ -302,7 +284,7 @@ extension GifPickerView {
           holdScrubFraction = fraction
         },
         onLoadMore: {
-          if nextCursor != nil && !isLoadingMore {
+          if searchState.canLoadMore {
             Task {
               await loadMoreGifs()
             }
@@ -319,7 +301,7 @@ extension GifPickerView {
           ],
           spacing: Space.sm
         ) {
-          ForEach(gifs) { gif in
+          ForEach(searchState.gifs) { gif in
             GifVideoView(
               gif: gif,
               onTap: {

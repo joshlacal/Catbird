@@ -10,21 +10,14 @@ struct GifPickerView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.catbirdTheme) var theme
   @State var searchText = ""
-  @State var gifs: [TenorGif] = []
+  @State var searchState = GifSearchPaginationState()
   @State var categories: [TenorCategory] = []
   @State var suggestions: [String] = []
-  @State var isLoading = false
-  @State var isLoadingMore = false
-  @State var hasSearched = false
-  @State var nextCursor: String?
-  @State var currentQuery: String?
   @State private var selectedCategory: TenorCategory?
-  @State var showingSearch = false
   @State var searchTask: Task<Void, Never>?
   @State private var suppressAutocompleteForText: String?
   @State var isLoadingCategories = false
   @State var categoriesFailed = false
-  @State var searchFailed = false
   @State var inspectedGif: TenorGif?
   @State private var editedAltText = ""
   @State var holdScrubFraction: Double?
@@ -46,7 +39,7 @@ struct GifPickerView: View {
         searchSection
 
         // Keep visual grid visible while refining queries
-        if showingSearch || isLoading || hasSearched {
+        if searchState.showingSearch || searchState.isLoading || searchState.hasSearched {
           searchResultsSection
         } else {
           categoriesSection
@@ -90,7 +83,7 @@ struct GifPickerView: View {
   private var searchSection: some View {
     VStack(spacing: 0) {
       HStack(spacing: Space.sm) {
-        if showingSearch {
+        if searchState.showingSearch {
           Button(action: returnToCategories) {
             Image(systemName: "chevron.backward")
               .catbirdSymbol(.compact, weight: .semibold)
@@ -139,7 +132,7 @@ struct GifPickerView: View {
               }
             }
 
-          if !searchText.isEmpty || showingSearch {
+          if !searchText.isEmpty || searchState.showingSearch {
             Button("Clear") {
               returnToCategories()
             }
@@ -200,16 +193,9 @@ struct GifPickerView: View {
     searchTask = nil
     suppressAutocompleteForText = nil
     searchText = ""
-    showingSearch = false
-    hasSearched = false
-    isLoading = false
-    isLoadingMore = false
-    searchFailed = false
     selectedCategory = nil
-    gifs = []
     suggestions = []
-    nextCursor = nil
-    currentQuery = nil
+    searchState.clear()
     clearInspectedGif()
   }
 
@@ -285,7 +271,7 @@ extension GifPickerView {
             suppressAutocompleteForText = category.searchterm
             searchText = category.searchterm
             suggestions = []
-            showingSearch = true
+            searchState.showingSearch = true
             Task {
               await searchGifs(query: category.searchterm)
             }

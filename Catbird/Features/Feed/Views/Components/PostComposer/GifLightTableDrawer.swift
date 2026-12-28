@@ -16,7 +16,7 @@ struct GifLightTableDrawer: View {
   @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
 
   @State private var player: AVPlayer?
-  @State private var isPlaying = false
+  @State private var playbackState = GifLightTablePlaybackState()
   @State private var isScrubbing = false
   @State private var currentTime: Double = 0
   @State private var duration: Double = 0
@@ -55,7 +55,8 @@ struct GifLightTableDrawer: View {
     }
     .onChange(of: externalScrubFraction) { _, fraction in
       guard let fraction else { return }
-      seekToFraction(fraction, pausePlayback: true)
+      applyPlaybackAction(playbackState.applyExternalScrub())
+      seekToFraction(fraction)
     }
     .onDisappear {
       cleanupPlayer()
@@ -101,17 +102,15 @@ struct GifLightTableDrawer: View {
           fraction: currentFraction,
           onScrubStart: {
             isScrubbing = true
-            player?.pause()
+            applyPlaybackAction(playbackState.beginTrackScrub())
           },
           onScrubChanged: { fraction in
-            seekToFraction(fraction, pausePlayback: true)
+            seekToFraction(fraction)
           },
           onScrubEnd: { fraction in
-            seekToFraction(fraction, pausePlayback: effectiveReduceMotion || !isPlaying)
+            seekToFraction(fraction)
             isScrubbing = false
-            if isPlaying && !effectiveReduceMotion {
-              player?.play()
-            }
+            applyPlaybackAction(playbackState.endTrackScrub(reduceMotion: effectiveReduceMotion))
           }
         )
       }
@@ -138,7 +137,7 @@ struct GifLightTableDrawer: View {
       }
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(isPlaying ? "Pause GIF preview" : "Play GIF preview")
+    .accessibilityLabel(playbackState.toggleAccessibilityLabel)
   }
 
   @ViewBuilder
@@ -190,9 +189,11 @@ struct GifLightTableDrawer: View {
     .buttonStyle(.catbird(.primary, size: .lg))
     .accessibilityIdentifier("gif-light-table-attach")
   }
+}
 
-  // MARK: - Playback & Scrubbing
+// MARK: - Playback & Scrubbing
 
+extension GifLightTableDrawer {
   @MainActor
   private func loadSelectedGif() async {
     cleanupPlayer()
@@ -222,52 +223,57 @@ struct GifLightTableDrawer: View {
 
     durationTask = Task {
       if let loaded = try? await item.asset.load(.duration) {
+        guard !Task.isCancelled else { return }
         let seconds = loaded.seconds
         if seconds.isFinite, seconds > 0 {
           await MainActor.run {
             self.duration = seconds
             if let pendingFraction = externalScrubFraction {
-              seekToFraction(pendingFraction, pausePlayback: true)
+              applyPlaybackAction(playbackState.applyExternalScrub())
+              seekToFraction(pendingFraction)
             }
           }
         }
       }
     }
 
+    let initialAction = playbackState.configureInitialPlayback(
+      hasInitialExternalScrub: externalScrubFraction != nil,
+      reduceMotion: effectiveReduceMotion
+    )
+    applyPlaybackAction(initialAction)
     if let initialFraction = externalScrubFraction {
-      isPlaying = false
-      seekToFraction(initialFraction, pausePlayback: true)
-    } else if !effectiveReduceMotion {
-      isPlaying = true
-      avPlayer.play()
-    } else {
-      isPlaying = false
-      avPlayer.pause()
+      seekToFraction(initialFraction)
     }
   }
 
   @MainActor
   private func togglePlayback() {
-    guard let player else { return }
-    if isPlaying {
-      player.pause()
-      isPlaying = false
-    } else {
-      player.play()
-      isPlaying = true
+    guard player != nil else { return }
+    let action = playbackState.togglePlayback()
+    if action == .play {
+      externalScrubFraction = nil
+    }
+    applyPlaybackAction(action)
+  }
+
+  @MainActor
+  private func applyPlaybackAction(_ action: GifLightTablePlaybackAction) {
+    switch action {
+    case .play:
+      player?.play()
+    case .pause:
+      player?.pause()
     }
   }
 
   @MainActor
-  private func seekToFraction(_ fraction: Double, pausePlayback: Bool) {
+  private func seekToFraction(_ fraction: Double) {
     let clamped = GifScrubberFormatter.clampedFraction(fraction)
     let total = effectiveDuration
     guard total > 0 else { return }
     let targetSeconds = clamped * total
     currentTime = targetSeconds
-    if pausePlayback {
-      player?.pause()
-    }
     let targetTime = CMTime(seconds: targetSeconds, preferredTimescale: 600)
     player?.seek(to: targetTime, toleranceBefore: .zero, toleranceAfter: .zero)
   }
@@ -283,7 +289,7 @@ struct GifLightTableDrawer: View {
     timeObserverPlayer = nil
     player?.pause()
     player = nil
-    isPlaying = false
+    playbackState.reset()
   }
 }
 
