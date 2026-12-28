@@ -89,6 +89,7 @@ extension CommunityVisibility {
           else { return nil }
           return sample
         },
+        postViews: await CommunityNativeExampleFixture.postViews(for: request, service: service),
         people: request.people.compactMap { visibleProfile(people[$0.didString()], for: $0.didString()) },
         feeds: request.feeds.compactMap { feedsByURI[$0.uri.uriString()] },
         starterPacks: request.starterPacks.compactMap { packsByURI[$0.uri.uriString()] })

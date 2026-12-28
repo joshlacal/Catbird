@@ -167,12 +167,10 @@
         modelContainer.mainContext.insert(Preferences(accountDID: accountDID))
         try modelContainer.mainContext.save()
 
-        let publicAppViewClient: ATProtoClient
-        if let offlineClient {
-          publicAppViewClient = offlineClient
-        } else {
-          publicAppViewClient = try await CommunitySearchHarness.client(for: initialBeatArg, arguments: arguments)
-        }
+        let native = initialBeatArg == CommunityNativeExampleFixture.screen
+        let publicAppViewClient = try await CommunitySearchHarness.client(
+          for: initialBeatArg, arguments: arguments, offline: useOfflineShowcase, injected: offlineClient,
+          example: native ? OfflineShowcaseIntelligenceService.firstExample : nil)
         let state = AppState(
           userDID: accountDID,
           client: publicAppViewClient,
@@ -203,7 +201,9 @@
 
         let service: any CatbirdIntelligenceServicing
         if useOfflineShowcase {
-          service = OfflineShowcaseIntelligenceService(failPageOnce: arguments.contains("--intel-fail-page-once"))
+          service = OfflineShowcaseIntelligenceService(
+            failPageOnce: arguments.contains("--intel-fail-page-once"),
+            exampleClient: native ? publicAppViewClient : nil)
         } else {
           service = LoopbackShowcaseIntelligenceService(
             intelOrigin: intelOriginURL,
@@ -285,6 +285,8 @@
         CommunitySearchHarness()
       case "directory":
         NavigationStack { CommunitiesDirectoryView(initialQuery: searchArg ?? "") }
+      case CommunityNativeExampleFixture.screen:
+        CommunityNativeExampleFixture(catalogVersion: model.catalogVersion)
       case "community", "missing-community":
         NavigationStack {
           CommunityDetailView(
@@ -404,7 +406,7 @@
 
   // MARK: - Deterministic Offline Showcase Service (Mom Topics + Live Scene Cards)
 
-  private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing {
+  private struct OfflineShowcaseIntelligenceService: CatbirdIntelligenceServicing, CommunityNativeExampleSource {
     private actor PageFailure {
       var pending: Bool
 
@@ -423,8 +425,15 @@
     private let pageFailure: PageFailure
     private static let homeFeed = #atURI("at://did:plc:showcasehome1/app.bsky.feed.generator/homes")
 
-    init(failPageOnce: Bool) {
+    let exampleClient: ATProtoClient?
+
+    init(failPageOnce: Bool, exampleClient: ATProtoClient?) {
       pageFailure = PageFailure(failPageOnce)
+      self.exampleClient = exampleClient
+    }
+
+    static var firstExample: HydratedSamplePost? {
+      interiorCommunity.samplePostUris.first.flatMap { postsByURI[$0.uriString()] }
     }
 
     private static let interiorCommunity: BlueCatbirdIntelDefs.CommunitySummary = {

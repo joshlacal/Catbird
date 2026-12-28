@@ -14,7 +14,7 @@ struct CommunityExampleHideStore {
     fileprivate let items: [Data]?
 
     var isUnreadable: Bool { items == nil }
-    var isEmpty: Bool { items?.isEmpty == true }
+    var isEmpty: Bool { !isUnreadable && count == 0 }
     var count: Int { items?.count ?? 0 }
 
     /// Hold back examples on damaged preferences until an explicit reset.

@@ -9,9 +9,21 @@
     private static let method = "app.bsky.feed.searchPostsV2"
     private static let query = "interior"
 
-    static func client(for screen: String, arguments: [String]) async throws -> ATProtoClient {
-      guard let body = try searchResponse(for: screen) else {
-        guard let url = URL(string: "https://public.api.bsky.app") else { throw URLError(.badURL) }
+    static func client(
+      for screen: String, arguments: [String], offline: Bool, injected: ATProtoClient?, example: HydratedSamplePost?
+    ) async throws -> ATProtoClient {
+      let responses: [String: Data]
+      if screen == CommunityNativeExampleFixture.screen {
+        guard injected == nil else { throw URLError(.unsupportedURL) }
+        responses = try CommunityNativeExampleFixture.responses(for: example)
+      } else if let injected {
+        return injected
+      } else if let body = try searchResponse(for: screen) {
+        responses = [method: body]
+      } else {
+        // Ordinary offline beats need no transport. Petrel rejects this scheme before DNS.
+        let base = offline ? "catbird-test://showcase.invalid" : "https://public.api.bsky.app"
+        guard let url = URL(string: base) else { throw URLError(.badURL) }
         return await ATProtoClient(baseURL: url)
       }
       // Petrel validates the destination before dispatching to URLProtocol.
@@ -21,7 +33,7 @@
         let url = URL(string: "https://127.0.0.1")
       else { throw URLError(.unsupportedURL) }
       return try await OfflineFixtureURLProtocol.withNetworkTestHook(
-        strict: true, customResponses: [method: body]
+        strict: true, customResponses: responses
       ) {
         await ATProtoClient(baseURL: url)
       }

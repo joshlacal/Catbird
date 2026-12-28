@@ -222,7 +222,7 @@ Delaying the whole refresh would also hold back removals and older pages. Saving
 
 On December 28, 2026 we chose to make Communities available from Search and setup. A reader can open a group and return to it even if nobody has published a feed for it. Browsing a topic does not imply membership. The [iPhone plan](execution-plans/2026-12-28-ios-communities.md) describes the journeys and release checks.
 
-**Chose** a shared page with viewer checks, private shortcuts and a separate review of each follow and feed pin. Keep hidden examples scoped to this account and service on this device. Retain an unfinished review for up to 24 hours to reconcile a possible success after a timeout. Require renewed checks before retry and clear the records on account removal.
+**Chose** a shared page with viewer checks, private shortcuts and a separate review of each follow and feed pin. Keep hidden examples scoped to this account and service on this device. Retain an unfinished review for up to 24 hours to reconcile a possible success after a timeout. Require renewed checks before retry. Clear the records on active sign-out or full local erasure. Preserve them for that account when keeping inactive history or clearing rebuildable caches.
 
 **Rejected** automatic follows and pins, inferring membership from activity, synchronizing hidden examples through global post preferences and reusing numeric community identifiers across catalog changes. Each could misrepresent a reader’s intent.
 

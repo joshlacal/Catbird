@@ -1,6 +1,5 @@
 import Foundation
 import Petrel
-import PetrelCatbird
 
 /// Catalog references are candidates only. Resolve them as the current viewer before
 /// exposing text, media, follow choices or examples in an assistant response.

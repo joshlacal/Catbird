@@ -51,7 +51,6 @@ struct CommunityShortcut: Identifiable, Hashable, Codable, Sendable {
   var id: CommunityIdentity { row.id }
   var title: String { row.title }
   var description: String { row.description }
-  var macroCategory: String { row.macroCategory }
   var sceneTitle: String { row.sceneTitle }
   var symbolName: String { row.symbolName }
 }
