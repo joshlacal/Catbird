@@ -41,11 +41,17 @@ public enum AppGroupConstants: Sendable {
   public enum ProfileCache: Sendable {
     public static let databaseFilename = ContainerPaths.profileCacheDatabase
     public static let tableName = "cached_profiles"
+
+    /// Canonical file URL for `<AppGroup>/profile_cache.db`, or `nil` if the App Group container is unavailable.
+    public static var databaseURL: URL? {
+      AppGroupConstants.containerURL?.appendingPathComponent(databaseFilename)
+    }
   }
 }
 
 extension AppGroupConstants.ProfileCache {
   public typealias Columns = AppGroupProfileCacheColumns
+  public typealias SQL = ProfileCacheSQL
 }
 
 /// SQLite column names for the shared `profile_cache.db` `cached_profiles` table.

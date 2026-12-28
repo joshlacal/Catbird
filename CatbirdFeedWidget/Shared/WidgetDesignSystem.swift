@@ -5,6 +5,7 @@
 
 #if os(iOS)
 import CatbirdShared
+import CatbirdSharedUI
 import SwiftUI
 
 // MARK: - SF Symbols
@@ -27,42 +28,13 @@ enum WidgetSymbol {
 
 // MARK: - Spacing (4pt Grid)
 
-/// 4pt widget spacing scale mirroring `Space` in the main app.
-enum WidgetSpacing {
-  static let hairline: CGFloat = 2
-  static let xs: CGFloat = 4
-  static let sm: CGFloat = 8
-  static let md: CGFloat = 12
-  static let lg: CGFloat = 16
-  static let xl: CGFloat = 20
-  static let xxl: CGFloat = 24
-}
+/// 4pt widget spacing scale sourced from `CatbirdSharedUI`.
+typealias WidgetSpacing = SharedWidgetSpacing
 
 // MARK: - Corner Radius (Continuous)
 
-/// Continuous corner radius scale mirroring `Radius` in the main app.
-enum WidgetRadius: CGFloat, CaseIterable, Sendable {
-  case xs = 4
-  case sm = 8
-  case md = 12
-  case lg = 16
-
-  var value: CGFloat { rawValue }
-
-  var shape: RoundedRectangle {
-    RoundedRectangle(cornerRadius: rawValue, style: .continuous)
-  }
-
-  static var capsule: Capsule {
-    Capsule(style: .continuous)
-  }
-}
-
-extension View {
-  func widgetClip(_ radius: WidgetRadius) -> some View {
-    clipShape(radius.shape)
-  }
-}
+/// Continuous corner radius scale sourced from `CatbirdSharedUI`.
+typealias WidgetRadius = SharedWidgetRadius
 
 // MARK: - Avatar Sizes (4pt Grid)
 
@@ -159,32 +131,21 @@ enum WidgetTextRole: Sendable {
   }
 }
 
-private struct WidgetScaledFontModifier: ViewModifier {
-  @ScaledMetric private var scaledSize: CGFloat
-  let maxSize: CGFloat
-  let weight: Font.Weight
-  let design: Font.Design
-
-  init(role: WidgetTextRole, weight: Font.Weight?, design: Font.Design?) {
-    self._scaledSize = ScaledMetric(wrappedValue: role.baseSize, relativeTo: role.relativeTextStyle)
-    self.maxSize = role.maxSize
-    self.weight = weight ?? role.defaultWeight
-    self.design = design ?? role.defaultDesign
-  }
-
-  func body(content: Content) -> some View {
-    let resolved = Font.system(size: min(scaledSize, maxSize), weight: weight, design: design)
-    content.font(resolved)
-  }
-}
-
 extension View {
   func widgetFont(
     _ role: WidgetTextRole,
     weight: Font.Weight? = nil,
     design: Font.Design? = nil
   ) -> some View {
-    modifier(WidgetScaledFontModifier(role: role, weight: weight, design: design))
+    modifier(
+      ClampedScaledFontModifier(
+        baseSize: role.baseSize,
+        maxSize: role.maxSize,
+        relativeTo: role.relativeTextStyle,
+        weight: weight ?? role.defaultWeight,
+        design: design ?? role.defaultDesign
+      )
+    )
   }
 }
 
