@@ -432,6 +432,13 @@ public struct ClusterTrendFeedOutput: Codable, Hashable, Sendable {
 public enum TrendingTopicsSource: String, CaseIterable, Hashable, Sendable {
   case communities
   case global
+
+  static var settingLabels: [String: String] {
+    [
+      Self.communities.rawValue: String(localized: "Communities"),
+      Self.global.rawValue: String(localized: "Global")
+    ]
+  }
 }
 
 public enum ClusterTrendFilter {
