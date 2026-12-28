@@ -18,12 +18,21 @@
     let sceneContext: SceneNavigationContext
     let coordinator: NativeFeedRowCoordinator
     let traits: UITraitCollection
+    private let consentKeys: [String]
 
     init(consent: ExternalMediaConsent, contentSize: UIContentSizeCategory = .large) async throws {
       let client = await ATProtoClient(baseURL: try #require(URL(string: "https://playable-link.invalid")))
-      appState = AppState(userDID: "did:plc:playablelink", client: client, regulatoryChecker: NoAgePrompt())
-      appState.appSettings.useWebViewEmbeds = true
-      appState.appSettings.setExternalMediaConsentForAllProviders(consent)
+      // An account of its own, as the choices below are read from the account's saved defaults.
+      let accountDID = "did:plc:\(UUID().uuidString.lowercased().filter { $0 != "-" }.prefix(24))"
+      let keys = ExternalMediaProvider.allCases.map {
+        AppSettingsModel.scopedKey("externalMediaConsent.\($0.rawValue)", accountDID: accountDID)
+      }
+      for key in keys { UserDefaults.standard.set(consent.rawValue, forKey: key) }
+      let state = AppState(userDID: accountDID, client: client, regulatoryChecker: NoAgePrompt())
+      #expect(state.appSettings.useWebViewEmbeds)
+      #expect(state.appSettings.externalMediaConsent(for: .youtube) == consent)
+      consentKeys = keys
+      appState = state
       sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
       coordinator = NativeFeedRowCoordinator(
         navigationPath: .constant(CatbirdNavigationPath()), appState: appState, sceneContext: sceneContext)
@@ -50,6 +59,7 @@
     func tearDown() {
       sceneContext.invalidate()
       appState.cleanup()
+      for key in consentKeys { UserDefaults.standard.removeObject(forKey: key) }
     }
   }
 #endif
