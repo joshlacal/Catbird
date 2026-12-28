@@ -1224,7 +1224,7 @@ struct EnhancedRichTextEditor: View {
   }
 
   private var macOSActionBar: some View {
-    HStack(spacing: 4) {
+      HStack(spacing: Space.xs) {
       if let onPhotosAction {
         Button { onPhotosAction() } label: {
           Image(systemName: "photo")
@@ -1264,8 +1264,8 @@ struct EnhancedRichTextEditor: View {
       Spacer()
     }
     .buttonStyle(.borderless)
-    .padding(.horizontal, 8)
-    .padding(.vertical, 6)
+      .padding(.horizontal, Space.sm)
+      .padding(.vertical, Space.sm)
   }
 }
 

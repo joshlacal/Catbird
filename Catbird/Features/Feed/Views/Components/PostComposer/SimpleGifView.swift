@@ -1,69 +1,57 @@
-import SwiftUI
 import NukeUI
+import SwiftUI
 
 /// A simple view that displays GIFs using LazyImage with aspect ratio support for masonry layout
 struct SimpleGifView: View {
-    let gif: TenorGif
-    let onTap: () -> Void
-    
-    var body: some View {
-        Button(action: onTap) {
-            ZStack {
-                LazyImage(url: bestGifURL) { state in
-                    if let image = state.image {
-                        image
-                            .resizable()
-                            .aspectRatio(aspectRatio, contentMode: .fit)
-                    } else if state.isLoading {
-                        loadingView
-                    } else {
-                        placeholderView
-                    }
-                }
-                .aspectRatio(aspectRatio, contentMode: .fit)
-        .catbirdClip(.sm)
-                
-                // GIF indicator overlay
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Text("GIF", comment: "Badge overlay indicating animated GIF media")
-                            .appFont(AppTextRole.caption2)
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.black.opacity(0.7))
-              .catbirdClip(.xs)
-                            .padding(6)
-                    }
-                }
-            }
+  let gif: TenorGif
+  let onTap: () -> Void
+
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    Button(action: onTap) {
+      LazyImage(url: bestGifURL) { state in
+        if let image = state.image {
+          image
+            .resizable()
+            .aspectRatio(aspectRatio, contentMode: .fit)
+        } else if state.isLoading {
+          loadingView
+        } else {
+          placeholderView
         }
-        .buttonStyle(PlainButtonStyle())
-        .accessibilityLabel(gif.content_description.isEmpty ? Text("GIF", comment: "Accessibility label for GIF without description") : Text(gif.content_description))
+      }
+      .aspectRatio(aspectRatio, contentMode: .fit)
+      .catbirdClip(.sm)
     }
-    
-    @ViewBuilder
-    private var loadingView: some View {
-        RoundedRectangle(cornerRadius: 8)
-            .fill(Color(platformColor: .platformSystemGray6))
-            .aspectRatio(aspectRatio, contentMode: .fit)
-            .overlay(
-                ProgressView()
-            )
-    }
-    
-    @ViewBuilder
-    private var placeholderView: some View {
-        RoundedRectangle(cornerRadius: 8)
-            .fill(Color(platformColor: .platformSystemGray5))
-            .aspectRatio(aspectRatio, contentMode: .fit)
-            .overlay(
-                Image(systemName: "photo")
-                    .foregroundColor(.secondary)
-            )
-    }
+    .buttonStyle(PlainButtonStyle())
+    .accessibilityLabel(
+      gif.content_description.isEmpty
+        ? Text("GIF", comment: "Accessibility label for GIF without description")
+        : Text(gif.content_description)
+    )
+  }
+
+  @ViewBuilder
+  private var loadingView: some View {
+    Radius.sm.shape
+      .fill(theme.surface(.elevated))
+      .aspectRatio(aspectRatio, contentMode: .fit)
+      .overlay(
+        ProgressView()
+      )
+  }
+
+  @ViewBuilder
+  private var placeholderView: some View {
+    Radius.sm.shape
+      .fill(theme.surface(.card))
+      .aspectRatio(aspectRatio, contentMode: .fit)
+      .overlay(
+        Image(systemName: "photo")
+          .foregroundStyle(theme.text(.secondary))
+      )
+  }
     
     /// Get the best GIF URL for animation (prioritize actual GIF formats)
     private var bestGifURL: URL? {
