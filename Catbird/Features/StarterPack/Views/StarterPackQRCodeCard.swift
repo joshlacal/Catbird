@@ -50,7 +50,7 @@ public struct StarterPackQRCodeCard: View {
   private var creatorSubtitle: String {
     String(
       localized: "Starter pack by @\(starterPack.creator.handle.description)",
-      comment: "Creator attribution on starter pack QR code card. Placeholder is the creator's Bluesky handle."
+      comment: "Creator attribution on starter pack QR code card. Placeholder is the creator handle."
     )
   }
 
@@ -148,7 +148,7 @@ public struct StarterPackQRCodeCard: View {
   private var sharePassButton: some View {
     let shareMessage = Text(
       "\(packName) — \(shareURL.absoluteString)",
-      comment: "Share message when exporting a Starter Pack QR pass. First placeholder is the pack name, second is the canonical URL."
+      comment: "Share message for Starter Pack QR pass. First placeholder is name, second is URL."
     )
 
     if let cardImage = renderedCardImage {
@@ -223,15 +223,17 @@ public struct StarterPackQRCodeCard: View {
   @MainActor
   private func refreshRenderedCard() {
     renderedCardImage = CatbirdQRPassRenderer.renderPassImage(
-      title: packName,
-      subtitle: creatorSubtitle,
-      footerText: footerDisplayText,
-      theme: selectedTheme,
-      qrImage: qrImage,
-      preloadedAvatar: creatorAvatar,
-      displayScale: displayScale,
-      fontManager: fontManager,
-      moderationPolicy: moderationPolicy
+      CatbirdQRPassExportRequest(
+        title: packName,
+        subtitle: creatorSubtitle,
+        footerText: footerDisplayText,
+        theme: selectedTheme,
+        qrImage: qrImage,
+        preloadedAvatar: creatorAvatar,
+        displayScale: displayScale,
+        fontManager: fontManager,
+        moderationPolicy: moderationPolicy
+      )
     )
   }
 }

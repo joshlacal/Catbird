@@ -2,8 +2,7 @@
 //  CatbirdQRPassCard.swift
 //  Catbird
 //
-//  Shared tokenized sky-tinted QR pass card, swipe theme indicator, and Dark/OLED-safe
-//  ImageRenderer export helper used by InviteFriendsView and StarterPackQRCodeCard.
+//  Shared tokenized sky-tinted QR pass card used by InviteFriendsView and StarterPackQRCodeCard.
 //
 
 import Petrel
@@ -14,8 +13,6 @@ import SwiftUI
 #elseif os(macOS)
   import AppKit
 #endif
-
-// MARK: - CatbirdQRPassCard
 
 /// Unified embossed sky-tinted QR pass card for personal profile invites and starter packs.
 struct CatbirdQRPassCard: View {
@@ -204,9 +201,11 @@ struct CatbirdQRPassCard: View {
 
   @ViewBuilder
   private var footerView: some View {
-    let labelText = footerCopied
-      ? String(localized: "Link Copied", comment: "Brief confirmation shown on the QR pass footer after copying the link.")
-      : footerText
+    let copiedLabel = String(
+      localized: "Link Copied",
+      comment: "Brief confirmation shown on the QR pass footer after copying the link."
+    )
+    let labelText = footerCopied ? copiedLabel : footerText
 
     if let onTapFooter, !isExporting {
       Button(action: onTapFooter) {
@@ -223,7 +222,10 @@ struct CatbirdQRPassCard: View {
       .padding(.vertical, -Space.sm)
       .accessibilityLabel(Text(footerText))
       .accessibilityHint(
-        Text("Double tap to copy invite link", comment: "VoiceOver hint for tapping the QR pass URL footer to copy the link.")
+        Text(
+          "Double tap to copy invite link",
+          comment: "VoiceOver hint for tapping the QR pass URL footer to copy the link."
+        )
       )
     } else {
       Text(footerText)
@@ -239,7 +241,8 @@ struct CatbirdQRPassCard: View {
     DragGesture(minimumDistance: 24, coordinateSpace: .local)
       .updating($dragOffset) { value, state, _ in
         guard abs(value.translation.width) > abs(value.translation.height) else { return }
-        let clamped = max(-Self.maxVisualDragOffset, min(Self.maxVisualDragOffset, value.translation.width * 0.25))
+        let damped = value.translation.width * 0.25
+        let clamped = max(-Self.maxVisualDragOffset, min(Self.maxVisualDragOffset, damped))
         state = clamped
       }
       .onEnded { value in
@@ -251,128 +254,5 @@ struct CatbirdQRPassCard: View {
           onSwipeStep(-1)
         }
       }
-  }
-}
-
-// MARK: - CatbirdSkyThemeIndicator
-
-/// Accessible six-dot sky theme page indicator with previous/next controls beneath `CatbirdQRPassCard`.
-struct CatbirdSkyThemeIndicator: View {
-  let selectedTheme: InviteTheme
-  let onStep: (Int) -> Void
-
-  @Environment(\.catbirdTheme) private var catbirdTheme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  private var currentIndex: Int {
-    InviteTheme.allCases.firstIndex(of: selectedTheme) ?? 0
-  }
-
-  var body: some View {
-    HStack(spacing: Space.md) {
-      Button {
-        onStep(-1)
-      } label: {
-        Image(systemName: "chevron.left")
-          .catbirdSymbol(.compact, weight: .semibold)
-          .foregroundStyle(catbirdTheme.text(.tertiary))
-          .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(
-        Text("Previous Sky Theme", comment: "VoiceOver label for stepping to the previous QR pass sky theme.")
-      )
-
-      HStack(spacing: Space.sm) {
-        ForEach(InviteTheme.allCases) { theme in
-          let isSelected = theme == selectedTheme
-          Circle()
-            .fill(isSelected ? catbirdTheme.accentChrome : catbirdTheme.border(.prominent))
-            .frame(width: isSelected ? Space.sm : 6, height: isSelected ? Space.sm : 6)
-            .catbirdAnimation(MotionIntent.instant, value: selectedTheme)
-        }
-      }
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(
-        Text("Sky Theme", comment: "VoiceOver label for the QR pass sky theme selector.")
-      )
-      .accessibilityValue(
-        Text(
-          "\(selectedTheme.displayName), \(currentIndex + 1) of \(InviteTheme.allCases.count)",
-          comment: "VoiceOver value announcing the selected sky theme and its position among the six themes."
-        )
-      )
-      .accessibilityAdjustableAction { direction in
-        switch direction {
-        case .increment:
-          onStep(1)
-        case .decrement:
-          onStep(-1)
-        @unknown default:
-          break
-        }
-      }
-
-      Button {
-        onStep(1)
-      } label: {
-        Image(systemName: "chevron.right")
-          .catbirdSymbol(.compact, weight: .semibold)
-          .foregroundStyle(catbirdTheme.text(.tertiary))
-          .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(
-        Text("Next Sky Theme", comment: "VoiceOver label for stepping to the next QR pass sky theme.")
-      )
-    }
-  }
-}
-
-// MARK: - CatbirdQRPassRenderer
-
-/// Off-body `ImageRenderer` helper producing high-contrast pass exports across Light, Dim, and OLED True Black.
-@MainActor
-enum CatbirdQRPassRenderer {
-  static let exportWidth: CGFloat = 332
-
-  static func renderPassImage(
-    title: String,
-    subtitle: String,
-    footerText: String,
-    theme: InviteTheme,
-    qrImage: PlatformImage?,
-    preloadedAvatar: PlatformImage?,
-    displayScale: CGFloat,
-    fontManager: FontManager,
-    moderationPolicy: ModerationPolicy
-  ) -> PlatformImage? {
-    let card = CatbirdQRPassCard(
-      title: title,
-      subtitle: subtitle,
-      footerText: footerText,
-      theme: theme,
-      qrImage: qrImage,
-      preloadedAvatar: preloadedAvatar,
-      isExporting: true
-    )
-    .frame(width: exportWidth)
-    .padding(Space.lg)
-    .environment(\.fontManager, fontManager)
-    .environment(\.moderationPolicy, moderationPolicy)
-    .environment(\.colorScheme, .light)
-    .dynamicTypeSize(.large)
-
-    let renderer = ImageRenderer(content: card)
-    renderer.scale = max(displayScale, 2.0)
-    #if os(iOS)
-      return renderer.uiImage
-    #elseif os(macOS)
-      return renderer.nsImage
-    #else
-      return nil
-    #endif
   }
 }
