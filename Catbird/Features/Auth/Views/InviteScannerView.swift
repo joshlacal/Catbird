@@ -14,19 +14,14 @@ public struct InviteScannerView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
+  @Environment(\.scenePhase) private var scenePhase
 
   public var onScannedProfile: ((String) -> Void)?
 
-  @State private var cameraPermission: AVAuthorizationStatus = .notDetermined
-  @State private var isScannerAvailable: Bool = false
-  @State private var errorMessage: String?
+  @State private var scannerState = InviteScannerState()
   @State private var manualHandleInput: String = ""
   @State private var showManualEntry: Bool = false
-  @State private var isTorchOn: Bool = false
-  @State private var isTorchAvailable: Bool = false
   @State private var selectedPhotoItem: PhotosPickerItem?
-  /// Incremented to restart scanning after an unrecognized code.
-  @State private var scanSession: Int = 0
 
   private let logger = Logger(subsystem: "blue.catbird", category: "InviteScannerView")
 
@@ -41,18 +36,19 @@ public struct InviteScannerView: View {
       ZStack {
         CatbirdScrim.backdrop.ignoresSafeArea()
 
-        if cameraPermission == .denied || cameraPermission == .restricted {
+        switch scannerState.mode {
+        case .permissionDenied:
           InviteScannerPermissionDeniedView(
             selectedPhotoItem: $selectedPhotoItem,
             onOpenSettings: openSystemSettings,
             onOpenManualEntry: { showManualEntry = true }
           )
-        } else if !isScannerAvailable {
+        case .unavailable:
           InviteScannerUnavailableView(
             selectedPhotoItem: $selectedPhotoItem,
             onOpenManualEntry: { showManualEntry = true }
           )
-        } else {
+        case .activeScanner:
           activeScannerView
         }
       }
@@ -66,8 +62,14 @@ public struct InviteScannerView: View {
         }
       }
       .task {
-        checkCameraPermissionAndAvailability()
-        refreshTorchAvailability()
+        refreshScannerEnvironment(requestAccessIfNeeded: true)
+      }
+      .onChange(of: scenePhase) { _, newPhase in
+        if newPhase == .active {
+          refreshScannerEnvironment(requestAccessIfNeeded: false)
+        } else {
+          setTorch(enabled: false)
+        }
       }
       .onDisappear {
         setTorch(enabled: false)
@@ -89,16 +91,15 @@ public struct InviteScannerView: View {
       .alert(
         "Invalid QR Code",
         isPresented: Binding(
-          get: { errorMessage != nil },
-          set: { if !$0 { errorMessage = nil } }
+          get: { scannerState.errorMessage != nil },
+          set: { if !$0 { scannerState.retryAfterError() } }
         )
       ) {
         Button("Try Again", role: .cancel) {
-          errorMessage = nil
-          scanSession += 1
+          scannerState.retryAfterError()
         }
       } message: {
-        if let errorMessage {
+        if let errorMessage = scannerState.errorMessage {
           Text(errorMessage)
         } else {
           Text(
@@ -115,22 +116,12 @@ public struct InviteScannerView: View {
   private var activeScannerView: some View {
     ZStack {
       #if os(iOS) && canImport(VisionKit)
-        if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-          DataScannerRepresentable(session: scanSession) { recognizedString in
-            handleScannedString(recognizedString)
-          }
-          .ignoresSafeArea()
-        } else {
-          InviteScannerUnavailableView(
-            selectedPhotoItem: $selectedPhotoItem,
-            onOpenManualEntry: { showManualEntry = true }
-          )
-        }
-      #else
-        InviteScannerUnavailableView(
-          selectedPhotoItem: $selectedPhotoItem,
-          onOpenManualEntry: { showManualEntry = true }
+        DataScannerRepresentable(
+          session: scannerState.scanSession,
+          onScanned: handleScannedString,
+          onStartupFailure: handleScannerStartupFailure
         )
+        .ignoresSafeArea()
       #endif
 
       VStack(spacing: Space.xl) {
@@ -158,8 +149,8 @@ public struct InviteScannerView: View {
         Spacer()
 
         InviteScannerControlDock(
-          isTorchOn: isTorchOn,
-          isTorchAvailable: isTorchAvailable,
+          isTorchOn: scannerState.isTorchOn,
+          isTorchAvailable: scannerState.canToggleTorch,
           selectedPhotoItem: $selectedPhotoItem,
           onToggleTorch: toggleTorch,
           onOpenManualEntry: { showManualEntry = true }
@@ -190,99 +181,123 @@ extension InviteScannerView {
     navigateToProfile(handleOrDID: clean)
   }
 
-  private func refreshTorchAvailability() {
+  private func hardwareTorchAvailability() -> Bool {
     #if os(iOS)
-      guard let device = AVCaptureDevice.default(for: .video) else {
-        isTorchAvailable = false
-        return
-      }
-      isTorchAvailable = device.hasTorch
+      return AVCaptureDevice.default(for: .video)?.hasTorch ?? false
     #else
-      isTorchAvailable = false
+      return false
+    #endif
+  }
+
+  private func hardwareScannerAvailability() -> Bool {
+    #if os(iOS) && canImport(VisionKit)
+      return DataScannerViewController.isSupported && DataScannerViewController.isAvailable
+    #else
+      return false
     #endif
   }
 
   private func toggleTorch() {
-    setTorch(enabled: !isTorchOn)
+    scannerState.toggleTorch { targetState in
+      applyHardwareTorch(enabled: targetState)
+    }
   }
 
   private func setTorch(enabled: Bool) {
+    if enabled, !scannerState.canToggleTorch {
+      scannerState.setTorchOn(false)
+      return
+    }
+    let applied = applyHardwareTorch(enabled: enabled)
+    scannerState.setTorchOn(enabled && applied)
+  }
+
+  @discardableResult
+  private func applyHardwareTorch(enabled: Bool) -> Bool {
     #if os(iOS)
       guard let device = AVCaptureDevice.default(for: .video), device.hasTorch else {
-        isTorchOn = false
-        return
+        return false
+      }
+      if !enabled, !scannerState.isTorchOn, device.torchMode == .off {
+        return true
       }
       do {
         try device.lockForConfiguration()
         defer { device.unlockForConfiguration() }
         if enabled {
           try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel)
-          isTorchOn = true
         } else {
           device.torchMode = .off
-          isTorchOn = false
         }
         PlatformHaptics.selection()
+        return true
       } catch {
         logger.warning("Failed to configure camera torch: \(error.localizedDescription)")
-        isTorchOn = false
+        return false
       }
     #else
-      isTorchOn = false
+      return false
     #endif
   }
 
   private func decodeSelectedPhoto(_ item: PhotosPickerItem) async {
     guard let data = try? await item.loadTransferable(type: Data.self) else {
-      errorMessage = String(
-        localized: "Unable to read the selected photo.",
-        comment: "Alert message when loading a selected photo from the library fails."
+      scannerState.setErrorMessage(
+        String(
+          localized: "Unable to read the selected photo.",
+          comment: "Alert message when loading a selected photo from the library fails."
+        )
       )
       return
     }
     guard let payload = InviteURLHelper.decodeQRCode(from: data) else {
-      errorMessage = String(
-        localized: "No QR code was found in that photo.",
-        comment: "Alert message when a selected photo contains no recognizable QR code."
+      scannerState.setErrorMessage(
+        String(
+          localized: "No QR code was found in that photo.",
+          comment: "Alert message when a selected photo contains no recognizable QR code."
+        )
       )
       return
     }
     handleScannedString(payload)
   }
 
-  private func checkCameraPermissionAndAvailability() {
+  private func refreshScannerEnvironment(requestAccessIfNeeded: Bool) {
     let status = AVCaptureDevice.authorizationStatus(for: .video)
-    self.cameraPermission = status
+    scannerState.refreshEnvironment(
+      authorizationStatus: status,
+      scannerAvailable: hardwareScannerAvailability(),
+      torchAvailable: hardwareTorchAvailability()
+    )
+    if !scannerState.canToggleTorch {
+      setTorch(enabled: false)
+    }
 
-    #if os(iOS) && canImport(VisionKit)
-      self.isScannerAvailable =
-        DataScannerViewController.isSupported && DataScannerViewController.isAvailable
-    #else
-      self.isScannerAvailable = false
-    #endif
-
-    if status == .notDetermined {
+    if requestAccessIfNeeded, status == .notDetermined {
       AVCaptureDevice.requestAccess(for: .video) { granted in
         Task { @MainActor in
-          self.cameraPermission = granted ? .authorized : .denied
-          // VisionKit reports the scanner as unavailable until camera access is granted.
-          #if os(iOS) && canImport(VisionKit)
-            self.isScannerAvailable =
-              DataScannerViewController.isSupported && DataScannerViewController.isAvailable
-          #endif
-          self.refreshTorchAvailability()
+          scannerState.refreshEnvironment(
+            authorizationStatus: granted ? .authorized : .denied,
+            scannerAvailable: hardwareScannerAvailability(),
+            torchAvailable: hardwareTorchAvailability()
+          )
+          if !scannerState.canToggleTorch {
+            setTorch(enabled: false)
+          }
         }
       }
     }
   }
 
+  private func handleScannerStartupFailure(_ error: Error) {
+    logger.warning("Failed to start QR scanner: \(error.localizedDescription)")
+    setTorch(enabled: false)
+    scannerState.handleStartupFailure()
+  }
+
   private func handleScannedString(_ string: String) {
-    guard let handleOrDID = InviteURLHelper.parseProfilePayload(string) else {
+    guard let handleOrDID = scannerState.handleScannedPayload(string) else {
       logger.warning("Scanned invalid payload: \(string)")
-      self.errorMessage = String(
-        localized: "This QR code doesn’t link to a Bluesky profile.",
-        comment: "Alert message when a scanned QR code is not a valid Bluesky profile."
-      )
       return
     }
 
