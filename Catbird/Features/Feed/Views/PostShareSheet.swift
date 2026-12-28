@@ -53,6 +53,7 @@ struct PostShareSheet: View {
     .catbirdAnimation(MotionIntent.enter, value: model.selected?.id)
     .catbirdAnimation(MotionIntent.enter, value: model.phase)
     .catbirdAnimation(MotionIntent.enter, value: directory.showsPlaceholders)
+    .catbirdAnimation(MotionIntent.enter, value: directory.encrypted)
     .task(id: query) { await people.searchRecipients(PostShareTarget.searchTerm(query)) }
     .onChange(of: model.phase) { _, phase in
       switch phase {
@@ -116,7 +117,7 @@ struct PostShareSheet: View {
   @ViewBuilder
   private var recents: some View {
     let targets = directory.recents
-    let offersEncrypted = [.closed, .loading, .failed].contains(directory.encrypted)
+    let offersEncrypted = directory.offersEncryptedUnlock
     if targets.isEmpty, !offersEncrypted, !directory.didFailBluesky {
       empty
     } else if usesRows {
@@ -187,14 +188,21 @@ struct PostShareSheet: View {
   private var searchResults: some View {
     let chats = directory.matches(query)
     let newPeople = directory.newPeople(from: people.searchResults)
+    let offersEncrypted = directory.offersEncryptedUnlock
     LazyVStack(alignment: .leading, spacing: 0) {
+      if offersEncrypted {
+        PostShareEncryptedTile(
+          state: directory.encrypted,
+          isRow: true,
+          inSearch: true,
+          action: showEncryptedChats
+        )
+        .disabled(model.isSending)
+        CatbirdHairline()
+      }
       rows(chats)
       if !newPeople.isEmpty {
-        Text("New chat", comment: "Share sheet: header above people without an existing chat")
-          .appFont(AppTextRole.footnote.weight(.semibold))
-          .foregroundStyle(theme.text(.secondary))
-          .padding(.top, Space.md)
-          .accessibilityAddTraits(.isHeader)
+        newPeopleHeader(isEncryptedUnloaded: offersEncrypted)
         rows(newPeople)
       }
       if people.isSearching {
@@ -205,11 +213,59 @@ struct PostShareSheet: View {
       } else if let error = people.errorMessage {
         message(Text(verbatim: error))
       } else if chats.isEmpty, newPeople.isEmpty {
-        message(
-          Text(
-            "No matches for “\(PostShareTarget.searchTerm(query))”",
-            comment: "Share sheet: search found no chats or people"))
+        emptySearchMessage(offersEncrypted: offersEncrypted)
       }
+    }
+  }
+
+  @ViewBuilder
+  private func newPeopleHeader(isEncryptedUnloaded: Bool) -> some View {
+    if isEncryptedUnloaded {
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text(
+          "New Bluesky chat",
+          comment: "Share sheet: header above people without a loaded chat while encrypted chats aren’t loaded"
+        )
+        .appFont(AppTextRole.footnote.weight(.semibold))
+        .foregroundStyle(theme.text(.secondary))
+        Text(
+          "Messages here are not encrypted",
+          comment: "Share sheet: subtitle clarifying that starting a new Bluesky chat is not encrypted"
+        )
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.tertiary))
+      }
+      .padding(.top, Space.md)
+      .padding(.bottom, Space.xs)
+      .accessibilityElement(children: .combine)
+      .accessibilityAddTraits(.isHeader)
+    } else {
+      Text("New chat", comment: "Share sheet: header above people without an existing chat")
+        .appFont(AppTextRole.footnote.weight(.semibold))
+        .foregroundStyle(theme.text(.secondary))
+        .padding(.top, Space.md)
+        .accessibilityAddTraits(.isHeader)
+    }
+  }
+
+  @ViewBuilder
+  private func emptySearchMessage(offersEncrypted: Bool) -> some View {
+    let term = PostShareTarget.searchTerm(query)
+    if !offersEncrypted {
+      message(
+        Text(
+          "No matches for “\(term)”",
+          comment: "Share sheet: search found no chats or people"))
+    } else if directory.encrypted == .loading {
+      message(
+        Text(
+          "No Bluesky matches for “\(term)”. Loading encrypted chats…",
+          comment: "Share sheet: search found no Bluesky matches while encrypted chats are still loading"))
+    } else {
+      message(
+        Text(
+          "No Bluesky matches for “\(term)”. Encrypted chats haven’t been searched yet.",
+          comment: "Share sheet: search found no Bluesky matches while encrypted chats are still locked"))
     }
   }
 
