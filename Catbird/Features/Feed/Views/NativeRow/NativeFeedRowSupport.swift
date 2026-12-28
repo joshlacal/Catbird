@@ -84,7 +84,10 @@ enum NativeFeedRowSupport: Equatable {
       case player(siteName: String)
       /// A plain card. A tap asks whether to load media from the site.
       case consent
-      /// Something only the SwiftUI card draws: a GIF, or the reader's choice to hide the site.
+      /// A GIF that loops in the post.
+      case gif
+      /// Something only the SwiftUI card draws: a GIF link with no video behind it, or the reader's
+      /// choice to hide the site.
       case hosted
     }
 
@@ -116,13 +119,13 @@ enum NativeFeedRowSupport: Equatable {
       /// Mirrors what `ExternalEmbedView` shows for `url` before it is tapped, and what a tap does.
       func treatment(for url: URL) -> ExternalMediaTreatment {
         guard let provider = ExternalMediaSite.provider(for: url) else { return .link }
-        if ExternalMediaSite.isGifHost(url) { return .hosted }
         switch consents[provider] ?? .undecided {
         case .hide:
           return .hosted
         case .undecided:
           return .consent
         case .allow:
+          if ExternalMediaSite.isGifHost(url) { return ExternalGif(url: url) == nil ? .hosted : .gif }
           guard playsInPosts, let mediaType = ExternalMediaType.detect(from: url) else { return .link }
           return .player(siteName: mediaType.siteName)
         }
@@ -392,10 +395,10 @@ extension NativeFeedRowSupport {
     videoView.playlist.url != nil
   }
 
-    /// Standard web link cards render natively, and so do links to media sites (YouTube, Spotify and the
-    /// rest) when `media` is given: `ExternalMediaSettings.treatment(for:)` says how. Without it, as for a
-    /// link inside a quoted post, media links stay hosted. So do GIFs (Tenor, Giphy, Klipy),
-    /// `StandardSiteCard` publications, and moderated or labeled links.
+    /// Standard web link cards render natively, and so do links to media sites (YouTube, Spotify, Tenor
+    /// and the rest) when `media` is given: `ExternalMediaSettings.treatment(for:)` says how. Without it,
+    /// as for a link inside a quoted post, media links stay hosted. So do `StandardSiteCard`
+    /// publications, and moderated or labeled links.
   static func supportsExternal(
     _ external: AppBskyEmbedExternal.ViewExternal,
       policy: ModerationPolicy?,

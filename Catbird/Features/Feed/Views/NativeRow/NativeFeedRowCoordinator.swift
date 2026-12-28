@@ -377,11 +377,13 @@ final class NativeFeedRowCoordinator {
     private enum HostedRequest {
       case translation(PostTranslationRequest)
       case externalMedia(ExternalMediaRequest)
+      /// A GIF that could not be played, for the SwiftUI card to say so and offer another try.
+      case failedGif
 
       var reason: NativeFeedRowSupport.Reason {
         switch self {
         case .translation: .translationRequested
-        case .externalMedia: .externalMediaRequested
+        case .externalMedia, .failedGif: .externalMediaRequested
         }
       }
     }
@@ -487,6 +489,9 @@ final class NativeFeedRowCoordinator {
     }
     private lazy var sharedPlayExternalForRow: (String, Bool) -> Void = { [weak self] postID, isParent in
       self?.requestExternalMedia(postID: postID, isParent: isParent)
+    }
+    private lazy var sharedLinkedGifFailedForRow: (String, Bool) -> Void = { [weak self] postID, _ in
+      self?.host(.failedGif, postID: postID)
     }
   private var cachedSharedActions: NativeFeedRowActions?
   /// How many decisions were made on the main actor, because no preparation had made them yet.
@@ -687,11 +692,11 @@ final class NativeFeedRowCoordinator {
       }
     }
     let videoContent = extractVideo(from: row.embed) ?? extractVideo(from: row.parentPost?.embed)
-    guard let video = videoContent, !video.isGif else { return nil }
+      guard let video = videoContent, !video.isGif, let cid = video.cid else { return nil }
     return VideoModel(
       id: video.modelID,
       url: video.playlistURL,
-      type: .hlsStream(playlistURL: video.playlistURL, cid: video.cid, aspectRatio: video.rawAspectRatio),
+        type: .hlsStream(playlistURL: video.playlistURL, cid: cid, aspectRatio: video.rawAspectRatio),
       aspectRatio: video.aspectRatio,
       thumbnailURL: video.thumbnailURL,
       alt: video.alt)
@@ -1021,12 +1026,16 @@ final class NativeFeedRowCoordinator {
       ? FeedPostGalleryCarouselView.regularCarouselHeight
       : FeedPostGalleryCarouselView.compactCarouselHeight
     let embedInput = row.embed.map {
-      Self.embedLayoutInput($0, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight)
+        Self.embedLayoutInput(
+          $0, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight,
+          linkedGifMaximumHeight: settings.linkedGifMaximumHeight)
     }
     let parentInput = row.parentPost.map { parent -> FeedRowLayoutInput.ParentPostInput in
       let pTime = parentTimeText ?? shortTimeAgoString(from: parent.createdAt)
       let pEmbed = parent.embed.map {
-        Self.embedLayoutInput($0, quoteTimeText: parentQuoteTimeText, carouselHeight: carouselHeight)
+          Self.embedLayoutInput(
+            $0, quoteTimeText: parentQuoteTimeText, carouselHeight: carouselHeight,
+            linkedGifMaximumHeight: settings.linkedGifMaximumHeight)
       }
       return FeedRowLayoutInput.ParentPostInput(
         displayName: parent.displayName,
@@ -1083,7 +1092,8 @@ final class NativeFeedRowCoordinator {
   private nonisolated static func embedLayoutInput(
     _ prepared: Row.PreparedEmbed,
     quoteTimeText: String?,
-    carouselHeight: CGFloat
+      carouselHeight: CGFloat,
+      linkedGifMaximumHeight: CGFloat
   ) -> FeedRowEmbedLayoutInput {
     switch prepared {
     case .images(let images):
@@ -1098,10 +1108,13 @@ final class NativeFeedRowCoordinator {
         mediaCount: media.images.count,
         quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText))
     case .video(let video):
-      return .video(aspectRatio: video.aspectRatio)
+        return .video(
+          aspectRatio: video.aspectRatio,
+          maximumHeight: video.linkedGif == nil ? nil : linkedGifMaximumHeight)
     case .recordWithVideo(let video, let quote):
       return .recordWithVideo(
         videoAspectRatio: video.aspectRatio,
+          maximumHeight: video.linkedGif == nil ? nil : linkedGifMaximumHeight,
         quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText))
     case .recordWithExternal(let external, let quote):
       return .recordWithExternal(
@@ -1235,6 +1248,7 @@ final class NativeFeedRowCoordinator {
       layoutWidthChangedForRow: sharedLayoutWidthChangedForRow,
         translateForRow: sharedTranslateForRow,
         playExternalForRow: sharedPlayExternalForRow,
+        linkedGifFailedForRow: sharedLinkedGifFailedForRow,
       linkPreviewBrowser: sceneContext.urlHandler)
     cachedSharedActions = built
     return built
@@ -1263,6 +1277,7 @@ final class NativeFeedRowCoordinator {
       layoutWidthChanged: { [weak self] _, width in self?.cellWidthChanged(postID: postID, to: width) },
         translateForRow: sharedTranslateForRow,
         playExternalForRow: sharedPlayExternalForRow,
+        linkedGifFailedForRow: sharedLinkedGifFailedForRow,
       linkPreviewBrowser: sceneContext.urlHandler)
   }
 
@@ -1740,10 +1755,12 @@ final class NativeFeedRowCoordinator {
   @discardableResult
   private func resolveSettingsIfNeeded() -> Bool {
     guard let traits else { return false }
-    let inputs = SettingsInputs(appState: appState, traits: traits)
+      let inputs = SettingsInputs(
+        appState: appState, traits: traits, linkedGifMaximumHeight: currentLinkedGifMaximumHeight())
     guard inputs != settingsInputs || settings == nil else { return false }
     settingsInputs = inputs
-    let resolved = Settings.resolve(appState: appState, traits: traits)
+      let resolved = Settings.resolve(
+        appState: appState, traits: traits, linkedGifMaximumHeight: inputs.linkedGifMaximumHeight)
     settingsResolutionCount += 1
     guard resolved != settings else { return false }
     settings = resolved
@@ -1753,6 +1770,16 @@ final class NativeFeedRowCoordinator {
     quoteTimeAttributedStrings.removeAll(keepingCapacity: true)
     return true
   }
+
+    /// The height `ExternalEmbedView` gives a GIF in this window. While the feed is in none, the last
+    /// height stands, so rows keep their size.
+    private func currentLinkedGifMaximumHeight() -> CGFloat {
+      if let height = collectionView?.window?.bounds.height, height > 0 {
+        return ContainerLayoutMetrics.externalMediaHeight(viewportHeight: height)
+      }
+      return settingsInputs?.linkedGifMaximumHeight
+        ?? ContainerLayoutMetrics.externalMediaHeight(viewportHeight: 0)
+    }
 
   // MARK: - Deciding
 
@@ -1982,6 +2009,11 @@ final class NativeFeedRowCoordinator {
       return .images(prepareImages(imagesView))
 
     case .appBskyEmbedExternalView(let externalView):
+        if let gif = prepareLinkedGif(
+          externalView.external, postID: postID, postDate: postDate, settings: settings)
+        {
+          return .video(gif)
+        }
         guard let external = prepareExternal(externalView.external, settings: settings, playsMedia: true) else {
           return nil
         }
@@ -2018,6 +2050,11 @@ final class NativeFeedRowCoordinator {
         guard let video = prepareVideo(videoView, postID: postID, postDate: postDate) else { return nil }
         return .recordWithVideo(video: video, quote: preparedQuote)
       case .appBskyEmbedExternalView(let externalView):
+          if let gif = prepareLinkedGif(
+            externalView.external, postID: postID, postDate: postDate, settings: settings)
+          {
+            return .recordWithVideo(video: gif, quote: preparedQuote)
+          }
           guard let external = prepareExternal(externalView.external, settings: settings, playsMedia: true) else {
             return nil
           }
@@ -2084,6 +2121,31 @@ final class NativeFeedRowCoordinator {
       isGif: videoView.presentation == "gif",
       postDate: postDate)
   }
+
+    /// The player for a Tenor, Giphy or Klipy link, when the reader lets that site load.
+    private nonisolated static func prepareLinkedGif(
+      _ external: AppBskyEmbedExternal.ViewExternal,
+      postID: String,
+      postDate: Date,
+      settings: Settings
+    ) -> NativeFeedRowEmbedContent.VideoContent? {
+      guard let url = external.uri.url ?? URL(string: external.uri.uriString()),
+        settings.support.externalMedia.treatment(for: url) == .gif,
+        let gif = ExternalGif(url: url)
+      else { return nil }
+      return NativeFeedRowEmbedContent.VideoContent(
+        postID: postID,
+        modelID: gif.videoID(postID: postID),
+        cid: nil,
+        playlistURL: gif.videoURL,
+        thumbnailURL: external.thumb?.url,
+        aspectRatio: gif.aspectRatio,
+        rawAspectRatio: nil,
+        alt: nil,
+        isGif: true,
+        postDate: postDate,
+        linkedGif: gif.videoType(uri: external.uri))
+    }
 
   private nonisolated static func prepareImages(
     _ imagesView: AppBskyEmbedImages.View
@@ -2531,6 +2593,8 @@ extension NativeFeedRowCoordinator {
     /// `FeedRowMetrics.regularWidthContent(for:lineSpacingMultiplier:)` unless the horizontal size
     /// class is compact.
     let maxContentWidth: CGFloat?
+      /// `ContainerLayoutMetrics.externalMediaHeight(viewportHeight:)` for the feed's window.
+      let linkedGifMaximumHeight: CGFloat
     let displayScale: CGFloat
     let colors: RowColors
     let actionBarFonts: FeedActionBarFonts
@@ -2550,6 +2614,7 @@ extension NativeFeedRowCoordinator {
       largerAltTextBadges: Bool = false,
       autoplayVideos: Bool = true,
       maxContentWidth: CGFloat?,
+      linkedGifMaximumHeight: CGFloat = 500,
       displayScale: CGFloat,
       colors: RowColors,
       actionBarFonts: FeedActionBarFonts,
@@ -2563,6 +2628,7 @@ extension NativeFeedRowCoordinator {
       self.largerAltTextBadges = largerAltTextBadges
       self.autoplayVideos = autoplayVideos
       self.maxContentWidth = maxContentWidth
+      self.linkedGifMaximumHeight = linkedGifMaximumHeight
       self.displayScale = displayScale
       self.colors = colors
       self.actionBarFonts = actionBarFonts
@@ -2628,6 +2694,7 @@ extension NativeFeedRowCoordinator {
         && lhs.largerAltTextBadges == rhs.largerAltTextBadges
         && lhs.autoplayVideos == rhs.autoplayVideos
         && lhs.maxContentWidth == rhs.maxContentWidth
+          && lhs.linkedGifMaximumHeight == rhs.linkedGifMaximumHeight
         && lhs.displayScale == rhs.displayScale
         && lhs.colors == rhs.colors
         && lhs.actionBarFonts == rhs.actionBarFonts
@@ -2635,7 +2702,9 @@ extension NativeFeedRowCoordinator {
     }
 
     @MainActor
-    static func resolve(appState: AppState, traits: UITraitCollection) -> Settings {
+      static func resolve(
+        appState: AppState, traits: UITraitCollection, linkedGifMaximumHeight: CGFloat
+      ) -> Settings {
       let appSettings = appState.appSettings
       let fontManager = appState.fontManager
       let legibilityBold = traits.legibilityWeight == .bold
@@ -2664,6 +2733,7 @@ extension NativeFeedRowCoordinator {
         largerAltTextBadges: appSettings.largerAltTextBadges,
         autoplayVideos: appSettings.autoplayVideos,
         maxContentWidth: maxContentWidth,
+          linkedGifMaximumHeight: linkedGifMaximumHeight,
         displayScale: traits.displayScale,
         colors: RowColors(
           themeManager: appState.themeManager,
@@ -2796,6 +2866,7 @@ extension NativeFeedRowCoordinator {
     let contentSize: UIContentSizeCategory
     let horizontalSizeClass: UIUserInterfaceSizeClass
     let displayScale: CGFloat
+      let linkedGifMaximumHeight: CGFloat
     let legibilityWeight: UILegibilityWeight
     let accessibilityContrast: UIAccessibilityContrast
     let colorSchemeOverride: ColorScheme?
@@ -2803,7 +2874,7 @@ extension NativeFeedRowCoordinator {
     let accentColor: AccentColorOption
 
     @MainActor
-    init(appState: AppState, traits: UITraitCollection) {
+      init(appState: AppState, traits: UITraitCollection, linkedGifMaximumHeight: CGFloat) {
       fingerprint = SettingsFingerprint(appState: appState)
       isEnabled = NativeFeedRows.isEnabled
       deviceLanguageCode = Locale.current.language.baseLanguageCode?.lowercased() ?? "en"
@@ -2814,6 +2885,7 @@ extension NativeFeedRowCoordinator {
       contentSize = Settings.contentSize(of: traits)
       horizontalSizeClass = traits.horizontalSizeClass
       displayScale = traits.displayScale
+        self.linkedGifMaximumHeight = linkedGifMaximumHeight
       legibilityWeight = traits.legibilityWeight
       accessibilityContrast = traits.accessibilityContrast
       colorSchemeOverride = appState.themeManager.colorSchemeOverride

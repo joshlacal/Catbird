@@ -11,8 +11,9 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   case external(ExternalInput)
   case quote(QuoteInput)
   case recordWithMedia(mediaAspectRatio: CGFloat, mediaCount: Int, quote: QuoteInput)
-  case video(aspectRatio: CGFloat)
-  case recordWithVideo(videoAspectRatio: CGFloat, quote: QuoteInput)
+    /// `maximumHeight` is given for a GIF from a link, which keeps its own shape under that height.
+    case video(aspectRatio: CGFloat, maximumHeight: CGFloat? = nil)
+    case recordWithVideo(videoAspectRatio: CGFloat, maximumHeight: CGFloat? = nil, quote: QuoteInput)
   case recordWithExternal(external: ExternalInput, quote: QuoteInput)
   case galleryCarousel(height: CGFloat)
   case recordWithGallery(galleryHeight: CGFloat, quote: QuoteInput)
@@ -66,7 +67,7 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   var quoteTimeText: String? {
     switch self {
     case .quote(let quote), .recordWithMedia(_, _, let quote),
-         .recordWithVideo(_, let quote), .recordWithExternal(_, let quote),
+           .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
          .recordWithGallery(_, let quote):
       return quote.timeText
     case .images, .external, .video, .galleryCarousel:
@@ -77,7 +78,7 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   var quoteIsAutomated: Bool {
     switch self {
     case .quote(let quote), .recordWithMedia(_, _, let quote),
-         .recordWithVideo(_, let quote), .recordWithExternal(_, let quote),
+           .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
          .recordWithGallery(_, let quote):
       return quote.isAutomated
     case .images, .external, .video, .galleryCarousel:
@@ -757,11 +758,13 @@ enum FeedRowLayoutEngine {
         quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
       return .recordWithMedia(media: mediaLayout, quote: quoteLayout)
 
-    case .video(let aspectRatio):
-      return .video(layoutVideo(origin: origin, width: width, aspectRatio: aspectRatio))
+      case .video(let aspectRatio, let maximumHeight):
+        return .video(
+          layoutVideo(origin: origin, width: width, aspectRatio: aspectRatio, maximumHeight: maximumHeight))
 
-    case .recordWithVideo(let videoAspectRatio, let quote):
-      let videoFrame = layoutVideo(origin: origin, width: width, aspectRatio: videoAspectRatio)
+      case .recordWithVideo(let videoAspectRatio, let maximumHeight, let quote):
+        let videoFrame = layoutVideo(
+          origin: origin, width: width, aspectRatio: videoAspectRatio, maximumHeight: maximumHeight)
       let quoteOrigin = CGPoint(x: origin.x, y: videoFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
       let quoteLayout = layoutQuote(
         quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
@@ -787,9 +790,19 @@ enum FeedRowLayoutEngine {
     }
   }
 
-  /// Mirrors `PostVideoEmbedContent` / `ModernVideoPlayerView`: aspect ratio clamped to `3:4...2:1`.
-  static func layoutVideo(origin: CGPoint, width: CGFloat, aspectRatio: CGFloat) -> CGRect {
+    /// Mirrors `PostVideoEmbedContent` / `ModernVideoPlayerView`: aspect ratio clamped to `3:4...2:1`.
+    /// With a `maximumHeight`, mirrors `ExternalEmbedView`'s GIF instead: its own aspect ratio, in the
+    /// middle of the row when the height leaves it narrower.
+    static func layoutVideo(
+      origin: CGPoint, width: CGFloat, aspectRatio: CGFloat, maximumHeight: CGFloat? = nil
+    ) -> CGRect {
     let safeWidth = max(0, width)
+      if let maximumHeight {
+        let ratio = max(aspectRatio, 0.1)
+        let height = min(safeWidth / ratio, max(0, maximumHeight))
+        let fittedWidth = min(safeWidth, height * ratio)
+        return CGRect(x: origin.x + (safeWidth - fittedWidth) / 2, y: origin.y, width: fittedWidth, height: height)
+      }
     let safeRatio = min(max(aspectRatio, 0.75), 2.0)
     let height = safeWidth > 0 ? safeWidth / safeRatio : 0
     return CGRect(x: origin.x, y: origin.y, width: safeWidth, height: height)

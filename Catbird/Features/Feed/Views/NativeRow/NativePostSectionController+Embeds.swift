@@ -148,6 +148,7 @@
         colors: content.cardColors, autoplayVideos: content.autoplayVideos,
         largerAltTextBadges: content.largerAltTextBadges)
       videoView.onOpenFullscreenVideo = primaryFullscreenVideoHandler
+      videoView.onLinkedGifFailed = linkedGifFailedHandler
       if videoView.isHidden { videoView.isHidden = false }
     }
 

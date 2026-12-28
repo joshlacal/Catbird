@@ -146,19 +146,6 @@ struct NativeFeedRowSupportTests {
     #expect(classify(noThumb) == .native)
   }
 
-    @Test(
-      "GIF external embeds stay hosted",
-      arguments: [
-        "https://media.tenor.com/abc123AAAAC/cat.gif?ww=480&hh=270",
-        "https://media.giphy.com/media/abc/giphy.gif",
-        "https://static.klipy.com/gifs/abc.gif"
-      ])
-  func specialExternalEmbedsHost(urlString: String) throws {
-    let post = try FeedRowTestPosts.cachedPost(
-      text: "rich media", langs: ["en"], embed: FeedRowTestPosts.externalEmbed(uri: urlString))
-    #expect(classify(post) == .hosted(.embed))
-  }
-
   @Test("Web Tile external links stay hosted")
   func webTileExternalHosts() throws {
     let tilePost = try FeedRowTestPosts.cachedPost(
@@ -254,7 +241,7 @@ struct NativeFeedRowSupportTests {
     let tenorParent = try FeedRowTestPosts.cachedPost(
       text: "reply to gif", langs: ["en"], asReply: true,
       replyParentEmbed: FeedRowTestPosts.externalEmbed(uri: "https://media.tenor.com/abc/cat.gif"))
-    #expect(classify(tenorParent) == .hosted(.replyContext))
+    #expect(classify(tenorParent) == .native)
 
     let botParent = try FeedRowTestPosts.cachedPost(
       text: "reply to bot", langs: ["en"], asReply: true, replyParentSelfDeclaredBot: true)

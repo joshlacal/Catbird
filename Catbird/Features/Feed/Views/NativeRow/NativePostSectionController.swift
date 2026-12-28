@@ -122,6 +122,10 @@
       guard let self, let postID = self.currentPostID else { return }
       self.actions?.playExternalForRow?(postID, self.isParent)
     }
+    lazy var linkedGifFailedHandler: () -> Void = { [weak self] in
+      guard let self, let postID = self.currentPostID else { return }
+      self.actions?.linkedGifFailedForRow?(postID, self.isParent)
+    }
     lazy var primaryImageSelectHandler: (Int) -> Void = { [weak self] index in
       guard let self, let images = self.currentPrimaryImages, let actions = self.actions else { return }
       let zoomSource = self.imageGridView?.makeZoomSource(for: images)

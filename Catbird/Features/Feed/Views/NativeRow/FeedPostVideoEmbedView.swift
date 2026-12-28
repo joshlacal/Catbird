@@ -50,6 +50,8 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
   private var appSettingsRef: AppSettings?
 
   var onOpenFullscreenVideo: ((AVPlayer, VideoModel) -> Void)?
+    /// A GIF from a link could not be loaded, which only the SwiftUI card explains.
+    var onLinkedGifFailed: (() -> Void)?
 
   var posterImageForTesting: UIImage? { posterImageView.image }
   var isGifBadgeVisibleForTesting: Bool { gifBadgeLabel?.isHidden == false }
@@ -277,6 +279,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     content = nil
     videoModel = nil
     onOpenFullscreenVideo = nil
+      onLinkedGifFailed = nil
     appSettingsRef = nil
   }
 
@@ -373,13 +376,11 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     }
   }
 
-  private func makeVideoModel(from video: NativeFeedRowEmbedContent.VideoContent) -> VideoModel {
+  private func makeVideoModel(from video: NativeFeedRowEmbedContent.VideoContent) -> VideoModel? {
     if let existing = videoModel, existing.id == video.modelID {
       return existing
     }
-    let videoType: VideoModel.VideoType = video.isGif
-      ? .bskyGif(playlistURL: video.playlistURL, cid: video.cid, aspectRatio: video.rawAspectRatio)
-      : .hlsStream(playlistURL: video.playlistURL, cid: video.cid, aspectRatio: video.rawAspectRatio)
+      guard let videoType = video.playerType else { return nil }
     let created = VideoModel(
       id: video.modelID,
       url: video.playlistURL,
@@ -397,7 +398,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     forcePlay: Bool
   ) async {
     let expectedID = video.modelID
-    let model = makeVideoModel(from: video)
+      guard let model = makeVideoModel(from: video) else { return }
 
     if let player = activePlayer, player.currentItem != nil {
       if let appSettingsRef { VideoCoordinator.shared.appSettings = appSettingsRef }
@@ -438,12 +439,20 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
       } catch {
         if !Task.isCancelled {
           nativeVideoLogger.debug("Failed to prepare native feed video \(expectedID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+              self?.linkedGifDidFail(video)
+            }
         }
       }
     }
     setupTask = task
     await task.value
   }
+
+    private func linkedGifDidFail(_ video: NativeFeedRowEmbedContent.VideoContent) {
+      guard video.linkedGif != nil, content?.modelID == video.modelID else { return }
+      onLinkedGifFailed?()
+    }
 
   private func attachPreparedPlayer(
     _ player: AVPlayer,
@@ -478,7 +487,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
       VideoCoordinator.shared.forcePlayVideo(model.id)
     }
 
-    let positionKeys = [video.postID, model.id, video.cid.string]
+      let positionKeys = [video.postID, model.id] + (video.cid.map { [$0.string] } ?? [])
       let observedTime = OSAllocatedUnfairLock<Double?>(initialState: nil)
       observedPlaybackTime = observedTime
     let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
@@ -514,7 +523,9 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
       {
         VideoPlaybackPositionProvider.shared.setPosition(seconds, for: video.postID)
         VideoPlaybackPositionProvider.shared.setPosition(seconds, for: video.modelID)
-        VideoPlaybackPositionProvider.shared.setPosition(seconds, for: video.cid.string)
+        if let cid = video.cid {
+          VideoPlaybackPositionProvider.shared.setPosition(seconds, for: cid.string)
+        }
       }
     if let token = timeObserverToken {
       player.removeTimeObserver(token)
@@ -570,7 +581,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     guard let video = content else { return false }
     settleTask?.cancel()
     settleTask = nil
-    let model = makeVideoModel(from: video)
+      guard let model = makeVideoModel(from: video) else { return false }
     if let player = activePlayer, player.currentItem != nil, VideoCoordinator.shared.isRegistered(model.id) {
       if !model.isPlaying && (video.isGif || !autoplayEnabled) {
         VideoCoordinator.shared.forcePlayVideo(model.id)

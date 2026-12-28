@@ -202,6 +202,7 @@ enum FeedRowTestPosts {
     mutedAuthor: Bool = false,
     withImage: Bool = false,
     withExternal: Bool = false,
+    externalURI: String = "https://example.org/quoted-article",
     withVideo: Bool = false,
     labels: [ComAtprotoLabelDefs.Label]? = nil
   ) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
@@ -236,7 +237,7 @@ enum FeedRowTestPosts {
       nestedEmbeds = [.appBskyEmbedExternalView(
         AppBskyEmbedExternal.View(
           external: AppBskyEmbedExternal.ViewExternal(
-            uri: URI(uriString: "https://example.org/quoted-article"),
+            uri: URI(uriString: externalURI),
             title: "Quoted External Article",
             description: "Summary inside a quoted link card.",
             thumb: URI(uriString: "https://cdn.example.test/quoted-link-thumb.jpg")
@@ -271,6 +272,16 @@ enum FeedRowTestPosts {
         media: .appBskyEmbedImagesView(imagesView)
       )
     )
+  }
+
+  static func recordWithExternalEmbed(uri: String) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
+    guard case .appBskyEmbedExternalView(let externalView) = externalEmbed(uri: uri),
+      case .appBskyEmbedRecordView(let recordView) = try quoteEmbed()
+    else {
+      fatalError("Failed to construct recordWithMedia fixture")
+    }
+    return .appBskyEmbedRecordWithMediaView(
+      AppBskyEmbedRecordWithMedia.View(record: recordView, media: .appBskyEmbedExternalView(externalView)))
   }
 
   private static func postView(

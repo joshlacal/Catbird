@@ -11,11 +11,6 @@
   @MainActor
   @Suite("Feed post playable link")
   struct FeedPostPlayableLinkTests {
-    private struct NoAgePrompt: AgeRegulatoryChecking {
-      func preflight() async -> PlatformAgeSignal { .none }
-      func requestAgeBand(from viewController: UIViewController) async throws -> AgeBand? { nil }
-    }
-
     private typealias MediaSettings = NativeFeedRowSupport.ExternalMediaSettings
 
     private static let youTube = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
@@ -37,14 +32,12 @@
       #expect(MediaSettings().treatment(for: article) == .link)
     }
 
-    @Test("GIFs and hidden sites stay in the SwiftUI row, whatever else is allowed")
-    func gifsAndHiddenSitesStayHosted() throws {
+    @Test("Hidden sites stay in the SwiftUI row")
+    func hiddenSitesStayHosted() throws {
       let allowed = Dictionary(
         uniqueKeysWithValues: ExternalMediaProvider.allCases.map { ($0, ExternalMediaConsent.allow) })
       let hidden = allowed.mapValues { _ in ExternalMediaConsent.hide }
-      let gif = try Self.post(uri: "https://media.tenor.com/abc123AAAAC/cat.gif?ww=480&hh=270")
       let video = try Self.post(uri: Self.youTube)
-      #expect(Self.classify(gif, MediaSettings(consents: allowed)) == .hosted(.embed))
       #expect(Self.classify(video, MediaSettings(consents: hidden)) == .hosted(.embed))
       #expect(Self.classify(video, MediaSettings(consents: allowed)) == .native)
       #expect(Self.classify(video, MediaSettings()) == .native)
@@ -70,7 +63,7 @@
 
     @Test("An allowed player shows its badge and line, and a tap asks for the SwiftUI card once")
     func allowedPlayerCard() async throws {
-      let context = try await Context(consent: .allow)
+      let context = try await PreparedRowContext(consent: .allow)
       defer { context.tearDown() }
       let first = try Self.post(uri: Self.youTube, postKey: "first")
       let second = try Self.post(uri: Self.youTube, postKey: "second")
@@ -114,7 +107,7 @@
 
     @Test("A site not asked about yet has a plain card, and a tap still goes to the SwiftUI card")
     func undecidedSiteAsks() async throws {
-      let context = try await Context(consent: .undecided)
+      let context = try await PreparedRowContext(consent: .undecided)
       defer { context.tearDown() }
       let post = try Self.post(uri: Self.youTube)
       context.show([post])
@@ -134,7 +127,7 @@
 
     @Test("A reused card drops the badge and line for a plain link, and opens it")
     func reusedCardDropsPlayer() async throws {
-      let context = try await Context(consent: .allow)
+      let context = try await PreparedRowContext(consent: .allow)
       defer { context.tearDown() }
       let video = try Self.post(uri: Self.youTube, postKey: "video")
       let article = try Self.post(uri: "https://example.com/article/1", postKey: "article")
@@ -198,7 +191,7 @@
           FontManager.overrideContentSizeCategory = previousOverride
           AppUIFont.clearCache()
         }
-        let context = try await Context(consent: .allow, contentSize: parity.contentSize)
+        let context = try await PreparedRowContext(consent: .allow, contentSize: parity.contentSize)
         defer { context.tearDown() }
         let post = try Self.post(uri: Self.youTube, thumb: parity.thumb)
         context.show([post])
@@ -225,48 +218,6 @@
     #endif
 
     // MARK: - Fixtures
-
-    /// A coordinator that decides and prepares rows as the feed does.
-    @MainActor
-    private struct Context {
-      let appState: AppState
-      let sceneContext: SceneNavigationContext
-      let coordinator: NativeFeedRowCoordinator
-      let traits: UITraitCollection
-
-      init(consent: ExternalMediaConsent, contentSize: UIContentSizeCategory = .large) async throws {
-        let client = await ATProtoClient(baseURL: try #require(URL(string: "https://playable-link.invalid")))
-        appState = AppState(userDID: "did:plc:playablelink", client: client, regulatoryChecker: NoAgePrompt())
-        appState.appSettings.useWebViewEmbeds = true
-        appState.appSettings.setExternalMediaConsentForAllProviders(consent)
-        sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
-        coordinator = NativeFeedRowCoordinator(
-          navigationPath: .constant(CatbirdNavigationPath()), appState: appState, sceneContext: sceneContext)
-        let scale =
-          UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.scale }.first ?? 3
-        traits = UITraitCollection { traits in
-          traits.displayScale = scale
-          traits.preferredContentSizeCategory = contentSize
-        }
-      }
-
-      func show(_ posts: [CachedFeedViewPost]) {
-        let byID = Dictionary(uniqueKeysWithValues: posts.map { ($0.id, $0) })
-        coordinator.beginSnapshot(
-          posts: byID, signatures: byID.mapValues(FeedPostContentSignature.init), traits: traits)
-        coordinator.didApplySnapshot()
-      }
-
-      func content(of post: CachedFeedViewPost, width: CGFloat) throws -> NativeFeedRowContent {
-        let row = try #require(coordinator.nativeRow(forPostID: post.id))
-        return try #require(coordinator.content(for: row, width: width))
-      }
-
-      func tearDown() {
-        sceneContext.invalidate()
-        appState.cleanup()
-      }
-    }
 
     private static func configure(
       _ cell: NativeFeedPostCell, _ content: NativeFeedRowContent, typography: FeedRowTypography,

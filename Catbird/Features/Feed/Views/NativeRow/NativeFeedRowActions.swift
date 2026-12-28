@@ -92,6 +92,8 @@ struct NativeFeedRowActions {
     /// A tap on a link card that plays, or asks to, under a post: the row's ID, and whether the post is
     /// the row's parent.
     let playExternalForRow: ((String, Bool) -> Void)?
+    /// A GIF from a link could not be played: the row's ID, and whether the post is the row's parent.
+    let linkedGifFailedForRow: ((String, Bool) -> Void)?
   /// Where long-pressed links in the text and link cards get their live preview; `nil` shows
   /// no link menu.
   let linkPreviewBrowser: LinkPreviewBrowsing?
@@ -117,6 +119,7 @@ struct NativeFeedRowActions {
       layoutWidthChangedForRow: ((String, CGFloat) -> Void)? = nil,
       translateForRow: ((String, Bool) -> Void)? = nil,
       playExternalForRow: ((String, Bool) -> Void)? = nil,
+      linkedGifFailedForRow: ((String, Bool) -> Void)? = nil,
       linkPreviewBrowser: LinkPreviewBrowsing? = nil
     ) {
       self.openPost = openPost
@@ -137,6 +140,7 @@ struct NativeFeedRowActions {
     self.layoutWidthChangedForRow = layoutWidthChangedForRow
       self.translateForRow = translateForRow
       self.playExternalForRow = playExternalForRow
+      self.linkedGifFailedForRow = linkedGifFailedForRow
     self.linkPreviewBrowser = linkPreviewBrowser
   }
 
@@ -281,7 +285,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
   struct VideoContent: Sendable {
     let postID: String
     let modelID: String
-    let cid: CIDString
+      /// `nil` for a GIF from a link, which is no blob of the post's.
+      let cid: CIDString?
     let playlistURL: URL
     let thumbnailURL: URL?
     let aspectRatio: CGFloat
@@ -289,6 +294,16 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let alt: String?
     let isGif: Bool
     let postDate: Date
+      /// What the player is told a Tenor, Giphy or Klipy link is; `nil` for the post's own video or GIF.
+      var linkedGif: VideoModel.VideoType?
+
+      var playerType: VideoModel.VideoType? {
+        if let linkedGif { return linkedGif }
+        guard let cid else { return nil }
+        return isGif
+          ? .bskyGif(playlistURL: playlistURL, cid: cid, aspectRatio: rawAspectRatio)
+          : .hlsStream(playlistURL: playlistURL, cid: cid, aspectRatio: rawAspectRatio)
+      }
   }
 
   struct ImagesContent: Sendable {
