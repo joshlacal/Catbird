@@ -355,9 +355,9 @@ struct FeedScrollingPerformanceTests {
     #expect(stats.p50Us > 0)
   }
 
-  // MARK: - (c) Diffable Snapshot & TrendingInterstitial Update Pass
+    // MARK: - (c) Diffable Snapshot & TrendingInterstitial Update Pass
 
-  @Test("Benchmark (c): 400-item diffable snapshot & TrendingInterstitial pass")
+    @Test("Benchmark (c): 400-item diffable snapshot & TrendingInterstitial pass")
   func benchmarkBatchUpdateAndDiffableSnapshot() async throws {
     let appState = try await Self.makeAppState("perfsnapshot")
     defer { appState.cleanup() }
@@ -400,7 +400,7 @@ struct FeedScrollingPerformanceTests {
     #expect(skippedAfterNoop >= 11)
     _ = Self.report("400-post non-structural coalesced performUpdate (skipped apply)", samplesUs: noopSamplesUs, itemCount: 400)
 
-    // 3. TrendingInterstitialCell configure + layout pass (index-6 probeEntry path)
+      // 3. TrendingInterstitialCell configure + layout pass (index-6 probeEntry path)
     let trends: [AppBskyUnspeccedDefs.TrendView] = (0..<6).map { idx in
       .init(
         topic: "topic-\(idx)",
