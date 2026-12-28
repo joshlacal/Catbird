@@ -50,6 +50,9 @@ enum AccountLocalDataPurger {
     if scope == .allLocalData {
       await copilotHistory.clear(accountDID: accountDID)
       ChatSmartReplyPreference.clear(for: accountDID, in: defaults)
+      ComposerLanguagePreference.clear(for: accountDID, in: defaults)
+      RecentLanguagesStore.clear(for: accountDID, in: defaults)
+      RepositorySearchHistoryStore.clear(for: accountDID, in: defaults)
       CircleStoryLocalStore(accountDID: accountDID, defaults: defaults).erase()
       CopilotRoutePreference(defaults: defaults).clearOverride(for: accountDID)
       if let askCatbirdSettings {
@@ -167,6 +170,42 @@ enum LegacySmartReplyPreferenceMigration {
   static func runIfNeeded(defaults: UserDefaults = .standard) {
     guard !defaults.bool(forKey: completedDefaultsKey) else { return }
     ChatSmartReplyPreference.removeLegacyGlobalPreference(in: defaults)
+    defaults.set(true, forKey: completedDefaultsKey)
+  }
+}
+
+/// One-time upgrade cleanup removing the legacy unscoped `defaultComposerLanguage`,
+/// `recentLanguages`, and `RepositorySearchHistory` global keys. When exactly one
+/// account DID is supplied, `defaultComposerLanguage` is migrated to that sole account;
+/// multi-account devices clear all legacy global keys without copying across accounts.
+enum LegacyLanguageAndRepoSearchPreferenceMigration {
+  static let completedDefaultsKey = "legacyLanguageAndRepoSearchGlobalKeysRemovedV1"
+
+  static func runIfNeeded(
+    signedInAccountDIDs: [String] = [],
+    defaults: UserDefaults = .standard
+  ) {
+    guard !defaults.bool(forKey: completedDefaultsKey) else { return }
+
+    let uniqueDIDs = Array(Set(signedInAccountDIDs.filter { !$0.isEmpty }))
+    if uniqueDIDs.count == 1,
+      let soleAccountDID = uniqueDIDs.first,
+      let legacyDefaultLanguage = defaults.string(
+        forKey: ComposerLanguagePreference.defaultLanguageKey
+      ),
+      !legacyDefaultLanguage.isEmpty,
+      ComposerLanguagePreference.defaultLanguage(for: soleAccountDID, in: defaults) == nil
+    {
+      ComposerLanguagePreference.setDefaultLanguage(
+        legacyDefaultLanguage,
+        for: soleAccountDID,
+        in: defaults
+      )
+    }
+
+    ComposerLanguagePreference.removeLegacyGlobalPreference(in: defaults)
+    RecentLanguagesStore.removeLegacyGlobalStore(in: defaults)
+    RepositorySearchHistoryStore.removeLegacyGlobalStore(in: defaults)
     defaults.set(true, forKey: completedDefaultsKey)
   }
 }

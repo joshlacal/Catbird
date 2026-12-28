@@ -113,25 +113,28 @@ class LanguageManager {
     var recentlyUsedLanguages: [String] = []
     
     private let preferencesManager: PreferencesManager?
+    private let accountDID: String
+    private let defaults: UserDefaults
     private let maxRecentLanguages = 5
     private static let logger = Logger(subsystem: "blue.catbird", category: "LanguageManager")
     
-    init(preferencesManager: PreferencesManager?) {
+    init(
+        preferencesManager: PreferencesManager?,
+        accountDID: String,
+        defaults: UserDefaults = .standard
+    ) {
         self.preferencesManager = preferencesManager
+        self.accountDID = accountDID
+        self.defaults = defaults
         loadRecentLanguages()
     }
     
     private func loadRecentLanguages() {
-        if let data = UserDefaults.standard.data(forKey: "recentLanguages"),
-           let languages = try? JSONDecoder().decode([String].self, from: data) {
-            recentlyUsedLanguages = languages
-        }
+        recentlyUsedLanguages = RecentLanguagesStore.load(for: accountDID, in: defaults)
     }
     
     private func saveRecentLanguages() {
-        if let data = try? JSONEncoder().encode(recentlyUsedLanguages) {
-            UserDefaults.standard.set(data, forKey: "recentLanguages")
-        }
+        RecentLanguagesStore.save(recentlyUsedLanguages, for: accountDID, in: defaults)
     }
     
     func addToRecentLanguages(_ languageCode: String) {
@@ -302,10 +305,18 @@ struct LanguageSettingsView: View {
         .contrastAwareBackground(appState: appState, defaultColor: Color.systemBackground)
         .onAppear {
             interfaceLanguage = interfacePreferences.selectedLanguage
-            if languageManager == nil { languageManager = LanguageManager(preferencesManager: appState.preferencesManager) }
+            if languageManager == nil {
+                languageManager = LanguageManager(
+                    preferencesManager: appState.preferencesManager,
+                    accountDID: appState.userDID
+                )
+            }
         }
-        .onChange(of: appState.userDID) { _, _ in
-            languageManager = LanguageManager(preferencesManager: appState.preferencesManager)
+        .onChange(of: appState.userDID) { _, newUserDID in
+            languageManager = LanguageManager(
+                preferencesManager: appState.preferencesManager,
+                accountDID: newUserDID
+            )
             confirmsShowingAllLanguages = false
         }
         #if os(iOS)

@@ -129,10 +129,16 @@ extension PostComposerViewUIKit {
     
     let otherSheetsContent = audioSheetContent
       .sheet(isPresented: $showingLanguagePicker) {
-        LanguagePickerSheet(selectedLanguages: Binding(
-          get: { vm.selectedLanguages },
-          set: { vm.selectedLanguages = $0 }
-        ))
+        LanguagePickerSheet(
+          selectedLanguages: Binding(
+            get: { vm.selectedLanguages },
+            set: { vm.selectedLanguages = $0 }
+          ),
+          accountDID: vm.appState.userDID,
+          onSaveDefaultLanguage: { _ in
+            vm.saveDefaultLanguagePreference()
+          }
+        )
       }
       .sheet(isPresented: $showingGifPicker) {
         GifPickerView { gif in

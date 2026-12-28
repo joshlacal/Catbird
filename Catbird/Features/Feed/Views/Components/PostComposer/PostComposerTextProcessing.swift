@@ -257,11 +257,14 @@ extension PostComposerViewModel {
     }
     
     @MainActor
-    func loadUserLanguagePreference() async {
+    func loadUserLanguagePreference(defaults: UserDefaults = .standard) async {
         logger.debug("PostComposerTextProcessing: Loading user language preference")
         
-        // Try to load user's saved default language preference
-        if let savedLanguageCode = UserDefaults.standard.string(forKey: "defaultComposerLanguage") {
+        // Try to load the active account's saved default language preference
+        if let savedLanguageCode = ComposerLanguagePreference.defaultLanguage(
+            for: appState.userDID,
+            in: defaults
+        ) {
             logger.info("PostComposerTextProcessing: Using saved default language: \(savedLanguageCode)")
             selectedLanguages = [LanguageCodeContainer(languageCode: savedLanguageCode)]
         } else if let settingsLanguage = Self.explicitPrimaryLanguage(appState.appSettings.primaryLanguage) {
@@ -286,12 +289,27 @@ extension PostComposerViewModel {
         return trimmed
     }
 
-    /// Call this when user manually changes language to persist their preference
-    func saveDefaultLanguagePreference() {
+    /// Call this when user manually changes language to persist their preference for the active account.
+    func saveDefaultLanguagePreference(defaults: UserDefaults = .standard) {
         guard let firstLanguage = selectedLanguages.first else { return }
         let languageCode = firstLanguage.lang.languageCode?.identifier ?? firstLanguage.lang.minimalIdentifier
         logger.info("PostComposerTextProcessing: Saving new default language preference: \(languageCode)")
-        UserDefaults.standard.set(languageCode, forKey: "defaultComposerLanguage")
+        ComposerLanguagePreference.setDefaultLanguage(
+            languageCode,
+            for: appState.userDID,
+            in: defaults
+        )
+    }
+
+    /// Returns whether inline reply composition should auto-detect language for `text`.
+    /// Auto-detection runs when the text meets the minimum length and the active account
+    /// has not saved its own explicit composer default language.
+    func shouldAutoDetectInlineReplyLanguage(
+        for text: String,
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        text.count >= Self.minimumLanguageDetectionLength
+            && ComposerLanguagePreference.defaultLanguage(for: appState.userDID, in: defaults) == nil
     }
     
     // MARK: - URL Handling
