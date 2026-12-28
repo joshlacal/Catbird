@@ -264,31 +264,7 @@ final class SceneRouteCoordinator {
       recordDrop(request, reason: .sceneUnavailable)
       return .dropped(reason: .sceneUnavailable)
     }
-    switch request.command {
-    case .navigate(let destination, let tabIndex):
-      manager.navigate(to: destination, in: tabIndex)
-    case .showTab(let tabIndex, let resetPath):
-      if resetPath {
-        #if os(iOS)
-        if tabIndex == AppNavigationManager.chatTabIndex {
-          manager.requestChatRoot()
-        } else {
-          manager.clearPath(for: tabIndex)
-        }
-        #else
-        manager.clearPath(for: tabIndex)
-        #endif
-      }
-    case .openCopilot:
-      break
-    case .openEncryptedChatDevices:
-      #if os(iOS)
-        manager.requestChatRoot()
-      #else
-        manager.clearPath(for: AppNavigationManager.chatTabIndex)
-      #endif
-      context.enqueueEncryptedChatDevicesRoute(id: request.id)
-    }
+    dispatchCommand(for: request, to: context)
     return .delivered(sceneID: context.sceneID)
   }
 
@@ -334,5 +310,36 @@ final class SceneRouteCoordinator {
   private func recordDrop(_ request: SceneRouteRequest, reason: DropReason) {
     logger.info("Dropping scene route \(request.id.uuidString, privacy: .private): \(reason.rawValue, privacy: .public)")
     onDrop?(request, reason)
+  }
+}
+
+extension SceneRouteCoordinator {
+  private func dispatchCommand(for request: SceneRouteRequest, to context: SceneNavigationContext) {
+    let manager = context.navigationManager
+    switch request.command {
+    case .navigate(let destination, let tabIndex):
+      manager.navigate(to: destination, in: tabIndex)
+    case .showTab(let tabIndex, let resetPath):
+      if resetPath {
+        resetTabPath(tabIndex, using: manager)
+      }
+    case .openCopilot:
+      break
+    case .openEncryptedChatDevices:
+      resetTabPath(AppNavigationManager.chatTabIndex, using: manager)
+      context.enqueueEncryptedChatDevicesRoute(id: request.id)
+    }
+  }
+
+  private func resetTabPath(_ tabIndex: Int, using manager: AppNavigationManager) {
+    #if os(iOS)
+      if tabIndex == AppNavigationManager.chatTabIndex {
+        manager.requestChatRoot()
+      } else {
+        manager.clearPath(for: tabIndex)
+      }
+    #else
+      manager.clearPath(for: tabIndex)
+    #endif
   }
 }
