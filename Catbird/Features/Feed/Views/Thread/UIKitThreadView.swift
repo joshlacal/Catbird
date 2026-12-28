@@ -2851,7 +2851,7 @@
 
     // MARK: - Prefetching
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-      guard let client = appState.atProtoClient else { return }
+      guard appState.atProtoClient != nil else { return }
 
       var postsToPrefetch: [AppBskyFeedDefs.PostView] = []
       for indexPath in indexPaths {
@@ -2879,7 +2879,7 @@
       Task(priority: .utility) {
         for post in postsToPrefetch {
           await FeedPrefetchingManager.shared.prefetchPostData(
-            post: post, client: client, displayScale: displayScale)
+            post: post, displayScale: displayScale)
         }
       }
     }

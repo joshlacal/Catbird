@@ -341,7 +341,7 @@ private final class ModerationFixtureWorld {
         }
         rows.append(ModerationFixtureRow(
           id: sample.rawValue, caption: caption,
-          kind: .feed(FeedPostViewModel(post: cached, appState: state))))
+          kind: .feed(FeedPostViewModel(post: cached))))
       }
     }
     if diagnosticPostID == nil {

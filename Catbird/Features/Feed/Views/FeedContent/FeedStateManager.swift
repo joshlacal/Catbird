@@ -448,7 +448,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         }
 
         // Create new ViewModel
-        let viewModel = FeedPostViewModel(post: post, appState: appState)
+        let viewModel = FeedPostViewModel(post: post)
         viewModelCache[post.id] = viewModel
 
         logger.debug("Created new FeedPostViewModel for post: \(post.id)")

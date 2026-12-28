@@ -949,7 +949,7 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   }
 
   func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-    guard let appState, let client = appState.atProtoClient else { return }
+    guard let appState, appState.atProtoClient != nil else { return }
     let policy = appState.moderationPolicy
     let displayScale = max(collectionView.traitCollection.displayScale, 1)
     for indexPath in indexPaths {
@@ -962,16 +962,16 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
         switch entry {
         case .post(let box):
           await FeedPrefetchingManager.shared.prefetchPostData(
-            post: box.value, client: client, policy: policy, displayScale: displayScale)
+            post: box.value, policy: policy, displayScale: displayScale)
           await Self.prewarmVideo(for: box.value, appState: appState)
         case .feedPost(let box):
           await FeedPrefetchingManager.shared.prefetchPostData(
-            postBox: box, client: client, policy: policy, displayScale: displayScale)
+            postBox: box, policy: policy, displayScale: displayScale)
           await Self.prewarmVideo(for: box.value.post, appState: appState)
         case .bookmark(let box):
           if case .appBskyFeedDefsPostView(let post) = box.value.item {
             await FeedPrefetchingManager.shared.prefetchPostData(
-              post: post, client: client, policy: policy, displayScale: displayScale)
+              post: post, policy: policy, displayScale: displayScale)
             await Self.prewarmVideo(for: post, appState: appState)
           }
         }

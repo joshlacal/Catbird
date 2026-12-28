@@ -1036,25 +1036,6 @@ final class FeedModel: StateInvalidationSubscriber {
     }
   }
 
-  func prefetchNextPage() async {
-    let cursorValue = await MainActor.run { cursor }
-    let shouldPrefetch = await MainActor.run { hasMore && !isLoadingMore && !isLoading }
-
-    guard let cursor = cursorValue, shouldPrefetch else { return }
-
-    let fetchType = feedManager.fetchType
-
-    do {
-      let (fetchedPosts, _) = try await feedManager.fetchFeed(
-        fetchType: fetchType,
-        cursor: cursor
-      )
-      await refreshPostShadows(fetchedPosts)
-    } catch {
-      // Ignore prefetch errors
-    }
-  }
-
   /// Hydrate post shadows in a single batched actor hop (zero per-post TaskGroup churn).
   ///
   /// - Parameter authoritative: Pass `true` only for pages just fetched from the
@@ -1115,63 +1096,11 @@ final class FeedModel: StateInvalidationSubscriber {
     return false
   }
 
-  // MARK: - Public Loading State Management
-  
-  @MainActor
-  func markAsNeedingInitialLoad() {
-    isLoading = true
-  }
-
   // MARK: - Helper Methods for MainActor properties
-
-  @MainActor
-  private func setLastFeedType(_ type: FetchType) {
-    lastFeedType = type
-  }
-
-  @MainActor
-  private func setIsLoading(_ value: Bool) {
-    isLoading = value
-  }
-
-  @MainActor
-  private func setIsLoadingMore(_ value: Bool) {
-    isLoadingMore = value
-  }
-
-  @MainActor
-  private func setIsBackgroundRefreshing(_ value: Bool) {
-    isBackgroundRefreshing = value
-  }
 
   @MainActor
   func currentCursor() -> String? {
     cursor
-  }
-
-  @MainActor
-  private func setError(_ error: Error?) {
-    self.error = error
-  }
-
-  @MainActor
-  private func setCursor(_ cursor: String?) {
-    self.cursor = cursor
-  }
-
-  @MainActor
-  private func setHasMore(_ value: Bool) {
-    hasMore = value
-  }
-
-  @MainActor
-  private func setLastRefreshTime(_ time: Date) {
-    lastRefreshTime = time
-  }
-
-  @MainActor
-  private func appendPosts(_ newPosts: [CachedFeedViewPost]) {
-    posts.append(contentsOf: newPosts)
   }
 
   /// Returns true when the fresh page replaced every row, so its cursor now
@@ -1392,73 +1321,6 @@ final class FeedModel: StateInvalidationSubscriber {
 
   }
 
-  // Enhanced loadMore method with filtering capabilities
-  @MainActor
-  func loadMoreWithFiltering(filterSettings: FeedFilterSettings) async {
-    guard !Task.isCancelled else { return }
-    // Check if we can load more
-    guard !isLoading && !isLoadingMore && hasMore && cursor != nil else {
-      return
-    }
-
-    let publication = publicationIdentity(for: feedManager.fetchType)
-    defer {
-      if publication.generation == publicationGeneration { isLoadingMore = false }
-    }
-    // Set loading state
-    isLoadingMore = true
-
-    // Check for client availability
-    guard appState.atProtoClient != nil else {
-      isLoadingMore = false
-      return
-    }
-
-    // Get current fetch type
-    let fetchType = feedManager.fetchType
-
-    do {
-      // Get current cursor
-      let currentCursor = cursor
-
-      // Fetch more posts
-      let (fetchedPosts, newCursor) = try await feedManager.fetchFeed(
-        fetchType: fetchType,
-        cursor: currentCursor
-      )
-      try checkPublication(publication)
-
-      // Process and filter posts (this now includes deduplication logic)
-      let filteredNewPosts = try await processAndFilterPosts(
-        fetchedPosts: fetchedPosts,
-        newCursor: newCursor,
-        filterSettings: filterSettings,
-        feedType: fetchType
-      )
-      try checkPublication(publication)
-
-      // Filter out duplicates based on ID before appending
-      let existingIds = Set(posts.map { $0.id })
-      let uniqueNewPosts = filteredNewPosts.filter { !existingIds.contains($0.id) }
-
-      // Append unique posts
-      self.lastRawFetchedCount = max(self.lastRawFetchedCount, fetchedPosts.count)
-      posts.append(contentsOf: uniqueNewPosts)
-
-      // Update pagination state
-      cursor = newCursor
-      hasMore = newCursor != nil
-
-      // Update shadows
-      await refreshPostShadows(fetchedPosts)
-    } catch {
-      if publication.generation == publicationGeneration, !Task.isCancelled, !error.isCancellation {
-        self.error = error
-      }
-    }
-
-  }
-  
   // MARK: - State Invalidation Handling
   
   /// Handle state invalidation events from the central event bus
