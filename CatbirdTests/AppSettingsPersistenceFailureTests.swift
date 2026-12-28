@@ -448,8 +448,8 @@ struct AppSettingsPersistenceFailureTests {
     fixture.initialize()
     await fixture.drainPublications()
 
-    #expect(original.count == 42)
-    #expect(expected.count == 42)
+    #expect(original.count == 39)
+    #expect(expected.count == 39)
     #expect(SettingsPersistenceValues.values(of: fixture.settings) == original)
     SettingsPersistenceValues.apply(attempt, to: fixture.settings)
     #expect(SettingsPersistenceValues.values(of: fixture.settings) == expected)
@@ -465,6 +465,10 @@ struct AppSettingsPersistenceFailureTests {
     #expect(fixture.settings.pendingChangesDescription.contains("custom-letterSpacing-2"))
     #expect(fixture.settings.pendingChangesDescription.contains("Sensitive Content Scanning:"))
     #expect(fixture.settings.pendingChangesDescription.contains(ExternalMediaProvider.youtube.displayName))
+    #expect(!fixture.settings.pendingChangesDescription.contains("Shake to Undo"))
+    #expect(!fixture.settings.pendingChangesDescription.contains("Long Press Duration"))
+    #expect(!fixture.settings.pendingChangesDescription.contains("Show Saved Feed Samples"))
+    #expect(!fixture.settings.pendingChangesDescription.contains("Message Retention"))
 
     fixture.failSave = false
     fixture.settings.retryPersistence()
@@ -888,7 +892,6 @@ private enum SettingsPersistenceValues {
     ("showReadingTimeEstimates", \.showReadingTimeEstimates, \.showReadingTimeEstimates),
     ("highlightLinks", \.highlightLinks, \.highlightLinks),
     ("confirmBeforeActions", \.confirmBeforeActions, \.confirmBeforeActions),
-    ("shakeToUndo", \.shakeToUndo, \.shakeToUndo),
     ("enableViaAttribution", \.enableViaAttribution, \.enableViaAttribution),
     ("sensitiveContentScanningEnabled", \.sensitiveContentScanningEnabled, \.sensitiveContentScanningEnabled),
     ("autoplayVideos", \.autoplayVideos, \.autoplayVideos),
@@ -898,15 +901,13 @@ private enum SettingsPersistenceValues {
     ("prioritizeFollowedUsers", \.prioritizeFollowedUsers, \.prioritizeFollowedUsers),
     ("threadedReplies", \.threadedReplies, \.threadedReplies),
     ("showHiddenPosts", \.showHiddenPosts, \.showHiddenPosts),
-    ("showSavedFeedSamples", \.showSavedFeedSamples, \.showSavedFeedSamples),
     ("useWebViewEmbeds", \.useWebViewEmbeds, \.useWebViewEmbeds),
     ("hideNonPreferredLanguages", \.hideNonPreferredLanguages, \.hideNonPreferredLanguages),
     ("showLanguageIndicators", \.showLanguageIndicators, \.showLanguageIndicators),
     ("loggedOutVisibility", \.loggedOutVisibility, \.loggedOutVisibility)
   ]
   private static let doubleFields: [(String, ReferenceWritableKeyPath<AppSettingsModel, Double>, ReferenceWritableKeyPath<AppSettings, Double>)] = [
-    ("displayScale", \.displayScale, \.displayScale),
-    ("longPressDuration", \.longPressDuration, \.longPressDuration)
+    ("displayScale", \.displayScale, \.displayScale)
   ]
 
   static func sample(accountDID: String, revision: Int) -> AppSettingsModel {
@@ -916,7 +917,6 @@ private enum SettingsPersistenceValues {
       model[keyPath: field.1] = (index + revision).isMultiple(of: 2)
     }
     model.displayScale = revision == 1 ? 0.85 : 1.25
-    model.longPressDuration = revision == 1 ? 0.35 : 0.75
     model.contentLanguages = revision == 1 ? ["fr-CA", "ja"] : ["es-MX", "uk", "ko"]
     let consents: [ExternalMediaConsent] = [.undecided, .allow, .hide]
     for (index, provider) in ExternalMediaProvider.allCases.enumerated() {

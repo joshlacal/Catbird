@@ -133,30 +133,30 @@ struct AppSettingsMacroDriftAndObservationTests {
     #expect(try fixture.storedRow()?.sensitiveContentScanningEnabled == true)
   }
 
-  // MARK: - Drift Bug (c): mlsMessageRetentionDays on AppSettings
+  // MARK: - Drift Bug (c): prioritizeFollowedUsers round-trip & deprecated schema preservation
 
-  @Test("mlsMessageRetentionDays round-trips, rolls back on save failure, syncs on update, and resets")
-  func mlsMessageRetentionDaysEndToEnd() async throws {
+  @Test("prioritizeFollowedUsers round-trips, rolls back on save failure, syncs on update, and resets")
+  func prioritizeFollowedUsersEndToEnd() async throws {
     let fixture = try IsolatedSettingsFixture()
     defer { fixture.cleanUp() }
 
-    #expect(fixture.settings.mlsMessageRetentionDays == 30)
+    #expect(fixture.settings.prioritizeFollowedUsers == true)
 
-    // Write + fail save -> rolls back to 30, surfaces in pendingChangesDescription, commits on retry.
-    fixture.settings.mlsMessageRetentionDays = 7
-    #expect(fixture.settings.mlsMessageRetentionDays == 7)
+    // Write + fail save -> rolls back to true, surfaces in pendingChangesDescription, commits on retry.
+    fixture.settings.prioritizeFollowedUsers = false
+    #expect(fixture.settings.prioritizeFollowedUsers == false)
     fixture.failSave = true
     #expect(!fixture.settings.persistPendingChanges())
     #expect(fixture.settings.persistenceState == .saveFailed)
-    #expect(fixture.settings.mlsMessageRetentionDays == 30)
-    #expect(fixture.settings.pendingChangesDescription.contains("Message Retention: 7 days"))
+    #expect(fixture.settings.prioritizeFollowedUsers == true)
+    #expect(fixture.settings.pendingChangesDescription.contains("Prioritize Users I Follow: Off"))
 
-    let retentionObserverOnRetry = OSAllocatedUnfairLock(initialState: 0)
+    let prioritizeObserverOnRetry = OSAllocatedUnfairLock(initialState: 0)
     let themeObserverOnRetry = OSAllocatedUnfairLock(initialState: 0)
     withObservationTracking {
-      _ = fixture.settings.mlsMessageRetentionDays
+      _ = fixture.settings.prioritizeFollowedUsers
     } onChange: {
-      retentionObserverOnRetry.withLock { $0 += 1 }
+      prioritizeObserverOnRetry.withLock { $0 += 1 }
     }
     withObservationTracking {
       _ = fixture.settings.theme
@@ -167,30 +167,39 @@ struct AppSettingsMacroDriftAndObservationTests {
     fixture.failSave = false
     fixture.settings.retryPersistence()
     #expect(fixture.settings.persistenceState == .ready)
-    #expect(fixture.settings.mlsMessageRetentionDays == 7)
-    #expect(try fixture.storedRow()?.mlsMessageRetentionDays == 7)
-    #expect(retentionObserverOnRetry.withLock { $0 } == 1)
+    #expect(fixture.settings.prioritizeFollowedUsers == false)
+    #expect(try fixture.storedRow()?.prioritizeFollowedUsers == false)
+    #expect(prioritizeObserverOnRetry.withLock { $0 } == 1)
     #expect(themeObserverOnRetry.withLock { $0 } == 0)
 
     // Discard syncs via updateModelIfChanged and notifies observer.
-    fixture.settings.mlsMessageRetentionDays = 90
-    #expect(fixture.settings.mlsMessageRetentionDays == 90)
+    fixture.settings.prioritizeFollowedUsers = true
+    #expect(fixture.settings.prioritizeFollowedUsers == true)
     let discardNotified = OSAllocatedUnfairLock(initialState: 0)
     withObservationTracking {
-      _ = fixture.settings.mlsMessageRetentionDays
+      _ = fixture.settings.prioritizeFollowedUsers
     } onChange: {
       discardNotified.withLock { $0 += 1 }
     }
     let resolution = await fixture.settings.resolvePendingChanges(for: fixture.did, decision: .discard)
     #expect(resolution == .resolved)
-    #expect(fixture.settings.mlsMessageRetentionDays == 7)
+    #expect(fixture.settings.prioritizeFollowedUsers == false)
     #expect(discardNotified.withLock { $0 } == 1)
 
-    // resetToDefaults restores 30.
+    // resetToDefaults restores true.
     fixture.settings.resetToDefaults()
-    #expect(fixture.settings.mlsMessageRetentionDays == 30)
+    #expect(fixture.settings.prioritizeFollowedUsers == true)
     #expect(fixture.settings.persistPendingChanges())
-    #expect(try fixture.storedRow()?.mlsMessageRetentionDays == 30)
+    #expect(try fixture.storedRow()?.prioritizeFollowedUsers == true)
+  }
+
+  @Test("Deprecated SwiftData properties retain default values on AppSettingsModel for store compatibility")
+  func deprecatedModelFieldsRetainDefaults() {
+    let model = AppSettingsModel(accountDID: "did:plc:deprecated-schema-check")
+    #expect(model.longPressDuration == 0.5)
+    #expect(model.shakeToUndo == true)
+    #expect(model.showSavedFeedSamples == false)
+    #expect(model.mlsMessageRetentionDays == 30)
   }
 
   // MARK: - Per-Key @Observable Isolation & Fallbacks
@@ -203,7 +212,7 @@ struct AppSettingsMacroDriftAndObservationTests {
     let themeChanges = OSAllocatedUnfairLock(initialState: 0)
     let letterChanges = OSAllocatedUnfairLock(initialState: 0)
     let altTextChanges = OSAllocatedUnfairLock(initialState: 0)
-    let retentionChanges = OSAllocatedUnfairLock(initialState: 0)
+    let scanChanges = OSAllocatedUnfairLock(initialState: 0)
 
     withObservationTracking {
       _ = fixture.settings.theme
@@ -221,9 +230,9 @@ struct AppSettingsMacroDriftAndObservationTests {
       altTextChanges.withLock { $0 += 1 }
     }
     withObservationTracking {
-      _ = fixture.settings.mlsMessageRetentionDays
+      _ = fixture.settings.sensitiveContentScanningEnabled
     } onChange: {
-      retentionChanges.withLock { $0 += 1 }
+      scanChanges.withLock { $0 += 1 }
     }
 
     // No-op write should neither notify nor schedule a save.
@@ -237,11 +246,11 @@ struct AppSettingsMacroDriftAndObservationTests {
     #expect(themeChanges.withLock { $0 } == 1)
     #expect(letterChanges.withLock { $0 } == 0)
     #expect(altTextChanges.withLock { $0 } == 0)
-    #expect(retentionChanges.withLock { $0 } == 0)
+    #expect(scanChanges.withLock { $0 } == 0)
 
-    // Mutating mlsMessageRetentionDays notifies ONLY retention observers.
-    fixture.settings.mlsMessageRetentionDays = 14
-    #expect(retentionChanges.withLock { $0 } == 1)
+    // Mutating sensitiveContentScanningEnabled notifies ONLY scanning observers.
+    fixture.settings.sensitiveContentScanningEnabled = false
+    #expect(scanChanges.withLock { $0 } == 1)
     #expect(letterChanges.withLock { $0 } == 0)
     #expect(altTextChanges.withLock { $0 } == 0)
 

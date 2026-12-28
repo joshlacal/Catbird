@@ -235,10 +235,6 @@ import AppKit
             "both": String(localized: "Color and Underline")
         ])
         bool(String(localized: "Confirm Before Actions"), \.confirmBeforeActions)
-        if pending.longPressDuration != savedSettings.longPressDuration {
-            changes.append(String(localized: "Long Press Duration: \(pending.longPressDuration) seconds", comment: "Pending long-press duration summary — variable is seconds."))
-        }
-        bool(String(localized: "Shake to Undo"), \.shakeToUndo)
         bool(String(localized: "Credit Repost Discovery"), \.enableViaAttribution)
         bool(String(localized: "Sensitive Content Scanning"), \.sensitiveContentScanningEnabled)
         bool(String(localized: "Autoplay Videos"), \.autoplayVideos)
@@ -259,7 +255,6 @@ import AppKit
         bool(String(localized: "Prioritize Users I Follow"), \.prioritizeFollowedUsers)
         bool(String(localized: "Threaded Replies"), \.threadedReplies)
         bool(String(localized: "Show Hidden Posts"), \.showHiddenPosts)
-        bool(String(localized: "Show Saved Feed Samples"), \.showSavedFeedSamples)
         for provider in ExternalMediaProvider.allCases where pending.consent(for: provider) != savedSettings.consent(for: provider) {
             changes.append(String(localized: "\(provider.displayName): \(pending.consent(for: provider).title)", comment: "Pending external media consent summary — first variable is provider name, second is consent level."))
         }
@@ -275,14 +270,6 @@ import AppKit
         bool(String(localized: "Hide Other Languages"), \.hideNonPreferredLanguages)
         bool(String(localized: "Show Language Indicators"), \.showLanguageIndicators)
         bool(String(localized: "Logged-out Visibility"), \.loggedOutVisibility)
-        if pending.mlsMessageRetentionDays != savedSettings.mlsMessageRetentionDays {
-            changes.append(
-                String(
-                    localized: "Message Retention: \(pending.mlsMessageRetentionDays) days",
-                    comment: "Pending MLS message retention summary — variable is days."
-                )
-            )
-        }
         changes.append(contentsOf: (pendingEffects[accountDID] ?? [:]).sorted { $0.key < $1.key }.compactMap { $0.value.description })
         return changes.isEmpty ? String(localized: "Your selected settings are waiting to be saved.", comment: "Fallback description when settings have pending changes.") : changes.joined(separator: "\n")
     }
@@ -1061,8 +1048,6 @@ extension AppSettings: AppSettingsModelSchemaProtocol {
 
     // Interaction Settings
     @TrackedSetting var confirmBeforeActions: Bool
-    @TrackedSetting var longPressDuration: Double
-    @TrackedSetting var shakeToUndo: Bool
 
     // Attribution Settings
     @TrackedSetting var enableViaAttribution: Bool
@@ -1081,9 +1066,6 @@ extension AppSettings: AppSettingsModelSchemaProtocol {
     @TrackedSetting var threadedReplies: Bool
     @TrackedSetting var showHiddenPosts: Bool
 
-    // Feed Preferences
-    @TrackedSetting var showSavedFeedSamples: Bool
-
     // WebView Embeds
     @TrackedSetting(fallback: .webView) var useWebViewEmbeds: Bool
 
@@ -1096,9 +1078,6 @@ extension AppSettings: AppSettingsModelSchemaProtocol {
 
     // Privacy
     @TrackedSetting var loggedOutVisibility: Bool
-
-    // MLS Chat
-    @TrackedSetting var mlsMessageRetentionDays: Int
 }
 
 extension AppSettings {

@@ -181,6 +181,17 @@ enum SettingsCatalog {
         add(String(localized: "Who Can Message You", comment: "Settings search entry."), .messages, "privacy.messages", SettingsScreenID.messages.title, currentAccountScope, ["Who Can Message You", "Direct Messages & Group Invitations", "Chat Settings", "DM", "chat", "invites", "group invitations"])
         add(String(localized: "Encrypted Messages From", comment: "Settings search entry."), .messages, "privacy.encryptedMessages", SettingsScreenID.messages.title, currentAccountScope, ["Encrypted Messages From", "encrypted chat privacy", "MLS message requests", "who can send encrypted messages"])
         add(String(localized: "Encrypted Chat", comment: "Settings search entry."), .messages, "messages.encryptedChat", SettingsScreenID.messages.title, currentAccountScope, ["Encrypted Chat", "Turn Off Encrypted Chat", "Disable MLS Encrypted Chat", "MLS", "end-to-end"])
+        add(
+            String(localized: "Scan Encrypted Chat Images", comment: "Settings search entry."),
+            .messages,
+            "messages.sensitiveContentScanning",
+            SettingsScreenID.messages.title,
+            currentAccountScope,
+            [
+                "Scan Encrypted Chat Images", "Encrypted Chat Safety", "sensitive content",
+                "sensitive", "scan", "blur", "on-device scanning", "encrypted chat images"
+            ]
+        )
         if ChatSmartReplyPreference.isAvailable {
             add(String(localized: "Smart Reply in Encrypted Chats", comment: "Settings search entry."), .messages, "messages.encryptedSmartReply", SettingsScreenID.messages.title, thisDeviceScope, ["Smart Reply in Encrypted Chats", "Smart Reply", "reply suggestions", "suggested replies", "Apple Intelligence", "keyboard suggestions"])
         }
@@ -226,6 +237,14 @@ enum SettingsCatalog {
         }
         let threadRows: [(String, String, [String])] = [
             (String(localized: "Reply Order", comment: "Settings search entry."), "threadSort", ["Reply Order", "thread sort"]),
+            (
+                String(localized: "Prioritize Followed Accounts", comment: "Settings search entry."),
+                "prioritizeFollowedUsers",
+                [
+                    "Prioritize Followed Accounts", "prioritize followed", "followed",
+                    "followed accounts", "replies from followed", "Prioritize Users I Follow"
+                ]
+            ),
             (String(localized: "Threaded Reply Layout", comment: "Settings search entry."), "threadLayout", ["Threaded Reply Layout", "thread layout"]),
             (String(localized: "Load Author-Hidden Replies Automatically", comment: "Settings search entry."), "hiddenReplies", ["Load Author-Hidden Replies Automatically", "hidden replies"])
         ]

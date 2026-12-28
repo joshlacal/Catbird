@@ -56,11 +56,12 @@ enum MacOSSettingsPane: Hashable, Sendable {
     case .notifications, .activitySubscriptions:
       return .screen(.notifications)
     case .feedsDiscovery, .feedFiltering, .smartFilters, .threads, .discovery, .interests,
-         .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary, .verification:
+         .intelligenceOnboarding, .originalsOnlyAccounts, .feedLibrary:
       return .screen(.feedsDiscovery)
     case .askCatbird:
       return .screen(.askCatbird)
-    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers, .mutedAccounts, .mutedThreads, .blockedAccounts:
+    case .moderation, .moderationInbox, .moderationInboxNotifications, .labelers,
+         .mutedAccounts, .mutedThreads, .blockedAccounts, .verification:
       return .screen(.moderation)
     case .mediaLinks, .externalMedia:
       return .screen(.mediaLinks)
