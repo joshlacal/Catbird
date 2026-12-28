@@ -86,6 +86,7 @@ final class CommunityReviewUITests: XCTestCase {
       summary.wait(for: \.label, toEqual: "1 pin confirmed · 1 item needs attention", timeout: 5)
     )
     XCTAssertEqual(app.buttons.matching(identifier: "community.review.retryPerson").count, 1)
+    XCTAssertTrue(app.buttons["Refresh Status"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["community.review.retryFeed"].exists)
     XCTAssertFalse(app.buttons["community.review.apply"].exists)
     XCTAssertFalse(app.buttons["community.review.edit"].exists)

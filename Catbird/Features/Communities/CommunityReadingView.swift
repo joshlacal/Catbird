@@ -203,7 +203,7 @@ extension CommunityReadingView {
             .appFont(AppTextRole.footnote)
             .foregroundStyle(theme.text(.secondary))
         } else {
-          Text("A private shortcut on this device. No follows or pins.")
+          Text("Saving adds a private shortcut on this device. It won’t change follows or pins.")
             .appFont(AppTextRole.footnote)
             .foregroundStyle(theme.text(.secondary))
         }

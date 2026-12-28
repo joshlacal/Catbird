@@ -55,7 +55,7 @@ struct CommunityReviewRecovery: View {
     CatbirdNotice(
       tone: .warning,
       message: recoveryMessage(session.current),
-      actionTitle: "Check Again",
+      actionTitle: session.current.canRetry ? "Refresh Status" : "Check Again",
       action: {
         Task {
           await session.load()
