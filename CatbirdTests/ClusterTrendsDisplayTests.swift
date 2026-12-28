@@ -46,7 +46,7 @@ struct ClusterTrendsDisplayTests {
     #expect(globalItem.samplePostURIs.isEmpty)
   }
 
-  @Test("TrendingTopicDisplayItem adapts community trends the same way")
+  @Test("Community topics keep their source and preview without unsupported activity claims on iOS")
   func communityDisplayItemAdapter() {
     let community = Self.communityDisplayFixture()
     let communityItem = TrendingTopicDisplayItem.community(community)
@@ -55,10 +55,18 @@ struct ClusterTrendsDisplayTests {
     #expect(communityItem.title == "Swift 6.2 Strict Concurrency")
     #expect(communityItem.eyebrowText == "iOS & Swift Developers")
     #expect(communityItem.description == "Developers discussing compiler fixes.")
-    #expect(communityItem.isHot)
-    #expect(communityItem.postCount == 45)
-    #expect(communityItem.authorsCount == 18)
-    #expect(communityItem.lift == 6.2)
+    #expect(communityItem.clusterTrend?.metrics == community.metrics)
+    #if os(iOS)
+      #expect(!communityItem.isHot)
+      #expect(communityItem.postCount == nil)
+      #expect(communityItem.authorsCount == nil)
+      #expect(communityItem.lift == nil)
+    #else
+      #expect(communityItem.isHot)
+      #expect(communityItem.postCount == 45)
+      #expect(communityItem.authorsCount == 18)
+      #expect(communityItem.lift == 6.2)
+    #endif
     #expect(communityItem.startedAt == nil)
     #expect(communityItem.previewKey == "at://did:web:intel.catbird.blue/app.bsky.feed.generator/trend-c105_swift")
     #expect(communityItem.samplePostURIs.map { $0.uriString() } == ["at://did:plc:abc/app.bsky.feed.post/3k1"])

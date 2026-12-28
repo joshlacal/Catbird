@@ -121,7 +121,7 @@ struct TrendingInterstitialModel {
     // participants (trend actors first, then preview authors).
     let categoryName = item.eyebrowText
     let description = item.description
-    let postCount = item.postCount > 0 ? postCountText(item.postCount) : nil
+      let postCount = item.postCount.flatMap { $0 > 0 ? postCountText($0) : nil }
     let participants = artwork.participants
     return Topic(
       item: item,

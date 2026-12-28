@@ -132,7 +132,12 @@
         let emptied = try await self.readSource(.global, in: view, containing: "Try Communities")
         let communities = try #require(emptied.first { $0.identifier == "trends.source.communities" })
         #expect(communities.object.accessibilityActivate())
-        _ = try await self.readSource(.communities, in: view, containing: "across the network")
+        let current = try await self.readSource(.communities, in: view, containing: "Swift 6.2 Strict Concurrency")
+        let labels = current.compactMap(\.label).joined(separator: " ")
+        #expect(labels.contains("across the network"))
+        for stale in ["Try Communities", "45 posts", "18 people", "Hot", "× usual"] {
+          #expect(!labels.contains(stale))
+        }
         #expect(model.selectedTrendSource == .communities)
         try self.capture(view, named: "all-topics-communities")
       }
@@ -170,6 +175,11 @@
       let host = UIHostingController(
         rootView:
           content
+          // Capture the selected source, even if VoiceOver changes before the old pixels fade out.
+          .transaction { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+          }
           .applyAppStateEnvironment(fixture.appState)
           .environment(fixture.sceneContext)
           .environment(\.fontManager, fixture.appState.fontManager))

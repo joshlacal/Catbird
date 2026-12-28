@@ -113,11 +113,14 @@ struct TrendingInterstitialCellTests {
       #expect(topic.item.filterChipTitle == "Across Nature")
       #expect(topic.layout.categoryName == "Across Nature")
       #expect(topic.item.clusterTrend == trend)
+      #expect(topic.layout.postCountText == nil)
+      #expect(!topic.accessibilityLabel.contains("5 posts"))
       let cell = TrendingInterstitialCell(frame: .zero)
       _ = layOut(cell, content: both, appState: appState)
       let card = try #require(descendants(of: TrendingTopicCardView.self, in: cell).first)
       #expect(card.accessibilityLabel?.contains("Across Nature") == true)
       #expect(card.accessibilityLabel?.contains("Local birders") == false)
+      #expect(card.accessibilityLabel?.contains("5 posts") == false)
     }
 
     @Test("The cell is as tall as its layout and exposes the presentation's accessibility")

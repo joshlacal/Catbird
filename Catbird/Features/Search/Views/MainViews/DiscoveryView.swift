@@ -701,21 +701,21 @@ struct AllTrendingTopicsView: View {
         TrendingTopicArtwork(link: item.previewKey, actors: item.seedActors)
         InlineTopicSummaryLine(description: item.description)
 
-        VStack(alignment: .leading, spacing: Space.xs) {
-          Text(verbatim: ClusterTrendVelocityFormatter.postsLabel(count: item.postCount, locale: locale))
-            .appFont(AppTextRole.subheadline.weight(.medium))
-            .foregroundStyle(catbirdTheme.text(.primary))
+        if let count = item.postCount {
+          VStack(alignment: .leading, spacing: Space.xs) {
+            Text(verbatim: ClusterTrendVelocityFormatter.postsLabel(count: count, locale: locale))
+              .appFont(AppTextRole.subheadline.weight(.medium))
+              .foregroundStyle(catbirdTheme.text(.primary))
 
-          if item.isCommunity {
             if let authors = item.authorsCount {
               Text(verbatim: ClusterTrendVelocityFormatter.authorsLabel(count: authors, locale: locale))
                 .appFont(AppTextRole.caption)
                 .foregroundStyle(catbirdTheme.text(.secondary))
+            } else if let startedAt = item.startedAt {
+              Text(formatTimeSince(startedAt))
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(catbirdTheme.text(.secondary))
             }
-          } else if let startedAt = item.startedAt {
-            Text(formatTimeSince(startedAt))
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(catbirdTheme.text(.secondary))
           }
         }
 
@@ -839,15 +839,20 @@ private extension AllTrendingTopicsView {
 
   @ViewBuilder
   func largeTopicStatistics(_ item: TrendingTopicDisplayItem) -> some View {
-    largeTopicStatistic(
-      value: formatCompactCount(item.postCount),
-      title: LocalizedStringResource("Posts", comment: "Label under the post count statistic for a trending topic")
-    )
-    if item.isCommunity {
+    if let count = item.postCount {
+      largeTopicStatistic(
+        value: formatCompactCount(count),
+        title: LocalizedStringResource("Posts", comment: "Label under the post count statistic for a trending topic")
+      )
       if let authors = item.authorsCount {
         largeTopicStatistic(
           value: formatCompactCount(authors),
           title: LocalizedStringResource("People", comment: "Label under the author count statistic for a community trend")
+        )
+      } else if let startedAt = item.startedAt {
+        largeTopicStatistic(
+          value: formatTimeSince(startedAt),
+          title: LocalizedStringResource("Trending", comment: "Time since a global topic started trending")
         )
       }
       if let lift = item.lift, lift >= 2.0 {
@@ -856,11 +861,6 @@ private extension AllTrendingTopicsView {
           title: LocalizedStringResource("Usual", comment: "Label under the velocity multiplier statistic for a community trend")
         )
       }
-    } else if let startedAt = item.startedAt {
-      largeTopicStatistic(
-        value: formatTimeSince(startedAt),
-        title: LocalizedStringResource("Trending", comment: "Label under the elapsed time statistic for a trending topic")
-      )
     }
   }
 

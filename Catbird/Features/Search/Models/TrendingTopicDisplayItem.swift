@@ -88,41 +88,27 @@ enum TrendingTopicDisplayItem: Identifiable, Hashable, Sendable {
     }
   }
 
+  // A recent fetch only dates the read. Community rankings lack the source
+  // publication, count window end and expiry needed to display current activity.
+  private var communityMetrics: ClusterTrendMetrics? {
+    #if os(iOS)
+      nil
+    #else
+      clusterTrend?.metrics
+    #endif
+  }
+
   var isHot: Bool {
-    switch self {
-    case .global(let topic):
-      return topic.status == "hot"
-    case .community(let trend):
-      return trend.metrics.lift >= 5.0 && trend.metrics.authors6h >= 10
-    }
+    if let topic = globalTrend { return topic.status == "hot" }
+    guard let metrics = communityMetrics else { return false }
+    return metrics.lift >= 5.0 && metrics.authors6h >= 10
   }
 
-  var postCount: Int {
-    switch self {
-    case .global(let topic):
-      return topic.postCount
-    case .community(let trend):
-      return trend.metrics.posts6h
-    }
-  }
+  var postCount: Int? { globalTrend?.postCount ?? communityMetrics?.posts6h }
 
-  var authorsCount: Int? {
-    switch self {
-    case .global:
-      return nil
-    case .community(let trend):
-      return trend.metrics.authors6h
-    }
-  }
+  var authorsCount: Int? { communityMetrics?.authors6h }
 
-  var lift: Double? {
-    switch self {
-    case .global:
-      return nil
-    case .community(let trend):
-      return trend.metrics.lift
-    }
-  }
+  var lift: Double? { communityMetrics?.lift }
 
   var startedAt: Date? {
     switch self {
@@ -179,14 +165,16 @@ enum TrendingTopicDisplayItem: Identifiable, Hashable, Sendable {
       return String(localized: "Open posts about this topic")
     case .community(let trend):
       #if os(iOS)
-        if trend.trendScope != .community {
-          return String(localized: "Open posts about this topic")
+        if trend.trendScope == .community {
+          return String(localized: "Open posts in \(trend.resolvedCommunityBadge)")
         }
+        return String(localized: "Open posts about this topic")
+      #else
+        return String(
+          localized: "Open posts trending in \(trend.resolvedCommunityBadge)",
+          comment: "Accessibility hint for a localized community trending topic row."
+        )
       #endif
-      return String(
-        localized: "Open posts trending in \(trend.resolvedCommunityBadge)",
-        comment: "Accessibility hint for a localized community trending topic row."
-      )
     }
   }
 
