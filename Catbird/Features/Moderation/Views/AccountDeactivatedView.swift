@@ -17,7 +17,7 @@ struct AccountDeactivatedView: View {
   @State private var isReactivating: Bool = false
   @State private var isSigningOut: Bool = false
   @State private var showingAccountSwitcher: Bool = false
-  @State private var errorMessage: String? = nil
+  @State private var errorMessage: String?
 
   var body: some View {
     NavigationStack {

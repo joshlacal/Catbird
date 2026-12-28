@@ -548,13 +548,9 @@ private struct BlockedContentRevealedPost: View {
 private enum BlockedContentCardPreviewStubs {
   static let authorDid = "did:plc:stubblockedauthor"
 
-  static let postUri: ATProtocolURI = try! ATProtocolURI(
-    uriString: "at://did:plc:stubblockedauthor/app.bsky.feed.post/3preview1"
-  )
+  static let postUri: ATProtocolURI = #atURI("at://did:plc:stubblockedauthor/app.bsky.feed.post/3preview1")
 
-  private static let directBlockUri: ATProtocolURI = try! ATProtocolURI(
-    uriString: "at://did:plc:me/app.bsky.graph.block/3previewblock"
-  )
+  private static let directBlockUri: ATProtocolURI = #atURI("at://did:plc:me/app.bsky.graph.block/3previewblock")
 
   private static let listRef = BlockRelationship.ListRef(
     uri: #atURI("at://did:plc:me/app.bsky.graph.list/3previewlist"),

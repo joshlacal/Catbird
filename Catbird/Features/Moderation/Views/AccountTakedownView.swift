@@ -19,7 +19,7 @@ struct AccountTakedownView: View {
   @State private var appealDetails: String = ""
   @State private var isSubmitting: Bool = false
   @State private var appealSubmitted: Bool = false
-  @State private var errorMessage: String? = nil
+  @State private var errorMessage: String?
   @State private var isSigningOut: Bool = false
   @State private var showingAccountSwitcher: Bool = false
   @FocusState private var isAppealFocused: Bool
