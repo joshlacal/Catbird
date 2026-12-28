@@ -3491,33 +3491,33 @@ extension CatbirdApp.AppDelegate {
   ) {
     let logger = Logger(subsystem: "blue.catbird", category: "AppDelegate")
     let userInfo = response.notification.request.content.userInfo
-    let stateManager = AppStateManager.shared
-    let lifecycle = stateManager.lifecycle
-    let shouldWithhold = stateManager.appLock.shouldWithholdContent(for: lifecycle)
+      let stateManager = AppStateManager.shared
+      let lifecycle = stateManager.lifecycle
+      let shouldWithhold = stateManager.appLock.shouldWithholdContent(for: lifecycle)
 
     logger.info("User tapped notification")
 
-    if DeferredNotificationTapQueue.shared.handlePreReadyNotificationTap(
-      userInfo: userInfo,
-      lifecycle: lifecycle,
-      shouldWithholdContent: shouldWithhold
-    ) {
-      if shouldWithhold {
-        logger.info("Deferring notification tap until App Lock unlocks")
-      } else if case .launching = lifecycle {
-        logger.info("Deferring notification tap until cold-launch authentication completes")
-      }
+      if DeferredNotificationTapQueue.shared.handlePreReadyNotificationTap(
+        userInfo: userInfo,
+        lifecycle: lifecycle,
+        shouldWithholdContent: shouldWithhold
+      ) {
+        if shouldWithhold {
+          logger.info("Deferring notification tap until App Lock unlocks")
+        } else if case .launching = lifecycle {
+          logger.info("Deferring notification tap until cold-launch authentication completes")
+        }
       completionHandler()
       return
     }
 
     if let type = userInfo["type"] as? String,
-      type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested"
-    {
+        type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested"
+      {
       Task { @MainActor in
         if let appState = AppStateManager.shared.lifecycle.appState,
-          let coordinator = await appState.getOrOpenMLSCoordinator()
-        {
+            let coordinator = await appState.getOrOpenMLSCoordinator()
+          {
           try? await coordinator.resumeFromBackground()
           _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
         }
@@ -3526,12 +3526,12 @@ extension CatbirdApp.AppDelegate {
       return
     }
 
-    if let appState = lifecycle.appState {
-      appState.notificationManager.userNotificationCenter(
-        center,
-        didReceive: response,
-        withCompletionHandler: completionHandler
-      )
+      if let appState = lifecycle.appState {
+        appState.notificationManager.userNotificationCenter(
+          center,
+          didReceive: response,
+          withCompletionHandler: completionHandler
+        )
       return
     }
 
@@ -3546,18 +3546,18 @@ extension CatbirdApp.AppDelegate {
     let userInfo = notification.request.content.userInfo
 
     if let type = userInfo["type"] as? String,
-      type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested"
-    {
-      if case .launching = AppStateManager.shared.lifecycle {
-        DeferredNotificationTapQueue.shared.enqueue(userInfo: userInfo)
-      } else {
-        Task { @MainActor in
-          if let appState = AppStateManager.shared.lifecycle.appState,
-            let coordinator = await appState.getOrOpenMLSCoordinator()
-          {
-            try? await coordinator.resumeFromBackground()
-            _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
-          }
+        type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested"
+      {
+        if case .launching = AppStateManager.shared.lifecycle {
+          DeferredNotificationTapQueue.shared.enqueue(userInfo: userInfo)
+        } else {
+          Task { @MainActor in
+            if let appState = AppStateManager.shared.lifecycle.appState,
+              let coordinator = await appState.getOrOpenMLSCoordinator()
+            {
+              try? await coordinator.resumeFromBackground()
+              _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
+            }
         }
       }
       completionHandler([])
