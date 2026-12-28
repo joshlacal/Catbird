@@ -887,84 +887,12 @@ import os
       // Configure swipe actions for feed feedback
       configuration.leadingSwipeActionsConfigurationProvider = nil
       configuration.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
-        guard let self = self else { return nil }
-
-        // Only show swipe actions for post items (not header)
-        guard case .post = self.dataSource?.itemIdentifier(for: indexPath) else {
-          return nil
-        }
-
-        // Only feeds whose generator accepts feedback offer these actions
-        guard let target = self.stateManager.feedInteractionTarget else {
-          return nil
-        }
-
-        // Resolve the row's own post; header and interstitial rows shift item indexes.
-        guard case .post(_, _, let postID) = self.dataSource?.itemIdentifier(for: indexPath),
-          let post = self.postsByID[postID]
+        guard let self,
+          case .post(let viewer, let feed, let postID) = self.dataSource?.itemIdentifier(for: indexPath),
+          viewer == self.stateManager.appState.userDID, feed == self.stateManager.currentFeedType.identifier,
+          let preference = self.preferenceForRow(postID), preference.isCurrent
         else { return nil }
-
-        // Create Show More action
-        let showMoreAction = UIContextualAction(style: .normal, title: nil) {
-          [weak self] action, view, completion in
-          guard let self = self else {
-            completion(false)
-            return
-          }
-
-          if let item = try? post.feedViewPost {
-            let postURI = item.post.uri
-            self.stateManager.appState.feedFeedbackManager.sendShowMore(
-              postURI: postURI, target: target, feedContext: item.feedContext, reqId: item.reqId)
-            self.controllerLogger.debug("Sent 'show more' feedback for post: \(postURI)")
-
-            // Show confirmation toast
-            self.stateManager.appState.toastManager.show(
-              ToastItem(
-                message: String(localized: "Feedback sent", comment: "Toast confirming feed Show More/Less preference feedback was sent"),
-                icon: "checkmark.circle.fill"
-              )
-            )
-          }
-
-          completion(true)
-        }
-        showMoreAction.backgroundColor = .systemGreen
-        showMoreAction.image = UIImage(systemName: "hand.thumbsup.fill")
-        showMoreAction.accessibilityLabel = String(localized: "Show More Like This", comment: "Swipe action VoiceOver label to request more similar posts in a feed")
-
-        // Create Show Less action
-        let showLessAction = UIContextualAction(style: .normal, title: nil) {
-          [weak self] action, view, completion in
-          guard let self = self else {
-            completion(false)
-            return
-          }
-
-          if let item = try? post.feedViewPost {
-            let postURI = item.post.uri
-            self.stateManager.appState.feedFeedbackManager.sendShowLess(
-              postURI: postURI, target: target, feedContext: item.feedContext, reqId: item.reqId)
-            self.controllerLogger.debug("Sent 'show less' feedback for post: \(postURI)")
-
-            // Show confirmation toast
-            self.stateManager.appState.toastManager.show(
-              ToastItem(
-                message: String(localized: "Feedback sent", comment: "Toast confirming feed Show More/Less preference feedback was sent"),
-                icon: "checkmark.circle.fill"
-              )
-            )
-          }
-
-          completion(true)
-        }
-        showLessAction.backgroundColor = .systemRed
-        showLessAction.image = UIImage(systemName: "hand.thumbsdown.fill")
-        showLessAction.accessibilityLabel = String(localized: "Show Less Like This", comment: "Swipe action VoiceOver label to request fewer similar posts in a feed")
-
-        let configuration = UISwipeActionsConfiguration(actions: [showLessAction, showMoreAction])
-        configuration.performsFirstActionWithFullSwipe = false
-        return configuration
+        return preference.swipeActions(theme: self.stateManager.appState.themeManager, traits: self.traitCollection)
       }
 
       let layout = UICollectionViewCompositionalLayout.list(using: configuration)
@@ -1016,10 +944,9 @@ import os
         let accountID = appState.userDID ?? "unknown-account"
         let feedID = self.stateManager.currentFeedType.identifier
         let interactionTarget = self.stateManager.feedInteractionTarget
+        let preference = self.preferenceForRow(postId)
         let hostingIdentity = HostedPostRowIdentity(
-          accountID: accountID,
-          feedID: feedID,
-          postID: postId,
+          accountID: accountID, feedID: feedID, postID: postId,
           hasFeedback: interactionTarget != nil
         )
         let viewportSize = self.embedViewportSize
@@ -1057,6 +984,7 @@ import os
           .environment(self.sceneContext)
           .environment(\.fontManager, appState.fontManager)
           .environment(\.feedInteractionTarget, interactionTarget)
+          .environment(\.feedPreference, preference)
           .environment(\.containerViewportSize, viewportSize)
           .environment(\.scenePhase, self.currentScenePhase)
           .environment(\.requestedPostTranslation, translationRequest)
@@ -2173,11 +2101,53 @@ import os
     }
   }
 
+  // MARK: - Feed preferences
+
+  extension FeedCollectionViewControllerIntegrated {
+    private func preferenceForRow(_ postID: String) -> FeedRowPreference? {
+      let manager = stateManager
+      guard let target = manager.feedInteractionTarget, let post = postsByID[postID] else { return nil }
+      let generation = feedGeneration
+      return FeedRowPreference(
+        post: post, target: target, viewerDID: sceneContext.accountDID, appState: manager.appState,
+        resolve: { [weak self, weak manager] in
+          guard let self, let manager, self.stateManager === manager, self.feedGeneration == generation,
+            let current = self.visiblePreferenceRow(postID)
+          else { return nil }
+          return (current, manager.feedInteractionTarget)
+        },
+        confirmLess: { [weak self] confirm in self?.confirmLessFeedback(confirm) })
+    }
+
+    private func visiblePreferenceRow(_ postID: String) -> CachedFeedViewPost? {
+      let manager = stateManager
+      let viewer = sceneContext.accountDID
+      let row = Item.post(account: viewer, feed: manager.currentFeedType.identifier, id: postID)
+      guard !isAppInBackground, currentScenePhase == .active, !manager.isCleanedUp,
+        manager.appState.userDID == viewer, manager.appState.ageAccess.allows(.generalContent),
+        appliedSnapshotGeneration == feedGeneration,
+        let post = manager.post(withID: postID), appliedPostSignatures[postID]?.matches(post) == true,
+        let indexPath = dataSource?.indexPath(for: row),
+        let collectionView, collectionView.indexPathsForVisibleItems.contains(indexPath),
+        let cell = collectionView.cellForItem(at: indexPath), cell.window != nil, !cell.isHidden
+      else { return nil }
+      if let native = cell as? NativeFeedPostCell {
+        guard let item = try? post.feedViewPost, native.postURI == item.post.uri.uriString() else { return nil }
+      } else {
+        guard let hosted = cell as? FeedPostCollectionViewCell, hosted.postID == postID,
+          hosted.contentSignature?.matches(post) == true
+        else { return nil }
+      }
+      return post
+    }
+  }
+
   // MARK: - Native Rows
 
   extension FeedCollectionViewControllerIntegrated {
     private func setupNativeRows() {
       nativeRows.collectionView = collectionView
+      nativeRows.preferenceForRow = { [weak self] in self?.preferenceForRow($0) }
       nativeRows.installPresentationHost(in: self)
       nativeRows.onNeedsReconfigure = { [weak self] in
         Task { @MainActor [weak self] in await self?.performUpdate() }

@@ -102,6 +102,18 @@ struct TrendingFeedContent: Equatable {
     }
   }
 
+  @MainActor
+  static func withdrawTrend(for fetch: FetchType, version: UInt64?, appState: AppState) {
+    guard let version, case .feed(let uri) = fetch,
+      let trendID = ClusterTrendItem.parseTrendFeedURI(uri.uriString()),
+      !appState.isAccountSwitchSuspended, let client = appState.atProtoClient
+    else { return }
+    let viewerDID = appState.userDID
+    appState.trendingTopicMediaStore.lists.withdrawClusterTrend(trendID, for: viewerDID, version: version) {
+      try await Self.requestClusterTrends(appState: appState, client: client, viewerDID: viewerDID)
+    }
+  }
+
   /// One Intelligence request for the viewer's localized cluster trends.
   @MainActor
   private static func requestClusterTrends(

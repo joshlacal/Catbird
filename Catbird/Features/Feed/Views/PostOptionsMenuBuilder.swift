@@ -19,8 +19,7 @@
     let contextMenuViewModel: PostContextMenuViewModel
     let viewModel: PostViewModel
     let appState: AppState
-    /// The custom feed that accepts "Show More / Show Less" feedback, if any.
-    let feedInteractionTarget: FeedInteractionTarget?
+    let feedPreference: FeedRowPreference?
     let visibilityContext: PostVisibilityContext
 
     fileprivate func revisionAction(for post: AppBskyFeedDefs.PostView) -> UIAction? {
@@ -54,7 +53,6 @@
       let contextMenuViewModel = context.contextMenuViewModel
       let viewModel = context.viewModel
       let appState = context.appState
-      let feedInteractionTarget = context.feedInteractionTarget
       let visibilityContext = context.visibilityContext
       var sections: [[UIMenuElement]] = []
 
@@ -132,22 +130,16 @@
         sections.append(asking)
       }
 
-    if let feedInteractionTarget {
-      sections.append([
-        UIAction.postOption(
-          String(localized: "Show More Like This", comment: "Custom feed feedback action requesting more posts like this"),
-          systemImage: "hand.thumbsup"
-        ) {
-          contextMenuViewModel.sendShowMore(target: feedInteractionTarget)
-        },
-        UIAction.postOption(
-          String(localized: "Show Less Like This", comment: "Custom feed feedback action requesting fewer posts like this"),
-          systemImage: "hand.thumbsdown"
-        ) {
-          contextMenuViewModel.sendShowLess(target: feedInteractionTarget)
-        },
-      ])
-    }
+      if visibilityContext == .public, let preference = context.feedPreference,
+        preference.matches(post, in: appState)
+      {
+        sections.append(
+          FeedRowPreference.Choice.allCases.map { choice in
+            UIAction.postOption(choice.title, systemImage: choice.symbol) {
+              preference.submit(choice)
+            }
+          })
+      }
 
     if visibilityContext == .public, !postState.isOwnPost {
       sections.append(TimelineAuthorChoices.menuElements(

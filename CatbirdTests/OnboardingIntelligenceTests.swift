@@ -131,6 +131,8 @@ struct OnboardingIntelligenceTests {
     var seedRequests: [Int] = []
     var missingDIDs: Set<String> = []
     var omitFeeds = false
+    var comparisonRequests = 0
+    var previewRequests = 0
     var writes = 0
     /// More groups listCommunities can return, after the two built-in ones.
     var extraCommunities: [BlueCatbirdIntelDefs.CommunitySummary] = []
@@ -301,9 +303,9 @@ struct OnboardingIntelligenceTests {
 
     func getCalibrationSwipes(
       selections: [BlueCatbirdOnboardingDefs.CommunitySelection],
-      seedFollowDIDs: [String],
-      maxSwipes: Int
+      seedFollowDIDs: [String], maxSwipes: Int
     ) async throws -> BlueCatbirdOnboardingGetCalibrationSwipes.Output {
+      comparisonRequests += 1
       let uriA = try ATProtocolURI(uriString: "at://did:plc:synthduela/app.bsky.feed.post/3lduela")
       let uriB = try ATProtocolURI(uriString: "at://did:plc:synthduelb/app.bsky.feed.post/3lduelb")
       let card = BlueCatbirdOnboardingDefs.CalibrationSwipeCard(
@@ -326,10 +328,7 @@ struct OnboardingIntelligenceTests {
           samplePostUris: [uriB]
         )
       )
-      return BlueCatbirdOnboardingGetCalibrationSwipes.Output(
-        catalogVersion: "s17_rev6_synth",
-        swipes: [card]
-      )
+      return BlueCatbirdOnboardingGetCalibrationSwipes.Output(catalogVersion: "s17_rev6_synth", swipes: [card])
     }
 
     func previewTimeline(
@@ -338,6 +337,7 @@ struct OnboardingIntelligenceTests {
       controls: BlueCatbirdOnboardingDefs.BundleControls,
       limit: Int
     ) async throws -> BlueCatbirdOnboardingPreviewTimeline.Output {
+      previewRequests += 1
       let uri = try ATProtocolURI(uriString: "at://did:plc:synthpreview1/app.bsky.feed.post/3lprev1")
       let daily = controls.pace == .value_calm ? 22 : (controls.pace == .value_lively ? 88 : 46)
       return BlueCatbirdOnboardingPreviewTimeline.Output(

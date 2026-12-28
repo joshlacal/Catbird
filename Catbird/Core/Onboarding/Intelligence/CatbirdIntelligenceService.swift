@@ -471,18 +471,18 @@ extension CatbirdIntelligenceServicing {
     }
   }
 
-  /// The localized cluster-trends request the timeline and Search share.
   func getLocalizedClusterTrends() async throws -> ClusterTrendsOutput {
     try await getClusterTrends(
-      communityIds: nil,
-      sceneSlug: nil,
-      scope: "auto",
-      dedup: true,
-      excludePolitical: true,
-      includePosts: true,
-      limit: 15,
-      cursor: nil
-    )
+      communityIds: nil, sceneSlug: nil, scope: "auto", dedup: true,
+      excludePolitical: true, includePosts: true, limit: 15, cursor: nil
+    ).validatedForActiveViewer()
+  }
+}
+
+extension ClusterTrendsOutput {
+  func validatedForActiveViewer() throws -> Self {
+    guard unauthenticated != true else { throw CatbirdIntelligenceError.clientUnavailable }
+    return self
   }
 }
 

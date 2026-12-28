@@ -595,7 +595,7 @@ private struct PostContentLayout: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.feedInteractionTarget) private var feedInteractionTarget
+  @Environment(\.feedPreference) private var feedPreference
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
 
   /// The post as supplied to `PostView`, used for error detection and identity.
@@ -743,7 +743,7 @@ private struct PostContentLayout: View {
 
       if let opThreadPostIndex, let opThreadPostCount {
         ThreadPostNumberView(index: opThreadPostIndex, count: opThreadPostCount)
-          .padding(.trailing, 6)
+          .padding(.trailing, Space.xs + Space.hairline)
       }
       if appState.appSettings.showReadingTimeEstimates,
          let minutes = PostReadingTime.minutes(for: feedPost.text) {
@@ -933,7 +933,8 @@ private struct PostContentLayout: View {
   private var optionsMenuContext: PostOptionsMenuContext {
     PostOptionsMenuContext(
       postState: postState, contextMenuViewModel: contextMenuViewModel, viewModel: viewModel,
-      appState: appState, feedInteractionTarget: feedInteractionTarget, visibilityContext: visibilityContext)
+        appState: appState, feedPreference: isReadOnlyPreview || isParentPost ? nil : feedPreference,
+        visibilityContext: visibilityContext)
   }
   #endif
 
@@ -998,20 +999,14 @@ private struct PostContentLayout: View {
         Divider()
       }
 
-      // Show More / Show Less options, only inside a feed that accepts feedback
-      if let feedInteractionTarget {
-        Button {
-          contextMenuViewModel.sendShowMore(target: feedInteractionTarget)
-        } label: {
-          Label("Show More Like This", systemImage: "hand.thumbsup")
+      if visibilityContext == .public, !isReadOnlyPreview, !isParentPost, let feedPreference,
+        feedPreference.matches(displayed.value, in: appState)
+      {
+        ForEach(FeedRowPreference.Choice.allCases, id: \.self) { choice in
+          Button(choice.title, systemImage: choice.symbol) {
+            feedPreference.submit(choice)
+          }
         }
-
-        Button {
-          contextMenuViewModel.sendShowLess(target: feedInteractionTarget)
-        } label: {
-          Label("Show Less Like This", systemImage: "hand.thumbsdown")
-        }
-
         Divider()
       }
 
@@ -1200,7 +1195,7 @@ private struct PostContentLayout: View {
       let activeAccentText = appState.themeManager.activeAccentText(for: effectiveScheme)
       if isToYou {
         let youText = Text("you", comment: "Pronoun in 'In reply to you' indicator")
-          .foregroundColor(activeAccentText)
+          .foregroundStyle(activeAccentText)
         Text(
           "In reply to \(youText)",
           comment: "Reply indicator when a post replies to the signed-in user — variable is the highlighted word 'you'"
@@ -1210,7 +1205,7 @@ private struct PostContentLayout: View {
         .foregroundStyle(secondaryColor)
       } else if let replyTarget {
         let handleText = Text(verbatim: "@\(replyTarget.handle)")
-          .foregroundColor(activeAccentText)
+          .foregroundStyle(activeAccentText)
         Text(
           "In reply to \(handleText)",
           comment: "Reply indicator showing who a post replies to — variable is the @handle"
@@ -1378,6 +1373,7 @@ struct AuthorAvatarColumn: View {
   var concealsAvatar: Bool = false
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.catbirdTheme) private var catbirdTheme
 
   // Using multiples of 3 for spacing
   private static let baseUnit: CGFloat = 3
@@ -1502,7 +1498,7 @@ struct AuthorAvatarColumn: View {
   private var liveStatusRing: some View {
     if author.status?.value.isLiveNow == true {
       Circle()
-        .strokeBorder(Color.red, lineWidth: 2)
+        .strokeBorder(catbirdTheme.semantic(.danger), lineWidth: Space.hairline)
     }
   }
 

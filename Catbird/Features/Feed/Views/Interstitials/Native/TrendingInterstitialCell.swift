@@ -31,6 +31,8 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
   private var typography: TrendingInterstitialTypography?
   private var modelGeneration = 0
   private var appliedLayout: TrendingInterstitialLayout?
+    // A card can still be on screen between a model update and its next layout.
+    private var appliedTopics: [TrendingInterstitialModel.Topic] = []
   private var appliedModelGeneration = -1
   private var appliedDirection: UIUserInterfaceLayoutDirection?
   private var appliedDarkThemeMode: ThemeManager.DarkThemeMode?
@@ -158,6 +160,7 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
       setNeedsLayout()
     }
     if contentChanged {
+        appliedTopics = []
       rebuildModel()
       zoomAnchors.remove()
       topicsScrollView.contentOffset = .zero
@@ -330,6 +333,7 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
     }
     let directionChanged = appliedDirection != nil && appliedDirection != direction
     appliedLayout = layout
+      appliedTopics = model.topics
     appliedModelGeneration = modelGeneration
     appliedDirection = direction
     apply(layout, typography: typography, appState: configuration.appState, directionChanged: directionChanged)
@@ -651,30 +655,36 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
 
   // MARK: Actions
 
-  @objc private func topicCardTapped(_ card: TrendingTopicCardView) {
-      guard let link = card.trendLink, let configuration,
-        !configuration.appState.isAccountSwitchSuspended
+    @objc private func topicCardTapped(_ card: TrendingTopicCardView) {
+      // A preview key can be shared by unrelated rows. Match the actual control and its rendered item.
+      guard let configuration, let index = visibleTopicCards.first(where: { $0.value === card })?.key,
+        appliedTopics.indices.contains(index), model.topics.indices.contains(index),
+        card.trendLink == appliedTopics[index].item.previewKey, appliedTopics[index].item == model.topics[index].item
       else { return }
-    if let topic = model.topics.first(where: { $0.item.previewKey == link }) {
-      switch topic.item {
+      let state = configuration.appState
+      let scene = configuration.sceneContext
+      let requested = state.appSettings.resolvedTrendingTopicsSource
+      guard !scene.isInvalidated, scene.accountDID == state.userDID, !state.isAccountSwitchSuspended,
+        state.appSettings.showTrendingTopics,
+        model.effectiveSource == requested || !model.availableSources.contains(requested)
+      else { return }
+
+      switch appliedTopics[index].item {
       case .community(let trend):
-        if let uri = configuration.appState.seedClusterTrendFeedPlaceholder(for: trend) {
-          configuration.sceneContext.navigationManager.navigate(to: .feed(uri))
-          return
+        CommunityTrendNavigation.open(
+          trend, displayed: model.topics.compactMap(\.item.clusterTrend), appState: state, scene: scene
+        ) { selected in
+          guard let uri = state.seedClusterTrendFeedPlaceholder(for: selected) else { return }
+          scene.navigationManager.navigate(to: .feed(uri))
         }
       case .global(let trend):
-        if let uri = configuration.appState.seedTrendingFeedPlaceholder(for: trend) {
-          configuration.sceneContext.navigationManager.navigate(to: .feed(uri))
-          return
+        if let uri = state.seedTrendingFeedPlaceholder(for: trend) {
+          scene.navigationManager.navigate(to: .feed(uri))
+        } else if let url = URL(string: trend.link, relativeTo: URL(string: "https://bsky.app")) {
+          _ = scene.urlHandler.handle(url.absoluteURL)
         }
       }
-      } else {
-        // The card was removed before the selection reached us.
-        return
     }
-    guard let url = URL(string: link, relativeTo: URL(string: "https://bsky.app")) else { return }
-    _ = configuration.sceneContext.urlHandler.handle(url.absoluteURL)
-  }
 
   @objc private func videoCardTapped(_ card: TrendingVideoCardView) {
     guard let uri = card.postURI,
@@ -688,7 +698,9 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
   @objc private func openVideosTapped() {
     // The label is the zoom source, clipped with a 12pt radius as in `TrendingVideosSection`.
     let button = openVideosButton
-    openVideoFeed(startingAt: nil, source: button, cornerRadius: 12, conceal: { button.setContentHidden($0) })
+      openVideoFeed(
+        startingAt: nil, source: button, cornerRadius: Radius.md.value,
+        conceal: { button.setContentHidden($0) })
   }
 
   /// `TrendingVideosSection.openVideoFeed`: a zoom from the tapped source on iOS 18 unless Reduce

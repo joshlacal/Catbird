@@ -270,7 +270,7 @@ public struct WelcomeOnboardingView: View {
       )
       .padding(.horizontal, Space.screenMargin)
       .padding(.bottom, Space.sm)
-      .transition(.opacity.combined(with: .move(edge: .top)))
+      .catbirdTransition(.opacity.combined(with: .move(edge: .top)))
       .accessibilityIdentifier("onboarding.starterPack.status")
     case .succeeded(_, _, let packTitle, let result):
       CatbirdNotice(
@@ -283,7 +283,7 @@ public struct WelcomeOnboardingView: View {
       )
       .padding(.horizontal, Space.screenMargin)
       .padding(.bottom, Space.sm)
-      .transition(.opacity.combined(with: .move(edge: .top)))
+      .catbirdTransition(.opacity.combined(with: .move(edge: .top)))
       .accessibilityIdentifier("onboarding.starterPack.status")
     case .failed(_, _, let packTitle, let message, let retryContext):
       CatbirdNotice(
@@ -295,7 +295,7 @@ public struct WelcomeOnboardingView: View {
       )
       .padding(.horizontal, Space.screenMargin)
       .padding(.bottom, Space.sm)
-      .transition(.opacity.combined(with: .move(edge: .top)))
+      .catbirdTransition(.opacity.combined(with: .move(edge: .top)))
       .accessibilityIdentifier("onboarding.starterPack.status")
     }
   }
@@ -329,14 +329,8 @@ public struct WelcomeOnboardingView: View {
     confirmedFollowCount = seeds?.count
     let created = SceneOnboardingViewModel(
       service: service, mode: isReplay ? .tuneExistingFeed : .newAccountOnboarding)
-    let follows = seeds ?? []
-    let warm = follows.count >= SceneOnboardingViewModel.warmStartFollowThreshold
-    OnboardingTelemetry.emitSheetPresented(isWarmStart: warm)
-    if warm {
-      flowState = .lensCalibration(cohort: .warmStart(existingFollowsCount: follows.count))
-      await created.prefetchWarmStartIfEligible(userDID: key.viewer, followsCount: follows.count, seeds: follows)
-    } else {
-      await created.loadInitialCatalog(using: follows)
+    await progress.loadExplorer(created, seeds: seeds) { count in
+      flowState = .lensCalibration(cohort: .warmStart(existingFollowsCount: count))
     }
     guard !Task.isCancelled, key == loadKey else { return }
     await restoreSelections(in: created, key: key)
@@ -345,16 +339,10 @@ public struct WelcomeOnboardingView: View {
   }
 
   private func restoreSelections(in model: SceneOnboardingViewModel, key: LoadKey) async {
-    switch progress.restoration(step: resumeStep, catalogVersion: model.catalogVersion) {
-    case .none:
-      return
-    case .awaitingCatalog:
-      awaitingDraftCatalog = true
-    case .ready(let snapshot):
-      await model.restoreExplorerSnapshot(snapshot)
-      guard !Task.isCancelled, key == loadKey, model.canAdvanceFromExplorer else { return }
-      await model.advanceFromExplorerToSetup()
-    }
+    await progress.restoreSelections(
+      in: model, step: resumeStep,
+      ifCurrent: { key == loadKey },
+      awaitingCatalog: { awaitingDraftCatalog = true })
   }
 
   private func advanceFromPrimerToCalibration(cohort: OnboardingCohortBranch) {
@@ -462,6 +450,37 @@ struct WelcomeSetupProgress {
   func restoration(step: Int, catalogVersion: String) -> Restoration {
     guard step == 2, let snapshot else { return .none }
     return catalogVersion.isEmpty ? .awaitingCatalog : .ready(snapshot)
+  }
+
+  func loadExplorer(
+    _ model: SceneOnboardingViewModel, seeds: [String]?, onWarmStart: (Int) -> Void
+  ) async {
+    let follows = seeds ?? []
+    let warm = follows.count >= SceneOnboardingViewModel.warmStartFollowThreshold
+    OnboardingTelemetry.emitSheetPresented(isWarmStart: warm)
+    if warm {
+      onWarmStart(follows.count)
+      await model.prefetchWarmStartIfEligible(userDID: viewer, followsCount: follows.count, seeds: follows)
+    } else {
+      await model.loadInitialCatalog(using: follows)
+    }
+  }
+
+  func restoreSelections(
+    in model: SceneOnboardingViewModel, step: Int, ifCurrent: () -> Bool, awaitingCatalog: () -> Void
+  ) async {
+    guard !Task.isCancelled, ifCurrent() else { return }
+    switch restoration(step: step, catalogVersion: model.catalogVersion) {
+    case .none:
+      return
+    case .awaitingCatalog:
+      awaitingCatalog()
+    case .ready(let saved):
+      await model.restoreExplorerSnapshot(saved)
+      // Skip can clear the draft while an uncached community is loading.
+      guard !Task.isCancelled, ifCurrent(), snapshot == saved, model.canAdvanceFromExplorer else { return }
+      await model.advanceFromExplorerToSetup()
+    }
   }
 
   func save(step: Int, snapshot: OnboardingManager.ExplorerSelectionSnapshot? = nil) {

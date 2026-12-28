@@ -202,6 +202,7 @@ final class FeedModel: StateInvalidationSubscriber {
     let generation: UInt64
     let feedKey: String
     let fetchIdentifier: String
+    let trendListVersion: UInt64?
   }
 
   @MainActor
@@ -228,7 +229,9 @@ final class FeedModel: StateInvalidationSubscriber {
     PublicationIdentity(
       generation: publicationGeneration,
       feedKey: cacheKey(for: fetch.identifier),
-      fetchIdentifier: fetch.identifier
+      fetchIdentifier: fetch.identifier,
+      trendListVersion: fetch.isClusterTrend
+        ? appState.trendingTopicMediaStore.cachedClusterTrends(for: appState.userDID)?.version : nil
     )
   }
 
@@ -841,7 +844,7 @@ final class FeedModel: StateInvalidationSubscriber {
       
       // An empty feed must expose a failed first page, including transient errors.
       guard (try? checkPublication(publication)) != nil, !error.isCancellation else { return }
-      if withdrawMissingTrend(error) { return }
+      if withdrawMissingTrend(error, publication: publication) { return }
       if posts.isEmpty || error.shouldShowToUser(isBackgroundOperation: isBackgroundOperation) {
         self.error = error
       }
@@ -983,8 +986,9 @@ final class FeedModel: StateInvalidationSubscriber {
   /// Called only after the request passes the account and generation checks.
   /// A removed trend must retry from the first page, even after a failed continuation.
   @MainActor
-  private func withdrawMissingTrend(_ error: Error) -> Bool {
+  private func withdrawMissingTrend(_ error: Error, publication: PublicationIdentity) -> Bool {
     guard error is ClusterTrendNotFoundError, lastFeedType.isClusterTrend else { return false }
+    TrendingFeedContent.withdrawTrend(for: lastFeedType, version: publication.trendListVersion, appState: appState)
     beginFeedGeneration()
     successfulResponseFeedKey = nil
     headGaps = []
@@ -999,7 +1003,7 @@ final class FeedModel: StateInvalidationSubscriber {
   private func handlePaginationError(_ error: Error, for fetchType: FetchType, publication: PublicationIdentity) {
     error.logError(context: "Load more for \(fetchType.identifier)", operation: "loadMore")
     guard (try? checkPublication(publication)) != nil, !error.isCancellation else { return }
-    if withdrawMissingTrend(error) { return }
+    if withdrawMissingTrend(error, publication: publication) { return }
     if usesCommunityPagination {
       // Keep the first page successful so an empty-screen retry continues
       // at this cursor instead of reloading the head.
@@ -1471,9 +1475,10 @@ final class FeedModel: StateInvalidationSubscriber {
       // Update shadows
       await refreshPostShadows(fetchedPosts)
     } catch {
-      if (try? checkPublication(publication)) != nil, !error.isCancellation, !withdrawMissingTrend(error) {
-        self.error = error
-      }
+      guard (try? checkPublication(publication)) != nil, !error.isCancellation,
+        !withdrawMissingTrend(error, publication: publication)
+      else { return }
+      self.error = error
     }
 
   }
