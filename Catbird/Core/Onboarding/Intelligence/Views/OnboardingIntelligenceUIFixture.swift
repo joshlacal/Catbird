@@ -106,6 +106,14 @@
     }
 
     var body: some View {
+      if FeedPreferenceMenuUIFixture.isRequested(arguments: arguments) {
+        FeedPreferenceMenuUIFixture(arguments: arguments)
+      } else {
+        onboardingBody
+      }
+    }
+
+    private var onboardingBody: some View {
       Group {
         if let appState, let container, let sceneContext, let viewModel, let service, let reviewFixture {
           fixtureContent(state: appState, model: viewModel)
