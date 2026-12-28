@@ -41,6 +41,11 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
       /// Height of a quoted gallery of five or more photos, drawn as a carousel.
       var galleryHeight: CGFloat?
 
+      /// The quote shows only text, which the SwiftUI card insets further than one with media.
+      var isTextOnly: Bool {
+        mediaCount == 0 && external == nil && videoAspectRatio == nil && galleryHeight == nil
+      }
+
       init(
         displayName: String = "",
         handle: String = "",
@@ -946,7 +951,8 @@ enum FeedRowLayoutEngine {
         playLineFrame: playLineFrame)
   }
 
-  /// Mirrors `RecordEmbedView.quotedPostView` (feed compact card inside `.padding(8)` with `Radius.lg`).
+    /// Mirrors `RecordEmbedView.quotedPostView` (feed compact card with `Radius.lg`, inside
+    /// `quotedPostPadding(for:)`: 8pt with media, 12pt for text alone).
   private static func layoutQuote(
     _ input: FeedRowEmbedLayoutInput.QuoteInput,
     origin: CGPoint,
@@ -955,7 +961,7 @@ enum FeedRowLayoutEngine {
     displayScale: CGFloat
   ) -> FeedRowEmbedLayout.QuoteLayout {
     let m = FeedRowMetrics.self
-    let pad = m.quoteCardPadding
+      let pad = input.isTextOnly ? m.textOnlyQuoteCardPadding : m.quoteCardPadding
     let innerWidth = max(0, width - pad * 2)
 
     // Author header row: HStack(spacing: 8) { 20pt avatar; PostHeaderView.textScale(.secondary); Spacer() }

@@ -99,6 +99,7 @@ enum FeedRowMetrics {
   // MARK: - Quote Post Card (RecordEmbedView.quotedPostView)
 
   static let quoteCardPadding: CGFloat = Space.sm           // 8pt (Radius.lg 16pt - 8pt = Radius.sm 8pt nested embed)
+    static let textOnlyQuoteCardPadding: CGFloat = Space.md   // 12pt
   static let quoteCardSpacing: CGFloat = Space.sm           // 8pt
   static let quoteAvatarSize: CGFloat = 20
   static let quoteHeaderSpacing: CGFloat = Space.sm         // 8pt
