@@ -437,20 +437,22 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
         }
         self.attachPreparedPlayer(player, model: model, video: video, forcePlay: forcePlay)
       } catch {
-        if !Task.isCancelled {
-          nativeVideoLogger.debug("Failed to prepare native feed video \(expectedID, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
-              self?.linkedGifDidFail(video)
-            }
-        }
+          self?.playerDidFail(error, for: video)
       }
     }
     setupTask = task
     await task.value
   }
 
-    private func linkedGifDidFail(_ video: NativeFeedRowEmbedContent.VideoContent) {
-      guard video.linkedGif != nil, content?.modelID == video.modelID else { return }
+    private func playerDidFail(_ error: Error, for video: NativeFeedRowEmbedContent.VideoContent) {
+      guard !Task.isCancelled else { return }
+      let modelID = video.modelID
+      nativeVideoLogger.debug(
+        "Failed to prepare native feed video \(modelID, privacy: .public): \(error.localizedDescription, privacy: .public)"
+      )
+      guard !(error is CancellationError), (error as? URLError)?.code != .cancelled,
+        video.linkedGif != nil, content?.modelID == modelID
+      else { return }
       onLinkedGifFailed?()
     }
 
