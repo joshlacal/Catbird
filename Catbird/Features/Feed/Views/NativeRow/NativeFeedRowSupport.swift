@@ -27,8 +27,8 @@ enum NativeFeedRowSupport: Equatable {
   /// The first unsupported feature found, in the order `classify` checks them.
   enum Reason: String, Equatable, CaseIterable, Sendable {
     case disabled, decodeFailed, recordNotPost, embed, replyContext, reason, threadSlice, rowFilter,
-      pendingClassification, moderation, avatarConcealment, translationOffered, languageIndicator,
-        readingTime, topic, pronouns, automated, pinned, customFacet, liveStatus, blockedAuthor
+        pendingClassification, moderation, avatarConcealment, translationRequested, externalMediaRequested, readingTime,
+        topic, pronouns, automated, pinned, customFacet, liveStatus, blockedAuthor
   }
 
   /// The inputs the classifier cannot read from the post. The device language is
@@ -46,20 +46,23 @@ enum NativeFeedRowSupport: Equatable {
     let preferredContentLanguages: Set<String>
     let showLanguageIndicators: Bool
     let showReadingTimeEstimates: Bool
+      let externalMedia: ExternalMediaSettings
       fileprivate let readableLanguages: Set<String>
 
-    init(
-      isEnabled: Bool,
-      deviceLanguageCode: String,
-      preferredContentLanguages: Set<String>,
-      showLanguageIndicators: Bool,
-      showReadingTimeEstimates: Bool
-    ) {
+      init(
+        isEnabled: Bool,
+        deviceLanguageCode: String,
+        preferredContentLanguages: Set<String>,
+        showLanguageIndicators: Bool,
+        showReadingTimeEstimates: Bool,
+        externalMedia: ExternalMediaSettings = ExternalMediaSettings()
+      ) {
       self.isEnabled = isEnabled
       self.deviceLanguageCode = deviceLanguageCode
       self.preferredContentLanguages = preferredContentLanguages
       self.showLanguageIndicators = showLanguageIndicators
       self.showReadingTimeEstimates = showReadingTimeEstimates
+        self.externalMedia = externalMedia
         self.readableLanguages = Set((preferredContentLanguages + [deviceLanguageCode]).map { $0.lowercased() })
     }
 
@@ -69,7 +72,64 @@ enum NativeFeedRowSupport: Equatable {
         && lhs.preferredContentLanguages == rhs.preferredContentLanguages
         && lhs.showLanguageIndicators == rhs.showLanguageIndicators
         && lhs.showReadingTimeEstimates == rhs.showReadingTimeEstimates
+          && lhs.externalMedia == rhs.externalMedia
+      }
     }
+
+    /// What a link to a media site becomes in a native row.
+    enum ExternalMediaTreatment: Equatable {
+      /// A plain card. A tap opens the link.
+      case link
+      /// A card with a play badge. A tap opens the site's player in the post.
+      case player(siteName: String)
+      /// A plain card. A tap asks whether to load media from the site.
+      case consent
+      /// A GIF that loops in the post.
+      case gif
+      /// Something only the SwiftUI card draws: a GIF link with no video behind it, or the reader's
+      /// choice to hide the site.
+      case hosted
+    }
+
+    /// What the reader allows for links to media sites, and what that makes of a link in a native row.
+    struct ExternalMediaSettings: Equatable, Sendable {
+      /// Whether players open inside the post (`appSettings.useWebViewEmbeds`).
+      let playsInPosts: Bool
+      /// The reader's choice for each site. A site that isn't here hasn't been asked about.
+      let consents: [ExternalMediaProvider: ExternalMediaConsent]
+
+      init(
+        playsInPosts: Bool = true,
+        consents: [ExternalMediaProvider: ExternalMediaConsent] = [:]
+      ) {
+        self.playsInPosts = playsInPosts
+        self.consents = consents
+      }
+
+      @MainActor
+      init(_ appSettings: AppSettings) {
+        self.init(
+          playsInPosts: appSettings.useWebViewEmbeds,
+          consents: Dictionary(
+            uniqueKeysWithValues: ExternalMediaProvider.allCases.map {
+              ($0, appSettings.externalMediaConsent(for: $0))
+            }))
+      }
+
+      /// Mirrors what `ExternalEmbedView` shows for `url` before it is tapped, and what a tap does.
+      func treatment(for url: URL) -> ExternalMediaTreatment {
+        guard let provider = ExternalMediaSite.provider(for: url) else { return .link }
+        switch consents[provider] ?? .undecided {
+        case .hide:
+          return .hosted
+        case .undecided:
+          return .consent
+        case .allow:
+          if ExternalMediaSite.isGifHost(url) { return ExternalGif(url: url) == nil ? .hosted : .gif }
+          guard playsInPosts, let mediaType = ExternalMediaType.detect(from: url) else { return .link }
+          return .player(siteName: mediaType.siteName)
+        }
+      }
   }
 }
 
@@ -116,17 +176,20 @@ extension NativeFeedRowSupport {
   /// Renders standard text posts, repost banners, 2-post reply context rows (parent post + reply),
   /// 2-post expanded thread slices, 1–4 image grids, photo galleries (1–4 grid / 5+ horizontal
   /// carousel), inline HLS videos & Bluesky GIFs, standard web link cards, quote post cards
-  /// (including up to 4 quoted images/gallery photos, web link cards, videos, and nested
+    /// (including up to 4 quoted images, gallery photos, web link cards, videos, and nested
   /// `recordWithMedia`), and image/gallery/video/web-link+quote `recordWithMedia` embeds natively.
   /// Each check mirrors the condition under which the SwiftUI row shows a feature that stays hosted:
   /// - unsupported embeds (Tenor/Giphy/Klipy/rich webview providers, StandardSite,
-  ///   moderated/blurred/labeled embeds, non-post/blocked/muted/moderated/5+-gallery quotes)
+    ///   moderated/blurred/labeled embeds, non-post/blocked/muted/moderated quotes)
   /// - pin reasons, ordinary replies with missing or unsupported parents, and 3+/collapsed threads
   /// - Smart Filter states: `FeedPostRow`
   /// - moderation gates, chips, the hidden row and avatar placeholder: `PostContentLayout`
-  /// - translation button, language indicator, tags and custom facets (Bluemoji): `Post`
+    /// - tags and custom facets (Bluemoji): `Post`
   /// - blocked-content card: `PostView.detectPostError`; live ring: `AuthorAvatarColumn`
   /// - reading time: `PostContentLayout.postHeader`
+    ///
+    /// The language name and the "Translate from" button are native. A translation is not: a tap on
+    /// the button hosts that one post (`NativeFeedRowCoordinator.requestTranslation`).
   @MainActor
   static func classify(
     _ cached: CachedFeedViewPost, moderation: PostModerationPresentation, settings: Settings,
@@ -147,7 +210,9 @@ extension NativeFeedRowSupport {
     guard let post = item.post.record.decoded(AppBskyFeedPost.self) else {
       return .hosted(.recordNotPost)
     }
-    if let embed = item.post.embed, !supportsEmbed(embed, moderation: moderation, policy: policy) {
+      if let embed = item.post.embed,
+        !supportsEmbed(embed, moderation: moderation, policy: policy, media: settings.externalMedia)
+      {
       return .hosted(.embed)
     }
     if let reason = item.reason {
@@ -225,7 +290,9 @@ extension NativeFeedRowSupport {
       }
       parentModeration = .empty
     }
-    if let embed = parentPost.embed, !supportsEmbed(embed, moderation: parentModeration, policy: policy) {
+      if let embed = parentPost.embed,
+        !supportsEmbed(embed, moderation: parentModeration, policy: policy, media: settings.externalMedia)
+      {
       return false
     }
     return unsupportedPostReason(
@@ -251,14 +318,6 @@ extension NativeFeedRowSupport {
     if postView.author.status?.isLiveNow == true { return .liveStatus }
     if checkPinned, postView.viewer?.pinned == true { return .pinned }
     if hasCustomFacet(feedPost) { return .customFacet }
-
-      let languages = (feedPost.langs ?? []).map { $0.lang.baseLanguageCode?.lowercased() }
-      if translationDecision(text: feedPost.text, languages: languages, settings: settings).sourceLanguage != nil {
-        return .translationOffered
-      }
-      if showsLanguageIndicator(text: feedPost.text, languages: languages, settings: settings) {
-        return .languageIndicator
-    }
     if settings.showReadingTimeEstimates, PostReadingTime.minutes(for: feedPost.text) != nil {
       return .readingTime
     }
@@ -270,18 +329,19 @@ extension NativeFeedRowSupport {
 
   /// Whether `embed` can be drawn natively without losing moderation gates, rich players,
   /// consent prompts, or specialized cards.
-  static func supportsEmbed(
-    _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
-    moderation: PostModerationPresentation,
-    policy: ModerationPolicy?
-  ) -> Bool {
+    static func supportsEmbed(
+      _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
+      moderation: PostModerationPresentation,
+      policy: ModerationPolicy?,
+      media: ExternalMediaSettings = ExternalMediaSettings()
+    ) -> Bool {
     switch embed {
     case .appBskyEmbedImagesView(let imagesView):
       return !moderation.concealsMedia && !moderation.media.filter && supportsImages(imagesView)
 
     case .appBskyEmbedExternalView(let externalView):
       return !moderation.concealsMedia && !moderation.media.filter
-          && externalView.data == nil && supportsExternal(externalView.external, policy: policy)
+          && externalView.data == nil && supportsExternal(externalView.external, policy: policy, media: media)
 
     case .appBskyEmbedRecordView(let recordView):
       return supportsQuoteRecord(recordView.record, policy: policy)
@@ -296,7 +356,9 @@ extension NativeFeedRowSupport {
       case .appBskyEmbedVideoView(let videoView):
         guard supportsVideo(videoView) else { return false }
       case .appBskyEmbedExternalView(let externalView):
-          guard externalView.data == nil, supportsExternal(externalView.external, policy: policy) else { return false }
+          guard externalView.data == nil, supportsExternal(externalView.external, policy: policy, media: media) else {
+            return false
+          }
       default:
         return false
       }
@@ -317,12 +379,8 @@ extension NativeFeedRowSupport {
     !imagesView.images.isEmpty && imagesView.images.count <= 4
   }
 
-  private static func supportsGallery(
-    _ galleryView: AppBskyEmbedGallery.View,
-    maxItems: Int? = nil
-  ) -> Bool {
+    private static func supportsGallery(_ galleryView: AppBskyEmbedGallery.View) -> Bool {
     guard !galleryView.items.isEmpty else { return false }
-    if let maxItems, galleryView.items.count > maxItems { return false }
     return galleryView.items.allSatisfy {
       if case .appBskyEmbedGalleryViewImage = $0 { return true }
       return false
@@ -333,13 +391,15 @@ extension NativeFeedRowSupport {
     videoView.playlist.url != nil
   }
 
-  /// Standard web link cards render natively. GIF providers (Tenor, Giphy, Klipy), third-party
-  /// interactive/consent media providers (YouTube, Vimeo, Twitch, Spotify, Apple Music, SoundCloud,
-  /// Flickr, Bandcamp), `StandardSiteCard` publications, and moderated/labeled links stay hosted.
-  static func supportsExternal(
-    _ external: AppBskyEmbedExternal.ViewExternal,
-    policy: ModerationPolicy?
-  ) -> Bool {
+    /// Standard web link cards render natively, and so do links to media sites (YouTube, Spotify, Tenor
+    /// and the rest) when `media` is given: `ExternalMediaSettings.treatment(for:)` says how. Without it,
+    /// as for a link inside a quoted post, media links stay hosted. So do `StandardSiteCard`
+    /// publications, and moderated or labeled links.
+    static func supportsExternal(
+      _ external: AppBskyEmbedExternal.ViewExternal,
+      policy: ModerationPolicy?,
+      media: ExternalMediaSettings? = nil
+    ) -> Bool {
     if ExternalEmbedSystemLabelVisibility.resolve(external.labels) != .show {
       return false
     }
@@ -357,35 +417,12 @@ extension NativeFeedRowSupport {
     guard let url = external.uri.url ?? URL(string: external.uri.uriString()) else {
       return false
     }
-    if isSpecialExternalMediaURL(url) {
-      return false
-    }
-    return true
-  }
-
-  /// Mirrors `ExternalEmbedView.isGifHost` and `ExternalEmbedView.detectProvider`.
-  static func isSpecialExternalMediaURL(_ url: URL) -> Bool {
-    if ExternalMediaType.detect(from: url) != nil { return true }
-    let host = url.host?.lowercased() ?? ""
-    return host == "media.tenor.com"
-      || host.contains("tenor.com")
-      || host.contains("giphy.com")
-      || host == "static.klipy.com"
-      || host.contains("klipy.com")
-      || host.contains("youtube.com")
-      || host.contains("youtu.be")
-      || host.contains("vimeo.com")
-      || host.contains("twitch.tv")
-      || host.contains("spotify.com")
-      || host.contains("music.apple.com")
-      || host.contains("soundcloud.com")
-      || host.contains("flickr.com")
-      || host.contains("flic.kr")
-      || host.contains("bandcamp.com")
+      guard let media else { return ExternalMediaSite.provider(for: url) == nil }
+      return media.treatment(for: url) != .hosted
   }
 
   /// Standard post quote cards (`viewRecord`) with no moderation gates, no mute/block state,
-  /// non-automated author, and at most one nested 1–4 image grid render natively.
+    /// non-automated author, and at most one nested embed render natively.
   static func supportsQuoteRecord(
     _ record: AppBskyEmbedRecord.ViewRecordUnion,
     policy: ModerationPolicy?
@@ -418,7 +455,7 @@ extension NativeFeedRowSupport {
       case .appBskyEmbedImagesView(let imagesView):
         guard supportsImages(imagesView) else { return false }
       case .appBskyEmbedGalleryView(let galleryView):
-        guard supportsGallery(galleryView, maxItems: 4) else { return false }
+          guard supportsGallery(galleryView) else { return false }
       case .appBskyEmbedExternalView(let externalView):
           guard externalView.data == nil, supportsExternal(externalView.external, policy: policy) else { return false }
       case .appBskyEmbedVideoView(let videoView):
@@ -429,7 +466,7 @@ extension NativeFeedRowSupport {
         case .appBskyEmbedImagesView(let imagesView):
           guard supportsImages(imagesView) else { return false }
         case .appBskyEmbedGalleryView(let galleryView):
-          guard supportsGallery(galleryView, maxItems: 4) else { return false }
+            guard supportsGallery(galleryView) else { return false }
         case .appBskyEmbedExternalView(let externalView):
             guard externalView.data == nil, supportsExternal(externalView.external, policy: policy) else {
               return false
@@ -476,30 +513,32 @@ extension NativeFeedRowSupport {
     author.viewer?.blockedBy == true
   }
 
-    /// `Post.shouldShowTranslationButton`: the same cached answer, so the row and
-    /// the button cannot disagree. The language comes from the text itself, so an
-    /// untagged or mistagged post is judged by what it says.
-    private static func translationDecision(
-      text: String, languages: [String?], settings: Settings
-    ) -> PostTranslationDecision {
-      PostTranslationCache.shared.decision(
-        text: text,
-        declaredLangs: languages.compactMap { $0 },
-        userReadableLangs: settings.readableLanguages
-      )
+    /// What `Post` shows under its text for a post in another language.
+    enum LanguageLine: Equatable, Sendable {
+      /// The name of the declared language at this index of the post's `langs`.
+      case label(declaredIndex: Int)
+      /// "Translate from" this base language code.
+      case translate(from: String)
   }
 
-    /// `Post.indicatorLanguage`: a declared language the account does not read, on text it may not
-    /// be able to read either.
-    private static func showsLanguageIndicator(
-      text: String, languages: [String?], settings: Settings
-    ) -> Bool {
-      PostLanguageIndicators.labelIndex(
+    /// The line `Post` shows under this post's text (`Post.shouldShowTranslationButton`, then
+    /// `Post.indicatorLanguage`), or `nil` for none. Both ask the same cache, so the native and the
+    /// hosted row cannot disagree. The language to translate from comes from the text itself, so an
+    /// untagged or mistagged post is judged by what it says.
+    static func languageLine(for feedPost: AppBskyFeedPost, settings: Settings) -> LanguageLine? {
+      guard !feedPost.text.isEmpty else { return nil }
+      let languages = (feedPost.langs ?? []).map { $0.lang.baseLanguageCode?.lowercased() }
+      let decision = PostTranslationCache.shared.decision(
+        text: feedPost.text,
+        declaredLangs: languages.compactMap { $0 },
+        userReadableLangs: settings.readableLanguages)
+      if let source = decision.sourceLanguage { return .translate(from: source) }
+      return PostLanguageIndicators.labelIndex(
         declaredLangs: languages,
         userReadableLangs: settings.readableLanguages,
         isEnabled: settings.showLanguageIndicators,
-        decision: translationDecision(text: text, languages: languages, settings: settings)
-      ) != nil
+        decision: decision
+      ).map { .label(declaredIndex: $0) }
   }
 }
 #endif

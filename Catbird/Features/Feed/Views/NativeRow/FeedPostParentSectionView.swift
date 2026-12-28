@@ -29,6 +29,8 @@
     var actionBarForTesting: FeedActionBarView { sectionController.actionBar }
     var optionsButtonForTesting: PostOptionsMenuButtonView { sectionController.optionsButton }
     var replyIndicatorViewForTesting: FeedPostReplyIndicatorView? { sectionController.replyIndicatorView }
+    // periphery:ignore - verified by FeedPostLanguageLineTests.
+    var languageLineViewForTesting: FeedPostLanguageLineView? { sectionController.languageLineView }
     var imageGridViewForTesting: FeedPostImageGridView? { sectionController.imageGridView }
     var externalEmbedViewForTesting: FeedPostExternalEmbedView? { sectionController.externalEmbedView }
     var quoteCardViewForTesting: FeedPostQuoteCardView? { sectionController.quoteCardView }
