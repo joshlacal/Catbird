@@ -18,6 +18,9 @@ struct WidgetRouteResolution: Equatable, Sendable {
 /// the matching route host. Raw `?account=<did>` parameters and untrusted
 /// `feed?url=` web links are ignored.
 enum WidgetURLRouter {
+  /// Hosts emitted by the Compose, Feed, and Trending widgets (and post links from widget timelines).
+  static let supportedHosts: Set<String> = WidgetDeepLink.Host.allNames
+
   static func resolve(
     components: URLComponents,
     host: String,

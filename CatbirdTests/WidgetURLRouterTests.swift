@@ -260,7 +260,9 @@ extension WidgetURLRouterTests {
     let (defaults, suiteName) = try makeIsolatedDefaults()
     defer { defaults.removePersistentDomain(forName: suiteName) }
 
-    #expect(CatbirdApp.widgetRouteHosts.contains("search"))
+    #expect(WidgetDeepLink.Host.allNames.contains("search"))
+    #expect(WidgetURLRouter.supportedHosts == WidgetDeepLink.Host.allNames)
+    #expect(WidgetURLRouter.supportedHosts.contains("search"))
 
     let searchURL = try #require(TrendingWidgetSnapshot.searchURL)
     #expect(searchURL.absoluteString == "blue.catbird://search")

@@ -1530,7 +1530,7 @@ private extension CatbirdApp {
   }
 
   /// Hosts emitted by the Compose, Feed, and Trending widgets (and post links from widget timelines).
-  static let widgetRouteHosts: Set<String> = WidgetDeepLink.Host.allNames
+  static let widgetRouteHosts: Set<String> = WidgetURLRouter.supportedHosts
 
   /// Routes widget taps (`compose`, `feed`, `search`, `profile`, `post`) via `WidgetURLRouter`.
   /// Requests go through the scene route coordinator so they wait for an account switch to finish,
