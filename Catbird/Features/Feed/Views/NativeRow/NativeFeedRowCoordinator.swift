@@ -162,6 +162,7 @@ final class NativeFeedRowCoordinator {
       self.parentPost = parentPost
     }
 
+      // periphery:ignore - convenience initializer used by the native row tests.
       convenience init(
         postID: String,
         post: AppBskyFeedDefs.PostView,
@@ -275,6 +276,7 @@ final class NativeFeedRowCoordinator {
         self.embed = embed
       }
 
+        // periphery:ignore - convenience initializer used by the native row tests.
         convenience init(
           post: AppBskyFeedDefs.PostView,
           postURIString: String,
@@ -2920,6 +2922,7 @@ extension NativeFeedRowCoordinator {
     let contentLanguages: [String]
     let showLanguageIndicators: Bool
     let showReadingTimeEstimates: Bool
+      // periphery:ignore - used by synthesized equality.
       let externalMedia: NativeFeedRowSupport.ExternalMediaSettings
     let reduceMotion: Bool
     let increaseContrast: Bool

@@ -518,6 +518,7 @@ struct NativeFeedRowContent {
       self.presentation = presentation
     }
 
+      // periphery:ignore - convenience initializer used by the native row tests.
       init(
         post: AppBskyFeedDefs.PostView,
         hasAppliedShadow: Bool = false,
@@ -649,6 +650,7 @@ struct NativeFeedRowContent {
   }
 
   extension NativeFeedRowContent {
+    // periphery:ignore - convenience initializer used by the native row tests.
     init(
       post: AppBskyFeedDefs.PostView,
       layout: FeedRowLayout,

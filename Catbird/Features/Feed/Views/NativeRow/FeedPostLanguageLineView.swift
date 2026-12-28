@@ -19,6 +19,7 @@
 
     var onTranslate: (() -> Void)?
 
+    // periphery:ignore - verified by FeedPostLanguageLineTests.
     var iconViewForTesting: UIImageView { iconView }
 
     override init(frame: CGRect) {

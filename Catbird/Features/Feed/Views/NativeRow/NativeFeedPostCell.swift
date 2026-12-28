@@ -110,6 +110,7 @@
     var dividerForTesting: UIView { divider }
     var repostBannerViewForTesting: FeedPostRepostBannerView? { repostBannerView }
     var replyIndicatorViewForTesting: FeedPostReplyIndicatorView? { sectionController.replyIndicatorView }
+    // periphery:ignore - verified by FeedPostLanguageLineTests.
     var languageLineViewForTesting: FeedPostLanguageLineView? { sectionController.languageLineView }
     var parentSectionViewForTesting: FeedPostParentSectionView? { parentSectionView }
     var threadLineViewForTesting: UIView? { threadLineView }

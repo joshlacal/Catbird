@@ -86,6 +86,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   var imagesViewForTesting: FeedPostImageGridView? { imagesView }
   var externalViewForTesting: FeedPostExternalEmbedView? { externalView }
   var videoViewForTesting: FeedPostVideoEmbedView? { videoView }
+    // periphery:ignore - verified by FeedPostQuotedGalleryTests.
     var galleryViewForTesting: FeedPostGalleryCarouselView? { galleryView }
 
   func didEnterViewport(appSettings: AppSettings) {
@@ -534,6 +535,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       }
     }
 
+    // periphery:ignore - verified by FeedPostQuotedGalleryTests.
     func nestedMediaContainsForTesting(_ point: CGPoint) -> Bool { nestedMediaContains(point) }
 
   @objc private func quoteTapped() {

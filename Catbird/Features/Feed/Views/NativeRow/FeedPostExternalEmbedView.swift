@@ -59,7 +59,9 @@ final class FeedPostExternalEmbedView: UIView {
   var descriptionLabelForTesting: UILabel { descriptionLabel }
   var thumbnailContainerForTesting: UIView { thumbnailContainer }
   var authorityPillForTesting: UIView { thumbAuthorityPill }
+    // periphery:ignore - verified by FeedPostPlayableLinkTests.
     var playBadgeForTesting: UIView? { playBadge }
+    // periphery:ignore - verified by FeedPostPlayableLinkTests.
     var playLineForTesting: UIView? { playLine }
 
   /// Updates the card's corner radius and derives concentric `.continuous` inner radii for its

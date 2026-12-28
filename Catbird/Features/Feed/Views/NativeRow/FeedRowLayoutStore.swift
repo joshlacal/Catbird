@@ -33,6 +33,7 @@ final class FeedRowLayoutStore {
     let hasReplyIndicator: Bool
       /// Follows the reader's languages and the language-label setting; names the line and its
       /// language, so "German" and "Translate from German" are different layouts.
+      // periphery:ignore - used by synthesized Hashable conformance.
       let languageLineText: String?
     let signature: FeedPostContentSignature
     let maxContentWidth: CGFloat?
@@ -52,6 +53,7 @@ final class FeedRowLayoutStore {
     let parentIsAutomated: Bool
     let parentPronounSize: CGSize?
     let parentHasReplyIndicator: Bool
+      // periphery:ignore - used by synthesized Hashable conformance.
       let parentLanguageLineText: String?
     /// Changes with the clock for a quoted post embedded inside the parent post.
     let parentQuoteTimeText: String?
