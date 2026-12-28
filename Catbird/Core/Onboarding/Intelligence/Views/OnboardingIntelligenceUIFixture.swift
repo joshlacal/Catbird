@@ -23,7 +23,7 @@
     @State private var viewModel: SceneOnboardingViewModel?
     @State private var failure: String?
     @State private var service: (any CatbirdIntelligenceServicing)?
-    @State private var reviewDependencies: CommunityReviewDependencies?
+    @State private var reviewFixture: CommunityFixtureReview?
 
     private let arguments: [String]
     private let offlineClient: ATProtoClient?
@@ -107,10 +107,10 @@
 
     var body: some View {
       Group {
-        if let appState, let container, let sceneContext, let viewModel, let service {
+        if let appState, let container, let sceneContext, let viewModel, let service, let reviewFixture {
           fixtureContent(state: appState, model: viewModel)
             .environment(\.communityServiceOverride, service)
-            .environment(\.communityReviewOverride, reviewDependencies)
+            .environment(\.communityReviewOverride, reviewFixture.dependencies)
             .environment(appState)
             .environment(sceneContext)
             .environment(AppStateManager.shared)
@@ -220,10 +220,10 @@
         )
         await vm.loadInitialCatalog()
         self.service = service
-        // Both the offline and loopback showcase use in-memory mutations only.
-        reviewDependencies = .fixture(
+        // Only the synthetic offline relaunch case retains simulated outcomes.
+        reviewFixture = try CommunityFixtureReview(
           accountDID: accountDID, catalogVersion: vm.catalogVersion,
-          failFirst: arguments.contains("--intel-fail-review-once"))
+          arguments: arguments)
 
         for topic in topicsArg {
           vm.addCustomTopic(topic)
@@ -284,7 +284,7 @@
       case "search-empty", "search-failure", "search-populated":
         CommunitySearchHarness()
       case "directory":
-        NavigationStack { CommunitiesDirectoryView(initialQuery: searchArg ?? "") }
+        reviewFixture?.directory(initialQuery: searchArg ?? "")
       case CommunityNativeExampleFixture.screen:
         CommunityNativeExampleFixture(catalogVersion: model.catalogVersion)
       case "community", "missing-community":

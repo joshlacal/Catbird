@@ -4,10 +4,13 @@
   /// A relaunch may reuse only a synthetic viewer. Never accept a DID from the test runner.
   @MainActor
   enum CommunityRelaunchFixture {
+    static let reviewPrefix = "--intel-review-relaunch="
+
     static func viewer(arguments: [String], screen: String, injected: Bool) throws -> String {
       let prefix = "--intel-offline-relaunch="
       let tokens = arguments.filter { $0.hasPrefix(prefix) }
       guard let argument = tokens.first else {
+        guard !arguments.contains(where: { $0.hasPrefix(reviewPrefix) }) else { throw URLError(.unsupportedURL) }
         return "did:plc:intelfixture"
           + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(12)
       }
