@@ -32,7 +32,13 @@ struct PostShareSheet: View {
     ScrollView {
       Group {
         if isSearching {
-          searchResults
+          PostShareSearchResults(
+            query: query,
+            model: model,
+            directory: directory,
+            people: people,
+            showEncryptedChats: showEncryptedChats
+          )
         } else if directory.showsPlaceholders {
           placeholders
         } else {
@@ -125,7 +131,7 @@ struct PostShareSheet: View {
         if offersEncrypted {
           PostShareEncryptedTile(state: directory.encrypted, isRow: true, action: showEncryptedChats)
         }
-        rows(targets)
+        PostShareRows(targets: targets, model: model)
       }
       if directory.didFailBluesky { loadFailure }
     } else {
@@ -166,7 +172,8 @@ struct PostShareSheet: View {
   /// Bluesky chats couldn't be fetched. Not the same as having none.
   private var loadFailure: some View {
     VStack(spacing: Space.xs) {
-      message(Text("Couldn’t load your chats.", comment: "Share sheet: fetching Bluesky chats failed"))
+      PostShareMessage(
+        text: Text("Couldn’t load your chats.", comment: "Share sheet: fetching Bluesky chats failed"))
       Button("Try Again", action: reloadBlueskyChats)
         .buttonStyle(.catbird(.quiet, size: .sm))
         .accessibilityIdentifier("postShareReload")
@@ -175,17 +182,24 @@ struct PostShareSheet: View {
   }
 
   private var hint: some View {
-    message(
-      Text(
+    PostShareMessage(
+      text: Text(
         "Search for someone to send this post to.",
         comment: "Share sheet: hint when there are no chats to list"
       ))
   }
+}
 
-  // MARK: - Search
+private struct PostShareSearchResults: View {
+  let query: String
+  let model: PostShareModel
+  let directory: PostShareDirectory
+  let people: ShareRecipientSelectionModel
+  let showEncryptedChats: () -> Void
 
-  @ViewBuilder
-  private var searchResults: some View {
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
     let chats = directory.matches(query)
     let newPeople = directory.newPeople(from: people.searchResults)
     let offersEncrypted = directory.offersEncryptedUnlock
@@ -200,10 +214,10 @@ struct PostShareSheet: View {
         .disabled(model.isSending)
         CatbirdHairline()
       }
-      rows(chats)
+      PostShareRows(targets: chats, model: model)
       if !newPeople.isEmpty {
         newPeopleHeader(isEncryptedUnloaded: offersEncrypted)
-        rows(newPeople)
+        PostShareRows(targets: newPeople, model: model)
       }
       if people.isSearching {
         ProgressView()
@@ -211,7 +225,7 @@ struct PostShareSheet: View {
           .padding(.vertical, Space.lg)
           .accessibilityLabel("Searching…")
       } else if let error = people.errorMessage {
-        message(Text(verbatim: error))
+        PostShareMessage(text: Text(verbatim: error))
       } else if chats.isEmpty, newPeople.isEmpty {
         emptySearchMessage(offersEncrypted: offersEncrypted)
       }
@@ -252,31 +266,42 @@ struct PostShareSheet: View {
   private func emptySearchMessage(offersEncrypted: Bool) -> some View {
     let term = PostShareTarget.searchTerm(query)
     if !offersEncrypted {
-      message(
-        Text(
+      PostShareMessage(
+        text: Text(
           "No matches for “\(term)”",
           comment: "Share sheet: search found no chats or people"))
     } else if directory.encrypted == .loading {
-      message(
-        Text(
+      PostShareMessage(
+        text: Text(
           "No Bluesky matches for “\(term)”. Loading encrypted chats…",
           comment: "Share sheet: search found no Bluesky matches while encrypted chats are still loading"))
     } else {
-      message(
-        Text(
+      PostShareMessage(
+        text: Text(
           "No Bluesky matches for “\(term)”. Encrypted chats haven’t been searched yet.",
           comment: "Share sheet: search found no Bluesky matches while encrypted chats are still locked"))
     }
   }
+}
 
-  private func rows(_ targets: [PostShareTarget]) -> some View {
+private struct PostShareRows: View {
+  let targets: [PostShareTarget]
+  let model: PostShareModel
+
+  var body: some View {
     ForEach(targets) { target in
       PostShareRow(target: target, isSelected: model.selected?.id == target.id) { model.toggle(target) }
         .disabled(model.isSending)
     }
   }
+}
 
-  private func message(_ text: Text) -> some View {
+private struct PostShareMessage: View {
+  let text: Text
+
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
     text
       .appFont(AppTextRole.callout)
       .foregroundStyle(theme.text(.secondary))

@@ -159,17 +159,21 @@ struct PostShareEncryptedTile: View {
   private var accessibilityLabel: String {
     switch state {
     case .loading:
-      String(localized: "Loading encrypted chats", comment: "VoiceOver: encrypted chats are loading")
+      return String(localized: "Loading encrypted chats", comment: "VoiceOver: encrypted chats are loading")
     case .failed:
-      String(
+      return String(
         localized: "Encrypted chats couldn’t be loaded. Try again.",
         comment: "VoiceOver: share sheet tile that retries loading encrypted chats")
     case .off, .closed, .ready:
-      inSearch
-        ? String(
+      if inSearch {
+        return String(
           localized: "Encrypted chats, unlock to search encrypted chats",
           comment: "VoiceOver: share sheet search row that unlocks encrypted chats")
-        : String(localized: "Show encrypted chats", comment: "VoiceOver: share sheet tile that loads encrypted chats")
+      } else {
+        return String(
+          localized: "Show encrypted chats",
+          comment: "VoiceOver: share sheet tile that loads encrypted chats")
+      }
     }
   }
 }
