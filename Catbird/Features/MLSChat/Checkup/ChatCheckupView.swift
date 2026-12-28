@@ -29,7 +29,10 @@ struct ChatCheckupView: View {
       VStack(alignment: .leading, spacing: Space.lg) {
         summaryCard
         if let failure = model.actionFailure {
-          CatbirdNotice(tone: .danger, message: Text(failure))
+          let title: Text? = model.actionFailureIsDeviceLimit
+            ? Text(String(localized: "Review Devices", comment: "Chat Checkup action on device limit")) : nil
+          let action: (() -> Void)? = model.actionFailureIsDeviceLimit ? { presentedSheet = .devices } : nil
+          CatbirdNotice(tone: .danger, message: Text(failure), actionTitle: title, action: action)
             .accessibilityIdentifier("chat-checkup-action-failure")
         }
         VStack(alignment: .leading, spacing: Space.sm) {

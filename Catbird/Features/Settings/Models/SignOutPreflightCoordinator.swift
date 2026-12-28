@@ -14,6 +14,7 @@ final class SignOutPreflightCoordinator {
     let id = UUID()
     let title: String
     let message: String
+    var offersDeviceReview = false
   }
 
   private(set) var approvalState: DeviceApprovalState?
@@ -40,6 +41,7 @@ final class SignOutPreflightCoordinator {
   private var pendingSignOutDID: String?
   private var pendingErasesChats = false
   private var pendingCompletion: (@MainActor () -> Void)?
+  @ObservationIgnored var customApproverForTesting: (@MainActor (_ targetDeviceId: String) async throws -> Void)?
 
   init() {}
 
@@ -141,46 +143,50 @@ final class SignOutPreflightCoordinator {
     }
   }
 
-  fileprivate func approveThenSignOut(
+  /// Formats an approval failure before sign-out into a plain-language alert that confirms
+  /// the user is still signed in and offers "Review Devices" when the active device limit is hit.
+  nonisolated static func approvalFailureAlert(for error: Error, deviceName: String) -> AlertMessage {
+    let failure = DeviceApprovalFailure(error: error, deviceName: deviceName)
+    let title = failure.isDeviceLimitReached
+      ? String(localized: "Device Limit Reached", comment: "Error title when sign-out device approval hits the limit.")
+      : String(localized: "Couldn’t Approve Device", comment: "Error title when device approval fails.")
+    let message = String(
+      localized: "\(failure.message) You’re still signed in.",
+      comment: "Error when approving a waiting device before sign-out fails — variable is the failure sentence."
+    )
+    return AlertMessage(title: title, message: message, offersDeviceReview: failure.isDeviceLimitReached)
+  }
+
+  func approveThenSignOut(
     _ device: DeviceApprovalPeer,
     using appState: AppState,
-    fallbackCompletion: (@MainActor () -> Void)?
+    fallbackCompletion: (@MainActor () -> Void)? = nil
   ) {
     guard !isApproving else { return }
     isApproving = true
     Task { @MainActor in
       defer { isApproving = false }
-      guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
-        alert = AlertMessage(
-          title: String(localized: "Couldn’t Sign Out", comment: "Error title when sign-out fails."),
-          message: String(
-            localized:
-              "Encrypted chat isn’t ready on this device, so \(device.displayName) wasn’t approved. You’re still signed in.",
-            comment: "Error when approving a waiting device before sign-out fails because MLS isn't ready."
-          )
-        )
-        return
-      }
       do {
-        try await coordinator.approveDevice(targetDeviceId: device.deviceId)
+        if let customApprover = customApproverForTesting {
+          try await customApprover(device.deviceId)
+        } else {
+          guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
+            alert = AlertMessage(
+              title: String(localized: "Couldn’t Sign Out", comment: "Error title when sign-out fails."),
+              message: String(
+                localized:
+                  "Encrypted chat isn’t ready on this device, so \(device.displayName) wasn’t approved. You’re still signed in.",
+                comment: "Error when approving a waiting device before sign-out fails because MLS isn't ready."
+              )
+            )
+            return
+          }
+          try await coordinator.approveDevice(targetDeviceId: device.deviceId)
+        }
       } catch {
         Logger(subsystem: "blue.catbird", category: "SignOutPreflight")
           .error("Failed to approve waiting device before sign-out: \(error.localizedDescription, privacy: .public)")
-        if let reason = UserFacingError.message(
-          for: error,
-          action: String(
-            localized: "approve \(device.displayName)",
-            comment: "Action phrase when approving a waiting device before sign-out fails")
-        ) {
-          alert = AlertMessage(
-            title: String(localized: "Couldn’t Approve Device", comment: "Error title when device approval fails."),
-            message: String(
-              localized: "\(reason) You’re still signed in.",
-              comment:
-                "Error when approving a waiting device before sign-out fails — variable is the plain-language failure sentence."
-            )
-          )
-        }
+        alert = Self.approvalFailureAlert(for: error, deviceName: device.displayName)
         return
       }
       confirmSignOut(using: appState, erasingChats: false, fallbackCompletion: fallbackCompletion)
@@ -349,12 +355,22 @@ struct SignOutPreflightModifier: ViewModifier {
           set: { if !$0 { coordinator.alert = nil } }
         ),
         presenting: coordinator.alert
-      ) { _ in
-        Button("OK", role: .cancel) {}
+      ) { item in
+        alertActions(for: item)
       } message: { item in
         Text(item.message)
       }
       .modifier(InactiveAccountRemovalPreflightModifier(coordinator: coordinator))
+  }
+
+  @ViewBuilder
+  private func alertActions(for item: SignOutPreflightCoordinator.AlertMessage) -> some View {
+    if item.offersDeviceReview {
+      Button("Review Devices") {
+        coordinator.isShowingDevices = true
+      }
+    }
+    Button("OK", role: .cancel) {}
   }
 }
 

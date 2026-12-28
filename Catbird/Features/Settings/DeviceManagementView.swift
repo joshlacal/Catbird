@@ -147,6 +147,11 @@ struct DeviceManagementView: View {
                     .accessibilityIdentifier("device-management-unavailable-recovery-material-warning")
                 }
             }
+      if let notice = viewModel.deviceLimitNotice {
+        DeviceLimitNoticeSection(notice: notice) {
+          viewModel.dismissDeviceLimitNotice()
+        }
+      }
             if viewModel.isLoading {
                 Section {
                     HStack {
@@ -193,34 +198,7 @@ struct DeviceManagementView: View {
                     .padding(Space.lg)
                 }
             } else if !viewModel.devices.isEmpty {
-                Section {
-                    ForEach(viewModel.devices, id: \.deviceId) { device in
-                        DeviceRow(
-                            device: device,
-                            isCurrentDevice: device.isCurrentDevice(currentDeviceId: viewModel.currentDeviceId),
-                            onApprove: device.activityState == .pendingApproval
-                                && !device.isCurrentDevice(currentDeviceId: viewModel.currentDeviceId)
-                                ? {
-                                    Task {
-                                        await viewModel.approveDevice(device)
-                                    }
-                                }
-                                : nil,
-              onConfirm: device.trustState.canConfirm
-                ? {
-                  Task {
-                    await viewModel.approveDevice(device)
-                  }
-                }
-                : nil,
-                            onDelete: {
-                                guard device.canRevoke(currentDeviceId: viewModel.currentDeviceId) else { return }
-                                viewModel.deviceToDelete = device
-                                viewModel.showDeleteConfirmation = true
-                            }
-                        )
-                    }
-                }
+        DeviceManagementListSections(viewModel: viewModel)
             }
         }
         .navigationTitle("Devices")
@@ -324,12 +302,7 @@ struct DeviceManagementView: View {
             }
         } message: {
             if let error = viewModel.deleteError {
-                Text(
-                    UserFacingError.message(
-                        for: error,
-                        action: String(localized: "update your devices", comment: "Action phrase when removing or updating an MLS device fails")
-                    ) ?? String(localized: "Couldn’t update your devices. Try again.", comment: "Fallback error when updating MLS devices fails")
-                )
+        Text(viewModel.actionAlertMessage(for: error))
             }
         }
         .onChange(of: viewModel.revocationReceipt, initial: true) { _, receipt in
@@ -907,6 +880,10 @@ final class DeviceManagementViewModel {
     private(set) var isResettingIdentity = false
     var error: Error?
     var deleteError: Error?
+  /// Formatted failure message for non-limit approval errors.
+  var approvalFailureMessage: String?
+  /// Dismissible inline notice shown when device approval hits `DeviceLimitReached`.
+  var deviceLimitNotice: DeviceLimitNotice?
     /// Which action `deleteError` came from, so its alert is titled for it.
     var failedAction: DeviceAction = .revoke
 
@@ -969,6 +946,7 @@ final class DeviceManagementViewModel {
     @ObservationIgnored private var accountDID: String?
     var customRevokerForTesting:
         (@MainActor (_ targetDeviceId: String) async throws -> AppState.PendingMLSDeviceRevocationReceipt?)?
+  var customApproverForTesting: (@MainActor (_ targetDeviceId: String) async throws -> Void)?
 
     private var appState: AppState?
 
@@ -1049,6 +1027,8 @@ final class DeviceManagementViewModel {
         hasCurrentRecoveryCode = false
         revocationReceipt = nil
         startFreshFeedback = nil
+    deviceLimitNotice = nil
+    approvalFailureMessage = nil
     }
 
     @MainActor
@@ -1277,26 +1257,31 @@ final class DeviceManagementViewModel {
         }
     }
 
-    @MainActor
-    func approveDevice(_ device: DeviceRowModel) async {
+  @MainActor
+  func approveDevice(_ device: DeviceRowModel) async {
+    do {
+      if let customApprover = customApproverForTesting {
+        try await customApprover(device.deviceId)
+      } else {
         guard let appState else { return }
-        do {
-            guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
-                throw NSError(
-                    domain: "DeviceManagement",
-                    code: 2,
-                    userInfo: [NSLocalizedDescriptionKey: Self.coordinatorUnavailableMessage]
-                )
-            }
-            try await coordinator.approveDevice(targetDeviceId: device.deviceId)
-            deleteError = nil
-            await loadDevices()
-        } catch {
-            logger.error("Failed to approve device \(device.deviceId): \(error.localizedDescription)")
-            failedAction = .approve
-            deleteError = error
+        guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
+          handleApprovalFailure(.notReady, for: device)
+          return
         }
+        try await coordinator.approveDevice(targetDeviceId: device.deviceId)
+      }
+      deviceLimitNotice = nil
+      approvalFailureMessage = nil
+      deleteError = nil
+      if appState != nil {
+        await loadDevices()
+      }
+    } catch {
+      logger.error("Failed to approve device \(device.deviceId): \(error.localizedDescription)")
+      let failure = DeviceApprovalFailure(error: error, deviceName: device.deviceName)
+      handleApprovalFailure(failure, for: device, rawError: error)
     }
+  }
 
     static let selfRevokeBlockedMessage =
         "You can’t remove the device you’re using here. To remove this device, sign out from Account."
@@ -1370,6 +1355,7 @@ final class DeviceManagementViewModel {
                 )
             }
             devices.removeAll { DeviceRowModel.matchesDeviceID($0.deviceId, device.deviceId) }
+      deviceLimitNotice = nil
             if receiptPersistenceError != nil {
                 // The device is gone; only saving the report to secure storage failed. Say so
                 // instead of reporting a failed removal.
