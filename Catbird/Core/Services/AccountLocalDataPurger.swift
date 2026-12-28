@@ -188,21 +188,6 @@ enum AccountLocalDataPurger {
   }
 
   @MainActor
-  static func defaultCleanupOutboxMedia(_ mediaURLs: Set<String>) {
-    guard !mediaURLs.isEmpty else { return }
-    let persistence = AppStateManager.shared.modelContainerState.container.map {
-      DraftPersistence(modelContext: $0.mainContext)
-    }
-    let janitor = DraftImageFileJanitor.standard(
-      persistence: persistence,
-      recoveryDefaults: .standard
-    )
-    Task.detached(priority: .utility) {
-      _ = await janitor.removeUnreferenced(mediaURLs)
-    }
-  }
-
-  @MainActor
   static func defaultRefreshBackgroundTasks() {
     #if os(iOS)
       BGTaskSchedulerManager.schedule()

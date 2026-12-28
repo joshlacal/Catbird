@@ -7,6 +7,7 @@ extension CatbirdSwiftDataStore {
     category: "CatbirdSwiftDataStore"
   )
 
+  // periphery:ignore - called by CatbirdSwiftDataStore.makeContainer(at:), a test entry point.
   /// Applies backup exclusion and iOS file protection to a specific SwiftData
   /// store file, its parent directory, SQLite `-wal`/`-shm` sidecars, and any
   /// SwiftData external-storage support directory.
