@@ -23,7 +23,8 @@
 
     @Test("A Tenor link names its video and size")
     func tenorLink() throws {
-      let gif = try #require(ExternalGif(url: try #require(URL(string: Self.tenor))))
+      let url = try #require(URL(string: Self.tenor))
+      let gif = try #require(ExternalGif(url: url))
       #expect(gif.source == .tenor)
       #expect(gif.videoURL.absoluteString == "https://media.tenor.com/abc123AAAPo/video.mp4")
       #expect(abs(gif.aspectRatio - 480.0 / 270.0) < 0.0001)
@@ -38,7 +39,8 @@
         "https://giphy.com/embed/abc123"
       ])
     func giphyLink(link: String) throws {
-      let gif = try #require(ExternalGif(url: try #require(URL(string: link))))
+      let url = try #require(URL(string: link))
+      let gif = try #require(ExternalGif(url: url))
       #expect(gif.source == .giphy)
       #expect(gif.videoURL.absoluteString == "https://media.giphy.com/media/abc123/giphy.mp4")
       #expect(gif.aspectRatio == 1)
@@ -47,7 +49,8 @@
 
     @Test("A Klipy link names its video, or has none")
     func klipyLink() throws {
-      let gif = try #require(ExternalGif(url: try #require(URL(string: Self.klipy))))
+      let url = try #require(URL(string: Self.klipy))
+      let gif = try #require(ExternalGif(url: url))
       #expect(gif.source == .klipy)
       #expect(gif.videoURL.path == "/ii/a1/b2/catvideo.mp4")
       #expect(gif.aspectRatio == 0.5)
