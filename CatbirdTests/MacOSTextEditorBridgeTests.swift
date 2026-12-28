@@ -144,10 +144,11 @@
       #expect(recorder.editCount == 0)
       #expect(textView.selectedRange() == NSRange(location: 15, length: 0))
 
-      let temporaryColor = textView.layoutManager?.temporaryAttributes(
-        atCharacterIndex: 7,
-        effectiveRange: nil
-      )[.foregroundColor] as? NSColor
+      let temporaryColor =
+        textView.layoutManager?.temporaryAttributes(
+          atCharacterIndex: 7,
+          effectiveRange: nil
+        )[.foregroundColor] as? NSColor
       #expect(temporaryColor == NSColor.systemBlue)
     }
 

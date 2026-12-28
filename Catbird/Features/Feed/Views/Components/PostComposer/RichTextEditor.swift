@@ -401,45 +401,19 @@ struct GenmojiData {
     let uniqueIdentifier: String?
 }
 
-  struct RichTextEditor: View {
+struct RichTextEditor: View {
     @Binding var attributedText: NSAttributedString
-    var placeholder: String = String(
-      localized: "What’s on your mind?",
-      comment: "Placeholder text in the post composer"
-    )
+    var placeholder: String = String(localized: "What’s on your mind?", comment: "Placeholder text in the post composer")
     var onImagePasted: ((NSImage) -> Void)?
     var onGenmojiDetected: (([GenmojiData]) -> Void)?
     var onTextChanged: ((NSAttributedString) -> Void)?
-
-    @State private var linkFacets: [RichTextFacetUtils.LinkFacet] = []
-    @State private var pendingSelectionRange: NSRange?
-
+    
     var body: some View {
-      EnhancedRichTextEditor(
-        attributedText: $attributedText,
-        linkFacets: $linkFacets,
-        pendingSelectionRange: $pendingSelectionRange,
-        placeholder: placeholder,
-        onMediaPasted: { providers in
-          guard let onImagePasted else { return }
-          Task { @MainActor in
-            for provider in providers {
-              if let data = try? await ComposerImageInput.loadImage(from: provider),
-                let image = NSImage(data: data)
-              {
-                onImagePasted(image)
-              }
-            }
-          }
-        },
-        onTextChanged: { updatedText, _ in
-          onTextChanged?(updatedText)
-        },
-        onLinkCreationRequested: { _, _ in },
-        minHeight: 100
-      )
+        // Note: Minimal macOS placeholder; a richer NSViewRepresentable editor can be introduced as needed.
+        TextEditor(text: .constant(attributedText.string))
+            .frame(minHeight: 100)
     }
-  }
+}
 
 struct RichTextDisplayView: View {
     let attributedText: NSAttributedString
