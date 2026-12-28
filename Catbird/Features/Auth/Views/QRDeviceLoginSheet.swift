@@ -39,6 +39,8 @@ struct QRDeviceLoginSheet: View {
               did: did,
               hasEncryptedChatHandoff: hasEncryptedChatHandoff
             )
+          case .cancelledOrRejected:
+            cancelledOrRejectedContent
           case .expired:
             expiredContent
           case .failed(let message):
@@ -256,6 +258,26 @@ struct QRDeviceLoginSheet: View {
 }
 
 extension QRDeviceLoginSheet {
+  private var cancelledOrRejectedContent: some View {
+    VStack(alignment: .leading, spacing: Space.lg) {
+      CatbirdNotice(
+        tone: .warning,
+        title: Text(String(localized: "Approval Cancelled or Code Mismatched")),
+        message: Text(
+          String(
+            localized:
+              "The 2-digit check code didn’t match or approval was cancelled on your other device. Generate a new QR code to try again.",
+            comment: "Shown on the new device when the existing device deletes the rendezvous channel after Stage 2"
+          )
+        ),
+        actionTitle: Text(String(localized: "Get New QR Code"))
+      ) {
+        Task { @MainActor in await startRendezvous() }
+      }
+      .accessibilityIdentifier("qr-login-cancelled-or-rejected-notice")
+    }
+  }
+
   private var expiredContent: some View {
     VStack(alignment: .leading, spacing: Space.lg) {
       CatbirdNotice(

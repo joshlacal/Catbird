@@ -188,7 +188,12 @@ struct P2RendezvousApproveSheet: View {
       guard let targetIdentity else {
         throw QRDeviceRendezvousError.missingTargetDeviceIdentity
       }
-      return try await activeCoordinator.buildPartridgeAppHandoff(for: targetIdentity)
+      let approval = try await activeCoordinator.buildPartridgeSiblingLeafApproval(for: targetIdentity)
+      return PartridgeAppHandoff(
+        partridgeEpochRoot: "",
+        siblingApproveSig: approval.siblingApproveSig,
+        siblingLeafCertJson: approval.siblingLeafCertJson
+      )
     }
     if case .completed(let message) = approver.phase {
       onCompleted(message)

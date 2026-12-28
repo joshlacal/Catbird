@@ -148,6 +148,45 @@ extension PartridgeAlertsAndQRLoginTests {
     #expect(retryAttempt)
     #expect(PartridgeHandoffRecoveryNoticeStore.shared.notice(forDID: did) == nil)
   }
+
+  @Test("QRDeviceRendezvousInitiatorController maps post-Stage-2 notFound to cancelledOrRejected")
+  @MainActor
+  func qrRendezvousInitiatorMapsPostStage2DeletionToCancelledOrRejected() async throws {
+    let relay = InMemoryHandoffRelay()
+    let initiatorController = QRDeviceRendezvousInitiatorController(
+      relay: relay,
+      relayBaseURL: URL(string: "https://chat.catbird.blue")!,
+      pollInterval: .milliseconds(25)
+    )
+    await initiatorController.start()
+
+    guard case .showingQR(let qrJSON, _) = initiatorController.phase else {
+      Issue.record("Expected .showingQR, got \(initiatorController.phase)")
+      return
+    }
+    let payload = try MLSClientCoordinator.parseQrRendezvousPayload(qrJSON)
+    let approver = QRDeviceRendezvousApprover(
+      relay: relay,
+      biometricGate: PassingBiometricGate()
+    )
+    await approver.beginResponding(rawQRJSON: qrJSON, payload: payload)
+
+    for _ in 0..<40 {
+      if case .showingCheckCode = initiatorController.phase {
+        break
+      }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    await approver.cancelAndDeleteChannel()
+
+    for _ in 0..<40 {
+      if initiatorController.phase == .cancelledOrRejected {
+        break
+      }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    #expect(initiatorController.phase == .cancelledOrRejected)
+  }
 }
 
 private actor InMemoryHandoffRelay: QrRendezvousRelayTransport {

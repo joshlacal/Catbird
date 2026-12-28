@@ -34,6 +34,8 @@ final class QRDeviceRendezvousApprover {
 
   private let relay: any QrRendezvousRelayTransport
   private let biometricGate: any QRDeviceApprovalBiometricGate
+  private let allowedRelayOrigins: [URL]?
+  private let requireV2Offer: Bool
   private let logger = Logger(subsystem: "blue.catbird", category: "QRDeviceRendezvousApprover")
 
   @ObservationIgnored private var activeResponder: QrRendezvousResponderHandle?
@@ -42,16 +44,22 @@ final class QRDeviceRendezvousApprover {
   @ObservationIgnored private var activeDeviceLabel: String = "New Catbird Device"
   @ObservationIgnored private var activeDeviceIdentity: MLSQrRendezvousDeviceIdentity?
 
+  // periphery:ignore - Inspected by QR rendezvous unit tests
   var targetDeviceIdentity: MLSQrRendezvousDeviceIdentity? {
     activeDeviceIdentity
   }
 
   init(
-    relay: any QrRendezvousRelayTransport = MLSQrRendezvousClient(),
-    biometricGate: any QRDeviceApprovalBiometricGate = LocalAuthenticationBiometricGate()
+    relay: (any QrRendezvousRelayTransport)? = nil,
+    biometricGate: any QRDeviceApprovalBiometricGate = LocalAuthenticationBiometricGate(),
+    allowedRelayOrigins: [URL]? = nil,
+    requireV2Offer: Bool = false
   ) {
-    self.relay = relay
+    let defaultOrigins = allowedRelayOrigins ?? [QRDeviceRendezvousConfig.relayBaseURL()]
+    self.relay = relay ?? MLSQrRendezvousClient(allowedRelayOrigins: defaultOrigins)
     self.biometricGate = biometricGate
+    self.allowedRelayOrigins = allowedRelayOrigins
+    self.requireV2Offer = requireV2Offer
   }
 
   func beginResponding(
@@ -59,9 +67,12 @@ final class QRDeviceRendezvousApprover {
     payload: QrRendezvousQrPayload
   ) async {
     resetState()
+    let trustedOrigins = allowedRelayOrigins ?? [QRDeviceRendezvousConfig.relayBaseURL()]
     guard let channelURL = URL(string: payload.r),
-      channelURL.scheme?.lowercased() == "https",
-      channelURL.host != nil
+      (try? MLSQrRendezvousClient.validateChannelURL(
+        channelURL,
+        allowedRelayOrigins: trustedOrigins
+      )) != nil
     else {
       phase = .failed(QRDeviceRendezvousError.invalidChannelURL.userMessage)
       return
@@ -69,38 +80,7 @@ final class QRDeviceRendezvousApprover {
 
     phase = .loadingOffer
     do {
-      let outcome = try await relay.fetchChannel(url: channelURL, ifNoneMatch: nil)
-      guard case .payload(let rawOfferBytes, let offerETag, _) = outcome else {
-        throw QRDeviceRendezvousError.expired
-      }
-
-      let decodedOffer = try decodeStage1Offer(rawOfferBytes)
-      let responder = try QrRendezvousResponderHandle.acceptOffer(
-        qrJson: rawQRJSON,
-        offerBytes: decodedOffer.offerBytes
-      )
-      try await verifyStage1OfferIntegrity(
-        decodedOffer: decodedOffer,
-        responder: responder,
-        channelURL: channelURL
-      )
-
-      let kemAcceptBytes = try responder.kemAcceptBytes()
-      let putOutcome = try await relay.putChannel(
-        url: channelURL,
-        payload: kemAcceptBytes,
-        ifMatch: offerETag
-      )
-
-      let label = (try? responder.deviceLabel())?.trimmingCharacters(in: .whitespacesAndNewlines)
-      let resolvedLabel = (label?.isEmpty == false) ? label! : String(localized: "New Catbird Device")
-
-      activeResponder = responder
-      activeChannelURL = channelURL
-      activeKemETag = putOutcome.etag
-      activeDeviceLabel = resolvedLabel
-      activeDeviceIdentity = decodedOffer.deviceIdentity
-      phase = .awaitingConfirmation(deviceLabel: resolvedLabel)
+      try await openVerifiedChannel(rawQRJSON: rawQRJSON, channelURL: channelURL)
     } catch let rendezvousError as QRDeviceRendezvousError {
       phase = .failed(rendezvousError.userMessage)
     } catch {
@@ -112,15 +92,55 @@ final class QRDeviceRendezvousApprover {
     }
   }
 
+  private func openVerifiedChannel(
+    rawQRJSON: String,
+    channelURL: URL
+  ) async throws {
+    let outcome = try await relay.fetchChannel(url: channelURL, ifNoneMatch: nil)
+    guard case .payload(let rawOfferBytes, let offerETag, _) = outcome else {
+      throw QRDeviceRendezvousError.expired
+    }
+
+    let decodedOffer = try await decodeStage1Offer(rawOfferBytes, channelURL: channelURL)
+    let responder = try QrRendezvousResponderHandle.acceptOffer(
+      qrJson: rawQRJSON,
+      offerBytes: decodedOffer.offerBytes
+    )
+    let verifiedIdentity = try await verifyStage1OfferIntegrity(
+      decodedOffer: decodedOffer,
+      responder: responder,
+      channelURL: channelURL
+    )
+
+    let kemAcceptBytes = try responder.kemAcceptBytes()
+    let putOutcome = try await relay.putChannel(
+      url: channelURL,
+      payload: kemAcceptBytes,
+      ifMatch: offerETag
+    )
+
+    let label = (try? responder.deviceLabel())?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let resolvedLabel = (label?.isEmpty == false) ? label! : String(localized: "New Catbird Device")
+
+    activeResponder = responder
+    activeChannelURL = channelURL
+    activeKemETag = putOutcome.etag
+    activeDeviceLabel = resolvedLabel
+    activeDeviceIdentity = verifiedIdentity
+    phase = .awaitingConfirmation(deviceLabel: resolvedLabel)
+  }
+
   private func verifyStage1OfferIntegrity(
     decodedOffer: MLSQrRendezvousOfferPayload.DecodedOffer,
     responder: QrRendezvousResponderHandle,
     channelURL: URL
-  ) async throws {
+  ) async throws -> MLSQrRendezvousDeviceIdentity? {
+    let minimumVersion = requireV2Offer ? MLSQrRendezvousOfferPayload.currentVersion : 1
     do {
-      try MLSQrRendezvousOfferPayload.verifyIntegrity(
+      return try MLSQrRendezvousOfferPayload.verifyIntegrity(
         decoded: decodedOffer,
-        requestedJkt: try responder.requestedJkt()
+        requestedJkt: try responder.requestedJkt(),
+        minimumVersion: minimumVersion
       )
     } catch {
       await relay.deleteChannel(url: channelURL)
@@ -202,10 +222,14 @@ final class QRDeviceRendezvousApprover {
 }
 
 extension QRDeviceRendezvousApprover {
-  private func decodeStage1Offer(_ rawBytes: Data) throws -> MLSQrRendezvousOfferPayload.DecodedOffer {
+  private func decodeStage1Offer(
+    _ rawBytes: Data,
+    channelURL: URL
+  ) async throws -> MLSQrRendezvousOfferPayload.DecodedOffer {
     do {
       return try MLSQrRendezvousOfferPayload.decode(rawBytes)
     } catch {
+      await relay.deleteChannel(url: channelURL)
       throw QRDeviceRendezvousError.invalidOfferIntegrity
     }
   }

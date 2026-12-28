@@ -22,6 +22,7 @@ final class QRDeviceRendezvousInitiatorController {
     case showingCheckCode(checkCode: String, expiresAt: Date)
     case completingHandoff
     case readyForStandardSignIn(did: String, hasEncryptedChatHandoff: Bool)
+    case cancelledOrRejected
     case expired
     case failed(String)
   }
@@ -51,14 +52,14 @@ final class QRDeviceRendezvousInitiatorController {
   @ObservationIgnored private var sessionGeneration: UInt64 = 0
 
   init(
-    relay: any QrRendezvousRelayTransport = MLSQrRendezvousClient(),
+    relay: (any QrRendezvousRelayTransport)? = nil,
     relayBaseURL: URL = QRDeviceRendezvousConfig.relayBaseURL(),
     pollInterval: Duration = .milliseconds(1500),
     identityProvider: @escaping @MainActor () -> QRDeviceRendezvousPreStagedIdentity = {
       QRDeviceRendezvousPreStagedIdentity.generate()
     }
   ) {
-    self.relay = relay
+    self.relay = relay ?? MLSQrRendezvousClient(allowedRelayOrigins: [relayBaseURL])
     self.relayBaseURL = relayBaseURL
     self.pollInterval = pollInterval
     self.identityProvider = identityProvider
@@ -76,6 +77,11 @@ final class QRDeviceRendezvousInitiatorController {
       let created = try await relay.createChannel(
         relayBaseURL: relayBaseURL,
         offerBytes: framedOfferBytes
+      )
+      try MLSQrRendezvousClient.validateChannelURL(
+        created.url,
+        allowedRelayOrigins: [relayBaseURL],
+        expectedChannelID: created.id
       )
       guard !Task.isCancelled, sessionGeneration == generation else {
         await relay.deleteChannel(url: created.url)
@@ -197,7 +203,7 @@ final class QRDeviceRendezvousInitiatorController {
     case .notModified:
       return true
     case .notFound:
-      phase = .expired
+      phase = (session.acceptedKemReply && Date() < session.expiresAt) ? .cancelledOrRejected : .expired
       return false
     case .payload(let frameBody, let frameETag, _):
       if let frameETag, frameETag == session.lastETag {
