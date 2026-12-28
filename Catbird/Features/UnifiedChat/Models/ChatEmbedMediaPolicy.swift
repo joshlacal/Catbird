@@ -29,7 +29,7 @@ enum ChatEmbedMediaPolicy {
   /// Hosts are compared whole, never by suffix or substring.
   static let blueskyImageHosts: Set<String> = ["cdn.bsky.app"]
   /// Where the GIF picker's own results are served from (`GifPickerView`).
-  static let gifHosts: Set<String> = ["static.klipy.com"]
+  static var gifHosts: Set<String> { ExternalMediaURLPolicy.klipyMediaHosts }
 
   /// - Parameter isOwnMessage: The viewer sent the message, so they chose this GIF themselves.
   static func decision(
@@ -83,21 +83,12 @@ enum ChatEmbedMediaPolicy {
   /// The lowercased, still-encoded host of a public HTTPS address on the default port with no user
   /// name or password; nil for everything else.
   static func loadableHost(of url: URL) -> String? {
-    guard url.scheme?.lowercased() == "https",
-      (try? WebFetchURLPolicy.validate(url)) != nil,
-      let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?.encodedHost?.lowercased(),
-      !host.isEmpty
-    else { return nil }
-    return host
+    ExternalMediaURLPolicy.validatedHost(for: url)
   }
 
   /// The External Media settings entry that covers `host`, matched on whole domain labels.
   private static func provider(forHost host: String) -> ExternalMediaProvider? {
-    let providers: [(domain: String, provider: ExternalMediaProvider)] = [
-      ("klipy.com", .klipy), ("tenor.com", .tenor), ("giphy.com", .giphy)
-    ]
-    let name = host.hasSuffix(".") ? String(host.dropLast()) : host
-    return providers.first { name == $0.domain || name.hasSuffix("." + $0.domain) }?.provider
+    ExternalMediaURLPolicy.provider(forHost: host)
   }
 
   // MARK: - Image requests
@@ -105,23 +96,12 @@ enum ChatEmbedMediaPolicy {
   /// An image that loads by itself stays on its host: a redirect fails instead of reaching another
   /// one. A tapped image may be redirected, to public HTTPS hosts only.
   static func fetchPolicy(allowsRedirects: Bool) -> HardenedFetchPolicy {
-    HardenedFetchPolicy(
-      allowedSchemes: ["https"],
-      maximumRedirects: allowsRedirects ? 3 : 0,
-      maximumBytes: 10 * 1_048_576,
-      acceptedMIMEPrefixes: ["image/"],
-      headers: ["Accept": "image/*"]
-    )
+    ExternalMediaURLPolicy.imageFetchPolicy(allowsRedirects: allowsRedirects)
   }
 
   static func imageRequest(
     for url: URL, allowsRedirects: Bool, fetcher: HardenedURLFetcher = .shared
   ) -> ImageRequest {
-    let policy = fetchPolicy(allowsRedirects: allowsRedirects)
-    return ImageRequest(
-      id: url.absoluteString,
-      data: {
-        try await fetcher.fetch(url, policy: policy).data
-      })
+    ExternalMediaURLPolicy.imageRequest(for: url, allowsRedirects: allowsRedirects, fetcher: fetcher)
   }
 }
