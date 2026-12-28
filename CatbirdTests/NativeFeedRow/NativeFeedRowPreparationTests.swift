@@ -569,7 +569,7 @@ struct NativeFeedRowPreparationTests {
       try FeedRowTestPosts.cachedPost(text: "native one", postKey: "countnative1"),
       try FeedRowTestPosts.cachedPost(
         text: "embed",
-        embed: try FeedRowTestPosts.quoteEmbed(mutedAuthor: true),
+          embed: try FeedRowTestPosts.quoteEmbed(mutedAuthor: true),
         postKey: "countembed"),
       try FeedRowTestPosts.cachedPost(text: "reply", asReply: true, replyParentNotFound: true, postKey: "countreply"),
     ]

@@ -392,15 +392,15 @@ struct FeedRowLayoutEngineTests {
     @Test("A text-only quote card is inset like the SwiftUI one, further than a quote with media")
     func quoteCardPadding() throws {
       let base = try input(text: "commentary", displayScale: 3)
-      let t = base.typography
+      let typography = base.typography
       let quoteText = NSAttributedString(
-        string: "Short quote.", attributes: [.font: t.body, .paragraphStyle: t.bodyParagraphStyle])
+        string: "Short quote.", attributes: [.font: typography.body, .paragraphStyle: typography.bodyParagraphStyle])
       for (mediaCount, padding) in [
         (0, ConcentricCornerRadius.textOnlyQuoteCardPadding), (1, ConcentricCornerRadius.quoteCardPadding)
       ] {
         let layout = FeedRowLayoutEngine.layout(
           FeedRowLayoutInput(
-            postID: base.postID, width: base.width, typography: t, displayName: base.displayName,
+            postID: base.postID, width: base.width, typography: typography, displayName: base.displayName,
             handle: base.handle, timeText: base.timeText, verificationSymbol: nil, text: base.text,
             contentSignature: base.contentSignature, displayScale: 3,
             embed: .quote(
