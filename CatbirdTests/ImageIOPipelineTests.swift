@@ -234,6 +234,7 @@ struct ImageIOPipelineTests {
       }
       return context.makeImage()
     }
-    return try #require(ImageIOPipeline.encodePNG(try #require(image)))
+    let cgImage = try #require(image)
+    return try #require(ImageIOPipeline.encodePNG(cgImage))
   }
 }
