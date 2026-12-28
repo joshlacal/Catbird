@@ -4,7 +4,7 @@ import Petrel
 /// Per-account trend and trending-video lists shared by Search and the timeline interstitial, with at
 /// most one request per account and list in flight.
 ///
-/// Trends are also kept on disk (`TrendingTopicsDiskCache`) so the next launch paints them at once.
+/// Global trends are also kept on disk (`TrendingTopicsDiskCache`) so the next launch paints them at once.
 /// A list counts as fresh, and skips the network, only when it was fetched within `freshAge` and after
 /// the last invalidation; anything older is shown while a refresh runs. That includes every list read
 /// back from disk in a new process, so a mute, block or label applied elsewhere is picked up by the
@@ -59,6 +59,7 @@ final class TrendingTopicListCache {
   private let now: () -> Date
   private var trends: [String: Cached<Trend>] = [:]
   private var clusterTrends: [String: Cached<ClusterTrend>] = [:]
+  private var clusterExpirations: [String: Task<Void, Never>] = [:]
   private var videos: [String: Cached<Video>] = [:]
   private var trendsInFlight: [String: InFlight<Trend>] = [:]
   private var clusterTrendsInFlight: [String: InFlight<ClusterTrend>] = [:]
@@ -76,6 +77,9 @@ final class TrendingTopicListCache {
   /// `AppState` points this at its own suspension state.
   var admitsRequests: @MainActor () -> Bool = { true }
 
+  /// Replace any previews built from the previous list before notifying readers.
+  var onClusterTrendsReplaced: (@MainActor ([ClusterTrend]) -> Void)?
+
   /// A graph or labeler change also invalidates external copies such as the widget.
   var onHardInvalidation: (@MainActor () -> Void)?
 
@@ -87,7 +91,7 @@ final class TrendingTopicListCache {
 
   // MARK: Observation
 
-  /// Registers a weak-owner observer called whenever a fresh trend or video list is stored for an account.
+  /// Notify readers when a list is stored or community trends are withdrawn.
   @discardableResult
   func addObserver(owner: AnyObject, handler: @escaping @MainActor (String) -> Void) -> UUID {
     let id = UUID()
@@ -153,28 +157,25 @@ final class TrendingTopicListCache {
 
   // MARK: Cluster Trends
 
-  /// This account's localized cluster trends from memory, else from disk (up to `TrendingTopicsDiskCache.maxAge` old).
-  func cachedClusterTrends(for accountDID: String) -> CachedClusterTrends? {
-    guard !accountDID.isEmpty else { return nil }
-    if let memory = clusterTrends[accountDID] {
-      if now().timeIntervalSince(memory.fetchedAt) < TrendingTopicsDiskCache.maxAge {
-        return CachedClusterTrends(
-          trends: memory.value,
-          fetchedAt: memory.fetchedAt,
-          version: memory.version,
-          isFresh: isFresh(memory.fetchedAt)
-        )
-      }
-      clusterTrends[accountDID] = nil
-    }
-    guard let stored = disk.loadClusterTrends(accountDID: accountDID) else { return nil }
-    let version = allocateVersion()
-    clusterTrends[accountDID] = Cached(value: stored.trends, fetchedAt: stored.savedAt, version: version)
+  /// Recheck at the service refresh cadence. This only limits local reuse.
+  /// The wire response does not include the remaining lifetime of its evidence.
+  static let clusterFreshAge: TimeInterval = 2 * 60
+
+  /// Never infer a successful check in this session from a disk timestamp.
+  fileprivate func currentClusterTrends(for accountDID: String) -> CachedClusterTrends? {
+    guard admitsRequests(), let memory = clusterTrends[accountDID] else { return nil }
+    let age = now().timeIntervalSince(memory.fetchedAt)
+    guard age >= 0, age < Self.clusterFreshAge else { return nil }
     return CachedClusterTrends(
-      trends: stored.trends,
-      fetchedAt: stored.savedAt,
-      version: version,
-      isFresh: isFresh(stored.savedAt)
+      trends: memory.value, fetchedAt: memory.fetchedAt, version: memory.version, isFresh: true
+    )
+  }
+
+  func cachedClusterTrends(for accountDID: String) -> CachedClusterTrends? {
+    if let current = currentClusterTrends(for: accountDID) { return current }
+    guard let stored = disk.loadClusterTrends(accountDID: accountDID) else { return nil }
+    return CachedClusterTrends(
+      trends: stored.trends, fetchedAt: stored.savedAt, version: allocateVersion(), isFresh: false
     )
   }
 
@@ -186,20 +187,38 @@ final class TrendingTopicListCache {
     if !force, let cached = cachedClusterTrends(for: accountDID), cached.isFresh {
       return cached.trends
     }
-    return try await coalesce(\.clusterTrendsInFlight, accountDID: accountDID, fetch: fetch) { cache, list in
-      cache.storeClusterTrends(list, for: accountDID)
-    }
+    return try await coalesce(
+      \.clusterTrendsInFlight, accountDID: accountDID, fetch: fetch,
+      onFailure: { $0.expireClusterTrends(for: accountDID) },
+      store: { $0.storeClusterTrends($1, for: accountDID) }
+    )
   }
 
   private func storeClusterTrends(_ list: [ClusterTrend], for accountDID: String) {
     guard !accountDID.isEmpty else { return }
     let fetchedAt = now()
-    clusterTrends[accountDID] = Cached(value: list, fetchedAt: fetchedAt, version: allocateVersion())
+    let version = allocateVersion()
+    clusterTrends[accountDID] = Cached(value: list, fetchedAt: fetchedAt, version: version)
+    clusterExpirations[accountDID]?.cancel()
+    clusterExpirations[accountDID] = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(Self.clusterFreshAge))
+      guard !Task.isCancelled, self?.clusterTrends[accountDID]?.version == version else { return }
+      self?.expireClusterTrends(for: accountDID)
+    }
     if list.isEmpty {
       disk.removeClusterTrends(accountDID: accountDID)
     } else {
       disk.storeClusterTrends(list, accountDID: accountDID, savedAt: fetchedAt)
     }
+    onClusterTrendsReplaced?(list)
+    notifyObservers(for: accountDID)
+  }
+
+  private func expireClusterTrends(for accountDID: String) {
+    clusterExpirations.removeValue(forKey: accountDID)?.cancel()
+    clusterTrends[accountDID] = nil
+    disk.removeClusterTrends(accountDID: accountDID)
+    onClusterTrendsReplaced?([])
     notifyObservers(for: accountDID)
   }
 
@@ -237,10 +256,13 @@ final class TrendingTopicListCache {
   // MARK: Invalidation
 
   /// Forgets every list in memory and every request in flight, and stops trusting anything fetched
-  /// so far. Requests already sent still answer their callers but are not cached. Stored trends stay
-  /// on disk to paint the next launch, as stale lists. Used when the app leaves the foreground and when
+  /// so far. Requests already sent still answer their callers but are not cached. Only Global may
+  /// draw from disk on reopen. Used when the app leaves the foreground and when
   /// an account is suspended or retired.
   func invalidate() {
+    let affectedAccounts = Array(clusterTrends.keys)
+    for task in clusterExpirations.values { task.cancel() }
+    clusterExpirations.removeAll()
     trends.removeAll()
     clusterTrends.removeAll()
     videos.removeAll()
@@ -249,19 +271,23 @@ final class TrendingTopicListCache {
     videosInFlight.removeAll()
     trustedSince = now()
     invalidationVersion &+= 1
+    onClusterTrendsReplaced?([])
+    for account in affectedAccounts { notifyObservers(for: account) }
   }
 
   /// `invalidate()`, and also removes every account's stored trends. Used after a mute, block or
   /// labeler change, which every stored list predates.
   func invalidateIncludingDisk() {
-    invalidate()
     hardInvalidationVersion &+= 1
     disk.removeAll()
+    invalidate()
     onHardInvalidation?()
   }
+}
 
-  // MARK: Helpers
+// MARK: Helpers
 
+extension TrendingTopicListCache {
   private func allocateVersion() -> UInt64 {
     nextVersion &+= 1
     return nextVersion
@@ -290,6 +316,7 @@ final class TrendingTopicListCache {
     _ inFlight: ReferenceWritableKeyPath<TrendingTopicListCache, [String: InFlight<Value>]>,
     accountDID: String,
     fetch: @escaping @MainActor () async throws -> [Value],
+    onFailure: (@MainActor (TrendingTopicListCache) -> Void)? = nil,
     store: @escaping @MainActor (TrendingTopicListCache, [Value]) -> Void
   ) async throws -> [Value] {
     if let existing = self[keyPath: inFlight][accountDID] {
@@ -305,7 +332,15 @@ final class TrendingTopicListCache {
           self?[keyPath: inFlight][accountDID] = nil
         }
       }
-      let values = try await fetch()
+      let values: [Value]
+      do {
+        values = try await fetch()
+      } catch {
+        if let self, self.admitsRequests(), self[keyPath: inFlight][accountDID]?.id == id {
+          onFailure?(self)
+        }
+        throw error
+      }
       // Invalidation drops the entry: a response to a request sent before it is not cached.
       if let self, self.admitsRequests(), self[keyPath: inFlight][accountDID]?.id == id {
         store(self, values)
@@ -331,7 +366,7 @@ extension TrendingTopicMediaStore {
   }
 
   func cachedClusterTrends(for accountDID: String) -> TrendingTopicListCache.CachedClusterTrends? {
-    lists.cachedClusterTrends(for: accountDID)
+    lists.currentClusterTrends(for: accountDID)
   }
 
   func fetchOrCoalesceClusterTrends(

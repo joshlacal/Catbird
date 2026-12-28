@@ -54,11 +54,13 @@ extension CommunityVisibility {
   /// Re-read the exact approved identifiers. Never expand the review from the latest catalog.
   static func recheck(
     dids: [DID], feedURIs: [ATProtocolURI], service: any CatbirdIntelligenceServicing
-  ) async -> Resolved {
-    await load(
+  ) async throws -> Resolved {
+    let result = await load(
       Request(
         people: unique(dids), feeds: unique(feedURIs).map { .init(uri: $0, communityId: 0, communityTitle: "") }),
       service: service)
+    if result.rateLimited { throw CatbirdIntelligenceError.invalidResponse(429) }
+    return result
   }
 
   private static func load(_ request: Request, service: any CatbirdIntelligenceServicing) async -> Resolved {

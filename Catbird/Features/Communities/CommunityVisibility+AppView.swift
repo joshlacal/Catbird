@@ -8,6 +8,7 @@ extension CommunityVisibility {
   struct Batch<Value: Sendable>: Sendable {
     var records: [Value] = []
     var failed = false
+    var rateLimited = false
   }
 
   struct Lookup: Sendable {
@@ -25,7 +26,9 @@ extension CommunityVisibility {
       let packs = indexed(starterPacks.records, by: \.uri)
       var result = Resolved(
         postsFailed: posts.failed || quotes.failed, peopleFailed: people.failed,
-        feedsFailed: feeds.failed, starterPacksFailed: starterPacks.failed)
+        feedsFailed: feeds.failed, starterPacksFailed: starterPacks.failed,
+        rateLimited: posts.rateLimited || quotes.rateLimited || people.rateLimited || feeds.rateLimited
+          || starterPacks.rateLimited)
       let members = Set(request.people)
       for did in unique(request.people) {
         if let actor = actors[did], let profile = viewer.profile(actor) {
@@ -93,7 +96,8 @@ extension CommunityVisibility {
     let quoted = posts.records.compactMap { view in
       requested.contains(view.uri) ? PostModerationPresentation.quotedRecord(in: view)?.uri : nil
     }
-    let quotes = await fetchPosts(quoted, client: client, isCurrent: isCurrent)
+    let quotes: Batch<AppBskyFeedDefs.PostView> =
+      posts.rateLimited ? Batch(failed: true) : await fetchPosts(quoted, client: client, isCurrent: isCurrent)
     return await Lookup(posts: posts, quotes: quotes, people: people, feeds: feeds, starterPacks: packs)
   }
 
@@ -117,11 +121,19 @@ extension CommunityVisibility {
     for start in stride(from: 0, to: keys.count, by: size) {
       guard !Task.isCancelled, await isCurrent() else { return Batch(failed: true) }
       let slice = Array(keys[start..<min(start + size, keys.count)])
-      guard let values = try? await fetch(slice) else {
+      do {
+        if let values = try await fetch(slice) {
+          batch.records.append(contentsOf: values)
+        } else {
+          batch.failed = true
+        }
+      } catch {
         batch.failed = true
-        continue
+        if UserFacingError.kind(of: error) == .rateLimited {
+          batch.rateLimited = true
+          break
+        }
       }
-      batch.records.append(contentsOf: values)
     }
     return batch
   }

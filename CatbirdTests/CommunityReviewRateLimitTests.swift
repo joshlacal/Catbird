@@ -1,13 +1,29 @@
 import Foundation
+import Petrel
 import Testing
 
 @testable import Catbird
 
 extension CommunityReviewModelTests {
-  @Test func rateLimitedFollowStopsTheBatchUntilTheAccountIsChecked() async throws {
+  @Test(arguments: [400, 401, 403, 422])
+  func serviceRejectionCanBeRetriedAfterInspection(_ status: Int) async throws {
+    let graph = GraphManager(atProtoClient: nil)
+    graph.createFollowRecordOverride = { _ in
+      throw ATProtoXRPCError(error: "Rejected", statusCode: status)
+    }
+    let outcome = try await CommunityReviewDependencies.follow(first, using: graph)
+    #expect(outcome == .failed)
+    #expect(graph.followingCache[first] == nil)
+  }
+
+  @Test(arguments: [false, true])
+  func rateLimitedFollowStopsTheBatchUntilTheAccountIsChecked(throwing: Bool) async throws {
     let account = ReviewAccount()
     let graph = GraphManager(atProtoClient: nil)
-    graph.createFollowRecordOverride = { _ in (429, nil) }
+    graph.createFollowRecordOverride = { _ in
+      if throwing { throw ATProtoXRPCError(error: "RateLimitExceeded", statusCode: 429) }
+      return (429, nil)
+    }
     let read = account.dependencies
     let blocked = CommunityReviewTarget.follow(second)
     let dependencies = CommunityReviewDependencies(

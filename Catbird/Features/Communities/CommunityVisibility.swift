@@ -15,6 +15,7 @@ enum CommunityVisibility {
     var peopleFailed = false
     var feedsFailed = false
     var starterPacksFailed = false
+    var rateLimited = false
 
     static let interrupted = Resolved(
       postsFailed: true, peopleFailed: true, feedsFailed: true, starterPacksFailed: true)

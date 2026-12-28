@@ -149,7 +149,6 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   private var appliedTrendsVersion: UInt64?
   private var appliedTrendsFetchedAt: Date?
   private var appliedClusterTrendsVersion: UInt64?
-  private var appliedClusterTrendsFetchedAt: Date?
   private var appliedVideosVersion: UInt64?
   private var appliedVideosFetchedAt: Date?
   private var lastKnownDisplayScale: CGFloat?
@@ -206,10 +205,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
        let cached = appState.trendingTopicMediaStore.cachedTrends(for: accountDID) {
       adoptCachedTrendsIfNewer(cached, displayScale: lastKnownDisplayScale)
     }
-    if !isClusterTrendsLoading,
-       let cachedCluster = appState.trendingTopicMediaStore.cachedClusterTrends(for: accountDID) {
-      adoptCachedClusterTrendsIfNewer(cachedCluster, displayScale: lastKnownDisplayScale)
-    }
+    syncClusterTrends(viewerDID: accountDID, displayScale: lastKnownDisplayScale)
     if !isTrendingVideosLoading,
        appState.appSettings.showTrendingVideos,
        let cachedVideos = appState.trendingTopicMediaStore.cachedVideos(for: accountDID) {
@@ -232,7 +228,6 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     appliedTrendsVersion = nil
     appliedTrendsFetchedAt = nil
     appliedClusterTrendsVersion = nil
-    appliedClusterTrendsFetchedAt = nil
     appliedVideosVersion = nil
     appliedVideosFetchedAt = nil
     return hadContent
@@ -265,18 +260,16 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   }
 
   @discardableResult
-  private func adoptCachedClusterTrendsIfNewer(
-    _ cached: TrendingTopicListCache.CachedClusterTrends,
-    displayScale: CGFloat?
-  ) -> Bool {
-    if !cached.isFresh,
-       let appliedFetchedAt = appliedClusterTrendsFetchedAt,
-       cached.fetchedAt < appliedFetchedAt {
+  private func syncClusterTrends(viewerDID: String, displayScale: CGFloat?) -> Bool {
+    guard let cached = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID) else {
+      if appliedClusterTrendsVersion != nil {
+        clusterTrends = []
+        isClusterTrendsAvailable = false
+        appliedClusterTrendsVersion = nil
+      }
       return false
     }
-    let needsAdoption = appliedClusterTrendsVersion != cached.version
-      || (appliedClusterTrendsFetchedAt.map { cached.fetchedAt > $0 } ?? false)
-    guard needsAdoption else { return false }
+    guard appliedClusterTrendsVersion != cached.version else { return true }
     let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
     let prepared = ClusterTrendFilter.prepare(cached.trends, mutedWords: mutedWords)
     if clusterTrends != prepared {
@@ -285,7 +278,6 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     isClusterTrendsAvailable = !prepared.isEmpty
     hasLoadedClusterTrends = true
     appliedClusterTrendsVersion = cached.version
-    appliedClusterTrendsFetchedAt = cached.fetchedAt
     appState.trendingTopicMediaStore.registerClusterTrends(prepared)
     if isSubscribed, let displayScale, effectiveTrendingSource == .communities, !prepared.isEmpty {
       appState.prefetchTopicPreviews(clusterTrends: prepared, displayScale: displayScale, owner: .search)
@@ -324,9 +316,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     if let cached = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID) {
       adoptCachedTrendsIfNewer(cached, displayScale: displayScale)
     }
-    if let cachedCluster = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID) {
-      adoptCachedClusterTrendsIfNewer(cachedCluster, displayScale: displayScale)
-    }
+    syncClusterTrends(viewerDID: viewerDID, displayScale: displayScale)
     if appState.appSettings.showTrendingVideos {
       if let cachedVideos = appState.trendingTopicMediaStore.cachedVideos(for: viewerDID) {
         adoptCachedVideosIfNewer(cachedVideos)
@@ -449,6 +439,8 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
           async let videosTask: Void = fetchTrendingVideos(client: client)
           _ = await (trendsTask, clusterTrendsTask, videosTask)
         }
+      } else if !appState.isAccountSwitchSuspended, !viewerDID.isEmpty, appliedClusterTrendsVersion == nil {
+        Task { await fetchClusterTrends(client: client, displayScale: displayScale) }
       }
       return
     }
@@ -458,7 +450,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       let signpost = PerformanceSignposts.beginInterval("SearchOpen")
       defer { PerformanceSignposts.endInterval("SearchOpen", signpost) }
       let hasFreshTrends = appState.trendingTopicMediaStore.cachedTrends(for: viewerDID)?.isFresh == true
-      let hasFreshClusterTrends = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID)?.isFresh == true
+      let hasFreshClusterTrends = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID) != nil
       async let trendsTask: Void = fetchTrendingTopics(client: client, displayScale: displayScale, force: !hasFreshTrends)
       async let clusterTrendsTask: Void = fetchClusterTrends(client: client, displayScale: displayScale, force: !hasFreshClusterTrends)
       async let suggestedTask: Void = fetchSuggestedUsers(category: selectedSuggestedCategory, client: client)
@@ -586,88 +578,40 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     guard !viewerDID.isEmpty, !appState.isAccountSwitchSuspended else {
       clusterTrends = []
       isClusterTrendsAvailable = false
+      appliedClusterTrendsVersion = nil
       hasLoadedClusterTrends = true
       return
     }
 
     clearIfHardInvalidated()
-    let startHardInvalidation = appState.trendingTopicMediaStore.lists.hardInvalidationVersion
     let resolvedScale = displayScale ?? lastKnownDisplayScale
-    if !force, service == nil, adoptFreshCachedClusterTrends(viewerDID: viewerDID, displayScale: resolvedScale) {
-      return
-    }
+    if syncClusterTrends(viewerDID: viewerDID, displayScale: resolvedScale), !force, service == nil { return }
 
     isClusterTrendsLoading = true
-    defer {
-      isClusterTrendsLoading = false
-      hasLoadedClusterTrends = true
-    }
-
+    defer { isClusterTrendsLoading = false }
     do {
-      let rawTrends = try await appState.trendingTopicMediaStore.fetchOrCoalesceClusterTrends(
+      _ = try await appState.trendingTopicMediaStore.fetchOrCoalesceClusterTrends(
         for: viewerDID,
         force: force || service != nil
       ) { [appState] in
+        guard !appState.isAccountSwitchSuspended, appState.userDID == viewerDID,
+          service != nil || appState.atProtoClient === client
+        else { throw CancellationError() }
         let intelService = service ?? LiveCatbirdIntelligenceService(appState: appState, client: client)
         let response = try await intelService.getLocalizedClusterTrends()
-        guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else {
-          throw CancellationError()
-        }
+        guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID,
+          service != nil || appState.atProtoClient === client
+        else { throw CancellationError() }
         return response.trends
       }
-      guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID,
-            appState.trendingTopicMediaStore.lists.hardInvalidationVersion == startHardInvalidation else {
-        clearIfHardInvalidated()
-        return
-      }
-      applyFetchedClusterTrends(rawTrends, viewerDID: viewerDID, displayScale: resolvedScale)
     } catch {
-      guard !Task.isCancelled else { return }
-      logger.debug("Cluster trends unavailable, falling back to global trends: \(error.localizedDescription)")
-      if clusterTrends.isEmpty {
-        isClusterTrendsAvailable = false
-      }
+      logger.debug("Community trends unavailable: \(error.localizedDescription)")
     }
-  }
-
-  /// Adopts newer cached cluster trends; returns true when the cache is fresh and no fetch is needed.
-  private func adoptFreshCachedClusterTrends(viewerDID: String, displayScale: CGFloat?) -> Bool {
-    guard let cached = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID) else { return false }
-    adoptCachedClusterTrendsIfNewer(cached, displayScale: displayScale)
-    guard cached.isFresh else { return false }
-    if isSubscribed, let displayScale, effectiveTrendingSource == .communities, !clusterTrends.isEmpty {
-      appState.prefetchTopicPreviews(clusterTrends: clusterTrends, displayScale: displayScale, owner: .search)
-    }
-    return true
-  }
-
-  /// Publishes freshly fetched cluster trends and records which cache version they came from.
-  private func applyFetchedClusterTrends(
-    _ rawTrends: [ClusterTrendItem],
-    viewerDID: String,
-    displayScale resolvedScale: CGFloat?
-  ) {
-    let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
-    let prepared = ClusterTrendFilter.prepare(rawTrends, mutedWords: mutedWords)
-    clusterTrends = prepared
-    isClusterTrendsAvailable = !prepared.isEmpty
-    appState.trendingTopicMediaStore.registerClusterTrends(prepared)
-    if let cached = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID),
-      cached.trends == rawTrends
-    {
-      appliedClusterTrendsVersion = cached.version
-      appliedClusterTrendsFetchedAt = cached.fetchedAt
-    } else {
-      appliedClusterTrendsVersion = nil
-      appliedClusterTrendsFetchedAt = nil
-    }
-    if isSubscribed, effectiveTrendingSource == .communities, !prepared.isEmpty {
-      appState.prefetchTopicPreviews(
-        clusterTrends: prepared,
-        displayScale: resolvedScale ?? 1.0,
-        owner: .search
-      )
-    }
+    guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == viewerDID else { return }
+    clearIfHardInvalidated()
+    // A delayed response can outlive suspension or a newer refresh. Only publish the accepted version.
+    syncClusterTrends(viewerDID: viewerDID, displayScale: resolvedScale)
+    hasLoadedClusterTrends = true
   }
 
   public func fetchSuggestedUsers(category: String?, client: ATProtoClient) async {
@@ -1729,7 +1673,6 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
         appliedTrendsVersion = nil
         appliedTrendsFetchedAt = nil
         appliedClusterTrendsVersion = nil
-        appliedClusterTrendsFetchedAt = nil
         appliedVideosVersion = nil
         appliedVideosFetchedAt = nil
         needsTrendingReload = false

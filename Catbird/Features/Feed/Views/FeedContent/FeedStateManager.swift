@@ -1059,7 +1059,6 @@ final class FeedStateManager: StateInvalidationSubscriber {
     private var trendingTrendsVersion: UInt64?
     private var trendingTrendsFetchedAt: Date?
     private var trendingClusterTrendsVersion: UInt64?
-    private var trendingClusterTrendsFetchedAt: Date?
     private var trendingVideosVersion: UInt64?
     private var trendingVideosFetchedAt: Date?
     private var trendingStoreInvalidationVersion: UInt64?
@@ -1086,11 +1085,13 @@ final class FeedStateManager: StateInvalidationSubscriber {
     /// How long a loaded trending set stays on screen before a reappear refetches it.
     static let trendingMaxAge: TimeInterval = 15 * 60
 
-    /// The trending set for `requestID`, or empty when what's held belongs to a
-    /// different account, feed, or trending settings.
-    func trendingContent(for requestID: String) -> TrendingFeedContent {
-        trendingRequestID == requestID ? trendingContent : TrendingFeedContent()
-    }
+  /// Filter withdrawn cards at read time, even before an expiry notification is delivered.
+  func trendingContent(for requestID: String) -> TrendingFeedContent {
+    guard trendingRequestID == requestID, !appState.isAccountSwitchSuspended else { return TrendingFeedContent() }
+    var current = trendingContent
+    if !current.clusterTrends.isEmpty, !usesCurrentCommunityTrends { current.clusterTrends = [] }
+    return current
+  }
 
   /// `force` (pull to refresh) fetches new lists even when Search or an earlier load fetched some within
   /// `TrendingTopicListCache.freshAge`. A pull whose load was cancelled still forces the next appear.
@@ -1132,18 +1133,15 @@ final class FeedStateManager: StateInvalidationSubscriber {
     await joinOrStartSharedTrendingLoad(request)
   }
 
-  /// Inputs for one trending fetch. The `seeded*` values carry the set already on screen so an
-  /// offline refresh can keep showing it.
+  /// Only Global and videos may keep an older seed offline.
   private struct TrendingLoadRequest: Sendable {
     let requestID: String
+    let viewerDID: String
     let displayScale: CGFloat
     let force: Bool
     let seededTrends: [AppBskyUnspeccedDefs.TrendView]
     let seededTrendsVersion: UInt64?
     let seededTrendsFetchedAt: Date?
-    let seededClusterTrends: [ClusterTrendItem]
-    let seededClusterTrendsVersion: UInt64?
-    let seededClusterTrendsFetchedAt: Date?
     let seededVideos: [AppBskyFeedDefs.FeedViewPost]
     let seededVideosVersion: UInt64?
     let seededVideosFetchedAt: Date?
@@ -1158,14 +1156,12 @@ final class FeedStateManager: StateInvalidationSubscriber {
     let seeded = !force && trendingRequestID == requestID
     return TrendingLoadRequest(
       requestID: requestID,
+      viewerDID: appState.userDID,
       displayScale: displayScale,
       force: force,
       seededTrends: seeded ? trendingContent.trends : [],
       seededTrendsVersion: seeded ? trendingTrendsVersion : nil,
       seededTrendsFetchedAt: seeded ? trendingTrendsFetchedAt : nil,
-      seededClusterTrends: seeded ? trendingContent.clusterTrends : [],
-      seededClusterTrendsVersion: seeded ? trendingClusterTrendsVersion : nil,
-      seededClusterTrendsFetchedAt: seeded ? trendingClusterTrendsFetchedAt : nil,
       seededVideos: seeded ? trendingContent.videos : [],
       seededVideosVersion: seeded ? trendingVideosVersion : nil,
       seededVideosFetchedAt: seeded ? trendingVideosFetchedAt : nil,
@@ -1232,9 +1228,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
     let outcome = await TrendingFeedContent.loadOutcome(
       appState: appState, displayScale: request.displayScale, force: request.force
     )
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, !appState.isAccountSwitchSuspended, appState.userDID == request.viewerDID else { return }
 
-    let viewerDID = appState.userDID
+    let viewerDID = request.viewerDID
     let store = appState.trendingTopicMediaStore
     guard store.lists.hardInvalidationVersion == request.startHardInvalidation else {
       // A mute, block, or labeler change landed while this request was in flight: drop the pre-mute result.
@@ -1244,7 +1240,6 @@ final class FeedStateManager: StateInvalidationSubscriber {
       trendingTrendsVersion = nil
       trendingTrendsFetchedAt = nil
       trendingClusterTrendsVersion = nil
-      trendingClusterTrendsFetchedAt = nil
       trendingVideosVersion = nil
       trendingVideosFetchedAt = nil
       trendingStoreInvalidationVersion = nil
@@ -1281,26 +1276,9 @@ final class FeedStateManager: StateInvalidationSubscriber {
       trendsSucceeded = false
     }
 
-    var clusterTrendsVersion: UInt64?
-    var clusterTrendsFetchedAt: Date?
-    if appState.appSettings.showTrendingTopics {
-      if let cachedClusterTrends {
-        let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
-        let prepared = ClusterTrendFilter.prepare(cachedClusterTrends.trends, mutedWords: mutedWords)
-        resolved.clusterTrends = prepared
-        clusterTrendsVersion = cachedClusterTrends.version
-        clusterTrendsFetchedAt = cachedClusterTrends.fetchedAt
-        if !prepared.isEmpty {
-          store.registerClusterTrends(prepared)
-        }
-      } else if !request.force, !request.seededClusterTrends.isEmpty {
-        resolved.clusterTrends = request.seededClusterTrends
-        clusterTrendsVersion = request.seededClusterTrendsVersion
-        clusterTrendsFetchedAt = request.seededClusterTrendsFetchedAt
-      }
-    } else {
-      resolved.clusterTrends = []
-    }
+    // Community rows are provisional. Re-read after the await, including authoritative empty responses.
+    resolved.clusterTrends = TrendingFeedContent.seedCachedClusterTrends(appState: appState)
+    let clusterTrendsVersion = cachedClusterTrends?.version
 
     var videosVersion: UInt64?
     var videosFetchedAt: Date?
@@ -1325,12 +1303,11 @@ final class FeedStateManager: StateInvalidationSubscriber {
       videosSucceeded = false
     }
 
-    trendingContent = resolved
     trendingRequestID = request.requestID
+    trendingClusterTrendsVersion = clusterTrendsVersion
+    trendingContent = resolved
     trendingTrendsVersion = trendsVersion
     trendingTrendsFetchedAt = trendsFetchedAt
-    trendingClusterTrendsVersion = clusterTrendsVersion
-    trendingClusterTrendsFetchedAt = clusterTrendsFetchedAt
     trendingVideosVersion = videosVersion
     trendingVideosFetchedAt = videosFetchedAt
     trendingStoreInvalidationVersion = store.lists.invalidationVersion
@@ -1340,17 +1317,25 @@ final class FeedStateManager: StateInvalidationSubscriber {
     prefetchActiveTimelinePreviews(for: resolved, displayScale: request.displayScale)
   }
 
-    private func handleSharedTrendingCacheUpdate(for accountDID: String) {
-        guard !isCleanedUp,
-              !appState.isAccountSwitchSuspended,
-              accountDID == appState.userDID,
-              !trendingInvalidated,
-              activeTrendingLoads == 0,
-              let requestID = trendingRequestID else {
-            return
-        }
-        adoptCachedTrending(for: requestID, displayScale: lastTrendingDisplayScale, now: Date())
+  private var usesCurrentCommunityTrends: Bool {
+    let store = appState.trendingTopicMediaStore
+    return store.cachedClusterTrends(for: appState.userDID)?.version == trendingClusterTrendsVersion
+  }
+
+  private func handleSharedTrendingCacheUpdate(for accountDID: String) {
+    guard !isCleanedUp, !appState.isAccountSwitchSuspended, accountDID == appState.userDID,
+      let requestID = trendingRequestID
+    else { return }
+    guard !trendingInvalidated, activeTrendingLoads == 0 else {
+      // Never keep a withdrawn card visible while an unrelated request is in flight.
+      if !trendingContent.clusterTrends.isEmpty, !usesCurrentCommunityTrends {
+        trendingContent.clusterTrends = []
+        trendingClusterTrendsVersion = nil
+      }
+      return
     }
+    adoptCachedTrending(for: requestID, displayScale: lastTrendingDisplayScale, now: Date())
+  }
 
     private func adoptCachedTrending(for requestID: String, displayScale: CGFloat?, now: Date) {
         guard !appState.isAccountSwitchSuspended else { return }
@@ -1370,7 +1355,6 @@ final class FeedStateManager: StateInvalidationSubscriber {
         var trendsVersion = (isSameRequest && !wasHardInvalidated) ? trendingTrendsVersion : nil
         var trendsFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingTrendsFetchedAt : nil
         var clusterTrendsVersion = (isSameRequest && !wasHardInvalidated) ? trendingClusterTrendsVersion : nil
-        var clusterTrendsFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingClusterTrendsFetchedAt : nil
         var videosVersion = (isSameRequest && !wasHardInvalidated) ? trendingVideosVersion : nil
         var videosFetchedAt = (isSameRequest && !wasHardInvalidated) ? trendingVideosFetchedAt : nil
         var trendsAreFresh = false
@@ -1391,23 +1375,12 @@ final class FeedStateManager: StateInvalidationSubscriber {
                 }
                 trendsAreFresh = cached.isFresh
             }
-            if let cachedCluster = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID) {
-                let wouldDowngrade = !cachedCluster.isFresh
-                    && (clusterTrendsFetchedAt.map { cachedCluster.fetchedAt < $0 } ?? false)
-                let isNewer = (clusterTrendsVersion != cachedCluster.version)
-                    || (clusterTrendsFetchedAt.map { cachedCluster.fetchedAt > $0 } ?? false)
-                if !wouldDowngrade && isNewer {
-                    let mutedWords = (try? appState.preferencesManager.getLocalPreferences())?.mutedWords ?? []
-                    let prepared = ClusterTrendFilter.prepare(cachedCluster.trends, mutedWords: mutedWords)
-                    updated.clusterTrends = prepared
-                    clusterTrendsVersion = cachedCluster.version
-                    clusterTrendsFetchedAt = cachedCluster.fetchedAt
-                    if !prepared.isEmpty {
-                        appState.trendingTopicMediaStore.registerClusterTrends(prepared)
-                    }
-                    changed = true
-                }
-            }
+      let currentVersion = appState.trendingTopicMediaStore.cachedClusterTrends(for: viewerDID)?.version
+      if clusterTrendsVersion != currentVersion {
+        updated.clusterTrends = TrendingFeedContent.seedCachedClusterTrends(appState: appState)
+        clusterTrendsVersion = currentVersion
+        changed = true
+      }
         } else {
             if !updated.trends.isEmpty || !updated.clusterTrends.isEmpty { changed = true }
             updated.trends = []
@@ -1415,7 +1388,6 @@ final class FeedStateManager: StateInvalidationSubscriber {
             trendsVersion = nil
             trendsFetchedAt = nil
             clusterTrendsVersion = nil
-            clusterTrendsFetchedAt = nil
             trendsAreFresh = true
         }
 
@@ -1443,14 +1415,14 @@ final class FeedStateManager: StateInvalidationSubscriber {
 
         guard changed || !isSameRequest || wasInvalidated else { return }
 
-        if trendingContent != updated {
-            trendingContent = updated
-        }
-        trendingRequestID = requestID
+    // Content change notifications can synchronously read both the request and the cache version.
+    trendingRequestID = requestID
+    trendingClusterTrendsVersion = clusterTrendsVersion
+    if trendingContent != updated {
+      trendingContent = updated
+    }
         trendingTrendsVersion = trendsVersion
         trendingTrendsFetchedAt = trendsFetchedAt
-        trendingClusterTrendsVersion = clusterTrendsVersion
-        trendingClusterTrendsFetchedAt = clusterTrendsFetchedAt
         trendingVideosVersion = videosVersion
         trendingVideosFetchedAt = videosFetchedAt
 
@@ -1502,7 +1474,6 @@ final class FeedStateManager: StateInvalidationSubscriber {
         trendingTrendsVersion = nil
         trendingTrendsFetchedAt = nil
         trendingClusterTrendsVersion = nil
-        trendingClusterTrendsFetchedAt = nil
         trendingVideosVersion = nil
         trendingVideosFetchedAt = nil
         trendingStoreInvalidationVersion = nil

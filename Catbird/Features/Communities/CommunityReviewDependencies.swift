@@ -100,7 +100,9 @@ extension CommunityReviewDependencies {
       return try await graph.follow(did: did) ? .confirmed : .checking
     } catch GraphError.clientNotInitialized {
       return .failed
-    } catch GraphError.serverError(let status) where [400, 401, 403, 422].contains(status) {
+    } catch let error as any HTTPStatusCarrying where [400, 401, 403, 422].contains(error.httpStatusCode) {
+      // Petrel throws the service's error on non-2xx. The graph override
+      // instead returns an HTTP status. Both indicate a definitive rejection.
       return .failed
     }
   }
@@ -212,7 +214,7 @@ private final class CommunityReviewAccount {
         guard case .pin(let raw) = target else { return nil }
         return Self.feed(raw)
       }
-      let resolved = await CommunityVisibility.recheck(
+      let resolved = try await CommunityVisibility.recheck(
         dids: dids, feedURIs: feeds, service: self.service)
       try self.check()
       let pinned: Set<String>?
@@ -332,7 +334,7 @@ private final class CommunityReviewAccount {
     _ did: String, state: AppState, mayDispatch: @MainActor () -> Bool
   ) async throws -> CommunityReviewStatus {
     guard let actor = try? DID(didString: did), actor.didString() == did else { return .unavailable }
-    let resolved = await CommunityVisibility.recheck(dids: [actor], feedURIs: [], service: service)
+    let resolved = try await CommunityVisibility.recheck(dids: [actor], feedURIs: [], service: service)
     try check()
     guard mayDispatch() else { return .pending }
     switch eligibility(.follow(did), permitted: true, resolved: resolved, pinned: nil) {

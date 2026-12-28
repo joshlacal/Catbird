@@ -150,9 +150,9 @@
         try Self.requireUnauthenticatedHost()
         PetrelCatbirdLexicons.register()
 
-        let accountDID =
-          "did:plc:intelfixture"
-          + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(12)
+        let accountDID = try CommunityRelaunchFixture.viewer(
+          arguments: arguments, screen: initialBeatArg, injected: offlineClient != nil
+        )
         let suiteName = "intel.native.fixture.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suiteName) else {
           throw FixtureError.defaultsUnavailable

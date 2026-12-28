@@ -204,6 +204,32 @@ struct CommunityVisibilityTests {
     #expect(CommunityVisibility.visibleProfile(other, for: actor) == nil)
   }
 
+  @Test(arguments: [429, 503])
+  func rateLimitsStopTheRemainingLookupsAndReachTheReview(_ status: Int) async throws {
+    actor Recorder {
+      var keys: [Int] = []
+      func record(_ key: Int) { keys.append(key) }
+    }
+    let recorder = Recorder()
+    let batch = await CommunityVisibility.batches(
+      [1, 2, 3], size: 1, isCurrent: { true },
+      fetch: { keys in
+        await recorder.record(keys[0])
+        if keys == [2] { throw ATProtoXRPCError(error: "ServiceError", statusCode: status) }
+        return keys
+      })
+    #expect(batch.failed)
+    #expect(batch.rateLimited == (status == 429))
+    #expect(await recorder.keys == (status == 429 ? [1, 2] : [1, 2, 3]))
+    #expect(batch.records == (status == 429 ? [1] : [1, 3]))
+    let viewer = try #require(CommunityVisibility.Viewer(account: account, settings: settings()))
+    let lookup = CommunityVisibility.Lookup(people: .init(failed: batch.failed, rateLimited: batch.rateLimited))
+    let result = lookup.resolve(.init(people: []), viewer: viewer)
+    #expect(result.peopleFailed)
+    #expect(!result.feedsFailed)
+    #expect(result.rateLimited == (status == 429))
+  }
+
   @Test func staleContextDropsEarlierBatches() async {
     actor Context {
       var checks = 0
