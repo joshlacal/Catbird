@@ -46,7 +46,7 @@ enum NativeFeedRowSupport: Equatable {
     let preferredContentLanguages: Set<String>
     let showLanguageIndicators: Bool
     let showReadingTimeEstimates: Bool
-    let externalMedia: ExternalMediaSettings
+      let externalMedia: ExternalMediaSettings
       fileprivate let readableLanguages: Set<String>
 
     init(
@@ -54,15 +54,15 @@ enum NativeFeedRowSupport: Equatable {
       deviceLanguageCode: String,
       preferredContentLanguages: Set<String>,
       showLanguageIndicators: Bool,
-      showReadingTimeEstimates: Bool,
-      externalMedia: ExternalMediaSettings = ExternalMediaSettings()
+        showReadingTimeEstimates: Bool,
+        externalMedia: ExternalMediaSettings = ExternalMediaSettings()
     ) {
       self.isEnabled = isEnabled
       self.deviceLanguageCode = deviceLanguageCode
       self.preferredContentLanguages = preferredContentLanguages
       self.showLanguageIndicators = showLanguageIndicators
       self.showReadingTimeEstimates = showReadingTimeEstimates
-      self.externalMedia = externalMedia
+        self.externalMedia = externalMedia
         self.readableLanguages = Set((preferredContentLanguages + [deviceLanguageCode]).map { $0.lowercased() })
     }
 
@@ -72,18 +72,12 @@ enum NativeFeedRowSupport: Equatable {
         && lhs.preferredContentLanguages == rhs.preferredContentLanguages
         && lhs.showLanguageIndicators == rhs.showLanguageIndicators
         && lhs.showReadingTimeEstimates == rhs.showReadingTimeEstimates
-        && lhs.externalMedia == rhs.externalMedia
+          && lhs.externalMedia == rhs.externalMedia
+      }
     }
-  }
 
-  /// What the reader allows for links to media sites, and what that makes of a link in a native row.
-  struct ExternalMediaSettings: Equatable, Sendable {
-    /// Whether players open inside the post (`appSettings.useWebViewEmbeds`).
-    let playsInPosts: Bool
-    /// The reader's choice for each site. A site that isn't here hasn't been asked about.
-    let consents: [ExternalMediaProvider: ExternalMediaConsent]
-
-    enum Treatment: Equatable {
+    /// What a link to a media site becomes in a native row.
+    enum ExternalMediaTreatment: Equatable {
       /// A plain card. A tap opens the link.
       case link
       /// A card with a play badge. A tap opens the site's player in the post.
@@ -94,36 +88,45 @@ enum NativeFeedRowSupport: Equatable {
       case hosted
     }
 
-    init(
-      playsInPosts: Bool = true,
-      consents: [ExternalMediaProvider: ExternalMediaConsent] = [:]
-    ) {
-      self.playsInPosts = playsInPosts
-      self.consents = consents
-    }
+    /// What the reader allows for links to media sites, and what that makes of a link in a native row.
+    struct ExternalMediaSettings: Equatable, Sendable {
+      /// Whether players open inside the post (`appSettings.useWebViewEmbeds`).
+      let playsInPosts: Bool
+      /// The reader's choice for each site. A site that isn't here hasn't been asked about.
+      let consents: [ExternalMediaProvider: ExternalMediaConsent]
 
-    @MainActor
-    init(_ appSettings: AppSettings) {
-      self.init(
-        playsInPosts: appSettings.useWebViewEmbeds,
-        consents: Dictionary(
-          uniqueKeysWithValues: ExternalMediaProvider.allCases.map { ($0, appSettings.externalMediaConsent(for: $0)) }))
-    }
-
-    /// Mirrors what `ExternalEmbedView` shows for `url` before it is tapped, and what a tap does.
-    func treatment(for url: URL) -> Treatment {
-      guard let provider = ExternalMediaSite.provider(for: url) else { return .link }
-      if ExternalMediaSite.isGifHost(url) { return .hosted }
-      switch consents[provider] ?? .undecided {
-      case .hide:
-        return .hosted
-      case .undecided:
-        return .consent
-      case .allow:
-        guard playsInPosts, let mediaType = ExternalMediaType.detect(from: url) else { return .link }
-        return .player(siteName: mediaType.siteName)
+      init(
+        playsInPosts: Bool = true,
+        consents: [ExternalMediaProvider: ExternalMediaConsent] = [:]
+      ) {
+        self.playsInPosts = playsInPosts
+        self.consents = consents
       }
-    }
+
+      @MainActor
+      init(_ appSettings: AppSettings) {
+        self.init(
+          playsInPosts: appSettings.useWebViewEmbeds,
+          consents: Dictionary(
+            uniqueKeysWithValues: ExternalMediaProvider.allCases.map {
+              ($0, appSettings.externalMediaConsent(for: $0))
+            }))
+      }
+
+      /// Mirrors what `ExternalEmbedView` shows for `url` before it is tapped, and what a tap does.
+      func treatment(for url: URL) -> ExternalMediaTreatment {
+        guard let provider = ExternalMediaSite.provider(for: url) else { return .link }
+        if ExternalMediaSite.isGifHost(url) { return .hosted }
+        switch consents[provider] ?? .undecided {
+        case .hide:
+          return .hosted
+        case .undecided:
+          return .consent
+        case .allow:
+          guard playsInPosts, let mediaType = ExternalMediaType.detect(from: url) else { return .link }
+          return .player(siteName: mediaType.siteName)
+        }
+      }
   }
 }
 
@@ -204,8 +207,9 @@ extension NativeFeedRowSupport {
     guard let post = item.post.record.decoded(AppBskyFeedPost.self) else {
       return .hosted(.recordNotPost)
     }
-    if let embed = item.post.embed, !supportsEmbed(
-      embed, moderation: moderation, policy: policy, media: settings.externalMedia) {
+      if let embed = item.post.embed,
+        !supportsEmbed(embed, moderation: moderation, policy: policy, media: settings.externalMedia)
+      {
       return .hosted(.embed)
     }
     if let reason = item.reason {
@@ -283,8 +287,9 @@ extension NativeFeedRowSupport {
       }
       parentModeration = .empty
     }
-    if let embed = parentPost.embed, !supportsEmbed(
-      embed, moderation: parentModeration, policy: policy, media: settings.externalMedia) {
+      if let embed = parentPost.embed,
+        !supportsEmbed(embed, moderation: parentModeration, policy: policy, media: settings.externalMedia)
+      {
       return false
     }
     return unsupportedPostReason(
@@ -324,8 +329,8 @@ extension NativeFeedRowSupport {
   static func supportsEmbed(
     _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
     moderation: PostModerationPresentation,
-    policy: ModerationPolicy?,
-    media: ExternalMediaSettings = ExternalMediaSettings()
+      policy: ModerationPolicy?,
+      media: ExternalMediaSettings = ExternalMediaSettings()
   ) -> Bool {
     switch embed {
     case .appBskyEmbedImagesView(let imagesView):
@@ -333,7 +338,7 @@ extension NativeFeedRowSupport {
 
     case .appBskyEmbedExternalView(let externalView):
       return !moderation.concealsMedia && !moderation.media.filter
-        && externalView.data == nil && supportsExternal(externalView.external, policy: policy, media: media)
+          && externalView.data == nil && supportsExternal(externalView.external, policy: policy, media: media)
 
     case .appBskyEmbedRecordView(let recordView):
       return supportsQuoteRecord(recordView.record, policy: policy)
@@ -348,9 +353,9 @@ extension NativeFeedRowSupport {
       case .appBskyEmbedVideoView(let videoView):
         guard supportsVideo(videoView) else { return false }
       case .appBskyEmbedExternalView(let externalView):
-        guard externalView.data == nil, supportsExternal(externalView.external, policy: policy, media: media) else {
-          return false
-        }
+          guard externalView.data == nil, supportsExternal(externalView.external, policy: policy, media: media) else {
+            return false
+          }
       default:
         return false
       }
@@ -387,14 +392,14 @@ extension NativeFeedRowSupport {
     videoView.playlist.url != nil
   }
 
-  /// Standard web link cards render natively, and so do links to media sites (YouTube, Spotify and the
-  /// rest) when `media` is given: `ExternalMediaSettings.treatment(for:)` says how. Without it, as for a
-  /// link inside a quoted post, media links stay hosted. So do GIFs (Tenor, Giphy, Klipy),
-  /// `StandardSiteCard` publications, and moderated or labeled links.
+    /// Standard web link cards render natively, and so do links to media sites (YouTube, Spotify and the
+    /// rest) when `media` is given: `ExternalMediaSettings.treatment(for:)` says how. Without it, as for a
+    /// link inside a quoted post, media links stay hosted. So do GIFs (Tenor, Giphy, Klipy),
+    /// `StandardSiteCard` publications, and moderated or labeled links.
   static func supportsExternal(
     _ external: AppBskyEmbedExternal.ViewExternal,
-    policy: ModerationPolicy?,
-    media: ExternalMediaSettings? = nil
+      policy: ModerationPolicy?,
+      media: ExternalMediaSettings? = nil
   ) -> Bool {
     if ExternalEmbedSystemLabelVisibility.resolve(external.labels) != .show {
       return false
@@ -413,8 +418,8 @@ extension NativeFeedRowSupport {
     guard let url = external.uri.url ?? URL(string: external.uri.uriString()) else {
       return false
     }
-    guard let media else { return ExternalMediaSite.provider(for: url) == nil }
-    return media.treatment(for: url) != .hosted
+      guard let media else { return ExternalMediaSite.provider(for: url) == nil }
+      return media.treatment(for: url) != .hosted
   }
 
   /// Standard post quote cards (`viewRecord`) with no moderation gates, no mute/block state,

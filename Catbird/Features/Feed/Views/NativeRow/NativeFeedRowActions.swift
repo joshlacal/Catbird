@@ -202,7 +202,7 @@ struct NativeFeedRowCardColors: Equatable, @unchecked Sendable {
       mediaControlBorder: .separator,
       usesOpaqueMediaControls: false,
     videoCanvasBackground: .secondarySystemBackground,
-    accentChrome: .tintColor,
+      accentChrome: .tintColor,
       elevatedSurface: .secondarySystemBackground,
       prominentBorder: .separator
   )
@@ -316,11 +316,11 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let authorityAttributedText: NSAttributedString
     let titleAttributedText: NSAttributedString?
     let descriptionAttributedText: NSAttributedString?
-    /// "Play on YouTube", when the link has a player the reader allows. The card then shows a play badge.
-    var playAttributedText: NSAttributedString?
-    /// Whether a tap is for the SwiftUI card, which opens the player or asks to load it, rather than
-    /// opening the link.
-    var opensInHostedRow = false
+      /// "Play on YouTube", when the link has a player the reader allows. The card then shows a play badge.
+      var playAttributedText: NSAttributedString?
+      /// Whether a tap is for the SwiftUI card, which opens the player or asks to load it, rather than
+      /// opening the link.
+      var opensInHostedRow = false
   }
 
   struct QuoteContent: @unchecked Sendable {

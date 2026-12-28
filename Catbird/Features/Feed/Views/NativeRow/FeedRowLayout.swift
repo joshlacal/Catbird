@@ -22,8 +22,8 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
     let authorityText: NSAttributedString
     let titleText: NSAttributedString?
     let descriptionText: NSAttributedString?
-    /// "Play on YouTube", when the card has a player to open.
-    var playText: NSAttributedString?
+      /// "Play on YouTube", when the card has a player to open.
+      var playText: NSAttributedString?
   }
 
   struct QuoteInput: @unchecked Sendable {
@@ -242,8 +242,8 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     /// Local to `frame`.
     let titleFrame: CGRect?
     let descriptionFrame: CGRect?
-    /// The "Play on" line, its icon included.
-    let playLineFrame: CGRect?
+      /// The "Play on" line, its icon included.
+      let playLineFrame: CGRect?
   }
 
   struct QuoteLayout: Equatable, Sendable {
@@ -744,7 +744,7 @@ enum FeedRowLayoutEngine {
 
     case .external(let external):
       return .external(layoutExternal(
-          external, origin: origin, width: width, typography: typography, displayScale: displayScale))
+            external, origin: origin, width: width, typography: typography, displayScale: displayScale))
 
     case .quote(let quote):
       return .quote(layoutQuote(
@@ -840,13 +840,13 @@ enum FeedRowLayoutEngine {
   }
 
   /// Mirrors `ExternalEmbedView.linkCardContent()` (`VStack(spacing: 4)` inside `.padding(4)`).
-  private static func layoutExternal(
-    _ input: FeedRowEmbedLayoutInput.ExternalInput,
-    origin: CGPoint,
-    width: CGFloat,
+    private static func layoutExternal(
+      _ input: FeedRowEmbedLayoutInput.ExternalInput,
+      origin: CGPoint,
+      width: CGFloat,
       typography: FeedRowTypography,
-    displayScale: CGFloat
-  ) -> FeedRowEmbedLayout.ExternalLayout {
+      displayScale: CGFloat
+    ) -> FeedRowEmbedLayout.ExternalLayout {
     let m = FeedRowMetrics.self
     let pad = m.externalCardPadding
     let innerWidth = max(0, width - pad * 2)

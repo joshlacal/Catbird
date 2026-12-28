@@ -2094,11 +2094,11 @@ final class NativeFeedRowCoordinator {
   }
 
     /// `playsMedia` is `false` for a link in a quoted post, whose media links stay in the SwiftUI row.
-  private nonisolated static func prepareExternal(
-    _ external: AppBskyEmbedExternal.ViewExternal,
+    private nonisolated static func prepareExternal(
+      _ external: AppBskyEmbedExternal.ViewExternal,
       settings: Settings,
       playsMedia: Bool = false
-  ) -> NativeFeedRowEmbedContent.ExternalContent? {
+    ) -> NativeFeedRowEmbedContent.ExternalContent? {
     guard let url = external.uri.url ?? URL(string: external.uri.uriString()) else { return nil }
     let t = settings.typography
     let authority = external.uri.authority

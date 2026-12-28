@@ -146,11 +146,13 @@ struct NativeFeedRowSupportTests {
     #expect(classify(noThumb) == .native)
   }
 
-  @Test("GIF external embeds stay hosted", arguments: [
-    "https://media.tenor.com/abc123AAAAC/cat.gif?ww=480&hh=270",
-    "https://media.giphy.com/media/abc/giphy.gif",
-    "https://static.klipy.com/gifs/abc.gif",
-  ])
+    @Test(
+      "GIF external embeds stay hosted",
+      arguments: [
+        "https://media.tenor.com/abc123AAAAC/cat.gif?ww=480&hh=270",
+        "https://media.giphy.com/media/abc/giphy.gif",
+        "https://static.klipy.com/gifs/abc.gif"
+      ])
   func specialExternalEmbedsHost(urlString: String) throws {
     let post = try FeedRowTestPosts.cachedPost(
       text: "rich media", langs: ["en"], embed: FeedRowTestPosts.externalEmbed(uri: urlString))
