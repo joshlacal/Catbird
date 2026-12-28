@@ -19,6 +19,10 @@ extension MLSConversationDetailController {
   ) async {
     let effectiveState = appState.effectiveMLSAppState
     let expectedUserDID = effectiveState.userDID
+    let initialChannelContext =
+      appState.workspaceStore.channelContext(for: conversationId)
+      ?? effectiveState.workspaceStore.channelContext(for: conversationId)
+    workspaceChannelContext = initialChannelContext
     dataSource?.stopObserving()
     resetImageSender()
     editSession.cancel()
@@ -31,7 +35,8 @@ extension MLSConversationDetailController {
       conversationId: conversationId,
       currentUserDID: expectedUserDID,
       appState: effectiveState,
-      pendingSendStore: .shared
+      pendingSendStore: .shared,
+      isWorkspaceChannel: initialChannelContext != nil
     )
     if let cachedTitle = effectiveState.mlsConversations.first(where: { $0.id == conversationId })?.name,
       !cachedTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -80,7 +85,11 @@ extension MLSConversationDetailController {
       ?? effectiveState.workspaceStore.channelContext(for: conversationId)
     await refreshInviteLinksAndRequests(appState: appState)
     if let context = workspaceChannelContext, context.shouldAutoInspectDrift {
-      _ = await appState.workspaceStore.inspectDrift(
+      let owningStore =
+        appState.workspaceStore.channelContext(for: conversationId) != nil
+        ? appState.workspaceStore
+        : effectiveState.workspaceStore
+      _ = await owningStore.inspectDrift(
         appState: appState,
         workspace: context.workspace,
         channel: context.channel
@@ -98,15 +107,22 @@ extension MLSConversationDetailController {
       !isReconcilingWorkspaceDrift
     else { return }
     let expectedUserDID = appState.userDID
+    let effectiveState = appState.effectiveMLSAppState
+    let owningStore =
+      appState.workspaceStore.channelContext(for: conversationId) != nil
+      ? appState.workspaceStore
+      : effectiveState.workspaceStore
     isReconcilingWorkspaceDrift = true
     defer { isReconcilingWorkspaceDrift = false }
-    _ = await appState.workspaceStore.reconcileDrift(
+    _ = await owningStore.reconcileDrift(
       appState: appState,
       workspace: context.workspace,
       channel: context.channel
     )
     guard appState.userDID == expectedUserDID else { return }
-    workspaceChannelContext = appState.workspaceStore.channelContext(for: conversationId)
+    workspaceChannelContext =
+      appState.workspaceStore.channelContext(for: conversationId)
+      ?? effectiveState.workspaceStore.channelContext(for: conversationId)
     await refreshMetadata(appState: appState)
   }
 

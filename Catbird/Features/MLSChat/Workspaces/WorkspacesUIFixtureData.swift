@@ -210,9 +210,15 @@
       requestWorkspaceAdmission: { _, _ in nil },
       createWorkspace: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
       enableChannelsForGroup: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
-      joinWorkspace: { _, _, _ in nil },
+      joinWorkspace: { _, _, _ in
+        WorkspaceJoinOutcome(
+          joinedWorkspace: nil,
+          discovery: WorkspaceDiscoveryResult(workspaces: [], withoutChannels: [])
+        )
+      },
       createCategory: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
       createChannel: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
+      isLocallyJoinedConversation: { _, _ in true },
       joinChannel: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
       updateChannelCategory: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
       inspectWorkspaceChannelDrift: { _, _ in throw MlsError.InvalidInput(message: "fixture") },

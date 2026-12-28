@@ -17,6 +17,14 @@ struct WorkspaceChannelSidebarView: View {
     Group {
       if let workspace = store.activeWorkspace {
         workspaceChannelList(workspace)
+      } else if store.isLoading {
+        VStack(spacing: Space.md) {
+          BirdSpinner(size: AvatarSize.md)
+          Text("Loading workspace…")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(theme.text(.secondary))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if let placeholder = store.actingGroupPlaceholder,
         store.selection == .workspace(placeholder.groupDid)
       {

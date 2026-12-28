@@ -144,7 +144,7 @@
         await sender.processImage(
           data: data,
           convoId: self.conversationId,
-          coordinator: self.appState.mlsCoordinator
+          coordinator: self.appState.effectiveMLSAppState.mlsCoordinator
         )
       }
     }
@@ -166,7 +166,7 @@
       Task { @MainActor in
         if let audioEmbed = await self.voiceSender.sendPreview(
           convoId: self.conversationId,
-          coordinator: self.appState.mlsCoordinator
+          coordinator: self.appState.effectiveMLSAppState.mlsCoordinator
         ) {
           await dataSource.sendVoiceMessage(audioEmbed)
         } else {
@@ -203,9 +203,10 @@
       Task { @MainActor [weak self] in
         guard let self else { return }
         if self.imageSender == nil {
+          let effective = self.appState.effectiveMLSAppState
           self.imageSender = MLSImageSender(
-            client: self.appState.client,
-            coordinator: self.appState.mlsCoordinator
+            client: effective.client,
+            coordinator: effective.mlsCoordinator
           )
         }
         guard let sender = self.imageSender else { return }
@@ -254,7 +255,7 @@
             await sender.processImage(
               data: data,
               convoId: self.conversationId,
-              coordinator: self.appState.mlsCoordinator
+              coordinator: self.appState.effectiveMLSAppState.mlsCoordinator
             )
           }
         }

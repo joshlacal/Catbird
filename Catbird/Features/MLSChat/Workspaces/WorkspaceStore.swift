@@ -115,8 +115,13 @@ final class WorkspaceStore {
 
   func syncLocalBlockedDids(appState: AppState) async {
     guard sessionResolution.allowsMLSRuntime else { return }
-    let blocked = await Array(appState.graphManager.blockCache)
-    try? await operations.syncLocalBlockedDids(appState, blocked)
+    let targetState = appState.effectiveMLSAppState
+    var blocked = await targetState.graphManager.blockCache
+    if blocked.isEmpty {
+      _ = try? await targetState.graphManager.refreshBlockCache()
+      blocked = await targetState.graphManager.blockCache
+    }
+    try? await operations.syncLocalBlockedDids(appState, Array(blocked))
   }
 
   func channelContext(for conversationId: String) -> WorkspaceChannelContext? {
@@ -266,11 +271,11 @@ final class WorkspaceStore {
         handle: groupHandle ?? "",
         displayName: groupDisplayName ?? groupHandle ?? String(localized: "Workspace"),
         description: nil,
-        hostOrigin: CatbirdWorkspaceDefaults.defaultGroupHostOrigin,
-        hostDid: CatbirdWorkspaceDefaults.defaultGroupHostDID,
-        memberCount: 1,
-        viewerRoles: ["admin"],
-        viewerIsAdmin: true
+        hostOrigin: "",
+        hostDid: "",
+        memberCount: 0,
+        viewerRoles: [],
+        viewerIsAdmin: false
       )
     }
     selection = .workspace(groupDid)

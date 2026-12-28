@@ -79,15 +79,16 @@ extension MLSConversationDetailController {
   }
 
   func resolvedImageSender(for appState: AppState) -> MLSImageSender {
-    let currentDID = appState.userDID
-    let currentCoordinator = appState.mlsCoordinator
+    let effective = appState.effectiveMLSAppState
+    let currentDID = effective.userDID
+    let currentCoordinator = effective.mlsCoordinator
     if let existing = imageSender,
       imageSenderAccountDID == currentDID,
       imageSenderCoordinator === currentCoordinator
     {
       return existing
     }
-    let sender = MLSImageSender(client: appState.client, coordinator: currentCoordinator)
+    let sender = MLSImageSender(client: effective.client, coordinator: currentCoordinator)
     imageSender = sender
     imageSenderAccountDID = currentDID
     imageSenderCoordinator = currentCoordinator

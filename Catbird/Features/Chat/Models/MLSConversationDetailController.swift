@@ -239,7 +239,8 @@ final class MLSConversationDetailController {
   }
 
   func handleCoordinatorChangeEvent(_ event: PlatformChangeEvent?, appState: AppState) {
-    syncSecurityAlerts(from: appState.mlsCoordinator, currentUserDID: appState.userDID)
+    let effective = appState.effectiveMLSAppState
+    syncSecurityAlerts(from: effective.mlsCoordinator, currentUserDID: effective.userDID)
     guard let event else { return }
     let expectedUserDID = appState.userDID
     switch event {
@@ -259,7 +260,7 @@ final class MLSConversationDetailController {
     case .unexpectedOwnLeafAdded(let cid, let deviceId) where cid == conversationId:
       recordUnexpectedOwnLeaf(deviceID: deviceId)
     case .peerIdentityKeyChanged(let peerDid):
-      recordPeerIdentityKeyChange(peerDID: peerDid, currentUserDID: appState.userDID)
+      recordPeerIdentityKeyChange(peerDID: peerDid, currentUserDID: effective.userDID)
     default:
       break
     }

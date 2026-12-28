@@ -111,13 +111,14 @@ extension WorkspaceStore {
     optInToWorkspaces(for: appState.userDID)
 
     do {
-      let joined = try await operations.joinWorkspace(appState, identifier, inviteCode)
-      if let joined {
+      let outcome = try await operations.joinWorkspace(appState, identifier, inviteCode)
+      applyDiscoveryResult(outcome.discovery)
+      if let joined = outcome.joinedWorkspace {
         upsertWorkspace(joined)
         selection = .workspace(joined.groupDid)
         CatbirdFeedback.play(.follow)
       }
-      return joined
+      return outcome.joinedWorkspace
     } catch {
       statusBannerError = UserFacingError.message(
         for: error,
@@ -209,6 +210,10 @@ extension WorkspaceStore {
     workspace: WorkspaceSummary,
     channel: ChannelRecordDto
   ) async -> Bool {
+    if await operations.isLocallyJoinedConversation(appState, channel.conversationId) {
+      return true
+    }
+
     guard let inviteLinkId = channel.inviteLinkId,
       let inviteSecret = channel.inviteSecret,
       !inviteLinkId.isEmpty,

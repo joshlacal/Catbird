@@ -171,7 +171,7 @@
           }
           if let audioEmbed = await voiceSender.sendPreview(
             convoId: conversationId,
-            coordinator: appState.mlsCoordinator
+            coordinator: appState.effectiveMLSAppState.mlsCoordinator
           ) {
             guard appState.userDID == expectedUserDID else { return }
             await dataSource.sendVoiceMessage(audioEmbed)
@@ -203,7 +203,7 @@
             if let embed = await sender.processImage(
               data: data,
               convoId: conversationId,
-              coordinator: appState.mlsCoordinator
+              coordinator: appState.effectiveMLSAppState.mlsCoordinator
             ) {
               guard appState.userDID == expectedUserDID else { return }
               controller.dataSource?.attachedEmbed = .image(embed)
@@ -297,14 +297,17 @@
           .catbirdSheetChrome(detents: [.large], usesGroupedBackground: true)
         }
         .sheet(item: $peerRepinTarget) { target in
-          let coordinator = appState.mlsCoordinator
+          let effective = appState.effectiveMLSAppState
+          let coordinator = effective.mlsCoordinator
           MLSPeerRepinSheet(
             target: target,
             coordinator: coordinator,
             isReviewCurrent: {
-              !sceneContext.isInvalidated && sceneContext.accountDID == appState.userDID
-                && !appState.isAccountSwitchSuspended && appState.mlsCoordinator === coordinator
-                && coordinator?.accountDid == appState.userDID && controller.hasPendingPeerKeyChange(target.peerDID)
+              let currentEffective = appState.effectiveMLSAppState
+              return !sceneContext.isInvalidated && sceneContext.accountDID == appState.userDID
+                && !appState.isAccountSwitchSuspended && currentEffective.mlsCoordinator === coordinator
+                && coordinator?.accountDid == currentEffective.userDID
+                && controller.hasPendingPeerKeyChange(target.peerDID)
             },
             onConfirmed: { repinnedDID in controller.markPeerRepinned(repinnedDID) }
           )

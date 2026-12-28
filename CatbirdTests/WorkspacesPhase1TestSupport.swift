@@ -41,8 +41,8 @@ enum WorkspacesPhase1TestSupport {
       historyPolicy: .shared,
       rollingDays: nil,
       postPolicy: postPolicy,
-      inviteLinkId: nil,
-      inviteSecret: nil,
+      inviteLinkId: "link-general-1",
+      inviteSecret: "secret-general-1",
       inviteMode: "open",
       archived: false,
       createdAt: "2026-12-28T12:00:00Z",
@@ -112,9 +112,70 @@ enum WorkspacesPhase1TestSupport {
     return GroupSessionAccountsFixture(personal: personal, group: group, input: input)
   }
 
+  static func makeSecondWorkspace(conversationID: String = "convo-eng-999") -> WorkspaceSummary {
+    let base = makeSampleWorkspace()
+    let groupDid = "did:plc:secondws00000000000000"
+    let channel = ChannelRecordDto(
+      rkey: "ch-eng",
+      spaceUri: "at:space/\(groupDid)/blue.catbird.chat.channels/default",
+      channelMode: "mls",
+      conversationId: conversationID,
+      sequencerDid: CatbirdWorkspaceDefaults.defaultSequencerDID,
+      categoryRkey: nil,
+      name: "engineering",
+      topic: nil,
+      order: 10,
+      historyPolicy: .shared,
+      rollingDays: nil,
+      postPolicy: .allMembers,
+      inviteLinkId: nil,
+      inviteSecret: nil,
+      inviteMode: "open",
+      archived: false,
+      createdAt: "2026-12-28T12:00:00Z",
+      bindingStatus: .verified
+    )
+    return WorkspaceSummary(
+      groupDid: groupDid,
+      handle: "eng.groups.catbird.blue",
+      displayName: "Engineering",
+      description: nil,
+      hostOrigin: CatbirdWorkspaceDefaults.defaultGroupHostOrigin,
+      hostDid: CatbirdWorkspaceDefaults.defaultGroupHostDID,
+      memberCount: 5,
+      viewerRoles: ["member"],
+      viewerMlsRole: .member,
+      config: base.config,
+      categories: [],
+      channels: [channel]
+    )
+  }
+
+  static func makeUnenabledGroup(
+    groupDID: String = externalGroupDID,
+    handle: String = "community.tidder.social",
+    displayName: String = "Tidder Community",
+    viewerIsAdmin: Bool = false
+  ) -> JoinedGroupWithoutChannels {
+    JoinedGroupWithoutChannels(
+      groupDid: groupDID,
+      handle: handle,
+      displayName: displayName,
+      description: nil,
+      hostOrigin: "https://groups.catbird.blue",
+      hostDid: "did:web:groups.catbird.blue",
+      memberCount: 12,
+      viewerRoles: viewerIsAdmin ? ["admin"] : ["member"],
+      viewerIsAdmin: viewerIsAdmin
+    )
+  }
+
   static func makeTrackingOperations(
     onNetworkCall: @escaping @MainActor @Sendable () -> Void,
-    discoveryResult: WorkspaceDiscoveryResult = WorkspaceDiscoveryResult(workspaces: [], withoutChannels: [])
+    discoveryResult: WorkspaceDiscoveryResult = WorkspaceDiscoveryResult(workspaces: [], withoutChannels: []),
+    locallyJoinedConversationIDs: Set<String> = [],
+    joinWorkspaceOutcome: WorkspaceJoinOutcome? = nil,
+    onJoinChannel: (@MainActor @Sendable (JoinChannelInput) -> Void)? = nil
   ) -> WorkspaceOperations {
     func trackAndFail<T>() throws -> T {
       onNetworkCall()
@@ -133,11 +194,16 @@ enum WorkspacesPhase1TestSupport {
       enableChannelsForGroup: { _, _ in try trackAndFail() },
       joinWorkspace: { _, _, _ in
         onNetworkCall()
-        return nil
+        return joinWorkspaceOutcome ?? WorkspaceJoinOutcome(joinedWorkspace: nil, discovery: discoveryResult)
       },
       createCategory: { _, _ in try trackAndFail() },
       createChannel: { _, _ in try trackAndFail() },
-      joinChannel: { _, _ in try trackAndFail() },
+      isLocallyJoinedConversation: { _, convoID in locallyJoinedConversationIDs.contains(convoID) },
+      joinChannel: { _, input in
+        onNetworkCall()
+        onJoinChannel?(input)
+        return makeRedeemResult(for: input)
+      },
       updateChannelCategory: { _, _ in try trackAndFail() },
       inspectWorkspaceChannelDrift: { _, _ in try trackAndFail() },
       reconcileWorkspaceChannel: { _, target in
@@ -153,6 +219,17 @@ enum WorkspacesPhase1TestSupport {
         onNetworkCall()
         return []
       }
+    )
+  }
+
+  private static func makeRedeemResult(for input: JoinChannelInput) -> RedeemInviteLinkResult {
+    RedeemInviteLinkResult(
+      outcome: .joinedAwaitingLeaf,
+      conversationId: input.conversationId,
+      sequencerDid: input.sequencerDid,
+      inviteLinkId: input.inviteLinkId,
+      recoveryRequestId: nil,
+      joinRequest: nil
     )
   }
 

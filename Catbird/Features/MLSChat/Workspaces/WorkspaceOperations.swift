@@ -30,6 +30,11 @@ struct WorkspaceEjectionParams: Sendable {
   let ejectedPriorRoles: [String]?
 }
 
+struct WorkspaceJoinOutcome: Sendable {
+  let joinedWorkspace: WorkspaceSummary?
+  let discovery: WorkspaceDiscoveryResult
+}
+
 /// Dependency-injected operations backing `WorkspaceStore` so unit tests can assert zero
 /// network calls on fresh sign-in (`ctl #2`), external group partitioning, and drift reconciliation.
 struct WorkspaceOperations: Sendable {
@@ -37,9 +42,10 @@ struct WorkspaceOperations: Sendable {
   var requestWorkspaceAdmission: @MainActor @Sendable (AppState, String) async throws -> String?
   var createWorkspace: @MainActor @Sendable (AppState, CreateWorkspaceInput) async throws -> WorkspaceSummary
   var enableChannelsForGroup: @MainActor @Sendable (AppState, EnableChannelsInput) async throws -> WorkspaceSummary
-  var joinWorkspace: @MainActor @Sendable (AppState, String, String?) async throws -> WorkspaceSummary?
+  var joinWorkspace: @MainActor @Sendable (AppState, String, String?) async throws -> WorkspaceJoinOutcome
   var createCategory: @MainActor @Sendable (AppState, WorkspaceCategoryCreateParams) async throws -> CategoryRecordDto
   var createChannel: @MainActor @Sendable (AppState, CreateChannelInput) async throws -> ChannelRecordDto
+  var isLocallyJoinedConversation: @MainActor @Sendable (AppState, String) async -> Bool
   var joinChannel: @MainActor @Sendable (AppState, JoinChannelInput) async throws -> RedeemInviteLinkResult
   var updateChannelCategory:
     @MainActor @Sendable (AppState, UpdateChannelCategoryInput) async throws -> ChannelRecordDto
@@ -101,6 +107,18 @@ struct WorkspaceOperations: Sendable {
       let coordinator = try await Self.requireCoordinator(for: appState)
       return try await coordinator.createChannel(input)
     },
+    isLocallyJoinedConversation: { appState, conversationId in
+      guard let coordinator = await appState.resolvedMLSCoordinatorForCurrentSession() else {
+        return false
+      }
+      if (try? await coordinator.getGroupMetadata(conversationId: conversationId)) != nil {
+        return true
+      }
+      guard let rows = try? await coordinator.listConversations(limit: 200) else {
+        return false
+      }
+      return rows.contains { $0.conversationId == conversationId }
+    },
     joinChannel: { appState, input in
       let coordinator = try await Self.requireCoordinator(for: appState)
       return try await coordinator.joinChannel(input)
@@ -154,13 +172,15 @@ struct WorkspaceOperations: Sendable {
       )
     }
   )
+}
 
+extension WorkspaceOperations {
   @MainActor
-  private static func performJoinWorkspace(
+  fileprivate static func performJoinWorkspace(
     appState: AppState,
     rawIdentifier: String,
     inviteCode: String?
-  ) async throws -> WorkspaceSummary? {
+  ) async throws -> WorkspaceJoinOutcome {
     let coordinator = try await requireCoordinator(for: appState)
     let trimmed = rawIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
@@ -168,8 +188,10 @@ struct WorkspaceOperations: Sendable {
     }
 
     if trimmed.hasPrefix("https://") || trimmed.hasPrefix("catbird://") {
-      _ = try await coordinator.redeemInviteLink(trimmed)
-      return try await coordinator.discoverJoinedGroupsPartitioned().workspaces.first
+      let redeemed = try await coordinator.redeemInviteLink(trimmed)
+      let discovery = try await coordinator.discoverJoinedGroupsPartitioned()
+      let matched = matchingWorkspace(forConversationID: redeemed.conversationId, in: discovery.workspaces)
+      return WorkspaceJoinOutcome(joinedWorkspace: matched, discovery: discovery)
     }
 
     let personalClient = personalATProtoClient(for: appState)
@@ -180,7 +202,23 @@ struct WorkspaceOperations: Sendable {
       hostOrigin: groupHost.origin,
       hostDid: groupHost.did
     )
+    try await submitAtgrpJoinRequest(
+      resolvedDID: resolvedDID,
+      groupHost: groupHost,
+      inviteCode: inviteCode,
+      client: personalClient
+    )
+    let discovery = try await coordinator.discoverJoinedGroupsPartitioned()
+    let matched = discovery.workspaces.first { $0.groupDid == resolvedDID }
+    return WorkspaceJoinOutcome(joinedWorkspace: matched, discovery: discovery)
+  }
 
+  private static func submitAtgrpJoinRequest(
+    resolvedDID: String,
+    groupHost: (origin: String, did: String),
+    inviteCode: String?,
+    client: ATProtoClient
+  ) async throws {
     let did = try DID(didString: resolvedDID)
     let trimmedCode = inviteCode?.trimmingCharacters(in: .whitespacesAndNewlines)
     let inviteURI = trimmedCode.flatMap { value -> ATProtocolURI? in
@@ -192,27 +230,73 @@ struct WorkspaceOperations: Sendable {
       let hostClient = try GroupSessionPresentation.makeGroupHostClient(
         origin: hostURL,
         serviceDID: groupHost.did,
-        client: personalClient
+        client: client
       )
       _ = try? await hostClient.redeemAdmission(token: code)
     }
 
     let joinInput = OrgAtgrpRequestJoin.Input(group: did, invite: inviteURI, message: nil)
-    let joinResponse = try await personalClient.procedure(
-      OrgAtgrpRequestJoin.typeIdentifier,
-      body: .json(encoding: joinInput),
-      options: XRPCCallOptions(proxy: "\(groupHost.did)#atgrp")
-    )
-    if let output = try? joinResponse.decode(OrgAtgrpRequestJoin.Output.self),
-      output.status.lowercased() == "pending"
-    {
-      throw MlsError.InvalidInput(
-        message: "Join request sent. Waiting for a workspace admin to approve."
+    do {
+      let joinResponse = try await client.procedure(
+        OrgAtgrpRequestJoin.typeIdentifier,
+        body: .json(encoding: joinInput),
+        options: XRPCCallOptions(proxy: "\(groupHost.did)#atgrp")
       )
+      if let output = try? joinResponse.decode(OrgAtgrpRequestJoin.Output.self),
+        output.status.lowercased() == "pending"
+      {
+        throw MlsError.InvalidInput(
+          message: "Join request sent. Waiting for a workspace admin to approve."
+        )
+      }
+    } catch {
+      guard isAlreadyMemberJoinError(error) else {
+        throw error
+      }
     }
+  }
 
-    let discovery = try await coordinator.discoverJoinedGroupsPartitioned()
-    return discovery.workspaces.first { $0.groupDid == resolvedDID }
+  nonisolated static func matchingWorkspace(
+    forConversationID conversationID: String,
+    in workspaces: [WorkspaceSummary]
+  ) -> WorkspaceSummary? {
+    workspaces.first { workspace in
+      workspace.channels.contains { $0.conversationId == conversationID }
+    } ?? workspaces.first
+  }
+
+  nonisolated static func isAlreadyMemberJoinError(_ error: Error) -> Bool {
+    if let xrpcError = error as? ATProtoXRPCError {
+      if xrpcError.statusCode == 409 { return true }
+      let name = xrpcError.error.lowercased()
+      if name == "alreadymember" || name == "already_member" { return true }
+    }
+    let lowered = String(describing: error).lowercased()
+    return lowered.contains("alreadymember")
+      || lowered.contains("already_member")
+      || lowered.contains("already a member")
+  }
+
+  nonisolated static func resolveHostEndpoint(
+    groupDID: String,
+    resolvedPDSURL: URL?
+  ) -> (origin: String, did: String) {
+    if let pdsURL = resolvedPDSURL,
+      let host = pdsURL.host?.lowercased(),
+      !host.isEmpty
+    {
+      return ("\(pdsURL.scheme ?? "https")://\(host)", "did:web:\(host)")
+    }
+    if groupDID.hasPrefix("did:web:") {
+      let suffix = String(groupDID.dropFirst("did:web:".count)).lowercased()
+      if !suffix.isEmpty, !suffix.contains(":") {
+        return ("https://\(suffix)", "did:web:\(suffix)")
+      }
+    }
+    return (
+      CatbirdWorkspaceDefaults.defaultGroupHostOrigin,
+      CatbirdWorkspaceDefaults.defaultGroupHostDID
+    )
   }
 
   private static func resolveGroupDID(
@@ -232,7 +316,7 @@ struct WorkspaceOperations: Sendable {
   }
 
   @MainActor
-  private static func requireCoordinator(for appState: AppState) async throws -> MLSClientCoordinator {
+  fileprivate static func requireCoordinator(for appState: AppState) async throws -> MLSClientCoordinator {
     let resolution = appState.workspaceSessionIdentityResolution()
     switch resolution {
     case .memberSignInRequired(let groupDid, _, _, let memberDid, _):
@@ -250,7 +334,7 @@ struct WorkspaceOperations: Sendable {
   }
 
   @MainActor
-  private static func personalATProtoClient(for appState: AppState) -> ATProtoClient {
+  fileprivate static func personalATProtoClient(for appState: AppState) -> ATProtoClient {
     appState.routedPersonalAppStateForGroupSession()?.client ?? appState.client
   }
 
@@ -258,21 +342,7 @@ struct WorkspaceOperations: Sendable {
     groupDID: String,
     client: ATProtoClient
   ) async -> (origin: String, did: String) {
-    if groupDID.hasPrefix("did:web:") {
-      let host = String(groupDID.dropFirst("did:web:".count))
-      if !host.isEmpty {
-        return ("https://\(host)", "did:web:\(host)")
-      }
-    }
-    if let pdsURL = try? await client.resolveDIDToPDSURL(did: groupDID, forceRefresh: false),
-      let host = pdsURL.host?.lowercased(),
-      !host.isEmpty
-    {
-      return ("\(pdsURL.scheme ?? "https")://\(host)", "did:web:\(host)")
-    }
-    return (
-      CatbirdWorkspaceDefaults.defaultGroupHostOrigin,
-      CatbirdWorkspaceDefaults.defaultGroupHostDID
-    )
+    let pdsURL = try? await client.resolveDIDToPDSURL(did: groupDID, forceRefresh: false)
+    return resolveHostEndpoint(groupDID: groupDID, resolvedPDSURL: pdsURL)
   }
 }

@@ -90,12 +90,13 @@
           .inspectorColumnWidth(min: 260, ideal: 310, max: 380)
         }
         .sheet(isPresented: $showingLabyrinthSettings) {
+          let effective = appState.effectiveMLSAppState
           NavigationStack {
             LabyrinthSettingsAndRestoreView(
-              coordinator: appState.mlsCoordinator,
-              currentDeviceId: appState.resolvedMLSDeviceID()
+              coordinator: effective.mlsCoordinator,
+              currentDeviceId: effective.resolvedMLSDeviceID()
             )
-            .id(appState.mlsCoordinator?.accountDidHash)
+            .id(effective.mlsCoordinator?.accountDidHash)
             .catbirdSheetToolbar(
               cancelTitle: "Done",
               onCancel: { showingLabyrinthSettings = false }
@@ -140,17 +141,29 @@
           .frame(minWidth: 460, minHeight: 520)
         }
         .sheet(item: $blockTarget) { target in
+          let isChannel =
+            controller.workspaceChannelContext != nil
+            || appState.workspaceStore.channelContext(for: conversationId) != nil
+            || appState.effectiveMLSAppState.workspaceStore.channelContext(for: conversationId) != nil
           BlockChatSenderSheet(
             senderDid: target.did,
             senderHandle: target.handle,
             senderDisplayName: target.displayName,
             conversationId: conversationId,
-            onBlocked: {
-              showingGroupInfo = false
-              NotificationCenter.default.post(
-                name: Notification.Name("MLSConversationLeft"),
-                object: conversationId
-              )
+            isWorkspaceChannel: isChannel,
+            onBlocked: {},
+            onCompleted: { didLeave in
+              if didLeave && !isChannel {
+                showingGroupInfo = false
+                NotificationCenter.default.post(
+                  name: Notification.Name("MLSConversationLeft"),
+                  object: conversationId
+                )
+              } else {
+                Task { @MainActor in
+                  await controller.dataSource?.loadMessages()
+                }
+              }
             }
           )
           .environment(appState)
@@ -219,19 +232,21 @@
         .onChange(of: pendingInspectorConvoId) { _, _ in
           consumePendingInspectorRequest()
         }
-        .onChange(of: appState.mlsCoordinator?.lastChangeEvent) { _, event in
+        .onChange(of: appState.effectiveMLSAppState.mlsCoordinator?.lastChangeEvent) { _, event in
           controller.handleCoordinatorChangeEvent(event, appState: appState)
         }
-        .onChange(of: appState.mlsCoordinator?.securityEventRevision) { _, _ in
+        .onChange(of: appState.effectiveMLSAppState.mlsCoordinator?.securityEventRevision) { _, _ in
+          let effective = appState.effectiveMLSAppState
           controller.syncSecurityAlerts(
-            from: appState.mlsCoordinator,
-            currentUserDID: appState.userDID
+            from: effective.mlsCoordinator,
+            currentUserDID: effective.userDID
           )
         }
         .onChange(of: controller.memberDIDs) { _, _ in
+          let effective = appState.effectiveMLSAppState
           controller.syncSecurityAlerts(
-            from: appState.mlsCoordinator,
-            currentUserDID: appState.userDID
+            from: effective.mlsCoordinator,
+            currentUserDID: effective.userDID
           )
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSOpenConversationInfo"))) { note in

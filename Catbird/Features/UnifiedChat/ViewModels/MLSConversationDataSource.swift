@@ -194,6 +194,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   /// (or local Bluesky block cache fallback). Zero pairwise `getRelationships` calls.
   @ObservationIgnored private var collapsedBlockedMessageIDs: Set<String> = []
   @ObservationIgnored private var localBlockedSenderDIDs: Set<String> = []
+  @ObservationIgnored private var isWorkspaceChannelFlag: Bool
+  @ObservationIgnored private var hasAttemptedBlockCacheWarmup = false
+  @ObservationIgnored nonisolated(unsafe) private var graphChangedObserver: NSObjectProtocol?
 
   /// Stored snapshot of visible messages (`confirmedMessages` + unsuperseded `pendingSends`)
   /// backed by an O(1) Int-index dictionary so cell dequeues never copy 400B structs or scan O(N).
@@ -389,7 +392,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     appState: AppState?,
     mlsCoordinator: MLSClientCoordinator? = nil,
     actionPerformer: MLSMessageActionPerformer? = nil,
-    pendingSendStore: ChatPendingSendStore? = nil
+    pendingSendStore: ChatPendingSendStore? = nil,
+    isWorkspaceChannel: Bool = false
   ) {
     self.conversationId = conversationId
     let canonicalAccount = (try? MLSAppGroupStorage.canonicalizeAccountDid(currentUserDID)) ?? currentUserDID
@@ -398,6 +402,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     self.appState = appState
     self.injectedCoordinator = mlsCoordinator
     self.actionPerformer = actionPerformer
+    self.isWorkspaceChannelFlag = isWorkspaceChannel
     let resolvedStore = pendingSendStore ?? (appState != nil ? .shared : nil)
     self.pendingSendStore = resolvedStore
     self.isGroupConversation = appState?.mlsConversations
@@ -410,6 +415,41 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         rebuildVisibleMessages()
       }
     }
+    self.graphChangedObserver = NotificationCenter.default.addObserver(
+      forName: NSNotification.Name("UserGraphChanged"),
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        await self?.handleUserGraphChanged()
+      }
+    }
+  }
+
+  deinit {
+    if let graphChangedObserver {
+      NotificationCenter.default.removeObserver(graphChangedObserver)
+    }
+  }
+
+  var isWorkspaceChannelForTesting: Bool {
+    resolvedIsWorkspaceChannel
+  }
+
+  private var resolvedIsWorkspaceChannel: Bool {
+    if isWorkspaceChannelFlag { return true }
+    if appState?.workspaceStore.channelContext(for: conversationId) != nil { return true }
+    return AppStateManager.shared.lifecycle.appState?.workspaceStore.channelContext(for: conversationId) != nil
+  }
+
+  private func handleUserGraphChanged() async {
+    guard resolvedIsWorkspaceChannel, let appState else { return }
+    let cachedBlocks = await appState.graphManager.blockCache
+    localBlockedSenderDIDs = Set(cachedBlocks.map { MLSProfileEnricher.canonicalDID($0) })
+    if let coordinator = activeCoordinator {
+      try? await coordinator.setLocalBlockedDids(Array(cachedBlocks))
+    }
+    await loadMessages()
   }
 
   /// Returns `true` when an authoritative, non-empty member roster excludes the local account.
@@ -509,6 +549,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     profileRetryTask?.cancel()
     profileRetryTask = nil
     profileRetryAttempt = 0
+    if let graphChangedObserver {
+      NotificationCenter.default.removeObserver(graphChangedObserver)
+      self.graphChangedObserver = nil
+    }
   }
 
   // MARK: - Visible Snapshot & O(1) Lookup Maintenance
@@ -1404,9 +1448,14 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       transcriptLoadState = .loading
     }
     do {
-      let isWorkspaceChannel = appState?.workspaceStore.channelContext(for: self.conversationId) != nil
+      let isWorkspaceChannel = resolvedIsWorkspaceChannel
       if isWorkspaceChannel, let appState {
-        let cachedBlocks = await appState.graphManager.blockCache
+        var cachedBlocks = await appState.graphManager.blockCache
+        if cachedBlocks.isEmpty && !hasAttemptedBlockCacheWarmup {
+          hasAttemptedBlockCacheWarmup = true
+          _ = try? await appState.graphManager.refreshBlockCache()
+          cachedBlocks = await appState.graphManager.blockCache
+        }
         localBlockedSenderDIDs = Set(cachedBlocks.map { MLSProfileEnricher.canonicalDID($0) })
         try? await coordinator.setLocalBlockedDids(Array(cachedBlocks))
       }

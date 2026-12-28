@@ -269,3 +269,107 @@ struct WorkspacesPhase1Tests {
     #expect(store.channelContext(for: "convo-general-001")?.shouldAutoInspectDrift == false)
   }
 }
+
+extension WorkspacesPhase1Tests {
+  @Test("Blocking in a workspace channel never auto-leaves; DM blocking honors leave toggle")
+  func test_channel_block_never_auto_leaves() {
+    #expect(
+      !BlockChatSenderSheet.shouldLeaveConversationAfterBlock(
+        conversationId: "convo-general-001", isWorkspaceChannel: true, leaveToggleOn: true
+      ))
+    #expect(
+      BlockChatSenderSheet.shouldLeaveConversationAfterBlock(
+        conversationId: "dm-001", isWorkspaceChannel: false, leaveToggleOn: true
+      ))
+    #expect(
+      !BlockChatSenderSheet.shouldLeaveConversationAfterBlock(
+        conversationId: "dm-001", isWorkspaceChannel: false, leaveToggleOn: false
+      ))
+  }
+
+  @Test("joinChannelIfNeeded skips invite redemption when already locally joined and redeems when unjoined")
+  func test_join_channel_skips_redeem_when_locally_joined() async {
+    let workspace = Fixtures.makeSampleWorkspace()
+    let channel = workspace.channels[0]
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appState = AppState(userDID: Fixtures.personalDID, client: client)
+
+    var joinedCalls = 0
+    let joinedStore = WorkspaceStore(
+      operations: Fixtures.makeTrackingOperations(
+        onNetworkCall: { joinedCalls += 1 },
+        locallyJoinedConversationIDs: [channel.conversationId]
+      ),
+      settings: Fixtures.makeIsolatedSettings()
+    )
+    #expect(await joinedStore.joinChannelIfNeeded(appState: appState, workspace: workspace, channel: channel))
+    #expect(joinedCalls == 0)
+
+    var unjoinedCalls = 0
+    let unjoinedStore = WorkspaceStore(
+      operations: Fixtures.makeTrackingOperations(onNetworkCall: { unjoinedCalls += 1 }),
+      settings: Fixtures.makeIsolatedSettings()
+    )
+    #expect(await unjoinedStore.joinChannelIfNeeded(appState: appState, workspace: workspace, channel: channel))
+    #expect(unjoinedCalls == 1)
+  }
+
+  @Test("Workspace join matching, host endpoint resolution, 409 AlreadyMember, and unverified placeholder role")
+  func test_join_matching_host_resolution_and_placeholder_role() async {
+    let firstWS = Fixtures.makeSampleWorkspace()
+    let secondWS = Fixtures.makeSecondWorkspace(conversationID: "convo-eng-999")
+    #expect(
+      WorkspaceOperations.matchingWorkspace(forConversationID: "convo-eng-999", in: [firstWS, secondWS])?.groupDid
+        == secondWS.groupDid)
+
+    let subdomain = WorkspaceOperations.resolveHostEndpoint(
+      groupDID: "did:web:team.groups.catbird.blue",
+      resolvedPDSURL: URL(string: "https://groups.catbird.blue")
+    )
+    #expect(subdomain.origin == "https://groups.catbird.blue" && subdomain.did == "did:web:groups.catbird.blue")
+
+    let pathFallback = WorkspaceOperations.resolveHostEndpoint(
+      groupDID: "did:web:example.org:groups:team",
+      resolvedPDSURL: nil
+    )
+    #expect(pathFallback.origin == CatbirdWorkspaceDefaults.defaultGroupHostOrigin)
+
+    let conflict = ATProtoXRPCError(error: "AlreadyMember", message: "Already a member", statusCode: 409)
+    #expect(WorkspaceOperations.isAlreadyMemberJoinError(conflict))
+
+    let unenabled = Fixtures.makeUnenabledGroup()
+    let ops = Fixtures.makeTrackingOperations(
+      onNetworkCall: {},
+      joinWorkspaceOutcome: WorkspaceJoinOutcome(
+        joinedWorkspace: nil,
+        discovery: WorkspaceDiscoveryResult(workspaces: [], withoutChannels: [unenabled])
+      )
+    )
+    let store = WorkspaceStore(operations: ops, settings: Fixtures.makeIsolatedSettings())
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let appState = AppState(userDID: Fixtures.personalDID, client: client)
+    #expect(await store.joinWorkspace(appState: appState, identifier: "community.tidder.social") == nil)
+    #expect(store.groupsWithoutChannels.map(\.groupDid) == [Fixtures.externalGroupDID])
+
+    let fixture = Fixtures.makeGroupSessionAccounts()
+    let resolution = WorkspaceSessionIdentityResolver.resolve(
+      input: fixture.input, signedInAccounts: [fixture.personal, fixture.group]
+    )
+    store.syncAccountContext(accountDID: fixture.group.did, resolution: resolution)
+    #expect(store.actingGroupPlaceholder?.viewerIsAdmin == false)
+    #expect(store.actingGroupPlaceholder?.hostOrigin.isEmpty == true)
+  }
+
+  @Test("MLSConversationDataSource preserves explicit workspace channel flag across group-session routing")
+  func test_datasource_preserves_workspace_channel_flag_for_group_session() async {
+    let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let memberAppState = AppState(userDID: Fixtures.personalDID, client: client)
+    let source = MLSConversationDataSource(
+      conversationId: "convo-general-001",
+      currentUserDID: Fixtures.personalDID,
+      appState: memberAppState,
+      isWorkspaceChannel: true
+    )
+    #expect(source.isWorkspaceChannelForTesting)
+  }
+}
