@@ -133,20 +133,6 @@
       "raw_spacing" : 3,
       "swiftlint.no_raw_corner_radius" : 1
     },
-    "Catbird/Features/Auth/Views/InviteFriendsView.swift" : {
-      "off_grid_spacing" : 3,
-      "raw_color" : 28,
-      "raw_font" : 1,
-      "raw_spacing" : 11
-    },
-    "Catbird/Features/Auth/Views/InviteScannerView.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_color" : 14,
-      "raw_corner_radius" : 2,
-      "raw_font" : 3,
-      "raw_spacing" : 23,
-      "swiftlint.no_raw_corner_radius" : 2
-    },
     "Catbird/Features/Auth/Views/LoginView.swift" : {
       "deprecated_foreground_color" : 2,
       "off_grid_spacing" : 2,
@@ -674,12 +660,6 @@
       "raw_color" : 1,
       "raw_spacing" : 9
     },
-    "Catbird/Features/StarterPack/Views/StarterPackQRCodeCard.swift" : {
-      "deprecated_foreground_color" : 2,
-      "raw_color" : 4,
-      "raw_font" : 1,
-      "raw_spacing" : 9
-    },
     "Catbird/Features/Streamplace/Views/StreamplaceVideoCard.swift" : {
       "off_grid_spacing" : 1,
       "raw_color" : 5,
@@ -716,23 +696,23 @@
     }
   },
   "ruleTotals" : {
-    "deprecated_foreground_color" : 90,
-    "off_grid_spacing" : 51,
+    "deprecated_foreground_color" : 88,
+    "off_grid_spacing" : 47,
     "raw_animation" : 28,
-    "raw_color" : 305,
-    "raw_corner_radius" : 39,
-    "raw_font" : 111,
-    "raw_spacing" : 541,
+    "raw_color" : 259,
+    "raw_corner_radius" : 37,
+    "raw_font" : 106,
+    "raw_spacing" : 498,
     "raw_symbol_effect" : 4,
     "raw_transition" : 19,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 6,
-    "swiftlint.no_raw_corner_radius" : 38,
+    "swiftlint.no_raw_corner_radius" : 36,
     "swiftlint.no_raw_system_font_size" : 16,
     "swiftlint.no_raw_system_text_style_font" : 2,
     "swiftlint.no_raw_text_style_font" : 35,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 1287
+  "totalViolations" : 1183
 }
