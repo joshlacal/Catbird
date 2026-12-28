@@ -226,6 +226,8 @@ On December 28, 2026 we chose to make Communities available from Search and setu
 
 Pause a review after a service rate limit and require an account check before offering individual retries. Limit visible community trends to a successful read within this session and the past two minutes. Clear superseded media and withhold the cards on a failed refresh. This follows the service’s recheck interval and can be replaced when the API supplies a publication lifetime. Global Trends keeps its own cache behavior.
 
+Request current evidence for every new community trend reader and preview. Avoid storing or exporting the reader’s feed rows to widgets. A public trend address can stay the same after the eligible posts change. Drop existing rows on an explicit missing-trend response. A temporary failure on continuation preserves the page for retry.
+
 **Rejected** automatic follows and pins, inferring membership from activity, synchronizing hidden examples through global post preferences and reusing numeric community identifiers across catalog changes. Each could misrepresent a reader’s intent.
 
 **Reversible until** distribution for the new local records. The reading route can be revised independently of the account changes a reader already confirmed.

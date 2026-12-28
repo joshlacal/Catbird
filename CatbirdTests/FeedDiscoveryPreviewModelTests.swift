@@ -163,13 +163,16 @@ struct FeedDiscoveryPreviewModelTests {
   private func feed(
     _ name: String, publisher: String = "did:plc:creator1234567890123456"
   ) throws -> AppBskyFeedDefs.GeneratorView {
-    try JSONDecoder().decode(AppBskyFeedDefs.GeneratorView.self, from: Data("""
-      {"uri":"at://\(publisher)/app.bsky.feed.generator/\(name)",
-       "cid":"bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku",
-       "did":"did:plc:feedservice1234567890",
-       "creator":{"did":"did:plc:creator1234567890123456","handle":"creator.test"},
-       "displayName":"\(name)","indexedAt":"2026-01-01T00:00:00Z"}
-      """.utf8))
+    try JSONDecoder().decode(
+      AppBskyFeedDefs.GeneratorView.self,
+      from: Data(
+        """
+        {"uri":"at://\(publisher)/app.bsky.feed.generator/\(name)",
+         "cid":"bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku",
+         "did":"did:plc:feedservice1234567890",
+         "creator":{"did":"did:plc:creator1234567890123456","handle":"creator.test"},
+         "displayName":"\(name)","indexedAt":"2026-01-01T00:00:00Z"}
+        """.utf8))
   }
 
   private func post(_ name: String, viewer: String = "{}") throws -> AppBskyFeedDefs.FeedViewPost {
