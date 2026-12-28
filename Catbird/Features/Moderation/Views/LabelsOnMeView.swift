@@ -237,9 +237,9 @@ private struct AppealLabelSheet: SettingsFormContent {
               "\(appealDetails.count)/300 characters",
               comment: "Character count indicator for moderation appeal reason — variable is typed character count."
             )
-              .appFont(AppTextRole.caption)
-              .monospacedDigit()
-              .foregroundStyle(.secondary)
+            .appFont(AppTextRole.caption)
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
           } header: { Text("Reason for Appeal") } footer: {
             Text("Your appeal will be sent to the service that issued this label.")
           }

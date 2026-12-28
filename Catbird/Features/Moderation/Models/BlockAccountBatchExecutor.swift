@@ -191,22 +191,26 @@ extension BlockAccountBatchExecutor {
     case (1, 1):
       return String(
         localized: "Remove from 1 Group, Leave 1 Chat & Block @\(handle)",
-        comment: "Destructive batch button removing from 1 owned group, leaving 1 chat, and blocking — variable is handle."
+        comment:
+          "Destructive batch button removing from 1 owned group, leaving 1 chat, and blocking — variable is handle."
       )
     case (1, _):
       return String(
         localized: "Remove from 1 Group, Leave \(leaveCount) Chats & Block @\(handle)",
-        comment: "Destructive batch button removing from 1 owned group, leaving multiple chats, and blocking — variables are leave count and handle."
+        comment:
+          "Destructive batch button removing from 1 owned group, leaving multiple chats, and blocking — variables are leave count and handle."
       )
     case (_, 1):
       return String(
         localized: "Remove from \(ownerRemovalCount) Groups, Leave 1 Chat & Block @\(handle)",
-        comment: "Destructive batch button removing from multiple owned groups, leaving 1 chat, and blocking — variables are removal count and handle."
+        comment:
+          "Destructive batch button removing from multiple owned groups, leaving 1 chat, and blocking — variables are removal count and handle."
       )
     default:
       return String(
         localized: "Remove from \(ownerRemovalCount) Groups, Leave \(leaveCount) Chats & Block @\(handle)",
-        comment: "Destructive batch button removing from multiple owned groups, leaving multiple chats, and blocking — variables are counts and handle."
+        comment:
+          "Destructive batch button removing from multiple owned groups, leaving multiple chats, and blocking — variables are counts and handle."
       )
     }
   }

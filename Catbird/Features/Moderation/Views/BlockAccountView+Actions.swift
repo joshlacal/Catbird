@@ -122,7 +122,8 @@ extension BlockAccountView {
 
   func handleMutualGroupsError(_ error: Error, fallbackError: String) {
     let desc = error.localizedDescription
-    let isUnavailable = desc.localizedCaseInsensitiveContains("unsupported")
+    let isUnavailable =
+      desc.localizedCaseInsensitiveContains("unsupported")
       || desc.localizedCaseInsensitiveContains("unauthorized")
       || desc.localizedCaseInsensitiveContains("forbidden")
       || desc.localizedCaseInsensitiveContains("scope")
@@ -159,7 +160,8 @@ extension BlockAccountView {
   }
 
   func makeBatchTargets() -> ([BlockAccountMLSTarget], [BlockAccountMutualGroupTarget]) {
-    let mlsTargets = affectedMLSConversations
+    let mlsTargets =
+      affectedMLSConversations
       .filter { selectedMLSConversationIDs.contains($0.conversationID) }
       .map {
         BlockAccountMLSTarget(
@@ -167,7 +169,8 @@ extension BlockAccountView {
           title: BlockAccountBatchExecutor.mlsConversationTitle($0.title)
         )
       }
-    let groupTargets = mutualGroups
+    let groupTargets =
+      mutualGroups
       .filter { selectedMutualGroupIDs.contains($0.id) }
       .map {
         BlockAccountMutualGroupTarget(

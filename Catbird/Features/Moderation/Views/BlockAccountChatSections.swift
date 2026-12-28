@@ -134,7 +134,8 @@ struct BlockAccountMLSSectionView: View {
         } else {
           Text(
             "Couldn’t verify current membership for \(effectiveCount) encrypted chats. They won’t be left automatically.",
-            comment: "Fallback notice when multiple encrypted chats could not be verified before blocking — variable is count."
+            comment:
+              "Fallback notice when multiple encrypted chats could not be verified before blocking — variable is count."
           )
         }
       } else {

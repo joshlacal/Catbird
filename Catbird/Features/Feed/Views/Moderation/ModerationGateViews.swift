@@ -263,9 +263,9 @@ extension EnvironmentValues {
 
 // MARK: - Reveal helpers
 
-private extension ModerationRevealState {
+extension ModerationRevealState {
   /// Revealed for `moderationUI`'s causes, or concealed when `moderationUI` is `nil`.
-  init(revealing moderationUI: ModerationUI?) {
+  fileprivate init(revealing moderationUI: ModerationUI?) {
     self.init()
     if let moderationUI { show(moderationUI) }
   }
