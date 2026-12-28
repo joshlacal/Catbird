@@ -60,6 +60,9 @@ struct PostPresentationsModifier: ViewModifier {
         anchor
           .modifier(PostRevisionPresenter(state: postState, viewModel: viewModel, menu: contextMenuViewModel))
           .modifier(PostTranslationPresenter(state: postState, post: postState.currentPost))
+          .sheet(item: $postState.loggedOutPreviewTarget) { target in
+            LoggedOutPreviewSheet(target: target)
+          }
           .sheet(isPresented: $postState.showingReportView) {
             if case .circle(let circle) = visibilityContext {
               CircleReportView(

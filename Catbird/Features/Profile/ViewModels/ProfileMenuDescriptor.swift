@@ -5,6 +5,7 @@ import Petrel
 
 enum ProfileMenuActionID: Hashable, Sendable {
   case shareProfile(URL)
+  case previewLoggedOut
   case editOrGoLive
   case labelsOnAccount
   case switchAccount
@@ -124,10 +125,13 @@ struct ProfileMenuDescriptor: Equatable, Sendable {
               url: shareURL,
               title: String(localized: "Share Profile", comment: "Profile menu action to share profile URL."),
               systemImage: "square.and.arrow.up"
-            )
+            ),
+            previewLoggedOutItem
           ]
         )
       )
+    } else {
+      sections.append(ProfileMenuSection(id: "preview", items: [previewLoggedOutItem]))
     }
     sections.append(Self.makeCurrentUserAccountSection(context: context))
     if context.isDeveloperModeEnabled, let did = context.did, !did.isEmpty {
@@ -222,6 +226,7 @@ extension ProfileMenuDescriptor {
         )
       )
     }
+    items.append(Self.previewLoggedOutItem)
     if context.hasGermAction {
       items.append(
         .action(

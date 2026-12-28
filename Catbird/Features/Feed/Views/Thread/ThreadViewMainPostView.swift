@@ -249,6 +249,9 @@ private struct ThreadMainPostPresentationsModifier: ViewModifier {
         ATProtoRecordInspectorSheet(target: target)
           .toastContainer(using: appState.toastManager)
       }
+      .sheet(item: $postState.loggedOutPreviewTarget) { target in
+        LoggedOutPreviewSheet(target: target)
+      }
       .sheet(isPresented: $postState.showingReportView) {
         if case .circle(let circle) = visibilityContext {
           CircleReportView(post: post.value, circle: circle)
@@ -942,6 +945,12 @@ private struct ThreadMainPostOptionsMenu: View {
           )
         }
 
+          Button {
+            postState.loggedOutPreviewTarget = .post(.init(post: post.value))
+          } label: {
+            Label("Preview as Logged Out", systemImage: "eye")
+          }
+
         Divider()
       }
 
@@ -1096,13 +1105,13 @@ private struct ThreadMainPostOptionsMenu: View {
         }
       }
 
-      ATProtoDeveloperMenuSection(
-        uri: post.value.uri,
-        liveCID: post.value.cid.string,
-        authorDID: post.value.author.did.didString()
-      ) { target in
-        postState.recordInspectorTarget = target
-      }
+        ATProtoDeveloperMenuSection(
+          uri: post.value.uri,
+          liveCID: post.value.cid.string,
+          authorDID: post.value.author.did.didString()
+        ) { target in
+          postState.recordInspectorTarget = target
+        }
     } label: {
         optionsGlyph
           .postOptionsMenuLabel()

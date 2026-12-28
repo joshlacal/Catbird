@@ -18,6 +18,7 @@
     let onSelectRecentProfile: @MainActor (RecentProfileSearch) -> Void
     let onSelectSavedSearch: @MainActor (SavedSearch) -> Void
     let onSeeAllSavedSearches: @MainActor () -> Void
+    let onUpdateSearchText: @MainActor (String) -> Void
 
     @Environment(\.catbirdTheme) private var theme
 
@@ -31,45 +32,57 @@
     }
 
     var body: some View {
-      List {
-        if !trimmedText.isEmpty {
-          typeaheadContent(trimmed: trimmedText)
-        } else if hasSearchHistory || !viewModel.savedSearches.isEmpty {
-          if !viewModel.recentProfileSearches.isEmpty {
-            RecentProfilesSection(
-              profiles: viewModel.recentProfileSearches,
-              onSelect: onSelectRecentProfile,
-              onClear: { viewModel.clearRecentProfileSearches() }
-            )
-            .modifier(SearchSuggestionRowModifier())
-          }
-
-          if !viewModel.recentSearchEntries.isEmpty, appState.atProtoClient != nil {
-            RecentSearchesSection(
-              entries: viewModel.recentSearchEntries,
-              onSelect: onApplyRecentSearch,
-              onFill: onFillRecentSearch,
-              onDelete: { viewModel.deleteRecentSearch($0) },
-              onClear: { viewModel.clearRecentSearches() }
-            )
-          }
-
-          if !viewModel.savedSearches.isEmpty, appState.atProtoClient != nil {
-            savedSearchesSection
-          }
-        } else {
-          SearchHistoryEmptyHint()
-            .modifier(SearchSuggestionRowModifier())
-        }
-      }
-      .listStyle(.plain)
-      .scrollContentBackground(
-        SearchSuggestionsOverlayGate.suggestionsBackground(
-          suggestionsFillPage: SearchSuggestionsOverlayGate.suggestionsFillPage
+      VStack(spacing: 0) {
+        SearchOperatorChipBar(
+          searchText: bridgeState.searchText,
+          isSignedIn: appState.isAuthenticated && !appState.userDID.isEmpty,
+          recentProfiles: viewModel.recentProfileSearches,
+          client: appState.atProtoClient,
+          primaryLanguageSetting: appState.appSettings.primaryLanguage,
+          onUpdateQuery: onUpdateSearchText
         )
-      )
+
+        List {
+          if !trimmedText.isEmpty {
+            typeaheadContent(trimmed: trimmedText)
+          } else if hasSearchHistory || !viewModel.savedSearches.isEmpty {
+            if !viewModel.recentProfileSearches.isEmpty {
+              RecentProfilesSection(
+                profiles: viewModel.recentProfileSearches,
+                onSelect: onSelectRecentProfile,
+                onClear: { viewModel.clearRecentProfileSearches() }
+              )
+              .modifier(SearchSuggestionRowModifier())
+            }
+
+            if !viewModel.recentSearchEntries.isEmpty, appState.atProtoClient != nil {
+              RecentSearchesSection(
+                entries: viewModel.recentSearchEntries,
+                onSelect: onApplyRecentSearch,
+                onFill: onFillRecentSearch,
+                onDelete: { viewModel.deleteRecentSearch($0) },
+                onClear: { viewModel.clearRecentSearches() }
+              )
+            }
+
+            if !viewModel.savedSearches.isEmpty, appState.atProtoClient != nil {
+              savedSearchesSection
+            }
+          } else {
+            SearchHistoryEmptyHint()
+              .modifier(SearchSuggestionRowModifier())
+          }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(
+          SearchSuggestionsOverlayGate.suggestionsBackground(
+            suggestionsFillPage: SearchSuggestionsOverlayGate.suggestionsFillPage
+          )
+        )
+        .background(theme.surface(.canvas))
+        .scrollDismissesKeyboard(.interactively)
+      }
       .background(theme.surface(.canvas))
-      .scrollDismissesKeyboard(.interactively)
       .accessibilityIdentifier("search.suggestionsOverlay")
     }
 
@@ -189,8 +202,10 @@
         .padding(.top, Space.sm)
       }
     }
+  }
 
-    private func profileRow(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
+  extension SearchSuggestionsOverlayView {
+    fileprivate func profileRow(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
       HStack(spacing: Space.md) {
         AsyncProfileImage(
           url: URL(string: profile.avatar?.uriString() ?? ""),

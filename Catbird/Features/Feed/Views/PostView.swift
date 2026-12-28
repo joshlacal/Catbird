@@ -46,6 +46,7 @@ import SwiftUI
   var showingInteractionSettings = false
   var showingLabelsOnPost = false
   var recordInspectorTarget: ATProtoInspectorTarget?
+  var loggedOutPreviewTarget: LoggedOutPreviewTarget?
   var revealedMutedPreview: [String]?
   /// The hidden row's cause identity the viewer chose to show (see
   /// `PostModerationPresentation.filterIdentity`).
@@ -68,6 +69,7 @@ import SwiftUI
     self.revisionSheet = nil
     self.showingTranslationSheet = false
     self.recordInspectorTarget = nil
+    self.loggedOutPreviewTarget = nil
     self.postError = nil
     self.copilotContextToPresent = nil
     self.pendingDedicatedProposal = nil
@@ -115,7 +117,8 @@ import SwiftUI
   /// Whether any of the post's sheets or alerts is requested; `PostView` installs its
   /// presentations only while this is true.
   var hasPresentation: Bool {
-    revisionSheet != nil || showingTranslationSheet || showingReportView || showingAddToListSheet
+    revisionSheet != nil || showingTranslationSheet || loggedOutPreviewTarget != nil
+      || showingReportView || showingAddToListSheet
       || showingInteractionSettings || showingLabelsOnPost || isShowingCopilot
       || showDeleteConfirmation || showBlockConfirmation || showMuteUserConfirmation
       || showMuteThreadConfirmation || recordInspectorTarget != nil
@@ -964,6 +967,12 @@ private struct PostContentLayout: View {
           } label: {
             Label("Add Author to List", systemImage: "list.bullet.rectangle")
           }
+        }
+
+        Button {
+          postState.loggedOutPreviewTarget = .post(.init(post: displayed.value))
+        } label: {
+          Label("Preview as Logged Out", systemImage: "eye")
         }
 
         Divider()

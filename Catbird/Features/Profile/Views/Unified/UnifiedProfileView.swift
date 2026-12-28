@@ -56,6 +56,7 @@ struct UnifiedProfileView: View {
   @State private var blockAffectedConvos: [MLSConversationModel] = []
   @State private var isMuting = false
   @State private var profileForAddToList: AppBskyActorDefs.ProfileViewDetailed?
+    @State private var loggedOutPreviewTarget: LoggedOutPreviewTarget?
   @State private var hasAttemptedLoad = false
   @State private var hasAttemptedLoadPosts = false
   @State private var hasAttemptedLoadReplies = false
@@ -778,6 +779,9 @@ struct UnifiedProfileView: View {
           )
         }
       }
+        .sheet(item: $loggedOutPreviewTarget) { target in
+          LoggedOutPreviewSheet(target: target)
+        }
   }
 
   @ViewBuilder
@@ -970,6 +974,10 @@ struct UnifiedProfileView: View {
       switch actionID {
       case .shareProfile:
         break
+      case .previewLoggedOut:
+        if let profile = viewModel.profile {
+          loggedOutPreviewTarget = .profile(.init(profile: profile))
+        }
       case .editOrGoLive:
         Task {
           await appState.liveStatusManager.fetchCurrentStatus()

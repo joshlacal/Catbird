@@ -184,10 +184,12 @@ final class NativeRowPresentationModel {
   var imageViewer: NativeRowImageViewerRequest?
   /// The alt text preview sheet currently presented from a native `ALT` badge.
   var altTextItem: NativeRowAltTextItem?
-  /// The fullscreen video player currently presented from a native video embed.
+    /// Fullscreen video player currently presented from a native video embed.
   var fullscreenVideo: NativeRowFullscreenVideoRequest?
-  /// Post revision history sheet presented from a stale-quote integrity chip.
-  var revisionHistoryRequest: PostRevisionHistoryRequest?
+    /// Post revision history sheet presented from a stale-quote integrity chip.
+    var revisionHistoryRequest: PostRevisionHistoryRequest?
+    /// Cross-account Like / Repost sheet triggered by long-pressing Like or choosing Repost as…
+    var crossAccountAction: CrossAccountPostActionRequest?
 
   /// Makes `models` the post whose presentations are shown. Ignored while another post's sheet or
   /// alert is up, which a menu cannot open over anyway.
@@ -222,10 +224,15 @@ final class NativeRowPresentationModel {
     fullscreenVideo = NativeRowFullscreenVideoRequest(player: player, model: model)
   }
 
-  /// Presents `PostRevisionHistory` for a quoted post whose live CID changed since quoting.
-  func presentRevisionHistory(uri: ATProtocolURI) {
-    revisionHistoryRequest = PostRevisionHistoryRequest(uri: uri)
-  }
+    /// Presents `PostRevisionHistory` for a quoted post whose live CID changed since quoting.
+    func presentRevisionHistory(uri: ATProtocolURI) {
+      revisionHistoryRequest = PostRevisionHistoryRequest(uri: uri)
+    }
+
+    /// Presents the cross-account Like / Repost sheet for `post`.
+    func presentCrossAccountAction(for post: AppBskyFeedDefs.PostView, kind: CrossAccountPostActionKind) {
+      crossAccountAction = CrossAccountPostActionRequest(post: post, kind: kind)
+    }
 
   /// Forgets the active post if it is not presenting anything, for example after it left the feed.
   func deactivate(unless keep: (NativeRowPostModels) -> Bool) {
@@ -285,9 +292,12 @@ struct NativeRowPresentationHost: View {
         AltTextPreviewView(altText: item.altText, presentationMode: .sheet)
         .presentationDetents([.medium, .large])
     }
-    .sheet(item: $model.revisionHistoryRequest) { request in
-      PostRevisionHistory(uri: request.uri)
-    }
+      .sheet(item: $model.revisionHistoryRequest) { request in
+        PostRevisionHistory(uri: request.uri)
+      }
+      .sheet(item: $model.crossAccountAction) { request in
+        MultiAccountPostActionSheet(request: request, primaryAppState: appState)
+      }
     .fullScreenCover(item: $model.fullscreenVideo) { request in
       FullscreenVideoPlayerView(originalPlayer: request.player, model: request.model)
         .onDisappear {

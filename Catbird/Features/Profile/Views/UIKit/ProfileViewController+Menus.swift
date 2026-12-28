@@ -134,6 +134,8 @@
         if let germ = self.germAction(for: profile) {
           self.presentGermConfirmation(action: germ, handle: profile.handle.description)
         }
+      case .previewLoggedOut:
+        self.presentLoggedOutPreview(for: profile)
       case .askCatbird:
         self.presentProfileCopilot(for: profile)
       case .addToList:
