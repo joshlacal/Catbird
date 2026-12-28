@@ -20,7 +20,7 @@ MODE=""
 BASE_REF=""
 BUDGET_FILE=".swiftlint-budget.json"
 LEGACY_BASELINE_FILE=".swiftlint-baseline.json"
-EMPTY_BUDGET='{"files":{},"schemaVersion":1}'
+EMPTY_BUDGET='{"errors":{},"files":{},"schemaVersion":2}'
 
 usage() {
   echo "Usage: $0 (--staged | --base-ref <REF>) [--budget <PATH>]" >&2

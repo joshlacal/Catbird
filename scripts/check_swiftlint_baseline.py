@@ -47,8 +47,13 @@ import pathlib
 import sys
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+SUPPORTED_SCHEMA_VERSIONS = frozenset({1, 2})
 Pair = tuple[str, str]
+
+
+def _is_error_severity(severity: str) -> bool:
+    return severity.strip().lower() == "error"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -59,6 +64,16 @@ class Violation:
     rule_id: str
     reason: str
     severity: str = ""
+
+    @property
+    def is_error(self) -> bool:
+        return _is_error_severity(self.severity)
+
+
+@dataclasses.dataclass(frozen=True)
+class BudgetCounts:
+    totals: Counter[Pair]
+    errors: Counter[Pair]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -80,10 +95,16 @@ class ShrinkableEntry:
     rule_identifier: str
     baseline_count: int
     live_count: int
+    baseline_errors: int = 0
+    live_errors: int = 0
 
     @property
     def prunable(self) -> int:
-        return self.baseline_count - self.live_count
+        return max(0, self.baseline_count - self.live_count)
+
+    @property
+    def prunable_errors(self) -> int:
+        return max(0, self.baseline_errors - self.live_errors)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -92,14 +113,21 @@ class ComparisonResult:
     head_total: int
     increases: tuple[Increase, ...]
     new_files: tuple[str, ...]
+    base_errors: int = 0
+    head_errors: int = 0
+    error_increases: tuple[Increase, ...] = ()
 
     @property
     def passed(self) -> bool:
-        return not self.increases and not self.new_files
+        return not self.increases and not self.error_increases and not self.new_files
 
     @property
     def net_delta(self) -> int:
         return self.head_total - self.base_total
+
+    @property
+    def error_net_delta(self) -> int:
+        return self.head_errors - self.base_errors
 
 
 @dataclasses.dataclass(frozen=True)
@@ -110,10 +138,24 @@ class BudgetRegression:
     live_count: int
     is_new_file: bool
     violations: tuple[Violation, ...]
+    budget_error_count: int = 0
+    live_error_count: int = 0
 
     @property
     def delta(self) -> int:
         return self.live_count - self.budget_count
+
+    @property
+    def error_delta(self) -> int:
+        return self.live_error_count - self.budget_error_count
+
+    @property
+    def total_exceeded(self) -> bool:
+        return self.live_count > self.budget_count
+
+    @property
+    def error_exceeded(self) -> bool:
+        return self.live_error_count > self.budget_error_count
 
 
 @dataclasses.dataclass(frozen=True)
@@ -122,6 +164,8 @@ class CheckResult:
     live_total: int
     regressions: tuple[BudgetRegression, ...]
     shrinkable: tuple[ShrinkableEntry, ...]
+    budget_errors: int = 0
+    live_errors: int = 0
 
     @property
     def passed(self) -> bool:
@@ -188,8 +232,9 @@ def _parse_legacy_baseline_entries(
     entries: list[object],
     display: str,
     repo_root: pathlib.Path | None = None,
-) -> Counter[Pair]:
-    counts: Counter[Pair] = Counter()
+) -> BudgetCounts:
+    totals: Counter[Pair] = Counter()
+    errors: Counter[Pair] = Counter()
     for idx, entry in enumerate(entries):
         if not isinstance(entry, dict):
             raise ValueError(
@@ -219,7 +264,50 @@ def _parse_legacy_baseline_entries(
             )
 
         normalized_file = _normalize_path(file_path, repo_root=repo_root)
-        counts[(normalized_file, rule_id.strip())] += 1
+        pair = (normalized_file, rule_id.strip())
+        totals[pair] += 1
+        raw_severity = violation.get("severity")
+        if isinstance(raw_severity, str) and _is_error_severity(raw_severity):
+            errors[pair] += 1
+
+    return BudgetCounts(totals=totals, errors=errors)
+
+
+def _parse_count_map(
+    raw_map: object,
+    section_name: str,
+    display: str,
+    repo_root: pathlib.Path | None = None,
+) -> Counter[Pair]:
+    if not isinstance(raw_map, dict):
+        raise ValueError(
+            f"Invalid budget file '{display}': '{section_name}' must be an object."
+        )
+
+    counts: Counter[Pair] = Counter()
+    for raw_file, raw_rules in raw_map.items():
+        if not isinstance(raw_file, str) or not raw_file.strip():
+            raise ValueError(
+                f"Invalid budget file '{display}': file keys in '{section_name}' must be non-empty strings."
+            )
+        if not isinstance(raw_rules, dict):
+            raise ValueError(
+                f"Invalid budget file '{display}': entry for '{raw_file}' in '{section_name}' must be an object."
+            )
+        normalized_file = _normalize_path(raw_file, repo_root=repo_root)
+        for raw_rule, raw_count in raw_rules.items():
+            if not isinstance(raw_rule, str) or not raw_rule.strip():
+                raise ValueError(
+                    f"Invalid budget file '{display}': rule keys under '{raw_file}' in '{section_name}' "
+                    "must be non-empty strings."
+                )
+            if isinstance(raw_count, bool) or not isinstance(raw_count, int) or raw_count < 0:
+                raise ValueError(
+                    f"Invalid budget file '{display}': count for ({raw_file!r}, {raw_rule!r}) "
+                    f"in '{section_name}' must be a non-negative integer, got {raw_count!r}."
+                )
+            if raw_count > 0:
+                counts[(normalized_file, raw_rule.strip())] += raw_count
 
     return counts
 
@@ -228,53 +316,45 @@ def _parse_budget_object(
     payload: dict[object, object],
     display: str,
     repo_root: pathlib.Path | None = None,
-) -> Counter[Pair]:
+) -> BudgetCounts:
     schema_version = payload.get("schemaVersion")
     if schema_version is not None:
-        if isinstance(schema_version, bool) or schema_version != SCHEMA_VERSION:
+        if isinstance(schema_version, bool) or schema_version not in SUPPORTED_SCHEMA_VERSIONS:
+            supported = ", ".join(str(v) for v in sorted(SUPPORTED_SCHEMA_VERSIONS))
             raise ValueError(
                 f"Invalid budget file '{display}': unsupported schemaVersion {schema_version!r} "
-                f"(expected {SCHEMA_VERSION})."
+                f"(expected one of: {supported})."
             )
 
-    files_obj = payload.get("files")
-    if not isinstance(files_obj, dict):
+    if "files" not in payload or not isinstance(payload.get("files"), dict):
         raise ValueError(
             f"Invalid budget file '{display}': missing or non-object 'files' map."
         )
 
-    counts: Counter[Pair] = Counter()
-    for raw_file, raw_rules in files_obj.items():
-        if not isinstance(raw_file, str) or not raw_file.strip():
+    totals = _parse_count_map(payload["files"], "files", display, repo_root=repo_root)
+
+    raw_errors = payload.get("errors")
+    if raw_errors is None:
+        errors: Counter[Pair] = Counter()
+    else:
+        errors = _parse_count_map(raw_errors, "errors", display, repo_root=repo_root)
+
+    for pair, err_count in errors.items():
+        total_count = totals.get(pair, 0)
+        if err_count > total_count:
             raise ValueError(
-                f"Invalid budget file '{display}': file keys must be non-empty strings."
+                f"Invalid budget file '{display}': error count ({err_count}) exceeds total count "
+                f"({total_count}) for ({pair[0]!r}, {pair[1]!r})."
             )
-        if not isinstance(raw_rules, dict):
-            raise ValueError(
-                f"Invalid budget file '{display}': entry for '{raw_file}' must be an object."
-            )
-        normalized_file = _normalize_path(raw_file, repo_root=repo_root)
-        for raw_rule, raw_count in raw_rules.items():
-            if not isinstance(raw_rule, str) or not raw_rule.strip():
-                raise ValueError(
-                    f"Invalid budget file '{display}': rule keys under '{raw_file}' must be non-empty strings."
-                )
-            if isinstance(raw_count, bool) or not isinstance(raw_count, int) or raw_count < 0:
-                raise ValueError(
-                    f"Invalid budget file '{display}': count for ({raw_file!r}, {raw_rule!r}) "
-                    f"must be a non-negative integer, got {raw_count!r}."
-                )
-            if raw_count > 0:
-                counts[(normalized_file, raw_rule.strip())] += raw_count
 
-    return counts
+    return BudgetCounts(totals=totals, errors=errors)
 
 
-def load_budget_counts(
+def load_budget(
     path: pathlib.Path,
     repo_root: pathlib.Path | None = None,
-) -> Counter[Pair]:
-    """Parse a `.swiftlint-budget.json` (or legacy `.swiftlint-baseline.json`) into `(file, rule_id)` counts."""
+) -> BudgetCounts:
+    """Parse a `.swiftlint-budget.json` (or legacy `.swiftlint-baseline.json`) into total & error counts."""
     payload, display = _load_json_payload(path, "budget file")
     if isinstance(payload, dict):
         return _parse_budget_object(payload, display, repo_root=repo_root)
@@ -283,6 +363,14 @@ def load_budget_counts(
     raise ValueError(
         f"Invalid budget file '{display}': expected a JSON object or array, got {type(payload).__name__}."
     )
+
+
+def load_budget_counts(
+    path: pathlib.Path,
+    repo_root: pathlib.Path | None = None,
+) -> Counter[Pair]:
+    """Parse a `.swiftlint-budget.json` (or legacy `.swiftlint-baseline.json`) into total `(file, rule_id)` counts."""
+    return load_budget(path, repo_root=repo_root).totals
 
 
 def load_baseline_counts(
@@ -360,20 +448,37 @@ def load_swiftlint_report_violations(
     )
 
 
+def load_swiftlint_report_budget(
+    path: pathlib.Path | str,
+    repo_root: pathlib.Path | None = None,
+) -> BudgetCounts:
+    """Parse a live `swiftlint lint --reporter json` report into total & error `(file, rule_id)` counts."""
+    violations = load_swiftlint_report_violations(path, repo_root=repo_root)
+    totals: Counter[Pair] = Counter()
+    errors: Counter[Pair] = Counter()
+    for v in violations:
+        pair = (v.file, v.rule_id)
+        totals[pair] += 1
+        if v.is_error:
+            errors[pair] += 1
+    return BudgetCounts(totals=totals, errors=errors)
+
+
 def load_swiftlint_report_counts(
     path: pathlib.Path | str,
     repo_root: pathlib.Path | None = None,
 ) -> Counter[Pair]:
-    """Parse a live `swiftlint lint --reporter json` report into `(file, rule_id)` counts."""
-    violations = load_swiftlint_report_violations(path, repo_root=repo_root)
-    counts: Counter[Pair] = Counter()
-    for v in violations:
-        counts[(v.file, v.rule_id)] += 1
-    return counts
+    """Parse a live `swiftlint lint --reporter json` report into total `(file, rule_id)` counts."""
+    return load_swiftlint_report_budget(path, repo_root=repo_root).totals
 
 
-def build_budget_document(counts: Counter[Pair]) -> dict[str, Any]:
-    """Build a deterministic, sorted `.swiftlint-budget.json` dictionary."""
+def _coerce_budget(value: BudgetCounts | Counter[Pair]) -> BudgetCounts:
+    if isinstance(value, BudgetCounts):
+        return value
+    return BudgetCounts(totals=value, errors=Counter())
+
+
+def _counts_to_sorted_map(counts: Counter[Pair]) -> dict[str, dict[str, int]]:
     by_file: dict[str, dict[str, int]] = defaultdict(dict)
     for (file_path, rule_id), count in counts.items():
         if count > 0:
@@ -388,38 +493,58 @@ def build_budget_document(counts: Counter[Pair]) -> dict[str, Any]:
         }
         if rules:
             files_sorted[file_path] = rules
+    return files_sorted
 
+
+def build_budget_document(
+    counts: BudgetCounts | Counter[Pair],
+    error_counts: Counter[Pair] | None = None,
+) -> dict[str, Any]:
+    """Build a deterministic, sorted `.swiftlint-budget.json` dictionary."""
+    budget = _coerce_budget(counts)
+    errors = error_counts if error_counts is not None else budget.errors
     return {
-        "files": files_sorted,
+        "errors": _counts_to_sorted_map(errors),
+        "files": _counts_to_sorted_map(budget.totals),
         "schemaVersion": SCHEMA_VERSION,
     }
 
 
-def encode_budget(counts: Counter[Pair]) -> str:
+def encode_budget(
+    counts: BudgetCounts | Counter[Pair],
+    error_counts: Counter[Pair] | None = None,
+) -> str:
     """Serialize counts as deterministic, 2-space-indented, sorted JSON with trailing newline."""
-    return json.dumps(build_budget_document(counts), indent=2, sort_keys=True) + "\n"
+    return json.dumps(build_budget_document(counts, error_counts=error_counts), indent=2, sort_keys=True) + "\n"
 
 
-def write_budget_file(counts: Counter[Pair], output_path: pathlib.Path) -> None:
+def write_budget_file(
+    counts: BudgetCounts | Counter[Pair],
+    output_path: pathlib.Path,
+    error_counts: Counter[Pair] | None = None,
+) -> None:
     """Write a sorted `.swiftlint-budget.json` file atomically-friendly in UTF-8."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(encode_budget(counts), encoding="utf-8")
+    output_path.write_text(encode_budget(counts, error_counts=error_counts), encoding="utf-8")
 
 
 def compare_baselines(
-    base_counts: Counter[Pair],
-    head_counts: Counter[Pair],
+    base_counts: BudgetCounts | Counter[Pair],
+    head_counts: BudgetCounts | Counter[Pair],
 ) -> ComparisonResult:
-    """Compare base and head budget counts per `(file, ruleIdentifier)` pair."""
-    base_files = {file_path for file_path, _ in base_counts}
-    head_files = {file_path for file_path, _ in head_counts}
+    """Compare base and head budget total & error counts per `(file, ruleIdentifier)` pair."""
+    base = _coerce_budget(base_counts)
+    head = _coerce_budget(head_counts)
+
+    base_files = {file_path for file_path, _ in base.totals}
+    head_files = {file_path for file_path, _ in head.totals}
     new_files = tuple(sorted(head_files - base_files))
     new_file_set = set(new_files)
 
     increases: list[Increase] = []
-    for pair in sorted(head_counts):
-        head_count = head_counts[pair]
-        base_count = base_counts.get(pair, 0)
+    for pair in sorted(head.totals):
+        head_count = head.totals[pair]
+        base_count = base.totals.get(pair, 0)
         if head_count > base_count:
             file_path, rule_id = pair
             increases.append(
@@ -432,11 +557,30 @@ def compare_baselines(
                 )
             )
 
+    error_increases: list[Increase] = []
+    for pair in sorted(head.errors):
+        head_err = head.errors[pair]
+        base_err = base.errors.get(pair, 0)
+        if head_err > base_err:
+            file_path, rule_id = pair
+            error_increases.append(
+                Increase(
+                    file=file_path,
+                    rule_identifier=rule_id,
+                    base_count=base_err,
+                    head_count=head_err,
+                    is_new_file=file_path in new_file_set,
+                )
+            )
+
     return ComparisonResult(
-        base_total=sum(base_counts.values()),
-        head_total=sum(head_counts.values()),
+        base_total=sum(base.totals.values()),
+        head_total=sum(head.totals.values()),
         increases=tuple(increases),
         new_files=new_files,
+        base_errors=sum(base.errors.values()),
+        head_errors=sum(head.errors.values()),
+        error_increases=tuple(error_increases),
     )
 
 
@@ -444,15 +588,20 @@ compare_budgets = compare_baselines
 
 
 def detect_shrinkable_entries(
-    head_counts: Counter[Pair],
-    live_counts: Counter[Pair],
+    head_counts: BudgetCounts | Counter[Pair],
+    live_counts: BudgetCounts | Counter[Pair],
 ) -> list[ShrinkableEntry]:
-    """Find `(file, ruleIdentifier)` entries in budget that exceed live SwiftLint counts."""
+    """Find `(file, ruleIdentifier)` entries in budget whose total or error ceiling exceeds live counts."""
+    head = _coerce_budget(head_counts)
+    live = _coerce_budget(live_counts)
     shrinkable: list[ShrinkableEntry] = []
-    for pair in sorted(head_counts):
-        baseline_count = head_counts[pair]
-        live_count = live_counts.get(pair, 0)
-        if baseline_count > live_count:
+    all_pairs = sorted(set(head.totals) | set(head.errors))
+    for pair in all_pairs:
+        baseline_count = head.totals.get(pair, 0)
+        live_count = live.totals.get(pair, 0)
+        baseline_errors = head.errors.get(pair, 0)
+        live_errors = live.errors.get(pair, 0)
+        if baseline_count > live_count or baseline_errors > live_errors:
             file_path, rule_id = pair
             shrinkable.append(
                 ShrinkableEntry(
@@ -460,33 +609,48 @@ def detect_shrinkable_entries(
                     rule_identifier=rule_id,
                     baseline_count=baseline_count,
                     live_count=live_count,
+                    baseline_errors=baseline_errors,
+                    live_errors=live_errors,
                 )
             )
     return shrinkable
 
 
 def check_against_budget(
-    budget_counts: Counter[Pair],
+    budget_counts: BudgetCounts | Counter[Pair],
     violations: list[Violation],
     scoped_files: set[str] | None = None,
 ) -> CheckResult:
-    """Evaluate live SwiftLint violations against a per-(file, rule_id) count budget."""
-    budget_files = {file_path for file_path, _ in budget_counts}
+    """Evaluate live SwiftLint violations against per-(file, rule_id) total and error count budgets."""
+    budget = _coerce_budget(budget_counts)
+    budget_files = {file_path for file_path, _ in budget.totals}
     live_by_pair: dict[Pair, list[Violation]] = defaultdict(list)
+    live_errors_by_pair: dict[Pair, list[Violation]] = defaultdict(list)
 
     for v in violations:
         if scoped_files is not None and v.file not in scoped_files:
             continue
-        live_by_pair[(v.file, v.rule_id)].append(v)
+        pair = (v.file, v.rule_id)
+        live_by_pair[pair].append(v)
+        if v.is_error:
+            live_errors_by_pair[pair].append(v)
 
-    live_counts: Counter[Pair] = Counter({pair: len(items) for pair, items in live_by_pair.items()})
+    live_totals: Counter[Pair] = Counter({pair: len(items) for pair, items in live_by_pair.items()})
+    live_errors: Counter[Pair] = Counter(
+        {pair: len(items) for pair, items in live_errors_by_pair.items() if items}
+    )
 
     regressions: list[BudgetRegression] = []
-    for pair in sorted(live_counts):
-        live_count = live_counts[pair]
-        budget_count = budget_counts.get(pair, 0)
-        if live_count > budget_count:
+    for pair in sorted(live_totals):
+        live_count = live_totals[pair]
+        budget_count = budget.totals.get(pair, 0)
+        live_error_count = live_errors.get(pair, 0)
+        budget_error_count = budget.errors.get(pair, 0)
+        if live_count > budget_count or live_error_count > budget_error_count:
             file_path, rule_id = pair
+            reported_violations = (
+                tuple(live_by_pair[pair]) if live_count > budget_count else tuple(live_errors_by_pair[pair])
+            )
             regressions.append(
                 BudgetRegression(
                     file=file_path,
@@ -494,25 +658,33 @@ def check_against_budget(
                     budget_count=budget_count,
                     live_count=live_count,
                     is_new_file=file_path not in budget_files,
-                    violations=tuple(live_by_pair[pair]),
+                    violations=reported_violations,
+                    budget_error_count=budget_error_count,
+                    live_error_count=live_error_count,
                 )
             )
 
+    live_budget = BudgetCounts(totals=live_totals, errors=live_errors)
     if scoped_files is not None:
-        scoped_budget = Counter(
-            {pair: count for pair, count in budget_counts.items() if pair[0] in scoped_files}
+        scoped_budget = BudgetCounts(
+            totals=Counter({pair: count for pair, count in budget.totals.items() if pair[0] in scoped_files}),
+            errors=Counter({pair: count for pair, count in budget.errors.items() if pair[0] in scoped_files}),
         )
-        shrinkable = detect_shrinkable_entries(scoped_budget, live_counts)
-        budget_total = sum(scoped_budget.values())
+        shrinkable = detect_shrinkable_entries(scoped_budget, live_budget)
+        budget_total = sum(scoped_budget.totals.values())
+        budget_error_total = sum(scoped_budget.errors.values())
     else:
-        shrinkable = detect_shrinkable_entries(budget_counts, live_counts)
-        budget_total = sum(budget_counts.values())
+        shrinkable = detect_shrinkable_entries(budget, live_budget)
+        budget_total = sum(budget.totals.values())
+        budget_error_total = sum(budget.errors.values())
 
     return CheckResult(
         budget_total=budget_total,
-        live_total=sum(live_counts.values()),
+        live_total=sum(live_totals.values()),
         regressions=tuple(regressions),
         shrinkable=tuple(shrinkable),
+        budget_errors=budget_error_total,
+        live_errors=sum(live_errors.values()),
     )
 
 
@@ -606,10 +778,10 @@ def _run_diff_budgets(
     fail_on_shrink: bool,
 ) -> int:
     try:
-        base_counts = load_budget_counts(base_path, repo_root=repo_root)
-        head_counts = load_budget_counts(head_path, repo_root=repo_root)
-        live_counts = (
-            load_swiftlint_report_counts(report_path, repo_root=repo_root)
+        base_budget = load_budget(base_path, repo_root=repo_root)
+        head_budget = load_budget(head_path, repo_root=repo_root)
+        live_budget = (
+            load_swiftlint_report_budget(report_path, repo_root=repo_root)
             if report_path is not None
             else None
         )
@@ -617,14 +789,15 @@ def _run_diff_budgets(
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    result = compare_baselines(base_counts, head_counts)
+    result = compare_baselines(base_budget, head_budget)
 
     if not result.passed:
         print(
-            f"SwiftLint budget ratchet failed: {len(result.increases)} "
-            f"(file, ruleIdentifier) pair(s) increased "
-            f"(base total: {result.base_total}, head total: {result.head_total}, "
-            f"net: {result.net_delta:+d}).",
+            f"SwiftLint budget ratchet failed: {len(result.increases)} total-count and "
+            f"{len(result.error_increases)} error-count (file, ruleIdentifier) pair(s) increased "
+            f"(base total: {result.base_total} [{result.base_errors} errors], "
+            f"head total: {result.head_total} [{result.head_errors} errors], "
+            f"net: {result.net_delta:+d}, errors net: {result.error_net_delta:+d}).",
             file=sys.stderr,
         )
         if result.new_files:
@@ -640,6 +813,13 @@ def _run_diff_budgets(
                 f"{inc.base_count} -> {inc.head_count} (+{inc.delta}){tag}",
                 file=sys.stderr,
             )
+        for inc in result.error_increases:
+            tag = " [NEW FILE]" if inc.is_new_file else ""
+            print(
+                f"  - {inc.file} | {inc.rule_identifier} [errors]: "
+                f"{inc.base_count} -> {inc.head_count} (+{inc.delta}){tag}",
+                file=sys.stderr,
+            )
         print(
             "Fix the SwiftLint violations in code instead of raising ceilings in "
             ".swiftlint-budget.json.",
@@ -648,30 +828,47 @@ def _run_diff_budgets(
         return 1
 
     if result.net_delta < 0:
+        err_note = (
+            f"; errors reduced by {-result.error_net_delta} ({result.base_errors} -> {result.head_errors})"
+            if result.error_net_delta < 0
+            else f" (errors: {result.head_errors})"
+        )
         print(
             f"SwiftLint budget ratchet passed: reduced by {-result.net_delta} "
-            f"entry(ies) ({result.base_total} -> {result.head_total})."
+            f"entry(ies) ({result.base_total} -> {result.head_total}){err_note}."
+        )
+    elif result.error_net_delta < 0:
+        print(
+            f"SwiftLint budget ratchet passed: errors reduced by {-result.error_net_delta} "
+            f"({result.base_errors} -> {result.head_errors}; total unchanged at {result.head_total})."
         )
     else:
         print(
             f"SwiftLint budget ratchet passed: unchanged "
-            f"({result.head_total} total entries)."
+            f"({result.head_total} total entries, {result.head_errors} errors)."
         )
 
-    if live_counts is not None:
-        shrinkable = detect_shrinkable_entries(head_counts, live_counts)
+    if live_budget is not None:
+        shrinkable = detect_shrinkable_entries(head_budget, live_budget)
         if shrinkable:
             total_prunable = sum(item.prunable for item in shrinkable)
+            error_prunable = sum(item.prunable_errors for item in shrinkable)
             print(
-                f"Stale budget entries detected: {total_prunable} entry(ies) across "
+                f"Stale budget entries detected: {total_prunable} entry(ies) "
+                f"({error_prunable} error ceiling(s)) across "
                 f"{len(shrinkable)} (file, ruleIdentifier) pair(s) can be pruned:"
             )
             for item in shrinkable:
-                print(
-                    f"  - {item.file} | {item.rule_identifier}: "
-                    f"budget {item.baseline_count} -> live {item.live_count} "
-                    f"(-{item.prunable})"
-                )
+                parts: list[str] = []
+                if item.prunable > 0:
+                    parts.append(
+                        f"budget {item.baseline_count} -> live {item.live_count} (-{item.prunable})"
+                    )
+                if item.prunable_errors > 0:
+                    parts.append(
+                        f"errors {item.baseline_errors} -> live {item.live_errors} (-{item.prunable_errors})"
+                    )
+                print(f"  - {item.file} | {item.rule_identifier}: {', '.join(parts)}")
             print(
                 "Regenerate .swiftlint-budget.json with `--write-budget` to lock in the reduction."
             )
@@ -699,7 +896,7 @@ def _run_check(
         return 0
 
     try:
-        budget_counts = load_budget_counts(budget_path, repo_root=repo_root)
+        budget = load_budget(budget_path, repo_root=repo_root)
         violations = load_swiftlint_report_violations(report_path, repo_root=repo_root)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -709,7 +906,7 @@ def _run_check(
     if scoped_file_args is not None:
         scoped_files = {_normalize_path(f, repo_root=repo_root) for f in scoped_file_args if f.strip()}
 
-    result = check_against_budget(budget_counts, violations, scoped_files=scoped_files)
+    result = check_against_budget(budget, violations, scoped_files=scoped_files)
 
     if not result.passed:
         print(
@@ -719,15 +916,25 @@ def _run_check(
         )
         for reg in result.regressions:
             tag = " [NEW FILE]" if reg.is_new_file else ""
-            print(
-                f"  {reg.file} | {reg.rule_id}: "
-                f"budget {reg.budget_count} -> live {reg.live_count} (+{reg.delta}){tag}",
-                file=sys.stderr,
-            )
+            if reg.total_exceeded and reg.error_exceeded:
+                summary = (
+                    f"budget {reg.budget_count} -> live {reg.live_count} (+{reg.delta}), "
+                    f"errors {reg.budget_error_count} -> {reg.live_error_count} (+{reg.error_delta})"
+                )
+            elif reg.total_exceeded:
+                summary = f"budget {reg.budget_count} -> live {reg.live_count} (+{reg.delta})"
+            else:
+                summary = (
+                    f"error budget {reg.budget_error_count} -> live {reg.live_error_count} "
+                    f"(+{reg.error_delta}) (total {reg.live_count}/{reg.budget_count})"
+                )
+            print(f"  {reg.file} | {reg.rule_id}: {summary}{tag}", file=sys.stderr)
+            error_only = reg.error_exceeded and not reg.total_exceeded
             for v in reg.violations:
                 reason_suffix = f" — {v.reason}" if v.reason else ""
+                severity_tag = f" [{v.severity or 'Error'}]" if error_only else ""
                 print(
-                    f"    {v.file}:{v.line}:{v.column}: {v.rule_id}{reason_suffix}",
+                    f"    {v.file}:{v.line}:{v.column}: {v.rule_id}{severity_tag}{reason_suffix}",
                     file=sys.stderr,
                 )
         print(
@@ -739,15 +946,18 @@ def _run_check(
     scope_desc = f"{len(scoped_files)} scoped file(s)" if scoped_files is not None else "full repository"
     print(
         f"SwiftLint budget check passed ({scope_desc}): "
-        f"{result.live_total} live violation(s) within budget of {result.budget_total}."
+        f"{result.live_total} live violation(s) within budget of {result.budget_total} "
+        f"(errors: {result.live_errors}/{result.budget_errors})."
     )
 
     if result.shrinkable:
         total_prunable = sum(item.prunable for item in result.shrinkable)
+        error_prunable = sum(item.prunable_errors for item in result.shrinkable)
         print(
-            f"Note: {total_prunable} grandfathered violation(s) across "
-            f"{len(result.shrinkable)} (file, rule_id) pair(s) were fixed and can be pruned "
-            "from .swiftlint-budget.json with `--write-budget`."
+            f"Note: {total_prunable} grandfathered violation(s) "
+            f"({error_prunable} error ceiling(s)) across "
+            f"{len(result.shrinkable)} (file, rule_id) pair(s) were fixed or downgraded "
+            "and can be pruned from .swiftlint-budget.json with `--write-budget`."
         )
         if fail_on_shrink:
             return 1
@@ -768,16 +978,17 @@ def _run_write_budget(
         return 2
 
     try:
-        counts = load_swiftlint_report_counts(source_path, repo_root=repo_root)
-        write_budget_file(counts, output_path)
+        budget = load_swiftlint_report_budget(source_path, repo_root=repo_root)
+        write_budget_file(budget, output_path)
     except (ValueError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    file_count = len({file_path for file_path, _ in counts})
+    file_count = len({file_path for file_path, _ in budget.totals})
     print(
-        f"Wrote {output_path}: {sum(counts.values())} violation(s) across "
-        f"{file_count} file(s) and {len(counts)} (file, rule_id) pair(s)."
+        f"Wrote {output_path}: {sum(budget.totals.values())} violation(s) "
+        f"({sum(budget.errors.values())} error(s)) across "
+        f"{file_count} file(s) and {len(budget.totals)} (file, rule_id) pair(s)."
     )
     return 0
 

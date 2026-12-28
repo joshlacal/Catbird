@@ -66,7 +66,7 @@ check_swiftlint() {
   elif git cat-file -e "$BASE:.swiftlint-baseline.json" 2>/dev/null; then
     git show "$BASE:.swiftlint-baseline.json" >"$LOGS/base-swiftlint.json" || return 1
   else
-    printf '%s\n' '{"files":{},"schemaVersion":1}' >"$LOGS/base-swiftlint.json"
+    printf '%s\n' '{"errors":{},"files":{},"schemaVersion":2}' >"$LOGS/base-swiftlint.json"
   fi
   python3 scripts/check_swiftlint_baseline.py --diff-budgets "$LOGS/base-swiftlint.json" .swiftlint-budget.json || return 1
   # The whole repository, as main does, so files that didn't change count too.

@@ -1,4 +1,1736 @@
 {
+  "errors": {
+    "Catbird/App/CatbirdApp.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 1,
+      "type_body_length": 2
+    },
+    "Catbird/App/ContentView.swift": {
+      "file_length": 1
+    },
+    "Catbird/App/FeedPerformanceFixture.swift": {
+      "file_length": 1,
+      "identifier_name": 2
+    },
+    "Catbird/App/MessagesViewportValidationFixture.swift": {
+      "file_length": 1,
+      "function_body_length": 2,
+      "identifier_name": 5
+    },
+    "Catbird/App/SceneWindowHost.swift": {
+      "file_length": 1
+    },
+    "Catbird/App/SearchTabReselectionFixture.swift": {
+      "file_length": 1,
+      "function_body_length": 2,
+      "large_tuple": 3
+    },
+    "Catbird/AppIntents/ComposePostIntent.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/AppIntents/CreatePostIntent.swift": {
+      "function_body_length": 1
+    },
+    "Catbird/AppIntents/Generated/Intents/SearchPostsIntent.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/AppIntents/Generated/Intents/SearchProfilesIntent.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/AppIntents/MessagesSchema/MessagesSchemaIntents.swift": {
+      "function_body_length": 2
+    },
+    "Catbird/AppIntents/MessagesSchema/MessagesSchemaRuntime.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/AppIntents/Support/AppGroupEntityWriteBuffer.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/AppIntents/Support/SpotlightEntityDonator.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Core/AppModelStore.swift": {
+      "identifier_name": 3
+    },
+    "Catbird/Core/CatalystToolbar/CatalystToolbarCoordinator.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Core/Extensions/PlatformColors.swift": {
+      "identifier_name": 23
+    },
+    "Catbird/Core/Extensions/Typography.swift": {
+      "cyclomatic_complexity": 2,
+      "identifier_name": 1
+    },
+    "Catbird/Core/Extensions/View+Extensions.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Core/Moderation/ModerationPolicy.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Core/Navigation/ExternalURLIntent.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Core/Navigation/MLSConversationIdentityBoundary.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Core/Navigation/NavigationHandler.swift": {
+      "cyclomatic_complexity": 2,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Networking/DebugGatewayTransport.swift": {
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Networking/URLHandler.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Onboarding/BlueskyInterests.swift": {
+      "cyclomatic_complexity": 1
+    },
+    "Catbird/Core/Onboarding/Intelligence/CatbirdIntelligenceService.swift": {
+      "cyclomatic_complexity": 4,
+      "file_length": 1,
+      "function_body_length": 4,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Onboarding/Intelligence/CommunityMemberRelevanceClassifier.swift": {
+      "cyclomatic_complexity": 1
+    },
+    "Catbird/Core/Onboarding/Intelligence/SceneOnboardingViewModel.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 3,
+      "identifier_name": 3,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Onboarding/Intelligence/Views/OnboardingIntelligenceUIFixture.swift": {
+      "function_body_length": 1,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Onboarding/Intelligence/Views/SceneExplorerBeatView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Core/Onboarding/Intelligence/Views/UnifiedFocusPreviewBeatView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Core/Onboarding/OnboardingSpatialPrimerView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Core/Onboarding/OnboardingSuggestedAccountsStep.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Core/Onboarding/StarterPackOnboardingContext.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Onboarding/StartupPresentationCoordinator.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1
+    },
+    "Catbird/Core/Onboarding/WelcomeOnboardingView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Core/Preview/PreviewAuthManager.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Core/Services/AskCatbirdFollowUpPlanner.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1
+    },
+    "Catbird/Core/Services/AskCatbirdTools/AskCatbirdEntityRegistry.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Core/Services/AskCatbirdTools/BlueskyPersonalReadTools.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Services/AskCatbirdTools/WebMarkdownConverter.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Services/BlueskyIntelligenceAgent.swift": {
+      "cyclomatic_complexity": 7,
+      "file_length": 1,
+      "function_body_length": 5,
+      "function_parameter_count": 4,
+      "type_body_length": 2
+    },
+    "Catbird/Core/Services/CopilotHistoryStore.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Services/CopilotImageSupport.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1,
+      "identifier_name": 4,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Services/CopilotPostEvidenceBuilder.swift": {
+      "cyclomatic_complexity": 1
+    },
+    "Catbird/Core/Services/CopilotProposalCoordinator.swift": {
+      "cyclomatic_complexity": 5,
+      "file_length": 1,
+      "function_body_length": 6,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Services/CopilotTurnPlan.swift": {
+      "cyclomatic_complexity": 3,
+      "file_length": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Services/ProfileCacheDatabase.swift": {
+      "identifier_name": 1,
+      "large_tuple": 1
+    },
+    "Catbird/Core/Services/RepositoryParsingService.swift": {
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/State/AppState.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 2,
+      "identifier_name": 3,
+      "type_body_length": 1
+    },
+    "Catbird/Core/State/AppStateManager.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "force_try": 3,
+      "function_body_length": 2,
+      "type_body_length": 1
+    },
+    "Catbird/Core/State/AuthManager.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "identifier_name": 8,
+      "type_body_length": 1
+    },
+    "Catbird/Core/State/E2ECircleTransport.swift": {
+      "file_length": 1,
+      "force_try": 4,
+      "function_body_length": 2,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/State/E2EEncryptedCircleFixture.swift": {
+      "function_parameter_count": 1
+    },
+    "Catbird/Core/State/FontManager.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "identifier_name": 2,
+      "type_body_length": 1
+    },
+    "Catbird/Core/State/ListManager.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Core/State/OnboardingManager.swift": {
+      "file_length": 1,
+      "force_try": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/State/PreferencesManager.swift": {
+      "cyclomatic_complexity": 3,
+      "file_length": 1,
+      "function_body_length": 3,
+      "identifier_name": 7,
+      "type_body_length": 1
+    },
+    "Catbird/Core/State/ThemeManager.swift": {
+      "file_length": 1,
+      "identifier_name": 6,
+      "type_body_length": 1
+    },
+    "Catbird/Core/Telemetry/MLSSentryBridge.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Core/Telemetry/PetrelSentryBridge.swift": {
+      "cyclomatic_complexity": 2
+    },
+    "Catbird/Core/Telemetry/SentryService.swift": {
+      "identifier_name": 4
+    },
+    "Catbird/Core/UI/Debug/CatbirdDesignInspector.swift": {
+      "file_length": 1,
+      "function_body_length": 2,
+      "function_parameter_count": 1,
+      "identifier_name": 22,
+      "type_body_length": 1
+    },
+    "Catbird/Core/UI/Kit/BirdMotionCore.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 2,
+      "identifier_name": 8,
+      "type_body_length": 1
+    },
+    "Catbird/Core/UI/Kit/BirdRig.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Core/UI/Kit/BirdSpinner.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/UI/Kit/BirdSpinnerLighting.swift": {
+      "identifier_name": 3
+    },
+    "Catbird/Core/UI/Kit/CatbirdKitGallery.swift": {
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Core/UI/Kit/CatbirdTokens.swift": {
+      "identifier_name": 3
+    },
+    "Catbird/Core/UI/LabelChipFlow.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Core/UI/ThemeColors.swift": {
+      "file_length": 1,
+      "identifier_name": 7,
+      "type_body_length": 1
+    },
+    "Catbird/Core/UI/VerificationBadgeView.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Core/Utilities/GRDBSuspensionCoordinator.swift": {
+      "identifier_name": 5
+    },
+    "Catbird/Core/Utilities/PlatformHaptics.swift": {
+      "identifier_name": 14
+    },
+    "Catbird/Features/Auth/Views/AccountSwitcherView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Auth/Views/LoginView.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Auth/Views/StarterPackLandingView.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Chat/Models/ChatFailureMessage.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 3,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Chat/Models/MLSConversationListState.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Chat/Models/MLSUnifiedListController.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Chat/Models/MessageRequestsStore.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Chat/Services/ChatManager.swift": {
+      "cyclomatic_complexity": 4,
+      "file_length": 1,
+      "function_body_length": 4,
+      "identifier_name": 5,
+      "large_tuple": 3,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Chat/Views/ChatSettingsView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Chat/Views/ContactSearchList.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Chat/Views/ConversationManagementView.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Chat/Views/MessageRequestsView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Chat/Views/NewConversationView.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 1,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Circles/Models/CircleModels.swift": {
+      "cyclomatic_complexity": 1,
+      "identifier_name": 8
+    },
+    "Catbird/Features/Circles/Services/CircleAccessRecoveryHelper.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1
+    },
+    "Catbird/Features/Circles/Services/CirclePostOpener.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Features/Circles/Services/CircleService.swift": {
+      "file_length": 1,
+      "type_body_length": 2
+    },
+    "Catbird/Features/Circles/ViewModels/CircleFeedModel.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Circles/ViewModels/CircleManagementViewModel.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "identifier_name": 2,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Circles/Views/CircleManagementView.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Circles/Views/CirclesFeedView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Circles/Views/CreateCircleView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Models/CachedFeedViewPost.swift": {
+      "identifier_name": 2,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Models/FeedFilterSettings.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Models/FeedModel.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Models/ThreadRowBuilder.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Posting/ComposerOutbox.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Services/ComposerDraftManager.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Services/ContentFilterService.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1
+    },
+    "Catbird/Features/Feed/Services/DraftSyncService.swift": {
+      "file_length": 1,
+      "identifier_name": 5,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Services/FeedLibraryActions.swift": {
+      "cyclomatic_complexity": 2,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Services/FeedPrefetchingManager.swift": {
+      "cyclomatic_complexity": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Services/FeedTuner.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1
+    },
+    "Catbird/Features/Feed/Services/PersistentFeedStateManager.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Services/PostHeightCalculator.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Services/PostManager.swift": {
+      "cyclomatic_complexity": 2,
+      "file_length": 1,
+      "function_body_length": 4,
+      "function_parameter_count": 2,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Services/PostParser.swift": {
+      "function_body_length": 1,
+      "large_tuple": 1
+    },
+    "Catbird/Features/Feed/Services/ReadingLanguagePolicy.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Features/Feed/Services/SceneComposerEditingSession.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Services/SmartFilterCoordinator.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Services/ThreadManager.swift": {
+      "function_body_length": 1,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/ViewModels/BookmarksViewModel.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/ViewModels/FeedsStartPageViewModel.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/ViewModels/PostViewModel.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/ActionButtons/ActionButtonsView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/ExternalEmbedView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/ExternalMediaWebView.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/FeedContinuityIndicators.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Features/Feed/Views/Components/GalleryEmbedView.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/LabelerView.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/Components/ComposerAccessoryBar.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/Components/EnhancedRichTextEditor.swift": {
+      "file_length": 1,
+      "type_body_length": 2
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/DraftsListView.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/EnhancedTextEditor.swift": {
+      "file_length": 1,
+      "identifier_name": 11,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/GifPickerView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/GifWaterfallCollectionView.swift": {
+      "shorthand_operator": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/MasonryLayout.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/Media/MediaUploadManager.swift": {
+      "function_parameter_count": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/Media/VideoMultipartUpload.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerCore.swift": {
+      "cyclomatic_complexity": 2,
+      "file_length": 1,
+      "function_body_length": 2
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerErrorCopy.swift": {
+      "cyclomatic_complexity": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerMediaHandling.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerModels.swift": {
+      "identifier_name": 3
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerUploading.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewModel.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit+Sheets.swift": {
+      "function_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/PostComposer/Utils/LanguageHelpers.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Features/Feed/Views/Components/RecordEmbedView.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Components/ScrollReturnPill.swift": {
+      "identifier_name": 4
+    },
+    "Catbird/Features/Feed/Views/FeedContent/FeedCollectionViewControllerIntegrated.swift": {
+      "cyclomatic_complexity": 2,
+      "file_length": 1,
+      "function_body_length": 2,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/FeedContent/FeedPaginationFooterCell.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Features/Feed/Views/FeedContent/FeedPostViewModel.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/FeedContent/FeedStateManager.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "identifier_name": 2,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/FeedContent/PostListCollectionController.swift": {
+      "file_length": 1,
+      "identifier_name": 6,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/FeedsStartPage.swift": {
+      "file_length": 1,
+      "function_body_length": 3,
+      "function_parameter_count": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingInterstitialCell.swift": {
+      "identifier_name": 5,
+      "large_tuple": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingInterstitialLayout.swift": {
+      "identifier_name": 13,
+      "large_tuple": 1
+    },
+    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingTopicCardView.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingVideoCardView.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Features/Feed/Views/MuteWordsSettingsView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/NativeRow/FeedFirstUseWarmup.swift": {
+      "function_parameter_count": 1
+    },
+    "Catbird/Features/Feed/Views/NativeRow/FeedMetadataHost.swift": {
+      "identifier_name": 12
+    },
+    "Catbird/Features/Feed/Views/NativeRow/FeedPostExternalEmbedView.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/NativeRow/FeedPostGalleryCarouselView.swift": {
+      "identifier_name": 3,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/NativeRow/FeedPostHeaderLineView.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1,
+      "function_parameter_count": 2
+    },
+    "Catbird/Features/Feed/Views/NativeRow/FeedPostImageGridView.swift": {
+      "cyclomatic_complexity": 1,
+      "identifier_name": 3,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/NativeRow/FeedPostQuoteCardView.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/NativeRow/FeedPostVideoEmbedView.swift": {
+      "cyclomatic_complexity": 1,
+      "identifier_name": 2,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/NativeRow/FeedRowLayout.swift": {
+      "file_length": 1,
+      "function_body_length": 2,
+      "function_parameter_count": 1,
+      "identifier_name": 6,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/NativeRow/FeedRowTypography.swift": {
+      "function_body_length": 1,
+      "identifier_name": 5,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/NativeRow/NativeFeedPostCell.swift": {
+      "cyclomatic_complexity": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/NativeRow/NativeFeedRowCoordinator.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 1,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/NativeRow/NativeFeedRowSupport.swift": {
+      "cyclomatic_complexity": 1
+    },
+    "Catbird/Features/Feed/Views/Post.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/PostAttributedText.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Features/Feed/Views/PostContextMenuViewModel.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/PostOptionsMenuBuilder.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/PostPresentationsModifier.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/PostView.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/QuickFilterSheet.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/TappableTextView.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Features/Feed/Views/Thread/LikesView.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Features/Feed/Views/Thread/PostStatsView.swift": {
+      "identifier_name": 2
+    },
+    "Catbird/Features/Feed/Views/Thread/RepostsView.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Features/Feed/Views/Thread/ThreadView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Thread/ThreadViewMainPostView.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/Thread/UIKitThreadView.swift": {
+      "file_length": 1,
+      "force_cast": 4,
+      "function_body_length": 1,
+      "identifier_name": 4,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/VideoCoordinator.swift": {
+      "cyclomatic_complexity": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Feed/Views/VideoFeedView.swift": {
+      "file_length": 1,
+      "identifier_name": 5
+    },
+    "Catbird/Features/Feed/Views/ViewImageGridView.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Intelligence/Views/AskCatbirdComponents.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 2,
+      "identifier_name": 2
+    },
+    "Catbird/Features/Intelligence/Views/AskCatbirdMarkdown.swift": {
+      "cyclomatic_complexity": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Intelligence/Views/AskCatbirdThreadDigestCard.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Intelligence/Views/CatbirdCopilotSheet.swift": {
+      "cyclomatic_complexity": 2,
+      "file_length": 1,
+      "function_body_length": 2,
+      "identifier_name": 1,
+      "large_tuple": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Intelligence/Views/SmartFilterEditorSheet.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Lists/Views/ListDetailView.swift": {
+      "file_length": 1,
+      "function_body_length": 2,
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Backup/BackupAdvancedDiagnosticsView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Backup/BackupCatalogPreviewSurface.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Backup/BackupHubViewModel.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "function_parameter_count": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Backup/EncryptedChatBackupsHubView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Backup/LinkDeviceWizardSheet.swift": {
+      "file_length": 1
+    },
+    "Catbird/Features/MLSChat/Backup/RecoveryCodeAcknowledgementView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Backup/RecoveryMethodsView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Backup/RestoreBackupSheet.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Checkup/ChatCheckupModel.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Models/MLSCleanSlateModels.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Models/MLSSystemMessage.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Services/MLSImageCache.swift": {
+      "file_length": 1,
+      "type_body_length": 2
+    },
+    "Catbird/Features/MLSChat/Services/MLSInviteLinkPreviewService.swift": {
+      "identifier_name": 4,
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Services/MLSProfileEnricher.swift": {
+      "large_tuple": 3
+    },
+    "Catbird/Features/MLSChat/Services/MLSSpaceBlobFetcher.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Views/Components/MLSGroupInviteLinkCard.swift": {
+      "function_parameter_count": 1
+    },
+    "Catbird/Features/MLSChat/Views/Components/MLSGroupInviteSettingsSection.swift": {
+      "file_length": 1,
+      "identifier_name": 4,
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Views/Components/MLSImageView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Views/MLSEncryptedGroupInviteSheet.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Views/MLSInviteRoutingSheet.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/MLSChat/Views/UpgradeBlueskyChatSheet.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Media/Services/AudioVisualizerService.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Media/Services/AudioWaveformAnalyzer.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Features/Media/Views/ModernVideoPlayerView.swift": {
+      "identifier_name": 2,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Moderation/BlockedContentCard.swift": {
+      "force_try": 2
+    },
+    "Catbird/Features/Moderation/Inbox/Models/ModerationInboxCopy.swift": {
+      "cyclomatic_complexity": 1
+    },
+    "Catbird/Features/Moderation/Services/MutedWordMatcher.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Moderation/TimedMutes/TimedMuteSync.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1,
+      "identifier_name": 4
+    },
+    "Catbird/Features/Moderation/Views/BlockAccountView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Moderation/Views/ReportFormView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Notifications/Services/NotificationManager.swift": {
+      "cyclomatic_complexity": 2,
+      "file_length": 1,
+      "force_cast": 2,
+      "function_body_length": 1,
+      "large_tuple": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Notifications/ViewModels/NotificationsViewModel.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 1,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Notifications/Views/NotificationsView.swift": {
+      "cyclomatic_complexity": 2,
+      "file_length": 1,
+      "function_body_length": 1,
+      "type_body_length": 2
+    },
+    "Catbird/Features/Profile/Services/GraphManager.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Profile/ViewModels/ProfileViewModel.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 2,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Profile/Views/EditProfileView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Profile/Views/Unified/ProfileHeader.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Profile/Views/Unified/UnifiedProfileView.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/RepositoryBrowser/Views/RepositoryDiagnosticsView.swift": {
+      "function_body_length": 2,
+      "type_body_length": 1
+    },
+    "Catbird/Features/RepositoryBrowser/Views/UniversalSearchView.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "identifier_name": 5,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Search/Models/SearchFilterState.swift": {
+      "identifier_name": 2,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Search/Models/SearchModels.swift": {
+      "force_try": 2
+    },
+    "Catbird/Features/Search/Models/TrendingTopicMediaStore.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Search/Models/TrendingTopicPreview.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Search/ViewModels/RefinedSearchViewModel.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Search/Views/Components/EnhancedResultsSection.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Features/Search/Views/Components/TrendingTopicHeading.swift": {
+      "function_body_length": 1
+    },
+    "Catbird/Features/Search/Views/HashtagView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Search/Views/MainViews/DiscoveryView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Search/Views/MainViews/ResultsView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Search/Views/RefinedSearchView.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Search/Views/StarterPackView.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Settings/DeviceManagementView.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 1,
+      "type_body_length": 2
+    },
+    "Catbird/Features/Settings/Models/AccountDeletionFlow.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Settings/Models/OpenSourceLicenseCatalog.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Settings/Views/AccountDeletionSheet.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Settings/Views/AccountSecuritySettingsView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Settings/Views/AdvancedSettingsView.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Settings/Views/AppSettings.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "large_tuple": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/Settings/Views/PrivacySecuritySettingsView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/StarterPack/Services/StarterPackService.swift": {
+      "function_body_length": 1,
+      "identifier_name": 1,
+      "large_tuple": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/StarterPack/Views/StarterPackWizardView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Tiles/Services/TileResourceLoader.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/Tiles/Views/TileEmbedView.swift": {
+      "function_parameter_count": 1
+    },
+    "Catbird/Features/UnifiedChat/Models/BlueskyMessageAdapter.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/UnifiedChat/Models/ChatSwipeReplyRule.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Features/UnifiedChat/Models/MLSMessageAdapter.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/UnifiedChat/ViewModels/BlueskyConversationDataSource.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift": {
+      "cyclomatic_complexity": 2,
+      "file_length": 1,
+      "function_body_length": 3,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/UnifiedChat/Views/Components/UnifiedMessageBubble.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "Catbird/Features/UnifiedChat/Views/iOS/ChatAnchoredLayout.swift": {
+      "force_cast": 1
+    },
+    "Catbird/Features/UnifiedChat/Views/iOS/ChatCollectionViewController.swift": {
+      "file_length": 1,
+      "function_body_length": 2,
+      "identifier_name": 6,
+      "type_body_length": 1
+    },
+    "Catbird/Features/UnifiedChat/Views/iOS/ChatScrollGeometry.swift": {
+      "function_parameter_count": 1
+    },
+    "Catbird/Features/UnifiedChat/Views/iOS/ChatSwipeToReplyController.swift": {
+      "identifier_name": 1
+    },
+    "Catbird/Features/UnifiedChat/Views/iOS/Composer/ChatComposerView.swift": {
+      "type_body_length": 1
+    },
+    "Catbird/Features/UnifiedChat/Views/iOS/ComposerWaveformView.swift": {
+      "identifier_name": 4
+    },
+    "CatbirdFeedWidget/CatbirdFeedWidget.swift": {
+      "function_body_length": 1
+    },
+    "CatbirdTests/AccountDeletionFlowTests.swift": {
+      "function_body_length": 2,
+      "type_body_length": 1
+    },
+    "CatbirdTests/AppIntents/GeneratedIntentsTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/AppSettingsPersistenceFailureTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/AskCatbirdAmbientEngineTests.swift": {
+      "identifier_name": 1
+    },
+    "CatbirdTests/AskCatbirdChatSurfaceTests.swift": {
+      "large_tuple": 2,
+      "type_body_length": 1
+    },
+    "CatbirdTests/AskCatbirdEntityRegistryTests.swift": {
+      "identifier_name": 1
+    },
+    "CatbirdTests/AskCatbirdPostRefsTests.swift": {
+      "identifier_name": 1
+    },
+    "CatbirdTests/AskCatbirdWave4UITests.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/AttributedStringBridgeTests.swift": {
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/BirdMotionCoreTests.swift": {
+      "identifier_name": 18,
+      "type_body_length": 1
+    },
+    "CatbirdTests/BlockRelationshipTests.swift": {
+      "force_try": 1,
+      "identifier_name": 9
+    },
+    "CatbirdTests/BlockedAuthorHydratorTests.swift": {
+      "force_try": 1,
+      "identifier_name": 2
+    },
+    "CatbirdTests/BlueskyConversationDisplayTests.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/BlueskySystemMessageTests.swift": {
+      "function_body_length": 1,
+      "identifier_name": 2
+    },
+    "CatbirdTests/BulkheadSealTests.swift": {
+      "function_body_length": 2,
+      "identifier_name": 4,
+      "type_body_length": 1
+    },
+    "CatbirdTests/CARReaderTests.swift": {
+      "identifier_name": 1
+    },
+    "CatbirdTests/CachedFeedViewPostIdentityTests.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/CameraCaptureViewTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/ChatAnchoredLayoutTests.swift": {
+      "identifier_name": 2
+    },
+    "CatbirdTests/ChatAvatarStoreTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/ChatPendingSendStoreTests.swift": {
+      "force_try": 2
+    },
+    "CatbirdTests/ChatTabConversationTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/ChatViewportIntegrationTests.swift": {
+      "force_cast": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/CircleAccountErasureTests.swift": {
+      "force_try": 4
+    },
+    "CatbirdTests/CircleCoordinatorCacheTests.swift": {
+      "identifier_name": 2
+    },
+    "CatbirdTests/CircleDestinationTests.swift": {
+      "file_length": 1,
+      "force_try": 8,
+      "identifier_name": 7,
+      "large_tuple": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/CircleDraftDestinationTests.swift": {
+      "force_try": 2,
+      "type_body_length": 1
+    },
+    "CatbirdTests/CircleFeedCacheIsolationTests.swift": {
+      "force_try": 4
+    },
+    "CatbirdTests/CircleFeedModelTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/CircleFixWave2Tests.swift": {
+      "force_try": 4,
+      "identifier_name": 2
+    },
+    "CatbirdTests/CircleKeyManagerTests.swift": {
+      "file_length": 1,
+      "force_try": 8,
+      "function_parameter_count": 1,
+      "identifier_name": 40,
+      "type_body_length": 1
+    },
+    "CatbirdTests/CircleManagementViewModelTests.swift": {
+      "file_length": 1,
+      "force_try": 32,
+      "identifier_name": 23,
+      "large_tuple": 1,
+      "type_body_length": 2
+    },
+    "CatbirdTests/CircleMediaLoaderTests.swift": {
+      "force_try": 1,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/CircleModerationTests.swift": {
+      "force_try": 6,
+      "large_tuple": 1
+    },
+    "CatbirdTests/CircleNotificationTests.swift": {
+      "file_length": 1,
+      "force_try": 5,
+      "function_body_length": 2,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/CirclePostOpenerTests.swift": {
+      "force_try": 9,
+      "function_parameter_count": 1
+    },
+    "CatbirdTests/CirclePostSealerTests.swift": {
+      "force_try": 4,
+      "function_parameter_count": 1,
+      "identifier_name": 13
+    },
+    "CatbirdTests/CircleRawWriteTests.swift": {
+      "force_try": 3
+    },
+    "CatbirdTests/CircleServiceTests.swift": {
+      "force_try": 9,
+      "type_body_length": 1
+    },
+    "CatbirdTests/CircleTestSupport.swift": {
+      "force_try": 5
+    },
+    "CatbirdTests/ComposerConcurrentUploadTests.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/ComposerImagePreparationTests.swift": {
+      "identifier_name": 5
+    },
+    "CatbirdTests/ComposerMediaPerformanceTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/ComposerOutboxTests.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/ConcentricCornerRadiusTests.swift": {
+      "function_body_length": 1,
+      "large_tuple": 1
+    },
+    "CatbirdTests/ContainerGeometryTests.swift": {
+      "force_cast": 1
+    },
+    "CatbirdTests/ContentLabelPolicyTests.swift": {
+      "identifier_name": 4
+    },
+    "CatbirdTests/CopilotAgentTurnIntegrationTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/CopilotContextBudgetTests.swift": {
+      "identifier_name": 3
+    },
+    "CatbirdTests/CopilotHistoryStoreTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/CopilotImageModerationTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/CopilotImageSupportTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/CopilotProposalCoordinatorTests.swift": {
+      "file_length": 1,
+      "function_body_length": 3,
+      "type_body_length": 1
+    },
+    "CatbirdTests/CopilotProposalSecurityTests.swift": {
+      "function_body_length": 1,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/CopilotToolResultTests.swift": {
+      "identifier_name": 2
+    },
+    "CatbirdTests/CopilotTurnPlanTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/CoreStateAndThemePerformanceTests.swift": {
+      "identifier_name": 6,
+      "type_body_length": 1
+    },
+    "CatbirdTests/CrossLanguageFixtureTests.swift": {
+      "identifier_name": 11,
+      "large_tuple": 1
+    },
+    "CatbirdTests/DesignConsistencySnapshotTests.swift": {
+      "identifier_name": 12,
+      "type_body_length": 1
+    },
+    "CatbirdTests/DraftImageFileCleanupTests.swift": {
+      "identifier_name": 2,
+      "type_body_length": 1
+    },
+    "CatbirdTests/DraftImageOrphanSweepTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/DraftSyncReconciliationTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/DraftSyncTranslationTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/EncryptedChatBackupsTests.swift": {
+      "file_length": 1,
+      "function_body_length": 2,
+      "identifier_name": 3,
+      "type_body_length": 1
+    },
+    "CatbirdTests/FeedInteractionPolicyTests.swift": {
+      "force_try": 5
+    },
+    "CatbirdTests/FeedLibraryActionsTests.swift": {
+      "identifier_name": 14,
+      "type_body_length": 1
+    },
+    "CatbirdTests/FeedLoadPerformanceTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/FeedManagerActualTests.swift": {
+      "identifier_name": 1
+    },
+    "CatbirdTests/FeedManagerTests.swift": {
+      "force_try": 1
+    },
+    "CatbirdTests/FeedPipelinePerformanceTests.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/FeedScrollIntegrationSimpleTests.swift": {
+      "identifier_name": 1
+    },
+    "CatbirdTests/FeedScrollingPerformanceTests.swift": {
+      "identifier_name": 8,
+      "type_body_length": 1
+    },
+    "CatbirdTests/FeedsCirclesDrawerTests.swift": {
+      "function_body_length": 1
+    },
+    "CatbirdTests/FeedsSearchPresentationTests.swift": {
+      "cyclomatic_complexity": 1,
+      "file_length": 1,
+      "function_body_length": 2,
+      "identifier_name": 12,
+      "large_tuple": 2,
+      "type_body_length": 1
+    },
+    "CatbirdTests/FirstInstallSetupPolicyTests.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/GatewayOAuthExchangeTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/GatewayPermissionTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/GatewaySessionFailureContinuityTests.swift": {
+      "large_tuple": 1
+    },
+    "CatbirdTests/HardenedURLFetcherTests.swift": {
+      "shorthand_operator": 1
+    },
+    "CatbirdTests/LinkCreationTests.swift": {
+      "identifier_name": 1
+    },
+    "CatbirdTests/LinkCreationUITests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/LiveThemeReactivityTests.swift": {
+      "identifier_name": 2
+    },
+    "CatbirdTests/MLSChatPerformanceTests.swift": {
+      "function_body_length": 3,
+      "identifier_name": 2,
+      "type_body_length": 1
+    },
+    "CatbirdTests/MLSCleanSlateDataSourceAndGateTests.swift": {
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/MLSDeviceIdentityLifecycleTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/MLSImageAttachmentPipelineTests.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "identifier_name": 16,
+      "type_body_length": 1
+    },
+    "CatbirdTests/MLSImageCacheTests.swift": {
+      "identifier_name": 3,
+      "type_body_length": 1
+    },
+    "CatbirdTests/MLSInviteLinksAndSmartSplitTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/MLSPendingSendTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/MLSResurrectionWave0Tests.swift": {
+      "file_length": 1,
+      "function_body_length": 4,
+      "type_body_length": 1
+    },
+    "CatbirdTests/MLSSharedSummaryCacheTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/MLSTwoHomeRuntimeTests.swift": {
+      "cyclomatic_complexity": 1,
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/MSTTraverserTests.swift": {
+      "force_try": 1,
+      "identifier_name": 1,
+      "large_tuple": 1
+    },
+    "CatbirdTests/MediaAndImagePerformanceTests.swift": {
+      "identifier_name": 5,
+      "type_body_length": 1
+    },
+    "CatbirdTests/ModerationPreferenceTests.swift": {
+      "identifier_name": 14,
+      "type_body_length": 1
+    },
+    "CatbirdTests/ModerationRendering/ContentWarningCellResizeTests.swift": {
+      "file_length": 1,
+      "function_body_length": 3,
+      "type_body_length": 1
+    },
+    "CatbirdTests/ModerationState/ModerationPolicyStateTests.swift": {
+      "identifier_name": 2,
+      "type_body_length": 1
+    },
+    "CatbirdTests/NativeFeedRow/AppLineHeightPlacementTests.swift": {
+      "identifier_name": 2
+    },
+    "CatbirdTests/NativeFeedRow/FeedPaginationFooterCellTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/NativeFeedRow/FeedPostTextViewTests.swift": {
+      "identifier_name": 1
+    },
+    "CatbirdTests/NativeFeedRow/FeedRowLayoutEngineTests.swift": {
+      "identifier_name": 7,
+      "type_body_length": 1
+    },
+    "CatbirdTests/NativeFeedRow/FeedRowTestPosts.swift": {
+      "function_parameter_count": 1
+    },
+    "CatbirdTests/NativeFeedRow/NativeFeedPostCellTests.swift": {
+      "file_length": 1,
+      "identifier_name": 2,
+      "type_body_length": 1
+    },
+    "CatbirdTests/NativeFeedRow/NativeFeedRowControllerTests.swift": {
+      "identifier_name": 4
+    },
+    "CatbirdTests/NativeFeedRow/NativeFeedRowCoordinatorTests.swift": {
+      "identifier_name": 4,
+      "type_body_length": 1
+    },
+    "CatbirdTests/NativeFeedRow/NativeFeedRowPreparationTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/NativeFeedRow/NativeFeedRowSupportTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/NativeFeedRow/NativeRowMediaZoomTransitionTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/NotificationParityTests.swift": {
+      "force_try": 4,
+      "identifier_name": 1
+    },
+    "CatbirdTests/NotificationPreferencesPersistenceTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/NotificationServiceSignedOutPushTests.swift": {
+      "force_cast": 1
+    },
+    "CatbirdTests/OnboardingGrowthTests.swift": {
+      "function_body_length": 1
+    },
+    "CatbirdTests/OnboardingIntelligenceTests.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "large_tuple": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/OnboardingSceneMembersTests.swift": {
+      "function_body_length": 1
+    },
+    "CatbirdTests/OnboardingTwoPillarTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/PlatformAgeAccessTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/PostComposerAccessibilityTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/PostComposerIntegrationTests.swift": {
+      "identifier_name": 1
+    },
+    "CatbirdTests/PostComposerSceneEditingTests.swift": {
+      "large_tuple": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/PostManagerInteractionGateTests.swift": {
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/PostShadowStalePageTests.swift": {
+      "force_try": 1
+    },
+    "CatbirdTests/PostViewModelLifecycleTests.swift": {
+      "force_try": 6
+    },
+    "CatbirdTests/PostViewModelShadowCatchUpTests.swift": {
+      "function_body_length": 2
+    },
+    "CatbirdTests/PostViewModelShadowMergeTests.swift": {
+      "function_body_length": 1
+    },
+    "CatbirdTests/PreferencesCachedJSONTests.swift": {
+      "function_body_length": 1
+    },
+    "CatbirdTests/ProfileCacheBatchReadTests.swift": {
+      "large_tuple": 1
+    },
+    "CatbirdTests/PublicPostTestFixtures.swift": {
+      "force_try": 1
+    },
+    "CatbirdTests/ReplyFilterTests.swift": {
+      "file_length": 1,
+      "function_body_length": 1,
+      "large_tuple": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/ReportingFlowTests.swift": {
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/SceneComposerEditingSessionTests.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/SearchFilterStateTests.swift": {
+      "identifier_name": 18
+    },
+    "CatbirdTests/SearchParityPolicyTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/SearchSheetGroupedBackgroundTests.swift": {
+      "identifier_name": 2,
+      "large_tuple": 1
+    },
+    "CatbirdTests/SettingsRuntimeWiringTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/SignedOutPushSuppressionTests.swift": {
+      "identifier_name": 1
+    },
+    "CatbirdTests/SmartFilterIncrementalPatchingTests.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/SocialComponentLayoutTests.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/StarterPackServiceTests.swift": {
+      "force_try": 27,
+      "identifier_name": 3,
+      "type_body_length": 1
+    },
+    "CatbirdTests/Support/CatbirdSnapshotOracle.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/Support/NativeArchiveMockNetwork.swift": {
+      "cyclomatic_complexity": 3,
+      "file_length": 1,
+      "force_try": 3,
+      "function_body_length": 2,
+      "function_parameter_count": 1,
+      "identifier_name": 11,
+      "large_tuple": 2,
+      "type_body_length": 1
+    },
+    "CatbirdTests/SupportTipStoreKitTests.swift": {
+      "function_body_length": 1
+    },
+    "CatbirdTests/SurfacesPerformanceTests.swift": {
+      "force_try": 6,
+      "function_body_length": 1,
+      "identifier_name": 12,
+      "type_body_length": 1
+    },
+    "CatbirdTests/TappableTextViewLineHeightTests.swift": {
+      "identifier_name": 2
+    },
+    "CatbirdTests/ThreadCycleGuardTests.swift": {
+      "force_try": 2
+    },
+    "CatbirdTests/ThreadReplyLayoutTests.swift": {
+      "force_try": 1,
+      "identifier_name": 5,
+      "type_body_length": 1
+    },
+    "CatbirdTests/ThreadRowRenderingTests.swift": {
+      "large_tuple": 1
+    },
+    "CatbirdTests/TileResourceLoaderAndResolverTests.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/TileRuntimeAndBridgeTests.swift": {
+      "function_body_length": 2,
+      "type_body_length": 1
+    },
+    "CatbirdTests/TileRuntimeScriptsTests.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/TileSecurityAndSizeTests.swift": {
+      "identifier_name": 1
+    },
+    "CatbirdTests/TileWebKitSmokeTests.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/TrendingCacheSyncTests.swift": {
+      "force_try": 2
+    },
+    "CatbirdTests/TrendingInterstitial/TrendingInterstitialLayoutTests.swift": {
+      "identifier_name": 6
+    },
+    "CatbirdTests/TrendingTopicListCacheTests.swift": {
+      "force_try": 2,
+      "type_body_length": 1
+    },
+    "CatbirdTests/TrendingTopicPreviewPolicyTests.swift": {
+      "file_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdTests/URLHandlerActualTests.swift": {
+      "identifier_name": 2
+    },
+    "CatbirdTests/URLHandlerRoutingTests.swift": {
+      "identifier_name": 1
+    },
+    "CatbirdTests/UnifiedChatRenderSignatureTests.swift": {
+      "function_body_length": 1
+    },
+    "CatbirdTests/VerificationBadgeTests.swift": {
+      "force_try": 2,
+      "identifier_name": 7
+    },
+    "CatbirdTests/VideoMetadataFixture.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdTests/VideoMultipartPreviewTests.swift": {
+      "force_cast": 1
+    },
+    "CatbirdTests/VideoMultipartUploadTests.swift": {
+      "force_cast": 2,
+      "type_body_length": 1
+    },
+    "CatbirdTests/VideoUploadSanitizerTests.swift": {
+      "type_body_length": 1
+    },
+    "CatbirdUITests/CatbirdDesignCatalogUITests.swift": {
+      "identifier_name": 2,
+      "type_body_length": 1
+    },
+    "CatbirdUITests/ChatMessagePresentationUITests.swift": {
+      "identifier_name": 4,
+      "type_body_length": 1
+    },
+    "CatbirdUITests/CirclesUITests.swift": {
+      "function_body_length": 1,
+      "type_body_length": 1
+    },
+    "CatbirdUITests/InlineReplyComposerUITests.swift": {
+      "function_body_length": 1,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "CatbirdUITests/MessagesViewportFixtureUITests.swift": {
+      "identifier_name": 4,
+      "type_body_length": 1
+    },
+    "CatbirdUITests/ModerationMutedQuoteRevealUITests.swift": {
+      "function_body_length": 1,
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "CatbirdUITests/SettingsRedesignFixtureUITests.swift": {
+      "identifier_name": 1,
+      "type_body_length": 1
+    },
+    "NotificationServiceExtension/NotificationService.swift": {
+      "type_body_length": 1
+    },
+    "SharedDraftImporter/ShareViewController.swift": {
+      "identifier_name": 1,
+      "large_tuple": 1
+    }
+  },
   "files": {
     "Catbird/App/CatbirdApp.swift": {
       "cyclomatic_complexity": 4,
@@ -4712,5 +6444,5 @@
       "large_tuple": 1
     }
   },
-  "schemaVersion": 1
+  "schemaVersion": 2
 }
