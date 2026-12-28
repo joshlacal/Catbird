@@ -31,8 +31,8 @@ final class FeedRowLayoutStore {
     let isAutomated: Bool
     let pronounSize: CGSize?
     let hasReplyIndicator: Bool
-      /// Follows the reader's languages and the language-label setting; names the line and its
-      /// language, so "German" and "Translate from German" are different layouts.
+      // Follows the reader's languages and the language-label setting; names the line and its
+      // language, so "German" and "Translate from German" are different layouts.
       // periphery:ignore - used by synthesized Hashable conformance.
       let languageLineText: String?
     let signature: FeedPostContentSignature
