@@ -26,6 +26,7 @@ on:
       - "scripts/check_package_lockfile.py"
       - "scripts/generate_open_source_licenses.py"
       - "scripts/verify_ios_ci_dependencies.py"
+      - "scripts/run_dependency_guardrails.sh"
       - ".github/workflows/dependency-guardrails.yml"
   push:
     branches: [main, staging]
@@ -40,6 +41,7 @@ on:
       - "scripts/check_package_lockfile.py"
       - "scripts/generate_open_source_licenses.py"
       - "scripts/verify_ios_ci_dependencies.py"
+      - "scripts/run_dependency_guardrails.sh"
       - ".github/workflows/dependency-guardrails.yml"
   workflow_dispatch:
 
@@ -64,18 +66,9 @@ jobs:
           path: Catbird
           persist-credentials: false
 
-      - name: Reject mutable branch pins
-        run: python3 scripts/check_branch_pins.py
-
-      - name: Verify Package.swift manifests match Package.resolved
-        run: python3 scripts/check_package_lockfile.py
-
-      - name: Check the license catalog against Package.resolved
-        run: python3 scripts/generate_open_source_licenses.py --check-metadata
-
-      - name: Validate iOS CI dependency manifest
+      - name: Run offline dependency guardrails
         id: dependencies
-        run: python3 scripts/verify_ios_ci_dependencies.py manifest >> "$GITHUB_OUTPUT"
+        run: ./scripts/run_dependency_guardrails.sh --github-output "$GITHUB_OUTPUT" --require-shellcheck
 
       - name: Checkout pinned CatbirdMLSCore
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,12 +80,3 @@ jobs:
 
       - name: Verify CatbirdMLSCore FFI provenance
         run: python3 scripts/verify_ios_ci_dependencies.py provenance
-
-      - name: Validate SwiftPM macro trust list
-        run: python3 scripts/verify_ios_ci_dependencies.py macro-trust
-
-      - name: Lint Xcode Cloud post-clone script
-        run: |
-          set -euo pipefail
-          bash -n ci_scripts/ci_post_clone.sh
-          shellcheck -s bash ci_scripts/ci_post_clone.sh
