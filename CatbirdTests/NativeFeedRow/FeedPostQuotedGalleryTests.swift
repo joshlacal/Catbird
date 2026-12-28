@@ -92,14 +92,16 @@
       #expect(card.imagesViewForTesting?.isHidden ?? true)
       #expect(card.accessibilityElements?.contains { ($0 as? UIView) === carousel } == true)
 
-      var opened: (count: Int, index: Int, hasZoom: Bool)?
+      var opened: (count: Int, index: Int)?
+      var opensWithZoom = false
       card.onSelectQuotedImageWithZoom = { images, index, zoomSource, _ in
-        opened = (images.count, index, zoomSource != nil)
+        opened = (images.count, index)
+        opensWithZoom = zoomSource != nil
       }
       carousel.onSelectImage?(4)
       #expect(opened?.count == 6)
       #expect(opened?.index == 4)
-      #expect(opened?.hasZoom == true)
+      #expect(opensWithZoom)
 
       _ = try show(plain)
       #expect(carousel.isHidden)

@@ -1074,11 +1074,11 @@ final class NativeFeedRowCoordinator {
         playText: external.playAttributedText)
   }
 
-  private nonisolated static func quoteLayoutInput(
-    _ quote: Row.PreparedQuote,
+    private nonisolated static func quoteLayoutInput(
+      _ quote: Row.PreparedQuote,
       quoteTimeText: String?,
       carouselHeight: CGFloat
-  ) -> FeedRowEmbedLayoutInput.QuoteInput {
+    ) -> FeedRowEmbedLayoutInput.QuoteInput {
     let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
     return .init(
       displayName: quote.displayName,
@@ -1094,24 +1094,24 @@ final class NativeFeedRowCoordinator {
         galleryHeight: quote.gallery == nil ? nil : carouselHeight)
   }
 
-  private nonisolated static func embedLayoutInput(
-    _ prepared: Row.PreparedEmbed,
-    quoteTimeText: String?,
+    private nonisolated static func embedLayoutInput(
+      _ prepared: Row.PreparedEmbed,
+      quoteTimeText: String?,
       carouselHeight: CGFloat,
       linkedGifMaximumHeight: CGFloat
-  ) -> FeedRowEmbedLayoutInput {
+    ) -> FeedRowEmbedLayoutInput {
     switch prepared {
     case .images(let images):
       return .images(aspectRatio: images.aspectRatio, count: images.images.count)
     case .external(let external):
       return .external(externalLayoutInput(external))
     case .quote(let quote):
-      return .quote(quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
+        return .quote(quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
     case .recordWithMedia(let media, let quote):
       return .recordWithMedia(
         mediaAspectRatio: media.aspectRatio,
         mediaCount: media.images.count,
-        quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
+          quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
     case .video(let video):
         return .video(
           aspectRatio: video.aspectRatio,
@@ -1120,17 +1120,17 @@ final class NativeFeedRowCoordinator {
       return .recordWithVideo(
         videoAspectRatio: video.aspectRatio,
           maximumHeight: video.linkedGif == nil ? nil : linkedGifMaximumHeight,
-        quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
+          quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
     case .recordWithExternal(let external, let quote):
       return .recordWithExternal(
         external: externalLayoutInput(external),
-        quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
+          quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
     case .galleryCarousel:
       return .galleryCarousel(height: carouselHeight)
     case .recordWithGallery(_, let quote):
       return .recordWithGallery(
         galleryHeight: carouselHeight,
-        quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
+          quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
     }
   }
 
@@ -2174,6 +2174,20 @@ final class NativeFeedRowCoordinator {
     return NativeFeedRowEmbedContent.ImagesContent(images: images, aspectRatio: aspectRatio)
   }
 
+    /// "Play on YouTube", for a link with a player to open.
+    private nonisolated static func playLine(
+      for treatment: NativeFeedRowSupport.ExternalMediaTreatment, settings: Settings
+    ) -> NSAttributedString? {
+      guard case .player(let siteName) = treatment else { return nil }
+      let attributes: [NSAttributedString.Key: Any] = [
+        .font: settings.typography.caption,
+        .foregroundColor: settings.colors.accentLink,
+        .kern: settings.typography.kerning,
+        .paragraphStyle: settings.typography.captionParagraphStyle
+      ]
+      return NSAttributedString(string: String(localized: "Play on \(siteName)"), attributes: attributes)
+    }
+
     /// `playsMedia` is `false` for a link in a quoted post, whose media links stay in the SwiftUI row.
     private nonisolated static func prepareExternal(
       _ external: AppBskyEmbedExternal.ViewExternal,
@@ -2218,17 +2232,6 @@ final class NativeFeedRowCoordinator {
     }
 
       let treatment = playsMedia ? settings.support.externalMedia.treatment(for: url) : .link
-      var playAttr: NSAttributedString?
-      if case .player(let siteName) = treatment {
-        let attrs: [NSAttributedString.Key: Any] = [
-          .font: t.caption,
-          .foregroundColor: settings.colors.accentLink,
-          .kern: t.kerning,
-          .paragraphStyle: t.captionParagraphStyle
-        ]
-        playAttr = NSAttributedString(string: String(localized: "Play on \(siteName)"), attributes: attrs)
-      }
-
     return NativeFeedRowEmbedContent.ExternalContent(
       url: url,
       authority: authority,
@@ -2238,7 +2241,7 @@ final class NativeFeedRowCoordinator {
       authorityAttributedText: authorityAttr,
       titleAttributedText: titleAttr,
         descriptionAttributedText: descAttr,
-        playAttributedText: playAttr,
+        playAttributedText: playLine(for: treatment, settings: settings),
         opensInHostedRow: treatment != .link)
   }
 
@@ -2630,7 +2633,7 @@ extension NativeFeedRowCoordinator {
       largerAltTextBadges: Bool = false,
       autoplayVideos: Bool = true,
       maxContentWidth: CGFloat?,
-      linkedGifMaximumHeight: CGFloat = 500,
+        linkedGifMaximumHeight: CGFloat = 500,
       displayScale: CGFloat,
       colors: RowColors,
       actionBarFonts: FeedActionBarFonts,
@@ -2644,7 +2647,7 @@ extension NativeFeedRowCoordinator {
       self.largerAltTextBadges = largerAltTextBadges
       self.autoplayVideos = autoplayVideos
       self.maxContentWidth = maxContentWidth
-      self.linkedGifMaximumHeight = linkedGifMaximumHeight
+        self.linkedGifMaximumHeight = linkedGifMaximumHeight
       self.displayScale = displayScale
       self.colors = colors
       self.actionBarFonts = actionBarFonts
@@ -2825,22 +2828,16 @@ extension NativeFeedRowCoordinator {
       let darkTheme = CatbirdThemeColors(
         colorScheme: .dark, darkThemeMode: themeManager.darkThemeMode,
         accentOption: themeManager.currentAccentColor, isHighContrast: increaseContrast)
-      let lightCardSurface = UIColor(lightTheme.surface(.card))
-      let darkCardSurface = UIColor(darkTheme.surface(.card))
-      let cardSurface = UIColor { $0.userInterfaceStyle == .dark ? darkCardSurface : lightCardSurface }
+        let cardSurface = Self.adaptive(
+          light: UIColor(lightTheme.surface(.card)), dark: UIColor(darkTheme.surface(.card)))
 
       let borderRole: CatbirdBorderRole = increaseContrast ? .prominent : .subtle
-      let lightCardBorder = UIColor(lightTheme.border(borderRole))
-      let darkCardBorder = UIColor(darkTheme.border(borderRole))
-      let cardBorder = UIColor { $0.userInterfaceStyle == .dark ? darkCardBorder : lightCardBorder }
+        let cardBorder = Self.adaptive(
+          light: UIColor(lightTheme.border(borderRole)), dark: UIColor(darkTheme.border(borderRole)))
 
-      let lightPlaceholder = UIColor(lightTheme.surface(.grouped))
-      let darkPlaceholder = UIColor(darkTheme.surface(.grouped))
-      let mediaPlaceholder = UIColor { $0.userInterfaceStyle == .dark ? darkPlaceholder : lightPlaceholder }
-
-        let lightElevated = UIColor(lightTheme.surface(.elevated))
+        let mediaPlaceholder = Self.adaptive(
+          light: UIColor(lightTheme.surface(.grouped)), dark: UIColor(darkTheme.surface(.grouped)))
         let darkElevated = UIColor(darkTheme.surface(.elevated))
-        let lightProminentBorder = UIColor(lightTheme.border(.prominent))
         let darkProminentBorder = UIColor(darkTheme.border(.prominent))
       let videoCanvasBg = UIColor(darkTheme.surface(.canvas))
       let scrimBg = videoCanvasBg.withAlphaComponent(0.72)
@@ -2859,11 +2856,13 @@ extension NativeFeedRowCoordinator {
           usesOpaqueMediaControls: darkTheme.isTrueBlack,
         videoCanvasBackground: videoCanvasBg,
           accentChrome: tintLink,
-          elevatedSurface: UIColor { $0.userInterfaceStyle == .dark ? darkElevated : lightElevated },
-          prominentBorder: UIColor {
-            $0.userInterfaceStyle == .dark ? darkProminentBorder : lightProminentBorder
-          })
+          elevatedSurface: Self.adaptive(light: UIColor(lightTheme.surface(.elevated)), dark: darkElevated),
+          prominentBorder: Self.adaptive(light: UIColor(lightTheme.border(.prominent)), dark: darkProminentBorder))
     }
+
+      private static func adaptive(light: UIColor, dark: UIColor) -> UIColor {
+        UIColor { $0.userInterfaceStyle == .dark ? dark : light }
+      }
 
     static func == (lhs: RowColors, rhs: RowColors) -> Bool { lhs.key == rhs.key }
   }

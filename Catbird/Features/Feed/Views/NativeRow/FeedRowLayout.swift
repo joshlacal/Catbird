@@ -41,19 +41,19 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
       /// Height of a quoted gallery of five or more photos, drawn as a carousel.
       var galleryHeight: CGFloat?
 
-    init(
-      displayName: String = "",
-      handle: String = "",
-      timeText: String = "",
-      verificationSymbol: String? = nil,
-      isAutomated: Bool = false,
-      text: NSAttributedString?,
-      mediaAspectRatio: CGFloat?,
-      mediaCount: Int,
-      external: ExternalInput? = nil,
-      videoAspectRatio: CGFloat? = nil,
+      init(
+        displayName: String = "",
+        handle: String = "",
+        timeText: String = "",
+        verificationSymbol: String? = nil,
+        isAutomated: Bool = false,
+        text: NSAttributedString?,
+        mediaAspectRatio: CGFloat?,
+        mediaCount: Int,
+        external: ExternalInput? = nil,
+        videoAspectRatio: CGFloat? = nil,
         galleryHeight: CGFloat? = nil
-    ) {
+      ) {
       self.displayName = displayName
       self.handle = handle
       self.timeText = timeText
@@ -71,7 +71,7 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   var quoteTimeText: String? {
     switch self {
     case .quote(let quote), .recordWithMedia(_, _, let quote),
-           .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
+        .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
          .recordWithGallery(_, let quote):
       return quote.timeText
     case .images, .external, .video, .galleryCarousel:
@@ -82,7 +82,7 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
   var quoteIsAutomated: Bool {
     switch self {
     case .quote(let quote), .recordWithMedia(_, _, let quote),
-           .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
+        .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
          .recordWithGallery(_, let quote):
       return quote.isAutomated
     case .images, .external, .video, .galleryCarousel:
@@ -738,31 +738,31 @@ enum FeedRowLayoutEngine {
 
   // MARK: - Embed Layouts
 
-  private static func layoutEmbed(
-    _ input: FeedRowEmbedLayoutInput,
-    origin: CGPoint,
-    width: CGFloat,
-    typography: FeedRowTypography,
-    displayScale: CGFloat
-  ) -> FeedRowEmbedLayout {
-    switch input {
-    case .images(let aspectRatio, let count):
-      return .images(layoutImages(origin: origin, width: width, aspectRatio: aspectRatio, count: count))
+    private static func layoutEmbed(
+      _ input: FeedRowEmbedLayoutInput,
+      origin: CGPoint,
+      width: CGFloat,
+      typography: FeedRowTypography,
+      displayScale: CGFloat
+    ) -> FeedRowEmbedLayout {
+      switch input {
+      case .images(let aspectRatio, let count):
+        return .images(layoutImages(origin: origin, width: width, aspectRatio: aspectRatio, count: count))
 
-    case .external(let external):
-      return .external(layoutExternal(
+      case .external(let external):
+        return .external(layoutExternal(
             external, origin: origin, width: width, typography: typography, displayScale: displayScale))
 
-    case .quote(let quote):
-      return .quote(layoutQuote(
-        quote, origin: origin, width: width, typography: typography, displayScale: displayScale))
+      case .quote(let quote):
+        return .quote(layoutQuote(
+          quote, origin: origin, width: width, typography: typography, displayScale: displayScale))
 
-    case .recordWithMedia(let mediaAspectRatio, let mediaCount, let quote):
-      let mediaLayout = layoutImages(origin: origin, width: width, aspectRatio: mediaAspectRatio, count: mediaCount)
-      let quoteOrigin = CGPoint(x: origin.x, y: mediaLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
-      let quoteLayout = layoutQuote(
-        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
-      return .recordWithMedia(media: mediaLayout, quote: quoteLayout)
+      case .recordWithMedia(let mediaAspectRatio, let mediaCount, let quote):
+        let mediaLayout = layoutImages(origin: origin, width: width, aspectRatio: mediaAspectRatio, count: mediaCount)
+        let quoteOrigin = CGPoint(x: origin.x, y: mediaLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+        let quoteLayout = layoutQuote(
+          quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+        return .recordWithMedia(media: mediaLayout, quote: quoteLayout)
 
       case .video(let aspectRatio, let maximumHeight):
         return .video(
@@ -771,30 +771,30 @@ enum FeedRowLayoutEngine {
       case .recordWithVideo(let videoAspectRatio, let maximumHeight, let quote):
         let videoFrame = layoutVideo(
           origin: origin, width: width, aspectRatio: videoAspectRatio, maximumHeight: maximumHeight)
-      let quoteOrigin = CGPoint(x: origin.x, y: videoFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
-      let quoteLayout = layoutQuote(
-        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
-      return .recordWithVideo(videoFrame: videoFrame, quote: quoteLayout)
+        let quoteOrigin = CGPoint(x: origin.x, y: videoFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+        let quoteLayout = layoutQuote(
+          quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+        return .recordWithVideo(videoFrame: videoFrame, quote: quoteLayout)
 
-    case .recordWithExternal(let external, let quote):
-      let externalLayout = layoutExternal(
+      case .recordWithExternal(let external, let quote):
+        let externalLayout = layoutExternal(
           external, origin: origin, width: width, typography: typography, displayScale: displayScale)
-      let quoteOrigin = CGPoint(x: origin.x, y: externalLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
-      let quoteLayout = layoutQuote(
-        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
-      return .recordWithExternal(external: externalLayout, quote: quoteLayout)
+        let quoteOrigin = CGPoint(x: origin.x, y: externalLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+        let quoteLayout = layoutQuote(
+          quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+        return .recordWithExternal(external: externalLayout, quote: quoteLayout)
 
-    case .galleryCarousel(let height):
-      return .galleryCarousel(CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, height)))
+      case .galleryCarousel(let height):
+        return .galleryCarousel(CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, height)))
 
-    case .recordWithGallery(let galleryHeight, let quote):
-      let galleryFrame = CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, galleryHeight))
-      let quoteOrigin = CGPoint(x: origin.x, y: galleryFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
-      let quoteLayout = layoutQuote(
-        quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
-      return .recordWithGallery(galleryFrame: galleryFrame, quote: quoteLayout)
+      case .recordWithGallery(let galleryHeight, let quote):
+        let galleryFrame = CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, galleryHeight))
+        let quoteOrigin = CGPoint(x: origin.x, y: galleryFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
+        let quoteLayout = layoutQuote(
+          quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
+        return .recordWithGallery(galleryFrame: galleryFrame, quote: quoteLayout)
+      }
     }
-  }
 
     /// Mirrors `PostVideoEmbedContent` / `ModernVideoPlayerView`: aspect ratio clamped to `3:4...2:1`.
     /// With a `maximumHeight`, mirrors `ExternalEmbedView`'s GIF instead: its own aspect ratio, in the

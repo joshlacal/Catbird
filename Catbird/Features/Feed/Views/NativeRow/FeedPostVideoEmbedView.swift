@@ -376,7 +376,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     }
   }
 
-  private func makeVideoModel(from video: NativeFeedRowEmbedContent.VideoContent) -> VideoModel? {
+    private func makeVideoModel(from video: NativeFeedRowEmbedContent.VideoContent) -> VideoModel? {
     if let existing = videoModel, existing.id == video.modelID {
       return existing
     }

@@ -121,10 +121,10 @@ struct ExternalEmbedView: View {
         self.destinationURL = url
         if let url {
       let isGif = ExternalMediaSite.isGifHost(url)
-            self.isGifURL = isGif
+      self.isGifURL = isGif
       self.detectedProvider = ExternalMediaSite.provider(for: url)
             if isGif {
-                self._gifAspectRatio = State(initialValue: ExternalGif.aspectRatioHint(in: url) ?? 1.0)
+        self._gifAspectRatio = State(initialValue: ExternalGif.aspectRatioHint(in: url) ?? 1.0)
             } else {
                 self._gifAspectRatio = State(initialValue: 1.0)
             }
@@ -195,7 +195,7 @@ struct ExternalEmbedView: View {
             inlineImageURL = nil
             retryAttempt = 0
             if isGifURL, let url = destinationURL {
-                gifAspectRatio = ExternalGif.aspectRatioHint(in: url) ?? 1.0
+        gifAspectRatio = ExternalGif.aspectRatioHint(in: url) ?? 1.0
             } else {
                 gifAspectRatio = 1.0
             }
@@ -542,85 +542,88 @@ struct ExternalEmbedView: View {
         
         guard !Task.isCancelled else { return }
 
-        guard isGifURL else {
-            Self.logger.debug("ℹ️ URL is not a recognized GIF host, treating as regular external link")
-            return
-        }
-
-        guard let gif = ExternalGif(url: url) else {
-            showUnplayableGif(at: url)
-            return
-        }
-
-        gifAspectRatio = gif.aspectRatio
-        guard gif.videoURLIsGuessed else {
-            videoModel = makeVideoModel(for: gif)
-            return
-        }
-        isLoadingGif = true
-        await validateAndPlay(gif)
+    guard isGifURL else {
+      Self.logger.debug("ℹ️ URL is not a recognized GIF host, treating as regular external link")
+      return
     }
 
-    /// Klipy links without a video name still point at an image; the others name nothing to draw.
-    private func showUnplayableGif(at url: URL) {
-        let host = url.host?.lowercased() ?? ""
-        if host.contains("tenor.com") {
-            gifError = String(localized: "Failed to parse Tenor GIF URL", comment: "Error when parsing a Tenor GIF link fails")
-        } else if host.contains("giphy.com") {
-            gifError = String(localized: "Failed to parse Giphy GIF URL", comment: "Error when parsing a Giphy GIF link fails")
-        } else {
-            gifAspectRatio = ExternalGif.aspectRatioHint(in: url) ?? 1.0
-            inlineImageURL = url
-        }
+    guard let gif = ExternalGif(url: url) else {
+      showUnplayableGif(at: url)
+      return
     }
 
-    private func makeVideoModel(for gif: ExternalGif) -> VideoModel {
-        VideoModel(
-            id: gif.videoID(postID: postID),
-            url: gif.videoURL,
-            type: gif.videoType(uri: external.uri),
-            aspectRatio: gif.aspectRatio,
-            thumbnailURL: external.thumb?.url
+    gifAspectRatio = gif.aspectRatio
+    guard gif.videoURLIsGuessed else {
+      videoModel = makeVideoModel(for: gif)
+      return
+    }
+    isLoadingGif = true
+    await validateAndPlay(gif)
+  }
+
+  /// Klipy links without a video name still point at an image; the others name nothing to draw.
+  private func showUnplayableGif(at url: URL) {
+    let host = url.host?.lowercased() ?? ""
+    if host.contains("tenor.com") {
+      gifError = String(
+        localized: "Failed to parse Tenor GIF URL", comment: "Error when parsing a Tenor GIF link fails")
+    } else if host.contains("giphy.com") {
+      gifError = String(
+        localized: "Failed to parse Giphy GIF URL", comment: "Error when parsing a Giphy GIF link fails")
+    } else {
+      gifAspectRatio = ExternalGif.aspectRatioHint(in: url) ?? 1.0
+      inlineImageURL = url
+    }
+  }
+
+  private func makeVideoModel(for gif: ExternalGif) -> VideoModel {
+    VideoModel(
+      id: gif.videoID(postID: postID),
+      url: gif.videoURL,
+      type: gif.videoType(uri: external.uri),
+      aspectRatio: gif.aspectRatio,
+      thumbnailURL: external.thumb?.url
+    )
+  }
+
+  /// Checks that the guessed video exists, then plays it.
+  private func validateAndPlay(_ gif: ExternalGif) async {
+    if DerivedMP4ValidationCache.shared.isValidated(gif.videoURL) {
+      videoModel = makeVideoModel(for: gif)
+      isLoadingGif = false
+      return
+    }
+
+    do {
+      var request = URLRequest(url: gif.videoURL)
+      request.httpMethod = "HEAD"
+      request.timeoutInterval = 5.0
+
+      let (_, response) = try await URLSession.shared.data(for: request)
+      guard !Task.isCancelled, let httpResponse = response as? HTTPURLResponse else { return }
+
+      isLoadingGif = false
+      if httpResponse.statusCode == 200 {
+        DerivedMP4ValidationCache.shared.setValidated(gif.videoURL)
+        videoModel = makeVideoModel(for: gif)
+      } else {
+        Self.logger.debug("❌ GIF video returned status \(httpResponse.statusCode)")
+        gifError = String(
+          localized: "MP4 conversion failed (status \(httpResponse.statusCode))",
+          comment: "Error when fetching MP4 stream for GIF returns an HTTP error — variable is HTTP status code"
         )
+      }
+    } catch {
+      guard !Task.isCancelled,
+        !(error is CancellationError),
+        (error as? URLError)?.code != .cancelled
+      else { return }
+      Self.logger.debug("❌ Failed to check GIF video: \(error)")
+      isLoadingGif = false
+      gifError = String(
+        localized: "Unable to load MP4 version", comment: "Error when loading the MP4 video version of a GIF fails")
     }
-
-    /// Checks that the guessed video exists, then plays it.
-    private func validateAndPlay(_ gif: ExternalGif) async {
-        if DerivedMP4ValidationCache.shared.isValidated(gif.videoURL) {
-            videoModel = makeVideoModel(for: gif)
-            isLoadingGif = false
-            return
-        }
-
-        do {
-            var request = URLRequest(url: gif.videoURL)
-            request.httpMethod = "HEAD"
-            request.timeoutInterval = 5.0
-
-            let (_, response) = try await URLSession.shared.data(for: request)
-            guard !Task.isCancelled, let httpResponse = response as? HTTPURLResponse else { return }
-
-            isLoadingGif = false
-            if httpResponse.statusCode == 200 {
-                DerivedMP4ValidationCache.shared.setValidated(gif.videoURL)
-                videoModel = makeVideoModel(for: gif)
-            } else {
-                Self.logger.debug("❌ GIF video returned status \(httpResponse.statusCode)")
-                gifError = String(
-                    localized: "MP4 conversion failed (status \(httpResponse.statusCode))",
-                    comment: "Error when fetching MP4 stream for GIF returns an HTTP error — variable is HTTP status code"
-                )
-            }
-        } catch {
-            guard !Task.isCancelled,
-                  !(error is CancellationError),
-                  (error as? URLError)?.code != .cancelled
-            else { return }
-            Self.logger.debug("❌ Failed to check GIF video: \(error)")
-            isLoadingGif = false
-            gifError = String(localized: "Unable to load MP4 version", comment: "Error when loading the MP4 video version of a GIF fails")
-        }
-    }
+  }
     
     
     @ViewBuilder

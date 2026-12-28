@@ -20,23 +20,27 @@ struct ExternalGif: Equatable, Sendable {
   /// `nil` when the link is not one of those sites', or names no video.
   init?(url: URL) {
     let host = url.host ?? ""
-    let video: (source: Source, url: URL, key: String)?
     if host.contains("tenor.com") {
-      video = Self.tenorVideoURL(for: url).map { (.tenor, $0, url.absoluteString) }
+      guard let video = Self.tenorVideoURL(for: url) else { return nil }
+      source = .tenor
+      videoURL = video
+      key = url.absoluteString
     } else if host.contains("giphy.com") {
-      video = Self.giphyID(in: url).flatMap { id in
-        URL(string: "https://media.giphy.com/media/\(id)/giphy.mp4").map { (.giphy, $0, id) }
-      }
+      guard let id = Self.giphyID(in: url),
+        let video = URL(string: "https://media.giphy.com/media/\(id)/giphy.mp4")
+      else { return nil }
+      source = .giphy
+      videoURL = video
+      key = id
     } else if host.contains("klipy.com") {
-      video = Self.klipyVideoURL(for: url).map { (.klipy, $0, $0.absoluteString) }
+      guard let video = Self.klipyVideoURL(for: url) else { return nil }
+      source = .klipy
+      videoURL = video
+      key = video.absoluteString
     } else {
-      video = nil
+      return nil
     }
-    guard let video else { return nil }
-    source = video.source
-    videoURL = video.url
-    key = video.key
-    aspectRatio = video.source == .giphy ? 1 : Self.aspectRatioHint(in: url) ?? 1
+    aspectRatio = source == .giphy ? 1 : Self.aspectRatioHint(in: url) ?? 1
   }
 
   /// Whether `videoURL` was worked out from the site's naming, so it may not exist.

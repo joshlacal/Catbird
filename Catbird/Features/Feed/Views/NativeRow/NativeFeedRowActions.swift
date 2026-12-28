@@ -360,27 +360,27 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
       /// A quoted gallery of five or more photos, drawn as a carousel.
       let gallery: ImagesContent?
 
-    init(
-      uri: ATProtocolURI,
-      authorDID: String,
-      displayName: String,
-      handle: String,
-      timeText: String,
-      timeAccessibilityLabel: String,
-      verification: VerificationBadgeKind?,
-      isAutomated: Bool = false,
-      avatarURL: URL?,
-      avatarRequest: ImageRequest? = nil,
-      avatarRequestScale: CGFloat = 0,
-      nameAttributedText: NSAttributedString? = nil,
-      handleAttributedText: NSAttributedString? = nil,
-      timeAttributedText: NSAttributedString? = nil,
-      bodyAttributedText: NSAttributedString?,
-      images: ImagesContent?,
-      external: ExternalContent? = nil,
+      init(
+        uri: ATProtocolURI,
+        authorDID: String,
+        displayName: String,
+        handle: String,
+        timeText: String,
+        timeAccessibilityLabel: String,
+        verification: VerificationBadgeKind?,
+        isAutomated: Bool = false,
+        avatarURL: URL?,
+        avatarRequest: ImageRequest? = nil,
+        avatarRequestScale: CGFloat = 0,
+        nameAttributedText: NSAttributedString? = nil,
+        handleAttributedText: NSAttributedString? = nil,
+        timeAttributedText: NSAttributedString? = nil,
+        bodyAttributedText: NSAttributedString?,
+        images: ImagesContent?,
+        external: ExternalContent? = nil,
         video: VideoContent? = nil,
         gallery: ImagesContent? = nil
-    ) {
+      ) {
       self.uri = uri
       self.authorDID = authorDID
       self.displayName = displayName

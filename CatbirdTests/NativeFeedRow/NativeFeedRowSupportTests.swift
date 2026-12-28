@@ -241,7 +241,7 @@ struct NativeFeedRowSupportTests {
     let tenorParent = try FeedRowTestPosts.cachedPost(
       text: "reply to gif", langs: ["en"], asReply: true,
       replyParentEmbed: FeedRowTestPosts.externalEmbed(uri: "https://media.tenor.com/abc/cat.gif"))
-    #expect(classify(tenorParent) == .native)
+      #expect(classify(tenorParent) == .native)
 
     let botParent = try FeedRowTestPosts.cachedPost(
       text: "reply to bot", langs: ["en"], asReply: true, replyParentSelfDeclaredBot: true)

@@ -49,14 +49,14 @@ enum NativeFeedRowSupport: Equatable {
       let externalMedia: ExternalMediaSettings
       fileprivate let readableLanguages: Set<String>
 
-    init(
-      isEnabled: Bool,
-      deviceLanguageCode: String,
-      preferredContentLanguages: Set<String>,
-      showLanguageIndicators: Bool,
+      init(
+        isEnabled: Bool,
+        deviceLanguageCode: String,
+        preferredContentLanguages: Set<String>,
+        showLanguageIndicators: Bool,
         showReadingTimeEstimates: Bool,
         externalMedia: ExternalMediaSettings = ExternalMediaSettings()
-    ) {
+      ) {
       self.isEnabled = isEnabled
       self.deviceLanguageCode = deviceLanguageCode
       self.preferredContentLanguages = preferredContentLanguages
@@ -180,7 +180,7 @@ extension NativeFeedRowSupport {
   /// `recordWithMedia`), and image/gallery/video/web-link+quote `recordWithMedia` embeds natively.
   /// Each check mirrors the condition under which the SwiftUI row shows a feature that stays hosted:
   /// - unsupported embeds (Tenor/Giphy/Klipy/rich webview providers, StandardSite,
-  ///   moderated/blurred/labeled embeds, non-post/blocked/muted/moderated quotes)
+    ///   moderated/blurred/labeled embeds, non-post/blocked/muted/moderated quotes)
   /// - pin reasons, ordinary replies with missing or unsupported parents, and 3+/collapsed threads
   /// - Smart Filter states: `FeedPostRow`
   /// - moderation gates, chips, the hidden row and avatar placeholder: `PostContentLayout`
@@ -329,12 +329,12 @@ extension NativeFeedRowSupport {
 
   /// Whether `embed` can be drawn natively without losing moderation gates, rich players,
   /// consent prompts, or specialized cards.
-  static func supportsEmbed(
-    _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
-    moderation: PostModerationPresentation,
+    static func supportsEmbed(
+      _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
+      moderation: PostModerationPresentation,
       policy: ModerationPolicy?,
       media: ExternalMediaSettings = ExternalMediaSettings()
-  ) -> Bool {
+    ) -> Bool {
     switch embed {
     case .appBskyEmbedImagesView(let imagesView):
       return !moderation.concealsMedia && !moderation.media.filter && supportsImages(imagesView)
@@ -395,11 +395,11 @@ extension NativeFeedRowSupport {
     /// and the rest) when `media` is given: `ExternalMediaSettings.treatment(for:)` says how. Without it,
     /// as for a link inside a quoted post, media links stay hosted. So do `StandardSiteCard`
     /// publications, and moderated or labeled links.
-  static func supportsExternal(
-    _ external: AppBskyEmbedExternal.ViewExternal,
+    static func supportsExternal(
+      _ external: AppBskyEmbedExternal.ViewExternal,
       policy: ModerationPolicy?,
       media: ExternalMediaSettings? = nil
-  ) -> Bool {
+    ) -> Bool {
     if ExternalEmbedSystemLabelVisibility.resolve(external.labels) != .show {
       return false
     }
@@ -455,7 +455,7 @@ extension NativeFeedRowSupport {
       case .appBskyEmbedImagesView(let imagesView):
         guard supportsImages(imagesView) else { return false }
       case .appBskyEmbedGalleryView(let galleryView):
-        guard supportsGallery(galleryView) else { return false }
+          guard supportsGallery(galleryView) else { return false }
       case .appBskyEmbedExternalView(let externalView):
           guard externalView.data == nil, supportsExternal(externalView.external, policy: policy) else { return false }
       case .appBskyEmbedVideoView(let videoView):
@@ -466,7 +466,7 @@ extension NativeFeedRowSupport {
         case .appBskyEmbedImagesView(let imagesView):
           guard supportsImages(imagesView) else { return false }
         case .appBskyEmbedGalleryView(let galleryView):
-          guard supportsGallery(galleryView) else { return false }
+            guard supportsGallery(galleryView) else { return false }
         case .appBskyEmbedExternalView(let externalView):
             guard externalView.data == nil, supportsExternal(externalView.external, policy: policy) else {
               return false

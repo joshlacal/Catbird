@@ -195,19 +195,19 @@ enum FeedRowTestPosts {
     )
   }
 
-  static func quoteEmbed(
-    text: String = "Quoted post body text",
-    authorDisplayName: String = "Quoted Author",
-    authorHandle: String = "quoted.test",
-    mutedAuthor: Bool = false,
-    withImage: Bool = false,
-    withExternal: Bool = false,
-    externalURI: String = "https://example.org/quoted-article",
-    withVideo: Bool = false,
+    static func quoteEmbed(
+      text: String = "Quoted post body text",
+      authorDisplayName: String = "Quoted Author",
+      authorHandle: String = "quoted.test",
+      mutedAuthor: Bool = false,
+      withImage: Bool = false,
+      withExternal: Bool = false,
+      externalURI: String = "https://example.org/quoted-article",
+      withVideo: Bool = false,
       galleryCount: Int? = nil,
       galleryBesideRecord: Bool = false,
-    labels: [ComAtprotoLabelDefs.Label]? = nil
-  ) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
+      labels: [ComAtprotoLabelDefs.Label]? = nil
+    ) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
     let did = try DID(didString: "did:plc:quotedauthor")
     let author = AppBskyActorDefs.ProfileViewBasic(
       did: did,
@@ -221,15 +221,8 @@ enum FeedRowTestPosts {
       text: text, entities: nil, facets: nil, reply: nil, embed: nil, langs: nil, labels: nil,
       tags: nil, createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 0)))
     var nestedEmbeds: [AppBskyEmbedRecord.ViewRecordEmbedsUnion]?
-      if let galleryCount, case .appBskyEmbedGalleryView(let gallery) = galleryEmbed(count: galleryCount) {
-        if galleryBesideRecord, case .appBskyEmbedRecordView(let inner) = try quoteEmbed(text: "Inner quote") {
-          nestedEmbeds = [
-            .appBskyEmbedRecordWithMediaView(
-              AppBskyEmbedRecordWithMedia.View(record: inner, media: .appBskyEmbedGalleryView(gallery)))
-          ]
-        } else {
-          nestedEmbeds = [.appBskyEmbedGalleryView(gallery)]
-        }
+      if let galleryCount {
+        nestedEmbeds = [try quotedGallery(count: galleryCount, besideRecord: galleryBesideRecord)]
       } else if withVideo {
       nestedEmbeds = [.appBskyEmbedVideoView(
         AppBskyEmbedVideo.View(
@@ -248,7 +241,7 @@ enum FeedRowTestPosts {
       nestedEmbeds = [.appBskyEmbedExternalView(
         AppBskyEmbedExternal.View(
           external: AppBskyEmbedExternal.ViewExternal(
-            uri: URI(uriString: externalURI),
+                uri: URI(uriString: externalURI),
             title: "Quoted External Article",
             description: "Summary inside a quoted link card.",
             thumb: URI(uriString: "https://cdn.example.test/quoted-link-thumb.jpg")
@@ -269,6 +262,19 @@ enum FeedRowTestPosts {
     )
   }
 
+    private static func quotedGallery(
+      count: Int, besideRecord: Bool
+    ) throws -> AppBskyEmbedRecord.ViewRecordEmbedsUnion {
+      guard case .appBskyEmbedGalleryView(let gallery) = galleryEmbed(count: count) else {
+        fatalError("Failed to construct quoted gallery fixture")
+      }
+      guard besideRecord, case .appBskyEmbedRecordView(let inner) = try quoteEmbed(text: "Inner quote") else {
+        return .appBskyEmbedGalleryView(gallery)
+      }
+      return .appBskyEmbedRecordWithMediaView(
+        AppBskyEmbedRecordWithMedia.View(record: inner, media: .appBskyEmbedGalleryView(gallery)))
+    }
+
   static func recordWithMediaEmbed(
     imageCount: Int = 1,
     quoteText: String = "Quoted alongside media"
@@ -285,15 +291,15 @@ enum FeedRowTestPosts {
     )
   }
 
-  static func recordWithExternalEmbed(uri: String) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
-    guard case .appBskyEmbedExternalView(let externalView) = externalEmbed(uri: uri),
-      case .appBskyEmbedRecordView(let recordView) = try quoteEmbed()
-    else {
-      fatalError("Failed to construct recordWithMedia fixture")
+    static func recordWithExternalEmbed(uri: String) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
+      guard case .appBskyEmbedExternalView(let externalView) = externalEmbed(uri: uri),
+        case .appBskyEmbedRecordView(let recordView) = try quoteEmbed()
+      else {
+        fatalError("Failed to construct recordWithMedia fixture")
+      }
+      return .appBskyEmbedRecordWithMediaView(
+        AppBskyEmbedRecordWithMedia.View(record: recordView, media: .appBskyEmbedExternalView(externalView)))
     }
-    return .appBskyEmbedRecordWithMediaView(
-      AppBskyEmbedRecordWithMedia.View(record: recordView, media: .appBskyEmbedExternalView(externalView)))
-  }
 
   private static func postView(
       uri: String, text: String, likeCount: Int, author: AppBskyActorDefs.ProfileViewBasic,
