@@ -22,6 +22,31 @@ extension CommunityReviewView {
   }
 }
 
+struct CommunityReviewExplanation: View {
+  let session: CommunityReviewSession
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    if session.current.hasApplied {
+      CommunityReviewSummary(model: session.current)
+    } else {
+      Text(
+        "Follows are public on Bluesky. Pins update the feeds on your account. Saving a community is separate and stays on this device."
+      )
+      .appFont(AppTextRole.subheadline)
+      .foregroundStyle(theme.text(.secondary))
+      .fixedSize(horizontal: false, vertical: true)
+    }
+    if session.review == nil, session.unfinished != nil {
+      Button("Review unfinished changes") {
+        Task { await session.resume() }
+      }
+      .buttonStyle(.catbird(.tonal, size: .lg))
+      .accessibilityIdentifier("community.review.resume")
+    }
+  }
+}
+
 struct CommunityReviewRecovery: View {
   let session: CommunityReviewSession
   let announce: (CommunityReviewModel) -> Void

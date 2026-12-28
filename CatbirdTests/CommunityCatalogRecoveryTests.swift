@@ -116,12 +116,20 @@ struct CommunityCatalogRecoveryTests {
     service.solveVersion = "next"
     service.searchStarted = { [weak model, weak service] _ in
       guard let model, let service else { return }
-      await model.advanceFromExplorerToSetup()
-      service.catalogVersion = "next"
-      service.catalogStarted = { [weak model] in await model?.reloadInitialCatalog() }
-      await model.reloadInitialCatalog()
+      // The Continue button runs independently of the search it cancels.
+      // Hold the old response until both reload attempts have finished.
+      await Task { @MainActor in
+        await model.advanceFromExplorerToSetup()
+        #expect(model.catalogNeedsRefresh)
+        service.catalogVersion = "next"
+        service.catalogStarted = { [weak model] in await model?.reloadInitialCatalog() }
+        await model.reloadInitialCatalog()
+      }.value
+      #expect(Task.isCancelled)
+      #expect(model.catalogVersion == "next")
     }
     await OnboardingIntelligenceTests.search(model, "Swift")
+    #expect(service.searchQueries == ["Swift"])
     #expect(model.catalogVersion == "next")
     #expect(!model.catalogNeedsRefresh)
     #expect(!model.isSearching)

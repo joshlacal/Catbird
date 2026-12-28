@@ -29,7 +29,7 @@ final class CommunityPrimerUITests: XCTestCase {
       app.swipeUp()
     }
     XCTAssertTrue(next.isHittable)
-    XCTAssertGreaterThanOrEqual(next.frame.height, 44)
+    next.assertCommunityHitTarget()
     XCTAssertLessThanOrEqual(lookup.frame.maxY, next.frame.minY)
     next.tap()
     XCTAssertTrue(app.buttons["onboarding.nav.back"].waitForExistence(timeout: 10))

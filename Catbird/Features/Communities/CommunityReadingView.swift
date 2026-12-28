@@ -216,7 +216,7 @@ extension CommunityReadingView {
 
   @ViewBuilder
   private func actions(_ visible: Checked?) -> some View {
-    if let visible, !visible.content.feeds.isEmpty || !visible.content.people.isEmpty {
+    if let visible, visible.canReview {
       ViewThatFits(in: .horizontal) {
         if !typeSize.isAccessibilitySize {
           HStack(spacing: Space.sm) {
@@ -233,6 +233,9 @@ extension CommunityReadingView {
       .frame(maxWidth: .infinity)
     } else {
       saveButton
+      if visible?.feedsPending == true {
+        CommunityLoadingRow(label: "Checking feeds")
+      }
     }
   }
 
@@ -264,8 +267,10 @@ extension CommunityReadingView {
 
   private func chooser(_ checked: Checked) -> some View {
     Button {
-      guard checked.id == request, model.acceptsExamples(from: epoch) else { return }
-      review = checked
+      guard review == nil, accepts(checked.id),
+        let latest = reading.checked(for: checked.id), latest.canReview
+      else { return }
+      review = latest
     } label: {
       if checked.content.feeds.isEmpty {
         Text("People to explore")

@@ -35,8 +35,7 @@ final class CommunityVisualAcceptanceTests: XCTestCase {
       app.swipeUp()
     }
     XCTAssertTrue(button.isHittable)
-    XCTAssertGreaterThanOrEqual(button.frame.height, 44)
-    XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+    button.assertCommunityHitTarget()
   }
 
   private func checkSeparate(_ first: XCUIElement, _ second: XCUIElement) {

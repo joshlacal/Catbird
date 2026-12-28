@@ -56,6 +56,8 @@ struct CommunityReadingTests {
     let post = HydratedSamplePost(
       uri: "at://did:web:author.test/app.bsky.feed.post/bird", authorDID: "did:web:author.test",
       authorHandle: "author.test", authorDisplayName: "Ada", text: "A kingfisher")
+    let person = HydratedRecommendedProfile(
+      did: "did:web:author.test", handle: "author.test", displayName: "Ada", bio: "")
     let feed = HydratedFeedOption(
       uri: "at://did:web:author.test/app.bsky.feed.generator/birds", displayName: "Birds",
       creatorHandle: "author.test", description: "Recent sightings", communityTitle: "Birding")
@@ -71,7 +73,7 @@ struct CommunityReadingTests {
         rendersNativePosts: true)
     }
 
-    func load(_ section: Reading.Section, waitingOn gate: Gate? = nil, failure: Bool = false) async {
+    func load(_ section: Reading.Section, waitingOn gate: Gate? = nil, returning result: Resolved? = nil) async {
       let job = reading.attempt(section, for: key)
       await reading.load(
         job, references: references,
@@ -79,9 +81,10 @@ struct CommunityReadingTests {
         resolve: { request in
           self.requests[section, default: []].append(request)
           await gate?.pause()
+          if let result { return result }
           switch section {
-          case .examples: return Resolved(posts: [self.post])
-          case .feeds: return failure ? Resolved(feedsFailed: true) : Resolved(feeds: [self.feed])
+          case .examples: return Resolved(posts: [self.post], people: [self.person])
+          case .feeds: return Resolved(feeds: [self.feed])
           case .starterPacks: return Resolved(starterPacks: [self.pack])
           }
         })
@@ -99,6 +102,9 @@ struct CommunityReadingTests {
     await page.load(.examples)
     let first = page.reading.checked(for: page.key)
     #expect(first?.content.posts == [page.post])
+    #expect(first?.content.people == [page.person])
+    #expect(first?.feedsPending == true)
+    #expect(first?.canReview == false)
     #expect(first?.content.feeds.isEmpty == true)
     #expect(first?.content.starterPacks.isEmpty == true)
     #expect(first?.content.feedsFailed == false)
@@ -108,10 +114,12 @@ struct CommunityReadingTests {
     feed.release()
     await feeds.value
     let finished = try #require(page.reading.checked(for: page.key))
+    #expect(!finished.feedsPending && finished.canReview)
     #expect(finished.content.feeds == [page.feed])
     #expect(finished.content.posts == [page.post])
     #expect(finished.checkedAt == first?.checkedAt)
     #expect(first?.content.feeds.isEmpty == true)
+    #expect(first?.canReview == false)
     let examples = try #require(page.requests[.examples]?.first)
     #expect(examples.posts == page.references.posts)
     #expect(examples.people == page.references.people)
@@ -123,6 +131,41 @@ struct CommunityReadingTests {
     #expect(requests.flatMap(\.starterPacks).count == 1)
   }
 
+  @Test func noFeedReferencesAllowPeopleBeforeStarterPacksLoad() async throws {
+    let page = try Page()
+    page.references.feeds = []
+    await page.load(.examples)
+    let ready = try #require(page.reading.checked(for: page.key))
+    #expect(!ready.feedsPending && ready.canReview)
+    #expect(ready.content.people == [page.person])
+    await page.load(.feeds)
+    #expect(page.requests[.feeds] == nil)
+  }
+
+  @Test func emptyFeedLookupKeepsPeopleAndNeverOffersAnEmptyChooser() async throws {
+    for hasPeople in [true, false] {
+      let page = try Page()
+      await page.load(.examples, returning: Resolved(people: hasPeople ? [page.person] : []))
+      #expect(page.reading.checked(for: page.key)?.feedsPending == true)
+      #expect(page.reading.checked(for: page.key)?.canReview == false)
+      await page.load(.feeds, returning: Resolved())
+      let ready = try #require(page.reading.checked(for: page.key))
+      #expect(!ready.feedsPending && !ready.content.feedsFailed)
+      #expect(ready.canReview == hasPeople)
+    }
+  }
+
+  @Test func partialFeedResultBeforeExamplesOffersAvailableFeedsAndKeepsRetry() async throws {
+    let page = try Page()
+    await page.load(.feeds, returning: Resolved(feeds: [page.feed], feedsFailed: true))
+    #expect(page.reading.checked(for: page.key) == nil)
+    await page.load(.examples, returning: Resolved())
+    let ready = try #require(page.reading.checked(for: page.key))
+    #expect(!ready.feedsPending && ready.canReview)
+    #expect(ready.content.feeds == [page.feed])
+    #expect(ready.content.feedsFailed)
+  }
+
   @Test func retriesOnlyFailedResourcesAndDoesNotRecheckOrReplaceVisiblePosts() async throws {
     let page = try Page()
     let reading = page.reading
@@ -131,9 +174,12 @@ struct CommunityReadingTests {
     await page.load(.starterPacks)
     let first = reading.checked(for: key)
     let original = reading.attempt(.feeds, for: key)
-    await page.load(.feeds, failure: true)
+    await page.load(.feeds, returning: Resolved(feedsFailed: true))
     #expect(reading.checked(for: key)?.content.feedsFailed == true)
+    #expect(reading.checked(for: key)?.canReview == true)
     reading.retrySuggestions(for: key)
+    #expect(reading.checked(for: key)?.feedsPending == true)
+    #expect(reading.checked(for: key)?.canReview == false)
     #expect(original != reading.attempt(.feeds, for: key))
     #expect(reading.checked(for: key)?.content.posts == [page.post])
     #expect(reading.checked(for: key)?.content.starterPacks == [page.pack])
@@ -146,6 +192,7 @@ struct CommunityReadingTests {
     #expect(reading.checked(for: key)?.checkedAt == first?.checkedAt)
     #expect(reading.checked(for: key)?.content.feeds == [page.feed])
     #expect(reading.checked(for: key)?.content.feedsFailed == false)
+    #expect(reading.checked(for: key)?.canReview == true)
   }
 
   @Test func staleAccountPolicyAndEpochCannotPublishLateSections() async throws {
@@ -165,6 +212,10 @@ struct CommunityReadingTests {
       await page.load(.examples)
       #expect(page.reading.checked(for: original) == nil)
       #expect(page.reading.checked(for: replacement)?.content.feeds.isEmpty == true)
+      #expect(page.reading.checked(for: replacement)?.canReview == false)
+      await page.load(.feeds)
+      #expect(page.reading.checked(for: replacement)?.canReview == true)
+      #expect(page.reading.checked(for: original) == nil)
     }
   }
 

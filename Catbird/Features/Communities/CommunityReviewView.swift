@@ -72,16 +72,13 @@ struct CommunityReviewView: View {
     let revision = CommunityVisibility.revision(for: appState)
     let refresh = scenePhase == .active && activeViewer && path.isEmpty ? revision : nil
     let destinationIsCurrent = destinationRevision == revision && canOpenDestinations && activeViewer
+    // Observe these values here, even when the deferred content is still loading.
+    let revisionIsChecked = checkedRevision == revision
+    let pinToRetry = failedPin
     NavigationStack(path: $path) {
       PlatformAgeProtectedContent(operation: .generalContent) {
-        content
+        content(revisionIsChecked: revisionIsChecked, pinToRetry: pinToRetry)
           .disabled(inspection.checking != nil)
-          .task(id: refresh) {
-            guard let refresh, !Task.isCancelled else { return }
-            await prepare()
-            guard !Task.isCancelled, refresh == CommunityVisibility.revision(for: appState) else { return }
-            checkedRevision = refresh
-          }
       }
       .navigationTitle("Feeds & People")
       .navigationDestination(for: CatbirdRoute.self) { route in
@@ -105,6 +102,10 @@ struct CommunityReviewView: View {
       }
     }
     .trackingModerationPolicy(of: appState)
+    // Keep the read attached to the sheet as the progress view changes.
+    .task(id: refresh) {
+      if let refresh { await checkSuggestions(for: refresh) }
+    }
     .interactiveDismissDisabled(writing)
     .onChange(of: revision) { _, _ in
       inspection.cancel()
@@ -144,7 +145,7 @@ struct CommunityReviewView: View {
   }
 
   @ViewBuilder
-  private var content: some View {
+  private func content(revisionIsChecked: Bool, pinToRetry: String?) -> some View {
     if !activeViewer || session?.current.accountChanged == true {
       CatbirdNotice(tone: .warning, message: "Reopen this community from your current account.")
         .padding(Space.screenMargin)
@@ -161,16 +162,22 @@ struct CommunityReviewView: View {
     } else if let session, !session.loading, session.needsCheck {
       CatbirdNotice(
         tone: .warning, message: "Couldn’t check these suggestions. Try again when your account is available.",
-        actionTitle: "Check Again", action: { Task { await session.load() } }
+        actionTitle: "Check Again",
+        action: {
+          Task {
+            guard self.session === session, !session.ended else { return }
+            await checkSuggestions(for: CommunityVisibility.revision(for: appState))
+          }
+        }
       )
       .padding(Space.screenMargin)
     } else if let session, session.prepared, !session.loading, !session.ended, scenePhase == .active,
-      checkedRevision == CommunityVisibility.revision(for: appState)
+      revisionIsChecked
     {
       ScrollView {
         VStack(alignment: .leading, spacing: Space.lg) {
           introduction(session)
-          choices(session)
+          choices(session, pinToRetry: pinToRetry)
             .disabled(session.isBusy)
           if session.current.hasUnresolved {
             CommunityReviewRecovery(session: session, announce: announce)
@@ -188,21 +195,28 @@ struct CommunityReviewView: View {
     }
   }
 
-  private func prepare() async {
-    guard let session, !session.ended else {
-      let dependencies =
-        injected
-        ?? .live(
-          appState: appState, service: service, communityID: communityID, followSources: followSources,
-          feedSources: feedSources)
-      let created = CommunityReviewSession(
-        accountDID: viewerDID, catalogVersion: catalogVersion,
-        people: people, feeds: feeds, dependencies: dependencies)
-      self.session = created
-      await created.load()
-      return
-    }
-    await session.load()
+  private func checkSuggestions(for revision: CommunityVisibility.Revision) async {
+    guard !Task.isCancelled, activeViewer, scenePhase == .active, path.isEmpty else { return }
+    let activeSession = sessionForReview()
+    await activeSession.load()
+    guard !Task.isCancelled, activeViewer, scenePhase == .active, path.isEmpty,
+      activeSession === session, !activeSession.ended, revision == CommunityVisibility.revision(for: appState)
+    else { return }
+    checkedRevision = revision
+  }
+
+  private func sessionForReview() -> CommunityReviewSession {
+    if let session, !session.ended { return session }
+    let dependencies =
+      injected
+      ?? .live(
+        appState: appState, service: service, communityID: communityID, followSources: followSources,
+        feedSources: feedSources)
+    let created = CommunityReviewSession(
+      accountDID: viewerDID, catalogVersion: catalogVersion,
+      people: people, feeds: feeds, dependencies: dependencies)
+    session = created
+    return created
   }
 
   private func profileAction(
@@ -254,27 +268,11 @@ extension CommunityReviewView {
       }
     }
     .accessibilityFocused($headingFocused)
-    if session.current.hasApplied {
-      CommunityReviewSummary(model: session.current)
-    } else {
-      Text(
-        "Follows are public on Bluesky. Pins update the feeds on your account. Saving a community is separate and stays on this device."
-      )
-      .appFont(AppTextRole.subheadline)
-      .foregroundStyle(theme.text(.secondary))
-      .fixedSize(horizontal: false, vertical: true)
-    }
-    if session.review == nil, session.unfinished != nil {
-      Button("Review unfinished changes") {
-        Task { await session.resume() }
-      }
-      .buttonStyle(.catbird(.tonal, size: .lg))
-      .accessibilityIdentifier("community.review.resume")
-    }
+    CommunityReviewExplanation(session: session)
   }
 
   @ViewBuilder
-  private func choices(_ session: CommunityReviewSession) -> some View {
+  private func choices(_ session: CommunityReviewSession, pinToRetry: String?) -> some View {
     let model = session.current
     if model.people.isEmpty && model.feeds.isEmpty {
       CatbirdNotice(message: "There are no suggestions to add right now.")
@@ -292,7 +290,7 @@ extension CommunityReviewView {
           if canOpenDestinations, let revision = checkedRevision, let uri = try? ATProtocolURI(uriString: feed.uri),
             Self.canManagePin(feed.uri, in: session)
           {
-            if failedPin == feed.uri {
+            if pinToRetry == feed.uri {
               CatbirdNotice(tone: .warning, message: "Couldn’t refresh your feed list. Try Manage pin again.")
             }
             Button("Manage pin") {

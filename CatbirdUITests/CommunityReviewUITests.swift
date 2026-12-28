@@ -27,6 +27,13 @@ final class CommunityReviewUITests: XCTestCase {
     button.tap()
   }
 
+  private func capture(_ name: String, in app: XCUIApplication) {
+    let attachment = XCTAttachment(screenshot: app.screenshot())
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
   private func openEmptyChooser(in app: XCUIApplication) {
     XCTAssertFalse(app.buttons["community.people.profile"].exists)
     tap(app.buttons["community.choose"], in: app)
@@ -41,8 +48,7 @@ final class CommunityReviewUITests: XCTestCase {
     for choice in feeds.allElementsBoundByIndex + people.allElementsBoundByIndex {
       XCTAssertFalse(choice.isSelected)
       if choice.isHittable {
-        XCTAssertGreaterThanOrEqual(choice.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(choice.frame.height, 44)
+        choice.assertCommunityHitTarget()
       }
     }
     XCTAssertFalse(app.buttons["community.review.profile"].exists)
@@ -116,6 +122,8 @@ final class CommunityReviewUITests: XCTestCase {
     XCTAssertTrue(app.buttons["community.choose"].waitForExistence(timeout: 10))
     let wasSaved = app.buttons["community.save"].isSelected
     openEmptyChooser(in: app)
+    let initialPeople = app.buttons.matching(identifier: "community.review.person").count
+    let initialFeeds = app.buttons.matching(identifier: "community.review.feed").count
     selectBoth(in: app)
     previewBoth(in: app)
 
@@ -133,13 +141,25 @@ final class CommunityReviewUITests: XCTestCase {
     previewBoth(in: app)
 
     applyWithOneFailure(in: app)
+    capture("partial-success", in: app)
     let retry = app.buttons["community.review.retryPerson"]
     tap(retry, in: app)
     let summary = app.staticTexts["community.review.summary"]
     XCTAssertTrue(summary.wait(for: \.label, toEqual: "1 follow confirmed · 1 pin confirmed", timeout: 5))
     XCTAssertFalse(retry.exists)
     XCTAssertFalse(app.buttons["community.review.retryFeed"].exists)
+    capture("follow-retried", in: app)
     finish(in: app, wasSaved: wasSaved)
+
+    // Reopening must show the two confirmed items without offering to add them again.
+    tap(app.buttons["community.choose"], in: app)
+    XCTAssertTrue(person.waitForExistence(timeout: 5))
+    XCTAssertEqual(app.buttons.matching(identifier: "community.review.person").count, initialPeople - 1)
+    XCTAssertEqual(app.buttons.matching(identifier: "community.review.feed").count, initialFeeds - 1)
+    XCTAssertFalse(preview.exists)
+    XCTAssertFalse(app.buttons["community.review.apply"].exists)
+    capture("review-reopened", in: app)
+    tap(app.buttons["community.review.close"], in: app)
   }
 
   func testCancelFromDirectoryDiscardsChoicesAndLeavesFirstAttemptUntouched() {

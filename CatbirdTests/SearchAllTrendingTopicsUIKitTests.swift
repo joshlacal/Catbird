@@ -16,6 +16,8 @@
       let searchVC: SearchViewController
 
       func cleanup() {
+        // The invalid-feed fallback commits a search. Cancel it before releasing the fixture.
+        self.searchVC.viewModel.resetSearch()
         self.sceneContext.invalidate()
         self.appState.cleanup()
       }
@@ -203,7 +205,8 @@
     }
 
     private func makeSearchController(didSuffix: String) async throws -> SearchControllerFixture {
-      let baseURL = try #require(URL(string: "https://search-all-topics-test.invalid"))
+      // Petrel rejects non-network schemes before DNS, even for work scheduled during teardown.
+      let baseURL = try #require(URL(string: "catbird-test://search.invalid"))
       let client = await ATProtoClient(baseURL: baseURL)
       let did = "did:plc:\(didSuffix)-\(UUID().uuidString.lowercased())"
       let appState = AppState(userDID: did, client: client)
@@ -220,7 +223,7 @@
         shellEnvironment: env,
         pathBinding: pathBinding
       )
-      searchVC.loadViewIfNeeded()
+      // withHost mounts the controls under test. Loading the parent also starts the account toolbar.
       return SearchControllerFixture(appState: appState, sceneContext: sceneContext, searchVC: searchVC)
     }
 

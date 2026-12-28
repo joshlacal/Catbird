@@ -19,7 +19,7 @@ Communities helps readers find conversations across public Bluesky posts. People
 | [Hide an example](../../Catbird/Features/Communities/CommunityExampleHideStore.swift) | Up to 256 scoped fingerprints of post identifiers. This affects Communities examples on this device. | Undo the latest hide or confirm a reset in Settings. |
 | [Review a change](../../Catbird/Features/Communities/CommunityReviewReceiptStore.swift) | Account-scoped review identifiers, targets and outcomes. Records expire after 24 hours and are pruned when read. | Return to the same source to review unresolved changes. No background replay. |
 
-Removing the account clears all three stores. Following a person is public. Pinning a feed updates account preferences. Removing a shortcut does neither. The [decision log](../DECISIONS.md#communities-on-iphone) records these boundaries.
+Removing the account clears all three stores and any unfinished Welcome selections. Clearing rebuildable caches preserves those choices. Following a person is public. Pinning a feed updates account preferences. Removing a shortcut does neither. The [decision log](../DECISIONS.md#communities-on-iphone) records these boundaries.
 
 ## Release checks
 
@@ -30,4 +30,4 @@ Removing the account clears all three stores. Following a person is public. Pinn
 
 ## Further work
 
-Keep Global and Communities as distinct trend sources. A trend scoped to one group needs a verified source, a bounded lifetime and a continuation tied to the same publication. A regularly refreshed community timeline also needs deletion handling across pages. Until those contracts are available, use checked examples and existing feeds. Evaluate catch-up, related conversations and optional tuning separately on both sparse and active groups.
+The current filters exclude your own posts from examples. A control to explain or remove your own post from a group needs a separate path for authors. Keep Global and Communities as distinct trend sources. A trend scoped to one group needs a verified source, a bounded lifetime and a continuation tied to the same publication. A regularly refreshed community timeline also needs deletion handling across pages. Until those contracts are available, use checked examples and existing feeds. Evaluate catch-up, related conversations and optional tuning separately on both sparse and active groups.

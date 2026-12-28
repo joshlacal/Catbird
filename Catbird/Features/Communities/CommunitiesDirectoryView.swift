@@ -1,3 +1,4 @@
+import Accessibility
 import SwiftUI
 
 /// A caller can provide the active tab or sheet path. The standalone catalog
@@ -27,9 +28,23 @@ struct CommunitiesDirectoryView: View {
 // The same group can move from Explore to Saved while the detail page is
 // visible. Give each position its own identity so SwiftUI replaces the row
 // and its accessibility actions when the user returns.
-private enum CommunityDirectoryPosition: Hashable {
+enum CommunityDirectoryPosition: Hashable {
   case saved(CommunityIdentity)
   case result(CommunityIdentity)
+  case retryPage, more, refresh, end, category
+
+  /// Saved shortcuts can hide rows and a replacement catalog can reuse numeric IDs.
+  @MainActor
+  static func afterPage(
+    in model: CommunityDirectoryModel, visible: [CommunityDirectoryRow], previous: Set<CommunityIdentity>
+  ) -> Self? {
+    guard model.phase == .loaded || model.phase == .empty || model.phase == .stale else { return nil }
+    if model.pageFailed { return .retryPage }
+    if let first = visible.first(where: { !previous.contains($0.id) }) { return .result(first.id) }
+    if model.repeatedCursor { return .refresh }
+    if model.hasMore { return .more }
+    return model.rows.isEmpty ? .category : .end
+  }
 }
 
 extension CommunityShortcut {
@@ -39,8 +54,7 @@ extension CommunityShortcut {
 private struct CommunityDirectoryPage: View {
   private enum Request: Equatable {
     case first(String, String?)
-    case more
-    case retry
+    case more, retry
   }
 
   @Environment(\.catbirdTheme) private var theme
@@ -118,17 +132,27 @@ private struct CommunityDirectoryPage: View {
     }
     .task(id: request) {
       guard let request else { return }
+      let paging = request == .more || (request == .retry && model.pageFailed)
+      let previous: Set<CommunityIdentity> = paging ? Set(rows.map(\.id)) : []
       switch request {
-      case .first(let query, let category):
-        await model.load(query: query, category: category)
-      case .more:
-        await model.loadMore()
-      case .retry:
-        await model.retry()
+      case .first(let query, let category): await model.load(query: query, category: category)
+      case .more: await model.loadMore()
+      case .retry: await model.retry()
       }
-      if !Task.isCancelled, self.request == request {
-        self.request = nil
+      guard !Task.isCancelled, self.request == request else { return }
+      self.request = nil
+      guard paging, let next = CommunityDirectoryPosition.afterPage(in: model, visible: rows, previous: previous)
+      else { return }
+      focusedRow = next
+      let message: String
+      switch next {
+      case .retryPage: message = String(localized: "Couldn’t load the next page. Retry page.")
+      case .more: message = String(localized: "No new communities on this page.")
+      case .refresh: message = String(localized: "The list stopped updating. Refresh to start again.")
+      case .category: message = String(localized: "No matching communities. Try another category.")
+      default: return
       }
+      AccessibilityNotification.Announcement(message).post()
     }
     .refreshable {
       guard request == nil, CommunityDirectoryModel.isCatalogQuery(submitted) else { return }
@@ -247,9 +271,9 @@ private struct CommunityDirectoryPage: View {
       .contentShape(Rectangle())
     }
     .accessibilityIdentifier("communities.category")
+    .accessibilityFocused($focusedRow, equals: .category)
     .disabled(model.categories.isEmpty)
   }
-
 }
 
 // MARK: - Results and continuation
@@ -300,27 +324,29 @@ extension CommunityDirectoryPage {
     if model.isLoadingMore {
       CommunityLoadingRow(label: "Loading more communities")
     } else if model.pageFailed {
-      CatbirdNotice(
-        tone: .warning, message: "Couldn’t load the next page."
-      )
+      CatbirdNotice(tone: .warning, message: "Couldn’t load the next page.")
       Button("Retry page") { request = .retry }
         .buttonStyle(.catbird(.tonal, fullWidth: true))
         .accessibilityIdentifier("communities.retryPage")
+        .accessibilityFocused($focusedRow, equals: .retryPage)
     } else if model.repeatedCursor {
       CatbirdNotice(
         message: "There are no new results on this page.",
         actionTitle: "Refresh", action: { submit(submitted, category: model.category) }
       )
+      .accessibilityFocused($focusedRow, equals: .refresh)
     } else if model.hasMore {
       Button("Load more") { request = .more }
         .buttonStyle(.catbird(.tonal, fullWidth: true))
         .accessibilityIdentifier("communities.more")
+        .accessibilityFocused($focusedRow, equals: .more)
     } else if !model.rows.isEmpty {
       Text("You’ve reached the end.")
         .appFont(AppTextRole.footnote)
         .foregroundStyle(theme.text(.secondary))
         .frame(maxWidth: .infinity)
         .padding(.vertical, Space.md)
+        .accessibilityFocused($focusedRow, equals: .end)
     }
   }
 

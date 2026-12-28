@@ -294,13 +294,25 @@ final class OnboardingManager {
     loadOnboardingState()
   }
 
-  /// Helper to generate scoped UserDefaults keys
+  /// A supplied DID takes precedence over the manager's current account.
   func scopedKey(_ key: String, for did: String? = nil) -> String {
-    let targetDID = did ?? accountDID
-    if let targetDID, !targetDID.isEmpty {
-      return "onboarding.\(targetDID).\(key)"
-    }
-    return key
+    Self.accountKey(key, for: did ?? accountDID)
+  }
+
+  private nonisolated static func accountKey(_ key: String, for did: String?) -> String {
+    guard let did, !did.isEmpty else { return key }
+    return "onboarding.\(did).\(key)"
+  }
+
+  /// Welcome can resume from either the signup marker or a saved preview.
+  /// Erase both, including older drafts, without resetting completion or tips.
+  nonisolated static func eraseWelcomeProgress(accountDID: String, in defaults: UserDefaults) {
+    guard !accountDID.isEmpty else { return }
+    let keys = [
+      UserDefaultsKeys.welcomeInProgress, UserDefaultsKeys.currentStep,
+      UserDefaultsKeys.explorerSnapshot, UserDefaultsKeys.pendingWelcomeReplay
+    ]
+    for key in keys { defaults.removeObject(forKey: accountKey(key, for: accountDID)) }
   }
 
   // MARK: - State Management
@@ -351,16 +363,12 @@ final class OnboardingManager {
 
   // MARK: - Account Scoped Queries
 
-  /// Check if a specific account DID has completed welcome onboarding
   func hasCompletedWelcome(for did: String) -> Bool {
-    let key = scopedKey(UserDefaultsKeys.hasCompletedWelcome, for: did)
-    return defaults.bool(forKey: key)
+    defaults.bool(forKey: scopedKey(UserDefaultsKeys.hasCompletedWelcome, for: did))
   }
 
-  /// Set onboarding completion for a specific account DID
   func setCompletedWelcome(_ completed: Bool, for did: String) {
-    let key = scopedKey(UserDefaultsKeys.hasCompletedWelcome, for: did)
-    defaults.set(completed, forKey: key)
+    defaults.set(completed, forKey: scopedKey(UserDefaultsKeys.hasCompletedWelcome, for: did))
     defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.welcomeInProgress, for: did))
     if accountDID == did || accountDID == nil {
       hasCompletedWelcome = completed
@@ -380,31 +388,24 @@ final class OnboardingManager {
     return true
   }
 
-  /// Get saved step for an account DID
   func savedStep(for did: String) -> Int {
     defaults.integer(forKey: scopedKey(UserDefaultsKeys.currentStep, for: did))
   }
 
-  /// Save step progress for an account DID
   func saveStep(_ step: Int, for did: String) {
-    let key = scopedKey(UserDefaultsKeys.currentStep, for: did)
-    defaults.set(step, forKey: key)
+    defaults.set(step, forKey: scopedKey(UserDefaultsKeys.currentStep, for: did))
   }
 
   /// Persist Step 1 (`Choose Topics`) selections for `did` before advancing to Step 2.
   func saveExplorerSnapshot(_ snapshot: ExplorerSelectionSnapshot, for did: String) {
-    guard !did.isEmpty else { return }
-    let key = scopedKey(UserDefaultsKeys.explorerSnapshot, for: did)
-    if let encoded = try? JSONEncoder().encode(snapshot) {
-      defaults.set(encoded, forKey: key)
-    }
+    guard !did.isEmpty, let encoded = try? JSONEncoder().encode(snapshot) else { return }
+    defaults.set(encoded, forKey: scopedKey(UserDefaultsKeys.explorerSnapshot, for: did))
   }
 
   /// Load persisted Step 1 (`Choose Topics`) selections for `did`, if any.
   func savedExplorerSnapshot(for did: String) -> ExplorerSelectionSnapshot? {
     guard !did.isEmpty else { return nil }
-    let key = scopedKey(UserDefaultsKeys.explorerSnapshot, for: did)
-    guard let data = defaults.data(forKey: key) else { return nil }
+    guard let data = defaults.data(forKey: scopedKey(UserDefaultsKeys.explorerSnapshot, for: did)) else { return nil }
     return try? JSONDecoder().decode(ExplorerSelectionSnapshot.self, from: data)
   }
 
@@ -416,8 +417,7 @@ final class OnboardingManager {
 
   /// True when the user asked to replay onboarding on the next launch for `did`.
   func hasPendingWelcomeReplay(for did: String) -> Bool {
-    let key = scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: did)
-    return defaults.bool(forKey: key)
+    defaults.bool(forKey: scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: did))
   }
 
   /// Consumes a queued manual onboarding replay for `did`.

@@ -81,7 +81,7 @@ final class CommunitiesBrowsingUITests: XCTestCase {
     )
     let save = app.buttons["community.save"]
     XCTAssertTrue(save.waitForExistence(timeout: 10))
-    XCTAssertGreaterThanOrEqual(save.frame.height, 44)
+    save.assertCommunityHitTarget()
     let wasSaved = save.isSelected
     let why = app.buttons["community.why"]
     tap(why, in: app)

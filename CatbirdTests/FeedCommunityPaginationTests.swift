@@ -99,6 +99,12 @@
       let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
       let window = UIWindow(windowScene: scene)
       window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+      // The feed is transparent. Give the test window the canvas normally provided by its shell.
+      let theme = CatbirdThemeColors.resolve(
+        themeManager: app.themeManager,
+        colorScheme: window.traitCollection.userInterfaceStyle == .dark ? .dark : .light,
+        contrast: window.traitCollection.accessibilityContrast == .high ? .increased : .standard)
+      window.backgroundColor = UIColor(theme.surface(.canvas))
       window.rootViewController = controller
       defer {
         window.isHidden = true
@@ -202,9 +208,11 @@
 
       private func record(_ name: String) throws {
         window.layoutIfNeeded()
+        var rendered = false
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-          window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+          rendered = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
+        try #require(rendered)
         Attachment.record(Array(try #require(image.pngData())), named: "community-page-\(name).png")
       }
 

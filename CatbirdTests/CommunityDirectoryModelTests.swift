@@ -105,6 +105,7 @@ private actor SuspendedResponse {
 @Suite("Community directory and local shortcuts", .timeLimit(.minutes(1)))
 @MainActor
 struct CommunityDirectoryModelTests {
+  private typealias Focus = CommunityDirectoryPosition
   private let local: LocalShortcuts
 
   init() throws {
@@ -123,14 +124,20 @@ struct CommunityDirectoryModelTests {
     #expect(model.hasMore)
     #expect(await pages.cursors.count == 1)
     await model.loadMore()
+    #expect(Focus.afterPage(in: model, visible: model.rows, previous: []) == .result(identity(0)))
+    let previous = Set(model.rows.map(\.id))
     await model.loadMore()
+    #expect(Focus.afterPage(in: model, visible: model.rows, previous: previous) == .more)
     #expect(model.rows.map(\.id) == [identity(0)])
     #expect(model.hasMore)
     await model.loadMore()
     #expect(model.pageFailed)
+    #expect(Focus.afterPage(in: model, visible: model.rows, previous: previous) == .retryPage)
     #expect(!model.isLoadingMore)
     #expect(model.rows.map(\.id) == [identity(0)])
     await model.retry()
+    #expect(Focus.afterPage(in: model, visible: model.rows, previous: previous) == .result(identity(2)))
+    #expect(Focus.afterPage(in: model, visible: Array(model.rows.prefix(1)), previous: previous) == .end)
     #expect(model.rows.map(\.id) == [identity(0), identity(2)])
     #expect(model.rows.map(\.title) == ["Fungi", "Fungi"])
     #expect(model.rows.map(\.description) == ["Collection 0", "Collection 2"])
@@ -154,6 +161,7 @@ struct CommunityDirectoryModelTests {
     await model.loadMore()
     await model.loadMore()
     #expect(model.repeatedCursor)
+    #expect(Focus.afterPage(in: model, visible: [], previous: []) == .refresh)
     #expect(!model.hasMore)
     #expect(model.rows.map(\.id) == [identity(1), identity(2)])
     await model.loadMore()
@@ -161,7 +169,17 @@ struct CommunityDirectoryModelTests {
     #expect(!model.repeatedCursor)
     await model.loadMore()
     #expect(model.rows.map(\.id) == [identity(0, version: "B")])
+    let target = Focus.afterPage(in: model, visible: model.rows, previous: [identity(0)])
+    #expect(target == .result(identity(0, version: "B")))
     #expect(await pages.cursors == [nil, "opaque:a", "opaque:b", nil, "opaque:a", nil])
+  }
+
+  @Test func emptyLastPageFocusOffersCategories() async {
+    let pages = Pages([page([], next: "one"), page([])])
+    let model = CommunityDirectoryModel(viewerDID: viewer, store: local.store, fetch: pages.fetch)
+    await model.load()
+    await model.loadMore()
+    #expect(Focus.afterPage(in: model, visible: [], previous: []) == .category)
   }
 
   @Test
@@ -239,6 +257,7 @@ struct CommunityDirectoryModelTests {
     #expect(model.shortcuts.isEmpty)
     #expect(!model.hasMore)
     #expect(model.phase == .idle)
+    #expect(Focus.afterPage(in: model, visible: [], previous: []) == nil)
   }
 
   @MainActor

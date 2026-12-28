@@ -151,6 +151,11 @@ final class CommunityReadingState {
     let id: Key
     var content: CommunityVisibility.Resolved
     let checkedAt: Date
+    var feedsPending: Bool
+
+    var canReview: Bool {
+      !feedsPending && (!content.feeds.isEmpty || !content.people.isEmpty)
+    }
   }
 
   enum Section: Hashable {
@@ -188,6 +193,9 @@ final class CommunityReadingState {
     guard current == key, var checked = results[.examples] else { return nil }
     let feeds = results[.feeds]?.content
     let packs = results[.starterPacks]?.content
+    // The sheet freezes its choices. Wait for a declared feed lookup, even
+    // before its task starts, but allow people after an empty or failed lookup.
+    if feeds != nil { checked.feedsPending = false }
     checked.content.feeds = feeds?.feeds ?? []
     checked.content.feedsFailed = feeds?.feedsFailed ?? false
     checked.content.starterPacks = packs?.starterPacks ?? []
@@ -219,7 +227,9 @@ final class CommunityReadingState {
       deletedDuringLookup.removeAll()
     }
     guard !Task.isCancelled, current == job.key, isCurrent() else { return }
-    results[section] = Checked(id: job.key, content: result, checkedAt: .now)
+    results[section] = Checked(
+      id: job.key, content: result, checkedAt: .now,
+      feedsPending: section == .examples && !references.feeds.isEmpty)
   }
 
   func removeDeletedPost(_ value: String, for key: Key) {

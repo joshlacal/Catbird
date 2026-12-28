@@ -69,7 +69,7 @@ struct CommunityReviewRow: View {
       case .pending where session.review == nil && item.isPerson:
         HStack(spacing: Space.sm) {
           profileIdentity
-          PickerToggleButton(name: "\(item.title) @\(item.handle)", isIncluded: selected) {
+          PickerToggleButton(name: "\(item.title) @\(item.handle)", isIncluded: selected, size: .lg) {
             session.toggle(item.target)
           }
           .accessibilityAddTraits(selected ? .isSelected : [])
@@ -113,17 +113,22 @@ struct CommunityReviewRow: View {
 
   private var outcome: some View {
     let layout =
-      textSize.isAccessibilitySize
+      textSize.isAccessibilitySize || status == .alreadySatisfied || status == .pendingSync
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.sm))
       : AnyLayout(HStackLayout(alignment: .center, spacing: Space.md))
     return layout {
       profileIdentity
       statusView
+        .padding(.leading, needsStatusInset ? AvatarSize.md + Space.md : 0)
         .appFont(AppTextRole.footnote.weight(.medium))
         .foregroundStyle(theme.text(.secondary))
         .fixedSize(horizontal: false, vertical: true)
     }
     .accessibilityElement(children: .contain)
+  }
+
+  private var needsStatusInset: Bool {
+    !textSize.isAccessibilitySize && (status == .alreadySatisfied || status == .pendingSync)
   }
 
   @ViewBuilder
