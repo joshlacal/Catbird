@@ -291,6 +291,12 @@ public struct PlatformApplication {
   public static let transientPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
   public static let concealedPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
   private static var macOSClipboardClearTask: Task<Void, Never>?
+  #if DEBUG
+  // periphery:ignore - used by SensitiveClipboardAndInviteCacheTests on macOS.
+  static var sensitivePasteboardForTesting: NSPasteboard?
+  // periphery:ignore - used by SensitiveClipboardAndInviteCacheTests on macOS.
+  static var sensitivePasteboardExpiryForTesting: TimeInterval?
+  #endif
   #endif
 
   /// Copy sensitive text (such as recovery codes or encrypted invite URLs) to the system
@@ -310,7 +316,13 @@ public struct PlatformApplication {
     #endif
     UIPasteboard.general.setItems(items, options: options)
     #elseif os(macOS)
+    #if DEBUG
+    let pasteboard = sensitivePasteboardForTesting ?? .general
+    let effectiveExpiry = sensitivePasteboardExpiryForTesting ?? expiry
+    copySensitiveToClipboard(text, expiry: effectiveExpiry, pasteboard: pasteboard)
+    #else
     copySensitiveToClipboard(text, expiry: expiry, pasteboard: .general)
+    #endif
     #endif
   }
 

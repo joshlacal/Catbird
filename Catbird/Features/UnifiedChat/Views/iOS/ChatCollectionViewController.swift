@@ -1513,6 +1513,11 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   func fixturePresentAccessibleMessageActions(messageID: String) {
     presentAccessibleMessageActions(messageID: messageID)
   }
+
+  // periphery:ignore - exercised by SensitiveClipboardAndInviteCacheTests.
+  func performMessageMenuActionForTesting(_ action: ChatMessageMenuAction, messageID: String) {
+    performMessageMenuAction(action, identity: messageMenuIdentity(messageID: messageID))
+  }
   #endif
 
   /// VoiceOver's named action uses the same descriptors without attempting to
@@ -1557,7 +1562,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     case .reply:
       onReply?(message)
     case .copy:
-      UIPasteboard.general.string = message.text
+      PlatformApplication.copySensitiveToClipboard(message.text)
       PlatformHaptics.light()
     case .deleteForMe:
       onDeleteMessage?(message)

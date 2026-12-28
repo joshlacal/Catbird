@@ -85,6 +85,11 @@ struct UnifiedEmbedView: View {
 
   // MARK: - Group Invite Embed
 
+  @MainActor
+  static func copyGroupInviteLink(code: String) {
+    PlatformApplication.copySensitiveToClipboard("https://bsky.app/chat/\(code)")
+  }
+
   /// Invite card for group join links. Tapping routes the link through the
   /// scene's URL handler, which presents the group join sheet.
   @ViewBuilder
@@ -102,7 +107,7 @@ struct UnifiedEmbedView: View {
       .accessibilityHint("Opens the group invite")
       .contextMenu {
         Button {
-          PlatformApplication.copyToClipboard("https://bsky.app/chat/\(code)")
+          Self.copyGroupInviteLink(code: code)
         } label: {
           Label("Copy Invite Link", systemImage: "doc.on.doc")
         }
