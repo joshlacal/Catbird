@@ -79,20 +79,10 @@ enum MacOSSettingsPane: Hashable, Sendable {
     }
   }
 
-  /// Filters `SettingsCatalog.search` for macOS, omitting iOS-only App Icon entries
-  /// and omitting App Lock when Touch ID / biometric auth is unavailable.
-  static func filteredSearchResults(
-    for query: String,
-    supportsBiometrics: Bool
-  ) -> [SettingsSearchEntry] {
+    /// Filters `SettingsCatalog.search` for macOS, omitting iOS-only App Icon entries.
+    static func filteredSearchResults(for query: String, supportsBiometrics: Bool = false) -> [SettingsSearchEntry] {
     SettingsCatalog.search(query).filter { entry in
-      if entry.target.screen == .appIcon {
-        return false
-      }
-      if entry.target.control?.rawValue == "account.appLock" && !supportsBiometrics {
-        return false
-      }
-      return true
+        entry.target.screen != .appIcon
     }
   }
 }
@@ -328,13 +318,10 @@ struct MacOSSettingsView: View {
 
   @ViewBuilder
   private var searchResultsSection: some View {
-    let results = MacOSSettingsPane.filteredSearchResults(
-      for: trimmedSearch,
-      supportsBiometrics: appStateManager.authentication.biometricType != .none
-    )
+      let results = MacOSSettingsPane.filteredSearchResults(for: trimmedSearch)
     Section("Search Results") {
       if results.isEmpty {
-        Text("No settings found. Try autoplay, muted words, or text size.")
+          Text("No settings found. Try autoplay, muted words, or text size.")
           .appFont(AppTextRole.footnote)
           .foregroundStyle(theme.text(.secondary))
           .padding(.vertical, Space.xs)
@@ -361,7 +348,8 @@ struct MacOSSettingsView: View {
                   SettingsSearchSummaryFormatter.summary(
                     for: entry,
                     appState: appState,
-                    appLockEnabled: appStateManager.appLock.isEnabled
+                      appLockEnabled: appStateManager.appLock.isEnabled,
+                      appLockTimeout: appStateManager.appLock.timeout
                   )
                 )
                   .appFont(AppTextRole.caption)

@@ -87,6 +87,13 @@ struct NativeFeedRowActions {
   let actionBarForRow: ((AppBskyFeedDefs.PostView, String) -> FeedActionBarActions)?
   let optionsMenuForRow: ((AppBskyFeedDefs.PostView, String, Bool) -> [UIMenuElement])?
   let layoutWidthChangedForRow: ((String, CGFloat) -> Void)?
+    /// A tap on "Translate from" under a post: the row's ID, and whether the post is the row's parent.
+    let translateForRow: ((String, Bool) -> Void)?
+    /// A tap on a link card that plays, or asks to, under a post: the row's ID, and whether the post is
+    /// the row's parent.
+    let playExternalForRow: ((String, Bool) -> Void)?
+    /// A GIF from a link could not be played: the row's ID, and whether the post is the row's parent.
+    let linkedGifFailedForRow: ((String, Bool) -> Void)?
   /// Where long-pressed links in the text and link cards get their live preview; `nil` shows
   /// no link menu.
   let linkPreviewBrowser: LinkPreviewBrowsing?
@@ -110,6 +117,9 @@ struct NativeFeedRowActions {
       actionBarForRow: ((AppBskyFeedDefs.PostView, String) -> FeedActionBarActions)? = nil,
       optionsMenuForRow: ((AppBskyFeedDefs.PostView, String, Bool) -> [UIMenuElement])? = nil,
       layoutWidthChangedForRow: ((String, CGFloat) -> Void)? = nil,
+      translateForRow: ((String, Bool) -> Void)? = nil,
+      playExternalForRow: ((String, Bool) -> Void)? = nil,
+      linkedGifFailedForRow: ((String, Bool) -> Void)? = nil,
       linkPreviewBrowser: LinkPreviewBrowsing? = nil
     ) {
       self.openPost = openPost
@@ -128,6 +138,9 @@ struct NativeFeedRowActions {
     self.actionBarForRow = actionBarForRow
     self.optionsMenuForRow = optionsMenuForRow
     self.layoutWidthChangedForRow = layoutWidthChangedForRow
+      self.translateForRow = translateForRow
+      self.playExternalForRow = playExternalForRow
+      self.linkedGifFailedForRow = linkedGifFailedForRow
     self.linkPreviewBrowser = linkPreviewBrowser
   }
 
@@ -169,8 +182,16 @@ struct NativeFeedRowCardColors: Equatable, @unchecked Sendable {
   let mediaPlaceholder: UIColor
   let mediaBadgeBackground: UIColor
   let mediaBadgeForeground: UIColor
+    /// Fill and edge of a control over media when it can't be glass.
+    let mediaControlSurface: UIColor
+    let mediaControlBorder: UIColor
+    /// True Black draws opaque controls instead of glass, as `catbirdGlass` does.
+    let usesOpaqueMediaControls: Bool
   let videoCanvasBackground: UIColor
   let accentChrome: UIColor
+    /// Fill and edge of a control that follows the app's appearance when it can't be glass.
+    let elevatedSurface: UIColor
+    let prominentBorder: UIColor
 
   static let fallback = NativeFeedRowCardColors(
     text: .label,
@@ -181,8 +202,13 @@ struct NativeFeedRowCardColors: Equatable, @unchecked Sendable {
     mediaPlaceholder: .tertiarySystemFill,
     mediaBadgeBackground: UIColor.label.withAlphaComponent(0.7),
     mediaBadgeForeground: .systemBackground,
+      mediaControlSurface: .secondarySystemBackground,
+      mediaControlBorder: .separator,
+      usesOpaqueMediaControls: false,
     videoCanvasBackground: .secondarySystemBackground,
-    accentChrome: .tintColor
+      accentChrome: .tintColor,
+      elevatedSurface: .secondarySystemBackground,
+      prominentBorder: .separator
   )
 }
 
@@ -219,6 +245,29 @@ struct NativeFeedRowReplyIndicatorContent: @unchecked Sendable {
   let targetDID: String
   let targetHandle: String
   let attributedText: NSAttributedString
+  }
+
+  /// The line under a post written in a language the reader may not read: the language's name, or a
+  /// "Translate from" button.
+  struct NativeFeedRowLanguageLineContent: @unchecked Sendable {
+    let attributedText: NSAttributedString
+    /// Whether the line is the "Translate from" button rather than the plain language name.
+    let offersTranslation: Bool
+
+    init(text: String, offersTranslation: Bool, typography: FeedRowTypography, color: UIColor) {
+      let font = offersTranslation ? typography.translateLabel : typography.languageLabel
+      let style =
+        offersTranslation ? typography.translateLabelParagraphStyle : typography.languageLabelParagraphStyle
+      let attributed = NSMutableAttributedString(
+        string: text, attributes: [.font: font, .kern: typography.kerning, .foregroundColor: color])
+      attributed.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: attributed.length))
+      self.attributedText = attributed
+      self.offersTranslation = offersTranslation
+    }
+
+    var layoutInput: FeedRowLayoutInput.LanguageLineInput {
+      FeedRowLayoutInput.LanguageLineInput(text: attributedText, showsTranslateIcon: offersTranslation)
+    }
 }
 
 /// Resolved native embed content rendered by `NativeFeedPostCell`.
@@ -236,7 +285,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
   struct VideoContent: Sendable {
     let postID: String
     let modelID: String
-    let cid: CIDString
+      /// `nil` for a GIF from a link, which is no blob of the post's.
+      let cid: CIDString?
     let playlistURL: URL
     let thumbnailURL: URL?
     let aspectRatio: CGFloat
@@ -244,6 +294,16 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let alt: String?
     let isGif: Bool
     let postDate: Date
+      /// What the player is told a Tenor, Giphy or Klipy link is; `nil` for the post's own video or GIF.
+      var linkedGif: VideoModel.VideoType?
+
+      var playerType: VideoModel.VideoType? {
+        if let linkedGif { return linkedGif }
+        guard let cid else { return nil }
+        return isGif
+          ? .bskyGif(playlistURL: playlistURL, cid: cid, aspectRatio: rawAspectRatio)
+          : .hlsStream(playlistURL: playlistURL, cid: cid, aspectRatio: rawAspectRatio)
+      }
   }
 
   struct ImagesContent: Sendable {
@@ -271,6 +331,11 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let authorityAttributedText: NSAttributedString
     let titleAttributedText: NSAttributedString?
     let descriptionAttributedText: NSAttributedString?
+      /// "Play on YouTube", when the link has a player the reader allows. The card then shows a play badge.
+      var playAttributedText: NSAttributedString?
+      /// Whether a tap is for the SwiftUI card, which opens the player or asks to load it, rather than
+      /// opening the link.
+      var opensInHostedRow = false
   }
 
   struct QuoteContent: @unchecked Sendable {
@@ -292,27 +357,30 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let images: ImagesContent?
     let external: ExternalContent?
     let video: VideoContent?
+      /// A quoted gallery of five or more photos, drawn as a carousel.
+      let gallery: ImagesContent?
 
-    init(
-      uri: ATProtocolURI,
-      authorDID: String,
-      displayName: String,
-      handle: String,
-      timeText: String,
-      timeAccessibilityLabel: String,
-      verification: VerificationBadgeKind?,
-      isAutomated: Bool = false,
-      avatarURL: URL?,
-      avatarRequest: ImageRequest? = nil,
-      avatarRequestScale: CGFloat = 0,
-      nameAttributedText: NSAttributedString? = nil,
-      handleAttributedText: NSAttributedString? = nil,
-      timeAttributedText: NSAttributedString? = nil,
-      bodyAttributedText: NSAttributedString?,
-      images: ImagesContent?,
-      external: ExternalContent? = nil,
-      video: VideoContent? = nil
-    ) {
+      init(
+        uri: ATProtocolURI,
+        authorDID: String,
+        displayName: String,
+        handle: String,
+        timeText: String,
+        timeAccessibilityLabel: String,
+        verification: VerificationBadgeKind?,
+        isAutomated: Bool = false,
+        avatarURL: URL?,
+        avatarRequest: ImageRequest? = nil,
+        avatarRequestScale: CGFloat = 0,
+        nameAttributedText: NSAttributedString? = nil,
+        handleAttributedText: NSAttributedString? = nil,
+        timeAttributedText: NSAttributedString? = nil,
+        bodyAttributedText: NSAttributedString?,
+        images: ImagesContent?,
+        external: ExternalContent? = nil,
+        video: VideoContent? = nil,
+        gallery: ImagesContent? = nil
+      ) {
       self.uri = uri
       self.authorDID = authorDID
       self.displayName = displayName
@@ -331,6 +399,7 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
       self.images = images
       self.external = external
       self.video = video
+        self.gallery = gallery
     }
   }
 }
@@ -379,6 +448,8 @@ struct NativeFeedRowContent {
   var pronouns: String?
   /// Optional "In reply to @handle" indicator below the header (e.g. reposted reply).
   var replyIndicator: NativeFeedRowReplyIndicatorContent?
+    /// Optional language name or "Translate from" button below the post text.
+    var languageLine: NativeFeedRowLanguageLineContent?
   /// Optional native embed drawn below the post text.
   var embed: NativeFeedRowEmbedContent?
   /// Theme-aware card, border, placeholder, and badge colors.
@@ -402,30 +473,32 @@ struct NativeFeedRowContent {
     let isAutomated: Bool
     var pronouns: String?
     var replyIndicator: NativeFeedRowReplyIndicatorContent?
+      var languageLine: NativeFeedRowLanguageLineContent?
     let actionBarState: FeedActionBarState
     let actionBarCounts: FeedActionBarCounts?
     let avatarURL: URL?
     let embed: NativeFeedRowEmbedContent?
     let presentation: Presentation?
 
-    init(
-      postBox: NativeFeedRowPostBox,
-      hasAppliedShadow: Bool = false,
-      text: NSAttributedString,
-      displayName: String,
-      handle: String,
-      timeText: String,
-      timeAccessibilityLabel: String,
-      verification: VerificationBadgeKind?,
-      isAutomated: Bool = false,
-      pronouns: String? = nil,
-      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
-      actionBarState: FeedActionBarState,
-      actionBarCounts: FeedActionBarCounts?,
-      avatarURL: URL?,
-      embed: NativeFeedRowEmbedContent?,
-      presentation: Presentation?
-    ) {
+      init(
+        postBox: NativeFeedRowPostBox,
+        hasAppliedShadow: Bool = false,
+        text: NSAttributedString,
+        displayName: String,
+        handle: String,
+        timeText: String,
+        timeAccessibilityLabel: String,
+        verification: VerificationBadgeKind?,
+        isAutomated: Bool = false,
+        pronouns: String? = nil,
+        replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+        languageLine: NativeFeedRowLanguageLineContent? = nil,
+        actionBarState: FeedActionBarState,
+        actionBarCounts: FeedActionBarCounts?,
+        avatarURL: URL?,
+        embed: NativeFeedRowEmbedContent?,
+        presentation: Presentation?
+      ) {
       self.postBox = postBox
       self.hasAppliedShadow = hasAppliedShadow
       self.text = text
@@ -437,6 +510,7 @@ struct NativeFeedRowContent {
       self.isAutomated = isAutomated
       self.pronouns = pronouns
       self.replyIndicator = replyIndicator
+        self.languageLine = languageLine
       self.actionBarState = actionBarState
       self.actionBarCounts = actionBarCounts
       self.avatarURL = avatarURL
@@ -444,24 +518,26 @@ struct NativeFeedRowContent {
       self.presentation = presentation
     }
 
-    init(
-      post: AppBskyFeedDefs.PostView,
-      hasAppliedShadow: Bool = false,
-      text: NSAttributedString,
-      displayName: String,
-      handle: String,
-      timeText: String,
-      timeAccessibilityLabel: String,
-      verification: VerificationBadgeKind?,
-      isAutomated: Bool = false,
-      pronouns: String? = nil,
-      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
-      actionBarState: FeedActionBarState,
-      actionBarCounts: FeedActionBarCounts?,
-      avatarURL: URL?,
-      embed: NativeFeedRowEmbedContent?,
-      presentation: Presentation?
-    ) {
+      // periphery:ignore - convenience initializer used by the native row tests.
+      init(
+        post: AppBskyFeedDefs.PostView,
+        hasAppliedShadow: Bool = false,
+        text: NSAttributedString,
+        displayName: String,
+        handle: String,
+        timeText: String,
+        timeAccessibilityLabel: String,
+        verification: VerificationBadgeKind?,
+        isAutomated: Bool = false,
+        pronouns: String? = nil,
+        replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+        languageLine: NativeFeedRowLanguageLineContent? = nil,
+        actionBarState: FeedActionBarState,
+        actionBarCounts: FeedActionBarCounts?,
+        avatarURL: URL?,
+        embed: NativeFeedRowEmbedContent?,
+        presentation: Presentation?
+      ) {
       self.init(
         postBox: NativeFeedRowPostBox(post),
         hasAppliedShadow: hasAppliedShadow,
@@ -474,6 +550,7 @@ struct NativeFeedRowContent {
         isAutomated: isAutomated,
         pronouns: pronouns,
         replyIndicator: replyIndicator,
+          languageLine: languageLine,
         actionBarState: actionBarState,
         actionBarCounts: actionBarCounts,
         avatarURL: avatarURL,
@@ -517,32 +594,33 @@ struct NativeFeedRowContent {
   }
   var presentation: Presentation?
 
-  init(
-    postBox: NativeFeedRowPostBox,
-    postID: String? = nil,
-    hasAppliedShadow: Bool = false,
-    layout: FeedRowLayout,
-    text: NSAttributedString,
-    displayName: String,
-    handle: String,
-    timeText: String,
-    timeAccessibilityLabel: String,
-    verification: VerificationBadgeKind?,
-    isAutomated: Bool = false,
-    actionBarState: FeedActionBarState,
-    metadataColor: UIColor,
-    actionBarCounts: FeedActionBarCounts?,
-    avatarURL: URL?,
-    repost: NativeFeedRowRepostContent? = nil,
-    pronouns: String? = nil,
-    replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
-    embed: NativeFeedRowEmbedContent? = nil,
-    cardColors: NativeFeedRowCardColors = .fallback,
-    largerAltTextBadges: Bool = false,
-    autoplayVideos: Bool = true,
-    parentPost: ParentPostContent? = nil,
-    presentation: Presentation? = nil
-  ) {
+    init(
+      postBox: NativeFeedRowPostBox,
+      postID: String? = nil,
+      hasAppliedShadow: Bool = false,
+      layout: FeedRowLayout,
+      text: NSAttributedString,
+      displayName: String,
+      handle: String,
+      timeText: String,
+      timeAccessibilityLabel: String,
+      verification: VerificationBadgeKind?,
+      isAutomated: Bool = false,
+      actionBarState: FeedActionBarState,
+      metadataColor: UIColor,
+      actionBarCounts: FeedActionBarCounts?,
+      avatarURL: URL?,
+      repost: NativeFeedRowRepostContent? = nil,
+      pronouns: String? = nil,
+      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      languageLine: NativeFeedRowLanguageLineContent? = nil,
+      embed: NativeFeedRowEmbedContent? = nil,
+      cardColors: NativeFeedRowCardColors = .fallback,
+      largerAltTextBadges: Bool = false,
+      autoplayVideos: Bool = true,
+      parentPost: ParentPostContent? = nil,
+      presentation: Presentation? = nil
+    ) {
     self.postBox = postBox
     self.postID = postID
     self.hasAppliedShadow = hasAppliedShadow
@@ -561,6 +639,7 @@ struct NativeFeedRowContent {
     self.repost = repost
     self.pronouns = pronouns
     self.replyIndicator = replyIndicator
+      self.languageLine = languageLine
     self.embed = embed
     self.cardColors = cardColors
     self.largerAltTextBadges = largerAltTextBadges
@@ -568,31 +647,35 @@ struct NativeFeedRowContent {
     self.parentPost = parentPost
     self.presentation = presentation
   }
+  }
 
-  init(
-    post: AppBskyFeedDefs.PostView,
-    layout: FeedRowLayout,
-    text: NSAttributedString,
-    displayName: String,
-    handle: String,
-    timeText: String,
-    timeAccessibilityLabel: String,
-    verification: VerificationBadgeKind?,
-    isAutomated: Bool = false,
-    actionBarState: FeedActionBarState,
-    metadataColor: UIColor,
-    actionBarCounts: FeedActionBarCounts?,
-    avatarURL: URL?,
-    repost: NativeFeedRowRepostContent? = nil,
-    pronouns: String? = nil,
-    replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
-    embed: NativeFeedRowEmbedContent? = nil,
-    cardColors: NativeFeedRowCardColors = .fallback,
-    largerAltTextBadges: Bool = false,
-    autoplayVideos: Bool = true,
-    parentPost: ParentPostContent? = nil,
-    presentation: Presentation? = nil
-  ) {
+  extension NativeFeedRowContent {
+    // periphery:ignore - convenience initializer used by the native row tests.
+    init(
+      post: AppBskyFeedDefs.PostView,
+      layout: FeedRowLayout,
+      text: NSAttributedString,
+      displayName: String,
+      handle: String,
+      timeText: String,
+      timeAccessibilityLabel: String,
+      verification: VerificationBadgeKind?,
+      isAutomated: Bool = false,
+      actionBarState: FeedActionBarState,
+      metadataColor: UIColor,
+      actionBarCounts: FeedActionBarCounts?,
+      avatarURL: URL?,
+      repost: NativeFeedRowRepostContent? = nil,
+      pronouns: String? = nil,
+      replyIndicator: NativeFeedRowReplyIndicatorContent? = nil,
+      languageLine: NativeFeedRowLanguageLineContent? = nil,
+      embed: NativeFeedRowEmbedContent? = nil,
+      cardColors: NativeFeedRowCardColors = .fallback,
+      largerAltTextBadges: Bool = false,
+      autoplayVideos: Bool = true,
+      parentPost: ParentPostContent? = nil,
+      presentation: Presentation? = nil
+    ) {
     self.init(
       postBox: NativeFeedRowPostBox(post),
       layout: layout,
@@ -610,6 +693,7 @@ struct NativeFeedRowContent {
       repost: repost,
       pronouns: pronouns,
       replyIndicator: replyIndicator,
+        languageLine: languageLine,
       embed: embed,
       cardColors: cardColors,
       largerAltTextBadges: largerAltTextBadges,

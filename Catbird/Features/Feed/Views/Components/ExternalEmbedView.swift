@@ -40,6 +40,7 @@ struct ExternalEmbedView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
     @Environment(\.embedCornerRadius) private var embedCornerRadius
+  @Environment(\.requestedExternalMedia) private var requestedExternalMedia
   @Environment(\.catbirdTheme) private var theme
     @State private var hostingWindowSize = CGSize.zero
 
@@ -91,61 +92,11 @@ struct ExternalEmbedView: View {
     }
 
 
-    private static func isGifHost(_ url: URL) -> Bool {
-        let host = url.host?.lowercased() ?? ""
-        return host == "media.tenor.com"
-            || host.contains("tenor.com")
-            || host.contains("giphy.com")
-            || host.contains("media.giphy.com")
-            || host == "static.klipy.com"
-            || host.contains("klipy.com")
-    }
-
     private func provider(for url: URL) -> ExternalMediaProvider? {
         if let detectedProvider { return detectedProvider }
-        return Self.detectProvider(for: url)
+    return ExternalMediaSite.provider(for: url)
     }
 
-    private static func detectProvider(for url: URL) -> ExternalMediaProvider? {
-        if let embedType = ExternalMediaType.detect(from: url) {
-            return embedType.provider
-        }
-        let host = url.host?.lowercased() ?? ""
-        if host == "media.tenor.com" || host.contains("tenor.com") {
-            return .tenor
-        }
-        if host.contains("giphy.com") {
-            return .giphy
-        }
-        if host == "static.klipy.com" || host.contains("klipy.com") {
-            return .klipy
-        }
-        if host.contains("youtube.com") || host.contains("youtu.be") {
-      return .youTubeProvider(for: url)
-        }
-        if host.contains("vimeo.com") {
-            return .vimeo
-        }
-        if host.contains("twitch.tv") {
-            return .twitch
-        }
-        if host.contains("spotify.com") {
-            return .spotify
-        }
-        if host.contains("music.apple.com") {
-            return .appleMusic
-        }
-        if host.contains("soundcloud.com") {
-            return .soundcloud
-        }
-        if host.contains("flickr.com") || host.contains("flic.kr") {
-            return .flickr
-        }
-        if host.contains("bandcamp.com") {
-            return .bandcamp
-        }
-        return nil
-    }
     private let destinationURL: URL?
     private let detectedProvider: ExternalMediaProvider?
     private let isGifURL: Bool
@@ -169,11 +120,11 @@ struct ExternalEmbedView: View {
         let url = external.uri.url ?? URL(string: external.uri.uriString())
         self.destinationURL = url
         if let url {
-            let isGif = Self.isGifHost(url)
-            self.isGifURL = isGif
-            self.detectedProvider = Self.detectProvider(for: url)
+      let isGif = ExternalMediaSite.isGifHost(url)
+      self.isGifURL = isGif
+      self.detectedProvider = ExternalMediaSite.provider(for: url)
             if isGif {
-                self._gifAspectRatio = State(initialValue: Self.tenorAspectRatioHint(from: url) ?? 1.0)
+        self._gifAspectRatio = State(initialValue: ExternalGif.aspectRatioHint(in: url) ?? 1.0)
             } else {
                 self._gifAspectRatio = State(initialValue: 1.0)
             }
@@ -226,6 +177,12 @@ struct ExternalEmbedView: View {
                 blockedExternalMediaView
             }
         }
+    .onAppear {
+      guard let url = destinationURL, let requestedExternalMedia,
+        requestedExternalMedia.consume(url: url, authorDID: enclosingAuthorDID)
+      else { return }
+      handleCardTap(embedType: ExternalMediaType.detect(from: url))
+    }
         .onChange(of: ExternalModerationIdentity(uri: external.uri, labels: external.labels ?? [], account: appState.userDID)) { _, _ in
             isBlurred = shouldBlur
             userTappedToShowEmbed = false
@@ -238,7 +195,7 @@ struct ExternalEmbedView: View {
             inlineImageURL = nil
             retryAttempt = 0
             if isGifURL, let url = destinationURL {
-                gifAspectRatio = Self.tenorAspectRatioHint(from: url) ?? 1.0
+        gifAspectRatio = ExternalGif.aspectRatioHint(in: url) ?? 1.0
             } else {
                 gifAspectRatio = 1.0
             }
@@ -386,7 +343,7 @@ struct ExternalEmbedView: View {
           Image(systemName: "play.circle.fill")
             .foregroundStyle(theme.accentChrome)
             .appFont(AppTextRole.subheadline)
-          Text(external.title.isEmpty ? embedTypeLabel(embedType) : external.title)
+          Text(external.title.isEmpty ? embedType.siteName : external.title)
             .appFont(AppTextRole.footnote.weight(.medium))
             .foregroundStyle(theme.text(.primary))
             .lineLimit(1)
@@ -400,7 +357,7 @@ struct ExternalEmbedView: View {
           }
           .buttonStyle(.catbird(.muted, size: .sm))
           .frame(minHeight: ControlHeight.minHitTarget)
-          .accessibilityLabel("Open \(embedTypeLabel(embedType)) in browser")
+          .accessibilityLabel("Open \(embedType.siteName) in browser")
 
           Button("Collapse") {
             withoutRevealAnimation {
@@ -411,7 +368,7 @@ struct ExternalEmbedView: View {
           .buttonStyle(.catbird(.outline, size: .sm))
           .frame(minHeight: ControlHeight.minHitTarget)
           .accessibilityIdentifier("externalEmbed.hide")
-          .accessibilityLabel("Collapse \(embedTypeLabel(embedType)) player")
+          .accessibilityLabel("Collapse \(embedType.siteName) player")
         }
       }
       .padding(.horizontal, Space.md)
@@ -585,337 +542,89 @@ struct ExternalEmbedView: View {
         
         guard !Task.isCancelled else { return }
 
-        // Handle Tenor GIFs
-        if url.host == "media.tenor.com" || url.host?.contains("tenor.com") == true {
-            // Extract aspect ratio BEFORE setting loading state
-            let hintedAspectRatio = Self.tenorAspectRatioHint(from: url)
-            if let hintedAspectRatio {
-                gifAspectRatio = hintedAspectRatio
-                Self.logger.debug("🎬 Extracted aspect ratio from URL params = \(gifAspectRatio)")
-            } else {
-                gifAspectRatio = 1.0
-                Self.logger.debug("🎬 Using default aspect ratio 1.0 (no valid dimensions in URL)")
-            }
-            
-            isLoadingGif = true
-            await setupTenorVideo(from: url, aspectRatio: gifAspectRatio)
-        }
-        // Handle Giphy GIFs
-        else if url.host?.contains("giphy.com") == true {
-            Self.logger.debug("🎬 Detected Giphy GIF, attempting conversion...")
-
-            // Set default aspect ratio for Giphy BEFORE loading state
-            gifAspectRatio = 1.0
-
-            isLoadingGif = true
-            await setupGiphyVideo(from: url)
-        }
-        // Handle Klipy GIFs
-        else if url.host == "static.klipy.com" || url.host?.contains("klipy.com") == true {
-            let hintedAspectRatio = Self.tenorAspectRatioHint(from: url)
-            gifAspectRatio = hintedAspectRatio ?? 1.0
-            Self.logger.debug("🎬 Detected Klipy media, aspect ratio = \(gifAspectRatio)")
-            setupKlipyMedia(from: url, aspectRatio: gifAspectRatio)
-        } else {
-            Self.logger.debug("ℹ️ URL is not a recognized GIF host, treating as regular external link")
-        }
+    guard isGifURL else {
+      Self.logger.debug("ℹ️ URL is not a recognized GIF host, treating as regular external link")
+      return
     }
 
-    private static func tenorAspectRatioHint(from url: URL) -> CGFloat? {
-        guard let widthStr = url.queryParameters?["ww"],
-              let heightStr = url.queryParameters?["hh"],
-              let width = Double(widthStr),
-              let height = Double(heightStr),
-              width > 0, height > 0 else {
-            return nil
-        }
-
-        let ratio = CGFloat(width / height)
-        guard ratio.isFinite, ratio > 0 else { return nil }
-        return ratio
-    }
-    
-    private func setupTenorVideo(from url: URL, aspectRatio: CGFloat) async {
-        guard !Task.isCancelled else { return }
-        Self.logger.debug("🎬 Setting up Tenor video from URL: \(url.absoluteString)")
-
-        // Transform Tenor URL to direct MP4 URL
-        let pathComponents = url.path.split(separator: "/")
-        Self.logger.debug("🎬 Tenor URL path components: \(pathComponents)")
-
-        if let idComponent = pathComponents.first {
-            let videoId = String(idComponent).replacingOccurrences(of: "AAAAC", with: "AAAPo")
-            Self.logger.debug("🎬 Transformed Tenor ID: '\(idComponent)' -> '\(videoId)'")
-
-            if let mp4URL = URL(string: "https://media.tenor.com/\(videoId)/video.mp4") {
-                Self.logger.debug("✅ Created Tenor MP4 URL: \(mp4URL.absoluteString)")
-                await validateAndCreateTenorModel(
-                    mp4URL: mp4URL,
-                    aspectRatio: aspectRatio,
-                    originalURL: url
-                )
-            } else {
-                Self.logger.debug("❌ Failed to create MP4 URL for Tenor video ID: \(videoId)")
-                guard !Task.isCancelled else { return }
-                isLoadingGif = false
-                gifError = String(localized: "Failed to create MP4 URL", comment: "Error when building a playable MP4 URL for an embedded GIF fails")
-            }
-        } else {
-            Self.logger.debug("❌ No path components found in Tenor URL: \(url.path)")
-            guard !Task.isCancelled else { return }
-            isLoadingGif = false
-            gifError = String(localized: "Failed to parse Tenor GIF URL", comment: "Error when parsing a Tenor GIF link fails")
-        }
-    }
-    
-    private func validateAndCreateTenorModel(
-        mp4URL: URL,
-        aspectRatio: CGFloat,
-        originalURL: URL
-    ) async {
-        guard !Task.isCancelled else { return }
-
-        if DerivedMP4ValidationCache.shared.isValidated(mp4URL) {
-            guard !Task.isCancelled else { return }
-            let model = VideoModel(
-                id: "\(postID)-tenor-\(originalURL.absoluteString)",
-                url: mp4URL,
-                type: .tenorGif(external.uri),
-                aspectRatio: aspectRatio,
-                thumbnailURL: external.thumb?.url
-            )
-            guard !Task.isCancelled else { return }
-            videoModel = model
-            isLoadingGif = false
-            gifError = nil
-            Self.logger.debug("✅ Used cached validation for Tenor GIF: \(model.id)")
-            return
-        }
-
-        do {
-            var request = URLRequest(url: mp4URL)
-            request.httpMethod = "HEAD"
-            request.timeoutInterval = 5.0
-
-            let (_, response) = try await URLSession.shared.data(for: request)
-            guard !Task.isCancelled else { return }
-
-            if let httpResponse = response as? HTTPURLResponse {
-                if httpResponse.statusCode == 200 {
-                    DerivedMP4ValidationCache.shared.setValidated(mp4URL)
-                    guard !Task.isCancelled else { return }
-                    let model = VideoModel(
-                        id: "\(postID)-tenor-\(originalURL.absoluteString)",
-                        url: mp4URL,
-                        type: .tenorGif(external.uri),
-                        aspectRatio: aspectRatio,
-                        thumbnailURL: external.thumb?.url
-                    )
-                    videoModel = model
-                    isLoadingGif = false
-                    gifError = nil
-                    Self.logger.debug("✅ Created VideoModel for Tenor GIF: \(model.id)")
-                } else {
-                    Self.logger.debug("❌ Tenor MP4 URL returned status \(httpResponse.statusCode): \(mp4URL.absoluteString)")
-                    guard !Task.isCancelled else { return }
-                    isLoadingGif = false
-                    gifError = String(
-                        localized: "MP4 conversion failed (status \(httpResponse.statusCode))",
-                        comment: "Error when fetching MP4 stream for GIF returns an HTTP error — variable is HTTP status code"
-                    )
-                }
-            }
-        } catch {
-            guard !Task.isCancelled,
-                  !(error is CancellationError),
-                  (error as? URLError)?.code != .cancelled
-            else { return }
-            Self.logger.debug("❌ Failed to validate Tenor MP4 URL: \(error)")
-            isLoadingGif = false
-            gifError = String(localized: "Unable to load MP4 version", comment: "Error when loading the MP4 video version of a GIF fails")
-        }
+    guard let gif = ExternalGif(url: url) else {
+      showUnplayableGif(at: url)
+      return
     }
 
-    
-    /// Klipy's `.gif` and `.mp4` URLs share a path prefix but have unrelated
-    /// per-format filenames (unlike Tenor's `AAAAC → AAAPo` swap on a single
-    /// directory ID). The composer now always stores the canonical `.gif` URI
-    /// (so other clients' image decoders can render it) plus an `mp4=`/`webm=`
-    /// query-param slug carrying the video variant's filename — reconstruct the
-    /// playable video URL by substituting that slug into the same directory.
-    private func setupKlipyMedia(from url: URL, aspectRatio: CGFloat) {
-        guard !Task.isCancelled else { return }
-        if let mp4Slug = url.queryParameters?["mp4"], !mp4Slug.isEmpty,
-           let videoURL = klipyVideoURL(from: url, filename: "\(mp4Slug).mp4") {
-            let model = VideoModel(
-                id: "\(postID)-klipy-\(videoURL.absoluteString)",
-                url: videoURL,
-                type: .tenorGif(external.uri),
-                aspectRatio: aspectRatio,
-                thumbnailURL: external.thumb?.url
-            )
-            videoModel = model
-            Self.logger.debug("✅ Created VideoModel for Klipy MP4 (from mp4= slug): \(model.id)")
-            return
-        }
+    gifAspectRatio = gif.aspectRatio
+    guard gif.videoURLIsGuessed else {
+      videoModel = makeVideoModel(for: gif)
+      return
+    }
+    isLoadingGif = true
+    await validateAndPlay(gif)
+  }
 
-        // Legacy fallback: posts made before the mp4=/webm= slug convention may
-        // have stored the `.mp4` URL directly as external.uri — keep playing those.
-        let lastPath = url.lastPathComponent.lowercased()
-        if lastPath.hasSuffix(".mp4") || lastPath.hasSuffix(".m4v") {
-            let model = VideoModel(
-                id: "\(postID)-klipy-\(url.absoluteString)",
-                url: url,
-                type: .tenorGif(external.uri),
-                aspectRatio: aspectRatio,
-                thumbnailURL: external.thumb?.url
-            )
-            videoModel = model
-            Self.logger.debug("✅ Created VideoModel for Klipy MP4 (legacy direct-mp4 URI): \(model.id)")
-            return
-        }
+  /// Klipy links without a video name still point at an image; the others name nothing to draw.
+  private func showUnplayableGif(at url: URL) {
+    let host = url.host?.lowercased() ?? ""
+    if host.contains("tenor.com") {
+      gifError = String(
+        localized: "Failed to parse Tenor GIF URL", comment: "Error when parsing a Tenor GIF link fails")
+    } else if host.contains("giphy.com") {
+      gifError = String(
+        localized: "Failed to parse Giphy GIF URL", comment: "Error when parsing a Giphy GIF link fails")
+    } else {
+      gifAspectRatio = ExternalGif.aspectRatioHint(in: url) ?? 1.0
+      inlineImageURL = url
+    }
+  }
 
-        inlineImageURL = url
-        Self.logger.debug("🖼️ Klipy URI has no mp4= slug and is not itself an MP4; falling back to inline static image")
+  private func makeVideoModel(for gif: ExternalGif) -> VideoModel {
+    VideoModel(
+      id: gif.videoID(postID: postID),
+      url: gif.videoURL,
+      type: gif.videoType(uri: external.uri),
+      aspectRatio: gif.aspectRatio,
+      thumbnailURL: external.thumb?.url
+    )
+  }
+
+  /// Checks that the guessed video exists, then plays it.
+  private func validateAndPlay(_ gif: ExternalGif) async {
+    if DerivedMP4ValidationCache.shared.isValidated(gif.videoURL) {
+      videoModel = makeVideoModel(for: gif)
+      isLoadingGif = false
+      return
     }
 
-    /// Rebuilds a same-directory Klipy asset URL by swapping in a different filename
-    /// (e.g. the static `.gif`'s directory + the `mp4=` slug's filename).
-    private func klipyVideoURL(from url: URL, filename: String) -> URL? {
-        url.deletingLastPathComponent().appendingPathComponent(filename)
+    do {
+      var request = URLRequest(url: gif.videoURL)
+      request.httpMethod = "HEAD"
+      request.timeoutInterval = 5.0
+
+      let (_, response) = try await URLSession.shared.data(for: request)
+      guard !Task.isCancelled, let httpResponse = response as? HTTPURLResponse else { return }
+
+      isLoadingGif = false
+      if httpResponse.statusCode == 200 {
+        DerivedMP4ValidationCache.shared.setValidated(gif.videoURL)
+        videoModel = makeVideoModel(for: gif)
+      } else {
+        Self.logger.debug("❌ GIF video returned status \(httpResponse.statusCode)")
+        gifError = String(
+          localized: "MP4 conversion failed (status \(httpResponse.statusCode))",
+          comment: "Error when fetching MP4 stream for GIF returns an HTTP error — variable is HTTP status code"
+        )
+      }
+    } catch {
+      guard !Task.isCancelled,
+        !(error is CancellationError),
+        (error as? URLError)?.code != .cancelled
+      else { return }
+      Self.logger.debug("❌ Failed to check GIF video: \(error)")
+      isLoadingGif = false
+      gifError = String(
+        localized: "Unable to load MP4 version", comment: "Error when loading the MP4 video version of a GIF fails")
     }
+  }
 
-    private func setupGiphyVideo(from url: URL) async {
-        guard !Task.isCancelled else { return }
-        Self.logger.debug("🎬 Setting up Giphy video from URL: \(url.absoluteString)")
-        
-        // Extract GIF ID from various Giphy URL formats
-        let giphyId: String? = {
-            let urlString = url.absoluteString
-            Self.logger.debug("🎬 Giphy URL string: \(urlString)")
-            
-            // Handle media.giphy.com/media/{id}/giphy.gif format
-            if url.host?.contains("media.giphy.com") == true {
-                let pathComponents = url.path.split(separator: "/")
-                Self.logger.debug("🎬 Giphy path components (media.giphy.com): \(pathComponents)")
-                if let mediaIndex = pathComponents.firstIndex(of: "media"),
-                   mediaIndex + 1 < pathComponents.count {
-                    let id = String(pathComponents[mediaIndex + 1])
-                    Self.logger.debug("🎬 Extracted Giphy ID from media.giphy.com: \(id)")
-                    return id
-                }
-            }
-            // Handle giphy.com/gifs/{name}-{id} format
-            else if url.path.contains("/gifs/") {
-                let pathComponents = url.path.split(separator: "/")
-                Self.logger.debug("🎬 Giphy path components (giphy.com/gifs): \(pathComponents)")
-                if let gifsIndex = pathComponents.firstIndex(of: "gifs"),
-                   gifsIndex + 1 < pathComponents.count {
-                    let gifPath = String(pathComponents[gifsIndex + 1])
-                    // Extract ID from the end after the last dash
-                    let id = gifPath.split(separator: "-").last.map(String.init)
-                    Self.logger.debug("🎬 Extracted Giphy ID from gifs path: \(id ?? "nil")")
-                    return id
-                }
-            }
-            // Handle giphy.com/embed/{id} format
-            else if url.path.contains("/embed/") {
-                let pathComponents = url.path.split(separator: "/")
-                Self.logger.debug("🎬 Giphy path components (embed): \(pathComponents)")
-                let id = pathComponents.last.map(String.init)
-                Self.logger.debug("🎬 Extracted Giphy ID from embed: \(id ?? "nil")")
-                return id
-            }
-            
-            Self.logger.debug("❌ Could not extract Giphy ID from URL format")
-            return nil
-        }()
-        
-        guard let gifId = giphyId else {
-            Self.logger.debug("❌ No Giphy ID found, cannot convert to MP4")
-            guard !Task.isCancelled else { return }
-            isLoadingGif = false
-            gifError = String(localized: "Failed to parse Giphy GIF URL", comment: "Error when parsing a Giphy GIF link fails")
-            return
-        }
-        
-        // Create MP4 URL for Giphy
-        if let mp4URL = URL(string: "https://media.giphy.com/media/\(gifId)/giphy.mp4") {
-            Self.logger.debug("✅ Created Giphy MP4 URL: \(mp4URL.absoluteString)")
-            await validateAndCreateGiphyModel(mp4URL: mp4URL, gifId: gifId)
-        } else {
-            Self.logger.debug("❌ Failed to create MP4 URL for Giphy ID: \(gifId)")
-            guard !Task.isCancelled else { return }
-            isLoadingGif = false
-            gifError = String(localized: "Failed to create MP4 URL", comment: "Error when building a playable MP4 URL for an embedded GIF fails")
-        }
-    }
-    
-    private func validateAndCreateGiphyModel(mp4URL: URL, gifId: String) async {
-        guard !Task.isCancelled else { return }
-
-        if DerivedMP4ValidationCache.shared.isValidated(mp4URL) {
-            guard !Task.isCancelled else { return }
-            let model = VideoModel(
-                id: "\(postID)-giphy-\(gifId)",
-                url: mp4URL,
-                type: .giphyGif(external.uri),
-                aspectRatio: gifAspectRatio,
-                thumbnailURL: external.thumb?.url
-            )
-            guard !Task.isCancelled else { return }
-            videoModel = model
-            isLoadingGif = false
-            gifError = nil
-            Self.logger.debug("✅ Used cached validation for Giphy GIF: \(model.id)")
-            return
-        }
-
-        do {
-            var request = URLRequest(url: mp4URL)
-            request.httpMethod = "HEAD"
-            request.timeoutInterval = 5.0
-
-            let (_, response) = try await URLSession.shared.data(for: request)
-            guard !Task.isCancelled else { return }
-
-            if let httpResponse = response as? HTTPURLResponse {
-                if httpResponse.statusCode == 200 {
-                    DerivedMP4ValidationCache.shared.setValidated(mp4URL)
-                    guard !Task.isCancelled else { return }
-                    let model = VideoModel(
-                        id: "\(postID)-giphy-\(gifId)",
-                        url: mp4URL,
-                        type: .giphyGif(external.uri),
-                        aspectRatio: gifAspectRatio,
-                        thumbnailURL: external.thumb?.url
-                    )
-                    videoModel = model
-                    isLoadingGif = false
-                    gifError = nil
-                    Self.logger.debug("✅ Created VideoModel for Giphy GIF: \(model.id)")
-                } else {
-                    Self.logger.debug("❌ Giphy MP4 URL returned status \(httpResponse.statusCode): \(mp4URL.absoluteString)")
-                    guard !Task.isCancelled else { return }
-                    isLoadingGif = false
-                    gifError = String(
-                        localized: "MP4 conversion failed (status \(httpResponse.statusCode))",
-                        comment: "Error when fetching MP4 stream for GIF returns an HTTP error — variable is HTTP status code"
-                    )
-                }
-            }
-        } catch {
-            guard !Task.isCancelled,
-                  !(error is CancellationError),
-                  (error as? URLError)?.code != .cancelled
-            else { return }
-            Self.logger.debug("❌ Failed to validate Giphy MP4 URL: \(error)")
-            isLoadingGif = false
-            gifError = String(localized: "Unable to load MP4 version", comment: "Error when loading the MP4 video version of a GIF fails")
-        }
-    }
-    
-    
     @ViewBuilder
     private var linkDetails: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
@@ -942,7 +651,7 @@ struct ExternalEmbedView: View {
                 HStack(spacing: Space.xs) {
           Image(systemName: "play.circle.fill")
                         .imageScale(.small)
-          Text("Play on \(embedTypeLabel(embedType))")
+          Text("Play on \(embedType.siteName)")
             .appFont(AppTextRole.caption.weight(.medium))
                 }
         .foregroundStyle(theme.accentText)
@@ -953,31 +662,6 @@ struct ExternalEmbedView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     
-    private func embedTypeLabel(_ embedType: ExternalMediaType) -> String {
-        switch embedType {
-        case .youtube, .youtubeShorts:
-            return "YouTube"
-        case .vimeo:
-            return "Vimeo"
-        case .twitch:
-            return "Twitch"
-        case .spotify:
-            return "Spotify"
-        case .appleMusic:
-            return "Apple Music"
-        case .soundcloud:
-            return "SoundCloud"
-        case .giphy:
-            return "GIPHY"
-        case .tenor:
-            return "Tenor"
-        case .flickr:
-            return "Flickr"
-        case .bandcamp:
-            return "Bandcamp"
-        }
-    }
-
     private func handleCardTap(embedType: ExternalMediaType?) {
         guard let url = destinationURL else {
             Self.logger.error("❌ External embed missing valid URL for card tap")

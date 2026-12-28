@@ -7,16 +7,6 @@ import UIKit
 import AppKit
 #endif
 
-// MARK: - TileProtocolCapabilities
-
-/// Declares which optional DASL Web Tiles host protocols are exposed in this context.
-struct TileProtocolCapabilities: Equatable, Sendable {
-  var supportsData: Bool = false
-
-  /// Standalone feed, thread, quote, and chat embed mode (`tp-data` returns HTTP 404).
-  static let standalone = TileProtocolCapabilities(supportsData: false)
-}
-
 // MARK: - TilePendingLinkRequest
 
 /// Pending `tp-link` confirmation request presented natively outside the WebView.
@@ -98,31 +88,42 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
 
   let expectedScheme: String
   let expectedHost: String
+  let bridgeToken: String
   let sizeNegotiator: TileSizeNegotiator
 
   private(set) var pendingLinkRequest: TilePendingLinkRequest?
 
   var onLinkRequest: ((TilePendingLinkRequest) -> Void)?
   var onSizeChange: ((TileSize) -> Void)?
+  var onRestrictedFeature: (() -> Void)?
 
   private weak var webView: WKWebView?
   private let evaluateJS: ((String) -> Void)?
   private let linkTimeoutDuration: Duration
   private var linkTimeoutTask: Task<Void, Never>?
+  private var linkActivationGate: TileLinkActivationGate
+  /// VoiceOver and Switch Control activate links without a touch the host can observe.
+  private let activatesWithoutTouch: () -> Bool
 
   init(
     expectedScheme: String,
     expectedHost: String = "tile",
+    bridgeToken: String = TileSchemeGenerator.makeBridgeToken(),
     sizing: TileSizing? = nil,
     limits: TileSizeLimits = TileSizeLimits(),
     initialFallbackSize: TileSize = TileSize(width: 320, height: 360),
     sizeCoalesceDuration: Duration = .milliseconds(150),
     linkTimeoutDuration: Duration = TileProtocolBridge.defaultLinkTimeout,
+    linkActivationGate: TileLinkActivationGate = TileLinkActivationGate(),
+    activatesWithoutTouch: @escaping () -> Bool = TileProtocolBridge.isAssistiveActivationRunning,
     evaluateJS: ((String) -> Void)? = nil
   ) {
     self.expectedScheme = expectedScheme
     self.expectedHost = expectedHost
+    self.bridgeToken = bridgeToken
     self.linkTimeoutDuration = linkTimeoutDuration
+    self.linkActivationGate = linkActivationGate
+    self.activatesWithoutTouch = activatesWithoutTouch
     self.evaluateJS = evaluateJS
     self.sizeNegotiator = TileSizeNegotiator(
       sizing: sizing,
@@ -151,8 +152,18 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
     linkTimeoutTask?.cancel()
     linkTimeoutTask = nil
     pendingLinkRequest = nil
+    linkActivationGate.reset()
     sizeNegotiator.cancel()
     webView = nil
+  }
+
+  private func consumeLinkActivation() -> Bool {
+    linkActivationGate.consumeGestureIfAllowed(requiringGesture: !activatesWithoutTouch())
+  }
+
+  /// Records a genuine native touch, pointer, or keyboard interaction on the host WebView.
+  func recordNativeUserInteraction() {
+    linkActivationGate.recordNativeGesture()
   }
 
   func updateHostLimits(_ limits: TileSizeLimits) {
@@ -167,6 +178,7 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
       linkTimeoutTask = nil
       pendingLinkRequest = nil
     }
+    if !opened { linkActivationGate.recordCancellation() }
     if let requestID {
       deliverLinkDecision(id: requestID, opened: opened)
     }
@@ -179,6 +191,7 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
       linkTimeoutTask = nil
       pendingLinkRequest = nil
     }
+    if !opened { linkActivationGate.recordCancellation() }
     if let requestID = request.requestID {
       deliverLinkDecision(id: requestID, opened: opened)
     }
@@ -187,7 +200,7 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
   /// Fallback entry point for main-frame `.linkActivated` navigations not intercepted in JS.
   func submitNavigationLinkRequest(_ url: URL) {
     guard TileExternalLinkOpener.isAllowedExternalURL(url) else { return }
-    guard pendingLinkRequest == nil else { return }
+    guard pendingLinkRequest == nil, consumeLinkActivation() else { return }
     enqueuePendingLink(url: url, requestID: nil)
   }
 
@@ -197,17 +210,20 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
     _ userContentController: WKUserContentController,
     didReceive message: WKScriptMessage
   ) {
+    guard message.frameInfo.isMainFrame else { return }
     let origin = message.frameInfo.securityOrigin
     handleMessage(
       body: message.body,
       originScheme: origin.protocol,
-      originHost: origin.host
+      originHost: origin.host,
+      isMainFrame: message.frameInfo.isMainFrame
     )
   }
 
-  /// Testable message entry point enforcing origin, JSON payload size, and protocol contracts.
-  func handleMessage(body: Any, originScheme: String, originHost: String) {
+  /// Testable message entry point enforcing main-frame, origin, token, payload size, and protocol contracts.
+  func handleMessage(body: Any, originScheme: String, originHost: String, isMainFrame: Bool = true) {
     guard
+      isMainFrame,
       originScheme.lowercased() == expectedScheme.lowercased(),
       originHost.lowercased() == expectedHost.lowercased()
     else {
@@ -218,7 +234,9 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
       let dict = body as? [String: Any],
       JSONSerialization.isValidJSONObject(dict),
       let serialized = try? JSONSerialization.data(withJSONObject: dict, options: []),
-      serialized.count <= Self.maxPayloadBytes
+      serialized.count <= Self.maxPayloadBytes,
+      let token = dict["token"] as? String,
+      token == bridgeToken
     else {
       return
     }
@@ -235,6 +253,8 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
       handleLinkMessage(kind: kind, dict: dict)
     case "size":
       handleSizeMessage(kind: kind, dict: dict)
+    case "restricted":
+      onRestrictedFeature?()
     default:
       break
     }
@@ -245,19 +265,13 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
   private func handleLinkMessage(kind: String, dict: [String: Any]) {
     guard kind == "open" else { return }
     let requestID = sanitizedRequestID(dict["id"])
-    let activated = (dict["activated"] as? Bool) ?? false
 
     guard
-      activated,
       let rawURL = dict["url"] as? String,
-      let validatedURL = parseAllowedExternalURL(rawURL)
+      let validatedURL = parseAllowedExternalURL(rawURL),
+      pendingLinkRequest == nil,
+      consumeLinkActivation()
     else {
-      if let requestID { deliverLinkDecision(id: requestID, opened: false) }
-      return
-    }
-
-    // Single-flight: decline overlapping requests without replacing the active confirmation prompt.
-    guard pendingLinkRequest == nil else {
       if let requestID { deliverLinkDecision(id: requestID, opened: false) }
       return
     }
@@ -308,10 +322,12 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
 
     onLinkRequest?(pending)
   }
+}
 
-  // MARK: - Helpers
+// MARK: - Private Helpers
 
-  private func parseAllowedExternalURL(_ raw: String) -> URL? {
+extension TileProtocolBridge {
+  fileprivate func parseAllowedExternalURL(_ raw: String) -> URL? {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard
       !trimmed.isEmpty,
@@ -329,7 +345,7 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
     return url
   }
 
-  private func sanitizedRequestID(_ value: Any?) -> String? {
+  fileprivate func sanitizedRequestID(_ value: Any?) -> String? {
     guard
       let str = value as? String,
       !str.isEmpty,
@@ -341,19 +357,19 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
     return str
   }
 
-  private func finiteDoubleValue(_ value: Any?) -> Double? {
+  fileprivate func finiteDoubleValue(_ value: Any?) -> Double? {
     guard let number = value as? NSNumber else { return nil }
     if CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
     let doubleValue = number.doubleValue
     return doubleValue.isFinite ? doubleValue : nil
   }
 
-  private func deliverLinkDecision(id: String, opened: Bool) {
-    let script = TileRuntimeScripts.deliverLinkResultScript(id: id, opened: opened)
+  fileprivate func deliverLinkDecision(id: String, opened: Bool) {
+    let script = TileRuntimeScripts.deliverLinkResultScript(id: id, opened: opened, bridgeToken: bridgeToken)
     deliver(script)
   }
 
-  private func deliverSizeGrant(_ grant: TileSizeGrant) {
+  fileprivate func deliverSizeGrant(_ grant: TileSizeGrant) {
     let payload = TileSizeGrantPayload(
       id: grant.answeredIDs.last,
       answeredIDs: grant.answeredIDs,
@@ -364,11 +380,11 @@ final class TileProtocolBridge: NSObject, WKScriptMessageHandler {
       maxWidth: grant.limits.maxWidth,
       maxHeight: grant.limits.maxHeight
     )
-    let script = TileRuntimeScripts.deliverSizeGrantScript(payload)
+    let script = TileRuntimeScripts.deliverSizeGrantScript(payload, bridgeToken: bridgeToken)
     deliver(script)
   }
 
-  private func deliver(_ script: String) {
+  fileprivate func deliver(_ script: String) {
     guard !script.isEmpty else { return }
     if let evaluateJS {
       evaluateJS(script)

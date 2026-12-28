@@ -31,6 +31,7 @@
       configureAvatarAndHeader(content, context: context)
       let hasReplyIndicator = configureReplyIndicator(content, context: context)
       configureTextAndActions(content, context: context)
+      let hasLanguageLine = configureLanguageLine(content, context: context)
 
       let embedFlags = configureEmbed(
         content.embed,
@@ -40,6 +41,7 @@
       )
       currentPostFlags = PostAccessibilityFlags(
         hasReplyIndicator: hasReplyIndicator,
+        hasLanguageLine: hasLanguageLine,
         hasImageGrid: embedFlags.hasImageGrid,
         hasExternalEmbed: embedFlags.hasExternalEmbed,
         hasQuoteCard: embedFlags.hasQuoteCard,
@@ -109,6 +111,22 @@
       return true
     }
 
+    private func configureLanguageLine(
+      _ content: NativePostSectionContent,
+      context: NativePostSectionConfigureContext
+    ) -> Bool {
+      guard let line = content.languageLine, let lineFrame = context.layout.languageLineFrame else {
+        hideLanguageLineIfNeeded()
+        return false
+      }
+      let view = ensureLanguageLineView()
+      setFrame(view, to: lineFrame, origin: context.origin)
+      view.configure(line, typography: context.typography)
+      view.onTranslate = translateHandler
+      if view.isHidden { view.isHidden = false }
+      return true
+    }
+
     private func configureTextAndActions(
       _ content: NativePostSectionContent,
       context: NativePostSectionConfigureContext
@@ -174,6 +192,9 @@
         setFrame(replyIndicatorView, to: indicatorFrame, origin: origin)
       }
       setFrame(textView, to: layout.textFrame, origin: origin)
+      if let lineFrame = layout.languageLineFrame, let languageLineView, !languageLineView.isHidden {
+        setFrame(languageLineView, to: lineFrame, origin: origin)
+      }
       if let embedLayout = layout.embedLayout {
         layoutEmbed(embedLayout, origin: origin)
       }
@@ -251,6 +272,7 @@
       let interactiveChildren: [UIView?] = [
         excludedView,
         replyIndicatorView,
+        languageLineView,
         imageGridView,
         externalEmbedView,
         quoteCardView,

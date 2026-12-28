@@ -103,13 +103,14 @@ final class AskCatbirdRenderingTests: XCTestCase {
     // evidence of this view's keyboard intersection.
     let receivingView = host.controller.view!
     let keyboardGuide = receivingView.keyboardLayoutGuide
-    let keyboardReceipt = KeyboardReceipt()
-    defer { keyboardReceipt.stop() }
+      let keyboardReceipt = KeyboardReceipt()
+      defer { keyboardReceipt.stop() }
     receivingView.setNeedsLayout()
     receivingView.layoutIfNeeded()
     state.notice = "Some earlier messages were left out to keep this conversation within limits."
-    XCTAssertTrue(input.becomeFirstResponder())
-    await waitForKeyboard(host: host, receivingView: receivingView, guide: keyboardGuide, receipt: keyboardReceipt)
+      await settle(host)
+      await keyboardReceipt.waitForKeyboard(focusing: input, guide: keyboardGuide) { await settle(host, passes: 10) }
+      await settle(host)
     XCTAssertTrue(input.isFirstResponder)
     let keyboardFrame = receivingView.convert(keyboardGuide.layoutFrame, to: host.window)
     let shownScreenFrame = try XCTUnwrap(keyboardReceipt.shownFrame,
@@ -218,27 +219,6 @@ final class AskCatbirdRenderingTests: XCTestCase {
     }
   }
 
-  private func waitForKeyboard(
-    host: Host,
-    receivingView: UIView,
-    guide: UIKeyboardLayoutGuide,
-    receipt: KeyboardReceipt,
-    timeout: TimeInterval = 5
-  ) async {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-      host.window.setNeedsLayout()
-      host.window.layoutIfNeeded()
-      host.controller.view.layoutIfNeeded()
-      let guideHeight = receivingView.convert(guide.layoutFrame, to: host.window).height
-      if receipt.shownFrame != nil && guideHeight > 100 {
-        break
-      }
-      try? await Task.sleep(for: .milliseconds(25))
-    }
-    await settle(host, passes: 6)
-  }
-
   private func descendants(_ view: UIView) -> [UIView] {
     [view] + view.subviews.flatMap { descendants($0) }
   }
@@ -280,23 +260,6 @@ final class AskCatbirdRenderingTests: XCTestCase {
       try image.pngData()?.write(to: destination.appendingPathComponent("ask-catbird-\(name).png"))
       try receipt.write(to: destination.appendingPathComponent("ask-catbird-\(name).txt"), atomically: true, encoding: .utf8)
     }
-  }
-
-  @MainActor
-  private final class KeyboardReceipt: NSObject {
-    private(set) var shownFrame: CGRect?
-
-    override init() {
-      super.init()
-      NotificationCenter.default.addObserver(self, selector: #selector(didShow(_:)),
-        name: UIResponder.keyboardDidShowNotification, object: nil)
-    }
-
-    @objc private func didShow(_ notification: Notification) {
-      shownFrame = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
-    }
-
-    func stop() { NotificationCenter.default.removeObserver(self) }
   }
 
   @MainActor

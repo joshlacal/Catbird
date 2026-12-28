@@ -14,6 +14,11 @@ import os
 let widgetLogger = Logger(subsystem: "blue.catbird", category: "feedWidget")
 
 struct FeedWidgetProvider: AppIntentTimelineProvider {
+    private let appLockReader: SharedAppLockReader
+
+    init(appLockReader: SharedAppLockReader = .shared) {
+      self.appLockReader = appLockReader
+    }
 
   func placeholder(in context: Context) -> FeedWidgetEntry {
     FeedWidgetEntry(
@@ -25,6 +30,9 @@ struct FeedWidgetProvider: AppIntentTimelineProvider {
   }
 
   func snapshot(for configuration: ConfigurationAppIntent, in context: Context) async -> FeedWidgetEntry {
+      if appLockReader.isEnabled() {
+        return .locked(configuration: configuration)
+      }
     let feed = loadFeedData(for: configuration)
     // Sample posts are only for the widget gallery preview; a real widget never shows them.
     if feed == nil && context.isPreview {
@@ -46,15 +54,19 @@ struct FeedWidgetProvider: AppIntentTimelineProvider {
 
   func timeline(for configuration: ConfigurationAppIntent, in context: Context) async -> Timeline<FeedWidgetEntry> {
     let currentDate = Date()
-    let feed = loadFeedData(for: configuration)
-
-    let entry = FeedWidgetEntry(
-      date: currentDate,
-      posts: feed.map { Array($0.posts.prefix(configuration.effectivePostCount)) } ?? [],
-      configuration: configuration,
-      lastUpdated: feed?.lastUpdated,
-      isSignedIn: !configuration.resolvedAccountDID.isEmpty
-    )
+      let entry: FeedWidgetEntry
+      if appLockReader.isEnabled() {
+        entry = .locked(date: currentDate, configuration: configuration)
+      } else {
+        let feed = loadFeedData(for: configuration)
+        entry = FeedWidgetEntry(
+          date: currentDate,
+          posts: feed.map { Array($0.posts.prefix(configuration.effectivePostCount)) } ?? [],
+          configuration: configuration,
+          lastUpdated: feed?.lastUpdated,
+          isSignedIn: !configuration.resolvedAccountDID.isEmpty
+        )
+      }
 
     let refreshInterval: TimeInterval = {
       switch configuration.effectiveFeedType {
@@ -77,8 +89,14 @@ struct FeedWidgetProvider: AppIntentTimelineProvider {
   // MARK: - Private Methods
 
   private func loadFeedData(for configuration: ConfigurationAppIntent) -> WidgetFeedSnapshot? {
-    guard let configKey = createConfigurationKey(for: configuration) else { return nil }
-    return WidgetDataReader.feedData(accountDID: configuration.resolvedAccountDID, configKey: configKey)
+      guard !appLockReader.isEnabled(),
+        let configKey = createConfigurationKey(for: configuration)
+      else { return nil }
+      return WidgetDataReader.feedData(
+        accountDID: configuration.resolvedAccountDID,
+        configKey: configKey,
+        appLockReader: appLockReader
+      )
   }
 
   /// The storage key for this configuration (same rule as the app's FeedWidgetDataProvider).
@@ -94,10 +112,12 @@ struct FeedWidgetProvider: AppIntentTimelineProvider {
 
   /// Gets the display name for a feed URI from the account's shared feed preferences
   func getFeedDisplayName(for feedURI: String?, accountDID: String) -> String? {
-    guard let feedURI = feedURI,
-          !accountDID.isEmpty,
-          let sharedDefaults = UserDefaults(suiteName: FeedWidgetConstants.sharedSuiteName),
-          let data = sharedDefaults.data(forKey: "feedGenerators.\(accountDID)") else {
+      guard !appLockReader.isEnabled(),
+        let feedURI = feedURI,
+        !accountDID.isEmpty,
+        let sharedDefaults = UserDefaults(suiteName: FeedWidgetConstants.sharedSuiteName),
+        let data = sharedDefaults.data(forKey: "feedGenerators.\(accountDID)")
+      else {
       return nil
     }
 
@@ -247,13 +267,22 @@ struct CatbirdFeedWidgetEntryView: View {
     components.scheme = "blue.catbird"
     components.host = "feed"
     components.path = "/\(entry.configuration.effectiveFeedType.rawValue)"
-    return components.url
+      return AppLockFeedWidgetPrivacy.resolvedWidgetURL(
+        unlockedURL: components.url,
+        isLocked: entry.isLocked
+      )
   }
 }
 
 // MARK: - Feed Display Name Helper
 
-private func feedDisplayName(for configuration: ConfigurationAppIntent) -> LocalizedStringResource {
+  private func feedDisplayName(
+    for configuration: ConfigurationAppIntent,
+    isLocked: Bool = false
+  ) -> LocalizedStringResource {
+    if isLocked {
+      return lockedFeedHeaderTitle
+    }
   let accountDID = configuration.resolvedAccountDID
   switch configuration.effectiveFeedType {
   case .timeline:
@@ -300,6 +329,7 @@ private func accountName(for configuration: ConfigurationAppIntent) -> String? {
 
 /// Explains why a widget has no posts and what to do about it.
 private func emptyStateMessage(for entry: FeedWidgetEntry) -> (title: LocalizedStringResource, detail: LocalizedStringResource) {
+    if entry.isLocked { return lockedFeedEmptyStateMessage }
   if !entry.isSignedIn {
     return (
       LocalizedStringResource(
@@ -365,7 +395,7 @@ struct SmallFeedWidget: View {
             size: WidgetAvatarSize.sm
           )
 
-          Text(feedDisplayName(for: entry.configuration))
+            Text(feedDisplayName(for: entry.configuration, isLocked: entry.isLocked))
             .widgetFont(.meta, weight: .semibold)
             .foregroundStyle(.secondary)
             .lineLimit(1)
@@ -419,7 +449,7 @@ struct SmallFeedWidget: View {
   private var emptyState: some View {
     let message = emptyStateMessage(for: entry)
     VStack(spacing: WidgetSpacing.sm) {
-      Image(systemName: "text.bubble")
+        Image(systemName: entry.isLocked ? "lock.fill" : "text.bubble")
         .widgetFont(.emptyIcon)
         .foregroundStyle(.tertiary)
 
@@ -446,7 +476,7 @@ struct MediumFeedWidget: View {
       VStack(spacing: 0) {
         WidgetHeader(
           avatarName: accountName(for: entry.configuration),
-          title: feedDisplayName(for: entry.configuration),
+            title: feedDisplayName(for: entry.configuration, isLocked: entry.isLocked),
           lastUpdated: entry.lastUpdated
         )
         .padding(.bottom, WidgetSpacing.sm)
@@ -480,8 +510,8 @@ struct MediumFeedWidget: View {
   private var emptyStateWithHeader: some View {
     VStack(spacing: WidgetSpacing.sm) {
       WidgetHeader(
-        avatarName: accountName(for: entry.configuration),
-        title: feedDisplayName(for: entry.configuration),
+          avatarName: entry.isLocked ? nil : accountName(for: entry.configuration),
+          title: feedDisplayName(for: entry.configuration, isLocked: entry.isLocked),
         lastUpdated: entry.lastUpdated
       )
 
@@ -489,7 +519,7 @@ struct MediumFeedWidget: View {
 
       let message = emptyStateMessage(for: entry)
       VStack(spacing: WidgetSpacing.xs) {
-        Image(systemName: "text.bubble")
+          Image(systemName: entry.isLocked ? "lock.fill" : "text.bubble")
           .widgetFont(.emptyIcon)
           .foregroundStyle(.tertiary)
 
@@ -525,7 +555,7 @@ struct LargeFeedWidget: View {
       VStack(spacing: 0) {
         WidgetHeader(
           avatarName: accountName(for: entry.configuration),
-          title: feedDisplayName(for: entry.configuration),
+            title: feedDisplayName(for: entry.configuration, isLocked: entry.isLocked),
           subtitle: accountHandle(for: entry.configuration).map { Text(verbatim: $0) },
           lastUpdated: entry.lastUpdated
         )
@@ -560,9 +590,9 @@ struct LargeFeedWidget: View {
   private var largeEmptyState: some View {
     VStack(spacing: WidgetSpacing.lg) {
       WidgetHeader(
-        avatarName: accountName(for: entry.configuration),
-        title: feedDisplayName(for: entry.configuration),
-        subtitle: accountHandle(for: entry.configuration).map { Text(verbatim: $0) },
+          avatarName: entry.isLocked ? nil : accountName(for: entry.configuration),
+          title: feedDisplayName(for: entry.configuration, isLocked: entry.isLocked),
+          subtitle: entry.isLocked ? nil : accountHandle(for: entry.configuration).map { Text(verbatim: $0) },
         lastUpdated: entry.lastUpdated
       )
 
@@ -570,7 +600,7 @@ struct LargeFeedWidget: View {
 
       let message = emptyStateMessage(for: entry)
       VStack(spacing: WidgetSpacing.sm) {
-        Image(systemName: "text.bubble.fill")
+          Image(systemName: entry.isLocked ? "lock.fill" : "text.bubble.fill")
           .widgetFont(.emptyIconLarge)
           .foregroundStyle(.tertiary)
 
@@ -623,7 +653,7 @@ struct ExtraLargeFeedWidget: View {
       VStack(spacing: 0) {
         WidgetHeader(
           avatarName: accountName(for: entry.configuration),
-          title: feedDisplayName(for: entry.configuration),
+            title: feedDisplayName(for: entry.configuration, isLocked: entry.isLocked),
           subtitle: Text(
             "\(entry.posts.count) posts",
             comment: "Post count subtitle in the extra-large Catbird Feed widget header."
@@ -661,8 +691,8 @@ struct ExtraLargeFeedWidget: View {
   private var extraLargeEmptyState: some View {
     VStack(spacing: WidgetSpacing.lg) {
       WidgetHeader(
-        avatarName: accountName(for: entry.configuration),
-        title: feedDisplayName(for: entry.configuration),
+          avatarName: entry.isLocked ? nil : accountName(for: entry.configuration),
+          title: feedDisplayName(for: entry.configuration, isLocked: entry.isLocked),
         lastUpdated: entry.lastUpdated
       )
 
@@ -670,7 +700,7 @@ struct ExtraLargeFeedWidget: View {
 
       let message = emptyStateMessage(for: entry)
       VStack(spacing: WidgetSpacing.lg) {
-        Image(systemName: "text.bubble.fill")
+          Image(systemName: entry.isLocked ? "lock.fill" : "text.bubble.fill")
           .widgetFont(.emptyIconHero)
           .foregroundStyle(.tertiary)
 

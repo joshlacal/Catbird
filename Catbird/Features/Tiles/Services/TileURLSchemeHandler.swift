@@ -13,6 +13,7 @@ import WebKit
 @MainActor
 final class TileWKURLSchemeHandler: NSObject, WKURLSchemeHandler, TileRuntimeTransport {
   let scheme: String
+  let bridgeToken: String
 
   private let manifest: TileManifest
   private let authorDID: String
@@ -27,6 +28,7 @@ final class TileWKURLSchemeHandler: NSObject, WKURLSchemeHandler, TileRuntimeTra
 
   init(
     scheme: String = TileSchemeGenerator.makeEphemeralScheme(),
+    bridgeToken: String = TileSchemeGenerator.makeBridgeToken(),
     manifest: TileManifest,
     authorDID: String,
     pdsURL: URL,
@@ -34,6 +36,7 @@ final class TileWKURLSchemeHandler: NSObject, WKURLSchemeHandler, TileRuntimeTra
     capabilities: TileProtocolCapabilities = .standalone
   ) {
     self.scheme = scheme
+    self.bridgeToken = bridgeToken
     self.manifest = manifest
     self.authorDID = authorDID
     self.pdsURL = pdsURL
@@ -165,9 +168,15 @@ final class TileWKURLSchemeHandler: NSObject, WKURLSchemeHandler, TileRuntimeTra
 
     switch path {
     case "/.well-known/web-tiles/link.js":
-      return makeScriptResponse(url: url, source: TileRuntimeScripts.linkProtocolModuleJS)
+      return makeScriptResponse(
+        url: url,
+        source: TileRuntimeScripts.makeLinkProtocolModuleJS(bridgeToken: bridgeToken)
+      )
     case "/.well-known/web-tiles/size.js":
-      return makeScriptResponse(url: url, source: TileRuntimeScripts.sizeProtocolModuleJS)
+      return makeScriptResponse(
+        url: url,
+        source: TileRuntimeScripts.makeSizeProtocolModuleJS(bridgeToken: bridgeToken)
+      )
     case "/.well-known/web-tiles/data.js":
       return makeTextResponse(url: url, statusCode: 404, body: "Not Found")
     default:

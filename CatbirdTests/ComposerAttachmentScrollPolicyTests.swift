@@ -164,71 +164,62 @@ struct ComposerAttachmentScrollPolicyTests {
     )
   }
 
-  @Test("Reveal step waits for laid-out attachment height and avoids oscillating on tall previews")
-  func revealStepWaitsForLayoutAndSettles() {
-    #expect(
-      ComposerAttachmentScrollPolicy.revealStep(
-        targetMinY: 420,
-        targetMaxY: 420,
-        visibleMinY: 116,
-        visibleMaxY: 439
-      ) == .waitForLayout
+  @Test("A late keyboard or media layout can request a reveal without a second attachment")
+  func lateLayout() throws {
+    typealias Policy = ComposerAttachmentScrollPolicy
+    let request = try #require(
+      Policy.scrollRequest(from: snapshot(), to: snapshot(imageCount: 1, latestImageID: UUID()), nextRevision: 1)
     )
+    let row = CGRect(x: 0, y: 456, width: 370, height: 112)
+    func measure(_ frame: CGRect, bottom: CGFloat) -> Policy.MeasuredReveal? {
+      Policy.MeasuredReveal(request: request, preview: frame, containerHeight: bottom)
+    }
 
-    #expect(
-      ComposerAttachmentScrollPolicy.revealStep(
-        targetMinY: 420,
-        targetMaxY: 432,
-        visibleMinY: 116,
-        visibleMaxY: 439
-      ) == .waitForLayout
-    )
+    #expect(measure(.zero, bottom: 368) == nil)
+    #expect(measure(row, bottom: 0) == nil)
+    #expect(measure(row, bottom: .nan) == nil)
+    #expect(measure(row, bottom: 812) == nil)
+    let behindKeyboard = try #require(measure(row, bottom: 368))
+    #expect(behindKeyboard.anchor == .bottom)
+    #expect(measure(row.offsetBy(dx: 0, dy: -20), bottom: 368) == behindKeyboard)
+    #expect(measure(row, bottom: 310) != behindKeyboard)
+    #expect(measure(row.insetBy(dx: 0, dy: -10), bottom: 368) != behindKeyboard)
+    #expect(measure(row.offsetBy(dx: 0, dy: -200), bottom: 368) == nil)
+    #expect(Policy.MeasuredReveal(request: nil, preview: row, containerHeight: 368) == nil)
+  }
 
-    #expect(
-      ComposerAttachmentScrollPolicy.revealStep(
-        targetMinY: 466,
-        targetMaxY: 678,
-        visibleMinY: 116,
-        visibleMaxY: 439
-      ) == .scroll(.bottom)
-    )
+  @Test("The preview uses the remaining container height when the keyboard is already open")
+  func settledKeyboard() {
+    typealias Policy = ComposerAttachmentScrollPolicy
+    let request = Policy.ScrollRequest(revision: 1, verticalAnchor: "preview", horizontalImageID: nil)
+    // A sheet 812 pt high has 70 pt of navigation and 444 pt of keyboard and accessory.
+    // The measured preview coordinates are relative to the remaining 298 pt.
+    func anchor(_ top: CGFloat) -> Policy.RevealAnchor? {
+      Policy.MeasuredReveal(
+        request: request, preview: CGRect(x: 0, y: top, width: 370, height: 140), containerHeight: 298
+      )?.anchor
+    }
+    #expect(anchor(354) == .bottom)
+    #expect(anchor(158) == nil)
+    #expect(anchor(0) == nil)
+    #expect(anchor(-20) == .top)
+  }
 
-    #expect(
-      ComposerAttachmentScrollPolicy.revealStep(
-        targetMinY: 227,
-        targetMaxY: 439,
-        visibleMinY: 116,
-        visibleMaxY: 439
-      ) == .settled
+  @Test("An oversized preview stops moving once it covers the visible area")
+  func oversizedPreview() {
+    let request = ComposerAttachmentScrollPolicy.ScrollRequest(
+      revision: 2, verticalAnchor: "preview", horizontalImageID: nil
     )
-
-    #expect(
-      ComposerAttachmentScrollPolicy.revealStep(
-        targetMinY: 20,
-        targetMaxY: 232,
-        visibleMinY: 116,
-        visibleMaxY: 439
-      ) == .scroll(.top)
-    )
-
-    // Preview taller than a compact viewport settles once its bottom is visible above the keyboard.
-    #expect(
-      ComposerAttachmentScrollPolicy.revealStep(
-        targetMinY: 80,
-        targetMaxY: 292,
-        visibleMinY: 116,
-        visibleMaxY: 292
-      ) == .settled
-    )
-
-    #expect(
-      ComposerAttachmentScrollPolicy.revealStep(
-        targetMinY: 120,
-        targetMaxY: 332,
-        visibleMinY: 116,
-        visibleMaxY: 292
-      ) == .scroll(.bottom)
-    )
+    func anchor(_ originY: CGFloat) -> ComposerAttachmentScrollPolicy.RevealAnchor? {
+      ComposerAttachmentScrollPolicy.MeasuredReveal(
+        request: request, preview: CGRect(x: 0, y: originY, width: 220, height: 240),
+        containerHeight: 130
+      )?.anchor
+    }
+    #expect(anchor(190) == .bottom)
+    #expect(anchor(-40) == nil)
+    #expect(anchor(0) == nil)
+    #expect(anchor(-150) == .top)
   }
 
   @Test("Editor minimum height compacts once media is attached")

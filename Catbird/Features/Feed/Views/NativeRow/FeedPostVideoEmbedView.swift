@@ -27,7 +27,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
 
   private let posterImageView = UIImageView()
   private var playerContainer: PlayerContainer?
-  private var muteButton: UIButton?
+    private var muteButton: FeedPostMuteButton?
   private var playOverlayView: UIView?
   private var playGlyphView: UIImageView?
   private var gifBadgeLabel: UILabel?
@@ -50,6 +50,8 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
   private var appSettingsRef: AppSettings?
 
   var onOpenFullscreenVideo: ((AVPlayer, VideoModel) -> Void)?
+    /// A GIF from a link could not be loaded, which only the SwiftUI card explains.
+    var onLinkedGifFailed: (() -> Void)?
 
   var posterImageForTesting: UIImage? { posterImageView.image }
   var isGifBadgeVisibleForTesting: Bool { gifBadgeLabel?.isHidden == false }
@@ -277,6 +279,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     content = nil
     videoModel = nil
     onOpenFullscreenVideo = nil
+      onLinkedGifFailed = nil
     appSettingsRef = nil
   }
 
@@ -335,18 +338,8 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
       }
     }
     if let muteButton, !muteButton.isHidden {
-      let buttonSide = ControlHeight.minHitTarget
-      let inset = Space.sm
-      let target = CGRect(
-        x: max(inset, bounds.width - inset - buttonSide),
-        y: max(inset, bounds.height - inset - buttonSide),
-        width: buttonSide,
-        height: buttonSide
-      )
-      if muteButton.frame != target {
-        muteButton.frame = target
-        muteButton.applyCatbirdCapsuleRadius()
-      }
+        let target = muteButton.frame(inVideo: bounds)
+        if muteButton.frame != target { muteButton.frame = target }
     }
     if let badge = gifBadgeLabel, !badge.isHidden {
       let padH: CGFloat = largerBadges ? Space.sm : Space.xs
@@ -383,13 +376,11 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     }
   }
 
-  private func makeVideoModel(from video: NativeFeedRowEmbedContent.VideoContent) -> VideoModel {
+    private func makeVideoModel(from video: NativeFeedRowEmbedContent.VideoContent) -> VideoModel? {
     if let existing = videoModel, existing.id == video.modelID {
       return existing
     }
-    let videoType: VideoModel.VideoType = video.isGif
-      ? .bskyGif(playlistURL: video.playlistURL, cid: video.cid, aspectRatio: video.rawAspectRatio)
-      : .hlsStream(playlistURL: video.playlistURL, cid: video.cid, aspectRatio: video.rawAspectRatio)
+      guard let videoType = video.playerType else { return nil }
     let created = VideoModel(
       id: video.modelID,
       url: video.playlistURL,
@@ -407,7 +398,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     forcePlay: Bool
   ) async {
     let expectedID = video.modelID
-    let model = makeVideoModel(from: video)
+      guard let model = makeVideoModel(from: video) else { return }
 
     if let player = activePlayer, player.currentItem != nil {
       if let appSettingsRef { VideoCoordinator.shared.appSettings = appSettingsRef }
@@ -446,14 +437,24 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
         }
         self.attachPreparedPlayer(player, model: model, video: video, forcePlay: forcePlay)
       } catch {
-        if !Task.isCancelled {
-          nativeVideoLogger.debug("Failed to prepare native feed video \(expectedID, privacy: .public): \(error.localizedDescription, privacy: .public)")
-        }
+          self?.playerDidFail(error, for: video)
       }
     }
     setupTask = task
     await task.value
   }
+
+    private func playerDidFail(_ error: Error, for video: NativeFeedRowEmbedContent.VideoContent) {
+      guard !Task.isCancelled else { return }
+      let modelID = video.modelID
+      nativeVideoLogger.debug(
+        "Failed to prepare native feed video \(modelID, privacy: .public): \(error.localizedDescription, privacy: .public)"
+      )
+      guard !(error is CancellationError), (error as? URLError)?.code != .cancelled,
+        video.linkedGif != nil, content?.modelID == modelID
+      else { return }
+      onLinkedGifFailed?()
+    }
 
   private func attachPreparedPlayer(
     _ player: AVPlayer,
@@ -488,7 +489,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
       VideoCoordinator.shared.forcePlayVideo(model.id)
     }
 
-    let positionKeys = [video.postID, model.id, video.cid.string]
+      let positionKeys = [video.postID, model.id] + (video.cid.map { [$0.string] } ?? [])
       let observedTime = OSAllocatedUnfairLock<Double?>(initialState: nil)
       observedPlaybackTime = observedTime
     let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
@@ -524,7 +525,9 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
       {
         VideoPlaybackPositionProvider.shared.setPosition(seconds, for: video.postID)
         VideoPlaybackPositionProvider.shared.setPosition(seconds, for: video.modelID)
-        VideoPlaybackPositionProvider.shared.setPosition(seconds, for: video.cid.string)
+        if let cid = video.cid {
+          VideoPlaybackPositionProvider.shared.setPosition(seconds, for: cid.string)
+        }
       }
     if let token = timeObserverToken {
       player.removeTimeObserver(token)
@@ -580,7 +583,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     guard let video = content else { return false }
     settleTask?.cancel()
     settleTask = nil
-    let model = makeVideoModel(from: video)
+      guard let model = makeVideoModel(from: video) else { return false }
     if let player = activePlayer, player.currentItem != nil, VideoCoordinator.shared.isRegistered(model.id) {
       if !model.isPlaying && (video.isGif || !autoplayEnabled) {
         VideoCoordinator.shared.forcePlayVideo(model.id)
@@ -617,11 +620,9 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
     return container
   }
 
-  private func ensureMuteButton() -> UIButton {
+    private func ensureMuteButton() -> FeedPostMuteButton {
     if let muteButton { return muteButton }
-    let button = UIButton(type: .system)
-    button.tintColor = currentColors.mediaBadgeForeground
-    button.backgroundColor = currentColors.mediaBadgeBackground
+      let button = FeedPostMuteButton()
     button.isHidden = true
     button.addTarget(self, action: #selector(handleMuteToggle), for: .touchUpInside)
     addSubview(button)
@@ -631,11 +632,7 @@ final class FeedPostVideoEmbedView: UIView, UIGestureRecognizerDelegate {
 
   private func updateMuteButtonAppearance() {
     guard let muteButton, let model = videoModel else { return }
-    let symbolName = model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"
-    let image = NativeRowSymbolCache.image(systemName: symbolName, pointSize: IconSize.sm)
-    muteButton.setImage(image, for: .normal)
-    muteButton.tintColor = currentColors.mediaBadgeForeground
-    muteButton.backgroundColor = currentColors.mediaBadgeBackground
+      muteButton.apply(isMuted: model.isMuted, colors: currentColors)
     let muteActionTitle = model.isMuted
       ? String(localized: "Unmute", comment: "Accessibility label for button to unmute video audio")
       : String(localized: "Mute", comment: "Accessibility label for button to mute video audio")
