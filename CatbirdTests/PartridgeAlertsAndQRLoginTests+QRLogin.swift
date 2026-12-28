@@ -336,28 +336,16 @@ private func waitForPhase(
   }
 }
 
-actor InMemoryRendezvousRelay: QrRendezvousRelayTransport {
+private actor InMemoryRendezvousRelay: QrRendezvousRelayTransport {
   private var frames: [URL: (etag: String, body: Data)] = [:]
-  private let overrideCreatedChannelURL: URL?
-  private let stripV2EnvelopeOnFetch: Bool
-  private(set) var fetchedURLs: [URL] = []
-  private(set) var putURLs: [URL] = []
   private(set) var deletedURLs: [URL] = []
-
-  init(
-    overrideCreatedChannelURL: URL? = nil,
-    stripV2EnvelopeOnFetch: Bool = false
-  ) {
-    self.overrideCreatedChannelURL = overrideCreatedChannelURL
-    self.stripV2EnvelopeOnFetch = stripV2EnvelopeOnFetch
-  }
 
   func createChannel(
     relayBaseURL: URL,
     offerBytes: Data
   ) async throws -> MLSQrRendezvousClient.CreatedChannel {
     let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-    let url = overrideCreatedChannelURL ?? relayBaseURL.appendingPathComponent("rendezvous/\(id)")
+    let url = relayBaseURL.appendingPathComponent("rendezvous/\(id)")
     frames[url] = (etag: "\"1\"", body: offerBytes)
     return MLSQrRendezvousClient.CreatedChannel(id: id, url: url, expiresIn: 180, etag: "\"1\"")
   }
@@ -366,18 +354,13 @@ actor InMemoryRendezvousRelay: QrRendezvousRelayTransport {
     url channelURL: URL,
     ifNoneMatch: String?
   ) async throws -> MLSQrRendezvousClient.FetchOutcome {
-    fetchedURLs.append(channelURL)
     guard let entry = frames[channelURL] else {
       return .notFound
     }
     if let ifNoneMatch, ifNoneMatch == entry.etag {
       return .notModified(etag: entry.etag, expiresIn: 180)
     }
-    var body = entry.body
-    if stripV2EnvelopeOnFetch, let decoded = try? MLSQrRendezvousOfferPayload.decode(body), decoded.version >= 2 {
-      body = decoded.offerBytes
-    }
-    return .payload(data: body, etag: entry.etag, expiresIn: 180)
+    return .payload(data: entry.body, etag: entry.etag, expiresIn: 180)
   }
 
   func putChannel(
@@ -385,7 +368,6 @@ actor InMemoryRendezvousRelay: QrRendezvousRelayTransport {
     payload: Data,
     ifMatch: String?
   ) async throws -> MLSQrRendezvousClient.PutOutcome {
-    putURLs.append(channelURL)
     guard let entry = frames[channelURL] else {
       throw MLSQrRendezvousClient.RelayError.httpStatus(404)
     }
@@ -404,7 +386,7 @@ actor InMemoryRendezvousRelay: QrRendezvousRelayTransport {
   }
 }
 
-struct StubBiometricGate: QRDeviceApprovalBiometricGate {
+private struct StubBiometricGate: QRDeviceApprovalBiometricGate {
   let errorToThrow: Error?
   func evaluateApproval(reason: String) async throws {
     if let errorToThrow { throw errorToThrow }

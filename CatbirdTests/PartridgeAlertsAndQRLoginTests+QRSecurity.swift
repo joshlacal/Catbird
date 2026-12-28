@@ -18,7 +18,7 @@ extension PartridgeAlertsAndQRLoginTests {
     ]
 
     for badURL in untrustedURLs {
-      let relay = InMemoryRendezvousRelay(overrideCreatedChannelURL: badURL)
+      let relay = SecurityRendezvousRelay(overrideCreatedChannelURL: badURL)
       let controller = QRDeviceRendezvousInitiatorController(
         relay: relay,
         relayBaseURL: URL(string: "https://chat.catbird.blue")!,
@@ -41,10 +41,10 @@ extension PartridgeAlertsAndQRLoginTests {
   @Test("QRDeviceRendezvousApprover rejects untrusted scanned QR origins and bad paths before any HTTP call")
   @MainActor
   func qrRendezvousApproverRejectsUntrustedScannedQROriginsBeforeNetwork() async throws {
-    let relay = InMemoryRendezvousRelay()
+    let relay = SecurityRendezvousRelay()
     let approver = QRDeviceRendezvousApprover(
       relay: relay,
-      biometricGate: StubBiometricGate(errorToThrow: nil),
+      biometricGate: SecurityStubBiometricGate(errorToThrow: nil),
       allowedRelayOrigins: [URL(string: "https://chat.catbird.blue")!]
     )
 
@@ -81,7 +81,7 @@ extension PartridgeAlertsAndQRLoginTests {
   func qrRendezvousApproverVerifiesV2DeviceIdentity() async throws {
     let identity = makeSampleV2DeviceIdentity()
     let trustedRelayURL = URL(string: "https://chat.catbird.blue")!
-    let validRelay = InMemoryRendezvousRelay()
+    let validRelay = SecurityRendezvousRelay()
     let initiatorController = QRDeviceRendezvousInitiatorController(
       relay: validRelay,
       relayBaseURL: trustedRelayURL,
@@ -99,7 +99,7 @@ extension PartridgeAlertsAndQRLoginTests {
 
     let strictApprover = QRDeviceRendezvousApprover(
       relay: validRelay,
-      biometricGate: StubBiometricGate(errorToThrow: nil),
+      biometricGate: SecurityStubBiometricGate(errorToThrow: nil),
       allowedRelayOrigins: [trustedRelayURL],
       requireV2Offer: true
     )
@@ -117,7 +117,7 @@ extension PartridgeAlertsAndQRLoginTests {
   func qrRendezvousApproverRejectsStrippedV2Downgrade() async throws {
     let identity = makeSampleV2DeviceIdentity()
     let trustedRelayURL = URL(string: "https://chat.catbird.blue")!
-    let strippingRelay = InMemoryRendezvousRelay(stripV2EnvelopeOnFetch: true)
+    let strippingRelay = SecurityRendezvousRelay(stripV2EnvelopeOnFetch: true)
     let strippedInitiator = QRDeviceRendezvousInitiatorController(
       relay: strippingRelay,
       relayBaseURL: trustedRelayURL,
@@ -136,7 +136,7 @@ extension PartridgeAlertsAndQRLoginTests {
 
     let downgradeApprover = QRDeviceRendezvousApprover(
       relay: strippingRelay,
-      biometricGate: StubBiometricGate(errorToThrow: nil),
+      biometricGate: SecurityStubBiometricGate(errorToThrow: nil),
       allowedRelayOrigins: [trustedRelayURL],
       requireV2Offer: true
     )
@@ -159,4 +159,80 @@ private func makeSampleV2DeviceIdentity() -> MLSQrRendezvousDeviceIdentity {
     signaturePublicKey: pubKey,
     authGeneration: 1
   )
+}
+
+private actor SecurityRendezvousRelay: QrRendezvousRelayTransport {
+  private var frames: [URL: (etag: String, body: Data)] = [:]
+  private let overrideCreatedChannelURL: URL?
+  private let stripV2EnvelopeOnFetch: Bool
+  private(set) var fetchedURLs: [URL] = []
+  private(set) var putURLs: [URL] = []
+  private(set) var deletedURLs: [URL] = []
+
+  init(
+    overrideCreatedChannelURL: URL? = nil,
+    stripV2EnvelopeOnFetch: Bool = false
+  ) {
+    self.overrideCreatedChannelURL = overrideCreatedChannelURL
+    self.stripV2EnvelopeOnFetch = stripV2EnvelopeOnFetch
+  }
+
+  func createChannel(
+    relayBaseURL: URL,
+    offerBytes: Data
+  ) async throws -> MLSQrRendezvousClient.CreatedChannel {
+    let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    let url = overrideCreatedChannelURL ?? relayBaseURL.appendingPathComponent("rendezvous/\(id)")
+    frames[url] = (etag: "\"1\"", body: offerBytes)
+    return MLSQrRendezvousClient.CreatedChannel(id: id, url: url, expiresIn: 180, etag: "\"1\"")
+  }
+
+  func fetchChannel(
+    url channelURL: URL,
+    ifNoneMatch: String?
+  ) async throws -> MLSQrRendezvousClient.FetchOutcome {
+    fetchedURLs.append(channelURL)
+    guard let entry = frames[channelURL] else {
+      return .notFound
+    }
+    if let ifNoneMatch, ifNoneMatch == entry.etag {
+      return .notModified(etag: entry.etag, expiresIn: 180)
+    }
+    var body = entry.body
+    if stripV2EnvelopeOnFetch, let decoded = try? MLSQrRendezvousOfferPayload.decode(body), decoded.version >= 2 {
+      body = decoded.offerBytes
+    }
+    return .payload(data: body, etag: entry.etag, expiresIn: 180)
+  }
+
+  func putChannel(
+    url channelURL: URL,
+    payload: Data,
+    ifMatch: String?
+  ) async throws -> MLSQrRendezvousClient.PutOutcome {
+    putURLs.append(channelURL)
+    guard let entry = frames[channelURL] else {
+      throw MLSQrRendezvousClient.RelayError.httpStatus(404)
+    }
+    if let ifMatch, entry.etag != ifMatch {
+      throw MLSQrRendezvousClient.RelayError.preconditionFailed
+    }
+    let nextNum = (Int(entry.etag.trimmingCharacters(in: CharacterSet(charactersIn: "\""))) ?? 1) + 1
+    let nextETag = "\"\(nextNum)\""
+    frames[channelURL] = (etag: nextETag, body: payload)
+    return MLSQrRendezvousClient.PutOutcome(etag: nextETag, expiresIn: 180)
+  }
+
+  func deleteChannel(url channelURL: URL) async {
+    frames.removeValue(forKey: channelURL)
+    deletedURLs.append(channelURL)
+  }
+}
+
+private struct SecurityStubBiometricGate: QRDeviceApprovalBiometricGate {
+  let errorToThrow: Error?
+
+  func evaluateApproval(reason: String) async throws {
+    if let errorToThrow { throw errorToThrow }
+  }
 }
