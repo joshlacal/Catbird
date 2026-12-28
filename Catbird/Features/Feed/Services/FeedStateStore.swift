@@ -154,6 +154,7 @@ final class FeedStateStore: StateInvalidationSubscriber {
   
   #if DEBUG
     /// Exercise feed activation without clearing the running app’s shared store.
+    // periphery:ignore - CommunityTrendReopenTests and MacOSFeedTests call this from CatbirdTests.
     static func makeIsolatedMacTestStore() -> FeedStateStore {
       FeedStateStore()
     }

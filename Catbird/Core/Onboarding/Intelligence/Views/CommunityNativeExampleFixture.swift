@@ -11,6 +11,7 @@
   struct CommunityNativeExampleFixture: View {
     static let screen = "community-native"
     @Environment(AppState.self) private var appState
+    // periphery:ignore - bound via projected value in SwiftUI view body.
     @State private var path = CatbirdNavigationPath()
     let catalogVersion: String
 

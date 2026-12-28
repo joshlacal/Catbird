@@ -72,16 +72,27 @@ enum CommunityVisibility {
   struct Revision: Hashable {
     let account: String
     let suspended: Bool
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let ageRevision: UInt64
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let policy: UInt64
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let loadingDefinitions: Bool
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let labelers: [String]?
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let muted: Set<String>
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let blocked: Set<String>
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let hidden: Set<String>
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let words: [MutedWord]?
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let languages: [String]
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let filterLanguage: Bool
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let hideGated: Bool
   }
 

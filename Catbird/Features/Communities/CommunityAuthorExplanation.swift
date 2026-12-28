@@ -5,7 +5,9 @@ import SwiftUI
 struct CommunityAuthorExplanation: Identifiable, Equatable {
   let id: String
   let checkedAt: Date
+  // periphery:ignore - read only through the synthesized Equatable conformance.
   private let page: CommunityIdentity
+  // periphery:ignore - read only through the synthesized Equatable conformance.
   private let key: CommunityReadingState.Key
 
   static let recommendations = SettingsTarget(

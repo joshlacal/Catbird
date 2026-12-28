@@ -4,6 +4,7 @@ import SwiftUI
 /// account replaces its client. A private shortcut survives reauthentication.
 struct CommunityPageScope: Hashable {
   let account: String
+  // periphery:ignore - read only through the synthesized Hashable conformance.
   let client: ObjectIdentifier?
 
   /// Reauthentication can rebuild suggestions for the same account.

@@ -31,6 +31,7 @@
       @Environment(\.catbirdTheme) private var catbirdTheme
       @State private var world: FeedPreferenceFixtureWorld?
       @State private var failure: String?
+      // periphery:ignore - bound via projected value in SwiftUI view body.
       @State private var path = CatbirdNavigationPath()
       @State private var status = FeedPreferenceFixtureStatus()
 

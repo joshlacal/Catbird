@@ -34,6 +34,7 @@
     }
 
     /// Hosted layout tests share the test runner process and supply an intercepted client.
+    // periphery:ignore - CommunityLayoutHostingTests calls this from CatbirdTests.
     init(offlineScreen: String, client: ATProtoClient) {
       arguments = ["--intel-offline", "--intel-initial-beat=\(offlineScreen)"]
       offlineClient = client

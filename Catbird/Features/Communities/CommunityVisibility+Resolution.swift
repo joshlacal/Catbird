@@ -183,6 +183,7 @@ final class CommunityReadingState {
   struct Attempt: Hashable {
     let key: Key
     let section: Section
+    // periphery:ignore - read only through the synthesized Hashable conformance.
     let retry: UInt64
   }
 

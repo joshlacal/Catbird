@@ -12,6 +12,7 @@ struct CommunityPostSearchSheet: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.displayScale) private var displayScale
   @Environment(AppState.self) private var appState
+  // periphery:ignore - bound via projected value in SwiftUI view body.
   @State private var path = CatbirdNavigationPath()
   @State private var search: RefinedSearchViewModel
   private let query: String

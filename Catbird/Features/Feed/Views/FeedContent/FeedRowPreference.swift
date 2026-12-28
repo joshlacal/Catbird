@@ -34,6 +34,7 @@ final class FeedRowPreference {
   )
 
   private struct Origin: Equatable {
+    // periphery:ignore - read only through the synthesized Equatable conformance.
     let id: String
     let postURI: ATProtocolURI
     let cid: String

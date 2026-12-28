@@ -49,6 +49,7 @@ private struct CommunityDetailPage: View {
   @State private var position = ScrollPosition()
   @State private var offset: CGFloat = 0
   @State private var pendingOffset: CGFloat?
+  // periphery:ignore - bound via projected value in SwiftUI view body.
   @State private var restoreReviewFocus = false
   @State private var related: CommunityIdentity?
   @State private var findAgain: String?

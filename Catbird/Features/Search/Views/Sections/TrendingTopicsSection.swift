@@ -22,6 +22,7 @@ struct TrendingTopicsSection: View {
   let onSeeAll: () -> Void
   let maxItems: Int
   let clusterTrends: [ClusterTrendItem]
+  // periphery:ignore - read on macOS; the Periphery scan builds for iOS.
   let isClusterTrendsAvailable: Bool
   let selectedSource: TrendingTopicsSource
   let onSelectSource: ((TrendingTopicsSource) -> Void)?

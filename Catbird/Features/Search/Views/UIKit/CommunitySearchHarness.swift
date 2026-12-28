@@ -70,6 +70,7 @@
       @Environment(SceneNavigationContext.self) private var scene
       @Environment(\.communityServiceOverride) private var service
       @Environment(\.self) private var environment
+      // periphery:ignore - bound via projected value in SwiftUI view body.
       @State private var path = CatbirdNavigationPath()
       @State private var controller: SearchViewController?
       @State private var failed = false

@@ -156,6 +156,7 @@ struct IntelligenceOnboardingHubView: View {
 private struct SettingsCommunityBrowser: View {
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
+  // periphery:ignore - bound via projected value in SwiftUI view body.
   @State private var path = CatbirdNavigationPath()
 
   var body: some View {

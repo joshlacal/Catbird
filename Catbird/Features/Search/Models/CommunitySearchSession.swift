@@ -6,6 +6,7 @@ import Observation
 struct CommunitySearchRequest: Equatable {
   let query: String
   let viewerDID: String
+  // periphery:ignore - read only through the synthesized Equatable conformance.
   let clientID: ObjectIdentifier?
 
   @MainActor
