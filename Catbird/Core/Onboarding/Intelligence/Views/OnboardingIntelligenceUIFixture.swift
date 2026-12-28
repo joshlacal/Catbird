@@ -24,6 +24,7 @@
     @State private var failure: String?
     @State private var service: (any CatbirdIntelligenceServicing)?
     @State private var reviewFixture: CommunityFixtureReview?
+    @State private var lifetime = FixtureLifetime()
 
     private let arguments: [String]
     private let offlineClient: ATProtoClient?
@@ -146,10 +147,6 @@
         }
       }
       .task { await prepare() }
-      .onDisappear {
-        sceneContext?.invalidate()
-        appState?.cleanup()
-      }
     }
 
     @MainActor
@@ -278,6 +275,7 @@
           }
         }
 
+        lifetime.track(sceneContext: navContext, appState: state)
         self.container = modelContainer
         self.sceneContext = navContext
         self.appState = state
@@ -354,6 +352,29 @@
           nil
         }
       #endif
+    }
+
+    /// Defers fixture teardown until SwiftUI discards this view's `@State` storage,
+    /// so presenting a `.fullScreen` modal (such as the image viewer) never suspends
+    /// `appState` via `.onDisappear` while the fixture is still mounted.
+    @MainActor
+    private final class FixtureLifetime {
+      nonisolated(unsafe) private var sceneContext: SceneNavigationContext?
+      nonisolated(unsafe) private var appState: AppState?
+
+      func track(sceneContext: SceneNavigationContext, appState: AppState) {
+        self.sceneContext = sceneContext
+        self.appState = appState
+      }
+
+      deinit {
+        let context = sceneContext
+        let state = appState
+        Task { @MainActor in
+          context?.invalidate()
+          state?.cleanup()
+        }
+      }
     }
   }
 

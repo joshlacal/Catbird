@@ -38,7 +38,12 @@ final class CommunityNativeExampleUITests: XCTestCase {
     XCTAssertTrue(thread.waitForExistence(timeout: 5))
     let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'revealed'"), object: thread)
     XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 10), .completed)
-    XCTAssertTrue(post.waitForExistence(timeout: 5))
+    // ThreadViewMainPostView renders selectable UIKit text whose AX text is exposed as value.
+    let snippet = "Swapped harsh recessed cans"
+    let threadPost = elements.matching(
+      NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", snippet, snippet)
+    ).firstMatch
+    XCTAssertTrue(threadPost.waitForExistence(timeout: 5))
     capture("Community thread loaded", in: app)
     app.navigationBars.buttons.element(boundBy: 0).tap()
 
