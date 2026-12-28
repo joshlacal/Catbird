@@ -357,6 +357,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let images: ImagesContent?
     let external: ExternalContent?
     let video: VideoContent?
+      /// A quoted gallery of five or more photos, drawn as a carousel.
+      let gallery: ImagesContent?
 
     init(
       uri: ATProtocolURI,
@@ -376,7 +378,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
       bodyAttributedText: NSAttributedString?,
       images: ImagesContent?,
       external: ExternalContent? = nil,
-      video: VideoContent? = nil
+        video: VideoContent? = nil,
+        gallery: ImagesContent? = nil
     ) {
       self.uri = uri
       self.authorDID = authorDID
@@ -396,6 +399,7 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
       self.images = images
       self.external = external
       self.video = video
+        self.gallery = gallery
     }
   }
 }

@@ -176,11 +176,11 @@ extension NativeFeedRowSupport {
   /// Renders standard text posts, repost banners, 2-post reply context rows (parent post + reply),
   /// 2-post expanded thread slices, 1–4 image grids, photo galleries (1–4 grid / 5+ horizontal
   /// carousel), inline HLS videos & Bluesky GIFs, standard web link cards, quote post cards
-  /// (including up to 4 quoted images/gallery photos, web link cards, videos, and nested
+    /// (including up to 4 quoted images, gallery photos, web link cards, videos, and nested
   /// `recordWithMedia`), and image/gallery/video/web-link+quote `recordWithMedia` embeds natively.
   /// Each check mirrors the condition under which the SwiftUI row shows a feature that stays hosted:
   /// - unsupported embeds (Tenor/Giphy/Klipy/rich webview providers, StandardSite,
-  ///   moderated/blurred/labeled embeds, non-post/blocked/muted/moderated/5+-gallery quotes)
+  ///   moderated/blurred/labeled embeds, non-post/blocked/muted/moderated quotes)
   /// - pin reasons, ordinary replies with missing or unsupported parents, and 3+/collapsed threads
   /// - Smart Filter states: `FeedPostRow`
   /// - moderation gates, chips, the hidden row and avatar placeholder: `PostContentLayout`
@@ -379,12 +379,8 @@ extension NativeFeedRowSupport {
     !imagesView.images.isEmpty && imagesView.images.count <= 4
   }
 
-  private static func supportsGallery(
-    _ galleryView: AppBskyEmbedGallery.View,
-    maxItems: Int? = nil
-  ) -> Bool {
+    private static func supportsGallery(_ galleryView: AppBskyEmbedGallery.View) -> Bool {
     guard !galleryView.items.isEmpty else { return false }
-    if let maxItems, galleryView.items.count > maxItems { return false }
     return galleryView.items.allSatisfy {
       if case .appBskyEmbedGalleryViewImage = $0 { return true }
       return false
@@ -426,7 +422,7 @@ extension NativeFeedRowSupport {
   }
 
   /// Standard post quote cards (`viewRecord`) with no moderation gates, no mute/block state,
-  /// non-automated author, and at most one nested 1–4 image grid render natively.
+    /// non-automated author, and at most one nested embed render natively.
   static func supportsQuoteRecord(
     _ record: AppBskyEmbedRecord.ViewRecordUnion,
     policy: ModerationPolicy?
@@ -459,7 +455,7 @@ extension NativeFeedRowSupport {
       case .appBskyEmbedImagesView(let imagesView):
         guard supportsImages(imagesView) else { return false }
       case .appBskyEmbedGalleryView(let galleryView):
-        guard supportsGallery(galleryView, maxItems: 4) else { return false }
+        guard supportsGallery(galleryView) else { return false }
       case .appBskyEmbedExternalView(let externalView):
           guard externalView.data == nil, supportsExternal(externalView.external, policy: policy) else { return false }
       case .appBskyEmbedVideoView(let videoView):
@@ -470,7 +466,7 @@ extension NativeFeedRowSupport {
         case .appBskyEmbedImagesView(let imagesView):
           guard supportsImages(imagesView) else { return false }
         case .appBskyEmbedGalleryView(let galleryView):
-          guard supportsGallery(galleryView, maxItems: 4) else { return false }
+          guard supportsGallery(galleryView) else { return false }
         case .appBskyEmbedExternalView(let externalView):
             guard externalView.data == nil, supportsExternal(externalView.external, policy: policy) else {
               return false

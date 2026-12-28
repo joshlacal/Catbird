@@ -22,6 +22,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   private var imagesView: FeedPostImageGridView?
   private var externalView: FeedPostExternalEmbedView?
   private var videoView: FeedPostVideoEmbedView?
+    private var galleryView: FeedPostGalleryCarouselView?
 
   private var badgeKind: VerificationBadgeKind?
   private var badgeSymbolSide: CGFloat = 0
@@ -36,14 +37,16 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   private var lastHasNestedMedia = false
   private var lastHasNestedExternal = false
   private var lastHasNestedVideo = false
+    private var lastHasNestedGallery = false
   private lazy var cardTap = UITapGestureRecognizer(target: self, action: #selector(quoteTapped))
   private let accessibilityContainerView = QuoteCardAccessibilityElementView()
 
   private lazy var nestedImageSelectHandler: (Int) -> Void = { [weak self] index in
     guard let self, let images = self.currentQuotedImages else { return }
     if let onSelectQuotedImageWithZoom = self.onSelectQuotedImageWithZoom {
-      let zoomSource = self.imagesView?.makeZoomSource(for: images)
-      let placeholders = self.imagesView?.displayedImagesByID() ?? [:]
+        let gallery = self.lastHasNestedGallery ? self.galleryView : nil
+        let zoomSource = gallery?.makeZoomSource(for: images) ?? self.imagesView?.makeZoomSource(for: images)
+        let placeholders = gallery?.displayedImagesByID() ?? self.imagesView?.displayedImagesByID() ?? [:]
       onSelectQuotedImageWithZoom(images, index, zoomSource, placeholders)
     } else {
       self.onSelectQuotedImage?(images, index)
@@ -83,6 +86,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   var imagesViewForTesting: FeedPostImageGridView? { imagesView }
   var externalViewForTesting: FeedPostExternalEmbedView? { externalView }
   var videoViewForTesting: FeedPostVideoEmbedView? { videoView }
+    var galleryViewForTesting: FeedPostGalleryCarouselView? { galleryView }
 
   func didEnterViewport(appSettings: AppSettings) {
     if let videoView, !videoView.isHidden {
@@ -320,6 +324,8 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       }
     }
 
+      let hasGallery = configureNestedGallery(content, layout: layout, typography: typography, colors: colors)
+
     var hasExternal = false
     if let extContent = content.external, let extLayout = layout.externalLayout {
       hasExternal = true
@@ -382,6 +388,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       height: layout.imagesLayout?.frame.minY
         ?? layout.externalLayout?.frame.minY
         ?? layout.videoFrame?.minY
+          ?? layout.galleryFrame?.minY
         ?? layout.frame.height
     )
     if accessibilityContainerView.frame != a11yFrame {
@@ -390,17 +397,63 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     if accessibilityElements == nil
       || lastHasNestedMedia != hasMedia
       || lastHasNestedExternal != hasExternal
-      || lastHasNestedVideo != hasVideo {
+        || lastHasNestedVideo != hasVideo
+        || lastHasNestedGallery != hasGallery
+      {
       lastHasNestedMedia = hasMedia
       lastHasNestedExternal = hasExternal
       lastHasNestedVideo = hasVideo
+        lastHasNestedGallery = hasGallery
       var a11yElements: [Any] = [accessibilityContainerView]
       if hasMedia, let imagesView { a11yElements.append(imagesView) }
       if hasExternal, let externalView { a11yElements.append(externalView) }
       if hasVideo, let videoView { a11yElements.append(videoView) }
+        if hasGallery, let galleryView { a11yElements.append(galleryView) }
       accessibilityElements = a11yElements
     }
   }
+
+    /// Shows a quoted gallery of five or more photos as a carousel, or hides the one a reused card had.
+    private func configureNestedGallery(
+      _ content: NativeFeedRowEmbedContent.QuoteContent,
+      layout: FeedRowEmbedLayout.QuoteLayout,
+      typography: FeedRowTypography,
+      colors: NativeFeedRowCardColors
+    ) -> Bool {
+      guard let gallery = content.gallery, let galleryFrame = layout.galleryFrame else {
+        hideNestedGalleryIfNeeded()
+        return false
+      }
+      currentQuotedImages = gallery.images
+      let carousel = ensureGalleryView()
+      if carousel.frame != galleryFrame { carousel.frame = galleryFrame }
+      if carousel.isHidden { carousel.isHidden = false }
+      carousel.configure(
+        images: gallery.images,
+        thumbURLs: gallery.thumbURLs,
+        height: galleryFrame.height,
+        typography: typography,
+        colors: colors
+      )
+      carousel.onSelectImage = nestedImageSelectHandler
+      return true
+    }
+
+    private func ensureGalleryView() -> FeedPostGalleryCarouselView {
+      if let galleryView { return galleryView }
+      let created = FeedPostGalleryCarouselView()
+      created.setCornerRadius(Self.nestedEmbedRadius)
+      created.applyCatbirdCornerRadius(Self.nestedEmbedRadius)
+      addSubview(created)
+      galleryView = created
+      return created
+    }
+
+    private func hideNestedGalleryIfNeeded() {
+      guard let galleryView, !galleryView.isHidden else { return }
+      galleryView.prepareForReuse()
+      galleryView.isHidden = true
+    }
 
   func prepareForReuse() {
     currentURI = nil
@@ -425,10 +478,12 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       videoView.prepareForReuse()
       videoView.isHidden = true
     }
+      hideNestedGalleryIfNeeded()
     accessibilityContainerView.resetAccessibility()
     lastHasNestedMedia = false
     lastHasNestedExternal = false
     lastHasNestedVideo = false
+      lastHasNestedGallery = false
     accessibilityElements = nil
   }
 
@@ -437,6 +492,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     imagesView?.clearImages()
     externalView?.clearImages()
     videoView?.clearImages()
+      galleryView?.clearImages()
   }
 
   private func ensureAutomationBadgeView() -> UIImageView {
@@ -467,18 +523,18 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   /// the quoted post.
   override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
     guard gestureRecognizer === cardTap else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
-    let pt = gestureRecognizer.location(in: self)
-    if let imagesView, !imagesView.isHidden, imagesView.frame.contains(pt) {
-      return false
-    }
-    if let externalView, !externalView.isHidden, externalView.frame.contains(pt) {
-      return false
-    }
-    if let videoView, !videoView.isHidden, videoView.frame.contains(pt) {
-      return false
-    }
-    return true
+      return !nestedMediaContains(gestureRecognizer.location(in: self))
   }
+
+    private func nestedMediaContains(_ point: CGPoint) -> Bool {
+      let nested: [UIView?] = [imagesView, externalView, videoView, galleryView]
+      return nested.contains { view in
+        guard let view, !view.isHidden else { return false }
+        return view.frame.contains(point)
+      }
+    }
+
+    func nestedMediaContainsForTesting(_ point: CGPoint) -> Bool { nestedMediaContains(point) }
 
   @objc private func quoteTapped() {
     _ = performOpenQuotedPost()

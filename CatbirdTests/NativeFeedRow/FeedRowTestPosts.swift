@@ -204,6 +204,8 @@ enum FeedRowTestPosts {
     withExternal: Bool = false,
     externalURI: String = "https://example.org/quoted-article",
     withVideo: Bool = false,
+      galleryCount: Int? = nil,
+      galleryBesideRecord: Bool = false,
     labels: [ComAtprotoLabelDefs.Label]? = nil
   ) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
     let did = try DID(didString: "did:plc:quotedauthor")
@@ -219,7 +221,16 @@ enum FeedRowTestPosts {
       text: text, entities: nil, facets: nil, reply: nil, embed: nil, langs: nil, labels: nil,
       tags: nil, createdAt: ATProtocolDate(date: Date(timeIntervalSince1970: 0)))
     var nestedEmbeds: [AppBskyEmbedRecord.ViewRecordEmbedsUnion]?
-    if withVideo {
+      if let galleryCount, case .appBskyEmbedGalleryView(let gallery) = galleryEmbed(count: galleryCount) {
+        if galleryBesideRecord, case .appBskyEmbedRecordView(let inner) = try quoteEmbed(text: "Inner quote") {
+          nestedEmbeds = [
+            .appBskyEmbedRecordWithMediaView(
+              AppBskyEmbedRecordWithMedia.View(record: inner, media: .appBskyEmbedGalleryView(gallery)))
+          ]
+        } else {
+          nestedEmbeds = [.appBskyEmbedGalleryView(gallery)]
+        }
+      } else if withVideo {
       nestedEmbeds = [.appBskyEmbedVideoView(
         AppBskyEmbedVideo.View(
           cid: CIDString(CID.fromDAGCBOR(Data("quoted-video".utf8))),

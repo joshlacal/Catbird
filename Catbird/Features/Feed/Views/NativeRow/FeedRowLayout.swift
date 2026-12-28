@@ -38,6 +38,8 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
     let mediaCount: Int
     var external: ExternalInput?
     var videoAspectRatio: CGFloat?
+      /// Height of a quoted gallery of five or more photos, drawn as a carousel.
+      var galleryHeight: CGFloat?
 
     init(
       displayName: String = "",
@@ -49,7 +51,8 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
       mediaAspectRatio: CGFloat?,
       mediaCount: Int,
       external: ExternalInput? = nil,
-      videoAspectRatio: CGFloat? = nil
+      videoAspectRatio: CGFloat? = nil,
+        galleryHeight: CGFloat? = nil
     ) {
       self.displayName = displayName
       self.handle = handle
@@ -61,6 +64,7 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
       self.mediaCount = mediaCount
       self.external = external
       self.videoAspectRatio = videoAspectRatio
+        self.galleryHeight = galleryHeight
     }
   }
 
@@ -265,6 +269,8 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     let externalLayout: ExternalLayout?
     /// Nested inline video/GIF frame in local coordinates of `frame`, if present.
     let videoFrame: CGRect?
+      /// Nested carousel frame, for a quoted gallery of five or more photos, in local coordinates of `frame`.
+      var galleryFrame: CGRect?
   }
 }
 
@@ -1028,6 +1034,7 @@ enum FeedRowLayoutEngine {
     let imagesLayout: FeedRowEmbedLayout.ImagesLayout?
     let externalLayout: FeedRowEmbedLayout.ExternalLayout?
     let videoFrame: CGRect?
+      var galleryFrame: CGRect?
     if let aspectRatio = input.mediaAspectRatio, input.mediaCount > 0 {
       cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
       let nested = layoutImages(
@@ -1052,6 +1059,14 @@ enum FeedRowLayoutEngine {
       externalLayout = nil
       videoFrame = nested
       cursorY = nested.maxY
+      } else if let galleryHeight = input.galleryHeight {
+        cursorY += m.quoteCardSpacing + m.quoteNestedMediaTopPadding
+        let nested = CGRect(x: pad, y: cursorY, width: innerWidth, height: max(0, galleryHeight))
+        imagesLayout = nil
+        externalLayout = nil
+        videoFrame = nil
+        galleryFrame = nested
+        cursorY = nested.maxY
     } else {
       imagesLayout = nil
       externalLayout = nil
@@ -1072,7 +1087,8 @@ enum FeedRowLayoutEngine {
       textFrame: textFrame,
       imagesLayout: imagesLayout,
       externalLayout: externalLayout,
-      videoFrame: videoFrame)
+        videoFrame: videoFrame,
+        galleryFrame: galleryFrame)
   }
 }
 #endif
