@@ -938,6 +938,9 @@ struct UnifiedProfileView: View {
       _ actionID: ProfileMenuActionID,
       profile: AppBskyActorDefs.ProfileViewDetailed?
     ) {
+      if handleDeveloperMenuAction(actionID) {
+        return
+      }
       if handleAccountMenuAction(actionID) {
         return
       }
@@ -945,6 +948,22 @@ struct UnifiedProfileView: View {
         return
       }
       handleModerationMenuAction(actionID)
+    }
+
+    private func handleDeveloperMenuAction(_ actionID: ProfileMenuActionID) -> Bool {
+      switch actionID {
+      case .inspectRecord(let atURI):
+        if let uri = try? ATProtocolURI(uriString: atURI) {
+          sceneContext.presentRecordInspector(.record(uri: uri))
+        }
+      case .copyATURI(let atURI):
+        ATProtoDeveloperClipboard.copyATURI(atURI, toastManager: appState.toastManager)
+      case .copyAuthorDID(let did):
+        ATProtoDeveloperClipboard.copyAuthorDID(did, toastManager: appState.toastManager)
+      default:
+        return false
+      }
+      return true
     }
 
     private func handleAccountMenuAction(_ actionID: ProfileMenuActionID) -> Bool {

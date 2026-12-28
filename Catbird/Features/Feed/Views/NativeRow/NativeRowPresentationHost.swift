@@ -186,6 +186,8 @@ final class NativeRowPresentationModel {
   var altTextItem: NativeRowAltTextItem?
   /// The fullscreen video player currently presented from a native video embed.
   var fullscreenVideo: NativeRowFullscreenVideoRequest?
+  /// Post revision history sheet presented from a stale-quote integrity chip.
+  var revisionHistoryRequest: PostRevisionHistoryRequest?
 
   /// Makes `models` the post whose presentations are shown. Ignored while another post's sheet or
   /// alert is up, which a menu cannot open over anyway.
@@ -218,6 +220,11 @@ final class NativeRowPresentationModel {
   func presentFullscreenVideo(player: AVPlayer, model: VideoModel) {
     VideoCoordinator.shared.setFullscreenActive(true, for: model.id)
     fullscreenVideo = NativeRowFullscreenVideoRequest(player: player, model: model)
+  }
+
+  /// Presents `PostRevisionHistory` for a quoted post whose live CID changed since quoting.
+  func presentRevisionHistory(uri: ATProtocolURI) {
+    revisionHistoryRequest = PostRevisionHistoryRequest(uri: uri)
   }
 
   /// Forgets the active post if it is not presenting anything, for example after it left the feed.
@@ -277,6 +284,9 @@ struct NativeRowPresentationHost: View {
     .sheet(item: $model.altTextItem) { item in
         AltTextPreviewView(altText: item.altText, presentationMode: .sheet)
         .presentationDetents([.medium, .large])
+    }
+    .sheet(item: $model.revisionHistoryRequest) { request in
+      PostRevisionHistory(uri: request.uri)
     }
     .fullScreenCover(item: $model.fullscreenVideo) { request in
       FullscreenVideoPlayerView(originalPlayer: request.player, model: request.model)

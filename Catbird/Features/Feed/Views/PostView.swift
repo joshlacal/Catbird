@@ -45,6 +45,7 @@ import SwiftUI
   var pendingDedicatedProposal: CopilotProposal?
   var showingInteractionSettings = false
   var showingLabelsOnPost = false
+  var recordInspectorTarget: ATProtoInspectorTarget?
   var revealedMutedPreview: [String]?
   /// The hidden row's cause identity the viewer chose to show (see
   /// `PostModerationPresentation.filterIdentity`).
@@ -66,6 +67,7 @@ import SwiftUI
     self.initialLoadComplete = false
     self.revisionSheet = nil
     self.showingTranslationSheet = false
+    self.recordInspectorTarget = nil
     self.postError = nil
     self.copilotContextToPresent = nil
     self.pendingDedicatedProposal = nil
@@ -116,7 +118,7 @@ import SwiftUI
     revisionSheet != nil || showingTranslationSheet || showingReportView || showingAddToListSheet
       || showingInteractionSettings || showingLabelsOnPost || isShowingCopilot
       || showDeleteConfirmation || showBlockConfirmation || showMuteUserConfirmation
-      || showMuteThreadConfirmation
+      || showMuteThreadConfirmation || recordInspectorTarget != nil
   }
 
   var currentPost: AppBskyFeedDefs.PostView {
@@ -1181,6 +1183,34 @@ private struct PostContentLayout: View {
           Label("Delete Post", systemImage: "trash")
         }
       }
+
+      if appState.appSettings.atprotoDeveloperMode {
+        Divider()
+        Button {
+          postState.recordInspectorTarget = .record(
+            uri: displayed.value.uri,
+            liveCID: displayed.value.cid.string
+          )
+        } label: {
+          Label("Inspect ATProto Record", systemImage: "curlybraces")
+        }
+        Button {
+          ATProtoDeveloperClipboard.copyATURI(
+            displayed.value.uri.uriString(),
+            toastManager: appState.toastManager
+          )
+        } label: {
+          Label("Copy AT-URI", systemImage: "link")
+        }
+        Button {
+          ATProtoDeveloperClipboard.copyAuthorDID(
+            displayed.value.author.did.didString(),
+            toastManager: appState.toastManager
+          )
+        } label: {
+          Label("Copy Author DID", systemImage: "person.text.rectangle")
+        }
+      }
     } label: {
       postOptionsGlyph.postOptionsMenuLabel()
     }
@@ -1295,7 +1325,8 @@ private struct PostModeratedBody: View {
         mediaModeration: moderation.media,
         path: $path,
         visibilityContext: visibilityContext,
-        authorDID: displayed.value.author.did
+        authorDID: displayed.value.author.did,
+        parentRecord: displayed.value.record
       )
       .environment(\.postID, postID)
       .environment(\.videoAutoplayPostDate, record.value.createdAt.date)

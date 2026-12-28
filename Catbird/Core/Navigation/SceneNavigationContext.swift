@@ -115,6 +115,7 @@ final class SceneNavigationContext {
   var postComposerRequest: ScenePostComposerRequest?
   var settingsRequest: SceneSettingsRequest?
   var copilotRequest: SceneCopilotRequest?
+  var recordInspectorRequest: SceneRecordInspectorRequest?
   var showingAccountSwitcher = false
   /// Tracks locally presented `AccountSwitcherView` sheets in this scene so
   /// `isAccountSwitcherPresented` stays accurate regardless of which view presented it.
@@ -163,11 +164,19 @@ final class SceneNavigationContext {
     self.navigationManager.settingsPresenter = { [weak self] route in
       self?.presentSettings(route)
     }
+    self.urlHandler.recordInspectorAction = { [weak self] target in
+      self?.presentRecordInspector(target)
+    }
   }
 
   func presentSettings(_ route: SettingsRoute) {
     guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
     settingsRequest = SceneSettingsRequest(route: route)
+  }
+
+  func presentRecordInspector(_ target: ATProtoInspectorTarget) {
+    guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
+    recordInspectorRequest = SceneRecordInspectorRequest(target: target)
   }
 
   func presentAccountSwitcher() {
@@ -208,6 +217,7 @@ final class SceneNavigationContext {
     settingsRequest = nil
     showingAccountSwitcher = false
     copilotRequest = nil
+    recordInspectorRequest = nil
     postComposerRequest = nil
 
     let presentNow: @MainActor () -> Void = { [weak self] in
@@ -318,6 +328,7 @@ final class SceneNavigationContext {
     navigationManager.settingsPresenter = nil
     settingsRequest = nil
     copilotRequest = nil
+    recordInspectorRequest = nil
     showingAccountSwitcher = false
     presentedAccountSwitcherIDs.removeAll()
     pendingCopilotRoute = nil

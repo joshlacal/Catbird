@@ -86,46 +86,6 @@
       }
     }
 
-    private func submitAndAskCatbirdRows(trimmed: String, hasMoreRows: Bool) -> some View {
-      VStack(spacing: 0) {
-        Button(action: onCommitSearch) {
-          SearchSuggestionRow(systemImage: "magnifyingglass", tint: theme.accentChrome) {
-            Text(
-              "Search for “\(trimmed)”",
-              comment: "Search suggestion row to submit the typed query"
-            )
-            .appFont(AppTextRole.body.weight(.medium))
-            .foregroundStyle(theme.accentText)
-          }
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("search.suggestion.submit")
-
-        if canUseAskCatbird {
-          CatbirdHairline(extent: .leadingInset(Space.screenMargin))
-          Button {
-            onAskCatbird(trimmed)
-          } label: {
-            SearchSuggestionRow(systemImage: "sparkles", tint: theme.accentChrome) {
-              Text(
-                "Ask Catbird “\(trimmed)”",
-                comment: "Search suggestion row to ask Catbird about the typed query"
-              )
-              .appFont(AppTextRole.body.weight(.medium))
-              .foregroundStyle(theme.accentText)
-            }
-          }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("search.suggestion.askCatbird")
-        }
-
-        if hasMoreRows {
-          CatbirdHairline(extent: .leadingInset(Space.screenMargin))
-        }
-      }
-      .modifier(SearchSuggestionRowModifier())
-    }
-
     private func matchingRecentRows(_ entries: [RecentSearchEntry]) -> some View {
       ForEach(entries) { entry in
         VStack(spacing: 0) {
@@ -278,6 +238,53 @@
       .padding(.vertical, Space.sm)
       .frame(minHeight: AvatarSize.xl)
       .accessibilityElement(children: .combine)
+    }
+  }
+
+  extension SearchSuggestionsOverlayView {
+    fileprivate func submitAndAskCatbirdRows(trimmed: String, hasMoreRows: Bool) -> some View {
+      VStack(spacing: 0) {
+        if let parsedATProto = ATProtoURIResolver.parse(trimmed) {
+          ATProtoURISuggestionRow(parsed: parsedATProto, onActivate: onCommitSearch)
+          CatbirdHairline(extent: .leadingInset(Space.screenMargin))
+        }
+
+        Button(action: onCommitSearch) {
+          SearchSuggestionRow(systemImage: "magnifyingglass", tint: theme.accentChrome) {
+            Text(
+              "Search for “\(trimmed)”",
+              comment: "Search suggestion row to submit the typed query"
+            )
+            .appFont(AppTextRole.body.weight(.medium))
+            .foregroundStyle(theme.accentText)
+          }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("search.suggestion.submit")
+
+        if canUseAskCatbird {
+          CatbirdHairline(extent: .leadingInset(Space.screenMargin))
+          Button {
+            onAskCatbird(trimmed)
+          } label: {
+            SearchSuggestionRow(systemImage: "sparkles", tint: theme.accentChrome) {
+              Text(
+                "Ask Catbird “\(trimmed)”",
+                comment: "Search suggestion row to ask Catbird about the typed query"
+              )
+              .appFont(AppTextRole.body.weight(.medium))
+              .foregroundStyle(theme.accentText)
+            }
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("search.suggestion.askCatbird")
+        }
+
+        if hasMoreRows {
+          CatbirdHairline(extent: .leadingInset(Space.screenMargin))
+        }
+      }
+      .modifier(SearchSuggestionRowModifier())
     }
   }
 #endif

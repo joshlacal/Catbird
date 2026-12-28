@@ -350,6 +350,8 @@
     }
     if !moderation.isEmpty { sections.append(moderation) }
 
+    ATProtoDeveloperMenuActions.appendPostMenuSection(to: &sections, post: post, context: context)
+
     return sections.map { UIMenu.inlineSection($0) }
   }
 }

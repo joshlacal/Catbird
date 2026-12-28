@@ -70,6 +70,9 @@
       _ actionID: ProfileMenuActionID,
       profile: AppBskyActorDefs.ProfileViewDetailed?
     ) {
+      if self.handleDeveloperMenuAction(actionID) {
+        return
+      }
       if self.handleAccountMenuAction(actionID) {
         return
       }
@@ -78,6 +81,22 @@
         return
       }
       self.handleModerationMenuAction(actionID, profile: profile)
+    }
+
+    private func handleDeveloperMenuAction(_ actionID: ProfileMenuActionID) -> Bool {
+      switch actionID {
+      case .inspectRecord(let atURI):
+        if let uri = try? ATProtocolURI(uriString: atURI) {
+          self.sceneContext.presentRecordInspector(.record(uri: uri))
+        }
+      case .copyATURI(let atURI):
+        ATProtoDeveloperClipboard.copyATURI(atURI, toastManager: self.appState.toastManager)
+      case .copyAuthorDID(let did):
+        ATProtoDeveloperClipboard.copyAuthorDID(did, toastManager: self.appState.toastManager)
+      default:
+        return false
+      }
+      return true
     }
 
     private func handleAccountMenuAction(_ actionID: ProfileMenuActionID) -> Bool {

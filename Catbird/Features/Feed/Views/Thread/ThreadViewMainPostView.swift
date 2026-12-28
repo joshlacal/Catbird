@@ -245,6 +245,10 @@ private struct ThreadMainPostPresentationsModifier: ViewModifier {
       }
       .modifier(PostRevisionPresenter(state: postState, viewModel: viewModel, menu: contextMenuViewModel))
       .modifier(PostTranslationPresenter(state: postState, post: post.value))
+      .sheet(item: $postState.recordInspectorTarget) { target in
+        ATProtoRecordInspectorSheet(target: target)
+          .toastContainer(using: appState.toastManager)
+      }
       .sheet(isPresented: $postState.showingReportView) {
         if case .circle(let circle) = visibilityContext {
           CircleReportView(post: post.value, circle: circle)
@@ -497,13 +501,18 @@ private struct ThreadMainPostLayout: View {
   private var recordSummary: RecordSummary? {
     guard let feedPost = post.value.record.decoded(AppBskyFeedPost.self) else { return nil }
     return RecordSummary(
-      hasText: !feedPost.text.isEmpty, createdAt: feedPost.createdAt.date, topic: feedPost.displayTopicValue)
+      hasText: !feedPost.text.isEmpty,
+      createdAt: feedPost.createdAt.date,
+      topic: feedPost.displayTopicValue,
+      viaClient: ATProtoPostMetadataExtractor.extractVia(from: feedPost)
+    )
   }
 
   private struct RecordSummary {
     let hasText: Bool
     let createdAt: Date
     let topic: String?
+    let viaClient: String?
   }
 
   private var hasEmbed: Bool {
@@ -598,14 +607,25 @@ private struct ThreadMainPostLayout: View {
               .padding(.horizontal, ThreadViewMainPostView.edgeInset)
             }
           #endif
-          Text(summary.createdAt, format: .dateTime.weekday(.wide).month().day().year().hour().minute())
-            .appFont(AppTextRole.footnote)
-            .foregroundStyle(catbirdTheme.text(.secondary))
-            .padding(.horizontal, ThreadViewMainPostView.edgeInset)
-            .padding(.top, Space.xs)
-            .padding(.bottom, Space.md)
-            .transaction { $0.animation = nil }
-            .contentTransition(.identity)
+          HStack(alignment: .center, spacing: Space.xs) {
+            Text(summary.createdAt, format: .dateTime.weekday(.wide).month().day().year().hour().minute())
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(catbirdTheme.text(.secondary))
+              .transaction { $0.animation = nil }
+              .contentTransition(.identity)
+
+            if appState.appSettings.atprotoDeveloperMode, let viaClient = summary.viaClient {
+              PostViaBadgeView(clientName: viaClient) {
+                postState.recordInspectorTarget = .record(
+                  uri: post.value.uri,
+                  liveCID: post.value.cid.string
+                )
+              }
+            }
+          }
+          .padding(.horizontal, ThreadViewMainPostView.edgeInset)
+          .padding(.top, Space.xs)
+          .padding(.bottom, Space.md)
         } else {
           // Record failed typed decoding — show the tombstone
           // instead of silently rendering an empty main post.
@@ -1075,6 +1095,14 @@ private struct ThreadMainPostOptionsMenu: View {
           Label("Delete Post", systemImage: "trash")
         }
       }
+
+      ATProtoDeveloperMenuSection(
+        uri: post.value.uri,
+        liveCID: post.value.cid.string,
+        authorDID: post.value.author.did.didString()
+      ) { target in
+        postState.recordInspectorTarget = target
+      }
     } label: {
         optionsGlyph
           .postOptionsMenuLabel()
@@ -1132,7 +1160,8 @@ private struct ThreadMainPostEmbed: View {
         mediaModeration: mediaModeration,
         path: $path,
         visibilityContext: visibilityContext,
-        authorDID: post.value.author.did
+        authorDID: post.value.author.did,
+        parentRecord: post.value.record
       )
       .padding(.horizontal, ThreadViewMainPostView.edgeInset)
       .padding(.vertical, Space.sm)

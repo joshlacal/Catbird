@@ -149,6 +149,10 @@ struct PostPresentationsModifier: ViewModifier {
           } message: {
             Text(postState.muteUserConfirmationMessage(handle: postState.currentPostBox.value.author.handle.description))
           }
+          .sheet(item: $postState.recordInspectorTarget) { target in
+            ATProtoRecordInspectorSheet(target: target)
+              .toastContainer(using: appState.toastManager)
+          }
           .alert("Mute Thread", isPresented: $postState.showMuteThreadConfirmation) {
             Button("Cancel", role: .cancel) { }
             Button("Mute", role: .destructive) {
