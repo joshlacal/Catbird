@@ -68,6 +68,30 @@ final class ShareSheetUITests: SocialActionsUITestCase {
     XCTAssertTrue(app.buttons["Maya Okafor, encrypted chat"].waitForExistence(timeout: 5))
   }
 
+  func testSearchShowsEncryptedUnlockAndLoadsInPlace() {
+    let app = launch(extraArguments: ["--share-encrypted-closed"])
+    app.buttons["shareButton"].tap()
+    let search = app.textFields["Search chats and people"]
+    XCTAssertTrue(search.waitForExistence(timeout: 5))
+    search.tap()
+    search.typeText("birders")
+
+    let open = app.buttons["postShareShowEncrypted"]
+    XCTAssertTrue(open.waitForExistence(timeout: 5))
+    let blueskyHeader = app.staticTexts
+      .matching(NSPredicate(format: "label CONTAINS %@", "New Bluesky chat"))
+      .firstMatch
+    XCTAssertTrue(blueskyHeader.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Saturday Birders, encrypted chat"].exists)
+    attach(app, name: "share-sheet-search-encrypted-closed")
+
+    open.tap()
+    XCTAssertTrue(app.buttons["Saturday Birders, encrypted chat"].waitForExistence(timeout: 5))
+    XCTAssertTrue(open.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(search.value as? String, "birders")
+    attach(app, name: "share-sheet-search-encrypted-unlocked")
+  }
+
   func testShareSheetWithNoChats() {
     let app = launch(extraArguments: ["--share-no-chats"])
     app.buttons["shareButton"].tap()
