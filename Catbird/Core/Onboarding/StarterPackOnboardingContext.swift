@@ -664,7 +664,9 @@ final class StarterPackOnboardingManager {
 
 extension StarterPackOnboardingManager {
   /// Resolves final follow targets from an explicit confirmed member selection, honoring the confirmed DIDs
-  /// even if the starter pack list later changes, while still filtering out self, already-followed, muted, or blocked accounts.
+  /// even if the starter pack list later changes, while still filtering out self, profiles omitted from
+  /// `getProfiles`, and already-followed, muted, or blocked accounts. A returned profile with `nil` viewer
+  /// metadata remains eligible.
   static func resolveConfirmedTargetDIDs(
     selectedMemberDIDs: [String],
     profilesByDID: [String: AppBskyActorDefs.ProfileViewDetailed],
@@ -675,14 +677,14 @@ extension StarterPackOnboardingManager {
     for didString in selectedMemberDIDs {
       guard seen.insert(didString).inserted,
         didString != currentAccountDID,
-        let did = try? DID(didString: didString)
+        let did = try? DID(didString: didString),
+        let profile = profilesByDID[didString]
       else {
         continue
       }
-      let viewer = profilesByDID[didString]?.viewer
       if StarterPackService.shared.isEligibleToFollow(
         did: did,
-        viewer: viewer,
+        viewer: profile.viewer,
         currentAccountDID: currentAccountDID
       ) {
         result.append(did)

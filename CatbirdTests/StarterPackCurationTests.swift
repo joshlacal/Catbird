@@ -74,12 +74,17 @@ struct StarterPackCurationTests {
     // Simulate server list mutation: member 30 removed, members 31-35 added
     let mutatedServerList = try ((1...29) + (31...35)).map { try makeListItem(index: $0) }
     let alreadyFollowedDID = makeDIDString(2)
-    let profilesByDID: [String: AppBskyActorDefs.ProfileViewDetailed] = [
-      alreadyFollowedDID: try makeDetailedProfile(
-        didString: alreadyFollowedDID,
-        followingURI: "at://did:plc:currentuser/app.bsky.graph.follow/already"
-      )
-    ]
+    var profilesByDID: [String: AppBskyActorDefs.ProfileViewDetailed] = [:]
+    for didString in confirmed {
+      if didString == alreadyFollowedDID {
+        profilesByDID[didString] = try makeDetailedProfile(
+          didString: didString,
+          followingURI: "at://did:plc:currentuser/app.bsky.graph.follow/already"
+        )
+      } else {
+        profilesByDID[didString] = try makeDetailedProfile(didString: didString, includeViewer: false)
+      }
+    }
 
     let resolved = StarterPackOnboardingManager.resolveTargetDIDs(
       context: roundTripped,
@@ -163,9 +168,38 @@ struct StarterPackCurationTests {
     let resolved = StarterPackOnboardingManager.resolveTargetDIDs(
       context: context,
       fetchedListMembers: page1 + page2 + page3,
+      profilesByDID: [
+        chosenDID: try makeDetailedProfile(didString: chosenDID, includeViewer: false)
+      ],
       currentAccountDID: "did:plc:signedinuser1234567890"
     ).map { $0.didString() }
     #expect(resolved == [chosenDID])
+  }
+
+  @Test("Partial getProfiles response skips omitted accounts and follows returned profiles without viewer metadata")
+  func partialGetProfilesResponseSkipsMissingProfiles() throws {
+    let returnedDID = makeDIDString(10)
+    let omittedDID = makeDIDString(11)
+    let context = StarterPackPendingContext(
+      uri: "at://did:plc:creator123/app.bsky.graph.starterpack/partial",
+      cid: "bafyreih3partialcid",
+      listUri: "at://did:plc:creator123/app.bsky.graph.list/partial",
+      selectedMemberDIDs: [returnedDID, omittedDID],
+      selectedMemberCount: 2
+    )
+    let partialProfiles: [String: AppBskyActorDefs.ProfileViewDetailed] = [
+      returnedDID: try makeDetailedProfile(didString: returnedDID, includeViewer: false)
+    ]
+
+    let resolved = StarterPackOnboardingManager.resolveTargetDIDs(
+      context: context,
+      fetchedListMembers: [],
+      profilesByDID: partialProfiles,
+      currentAccountDID: "did:plc:signedinuser1234567890"
+    ).map { $0.didString() }
+
+    #expect(resolved == [returnedDID])
+    #expect(!resolved.contains(omittedDID))
   }
 
   @Test("Unavailable or incomplete member data shows zero confirmed people and follows zero accounts")
@@ -231,6 +265,7 @@ struct StarterPackCurationTests {
     #expect(decodedLegacy.selectedMemberDIDs == nil)
     #expect(decodedLegacy.excludedMemberDIDs == nil)
     #expect(decodedLegacy.selectedMemberCount == nil)
+    #expect(decodedLegacy.curatedSummaryText == nil)
     #expect(decodedLegacy.entryIntent == .signup)
 
     let members = try [
@@ -291,16 +326,22 @@ extension StarterPackCurationTests {
     didString: String,
     followingURI: String? = nil,
     muted: Bool? = nil,
-    blockedBy: Bool? = nil
+    blockedBy: Bool? = nil,
+    includeViewer: Bool = true
   ) throws -> AppBskyActorDefs.ProfileViewDetailed {
     let did = try DID(didString: didString)
     let handle = try Handle(handleString: "user.bsky.social")
-    let following = try followingURI.map { try ATProtocolURI(uriString: $0) }
-    let viewer = AppBskyActorDefs.ViewerState(
-      muted: muted,
-      blockedBy: blockedBy,
-      following: following
-    )
+    let viewer: AppBskyActorDefs.ViewerState?
+    if includeViewer {
+      let following = try followingURI.map { try ATProtocolURI(uriString: $0) }
+      viewer = AppBskyActorDefs.ViewerState(
+        muted: muted,
+        blockedBy: blockedBy,
+        following: following
+      )
+    } else {
+      viewer = nil
+    }
     return AppBskyActorDefs.ProfileViewDetailed(
       did: did,
       handle: handle,
