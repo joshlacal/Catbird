@@ -42,6 +42,7 @@ private struct ProfileImageSubjectAdapter: ModerationSubjectProfile {
   let did: DID
   let labels: [ComAtprotoLabelDefs.Label]?
   var viewer: AppBskyActorDefs.ViewerState? { nil }
+  var moderationStatus: AppBskyActorDefs.StatusView? { nil }
 }
 
 extension ModerationPolicy {
