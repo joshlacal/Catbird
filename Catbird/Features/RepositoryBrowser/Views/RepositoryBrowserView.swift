@@ -297,7 +297,8 @@ struct RepositoryBrowserView: View {
       ArchivalEmptyState(
         systemImage: "archivebox",
         title: "No Repository Data",
-        message: "No repository data found. Create backup CAR files from your account in Settings, or parse existing backup files to explore your data."
+        message:
+          "No repository data found. Create backup CAR files from your account in Settings, or parse existing backup files to explore your data."
       )
 
       if let docsURL = URL(string: "https://atproto.com/guides/data-repos") {
@@ -452,9 +453,9 @@ private struct StatisticView: View {
 private struct LargeTitleDisplayModeModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.toolbarTitleDisplayMode(.large)
+      content.toolbarTitleDisplayMode(.large)
     #else
-    content
+      content
     #endif
   }
 }
@@ -568,7 +569,8 @@ private struct ExportSheetView: View {
   private var repositoryStatsText: some View {
     Text(
       "\(repository.postCount) posts, \(repository.connectionCount) connections",
-      comment: "Summary of repository contents in export sheet. First placeholder is post count, second is connection count."
+      comment:
+        "Summary of repository contents in export sheet. First placeholder is post count, second is connection count."
     )
     .appFont(AppTextRole.caption)
     .foregroundStyle(theme.text(.secondary))
@@ -678,8 +680,8 @@ private struct ExportDocument: FileDocument {
 }
 
 #if DEBUG
-#Preview {
-  RepositoryBrowserView()
-    .modelContainer(for: RepositoryRecord.self, inMemory: true)
-}
+  #Preview {
+    RepositoryBrowserView()
+      .modelContainer(for: RepositoryRecord.self, inMemory: true)
+  }
 #endif

@@ -188,7 +188,8 @@ struct RepositoryConnectionsView: View {
     ArchivalEmptyState(
       systemImage: "person.2.badge.minus",
       title: "No Connection Data",
-      message: "No social connections found in this repository. This could indicate parsing issues or no follow/follower records in the backup.",
+      message:
+        "No social connections found in this repository. This could indicate parsing issues or no follow/follower records in the backup.",
       actionTitle: "Retry Loading",
       action: { viewModel.loadConnections() }
     )
@@ -657,15 +658,15 @@ enum ConnectionSortOrder: String, CaseIterable {
 }
 
 #if DEBUG
-#Preview {
-  let sampleRepository = RepositoryRecord(
-    backupRecordID: UUID(),
-    userDID: "did:plc:example",
-    userHandle: "alice.bsky.social",
-    originalCarSize: 1_024_000
-  )
+  #Preview {
+    let sampleRepository = RepositoryRecord(
+      backupRecordID: UUID(),
+      userDID: "did:plc:example",
+      userHandle: "alice.bsky.social",
+      originalCarSize: 1_024_000
+    )
 
-  return RepositoryConnectionsView(repository: sampleRepository)
-    .modelContainer(for: [RepositoryRecord.self, ParsedConnection.self], inMemory: true)
-}
+    return RepositoryConnectionsView(repository: sampleRepository)
+      .modelContainer(for: [RepositoryRecord.self, ParsedConnection.self], inMemory: true)
+  }
 #endif

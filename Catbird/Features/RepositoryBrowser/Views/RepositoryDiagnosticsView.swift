@@ -167,8 +167,14 @@ struct RepositoryDiagnosticsView: View {
         ArchivalKeyValueRow(
           label: "ModelContext Status",
           value: result.modelContextWorking
-            ? String(localized: "Working", comment: "Diagnostic status when SwiftData ModelContext is healthy.")
-            : String(localized: "Issues Detected", comment: "Diagnostic status when SwiftData ModelContext has errors."),
+            ? String(
+              localized: "Working",
+              comment: "Diagnostic status when SwiftData ModelContext is healthy."
+            )
+            : String(
+              localized: "Issues Detected",
+              comment: "Diagnostic status when SwiftData ModelContext has errors."
+            ),
           tone: result.modelContextWorking ? .success : .danger
         )
 
@@ -180,7 +186,8 @@ struct RepositoryDiagnosticsView: View {
 
         ArchivalKeyValueRow(
           label: "Connections Found / Expected",
-          value: "\(result.actualConnectionCount.formatted(.number)) / \(repository.connectionCount.formatted(.number))",
+          value:
+            "\(result.actualConnectionCount.formatted(.number)) / \(repository.connectionCount.formatted(.number))",
           tone: countTone(expected: repository.connectionCount, actual: result.actualConnectionCount)
         )
 
@@ -358,7 +365,9 @@ struct RepositoryDiagnosticsView: View {
         addLog("Blocks processed: \(blockLines.count)")
         addLog("CBOR decode success: \(cborDecodeLines.count), failures: \(cborFailLines.count)")
         addLog("Path-based records: \(pathLines.count)")
-        addLog("Post attempts: \(postParseLines.count), success: \(postSuccessLines.count), fail: \(postFailLines.count)")
+        addLog(
+          "Post attempts: \(postParseLines.count), success: \(postSuccessLines.count), fail: \(postFailLines.count)"
+        )
         addLog("Inferred posts: \(inferredTypeLines.count)")
       }
 
@@ -516,15 +525,15 @@ private struct DiagnosticsResult {
 }
 
 #if DEBUG
-#Preview {
-  let sampleRepository = RepositoryRecord(
-    backupRecordID: UUID(),
-    userDID: "did:plc:example",
-    userHandle: "alice.bsky.social",
-    originalCarSize: 1_024_000
-  )
+  #Preview {
+    let sampleRepository = RepositoryRecord(
+      backupRecordID: UUID(),
+      userDID: "did:plc:example",
+      userHandle: "alice.bsky.social",
+      originalCarSize: 1_024_000
+    )
 
-  return RepositoryDiagnosticsView(repository: sampleRepository)
-    .modelContainer(for: [RepositoryRecord.self, ParsedPost.self], inMemory: true)
-}
+    return RepositoryDiagnosticsView(repository: sampleRepository)
+      .modelContainer(for: [RepositoryRecord.self, ParsedPost.self], inMemory: true)
+  }
 #endif

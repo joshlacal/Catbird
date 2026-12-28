@@ -215,7 +215,8 @@ struct RepositoryUniversalSearchView: View {
     ArchivalEmptyState(
       systemImage: "magnifyingglass",
       title: "No Results",
-      message: "No results found for \"\(viewModel.searchQuery)\". Try adjusting your search terms or using advanced search options.",
+      message:
+        "No results found for \"\(viewModel.searchQuery)\". Try adjusting your search terms or using advanced search options.",
       actionTitle: "Advanced Search",
       action: { showingAdvancedSearch = true }
     )
@@ -488,13 +489,19 @@ final class UniversalSearchViewModel {
           id: profile.id,
           type: .profile,
           title: profile.displayName
-            ?? String(localized: "Profile", comment: "Fallback title for a profile search result without a display name."),
+            ?? String(
+              localized: "Profile",
+              comment: "Fallback title for a profile search result without a display name."
+            ),
           subtitle: String(
             localized: "Profile information",
             comment: "Subtitle for a profile record in repository search results."
           ),
           content: profile.profileDescription
-            ?? String(localized: "User profile", comment: "Fallback content description for a profile search result without a bio."),
+            ?? String(
+              localized: "User profile",
+              comment: "Fallback content description for a profile search result without a bio."
+            ),
           date: profile.updatedAt,
           confidence: profile.parseConfidence,
           parseSuccessful: profile.parseSuccessful,
@@ -825,7 +832,8 @@ private struct AdvancedSearchView: View {
           VStack(alignment: .leading, spacing: Space.sm) {
             Text(
               "Confidence Threshold: \(viewModel.confidenceThreshold.formatted(.percent.precision(.fractionLength(0))))",
-              comment: "Slider label for minimum parse confidence filter in advanced repository search. Placeholder is a formatted percentage."
+              comment:
+                "Slider label for minimum parse confidence filter in advanced repository search. Placeholder is a formatted percentage."
             )
             .appFont(AppTextRole.caption.monospacedDigits())
 
@@ -1002,7 +1010,10 @@ enum SearchResultType: String, CaseIterable {
     case .post:
       return String(localized: "Posts", comment: "Repository search filter option showing post records.")
     case .connection:
-      return String(localized: "Connections", comment: "Repository search filter option showing social connection records.")
+      return String(
+        localized: "Connections",
+        comment: "Repository search filter option showing social connection records."
+      )
     case .media:
       return String(localized: "Media", comment: "Repository search filter option showing media records.")
     case .profile:
@@ -1085,18 +1096,18 @@ enum SearchSortOrder: String, CaseIterable {
 }
 
 #if DEBUG
-#Preview {
-  let sampleRepository = RepositoryRecord(
-    backupRecordID: UUID(),
-    userDID: "did:plc:example",
-    userHandle: "alice.bsky.social",
-    originalCarSize: 1_024_000
-  )
-
-  return RepositoryUniversalSearchView(repository: sampleRepository)
-    .modelContainer(
-      for: [RepositoryRecord.self, ParsedPost.self, ParsedConnection.self, ParsedMedia.self, ParsedProfile.self],
-      inMemory: true
+  #Preview {
+    let sampleRepository = RepositoryRecord(
+      backupRecordID: UUID(),
+      userDID: "did:plc:example",
+      userHandle: "alice.bsky.social",
+      originalCarSize: 1_024_000
     )
-}
+
+    return RepositoryUniversalSearchView(repository: sampleRepository)
+      .modelContainer(
+        for: [RepositoryRecord.self, ParsedPost.self, ParsedConnection.self, ParsedMedia.self, ParsedProfile.self],
+        inMemory: true
+      )
+  }
 #endif

@@ -174,7 +174,8 @@ struct RepositoryMediaGalleryView: View {
     ArchivalEmptyState(
       systemImage: "photo.stack",
       title: "No Media References",
-      message: "No media references found in this repository. This could indicate parsing issues or no media attachments in the backup.",
+      message:
+        "No media references found in this repository. This could indicate parsing issues or no media attachments in the backup.",
       actionTitle: "Retry Loading",
       action: { viewModel.loadMediaItems() }
     )
@@ -398,7 +399,8 @@ private struct MediaDetailView: View {
 
             Text(
               "Discovered \(media.discoveredAt.formatted(.relative(presentation: .named)))",
-              comment: "Relative time label showing when a media reference was discovered, e.g. 'Discovered 2 hours ago'."
+              comment:
+                "Relative time label showing when a media reference was discovered, e.g. 'Discovered 2 hours ago'."
             )
             .appFont(AppTextRole.footnote)
             .foregroundStyle(theme.text(.secondary))
@@ -629,15 +631,15 @@ enum MediaSortOrder: String, CaseIterable {
 }
 
 #if DEBUG
-#Preview {
-  let sampleRepository = RepositoryRecord(
-    backupRecordID: UUID(),
-    userDID: "did:plc:example",
-    userHandle: "alice.bsky.social",
-    originalCarSize: 1_024_000
-  )
+  #Preview {
+    let sampleRepository = RepositoryRecord(
+      backupRecordID: UUID(),
+      userDID: "did:plc:example",
+      userHandle: "alice.bsky.social",
+      originalCarSize: 1_024_000
+    )
 
-  return RepositoryMediaGalleryView(repository: sampleRepository)
-    .modelContainer(for: [RepositoryRecord.self, ParsedMedia.self], inMemory: true)
-}
+    return RepositoryMediaGalleryView(repository: sampleRepository)
+      .modelContainer(for: [RepositoryRecord.self, ParsedMedia.self], inMemory: true)
+  }
 #endif

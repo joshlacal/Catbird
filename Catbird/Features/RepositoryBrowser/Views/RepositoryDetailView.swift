@@ -16,9 +16,7 @@ struct RepositoryDetailView: View {
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
   @State private var repository: RepositoryRecord?
-  @State private var selectedTab: DetailTab = .overview
-  @State private var searchQuery = ""
-  @State private var targetTimelineMonthKey: String?
+  @State private var flow = RepositoryDetailSingleStackFlow()
   @State private var isLoading = true
   @State private var errorMessage: String?
   @State private var isExportingAll = false
@@ -36,18 +34,7 @@ struct RepositoryDetailView: View {
   }
 
   private var searchPromptText: Text {
-    switch selectedTab {
-    case .overview, .search:
-      return Text("Search archive…", comment: "Search prompt for searching across all repository records.")
-    case .timeline:
-      return Text("Search timeline…", comment: "Search prompt for filtering repository timeline posts.")
-    case .connections:
-      return Text("Search connections…", comment: "Search prompt for filtering repository connections.")
-    case .media:
-      return Text("Search media…", comment: "Search prompt for filtering media blob references.")
-    case .diagnostics:
-      return Text("Search archive…", comment: "Search prompt for searching across all repository records.")
-    }
+    flow.selectedTab.searchPromptText
   }
 
   var body: some View {
@@ -64,10 +51,10 @@ struct RepositoryDetailView: View {
       .background(theme.surface(.canvas))
       .navigationTitle(navigationTitleText)
       .modifier(ArchivalInlineTitleDisplayModeModifier())
-      .searchable(text: $searchQuery, prompt: searchPromptText)
+      .searchable(text: $flow.searchQuery, prompt: searchPromptText)
       .onSubmit(of: .search) {
-        if selectedTab == .overview || selectedTab == .diagnostics {
-          selectTab(.search)
+        Motion.withAnimation(MotionIntent.instant, reduceMotion: effectiveReduceMotion) {
+          flow.handleSearchSubmit()
         }
       }
       .toolbar {
@@ -156,15 +143,15 @@ struct RepositoryDetailView: View {
     VStack(spacing: 0) {
       ArchivalProvenanceStrip(repository: repository)
 
-      ArchivalSectionRail(selectedTab: $selectedTab, onSelect: selectTab)
+      ArchivalSectionRail(selectedTab: $flow.selectedTab, onSelect: selectTab)
 
-      tabContent(for: selectedTab, repository: repository)
+      tabContent(for: flow.selectedTab, repository: repository)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
 
   @ViewBuilder
-  private func tabContent(for tab: DetailTab, repository: RepositoryRecord) -> some View {
+  private func tabContent(for tab: RepositoryDetailTab, repository: RepositoryRecord) -> some View {
     switch tab {
     case .overview:
       RepositoryOverviewView(
@@ -173,30 +160,31 @@ struct RepositoryDetailView: View {
           selectTab(nextTab)
         },
         onJumpToTimelineMonth: { monthKey in
-          targetTimelineMonthKey = monthKey
-          selectTab(.timeline)
+          Motion.withAnimation(MotionIntent.instant, reduceMotion: effectiveReduceMotion) {
+            flow.jumpToTimelineMonth(monthKey)
+          }
         }
       )
     case .timeline:
       RepositoryTimelineView(
         repository: repository,
-        searchQuery: $searchQuery,
-        targetMonthKey: $targetTimelineMonthKey
+        searchQuery: $flow.searchQuery,
+        targetMonthKey: $flow.targetTimelineMonthKey
       )
     case .connections:
-      RepositoryConnectionsView(repository: repository, searchQuery: $searchQuery)
+      RepositoryConnectionsView(repository: repository, searchQuery: $flow.searchQuery)
     case .media:
-      RepositoryMediaGalleryView(repository: repository, searchQuery: $searchQuery)
+      RepositoryMediaGalleryView(repository: repository, searchQuery: $flow.searchQuery)
     case .search:
-      RepositoryUniversalSearchView(repository: repository, searchQuery: $searchQuery)
+      RepositoryUniversalSearchView(repository: repository, searchQuery: $flow.searchQuery)
     case .diagnostics:
       RepositoryDiagnosticsView(repository: repository)
     }
   }
 
-  private func selectTab(_ tab: DetailTab) {
+  private func selectTab(_ tab: RepositoryDetailTab) {
     Motion.withAnimation(MotionIntent.instant, reduceMotion: effectiveReduceMotion) {
-      selectedTab = tab
+      flow.selectTab(tab)
     }
   }
 
@@ -354,8 +342,8 @@ private struct ArchivalProvenanceStrip: View {
 }
 
 private struct ArchivalSectionRail: View {
-  @Binding var selectedTab: DetailTab
-  let onSelect: (DetailTab) -> Void
+  @Binding var selectedTab: RepositoryDetailTab
+  let onSelect: (RepositoryDetailTab) -> Void
   @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
@@ -363,7 +351,7 @@ private struct ArchivalSectionRail: View {
       ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: Space.xl) {
-            ForEach(DetailTab.allCases, id: \.self) { tab in
+            ForEach(RepositoryDetailTab.allCases, id: \.self) { tab in
               sectionTabButton(for: tab)
                 .id(tab)
             }
@@ -381,7 +369,7 @@ private struct ArchivalSectionRail: View {
     .background(theme.surface(.canvas))
   }
 
-  private func sectionTabButton(for tab: DetailTab) -> some View {
+  private func sectionTabButton(for tab: RepositoryDetailTab) -> some View {
     let isActive = selectedTab == tab
     return Button {
       onSelect(tab)
@@ -409,22 +397,15 @@ private struct ArchivalSectionRail: View {
 
 private struct RepositoryOverviewView: View {
   let repository: RepositoryRecord
-  let onSelectTab: (DetailTab) -> Void
+  let onSelectTab: (RepositoryDetailTab) -> Void
   let onJumpToTimelineMonth: (String?) -> Void
 
   @Environment(\.modelContext) private var modelContext
   @Environment(\.catbirdTheme) private var theme
-  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
 
   @State private var recentPosts: [ParsedPost] = []
   @State private var scrubberStops: [OverviewScrubberStop] = []
   @State private var isLoadingPreview = true
-  @State private var isLogsExpanded = false
-
-  private var effectiveReduceMotion: Bool {
-    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
-  }
 
   private var parsingLogEntries: [String] {
     repository.parsingLogs
@@ -448,7 +429,7 @@ private struct RepositoryOverviewView: View {
         recentTimelineSection
 
         if !parsingLogEntries.isEmpty {
-          parsingLogsDrawer
+          RepositoryParsingLogsDrawer(entries: parsingLogEntries)
         }
       }
       .padding(.horizontal, Space.screenMargin)
@@ -597,7 +578,11 @@ private struct RepositoryOverviewView: View {
                   Text(verbatim: stop.label)
                     .appFont(AppTextRole.caption2.weight(stop.isYear ? .semibold : .regular).monospacedDigits())
                     .foregroundStyle(stop.isYear ? theme.accentText : theme.text(.secondary))
-                    .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget, alignment: .trailing)
+                    .frame(
+                      minWidth: ControlHeight.minHitTarget,
+                      minHeight: ControlHeight.minHitTarget,
+                      alignment: .trailing
+                    )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -609,58 +594,6 @@ private struct RepositoryOverviewView: View {
 
         CatbirdHairline()
       }
-    }
-  }
-
-  // MARK: - Collapsible Parsing Logs Drawer
-
-  private var parsingLogsDrawer: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      CatbirdHairline()
-
-      Button {
-        Motion.withAnimation(MotionIntent.instant, reduceMotion: effectiveReduceMotion) {
-          isLogsExpanded.toggle()
-        }
-      } label: {
-        HStack(spacing: Space.sm) {
-          HStack(spacing: Space.xs) {
-            Text("Parsing Logs")
-              .appFont(AppTextRole.footnote.weight(.medium))
-              .foregroundStyle(theme.text(.primary))
-
-            Text("(\(parsingLogEntries.count) entries)")
-              .appFont(AppTextRole.footnote.monospacedDigits())
-              .foregroundStyle(theme.text(.secondary))
-          }
-
-          Spacer(minLength: Space.sm)
-
-          Image(systemName: isLogsExpanded ? "chevron.down" : "chevron.right")
-            .catbirdSymbol(.inline)
-            .foregroundStyle(theme.text(.secondary))
-        }
-        .frame(minHeight: ControlHeight.minHitTarget)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityAddTraits(.isButton)
-
-      if isLogsExpanded {
-        CatbirdHairline()
-
-        VStack(alignment: .leading, spacing: Space.sm) {
-          ForEach(Array(parsingLogEntries.prefix(40).enumerated()), id: \.offset) { _, line in
-            Text(verbatim: line)
-              .appFont(AppTextRole.caption2.monospaced())
-              .foregroundStyle(theme.text(.secondary))
-              .frame(maxWidth: .infinity, alignment: .leading)
-          }
-        }
-        .padding(.vertical, Space.md)
-      }
-
-      CatbirdHairline()
     }
   }
 
@@ -729,13 +662,77 @@ private struct RepositoryOverviewView: View {
   }
 }
 
+// MARK: - Collapsible Parsing Logs Drawer
+
+private struct RepositoryParsingLogsDrawer: View {
+  let entries: [String]
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  @State private var isExpanded = false
+
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      CatbirdHairline()
+
+      Button {
+        Motion.withAnimation(MotionIntent.instant, reduceMotion: effectiveReduceMotion) {
+          isExpanded.toggle()
+        }
+      } label: {
+        HStack(spacing: Space.sm) {
+          HStack(spacing: Space.xs) {
+            Text("Parsing Logs")
+              .appFont(AppTextRole.footnote.weight(.medium))
+              .foregroundStyle(theme.text(.primary))
+
+            Text("(\(entries.count) entries)")
+              .appFont(AppTextRole.footnote.monospacedDigits())
+              .foregroundStyle(theme.text(.secondary))
+          }
+
+          Spacer(minLength: Space.sm)
+
+          Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+            .catbirdSymbol(.inline)
+            .foregroundStyle(theme.text(.secondary))
+        }
+        .frame(minHeight: ControlHeight.minHitTarget)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityAddTraits(.isButton)
+
+      if isExpanded {
+        CatbirdHairline()
+
+        VStack(alignment: .leading, spacing: Space.sm) {
+          ForEach(Array(entries.prefix(40).enumerated()), id: \.offset) { _, line in
+            Text(verbatim: line)
+              .appFont(AppTextRole.caption2.monospaced())
+              .foregroundStyle(theme.text(.secondary))
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+        }
+        .padding(.vertical, Space.md)
+      }
+
+      CatbirdHairline()
+    }
+  }
+}
+
 // MARK: - Proportional Archive Composition Strip
 
 private struct ArchiveCompositionStrip: View {
   let postCount: Int
   let connectionCount: Int
   let mediaCount: Int
-  let onSelectTab: (DetailTab) -> Void
+  let onSelectTab: (RepositoryDetailTab) -> Void
   @Environment(\.catbirdTheme) private var theme
 
   private var totalCount: Int {
@@ -813,7 +810,7 @@ private struct ArchiveCompositionStrip: View {
     label: LocalizedStringResource,
     count: Int,
     swatchColor: Color,
-    targetTab: DetailTab
+    targetTab: RepositoryDetailTab
   ) -> some View {
     Button {
       onSelectTab(targetTab)
@@ -849,7 +846,7 @@ private struct OverviewScrubberStop: Identifiable {
   let isYear: Bool
 }
 
-private enum DetailTab: String, CaseIterable {
+enum RepositoryDetailTab: String, CaseIterable, Equatable {
   case overview
   case timeline
   case connections
@@ -873,21 +870,59 @@ private enum DetailTab: String, CaseIterable {
       return String(localized: "Diagnostics", comment: "Repository detail tab title for parsing diagnostics.")
     }
   }
+
+  var searchPromptText: Text {
+    switch self {
+    case .overview, .search, .diagnostics:
+      return Text("Search archive…", comment: "Search prompt for searching across all repository records.")
+    case .timeline:
+      return Text("Search timeline…", comment: "Search prompt for filtering repository timeline posts.")
+    case .connections:
+      return Text("Search connections…", comment: "Search prompt for filtering repository connections.")
+    case .media:
+      return Text("Search media…", comment: "Search prompt for filtering media blob references.")
+    }
+  }
+
+  var routesSearchSubmitToUniversalSearch: Bool {
+    self == .overview || self == .diagnostics
+  }
+}
+
+struct RepositoryDetailSingleStackFlow: Equatable {
+  var selectedTab: RepositoryDetailTab = .overview
+  var searchQuery = ""
+  var targetTimelineMonthKey: String?
+
+  mutating func selectTab(_ tab: RepositoryDetailTab) {
+    selectedTab = tab
+  }
+
+  mutating func handleSearchSubmit() {
+    if selectedTab.routesSearchSubmitToUniversalSearch {
+      selectedTab = .search
+    }
+  }
+
+  mutating func jumpToTimelineMonth(_ monthKey: String?) {
+    targetTimelineMonthKey = monthKey
+    selectedTab = .timeline
+  }
 }
 
 #if DEBUG
-#Preview {
-  let sampleRepository = RepositoryRecord(
-    backupRecordID: UUID(),
-    userDID: "did:plc:z72i7hdynmk6r22z27h6tvur4k9m",
-    userHandle: "alice.bsky.social",
-    originalCarSize: 14_800_000
-  )
-
-  return RepositoryDetailView(repositoryID: sampleRepository.id)
-    .modelContainer(
-      for: [RepositoryRecord.self, ParsedPost.self, ParsedConnection.self, ParsedMedia.self, ParsedProfile.self],
-      inMemory: true
+  #Preview {
+    let sampleRepository = RepositoryRecord(
+      backupRecordID: UUID(),
+      userDID: "did:plc:z72i7hdynmk6r22z27h6tvur4k9m",
+      userHandle: "alice.bsky.social",
+      originalCarSize: 14_800_000
     )
-}
+
+    return RepositoryDetailView(repositoryID: sampleRepository.id)
+      .modelContainer(
+        for: [RepositoryRecord.self, ParsedPost.self, ParsedConnection.self, ParsedMedia.self, ParsedProfile.self],
+        inMemory: true
+      )
+  }
 #endif

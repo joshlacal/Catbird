@@ -265,9 +265,9 @@ struct ArchivalEmptyState: View {
 struct ArchivalInlineTitleDisplayModeModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.toolbarTitleDisplayMode(.inline)
+      content.toolbarTitleDisplayMode(.inline)
     #else
-    content
+      content
     #endif
   }
 }
@@ -280,74 +280,74 @@ struct RepositoryRawDataSection {
 }
 
 #if DEBUG
-struct RepositoryRawDataView: View {
-  let rawCBORData: Data
-  let extraSections: [RepositoryRawDataSection]
-  @Environment(\.dismiss) private var dismiss
-  @Environment(\.catbirdTheme) private var theme
+  struct RepositoryRawDataView: View {
+    let rawCBORData: Data
+    let extraSections: [RepositoryRawDataSection]
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.catbirdTheme) private var theme
 
-  init(rawCBORData: Data, extraSections: [RepositoryRawDataSection] = []) {
-    self.rawCBORData = rawCBORData
-    self.extraSections = extraSections
-  }
+    init(rawCBORData: Data, extraSections: [RepositoryRawDataSection] = []) {
+      self.rawCBORData = rawCBORData
+      self.extraSections = extraSections
+    }
 
-  var body: some View {
-    NavigationStack {
-      ScrollView {
-        VStack(alignment: .leading, spacing: Space.lg) {
-          HStack(spacing: Space.sm) {
-            Image(systemName: "exclamationmark.triangle.fill")
-              .foregroundStyle(CatbirdTone.warning.color(in: theme))
+    var body: some View {
+      NavigationStack {
+        ScrollView {
+          VStack(alignment: .leading, spacing: Space.lg) {
+            HStack(spacing: Space.sm) {
+              Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(CatbirdTone.warning.color(in: theme))
 
-            Text("Raw CBOR data for debugging purposes only")
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(theme.text(.secondary))
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(Space.lg)
-          .catbirdCard(.notice(.warning), radius: .sm)
+              Text("Raw CBOR data for debugging purposes only")
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.text(.secondary))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Space.lg)
+            .catbirdCard(.notice(.warning), radius: .sm)
 
-          VStack(alignment: .leading, spacing: Space.sm) {
-            Text(
-              "CBOR Data (\(rawCBORData.count) bytes)",
-              comment: "Section header showing raw CBOR payload size in bytes."
-            )
-            .appFont(AppTextRole.headline)
-
-            Text(verbatim: rawCBORData.map { String(format: "%02x", $0) }.joined(separator: " "))
-              .appFont(AppTextRole.caption.monospaced())
-              .padding(Space.lg)
-              .background(theme.surface(.card))
-              .catbirdClip(.sm)
-          }
-
-          ForEach(Array(extraSections.enumerated()), id: \.offset) { _, section in
             VStack(alignment: .leading, spacing: Space.sm) {
-              Text(section.title)
-                .appFont(AppTextRole.headline)
+              Text(
+                "CBOR Data (\(rawCBORData.count) bytes)",
+                comment: "Section header showing raw CBOR payload size in bytes."
+              )
+              .appFont(AppTextRole.headline)
 
-              Text(verbatim: section.content)
+              Text(verbatim: rawCBORData.map { String(format: "%02x", $0) }.joined(separator: " "))
                 .appFont(AppTextRole.caption.monospaced())
                 .padding(Space.lg)
                 .background(theme.surface(.card))
                 .catbirdClip(.sm)
             }
+
+            ForEach(Array(extraSections.enumerated()), id: \.offset) { _, section in
+              VStack(alignment: .leading, spacing: Space.sm) {
+                Text(section.title)
+                  .appFont(AppTextRole.headline)
+
+                Text(verbatim: section.content)
+                  .appFont(AppTextRole.caption.monospaced())
+                  .padding(Space.lg)
+                  .background(theme.surface(.card))
+                  .catbirdClip(.sm)
+              }
+            }
           }
+          .padding(Space.lg)
         }
-        .padding(Space.lg)
-      }
-      .navigationTitle("Raw Data")
-      .modifier(InlineToolbarTitleDisplayModeModifier())
-      .toolbar {
-        ToolbarItem(placement: .automatic) {
-          Button("Done") {
-            dismiss()
+        .navigationTitle("Raw Data")
+        .modifier(InlineToolbarTitleDisplayModeModifier())
+        .toolbar {
+          ToolbarItem(placement: .automatic) {
+            Button("Done") {
+              dismiss()
+            }
           }
         }
       }
     }
   }
-}
 #endif
 
 /// Adds the "Raw Data" toolbar button and its sheet in debug builds only.
@@ -356,7 +356,7 @@ struct RepositoryRawDataSheet: ViewModifier {
   let rawCBORData: Data
   let extraSections: [RepositoryRawDataSection]
   #if DEBUG
-  @State private var showingRawData = false
+    @State private var showingRawData = false
   #endif
 
   init(rawCBORData: Data, extraSections: [RepositoryRawDataSection] = []) {
@@ -366,19 +366,19 @@ struct RepositoryRawDataSheet: ViewModifier {
 
   func body(content: Content) -> some View {
     #if DEBUG
-    content
-      .toolbar {
-        ToolbarItem(placement: .automatic) {
-          Button("Raw Data") {
-            showingRawData = true
+      content
+        .toolbar {
+          ToolbarItem(placement: .automatic) {
+            Button("Raw Data") {
+              showingRawData = true
+            }
           }
         }
-      }
-      .sheet(isPresented: $showingRawData) {
-        RepositoryRawDataView(rawCBORData: rawCBORData, extraSections: extraSections)
-      }
+        .sheet(isPresented: $showingRawData) {
+          RepositoryRawDataView(rawCBORData: rawCBORData, extraSections: extraSections)
+        }
     #else
-    content
+      content
     #endif
   }
 }
@@ -386,9 +386,9 @@ struct RepositoryRawDataSheet: ViewModifier {
 private struct InlineToolbarTitleDisplayModeModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.toolbarTitleDisplayMode(.inline)
+      content.toolbarTitleDisplayMode(.inline)
     #else
-    content
+      content
     #endif
   }
 }

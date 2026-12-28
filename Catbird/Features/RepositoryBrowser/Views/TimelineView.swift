@@ -235,7 +235,8 @@ struct RepositoryTimelineView: View {
       ArchivalEmptyState(
         systemImage: "calendar.badge.exclamationmark",
         title: "No Timeline Data",
-        message: "No posts found in this repository's timeline. This could indicate parsing issues or an empty repository.",
+        message:
+          "No posts found in this repository's timeline. This could indicate parsing issues or an empty repository.",
         actionTitle: "Retry Loading",
         action: { viewModel.loadPosts() }
       )
@@ -302,7 +303,7 @@ private struct TimelineMonthScrubber: View {
 
   private func triggerSelectionHaptic() {
     #if os(iOS)
-    PlatformHaptics.selection()
+      PlatformHaptics.selection()
     #endif
   }
 }
@@ -960,27 +961,33 @@ enum PostTypeFilter: String, CaseIterable {
     case .all:
       return String(localized: "All Posts", comment: "Timeline filter option showing all post types.")
     case .originalPosts:
-      return String(localized: "Original Posts", comment: "Timeline filter option showing only top-level original posts.")
+      return String(
+        localized: "Original Posts",
+        comment: "Timeline filter option showing only top-level original posts."
+      )
     case .replies:
       return String(localized: "Replies", comment: "Timeline filter option showing only reply posts.")
     case .quotes:
       return String(localized: "Quote Posts", comment: "Timeline filter option showing only quote posts.")
     case .withMedia:
-      return String(localized: "With Media", comment: "Timeline filter option showing only posts containing media attachments.")
+      return String(
+        localized: "With Media",
+        comment: "Timeline filter option showing only posts containing media attachments."
+      )
     }
   }
 }
 
 #if DEBUG
-#Preview {
-  let sampleRepository = RepositoryRecord(
-    backupRecordID: UUID(),
-    userDID: "did:plc:example",
-    userHandle: "alice.bsky.social",
-    originalCarSize: 1_024_000
-  )
+  #Preview {
+    let sampleRepository = RepositoryRecord(
+      backupRecordID: UUID(),
+      userDID: "did:plc:example",
+      userHandle: "alice.bsky.social",
+      originalCarSize: 1_024_000
+    )
 
-  return RepositoryTimelineView(repository: sampleRepository)
-    .modelContainer(for: [RepositoryRecord.self, ParsedPost.self], inMemory: true)
-}
+    return RepositoryTimelineView(repository: sampleRepository)
+      .modelContainer(for: [RepositoryRecord.self, ParsedPost.self], inMemory: true)
+  }
 #endif
