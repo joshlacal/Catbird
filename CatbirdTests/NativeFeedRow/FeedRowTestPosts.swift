@@ -210,9 +210,7 @@ enum FeedRowTestPosts {
     ) throws -> AppBskyFeedDefs.PostViewEmbedUnion {
     let did = try DID(didString: "did:plc:quotedauthor")
     let author = AppBskyActorDefs.ProfileViewBasic(
-      did: did,
-      handle: try Handle(handleString: authorHandle),
-      displayName: authorDisplayName,
+        did: did, handle: try Handle(handleString: authorHandle), displayName: authorDisplayName,
       pronouns: nil, avatar: nil, associated: nil,
       viewer: mutedAuthor ? AppBskyActorDefs.ViewerState(muted: true) : nil,
       labels: nil, createdAt: nil, verification: nil, status: nil, debug: nil

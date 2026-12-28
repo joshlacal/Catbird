@@ -624,8 +624,7 @@ struct ExternalEmbedView: View {
         localized: "Unable to load MP4 version", comment: "Error when loading the MP4 video version of a GIF fails")
     }
   }
-    
-    
+
     @ViewBuilder
     private var linkDetails: some View {
         VStack(alignment: .leading, spacing: Space.xs) {

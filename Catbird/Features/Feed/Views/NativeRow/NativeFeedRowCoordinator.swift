@@ -1984,14 +1984,14 @@ final class NativeFeedRowCoordinator {
       localized: "In reply to \(handleToken)",
       comment: "Reply indicator showing who a post replies to — variable is the @handle"
     )
-    let attr = NSMutableAttributedString(
-      string: localized,
-      attributes: [
-        .font: settings.typography.secondaryBody,
-        .kern: settings.typography.secondaryBodyKerning,
-        .foregroundColor: settings.colors.metadata,
-      ]
-    )
+      let attr = NSMutableAttributedString(
+        string: localized,
+        attributes: [
+          .font: settings.typography.secondaryBody,
+          .kern: settings.typography.secondaryBodyKerning,
+          .foregroundColor: settings.colors.metadata
+        ]
+      )
     let handleRange = (localized as NSString).range(of: handleToken)
     if handleRange.location != NSNotFound {
       attr.addAttribute(.foregroundColor, value: settings.colors.accentLink, range: handleRange)
@@ -2624,21 +2624,21 @@ extension NativeFeedRowCoordinator {
     let quoteHandleHeaderAttributes: [NSAttributedString.Key: Any]
     let quoteTimeHeaderAttributes: [NSAttributedString.Key: Any]
 
-    init(
-      support: NativeFeedRowSupport.Settings,
-      policy: ModerationPolicy,
-      typography: FeedRowTypography,
-      linkStyle: PostLinkPresentationStyle,
-      hideBadges: Bool,
-      largerAltTextBadges: Bool = false,
-      autoplayVideos: Bool = true,
-      maxContentWidth: CGFloat?,
+      init(
+        support: NativeFeedRowSupport.Settings,
+        policy: ModerationPolicy,
+        typography: FeedRowTypography,
+        linkStyle: PostLinkPresentationStyle,
+        hideBadges: Bool,
+        largerAltTextBadges: Bool = false,
+        autoplayVideos: Bool = true,
+        maxContentWidth: CGFloat?,
         linkedGifMaximumHeight: CGFloat = 500,
-      displayScale: CGFloat,
-      colors: RowColors,
-      actionBarFonts: FeedActionBarFonts,
-      reduceMotion: Bool
-    ) {
+        displayScale: CGFloat,
+        colors: RowColors,
+        actionBarFonts: FeedActionBarFonts,
+        reduceMotion: Bool
+      ) {
       self.support = support
       self.policy = policy
       self.typography = typography
@@ -2840,7 +2840,6 @@ extension NativeFeedRowCoordinator {
         let darkElevated = UIColor(darkTheme.surface(.elevated))
         let darkProminentBorder = UIColor(darkTheme.border(.prominent))
       let videoCanvasBg = UIColor(darkTheme.surface(.canvas))
-      let scrimBg = videoCanvasBg.withAlphaComponent(0.72)
 
       cardColors = NativeFeedRowCardColors(
         text: text,
@@ -2849,7 +2848,7 @@ extension NativeFeedRowCoordinator {
         cardBorder: cardBorder,
         cardBorderWidth: increaseContrast ? 1.5 : 1,
         mediaPlaceholder: mediaPlaceholder,
-        mediaBadgeBackground: scrimBg,
+          mediaBadgeBackground: videoCanvasBg.withAlphaComponent(0.72),
           mediaBadgeForeground: UIColor(darkTheme.text(.primary)),
           mediaControlSurface: darkElevated,
           mediaControlBorder: darkProminentBorder,

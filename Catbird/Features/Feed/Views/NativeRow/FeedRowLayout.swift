@@ -750,12 +750,14 @@ enum FeedRowLayoutEngine {
         return .images(layoutImages(origin: origin, width: width, aspectRatio: aspectRatio, count: count))
 
       case .external(let external):
-        return .external(layoutExternal(
+        return .external(
+          layoutExternal(
             external, origin: origin, width: width, typography: typography, displayScale: displayScale))
 
       case .quote(let quote):
-        return .quote(layoutQuote(
-          quote, origin: origin, width: width, typography: typography, displayScale: displayScale))
+        return .quote(
+          layoutQuote(
+            quote, origin: origin, width: width, typography: typography, displayScale: displayScale))
 
       case .recordWithMedia(let mediaAspectRatio, let mediaCount, let quote):
         let mediaLayout = layoutImages(origin: origin, width: width, aspectRatio: mediaAspectRatio, count: mediaCount)
