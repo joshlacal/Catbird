@@ -28,7 +28,9 @@
     @Test(.enabled(if: supported))
     func safeCatalogOnly() throws {
       guard #available(iOS 26.0, macOS 26.0, *) else { return }
-      let rows = try [group("  Oiseaux\n  & forêt "), group("星空", scene: "星空"), group("Birds"), group("Extra")]
+      let rows = try [
+        group("  Oiseaux\n  & forêt "), group("星空", scene: "星空"), group("Birds", scene: ""), group("Extra")
+      ]
       let result = try CatbirdGroupsTool.catalogResult(rows, limit: 5)
       let lines = result.text.components(separatedBy: "\n")
       #expect(

@@ -33,8 +33,8 @@
       offlineClient = nil
     }
 
-    /// Hosted layout tests share the test runner process and supply an intercepted client.
     // periphery:ignore - CommunityLayoutHostingTests calls this from CatbirdTests.
+    /// Hosted layout tests share the test runner process and supply an intercepted client.
     init(offlineScreen: String, client: ATProtoClient) {
       arguments = ["--intel-offline", "--intel-initial-beat=\(offlineScreen)"]
       offlineClient = client
@@ -156,7 +156,7 @@
     private func prepare() async {
       guard appState == nil else { return }
       do {
-        try Self.requireUnauthenticatedHost()
+        try Self.requireUnauthenticatedHost(allowUnauthenticatedSharedClient: offlineClient != nil)
         PetrelCatbirdLexicons.register()
 
         let accountDID = try CommunityRelaunchFixture.viewer(
@@ -315,9 +315,10 @@
         .map { String($0.dropFirst(prefix.count)) }
     }
 
-    private static func requireUnauthenticatedHost() throws {
+    private static func requireUnauthenticatedHost(allowUnauthenticatedSharedClient: Bool = false) throws {
       let shared = AppStateManager.shared
-      guard shared.authentication.client == nil,
+      guard allowUnauthenticatedSharedClient || shared.authentication.client == nil,
+        !shared.authentication.state.isAuthenticated,
         shared.authentication.state.userDID == nil,
         !shared.authentication.state.isAuthenticating,
         shared.lifecycle.appState == nil,

@@ -26,7 +26,6 @@ public struct WelcomeOnboardingView: View {
 
   private struct LoadKey: Equatable {
     let scope: CommunityPageScope
-    var viewer: String { scope.account }
     let allowed: Bool
     let exploring: Bool
   }

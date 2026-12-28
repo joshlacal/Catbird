@@ -44,9 +44,11 @@
               NavigationStack(path: $path) {
                 FeedCollectionViewWrapper(
                   stateManager: world.stateManager,
-                  navigationPath: $path,
-                  headerView: AnyView(statusHeader(world: world))
+                  navigationPath: $path
                 )
+                .safeAreaInset(edge: .top, spacing: 0) {
+                  statusHeader(world: world)
+                }
                 .navigationTitle(Text(verbatim: "Local Proof Feed"))
                 .navigationBarTitleDisplayMode(.inline)
               }
@@ -166,6 +168,7 @@
       let appState: AppState
       let sceneContext: SceneNavigationContext
       let container: ModelContainer
+      // periphery:ignore - retained to keep PreferencesManager's weak client alive.
       let client: ATProtoClient
       let stateManager: FeedStateManager
 

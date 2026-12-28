@@ -349,10 +349,8 @@ extension TrendingTopicsSection {
       selectedSource
     #else
       ClusterTrendFilter.effectiveSource(
-        requested: selectedSource,
-        clusterTrends: clusterTrends,
-        isClusterTrendsAvailable: isClusterTrendsAvailable
-      )
+        requested: selectedSource, clusterTrends: clusterTrends,
+        isClusterTrendsAvailable: isClusterTrendsAvailable)
     #endif
   }
 

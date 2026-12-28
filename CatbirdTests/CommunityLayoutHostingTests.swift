@@ -98,10 +98,14 @@
     private func waitForControls(_ identifiers: [String], in view: UIView) async throws -> [CGRect] {
       let deadline = ContinuousClock.now + .seconds(10)
       var previous: [CGRect] = []
+      var lastSummary = "[]"
       repeat {
         view.window?.layoutIfNeeded()
         view.layoutIfNeeded()
         let elements = AppAccessibility.elements(in: view)
+        lastSummary = elements.prefix(20).map {
+          "\($0.identifier ?? "-")|\($0.label ?? "-")|btn=\($0.traits.contains(.button))|\($0.frame)"
+        }.joined(separator: "; ")
         if elements.contains(where: { $0.identifier == "intel.fixture.failure" }) { break }
         let frames = identifiers.compactMap { identifier in
           elements.first { $0.identifier == identifier && $0.traits.contains(.button) && !$0.frame.isEmpty }?.frame
@@ -110,7 +114,9 @@
         previous = frames
         try await Task.sleep(for: .milliseconds(40))
       } while ContinuousClock.now < deadline
-      XCTFail("Expected stable offline controls \(identifiers) in a signed-out host")
+      XCTFail(
+        "Expected stable offline controls \(identifiers) in a signed-out host (bounds=\(view.bounds) seen=\(lastSummary))"
+      )
       return []
     }
 
