@@ -109,6 +109,7 @@
       setFrame(card, to: layout.frame, origin: context.origin)
       card.configure(extContent, layout: layout, typography: context.typography, colors: content.cardColors)
       card.onOpenLink = externalLinkHandler
+      card.onPlay = externalPlayHandler
       card.linkPreviewBrowser = actions?.linkPreviewBrowser
       if card.isHidden { card.isHidden = false }
     }
@@ -147,6 +148,7 @@
         colors: content.cardColors, autoplayVideos: content.autoplayVideos,
         largerAltTextBadges: content.largerAltTextBadges)
       videoView.onOpenFullscreenVideo = primaryFullscreenVideoHandler
+      videoView.onLinkedGifFailed = linkedGifFailedHandler
       if videoView.isHidden { videoView.isHidden = false }
     }
 
@@ -187,6 +189,25 @@
 
     func hideReplyIndicatorIfNeeded() {
       if let view = replyIndicatorView, !view.isHidden {
+        view.prepareForReuse()
+        view.isHidden = true
+      }
+    }
+
+    func ensureLanguageLineView() -> FeedPostLanguageLineView {
+      if let languageLineView { return languageLineView }
+      let view = FeedPostLanguageLineView()
+      view.textHasLink = { [weak view, weak textView] point in
+        guard let view, let textView else { return false }
+        return textView.link(at: view.convert(point, to: textView)) != nil
+      }
+      hostView?.insertSubview(view, aboveSubview: textView)
+      languageLineView = view
+      return view
+    }
+
+    func hideLanguageLineIfNeeded() {
+      if let view = languageLineView, !view.isHidden {
         view.prepareForReuse()
         view.isHidden = true
       }
