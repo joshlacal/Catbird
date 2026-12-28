@@ -46,6 +46,63 @@ enum InlineVideoTransportHelpers {
   }
 }
 
+/// Coordinates inline scrub begin/seek/end and play/pause transitions with `VideoCoordinator`.
+@MainActor
+struct InlineVideoScrubState {
+  private(set) var wasPlayingBeforeScrub = false
+
+  mutating func beginScrub(model: VideoModel, player: AVPlayer) {
+    wasPlayingBeforeScrub = model.isPlaying
+    if model.isPlaying {
+      player.pause()
+    }
+  }
+
+  func seek(
+    to seconds: Double,
+    duration: Double,
+    model: VideoModel,
+    player: AVPlayer,
+    coordinator: VideoCoordinator
+  ) -> Double {
+    let clamped = VideoPlaybackTimeline.time(seconds, duration: duration)
+    let target = CMTime(seconds: clamped, preferredTimescale: 600)
+    if !coordinator.seekVideo(model.id, to: target) {
+      player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+    return clamped
+  }
+
+  mutating func endScrub(
+    at seconds: Double,
+    duration: Double,
+    model: VideoModel,
+    player: AVPlayer,
+    coordinator: VideoCoordinator
+  ) -> Double {
+    let clamped = seek(
+      to: seconds,
+      duration: duration,
+      model: model,
+      player: player,
+      coordinator: coordinator
+    )
+    if wasPlayingBeforeScrub {
+      coordinator.forcePlayVideo(model.id)
+    }
+    wasPlayingBeforeScrub = false
+    return clamped
+  }
+
+  func togglePlayback(model: VideoModel, coordinator: VideoCoordinator) {
+    if model.isPlaying {
+      coordinator.pauseVideoInline(model.id)
+    } else {
+      coordinator.forcePlayVideo(model.id)
+    }
+  }
+}
+
 /// Floating frosted dark-glass transport bar and bottom hairline scrub track for inline HLS videos.
 struct InlineVideoTransportBar: View {
   let isPlaying: Bool
@@ -242,7 +299,6 @@ struct InlineVideoTransportBar: View {
       @unknown default: return
       }
       let target = VideoPlaybackTimeline.time(currentTime + delta, duration: duration)
-      onSeek(target)
       onScrubEnd(target)
     }
   }
@@ -294,7 +350,6 @@ struct InlineVideoTransportBar: View {
       guard canSeek, width > 0 else { return }
       let time = targetTime(at: value.location)
       PlatformHaptics.light()
-      onSeek(time)
       onScrubEnd(time)
     }
 

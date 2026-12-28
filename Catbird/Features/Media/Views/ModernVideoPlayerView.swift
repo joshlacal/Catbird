@@ -75,7 +75,7 @@ struct ModernVideoPlayerView: View {
   @State private var currentTime: Double = 0
   @State private var duration: Double = 0
   @State private var bufferedTime: Double = 0
-  @State private var wasPlayingBeforeScrub = false
+  @State private var inlineScrub = InlineVideoScrubState()
   @State private var setupFlight = PlayerSetupFlight()
   @State private var isVisible = false
   @State private var showControls = false
@@ -419,20 +419,21 @@ struct ModernVideoPlayerView: View {
         showFullscreen = true
       },
       onScrubBegin: {
-        wasPlayingBeforeScrub = model.isPlaying
-        if model.isPlaying {
-          player.pause()
-        }
+        inlineScrub.beginScrub(model: model, player: player)
       },
       onSeek: { seconds in
         seekInline(player: player, to: seconds)
       },
       onScrubEnd: { seconds in
-        seekInline(player: player, to: seconds)
-        if wasPlayingBeforeScrub {
-          VideoCoordinator.shared.forcePlayVideo(model.id)
-        }
-        wasPlayingBeforeScrub = false
+        let clamped = inlineScrub.endScrub(
+          at: seconds,
+          duration: duration,
+          model: model,
+          player: player,
+          coordinator: VideoCoordinator.shared
+        )
+        currentTime = clamped
+        recordPlaybackPosition(clamped)
       }
     )
     .catbirdClip(embedCornerRadius)
@@ -441,18 +442,18 @@ struct ModernVideoPlayerView: View {
   }
 
   private func toggleInlinePlayback() {
-    if model.isPlaying {
-      VideoCoordinator.shared.pauseVideoInline(model.id)
-    } else {
-      VideoCoordinator.shared.forcePlayVideo(model.id)
-    }
+    inlineScrub.togglePlayback(model: model, coordinator: VideoCoordinator.shared)
   }
 
   private func seekInline(player: AVPlayer, to seconds: Double) {
-    let clamped = VideoPlaybackTimeline.time(seconds, duration: duration)
+    let clamped = inlineScrub.seek(
+      to: seconds,
+      duration: duration,
+      model: model,
+      player: player,
+      coordinator: VideoCoordinator.shared
+    )
     currentTime = clamped
-    let target = CMTime(seconds: clamped, preferredTimescale: 600)
-    player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     recordPlaybackPosition(clamped)
   }
 

@@ -31,6 +31,7 @@ final class VideoCoordinator {
   private var currentlyPlayingVideoId: String?
   private var manuallyPlayingVideoID: String?
   private var manuallyPausedVideoIDs: Set<String> = []
+  var seekSyncedVideoIDs: Set<String> = []
   private var visiblePostDates: [String: Date] = [:]
   #if os(iOS)
   /// The on-screen view of each visible video, used to rank videos by their distance from the
@@ -72,7 +73,7 @@ final class VideoCoordinator {
   }
 
   // Cache for video positions with automatic eviction
-  private let positionCache: NSCache<NSString, NSNumber> = {
+  let positionCache: NSCache<NSString, NSNumber> = {
     let cache = NSCache<NSString, NSNumber>()
     cache.countLimit = 100  // Adjust based on your needs
     return cache
@@ -141,6 +142,7 @@ final class VideoCoordinator {
 
     // A fresh model defaults to muted. Re-registering a returning model must
     // preserve the user's choice even though its old audio lease was retired.
+    seekSyncedVideoIDs.remove(model.id)
     player.isMuted = model.isMuted
     player.volume = model.isMuted ? 0 : model.volume
     player.preventsDisplaySleepDuringVideoPlayback = false
@@ -424,8 +426,7 @@ final class VideoCoordinator {
       player.configureForFeedPreview()
     }
 
-    player.seek(to: lastPlaybackTime)
-    player.safePlay()
+    playFromStoredPosition(for: modelId, player: player, fallbackTime: lastPlaybackTime)
 
     // Update states
     manuallyPausedVideoIDs.remove(modelId)
@@ -444,6 +445,10 @@ final class VideoCoordinator {
   func pauseVideoInline(_ modelId: String) {
     manuallyPausedVideoIDs.insert(modelId)
     pauseVideo(modelId)
+  }
+
+  func setLastPlaybackTime(_ time: CMTime, for modelId: String) {
+    activeVideos[modelId]?.lastPlaybackTime = time
   }
 
   // MARK: - Private Methods
@@ -601,8 +606,7 @@ final class VideoCoordinator {
 
         if model.type.isGif {
           if !model.isPlaying {
-            player.seek(to: lastPlaybackTime)
-            player.safePlay()
+            self.playFromStoredPosition(for: id, player: player, fallbackTime: lastPlaybackTime)
             self.activeVideos[id]?.model.isPlaying = true
           }
         } else if id == topVideoId {
@@ -615,8 +619,7 @@ final class VideoCoordinator {
           let shouldPlay = autoplayEnabled && !self.manuallyPausedVideoIDs.contains(id)
 
           if !model.isPlaying && shouldPlay {
-            player.seek(to: lastPlaybackTime)
-            player.safePlay()
+            self.playFromStoredPosition(for: id, player: player, fallbackTime: lastPlaybackTime)
 
             self.activeVideos[id]?.model.isPlaying = true
             self.currentlyPlayingVideoId = id
@@ -637,6 +640,7 @@ final class VideoCoordinator {
   private func pauseVideo(_ modelId: String) {
     guard !pipActiveVideoIDs.contains(modelId) else { return }
     guard let (model, player, _) = activeVideos[modelId] else { return }
+    let wasPlaying = model.isPlaying
     player.pause()
     model.isPlaying = false
     if manuallyPlayingVideoID == modelId { manuallyPlayingVideoID = nil }
@@ -648,9 +652,8 @@ final class VideoCoordinator {
       player.volume = 0
     }
 
-    // Update the last playback time
-    let currentTime = player.currentTime()
-    activeVideos[modelId]?.lastPlaybackTime = currentTime
+    // Preserve an explicit paused seek target until playback resumes.
+    recordPlaybackTimeOnPause(for: modelId, player: player, wasPlaying: wasPlaying)
 
     if currentlyPlayingVideoId == modelId {
       currentlyPlayingVideoId = nil
@@ -668,9 +671,8 @@ final class VideoCoordinator {
     }
 
     // Save position to cache before cleanup
-    if let (_, player, _) = activeVideos[modelId] {
-      let seconds = CMTimeGetSeconds(player.currentTime())
-      positionCache.setObject(NSNumber(value: seconds), forKey: modelId as NSString)
+    if let (_, player, lastPlaybackTime) = activeVideos[modelId] {
+      cachePositionBeforeUnregister(for: modelId, player: player, storedTime: lastPlaybackTime)
 
       // CRITICAL: Ensure audio is muted before removing
       player.isMuted = true
@@ -845,8 +847,8 @@ final class VideoCoordinator {
   /// Save playback positions to UserDefaults
   private func savePlaybackPositions() {
     var positions: [String: Double] = [:]
-    for (id, (_, player, _)) in activeVideos {
-      positions[id] = CMTimeGetSeconds(player.currentTime())
+    for (id, (_, player, lastPlaybackTime)) in activeVideos {
+      positions[id] = CMTimeGetSeconds(effectivePlaybackTime(for: id, player: player, storedTime: lastPlaybackTime))
     }
     UserDefaults(suiteName: AppGroupConstants.suiteName)?.set(
       positions, forKey: "VideoPlaybackPositions")

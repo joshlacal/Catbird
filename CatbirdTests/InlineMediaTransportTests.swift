@@ -1,4 +1,6 @@
+import AVFoundation
 import Foundation
+import Petrel
 import Testing
 @testable import Catbird
 
@@ -55,5 +57,143 @@ struct InlineMediaTransportTests {
     #expect(InlineVideoTransportHelpers.formatTimecode(72, locale: locale) == "1:12")
     #expect(InlineVideoTransportHelpers.formatTimecode(3665, locale: locale) == "1:01:05")
     #expect(InlineVideoTransportHelpers.formatTimecode(.nan, locale: locale) == "0:00")
+  }
+
+  @MainActor
+  @Test("Inline scrubbing while playing retains the selected time and resumes without a second stale seek")
+  func inlineScrubWhilePlayingResumesWithoutStaleSeek() {
+    let coordinator = VideoCoordinator(observeLifecycle: false)
+    let model = makeHLSModel()
+    let player = InlineSeekFixturePlayer()
+    var scrubState = InlineVideoScrubState()
+    defer { coordinator.forceUnregister(model.id) }
+
+    coordinator.register(model, player: player)
+    coordinator.forcePlayVideo(model.id)
+    player.currentSeconds = 12
+    #expect(model.isPlaying)
+    #expect(player.timeControlStatus == .playing)
+
+    player.seekedSeconds.removeAll()
+    let playCountBeforeScrub = player.playCount
+
+    scrubState.beginScrub(model: model, player: player)
+    #expect(player.timeControlStatus == .paused)
+
+    _ = scrubState.seek(to: 21, duration: 60, model: model, player: player, coordinator: coordinator)
+    let finalTime = scrubState.endScrub(at: 34, duration: 60, model: model, player: player, coordinator: coordinator)
+
+    #expect(finalTime == 34)
+    #expect(player.seekedSeconds == [21, 34])
+    #expect(player.currentTime().seconds == 34)
+    #expect(coordinator.activeVideos[model.id]?.lastPlaybackTime.seconds == 34)
+    #expect(model.isPlaying)
+    #expect(player.timeControlStatus == .playing)
+    #expect(player.playCount == playCountBeforeScrub + 1)
+  }
+
+  @MainActor
+  @Test("Inline scrubbing while paused retains the selected time when Play is pressed later")
+  func inlineScrubWhilePausedThenPlayResumesWithoutStaleSeek() {
+    let coordinator = VideoCoordinator(observeLifecycle: false)
+    let model = makeHLSModel()
+    let player = InlineSeekFixturePlayer()
+    var scrubState = InlineVideoScrubState()
+    defer { coordinator.forceUnregister(model.id) }
+
+    coordinator.register(model, player: player)
+    coordinator.forcePlayVideo(model.id)
+    player.currentSeconds = 12
+    scrubState.togglePlayback(model: model, coordinator: coordinator)
+
+    #expect(!model.isPlaying)
+    #expect(coordinator.activeVideos[model.id]?.lastPlaybackTime.seconds == 12)
+
+    player.seekedSeconds.removeAll()
+    let playCountWhilePaused = player.playCount
+
+    scrubState.beginScrub(model: model, player: player)
+    _ = scrubState.seek(to: 24, duration: 60, model: model, player: player, coordinator: coordinator)
+    let finalTime = scrubState.endScrub(at: 34, duration: 60, model: model, player: player, coordinator: coordinator)
+
+    #expect(finalTime == 34)
+    #expect(!model.isPlaying)
+    #expect(player.timeControlStatus == .paused)
+    #expect(player.playCount == playCountWhilePaused)
+    #expect(player.seekedSeconds == [24, 34])
+    #expect(coordinator.activeVideos[model.id]?.lastPlaybackTime.seconds == 34)
+
+    scrubState.togglePlayback(model: model, coordinator: coordinator)
+
+    #expect(model.isPlaying)
+    #expect(player.timeControlStatus == .playing)
+    #expect(player.playCount == playCountWhilePaused + 1)
+    #expect(player.seekedSeconds == [24, 34])
+    #expect(player.currentTime().seconds == 34)
+    #expect(coordinator.activeVideos[model.id]?.lastPlaybackTime.seconds == 34)
+  }
+
+  private func makeHLSModel() -> VideoModel {
+    let url = URL(fileURLWithPath: "/inline-seek-fixture/video.m3u8")
+    return VideoModel(
+      id: "inline-seek-\(UUID().uuidString)",
+      url: url,
+      type: .hlsStream(
+        playlistURL: url,
+        cid: CIDString(CID.fromDAGCBOR(Data("inline-seek-cid".utf8))),
+        aspectRatio: nil
+      ),
+      aspectRatio: 16.0 / 9.0
+    )
+  }
+}
+
+private final class InlineSeekFixturePlayer: AVPlayer, @unchecked Sendable {
+  var currentSeconds: Double = 0
+  var seekedSeconds: [Double] = []
+  var playCount = 0
+  private var fixtureRate: Float = 0
+  private var fixtureStatus: AVPlayer.TimeControlStatus = .paused
+
+  override var rate: Float {
+    get { fixtureRate }
+    set { fixtureRate = newValue }
+  }
+
+  override var timeControlStatus: AVPlayer.TimeControlStatus {
+    fixtureStatus
+  }
+
+  override func currentTime() -> CMTime {
+    CMTime(seconds: currentSeconds, preferredTimescale: 600)
+  }
+
+  override func seek(to time: CMTime) {
+    let seconds = CMTimeGetSeconds(time)
+    currentSeconds = seconds
+    seekedSeconds.append(seconds)
+  }
+
+  override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) {
+    let seconds = CMTimeGetSeconds(time)
+    currentSeconds = seconds
+    seekedSeconds.append(seconds)
+  }
+
+  override func play() {
+    playCount += 1
+    fixtureRate = 1.0
+    fixtureStatus = .playing
+  }
+
+  override func playImmediately(atRate rate: Float) {
+    playCount += 1
+    fixtureRate = rate
+    fixtureStatus = rate == 0 ? .paused : .playing
+  }
+
+  override func pause() {
+    fixtureRate = 0
+    fixtureStatus = .paused
   }
 }
