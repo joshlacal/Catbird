@@ -19,6 +19,10 @@
 
     var onTranslate: (() -> Void)?
 
+    /// Whether the post's text has a link at a point in this view's coordinates. The touch area reaches
+    /// over the end of the text, where a link keeps its own taps.
+    var textHasLink: ((CGPoint) -> Bool)?
+
     // periphery:ignore - verified by FeedPostLanguageLineTests.
     var iconViewForTesting: UIImageView { iconView }
 
@@ -100,7 +104,7 @@
 
     /// The button's touch area in local coordinates: the globe and the words, not the empty rest of the
     /// line, grown toward `ControlHeight.minHitTarget`. Below, it stops at the embed or the action bar.
-    /// Above, it may reach the post's text, whose view sits in front and keeps its own taps.
+    /// Above, it reaches over the end of the post's text, except where the text has a link.
     var effectiveHitTargetBounds: CGRect {
       let words = label.textRect(forBounds: label.frame, limitedToNumberOfLines: 0)
       let width = max(ControlHeight.minHitTarget, words.maxX)
@@ -112,7 +116,8 @@
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-      effectiveHitTargetBounds.contains(point)
+      guard effectiveHitTargetBounds.contains(point) else { return false }
+      return point.y >= bounds.minY || textHasLink?(point) != true
     }
 
     @objc private func tapped() {

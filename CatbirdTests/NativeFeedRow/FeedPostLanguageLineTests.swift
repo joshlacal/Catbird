@@ -27,18 +27,23 @@
         text: text, offersTranslation: translates, typography: typography, color: .label)
     }
 
-    /// A row for `text`, with `line` under it.
+    /// A row for `text`, with `line` under it. `linked` makes the whole text one link.
     private static func content(
-      text: String, line: NativeFeedRowLanguageLineContent?, postKey: String
+      text: String, line: NativeFeedRowLanguageLineContent?, postKey: String, linked: Bool = false
     ) throws -> NativeFeedRowContent {
       let base = try NativeFeedRowTestFactory.content(text: text, postKey: postKey)
+      let postText = NSMutableAttributedString(attributedString: base.text)
+      if linked {
+        let url = try #require(URL(string: "https://example.com"))
+        postText.addAttribute(.feedLink, value: url, range: NSRange(location: 0, length: postText.length))
+      }
       let input = FeedRowLayoutInput(
         postID: postKey, width: width, typography: NativeFeedRowTestFactory.typography(contentSize: .large),
         displayName: base.displayName, handle: base.handle, timeText: base.timeText,
-        verificationSymbol: nil, text: base.text, contentSignature: try FeedRowTestPosts.signature(),
+        verificationSymbol: nil, text: postText, contentSignature: try FeedRowTestPosts.signature(),
         displayScale: 3, languageLine: line?.layoutInput)
       return NativeFeedRowContent(
-        postBox: base.postBox, postID: postKey, layout: FeedRowLayoutEngine.layout(input), text: base.text,
+        postBox: base.postBox, postID: postKey, layout: FeedRowLayoutEngine.layout(input), text: postText,
         displayName: base.displayName, handle: base.handle, timeText: base.timeText,
         timeAccessibilityLabel: base.timeAccessibilityLabel, verification: nil,
         actionBarState: base.actionBarState, metadataColor: base.metadataColor,
@@ -228,7 +233,6 @@
       #expect(view.accessibilityLabel == "Translate from French")
       #expect(!view.iconViewForTesting.isHidden)
       #expect(cell.contentView.hitTest(CGPoint(x: frame.minX + 20, y: frame.midY), with: nil) === view)
-      #expect(view.effectiveHitTargetBounds.height >= ControlHeight.minHitTarget)
       #expect(view.accessibilityActivate())
       #expect(asked.map(\.postID) == ["tap"])
       #expect(asked.first?.isParent == false)
@@ -246,8 +250,37 @@
       let plain = try Self.content(text: "hello", line: nil, postKey: "plain")
       cell.prepareForReuse()
       configure(cell, plain, typography: typography, actions: actions)
-      #expect(view.isHidden)
-      #expect(asked.count == 1)
+      #expect(view.isHidden && asked.count == 1)
+    }
+
+    @Test("Translate from takes taps over a full touch target, and leaves links in the text alone")
+    func translateHasFullTouchTarget() throws {
+      let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
+      let line = Self.line("Translate from French", translates: true, typography: typography)
+      let cell = NativeFeedPostCell(frame: .zero)
+
+      let plain = try Self.content(text: Self.french, line: line, postKey: "target")
+      configure(cell, plain, typography: typography, actions: NativeFeedRowTestFactory.noOpActions)
+      let view = try #require(cell.languageLineViewForTesting)
+      let target = view.convert(view.effectiveHitTargetBounds, to: cell.contentView)
+      #expect(min(target.width, target.height) >= ControlHeight.minHitTarget)
+      // The target covers the end of the text, which is the part another view could take.
+      #expect(target.minY < plain.layout.textFrame.maxY)
+      for touchX in [target.minX + 1, target.midX, target.maxX - 1] {
+        for touchY in stride(from: target.minY + 0.5, to: target.maxY, by: 1) {
+          let point = CGPoint(x: touchX, y: touchY)
+          #expect(cell.contentView.hitTest(point, with: nil) === view, "at \(point)")
+        }
+      }
+
+      let linked = try Self.content(text: Self.french, line: line, postKey: "linked", linked: true)
+      cell.prepareForReuse()
+      configure(cell, linked, typography: typography, actions: NativeFeedRowTestFactory.noOpActions)
+      let overLink = CGPoint(x: target.minX + 5, y: linked.layout.textFrame.maxY - 3)
+      #expect(target.contains(overLink))
+      #expect(cell.contentView.hitTest(overLink, with: nil) !== view)
+      let frame = try #require(linked.layout.languageLineFrame)
+      #expect(cell.contentView.hitTest(CGPoint(x: frame.minX + 5, y: frame.midY), with: nil) === view)
     }
 
     private func configure(

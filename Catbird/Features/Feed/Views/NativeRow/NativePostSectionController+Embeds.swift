@@ -197,7 +197,11 @@
     func ensureLanguageLineView() -> FeedPostLanguageLineView {
       if let languageLineView { return languageLineView }
       let view = FeedPostLanguageLineView()
-      hostView?.insertSubview(view, belowSubview: textView)
+      view.textHasLink = { [weak view, weak textView] point in
+        guard let view, let textView else { return false }
+        return textView.link(at: view.convert(point, to: textView)) != nil
+      }
+      hostView?.insertSubview(view, aboveSubview: textView)
       languageLineView = view
       return view
     }
