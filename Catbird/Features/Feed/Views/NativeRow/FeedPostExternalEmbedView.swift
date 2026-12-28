@@ -17,7 +17,13 @@ final class FeedPostExternalEmbedView: UIView {
   private let noThumbAuthorityLabel = UILabel()
   private let titleLabel = UILabel()
   private let descriptionLabel = UILabel()
-
+    /// Made for the first playable link a row shows; most rows never need them.
+    private var playBadge: FeedPostPlayBadge?
+    private var playLine: FeedPostPlayLine?
+    /// Opens the link's player, or asks to load it, for a card whose tap isn't `onOpenLink`'s.
+    var onPlay: (() -> Void)?
+    private var opensInHostedRow = false
+    private var showsPlayIcon = false
   private var task: ImageTask?
   private var requestToken = 0
   private var currentURL: URL?
@@ -34,6 +40,7 @@ final class FeedPostExternalEmbedView: UIView {
   private var a11yTitle: String?
   private var a11yDescription: String?
   private var a11yAuthority: String?
+    private var a11yPlay: String?
   private var cachedAccessibilityLabel: String?
 
   var onOpenLink: ((URL) -> Void)? {
@@ -52,6 +59,10 @@ final class FeedPostExternalEmbedView: UIView {
   var descriptionLabelForTesting: UILabel { descriptionLabel }
   var thumbnailContainerForTesting: UIView { thumbnailContainer }
   var authorityPillForTesting: UIView { thumbAuthorityPill }
+    // periphery:ignore - verified by FeedPostPlayableLinkTests.
+    var playBadgeForTesting: UIView? { playBadge }
+    // periphery:ignore - verified by FeedPostPlayableLinkTests.
+    var playLineForTesting: UIView? { playLine }
 
   /// Updates the card's corner radius and derives concentric `.continuous` inner radii for its
   /// thumbnail container (`outer - externalCardPadding`) and authority pill (`thumb - Space.xs`).
@@ -71,6 +82,7 @@ final class FeedPostExternalEmbedView: UIView {
       if let a11yTitle, !a11yTitle.isEmpty { parts.append(a11yTitle) }
       if let a11yDescription, !a11yDescription.isEmpty { parts.append(a11yDescription) }
       if let a11yAuthority, !a11yAuthority.isEmpty { parts.append(a11yAuthority) }
+        if let a11yPlay { parts.append(a11yPlay) }
       let resolved = parts.joined(separator: ", ")
       cachedAccessibilityLabel = resolved
       return resolved
@@ -147,6 +159,7 @@ final class FeedPostExternalEmbedView: UIView {
     colors: NativeFeedRowCardColors
   ) {
     currentURL = content.url
+      opensInHostedRow = content.opensInHostedRow
     currentLayout = layout
     currentColors = colors
     titleLinePlacement = typography.nameLine
@@ -159,6 +172,8 @@ final class FeedPostExternalEmbedView: UIView {
       layer.borderWidth = colors.cardBorderWidth
       applyBorderColor()
     }
+
+      configurePlay(content.playAttributedText, layout: layout, typography: typography, colors: colors)
 
     if let task {
       task.cancel()
@@ -223,7 +238,8 @@ final class FeedPostExternalEmbedView: UIView {
       if let iconFrame = layout.noThumbIconFrame, let authFrame = layout.noThumbAuthorityFrame {
         if noThumbIconView.isHidden { noThumbIconView.isHidden = false }
         if noThumbAuthorityLabel.isHidden { noThumbAuthorityLabel.isHidden = false }
-        if noThumbIconView.tintColor !== colors.metadata { noThumbIconView.tintColor = colors.metadata }
+          let iconTint: UIColor = showsPlayIcon ? colors.accentChrome : colors.metadata
+          if noThumbIconView.tintColor !== iconTint { noThumbIconView.tintColor = iconTint }
         if noThumbIconView.frame != iconFrame { noThumbIconView.frame = iconFrame }
         if appliedNoThumbAuthorityText !== content.authorityAttributedText {
           appliedNoThumbAuthorityText = content.authorityAttributedText
@@ -264,8 +280,48 @@ final class FeedPostExternalEmbedView: UIView {
     a11yTitle = content.title
     a11yDescription = content.description
     a11yAuthority = content.authority
+      a11yPlay = content.playAttributedText?.string
     cachedAccessibilityLabel = nil
   }
+
+    private func configurePlay(
+      _ text: NSAttributedString?,
+      layout: FeedRowEmbedLayout.ExternalLayout,
+      typography: FeedRowTypography,
+      colors: NativeFeedRowCardColors
+    ) {
+      if showsPlayIcon != (text != nil) {
+        showsPlayIcon = text != nil
+        noThumbIconView.image = UIImage(systemName: showsPlayIcon ? "play.circle.fill" : "arrow.up.right.square")
+      }
+      guard let text, let lineFrame = layout.playLineFrame else {
+        playBadge?.isHidden = true
+        playLine?.isHidden = true
+        return
+      }
+
+      let line = playLine ?? FeedPostPlayLine()
+      if playLine == nil {
+        playLine = line
+        addSubview(line)
+      }
+      line.isHidden = false
+      line.frame = lineFrame
+      line.apply(text, typography: typography)
+
+      guard let thumbFrame = layout.thumbnailFrame else {
+        playBadge?.isHidden = true
+        return
+      }
+      let badge = playBadge ?? FeedPostPlayBadge(frame: .zero)
+      if playBadge == nil {
+        playBadge = badge
+        thumbnailContainer.insertSubview(badge, aboveSubview: thumbnailImageView)
+      }
+      badge.isHidden = false
+      badge.frame = FeedPostPlayBadge.frame(inThumbnail: CGRect(origin: .zero, size: thumbFrame.size))
+      badge.apply(font: typography.playBadge, colors: colors)
+    }
 
   func prepareForReuse() {
     if let task {
@@ -276,10 +332,12 @@ final class FeedPostExternalEmbedView: UIView {
     currentURL = nil
     currentLayout = nil
     onOpenLink = nil
+      onPlay = nil
     linkPreviewBrowser = nil
     a11yTitle = nil
     a11yDescription = nil
     a11yAuthority = nil
+      a11yPlay = nil
     cachedAccessibilityLabel = nil
   }
 
@@ -322,11 +380,18 @@ final class FeedPostExternalEmbedView: UIView {
   }
 
   @objc private func cardTapped() {
-    guard let currentURL else { return }
-    onOpenLink?(currentURL)
+      _ = activate()
   }
 
   override func accessibilityActivate() -> Bool {
+      activate()
+    }
+
+    private func activate() -> Bool {
+      if opensInHostedRow, let onPlay {
+        onPlay()
+        return true
+      }
     guard let currentURL, let onOpenLink else { return false }
     onOpenLink(currentURL)
     return true

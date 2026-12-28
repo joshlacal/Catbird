@@ -2043,15 +2043,11 @@
       "var.static:textAccessibilityIdentifier:unused": 1
     },
     "Catbird/Features/Feed/Views/NativeRow/NativeFeedRowActions.swift": {
-      "function.constructor:init(post:hasAppliedShadow:text:displayName:handle:timeText:timeAccessibilityLabel:verification:isAutomated:pronouns:replyIndicator:actionBarState:actionBarCounts:avatarURL:embed:presentation:):unused": 1,
-      "function.constructor:init(post:layout:text:displayName:handle:timeText:timeAccessibilityLabel:verification:isAutomated:actionBarState:metadataColor:actionBarCounts:avatarURL:repost:pronouns:replyIndicator:embed:cardColors:largerAltTextBadges:autoplayVideos:parentPost:presentation:):unused": 1,
       "var.instance:post:unused": 2,
       "var.instance:reposterName:assignOnlyProperty": 1,
       "var.instance:targetHandle:assignOnlyProperty": 1
     },
     "Catbird/Features/Feed/Views/NativeRow/NativeFeedRowCoordinator.swift": {
-      "function.constructor:init(post:postURIString:authorDIDString:contentAccessibilityIdentifier:avatarAccessibilityLabel:createdAt:displayName:handle:nameAttributedText:handleAttributedText:verification:isAutomated:pronouns:pronounSize:replyIndicator:text:counts:canCopyLink:avatarURL:avatarRequest:embed:):unused": 1,
-      "function.constructor:init(postID:post:postURIString:authorDIDString:contentAccessibilityIdentifier:avatarAccessibilityLabel:createdAt:displayName:handle:nameAttributedText:handleAttributedText:verification:isAutomated:pronouns:pronounSize:replyIndicator:text:signature:counts:canCopyLink:avatarURL:avatarRequest:repost:embed:parentPost:):unused": 1,
       "function.method.instance:actions(for:):unused": 1,
       "function.method.instance:existingPostModels(forURI:):unused": 1,
       "function.method.instance:mergedPost(forURI:):unused": 1,
@@ -3058,5 +3054,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 2083
+  "totalUnused": 2079
 }
