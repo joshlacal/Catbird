@@ -178,8 +178,7 @@ struct AppStateSwitchRefreshTests {
     let subsHeld = server.holdNextRequest(for: "/xrpc/app.bsky.notification.listActivitySubscriptions")
     await state.refreshAfterAccountSwitch()
 
-    try await waitForHold(prefsHeld)
-    try await waitForHold(subsHeld)
+    try await waitForHold(prefsHeld, subsHeld)
 
     let started = ContinuousClock.now
     try await state.suspendForAccountSwitch()
@@ -196,11 +195,38 @@ struct AppStateSwitchRefreshTests {
   }
 
   private func waitForHold(
-    _ stream: AsyncStream<Void>,
+    _ streams: AsyncStream<Void>...,
+    timeout: Duration = .seconds(2),
     sourceLocation: SourceLocation = #_sourceLocation
   ) async throws {
-    var iterator = stream.makeAsyncIterator()
-    let held = await iterator.next() != nil
-    try #require(held, sourceLocation: sourceLocation)
+    let outcome = await withTaskGroup(of: Bool?.self) { group -> Bool? in
+      for stream in streams {
+        group.addTask {
+          var iterator = stream.makeAsyncIterator()
+          return await iterator.next() != nil
+        }
+      }
+      group.addTask {
+        try? await Task.sleep(for: timeout)
+        return nil
+      }
+
+      var remaining = streams.count
+      while remaining > 0, let result = await group.next() {
+        guard result == true else {
+          group.cancelAll()
+          return result
+        }
+        remaining -= 1
+      }
+      group.cancelAll()
+      return true
+    }
+
+    let message: Comment =
+      outcome == nil
+      ? "Timed out waiting for held request(s) after \(timeout)"
+      : "Hold stream finished before request was held"
+    try #require(outcome == true, message, sourceLocation: sourceLocation)
   }
 }
