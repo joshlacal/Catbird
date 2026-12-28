@@ -1,552 +1,837 @@
 import Foundation
 import OSLog
 import Petrel
-import NukeUI
 import SwiftUI
 
 /// Logged-out landing screen for starter pack links, populating details anonymously and bridging to sign-up
 public struct StarterPackLandingView: View {
-    let flowID: UUID
-    let starterPackURI: ATProtocolURI
-    var onDismiss: (() -> Void)? = nil
-    
-    @Environment(\.dismiss) private var dismiss
-    @Environment(AppStateManager.self) private var appStateManager
-    @Environment(\.displayScale) private var displayScale
-    @State private var starterPack: AppBskyGraphDefs.StarterPackView?
-    @State private var sampledMembers: [AppBskyGraphDefs.ListItemView] = []
-    @State private var totalMemberCount: Int = 0
-    @State private var isLoading: Bool = true
-    @State private var errorMessage: String?
-    @State private var activeSheet: LandingSheet?
-    @State private var pendingAuthAfterAgreement: PendingAuthSheet?
-    @AppStorage(CommunityStandards.acceptedAgreementVersionKey) private var acceptedAgreementVersion = 0
-    private let logger = Logger(subsystem: "blue.catbird", category: "StarterPackLandingView")
+  let flowID: UUID
+  let starterPackURI: ATProtocolURI
+  var onDismiss: (() -> Void)? = nil
 
-    private enum PendingAuthSheet: Hashable {
-        case signup
-        case login
+  @Environment(\.dismiss) private var dismiss
+  @Environment(AppStateManager.self) private var appStateManager
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
 
-        var authMode: LoginView.AuthMode {
-            switch self {
-            case .signup: return .signup
-            case .login: return .login
-            }
-        }
-    }
+  @State private var starterPack: AppBskyGraphDefs.StarterPackView?
+  @State private var sampledMembers: [AppBskyGraphDefs.ListItemView] = []
+  @State private var totalMemberCount: Int = 0
+  @State private var excludedMemberDIDs: Set<String> = []
+  @State private var excludedFeedURIs: Set<String> = []
+  @State private var expandedMemberDIDs: Set<String> = []
+  @State private var expandedFeedURIs: Set<String> = []
+  @State private var isLoading: Bool = true
+  @State private var errorMessage: String?
+  @State private var activeSheet: LandingSheet?
+  @State private var pendingAuthAfterAgreement: PendingAuthSheet?
+  @AppStorage(CommunityStandards.acceptedAgreementVersionKey) private var acceptedAgreementVersion = 0
+  private let logger = Logger(subsystem: "blue.catbird", category: "StarterPackLandingView")
 
-    private enum LandingSheet: Identifiable {
-        case communityStandards(next: PendingAuthSheet)
-        case login(PendingAuthSheet)
+  private var reduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
 
-        var id: String {
-            switch self {
-            case .communityStandards(let next): return "communityStandards-\(next)"
-            case .login(let target): return "login-\(target)"
-            }
-        }
-    }
-    
-    public init(flowID: UUID = UUID(), starterPackURI: ATProtocolURI, onDismiss: (() -> Void)? = nil) {
-        self.flowID = flowID
-        self.starterPackURI = starterPackURI
-        self.onDismiss = onDismiss
-    }
-    
-    public init?(flowID: UUID = UUID(), uriString: String, onDismiss: (() -> Void)? = nil) {
-        guard let uri = try? ATProtocolURI(uriString: uriString) else { return nil }
-        self.flowID = flowID
-        self.starterPackURI = uri
-        self.onDismiss = onDismiss
-    }
-    
-    public var body: some View {
-        NavigationStack {
-            ZStack {
-                if isLoading {
-                    ProgressView("Loading starter pack…")
-                        .appFont(AppTextRole.subheadline)
-                        .foregroundStyle(.secondary)
-                } else if let error = errorMessage {
-                    unavailableView(message: error)
-                } else if let pack = starterPack {
-                    contentView(pack)
-                }
-            }
-            .navigationTitle("Starter Pack")
-            .modifier(StarterPackLandingInlineTitleModifier())
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") {
-                        handleDismiss()
-                    }
-                }
-            }
-            .sheet(item: $activeSheet, onDismiss: {
-                if let next = pendingAuthAfterAgreement {
-                    pendingAuthAfterAgreement = nil
-                    activeSheet = .login(next)
-                }
-            }) { sheet in
-                switch sheet {
-                case .communityStandards(let next):
-                    CommunityStandardsAgreementView(
-                        onAgree: {
-                            CommunityStandards.recordAcceptanceBeforeSignIn()
-                            pendingAuthAfterAgreement = next
-                            activeSheet = nil
-                        },
-                        onCancel: {
-                            pendingAuthAfterAgreement = nil
-                            activeSheet = nil
-                        }
-                    )
-                case .login(let target):
-                    LoginView(initialAuthMode: target.authMode, isPresentedModally: true)
-                        .environment(appStateManager)
-                }
-            }
-            .onChange(of: appStateManager.lifecycle) { _, newLifecycle in
-                if newLifecycle.isAuthenticated {
-                    handleDismiss()
-                }
-            }
-            .task {
-                StarterPackOnboardingManager.shared.setActiveFlowID(flowID)
-                await fetchStarterPack()
-            }
-        }
-        .modifier(StarterPackLandingSheetSizingModifier())
-    }
-    
-    // MARK: - Main Content View
-    
-    private func contentView(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                // Header
-                VStack(spacing: 12) {
-                    // Creator Info
-                    HStack(spacing: 8) {
-                        if let avatar = pack.creator.avatar?.uriString(), let url = URL(string: avatar) {
-                            LazyImage(request: ImageRequestFactory.avatar(url, pointSize: 32, scale: displayScale)) { state in
-                                if let image = state.image {
-                                    image.resizable().scaledToFill()
-                                } else {
-                                    Circle().fill(Color.secondary.opacity(0.2))
-                                }
-                            }
-                            .frame(width: 32, height: 32)
-                            .clipShape(Circle())
-                        }
-                        
-                        if let displayName = pack.creator.displayName, !displayName.isEmpty {
-                            Text("Curated by \(displayName)", comment: "Attribution showing who created the starter pack. Placeholder is the creator's display name.")
-                                .appFont(AppTextRole.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        } else {
-                            Text("Curated by @\(pack.creator.handle.description)", comment: "Attribution showing who created the starter pack when only their handle is available. Placeholder is the creator's handle.")
-                                .appFont(AppTextRole.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    
-                    let (packName, packDesc): (String?, String?) = {
-                        if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self) {
-                            return (starterpack.name, starterpack.description)
-                        }
-                        return (nil, nil)
-                    }()
-                    
-                    Group {
-                        if let packName, !packName.isEmpty {
-                            Text(packName)
-                        } else {
-                            Text("Starter Pack", comment: "Fallback title when a starter pack has no custom name.")
-                        }
-                    }
-                        .appFont(AppTextRole.title1)
-                        .fontWeight(.bold)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
-                    
-                    if let description = packDesc, !description.isEmpty {
-                        Text(description)
-                            .appFont(AppTextRole.body)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
-                    }
-                }
-                .padding(.top, 16)
-                // Stats Card
-                HStack(spacing: 32) {
-                    VStack(spacing: 4) {
-                        Text(totalMemberCount, format: .number)
-                            .appFont(AppTextRole.title2)
-                            .fontWeight(.bold)
-                        Text("People", comment: "Stat label below the member count in a starter pack.")
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    
-                    if let feeds = pack.feeds, !feeds.isEmpty {
-                        Divider().frame(height: 32)
-                        VStack(spacing: 4) {
-                            Text(feeds.count, format: .number)
-                                .appFont(AppTextRole.title2)
-                                .fontWeight(.bold)
-                            Text("Feeds", comment: "Stat label below the custom feed count in a starter pack.")
-                                .appFont(AppTextRole.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    
-                    if let joinedCount = pack.joinedAllTimeCount {
-                        Divider().frame(height: 32)
-                        VStack(spacing: 4) {
-                            Text(joinedCount, format: .number)
-                                .appFont(AppTextRole.title2)
-                                .fontWeight(.bold)
-                            Text("Joined", comment: "Stat label below the count of users who joined via this starter pack.")
-                                .appFont(AppTextRole.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .padding(.vertical, 12)
-                .padding(.horizontal, 24)
-                .background(Color.secondary.opacity(0.1))
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                
-                // Sampled Members Section
-                if !sampledMembers.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Included Accounts")
-                            .appFont(AppTextRole.headline)
-                            .padding(.horizontal, 24)
-                        
-                        LazyVStack(spacing: 8) {
-                            ForEach(sampledMembers, id: \.uri) { item in
-                                memberRow(item.subject)
-                            }
-                        }
-                        .padding(.horizontal, 24)
-                    }
-                }
-                
-                // Feeds Section
-                if let feeds = pack.feeds, !feeds.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Included Feeds")
-                            .appFont(AppTextRole.headline)
-                            .padding(.horizontal, 24)
-                        
-                        ForEach(feeds, id: \.uri) { feed in
-                            feedRow(feed)
-                        }
-                        .padding(.horizontal, 24)
-                    }
-                }
-                
-                // Action Buttons
-                VStack(spacing: 12) {
-                    Button(action: joinStarterPackAction) {
-                        Text("Join This Starter Pack")
-                    }
-                    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-                    
-                    Button(action: signinWithPackAction) {
-                        Text("Already have an account? Sign in")
-                    }
-                    .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
-                    
-                    Button(action: signupWithoutPackAction) {
-                        Text("Create an account without this starter pack")
-                    }
-                    .buttonStyle(.catbird(.quiet, size: .sm, fullWidth: true))
-                }
-                .padding(.horizontal, 24)
-                .padding(.top, 8)
-                .padding(.bottom, 32)
-            }
-        }
-    }
-    
-    // MARK: - Row Views
-    
-    private func memberRow(_ member: AppBskyActorDefs.ProfileView) -> some View {
-        HStack(spacing: 12) {
-            if let avatar = member.avatar?.uriString(), let url = URL(string: avatar) {
-                LazyImage(request: ImageRequestFactory.avatar(url, pointSize: 40, scale: displayScale)) { state in
-                    if let image = state.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        Circle().fill(Color.secondary.opacity(0.2))
-                    }
-                }
-                .frame(width: 40, height: 40)
-                .clipShape(Circle())
-            } else {
-                Circle()
-                    .fill(Color.accentColor.opacity(0.2))
-                    .frame(width: 40, height: 40)
-                    .overlay(
-                        Text(member.displayName?.prefix(1) ?? member.handle.description.prefix(1))
-                            .appFont(AppTextRole.caption)
-                            .fontWeight(.bold)
-                    )
-            }
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(member.displayName ?? member.handle.description)
-                    .appFont(AppTextRole.subheadline)
-                    .fontWeight(.bold)
-                    .lineLimit(1)
-                Text(verbatim: "@\(member.handle.description)")
-                    .appFont(AppTextRole.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            
-            Spacer()
-        }
-        .padding(.vertical, 4)
-    }
-    
-    private func feedRow(_ feed: AppBskyFeedDefs.GeneratorView) -> some View {
-        HStack(spacing: 12) {
-            if let avatar = feed.avatar?.uriString(), let url = URL(string: avatar) {
-                LazyImage(request: ImageRequestFactory.image(url, pointSize: CGSize(width: 40, height: 40), scale: displayScale)) { state in
-                    if let image = state.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.secondary.opacity(0.2))
-                    }
-                }
-                .frame(width: 40, height: 40)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            } else {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.2))
-                    .frame(width: 40, height: 40)
-                    .overlay(Image(systemName: "number").foregroundStyle(.accent))
-            }
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(feed.displayName)
-                    .appFont(AppTextRole.subheadline)
-                    .fontWeight(.bold)
-                    .lineLimit(1)
-                if let creator = feed.creator.displayName {
-                    Text("by \(creator)", comment: "Feed creator attribution in starter pack preview. Placeholder is the creator's display name.")
-                        .appFont(AppTextRole.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            Spacer()
-        }
-        .padding(.vertical, 4)
-    }
-    
-    // MARK: - Unavailable View
-    
-    private func unavailableView(message: String) -> some View {
-        VStack(spacing: 20) {
-            Spacer()
-            Image(systemName: "exclamationmark.triangle.fill")
-                .appFont(size: 48, weight: .regular, relativeTo: .body)
-                .foregroundStyle(.secondary)
-            
-            Text("Starter Pack Unavailable")
-                .appFont(AppTextRole.title2)
-                .fontWeight(.bold)
-            
-            Text(message)
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
-            
-            VStack(spacing: Space.md) {
-                Button {
-                    Task {
-                        await fetchStarterPack()
-                    }
-                } label: {
-                    Text("Try Again", comment: "Button retrying loading a starter pack that failed to load.")
-                }
-                .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-                .accessibilityIdentifier("starterPack.retry")
+  private var selectedMemberCount: Int {
+    max(0, totalMemberCount - excludedMemberDIDs.count)
+  }
 
-                Button(action: signupWithoutPackAction) {
-                    Text("Create an account without this starter pack")
-                }
-                .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
-                
-                Button("Back") {
-                    handleDismiss()
-                }
-                .buttonStyle(.catbird(.quiet, size: .md, fullWidth: true))
-            }
-            .padding(.horizontal, 32)
-            .padding(.top, 12)
-            
-            Spacer()
-        }
+  private var areAllSampledMembersSelected: Bool {
+    !sampledMembers.isEmpty
+      && sampledMembers.allSatisfy { !excludedMemberDIDs.contains($0.subject.did.didString()) }
+  }
+
+  private enum PendingAuthSheet: Hashable {
+    case signup
+    case login
+
+    var authMode: LoginView.AuthMode {
+      switch self {
+      case .signup: return .signup
+      case .login: return .login
+      }
     }
-    
-    // MARK: - Actions
-    
-    private func handleDismiss() {
-        if !appStateManager.lifecycle.isAuthenticated {
-            StarterPackOnboardingManager.shared.clearPendingContext()
+  }
+
+  private enum LandingSheet: Identifiable {
+    case communityStandards(next: PendingAuthSheet)
+    case login(PendingAuthSheet)
+
+    var id: String {
+      switch self {
+      case .communityStandards(let next): return "communityStandards-\(next)"
+      case .login(let target): return "login-\(target)"
+      }
+    }
+  }
+
+  public init(flowID: UUID = UUID(), starterPackURI: ATProtocolURI, onDismiss: (() -> Void)? = nil) {
+    self.flowID = flowID
+    self.starterPackURI = starterPackURI
+    self.onDismiss = onDismiss
+  }
+
+  public init?(flowID: UUID = UUID(), uriString: String, onDismiss: (() -> Void)? = nil) {
+    guard let uri = try? ATProtocolURI(uriString: uriString) else { return nil }
+    self.flowID = flowID
+    self.starterPackURI = uri
+    self.onDismiss = onDismiss
+  }
+
+  public var body: some View {
+    NavigationStack {
+      ZStack {
+        theme.surface(.canvas)
+          .ignoresSafeArea()
+
+        if isLoading {
+          ProgressView("Loading starter pack…")
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(theme.text(.secondary))
+        } else if let error = errorMessage {
+          unavailableView(message: error)
+        } else if let pack = starterPack {
+          contentView(pack)
         }
-        if let onDismiss {
-            onDismiss()
+      }
+      .navigationTitle("Starter Pack")
+      .modifier(StarterPackLandingInlineTitleModifier())
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Close") {
+            handleDismiss()
+          }
+        }
+      }
+      .sheet(
+        item: $activeSheet,
+        onDismiss: {
+          if let next = pendingAuthAfterAgreement {
+            pendingAuthAfterAgreement = nil
+            activeSheet = .login(next)
+          }
+        }
+      ) { sheet in
+        switch sheet {
+        case .communityStandards(let next):
+          CommunityStandardsAgreementView(
+            onAgree: {
+              CommunityStandards.recordAcceptanceBeforeSignIn()
+              pendingAuthAfterAgreement = next
+              activeSheet = nil
+            },
+            onCancel: {
+              pendingAuthAfterAgreement = nil
+              activeSheet = nil
+            }
+          )
+        case .login(let target):
+          LoginView(initialAuthMode: target.authMode, isPresentedModally: true)
+            .environment(appStateManager)
+        }
+      }
+      .onChange(of: appStateManager.lifecycle) { _, newLifecycle in
+        if newLifecycle.isAuthenticated {
+          handleDismiss()
+        }
+      }
+      .task {
+        StarterPackOnboardingManager.shared.setActiveFlowID(flowID)
+        await fetchStarterPack()
+      }
+    }
+    .modifier(StarterPackLandingSheetSizingModifier())
+  }
+
+  // MARK: - Main Content View
+
+  private func contentView(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: Space.xxl) {
+        editorialHeader(pack)
+        summaryStrip(pack)
+
+        if !sampledMembers.isEmpty {
+          accountsSection
+        }
+
+        if let feeds = pack.feeds, !feeds.isEmpty {
+          feedsSection(feeds)
+        }
+      }
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.top, Space.md)
+      .padding(.bottom, Space.xxl)
+    }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      bottomActionStack(pack)
+    }
+  }
+
+  // MARK: - Editorial Header
+
+  private func editorialHeader(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
+    let (packName, packDesc): (String?, String?) = {
+      if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self) {
+        return (starterpack.name, starterpack.description)
+      }
+      return (nil, nil)
+    }()
+
+    return VStack(alignment: .leading, spacing: Space.md) {
+      HStack(spacing: Space.sm) {
+        CatbirdAvatar(
+          url: pack.creator.avatar.flatMap { URL(string: $0.uriString()) },
+          displayName: pack.creator.displayName,
+          handle: pack.creator.handle.description,
+          size: AvatarSize.xs,
+          shape: .circle,
+          did: pack.creator.did.didString()
+        )
+
+        if let displayName = pack.creator.displayName, !displayName.isEmpty {
+          Text(
+            "Curated by \(displayName)",
+            comment: "Attribution showing who created the starter pack. Placeholder is the creator's display name."
+          )
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.secondary))
+          .lineLimit(1)
         } else {
-            dismiss()
+          Text(
+            "Curated by @\(pack.creator.handle.description)",
+            comment: "Attribution showing who created the starter pack when only their handle is available. Placeholder is the creator's handle."
+          )
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.secondary))
+          .lineLimit(1)
         }
+      }
+
+      Group {
+        if let packName, !packName.isEmpty {
+          Text(packName)
+        } else {
+          Text("Starter Pack", comment: "Fallback title when a starter pack has no custom name.")
+        }
+      }
+      .appFont(AppTextRole.title1, weight: .bold)
+      .foregroundStyle(theme.text(.primary))
+      .multilineTextAlignment(.leading)
+
+      if let description = packDesc, !description.isEmpty {
+        Text(description)
+          .appFont(AppTextRole.body)
+          .foregroundStyle(theme.text(.secondary))
+          .multilineTextAlignment(.leading)
+      }
     }
-    
-    private func joinStarterPackAction() {
-        guard let pack = starterPack else { return }
-        let packName: String? = {
-            if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self),
-               !starterpack.name.isEmpty {
-                return starterpack.name
-            }
-            return nil
-        }()
-        
-        let pending = StarterPackPendingContext(
-            flowID: flowID,
-            uri: pack.uri.uriString(),
-            cid: pack.cid.string,
-            name: packName,
-            creatorDID: pack.creator.did.didString(),
-            listUri: pack.list?.uri.uriString(),
-            feedUris: pack.feeds?.map { $0.uri.uriString() },
-            entryIntent: .signup
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  // MARK: - Hairline Summary Strip
+
+  private func summaryStrip(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
+    let feedCount = pack.feeds?.count ?? 0
+    let joinedCount = pack.joinedAllTimeCount
+
+    return VStack(spacing: 0) {
+      CatbirdHairline()
+
+      HStack(spacing: 0) {
+        summaryStatCell(
+          value: totalMemberCount.formatted(.number),
+          label: String(localized: "People", comment: "Stat label next to the member count in a starter pack.")
         )
-        StarterPackOnboardingManager.shared.setPendingContext(pending)
-        logger.info("Saved pending starter pack context for join: \(pack.uri.uriString()) (flow: \(self.flowID.uuidString))")
-        presentAuthFlow(.signup)
+
+        if feedCount > 0 {
+          CatbirdHairline(axis: .vertical)
+            .frame(height: Space.xl)
+          summaryStatCell(
+            value: feedCount.formatted(.number),
+            label: String(localized: "Feeds", comment: "Stat label next to the custom feed count in a starter pack.")
+          )
+        }
+
+        if let joinedCount {
+          CatbirdHairline(axis: .vertical)
+            .frame(height: Space.xl)
+          summaryStatCell(
+            value: joinedCount.formatted(.number.notation(.compactName)),
+            label: String(localized: "Joined", comment: "Stat label next to the count of users who joined via this starter pack.")
+          )
+        }
+      }
+      .padding(.vertical, Space.md)
+
+      CatbirdHairline()
     }
-    private func signinWithPackAction() {
-        guard let pack = starterPack else { return }
-        let packName: String? = {
-            if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self),
-               !starterpack.name.isEmpty {
-                return starterpack.name
+  }
+
+  private func summaryStatCell(value: String, label: String) -> some View {
+    Text(verbatim: "\(value) \(label)")
+      .appFont(AppTextRole.subheadline, weight: .semibold, monospacedDigits: true)
+      .monospacedDigit()
+      .foregroundStyle(theme.text(.primary))
+      .lineLimit(1)
+      .minimumScaleFactor(0.8)
+      .frame(maxWidth: .infinity)
+      .padding(.horizontal, Space.xs)
+  }
+
+  // MARK: - Included Accounts Section
+
+  private var accountsSection: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      CatbirdSectionHeader(
+        "Included Accounts",
+        actionTitle: areAllSampledMembersSelected ? "Clear" : "Select All",
+        action: toggleAllSampledMembers
+      )
+
+      LazyVStack(spacing: 0) {
+        ForEach(Array(sampledMembers.enumerated()), id: \.element.uri) { index, item in
+          memberRow(item.subject)
+          if index < sampledMembers.count - 1 {
+            CatbirdHairline()
+          }
+        }
+      }
+      .catbirdCard(.embed)
+      .catbirdElevation(.raised)
+    }
+  }
+
+  private func memberRow(_ member: AppBskyActorDefs.ProfileView) -> some View {
+    let did = member.did.didString()
+    let isSelected = !excludedMemberDIDs.contains(did)
+    let bio = member.description?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let hasBio = bio.map { !$0.isEmpty } ?? false
+    let isExpanded = expandedMemberDIDs.contains(did)
+    let displayName = (member.displayName?.isEmpty == false) ? member.displayName! : member.handle.description
+
+    return VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.md) {
+        Button {
+          if hasBio {
+            toggleMemberExpanded(did)
+          } else {
+            toggleMemberSelection(did)
+          }
+        } label: {
+          HStack(spacing: Space.md) {
+            CatbirdAvatar(
+              url: member.avatar.flatMap { URL(string: $0.uriString()) },
+              displayName: member.displayName,
+              handle: member.handle.description,
+              size: AvatarSize.md,
+              shape: .circle,
+              did: did
+            )
+
+            VStack(alignment: .leading, spacing: Space.hairline) {
+              Text(displayName)
+                .appFont(AppTextRole.subheadline, weight: .semibold)
+                .foregroundStyle(theme.text(.primary))
+                .lineLimit(1)
+
+              Text(verbatim: "@\(member.handle.description)")
+                .appFont(AppTextRole.caption)
+                .foregroundStyle(theme.text(.secondary))
+                .lineLimit(1)
             }
-            return nil
-        }()
-        
-        let pending = StarterPackPendingContext(
-            flowID: flowID,
-            uri: pack.uri.uriString(),
-            cid: pack.cid.string,
-            name: packName,
-            creatorDID: pack.creator.did.didString(),
-            listUri: pack.list?.uri.uriString(),
-            feedUris: pack.feeds?.map { $0.uri.uriString() },
-            entryIntent: .existingAccountLogin
+
+            Spacer(minLength: Space.xs)
+          }
+          .frame(minHeight: ControlHeight.minHitTarget)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(
+          hasBio
+            ? String(localized: "Double-tap to preview bio", comment: "Accessibility hint for expanding an account bio in a starter pack.")
+            : String(localized: "Double-tap to toggle selection", comment: "Accessibility hint for toggling an account in a starter pack.")
         )
-        StarterPackOnboardingManager.shared.setPendingContext(pending)
-        logger.info("Saved pending starter pack context for sign-in: \(pack.uri.uriString()) (flow: \(self.flowID.uuidString))")
-        presentAuthFlow(.login)
+
+        selectionToggleButton(
+          isSelected: isSelected,
+          accessibilityLabel: displayName
+        ) {
+          toggleMemberSelection(did)
+        }
+      }
+
+      if isExpanded, let bio, !bio.isEmpty {
+        Text(bio)
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.secondary))
+          .multilineTextAlignment(.leading)
+          .padding(.leading, AvatarSize.md + Space.md)
+          .padding(.trailing, Space.md)
+          .padding(.bottom, Space.xs)
+      }
+    }
+    .padding(.horizontal, Space.lg)
+    .padding(.vertical, Space.sm)
+  }
+
+  // MARK: - Included Feeds Section
+
+  private func feedsSection(_ feeds: [AppBskyFeedDefs.GeneratorView]) -> some View {
+    let allFeedsSelected = feeds.allSatisfy { !excludedFeedURIs.contains($0.uri.uriString()) }
+
+    return VStack(alignment: .leading, spacing: Space.sm) {
+      CatbirdSectionHeader(
+        "Included Feeds",
+        actionTitle: allFeedsSelected ? "Clear" : "Select All",
+        action: { toggleAllFeeds(feeds) }
+      )
+
+      VStack(spacing: 0) {
+        ForEach(Array(feeds.enumerated()), id: \.element.uri) { index, feed in
+          feedRow(feed)
+          if index < feeds.count - 1 {
+            CatbirdHairline()
+          }
+        }
+      }
+      .catbirdCard(.embed)
+      .catbirdElevation(.raised)
+    }
+  }
+
+  private func feedRow(_ feed: AppBskyFeedDefs.GeneratorView) -> some View {
+    let uri = feed.uri.uriString()
+    let isSelected = !excludedFeedURIs.contains(uri)
+    let feedDescription = feed.description?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let hasDescription = feedDescription.map { !$0.isEmpty } ?? false
+    let isExpanded = expandedFeedURIs.contains(uri)
+
+    return VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.md) {
+        Button {
+          if hasDescription {
+            toggleFeedExpanded(uri)
+          } else {
+            toggleFeedSelection(uri)
+          }
+        } label: {
+          HStack(spacing: Space.md) {
+            if let avatarURL = feed.avatar.flatMap({ URL(string: $0.uriString()) }) {
+              CatbirdAvatar(
+                url: avatarURL,
+                displayName: feed.displayName,
+                size: AvatarSize.md,
+                shape: .squircle(.sm)
+              )
+            } else {
+              CatbirdSymbolTile(glyph: .symbol("number"), radius: .sm)
+                .frame(width: AvatarSize.md, height: AvatarSize.md)
+            }
+
+            VStack(alignment: .leading, spacing: Space.hairline) {
+              Text(feed.displayName)
+                .appFont(AppTextRole.subheadline, weight: .semibold)
+                .foregroundStyle(theme.text(.primary))
+                .lineLimit(1)
+
+              Text(
+                "by @\(feed.creator.handle.description)",
+                comment: "Feed creator attribution in starter pack preview. Placeholder is the creator's handle."
+              )
+              .appFont(AppTextRole.caption)
+              .foregroundStyle(theme.text(.secondary))
+              .lineLimit(1)
+            }
+
+            Spacer(minLength: Space.xs)
+          }
+          .frame(minHeight: ControlHeight.minHitTarget)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(
+          hasDescription
+            ? String(localized: "Double-tap to preview feed description", comment: "Accessibility hint for expanding a feed description in a starter pack.")
+            : String(localized: "Double-tap to toggle selection", comment: "Accessibility hint for toggling a feed in a starter pack.")
+        )
+
+        selectionToggleButton(
+          isSelected: isSelected,
+          accessibilityLabel: feed.displayName
+        ) {
+          toggleFeedSelection(uri)
+        }
+      }
+
+      if isExpanded, let feedDescription, !feedDescription.isEmpty {
+        Text(feedDescription)
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.secondary))
+          .multilineTextAlignment(.leading)
+          .padding(.leading, AvatarSize.md + Space.md)
+          .padding(.trailing, Space.md)
+          .padding(.bottom, Space.xs)
+      }
+    }
+    .padding(.horizontal, Space.lg)
+    .padding(.vertical, Space.sm)
+  }
+
+  // MARK: - Selection Toggle Control
+
+  private func selectionToggleButton(
+    isSelected: Bool,
+    accessibilityLabel: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+        .catbirdSymbol(.toolbar, weight: .medium)
+        .foregroundStyle(isSelected ? theme.accentChrome : theme.border(.prominent))
+        .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(accessibilityLabel)
+    .accessibilityValue(
+      isSelected
+        ? String(localized: "Selected", comment: "Accessibility state for a selected starter pack item.")
+        : String(localized: "Not selected", comment: "Accessibility state for an unselected starter pack item.")
+    )
+    .accessibilityAddTraits(.isToggle)
+  }
+
+  // MARK: - Bottom Action Stack
+
+  private func bottomActionStack(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
+    VStack(spacing: 0) {
+      CatbirdHairline()
+
+      VStack(spacing: Space.sm) {
+        Button(action: joinStarterPackAction) {
+          Text(primaryJoinButtonTitle(for: pack))
+            .monospacedDigit()
+        }
+        .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+
+        Button(action: signinWithPackAction) {
+          Text("Already have an account? Sign in")
+        }
+        .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
+
+        Button(action: signupWithoutPackAction) {
+          Text("Create an account without this starter pack")
+        }
+        .buttonStyle(.catbird(.quiet, size: .sm, fullWidth: true))
+      }
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.top, Space.md)
+      .padding(.bottom, Space.lg)
+    }
+    .background(theme.surface(.canvas))
+  }
+
+  private func selectedFeeds(in pack: AppBskyGraphDefs.StarterPackView) -> [AppBskyFeedDefs.GeneratorView] {
+    (pack.feeds ?? []).filter { !excludedFeedURIs.contains($0.uri.uriString()) }
+  }
+
+  private func primaryJoinButtonTitle(for pack: AppBskyGraphDefs.StarterPackView) -> String {
+    let people = selectedMemberCount
+    let feeds = selectedFeeds(in: pack).count
+
+    if people > 0 && feeds > 0 {
+      return String(
+        localized: "Join with \(people) People & \(feeds) Feeds",
+        comment: "Primary button title showing selected people and feed counts in a starter pack."
+      )
+    } else if people > 0 {
+      return String(
+        localized: "Join with \(people) People",
+        comment: "Primary button title showing selected people count in a starter pack."
+      )
+    } else if feeds > 0 {
+      return String(
+        localized: "Join with \(feeds) Feeds",
+        comment: "Primary button title showing selected feed count in a starter pack."
+      )
+    }
+    return String(
+      localized: "Join This Starter Pack",
+      comment: "Fallback primary button title for joining a starter pack."
+    )
+  }
+
+  // MARK: - Curation State Mutations
+
+  private func toggleMemberSelection(_ did: String) {
+    Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
+      if excludedMemberDIDs.contains(did) {
+        excludedMemberDIDs.remove(did)
+      } else {
+        excludedMemberDIDs.insert(did)
+      }
+    }
+  }
+
+  private func toggleAllSampledMembers() {
+    Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
+      if areAllSampledMembersSelected {
+        excludedMemberDIDs.formUnion(sampledMembers.map { $0.subject.did.didString() })
+      } else {
+        excludedMemberDIDs.removeAll()
+      }
+    }
+  }
+
+  private func toggleMemberExpanded(_ did: String) {
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+      if expandedMemberDIDs.contains(did) {
+        expandedMemberDIDs.remove(did)
+      } else {
+        expandedMemberDIDs.insert(did)
+      }
+    }
+  }
+
+  private func toggleFeedSelection(_ uri: String) {
+    Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
+      if excludedFeedURIs.contains(uri) {
+        excludedFeedURIs.remove(uri)
+      } else {
+        excludedFeedURIs.insert(uri)
+      }
+    }
+  }
+
+  private func toggleAllFeeds(_ feeds: [AppBskyFeedDefs.GeneratorView]) {
+    let allSelected = feeds.allSatisfy { !excludedFeedURIs.contains($0.uri.uriString()) }
+    Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
+      if allSelected {
+        excludedFeedURIs.formUnion(feeds.map { $0.uri.uriString() })
+      } else {
+        excludedFeedURIs.removeAll()
+      }
+    }
+  }
+
+  private func toggleFeedExpanded(_ uri: String) {
+    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+      if expandedFeedURIs.contains(uri) {
+        expandedFeedURIs.remove(uri)
+      } else {
+        expandedFeedURIs.insert(uri)
+      }
+    }
+  }
+
+  // MARK: - Unavailable View
+
+  private func unavailableView(message: String) -> some View {
+    VStack(spacing: Space.xl) {
+      Spacer()
+      Image(systemName: "exclamationmark.triangle.fill")
+        .catbirdSymbol(.hero)
+        .foregroundStyle(theme.text(.secondary))
+
+      Text("Starter Pack Unavailable")
+        .appFont(AppTextRole.title2, weight: .bold)
+        .foregroundStyle(theme.text(.primary))
+
+      Text(message)
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(theme.text(.secondary))
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, Space.x3l)
+
+      VStack(spacing: Space.md) {
+        Button {
+          Task {
+            await fetchStarterPack()
+          }
+        } label: {
+          Text("Try Again", comment: "Button retrying loading a starter pack that failed to load.")
+        }
+        .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+        .accessibilityIdentifier("starterPack.retry")
+
+        Button(action: signupWithoutPackAction) {
+          Text("Create an account without this starter pack")
+        }
+        .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
+
+        Button("Back") {
+          handleDismiss()
+        }
+        .buttonStyle(.catbird(.quiet, size: .md, fullWidth: true))
+      }
+      .padding(.horizontal, Space.x3l)
+      .padding(.top, Space.md)
+
+      Spacer()
+    }
+  }
+
+  // MARK: - Actions
+
+  private func handleDismiss() {
+    if !appStateManager.lifecycle.isAuthenticated {
+      StarterPackOnboardingManager.shared.clearPendingContext()
+    }
+    if let onDismiss {
+      onDismiss()
+    } else {
+      dismiss()
+    }
+  }
+
+  private func makePendingContext(
+    for pack: AppBskyGraphDefs.StarterPackView,
+    entryIntent: StarterPackEntryIntent
+  ) -> StarterPackPendingContext {
+    let packName: String? = {
+      if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self),
+        !starterpack.name.isEmpty
+      {
+        return starterpack.name
+      }
+      return nil
+    }()
+
+    let curatedFeedURIs: [String]? = pack.feeds.map { feeds in
+      feeds
+        .map { $0.uri.uriString() }
+        .filter { !excludedFeedURIs.contains($0) }
     }
 
-    private func signupWithoutPackAction() {
+    return StarterPackPendingContext(
+      flowID: flowID,
+      uri: pack.uri.uriString(),
+      cid: pack.cid.string,
+      name: packName,
+      creatorDID: pack.creator.did.didString(),
+      listUri: pack.list?.uri.uriString(),
+      feedUris: curatedFeedURIs,
+      excludedMemberDIDs: excludedMemberDIDs.isEmpty ? nil : excludedMemberDIDs,
+      selectedMemberCount: selectedMemberCount,
+      entryIntent: entryIntent
+    )
+  }
+
+  private func joinStarterPackAction() {
+    guard let pack = starterPack else { return }
+    let pending = makePendingContext(for: pack, entryIntent: .signup)
+    StarterPackOnboardingManager.shared.setPendingContext(pending)
+    logger.info("Saved pending starter pack context for join: \(pack.uri.uriString()) (flow: \(self.flowID.uuidString))")
+    presentAuthFlow(.signup)
+  }
+
+  private func signinWithPackAction() {
+    guard let pack = starterPack else { return }
+    let pending = makePendingContext(for: pack, entryIntent: .existingAccountLogin)
+    StarterPackOnboardingManager.shared.setPendingContext(pending)
+    logger.info("Saved pending starter pack context for sign-in: \(pack.uri.uriString()) (flow: \(self.flowID.uuidString))")
+    presentAuthFlow(.login)
+  }
+
+  private func signupWithoutPackAction() {
+    StarterPackOnboardingManager.shared.clearPendingContext()
+    logger.info("Cleared pending starter pack context; proceeding to standard signup")
+    presentAuthFlow(.signup)
+  }
+
+  private func presentAuthFlow(_ target: PendingAuthSheet) {
+    if acceptedAgreementVersion >= CommunityStandards.agreementVersion {
+      CommunityStandards.recordAcceptanceBeforeSignIn()
+      activeSheet = .login(target)
+    } else {
+      activeSheet = .communityStandards(next: target)
+    }
+  }
+
+  // MARK: - Data Fetching
+
+  private func fetchStarterPack() async {
+    isLoading = true
+    errorMessage = nil
+
+    do {
+      let unauthClient = await ATProtoClient(baseURL: URL(string: "https://public.api.bsky.app")!)
+      let params = AppBskyGraphGetStarterPack.Parameters(starterPack: starterPackURI)
+      let (code, output) = try await unauthClient.app.bsky.graph.getStarterPack(input: params)
+
+      guard code == 200, let packData = output else {
+        await MainActor.run {
+          self.isLoading = false
+          self.errorMessage = String(
+            localized: "This starter pack is unavailable or may have been deleted.",
+            comment: "Error shown when a starter pack link cannot be found."
+          )
+          StarterPackOnboardingManager.shared.clearPendingContext()
+        }
+        return
+      }
+
+      var members: [AppBskyGraphDefs.ListItemView] = []
+      var count = 0
+
+      if let listUri = packData.starterPack.list?.uri {
+        let listParams = AppBskyGraphGetList.Parameters(list: listUri, limit: 12, cursor: nil)
+        let (listCode, listOutput) = try await unauthClient.app.bsky.graph.getList(input: listParams)
+        if listCode == 200, let listData = listOutput {
+          members = listData.items
+          count = packData.starterPack.list?.listItemCount ?? listData.items.count
+        }
+      }
+
+      let initialExpandedDID = members.first(where: {
+        guard let bio = $0.subject.description?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+          return false
+        }
+        return !bio.isEmpty
+      })?.subject.did.didString()
+
+      await MainActor.run {
+        self.starterPack = packData.starterPack
+        self.sampledMembers = members
+        self.totalMemberCount = count
+        self.excludedMemberDIDs = []
+        self.excludedFeedURIs = []
+        self.expandedMemberDIDs = initialExpandedDID.map { [$0] } ?? []
+        self.expandedFeedURIs = []
+        self.isLoading = false
+      }
+    } catch {
+      await MainActor.run {
+        self.logger.error("Failed to fetch starter pack: \(error)")
+        self.errorMessage = String(
+          localized: "Couldn’t load this starter pack. Check your connection and try again.",
+          comment: "Error shown when loading a starter pack fails due to a network error."
+        )
+        self.isLoading = false
         StarterPackOnboardingManager.shared.clearPendingContext()
-        logger.info("Cleared pending starter pack context; proceeding to standard signup")
-        presentAuthFlow(.signup)
+      }
     }
-
-    private func presentAuthFlow(_ target: PendingAuthSheet) {
-        if acceptedAgreementVersion >= CommunityStandards.agreementVersion {
-            CommunityStandards.recordAcceptanceBeforeSignIn()
-            activeSheet = .login(target)
-        } else {
-            activeSheet = .communityStandards(next: target)
-        }
-    }
-    
-    // MARK: - Data Fetching
-    
-    private func fetchStarterPack() async {
-        isLoading = true
-        errorMessage = nil
-        
-        do {
-            let unauthClient = await ATProtoClient(baseURL: URL(string: "https://public.api.bsky.app")!)
-            let params = AppBskyGraphGetStarterPack.Parameters(starterPack: starterPackURI)
-            let (code, output) = try await unauthClient.app.bsky.graph.getStarterPack(input: params)
-            
-            guard code == 200, let packData = output else {
-                await MainActor.run {
-                    self.isLoading = false
-                    self.errorMessage = String(
-                        localized: "This starter pack is unavailable or may have been deleted.",
-                        comment: "Error shown when a starter pack link cannot be found."
-                    )
-                    StarterPackOnboardingManager.shared.clearPendingContext()
-                }
-                return
-            }
-            
-            var members: [AppBskyGraphDefs.ListItemView] = []
-            var count = 0
-            
-            if let listUri = packData.starterPack.list?.uri {
-                let listParams = AppBskyGraphGetList.Parameters(list: listUri, limit: 12, cursor: nil)
-                let (listCode, listOutput) = try await unauthClient.app.bsky.graph.getList(input: listParams)
-                if listCode == 200, let listData = listOutput {
-                    members = listData.items
-                    count = packData.starterPack.list?.listItemCount ?? listData.items.count
-                }
-            }
-            
-            await MainActor.run {
-                self.starterPack = packData.starterPack
-                self.sampledMembers = members
-                self.totalMemberCount = count
-                self.isLoading = false
-            }
-        } catch {
-            await MainActor.run {
-                self.logger.error("Failed to fetch starter pack: \(error)")
-                self.errorMessage = String(
-                    localized: "Couldn’t load this starter pack. Check your connection and try again.",
-                    comment: "Error shown when loading a starter pack fails due to a network error."
-                )
-                self.isLoading = false
-                StarterPackOnboardingManager.shared.clearPendingContext()
-            }
-        }
-    }
+  }
 }
 
 private struct StarterPackLandingInlineTitleModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        content.navigationBarTitleDisplayMode(.inline)
-        #else
-        content
-        #endif
-    }
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      content.navigationBarTitleDisplayMode(.inline)
+    #else
+      content
+    #endif
+  }
 }
 
 private struct StarterPackLandingSheetSizingModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content.frame(minWidth: 460, idealWidth: 520, minHeight: 540, idealHeight: 620)
-        #else
-        content
-        #endif
-    }
+  func body(content: Content) -> some View {
+    #if os(macOS)
+      content.frame(minWidth: 460, idealWidth: 520, minHeight: 540, idealHeight: 620)
+    #else
+      content
+    #endif
+  }
 }

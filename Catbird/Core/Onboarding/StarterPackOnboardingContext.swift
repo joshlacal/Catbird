@@ -18,6 +18,8 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
     let creatorDID: String?
     let listUri: String?
     let feedUris: [String]?
+    let excludedMemberDIDs: Set<String>?
+    let selectedMemberCount: Int?
     let entryIntent: StarterPackEntryIntent
     
     var displayTitle: String {
@@ -25,6 +27,29 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
             return name
         }
         return String(localized: "Starter Pack", comment: "Fallback title for a Bluesky Starter Pack.")
+    }
+
+    /// Human-readable summary of the user's curated starter-pack selection for sign-in banners.
+    var curatedSelectionSummary: String? {
+        guard let selectedMemberCount else { return nil }
+        let selectedFeedCount = feedUris?.count ?? 0
+        if selectedMemberCount > 0 && selectedFeedCount > 0 {
+            return String(
+                localized: "\(selectedMemberCount) people · \(selectedFeedCount) feeds",
+                comment: "Curated starter pack selection summary showing counts of selected people and feeds."
+            )
+        } else if selectedMemberCount > 0 {
+            return String(
+                localized: "\(selectedMemberCount) people",
+                comment: "Curated starter pack selection summary showing count of selected people."
+            )
+        } else if selectedFeedCount > 0 {
+            return String(
+                localized: "\(selectedFeedCount) feeds",
+                comment: "Curated starter pack selection summary showing count of selected feeds."
+            )
+        }
+        return nil
     }
     
     init(
@@ -35,6 +60,8 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         creatorDID: String? = nil,
         listUri: String? = nil,
         feedUris: [String]? = nil,
+        excludedMemberDIDs: Set<String>? = nil,
+        selectedMemberCount: Int? = nil,
         entryIntent: StarterPackEntryIntent = .signup
     ) {
         self.flowID = flowID
@@ -44,6 +71,8 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         self.creatorDID = creatorDID
         self.listUri = listUri
         self.feedUris = feedUris
+        self.excludedMemberDIDs = excludedMemberDIDs
+        self.selectedMemberCount = selectedMemberCount
         self.entryIntent = entryIntent
     }
     
@@ -55,6 +84,8 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         case creatorDID
         case listUri
         case feedUris
+        case excludedMemberDIDs
+        case selectedMemberCount
         case entryIntent
     }
     
@@ -67,6 +98,8 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
         self.creatorDID = try container.decodeIfPresent(String.self, forKey: .creatorDID)
         self.listUri = try container.decodeIfPresent(String.self, forKey: .listUri)
         self.feedUris = try container.decodeIfPresent([String].self, forKey: .feedUris)
+        self.excludedMemberDIDs = try container.decodeIfPresent(Set<String>.self, forKey: .excludedMemberDIDs)
+        self.selectedMemberCount = try container.decodeIfPresent(Int.self, forKey: .selectedMemberCount)
         self.entryIntent = try container.decodeIfPresent(StarterPackEntryIntent.self, forKey: .entryIntent) ?? .signup
     }
 }
@@ -296,6 +329,23 @@ final class StarterPackOnboardingManager {
         }
         return profileCreatedAt.map { now.timeIntervalSince($0) < 24 * 60 * 60 } ?? false
     }
+
+    /// Filters starter pack members for post-auth bulk follow, excluding ineligible accounts and any DIDs
+    /// deselected by the user during pre-auth starter pack curation.
+    static func filterFinalizationMembers(
+        _ members: [AppBskyGraphDefs.ListItemView],
+        currentAccountDID: String,
+        excludedMemberDIDs: Set<String>?
+    ) -> [AppBskyGraphDefs.ListItemView] {
+        let eligible = StarterPackService.shared.filterEligibleMembers(
+            members,
+            currentAccountDID: currentAccountDID
+        )
+        guard let excluded = excludedMemberDIDs, !excluded.isEmpty else {
+            return eligible
+        }
+        return eligible.filter { !excluded.contains($0.subject.did.didString()) }
+    }
     
     /// Starts background starter pack finalization and surfaces observable status, confirmation toasts, and retryable errors.
     func startCoordinatedFinalization(
@@ -479,7 +529,7 @@ final class StarterPackOnboardingManager {
                     listUri: listUri
                 )
             }
-            feedURIs = packView.feeds?.map { $0.uri.uriString() } ?? []
+            feedURIs = context.feedUris ?? packView.feeds?.map { $0.uri.uriString() } ?? []
         }
         
         // 3. Overlap preference pin sync (not a repo write) with bulk follow repo operations
@@ -503,9 +553,10 @@ final class StarterPackOnboardingManager {
         // 4. Bulk follow members with via strong reference using StarterPackService (idempotent)
         var followedCount = 0
         if !memberItems.isEmpty {
-            let eligible = StarterPackService.shared.filterEligibleMembers(
+            let eligible = Self.filterFinalizationMembers(
                 memberItems,
-                currentAccountDID: appState.userDID
+                currentAccountDID: appState.userDID,
+                excludedMemberDIDs: context.excludedMemberDIDs
             )
             let dids = eligible.map { $0.subject.did }
             if !dids.isEmpty {
