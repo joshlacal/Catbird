@@ -172,7 +172,11 @@ final class MLSUnifiedListController {
   ) async {
     resetForAccountIfNeeded(appState: appState, coordinator: coordinator)
 
-    guard appState.isMLSRuntimeAllowed else {
+    let effectiveState = appState.effectiveMLSAppState
+    let mlsActorDID = effectiveState.userDID
+    guard effectiveState.isMLSRuntimeAllowed,
+      appState.workspaceSessionIdentityResolution().allowsMLSRuntime
+    else {
       coordinator.mlsEnabled = false
       return
     }
@@ -185,7 +189,7 @@ final class MLSUnifiedListController {
       coordinator.mlsState = loadingState
     }
 
-    guard let mlsCoordinator = await appState.getOrOpenMLSCoordinator() else {
+    guard let mlsCoordinator = await appState.resolvedMLSCoordinatorForCurrentSession() else {
       guard appState.userDID == expectedUserDID, accountDID == expectedUserDID else { return }
       logger.warning("MLS coordinator unavailable while loading conversation list")
       let message = ChatFailureMessage.text(
@@ -201,7 +205,7 @@ final class MLSUnifiedListController {
       guard appState.userDID == expectedUserDID, accountDID == expectedUserDID else { return }
 
       let defaults = UserDefaults(suiteName: MLSAppGroupStorage.appGroupIdentifier) ?? .standard
-      let deletedForMe = MLSDeletedForMe(accountDID: expectedUserDID, defaults: defaults)
+      let deletedForMe = MLSDeletedForMe(accountDID: mlsActorDID, defaults: defaults)
 
       var rawUpdatedAtMsByConvoID: [String: Int64] = [:]
       rawUpdatedAtMsByConvoID.reserveCapacity(rows.count)
@@ -212,11 +216,11 @@ final class MLSUnifiedListController {
         rawUpdatedAtMsByConvoID[row.conversationId] = row.updatedAtMs
         rawLastSeqByConvoID[row.conversationId] = row.lastSeq
         let mutedUntil = MLSConversationMuteStore.mutedUntil(
-          accountDID: expectedUserDID,
+          accountDID: mlsActorDID,
           conversationID: row.conversationId,
           in: defaults
         )
-        let base = MLSConversationModel(row: row, currentUserDID: expectedUserDID)
+        let base = MLSConversationModel(row: row, currentUserDID: mlsActorDID)
         return Self.conversation(base, withMutedUntil: mutedUntil)
       }
 
@@ -239,16 +243,20 @@ final class MLSUnifiedListController {
       }
 
       guard appState.userDID == expectedUserDID, accountDID == expectedUserDID else { return }
+      let workspaceChannelIDs = appState.workspaceStore.allChannelConversationIDs
+        .union(effectiveState.workspaceStore.allChannelConversationIDs)
       let acceptedConversations = loadedConversations.filter {
-        canonicalIDs.contains($0.conversationID) && $0.requestState != .pendingInbound
+        canonicalIDs.contains($0.conversationID)
+          && $0.requestState != .pendingInbound
+          && !workspaceChannelIDs.contains($0.conversationID)
       }
 
-      boundSummaryCache = appState.mlsSummaryCache
-      let hydrated = await appState.mlsSummaryCache.hydrate(
+      boundSummaryCache = effectiveState.mlsSummaryCache
+      let hydrated = await effectiveState.mlsSummaryCache.hydrate(
         acceptedConversations: acceptedConversations,
         rawUpdatedAtMsByConvoID: rawUpdatedAtMsByConvoID,
         rawLastSeqByConvoID: rawLastSeqByConvoID,
-        userDID: expectedUserDID,
+        userDID: mlsActorDID,
         deletedForMe: deletedForMe,
         coordinator: mlsCoordinator
       )
@@ -262,9 +270,9 @@ final class MLSUnifiedListController {
       for (_, members) in hydrated.membersByConvoID {
         for member in members { allDIDs.insert(member.did) }
       }
-      let cachedProfiles = await appState.mlsProfileEnricher.getCachedProfiles(for: Array(allDIDs))
+      let cachedProfiles = await effectiveState.mlsProfileEnricher.getCachedProfiles(for: Array(allDIDs))
       // Cached names go stale when someone renames on Bluesky, so refetch old entries too.
-      let staleDIDs = await appState.mlsProfileEnricher.didsNeedingRefresh(Array(allDIDs))
+      let staleDIDs = await effectiveState.mlsProfileEnricher.didsNeedingRefresh(Array(allDIDs))
 
       guard appState.userDID == expectedUserDID, accountDID == expectedUserDID else { return }
 

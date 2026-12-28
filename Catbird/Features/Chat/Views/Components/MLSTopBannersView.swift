@@ -170,6 +170,7 @@ struct MLSTopBannersView: View {
       || showsPendingJoinRequests
       || controller.pendingCreationStatus != nil
       || controller.groupInfoError != nil
+      || !controller.workspaceStatusBanners.isEmpty
       || isUploading
       || syncIncomplete
   }
@@ -200,6 +201,7 @@ struct MLSTopBannersView: View {
       )
     {
       VStack(spacing: Space.sm) {
+        MLSWorkspaceChannelBannersView(controller: self.controller)
         MLSPrimaryStatusBannersView(
           controller: self.controller,
           dataSource: dataSource,

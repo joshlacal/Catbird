@@ -1,0 +1,315 @@
+import CatbirdMLSCore
+import Foundation
+
+// MARK: - Workspace Mutations & Drift Reconciliation
+
+extension WorkspaceStore {
+  @discardableResult
+  func createWorkspace(appState: AppState, draft: WorkspaceCreationDraft) async -> WorkspaceSummary? {
+    isSubmitting = true
+    statusBannerError = nil
+    defer { isSubmitting = false }
+
+    guard let host = resolvedHost(useCustom: draft.useCustomHost, customOrigin: draft.customHostOrigin) else {
+      statusBannerError = String(
+        localized: "Enter a valid group host URL (for example, https://groups.example.com).",
+        comment: "Validation error for invalid custom group-host URL."
+      )
+      return nil
+    }
+    optInToWorkspaces(for: appState.userDID)
+
+    do {
+      let admissionToken =
+        draft.useCustomHost ? nil : try await operations.requestWorkspaceAdmission(appState, host.did)
+      let actorDID = sessionResolution.effectiveMLSActorDID ?? appState.userDID
+      let sequencerDID =
+        CatbirdGatewayConfiguration.current.mlsServiceDID(for: actorDID)
+        ?? CatbirdWorkspaceDefaults.defaultSequencerDID
+      let cleanDescription = draft.description?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let input = CreateWorkspaceInput(
+        hostOrigin: host.origin,
+        hostDid: host.did,
+        handle: draft.handle.trimmingCharacters(in: .whitespacesAndNewlines),
+        displayName: draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+        description: (cleanDescription?.isEmpty ?? true) ? nil : cleanDescription,
+        joinPolicy: draft.joinPolicy,
+        metaPublicRead: draft.joinPolicy == "open",
+        stewards: [actorDID],
+        admissionToken: admissionToken,
+        defaultSequencerDid: sequencerDID,
+        archiveIndexerDid: nil,
+        defaultHistoryVisibility: draft.historyPolicy
+      )
+      let created = try await operations.createWorkspace(appState, input)
+      upsertWorkspace(created)
+      selection = .workspace(created.groupDid)
+      CatbirdFeedback.play(.follow)
+      return created
+    } catch {
+      statusBannerError = UserFacingError.message(
+        for: error,
+        action: String(localized: "create this workspace", comment: "Error action when creating a workspace fails.")
+      )
+      return nil
+    }
+  }
+
+  @discardableResult
+  func enableChannels(
+    appState: AppState,
+    for group: JoinedGroupWithoutChannels,
+    defaultHistoryPolicy: ChannelHistoryPolicy = .shared
+  ) async -> WorkspaceSummary? {
+    guard group.viewerIsAdmin else { return nil }
+    isSubmitting = true
+    statusBannerError = nil
+    defer { isSubmitting = false }
+    optInToWorkspaces(for: appState.userDID)
+
+    do {
+      let actorDID = sessionResolution.effectiveMLSActorDID ?? appState.userDID
+      let sequencerDID =
+        CatbirdGatewayConfiguration.current.mlsServiceDID(for: actorDID)
+        ?? CatbirdWorkspaceDefaults.defaultSequencerDID
+      let input = EnableChannelsInput(
+        groupDid: group.groupDid,
+        hostOrigin: group.hostOrigin,
+        hostDid: group.hostDid,
+        defaultSequencerDid: sequencerDID,
+        archiveIndexerDid: nil,
+        defaultHistoryVisibility: defaultHistoryPolicy
+      )
+      let enabled = try await operations.enableChannelsForGroup(appState, input)
+      groupsWithoutChannels.removeAll { $0.groupDid == group.groupDid }
+      if actingGroupPlaceholder?.groupDid == group.groupDid {
+        actingGroupPlaceholder = nil
+      }
+      upsertWorkspace(enabled)
+      selection = .workspace(enabled.groupDid)
+      CatbirdFeedback.play(.follow)
+      return enabled
+    } catch {
+      statusBannerError = UserFacingError.message(
+        for: error,
+        action: String(
+          localized: "enable channels for this group", comment: "Error action when enabling channels fails.")
+      )
+      return nil
+    }
+  }
+
+  @discardableResult
+  func joinWorkspace(
+    appState: AppState,
+    identifier: String,
+    inviteCode: String? = nil
+  ) async -> WorkspaceSummary? {
+    isSubmitting = true
+    statusBannerError = nil
+    defer { isSubmitting = false }
+    optInToWorkspaces(for: appState.userDID)
+
+    do {
+      let joined = try await operations.joinWorkspace(appState, identifier, inviteCode)
+      if let joined {
+        upsertWorkspace(joined)
+        selection = .workspace(joined.groupDid)
+        CatbirdFeedback.play(.follow)
+      }
+      return joined
+    } catch {
+      statusBannerError = UserFacingError.message(
+        for: error,
+        action: String(localized: "join this workspace", comment: "Error action when joining a workspace fails.")
+      )
+      return nil
+    }
+  }
+
+  @discardableResult
+  func createCategory(
+    appState: AppState,
+    workspace: WorkspaceSummary,
+    name: String,
+    collapsedByDefault: Bool = false
+  ) async -> CategoryRecordDto? {
+    isSubmitting = true
+    statusBannerError = nil
+    defer { isSubmitting = false }
+
+    do {
+      let nextOrder = Int64((workspace.categories.map(\.order).max() ?? 0) + 100)
+      let params = WorkspaceCategoryCreateParams(
+        groupDid: workspace.groupDid,
+        hostOrigin: workspace.hostOrigin,
+        hostDid: workspace.hostDid,
+        name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+        order: nextOrder,
+        collapsedByDefault: collapsedByDefault
+      )
+      let category = try await operations.createCategory(appState, params)
+      appendCategory(category, toWorkspace: workspace.groupDid)
+      return category
+    } catch {
+      statusBannerError = UserFacingError.message(
+        for: error,
+        action: String(localized: "create this category", comment: "Error action when creating a category fails.")
+      )
+      return nil
+    }
+  }
+
+  @discardableResult
+  func createChannel(
+    appState: AppState,
+    workspace: WorkspaceSummary,
+    draft: WorkspaceChannelDraft
+  ) async -> ChannelRecordDto? {
+    isSubmitting = true
+    statusBannerError = nil
+    defer { isSubmitting = false }
+
+    do {
+      let nextOrder = Int64((workspace.channels.map(\.order).max() ?? 0) + 10)
+      let cleanTopic = draft.topic?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let input = CreateChannelInput(
+        groupDid: workspace.groupDid,
+        hostOrigin: workspace.hostOrigin,
+        hostDid: workspace.hostDid,
+        channelSpaceUri: nil,
+        categoryRkey: draft.categoryRkey,
+        name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
+        topic: (cleanTopic?.isEmpty ?? true) ? nil : cleanTopic,
+        order: nextOrder,
+        historyPolicy: draft.historyPolicy,
+        rollingDays: nil,
+        postPolicy: draft.postPolicy,
+        unlisted: draft.isPrivateRoleGated,
+        allowedRoles: draft.isPrivateRoleGated ? draft.allowedRoles : [],
+        approvalRequired: draft.isPrivateRoleGated,
+        sequencerDid: workspace.config.defaultSequencerDid
+      )
+      let channel = try await operations.createChannel(appState, input)
+      appendChannel(channel, toWorkspace: workspace.groupDid)
+      CatbirdFeedback.play(.messageSent)
+      return channel
+    } catch {
+      statusBannerError = UserFacingError.message(
+        for: error,
+        action: String(localized: "create this channel", comment: "Error action when creating a channel fails.")
+      )
+      return nil
+    }
+  }
+
+  @discardableResult
+  func joinChannelIfNeeded(
+    appState: AppState,
+    workspace: WorkspaceSummary,
+    channel: ChannelRecordDto
+  ) async -> Bool {
+    guard let inviteLinkId = channel.inviteLinkId,
+      let inviteSecret = channel.inviteSecret,
+      !inviteLinkId.isEmpty,
+      !inviteSecret.isEmpty
+    else { return true }
+
+    do {
+      let input = JoinChannelInput(
+        groupDid: workspace.groupDid,
+        hostOrigin: workspace.hostOrigin,
+        hostDid: workspace.hostDid,
+        channelSpaceUri: channel.spaceUri,
+        channelRkey: channel.rkey,
+        conversationId: channel.conversationId,
+        sequencerDid: channel.sequencerDid,
+        inviteLinkId: inviteLinkId,
+        inviteSecret: inviteSecret
+      )
+      _ = try await operations.joinChannel(appState, input)
+      return true
+    } catch {
+      statusBannerError = UserFacingError.message(
+        for: error,
+        action: String(localized: "join #\(channel.name)", comment: "Error action when joining a channel fails.")
+      )
+      return false
+    }
+  }
+
+  func inspectDrift(
+    appState: AppState,
+    workspace: WorkspaceSummary,
+    channel: ChannelRecordDto
+  ) async -> WorkspaceDriftReport? {
+    let target = WorkspaceChannelTarget(
+      groupDid: workspace.groupDid,
+      hostOrigin: workspace.hostOrigin,
+      hostDid: workspace.hostDid,
+      channelSpaceUri: channel.spaceUri,
+      channelRkey: channel.rkey,
+      conversationId: channel.conversationId
+    )
+    do {
+      let report = try await operations.inspectWorkspaceChannelDrift(appState, target)
+      driftReportsByConversationID[channel.conversationId] = report
+      hostOutageByGroupDID.removeValue(forKey: workspace.groupDid)
+      return report
+    } catch {
+      hostOutageByGroupDID[workspace.groupDid] = String(
+        localized: "Temporary host outage",
+        comment: "Short reason shown when workspace host cannot be reached."
+      )
+      return nil
+    }
+  }
+
+  @discardableResult
+  func reconcileDrift(
+    appState: AppState,
+    workspace: WorkspaceSummary,
+    channel: ChannelRecordDto
+  ) async -> ChannelReconciliationOutcome? {
+    guard workspace.viewerMlsRole == .admin || workspace.viewerMlsRole == .moderator else {
+      return nil
+    }
+    reconcilingConversationID = channel.conversationId
+    statusBannerError = nil
+    defer { reconcilingConversationID = nil }
+
+    let target = WorkspaceChannelTarget(
+      groupDid: workspace.groupDid,
+      hostOrigin: workspace.hostOrigin,
+      hostDid: workspace.hostDid,
+      channelSpaceUri: channel.spaceUri,
+      channelRkey: channel.rkey,
+      conversationId: channel.conversationId
+    )
+    do {
+      let outcome = try await operations.reconcileWorkspaceChannel(appState, target)
+      driftReportsByConversationID.removeValue(forKey: channel.conversationId)
+      CatbirdFeedback.play(.follow)
+      return outcome
+    } catch {
+      statusBannerError = UserFacingError.message(
+        for: error,
+        action: String(
+          localized: "reconcile member access for #\(channel.name)",
+          comment: "Error action when reconciling channel membership drift fails."
+        )
+      )
+      return nil
+    }
+  }
+
+  private func resolvedHost(useCustom: Bool, customOrigin: String) -> (origin: String, did: String)? {
+    guard useCustom else {
+      return (CatbirdWorkspaceDefaults.defaultGroupHostOrigin, CatbirdWorkspaceDefaults.defaultGroupHostDID)
+    }
+    guard let normalized = CatbirdWorkspaceDefaults.normalizedHostOrigin(customOrigin),
+      let hostDID = CatbirdWorkspaceDefaults.hostDID(forOrigin: normalized)
+    else { return nil }
+    return (normalized, hostDID)
+  }
+}

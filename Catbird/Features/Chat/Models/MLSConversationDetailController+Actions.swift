@@ -17,7 +17,8 @@ extension MLSConversationDetailController {
     appState: AppState,
     onDataSourceReady: (@MainActor () -> Void)? = nil
   ) async {
-    let expectedUserDID = appState.userDID
+    let effectiveState = appState.effectiveMLSAppState
+    let expectedUserDID = effectiveState.userDID
     dataSource?.stopObserving()
     resetImageSender()
     editSession.cancel()
@@ -29,10 +30,10 @@ extension MLSConversationDetailController {
     let source = MLSConversationDataSource(
       conversationId: conversationId,
       currentUserDID: expectedUserDID,
-      appState: appState,
+      appState: effectiveState,
       pendingSendStore: .shared
     )
-    if let cachedTitle = appState.mlsConversations.first(where: { $0.id == conversationId })?.name,
+    if let cachedTitle = effectiveState.mlsConversations.first(where: { $0.id == conversationId })?.name,
       !cachedTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     {
       groupTitle = cachedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -73,7 +74,40 @@ extension MLSConversationDetailController {
       await applyMembersSnapshot(members, appState: appState, expectedUserDID: expectedUserDID)
     }
     guard appState.userDID == expectedUserDID else { return }
+    let effectiveState = appState.effectiveMLSAppState
+    workspaceChannelContext =
+      appState.workspaceStore.channelContext(for: conversationId)
+      ?? effectiveState.workspaceStore.channelContext(for: conversationId)
     await refreshInviteLinksAndRequests(appState: appState)
+    if let context = workspaceChannelContext, context.shouldAutoInspectDrift {
+      _ = await appState.workspaceStore.inspectDrift(
+        appState: appState,
+        workspace: context.workspace,
+        channel: context.channel
+      )
+      guard appState.userDID == expectedUserDID else { return }
+      workspaceChannelContext =
+        appState.workspaceStore.channelContext(for: conversationId)
+        ?? effectiveState.workspaceStore.channelContext(for: conversationId)
+    }
+  }
+
+  func reconcileWorkspaceDrift(appState: AppState) async {
+    guard let context = workspaceChannelContext,
+      context.canViewerReconcileDrift,
+      !isReconcilingWorkspaceDrift
+    else { return }
+    let expectedUserDID = appState.userDID
+    isReconcilingWorkspaceDrift = true
+    defer { isReconcilingWorkspaceDrift = false }
+    _ = await appState.workspaceStore.reconcileDrift(
+      appState: appState,
+      workspace: context.workspace,
+      channel: context.channel
+    )
+    guard appState.userDID == expectedUserDID else { return }
+    workspaceChannelContext = appState.workspaceStore.channelContext(for: conversationId)
+    await refreshMetadata(appState: appState)
   }
 
   func refreshInviteLinksAndRequests(appState: AppState) async {

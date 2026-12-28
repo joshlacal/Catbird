@@ -32,6 +32,7 @@
         ChatConversationHeader(
           title: title,
           isEncrypted: true,
+          showsMegaphoneBadge: self.controller.showsPostPolicyMegaphoneBadge,
           onTap: { [weak self] in
             self?.presentGroupInfoSheet()
           },

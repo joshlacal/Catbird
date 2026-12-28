@@ -54,20 +54,18 @@
     }
 
     func setupListHost() {
-      let state = self.uiState
-      let listView = ChatConversationListView(
+      let shellView = ChatWorkspacesShellView(
         session: self.session,
         deviceApproval: self.deviceApproval,
-        inboxPrompt: Binding(
-          get: { state.inboxPrompt },
-          set: { state.inboxPrompt = $0 }
-        ),
-        isSplitActive: state.isSplitActive,
+        uiState: self.uiState,
         onSelectConversation: { [weak self] convoId in
           self?.selectConversation(convoId)
         },
         onNewMessage: { [weak self] in
           self?.presentNewConversation()
+        },
+        onPresentAccountSwitcher: { [weak self] in
+          self?.sceneContext.presentAccountSwitcher()
         }
       )
       let host = CatbirdHostingController(
@@ -75,7 +73,7 @@
         appStateManager: self.appStateManager,
         sceneContext: self.sceneContext,
         shellEnvironment: self.shellEnvironment,
-        rootView: listView
+        rootView: shellView
       )
       self.listHostingController = host
       self.addChild(host)
@@ -115,6 +113,14 @@
         )
         self.avatarToolbarHost = avatarHost
         self.avatarBarButtonItem = UIBarButtonItem(customView: avatarHost.view)
+
+        self.workspacesBarButtonItem = UIBarButtonItem(
+          title: String(localized: "Workspaces", comment: "Compact header button to create or join a workspace"),
+          image: UIImage(systemName: "building.2"),
+          target: self,
+          action: #selector(self.handleToolbarWorkspacesTap)
+        )
+        self.workspacesBarButtonItem?.accessibilityIdentifier = "chat.header.workspaces"
 
         self.newMessageBarButtonItem = UIBarButtonItem(
           title: String(localized: "New Message", comment: "New message toolbar button title"),
@@ -160,6 +166,12 @@
           _ = await self.appState.markAllMLSConversationsAsRead()
         }
       }
+      let workspacesAction = UIAction(
+        title: String(localized: "Workspaces…", comment: "Chat toolbar action to create or join a workspace"),
+        image: UIImage(systemName: "building.2")
+      ) { [weak self] _ in
+        self?.uiState.showingWorkspaceCreateJoinSheet = true
+      }
       let chatSettings = UIAction(
         title: String(localized: "Chat Settings", comment: "Chat toolbar action to open chat settings"),
         image: UIImage(systemName: "gear")
@@ -168,7 +180,7 @@
       }
       return UIMenu(children: [
         markAllRead,
-        UIMenu(options: .displayInline, children: [chatSettings])
+        UIMenu(options: .displayInline, children: [workspacesAction, chatSettings])
       ])
     }
 
@@ -180,6 +192,12 @@
         }
         if let menuBarButtonItem = self.menuBarButtonItem {
           items.append(menuBarButtonItem)
+        }
+        if !self.uiState.isSplitActive,
+          !self.appState.workspaceStore.shouldShowRail,
+          let workspacesBarButtonItem = self.workspacesBarButtonItem
+        {
+          items.append(workspacesBarButtonItem)
         }
         if self.uiState.isSplitActive, let newMessageBarButtonItem = self.newMessageBarButtonItem {
           items.append(newMessageBarButtonItem)
@@ -208,6 +226,10 @@
         self.fabHostView = host
         self.updateFABVisibility()
       #endif
+    }
+
+    @objc func handleToolbarWorkspacesTap() {
+      self.uiState.showingWorkspaceCreateJoinSheet = true
     }
 
     @objc func handleToolbarNewMessageTap() {

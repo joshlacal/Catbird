@@ -50,6 +50,11 @@ final class MLSConversationDetailController {
   var imageSenderAccountDID: String?
   @ObservationIgnored weak var imageSenderCoordinator: MLSClientCoordinator?
 
+  /// Workspace `#channel` metadata, permissions, and drift report when this MLS conversation
+  /// belongs to an Atmosphere Group workspace.
+  var workspaceChannelContext: WorkspaceChannelContext?
+  var isReconcilingWorkspaceDrift: Bool = false
+
   let operations: MLSConversationDetailOperations
   let userDefaults: UserDefaults
   let notificationCenter: NotificationCenter
@@ -259,8 +264,10 @@ final class MLSConversationDetailController {
       break
     }
   }
+}
 
-  private func scheduleRefresh(
+extension MLSConversationDetailController {
+  fileprivate func scheduleRefresh(
     expectedUserDID: String,
     appState: AppState,
     operation: @escaping @MainActor (MLSConversationDetailController) async -> Void
@@ -271,13 +278,13 @@ final class MLSConversationDetailController {
     }
   }
 
-  private func recordUnexpectedOwnLeaf(deviceID: String) {
+  fileprivate func recordUnexpectedOwnLeaf(deviceID: String) {
     if !unexpectedOwnLeafDeviceIDs.contains(deviceID) {
       unexpectedOwnLeafDeviceIDs.append(deviceID)
     }
   }
 
-  private func recordPeerIdentityKeyChange(peerDID: String, currentUserDID: String) {
+  fileprivate func recordPeerIdentityKeyChange(peerDID: String, currentUserDID: String) {
     let canonical = MLSProfileEnricher.canonicalDID(peerDID)
     let nonSelfDIDs = Set(
       nonSelfParticipantDIDs(currentUserDID: currentUserDID)

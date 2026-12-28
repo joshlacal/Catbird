@@ -38,6 +38,9 @@
     var body: some View {
       Form {
         encryptionSection
+        if let workspaceContext = controller.workspaceChannelContext {
+          workspaceChannelSection(workspaceContext)
+        }
         groupDetailsSection
         peopleSection
         if controller.isInviteLinkAdmin {
@@ -263,6 +266,40 @@
         localized: "Someone",
         comment: "Fallback name for participant whose profile has not loaded"
       )
+    }
+  }
+
+  extension MacOSMLSConversationInspector {
+    @ViewBuilder
+    fileprivate func workspaceChannelSection(_ context: WorkspaceChannelContext) -> some View {
+      Section("Workspace Channel") {
+        LabeledContent("Workspace") {
+          Text(verbatim: context.workspace.displayName)
+            .foregroundStyle(theme.text(.secondary))
+        }
+        LabeledContent("Channel") {
+          Text(verbatim: "#\(context.channel.name)")
+            .foregroundStyle(theme.text(.secondary))
+        }
+        if context.permissions.showsMegaphoneBadge {
+          Label(
+            context.permissions.postPolicy == .adminsOnly
+              ? "Admins Only Posting"
+              : "Moderators & Admins Posting",
+            systemImage: "megaphone.fill"
+          )
+          .foregroundStyle(theme.text(.secondary))
+        }
+        if let report = context.driftReport, report.hasActionableDrift, context.canViewerReconcileDrift {
+          Button {
+            Task { await controller.reconcileWorkspaceDrift(appState: appState) }
+          } label: {
+            Text(controller.isReconcilingWorkspaceDrift ? "Reconciling…" : "Reconcile Member Roster")
+          }
+          .buttonStyle(.catbird(.primary, size: .sm))
+          .disabled(controller.isReconcilingWorkspaceDrift)
+        }
+      }
     }
   }
 #endif

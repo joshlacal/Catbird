@@ -1,6 +1,50 @@
 import CatbirdMLSCore
 import SwiftUI
 
+struct MLSWorkspaceChannelBannersView: View {
+  @Environment(AppState.self) private var appState
+  let controller: MLSConversationDetailController
+
+  var body: some View {
+    ForEach(self.controller.workspaceStatusBanners) { banner in
+      switch banner {
+      case .hostUnreachable, .channelUnlinked, .unverifiedWorkspaceBinding:
+        CatbirdNotice(
+          tone: banner.tone,
+          title: Text(verbatim: banner.title),
+          message: Text(verbatim: banner.message)
+        )
+        .accessibilityIdentifier("mls-workspace-banner-\(banner.id)")
+      case .rosterDrift(let summary):
+        if summary.canReconcile {
+          CatbirdNotice(
+            tone: banner.tone,
+            title: Text(verbatim: banner.title),
+            message: Text(verbatim: banner.message),
+            actionTitle: Text(
+              self.controller.isReconcilingWorkspaceDrift ? "Reconciling…" : "Reconcile",
+              comment: "1-tap action to reconcile drifted workspace channel membership."
+            ),
+            action: {
+              Task { @MainActor in
+                await self.controller.reconcileWorkspaceDrift(appState: self.appState)
+              }
+            }
+          )
+          .accessibilityIdentifier("mls-workspace-banner-roster-drift")
+        } else {
+          CatbirdNotice(
+            tone: banner.tone,
+            title: Text(verbatim: banner.title),
+            message: Text(verbatim: banner.message)
+          )
+          .accessibilityIdentifier("mls-workspace-banner-roster-drift")
+        }
+      }
+    }
+  }
+}
+
 struct MLSPrimaryStatusBannersView: View {
   let controller: MLSConversationDetailController
   let dataSource: MLSConversationDataSource

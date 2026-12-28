@@ -99,7 +99,12 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
 
   @State private var bubbleGlobalFrame: CGRect = .zero
   @State private var showingMLSErrorDetails = false
+  @State private var isLocalBlockedMessageRevealed = false
   private let maxBubbleWidth: CGFloat = ChatBubbleWidth.maximum
+
+  private var showsCollapsedLocalBlockPlaceholder: Bool {
+    message.isCollapsedByLocalBlock && !isLocalBlockedMessageRevealed
+  }
 
   private var mlsMessageTextIdentifier: String? {
     guard message is MLSMessageAdapter else { return nil }
@@ -467,6 +472,33 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
               .italic()
               .foregroundStyle(message.isFromCurrentUser ? theme.onAccent : theme.text(.secondary))
           }
+        } else if showsCollapsedLocalBlockPlaceholder {
+          VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.sm) {
+              Image(systemName: "hand.raised.slash")
+                .catbirdSymbol(.compact)
+                .foregroundStyle(theme.text(.secondary))
+                .accessibilityHidden(true)
+              Text(
+                "Message from a blocked account",
+                comment: "Collapsed placeholder shown for a locally blocked sender in a workspace channel."
+              )
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(theme.text(.secondary))
+            }
+            Button {
+              isLocalBlockedMessageRevealed = true
+            } label: {
+              Text(
+                "Show hidden message",
+                comment: "Button to reveal a collapsed message from a locally blocked account in a channel."
+              )
+            }
+            .buttonStyle(.catbird(.quiet, size: .sm))
+            .accessibilityIdentifier("chat.message.revealBlocked")
+          }
+          .catbirdAnimation(Motion.instant, value: isLocalBlockedMessageRevealed)
+          .accessibilityIdentifier("chat.message.blockedPlaceholder")
         } else if mlsDebugInfo != nil {
           HStack(spacing: Space.sm) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -483,12 +515,12 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
           .accessibilityHint("Tap for error details")
         }
         // Reply preview inside bubble
-        if !message.isTombstone, let reply = message.replyContext {
+        if !message.isTombstone, !showsCollapsedLocalBlockPlaceholder, let reply = message.replyContext {
           replyPreviewInsideBubble(reply)
         }
 
         // Embed preview
-        if !message.isTombstone, let embed = message.embed {
+        if !message.isTombstone, !showsCollapsedLocalBlockPlaceholder, let embed = message.embed {
           UnifiedEmbedView(
             embed: embed,
             isOwnMessage: message.isFromCurrentUser,
@@ -501,7 +533,9 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
         }
 
         // Message text
-        if isEmojiOnly {
+        if showsCollapsedLocalBlockPlaceholder {
+          EmptyView()
+        } else if isEmojiOnly {
           Text(verbatim: message.text.trimmingCharacters(in: .whitespacesAndNewlines))
             .appFont(AppTextRole.largeTitle)
             .fixedSize()
@@ -520,6 +554,19 @@ struct UnifiedMessageBubble<Message: UnifiedChatMessage>: View {
           } else {
             messageTextView
           }
+        }
+
+        if message.isCollapsedByLocalBlock, isLocalBlockedMessageRevealed {
+          Button {
+            isLocalBlockedMessageRevealed = false
+          } label: {
+            Text(
+              "Hide message",
+              comment: "Button to re-collapse a revealed message from a locally blocked sender."
+            )
+          }
+          .buttonStyle(.catbird(.quiet, size: .sm))
+          .accessibilityIdentifier("chat.message.hideBlocked")
         }
       }
       .padding(.horizontal, horizontalPadding)

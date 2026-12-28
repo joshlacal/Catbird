@@ -27,7 +27,9 @@
             observed.joinRequests,
             observed.unexpectedOwnLeafDeviceIDs,
             observed.peerKeyChangeDIDs,
-            observed.hasLocalConversationRow
+            observed.hasLocalConversationRow,
+            observed.workspaceChannelContext,
+            observed.isReconcilingWorkspaceDrift
           )
         },
         onChange: { [weak self] _ in

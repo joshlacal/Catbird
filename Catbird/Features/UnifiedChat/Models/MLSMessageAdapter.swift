@@ -82,6 +82,7 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     let isTombstone: Bool
     let deletedAt: Date?
     let replyToMessageID: String?
+    let isCollapsedByLocalBlock: Bool
   }
 
   private final class Backing: Sendable {
@@ -194,7 +195,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       editedAt: nil,
       isTombstone: false,
       deletedAt: nil,
-      replyToMessageID: payload.replyTo?.messageId
+      replyToMessageID: payload.replyTo?.messageId,
+      isCollapsedByLocalBlock: false
     )
     self.backing = Backing(
       metadata: metadata,
@@ -243,7 +245,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       editedAt: nil,
       isTombstone: false,
       deletedAt: nil,
-      replyToMessageID: message.payload.replyTo?.messageId
+      replyToMessageID: message.payload.replyTo?.messageId,
+      isCollapsedByLocalBlock: false
     )
     self.backing = Backing(
       metadata: metadata,
@@ -291,7 +294,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
     processingAttempts: Int? = nil,
     validationFailureReason: String? = nil,
     diffableID: String? = nil,
-    precomputedIsFromCurrentUser: Bool? = nil
+    precomputedIsFromCurrentUser: Bool? = nil,
+    isCollapsedByLocalBlock: Bool = false
   ) {
     let metadata = MessageMetadata(
       id: id,
@@ -311,7 +315,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       editedAt: editedAt,
       isTombstone: isTombstone,
       deletedAt: deletedAt,
-      replyToMessageID: replyToMessageID
+      replyToMessageID: replyToMessageID,
+      isCollapsedByLocalBlock: isCollapsedByLocalBlock
     )
     self.backing = Backing(
       metadata: metadata,
@@ -423,7 +428,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
       editedAt: editedAt,
       isTombstone: metadata.isTombstone,
       deletedAt: metadata.deletedAt,
-      replyToMessageID: metadata.replyToMessageID
+      replyToMessageID: metadata.replyToMessageID,
+      isCollapsedByLocalBlock: metadata.isCollapsedByLocalBlock
     )
     return MLSMessageAdapter(
       backing: Backing(
@@ -606,6 +612,8 @@ struct MLSMessageAdapter: UnifiedChatMessage {
   var isTombstone: Bool { metadata.isTombstone }
 
   var deletedAt: Date? { metadata.deletedAt }
+
+  var isCollapsedByLocalBlock: Bool { metadata.isCollapsedByLocalBlock }
 
   static func dateFromUnixMilliseconds(_ milliseconds: Int64?) -> Date? {
     guard let milliseconds else { return nil }

@@ -30,6 +30,7 @@ extension MLSConversationDetailController {
   static let maxImportImageFileBytes = 25 * 1024 * 1024
 
   var showsComposer: Bool {
+    guard !isComposerBlockedByPostPolicy else { return false }
     guard let dataSource,
       dataSource.hasResolvedConsent,
       !dataSource.isPendingRequest,

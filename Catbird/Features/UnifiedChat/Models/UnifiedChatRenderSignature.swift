@@ -51,6 +51,7 @@ enum UnifiedChatRenderSignature {
       message.isTombstone ? "tombstone" : "live",
       message.canEdit ? "editable" : "not-editable",
       message.canUnsend ? "unsendable" : "not-unsendable",
+      message.isCollapsedByLocalBlock ? "local-block" : "",
       replySignature,
       systemSignature,
     ].joined(separator: "|")

@@ -18,7 +18,7 @@
       guard dataSource.hasResolvedConsent, !dataSource.isPendingRequest else { return nil }
       guard self.showsComposer else {
         return InlineComposerConfig(
-          unavailableReason: dataSource.composerPlaceholder,
+          unavailableReason: self.controller.unavailableComposerReasonText,
           onSend: { _ in },
           onAttachTapped: {}
         )

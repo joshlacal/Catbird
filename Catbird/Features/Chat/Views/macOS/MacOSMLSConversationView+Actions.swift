@@ -59,7 +59,7 @@
           composerPlaceholder: dataSource.composerPlaceholder,
           isComposerDisabled: isComposerDisabled,
           onRestoreFromBackup: { showingLabyrinthSettings = true },
-          unavailableComposerReason: controller.showsComposer ? nil : dataSource.composerPlaceholder,
+          unavailableComposerReason: controller.showsComposer ? nil : controller.unavailableComposerReasonText,
           mentionSource: dataSource.makeEncryptedMentionSource(
             additionalMemberDIDs: { [weak controller] in controller?.memberDIDs ?? [] }
           ),
@@ -91,6 +91,13 @@
             .appFont(AppTextRole.headline)
             .foregroundStyle(theme.text(.primary))
             .lineLimit(1)
+          if controller.showsPostPolicyMegaphoneBadge {
+            CatbirdBadge(
+              Text("Announcements", comment: "Short badge indicating restricted channel postPolicy"),
+              systemImage: "megaphone.fill",
+              tone: .accent
+            )
+          }
           CatbirdBadge(
             Text("Encrypted", comment: "Short badge indicating end-to-end encryption"),
             systemImage: "lock.fill",

@@ -190,6 +190,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   @ObservationIgnored private var confirmedIndexByID: [String: Int] = [:]
   private(set) var pendingSends: [PendingMLSSend] = []
   @ObservationIgnored private var pendingIDAliases: [String: String] = [:]
+  /// Message IDs flagged `collapsedByLocalBlock` by `catbird-mls` `listChannelMessagesWithBlockFlags`
+  /// (or local Bluesky block cache fallback). Zero pairwise `getRelationships` calls.
+  @ObservationIgnored private var collapsedBlockedMessageIDs: Set<String> = []
+  @ObservationIgnored private var localBlockedSenderDIDs: Set<String> = []
 
   /// Stored snapshot of visible messages (`confirmedMessages` + unsuperseded `pendingSends`)
   /// backed by an O(1) Int-index dictionary so cell dequeues never copy 400B structs or scan O(N).
@@ -1400,8 +1404,29 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       transcriptLoadState = .loading
     }
     do {
+      let isWorkspaceChannel = appState?.workspaceStore.channelContext(for: self.conversationId) != nil
+      if isWorkspaceChannel, let appState {
+        let cachedBlocks = await appState.graphManager.blockCache
+        localBlockedSenderDIDs = Set(cachedBlocks.map { MLSProfileEnricher.canonicalDID($0) })
+        try? await coordinator.setLocalBlockedDids(Array(cachedBlocks))
+      }
+      var blockedFlaggedIDs = Set<String>()
       let window = try await Self.readMessageWindow(minimumCount: requestedRowCount, through: oldestLoadedSeq) { cursor, limit in
-        try await coordinator.listMessages(conversationId: self.conversationId, beforeSeq: cursor, limit: limit)
+        if isWorkspaceChannel {
+          let flagged = try await coordinator.listChannelMessagesWithBlockFlags(
+            conversationId: self.conversationId,
+            beforeSeq: cursor,
+            limit: limit
+          )
+          for item in flagged where item.collapsedByLocalBlock {
+            blockedFlaggedIDs.insert(item.message.messageId)
+          }
+          return flagged.map(\.message)
+        }
+        return try await coordinator.listMessages(conversationId: self.conversationId, beforeSeq: cursor, limit: limit)
+      }
+      if isWorkspaceChannel {
+        collapsedBlockedMessageIDs = blockedFlaggedIDs
       }
       // Another notification or pagination request may have read a newer SQLite state.
       guard self.observationID == observationID, refreshRequest == request else { return }
@@ -1975,6 +2000,11 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         return hydrateReplyContext(for: targetID)
       }
 
+      let isLocallyBlocked =
+        !cached.isCurrentUser
+        && (collapsedBlockedMessageIDs.contains(row.messageId)
+          || localBlockedSenderDIDs.contains(cached.canonicalSenderDID))
+
       // Reuse existing adapter in O(1) when row content, profile, reactions, reply, and diffableID are unchanged.
       if let existingIdx = confirmedIndexByID[row.messageId] {
         let existing = confirmedMessages[existingIdx]
@@ -1992,6 +2022,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
            existing.mlsSequence == Int(row.seq),
            existing.diffableID == targetDiffableID,
            existing.mlsReactions == effectiveReactions,
+          existing.isCollapsedByLocalBlock == isLocallyBlocked,
            existing.mlsProfile?.displayName == profile?.displayName,
            existing.mlsProfile?.handle == profile?.handle,
            existing.mlsProfile?.avatarURL == profile?.avatarURL
@@ -2022,7 +2053,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         epoch: Int(row.epoch),
         sequence: Int(row.seq),
         diffableID: pendingIDAliases[row.messageId],
-        precomputedIsFromCurrentUser: cached.isCurrentUser
+        precomputedIsFromCurrentUser: cached.isCurrentUser,
+        isCollapsedByLocalBlock: isLocallyBlocked
       )
     }
   }
