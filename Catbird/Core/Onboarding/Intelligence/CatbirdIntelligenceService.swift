@@ -315,6 +315,12 @@ public struct OnboardingCommitReceipt: Equatable, Sendable {
   }
 }
 
+struct ClusterTrendNotFoundError: UserFacingLocalizedError {
+  var errorDescription: String? {
+    String(localized: "This trend is no longer available. Go back to see current trends.")
+  }
+}
+
 public enum CatbirdIntelligenceError: LocalizedError, Equatable, Sendable {
   case clientUnavailable
   case serviceUnavailable
@@ -1005,6 +1011,32 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
     return await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: dids, client: client)
   }
 
+  /// A missing route or a gateway outage can also return 404. Only the
+  /// dedicated endpoint's explicit missing-topic response withdraws live rows.
+  static func decodeClusterTrendFeed(
+    _ data: Data, statusCode: Int, trendId: String
+  ) throws -> ClusterTrendFeedOutput {
+    struct Failure: Decodable { let error: String }
+    let decoder = JSONDecoder()
+    if statusCode == 404, (try? decoder.decode(Failure.self, from: data))?.error == "TrendNotFound" {
+      throw ClusterTrendNotFoundError()
+    }
+    if statusCode == 503 || statusCode == 502 || statusCode == 404 {
+      throw CatbirdIntelligenceError.serviceUnavailable
+    }
+    guard (200..<300).contains(statusCode) else {
+      throw CatbirdIntelligenceError.invalidResponse(statusCode)
+    }
+    let output = try decoder.decode(ClusterTrendFeedOutput.self, from: data)
+    guard output.unauthenticated != true, output.trendId == trendId else {
+      throw CatbirdIntelligenceError.invalidResponse(statusCode)
+    }
+    if let trend = output.trend, trend.verifiedTrendFeedURI?.uriString() != ClusterTrendItem.feedURIPrefix + trendId {
+      throw CatbirdIntelligenceError.invalidResponse(statusCode)
+    }
+    return output
+  }
+
   /// Fetches a localized cluster trend's post skeleton from `blue.catbird.intel.getClusterTrendFeed`
   /// via the Nest gateway (`atproto-proxy: did:web:intel.catbird.blue#catbird_intel`) and hydrates
   /// the posts via `app.bsky.feed.getPosts` in batches of 25 while preserving exact server rank order.
@@ -1043,14 +1075,7 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
       skipTokenRefresh: false,
       additionalHeaders: ["atproto-proxy": serviceDID]
     )
-    let code = response.statusCode
-    if code == 503 || code == 502 || code == 404 {
-      throw CatbirdIntelligenceError.serviceUnavailable
-    }
-    guard (200..<300).contains(code) else {
-      throw CatbirdIntelligenceError.invalidResponse(code)
-    }
-    let skeleton = try JSONDecoder().decode(ClusterTrendFeedOutput.self, from: responseData)
+    let skeleton = try decodeClusterTrendFeed(responseData, statusCode: response.statusCode, trendId: trendId)
 
     var seen = Set<String>()
     var orderedURIs: [ATProtocolURI] = []

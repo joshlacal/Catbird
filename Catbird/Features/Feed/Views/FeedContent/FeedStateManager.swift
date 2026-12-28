@@ -207,7 +207,10 @@ final class FeedStateManager: StateInvalidationSubscriber {
         "\(appState.userDID)-\(feedType.identifier)"
     }
 
+  private let trendCacheKey: String?
+
     var cacheKey: String {
+    if let trendCacheKey { return trendCacheKey }
         let account = appState.userDID ?? "unknown-account"
         return "\(account)-\(feedType.identifier)"
     }
@@ -261,6 +264,8 @@ final class FeedStateManager: StateInvalidationSubscriber {
         self.appState = appState
         self.feedModel = feedModel
         self.feedType = feedType
+    self.trendCacheKey =
+      feedType.isClusterTrend ? "\(appState.userDID)-\(UUID())-\(feedType.identifier)" : nil
         self.isAppInBackground = initialScenePhase == .background
         self.reconnectRetryState = FeedReconnectRetryState(
             restorationGeneration: appState.networkMonitor.restorationGeneration)
@@ -589,7 +594,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
         if !posts.isEmpty && !isUserInitiatedAction {
       // A replacement controller may attach while its scene is already suspended.
       guard !isAppInBackground else { return }
-            if feedModel.lastRefreshTime != Date.distantPast {
+      if !feedType.isClusterTrend, feedModel.lastRefreshTime != Date.distantPast {
                 let shouldRefresh = await PersistentFeedStateManager.shared.shouldRefreshFeed(
                     feedIdentifier: feedCacheIdentifier,
                     lastUserRefresh: nil,
@@ -1638,6 +1643,7 @@ final class FeedStateManager: StateInvalidationSubscriber {
     /// Restores persisted posts without triggering network requests
     @MainActor
     func restorePersistedPosts(_ posts: [CachedFeedViewPost], cursor: String?) async {
+    guard !feedType.isClusterTrend else { return }
         guard self.posts.isEmpty else {
             logger.debug("Posts already loaded, skipping restoration")
             return

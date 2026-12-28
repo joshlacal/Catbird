@@ -86,6 +86,26 @@ struct FeedDiscoveryPreviewModelTests {
     #expect(model.state == .idle)
   }
 
+  @Test func reopeningTrendRequiresFreshEvidenceEvenAtTheSameAddress() async throws {
+    let provider = ControlledPreviewProvider()
+    let model = makeModel(provider: provider, session: PreviewSessionBox(client: provider))
+    let selected = try feed("trend-c105_orchard", publisher: "did:web:intel.catbird.blue")
+    let first = Task { await model.load(feed: selected) }
+    await provider.waitForRequests(1)
+    provider.succeed(0, posts: [try post("first")])
+    await first.value
+    #expect(model.posts.count == 1)
+
+    let second = Task { await model.load(feed: selected) }
+    await provider.waitForRequests(2)
+    #expect(model.posts.isEmpty)
+    #expect(provider.invalidatedURIs == Array(repeating: selected.uri.uriString(), count: 2))
+    provider.succeed(1, posts: [])
+    await second.value
+    #expect(model.posts.isEmpty)
+    #expect(model.state == .empty)
+  }
+
   @Test func retryInvalidatesOnlySelectedFeedAndCanResolveToEmpty() async throws {
     let provider = ControlledPreviewProvider()
     let model = makeModel(provider: provider, session: PreviewSessionBox(client: provider))
@@ -140,9 +160,11 @@ struct FeedDiscoveryPreviewModelTests {
     FeedDiscoveryPreviewModel(provider: provider, currentSession: { session.value }, filterPosts: { $0 })
   }
 
-  private func feed(_ name: String) throws -> AppBskyFeedDefs.GeneratorView {
+  private func feed(
+    _ name: String, publisher: String = "did:plc:creator1234567890123456"
+  ) throws -> AppBskyFeedDefs.GeneratorView {
     try JSONDecoder().decode(AppBskyFeedDefs.GeneratorView.self, from: Data("""
-      {"uri":"at://did:plc:creator1234567890123456/app.bsky.feed.generator/\(name)",
+      {"uri":"at://\(publisher)/app.bsky.feed.generator/\(name)",
        "cid":"bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku",
        "did":"did:plc:feedservice1234567890",
        "creator":{"did":"did:plc:creator1234567890123456","handle":"creator.test"},

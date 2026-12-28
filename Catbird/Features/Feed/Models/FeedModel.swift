@@ -532,6 +532,7 @@ final class FeedModel: StateInvalidationSubscriber {
   
   @MainActor
   func restorePersistedPosts(_ posts: [CachedFeedViewPost], cursor: String?) async {
+    guard !lastFeedType.isClusterTrend else { return }
     guard self.posts.isEmpty else {
       logger.debug("Posts already loaded, skipping restoration")
       return
@@ -766,7 +767,7 @@ final class FeedModel: StateInvalidationSubscriber {
       try checkPublication(publication)
 
       // A delta is not a complete first page for a subsequent launch.
-      if since == nil {
+      if since == nil, !fetch.isClusterTrend {
         await appState.storePrefetchedFeed(fetchedPosts, cursor: newCursor, for: fetch)
       }
 
@@ -783,7 +784,8 @@ final class FeedModel: StateInvalidationSubscriber {
 
       var didReplacePosts = true
       var publishedFetchedPosts = fetchedPosts
-      if !posts.isEmpty && (keepPlace || (strategy == .backgroundRefresh && !restoredRowsLackCursor)) {
+      let mergeOnRefresh = strategy == .backgroundRefresh && !restoredRowsLackCursor
+      if !fetch.isClusterTrend, !posts.isEmpty, keepPlace || mergeOnRefresh {
         if keepPlace || forceRefresh || FeedHeadMerge.isSignificant(fresh: newPosts, existing: posts) {
           let tracksGaps = fetch.isChronological || keepPlace
           let head = try await connectRefreshedHead(
@@ -838,8 +840,9 @@ final class FeedModel: StateInvalidationSubscriber {
       error.logError(context: "Feed load for \(fetch.identifier)", operation: "loadFeed")
       
       // An empty feed must expose a failed first page, including transient errors.
-      if (try? checkPublication(publication)) != nil, !error.isCancellation,
-         posts.isEmpty || error.shouldShowToUser(isBackgroundOperation: isBackgroundOperation) {
+      guard (try? checkPublication(publication)) != nil, !error.isCancellation else { return }
+      if withdrawMissingTrend(error) { return }
+      if posts.isEmpty || error.shouldShowToUser(isBackgroundOperation: isBackgroundOperation) {
         self.error = error
       }
     }
@@ -859,7 +862,7 @@ final class FeedModel: StateInvalidationSubscriber {
     publication: PublicationIdentity
   ) {
     let capturedRevision = contentRevision
-    let recordsToPersist = postsToPersist?.map { $0.asRecord() }
+    let recordsToPersist = fetch.isClusterTrend ? nil : postsToPersist?.map { $0.asRecord() }
     let previousWork = postPublicationWork
     postPublicationWork = Task { @MainActor [weak self] in
       await previousWork?.value
@@ -875,14 +878,14 @@ final class FeedModel: StateInvalidationSubscriber {
       }
       guard let self, (try? self.checkPublication(publication)) != nil else { return }
       await self.refreshPostShadows(fetchedPosts)
-      guard (try? self.checkPublication(publication)) != nil else { return }
+      guard !fetch.isClusterTrend, (try? self.checkPublication(publication)) != nil else { return }
       FeedWidgetDataProvider.shared.updateWidgetData(from: widgetPosts, feedType: fetch)
     }
   }
 
   @MainActor
   func setCachedFeed(_ cachedPosts: [AppBskyFeedDefs.FeedViewPost], cursor: String?) async {
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, !lastFeedType.isClusterTrend else { return }
     beginFeedGeneration()
     refreshBoundary = nil
     let publication = publicationIdentity(for: lastFeedType)
@@ -977,10 +980,26 @@ final class FeedModel: StateInvalidationSubscriber {
       && pageOwner == cacheKey(for: lastFeedType.identifier) && cursor != nil
   }
 
+  /// Called only after the request passes the account and generation checks.
+  /// A removed trend must retry from the first page, even after a failed continuation.
+  @MainActor
+  private func withdrawMissingTrend(_ error: Error) -> Bool {
+    guard error is ClusterTrendNotFoundError, lastFeedType.isClusterTrend else { return false }
+    beginFeedGeneration()
+    successfulResponseFeedKey = nil
+    headGaps = []
+    refreshBoundary = nil
+    publishCursor(nil, addedPosts: false, replacing: true)
+    self.error = error
+    posts = []
+    return true
+  }
+
   @MainActor
   private func handlePaginationError(_ error: Error, for fetchType: FetchType, publication: PublicationIdentity) {
     error.logError(context: "Load more for \(fetchType.identifier)", operation: "loadMore")
     guard (try? checkPublication(publication)) != nil, !error.isCancellation else { return }
+    if withdrawMissingTrend(error) { return }
     if usesCommunityPagination {
       // Keep the first page successful so an empty-screen retry continues
       // at this cursor instead of reloading the head.
@@ -1084,7 +1103,7 @@ final class FeedModel: StateInvalidationSubscriber {
     publication: PublicationIdentity
   ) {
     let capturedRevision = contentRevision
-    let newRecordsToPersist = newPostsToPersist.map { $0.asRecord() }
+    let newRecordsToPersist = lastFeedType.isClusterTrend ? [] : newPostsToPersist.map { $0.asRecord() }
     let previousWork = postPublicationWork
     postPublicationWork = Task { @MainActor [weak self] in
       await previousWork?.value
@@ -1247,7 +1266,7 @@ final class FeedModel: StateInvalidationSubscriber {
   private func updatePosts(
     _ filteredPosts: [CachedFeedViewPost], strategy: FeedLoadStrategy, forceRefresh: Bool
   ) -> Bool {
-    if strategy == .backgroundRefresh && !posts.isEmpty {
+    if strategy == .backgroundRefresh && !posts.isEmpty && !lastFeedType.isClusterTrend {
       if forceRefresh || FeedHeadMerge.isSignificant(fresh: filteredPosts, existing: posts) {
         // This path does not page toward the retained rows, so it records no gap.
         posts = FeedHeadMerge.merge(
@@ -1426,8 +1445,9 @@ final class FeedModel: StateInvalidationSubscriber {
       let (fetchedPosts, newCursor) = try await feedManager.fetchFeed(fetchType: fetch, cursor: nil)
       try checkPublication(publication)
 
-      // Store in prefetch cache
+      if !fetch.isClusterTrend {
         await appState.storePrefetchedFeed(fetchedPosts, cursor: newCursor, for: fetch)
+      }
 
       // Process and filter posts (this now includes deduplication logic)
       let filteredPosts = try await processAndFilterPosts(
@@ -1451,7 +1471,7 @@ final class FeedModel: StateInvalidationSubscriber {
       // Update shadows
       await refreshPostShadows(fetchedPosts)
     } catch {
-      if (try? checkPublication(publication)) != nil, !error.isCancellation {
+      if (try? checkPublication(publication)) != nil, !error.isCancellation, !withdrawMissingTrend(error) {
         self.error = error
       }
     }
