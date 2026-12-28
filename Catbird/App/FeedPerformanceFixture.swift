@@ -11,6 +11,7 @@
 //    --feed-perf-content=<kind>   mixed (default), text, images, links, quotes, threads, reposts or
 //                                 videos (alternating video and GIF embeds of one local clip)
 //    --feed-perf-autoplay         turn the "Autoplay Videos" setting on (off by default)
+//    --feed-perf-allow-media      allow every external media site (undecided by default)
 //    --feed-perf-check-playback   sample visible player progress during autoscroll instead of publishing frame timings
 //    --feed-perf-trending         serve trending topics, topic previews and trending videos, so the
 //                                 timeline shows its trending interstitial at index 6
@@ -171,7 +172,7 @@ private final class FeedPerformanceWorld {
       for: AppSettingsModel.self, Preferences.self, DraftPost.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
     let appSettings = AppSettingsModel(accountDID: viewerDID)
-    appSettings.autoplayVideos = ProcessInfo.processInfo.arguments.contains("--feed-perf-autoplay")
+      applyLaunchArguments(to: appSettings)
     container.mainContext.insert(appSettings)
     container.mainContext.insert(Preferences(accountDID: viewerDID))
     try container.mainContext.save()
@@ -219,6 +220,13 @@ private final class FeedPerformanceWorld {
     return FeedPerformanceWorld(appState: state, context: context, container: container, client: client,
       feedStateManager: manager)
   }
+
+    private static func applyLaunchArguments(to settings: AppSettingsModel) {
+      let arguments = ProcessInfo.processInfo.arguments
+      settings.autoplayVideos = arguments.contains("--feed-perf-autoplay")
+      guard arguments.contains("--feed-perf-allow-media") else { return }
+      for provider in ExternalMediaProvider.allCases { settings.setConsent(.allow, for: provider) }
+    }
 
   func runBenchmarkIfRequested(reportPlayback: (String) -> Void) async {
     guard ProcessInfo.processInfo.arguments.contains("--feed-perf-autoscroll") else { return }
