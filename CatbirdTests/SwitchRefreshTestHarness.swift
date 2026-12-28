@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import SwiftData
 
@@ -80,10 +81,17 @@ struct SwitchRefreshResponse {
 }
 
 final class SwitchRefreshServer: @unchecked Sendable {
+  fileprivate enum EnqueueOutcome {
+    case held
+    case notHeld
+    case cancelled
+  }
+
   private let lock = NSLock()
   private var requestPaths: [String] = []
   private var heldPaths: Set<String> = []
-  private var pendingDeliveries: [String: [@Sendable () -> Void]] = [:]
+  private var pendingDeliveries: [String: [(id: UUID, deliver: @Sendable () -> Void)]] = [:]
+  private var cancelledDeliveryIDs: Set<UUID> = []
   private var holdSignals: [String: AsyncStream<Void>.Continuation] = [:]
   private var activityListBody = Data(#"{"subscriptions":[]}"#.utf8)
   private var activityPutBody: Data?
@@ -134,15 +142,24 @@ final class SwitchRefreshServer: @unchecked Sendable {
     }
   }
 
+  func holdNextRequest(for path: String) -> AsyncStream<Void> {
+    let (stream, signal) = AsyncStream<Void>.makeStream()
+    setHold(true, for: path, signal: signal)
+    return stream
+  }
+
   func setHold(_ hold: Bool, for path: String, signal: AsyncStream<Void>.Continuation? = nil) {
-    lock.withLock {
+    let previousSignal = lock.withLock { () -> AsyncStream<Void>.Continuation? in
+      let previous = holdSignals.removeValue(forKey: path)
       holdSignals[path] = signal
       if hold {
         heldPaths.insert(path)
       } else {
         heldPaths.remove(path)
       }
+      return previous
     }
+    previousSignal?.finish()
   }
 
   func setListConvosPayload(userDID: String, unreadCount: Int) throws {
@@ -185,31 +202,57 @@ final class SwitchRefreshServer: @unchecked Sendable {
   }
 
   func release(path: String) {
-    let deliveries = lock.withLock { () -> [@Sendable () -> Void] in
+    let (deliveries, signal) = lock.withLock {
+      () -> ([@Sendable () -> Void], AsyncStream<Void>.Continuation?) in
       heldPaths.remove(path)
-      holdSignals.removeValue(forKey: path)
-      return pendingDeliveries.removeValue(forKey: path) ?? []
+      let signal = holdSignals.removeValue(forKey: path)
+      let pending = (pendingDeliveries.removeValue(forKey: path) ?? []).map(\.deliver)
+      return (pending, signal)
     }
+    signal?.finish()
     for deliver in deliveries {
-      DispatchQueue.global().async(execute: deliver)
+      deliver()
     }
   }
 
   func releaseAllHeldRequests() {
-    let deliveries = lock.withLock { () -> [@Sendable () -> Void] in
+    let (deliveries, signals) = lock.withLock {
+      () -> ([@Sendable () -> Void], [AsyncStream<Void>.Continuation]) in
       heldPaths.removeAll()
+      let signals = Array(holdSignals.values)
       holdSignals.removeAll()
-      let pending = pendingDeliveries.values.flatMap { $0 }
+      let pending = pendingDeliveries.values.flatMap { $0.map(\.deliver) }
       pendingDeliveries.removeAll()
-      return pending
+      return (pending, signals)
+    }
+    for signal in signals {
+      signal.finish()
     }
     for deliver in deliveries {
-      DispatchQueue.global().async(execute: deliver)
+      deliver()
     }
   }
 
   fileprivate func recordCancellation(for path: String) {
     lock.withLock { cancelledCounts[path, default: 0] += 1 }
+  }
+
+  fileprivate func cancelDelivery(id: UUID, for path: String) {
+    lock.withLock {
+      cancelledCounts[path, default: 0] += 1
+      if var entries = pendingDeliveries[path],
+        let index = entries.firstIndex(where: { $0.id == id })
+      {
+        entries.remove(at: index)
+        if entries.isEmpty {
+          pendingDeliveries.removeValue(forKey: path)
+        } else {
+          pendingDeliveries[path] = entries
+        }
+      } else {
+        cancelledDeliveryIDs.insert(id)
+      }
+    }
   }
 
   fileprivate func respond(path: String) -> SwitchRefreshResponse {
@@ -237,13 +280,23 @@ final class SwitchRefreshServer: @unchecked Sendable {
     }
   }
 
-  fileprivate func enqueueDelivery(for path: String, delivery: @escaping @Sendable () -> Void) -> Bool {
-    lock.withLock {
-      guard heldPaths.contains(path) else { return false }
-      pendingDeliveries[path, default: []].append(delivery)
-      holdSignals.removeValue(forKey: path)?.yield(())
-      return true
+  fileprivate func enqueueDelivery(
+    id: UUID, for path: String, delivery: @escaping @Sendable () -> Void
+  ) -> EnqueueOutcome {
+    let (outcome, signal) = lock.withLock { () -> (EnqueueOutcome, AsyncStream<Void>.Continuation?) in
+      if cancelledDeliveryIDs.remove(id) != nil {
+        return (.cancelled, nil)
+      }
+      guard heldPaths.contains(path) else { return (.notHeld, nil) }
+      pendingDeliveries[path, default: []].append((id: id, deliver: delivery))
+      let signal = holdSignals.removeValue(forKey: path)
+      return (.held, signal)
     }
+    if let signal {
+      signal.yield(())
+      signal.finish()
+    }
+    return outcome
   }
 
   private static let preferencesBody: Data = {
@@ -290,6 +343,7 @@ final class SwitchRefreshProtocol: URLProtocol, @unchecked Sendable {
   private var isStopped = false
   private var pendingPath: String?
   private var pendingServer: SwitchRefreshServer?
+  private var pendingID: UUID?
 
   override func startLoading() {
     guard let url = request.url, url.host == "127.0.0.1", let port = url.port,
@@ -309,28 +363,54 @@ final class SwitchRefreshProtocol: URLProtocol, @unchecked Sendable {
     }
 
     guard result.hold else {
+      guard deliveryLock.withLock({ !isStopped }) else { return }
       deliver(response: response, body: result.body)
       return
     }
 
-    deliveryLock.withLock {
+    let deliveryID = UUID()
+    let alreadyStopped = deliveryLock.withLock { () -> Bool in
+      if isStopped { return true }
       pendingPath = url.path
       pendingServer = server
+      pendingID = deliveryID
+      return false
+    }
+    if alreadyStopped {
+      server.recordCancellation(for: url.path)
+      return
     }
 
-    let deliverNow: @Sendable () -> Void = { [self] in
+    // Answer later on this loader thread's run loop, where URLProtocol expects its callbacks.
+    nonisolated(unsafe) let runLoop = CFRunLoopGetCurrent()
+    let deliverOnRunLoop: @Sendable () -> Void = { [self] in
+      CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
+        let shouldDeliver = self.deliveryLock.withLock { () -> Bool in
+          self.pendingPath = nil
+          self.pendingServer = nil
+          self.pendingID = nil
+          return !self.isStopped
+        }
+        if shouldDeliver {
+          self.deliver(response: response, body: result.body)
+        }
+      }
+      CFRunLoopWakeUp(runLoop)
+    }
+
+    switch server.enqueueDelivery(id: deliveryID, for: url.path, delivery: deliverOnRunLoop) {
+    case .held, .cancelled:
+      break
+    case .notHeld:
       let shouldDeliver = deliveryLock.withLock { () -> Bool in
         pendingPath = nil
         pendingServer = nil
+        pendingID = nil
         return !isStopped
       }
       if shouldDeliver {
         deliver(response: response, body: result.body)
       }
-    }
-
-    if !server.enqueueDelivery(for: url.path, delivery: deliverNow) {
-      deliverNow()
     }
   }
 
@@ -341,18 +421,19 @@ final class SwitchRefreshProtocol: URLProtocol, @unchecked Sendable {
   }
 
   override func stopLoading() {
-    let cancelled = deliveryLock.withLock { () -> (SwitchRefreshServer, String)? in
-      let pair: (SwitchRefreshServer, String)? =
-        (!isStopped && pendingPath != nil && pendingServer != nil)
-        ? (pendingServer!, pendingPath!)
-        : nil
+    let cancelled = deliveryLock.withLock { () -> (SwitchRefreshServer, String, UUID)? in
+      guard !isStopped else { return nil }
       isStopped = true
-      pendingPath = nil
+      guard let server = pendingServer, let path = pendingPath, let id = pendingID else {
+        return nil
+      }
       pendingServer = nil
-      return pair
+      pendingPath = nil
+      pendingID = nil
+      return (server, path, id)
     }
-    if let (server, path) = cancelled {
-      server.recordCancellation(for: path)
+    if let (server, path, id) = cancelled {
+      server.cancelDelivery(id: id, for: path)
     }
   }
 }
