@@ -75,7 +75,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
   private var ephemeralTrendSourceAccountDID: String?
   public var selectedTrendSource: TrendingTopicsSource {
     get {
-      if appState.appSettings.canEditPersistedSettings {
+      if appState.appSettings.canEditPersistedSettings || isSwitchSuspended {
         return appState.appSettings.resolvedTrendingTopicsSource
       }
       if ephemeralTrendSourceAccountDID == appState.userDID, let ephemeralTrendSource {
@@ -84,6 +84,7 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
       return appState.appSettings.resolvedTrendingTopicsSource
     }
     set {
+      guard !isSwitchSuspended else { return }
       if appState.appSettings.canEditPersistedSettings {
         resetEphemeralTrendSourceIfNeeded()
         guard appState.appSettings.resolvedTrendingTopicsSource != newValue else { return }
@@ -220,16 +221,15 @@ public enum SearchHTTPResponseClassification: Equatable, Sendable {
     }
   }
 
+  private var isSwitchSuspended: Bool {
+    appState.isAccountSwitchSuspended || appState.appSettings.isLocalChangesSuspended
+  }
   private func resetEphemeralTrendSourceIfNeeded() {
-    guard appState.appSettings.canEditPersistedSettings || ephemeralTrendSourceAccountDID != appState.userDID else {
-      return
-    }
-    if ephemeralTrendSource != nil {
-      ephemeralTrendSource = nil
-    }
-    if ephemeralTrendSourceAccountDID != nil {
-      ephemeralTrendSourceAccountDID = nil
-    }
+    let shouldReset = appState.appSettings.canEditPersistedSettings || isSwitchSuspended
+    let isDifferentAccount = ephemeralTrendSourceAccountDID != appState.userDID
+    guard shouldReset || isDifferentAccount else { return }
+    if ephemeralTrendSource != nil { ephemeralTrendSource = nil }
+    if ephemeralTrendSourceAccountDID != nil { ephemeralTrendSourceAccountDID = nil }
   }
 
   private func handleSharedTrendingCacheUpdate(for accountDID: String) {
