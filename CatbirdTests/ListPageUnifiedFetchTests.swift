@@ -93,4 +93,99 @@ struct ListPageUnifiedFetchTests {
       #expect(model.members.map(\.displayName) == ["List Reader"])
     }
   }
+
+  @Test("Staging a member removal and undoing within the window restores the member without deleting on the server")
+  func stageMemberRemovalUndoRestoresWithoutNetworkDelete() async throws {
+    try await withStubServer { server, state in
+      server.answer("/xrpc/com.atproto.repo.deleteRecord", with: "{}")
+      let model = try #require(
+        ListDetailViewModel(
+          listURIString: Self.moderationListURI,
+          appState: state,
+          undoDuration: .seconds(5)
+        )
+      )
+
+      await model.loadInitialData()
+      let member = try #require(model.members.first)
+      #expect(model.listDetails?.listItemCount == 1)
+
+      model.stageMemberRemoval(member)
+      #expect(model.members.isEmpty)
+      #expect(model.listDetails?.listItemCount == 0)
+      #expect(model.pendingRemoval?.member.did == member.did)
+      #expect(!server.otherRequests.contains("/xrpc/com.atproto.repo.deleteRecord"))
+
+      model.undoPendingRemoval()
+      #expect(model.pendingRemoval == nil)
+      #expect(model.members.map(\.did) == [member.did])
+      #expect(model.listDetails?.listItemCount == 1)
+      #expect(!server.otherRequests.contains("/xrpc/com.atproto.repo.deleteRecord"))
+    }
+  }
+
+  @Test("Staged member removal commits to the server once the undo window elapses")
+  func stageMemberRemovalCommitsAfterUndoWindow() async throws {
+    try await withStubServer { server, state in
+      server.answer("/xrpc/com.atproto.repo.deleteRecord", with: "{}")
+      let model = try #require(
+        ListDetailViewModel(
+          listURIString: Self.moderationListURI,
+          appState: state,
+          undoDuration: .milliseconds(50)
+        )
+      )
+
+      await model.loadInitialData()
+      let member = try #require(model.members.first)
+
+      model.stageMemberRemoval(member)
+      #expect(model.pendingRemoval?.member.did == member.did)
+
+      for _ in 0..<40 {
+        if server.otherRequests.contains("/xrpc/com.atproto.repo.deleteRecord") {
+          break
+        }
+        try await Task.sleep(for: .milliseconds(25))
+      }
+
+      #expect(model.pendingRemoval == nil)
+      #expect(model.members.isEmpty)
+      #expect(server.otherRequests.contains("/xrpc/com.atproto.repo.deleteRecord"))
+    }
+  }
+
+  @Test("Flushing a pending removal commits immediately and restores on server failure")
+  func flushPendingRemovalRollsBackOnFailure() async throws {
+    try await withStubServer { server, state in
+      let model = try #require(
+        ListDetailViewModel(
+          listURIString: Self.moderationListURI,
+          appState: state,
+          undoDuration: .seconds(5)
+        )
+      )
+
+      await model.loadInitialData()
+      let member = try #require(model.members.first)
+
+      model.stageMemberRemoval(member)
+      #expect(model.members.isEmpty)
+
+      model.flushPendingRemoval()
+      #expect(model.pendingRemoval == nil)
+
+      for _ in 0..<40 {
+        if model.showingError {
+          break
+        }
+        try await Task.sleep(for: .milliseconds(25))
+      }
+
+      #expect(server.otherRequests.contains("/xrpc/com.atproto.repo.deleteRecord"))
+      #expect(model.showingError)
+      #expect(model.members.map(\.did) == [member.did])
+      #expect(model.listDetails?.listItemCount == 1)
+    }
+  }
 }

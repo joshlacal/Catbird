@@ -1,7 +1,8 @@
-import SwiftUI
-import Petrel
-import OSLog
+import Accessibility
 import NukeUI
+import OSLog
+import Petrel
+import SwiftUI
 
 enum ListDetailTab: String, CaseIterable {
   case feed = "Posts"
@@ -20,10 +21,34 @@ enum ListDetailTab: String, CaseIterable {
 @MainActor
 @Observable
 final class ListDetailViewModel {
+  struct PendingMemberRemoval: Identifiable, Equatable {
+    let id: UUID
+    let member: AppBskyActorDefs.ProfileView
+    let index: Int
+    let listItemURI: ATProtocolURI?
+
+    init(
+      id: UUID = UUID(),
+      member: AppBskyActorDefs.ProfileView,
+      index: Int,
+      listItemURI: ATProtocolURI?
+    ) {
+      self.id = id
+      self.member = member
+      self.index = index
+      self.listItemURI = listItemURI
+    }
+
+    static func == (lhs: PendingMemberRemoval, rhs: PendingMemberRemoval) -> Bool {
+      lhs.id == rhs.id && lhs.member.did == rhs.member.did
+    }
+  }
+
   // MARK: - Properties
   
   private let appState: AppState
   let listURI: ATProtocolURI
+  private let undoDuration: Duration
   private let logger = Logger(subsystem: "blue.catbird", category: "ListDetailView")
   
   // Core data
@@ -31,6 +56,8 @@ final class ListDetailViewModel {
   var members: [AppBskyActorDefs.ProfileView] = []
   private(set) var optedOutDIDs: Set<DID> = []
   private var memberItemURIs: [String: ATProtocolURI] = [:]
+  private(set) var pendingRemoval: PendingMemberRemoval?
+  @ObservationIgnored private var pendingRemovalTask: Task<Void, Never>?
   
   // State
   var isLoading = false
@@ -59,12 +86,13 @@ final class ListDetailViewModel {
   
   // MARK: - Initialization
   
-  init?(listURIString: String, appState: AppState) {
+  init?(listURIString: String, appState: AppState, undoDuration: Duration = .seconds(5)) {
     guard let uri = try? ATProtocolURI(uriString: listURIString) else {
       return nil
     }
     self.listURI = uri
     self.appState = appState
+    self.undoDuration = undoDuration
   }
   
   // MARK: - Data Loading
@@ -164,6 +192,7 @@ final class ListDetailViewModel {
 
   @MainActor
   func refreshData() async {
+    flushPendingRemoval()
     let shouldRefreshMembers = !hasPostsFeed || selectedTab == .members || !members.isEmpty
     do {
       if shouldRefreshMembers {
@@ -188,38 +217,108 @@ final class ListDetailViewModel {
   }
   // MARK: - Member Actions
 
-  /// Removes an account from the viewer's own list, restoring it if the request fails.
+  /// Removes a member from the UI immediately and holds the network delete for `undoDuration`
+  /// so the user can undo an accidental removal.
   @MainActor
-  func removeMember(_ member: AppBskyActorDefs.ProfileView) async {
+  func stageMemberRemoval(_ member: AppBskyActorDefs.ProfileView) {
+    flushPendingRemoval()
     guard let index = members.firstIndex(where: { $0.did == member.did }) else { return }
-    withAnimation { _ = members.remove(at: index) }
-    
+
+    members.remove(at: index)
     let didString = member.did.didString()
-    let knownItemURI = memberItemURIs[didString]
-    memberItemURIs.removeValue(forKey: didString)
-    
+    let knownItemURI = memberItemURIs.removeValue(forKey: didString)
     if let currentCount = listDetails?.listItemCount {
       listDetails = listDetails?.updatingListItemCount(max(0, currentCount - 1))
     }
 
+    let pending = PendingMemberRemoval(
+      member: member,
+      index: index,
+      listItemURI: knownItemURI
+    )
+    pendingRemoval = pending
+
+    let duration = undoDuration
+    pendingRemovalTask = Task { @MainActor [weak self] in
+      guard (try? await Task.sleep(for: duration)) != nil, !Task.isCancelled else { return }
+      guard let self, self.pendingRemoval?.id == pending.id else { return }
+      self.pendingRemoval = nil
+      self.pendingRemovalTask = nil
+      await self.commitRemoval(pending)
+    }
+  }
+
+  /// Cancels the pending removal timer and restores the member to the list immediately.
+  @MainActor
+  func undoPendingRemoval() {
+    guard let pending = pendingRemoval else { return }
+    pendingRemovalTask?.cancel()
+    pendingRemovalTask = nil
+    pendingRemoval = nil
+    restoreMember(pending)
+  }
+
+  /// Finalizes any pending removal immediately (for example when leaving the screen or removing another member).
+  @MainActor
+  func flushPendingRemoval() {
+    guard let pending = pendingRemoval else { return }
+    pendingRemovalTask?.cancel()
+    pendingRemovalTask = nil
+    pendingRemoval = nil
+    Task { @MainActor [weak self] in
+      await self?.commitRemoval(pending)
+    }
+  }
+
+  /// Removes an account from the viewer's own list immediately, restoring it if the request fails.
+  @MainActor
+  func removeMember(_ member: AppBskyActorDefs.ProfileView) async {
+    guard let index = members.firstIndex(where: { $0.did == member.did }) else { return }
+    members.remove(at: index)
+
+    let didString = member.did.didString()
+    let knownItemURI = memberItemURIs.removeValue(forKey: didString)
+    if let currentCount = listDetails?.listItemCount {
+      listDetails = listDetails?.updatingListItemCount(max(0, currentCount - 1))
+    }
+
+    let pending = PendingMemberRemoval(
+      member: member,
+      index: index,
+      listItemURI: knownItemURI
+    )
+    await commitRemoval(pending)
+  }
+
+  @MainActor
+  private func commitRemoval(_ pending: PendingMemberRemoval) async {
+    let didString = pending.member.did.didString()
     do {
       try await appState.listManager.removeMember(
         userDID: didString,
         from: listURI.description,
-        listItemURI: knownItemURI
+        listItemURI: pending.listItemURI
       )
     } catch {
-      withAnimation { members.insert(member, at: min(index, members.count)) }
-      if let knownItemURI {
-        memberItemURIs[didString] = knownItemURI
-      }
-      if let currentCount = listDetails?.listItemCount {
-        listDetails = listDetails?.updatingListItemCount(currentCount + 1)
-      }
+      restoreMember(pending)
       logger.error("Failed to remove list member: \(error.localizedDescription)")
       errorMessage = UserFacingError.message(for: error, action: "remove this person from the list")
         ?? String(localized: "Try again.", comment: "Generic retry prompt when a list action fails.")
       showingError = true
+    }
+  }
+
+  @MainActor
+  private func restoreMember(_ pending: PendingMemberRemoval) {
+    let didString = pending.member.did.didString()
+    if !members.contains(where: { $0.did == pending.member.did }) {
+      members.insert(pending.member, at: min(pending.index, members.count))
+    }
+    if let knownItemURI = pending.listItemURI {
+      memberItemURIs[didString] = knownItemURI
+    }
+    if let currentCount = listDetails?.listItemCount {
+      listDetails = listDetails?.updatingListItemCount(currentCount + 1)
     }
   }
 
@@ -331,6 +430,7 @@ struct ListDetailView: View {
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
   @Environment(\.listsUseLocalNavigation) private var usesLocalNavigation
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var ownedModel: ListDetailViewModel?
   private let hostedMembers: ListDetailViewModel?
   private var model: ListDetailViewModel? { hostedMembers ?? ownedModel }
@@ -399,6 +499,15 @@ struct ListDetailView: View {
     }
   }
 
+  /// Opens a user profile in the tab's path, or hands off through `SceneNavigationContext` when hosted in Settings.
+  private func openProfile(did: String) {
+    if usesLocalNavigation {
+      sceneContext.navigationManager.navigate(to: .profile(did))
+    } else {
+      path.append(NavigationDestination.profile(did))
+    }
+  }
+
   /// Pushes list screens with the tab's path, or locally when hosted in Settings.
   private func navigate(to destination: ListLocalDestination) {
     if usesLocalNavigation {
@@ -429,19 +538,34 @@ struct ListDetailView: View {
     }
     .pickerStyle(.segmented)
     .labelsHidden()
-    .padding(.horizontal, 16)
-    .padding(.bottom, 8)
+    .padding(.horizontal, Space.screenMargin)
+    .padding(.bottom, Space.sm)
 
-    // Tab Content
-    TabView(selection: $viewModel.selectedTab) {
-      feedView(viewModel: viewModel)
-        .tag(ListDetailTab.feed)
+    tabContent(viewModel: viewModel)
+  }
 
-      membersView(viewModel: viewModel)
-        .tag(ListDetailTab.members)
-    }
+  @ViewBuilder
+  private func tabContent(viewModel: ListDetailViewModel) -> some View {
     #if os(iOS)
-    .tabViewStyle(.page(indexDisplayMode: .never))
+      @Bindable var viewModel = viewModel
+      TabView(selection: $viewModel.selectedTab) {
+        feedView(viewModel: viewModel)
+          .tag(ListDetailTab.feed)
+
+        membersView(viewModel: viewModel)
+          .tag(ListDetailTab.members)
+      }
+      .tabViewStyle(.page(indexDisplayMode: .never))
+    #else
+      Group {
+        switch viewModel.selectedTab {
+        case .feed:
+          feedView(viewModel: viewModel)
+        case .members:
+          membersView(viewModel: viewModel)
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     #endif
   }
 
@@ -469,6 +593,34 @@ struct ListDetailView: View {
       }
     }
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
+    .overlay(alignment: .bottom) {
+      if let pendingRemoval = viewModel.pendingRemoval {
+        ListMemberRemovalUndoBanner(
+          handle: pendingRemoval.member.handle.description,
+          onUndo: {
+            Motion.withAnimation(MotionIntent.enter, reduceMotion: reduceMotion) {
+              viewModel.undoPendingRemoval()
+            }
+          }
+        )
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.bottom, Space.lg)
+        .catbirdTransition(.move(edge: .bottom).combined(with: .opacity))
+        .id(pendingRemoval.id)
+      }
+    }
+    .catbirdAnimation(MotionIntent.enter, value: viewModel.pendingRemoval?.id)
+    .onChange(of: viewModel.pendingRemoval?.id) { _, _ in
+      guard let pending = viewModel.pendingRemoval else { return }
+      let announcement = String(
+        localized: "Removed @\(pending.member.handle.description) from list. Undo available.",
+        comment: "VoiceOver announcement after removing a member from a list when Undo is available."
+      )
+      AccessibilityNotification.Announcement(announcement).post()
+    }
+    .onDisappear {
+      viewModel.flushPendingRemoval()
+    }
     .onChange(of: viewModel.selectedTab) { _, newTab in
       if newTab == .members, viewModel.members.isEmpty, viewModel.hasMoreMembers {
         Task {
@@ -773,22 +925,18 @@ struct ListDetailView: View {
             .foregroundStyle(catbirdTheme.text(.primary))
             .lineLimit(2)
 
-          if usesLocalNavigation {
+          Button {
+            openProfile(did: listDetails.creator.did.didString())
+          } label: {
             Text(creatorLine(for: listDetails))
               .appFont(AppTextRole.subheadline)
-              .foregroundStyle(catbirdTheme.text(.secondary))
+              .foregroundStyle(catbirdTheme.accentText)
               .lineLimit(1)
-          } else {
-            Button {
-              path.append(NavigationDestination.profile(listDetails.creator.did.didString()))
-            } label: {
-              Text(creatorLine(for: listDetails))
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(catbirdTheme.accentText)
-                .lineLimit(1)
-            }
-            .buttonStyle(.plain)
           }
+          .buttonStyle(.plain)
+          .accessibilityHint(
+            Text("Opens creator profile", comment: "Accessibility hint on list creator attribution button.")
+          )
 
           HStack(spacing: Space.sm) {
             ListPurposeBadge(purpose: listDetails.purpose)
@@ -918,38 +1066,21 @@ struct ListDetailView: View {
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
       } else {
-        if usesLocalNavigation {
-          Text(
-            viewModel.isOwnList
-              ? "Close Settings to open member profiles. Swipe left on a row to remove someone."
-              : "Close Settings to open member profiles.",
-            comment: "Hint explaining why member rows are non-navigable when a list is viewed inside Settings."
-          )
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .listRowBackground(Color.clear)
-          .listRowSeparator(.hidden)
-        }
-
         ForEach(viewModel.members, id: \.did) { member in
-          Group {
-            if usesLocalNavigation {
-              memberRowContent(member: member, showChevron: false)
-            } else {
-              Button {
-                path.append(NavigationDestination.profile(member.did.didString()))
-              } label: {
-                memberRowContent(member: member, showChevron: true)
-              }
-              .buttonStyle(.plain)
-            }
-          }
+          ListMemberRowView(
+            member: member,
+            displayName: memberDisplayName(member),
+            isOptedOut: model?.optedOutDIDs.contains(member.did) == true,
+            isOwnList: viewModel.isOwnList,
+            onOpenProfile: { openProfile(did: member.did.didString()) },
+            onRemove: { removeMemberWithUndo(member, viewModel: viewModel) }
+          )
           .listRowBackground(Color.clear)
           .listRowSeparator(member.did == viewModel.members.first?.did ? .hidden : .automatic, edges: .top)
           .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if viewModel.isOwnList {
               Button(role: .destructive) {
-                Task { await viewModel.removeMember(member) }
+                removeMemberWithUndo(member, viewModel: viewModel)
               } label: {
                 Label("Remove from List", systemImage: "person.badge.minus")
               }
@@ -971,53 +1102,13 @@ struct ListDetailView: View {
     .scrollContentBackground(.hidden)
   }
 
-  private func memberRowContent(member: AppBskyActorDefs.ProfileView, showChevron: Bool) -> some View {
-    HStack(alignment: .center, spacing: Space.md) {
-      AsyncProfileImage(
-        url: member.finalAvatarURL(),
-        displayName: member.displayName,
-        handle: member.handle.description,
-        size: ControlHeight.minHitTarget,
-        did: member.did.didString(),
-        labels: member.labels
-      )
-        .accessibilityHidden(true)
-      
-      VStack(alignment: .leading, spacing: Space.hairline) {
-        Text(memberDisplayName(member))
-          .appFont(AppTextRole.subheadline.weight(.semibold))
-          .foregroundStyle(catbirdTheme.text(.primary))
-          .lineLimit(1)
-        
-        Text(verbatim: "@\(member.handle.description)")
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .lineLimit(1)
-
-        if model?.optedOutDIDs.contains(member.did) == true {
-          CatbirdBadge("Opted Out", systemImage: "person.crop.circle.badge.minus", tone: .warning)
-        }
-
-        if let bio = member.description?.trimmingCharacters(in: .whitespacesAndNewlines), !bio.isEmpty {
-          Text(bio)
-            .appFont(AppTextRole.footnote)
-            .foregroundStyle(catbirdTheme.text(.primary))
-            .lineLimit(2)
-            .padding(.top, Space.hairline)
-        }
-      }
-      
-      Spacer(minLength: 0)
-
-      if showChevron {
-        Image(systemName: "chevron.forward")
-          .appFont(AppTextRole.caption.weight(.semibold))
-          .foregroundStyle(catbirdTheme.text(.tertiary))
-          .accessibilityHidden(true)
-      }
+  private func removeMemberWithUndo(
+    _ member: AppBskyActorDefs.ProfileView,
+    viewModel: ListDetailViewModel
+  ) {
+    Motion.withAnimation(MotionIntent.exit, reduceMotion: reduceMotion) {
+      viewModel.stageMemberRemoval(member)
     }
-    .padding(.vertical, Space.xs)
-    .contentShape(Rectangle())
   }
 
   private func memberDisplayName(_ member: AppBskyActorDefs.ProfileView) -> String {
@@ -1107,6 +1198,185 @@ struct ListDetailView: View {
   .previewWithAuthenticatedState()
 }
 #endif
+
+// MARK: - Member Row & Undo Banner
+
+private struct ListMemberRowView: View {
+  let member: AppBskyActorDefs.ProfileView
+  let displayName: String
+  let isOptedOut: Bool
+  let isOwnList: Bool
+  let onOpenProfile: () -> Void
+  let onRemove: () -> Void
+
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  #endif
+  @State private var isHovered = false
+  @State private var isRemoveHovered = false
+
+  private var showsTrailingRemoveButton: Bool {
+    guard isOwnList else { return false }
+    #if os(macOS)
+      return true
+    #else
+      return horizontalSizeClass == .regular || isHovered
+    #endif
+  }
+
+  var body: some View {
+    HStack(alignment: .center, spacing: Space.sm) {
+      Button(action: onOpenProfile) {
+        memberIdentity
+      }
+      .buttonStyle(.plain)
+      .accessibilityHint(Text("Opens profile", comment: "Accessibility hint on a list member row."))
+
+      if showsTrailingRemoveButton {
+        Button(action: onRemove) {
+          Image(systemName: "minus.circle")
+            .appFont(AppTextRole.body)
+            .foregroundStyle(isRemoveHovered ? catbirdTheme.semantic(.danger) : catbirdTheme.text(.secondary))
+            .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isRemoveHovered = $0 }
+        .help(Text("Remove from List", comment: "Tooltip for trailing button that removes a member from a list."))
+        .accessibilityLabel(
+          Text(
+            "Remove \(displayName) from list",
+            comment: """
+              Accessibility label for trailing button that removes a member from a list \
+              — %1$@ is the member's name or handle.
+              """
+          )
+        )
+      }
+
+      Image(systemName: "chevron.forward")
+        .appFont(AppTextRole.caption.weight(.semibold))
+        .foregroundStyle(catbirdTheme.text(.tertiary))
+        .accessibilityHidden(true)
+    }
+    .padding(.vertical, Space.xs)
+    .onHover { isHovered = $0 }
+    .modifier(
+      ListMemberRowActionsModifier(
+        isOwnList: isOwnList,
+        onOpenProfile: onOpenProfile,
+        onRemove: onRemove
+      )
+    )
+  }
+
+  private var memberIdentity: some View {
+    HStack(alignment: .center, spacing: Space.md) {
+      AsyncProfileImage(
+        url: member.finalAvatarURL(),
+        displayName: member.displayName,
+        handle: member.handle.description,
+        size: ControlHeight.minHitTarget,
+        did: member.did.didString(),
+        labels: member.labels
+      )
+      .accessibilityHidden(true)
+
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text(displayName)
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.primary))
+          .lineLimit(1)
+
+        Text(verbatim: "@\(member.handle.description)")
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(catbirdTheme.text(.secondary))
+          .lineLimit(1)
+
+        if isOptedOut {
+          CatbirdBadge("Opted Out", systemImage: "person.crop.circle.badge.minus", tone: .warning)
+        }
+
+        if let bio = member.description?.trimmingCharacters(in: .whitespacesAndNewlines), !bio.isEmpty {
+          Text(bio)
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(catbirdTheme.text(.primary))
+            .lineLimit(2)
+            .padding(.top, Space.hairline)
+        }
+      }
+
+      Spacer(minLength: 0)
+    }
+    .contentShape(Rectangle())
+  }
+}
+
+private struct ListMemberRowActionsModifier: ViewModifier {
+  let isOwnList: Bool
+  let onOpenProfile: () -> Void
+  let onRemove: () -> Void
+
+  func body(content: Content) -> some View {
+    if isOwnList {
+      content
+        .contextMenu {
+          Button(action: onOpenProfile) {
+            Label("View Profile", systemImage: "person")
+          }
+          Divider()
+          Button(role: .destructive, action: onRemove) {
+            Label("Remove from List", systemImage: "person.badge.minus")
+          }
+        }
+        .accessibilityAction(
+          named: Text(
+            "Remove from List",
+            comment: "Accessibility action on a list member row to remove them from the list."
+          )
+        ) {
+          onRemove()
+        }
+    } else {
+      content
+    }
+  }
+}
+
+private struct ListMemberRemovalUndoBanner: View {
+  let handle: String
+  let onUndo: () -> Void
+
+  @Environment(\.catbirdTheme) private var catbirdTheme
+
+  var body: some View {
+    HStack(spacing: Space.lg) {
+      Text(
+        "Removed @\(handle) from list",
+        comment: "Banner message shown after removing a member from a list — %1$@ is the member's handle."
+      )
+      .appFont(AppTextRole.footnote)
+      .foregroundStyle(catbirdTheme.text(.primary))
+      .lineLimit(2)
+      .multilineTextAlignment(.leading)
+
+      Button(action: onUndo) {
+        Text("Undo", comment: "Action button to undo removing a member from a list.")
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(catbirdTheme.accentText)
+          .frame(minHeight: ControlHeight.minHitTarget)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+    }
+    .padding(.horizontal, Space.lg)
+    .padding(.vertical, Space.xs)
+    .catbirdGlass(.regular, in: Radius.md.shape, interactive: true)
+    .catbirdElevation(.floating)
+    .accessibilityElement(children: .contain)
+  }
+}
 
 // MARK: - Starter Pack Source
 
