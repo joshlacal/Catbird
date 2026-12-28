@@ -86,7 +86,7 @@ struct RepositoryBrowserSingleStackFlowTests {
     )
 
     #expect(ArchivalIdentifierFormatter.truncatedRecordURI(recordKey: "abc123") == "at://…abc123")
-    #expect(ArchivalIdentifierFormatter.truncatedRecordURI(recordKey: "3k7abcdef9z21") == "at://…9z21")
+    #expect(ArchivalIdentifierFormatter.truncatedRecordURI(recordKey: "3k70000009z21") == "at://…9z21")
   }
 
   // MARK: - Single-Stack Structural Invariants
