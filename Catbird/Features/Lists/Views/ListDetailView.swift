@@ -57,6 +57,8 @@ final class ListDetailViewModel {
   private var memberItemURIs: [String: ATProtocolURI] = [:]
   private(set) var pendingRemoval: PendingMemberRemoval?
   @ObservationIgnored private var pendingRemovalTask: Task<Void, Never>?
+  @ObservationIgnored private var inFlightRemovals: [UUID: Task<Void, Never>] = [:]
+  @ObservationIgnored private var inFlightRemovalDIDs: [UUID: DID] = [:]
   
   // State
   var isLoading = false
@@ -105,7 +107,6 @@ final class ListDetailViewModel {
 
     do {
       let page = try await appState.listManager.getListPage(listURI.description, cursor: nil, limit: 50)
-      listDetails = page.list
       applyFirstMembersPage(page)
 
       logger.info("Loaded list data: \(self.listDetails?.name ?? "unknown")")
@@ -136,7 +137,6 @@ final class ListDetailViewModel {
     hasMoreMembers = true
     do {
       let page = try await appState.listManager.getListPage(listURI.description, cursor: nil, limit: 50)
-      listDetails = page.list
       applyFirstMembersPage(page)
     } catch {
       logger.error("Failed to load initial members: \(error.localizedDescription)")
@@ -165,11 +165,12 @@ final class ListDetailViewModel {
         cursor: membersCursor,
         limit: 50
       )
-      listDetails = page.list
+      let excluded = activeRemovalDIDs
+      listDetails = reconciledListDetails(page.list)
       let existingDIDs = Set(members.map(\.did))
-      let newMembers = page.members.filter { !existingDIDs.contains($0.did) }
+      let newMembers = page.members.filter { !existingDIDs.contains($0.did) && !excluded.contains($0.did) }
       members.append(contentsOf: newMembers)
-      for item in page.items {
+      for item in page.items where !excluded.contains(item.subject.did) {
         memberItemURIs[item.subject.did.didString()] = item.uri
         if item.subjectOptedOut == true { optedOutDIDs.insert(item.subject.did) }
       }
@@ -185,23 +186,26 @@ final class ListDetailViewModel {
   func reloadDetailsFromCache() async {
     guard !isLoading, listDetails != nil else { return }
     if let details = try? await appState.listManager.getListDetails(listURI.description) {
-      listDetails = details
+      listDetails = reconciledListDetails(details)
     }
   }
 
   @MainActor
   func refreshData() async {
     flushPendingRemoval()
+    await waitForInFlightRemovals()
     let shouldRefreshMembers = !hasPostsFeed || selectedTab == .members || !members.isEmpty
     do {
       if shouldRefreshMembers {
         let page = try await appState.listManager.getListPage(listURI.description, cursor: nil, limit: 50)
-        listDetails = page.list
         applyFirstMembersPage(page)
       } else {
-        listDetails = try await appState.listManager.getListDetails(listURI.description, forceRefresh: true)
+        let details = try await appState.listManager.getListDetails(listURI.description, forceRefresh: true)
+        listDetails = reconciledListDetails(details)
       }
-      errorMessage = nil
+      if !showingError {
+        errorMessage = nil
+      }
       logger.info("Refreshed list data")
     } catch {
       logger.error("Failed to refresh list data: \(error.localizedDescription)")
@@ -332,7 +336,7 @@ extension ListDetailViewModel {
       guard let self, self.pendingRemoval?.id == pending.id else { return }
       self.pendingRemoval = nil
       self.pendingRemovalTask = nil
-      await self.commitRemoval(pending)
+      self.startRemovalCommit(pending)
     }
   }
 
@@ -353,14 +357,13 @@ extension ListDetailViewModel {
     pendingRemovalTask?.cancel()
     pendingRemovalTask = nil
     pendingRemoval = nil
-    Task { @MainActor [weak self] in
-      await self?.commitRemoval(pending)
-    }
+    startRemovalCommit(pending)
   }
 
   /// Removes an account from the viewer's own list immediately, restoring it if the request fails.
   @MainActor
   func removeMember(_ member: AppBskyActorDefs.ProfileView) async {
+    flushPendingRemoval()
     guard let index = members.firstIndex(where: { $0.did == member.did }) else { return }
     members.remove(at: index)
 
@@ -375,7 +378,49 @@ extension ListDetailViewModel {
       index: index,
       listItemURI: knownItemURI
     )
-    await commitRemoval(pending)
+    let task = startRemovalCommit(pending)
+    await task.value
+  }
+
+  private var activeRemovalDIDs: Set<DID> {
+    var dids = Set(inFlightRemovalDIDs.values)
+    if let pendingDID = pendingRemoval?.member.did {
+      dids.insert(pendingDID)
+    }
+    return dids
+  }
+
+  private func reconciledListDetails(_ details: AppBskyGraphDefs.ListView) -> AppBskyGraphDefs.ListView {
+    let activeCount = activeRemovalDIDs.count
+    guard activeCount > 0, let count = details.listItemCount else {
+      return details
+    }
+    return details.updatingListItemCount(max(0, count - activeCount))
+  }
+
+  @MainActor
+  @discardableResult
+  private func startRemovalCommit(_ pending: PendingMemberRemoval) -> Task<Void, Never> {
+    inFlightRemovalDIDs[pending.id] = pending.member.did
+    let task = Task { @MainActor in
+      defer {
+        self.inFlightRemovals.removeValue(forKey: pending.id)
+        self.inFlightRemovalDIDs.removeValue(forKey: pending.id)
+      }
+      await self.commitRemoval(pending)
+    }
+    inFlightRemovals[pending.id] = task
+    return task
+  }
+
+  @MainActor
+  private func waitForInFlightRemovals() async {
+    while !inFlightRemovals.isEmpty {
+      let tasks = Array(inFlightRemovals.values)
+      for task in tasks {
+        await task.value
+      }
+    }
   }
 
   @MainActor
@@ -400,22 +445,25 @@ extension ListDetailViewModel {
   @MainActor
   private func restoreMember(_ pending: PendingMemberRemoval) {
     let didString = pending.member.did.didString()
-    if !members.contains(where: { $0.did == pending.member.did }) {
+    let alreadyPresent = members.contains(where: { $0.did == pending.member.did })
+    if !alreadyPresent {
       members.insert(pending.member, at: min(pending.index, members.count))
+      if let currentCount = listDetails?.listItemCount {
+        listDetails = listDetails?.updatingListItemCount(currentCount + 1)
+      }
     }
     if let knownItemURI = pending.listItemURI {
       memberItemURIs[didString] = knownItemURI
     }
-    if let currentCount = listDetails?.listItemCount {
-      listDetails = listDetails?.updatingListItemCount(currentCount + 1)
-    }
   }
 
   fileprivate func applyFirstMembersPage(_ page: ListManager.ListPage) {
-    members = page.members
+    let excluded = activeRemovalDIDs
+    listDetails = reconciledListDetails(page.list)
+    members = page.members.filter { !excluded.contains($0.did) }
     memberItemURIs.removeAll()
     optedOutDIDs.removeAll()
-    for item in page.items {
+    for item in page.items where !excluded.contains(item.subject.did) {
       memberItemURIs[item.subject.did.didString()] = item.uri
       if item.subjectOptedOut == true { optedOutDIDs.insert(item.subject.did) }
     }
