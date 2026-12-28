@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Select Release Build matrix targets for push, workflow_dispatch, and selective PRs.
+"""Select Release Build (iOS) matrix targets for push, workflow_dispatch, and selective PRs.
 
-- `push` (main) and `workflow_dispatch`: run the full iOS + macOS Release matrix.
+- `push` (main) and `workflow_dispatch`: run the iOS Release build (universal
+  macOS Release builds run independently in `.github/workflows/release-build-macos.yml`).
 - `pull_request`: never run macOS; run only the iOS Release build when the PR has
   the `verify-release` label or modifies build-configuration / script / package
   pin paths. Routine Swift-only PRs without the label run zero `xcode-27` jobs.
@@ -25,15 +26,6 @@ IOS_MATRIX_ENTRY: dict[str, str] = {
     "destination": "generic/platform=iOS",
     "products_dir": "Release-iphoneos",
     "binary_rel": "Catbird.app/Catbird",
-}
-
-MACOS_MATRIX_ENTRY: dict[str, str] = {
-    "platform": "macos",
-    "setup_platform": "macos",
-    "label": "macOS",
-    "destination": "generic/platform=macOS",
-    "products_dir": "Release",
-    "binary_rel": "Catbird.app/Contents/MacOS/Catbird",
 }
 
 # Build-configuration, Xcode script, and dependency pin paths that trigger
@@ -85,8 +77,8 @@ def select_targets(
     if event_name in ("push", "workflow_dispatch"):
         return {
             "should_run": True,
-            "matrix": [IOS_MATRIX_ENTRY, MACOS_MATRIX_ENTRY],
-            "reason": f"{event_name} runs full iOS and macOS Release matrix",
+            "matrix": [IOS_MATRIX_ENTRY],
+            "reason": f"{event_name} runs iOS Release build (macOS runs in release-build-macos.yml)",
         }
 
     if event_name != "pull_request":
