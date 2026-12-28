@@ -36,6 +36,15 @@ enum FeedRowMetrics {
   /// TappableTextView padding(3) on every side. A post without text has no text view, so this
   /// inset is absent above and below its (empty) text frame.
   static let textHorizontal: CGFloat = 3
+    /// Text to language line: TappableTextView padding (3) + `Post`'s VStack spacing (6).
+    static let languageLineTop: CGFloat = 3 + 6
+    /// The extra space above "Translate from" (`Post.inlineTranslationRow` `.padding(.top, Space.xs)`).
+    static let translateLineExtraTop: CGFloat = Space.xs
+    /// Language line to action bar: PostRecordText bottom padding (3) + postContentColumn VStack
+    /// spacing (3). The line itself has no padding below it.
+    static let languageLineBottom: CGFloat = 3 + 3
+    /// Between the globe and "Translate from" (`HStack(spacing: Space.xs)`).
+    static let translateIconSpacing: CGFloat = Space.xs
   static let actionBarHeight: CGFloat = 45   // FeedActionBar.height
   static let actionBarBottom: CGFloat = 3
   static let dividerHeight: CGFloat = 0.5
@@ -77,6 +86,11 @@ enum FeedRowMetrics {
 
   static let externalCardPadding: CGFloat = Space.xs        // 4pt (12 - 4 = 8pt thumb; nested 8 - 4 = 4pt thumb)
   static let externalCardInnerSpacing: CGFloat = Space.xs   // 4pt
+    /// The "Play on" line's own padding above, and the gap after its icon.
+    static let externalPlayLineTop: CGFloat = Space.hairline
+    static let externalPlayIconSpacing: CGFloat = Space.xs
+    /// The glass circle over a playable link's thumbnail, the same at every text size.
+    static let externalPlayBadgeSide: CGFloat = ControlHeight.lg
   static let externalThumbAspectRatio: CGFloat = 1.91
   static let externalNoThumbIconSize: CGFloat = 20
   static let externalNoThumbSpacing: CGFloat = Space.sm     // 8pt
@@ -85,6 +99,7 @@ enum FeedRowMetrics {
   // MARK: - Quote Post Card (RecordEmbedView.quotedPostView)
 
   static let quoteCardPadding: CGFloat = Space.sm           // 8pt (Radius.lg 16pt - 8pt = Radius.sm 8pt nested embed)
+    static let textOnlyQuoteCardPadding: CGFloat = Space.md  // 12pt
   static let quoteCardSpacing: CGFloat = Space.sm           // 8pt
   static let quoteAvatarSize: CGFloat = 20
   static let quoteHeaderSpacing: CGFloat = Space.sm         // 8pt
