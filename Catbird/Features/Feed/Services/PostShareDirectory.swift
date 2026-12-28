@@ -16,6 +16,14 @@ final class PostShareDirectory {
     /// On, but no session is open.
     case closed
     case loading, ready, failed
+
+    /// Whether the share sheet should offer an explicit unlock or retry action.
+    var offersUnlock: Bool {
+      switch self {
+      case .closed, .loading, .failed: true
+      case .off, .ready: false
+      }
+    }
   }
 
   private static let logger = Logger(subsystem: "blue.catbird", category: "PostShareSheet")
@@ -57,6 +65,9 @@ final class PostShareDirectory {
   var recents: [PostShareTarget] {
     Array(targets.lazy.filter(\.isAvailable).prefix(Self.recentLimit))
   }
+
+  /// Whether encrypted chats are enabled for this account but not yet ready.
+  var offersEncryptedUnlock: Bool { encrypted.offersUnlock }
 
   /// Nothing to list yet, but something may still arrive.
   var showsPlaceholders: Bool {

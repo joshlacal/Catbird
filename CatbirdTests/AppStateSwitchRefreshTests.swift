@@ -26,7 +26,7 @@ struct AppStateSwitchRefreshTests {
     let state = account.appState
 
     try server.setListConvosPayload(userDID: did, unreadCount: 2)
-    server.setHoldListConvos(true)
+    let listConvosHeld = server.holdNextRequest(for: "/xrpc/chat.bsky.convo.listConvos")
 
     await state.refreshAfterAccountSwitch()
 
@@ -36,9 +36,8 @@ struct AppStateSwitchRefreshTests {
 
     // Both runPostSwitchRefreshWork (getPreferences) and the deferred chat load (listConvos)
     // should start concurrently in the background while listConvos is still pending.
-    for _ in 0..<200 where server.requestCount(suffix: "app.bsky.actor.getPreferences") == 0
-      || server.requestCount(suffix: "chat.bsky.convo.listConvos") == 0
-    {
+    try await waitForHold(listConvosHeld)
+    for _ in 0..<200 where server.requestCount(suffix: "app.bsky.actor.getPreferences") == 0 {
       try await Task.sleep(for: .milliseconds(10))
     }
 
@@ -68,15 +67,13 @@ struct AppStateSwitchRefreshTests {
     let state = account.appState
 
     try server.setListConvosPayload(userDID: did, unreadCount: 3)
-    server.setHoldListConvos(true)
+    let listConvosHeld = server.holdNextRequest(for: "/xrpc/chat.bsky.convo.listConvos")
 
     await state.refreshAfterAccountSwitch()
     #expect(!state.isTransitioningAccounts)
 
-    // Wait for the deferred chat load to reach the stub server and stay pending.
-    for _ in 0..<200 where server.requestCount(suffix: "chat.bsky.convo.listConvos") == 0 {
-      try await Task.sleep(for: .milliseconds(10))
-    }
+    // Wait for the deferred chat load to reach the stub server and be held before suspending.
+    try await waitForHold(listConvosHeld)
     #expect(server.requestCount(suffix: "chat.bsky.convo.listConvos") == 1)
 
     // Suspending the account must cancel the background chat task so drain finishes well under
@@ -127,13 +124,11 @@ struct AppStateSwitchRefreshTests {
     let server = account.server
     let state = account.appState
 
-    server.setHoldGetPreferences(true)
+    let prefsHeld = server.holdNextRequest(for: "/xrpc/app.bsky.actor.getPreferences")
     await state.refreshAfterAccountSwitch()
 
-    for _ in 0..<200
-    where server.requestCount(suffix: "app.bsky.actor.getPreferences") == 0
-      || !state.activitySubscriptionService.hasLoaded
-    {
+    try await waitForHold(prefsHeld)
+    for _ in 0..<200 where !state.activitySubscriptionService.hasLoaded {
       try await Task.sleep(for: .milliseconds(10))
     }
 
@@ -179,16 +174,11 @@ struct AppStateSwitchRefreshTests {
     let server = account.server
     let state = account.appState
 
-    server.setHoldGetPreferences(true)
-    server.setHoldListActivitySubscriptions(true)
+    let prefsHeld = server.holdNextRequest(for: "/xrpc/app.bsky.actor.getPreferences")
+    let subsHeld = server.holdNextRequest(for: "/xrpc/app.bsky.notification.listActivitySubscriptions")
     await state.refreshAfterAccountSwitch()
 
-    for _ in 0..<200
-    where server.requestCount(suffix: "app.bsky.actor.getPreferences") == 0
-      || server.requestCount(suffix: "app.bsky.notification.listActivitySubscriptions") == 0
-    {
-      try await Task.sleep(for: .milliseconds(10))
-    }
+    try await waitForHold(prefsHeld, subsHeld)
 
     let started = ContinuousClock.now
     try await state.suspendForAccountSwitch()
@@ -202,5 +192,41 @@ struct AppStateSwitchRefreshTests {
     server.releaseAllHeldRequests()
     try await Task.sleep(for: .milliseconds(50))
     #expect(!state.activitySubscriptionService.hasLoaded)
+  }
+
+  private func waitForHold(
+    _ streams: AsyncStream<Void>...,
+    timeout: Duration = .seconds(2),
+    sourceLocation: SourceLocation = #_sourceLocation
+  ) async throws {
+    let outcome = await withTaskGroup(of: Bool?.self) { group -> Bool? in
+      for stream in streams {
+        group.addTask {
+          var iterator = stream.makeAsyncIterator()
+          return await iterator.next() != nil
+        }
+      }
+      group.addTask {
+        try? await Task.sleep(for: timeout)
+        return nil
+      }
+
+      var remaining = streams.count
+      while remaining > 0, let result = await group.next() {
+        guard result == true else {
+          group.cancelAll()
+          return result
+        }
+        remaining -= 1
+      }
+      group.cancelAll()
+      return true
+    }
+
+    let message: Comment =
+      outcome == nil
+      ? "Timed out waiting for held request(s) after \(timeout)"
+      : "Hold stream finished before request was held"
+    try #require(outcome == true, message, sourceLocation: sourceLocation)
   }
 }

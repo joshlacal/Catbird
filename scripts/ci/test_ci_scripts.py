@@ -878,6 +878,23 @@ class SelectIOSSimulatorTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertIn("No available", result.stderr)
 
+    def test_workflows_use_select_ios_simulator_instead_of_hardcoding_ios_27_0(self) -> None:
+        workflows_dir = REPO_ROOT / ".github" / "workflows"
+        workflow_files = sorted(workflows_dir.glob("*.yml"))
+        self.assertTrue(workflow_files)
+        for workflow in workflow_files:
+            with self.subTest(workflow=workflow.name):
+                text = workflow.read_text(encoding="utf-8")
+                self.assertNotIn(
+                    "com.apple.CoreSimulator.SimRuntime.iOS-27-0",
+                    text,
+                    f"{workflow.name} must call scripts/ci/select_ios_simulator.sh instead of hardcoding iOS-27-0",
+                )
+        for name in ("ios-keychain-tests.yml", "ios-nightly-full-tests.yml", "ios-visual-qa.yml"):
+            with self.subTest(workflow=name):
+                text = (workflows_dir / name).read_text(encoding="utf-8")
+                self.assertIn("scripts/ci/select_ios_simulator.sh", text)
+
 
 class DurationShardingGuardrailsTest(unittest.TestCase):
     """Balancing may change placement, never test coverage or the release gates."""
