@@ -47,6 +47,20 @@ struct CommunityReviewSourceTests {
     }
   }
 
+  @Test func confirmationCanCheckAnOmittedPersonOnlyWhileTheSourceStillExists() async throws {
+    let result = try await CommunityReviewSources.resolve(
+      [current, removed], sourceID: { $0 == self.current ? 0 : 2 }, purpose: .confirmation,
+      checkCatalog: { Issue.record("A recorded source must use its own lookup") },
+      fetch: { id in
+        guard id == 0 else { throw CommunityResolutionError.notFound }
+        return [.follow("another")]
+      })
+    // The current community's former suggestion may be checked for an
+    // existing relationship. Neither person may be offered as a new follow.
+    #expect(result.unavailable == [removed])
+    #expect(result.permitted.isEmpty)
+  }
+
   @Test func independentFeedsRequireCurrentCatalog() async throws {
     do {
       _ = try await CommunityReviewSources.resolve(

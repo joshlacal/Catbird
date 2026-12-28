@@ -2,7 +2,7 @@ import Petrel
 import SwiftUI
 
 extension EnvironmentValues {
-  /// The unauthenticated UI fixture injects a memory-only transaction.
+  /// The signed-out UI fixture injects an isolated simulated account.
   @Entry var communityReviewOverride: CommunityReviewDependencies?
 }
 
@@ -14,6 +14,7 @@ struct CommunityReviewView: View {
   let service: any CatbirdIntelligenceServicing
   let followSources: [String: Int]
   let feedSources: [String: Int]
+  let recoverySources: Set<Int>
   let communityID: Int?
   let onApplied: () -> Void
 
@@ -38,6 +39,7 @@ struct CommunityReviewView: View {
     self.service = service
     self.followSources = [:]
     self.feedSources = [:]
+    self.recoverySources = []
     self.communityID = id.communityID
     self.onApplied = {}
   }
@@ -45,7 +47,8 @@ struct CommunityReviewView: View {
   init(
     viewerDID: String, catalogVersion: String, people: [HydratedRecommendedProfile],
     feeds: [HydratedFeedOption], service: any CatbirdIntelligenceServicing,
-    followSources: [String: Int] = [:], feedSources: [String: Int] = [:], onApplied: @escaping () -> Void
+    followSources: [String: Int] = [:], feedSources: [String: Int] = [:],
+    recoverySources: Set<Int>, onApplied: @escaping () -> Void
   ) {
     self.viewerDID = viewerDID
     self.catalogVersion = catalogVersion
@@ -54,6 +57,7 @@ struct CommunityReviewView: View {
     self.service = service
     self.followSources = followSources
     self.feedSources = feedSources
+    self.recoverySources = recoverySources
     self.communityID = nil
     self.onApplied = onApplied
   }
@@ -211,7 +215,7 @@ struct CommunityReviewView: View {
       injected
       ?? .live(
         appState: appState, service: service, communityID: communityID, followSources: followSources,
-        feedSources: feedSources)
+        feedSources: feedSources, recoverySources: recoverySources)
     let created = CommunityReviewSession(
       accountDID: viewerDID, catalogVersion: catalogVersion,
       people: people, feeds: feeds, dependencies: dependencies)

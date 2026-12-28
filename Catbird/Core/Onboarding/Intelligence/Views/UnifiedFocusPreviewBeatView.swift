@@ -47,6 +47,7 @@ struct UnifiedFocusPreviewBeatView: View {
           service: viewModel.service,
           followSources: options.followSources,
           feedSources: options.feedSources,
+          recoverySources: Set(viewModel.orderedSelectedCommunityIds),
           onApplied: onApplied
         )
       } else {

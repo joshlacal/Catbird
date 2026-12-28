@@ -10,6 +10,7 @@ struct CommunityReviewSources {
   enum Purpose {
     case review
     case profile
+    case confirmation
   }
 
   struct Origin {
@@ -125,6 +126,7 @@ extension CommunityReviewDependencies {
     communityID: Int? = nil,
     followSources: [String: Int] = [:],
     feedSources: [String: Int] = [:],
+    recoverySources: Set<Int> = [],
     purpose: CommunityReviewSources.Purpose = .review
   ) -> Self {
     let origin = CommunityReviewSources.Origin(
@@ -137,7 +139,9 @@ extension CommunityReviewDependencies {
       inspect: { try await account.inspect($0, catalogVersion: $1, purpose: purpose) },
       submit: { try await account.submit($0, stillCurrent: $1) },
       receipts: CommunityReviewReceiptStore(),
-      sourceID: origin.sourceID)
+      sourceID: origin.sourceID,
+      recoverySources: purpose == .review ? (communityID.map { Set([$0]) } ?? recoverySources) : [],
+      confirmOmittedFollows: { try await account.confirmFollows($0, catalogVersion: $1) })
   }
 }
 
@@ -190,6 +194,20 @@ private final class CommunityReviewAccount {
       try self.check()
       return value
     }
+  }
+
+  /// Read the receipt's original sources. Never acquire write approval for a
+  /// person missing from the current chooser, even if they can be followed.
+  func confirmFollows(_ sources: [String: Int], catalogVersion: String) async throws -> Set<String> {
+    try check()
+    guard let state else { throw CommunityReviewContextError.accountChanged }
+    let reader = CommunityReviewAccount(
+      state: state, service: service,
+      origin: .init(communityID: nil, followSources: sources, feedSources: [:]))
+    let checks = try await reader.inspect(
+      sources.keys.sorted().map(Target.follow), catalogVersion: catalogVersion, purpose: .confirmation)
+    try check()
+    return Set(sources.keys.filter { checks[.follow($0)] == .alreadySatisfied })
   }
 
   func inspect(

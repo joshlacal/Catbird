@@ -63,9 +63,11 @@ final class CommunityReviewReceiptStore {
     defaults.removeObject(forKey: key(accountDID))
   }
 
+  /// A recovery candidate retains every uncertain follow until a fresh read
+  /// confirms it. Normal callers cannot omit an unfinished target.
   func latest(
     accountDID: String, catalogVersion: String, offered: Set<CommunityReviewTarget>,
-    sourceID: (CommunityReviewTarget) -> Int?
+    recoverySources: Set<Int> = [], sourceID: (CommunityReviewTarget) -> Int?
   ) -> CommunityReviewReceipt? {
     for receipt in receipts(for: accountDID) where receipt.catalogVersion == catalogVersion {
       // Setup stops recommending newly followed people. A completed item may
@@ -74,11 +76,14 @@ final class CommunityReviewReceiptStore {
       guard Set(entries.map(\.target)).count == entries.count,
         entries.allSatisfy({ entry in
           if offered.contains(entry.target) { return sourceID(entry.target) == entry.sourceID }
-          return entry.status == .confirmed || entry.status == .alreadySatisfied
+          if entry.status == .confirmed || entry.status == .alreadySatisfied { return true }
+          guard entry.uncertainFollow, let source = entry.sourceID, source >= 0, recoverySources.contains(source)
+          else { return false }
+          return sourceID(entry.target).map { $0 == source } ?? true
         })
       else { continue }
-      let retained = entries.filter { offered.contains($0.target) }
-      guard retained.contains(where: { $0.status.isUnfinished }) else { continue }
+      guard entries.contains(where: { offered.contains($0.target) && $0.status.isUnfinished }) else { continue }
+      let retained = entries.filter { offered.contains($0.target) || $0.uncertainFollow }
       return CommunityReviewReceipt(
         id: receipt.id, createdAt: receipt.createdAt, catalogVersion: catalogVersion,
         entries: retained, revision: receipt.revision)

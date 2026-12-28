@@ -25,6 +25,8 @@ struct CommunityReviewDependencies {
   let submit: @MainActor (Target, @escaping @MainActor () -> Bool) async throws -> CommunityReviewStatus
   let receipts: CommunityReviewReceiptStore
   var sourceID: (Target) -> Int? = { _ in nil }
+  var recoverySources: Set<Int> = []
+  var confirmOmittedFollows: (@MainActor ([String: Int], String) async throws -> Set<String>)?
 }
 
 /// A review freezes explicitly chosen people and feeds. No hydration, navigation,
@@ -367,25 +369,27 @@ extension CommunityReviewModel {
     let model = CommunityReviewModel(
       accountDID: accountDID, catalogVersion: catalogVersion, people: people, feeds: feeds, dependencies: dependencies
     )
+    let offered = Set(model.ordered)
     guard model.validContext(), !writingAccounts.contains(accountDID),
       let receipt = dependencies.receipts.latest(
-        accountDID: accountDID, catalogVersion: catalogVersion, offered: Set(model.ordered),
-        sourceID: dependencies.sourceID
-      )
+        accountDID: accountDID, catalogVersion: catalogVersion, offered: offered,
+        recoverySources: dependencies.recoverySources, sourceID: dependencies.sourceID),
+      let retained = await dependencies.recoverableEntries(from: receipt, offered: offered)
     else { return nil }
-    model.authorized = receipt.entries.map(\.target)
+    model.authorized = retained.map(\.target)
     model.people = model.authorized.compactMap { target in model.people.first { .follow($0.did) == target } }
     model.feeds = model.authorized.compactMap { target in model.feeds.first { .pin($0.uri) == target } }
     model.operationID = receipt.id
     model.createdAt = receipt.createdAt
     model.receipt = receipt
     model.hasApplied = true
-    for entry in receipt.entries {
+    for entry in retained {
       model.statuses[entry.target] = entry.status
       if entry.submitted { model.submitted.insert(entry.target) }
     }
-    guard await model.reconcile(), model.validContext(), model.hasUnresolved,
-      model.unverifiedCompletions.isEmpty,
+    guard await model.reconcile(), model.validContext() else { return nil }
+    for entry in receipt.entries where !offered.contains(entry.target) { model.retireOpenFollow(entry.target) }
+    guard model.hasUnresolved, model.unverifiedCompletions.isEmpty,
       !model.statuses.values.contains(.unavailable)
     else { return nil }
     return model
