@@ -97,6 +97,7 @@ struct PostComposerViewUIKit: View {
   }
   @State private var positionedReply: ReplyEditorPosition?
   @State private var userScrolledReplyClaim: ComposerDraftClaim?
+  @State private var userScrollInteractionRevision = 0
   /// The scroll view's unobscured height (after navigation, keyboard and footer
   /// insets). The reply area fills exactly this so the editor can sit at the top
   /// without leaving scrollable blank space below it.
@@ -582,6 +583,9 @@ struct PostComposerViewUIKit: View {
             scrollVisibleMaxY = metrics.visibleMaxY
           }
           .onScrollPhaseChange { _, phase in
+            if phase == .tracking || phase == .interacting {
+              userScrollInteractionRevision += 1
+            }
             if phase == .tracking || phase == .interacting || phase == .decelerating {
               userScrolledReplyClaim = vm.editingClaim
             }
@@ -645,24 +649,117 @@ struct PostComposerViewUIKit: View {
     )
   }
 
-  private func scrollToAttachmentIfNeeded(_ proxy: ScrollViewProxy) async {
-    guard let request = pendingAttachmentScroll else { return }
-    // Let SwiftUI + UIKit commit the new media row height before scrolling it into view
-    // above the software keyboard and composer accessory bar.
-    await Task.yield()
-    try? await Task.sleep(for: .milliseconds(60))
-    guard !Task.isCancelled, pendingAttachmentScroll == request else { return }
-    let reveal = ComposerAttachmentScrollPolicy.revealAnchor(
+  private func canContinueAttachmentScroll(
+    _ request: ComposerAttachmentScrollPolicy.ScrollRequest,
+    startingUserScrollRevision: Int
+  ) -> Bool {
+    !Task.isCancelled && pendingAttachmentScroll == request
+      && userScrollInteractionRevision == startingUserScrollRevision
+  }
+
+  private func applyAttachmentScroll(
+    _ proxy: ScrollViewProxy,
+    request: ComposerAttachmentScrollPolicy.ScrollRequest,
+    reveal: ComposerAttachmentScrollPolicy.RevealAnchor,
+    animated: Bool
+  ) {
+    let anchor: UnitPoint = reveal == .top ? .top : .bottom
+    if animated {
+      Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
+        proxy.scrollTo(request.verticalAnchor, anchor: anchor)
+      }
+    } else {
+      proxy.scrollTo(request.verticalAnchor, anchor: anchor)
+    }
+  }
+
+  private func performAttachmentScrollStep(
+    _ proxy: ScrollViewProxy,
+    request: ComposerAttachmentScrollPolicy.ScrollRequest,
+    previousFrame: inout CGRect?,
+    settledChecks: inout Int,
+    scrollAttempts: inout Int
+  ) -> Int? {
+    let currentFrame = attachmentContainerFrame
+    let step = ComposerAttachmentScrollPolicy.revealStep(
+      targetMinY: currentFrame.minY,
+      targetMaxY: currentFrame.maxY,
+      visibleMinY: scrollVisibleMinY,
+      visibleMaxY: scrollVisibleMaxY
+    )
+    switch step {
+    case .waitForLayout:
+      settledChecks = 0
+      previousFrame = currentFrame
+      return 35
+    case .settled:
+      settledChecks = previousFrame == currentFrame ? settledChecks + 1 : 1
+      previousFrame = currentFrame
+      return settledChecks >= 2 ? nil : 45
+    case .scroll(let reveal):
+      settledChecks = 0
+      previousFrame = currentFrame
+      scrollAttempts += 1
+      let animated = scrollAttempts == 1
+      applyAttachmentScroll(proxy, request: request, reveal: reveal, animated: animated)
+      return animated ? 220 : 60
+    }
+  }
+
+  private func finishAttachmentScrollFallback(
+    _ proxy: ScrollViewProxy,
+    request: ComposerAttachmentScrollPolicy.ScrollRequest,
+    startingUserScrollRevision: Int
+  ) {
+    guard canContinueAttachmentScroll(request, startingUserScrollRevision: startingUserScrollRevision) else {
+      return
+    }
+    if let reveal = ComposerAttachmentScrollPolicy.revealAnchor(
       targetMinY: attachmentContainerFrame.minY,
       targetMaxY: attachmentContainerFrame.maxY,
       visibleMinY: scrollVisibleMinY,
       visibleMaxY: scrollVisibleMaxY
-    )
-    guard let reveal else { return }
-    let anchor: UnitPoint = reveal == .top ? .top : .bottom
-    Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion, reducedFallback: nil) {
-      proxy.scrollTo(request.verticalAnchor, anchor: anchor)
+    ) {
+      applyAttachmentScroll(proxy, request: request, reveal: reveal, animated: false)
     }
+    pendingAttachmentScroll = nil
+  }
+
+  private func scrollToAttachmentIfNeeded(_ proxy: ScrollViewProxy) async {
+    guard let request = pendingAttachmentScroll else { return }
+    let startingUserScrollRevision = userScrollInteractionRevision
+    var previousFrame: CGRect?
+    var settledChecks = 0
+    var scrollAttempts = 0
+
+    // Wait for SwiftUI + UIKit to commit the new media row height and verify the attachment
+    // actually settles inside the unobscured viewport above the accessory bar and keyboard.
+    await Task.yield()
+
+    for _ in 0..<24 {
+      guard canContinueAttachmentScroll(request, startingUserScrollRevision: startingUserScrollRevision) else {
+        return
+      }
+      guard
+        let delayMilliseconds = performAttachmentScrollStep(
+          proxy,
+          request: request,
+          previousFrame: &previousFrame,
+          settledChecks: &settledChecks,
+          scrollAttempts: &scrollAttempts
+        )
+      else {
+        pendingAttachmentScroll = nil
+        return
+      }
+      try? await Task.sleep(for: .milliseconds(delayMilliseconds))
+    }
+
+    finishAttachmentScrollFallback(
+      proxy,
+      request: request,
+      startingUserScrollRevision: startingUserScrollRevision
+    )
   }
 
   private func usesCompactReplyLayout(vm: PostComposerViewModel) -> Bool {

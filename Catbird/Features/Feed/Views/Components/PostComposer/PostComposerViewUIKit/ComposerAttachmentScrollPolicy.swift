@@ -49,6 +49,20 @@ enum ComposerAttachmentScrollPolicy {
     case bottom
   }
 
+  /// Next step for an in-flight attachment reveal loop as layout and scroll geometry settle.
+  enum RevealStep: Equatable, Sendable {
+    /// Wait for the attachment container and viewport geometry to finish committing.
+    case waitForLayout
+    /// Scroll the attachment container into view using the given anchor.
+    case scroll(RevealAnchor)
+    /// The laid-out attachment container is positioned within the unobscured viewport.
+    case settled
+  }
+
+  /// Minimum laid-out container height that indicates a real attachment preview (not an empty
+  /// or padding-only placeholder container) has been measured.
+  static let minimumLaidOutAttachmentHeight: CGFloat = ControlHeight.minHitTarget
+
   /// Decides whether the scroll view needs to scroll to reveal an attachment container whose
   /// vertical bounds in the scroll view's coordinate space are `[targetMinY, targetMaxY]`.
   ///
@@ -64,9 +78,10 @@ enum ComposerAttachmentScrollPolicy {
     tolerance: CGFloat = 1
   ) -> RevealAnchor? {
     guard targetMinY.isFinite, targetMaxY.isFinite,
-          visibleMinY.isFinite, visibleMaxY.isFinite,
-          targetMaxY > targetMinY,
-          visibleMaxY > visibleMinY else {
+      visibleMinY.isFinite, visibleMaxY.isFinite,
+      targetMaxY > targetMinY,
+      visibleMaxY > visibleMinY
+    else {
       return .bottom
     }
     if targetMaxY > visibleMaxY + tolerance {
@@ -76,6 +91,47 @@ enum ComposerAttachmentScrollPolicy {
       return .top
     }
     return nil
+  }
+
+  /// Evaluates the current attachment container frame and scroll viewport metrics during a
+  /// pending attachment reveal.
+  ///
+  /// - Waits while viewport geometry is unavailable or while the attachment container has not
+  ///   yet laid out to at least `minimumLaidOutAttachmentHeight`, avoiding premature no-op
+  ///   exits or scrolling before `ScrollView` content expands.
+  /// - When the attachment container is taller than the unobscured viewport, aligns its bottom
+  ///   edge above the accessory bar and keyboard without oscillating back to `.top`.
+  static func revealStep(
+    targetMinY: CGFloat,
+    targetMaxY: CGFloat,
+    visibleMinY: CGFloat,
+    visibleMaxY: CGFloat,
+    tolerance: CGFloat = 1
+  ) -> RevealStep {
+    guard targetMinY.isFinite, targetMaxY.isFinite,
+      visibleMinY.isFinite, visibleMaxY.isFinite,
+      visibleMaxY > visibleMinY
+    else {
+      return .waitForLayout
+    }
+    let targetHeight = targetMaxY - targetMinY
+    guard targetHeight >= minimumLaidOutAttachmentHeight else {
+      return .waitForLayout
+    }
+    let visibleHeight = visibleMaxY - visibleMinY
+    if targetHeight > visibleHeight {
+      return targetMaxY > visibleMaxY + tolerance ? .scroll(.bottom) : .settled
+    }
+    if let anchor = revealAnchor(
+      targetMinY: targetMinY,
+      targetMaxY: targetMaxY,
+      visibleMinY: visibleMinY,
+      visibleMaxY: visibleMaxY,
+      tolerance: tolerance
+    ) {
+      return .scroll(anchor)
+    }
+    return .settled
   }
 
   /// Minimum height for the composer text editor.

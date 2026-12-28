@@ -109,7 +109,7 @@ final class AskCatbirdRenderingTests: XCTestCase {
     receivingView.layoutIfNeeded()
     state.notice = "Some earlier messages were left out to keep this conversation within limits."
     XCTAssertTrue(input.becomeFirstResponder())
-    await settle(host, passes: 35)
+    await waitForKeyboard(host: host, receivingView: receivingView, guide: keyboardGuide, receipt: keyboardReceipt)
     XCTAssertTrue(input.isFirstResponder)
     let keyboardFrame = receivingView.convert(keyboardGuide.layoutFrame, to: host.window)
     let shownScreenFrame = try XCTUnwrap(keyboardReceipt.shownFrame,
@@ -216,6 +216,27 @@ final class AskCatbirdRenderingTests: XCTestCase {
       host.controller.view.layoutIfNeeded()
       try? await Task.sleep(for: .milliseconds(25))
     }
+  }
+
+  private func waitForKeyboard(
+    host: Host,
+    receivingView: UIView,
+    guide: UIKeyboardLayoutGuide,
+    receipt: KeyboardReceipt,
+    timeout: TimeInterval = 5
+  ) async {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      host.window.setNeedsLayout()
+      host.window.layoutIfNeeded()
+      host.controller.view.layoutIfNeeded()
+      let guideHeight = receivingView.convert(guide.layoutFrame, to: host.window).height
+      if receipt.shownFrame != nil && guideHeight > 100 {
+        break
+      }
+      try? await Task.sleep(for: .milliseconds(25))
+    }
+    await settle(host, passes: 6)
   }
 
   private func descendants(_ view: UIView) -> [UIView] {

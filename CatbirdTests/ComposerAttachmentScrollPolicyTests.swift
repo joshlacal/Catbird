@@ -164,6 +164,73 @@ struct ComposerAttachmentScrollPolicyTests {
     )
   }
 
+  @Test("Reveal step waits for laid-out attachment height and avoids oscillating on tall previews")
+  func revealStepWaitsForLayoutAndSettles() {
+    #expect(
+      ComposerAttachmentScrollPolicy.revealStep(
+        targetMinY: 420,
+        targetMaxY: 420,
+        visibleMinY: 116,
+        visibleMaxY: 439
+      ) == .waitForLayout
+    )
+
+    #expect(
+      ComposerAttachmentScrollPolicy.revealStep(
+        targetMinY: 420,
+        targetMaxY: 432,
+        visibleMinY: 116,
+        visibleMaxY: 439
+      ) == .waitForLayout
+    )
+
+    #expect(
+      ComposerAttachmentScrollPolicy.revealStep(
+        targetMinY: 466,
+        targetMaxY: 678,
+        visibleMinY: 116,
+        visibleMaxY: 439
+      ) == .scroll(.bottom)
+    )
+
+    #expect(
+      ComposerAttachmentScrollPolicy.revealStep(
+        targetMinY: 227,
+        targetMaxY: 439,
+        visibleMinY: 116,
+        visibleMaxY: 439
+      ) == .settled
+    )
+
+    #expect(
+      ComposerAttachmentScrollPolicy.revealStep(
+        targetMinY: 20,
+        targetMaxY: 232,
+        visibleMinY: 116,
+        visibleMaxY: 439
+      ) == .scroll(.top)
+    )
+
+    // Preview taller than a compact viewport settles once its bottom is visible above the keyboard.
+    #expect(
+      ComposerAttachmentScrollPolicy.revealStep(
+        targetMinY: 80,
+        targetMaxY: 292,
+        visibleMinY: 116,
+        visibleMaxY: 292
+      ) == .settled
+    )
+
+    #expect(
+      ComposerAttachmentScrollPolicy.revealStep(
+        targetMinY: 120,
+        targetMaxY: 332,
+        visibleMinY: 116,
+        visibleMaxY: 292
+      ) == .scroll(.bottom)
+    )
+  }
+
   @Test("Editor minimum height compacts once media is attached")
   func editorMinHeightCompaction() {
     #expect(ComposerAttachmentScrollPolicy.editorMinHeight(hasAttachments: false, isCompactReply: false) == 120)
