@@ -183,13 +183,19 @@ private final class AccountSwiftDataPurgeFixture {
     outboxQueueURL = root.appendingPathComponent("composer_outbox.json")
   }
 
+  struct SeededAccount {
+    let carURL: URL
+    let logURL: URL
+    let repoID: UUID
+  }
+
   @MainActor
   func seedAccount(
     _ did: String,
     handle: String,
     draftImageNames: [String],
     createCarOnDisk: Bool = true
-  ) throws -> (carURL: URL, logURL: URL, repoID: UUID) {
+  ) throws -> SeededAccount {
     let context = container.mainContext
     context.insert(AppSettingsModel(accountDID: did))
     let prefs = Preferences()
@@ -228,7 +234,7 @@ private final class AccountSwiftDataPurgeFixture {
     insertParsedRecords(for: repoID, in: context)
 
     try context.save()
-    return (carURL, logURL, repoID)
+    return SeededAccount(carURL: carURL, logURL: logURL, repoID: repoID)
   }
 
   @MainActor

@@ -31,10 +31,9 @@ enum LocalStoreFileProtectionMigration {
     guard !defaults.bool(forKey: completedDefaultsKey) else { return }
 
     var allProtected = true
-    for directory in [swiftDataDirectory, quarantineDirectory, backupsDirectory].compactMap({ $0 }) {
-      if !LocalCacheFileProtection.protectRecursively(directory, logger: logger) {
-        allProtected = false
-      }
+    for directory in [swiftDataDirectory, quarantineDirectory, backupsDirectory].compactMap({ $0 })
+    where !LocalCacheFileProtection.protectRecursively(directory, logger: logger) {
+      allProtected = false
     }
 
     if allProtected {

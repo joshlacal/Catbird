@@ -620,19 +620,7 @@ struct AccountDeletionCoordinator {
 
     // 2 & 3. Local SwiftData, CAR backups, filesystem & MLS artifacts: Purge via the unified
     // AccountLocalDataPurger path unconditionally (even when mlsCoordinator == nil).
-    if let context = modelContext {
-      if context.hasChanges {
-        try? context.save()
-      }
-      await AccountLocalDataPurger.purge(
-        accountDID: did,
-        scope: .allLocalData,
-        modelContainer: context.container
-      )
-      await purgeAuxiliaryFilesystemData(forDID: did)
-    } else {
-      await purgeFilesystemData(forDID: did)
-    }
+    await purgeLocalData(forDID: did, modelContext: modelContext)
     await MLSImageCache.shared.purge(for: did)
     try? CircleKeyStore.wipe(accountDID: did, keychain: circleKeychain)
     await CircleKeyStoreRegistry.shared.invalidate(accountDID: did)
@@ -967,6 +955,22 @@ struct AccountDeletionCoordinator {
       } catch {
         logger.warning("🚪 Gateway logout request failed (continuing erasure): \(error.localizedDescription)")
       }
+    }
+  }
+
+  private static func purgeLocalData(forDID did: String, modelContext: ModelContext?) async {
+    if let context = modelContext {
+      if context.hasChanges {
+        try? context.save()
+      }
+      await AccountLocalDataPurger.purge(
+        accountDID: did,
+        scope: .allLocalData,
+        modelContainer: context.container
+      )
+      await purgeAuxiliaryFilesystemData(forDID: did)
+    } else {
+      await purgeFilesystemData(forDID: did)
     }
   }
 

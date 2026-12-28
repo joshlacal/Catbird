@@ -43,10 +43,8 @@ enum LocalCacheFileProtection {
       return false
     }
 
-    for case let childURL as URL in enumerator {
-      if !applyProtection(to: childURL, logger: logger) {
-        allSucceeded = false
-      }
+    for case let childURL as URL in enumerator where !applyProtection(to: childURL, logger: logger) {
+      allSucceeded = false
     }
 
     return allSucceeded

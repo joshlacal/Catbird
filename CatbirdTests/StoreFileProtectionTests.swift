@@ -31,7 +31,8 @@ struct StoreFileProtectionTests {
     defer { try? FileManager.default.removeItem(at: root) }
 
     let nestedDir = root.appendingPathComponent("nested", isDirectory: true)
-    let hiddenSupportDir = root
+    let hiddenSupportDir =
+      root
       .appendingPathComponent(".Catbird_SUPPORT", isDirectory: true)
       .appendingPathComponent("_EXTERNAL_DATA", isDirectory: true)
     try FileManager.default.createDirectory(at: nestedDir, withIntermediateDirectories: true)
