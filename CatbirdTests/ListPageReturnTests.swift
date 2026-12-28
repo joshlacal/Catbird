@@ -1,5 +1,6 @@
 import SwiftUI
 import Testing
+import UIKit
 
 @testable import Catbird
 
@@ -16,6 +17,7 @@ struct ListPageReturnTests {
   @Observable
   final class Cover {
     var isShown = false
+    var hasAppeared = false
     var hidesPage = false
   }
 
@@ -33,6 +35,7 @@ struct ListPageReturnTests {
         case .members: ListMemberManagementView(listURI: Self.listURI)
         }
       }
+      .onAppear { cover.hasAppeared = true }
       .onDisappear { cover.hidesPage = true }
       .navigationDestination(isPresented: $cover.isShown) { Text(verbatim: "Another screen") }
     }
@@ -45,12 +48,41 @@ struct ListPageReturnTests {
     let cover = Cover()
     try await withSpokenScreen(showing: CoverablePage(page: page, cover: cover), server: server) { screen in
       let window = try #require(screen.page.window)
-      try await PostListTestSupport.waitUntil(window: window, timeout: .seconds(5)) { server.heldRequestCount == 1 }
+      try await PostListTestSupport.waitUntil(window: window, timeout: .seconds(5)) {
+        server.heldRequestCount == 1 && cover.hasAppeared && Self.isNavigationReady(in: window)
+      }
       cover.isShown = true
       try await PostListTestSupport.waitUntil(window: window, timeout: .seconds(5)) { cover.hidesPage }
       server.releaseHeldPages()
       cover.isShown = false
       try await screen.wait(for: "Couldn’t Load Members")
     }
+  }
+
+  private static func isNavigationReady(in window: UIWindow) -> Bool {
+    guard let root = window.rootViewController,
+      root.transitionCoordinator == nil,
+      !root.isBeingPresented
+    else {
+      return false
+    }
+    guard let nav = firstNavigationController(in: root) else {
+      return true
+    }
+    return nav.transitionCoordinator == nil
+      && !nav.isBeingPresented
+      && nav.topViewController?.viewIfLoaded?.window === window
+  }
+
+  private static func firstNavigationController(in controller: UIViewController) -> UINavigationController? {
+    if let nav = controller as? UINavigationController {
+      return nav
+    }
+    for child in controller.children {
+      if let nav = firstNavigationController(in: child) {
+        return nav
+      }
+    }
+    return nil
   }
 }
