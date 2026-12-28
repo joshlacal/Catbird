@@ -9,32 +9,20 @@
       "var.static:swiftDataStoreURL:unused": 1
     },
     "Catbird/App/ContentView.swift": {
-      "function.method.instance:loadDefaultFeed():unused": 1,
-      "function.method.instance:restoreLastFeedForAccount():unused": 1,
-      "function.method.instance:saveLastFeedForAccount():unused": 1,
-      "function.method.instance:seedSavedFeedSynchronouslyIfAvailable():unused": 1,
       "var.instance:appState:assignOnlyProperty": 1,
-      "var.instance:currentFeedName:unused": 1,
-      "var.instance:hasInitializedFeed:unused": 1,
       "var.instance:horizontalSizeClass:unused": 1,
-      "var.instance:isRestoringFeed:unused": 1,
       "var.instance:logger:unused": 1,
       "var.instance:modelContext:unused": 1,
       "var.instance:navigationManager:unused": 1,
-      "var.instance:newConversationRecipient:unused": 1,
       "var.instance:onComposeIntent:assignOnlyProperty": 1,
       "var.instance:onRefresh:assignOnlyProperty": 1,
       "var.instance:openComposerResumingDraft:assignOnlyProperty": 1,
       "var.instance:openWindow:unused": 1,
-      "var.instance:pendingSelectedDraft:unused": 1,
       "var.instance:sceneContext:unused": 1,
       "var.instance:selectedTab:unused": 1,
       "var.instance:showingEncryptedGroupInviteFragment:unused": 1,
       "var.instance:showingGroupChatCode:unused": 1,
-      "var.instance:showingNewMessageSheet:unused": 1,
-      "var.instance:showingVerifyEmailCode:unused": 1,
-      "var.static:fallbackFeedTitle:unused": 1,
-      "var.static:fallbackListTitle:unused": 1
+      "var.instance:showingVerifyEmailCode:unused": 1
     },
     "Catbird/App/FeedPerformanceFixture.swift": {
       "var.instance:client:assignOnlyProperty": 1,
@@ -404,7 +392,6 @@
       "var.instance:targetScope:assignOnlyProperty": 1,
       "var.instance:toolKinds:assignOnlyProperty": 1,
       "var.instance:toolResultReserve:unused": 1,
-      "var.parameter:conversationID:unused": 1,
       "var.static:historyHeader:unused": 1,
       "var.static:maxCarryoverEvidenceCharacters:unused": 1,
       "var.static:maxCarryoverEvidenceItems:unused": 1,
@@ -527,9 +514,6 @@
       "function.method.instance:createClient():unused": 1,
       "var.instance:graphManager:assignOnlyProperty": 1,
       "var.instance:userHandle:assignOnlyProperty": 1
-    },
-    "Catbird/Core/State/AppLockCoordinator.swift": {
-      "function.method.instance:removeLockStateObserver(_:):unused": 1
     },
     "Catbird/Core/State/AppLockPreferenceStore.swift": {
       "function.method.instance:delete(service:account:accessGroup:):unused": 2
@@ -742,9 +726,6 @@
     "Catbird/Core/Telemetry/SentryService.swift": {
       "function.method.static:captureMessage(_:level:category:):unused": 1
     },
-    "Catbird/Core/UI/AdaptiveDetailNavigationStack.swift": {
-      "function.constructor:init(width:division:):unused": 1
-    },
     "Catbird/Core/UI/AppUIFont.swift": {
       "function.method.static:clearCache():unused": 1,
       "var.instance:baseSizeBits:assignOnlyProperty": 1,
@@ -797,9 +778,6 @@
     "Catbird/Core/UI/FlexibleHeaderGeometry.swift": {
       "function.method.instance:flexibleHeaderScrollView():unused": 1
     },
-    "Catbird/Core/UI/HomeView.swift": {
-      "var.instance:catbirdTheme:unused": 1
-    },
     "Catbird/Core/UI/KeyboardOverlay/KeyboardMenu.swift": {
       "var.instance:isPresented:unused": 1
     },
@@ -829,9 +807,6 @@
     "Catbird/Core/UI/Kit/CatbirdAccessibilityPolicy.swift": {
       "function.method.static:reset():unused": 1,
       "var.static:currentPolicy:unused": 1
-    },
-    "Catbird/Core/UI/Kit/CatbirdBadge.swift": {
-      "function.constructor:init(systemImage:accessibilityLabel:tone:):unused": 1
     },
     "Catbird/Core/UI/Kit/CatbirdButtonStyle.swift": {
       "typealias:CatbirdIconButtonKind:unused": 1
@@ -1003,12 +978,9 @@
       "var.instance:appStateManager:unused": 1
     },
     "Catbird/Features/Chat/Models/BlueskyConversationDetailController+Composer.swift": {
-      "function.method.instance:attachPost(_:):unused": 1,
       "function.method.instance:beginReply(to:in:currentUserDID:):unused": 1,
       "function.method.instance:cancelReply():unused": 1,
-      "function.method.instance:originalMessageToReport(in:):unused": 1,
       "function.method.instance:removeAttachedEmbed():unused": 1,
-      "function.method.instance:requestReportMessage(id:):unused": 1,
       "var.instance:replyBannerText:unused": 1,
       "var.instance:replyBannerTitle:unused": 1,
       "var.instance:stagedPostEmbed:unused": 1
@@ -1035,13 +1007,9 @@
     "Catbird/Features/Chat/Models/MLSConversationDetailController+Composer.swift": {
       "enum:ImageFileLoadError:unused": 1,
       "function.method.instance:beginEditing(_:):unused": 1,
-      "function.method.instance:cancelDeleteForMe():unused": 1,
       "function.method.instance:cancelEditing():unused": 1,
-      "function.method.instance:confirmDeleteForMe():unused": 1,
       "function.method.instance:removeAttachedEmbed():unused": 1,
-      "function.method.instance:requestDeleteForMe(_:):unused": 1,
       "function.method.instance:requestReportMember(_:displayName:):unused": 1,
-      "function.method.instance:requestReportMessage(_:currentUserDID:):unused": 1,
       "function.method.instance:resolvedImageSender(for:):unused": 1,
       "function.method.instance:submitMessageOrEdit(text:):unused": 1,
       "function.method.static:readImageFileData(from:maxBytes:):unused": 1,
@@ -1101,12 +1069,6 @@
     "Catbird/Features/Chat/Views/ChatProfileAvatarView.swift": {
       "function.method.static:source(for:sizeInPoints:displayScale:policy:):unused": 1
     },
-    "Catbird/Features/Chat/Views/ChatTabView.swift": {
-      "enum:ChatMode:unused": 1,
-      "function.method.static:shownConversation(selection:isTabVisible:hasPushedDestination:isMLS:):unused": 1,
-      "var.instance:coordinator:unused": 1,
-      "var.instance:logger:unused": 1
-    },
     "Catbird/Features/Chat/Views/Components/RequestRow.swift": {
       "function.method.static:parseTimestamp(_:):unused": 1
     },
@@ -1116,11 +1078,6 @@
     },
     "Catbird/Features/Chat/Views/ConversationRow.swift": {
       "var.instance:appState:unused": 1
-    },
-    "Catbird/Features/Chat/Views/ConversationView.swift": {
-      "var.instance:colorScheme:unused": 1,
-      "var.instance:logger:unused": 1,
-      "var.parameter:message:unused": 1
     },
     "Catbird/Features/Chat/Views/DirectChatDraftComposer.swift": {
       "function.method.instance:composerDidTapAttach(_:):unused": 1
@@ -1168,7 +1125,6 @@
       "function.method.instance:report(post:circle:reason:details:):unused": 1,
       "function.method.instance:report(post:circle:reason:details:disclosure:):unused": 2,
       "struct:CircleReportDisclosure:unused": 1,
-      "var.instance:circle:assignOnlyProperty": 1,
       "var.instance:clientValue:unused": 1,
       "var.instance:publicEndpointCallCount:unused": 1,
       "var.static:postCollection:unused": 1,
@@ -1247,9 +1203,6 @@
     "Catbird/Features/Circles/Views/CircleMediaView.swift": {
       "function.constructor:init(space:authorDID:cid:altText:aspectRatio:contentMode:cornerRadius:shouldBlur:):unused": 1,
       "var.instance:shouldBlur:assignOnlyProperty": 1
-    },
-    "Catbird/Features/Circles/Views/CirclesFeedView.swift": {
-      "var.parameter:model:unused": 1
     },
     "Catbird/Features/Feed/Extensions/AppState+Feed.swift": {
       "function.method.instance:createFeedManager(fetchType:):unused": 1,
@@ -1658,11 +1611,7 @@
       "function.method.static:squareCroppedSynchronously(_:):unused": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Media/MediaGalleryView.swift": {
-      "var.instance:draggingId:unused": 1,
       "var.instance:onCropSquare:assignOnlyProperty": 1
-    },
-    "Catbird/Features/Feed/Views/Components/PostComposer/Media/MediaItemView.swift": {
-      "function.method.instance:if(_:transform:else:):unused": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Media/MediaUploadManager.swift": {
       "function.method.instance:cancelUpload():unused": 1,
@@ -1900,7 +1849,6 @@
       "var.instance:typographyKey:assignOnlyProperty": 1
     },
     "Catbird/Features/Feed/Views/Moderation/NotificationModeration.swift": {
-      "function.method.static:isListFiltered(_:policy:now:):unused": 1,
       "function.method.static:visibleGroup(_:policy:now:):unused": 1
     },
     "Catbird/Features/Feed/Views/Moderation/PostModerationPresentation.swift": {
@@ -1923,7 +1871,6 @@
       "var.instance:titleLabelForTesting:unused": 1
     },
     "Catbird/Features/Feed/Views/NativeRow/FeedPostGalleryCarouselView.swift": {
-      "function.method.instance:setCornerRadius(_:):unused": 2,
       "function.method.instance:tileViewForTesting(at:):unused": 1,
       "var.instance:visibleTileCountForTesting:unused": 1
     },
@@ -2169,9 +2116,6 @@
       "var.instance:traitRegistration:assignOnlyProperty": 1,
       "var.static:logger:unused": 1
     },
-    "Catbird/Features/Feed/Views/UIKit/PostListScreenViewControllers.swift": {
-      "var.instance:theme:unused": 1
-    },
     "Catbird/Features/Feed/Views/UIKit/ProfileSectionViewController.swift": {
       "var.instance:did:assignOnlyProperty": 1,
       "var.instance:hostedSectionController:assignOnlyProperty": 1
@@ -2305,10 +2249,6 @@
       "var.instance:currentDeviceId:assignOnlyProperty": 1,
       "var.instance:deviceMetadataByID:assignOnlyProperty": 1
     },
-    "Catbird/Features/MLSChat/MLSConversationDetailView.swift": {
-      "var.instance:logger:unused": 1,
-      "var.instance:reactionDetailsTarget:unused": 1
-    },
     "Catbird/Features/MLSChat/Models/DecryptedMLSMessage.swift": {
       "function.constructor:init(id:convoId:text:senderDID:createdAt:embed:epoch:seq:):unused": 1,
       "function.constructor:init(messageView:payload:senderDID:):unused": 1,
@@ -2335,14 +2275,9 @@
     },
     "Catbird/Features/MLSChat/Models/MLSConversationDetailSupportTypes.swift": {
       "enum:RecoveryState:unused": 1,
-      "function.constructor:init(id:did:handle:displayName:messageId:):unused": 1,
       "function.free:rejoinStatusPresentation(for:):unused": 1,
       "struct:MessageErrorInfo:unused": 1,
-      "struct:RejoinStatusPresentation:unused": 1,
-      "var.instance:did:assignOnlyProperty": 1,
-      "var.instance:displayName:assignOnlyProperty": 1,
-      "var.instance:handle:assignOnlyProperty": 1,
-      "var.instance:messageId:assignOnlyProperty": 1
+      "struct:RejoinStatusPresentation:unused": 1
     },
     "Catbird/Features/MLSChat/Models/MLSConversationDisplayTitle.swift": {
       "function.method.static:isOneOnOne(_:currentUserDID:):unused": 1
@@ -2410,10 +2345,6 @@
       "function.method.instance:extractUniqueDIDs(from:):unused": 1,
       "function.method.instance:seedFromDatabase(_:):unused": 1
     },
-    "Catbird/Features/MLSChat/Views/Components/ChatRequestActionBar.swift": {
-      "function.constructor:init(conversationId:onAccept:onDecline:):unused": 1,
-      "var.instance:conversationId:assignOnlyProperty": 1
-    },
     "Catbird/Features/MLSChat/Views/Components/MLSFullscreenImageView.swift": {
       "var.instance:isAltTextExpanded:unused": 1
     },
@@ -2434,20 +2365,12 @@
     "Catbird/Features/MLSChat/Views/Components/SensitiveContentModalView.swift": {
       "var.instance:image:assignOnlyProperty": 1
     },
-    "Catbird/Features/MLSChat/Views/MLSConversationInfoSheet.swift": {
-      "var.instance:selectedDIDs:unused": 1,
-      "var.instance:theme:unused": 1
-    },
     "Catbird/Features/MLSChat/Views/MLSConversationRowView.swift": {
       "function.method.static:from(event:profiles:):unused": 1,
       "var.instance:color:assignOnlyProperty": 1
     },
     "Catbird/Features/MLSChat/Views/MLSInviteRoutingSheet.swift": {
       "function.constructor:init(groupTitle:inviteLink:directMembers:recipients:excludedAllowIncomingNone:excludedBlocked:fixtureCanMessageByDID:onOpenGroup:):unused": 1
-    },
-    "Catbird/Features/MLSChat/Views/MLSReactionDetailsSheet.swift": {
-      "var.instance:logger:unused": 1,
-      "var.instance:onAddReaction:assignOnlyProperty": 1
     },
     "Catbird/Features/MLSChat/Views/MLSRequestPresentation.swift": {
       "var.instance:composer:unused": 1
@@ -2463,31 +2386,11 @@
     "Catbird/Features/Media/Services/AudioVisualizerService.swift": {
       "function.method.instance:createPixelBuffer(from:adaptor:):unused": 1,
       "function.method.instance:createPooledPixelBuffer(from:adaptor:):unused": 1,
-      "function.method.instance:drawAdvancedWaveform(context:waveformPoints:currentTime:duration:videoSize:):unused": 1,
-      "function.method.instance:drawProfileImage(context:image:videoSize:):unused": 1,
-      "function.method.instance:drawSimpleProfileCircle(context:videoSize:):unused": 1,
-      "function.method.instance:drawStyledText(context:text:position:size:videoSize:):unused": 1,
-      "function.method.instance:drawText(context:text:position:size:videoSize:):unused": 1,
-      "function.method.instance:drawUltraSimpleText(context:text:atTop:videoSize:):unused": 1,
-      "function.method.instance:drawWaveform(context:waveformData:currentTime:duration:videoSize:):unused": 1,
-      "function.method.instance:renderFrame(frameNumber:totalFrames:currentTime:duration:waveformData:profileImage:username:accentColor:videoSize:):unused": 1,
-      "function.method.instance:renderFrameContent(context:currentTime:duration:waveformData:profileImage:username:accentColor:videoSize:):unused": 1,
-      "function.method.instance:renderHighQualityFrame(currentTime:duration:waveformPoints:username:accentColor:videoSize:):unused": 1,
-      "function.method.instance:renderHighQualityFrameContent(context:currentTime:duration:waveformPoints:username:accentColor:videoSize:):unused": 1,
-      "function.method.instance:renderMemoryEfficientFrame(currentTime:duration:waveformPoints:username:accentColor:videoSize:):unused": 1,
-      "function.method.instance:renderMemoryEfficientFrameSync(currentTime:duration:waveformPoints:username:accentColor:videoSize:):unused": 1,
-      "function.method.instance:renderSimplifiedFrame(frameNumber:totalFrames:currentTime:duration:waveformPoints:username:accentColor:videoSize:):unused": 1,
-      "function.method.instance:renderSimplifiedFrameContent(context:currentTime:duration:waveformPoints:username:accentColor:videoSize:):unused": 1,
-      "function.method.instance:renderUltraSimplifiedFrame(currentTime:duration:waveformPoints:username:accentColor:videoSize:):unused": 1,
-      "function.method.instance:renderUltraSimplifiedFrameContent(context:currentTime:duration:waveformPoints:username:accentColor:videoSize:):unused": 1,
-      "var.parameter:duration:unused": 1,
-      "var.parameter:image:unused": 1,
-      "var.parameter:profileImage:unused": 1
+      "var.parameter:duration:unused": 1
     },
     "Catbird/Features/Media/Services/AudioWaveformAnalyzer.swift": {
       "function.method.instance:generateFrequencyVisualization(from:binCount:):unused": 1,
       "function.method.instance:performFFTAnalysis(on:):unused": 1,
-      "var.instance:duration:assignOnlyProperty": 1,
       "var.instance:fftSize:unused": 1,
       "var.instance:hopSize:unused": 1,
       "var.instance:logger:unused": 1,
@@ -2583,8 +2486,6 @@
     "Catbird/Features/Notifications/Services/ActivitySubscriptionService.swift": {
       "function.method.instance:pushAllSubscriptionsToNotificationServer():unused": 1,
       "function.method.instance:requestImmediateSync():unused": 1,
-      "function.method.instance:resetState():unused": 1,
-      "function.method.instance:updateClient(_:):unused": 1,
       "function.method.instance:updateNotificationManager(_:):unused": 1
     },
     "Catbird/Features/Notifications/Services/NotificationManager+ChatRouting.swift": {
@@ -2684,13 +2585,6 @@
     "Catbird/Features/Profile/Views/Unified/UnifiedProfileContentView.swift": {
       "struct:ProfileBoxedPostsList:unused": 1
     },
-    "Catbird/Features/Profile/Views/Unified/UnifiedProfileView.swift": {
-      "function.method.instance:debugSize(_:):unused": 1,
-      "struct:_SizePreferenceKey:unused": 1,
-      "var.global:_layoutDebugLogger:unused": 1,
-      "var.instance:isEditingProfile:unused": 1,
-      "var.instance:layoutLogger:unused": 1
-    },
     "Catbird/Features/RepositoryBrowser/Models/ExportFormat.swift": {
       "var.instance:mimeType:unused": 1
     },
@@ -2752,10 +2646,6 @@
     "Catbird/Features/Search/ViewModels/DiscoverySuggestions.swift": {
       "var.instance:refreshID:assignOnlyProperty": 1
     },
-    "Catbird/Features/Search/Views/Components/SearchLoadingSkeletonView.swift": {
-      "var.instance:appState:unused": 1,
-      "var.instance:colorScheme:unused": 1
-    },
     "Catbird/Features/Search/Views/Components/TrendingTopicArtwork.swift": {
       "var.instance:identity:assignOnlyProperty": 1,
       "var.instance:revision:assignOnlyProperty": 1,
@@ -2764,18 +2654,8 @@
     "Catbird/Features/Search/Views/HashtagView.swift": {
       "var.instance:colorScheme:unused": 1
     },
-    "Catbird/Features/Search/Views/RefinedSearchView.swift": {
-      "function.method.instance:handleRecentSearchSelection(_:):unused": 1,
-      "function.method.instance:handleSuggestionSelection(_:):unused": 1,
-      "var.instance:isShowingAddFeedSheet:unused": 1,
-      "var.instance:isShowingAllTrendingTopics:unused": 1
-    },
     "Catbird/Features/Search/Views/Sections/SuggestedProfilesSheet.swift": {
       "var.instance:logger:unused": 1
-    },
-    "Catbird/Features/Search/Views/UIKit/SearchSupportViews.swift": {
-      "var.instance:appState:unused": 1,
-      "var.instance:locale:unused": 1
     },
     "Catbird/Features/Search/Views/UIKit/SearchViewController.swift": {
       "function.method.instance:reconcileContentForTesting():unused": 1
@@ -2965,7 +2845,6 @@
     },
     "Catbird/Features/UnifiedChat/Protocols/UnifiedChatDataSource.swift": {
       "enum:UnifiedChatDataSourceEvent:unused": 1,
-      "function.method.instance:deleteMessageForMe(messageID:):unused": 2,
       "function.method.instance:sendMessage(text:):unused": 1,
       "function.method.instance:warmSendServiceAuthIfNeeded():unused": 2,
       "var.instance:draftText:unused": 1,
@@ -2983,7 +2862,6 @@
       "function.method.static:optimisticUnifiedEmbed(from:):unused": 1
     },
     "Catbird/Features/UnifiedChat/ViewModels/MLSConversationDataSource.swift": {
-      "function.method.instance:applyWindowReloadForTesting(_:):unused": 1,
       "function.method.instance:completePendingSend(id:realMessageID:):unused": 1,
       "function.method.instance:ingestRowsForTesting(_:):unused": 1,
       "function.method.instance:setPendingSendWaiting(id:reason:):unused": 1,
@@ -3054,5 +2932,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 2079
+  "totalUnused": 1989
 }
