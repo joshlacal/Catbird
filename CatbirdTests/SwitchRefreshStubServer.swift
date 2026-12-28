@@ -260,11 +260,15 @@ final class SwitchRefreshProtocol: URLProtocol, @unchecked Sendable {
 
   static override func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
+  private struct PendingDelivery {
+    let server: SwitchRefreshServer
+    let path: String
+    let id: UUID
+  }
+
   private let deliveryLock = NSLock()
   private var isStopped = false
-  private var pendingPath: String?
-  private var pendingServer: SwitchRefreshServer?
-  private var pendingID: UUID?
+  private var pendingDelivery: PendingDelivery?
 
   override func startLoading() {
     guard let url = request.url, url.host == "127.0.0.1", let port = url.port,
@@ -289,16 +293,20 @@ final class SwitchRefreshProtocol: URLProtocol, @unchecked Sendable {
       return
     }
 
+    enqueueHeldDelivery(server: server, path: url.path, response: response, body: result.body)
+  }
+
+  private func enqueueHeldDelivery(
+    server: SwitchRefreshServer, path: String, response: HTTPURLResponse, body: Data
+  ) {
     let deliveryID = UUID()
     let alreadyStopped = deliveryLock.withLock { () -> Bool in
       if isStopped { return true }
-      pendingPath = url.path
-      pendingServer = server
-      pendingID = deliveryID
+      pendingDelivery = PendingDelivery(server: server, path: path, id: deliveryID)
       return false
     }
     if alreadyStopped {
-      server.recordCancellation(for: url.path)
+      server.recordCancellation(for: path)
       return
     }
 
@@ -306,32 +314,26 @@ final class SwitchRefreshProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) let runLoop = CFRunLoopGetCurrent()
     let deliverOnRunLoop: @Sendable () -> Void = { [self] in
       CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
-        let shouldDeliver = self.deliveryLock.withLock { () -> Bool in
-          self.pendingPath = nil
-          self.pendingServer = nil
-          self.pendingID = nil
-          return !self.isStopped
-        }
-        if shouldDeliver {
-          self.deliver(response: response, body: result.body)
-        }
+        self.deliverIfActive(response: response, body: body)
       }
       CFRunLoopWakeUp(runLoop)
     }
 
-    switch server.enqueueDelivery(id: deliveryID, for: url.path, delivery: deliverOnRunLoop) {
+    switch server.enqueueDelivery(id: deliveryID, for: path, delivery: deliverOnRunLoop) {
     case .held, .cancelled:
       break
     case .notHeld:
-      let shouldDeliver = deliveryLock.withLock { () -> Bool in
-        pendingPath = nil
-        pendingServer = nil
-        pendingID = nil
-        return !isStopped
-      }
-      if shouldDeliver {
-        deliver(response: response, body: result.body)
-      }
+      deliverIfActive(response: response, body: body)
+    }
+  }
+
+  private func deliverIfActive(response: HTTPURLResponse, body: Data) {
+    let shouldDeliver = deliveryLock.withLock { () -> Bool in
+      pendingDelivery = nil
+      return !isStopped
+    }
+    if shouldDeliver {
+      deliver(response: response, body: body)
     }
   }
 
@@ -342,19 +344,14 @@ final class SwitchRefreshProtocol: URLProtocol, @unchecked Sendable {
   }
 
   override func stopLoading() {
-    let cancelled = deliveryLock.withLock { () -> (SwitchRefreshServer, String, UUID)? in
+    let cancelled = deliveryLock.withLock { () -> PendingDelivery? in
       guard !isStopped else { return nil }
       isStopped = true
-      guard let server = pendingServer, let path = pendingPath, let id = pendingID else {
-        return nil
-      }
-      pendingServer = nil
-      pendingPath = nil
-      pendingID = nil
-      return (server, path, id)
+      defer { pendingDelivery = nil }
+      return pendingDelivery
     }
-    if let (server, path, id) = cancelled {
-      server.cancelDelivery(id: id, for: path)
+    if let cancelled {
+      cancelled.server.cancelDelivery(id: cancelled.id, for: cancelled.path)
     }
   }
 }
