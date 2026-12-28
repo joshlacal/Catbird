@@ -30,7 +30,6 @@ struct CircleUpgradeConfirmationTests {
     )
     #expect(model.upgradeCoverage?.allEligible == true)
     #expect(model.upgradeCoverage?.isEmptyRoster == false)
-    #expect(model.upgradeCoverage?.hasExclusions == false)
   }
 
   @Test func emptyCircleExposesEmptyRosterReadinessAndAllowsConfirmation() async throws {
@@ -55,7 +54,6 @@ struct CircleUpgradeConfirmationTests {
     )
     #expect(model.upgradeCoverage?.isEmptyRoster == true)
     #expect(model.upgradeCoverage?.allEligible == false)
-    #expect(model.upgradeCoverage?.hasExclusions == false)
   }
 
   @Test func partialExclusionsExposeEligibleAndExcludedCountsAndAllowConfirmation() async throws {
@@ -82,7 +80,6 @@ struct CircleUpgradeConfirmationTests {
     #expect(
       model.upgradeCoverage == CircleUpgradeCoverage(eligibleCount: 2, excludedCount: 1, totalCount: 3)
     )
-    #expect(model.upgradeCoverage?.hasExclusions == true)
     #expect(model.upgradeCoverage?.allEligible == false)
     #expect(model.upgradeCoverage?.isEmptyRoster == false)
   }

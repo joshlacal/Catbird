@@ -9,7 +9,6 @@ struct CircleUpgradeCoverage: Equatable, Sendable {
 
   var isEmptyRoster: Bool { totalCount == 0 }
   var allEligible: Bool { totalCount > 0 && excludedCount == 0 }
-  var hasExclusions: Bool { excludedCount > 0 }
 }
 
 extension CircleManagementViewModel {
