@@ -105,6 +105,88 @@ struct CommunitySearchTests {
     #expect(session.results(for: changed) == nil)
   }
 
+  @Test func aMatchSurvivesHostReplacementUnderAPushedDetailWithoutAnotherLookup() throws {
+    let session = CommunitySearchSession()
+    defer { session.discardUnlessCurrent(nil) }
+    let query = try #require(request("birds"))
+    let id = CommunityIdentity(viewerDID: viewer, catalogVersion: "A", communityID: 7)
+    let match = NavigationDestination.community(id: id)
+    let origin = CatbirdNavigationPath()
+    session.load(query, service: UnavailableCatbirdIntelligenceService(), isActive: { true })
+    let hosted = try #require(session.results(for: query))
+    session.recordFocus(match, for: query, path: origin)
+    session.preserveFocus()
+    var pushed = origin
+    pushed.append(match)
+    // A delayed focus update at the new depth cannot replace the origin.
+    session.recordFocus(match, for: query, path: pushed)
+    session.preserveFocus()
+    session.load(query, service: UnavailableCatbirdIntelligenceService(), isActive: { true })
+    #expect(session.results(for: query) === hosted)
+    #expect(session.takeFocus(for: query, path: pushed, visible: [id]) == nil)
+    pushed.append(NavigationDestination.profile("did:plc:fixture"))
+    #expect(session.takeFocus(for: query, path: pushed, visible: [id]) == nil)
+    pushed.removeLast(2)
+    #expect(session.takeFocus(for: query, path: pushed, visible: [id]) == match)
+    #expect(session.takeFocus(for: query, path: pushed, visible: [id]) == nil)
+  }
+
+  @Test func suggestionsDeferFocusAndIgnoreAnUnrelatedRoute() throws {
+    let session = CommunitySearchSession()
+    defer { session.discardUnlessCurrent(nil) }
+    let query = try #require(request("birds"))
+    let all = NavigationDestination.communities(query: query.query)
+    let path = CatbirdNavigationPath()
+    session.load(query, service: UnavailableCatbirdIntelligenceService(), isActive: { true })
+    session.recordFocus(all, for: query, path: path)
+    session.recordFocus(nil, for: query, path: path)
+    session.preserveFocus()
+    #expect(session.takeFocus(for: query, path: path, visible: []) == nil)
+    session.recordFocus(all, for: query, path: path)
+    session.setSuggestionsCoverResults(true)
+    session.recordFocus(nil, for: query, path: path)
+    session.preserveFocus()
+    #expect(session.takeFocus(for: query, path: path, visible: []) == nil)
+    session.setSuggestionsCoverResults(false)
+    #expect(session.takeFocus(for: query, path: path, visible: []) == all)
+    session.recordFocus(all, for: query, path: path)
+    session.preserveFocus()
+    let other = CatbirdNavigationPath([.destination(.bookmarks)])
+    #expect(session.takeFocus(for: query, path: other, visible: []) == nil)
+    #expect(session.takeFocus(for: query, path: path, visible: []) == nil)
+  }
+
+  @Test func onlyTheExactVisibleCommunityAndRequestMayRegainFocus() throws {
+    let session = CommunitySearchSession()
+    defer { session.discardUnlessCurrent(nil) }
+    let query = try #require(request("birds"))
+    let id = CommunityIdentity(viewerDID: viewer, catalogVersion: "A", communityID: 7)
+    let changed = CommunityIdentity(viewerDID: viewer, catalogVersion: "B", communityID: 7)
+    let other = CommunityIdentity(viewerDID: "did:plc:other", catalogVersion: "A", communityID: 7)
+    let path = CatbirdNavigationPath()
+    session.load(query, service: UnavailableCatbirdIntelligenceService(), isActive: { true })
+    session.recordFocus(.community(id: id), for: query, path: path)
+    session.preserveFocus()
+    #expect(session.takeFocus(for: query, path: path, visible: [changed]) == nil)
+    #expect(session.takeFocus(for: query, path: path, visible: [id]) == nil)
+    session.recordFocus(.community(id: other), for: query, path: path)
+    session.preserveFocus()
+    #expect(session.takeFocus(for: query, path: path, visible: [other]) == nil)
+    let replacement = NSObject()
+    let changes = [
+      request("mushrooms"), request("birds", viewerDID: other.viewerDID),
+      request("birds", client: ObjectIdentifier(replacement)), request("birds", allowed: false)
+    ]
+    for newRequest in changes {
+      session.recordFocus(.community(id: id), for: query, path: path)
+      session.preserveFocus()
+      session.discardUnlessCurrent(newRequest)
+      session.load(query, service: UnavailableCatbirdIntelligenceService(), isActive: { true })
+      #expect(session.takeFocus(for: query, path: path, visible: [id]) == nil)
+    }
+    withExtendedLifetime(replacement) {}
+  }
+
   @Test func setupRebindsTheServiceOnlyForTheSameAccount() {
     let first = NSObject()
     let second = NSObject()

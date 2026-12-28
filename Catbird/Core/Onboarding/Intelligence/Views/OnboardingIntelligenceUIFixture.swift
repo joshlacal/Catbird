@@ -547,8 +547,8 @@
 
     private static let usesLargeDirectory: Bool = {
       let arguments = ProcessInfo.processInfo.arguments
-      return arguments.contains("--intel-offline") && arguments.contains("--intel-initial-beat=directory")
-        && arguments.contains("--intel-large-directory")
+      return arguments.contains("--intel-offline") && arguments.contains("--intel-large-directory")
+        && (arguments.contains("--intel-initial-beat=directory") || arguments.contains("--intel-initial-beat=explorer"))
     }()
 
     // The second and third pages share a title at the boundary, but never a row identity.
@@ -758,9 +758,9 @@
     }
 
     func getCommunity(communityId: Int) async throws -> BlueCatbirdIntelGetCommunity.Output {
-      guard let comm = Self.allCommunities.first(where: { $0.communityId == communityId }) else {
-        throw CommunityResolutionError.notFound
-      }
+      guard !ProcessInfo.processInfo.arguments.contains("--intel-missing-preview=\(communityId)"),
+        let comm = Self.allCommunities.first(where: { $0.communityId == communityId })
+      else { throw CommunityResolutionError.notFound }
       let members: [BlueCatbirdIntelDefs.CommunityMemberRef] = comm.sampleAccountDids.enumerated().map { idx, did in
         BlueCatbirdIntelDefs.CommunityMemberRef(
           did: did,

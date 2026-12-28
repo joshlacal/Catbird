@@ -21,6 +21,7 @@ final class CommunityNativeExampleUITests: XCTestCase {
       .firstMatch
     reveal(photo, in: app)
     XCTAssertFalse(app.buttons["community.post.0"].exists)
+    XCTAssertFalse(app.buttons["community.author.why"].exists)
     capture("Community example with image", in: app)
     photo.tap()
 
@@ -46,6 +47,36 @@ final class CommunityNativeExampleUITests: XCTestCase {
     XCTAssertEqual(title.label, originalTitle)
     XCTAssertTrue(photo.waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["community.post.0"].exists)
+  }
+
+  func testAuthorExplainsAnOwnExampleAndOpensRecommendationSettings() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "--onboarding-intel-ui-fixture", "--intel-offline", "--intel-initial-beat=community-native",
+      "--intel-own-example", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+    ]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["community.title"].waitForExistence(timeout: 15))
+    let why = app.buttons["community.author.why"]
+    reveal(why, in: app)
+    why.assertCommunityHitTarget()
+    why.tap()
+    let elements = app.descendants(matching: .any)
+    let preferences = elements.matching(identifier: "community.author.recommendations").firstMatch
+    XCTAssertTrue(preferences.waitForExistence(timeout: 8))
+    let description = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "your public Bluesky post"))
+    XCTAssertTrue(description.firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(description.firstMatch.label.contains("Interior Design"))
+    capture("Community author controls", in: app)
+
+    let correction = elements.matching(identifier: "community.author.correction").firstMatch
+    reveal(correction, in: app)
+    correction.assertCommunityHitTarget()
+    reveal(preferences, in: app)
+    preferences.assertCommunityHitTarget()
+    preferences.tap()
+    XCTAssertTrue(app.navigationBars["Profile Visibility"].waitForExistence(timeout: 8))
   }
 
   private func reveal(_ item: XCUIElement, in app: XCUIApplication) {

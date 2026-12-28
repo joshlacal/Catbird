@@ -9,6 +9,17 @@
     static func viewer(arguments: [String], screen: String, injected: Bool) throws -> String {
       let prefix = "--intel-offline-relaunch="
       let tokens = arguments.filter { $0.hasPrefix(prefix) }
+      if arguments.contains("--intel-own-example") {
+        // Only the bundled author, on the intercepted native example screen.
+        guard tokens.isEmpty, !injected, screen == CommunityNativeExampleFixture.screen,
+          arguments.contains(OnboardingIntelligenceUIFixture.launchArgument),
+          arguments.contains("--intel-offline"),
+          !arguments.contains(where: {
+            $0.hasPrefix("--intel-origin=") || $0.hasPrefix("--intel-debug-viewer-did=") || $0.hasPrefix(reviewPrefix)
+          })
+        else { throw URLError(.unsupportedURL) }
+        return "did:plc:showcasehome1"
+      }
       guard let argument = tokens.first else {
         guard !arguments.contains(where: { $0.hasPrefix(reviewPrefix) }) else { throw URLError(.unsupportedURL) }
         return "did:plc:intelfixture"

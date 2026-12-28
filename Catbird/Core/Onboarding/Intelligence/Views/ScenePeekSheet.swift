@@ -33,7 +33,8 @@ struct ScenePeekSheet: View {
         onStaleCatalog: { staleID in
           guard isCurrent else { return }
           viewModel.rejectStalePreview(staleID, viewerDID: appState.userDID)
-        }
+        },
+        returnToSetup: { dismiss() }
       )
       .safeAreaInset(edge: .bottom) {
         if let message = viewModel.errorBannerMessage {

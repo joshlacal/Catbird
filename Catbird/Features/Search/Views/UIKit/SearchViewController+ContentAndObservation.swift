@@ -183,6 +183,7 @@
 
     private func removeDirectPostListController() {
       guard let postList = self.activePostListController else { return }
+      self.bridgeState.communitySearch.preserveFocus()
       postList.cancelTasks()
       postList.stopThemeObserver()
       postList.willMove(toParent: nil)
@@ -193,6 +194,7 @@
 
     private func removeHostedContentController() {
       guard let hosted = self.hostedContentController else { return }
+      self.bridgeState.communitySearch.preserveFocus()
       hosted.willMove(toParent: nil)
       hosted.view.removeFromSuperview()
       hosted.removeFromParent()
@@ -207,6 +209,7 @@
         suggestionsFillPage: SearchSuggestionsOverlayGate.suggestionsFillPage,
         isSearchFieldFocused: focused
       )
+      self.bridgeState.communitySearch.setSuggestionsCoverResults(hidesResults)
       self.hostedContentController?.view.accessibilityElementsHidden = hidesResults
       self.activePostListController?.view.accessibilityElementsHidden = hidesResults
       guard focused else {

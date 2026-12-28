@@ -52,6 +52,46 @@ final class CommunitySetupPaginationUITests: XCTestCase {
     XCTAssertFalse(app.buttons["community.review.apply"].exists)
   }
 
+  func testMissingRelatedAndDirectPreviewsReturnToTheSameSetup() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "--onboarding-intel-ui-fixture", "--intel-offline", "--intel-initial-beat=explorer",
+      "--intel-large-directory", "--intel-missing-preview=900002",
+      "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+    ]
+    app.launch()
+
+    let first = app.buttons["intel.card.peek.900001"]
+    let missing = app.buttons["intel.card.peek.900002"]
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    tap(first, in: app)
+    let choose = app.buttons["community.select"]
+    tap(choose, in: app)
+    XCTAssertTrue(choose.wait(for: \.isSelected, toEqual: true, timeout: 5))
+
+    for (index, entry) in [app.buttons["community.related.900002"], missing].enumerated() {
+      tap(entry, in: app)
+      let back = app.buttons["community.returnToSetup"]
+      XCTAssertTrue(back.waitForExistence(timeout: 5))
+      XCTAssertFalse(app.buttons["community.findAgain"].exists)
+      back.assertCommunityHitTarget()
+      if index == 0 {
+        let snapshot = XCTAttachment(screenshot: app.screenshot())
+        snapshot.name = "Community missing in setup"
+        snapshot.lifetime = .keepAlways
+        add(snapshot)
+      }
+      back.tap()
+
+      XCTAssertTrue(back.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertTrue(first.isSelected)
+      XCTAssertFalse(missing.isSelected)
+      XCTAssertTrue(app.buttons["intel.orbit.continue"].exists)
+    }
+  }
+
   private func tap(_ button: XCUIElement, in app: XCUIApplication) {
     for _ in 0..<4 {
       if button.waitForExistence(timeout: 1), button.isHittable { break }

@@ -43,6 +43,15 @@ final class CommunitySearchSession {
   private var directory: CommunityDirectoryModel?
   @ObservationIgnored private var lookup: Task<Void, Never>?
 
+  private struct MatchFocus {
+    let destination: NavigationDestination
+    let origin: CatbirdNavigationPath
+  }
+
+  @ObservationIgnored private var focused: MatchFocus?
+  @ObservationIgnored private var returningTo: MatchFocus?
+  private(set) var suggestionsCoverResults = false
+
   isolated deinit {
     lookup?.cancel()
   }
@@ -58,6 +67,48 @@ final class CommunitySearchSession {
     directory?.cancel()
     directory = nil
     request = nil
+    focused = nil
+    returningTo = nil
+  }
+
+  func recordFocus(
+    _ destination: NavigationDestination?, for current: CommunitySearchRequest, path: CatbirdNavigationPath
+  ) {
+    guard request == current, !suggestionsCoverResults else { return }
+    focused = destination.map { MatchFocus(destination: $0, origin: path) }
+  }
+
+  /// Capture the focused control before UIKit removes or obscures its host.
+  /// Losing focus during teardown must leave an earlier navigation target intact.
+  func preserveFocus() {
+    if returningTo == nil { returningTo = focused }
+    focused = nil
+  }
+
+  func setSuggestionsCoverResults(_ covered: Bool) {
+    guard suggestionsCoverResults != covered else { return }
+    if covered { preserveFocus() }
+    suggestionsCoverResults = covered
+  }
+
+  func takeFocus(
+    for current: CommunitySearchRequest, path: CatbirdNavigationPath, visible: [CommunityIdentity]
+  ) -> NavigationDestination? {
+    guard request == current, !suggestionsCoverResults, let returningTo else { return nil }
+    guard path == returningTo.origin else {
+      let pushed = returningTo.origin.routes + [.destination(returningTo.destination)]
+      if !path.routes.starts(with: pushed) { self.returningTo = nil }
+      return nil
+    }
+    self.returningTo = nil
+    switch returningTo.destination {
+    case .communities(let query) where query == current.query:
+      return returningTo.destination
+    case .community(let id) where id.isValid && id.viewerDID == current.viewerDID && visible.contains(id):
+      return returningTo.destination
+    default:
+      return nil
+    }
   }
 
   func load(

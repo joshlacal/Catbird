@@ -1,5 +1,6 @@
 import Accessibility
 import Petrel
+import PetrelCatbird
 import SwiftUI
 
 struct CommunityExamplesView: View {
@@ -8,6 +9,8 @@ struct CommunityExamplesView: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var showsExplanation = false
   @State private var preview: HydratedSamplePost?
+  @State private var author: CommunityAuthorExplanation?
+  @State private var visitedSettings = false
   @State private var reset: CommunityExampleHideStore.Snapshot?
   @State private var showReset = false
   @State private var changeFailed = false
@@ -66,6 +69,19 @@ struct CommunityExamplesView: View {
       if let preview, !available.contains(preview.uri) { self.preview = nil }
     }
     .onChange(of: model.hiddenExamples) { _, _ in showReset = false }
+    .onChange(of: currentAuthor) { _, current in
+      if current != author { author = nil }
+    }
+    .sheet(item: $author, onDismiss: recheckAfterSettings) { selected in
+      PlatformAgeProtectedContent(operation: .generalContent) {
+        if currentAuthor == selected, let community = model.detail?.community {
+          CommunityAuthorSheet(community: community.title, checkedAt: selected.checkedAt) {
+            visitedSettings = true
+          }
+        }
+      }
+      .catbirdSheetChrome()
+    }
     .sheet(item: $preview) { sample in
       PlatformAgeProtectedContent(operation: .generalContent) {
         if model.acceptsExamples(from: epoch), examples.contains(where: { $0.uri == sample.uri }) {
@@ -194,15 +210,36 @@ struct CommunityExamplesView: View {
     }
   }
 
+  private var currentAuthor: CommunityAuthorExplanation? {
+    guard let author, let post = examples.first(where: { $0.uri == author.id }) else { return nil }
+    return explanation(for: post)
+  }
+
+  private func explanation(for post: HydratedSamplePost) -> CommunityAuthorExplanation? {
+    guard post.authorDID == appState.userDID, model.acceptsExamples(from: epoch) else { return nil }
+    return CommunityAuthorExplanation(
+      post: post, content: content, page: model.id,
+      key: .init(revision: CommunityVisibility.revision(for: appState), epoch: epoch), checkedAt: checkedAt)
+  }
+
+  private func recheckAfterSettings() {
+    defer { visitedSettings = false }
+    guard visitedSettings, model.id.viewerDID == appState.userDID, model.acceptsExamples(from: epoch) else { return }
+    retry()
+  }
+
   private func controls(_ post: HydratedSamplePost) -> some View {
     let layout =
       typeSize.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs))
       : AnyLayout(HStackLayout(spacing: Space.sm))
     return layout {
-      if post.authorDID == appState.userDID {
-        Button("Why is my post here?") { showsExplanation = true }
-          .buttonStyle(.catbird(.quiet, size: .sm))
+      if let selected = explanation(for: post) {
+        Button("Why is my post here?") {
+          if selected == explanation(for: post) { author = selected }
+        }
+        .buttonStyle(.catbird(.quiet, size: .sm, fullWidth: typeSize.isAccessibilitySize))
+        .accessibilityIdentifier("community.author.why")
       }
       Button("Hide example", systemImage: "eye.slash") {
         change(.hide(post.uri))

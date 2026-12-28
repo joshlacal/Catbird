@@ -11,6 +11,7 @@ struct CommunityDetailView: View {
   var isSelected: ((CommunityIdentity) -> Bool)?
   var onToggleSelection: ((BlueCatbirdIntelDefs.CommunitySummary) -> Void)?
   var onStaleCatalog: ((CommunityIdentity) -> Void)?
+  var returnToSetup: (() -> Void)?
   var ancestors: Set<CommunityIdentity> = []
 
   var body: some View {
@@ -21,7 +22,8 @@ struct CommunityDetailView: View {
             id: id, appState: appState,
             service: appState.communityService(injected: serviceOverride),
             path: path, isSelected: isSelected,
-            onToggleSelection: onToggleSelection, onStaleCatalog: onStaleCatalog, ancestors: ancestors
+            onToggleSelection: onToggleSelection, onStaleCatalog: onStaleCatalog,
+            returnToSetup: returnToSetup, ancestors: ancestors
           )
           .id(id)
           .id(CommunityPageScope(appState))
@@ -56,13 +58,14 @@ private struct CommunityDetailPage: View {
   let isSelected: ((CommunityIdentity) -> Bool)?
   let onToggleSelection: ((BlueCatbirdIntelDefs.CommunitySummary) -> Void)?
   let onStaleCatalog: ((CommunityIdentity) -> Void)?
+  let returnToSetup: (() -> Void)?
   let ancestors: Set<CommunityIdentity>
 
   init(
     id: CommunityIdentity, appState: AppState, service: any CatbirdIntelligenceServicing,
     path: Binding<CatbirdNavigationPath>?, isSelected: ((CommunityIdentity) -> Bool)?,
     onToggleSelection: ((BlueCatbirdIntelDefs.CommunitySummary) -> Void)?,
-    onStaleCatalog: ((CommunityIdentity) -> Void)?, ancestors: Set<CommunityIdentity>
+    onStaleCatalog: ((CommunityIdentity) -> Void)?, returnToSetup: (() -> Void)?, ancestors: Set<CommunityIdentity>
   ) {
     _model = State(
       initialValue: CommunityDetailModel(
@@ -72,6 +75,7 @@ private struct CommunityDetailPage: View {
     self.isSelected = isSelected
     self.onToggleSelection = onToggleSelection
     self.onStaleCatalog = onStaleCatalog
+    self.returnToSetup = returnToSetup
     self.ancestors = ancestors
   }
 
@@ -88,6 +92,14 @@ private struct CommunityDetailPage: View {
           nearby(detail.community)
         } else if model.phase == .idle || model.phase == .loading {
           CommunityLoadingRow(label: "Loading community")
+        } else if model.phase == .missing, let returnToSetup {
+          VStack(alignment: .leading, spacing: Space.md) {
+            CatbirdNotice(title: "Community unavailable", message: "Your other choices haven’t changed.")
+            Button("Return to setup", action: returnToSetup)
+              .buttonStyle(.catbird(.primary, fullWidth: true))
+              .accessibilityIdentifier("community.returnToSetup")
+          }
+          .padding(.horizontal, Space.screenMargin)
         } else {
           unavailable
         }
@@ -116,7 +128,7 @@ private struct CommunityDetailPage: View {
     .navigationDestination(item: $related) { neighbor in
       CommunityDetailView(
         id: neighbor, path: path, isSelected: isSelected, onToggleSelection: onToggleSelection,
-        onStaleCatalog: onStaleCatalog, ancestors: history.visited
+        onStaleCatalog: onStaleCatalog, returnToSetup: returnToSetup, ancestors: history.visited
       )
     }
     .navigationDestination(item: $findAgain) { query in

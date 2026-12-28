@@ -109,7 +109,6 @@ struct CommunitySearchMatches: View {
   @Environment(\.communityServiceOverride) private var serviceOverride
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  @State private var returningTo: NavigationDestination?
   @AccessibilityFocusState private var focus: NavigationDestination?
 
   private var current: CommunitySearchRequest? {
@@ -138,12 +137,14 @@ struct CommunitySearchMatches: View {
         guard !Task.isCancelled else { return }
         load(request)
       }
-      .onAppear {
-        if let returningTo {
-          focus = returningTo
-          self.returningTo = nil
-        }
+      .onChange(of: focus) { _, destination in
+        session.recordFocus(destination, for: request, path: path)
       }
+      .onChange(of: session.suggestionsCoverResults) { _, covered in
+        if covered { focus = nil } else { restoreFocus(for: request) }
+      }
+      .onChange(of: path) { _, _ in restoreFocus(for: request) }
+      .onAppear { restoreFocus(for: request) }
     }
   }
 
@@ -202,8 +203,18 @@ struct CommunitySearchMatches: View {
 
   private func open(_ destination: NavigationDestination, for request: CommunitySearchRequest) {
     guard request == current else { return }
-    returningTo = destination
+    session.recordFocus(destination, for: request, path: path)
+    session.preserveFocus()
     path.append(destination)
+  }
+
+  private func restoreFocus(for request: CommunitySearchRequest) {
+    guard request == current else { return }
+    let model = session.results(for: request)
+    let visible = model?.phase == .loaded ? model?.rows.prefix(CommunitySearchSession.limit).map(\.id) ?? [] : []
+    if let target = session.takeFocus(for: request, path: path, visible: visible) {
+      focus = target
+    }
   }
 
   private func load(_ request: CommunitySearchRequest, retry: Bool = false) {
