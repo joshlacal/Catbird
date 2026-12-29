@@ -179,6 +179,12 @@ public struct WelcomeOnboardingView: View {
           Button("Keep Tuning", role: .cancel) {}
         }
         .task(id: appState.userDID) {
+          if boundUserDID != appState.userDID {
+            isSavingProfileIdentity = false
+            existingProfileDisplayName = nil
+            existingProfileBio = nil
+            visitedProfileIdentity = false
+          }
           if let client = appState.atProtoClient, preconfiguredSceneViewModel == nil, injectedService == nil {
             _ = try? await appState.onboardingManager.checkSignupQueue(client: client)
           }
@@ -219,14 +225,17 @@ public struct WelcomeOnboardingView: View {
           isSavingProfileIdentity = saving
         },
         onContinue: { savedPatch in
+          isSavingProfileIdentity = false
           if let savedName = savedPatch?.displayName { existingProfileDisplayName = savedName }
           if let savedBio = savedPatch?.description { existingProfileBio = savedBio }
           advanceFromProfileIdentityToCalibration(cohort: cohort)
         },
         onSkipForNow: {
+          isSavingProfileIdentity = false
           advanceFromProfileIdentityToCalibration(cohort: cohort)
         }
       )
+      .id(appState.userDID)
       .catbirdTransition(.opacity)
 
     case .lensCalibration:

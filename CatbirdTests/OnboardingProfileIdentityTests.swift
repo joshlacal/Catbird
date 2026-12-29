@@ -227,3 +227,104 @@ struct OnboardingProfileIdentityTests {
     #expect(relaunched.savedStep(for: userDID) == OnboardingResumeStep.spatialPrimer.rawValue)
   }
 }
+
+@Suite("Onboarding Profile Record Writer Guards")
+struct OnboardingProfileRecordWriterGuardTests {
+  private actor CreateCallCounter {
+    private(set) var count = 0
+    func increment() { count += 1 }
+  }
+
+  @Test("isRecordNotFoundError matches only explicit RecordNotFound errors")
+  func explicitRecordNotFoundClassification() {
+    let typedNotFound = ATProtoError<ComAtprotoRepoGetRecord.Error>(
+      error: .recordNotFound,
+      message: "Could not locate record",
+      statusCode: 400
+    )
+    let directNotFound = ComAtprotoRepoGetRecord.Error.recordNotFound
+    let xrpcNotFound = ATProtoXRPCError(error: "RecordNotFound", message: "Not found", statusCode: 400)
+    let invalidRequest400 = ATProtoXRPCError(error: "InvalidRequest", message: "Bad request", statusCode: 400)
+    let expiredToken400 = ATProtoXRPCError(error: "ExpiredToken", message: "Token expired", statusCode: 400)
+
+    #expect(OnboardingProfileRecordWriter.isRecordNotFoundError(typedNotFound))
+    #expect(OnboardingProfileRecordWriter.isRecordNotFoundError(directNotFound))
+    #expect(OnboardingProfileRecordWriter.isRecordNotFoundError(xrpcNotFound))
+    #expect(!OnboardingProfileRecordWriter.isRecordNotFoundError(invalidRequest400))
+    #expect(!OnboardingProfileRecordWriter.isRecordNotFoundError(expiredToken400))
+  }
+
+  @Test("writeProfile refuses to create a record on generic HTTP 400 responses")
+  func writeProfileRejectsGeneric400WithoutCreatingRecord() async {
+    let counter = CreateCallCounter()
+    let transport = OnboardingProfileRecordTransport(
+      getRecord: { _ in (400, nil) },
+      putRecord: { _ in 200 },
+      createRecord: { _ in
+        await counter.increment()
+        return 200
+      }
+    )
+
+    let patch = OnboardingProfileIdentityPatch(displayName: "Maya Lin")
+    await #expect(throws: OnboardingProfileWriteError.profileWriteFailed(400)) {
+      try await OnboardingProfileRecordWriter.writeProfile(
+        patch,
+        transport: transport,
+        userDID: "did:plc:generic400user"
+      )
+    }
+    #expect(await counter.count == 0)
+  }
+
+  @Test("writeProfile rethrows non-missing 400 XRPC errors without creating a record")
+  func writeProfileRethrowsNonMissing400XRPCError() async {
+    let counter = CreateCallCounter()
+    let invalidRequest = ATProtoXRPCError(error: "InvalidRequest", message: "Bad request", statusCode: 400)
+    let transport = OnboardingProfileRecordTransport(
+      getRecord: { _ in throw invalidRequest },
+      putRecord: { _ in 200 },
+      createRecord: { _ in
+        await counter.increment()
+        return 200
+      }
+    )
+
+    let patch = OnboardingProfileIdentityPatch(displayName: "Maya Lin")
+    await #expect(throws: ATProtoXRPCError.self) {
+      try await OnboardingProfileRecordWriter.writeProfile(
+        patch,
+        transport: transport,
+        userDID: "did:plc:invalidreq400"
+      )
+    }
+    #expect(await counter.count == 0)
+  }
+
+  @Test("writeProfile creates a record only on explicit RecordNotFound")
+  func writeProfileCreatesOnlyOnExplicitRecordNotFound() async throws {
+    let counter = CreateCallCounter()
+    let transport = OnboardingProfileRecordTransport(
+      getRecord: { _ in
+        throw ATProtoError<ComAtprotoRepoGetRecord.Error>(
+          error: .recordNotFound,
+          message: "Could not locate record",
+          statusCode: 400
+        )
+      },
+      putRecord: { _ in 200 },
+      createRecord: { _ in
+        await counter.increment()
+        return 200
+      }
+    )
+
+    let patch = OnboardingProfileIdentityPatch(displayName: "Maya Lin")
+    try await OnboardingProfileRecordWriter.writeProfile(
+      patch,
+      transport: transport,
+      userDID: "did:plc:missingprofile"
+    )
+    #expect(await counter.count == 1)
+  }
+}

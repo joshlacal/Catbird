@@ -549,7 +549,8 @@ public struct OnboardingSpatialPrimerView: View {
       if let preview = Self.previewImage(from: preparedData) {
         avatarPreviewImage = preview
       }
-      guard let client = appState.atProtoClient, !appState.userDID.isEmpty else {
+      let targetDID = appState.userDID
+      guard let client = appState.atProtoClient, !targetDID.isEmpty else {
         throw OnboardingProfileWriteError.clientUnavailable
       }
       let (uploadCode, blobOutput) = try await client.com.atproto.repo.uploadBlob(
@@ -557,14 +558,16 @@ public struct OnboardingSpatialPrimerView: View {
         mimeType: ProfileImagePreparation.jpegMIMEType,
         stripMetadata: true
       )
+      guard appState.userDID == targetDID else { return }
       guard uploadCode == 200, let blob = blobOutput?.blob else {
         throw OnboardingProfileWriteError.uploadFailed(uploadCode)
       }
       try await OnboardingProfileRecordWriter.writeProfile(
         OnboardingProfileIdentityPatch(avatar: blob),
         client: client,
-        userDID: appState.userDID
+        userDID: targetDID
       )
+      guard appState.userDID == targetDID else { return }
       await appState.refreshCurrentUserProfile()
     } catch {
       avatarPreviewImage = previousPreview

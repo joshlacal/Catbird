@@ -110,6 +110,49 @@ public struct OnboardingProfileIdentityFailure: Equatable, Sendable {
   }
 }
 
+/// Result of looking up the existing `app.bsky.actor.profile` record.
+public enum OnboardingProfileRecordLookupResult: Sendable {
+  case found(ComAtprotoRepoGetRecord.Output)
+  case recordNotFound
+  case failed(statusCode: Int)
+}
+
+/// Testable transport seam for `OnboardingProfileRecordWriter`.
+public struct OnboardingProfileRecordTransport: Sendable {
+  public let getRecord:
+    @Sendable (ComAtprotoRepoGetRecord.Parameters) async throws -> (Int, ComAtprotoRepoGetRecord.Output?)
+  public let putRecord: @Sendable (ComAtprotoRepoPutRecord.Input) async throws -> Int
+  public let createRecord: @Sendable (ComAtprotoRepoCreateRecord.Input) async throws -> Int
+
+  public init(
+    getRecord: @escaping @Sendable (ComAtprotoRepoGetRecord.Parameters) async throws -> (
+      Int, ComAtprotoRepoGetRecord.Output?
+    ),
+    putRecord: @escaping @Sendable (ComAtprotoRepoPutRecord.Input) async throws -> Int,
+    createRecord: @escaping @Sendable (ComAtprotoRepoCreateRecord.Input) async throws -> Int
+  ) {
+    self.getRecord = getRecord
+    self.putRecord = putRecord
+    self.createRecord = createRecord
+  }
+
+  public static func live(client: ATProtoClient) -> Self {
+    Self(
+      getRecord: { params in
+        try await client.com.atproto.repo.getRecord(input: params)
+      },
+      putRecord: { input in
+        let (code, _) = try await client.com.atproto.repo.putRecord(input: input)
+        return code
+      },
+      createRecord: { input in
+        let (code, _) = try await client.com.atproto.repo.createRecord(input: input)
+        return code
+      }
+    )
+  }
+}
+
 /// Shared atomic writer for `app.bsky.actor.profile` updates during onboarding.
 /// Trims blank inputs, preserves existing profile fields (such as `joinedViaStarterPack`,
 /// `banner`, `pronouns`, `website`, `pinnedPost`, `links`, and `extraFields`), and writes
@@ -117,6 +160,21 @@ public struct OnboardingProfileIdentityFailure: Equatable, Sendable {
 public enum OnboardingProfileRecordWriter {
   public static let displayNameMaxLength = 64
   public static let bioMaxLength = 256
+
+  /// Returns `true` only when `error` explicitly indicates `RecordNotFound` from `getRecord`.
+  /// Generic HTTP 400 responses (such as `InvalidRequest` or `ExpiredToken`) return `false`.
+  public static func isRecordNotFoundError(_ error: Error) -> Bool {
+    if let protoError = error as? ATProtoError<ComAtprotoRepoGetRecord.Error> {
+      return protoError.error == .recordNotFound
+    }
+    if let directError = error as? ComAtprotoRepoGetRecord.Error {
+      return directError == .recordNotFound
+    }
+    if let xrpcError = error as? ATProtoXRPCError {
+      return xrpcError.error == "RecordNotFound"
+    }
+    return false
+  }
 
   /// Pure merge helper combining an existing `AppBskyActorProfile` (if any) with a patch.
   /// Existing non-nil fields are never overwritten with `nil`.
@@ -164,34 +222,44 @@ public enum OnboardingProfileRecordWriter {
     guard !userDID.isEmpty, let repoID = try? ATIdentifier(string: userDID) else {
       return nil
     }
-    guard let (code, output) = try? await fetchExistingProfileRecord(repoID: repoID, client: client),
-      code == 200,
-      let record = output
-    else {
+    guard case .found(let record) = try? await fetchExistingProfileRecord(repoID: repoID, client: client) else {
       return nil
     }
     return record.value.decoded(AppBskyActorProfile.self)
   }
 
-  /// Fetches the raw `getRecord` response, normalizing `RecordNotFound` / HTTP 400 to `(400, nil)`.
+  /// Fetches the `app.bsky.actor.profile` record, distinguishing an explicit `RecordNotFound`
+  /// response from non-missing HTTP errors (including generic HTTP 400 responses).
   public static func fetchExistingProfileRecord(
     repoID: ATIdentifier,
-    client: ATProtoClient
-  ) async throws -> (Int, ComAtprotoRepoGetRecord.Output?) {
+    getRecord: @Sendable (ComAtprotoRepoGetRecord.Parameters) async throws -> (Int, ComAtprotoRepoGetRecord.Output?)
+  ) async throws -> OnboardingProfileRecordLookupResult {
     let getParams = ComAtprotoRepoGetRecord.Parameters(
       repo: repoID,
       collection: AppBskyActorProfile.typeNSID,
       rkey: RecordKey.selfKey
     )
     do {
-      return try await client.com.atproto.repo.getRecord(input: getParams)
-    } catch let error as ATProtoError<ComAtprotoRepoGetRecord.Error>
-      where error.error == .recordNotFound || error.statusCode == 400 {
-      return (400, nil)
-    } catch let error as ComAtprotoRepoGetRecord.Error where error == .recordNotFound {
-      return (400, nil)
-    } catch let error as ATProtoXRPCError where error.error == "RecordNotFound" {
-      return (400, nil)
+      let (code, output) = try await getRecord(getParams)
+      if code == 200, let output {
+        return .found(output)
+      }
+      return .failed(statusCode: code)
+    } catch {
+      if isRecordNotFoundError(error) {
+        return .recordNotFound
+      }
+      throw error
+    }
+  }
+
+  /// Fetches the `app.bsky.actor.profile` record using `client`.
+  public static func fetchExistingProfileRecord(
+    repoID: ATIdentifier,
+    client: ATProtoClient
+  ) async throws -> OnboardingProfileRecordLookupResult {
+    try await fetchExistingProfileRecord(repoID: repoID) { params in
+      try await client.com.atproto.repo.getRecord(input: params)
     }
   }
 
@@ -211,15 +279,26 @@ public enum OnboardingProfileRecordWriter {
     client: ATProtoClient,
     userDID: String
   ) async throws {
+    try await writeProfile(patch, transport: .live(client: client), userDID: userDID)
+  }
+
+  /// Atomically writes non-empty avatar, display name, and bio updates using the given transport.
+  /// Only creates a new record when `getRecord` returns an explicit `RecordNotFound` error.
+  public static func writeProfile(
+    _ patch: OnboardingProfileIdentityPatch,
+    transport: OnboardingProfileRecordTransport,
+    userDID: String
+  ) async throws {
     guard !patch.isEmpty else { return }
     guard !userDID.isEmpty else {
       throw OnboardingProfileWriteError.clientUnavailable
     }
 
     let repoID = try ATIdentifier(string: userDID)
-    let (getCode, getOutput) = try await fetchExistingProfileRecord(repoID: repoID, client: client)
+    let lookup = try await fetchExistingProfileRecord(repoID: repoID, getRecord: transport.getRecord)
 
-    if getCode == 200, let existingRecord = getOutput {
+    switch lookup {
+    case .found(let existingRecord):
       guard let existing = existingRecord.value.decoded(AppBskyActorProfile.self) else {
         throw OnboardingProfileWriteError.profileDecodeFailed
       }
@@ -231,11 +310,11 @@ public enum OnboardingProfileRecordWriter {
         record: ATProtocolUnknown.record(updated),
         swapRecord: existingRecord.cid.map { .value($0) }
       )
-      let (putCode, _) = try await client.com.atproto.repo.putRecord(input: putInput)
+      let putCode = try await transport.putRecord(putInput)
       guard putCode == 200 else {
         throw OnboardingProfileWriteError.profileWriteFailed(putCode)
       }
-    } else if getCode == 400 {
+    case .recordNotFound:
       let created = mergedProfile(existing: nil, patch: patch)
       let createInput = ComAtprotoRepoCreateRecord.Input(
         repo: repoID,
@@ -243,12 +322,12 @@ public enum OnboardingProfileRecordWriter {
         rkey: RecordKey.selfKey,
         record: ATProtocolUnknown.record(created)
       )
-      let (createCode, _) = try await client.com.atproto.repo.createRecord(input: createInput)
+      let createCode = try await transport.createRecord(createInput)
       guard createCode == 200 else {
         throw OnboardingProfileWriteError.profileWriteFailed(createCode)
       }
-    } else {
-      throw OnboardingProfileWriteError.profileWriteFailed(getCode)
+    case .failed(let statusCode):
+      throw OnboardingProfileWriteError.profileWriteFailed(statusCode)
     }
   }
 }
