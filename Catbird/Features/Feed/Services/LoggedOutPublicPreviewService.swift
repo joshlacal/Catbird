@@ -14,7 +14,6 @@ actor LoggedOutPublicPreviewService {
   static let shared = LoggedOutPublicPreviewService()
 
   static let publicAppViewBaseURL = URL(string: "https://public.api.bsky.app")!
-  static let noUnauthenticatedLabelValue = LoggedOutVisibilityClassifier.noUnauthenticatedLabelValue
 
   private let logger = Logger(subsystem: "blue.catbird", category: "LoggedOutPublicPreview")
   private var publicClient: ATProtoClient?
@@ -26,11 +25,6 @@ actor LoggedOutPublicPreviewService {
   private let maxCacheEntries = 24
 
   init() {}
-
-  func clearEphemeralCache() {
-    postCache.removeAll()
-    profileCache.removeAll()
-  }
 
   /// Creates (or returns) an isolated unauthenticated Petrel ATProtoClient pointing directly
   /// at https://public.api.bsky.app with zero nest session cookies or tokens.
