@@ -265,8 +265,7 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
   /// bar instead of below it, where UIKit's automatic top inset would put it.
   var extendsUnderTopBar = false {
     didSet {
-      guard extendsUnderTopBar != oldValue, isViewLoaded else { return }
-      applyContentInsetBehavior()
+        if extendsUnderTopBar != oldValue, isViewLoaded { applyContentInsetBehavior() }
     }
   }
     /// Alias matching the direct UIKit configuration contract.
@@ -1208,11 +1207,8 @@ extension PostListCollectionController {
     updatePinnedHeaderState()
   }
 
-  /// A list with a pinned header uses the soft top edge, so the blur behind the header fades
-  /// out instead of ending in a line; other lists keep the automatic style. Not the hard edge
-  /// while pinned: it would stay opaque down to the header, but it also takes the touches meant
-  /// for a header inside the scroll view, so the picker could not be used while pinned. The soft
-    /// edge fades out across the header, leaving the native picker interactive.
+    /// A soft edge fades behind the pinned controls. A hard edge would intercept taps.
+    /// Lists without a pinned section keep the automatic style.
   private func applyPinnedHeaderEdgeStyle() {
     if #available(iOS 26.0, *), let collectionView {
       let style: UIScrollEdgeEffect.Style = pinnedLayout?.pinnedSection != nil ? .soft : .automatic
