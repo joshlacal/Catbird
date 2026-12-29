@@ -82,6 +82,9 @@ struct ActionButtonsView: View {
   /// Reply composer for a Circle post, which must post back into the same Circle.
   @State private var showingCircleReplyComposer = false
 
+  /// Cross-account "Like / Repost as…" sheet when >=2 accounts are signed in.
+  @State private var crossAccountActionRequest: CrossAccountPostActionRequest?
+
   // Customization option
   let isBig: Bool
   @Binding var path: CatbirdNavigationPath
@@ -185,10 +188,14 @@ struct ActionButtonsView: View {
       // Update synchronously from the already-supplied postBox; `.task(id: postBox)` handles shadow merge.
       interactionState.update(from: newPost.value)
     }
-    .deferredPresentations(when: showingCircleReplyComposer) { anchor in
-      anchor.sheet(isPresented: $showingCircleReplyComposer) {
-        circleReplyComposer
-      }
+      .deferredPresentations(when: showingCircleReplyComposer || crossAccountActionRequest != nil) { anchor in
+        anchor
+          .sheet(isPresented: $showingCircleReplyComposer) {
+            circleReplyComposer
+          }
+          .sheet(item: $crossAccountActionRequest) { request in
+            MultiAccountPostActionSheet(request: request, primaryAppState: appState)
+          }
     }
     .id(appState.userDID)
   }
@@ -242,6 +249,11 @@ struct ActionButtonsView: View {
       .postShareSheet(destination: $shareDestination, post: postBox, appState: appState)
   }
 
+    private var canUseCrossAccountActions: Bool {
+      postViewModel.visibilityContext == .public
+        && MultiAccountPostActionCoordinator.hasMultipleAuthenticatedAccounts()
+    }
+
   private var actionBarState: FeedActionBarState {
     let post = postBox.value
     return FeedActionBarState(
@@ -259,7 +271,8 @@ struct ActionButtonsView: View {
       reduceMotion: appState.appSettings.effectiveReduceMotion,
       fonts: .resolved(
         fontManager: fontManager,
-        boldText: legibilityWeight == .bold || appState.appSettings.effectiveBoldText)
+          boldText: legibilityWeight == .bold || appState.appSettings.effectiveBoldText),
+        hasMultipleAccounts: canUseCrossAccountActions
     )
   }
 
@@ -269,6 +282,18 @@ struct ActionButtonsView: View {
         toggleRepost: { handleRepostToggle() },
         quote: { handleQuotePost() },
         toggleLike: { handleLikeTap() },
+        likeAsAccount: canUseCrossAccountActions
+          ? {
+            crossAccountActionRequest = CrossAccountPostActionRequest(
+              post: postBox.value, kind: .like)
+          }
+          : nil,
+        repostAsAccount: canUseCrossAccountActions
+          ? {
+            crossAccountActionRequest = CrossAccountPostActionRequest(
+              post: postBox.value, kind: .repost)
+          }
+          : nil,
         sendViaChat: {
           guard isValidShareOrigin, viewModel.capabilities.canPublicShare else { return }
           shareDestination = PostShareDestination(kind: .chat, sceneContext: sceneContext)
@@ -337,6 +362,16 @@ struct ActionButtonsView: View {
       ) {
         handleLikeTap()
       }
+      .simultaneousGesture(
+        LongPressGesture(minimumDuration: 0.4).onEnded { _ in
+          guard postViewModel.visibilityContext == .public,
+            MultiAccountPostActionCoordinator.hasMultipleAuthenticatedAccounts()
+          else { return }
+          PlatformHaptics.selection()
+          crossAccountActionRequest = CrossAccountPostActionRequest(
+            post: postBox.value, kind: .like)
+        }
+      )
       .disabled(!viewModel.capabilities.canLike)
       .accessibilityIdentifier("likeButton")
       .accessibilityLabel(likeAccessibilityLabel)
@@ -370,6 +405,19 @@ struct ActionButtonsView: View {
           Label("Quote Post", systemImage: "quote.bubble")
         }
         .disabled(postBox.value.viewer?.embeddingDisabled ?? false)
+      }
+
+      if viewModel.capabilities.canRepost,
+        postViewModel.visibilityContext == .public,
+        MultiAccountPostActionCoordinator.hasMultipleAuthenticatedAccounts()
+      {
+        Divider()
+        Button {
+          crossAccountActionRequest = CrossAccountPostActionRequest(
+            post: postBox.value, kind: .repost)
+        } label: {
+          Label("Repost as…", systemImage: "person.2")
+        }
       }
     } label: {
       repostLabel

@@ -22,9 +22,105 @@ struct MacOSDetailRouter: View {
   /// Opens the New Conversation sheet from Chat empty/header actions.
   var onNewConversation: () -> Void = {}
 
+    /// Moves the currently pushed primary detail route into the pinned column when replacing.
+    var onReplacePinnedFromPrimary: (() -> Void)?
+
   private let logger = Logger(subsystem: "blue.catbird", category: "MacOSDetailRouter")
 
   var body: some View {
+      HStack(spacing: 0) {
+        primaryContent
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        if sceneContext.pinnedDetailState.isShowingPinnedSplit,
+          let pinnedRoot = sceneContext.pinnedDetailState.pinnedRootRoute
+        {
+          Rectangle()
+            .fill(theme.border(.subtle))
+            .frame(width: 1)
+            .accessibilityHidden(true)
+
+          MacOSPinnedDetailColumn(
+            pinnedRoot: pinnedRoot,
+            pinnedState: sceneContext.pinnedDetailState,
+            onReplaceFromPrimary: onReplacePinnedFromPrimary
+          )
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+      }
+      .overlay(alignment: .bottomTrailing) {
+        dockedReturnPillOverlay
+      }
+      .catbirdAnimation(MotionIntent.enter, value: sceneContext.pinnedDetailState.isShowingPinnedSplit)
+    }
+
+    @ViewBuilder
+    private var dockedReturnPillOverlay: some View {
+      if let descriptor = sceneContext.dockedThreadState.descriptor {
+        DockedThreadPillView(
+          title: descriptor.pillTitle,
+          onRestore: { sceneContext.restoreDockedThread() },
+          onDismiss: { sceneContext.dockedThreadState.dismiss() }
+        )
+        .padding(Space.lg)
+      } else if sceneContext.pinnedDetailState.isCollapsedBelowThreshold,
+        let collapsedRoute = sceneContext.pinnedDetailState.pinnedTopRoute
+      {
+        DockedThreadPillView(
+          title: collapsedPinnedTitle(for: collapsedRoute),
+          onRestore: { restoreCollapsedPinnedRoute(collapsedRoute) },
+          onDismiss: { sceneContext.pinnedDetailState.unpin() }
+        )
+        .padding(Space.lg)
+      }
+    }
+
+    private func collapsedPinnedTitle(for route: CatbirdRoute) -> String {
+      if let handle = sceneContext.pinnedDetailState.pinnedAuthorHandle, !handle.isEmpty {
+        return DockedThreadDescriptor.pillTitle(forAuthorHandle: handle)
+      }
+      let routeTitle = Self.title(for: route)
+      return String(
+        localized: "Return to \(routeTitle)",
+        comment:
+          "Floating return pill label when a pinned detail pane collapsed below 800pt; variable is destination title."
+      )
+    }
+
+    private func restoreCollapsedPinnedRoute(_ route: CatbirdRoute) {
+      sceneContext.pinnedDetailState.unpin()
+      guard let item = selection else { return }
+      let targetTab: Int? =
+        switch item {
+        case .feed(.timeline): 0
+        case .search: 1
+        case .notifications: 2
+        case .profile: 3
+        case .chat: 4
+        case .bookmarks, .feed: nil
+        }
+      if let targetTab {
+        var updated = sceneContext.navigationManager.routes(in: targetTab)
+        updated.append(route)
+        sceneContext.navigationManager.setRoutes(updated, for: targetTab)
+      } else {
+        var path = navigationPaths[item] ?? CatbirdNavigationPath()
+        path.routes.append(route)
+        navigationPaths[item] = path
+      }
+    }
+
+    static func title(for route: CatbirdRoute) -> String {
+      switch route {
+      case .destination(let destination):
+        return NavigationHandler.titleForDestination(destination)
+      case .profile:
+        return String(localized: "Profile", comment: "Navigation title for a profile route in the pinned pane.")
+      }
+    }
+
+    @ViewBuilder
+    private var primaryContent: some View {
     Group {
       switch selection {
       case .feed(let fetchType):

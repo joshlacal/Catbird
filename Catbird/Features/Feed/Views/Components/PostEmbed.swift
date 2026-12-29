@@ -151,6 +151,7 @@ struct PostEmbed: View {
   @Binding var path: CatbirdNavigationPath
     var visibilityContext: PostVisibilityContext = .public
     var authorDID: DID? = nil
+  var parentRecord: ATProtocolUnknown?
     @Environment(\.postID) private var postID
     @Environment(\.embedCornerRadius) private var embedCornerRadius
 
@@ -159,13 +160,15 @@ struct PostEmbed: View {
     mediaModeration: ModerationUI = .empty,
     path: Binding<CatbirdNavigationPath>,
     visibilityContext: PostVisibilityContext = .public,
-    authorDID: DID? = nil
+    authorDID: DID? = nil,
+    parentRecord: ATProtocolUnknown? = nil
   ) {
         self.embed = embed
         self.mediaModeration = mediaModeration
         self._path = path
         self.visibilityContext = visibilityContext
         self.authorDID = authorDID
+    self.parentRecord = parentRecord
     }
 
   private var isEncryptedCircle: Bool {
@@ -210,7 +213,8 @@ struct PostEmbed: View {
           RecordEmbedView(
             record: recordView.record,
             path: $path,
-            enclosingAuthorDID: authorDID?.didString()
+            enclosingAuthorDID: authorDID?.didString(),
+            parentRecord: parentRecord
           )
 
         case .appBskyEmbedRecordWithMediaView(let recordWithMediaView):
@@ -305,7 +309,8 @@ struct PostEmbed: View {
         RecordEmbedView(
           record: recordWithMediaView.record.record,
           path: $path,
-          enclosingAuthorDID: authorDID?.didString()
+          enclosingAuthorDID: authorDID?.didString(),
+          parentRecord: parentRecord
         )
       }
     }
