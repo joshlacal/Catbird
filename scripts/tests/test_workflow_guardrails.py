@@ -361,6 +361,262 @@ jobs:
     for test_dir in script_test_dirs:
       self.assertIn(f"unittest discover -s {test_dir}", workflow_lint)
 
+  def test_push_to_main_with_unconditional_cancel_in_progress_fails(self):
+    workflow = f"""\
+name: Unprotected Push Workflow
+on:
+  pull_request:
+  push:
+    branches: [main, staging]
+concurrency:
+  group: test-${{{{ github.event.pull_request.number || github.ref }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "unprotected.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(len(errors), 1, msg=errors)
+    self.assertIn("line=8", errors[0])
+    self.assertIn("cancel-in-progress: true", errors[0])
+
+  def test_push_to_main_block_list_with_unconditional_cancel_in_progress_fails(self):
+    workflow = f"""\
+name: Unprotected Block List Push Workflow
+on:
+  push:
+    branches:
+      - main
+      - staging
+concurrency:
+  group: test-${{{{ github.ref }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "unprotected-block.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(len(errors), 1, msg=errors)
+    self.assertIn("line=9", errors[0])
+    self.assertIn("cancel-in-progress: true", errors[0])
+
+  def test_push_to_main_with_expression_missing_main_guard_fails(self):
+    workflow = f"""\
+name: Missing Main Guard Workflow
+on:
+  pull_request:
+  push:
+    branches: [main, staging]
+concurrency:
+  group: test-${{{{ github.event.pull_request.number || github.ref }}}}
+  cancel-in-progress: >-
+    ${{{{
+      github.ref != 'refs/heads/staging'
+    }}}}
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "missing-main-guard.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(len(errors), 1, msg=errors)
+    self.assertIn("line=8", errors[0])
+    self.assertIn("refs/heads/main", errors[0])
+
+  def test_push_to_main_and_staging_missing_staging_guard_fails(self):
+    workflow = f"""\
+name: Missing Staging Guard Workflow
+on:
+  push:
+    branches: [main, staging]
+concurrency:
+  group: test-${{{{ github.ref }}}}
+  cancel-in-progress: ${{{{ github.ref != 'refs/heads/main' }}}}
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "missing-staging-guard.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(len(errors), 1, msg=errors)
+    self.assertIn("line=7", errors[0])
+    self.assertIn("refs/heads/staging", errors[0])
+
+  def test_push_to_main_and_staging_with_folded_scalar_guards_passes(self):
+    workflow = f"""\
+name: Protected Push Workflow
+on:
+  pull_request:
+  push:
+    branches: [main, staging]
+concurrency:
+  group: test-${{{{ github.event.pull_request.number || github.ref }}}}
+  cancel-in-progress: >-
+    ${{{{
+      github.ref != 'refs/heads/main' &&
+      github.ref != 'refs/heads/staging'
+    }}}}
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "protected-folded.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(errors, [])
+
+  def test_push_to_main_only_with_release_build_style_guard_passes(self):
+    workflow = f"""\
+name: Protected Main Only Workflow
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [main]
+concurrency:
+  group: release-build-ios-${{{{ github.event.pull_request.number || github.ref }}}}
+  cancel-in-progress: >-
+    ${{{{
+      github.ref != 'refs/heads/main' &&
+      !(github.event_name == 'pull_request' &&
+        github.event.action == 'labeled')
+    }}}}
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "protected-release.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(errors, [])
+
+  def test_push_to_main_with_cancel_in_progress_false_passes(self):
+    workflow = f"""\
+name: Cancel Disabled Push Workflow
+on:
+  push:
+    branches: [main, staging]
+concurrency:
+  group: test-${{{{ github.ref }}}}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      wf_path = _write_workflow(Path(tmp), "cancel-false.yml", workflow)
+      errors = guardrails.check_workflow(wf_path, root=Path(tmp))
+    self.assertEqual(errors, [])
+
+  def test_pr_only_and_tag_only_workflows_allow_cancel_in_progress_true(self):
+    pr_only = f"""\
+name: PR Only Workflow
+on:
+  pull_request:
+concurrency:
+  group: pr-only-${{{{ github.event.pull_request.number || github.ref }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    tag_only = f"""\
+name: Tag Only Workflow
+on:
+  push:
+    tags:
+      - "v*"
+concurrency:
+  group: tag-only-${{{{ github.ref_name }}}}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
+        with:
+          persist-credentials: false
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+      pr_path = _write_workflow(Path(tmp), "pr-only.yml", pr_only)
+      tag_path = _write_workflow(Path(tmp), "tag-only.yml", tag_only)
+      self.assertEqual(guardrails.check_workflow(pr_path, root=Path(tmp)), [])
+      self.assertEqual(guardrails.check_workflow(tag_path, root=Path(tmp)), [])
+
 
 if __name__ == "__main__":
   unittest.main()

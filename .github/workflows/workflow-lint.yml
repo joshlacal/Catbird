@@ -27,8 +27,12 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: workflow-lint-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: workflow-lint-${{ github.ref == 'refs/heads/main' && github.sha || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: >-
+    ${{
+      github.ref != 'refs/heads/main' &&
+      github.ref != 'refs/heads/staging'
+    }}
 
 permissions:
   contents: read

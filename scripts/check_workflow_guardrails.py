@@ -6,7 +6,11 @@ and fails if any of the following guardrails are violated:
 
   1. Every external `uses:` reference (step-level or reusable workflow) must pin
      to a full 40-character lowercase hexadecimal commit SHA.
-  2. Every workflow must declare top-level `concurrency`.
+  2. Every workflow must declare top-level `concurrency`, and any workflow
+     triggered by `push` to `main` or `staging` must not allow
+     `cancel-in-progress` on those branches (either set
+     `cancel-in-progress: false` or guard with `github.ref != 'refs/heads/main'`
+     and `refs/heads/staging` as applicable).
   3. Every job must declare explicit `permissions` (either on the job or at the
      workflow top level).
   4. Every non-reusable job must declare a positive integer `timeout-minutes`.
@@ -31,6 +35,7 @@ Usage: scripts/check_workflow_guardrails.py [FILE ...]
 from __future__ import annotations
 
 import dataclasses
+import fnmatch
 import pathlib
 import re
 import sys
@@ -73,6 +78,7 @@ DIRECT_RESOLVE_PACKAGES_RE = re.compile(
 )
 ALWAYS_CALL_RE = re.compile(r"\balways\s*\(\s*\)", re.IGNORECASE)
 NOT_CANCELLED_CALL_RE = re.compile(r"!\s*\(?\s*cancelled\s*\(\s*\)\s*\)?", re.IGNORECASE)
+PROTECTED_PUSH_BRANCHES = ("main", "staging")
 
 
 @dataclasses.dataclass
@@ -101,6 +107,16 @@ class Job:
 class Workflow:
     path: pathlib.Path
     has_concurrency: bool = False
+    concurrency_line: int | None = None
+    cancel_in_progress: str | None = None
+    cancel_in_progress_line: int | None = None
+    has_push_trigger: bool = False
+    push_unfiltered: bool = False
+    push_has_branches: bool = False
+    push_branches: list[str] = dataclasses.field(default_factory=list)
+    push_has_branches_ignore: bool = False
+    push_branches_ignore: list[str] = dataclasses.field(default_factory=list)
+    push_has_tags: bool = False
     has_top_level_permissions: bool = False
     jobs: list[Job] = dataclasses.field(default_factory=list)
 
@@ -155,6 +171,62 @@ def parse_flow_mapping(text: str) -> dict[str, str]:
     return result
 
 
+def parse_flow_sequence(text: str) -> list[str]:
+    """Parse a simple single-line YAML flow sequence like `[main, staging]`."""
+    inner = text.strip()
+    if not (inner.startswith("[") and inner.endswith("]")):
+        return []
+    inner = inner[1:-1].strip()
+    if not inner:
+        return []
+    return [unquote(item) for item in inner.split(",") if item.strip()]
+
+
+def branch_matches_patterns(branch: str, patterns: list[str]) -> bool:
+    """Evaluate GitHub Actions push branch filter patterns in order."""
+    matched = False
+    for raw_pattern in patterns:
+        pattern = raw_pattern.strip()
+        if not pattern:
+            continue
+        negated = pattern.startswith("!")
+        glob = pattern[1:] if negated else pattern
+        glob = glob.replace("**", "*")
+        if fnmatch.fnmatchcase(branch, glob):
+            matched = not negated
+    return matched
+
+
+def protected_push_branches(wf: Workflow) -> list[str]:
+    """Return protected branches ('main', 'staging') triggered by `on.push`."""
+    if wf.push_unfiltered:
+        return list(PROTECTED_PUSH_BRANCHES)
+    if not wf.has_push_trigger:
+        return []
+    if wf.push_has_branches:
+        return [
+            branch
+            for branch in PROTECTED_PUSH_BRANCHES
+            if branch_matches_patterns(branch, wf.push_branches)
+        ]
+    if wf.push_has_tags:
+        return []
+    return [
+        branch
+        for branch in PROTECTED_PUSH_BRANCHES
+        if not branch_matches_patterns(branch, wf.push_branches_ignore)
+    ]
+
+
+def has_branch_exclusion_guard(expr: str, branch: str) -> bool:
+    """Check that a cancel-in-progress expression excludes `refs/heads/<branch>`."""
+    ref_pat = re.escape(f"refs/heads/{branch}")
+    pattern = re.compile(
+        rf"""(?:github\.ref\s*!=\s*['"]{ref_pat}['"]|['"]{ref_pat}['"]\s*!=\s*github\.ref)"""
+    )
+    return bool(pattern.search(expr))
+
+
 def parse_workflow(path: pathlib.Path) -> Workflow:
     """Parse the workflow fields needed for guardrail checks."""
     wf = Workflow(path=path)
@@ -163,7 +235,17 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
     block_scalar_parent_indent: int | None = None
     capturing_step_run = False
     capturing_job_if = False
+    capturing_cancel_in_progress = False
     in_job_if_plain = False
+    in_cancel_plain = False
+    in_on = False
+    on_event_indent: int | None = None
+    in_on_push = False
+    on_push_prop_indent: int | None = None
+    in_push_branches = False
+    in_push_branches_ignore = False
+    in_concurrency = False
+    concurrency_prop_indent: int | None = None
     in_jobs = False
     job_indent: int | None = None
     current_job: Job | None = None
@@ -221,10 +303,19 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
                             if current_job.if_expr
                             else part
                         )
+                elif capturing_cancel_in_progress:
+                    part = raw_line[indent:].strip()
+                    if part:
+                        wf.cancel_in_progress = (
+                            f"{wf.cancel_in_progress} {part}"
+                            if wf.cancel_in_progress
+                            else part
+                        )
                 continue
             block_scalar_parent_indent = None
             capturing_step_run = False
             capturing_job_if = False
+            capturing_cancel_in_progress = False
 
         cleaned = strip_comment(raw_line)
         if not cleaned.strip():
@@ -233,6 +324,15 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
         content = cleaned[indent:]
 
         if indent == 0:
+            in_on = False
+            on_event_indent = None
+            in_on_push = False
+            on_push_prop_indent = None
+            in_push_branches = False
+            in_push_branches_ignore = False
+            in_concurrency = False
+            concurrency_prop_indent = None
+            in_cancel_plain = False
             in_jobs = False
             job_indent = None
             current_job = None
@@ -252,8 +352,28 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
             if BLOCK_SCALAR_RE.match(val):
                 block_scalar_parent_indent = indent
                 continue
-            if key == "concurrency":
+            if key == "on":
+                if val.startswith("["):
+                    if "push" in parse_flow_sequence(val):
+                        wf.push_unfiltered = True
+                elif val.startswith("{"):
+                    if "push" in parse_flow_mapping(val):
+                        wf.push_unfiltered = True
+                elif val:
+                    if unquote(val) == "push":
+                        wf.push_unfiltered = True
+                else:
+                    in_on = True
+            elif key == "concurrency":
                 wf.has_concurrency = True
+                wf.concurrency_line = lineno
+                if val.startswith("{"):
+                    flow = parse_flow_mapping(val)
+                    if "cancel-in-progress" in flow:
+                        wf.cancel_in_progress = flow["cancel-in-progress"]
+                        wf.cancel_in_progress_line = lineno
+                elif not val:
+                    in_concurrency = True
             elif key == "permissions":
                 wf.has_top_level_permissions = True
             elif key == "jobs":
@@ -261,6 +381,109 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
             continue
 
         if not in_jobs:
+            if in_on:
+                if on_event_indent is None:
+                    on_event_indent = indent
+                if indent == on_event_indent:
+                    in_on_push = False
+                    on_push_prop_indent = None
+                    in_push_branches = False
+                    in_push_branches_ignore = False
+                    m = KEY_VALUE_RE.match(content)
+                    if m:
+                        key = unquote(m.group("key"))
+                        val = (m.group("val") or "").strip()
+                        if key == "push":
+                            wf.has_push_trigger = True
+                            if not val:
+                                in_on_push = True
+                            elif val.startswith("{"):
+                                m_br = re.search(r"branches\s*:\s*(\[[^\]]*\])", val)
+                                if m_br:
+                                    wf.push_has_branches = True
+                                    wf.push_branches.extend(parse_flow_sequence(m_br.group(1)))
+                                elif "tags" in val:
+                                    wf.push_has_tags = True
+                        elif BLOCK_SCALAR_RE.match(val):
+                            block_scalar_parent_indent = indent
+                elif in_on_push and indent > on_event_indent:
+                    if on_push_prop_indent is None:
+                        on_push_prop_indent = indent
+                    if (
+                        (in_push_branches or in_push_branches_ignore)
+                        and indent >= on_push_prop_indent
+                        and content.startswith("-")
+                    ):
+                        item = unquote(content[1:].strip())
+                        if item:
+                            if in_push_branches:
+                                wf.push_branches.append(item)
+                            else:
+                                wf.push_branches_ignore.append(item)
+                    elif indent == on_push_prop_indent:
+                        in_push_branches = False
+                        in_push_branches_ignore = False
+                        m = KEY_VALUE_RE.match(content)
+                        if m:
+                            key = unquote(m.group("key"))
+                            val = (m.group("val") or "").strip()
+                            if key == "branches":
+                                wf.push_has_branches = True
+                                if val.startswith("["):
+                                    wf.push_branches.extend(parse_flow_sequence(val))
+                                elif val:
+                                    wf.push_branches.append(unquote(val))
+                                else:
+                                    in_push_branches = True
+                            elif key == "branches-ignore":
+                                wf.push_has_branches_ignore = True
+                                if val.startswith("["):
+                                    wf.push_branches_ignore.extend(parse_flow_sequence(val))
+                                elif val:
+                                    wf.push_branches_ignore.append(unquote(val))
+                                else:
+                                    in_push_branches_ignore = True
+                            elif key in ("tags", "tags-ignore"):
+                                wf.push_has_tags = True
+                            elif BLOCK_SCALAR_RE.match(val):
+                                block_scalar_parent_indent = indent
+                else:
+                    m = KEY_VALUE_RE.match(content)
+                    if m and BLOCK_SCALAR_RE.match((m.group("val") or "").strip()):
+                        block_scalar_parent_indent = indent
+                continue
+
+            if in_concurrency:
+                if concurrency_prop_indent is None:
+                    concurrency_prop_indent = indent
+                if indent == concurrency_prop_indent:
+                    in_cancel_plain = False
+                    m = KEY_VALUE_RE.match(content)
+                    if m:
+                        key = unquote(m.group("key"))
+                        val = (m.group("val") or "").strip()
+                        if key == "cancel-in-progress":
+                            wf.cancel_in_progress_line = lineno
+                            if BLOCK_SCALAR_RE.match(val):
+                                block_scalar_parent_indent = indent
+                                capturing_cancel_in_progress = True
+                                wf.cancel_in_progress = ""
+                            else:
+                                wf.cancel_in_progress = unquote(val)
+                                in_cancel_plain = True
+                        elif BLOCK_SCALAR_RE.match(val):
+                            block_scalar_parent_indent = indent
+                            capturing_cancel_in_progress = False
+                elif in_cancel_plain and indent > concurrency_prop_indent:
+                    part = content.strip()
+                    if part:
+                        wf.cancel_in_progress = (
+                            f"{wf.cancel_in_progress} {part}"
+                            if wf.cancel_in_progress
+                            else part
+                        )
+                continue
+
             m = KEY_VALUE_RE.match(content)
             if m and BLOCK_SCALAR_RE.match((m.group("val") or "").strip()):
                 block_scalar_parent_indent = indent
@@ -449,6 +672,32 @@ def check_workflow(path: pathlib.Path, root: pathlib.Path = ROOT) -> list[str]:
         errors.append(
             f"::error file={shown},line=1::Workflow is missing top-level 'concurrency'."
         )
+    else:
+        pushed_protected = protected_push_branches(wf)
+        if pushed_protected and wf.cancel_in_progress is not None:
+            cancel_val = wf.cancel_in_progress.strip()
+            cancel_line = wf.cancel_in_progress_line or wf.concurrency_line or 1
+            if cancel_val.lower() == "true":
+                branches_label = ", ".join(f"'{b}'" for b in pushed_protected)
+                errors.append(
+                    f"::error file={shown},line={cancel_line}::Workflow triggers on push to "
+                    f"{branches_label} with unconditional 'cancel-in-progress: true'. "
+                    "Set 'cancel-in-progress: false' or exclude protected branches "
+                    "(e.g. github.ref != 'refs/heads/main')."
+                )
+            elif cancel_val.lower() != "false":
+                missing_guards = [
+                    f"refs/heads/{branch}"
+                    for branch in pushed_protected
+                    if not has_branch_exclusion_guard(cancel_val, branch)
+                ]
+                if missing_guards:
+                    missing_label = ", ".join(f"'{ref}'" for ref in missing_guards)
+                    errors.append(
+                        f"::error file={shown},line={cancel_line}::Workflow triggers on push to "
+                        f"protected branch(es) but 'concurrency.cancel-in-progress' does not "
+                        f"exclude {missing_label} (e.g. github.ref != '{missing_guards[0]}')."
+                    )
 
     if not wf.jobs:
         errors.append(

@@ -33,7 +33,11 @@ on:
 
 concurrency:
   group: periphery-dead-code-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: >-
+    ${{
+      github.ref != 'refs/heads/main' &&
+      github.ref != 'refs/heads/staging'
+    }}
 
 permissions:
   contents: read
