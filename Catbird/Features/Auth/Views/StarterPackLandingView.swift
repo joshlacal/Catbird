@@ -7,7 +7,7 @@ import SwiftUI
 public struct StarterPackLandingView: View {
   let flowID: UUID
   let starterPackURI: ATProtocolURI
-  var onDismiss: (() -> Void)? = nil
+  var onDismiss: (() -> Void)?
 
   @Environment(\.dismiss) private var dismiss
   @Environment(AppStateManager.self) private var appStateManager
@@ -111,26 +111,27 @@ public struct StarterPackLandingView: View {
             pendingAuthAfterAgreement = nil
             activeSheet = .login(next)
           }
+        },
+        content: { sheet in
+          switch sheet {
+          case .communityStandards(let next):
+            CommunityStandardsAgreementView(
+              onAgree: {
+                CommunityStandards.recordAcceptanceBeforeSignIn()
+                pendingAuthAfterAgreement = next
+                activeSheet = nil
+              },
+              onCancel: {
+                pendingAuthAfterAgreement = nil
+                activeSheet = nil
+              }
+            )
+          case .login(let target):
+            LoginView(initialAuthMode: target.authMode, isPresentedModally: true)
+              .environment(appStateManager)
+          }
         }
-      ) { sheet in
-        switch sheet {
-        case .communityStandards(let next):
-          CommunityStandardsAgreementView(
-            onAgree: {
-              CommunityStandards.recordAcceptanceBeforeSignIn()
-              pendingAuthAfterAgreement = next
-              activeSheet = nil
-            },
-            onCancel: {
-              pendingAuthAfterAgreement = nil
-              activeSheet = nil
-            }
-          )
-        case .login(let target):
-          LoginView(initialAuthMode: target.authMode, isPresentedModally: true)
-            .environment(appStateManager)
-        }
-      }
+      )
       .onChange(of: appStateManager.lifecycle) { _, newLifecycle in
         if newLifecycle.isAuthenticated {
           handleDismiss()
@@ -172,42 +173,12 @@ public struct StarterPackLandingView: View {
   // MARK: - Editorial Header
 
   private func editorialHeader(_ pack: AppBskyGraphDefs.StarterPackView) -> some View {
-    let (packName, packDesc): (String?, String?) = {
-      if let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self) {
-        return (starterpack.name, starterpack.description)
-      }
-      return (nil, nil)
-    }()
+    let starterpack = pack.record.decoded(AppBskyGraphStarterpack.self)
+    let packName = starterpack?.name
+    let packDesc = starterpack?.description
 
     return VStack(alignment: .leading, spacing: Space.md) {
-      HStack(spacing: Space.sm) {
-        CatbirdAvatar(
-          url: pack.creator.avatar.flatMap { URL(string: $0.uriString()) },
-          displayName: pack.creator.displayName,
-          handle: pack.creator.handle.description,
-          size: AvatarSize.xs,
-          shape: .circle,
-          did: pack.creator.did.didString()
-        )
-
-        if let displayName = pack.creator.displayName, !displayName.isEmpty {
-          Text(
-            "Curated by \(displayName)",
-            comment: "Attribution showing who created the starter pack. Placeholder is the creator's display name."
-          )
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(theme.text(.secondary))
-          .lineLimit(1)
-        } else {
-          Text(
-            "Curated by @\(pack.creator.handle.description)",
-            comment: "Attribution showing who created the starter pack when only their handle is available. Placeholder is the creator's handle."
-          )
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(theme.text(.secondary))
-          .lineLimit(1)
-        }
-      }
+      creatorAttributionRow(pack.creator)
 
       Group {
         if let packName, !packName.isEmpty {
@@ -228,6 +199,37 @@ public struct StarterPackLandingView: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func creatorAttributionRow(_ creator: AppBskyActorDefs.ProfileViewBasic) -> some View {
+    HStack(spacing: Space.sm) {
+      CatbirdAvatar(
+        url: creator.avatar.flatMap { URL(string: $0.uriString()) },
+        displayName: creator.displayName,
+        handle: creator.handle.description,
+        size: AvatarSize.xs,
+        shape: .circle,
+        did: creator.did.didString()
+      )
+
+      if let displayName = creator.displayName, !displayName.isEmpty {
+        Text(
+          "Curated by \(displayName)",
+          comment: "Attribution showing who created the starter pack."
+        )
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(theme.text(.secondary))
+        .lineLimit(1)
+      } else {
+        Text(
+          "Curated by @\(creator.handle.description)",
+          comment: "Attribution showing starter pack creator handle."
+        )
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(theme.text(.secondary))
+        .lineLimit(1)
+      }
+    }
   }
 
   // MARK: - Hairline Summary Strip
@@ -259,7 +261,10 @@ public struct StarterPackLandingView: View {
             .frame(height: Space.xl)
           summaryStatCell(
             value: joinedCount.formatted(.number.notation(.compactName)),
-            label: String(localized: "Joined", comment: "Stat label next to the count of users who joined via this starter pack.")
+            label: String(
+              localized: "Joined",
+              comment: "Stat label next to the count of users who joined via this starter pack."
+            )
           )
         }
       }
@@ -320,44 +325,16 @@ public struct StarterPackLandingView: View {
             toggleMemberSelection(did)
           }
         } label: {
-          HStack(spacing: Space.md) {
-            CatbirdAvatar(
-              url: member.avatar.flatMap { URL(string: $0.uriString()) },
-              displayName: member.displayName,
-              handle: member.handle.description,
-              size: AvatarSize.md,
-              shape: .circle,
-              did: did
-            )
-
-            VStack(alignment: .leading, spacing: Space.hairline) {
-              Text(displayName)
-                .appFont(AppTextRole.subheadline, weight: .semibold)
-                .foregroundStyle(theme.text(.primary))
-                .lineLimit(1)
-
-              Text(verbatim: "@\(member.handle.description)")
-                .appFont(AppTextRole.caption)
-                .foregroundStyle(theme.text(.secondary))
-                .lineLimit(1)
-            }
-
-            Spacer(minLength: Space.xs)
-          }
-          .frame(minHeight: ControlHeight.minHitTarget)
-          .contentShape(Rectangle())
+          memberRowLabel(member, displayName: displayName, did: did)
         }
         .buttonStyle(.plain)
         .accessibilityHint(
           hasBio
-            ? String(localized: "Double-tap to preview bio", comment: "Accessibility hint for expanding an account bio in a starter pack.")
-            : String(localized: "Double-tap to toggle selection", comment: "Accessibility hint for toggling an account in a starter pack.")
+            ? String(localized: "Double-tap to preview bio", comment: "Hint for expanding an account bio.")
+            : String(localized: "Double-tap to toggle selection", comment: "Hint for toggling an account.")
         )
 
-        selectionToggleButton(
-          isSelected: isSelected,
-          accessibilityLabel: displayName
-        ) {
+        selectionToggleButton(isSelected: isSelected, accessibilityLabel: displayName) {
           toggleMemberSelection(did)
         }
       }
@@ -374,6 +351,39 @@ public struct StarterPackLandingView: View {
     }
     .padding(.horizontal, Space.lg)
     .padding(.vertical, Space.sm)
+  }
+
+  private func memberRowLabel(
+    _ member: AppBskyActorDefs.ProfileView,
+    displayName: String,
+    did: String
+  ) -> some View {
+    HStack(spacing: Space.md) {
+      CatbirdAvatar(
+        url: member.avatar.flatMap { URL(string: $0.uriString()) },
+        displayName: member.displayName,
+        handle: member.handle.description,
+        size: AvatarSize.md,
+        shape: .circle,
+        did: did
+      )
+
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text(displayName)
+          .appFont(AppTextRole.subheadline, weight: .semibold)
+          .foregroundStyle(theme.text(.primary))
+          .lineLimit(1)
+
+        Text(verbatim: "@\(member.handle.description)")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
+          .lineLimit(1)
+      }
+
+      Spacer(minLength: Space.xs)
+    }
+    .frame(minHeight: ControlHeight.minHitTarget)
+    .contentShape(Rectangle())
   }
 
   // MARK: - Included Feeds Section
@@ -417,50 +427,19 @@ public struct StarterPackLandingView: View {
             toggleFeedSelection(uri)
           }
         } label: {
-          HStack(spacing: Space.md) {
-            if let avatarURL = feed.avatar.flatMap({ URL(string: $0.uriString()) }) {
-              CatbirdAvatar(
-                url: avatarURL,
-                displayName: feed.displayName,
-                size: AvatarSize.md,
-                shape: .squircle(.sm)
-              )
-            } else {
-              CatbirdSymbolTile(glyph: .symbol("number"), radius: .sm)
-                .frame(width: AvatarSize.md, height: AvatarSize.md)
-            }
-
-            VStack(alignment: .leading, spacing: Space.hairline) {
-              Text(feed.displayName)
-                .appFont(AppTextRole.subheadline, weight: .semibold)
-                .foregroundStyle(theme.text(.primary))
-                .lineLimit(1)
-
-              Text(
-                "by @\(feed.creator.handle.description)",
-                comment: "Feed creator attribution in starter pack preview. Placeholder is the creator's handle."
-              )
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(theme.text(.secondary))
-              .lineLimit(1)
-            }
-
-            Spacer(minLength: Space.xs)
-          }
-          .frame(minHeight: ControlHeight.minHitTarget)
-          .contentShape(Rectangle())
+          feedRowLabel(feed)
         }
         .buttonStyle(.plain)
         .accessibilityHint(
           hasDescription
-            ? String(localized: "Double-tap to preview feed description", comment: "Accessibility hint for expanding a feed description in a starter pack.")
-            : String(localized: "Double-tap to toggle selection", comment: "Accessibility hint for toggling a feed in a starter pack.")
+            ? String(
+              localized: "Double-tap to preview feed description",
+              comment: "Hint for expanding a feed description."
+            )
+            : String(localized: "Double-tap to toggle selection", comment: "Hint for toggling a feed.")
         )
 
-        selectionToggleButton(
-          isSelected: isSelected,
-          accessibilityLabel: feed.displayName
-        ) {
+        selectionToggleButton(isSelected: isSelected, accessibilityLabel: feed.displayName) {
           toggleFeedSelection(uri)
         }
       }
@@ -477,6 +456,41 @@ public struct StarterPackLandingView: View {
     }
     .padding(.horizontal, Space.lg)
     .padding(.vertical, Space.sm)
+  }
+
+  private func feedRowLabel(_ feed: AppBskyFeedDefs.GeneratorView) -> some View {
+    HStack(spacing: Space.md) {
+      if let avatarURL = feed.avatar.flatMap({ URL(string: $0.uriString()) }) {
+        CatbirdAvatar(
+          url: avatarURL,
+          displayName: feed.displayName,
+          size: AvatarSize.md,
+          shape: .squircle(.sm)
+        )
+      } else {
+        CatbirdSymbolTile(glyph: .symbol("number"), radius: .sm)
+          .frame(width: AvatarSize.md, height: AvatarSize.md)
+      }
+
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text(feed.displayName)
+          .appFont(AppTextRole.subheadline, weight: .semibold)
+          .foregroundStyle(theme.text(.primary))
+          .lineLimit(1)
+
+        Text(
+          "by @\(feed.creator.handle.description)",
+          comment: "Feed creator attribution in starter pack preview."
+        )
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.secondary))
+        .lineLimit(1)
+      }
+
+      Spacer(minLength: Space.xs)
+    }
+    .frame(minHeight: ControlHeight.minHitTarget)
+    .contentShape(Rectangle())
   }
 
   // MARK: - Selection Toggle Control
@@ -723,7 +737,9 @@ public struct StarterPackLandingView: View {
     guard let pack = starterPack else { return }
     let pending = makePendingContext(for: pack, entryIntent: .signup)
     StarterPackOnboardingManager.shared.setPendingContext(pending)
-    logger.info("Saved pending starter pack context for join: \(pack.uri.uriString()) (flow: \(self.flowID.uuidString))")
+    logger.info(
+      "Saved pending starter pack context for join: \(pack.uri.uriString()) (flow: \(self.flowID.uuidString))"
+    )
     presentAuthFlow(.signup)
   }
 
@@ -731,7 +747,9 @@ public struct StarterPackLandingView: View {
     guard let pack = starterPack else { return }
     let pending = makePendingContext(for: pack, entryIntent: .existingAccountLogin)
     StarterPackOnboardingManager.shared.setPendingContext(pending)
-    logger.info("Saved pending starter pack context for sign-in: \(pack.uri.uriString()) (flow: \(self.flowID.uuidString))")
+    logger.info(
+      "Saved pending starter pack context for sign-in: \(pack.uri.uriString()) (flow: \(self.flowID.uuidString))"
+    )
     presentAuthFlow(.login)
   }
 
@@ -775,7 +793,6 @@ public struct StarterPackLandingView: View {
 
       var members: [AppBskyGraphDefs.ListItemView] = []
       var count = 0
-
       if let listUri = packData.starterPack.list?.uri {
         let listParams = AppBskyGraphGetList.Parameters(list: listUri, limit: 12, cursor: nil)
         let (listCode, listOutput) = try await unauthClient.app.bsky.graph.getList(input: listParams)
@@ -785,23 +802,7 @@ public struct StarterPackLandingView: View {
         }
       }
 
-      let initialExpandedDID = members.first(where: {
-        guard let bio = $0.subject.description?.trimmingCharacters(in: .whitespacesAndNewlines) else {
-          return false
-        }
-        return !bio.isEmpty
-      })?.subject.did.didString()
-
-      await MainActor.run {
-        self.starterPack = packData.starterPack
-        self.sampledMembers = members
-        self.totalMemberCount = count
-        self.excludedMemberDIDs = []
-        self.excludedFeedURIs = []
-        self.expandedMemberDIDs = initialExpandedDID.map { [$0] } ?? []
-        self.expandedFeedURIs = []
-        self.isLoading = false
-      }
+      await applyLoadedStarterPack(packData.starterPack, members: members, totalCount: count)
     } catch {
       await MainActor.run {
         self.logger.error("Failed to fetch starter pack: \(error)")
@@ -813,6 +814,29 @@ public struct StarterPackLandingView: View {
         StarterPackOnboardingManager.shared.clearPendingContext()
       }
     }
+  }
+
+  @MainActor
+  private func applyLoadedStarterPack(
+    _ pack: AppBskyGraphDefs.StarterPackView,
+    members: [AppBskyGraphDefs.ListItemView],
+    totalCount: Int
+  ) {
+    let initialExpandedDID = members.first(where: {
+      guard let bio = $0.subject.description?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+        return false
+      }
+      return !bio.isEmpty
+    })?.subject.did.didString()
+
+    self.starterPack = pack
+    self.sampledMembers = members
+    self.totalMemberCount = totalCount
+    self.excludedMemberDIDs = []
+    self.excludedFeedURIs = []
+    self.expandedMemberDIDs = initialExpandedDID.map { [$0] } ?? []
+    self.expandedFeedURIs = []
+    self.isLoading = false
   }
 }
 

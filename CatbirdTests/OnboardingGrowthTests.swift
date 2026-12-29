@@ -404,128 +404,139 @@ struct OnboardingGrowthTests {
         #expect(manager.status == .idle)
     }
 
-    // MARK: - Selective Starter-Pack Curation & Queue Boarding Pass
+  // MARK: - Selective Starter-Pack Curation & Queue Boarding Pass
 
-    @Test("StarterPackPendingContext decodes legacy payloads without excludedMemberDIDs and round-trips curated selections")
-    func starterPackPendingContextCurationCodableCompatibility() throws {
-        let legacyJSON = """
-        {
-          "uri": "at://did:plc:creator123/app.bsky.graph.starterpack/3k2vlegacycuration",
-          "cid": "bafyreih3legacycurationcid",
-          "name": "Legacy Pack",
-          "feedUris": ["at://did:plc:creator123/app.bsky.feed.generator/feed1"]
-        }
-        """
-        let decodedLegacy = try JSONDecoder().decode(
-            StarterPackPendingContext.self,
-            from: Data(legacyJSON.utf8)
-        )
-        #expect(decodedLegacy.excludedMemberDIDs == nil)
-        #expect(decodedLegacy.selectedMemberCount == nil)
-        #expect(decodedLegacy.curatedSelectionSummary == nil)
-        #expect(decodedLegacy.feedUris == ["at://did:plc:creator123/app.bsky.feed.generator/feed1"])
+  @Test("StarterPackPendingContext decodes legacy payloads and round-trips curated selections")
+  func starterPackPendingContextCurationCodableCompatibility() throws {
+    let legacyJSON = """
+      {
+        "uri": "at://did:plc:creator123/app.bsky.graph.starterpack/3k2vlegacycuration",
+        "cid": "bafyreih3legacycurationcid",
+        "name": "Legacy Pack",
+        "feedUris": ["at://did:plc:creator123/app.bsky.feed.generator/feed1"]
+      }
+      """
+    let decodedLegacy = try JSONDecoder().decode(
+      StarterPackPendingContext.self,
+      from: Data(legacyJSON.utf8)
+    )
+    #expect(decodedLegacy.excludedMemberDIDs == nil)
+    #expect(decodedLegacy.selectedMemberCount == nil)
+    #expect(decodedLegacy.curatedSelectionSummary == nil)
+    #expect(decodedLegacy.feedUris == ["at://did:plc:creator123/app.bsky.feed.generator/feed1"])
 
-        let curated = StarterPackPendingContext(
-            uri: "at://did:plc:creator123/app.bsky.graph.starterpack/3k2vcurated",
-            cid: "bafyreih3curatedcid",
-            name: "Indie iOS & Swift Craft",
-            creatorDID: "did:plc:creator123",
-            listUri: "at://did:plc:creator123/app.bsky.graph.list/3k2vlist",
-            feedUris: [
-                "at://did:plc:creator123/app.bsky.feed.generator/swiftui-weekly",
-                "at://did:plc:creator123/app.bsky.feed.generator/ios-design"
-            ],
-            excludedMemberDIDs: ["did:plc:excluded1111111111111111", "did:plc:excluded2222222222222222"],
-            selectedMemberCount: 12,
-            entryIntent: .signup
-        )
-        let encoded = try JSONEncoder().encode(curated)
-        let decoded = try JSONDecoder().decode(StarterPackPendingContext.self, from: encoded)
-        #expect(decoded == curated)
-        #expect(decoded.excludedMemberDIDs == ["did:plc:excluded1111111111111111", "did:plc:excluded2222222222222222"])
-        #expect(decoded.selectedMemberCount == 12)
-        #expect(decoded.feedUris?.count == 2)
-        #expect(decoded.curatedSelectionSummary == "12 people · 2 feeds")
+    let excludedDIDs: Set<String> = [
+      "did:plc:excluded1111111111111111",
+      "did:plc:excluded2222222222222222"
+    ]
+    let curated = StarterPackPendingContext(
+      uri: "at://did:plc:creator123/app.bsky.graph.starterpack/3k2vcurated",
+      cid: "bafyreih3curatedcid",
+      name: "Indie iOS & Swift Craft",
+      creatorDID: "did:plc:creator123",
+      listUri: "at://did:plc:creator123/app.bsky.graph.list/3k2vlist",
+      feedUris: [
+        "at://did:plc:creator123/app.bsky.feed.generator/swiftui-weekly",
+        "at://did:plc:creator123/app.bsky.feed.generator/ios-design"
+      ],
+      excludedMemberDIDs: excludedDIDs,
+      selectedMemberCount: 12,
+      entryIntent: .signup
+    )
+    let encoded = try JSONEncoder().encode(curated)
+    let decoded = try JSONDecoder().decode(StarterPackPendingContext.self, from: encoded)
+    #expect(decoded == curated)
+    #expect(decoded.excludedMemberDIDs == excludedDIDs)
+    #expect(decoded.selectedMemberCount == 12)
+    #expect(decoded.feedUris?.count == 2)
+    #expect(decoded.curatedSelectionSummary == "12 people · 2 feeds")
+  }
 
-        let peopleOnly = StarterPackPendingContext(
-            uri: curated.uri,
-            cid: curated.cid,
-            feedUris: [],
-            selectedMemberCount: 8
-        )
-        #expect(peopleOnly.curatedSelectionSummary == "8 people")
+  @Test("StarterPackPendingContext formats curatedSelectionSummary for people-only and feeds-only")
+  func starterPackPendingContextCuratedSelectionSummary() {
+    let uri = "at://did:plc:creator123/app.bsky.graph.starterpack/3k2vcurated"
+    let cid = "bafyreih3curatedcid"
 
-        let feedsOnly = StarterPackPendingContext(
-            uri: curated.uri,
-            cid: curated.cid,
-            feedUris: ["at://did:plc:creator123/app.bsky.feed.generator/swiftui-weekly"],
-            selectedMemberCount: 0
-        )
-        #expect(feedsOnly.curatedSelectionSummary == "1 feeds")
+    let peopleOnly = StarterPackPendingContext(
+      uri: uri,
+      cid: cid,
+      feedUris: [],
+      selectedMemberCount: 8
+    )
+    #expect(peopleOnly.curatedSelectionSummary == "8 people")
+
+    let feedsOnly = StarterPackPendingContext(
+      uri: uri,
+      cid: cid,
+      feedUris: ["at://did:plc:creator123/app.bsky.feed.generator/swiftui-weekly"],
+      selectedMemberCount: 0
+    )
+    #expect(feedsOnly.curatedSelectionSummary == "1 feeds")
+  }
+
+  @Test("StarterPackOnboardingManager.filterFinalizationMembers skips excluded DIDs while preserving eligible members")
+  func starterPackFinalizationFiltersExcludedDIDs() throws {
+    let currentDID = "did:plc:currentuser0000000000000"
+    let keepDID1 = try DID(didString: "did:plc:keep11111111111111111111")
+    let keepDID2 = try DID(didString: "did:plc:keep22222222222222222222")
+    let excludedDID1 = try DID(didString: "did:plc:excl11111111111111111111")
+    let excludedDID2 = try DID(didString: "did:plc:excl22222222222222222222")
+    let selfDID = try DID(didString: currentDID)
+
+    func makeItem(did: DID, suffix: String) throws -> AppBskyGraphDefs.ListItemView {
+      let profile = AppBskyActorDefs.ProfileView(
+        did: did,
+        handle: try Handle(handleString: "\(suffix).bsky.social"),
+        displayName: suffix,
+        pronouns: nil,
+        description: nil,
+        avatar: nil,
+        associated: nil,
+        indexedAt: nil,
+        createdAt: nil,
+        viewer: nil,
+        labels: nil,
+        verification: nil,
+        status: nil,
+        debug: nil
+      )
+      let itemURI = "at://did:plc:creator123/app.bsky.graph.listitem/\(suffix)"
+      return AppBskyGraphDefs.ListItemView(
+        uri: try ATProtocolURI(uriString: itemURI),
+        subject: profile
+      )
     }
 
-    @Test("StarterPackOnboardingManager.filterFinalizationMembers skips excluded DIDs while preserving eligible members")
-    func starterPackFinalizationFiltersExcludedDIDs() throws {
-        let currentDID = "did:plc:currentuser0000000000000"
-        let keepDID1 = try DID(didString: "did:plc:keep11111111111111111111")
-        let keepDID2 = try DID(didString: "did:plc:keep22222222222222222222")
-        let excludedDID1 = try DID(didString: "did:plc:excl11111111111111111111")
-        let excludedDID2 = try DID(didString: "did:plc:excl22222222222222222222")
-        let selfDID = try DID(didString: currentDID)
+    let items = try [
+      makeItem(did: keepDID1, suffix: "keep1"),
+      makeItem(did: excludedDID1, suffix: "excl1"),
+      makeItem(did: keepDID2, suffix: "keep2"),
+      makeItem(did: excludedDID2, suffix: "excl2"),
+      makeItem(did: selfDID, suffix: "self")
+    ]
 
-        func makeItem(did: DID, suffix: String) throws -> AppBskyGraphDefs.ListItemView {
-            let profile = AppBskyActorDefs.ProfileView(
-                did: did,
-                handle: try Handle(handleString: "\(suffix).bsky.social"),
-                displayName: suffix,
-                pronouns: nil,
-                description: nil,
-                avatar: nil,
-                associated: nil,
-                indexedAt: nil,
-                createdAt: nil,
-                viewer: nil,
-                labels: nil,
-                verification: nil,
-                status: nil,
-                debug: nil
-            )
-            return AppBskyGraphDefs.ListItemView(
-                uri: try ATProtocolURI(uriString: "at://did:plc:creator123/app.bsky.graph.listitem/\(suffix)"),
-                subject: profile
-            )
-        }
+    // Legacy nil exclusions follow all eligible non-self members
+    let allEligible = StarterPackOnboardingManager.filterFinalizationMembers(
+      items,
+      currentAccountDID: currentDID,
+      excludedMemberDIDs: nil
+    )
+    #expect(allEligible.map { $0.subject.did } == [keepDID1, excludedDID1, keepDID2, excludedDID2])
 
-        let items = try [
-            makeItem(did: keepDID1, suffix: "keep1"),
-            makeItem(did: excludedDID1, suffix: "excl1"),
-            makeItem(did: keepDID2, suffix: "keep2"),
-            makeItem(did: excludedDID2, suffix: "excl2"),
-            makeItem(did: selfDID, suffix: "self")
-        ]
+    // Curated exclusions skip the 2 deselected DIDs as well as self
+    let curatedEligible = StarterPackOnboardingManager.filterFinalizationMembers(
+      items,
+      currentAccountDID: currentDID,
+      excludedMemberDIDs: [excludedDID1.didString(), excludedDID2.didString()]
+    )
+    #expect(curatedEligible.map { $0.subject.did } == [keepDID1, keepDID2])
+  }
 
-        // Legacy nil exclusions follow all eligible non-self members
-        let allEligible = StarterPackOnboardingManager.filterFinalizationMembers(
-            items,
-            currentAccountDID: currentDID,
-            excludedMemberDIDs: nil
-        )
-        #expect(allEligible.map { $0.subject.did } == [keepDID1, excludedDID1, keepDID2, excludedDID2])
-
-        // Curated exclusions skip the 2 deselected DIDs as well as self
-        let curatedEligible = StarterPackOnboardingManager.filterFinalizationMembers(
-            items,
-            currentAccountDID: currentDID,
-            excludedMemberDIDs: [excludedDID1.didString(), excludedDID2.didString()]
-        )
-        #expect(curatedEligible.map { $0.subject.did } == [keepDID1, keepDID2])
-    }
-
-    @Test("SignupQueuedView.queueProgress tracks queue movement across polls")
-    func signupQueueProgressCalculation() {
-        #expect(SignupQueuedView.queueProgress(initialPlace: nil, currentPlace: nil) == 0.08)
-        #expect(SignupQueuedView.queueProgress(initialPlace: 50, currentPlace: 50) == 0.08)
-        #expect(SignupQueuedView.queueProgress(initialPlace: 101, currentPlace: 51) == 0.5)
-        #expect(SignupQueuedView.queueProgress(initialPlace: 42, currentPlace: 1) == 1.0)
-    }
+  @Test("SignupQueuedView.queueProgress tracks queue movement across polls")
+  func signupQueueProgressCalculation() {
+    #expect(SignupQueuedView.queueProgress(initialPlace: nil, currentPlace: nil) == 0.08)
+    #expect(SignupQueuedView.queueProgress(initialPlace: 50, currentPlace: 50) == 0.08)
+    #expect(SignupQueuedView.queueProgress(initialPlace: 101, currentPlace: 51) == 0.5)
+    #expect(SignupQueuedView.queueProgress(initialPlace: 42, currentPlace: 1) == 1.0)
+  }
 }

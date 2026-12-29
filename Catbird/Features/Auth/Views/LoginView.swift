@@ -213,15 +213,15 @@ struct LoginView: View {
                   screenMidY: screenMidY(geometry)
                 )
                             
-                            VStack(spacing: Space.xs) {
+                VStack(spacing: Space.xs) {
                                 Text(verbatim: "Catbird")
-                                    .appFont(catbirdTitleFont(geometry: geometry))
+                    .appFont(catbirdTitleFont(geometry: geometry))
                                     .foregroundStyle(.primary)
                                 
                   Text(
                     "\(Text("for Bluesky", comment: "Subtitle below the Catbird brand title on the sign-in screen."))*"
                   )
-                                    .appFont(catbirdSubtitleFont(geometry: geometry))
+                  .appFont(catbirdSubtitleFont(geometry: geometry))
                   // Anything softer turns muddy over the sky.
                   .foregroundStyle(.primary)
                             }
@@ -236,29 +236,35 @@ struct LoginView: View {
                     // Authentication Options
                     VStack(spacing: adaptiveSpacing(geometry, factor: 0.7)) {
                         if let pendingContext = StarterPackOnboardingManager.shared.pendingContext {
-                            HStack(spacing: Space.sm) {
+                HStack(spacing: Space.sm) {
                                 Image(systemName: "sparkles")
                                     .foregroundStyle(Color.accentColor)
-                                VStack(alignment: .leading, spacing: Space.hairline) {
-                                    Group {
-                                        if let packName = pendingContext.name, !packName.isEmpty {
-                                            Text("Joining \(packName)", comment: "Banner on sign-in screen when joining via a named starter pack. Placeholder is the starter pack name.")
-                                        } else {
-                                            Text("Joining Starter Pack", comment: "Banner on sign-in screen when joining via an unnamed starter pack.")
-                                        }
-                                    }
-                                    .appFont(AppTextRole.subheadline, weight: .medium)
+                  VStack(alignment: .leading, spacing: Space.hairline) {
+                    Group {
+                      if let packName = pendingContext.name, !packName.isEmpty {
+                        Text(
+                          "Joining \(packName)",
+                          comment: "Banner on sign-in screen when joining via a named starter pack."
+                        )
+                      } else {
+                        Text(
+                          "Joining Starter Pack",
+                          comment: "Banner on sign-in screen when joining via an unnamed starter pack."
+                        )
+                      }
+                    }
+                    .appFont(AppTextRole.subheadline, weight: .medium)
                                     .foregroundStyle(.primary)
 
-                                    if let summary = pendingContext.curatedSelectionSummary {
-                                        Text(summary)
-                                            .appFont(AppTextRole.caption)
-                                            .foregroundStyle(catbirdTheme.text(.secondary))
-                                    }
-                                }
+                    if let summary = pendingContext.curatedSelectionSummary {
+                      Text(summary)
+                        .appFont(AppTextRole.caption)
+                        .foregroundStyle(catbirdTheme.text(.secondary))
+                    }
+                  }
                             }
-                            .padding(.horizontal, Space.lg)
-                            .padding(.vertical, Space.sm)
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.sm)
                 .catbirdGlass(.clear)
                             .padding(.bottom, Space.xs)
                         }
@@ -315,7 +321,7 @@ struct LoginView: View {
                             }
                             .modifier(SkyLinkStyle())
                             .disabled(isLoggingIn)
-                            .padding(.top, Space.sm)
+                  .padding(.top, Space.sm)
                             
                             // Advanced AppView fields
                             if showAppViewAdvancedOptions {
@@ -349,7 +355,7 @@ struct LoginView: View {
                         VStack(spacing: adaptiveSpacing(geometry, factor: 0.3)) {
                             HStack {
                                 Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(catbirdTheme.semantic(.warning))
+                    .foregroundStyle(catbirdTheme.semantic(.warning))
                                     .symbolEffect(.pulse, isActive: !reduceMotion)
                                 Text(appStateManager.authentication.expiredAccountInfo != nil ? "Session Expired" : "Couldn’t Sign In")
                                     .appFont(AppTextRole.headline)
@@ -404,13 +410,13 @@ struct LoginView: View {
                     
                     // Auth cancelled toast with option to go back
                     if authenticationCancelled {
-                        VStack(spacing: Space.sm) {
+              VStack(spacing: Space.sm) {
                             HStack {
                                 Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.secondary)
                                 Text("Sign-in canceled")
                                     .appFont(AppTextRole.subheadline)
-                                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.secondary)
                             }
                             
                             Button(action: returnToSignInOptions) {
@@ -419,13 +425,13 @@ struct LoginView: View {
                             .modifier(SecondaryAuthButtonModifier(size: .md))
                             .disabled(isLoggingIn)
                         }
-                        .padding(.horizontal, Space.lg)
-                        .padding(.vertical, Space.md)
-                        .catbirdCard(.panel, radius: .md)
-                        .catbirdClip(.md)
-                        .catbirdElevation(.raised)
-                        .padding(.bottom, Space.sm)
-                        .catbirdTransition(.move(edge: .bottom).combined(with: .opacity))
+              .padding(.horizontal, Space.lg)
+              .padding(.vertical, Space.md)
+              .catbirdCard(.panel, radius: .md)
+              .catbirdClip(.md)
+              .catbirdElevation(.raised)
+              .padding(.bottom, Space.sm)
+              .catbirdTransition(.move(edge: .bottom).combined(with: .opacity))
                         .onAppear {
                             // Reset the cancelled state after 6 seconds
                             DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
@@ -878,7 +884,8 @@ struct LoginView: View {
         .focused($focusedField, equals: Field.username)
         .shake(animatableParameter: showInvalidAnimation, appSettings: appStateManager.lifecycle.appState?.appSettings ?? LoginView.signedOutFallback)
         .frame(maxWidth: min(geometry.size.width * 0.9, 400))
-        .catbirdTransition(AnyTransition.asymmetric(
+    .catbirdTransition(
+      AnyTransition.asymmetric(
             insertion: AnyTransition.scale(scale: 0.95).combined(with: AnyTransition.opacity),
             removal: AnyTransition.scale(scale: 1.05).combined(with: AnyTransition.opacity)
         ))
@@ -887,7 +894,7 @@ struct LoginView: View {
     @ViewBuilder
     private var authSelectionButtons: some View {
         if #available(iOS 26.0, macOS 26.0, *) {
-            GlassEffectContainer(spacing: Space.lg) {
+      GlassEffectContainer(spacing: Space.lg) {
                 authSelectionButtonContent
             }
         } else {
@@ -896,7 +903,7 @@ struct LoginView: View {
     }
 
     private var authSelectionButtonContent: some View {
-        VStack(spacing: Space.lg) {
+    VStack(spacing: Space.lg) {
             // Login Button
             Button {
                 guard authMode == .selection, !isLoggingIn else { return }
@@ -981,12 +988,12 @@ struct LoginView: View {
         // The links sit on the animated sky, which can drift a white cloud behind
         // them; white text over `legalFooterScrim` reads on clouds and deep blue.
         .modifier(SkyLinkStyle())
-        .padding(.bottom, Space.sm)
+    .padding(.bottom, Space.sm)
     }
 
     /// Darkens the bottom of the sky, behind the legal links.
     private var legalFooterScrim: some View {
-        CatbirdScrim.bottomGradient
+    CatbirdScrim.bottomGradient
         .frame(height: 200)
         .frame(maxHeight: .infinity, alignment: .bottom)
         .ignoresSafeArea()
@@ -1370,7 +1377,7 @@ struct LoginView: View {
             .focused($focusedField, equals: Field.pdsurl)
             .shake(animatableParameter: showInvalidAnimation, appSettings: appStateManager.lifecycle.appState?.appSettings ?? LoginView.signedOutFallback)
             .frame(maxWidth: min(geometry.size.width * 0.9, 400))
-            .catbirdTransition(AnyTransition.opacity.combined(with: AnyTransition.move(edge: .top)))
+      .catbirdTransition(AnyTransition.opacity.combined(with: AnyTransition.move(edge: .top)))
         }
     }
     
@@ -1542,7 +1549,7 @@ struct LoginView: View {
         .padding()
         .catbirdCard(.panel)
         .frame(maxWidth: min(geometry.size.width * 0.9, 400))
-        .catbirdTransition(.opacity.combined(with: .move(edge: .top)))
+    .catbirdTransition(.opacity.combined(with: .move(edge: .top)))
     }
     
     private func actionButtonView(geometry: GeometryProxy) -> some View {
@@ -1556,12 +1563,12 @@ struct LoginView: View {
     }
     
     private func loadingButtonView(geometry: GeometryProxy) -> some View {
-        VStack(spacing: Space.md) {
-            HStack(spacing: Space.md) {
+    VStack(spacing: Space.md) {
+      HStack(spacing: Space.md) {
                 ProgressView()
                     .controlSize(.small)
                 
-                VStack(alignment: .leading, spacing: Space.hairline) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
                     Text(authModeActionText())
                         .appFont(AppTextRole.subheadline)
                         .foregroundStyle(.primary)
@@ -1575,7 +1582,7 @@ struct LoginView: View {
                         Text(verbatim: technicalDescription)
                             .appFont(AppTextRole.caption)
                             .foregroundStyle(.tertiary)
-                            .padding(.top, Space.hairline)
+              .padding(.top, Space.hairline)
                     }
                 }
                 
@@ -2376,9 +2383,9 @@ private struct LoginSheetFrame: ViewModifier {
 private struct SkyLinkStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .tint(CatbirdScrim.inkPrimary)
-            .foregroundStyle(CatbirdScrim.inkPrimary)
-            .catbirdElevation(.raised)
+      .tint(CatbirdScrim.inkPrimary)
+      .foregroundStyle(CatbirdScrim.inkPrimary)
+      .catbirdElevation(.raised)
     }
 }
 
