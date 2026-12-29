@@ -5,8 +5,8 @@
 //  Created by Josh LaCalamito on 8/24/26.
 //
 
-import Petrel
 import SwiftUI
+import Petrel
 
 /// Full-screen interstitial view shown when the authenticated account is deactivated.
 struct AccountDeactivatedView: View {
@@ -17,7 +17,7 @@ struct AccountDeactivatedView: View {
   @State private var isReactivating: Bool = false
   @State private var isSigningOut: Bool = false
   @State private var showingAccountSwitcher: Bool = false
-  @State private var errorMessage: String? = nil
+  @State private var errorMessage: String?
 
   var body: some View {
     NavigationStack {
@@ -25,7 +25,7 @@ struct AccountDeactivatedView: View {
         VStack(spacing: Space.xxl) {
           headerView
 
-          if let errorMessage {
+          if let errorMessage = errorMessage {
             errorBanner(errorMessage)
           }
 
@@ -37,6 +37,7 @@ struct AccountDeactivatedView: View {
         .padding(.vertical, Space.x3l)
         .catbirdMeasure(.prose)
       }
+      .background(theme.surface(.canvas))
       .navigationTitle("Account Deactivated")
       .platformInlineNavigationTitle()
       .sheet(isPresented: $showingAccountSwitcher) {
@@ -105,7 +106,7 @@ struct AccountDeactivatedView: View {
       .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true, isLoading: isSigningOut))
       .disabled(isReactivating || isSigningOut)
     }
-    .padding(.top, Space.lg)
+    .padding(.top, Space.sm)
   }
 
   // MARK: - Error Banner
@@ -113,25 +114,25 @@ struct AccountDeactivatedView: View {
   private func errorBanner(_ message: String) -> some View {
     CatbirdNotice(tone: .error, message: Text(message))
   }
-
-  // MARK: - Handlers
-
-  private func handleReactivate() async {
-    isReactivating = true
-    errorMessage = nil
-
-    do {
-      try await appStateManager.reactivateAccount(appState: appState)
-    } catch {
-      errorMessage = UserFacingError.message(for: error, action: "reactivate your account")
+    
+    // MARK: - Handlers
+    
+    private func handleReactivate() async {
+        isReactivating = true
+        errorMessage = nil
+        
+        do {
+            try await appStateManager.reactivateAccount(appState: appState)
+        } catch {
+            errorMessage = UserFacingError.message(for: error, action: "reactivate your account")
+        }
+        
+        isReactivating = false
     }
-
-    isReactivating = false
-  }
-
-  private func handleSignOut() async {
-    isSigningOut = true
-    await appStateManager.logout()
-    isSigningOut = false
-  }
+    
+    private func handleSignOut() async {
+        isSigningOut = true
+        await appStateManager.logout()
+        isSigningOut = false
+    }
 }

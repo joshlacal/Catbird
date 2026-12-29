@@ -14,11 +14,6 @@ extension FAB {
     return restoreDockedThreadAction != nil
   }
 
-  /// Whether both a minimized composer draft and a docked thread pill are active simultaneously.
-  var coexistsWithMinimizedDraft: Bool {
-    hasMinimizedComposer && showsDockedThreadPill
-  }
-
   @ViewBuilder
   var dockedThreadPillIfVisible: some View {
     if let title = dockedThreadTitle,

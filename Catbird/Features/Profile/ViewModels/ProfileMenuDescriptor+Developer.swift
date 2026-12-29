@@ -1,23 +1,5 @@
 import Foundation
 
-extension ProfileCurrentUserMenuContext {
-  init(
-    shareURL: URL?,
-    isLiveFeatureEnabled: Bool,
-    hasActiveLiveStatus: Bool,
-    isSignOutBusy: Bool
-  ) {
-    self.init(
-      did: nil,
-      shareURL: shareURL,
-      isLiveFeatureEnabled: isLiveFeatureEnabled,
-      hasActiveLiveStatus: hasActiveLiveStatus,
-      isSignOutBusy: isSignOutBusy,
-      isDeveloperModeEnabled: false
-    )
-  }
-}
-
 extension ProfileMenuDescriptor {
   static func makeDeveloperSection(did: String) -> ProfileMenuSection {
     let profileURI = "at://\(did)/app.bsky.actor.profile/self"

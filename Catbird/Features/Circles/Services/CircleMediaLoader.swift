@@ -227,27 +227,8 @@ actor CircleMediaLoader {
   }
 
   static func decodeImage(from data: Data, targetBucket: Int) throws -> DecodedCircleImage {
-    guard let imageSource = CGImageSourceCreateWithData(data as CFData, nil) else {
-      throw CircleMediaError.invalidImage
-    }
-
-    let options: [CFString: Any]
-    if targetBucket > 0 {
-      options = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: targetBucket,
-        kCGImageSourceShouldCacheImmediately: true
-      ]
-    } else {
-      options = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceShouldCacheImmediately: true
-      ]
-    }
-
-    guard let cgImage = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary) else {
+    let maxPixelSize = targetBucket > 0 ? targetBucket : nil
+    guard let cgImage = ImageIOPipeline.downsample(data: data, maxPixelSize: maxPixelSize) else {
       throw CircleMediaError.invalidImage
     }
 

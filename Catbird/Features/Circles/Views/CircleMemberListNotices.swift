@@ -203,19 +203,30 @@ struct CircleMemberAvatar: View {
   }
 }
 
-/// Avatar, name and handle of one account, or its DID until the profile loads.
+/// Avatar, name and handle of one account, or its known handle/DID until the profile loads.
 struct CircleMemberIdentity: View {
   let did: DID
   let profile: AppBskyActorDefs.ProfileViewDetailed?
   var detail: String?
+  var fallbackHandle: String?
 
   @Environment(\.catbirdTheme) private var theme
+
+  private var primaryTitle: String {
+    if let profile {
+      return profile.displayName ?? "@\(profile.handle)"
+    }
+    if let fallbackHandle, !fallbackHandle.isEmpty {
+      return fallbackHandle.hasPrefix("@") ? fallbackHandle : "@\(fallbackHandle)"
+    }
+    return did.didString()
+  }
 
   var body: some View {
     HStack(spacing: Space.md) {
       CircleMemberAvatar(did: did, profile: profile)
       VStack(alignment: .leading, spacing: Space.hairline) {
-        Text(verbatim: profile.map { $0.displayName ?? "@\($0.handle)" } ?? did.didString())
+        Text(verbatim: primaryTitle)
           .appFont(AppTextRole.subheadline.weight(.medium))
           .foregroundStyle(theme.text(.primary))
           .truncationMode(.middle)

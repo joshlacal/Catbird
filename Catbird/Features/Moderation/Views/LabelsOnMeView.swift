@@ -48,14 +48,8 @@ struct LabelsOnMeView: View {
         }
         if let metadataError {
           Section {
-            CatbirdNotice(
-              tone: .warning,
-              message: Text(metadataError),
-              actionTitle: Text("Retry Label Details")
-            ) {
-              Task { await loadMetadata() }
-            }
-            .catbirdNoticeRow()
+            Text(metadataError).appFont(AppTextRole.caption).foregroundStyle(.secondary)
+            Button("Retry Label Details") { Task { await loadMetadata() } }
           }
         }
         if activeLabels.isEmpty {
@@ -222,13 +216,8 @@ private struct AppealLabelSheet: SettingsFormContent {
   let onCancel: @MainActor () -> Void
 
   @FocusState private var isAppealReasonFocused: Bool
-  @Environment(\.catbirdTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
-
-  private var effectiveReduceMotion: Bool {
-    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
-  }
 
   var body: some View {
     NavigationStack {
@@ -241,26 +230,22 @@ private struct AppealLabelSheet: SettingsFormContent {
           }
           Section {
             TextField("Explain why this label was applied in error", text: $appealDetails, axis: .vertical)
-              .appFont(AppTextRole.body)
               .lineLimit(4...8)
               .focused($isAppealReasonFocused)
               .accessibilityIdentifier("appealReason")
             Text(
               "\(appealDetails.count)/300 characters",
-              comment: "Character count for moderation appeal reason — variable is typed count."
+              comment: "Character count indicator for moderation appeal reason — variable is typed character count."
             )
             .appFont(AppTextRole.caption)
-            .foregroundStyle(
-              appealDetails.count > 300 ? theme.semantic(.danger) : theme.text(.secondary)
-            )
             .monospacedDigit()
+            .foregroundStyle(.secondary)
           } header: { Text("Reason for Appeal") } footer: {
             Text("Your appeal will be sent to the service that issued this label.")
           }
           Section {
             if let errorMessage = submission.errorMessage {
               CatbirdNotice(tone: .error, message: Text(errorMessage))
-                .catbirdNoticeRow()
                 .accessibilityIdentifier("appealSubmissionError")
             }
             Button {
@@ -270,7 +255,7 @@ private struct AppealLabelSheet: SettingsFormContent {
             } label: {
               Text(appealSubmissionTitle)
             }
-            .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true, isLoading: submission.isSubmitting))
+            .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: submission.isSubmitting))
             .accessibilityIdentifier("appealSubmit")
             .disabled(submission.isSubmitting || appealDetails.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
               || appealDetails.count > 300 || !isCurrentPresentation)
@@ -280,7 +265,8 @@ private struct AppealLabelSheet: SettingsFormContent {
         .onChange(of: submission.errorMessage) { _, errorMessage in
           guard errorMessage != nil, isCurrentPresentation else { return }
           isAppealReasonFocused = false
-          Motion.withAnimation(MotionIntent.enter, reduceMotion: effectiveReduceMotion) {
+          let reduceMotion = accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+          Motion.withAnimation(MotionIntent.enter, reduceMotion: reduceMotion) {
             scroll.scrollTo("appealSubmission", anchor: .bottom)
           }
         }

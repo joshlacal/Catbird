@@ -39,76 +39,75 @@ struct BlockedConversationFooter: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      CatbirdHairline(extent: .fullWidth)
-
-      VStack(spacing: Space.md) {
-        if let errorMessage {
-          CatbirdNotice(tone: .error, message: Text(errorMessage))
-        }
-
-        HStack(spacing: Space.sm) {
-          Image(systemName: "person.crop.circle.badge.xmark")
-            .catbirdSymbol(.row)
-            .foregroundStyle(theme.text(.secondary))
-            .accessibilityHidden(true)
-
-          VStack(alignment: .leading, spacing: Space.hairline) {
-            Text(statusText)
-              .appFont(AppTextRole.subheadline)
-              .foregroundStyle(theme.text(.secondary))
-            Text("Message history is readable.")
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(theme.text(.tertiary))
-          }
-
-          Spacer(minLength: 0)
-        }
-
-        HStack(spacing: Space.md) {
-          switch blockState {
-          case .directBlock(let did, _, _):
-            Button {
-              unblockDirectly(did: did)
-            } label: {
-              Text("Unblock")
-            }
-            .buttonStyle(.catbird(.primary, isLoading: isProcessing))
-            .disabled(isProcessing)
-
-          case .listBlock:
-            Button {
-              showingListBlockDialog = true
-            } label: {
-              Text("Unblock")
-            }
-            .buttonStyle(.catbird(.primary))
-            .disabled(isProcessing)
-
-          case .blockedBy, .none:
-            EmptyView()
-          }
-
-          Button(role: .destructive) {
-            showingLeaveAlert = true
-          } label: {
-            Group {
-              if isGroup {
-                Text("Leave Group")
-              } else {
-                Text("Leave Chat")
-              }
-            }
-          }
-          .buttonStyle(.catbird(.destructive))
-          .disabled(isProcessing)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    VStack(spacing: Space.md) {
+      if let errorMessage {
+        CatbirdNotice(tone: .error, message: Text(errorMessage))
       }
-      .padding(.horizontal, Space.lg)
-      .padding(.vertical, Space.md)
+
+      HStack(spacing: Space.sm) {
+        Image(systemName: "person.crop.circle.badge.xmark")
+          .catbirdSymbol(.row)
+          .foregroundStyle(theme.text(.secondary))
+          .accessibilityHidden(true)
+
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          Text(statusText)
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(theme.text(.secondary))
+          Text("Message history is readable.")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(theme.text(.tertiary))
+        }
+
+        Spacer(minLength: 0)
+      }
+
+      HStack(spacing: Space.md) {
+        switch blockState {
+        case .directBlock(let did, _, _):
+          Button {
+            unblockDirectly(did: did)
+          } label: {
+            Text("Unblock")
+          }
+          .buttonStyle(.catbird(.primary, isLoading: isProcessing))
+          .disabled(isProcessing)
+
+        case .listBlock:
+          Button {
+            showingListBlockDialog = true
+          } label: {
+            Text("Unblock")
+          }
+          .buttonStyle(.catbird(.primary))
+          .disabled(isProcessing)
+
+        case .blockedBy, .none:
+          EmptyView()
+        }
+
+        Button(role: .destructive) {
+          showingLeaveAlert = true
+        } label: {
+          Group {
+            if isGroup {
+              Text("Leave Group")
+            } else {
+              Text("Leave Chat")
+            }
+          }
+        }
+        .buttonStyle(.catbird(.destructive))
+        .disabled(isProcessing)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
+    .padding(.horizontal, Space.lg)
+    .padding(.vertical, Space.md)
     .background(theme.surface(.elevated))
+    .overlay(alignment: .top) {
+      CatbirdHairline()
+    }
     .alert("User Blocked by List", isPresented: $showingListBlockDialog) {
       if case .listBlock(_, _, _, let list) = blockState {
         Button("View List") {
