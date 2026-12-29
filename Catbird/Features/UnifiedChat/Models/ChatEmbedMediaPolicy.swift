@@ -102,6 +102,11 @@ enum ChatEmbedMediaPolicy {
   static func imageRequest(
     for url: URL, allowsRedirects: Bool, fetcher: HardenedURLFetcher = .shared
   ) -> ImageRequest {
-    ExternalMediaURLPolicy.imageRequest(for: url, allowsRedirects: allowsRedirects, fetcher: fetcher)
+    let policy = fetchPolicy(allowsRedirects: allowsRedirects)
+    return ImageRequest(
+      id: url.absoluteString,
+      data: {
+        try await fetcher.fetch(url, policy: policy).data
+      })
   }
 }
