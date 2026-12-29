@@ -360,28 +360,6 @@ extension ListDetailViewModel {
     startRemovalCommit(pending)
   }
 
-  /// Removes an account from the viewer's own list immediately, restoring it if the request fails.
-  @MainActor
-  func removeMember(_ member: AppBskyActorDefs.ProfileView) async {
-    flushPendingRemoval()
-    guard let index = members.firstIndex(where: { $0.did == member.did }) else { return }
-    members.remove(at: index)
-
-    let didString = member.did.didString()
-    let knownItemURI = memberItemURIs.removeValue(forKey: didString)
-    if let currentCount = listDetails?.listItemCount {
-      listDetails = listDetails?.updatingListItemCount(max(0, currentCount - 1))
-    }
-
-    let pending = PendingMemberRemoval(
-      member: member,
-      index: index,
-      listItemURI: knownItemURI
-    )
-    let task = startRemovalCommit(pending)
-    await task.value
-  }
-
   private var activeRemovalDIDs: Set<DID> {
     var dids = Set(inFlightRemovalDIDs.values)
     if let pendingDID = pendingRemoval?.member.did {
@@ -399,8 +377,7 @@ extension ListDetailViewModel {
   }
 
   @MainActor
-  @discardableResult
-  private func startRemovalCommit(_ pending: PendingMemberRemoval) -> Task<Void, Never> {
+  private func startRemovalCommit(_ pending: PendingMemberRemoval) {
     inFlightRemovalDIDs[pending.id] = pending.member.did
     let task = Task { @MainActor in
       defer {
@@ -410,7 +387,6 @@ extension ListDetailViewModel {
       await self.commitRemoval(pending)
     }
     inFlightRemovals[pending.id] = task
-    return task
   }
 
   @MainActor

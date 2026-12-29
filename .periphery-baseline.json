@@ -1570,9 +1570,6 @@
       "struct:KeyboardToolbarView:unused": 1,
       "var.instance:lastTextSnapshot:unused": 1
     },
-    "Catbird/Features/Feed/Views/Components/PostComposer/GifPickerView.swift": {
-      "struct:GifGridItemView:unused": 1
-    },
     "Catbird/Features/Feed/Views/Components/PostComposer/GifWaterfallCollectionView.swift": {
       "var.parameter:collectionView:unused": 2
     },
@@ -2899,5 +2896,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 1964
+  "totalUnused": 1963
 }

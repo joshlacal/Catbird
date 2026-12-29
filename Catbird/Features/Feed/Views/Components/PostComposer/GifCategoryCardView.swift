@@ -270,14 +270,3 @@ struct AnimatedCategoryGifView: View {
     return nil
   }
 }
-
-// MARK: - GIF Grid Item View
-
-struct GifGridItemView: View {
-  let gif: TenorGif
-  let onTap: () -> Void
-
-  var body: some View {
-    GifVideoView(gif: gif, onTap: onTap)
-  }
-}

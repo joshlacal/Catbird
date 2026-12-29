@@ -786,30 +786,3 @@ struct VideoThumbnailView: View {
     }
   }
 }
-
-
-/// Unified Mute button
-struct MuteButton: View {
-  let player: AVPlayer
-  let model: VideoModel
-
-  var body: some View {
-    CatbirdIconButton(
-      systemImage: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-      label: model.isMuted
-        ? Text("Unmute", comment: "Accessibility label for button to unmute video audio")
-        : Text("Mute", comment: "Accessibility label for button to mute video audio"),
-      size: .sm,
-      style: .glass
-    ) {
-      self.toggleMute()
-    }
-    .catbirdForcedDarkTheme()
-    .padding(Space.xs)
-  }
-
-  private func toggleMute() {
-    // Muted now means the user is asking to unmute.
-    VideoCoordinator.shared.setUnmuted(model.id, unmuted: model.isMuted)
-  }
-}
