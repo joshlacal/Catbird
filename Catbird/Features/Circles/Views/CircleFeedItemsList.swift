@@ -22,7 +22,12 @@ struct CircleFeedItemsList: View {
         opened: opened,
         ownerHandle: model.ownerHandle(for: item.circle),
         path: $path,
-        appState: appState
+        appState: appState,
+        onRetry: {
+          Task {
+            try? await model.load()
+          }
+        }
       )
       .id(CircleFeedItemRow.identity(item: item, opened: opened))
       .onAppear {

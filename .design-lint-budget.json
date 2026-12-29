@@ -218,30 +218,6 @@
     "Catbird/Features/Chat/Views/ReportConversationView.swift" : {
       "raw_color" : 2
     },
-    "Catbird/Features/Circles/Views/CircleFeedItemRow.swift" : {
-      "raw_spacing" : 4
-    },
-    "Catbird/Features/Circles/Views/CircleManagementView.swift" : {
-      "raw_color" : 6,
-      "raw_font" : 2,
-      "raw_spacing" : 7
-    },
-    "Catbird/Features/Circles/Views/CircleMediaView.swift" : {
-      "raw_color" : 2,
-      "raw_corner_radius" : 3
-    },
-    "Catbird/Features/Circles/Views/CircleNotificationsSection.swift" : {
-      "deprecated_foreground_color" : 3,
-      "raw_color" : 1,
-      "raw_spacing" : 6
-    },
-    "Catbird/Features/Circles/Views/CircleReportView.swift" : {
-      "raw_color" : 1,
-      "raw_font" : 1
-    },
-    "Catbird/Features/Circles/Views/CreateCircleView.swift" : {
-      "raw_font" : 2
-    },
     "Catbird/Features/Feed/Services/PostHeightCalculator.swift" : {
       "raw_font" : 2
     },
