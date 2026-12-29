@@ -221,13 +221,31 @@ struct DeviceApprovalTracking: ViewModifier {
     let isActive: Bool
   }
 
+  private struct DevicesRouteKey: Equatable {
+    let accountDID: String
+    let isActive: Bool
+    let handlesDevicesRoute: Bool
+    let pendingRouteID: UUID?
+  }
+
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.scenePhase) private var scenePhase
   @Bindable var model: DeviceApprovalModel
   var isActive: Bool = true
+  var handlesDevicesRoute: Bool = false
 
   private var activeTrackingKey: TrackingKey {
     TrackingKey(accountDID: appState.userDID, isActive: isActive)
+  }
+
+  private var devicesRouteKey: DevicesRouteKey {
+    DevicesRouteKey(
+      accountDID: appState.userDID,
+      isActive: isActive,
+      handlesDevicesRoute: handlesDevicesRoute,
+      pendingRouteID: sceneContext?.pendingEncryptedChatDevicesRoute
+    )
   }
 
   func body(content: Content) -> some View {
@@ -253,8 +271,13 @@ struct DeviceApprovalTracking: ViewModifier {
           await model.refresh(appState: appState)
         }
       }
-      .onReceive(NotificationCenter.default.publisher(for: RecoveryDeviceNotifier.openDevicesNotification)) { _ in
-        guard isActive else { return }
+      .task(id: devicesRouteKey) {
+        guard handlesDevicesRoute, isActive,
+          let sceneContext,
+          !sceneContext.isInvalidated,
+          sceneContext.accountDID == appState.userDID,
+          sceneContext.consumePendingEncryptedChatDevicesRoute() != nil
+        else { return }
         model.acknowledgeRecoveryAddedDevices(accountDID: appState.userDID)
         model.presentedSheet = .devices
       }

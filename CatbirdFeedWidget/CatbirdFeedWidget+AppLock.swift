@@ -20,7 +20,13 @@
 
   extension FeedWidgetEntry {
     static func locked(date: Date = Date(), configuration: ConfigurationAppIntent) -> FeedWidgetEntry {
-      FeedWidgetEntry(date: date, posts: [], configuration: configuration, isLocked: true)
+      FeedWidgetEntry(
+        date: date,
+        posts: [],
+        configuration: configuration,
+        isLocked: true,
+        handoffURL: AppLockFeedWidgetPrivacy.lockedURL
+      )
     }
   }
 #endif
