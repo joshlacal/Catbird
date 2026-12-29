@@ -60,10 +60,11 @@ struct ErrorSupportSheetRequest: Identifiable, Equatable, Sendable {
       error: error,
       serverTarget: serverTarget
     )
+    let isExplicitEncryptedChat = supportCategory == .encryptedChat
     return ErrorSupportSheetRequest(
       id: id,
       category: category,
-      defaultIncludeMLSDiagnostics: category == .encryptedChat,
+      defaultIncludeMLSDiagnostics: isExplicitEncryptedChat,
       initialNotes: notes
     )
   }
@@ -78,18 +79,18 @@ struct ErrorSupportSheetRequest: Identifiable, Equatable, Sendable {
     if let supportCategory {
       return supportCategory
     }
-    if serverTarget == .chat {
-      return .encryptedChat
-    }
     if let error {
-      if UserFacingError.kind(of: error) == .signInRequired || error is AuthenticationError {
+      if UserFacingError.kind(of: error) == .signInRequired
+        || error is AuthenticationError
+        || UserFacingError.isCustomServerAuthorizationError(error, target: serverTarget)
+      {
         return .account
       }
     }
     if let textCategory = inferredCategoryFromText(action: action, title: title) {
       return textCategory
     }
-    if serverTarget == .appView {
+    if serverTarget == .appView || serverTarget == .chat {
       return .sync
     }
     if let error {
@@ -134,10 +135,6 @@ struct ErrorSupportSheetRequest: Identifiable, Equatable, Sendable {
     "notification", "notifications", "mention", "mentions"
   ]
 
-  private static let chatKeywords: Set<String> = [
-    "chat", "chats", "message", "messages", "conversation", "conversations", "mls", "encrypted", "dm", "dms"
-  ]
-
   private static let feedKeywords: Set<String> = [
     "feed", "feeds", "timeline", "post", "posts", "thread", "threads",
     "bookmark", "bookmarks", "list", "lists", "repost", "reposts",
@@ -164,9 +161,6 @@ struct ErrorSupportSheetRequest: Identifiable, Equatable, Sendable {
 
     if !words.isDisjoint(with: notificationKeywords) {
       return .notifications
-    }
-    if !words.isDisjoint(with: chatKeywords) {
-      return .encryptedChat
     }
     if !words.isDisjoint(with: feedKeywords) || lowercased.contains("starter pack") {
       return .feed

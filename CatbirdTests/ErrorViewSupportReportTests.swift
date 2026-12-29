@@ -29,18 +29,145 @@ struct ErrorViewSupportReportTests {
     #expect(request.defaultIncludeMLSDiagnostics == false)
   }
 
-  @Test("Chat server target maps to encryptedChat and enables MLS diagnostics by default")
-  func chatServerTargetMapsToEncryptedChat() {
-    let request = ErrorSupportSheetRequest.make(
+  @Test("Bluesky chat server errors keep MLS diagnostics off by default")
+  @MainActor
+  func blueskyChatServerErrorsKeepMLSDiagnosticsOff() {
+    let chatServerRequest = ErrorSupportSheetRequest.make(
       title: "Couldn’t Load Conversation",
       action: "load messages",
       error: Petrel.NetworkError.responseError(statusCode: 500),
       serverTarget: .chat,
       supportCategory: nil
     )
+    #expect(chatServerRequest.category == .sync)
+    #expect(chatServerRequest.defaultIncludeMLSDiagnostics == false)
 
-    #expect(request.category == .encryptedChat)
-    #expect(request.defaultIncludeMLSDiagnostics == true)
+    let chatServerVM = SupportDiagnosticsViewModel(
+      mlsRuntimeAllowed: true,
+      initialCategory: chatServerRequest.category,
+      defaultIncludeMLSDiagnostics: chatServerRequest.defaultIncludeMLSDiagnostics,
+      initialNotes: chatServerRequest.initialNotes
+    )
+    #expect(chatServerVM.category == .sync)
+    #expect(chatServerVM.includeMLSDiagnostics == false)
+
+    let customChatAuthRequest = ErrorSupportSheetRequest.make(
+      title: "Couldn’t Load Messages",
+      action: nil,
+      error: ChatManager.ChatError.customServerUnauthorized,
+      serverTarget: .chat,
+      supportCategory: nil
+    )
+    #expect(customChatAuthRequest.category == .account)
+    #expect(customChatAuthRequest.defaultIncludeMLSDiagnostics == false)
+
+    let customChatAuthVM = SupportDiagnosticsViewModel(
+      mlsRuntimeAllowed: true,
+      initialCategory: customChatAuthRequest.category,
+      defaultIncludeMLSDiagnostics: customChatAuthRequest.defaultIncludeMLSDiagnostics,
+      initialNotes: customChatAuthRequest.initialNotes
+    )
+    #expect(customChatAuthVM.category == .account)
+    #expect(customChatAuthVM.includeMLSDiagnostics == false)
+  }
+
+  @Test("Bluesky AppView server errors keep MLS diagnostics off by default")
+  @MainActor
+  func blueskyAppViewServerErrorsKeepMLSDiagnosticsOff() {
+    let appViewServerRequest = ErrorSupportSheetRequest.make(
+      title: "Something went wrong",
+      action: nil,
+      error: Petrel.NetworkError.responseError(statusCode: 503),
+      serverTarget: .appView,
+      supportCategory: nil
+    )
+    #expect(appViewServerRequest.category == .sync)
+    #expect(appViewServerRequest.defaultIncludeMLSDiagnostics == false)
+
+    let appViewServerVM = SupportDiagnosticsViewModel(
+      mlsRuntimeAllowed: true,
+      initialCategory: appViewServerRequest.category,
+      defaultIncludeMLSDiagnostics: appViewServerRequest.defaultIncludeMLSDiagnostics,
+      initialNotes: appViewServerRequest.initialNotes
+    )
+    #expect(appViewServerVM.category == .sync)
+    #expect(appViewServerVM.includeMLSDiagnostics == false)
+  }
+
+  @Test("Generic message text in multiple languages never opts into encrypted-chat diagnostics")
+  @MainActor
+  func genericMessageTextAcrossLanguagesNeverEnablesMLSDiagnostics() {
+    let localizedTitles = [
+      "Couldn’t Load Messages",
+      "Messages Not Loaded",
+      "Encrypted MLS chat unavailable",
+      "No se pudieron cargar los mensajes",
+      "Impossible de charger les messages",
+      "メッセージを読み込めませんでした",
+      "Nachrichten konnten nicht geladen werden"
+    ]
+
+    for title in localizedTitles {
+      let request = ErrorSupportSheetRequest.make(
+        title: title,
+        action: nil,
+        error: nil,
+        serverTarget: nil,
+        supportCategory: nil
+      )
+      #expect(request.category == .general)
+      #expect(request.defaultIncludeMLSDiagnostics == false)
+
+      let viewModel = SupportDiagnosticsViewModel(
+        mlsRuntimeAllowed: true,
+        initialCategory: request.category,
+        defaultIncludeMLSDiagnostics: request.defaultIncludeMLSDiagnostics,
+        initialNotes: request.initialNotes
+      )
+      #expect(viewModel.category == .general)
+      #expect(viewModel.includeMLSDiagnostics == false)
+    }
+  }
+
+  @Test("Explicit encrypted-chat context opts in across languages and respects disabled MLS runtime")
+  @MainActor
+  func explicitEncryptedChatContextAndDisabledMLSRuntime() {
+    let localizedTitles: [String?] = [
+      "Couldn’t Load Messages",
+      "No se pudieron cargar los mensajes",
+      "メッセージを読み込めませんでした",
+      nil
+    ]
+
+    for title in localizedTitles {
+      let request = ErrorSupportSheetRequest.make(
+        title: title,
+        action: nil,
+        error: nil,
+        serverTarget: nil,
+        supportCategory: .encryptedChat
+      )
+      #expect(request.category == .encryptedChat)
+      #expect(request.defaultIncludeMLSDiagnostics == true)
+
+      let enabledVM = SupportDiagnosticsViewModel(
+        mlsRuntimeAllowed: true,
+        initialCategory: request.category,
+        defaultIncludeMLSDiagnostics: request.defaultIncludeMLSDiagnostics,
+        initialNotes: request.initialNotes
+      )
+      #expect(enabledVM.category == .encryptedChat)
+      #expect(enabledVM.includeMLSDiagnostics == true)
+
+      let disabledVM = SupportDiagnosticsViewModel(
+        mlsRuntimeAllowed: false,
+        initialCategory: request.category,
+        defaultIncludeMLSDiagnostics: request.defaultIncludeMLSDiagnostics,
+        initialNotes: request.initialNotes
+      )
+      #expect(disabledVM.category == .encryptedChat)
+      #expect(disabledVM.includeMLSDiagnostics == false)
+    }
   }
 
   @Test("Sign-in required errors map to account category")
@@ -64,7 +191,7 @@ struct ErrorViewSupportReportTests {
     }
   }
 
-  @Test("Action and title text infer notifications, feed, chat, account, and sync categories")
+  @Test("Action and title text infer domain categories without enabling MLS diagnostics")
   func actionAndTitleInferDomainCategories() {
     let serverError = Petrel.NetworkError.responseError(statusCode: 503)
 
@@ -76,6 +203,7 @@ struct ErrorViewSupportReportTests {
       supportCategory: nil
     )
     #expect(notificationsRequest.category == .notifications)
+    #expect(notificationsRequest.defaultIncludeMLSDiagnostics == false)
 
     let feedRequest = ErrorSupportSheetRequest.make(
       title: nil,
@@ -85,16 +213,7 @@ struct ErrorViewSupportReportTests {
       supportCategory: nil
     )
     #expect(feedRequest.category == .feed)
-
-    let chatRequest = ErrorSupportSheetRequest.make(
-      title: "Couldn’t Load Messages",
-      action: nil,
-      error: nil,
-      serverTarget: nil,
-      supportCategory: nil
-    )
-    #expect(chatRequest.category == .encryptedChat)
-    #expect(chatRequest.defaultIncludeMLSDiagnostics == true)
+    #expect(feedRequest.defaultIncludeMLSDiagnostics == false)
 
     let accountRequest = ErrorSupportSheetRequest.make(
       title: "Account Unavailable",
@@ -104,6 +223,7 @@ struct ErrorViewSupportReportTests {
       supportCategory: nil
     )
     #expect(accountRequest.category == .account)
+    #expect(accountRequest.defaultIncludeMLSDiagnostics == false)
 
     let syncFallback = ErrorSupportSheetRequest.make(
       title: "Something went wrong",
@@ -113,6 +233,7 @@ struct ErrorViewSupportReportTests {
       supportCategory: nil
     )
     #expect(syncFallback.category == .sync)
+    #expect(syncFallback.defaultIncludeMLSDiagnostics == false)
 
     let generalFallback = ErrorSupportSheetRequest.make(
       title: "Something went wrong",
@@ -122,6 +243,7 @@ struct ErrorViewSupportReportTests {
       supportCategory: nil
     )
     #expect(generalFallback.category == .general)
+    #expect(generalFallback.defaultIncludeMLSDiagnostics == false)
   }
 
   @Test("Word-boundary matching does not misclassify admin as DM or likely as like")
@@ -136,7 +258,10 @@ struct ErrorViewSupportReportTests {
     #expect(adminRequest.category == .general)
     #expect(adminRequest.defaultIncludeMLSDiagnostics == false)
   }
+}
 
+@Suite("Error view support report redaction and visibility")
+struct ErrorViewSupportReportVisibilityTests {
   // MARK: - Redaction & Structured Notes
 
   @Test("Initial notes redact sensitive tokens, DIDs, handles, emails, and private text without leaking raw errors")
