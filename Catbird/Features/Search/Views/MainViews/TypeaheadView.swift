@@ -15,6 +15,7 @@ struct TypeaheadView: View {
   @Binding var path: CatbirdNavigationPath
     @Binding var searchText: String
     @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
     @Environment(\.catbirdTheme) private var catbirdTheme
     @Environment(\.colorScheme) private var colorScheme
     
@@ -53,7 +54,23 @@ struct TypeaheadView: View {
     }
     
     private var suggestionsList: some View {
-        List {
+    let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    return List {
+      if let parsedATProto = ATProtoURIResolver.parse(trimmed), let sceneContext {
+        ATProtoURISuggestionRow(parsed: parsedATProto) {
+          Task { @MainActor in
+            await ATProtoURIResolver.open(
+              trimmed,
+              appState: appState,
+              sceneContext: sceneContext,
+              tabIndex: 1
+            )
+          }
+        }
+        .mainContentFrame()
+        .modifier(SearchSuggestionRowModifier())
+      }
+
             // Direct search leads, matching the focused suggestions.
             Button {
                 guard let client = appState.atProtoClient else {
