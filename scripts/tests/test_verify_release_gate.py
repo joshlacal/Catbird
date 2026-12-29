@@ -610,11 +610,218 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("Release Build (iOS)", proc.stderr)
         self.assertIn("Release Build (macOS)", proc.stderr)
+        self.assertIn(".github/workflows/release-build-macos.yml", proc.stderr)
         self.assertIn("gitleaks", proc.stderr)
         self.assertNotIn(FAKE_TOKEN, proc.stdout + proc.stderr)
     finally:
       server.shutdown()
       server.server_close()
+
+  def test_gate_accepts_reusable_workflow_macos_check_run(self):
+    server, _ = start_mock_github_server(
+        [
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+                        {
+                            "id": 2,
+                            "name": "Verify macOS Release Build / Release Build (macOS)",
+                            "status": "completed",
+                            "conclusion": "success",
+                        },
+                        {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+                        {"id": 4, "name": "workflow-lint", "status": "completed", "conclusion": "success"},
+                    ]
+                },
+            )
+        ]
+    )
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        repo = init_test_repo(Path(tmp))
+        (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+            make_pbxproj(app_version="1.2.0", app_build="416"),
+            encoding="utf-8",
+        )
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Release 1.2.0")
+        sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "update-ref", "refs/remotes/origin/main", sha)
+        git(repo, "tag", "v1.2.0")
+
+        proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertIn("Verify macOS Release Build / Release Build (macOS)", proc.stdout)
+    finally:
+      server.shutdown()
+      server.server_close()
+
+  def test_gate_accepts_passing_macos_alias_after_other_alias_failed(self):
+    for check_runs in (
+        [
+            {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+            {"id": 10, "name": "Release Build (macOS)", "status": "completed", "conclusion": "failure"},
+            {
+                "id": 20,
+                "name": "Verify macOS Release Build / Release Build (macOS)",
+                "status": "completed",
+                "conclusion": "success",
+            },
+            {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+            {"id": 4, "name": "workflow-lint", "status": "completed", "conclusion": "success"},
+        ],
+        [
+            {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+            {
+                "id": 10,
+                "name": "Verify macOS Release Build / Release Build (macOS)",
+                "status": "completed",
+                "conclusion": "failure",
+            },
+            {"id": 20, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+            {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+            {"id": 4, "name": "workflow-lint", "status": "completed", "conclusion": "success"},
+        ],
+    ):
+      server, _ = start_mock_github_server([(200, {"check_runs": check_runs})])
+      try:
+        with tempfile.TemporaryDirectory() as tmp:
+          repo = init_test_repo(Path(tmp))
+          (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+              make_pbxproj(app_version="1.2.0", app_build="416"),
+              encoding="utf-8",
+          )
+          git(repo, "add", ".")
+          git(repo, "commit", "-m", "Release 1.2.0")
+          sha = git(repo, "rev-parse", "HEAD")
+          git(repo, "update-ref", "refs/remotes/origin/main", sha)
+          git(repo, "tag", "v1.2.0")
+
+          proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
+          self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+      finally:
+        server.shutdown()
+        server.server_close()
+
+  def test_gate_rejects_unrecognized_or_failing_macos_check_with_remediation(self):
+    cases = [
+        (
+            [
+                {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+                {
+                    "id": 2,
+                    "name": "Other Workflow / Release Build (macOS)",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+                {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+            ],
+            "has not run on this commit",
+        ),
+        (
+            [
+                {"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+                {
+                    "id": 2,
+                    "name": "Verify macOS Release Build / Release Build (macOS)",
+                    "status": "completed",
+                    "conclusion": "failure",
+                },
+                {"id": 3, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+            ],
+            "conclusion='failure'",
+        ),
+    ]
+    for check_runs, expected_snippet in cases:
+      server, _ = start_mock_github_server([(200, {"check_runs": check_runs})])
+      try:
+        with tempfile.TemporaryDirectory() as tmp:
+          repo = init_test_repo(Path(tmp))
+          (repo / "Catbird.xcodeproj/project.pbxproj").write_text(
+              make_pbxproj(app_version="1.2.0", app_build="416"),
+              encoding="utf-8",
+          )
+          git(repo, "add", ".")
+          git(repo, "commit", "-m", "Release 1.2.0")
+          sha = git(repo, "rev-parse", "HEAD")
+          git(repo, "update-ref", "refs/remotes/origin/main", sha)
+          git(repo, "tag", "v1.2.0")
+
+          proc = run_gate(repo, "v1.2.0", f"http://127.0.0.1:{server.server_port}")
+          self.assertNotEqual(proc.returncode, 0)
+          self.assertIn(expected_snippet, proc.stderr)
+          self.assertIn(".github/workflows/release-build-macos.yml", proc.stderr)
+          self.assertIn("workflow_dispatch", proc.stderr)
+      finally:
+        server.shutdown()
+        server.server_close()
+
+  def test_check_run_subcommand_detects_passing_and_missing_macos_builds(self):
+    scenarios = [
+        (
+            [{"id": 1, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"}],
+            "true",
+        ),
+        (
+            [
+                {
+                    "id": 2,
+                    "name": "Verify macOS Release Build / Release Build (macOS)",
+                    "status": "completed",
+                    "conclusion": "success",
+                }
+            ],
+            "true",
+        ),
+        (
+            [{"id": 3, "name": "Release Build (macOS)", "status": "completed", "conclusion": "failure"}],
+            "false",
+        ),
+        (
+            [{"id": 4, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"}],
+            "false",
+        ),
+    ]
+    for check_runs, expected_has_passing in scenarios:
+      server, _ = start_mock_github_server([(200, {"check_runs": check_runs})])
+      try:
+        with tempfile.TemporaryDirectory() as tmp:
+          tmp_path = Path(tmp)
+          repo = init_test_repo(tmp_path)
+          sha = git(repo, "rev-parse", "HEAD")
+          out_file = tmp_path / "github_output.txt"
+          env = os.environ.copy()
+          env["GITHUB_TOKEN"] = FAKE_TOKEN
+          proc = subprocess.run(
+              [
+                  "python3",
+                  str(GATE_SCRIPT),
+                  "check-run",
+                  "--check",
+                  "Release Build (macOS)",
+                  "--repo-dir",
+                  str(repo),
+                  "--github-repo",
+                  "joshlacal/Catbird",
+                  "--github-api-url",
+                  f"http://127.0.0.1:{server.server_port}",
+                  "--github-output",
+                  str(out_file),
+              ],
+              env=env,
+              text=True,
+              capture_output=True,
+          )
+          self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+          self.assertNotIn(FAKE_TOKEN, proc.stdout + proc.stderr)
+          outputs = parse_github_output(out_file)
+          self.assertEqual(outputs["commit_sha"], sha)
+          self.assertEqual(outputs["has_passing_build"], expected_has_passing)
+      finally:
+        server.shutdown()
+        server.server_close()
 
   def test_workflow_lint_required_when_workflow_modified(self):
     server, _ = start_mock_github_server(

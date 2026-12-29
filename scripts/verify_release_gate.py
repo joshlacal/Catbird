@@ -60,9 +60,27 @@ WORKFLOW_LINT_PATHS = (
     "Catbird.xcodeproj/project.pbxproj",
 )
 
+MACOS_RELEASE_CHECK_NAME = "Release Build (macOS)"
+MACOS_REUSABLE_WORKFLOW_CHECK_NAME = "Verify macOS Release Build / Release Build (macOS)"
+
+CHECK_NAME_ALIASES: dict[str, tuple[str, ...]] = {
+    MACOS_RELEASE_CHECK_NAME: (
+        MACOS_RELEASE_CHECK_NAME,
+        MACOS_REUSABLE_WORKFLOW_CHECK_NAME,
+    ),
+}
+
+CHECK_REMEDIATION_HINTS: dict[str, str] = {
+    MACOS_RELEASE_CHECK_NAME: (
+        "Remediation: run `.github/workflows/release-build-macos.yml` via `workflow_dispatch` "
+        "on the tagged ref (or re-run Release CD) and retry once the unsigned macOS Release "
+        "build succeeds on this exact commit SHA."
+    ),
+}
+
 DEFAULT_REQUIRED_CHECKS = (
     "Release Build (iOS)",
-    "Release Build (macOS)",
+    MACOS_RELEASE_CHECK_NAME,
     "gitleaks",
 )
 DEFAULT_CONDITIONAL_CHECKS = ("workflow-lint",)
@@ -610,6 +628,51 @@ def latest_check_runs_by_name(check_runs: list[dict]) -> dict[str, dict]:
   return latest
 
 
+def accepted_check_names(check_name: str) -> tuple[str, ...]:
+  return CHECK_NAME_ALIASES.get(check_name, (check_name,))
+
+
+def find_matching_check_run(
+    by_name: dict[str, dict],
+    check_name: str,
+) -> tuple[str | None, dict | None]:
+  """Find the best matching latest check run for a required or conditional check.
+
+  If any accepted exact check name has a passing latest run
+  (status == 'completed' and conclusion == 'success'), return that passing run.
+  Otherwise, return the most recent (highest id) non-passing matching run if any
+  exists, or (None, None) if none have run on this commit.
+  """
+  passing: list[tuple[int, str, dict]] = []
+  non_passing: list[tuple[int, str, dict]] = []
+
+  for candidate in accepted_check_names(check_name):
+    run = by_name.get(candidate)
+    if run is None:
+      continue
+    run_id = run.get("id")
+    numeric_id = run_id if isinstance(run_id, int) else 0
+    if run.get("status") == "completed" and run.get("conclusion") == "success":
+      passing.append((numeric_id, candidate, run))
+    else:
+      non_passing.append((numeric_id, candidate, run))
+
+  if passing:
+    _, matched_name, matched_run = max(passing, key=lambda item: item[0])
+    return matched_name, matched_run
+  if non_passing:
+    _, matched_name, matched_run = max(non_passing, key=lambda item: item[0])
+    return matched_name, matched_run
+  return None, None
+
+
+def _format_check_failure(check_name: str, detail: str) -> str:
+  hint = CHECK_REMEDIATION_HINTS.get(check_name)
+  if hint:
+    return f"{detail}. {hint}"
+  return detail
+
+
 def verify_check_runs(
     check_runs: list[dict],
     required_checks: list[str],
@@ -617,40 +680,59 @@ def verify_check_runs(
 ) -> None:
   by_name = latest_check_runs_by_name(check_runs)
   failures: list[str] = []
+  verified_names: list[str] = []
 
   for check_name in required_checks:
-    run = by_name.get(check_name)
+    matched_name, run = find_matching_check_run(by_name, check_name)
     if run is None:
-      failures.append(f"required check {check_name!r} has not run on this commit")
+      accepted = accepted_check_names(check_name)
+      if len(accepted) > 1:
+        accepted_desc = " or ".join(repr(name) for name in accepted)
+        detail = (
+            f"required check {check_name!r} has not run on this commit "
+            f"(accepted: {accepted_desc})"
+        )
+      else:
+        detail = f"required check {check_name!r} has not run on this commit"
+      failures.append(_format_check_failure(check_name, detail))
       continue
     status = run.get("status")
     conclusion = run.get("conclusion")
     if status != "completed" or conclusion != "success":
-      failures.append(
-          f"required check {check_name!r} is not passing "
-          f"(status={status!r}, conclusion={conclusion!r})"
-      )
+      if matched_name == check_name:
+        detail = (
+            f"required check {check_name!r} is not passing "
+            f"(status={status!r}, conclusion={conclusion!r})"
+        )
+      else:
+        detail = (
+            f"required check {check_name!r} (matched {matched_name!r}) is not passing "
+            f"(status={status!r}, conclusion={conclusion!r})"
+        )
+      failures.append(_format_check_failure(check_name, detail))
+      continue
+    verified_names.append(matched_name or check_name)
 
   for check_name in conditional_checks:
     if check_name in required_checks:
       continue
-    run = by_name.get(check_name)
+    matched_name, run = find_matching_check_run(by_name, check_name)
     if run is None:
       continue
     status = run.get("status")
     conclusion = run.get("conclusion")
     if status != "completed" or conclusion != "success":
-      failures.append(
+      detail = (
           f"check {check_name!r} is not passing "
           f"(status={status!r}, conclusion={conclusion!r})"
       )
+      failures.append(_format_check_failure(check_name, detail))
+      continue
+    verified_names.append(matched_name or check_name)
 
   if failures:
     fail("CI check run verification failed:\n  - " + "\n  - ".join(failures))
 
-  verified_names = list(required_checks) + [
-      c for c in conditional_checks if c not in required_checks and c in by_name
-  ]
   print(f"Verified passing CI check runs: {', '.join(verified_names)}.")
 
 
@@ -924,6 +1006,58 @@ def decrypt_artifact(
   print(f"Decrypted and authenticated artifact {input_path.name} -> {output_path.name}.")
 
 
+def cmd_check_run(args: argparse.Namespace) -> None:
+  repo_dir = args.repo_dir.resolve()
+  commit_sha = args.commit_sha
+  if not commit_sha:
+    commit_sha = run_git(repo_dir, ["rev-parse", "HEAD"]).stdout.strip()
+  if not re.fullmatch(r"[0-9a-f]{40}", commit_sha):
+    fail(f"Invalid commit SHA {commit_sha!r} (expected 40-character lowercase hex).")
+
+  token = args.github_token if args.github_token is not None else os.environ.get("GITHUB_TOKEN", "")
+  check_runs = fetch_commit_check_runs(
+      api_url=args.github_api_url,
+      repo=args.github_repo,
+      commit_sha=commit_sha,
+      token=token,
+      timeout=args.timeout,
+  )
+  by_name = latest_check_runs_by_name(check_runs)
+  matched_name, run = find_matching_check_run(by_name, args.check)
+  has_passing = (
+      run is not None
+      and run.get("status") == "completed"
+      and run.get("conclusion") == "success"
+  )
+  has_passing_str = "true" if has_passing else "false"
+
+  if args.github_output:
+    write_github_outputs(
+        args.github_output,
+        {
+            "commit_sha": commit_sha,
+            "has_passing_build": has_passing_str,
+        },
+    )
+
+  if has_passing:
+    print(
+        f"Found passing check run {matched_name!r} on commit {commit_sha}; "
+        "on-demand build not required."
+    )
+  elif run is not None:
+    print(
+        f"Latest check run {matched_name!r} on commit {commit_sha} is not passing "
+        f"(status={run.get('status')!r}, conclusion={run.get('conclusion')!r}); "
+        "on-demand build required."
+    )
+  else:
+    print(
+        f"No passing check run for {args.check!r} found on commit {commit_sha}; "
+        "on-demand build required."
+    )
+
+
 def cmd_verify_plist(args: argparse.Namespace) -> None:
   verify_archived_plist(args.plist, args.expected_version, args.expected_build)
 
@@ -1009,6 +1143,54 @@ def build_parser() -> argparse.ArgumentParser:
       help="Optional path to GitHub Actions GITHUB_OUTPUT file",
   )
 
+  check_run_cmd = subparsers.add_parser(
+      "check-run",
+      help="Check whether a passing CI check run already exists on a commit SHA",
+  )
+  check_run_cmd.add_argument(
+      "--check",
+      default=MACOS_RELEASE_CHECK_NAME,
+      help=f"Check run name to inspect (default: {MACOS_RELEASE_CHECK_NAME})",
+  )
+  check_run_cmd.add_argument(
+      "--commit-sha",
+      default=None,
+      help="Commit SHA to query (defaults to HEAD in --repo-dir)",
+  )
+  check_run_cmd.add_argument(
+      "--repo-dir",
+      type=Path,
+      default=Path("."),
+      help="Path to the checked-out Git repository (default: .)",
+  )
+  check_run_cmd.add_argument(
+      "--github-repo",
+      default=os.environ.get("GITHUB_REPOSITORY", ""),
+      help="GitHub repository in owner/repo format (defaults to GITHUB_REPOSITORY)",
+  )
+  check_run_cmd.add_argument(
+      "--github-api-url",
+      default=os.environ.get("GITHUB_API_URL", "https://api.github.com"),
+      help="GitHub REST API base URL (defaults to GITHUB_API_URL or https://api.github.com)",
+  )
+  check_run_cmd.add_argument(
+      "--github-token",
+      default=None,
+      help="GitHub token with checks:read permission (defaults to GITHUB_TOKEN env var)",
+  )
+  check_run_cmd.add_argument(
+      "--timeout",
+      type=float,
+      default=30.0,
+      help="HTTP request timeout in seconds (default: 30)",
+  )
+  check_run_cmd.add_argument(
+      "--github-output",
+      type=Path,
+      default=None,
+      help="Optional path to GitHub Actions GITHUB_OUTPUT file",
+  )
+
   plist_cmd = subparsers.add_parser(
       "verify-plist",
       help="Verify CFBundleShortVersionString and CFBundleVersion in an archived Info.plist",
@@ -1051,6 +1233,8 @@ def main(argv: list[str] | None = None) -> int:
   args = parser.parse_args(argv)
   if args.command == "gate":
     cmd_gate(args)
+  elif args.command == "check-run":
+    cmd_check_run(args)
   elif args.command == "verify-plist":
     cmd_verify_plist(args)
   elif args.command == "encrypt-artifact":

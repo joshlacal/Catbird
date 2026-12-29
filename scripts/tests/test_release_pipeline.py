@@ -517,6 +517,7 @@ class WorkflowValidationTests(unittest.TestCase):
         msg="release-build-macos.yml must define at least one cron schedule",
     )
     self.assertIn("workflow_dispatch", on_block)
+    self.assertIn("workflow_call", on_block)
     # macOS Release builds must not run on routine PRs or every main push.
     self.assertNotIn("pull_request", on_block)
     self.assertNotIn("push", on_block)
@@ -680,6 +681,38 @@ class WorkflowValidationTests(unittest.TestCase):
     self.assertIn("tags", on_block["push"])
 
     jobs = data["jobs"]
+    # Pre-gate macOS verification jobs must stay outside the protected `release` environment
+    check_job = jobs["check-macos-build"]
+    self.assertNotIn("environment", check_job)
+    self.assertEqual(check_job["runs-on"], "ubuntu-24.04")
+    self.assertLessEqual(check_job["timeout-minutes"], 10)
+    self.assertEqual(check_job["permissions"], {"contents": "read", "checks": "read"})
+    for output_key in ("tag", "commit_sha", "has_passing_build"):
+      self.assertIn(output_key, check_job["outputs"])
+    check_runs_script = "\n".join(s.get("run", "") for s in check_job["steps"])
+    self.assertIn("verify_release_gate.py check-run", check_runs_script)
+    self.assertIn('Release Build (macOS)', check_runs_script)
+
+    verify_job = jobs["verify-macos-build"]
+    self.assertNotIn("environment", verify_job)
+    self.assertEqual(verify_job["name"], "Verify macOS Release Build")
+    self.assertEqual(verify_job["needs"], ["check-macos-build"])
+    self.assertIn("needs.check-macos-build.outputs.has_passing_build != 'true'", verify_job["if"])
+    self.assertEqual(verify_job["uses"], "./.github/workflows/release-build-macos.yml")
+    self.assertEqual(verify_job["permissions"], {"contents": "read"})
+
+    macos_wf = load_yaml(RELEASE_BUILD_MACOS_WORKFLOW)
+    expected_reusable_check_name = (
+        f"{verify_job['name']} / {macos_wf['jobs']['release-build-macos']['name']}"
+    )
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    try:
+      import verify_release_gate as vrg
+      self.assertEqual(expected_reusable_check_name, vrg.MACOS_REUSABLE_WORKFLOW_CHECK_NAME)
+    finally:
+      if str(REPO_ROOT / "scripts") in sys.path:
+        sys.path.remove(str(REPO_ROOT / "scripts"))
+
     for job_name in (
         "release-gate",
         "archive-ios",
@@ -690,6 +723,15 @@ class WorkflowValidationTests(unittest.TestCase):
     ):
       self.assertIn(job_name, jobs)
       self.assertEqual(jobs[job_name]["environment"], "release")
+
+    # release-gate must wait for check-macos-build and verify-macos-build before requesting approval
+    self.assertEqual(set(jobs["release-gate"]["needs"]), {"check-macos-build", "verify-macos-build"})
+    gate_if = jobs["release-gate"]["if"]
+    self.assertIn("always()", gate_if)
+    self.assertIn("!cancelled()", gate_if)
+    self.assertIn("needs.check-macos-build.result == 'success'", gate_if)
+    self.assertIn("needs.verify-macos-build.result == 'success'", gate_if)
+    self.assertIn("needs.verify-macos-build.result == 'skipped'", gate_if)
 
     # release-gate must have checks: read, export is_prerelease + version outputs,
     # stay within 10 minutes on Linux, and run inline entitlement, dependency, and OSV audits

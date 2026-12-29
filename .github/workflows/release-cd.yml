@@ -29,8 +29,66 @@ permissions:
   contents: read
 
 jobs:
+  check-macos-build:
+    name: Check macOS Release Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      commit_sha: ${{ steps.check.outputs.commit_sha }}
+      has_passing_build: ${{ steps.check.outputs.has_passing_build }}
+    steps:
+      - name: Resolve and validate release tag
+        id: resolve
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$INPUT_TAG"
+          else
+            tag="$REF_NAME"
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "error: Release tag '$tag' does not match semantic version pattern vMAJOR.MINOR.PATCH[-PRERELEASE]" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout Catbird at release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ steps.resolve.outputs.tag }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check for existing passing Release Build (macOS)
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_release_gate.py check-run \
+            --check "Release Build (macOS)" \
+            --github-output "$GITHUB_OUTPUT"
+
+  verify-macos-build:
+    name: Verify macOS Release Build
+    needs: [check-macos-build]
+    if: needs.check-macos-build.outputs.has_passing_build != 'true'
+    uses: ./.github/workflows/release-build-macos.yml
+    permissions:
+      contents: read
+
   release-gate:
     name: Release Approval Gate
+    needs: [check-macos-build, verify-macos-build]
+    if: always() && !cancelled() && needs.check-macos-build.result == 'success' && (needs.verify-macos-build.result == 'success' || needs.verify-macos-build.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
