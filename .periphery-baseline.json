@@ -81,28 +81,8 @@
       "var.instance:containsProblematicCharacters:unused": 1
     },
     "Catbird/Core/Extensions/Typography.swift": {
-      "enum:Design:unused": 1,
-      "enum:LineHeight:unused": 1,
-      "enum:Weight:unused": 1,
-      "function.method.instance:accessibilityStyledText(appState:):unused": 1,
-      "function.method.instance:accessibleText(appState:):unused": 1,
-      "function.method.instance:customKerning(pairs:):unused": 1,
       "function.method.instance:customScaledFont(size:weight:width:relativeTo:design:):unused": 1,
-      "function.method.instance:customTextScale(_:):unused": 1,
-      "function.method.instance:openTypeFeatures(_:):unused": 1,
-      "function.method.static:sfPro(size:weight:):unused": 1,
-      "function.method.static:sfProDisplay(size:weight:):unused": 1,
-      "function.method.static:sfProRounded(size:weight:):unused": 1,
-      "function.method.static:sfProText(size:weight:):unused": 1,
-      "function.method.static:sfProWidth(size:weight:width:):unused": 1,
-      "struct:AccessibleTextModifier:unused": 1,
-      "struct:ComprehensiveAccessibilityModifier:unused": 1,
-      "struct:CustomFontModifier:unused": 1,
-      "struct:FontManagerCustomFontModifier:unused": 1,
-      "var.static:normal:unused": 1,
-      "var.static:tight:unused": 1,
-      "var.static:tighter:unused": 1,
-      "var.static:wider:unused": 1
+      "struct:FontManagerCustomFontModifier:unused": 1
     },
     "Catbird/Core/Extensions/View+Extensions.swift": {
       "function.method.instance:accessibleOffset(x:y:appState:):unused": 1,
@@ -619,25 +599,14 @@
       "var.instance:seeded:assignOnlyProperty": 1
     },
     "Catbird/Core/State/FontManager.swift": {
-      "enum:SystemFontCall:unused": 1,
-      "function.free:system(_:design:):unused": 1,
-      "function.free:system(size:weight:design:):unused": 1,
-      "function.method.instance:accessibleFont(size:weight:relativeTo:):unused": 1,
-      "function.method.instance:appFont(_:):unused": 1,
-      "function.method.instance:scaledSize(_:for:):unused": 1,
       "function.method.instance:sizeScale(for:):unused": 1,
-      "function.method.static:appSystem(_:design:weight:):unused": 1,
-      "function.method.static:appSystem(size:weight:design:):unused": 1,
-      "struct:SystemFontBuilder:unused": 1,
       "var.instance:baseSizeBits:assignOnlyProperty": 1,
-      "var.instance:isAccessibilitySize:unused": 1,
       "var.instance:maxContentSizeCategory:unused": 1,
       "var.instance:packedFlags:assignOnlyProperty": 1,
       "var.instance:readingBodySizeScale:unused": 1,
       "var.instance:sizeScaleBits:assignOnlyProperty": 1,
       "var.instance:weight:assignOnlyProperty": 1,
       "var.instance:widthBits:assignOnlyProperty": 1,
-      "var.parameter:notification:unused": 1,
       "var.static:macOSChromeScale:unused": 1,
       "var.static:macOSReadingBodyScale:unused": 1
     },
@@ -696,26 +665,8 @@
       "var.instance:subscriberCount:unused": 1
     },
     "Catbird/Core/State/ThemeManager.swift": {
-      "function.free:brandColor(fromHex:):unused": 1,
-      "function.method.instance:activeOnAccent(for:contrast:):unused": 1,
-      "function.method.instance:applyTheme(to:):unused": 2,
       "function.method.instance:chromeSRGB(for:isHighContrast:):unused": 1,
-      "function.method.instance:configureToolbarAppearance(_:isDark:):unused": 1,
-      "function.method.instance:forceUpdateAllNavigationBarInstances(in:):unused": 1,
-      "function.method.instance:forceUpdateNavigationBars():unused": 1,
-      "function.method.instance:onAccentSRGB(for:isHighContrast:):unused": 1,
-      "function.method.instance:performLegacyForceUpdate():unused": 1,
-      "function.method.instance:tabBarBackgroundColor(for:):unused": 1,
-      "function.method.instance:textAccentSRGB(for:):unused": 1,
-      "function.method.instance:updateNavigationBarsRecursively(in:):unused": 1,
-      "var.instance:color:unused": 1,
-      "var.instance:darkColor:unused": 1,
-      "var.instance:dimBackgroundColor:unused": 1,
-      "var.instance:effectiveColorScheme:unused": 1,
-      "var.instance:tabBarBackgroundColor:unused": 1,
-      "var.instance:uiColor:unused": 1,
-      "var.instance:uiDarkColor:unused": 1,
-      "var.parameter:newScheme:unused": 1
+      "var.instance:dimBackgroundColor:unused": 1
     },
     "Catbird/Core/Telemetry/MetricKitManager.swift": {
       "function.method.instance:stop():unused": 1
@@ -851,56 +802,18 @@
       "var.instance:theme:unused": 1,
       "var.instance:tone:assignOnlyProperty": 1
     },
-    "Catbird/Core/UI/NavigationFontConfig.swift": {
-      "function.method.static:applyFonts(to:):unused": 1,
-      "function.method.static:createLargeTitleFont():unused": 1,
-      "function.method.static:createTitleFont():unused": 1,
-      "function.method.static:forceApplyToAllNavigationBars():unused": 1,
-      "function.method.static:forceUpdateNavigationBarsRecursively(in:):unused": 1,
-      "function.method.static:performFontUpdate():unused": 1
-    },
     "Catbird/Core/UI/PlatformAgeAccessView.swift": {
       "var.instance:openWindow:unused": 1
     },
     "Catbird/Core/UI/ThemeColors.swift": {
-      "function.method.instance:borderSRGB(_:):unused": 1,
-      "function.method.instance:color(for:generator:):unused": 1,
       "function.method.instance:semanticSRGB(_:):unused": 1,
       "function.method.instance:surfaceSRGB(_:):unused": 1,
       "function.method.instance:textSRGB(_:):unused": 1,
-      "function.method.static:adaptiveBorder(appState:):unused": 1,
-      "function.method.static:adaptiveBorder(appState:themeManager:isProminent:currentScheme:):unused": 1,
-      "function.method.static:adaptiveForeground(appState:defaultColor:):unused": 1,
-      "function.method.static:adaptiveSeparator(appState:themeManager:currentScheme:):unused": 1,
-      "function.method.static:adaptiveText(appSettings:themeManager:style:currentScheme:):unused": 1,
-      "function.method.static:dynamicSeparator(_:currentScheme:increaseContrast:):unused": 1,
-      "function.method.static:dynamicShadow(_:currentScheme:):unused": 1,
-      "function.method.static:dynamicThemed(light:dark:):unused": 1,
-      "function.method.static:glassOverlay(_:intensity:currentScheme:):unused": 1,
-      "function.method.static:themed(_:with:):unused": 1,
       "var.instance:accentChromeSRGB:unused": 1,
       "var.instance:accentTextSRGB:unused": 1,
       "var.instance:hexString:unused": 1,
       "var.instance:isDim:unused": 1,
-      "var.instance:onAccentSRGB:unused": 1,
-      "var.static:label:unused": 1,
-      "var.static:opaqueSeparator:unused": 1,
-      "var.static:quaternaryLabel:unused": 1,
-      "var.static:quaternarySystemFill:unused": 1,
-      "var.static:secondaryLabel:unused": 1,
-      "var.static:systemBlue:unused": 1,
-      "var.static:systemBrown:unused": 1,
-      "var.static:systemGray2:unused": 1,
-      "var.static:systemGray:unused": 1,
-      "var.static:systemGreen:unused": 1,
-      "var.static:systemIndigo:unused": 1,
-      "var.static:systemOrange:unused": 1,
-      "var.static:systemPink:unused": 1,
-      "var.static:systemPurple:unused": 1,
-      "var.static:systemRed:unused": 1,
-      "var.static:systemTeal:unused": 1,
-      "var.static:systemYellow:unused": 1,
-      "var.static:tertiaryLabel:unused": 1
+      "var.instance:onAccentSRGB:unused": 1
     },
     "Catbird/Core/UI/ThemedViewModifiers.swift": {
       "enum:GlassIntensity:unused": 1,
@@ -2896,5 +2809,5 @@
   },
   "initialized": true,
   "schemaVersion": 1,
-  "totalUnused": 1963
+  "totalUnused": 1877
 }

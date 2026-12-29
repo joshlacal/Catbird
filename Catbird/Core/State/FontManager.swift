@@ -129,17 +129,6 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         case .accessibilityExtraExtraExtraLarge: return 3.12
         }
     }
-    
-    /// Whether this is an accessibility size
-    var isAccessibilitySize: Bool {
-        switch self {
-        case .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge, 
-             .accessibilityExtraExtraLarge, .accessibilityExtraExtraExtraLarge:
-            return true
-        default:
-            return false
-        }
-    }
 
     var ordinal: UInt8 {
         switch self {
@@ -533,7 +522,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         #endif
     }
     
-    @objc private func contentSizeCategoryDidChange(_ notification: Notification) {
+    @objc private func contentSizeCategoryDidChange(_: Notification) {
         #if os(iOS)
         let newCategory = CrossPlatformContentSizeCategory(from: UIApplication.shared.preferredContentSizeCategory)
         if Thread.isMainThread {
@@ -1000,11 +989,6 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
     func scaledSize(_ baseSize: CGFloat) -> CGFloat {
         return baseSize * sizeScale
     }
-
-    /// Get scaled font size for a specific text role (applies `macOSReadingBodyScale` to `.body` on macOS).
-    func scaledSize(_ baseSize: CGFloat, for role: AppTextRole) -> CGFloat {
-        return baseSize * sizeScale(for: role)
-    }
     
     /// Create a scaled system font
     ///
@@ -1137,24 +1121,6 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
     /// stored "tight" shows as Normal. The stored value itself is kept.
     static func displayedLineSpacing(_ stored: String, supportsLineHeight: Bool) -> String {
         stored == "tight" && !supportsLineHeight ? "normal" : stored
-    }
-    
-    /// Create a font that respects accessibility settings
-    /// 
-    /// This hijacks the system by creating a custom UIFont that combines:
-    /// 1. Dynamic Type scaling (for accessibility)
-    /// 2. User's app-specific font size preference
-    /// 3. User's chosen font design (serif, rounded, etc.)
-    func accessibleFont(
-        size: CGFloat,
-        weight: Font.Weight = .regular,
-        relativeTo textStyle: Font.TextStyle
-    ) -> Font {
-        return resolvedFont(
-            baseSize: size,
-            weight: weight,
-            relativeTo: textStyle
-        )
     }
     
     /// Get appropriate font for a specific text role, optionally with an explicit weight
@@ -1548,18 +1514,6 @@ extension View {
         return self.modifier(AppFontModifier(role: appRole))
     }
     
-    /// Compatibility layer for .system() method calls on AppTextRole
-    @ViewBuilder
-    func appFont(_ systemCall: SystemFontCall) -> some View {
-        switch systemCall {
-        case .system(let textStyle, _, _):
-            let appRole = AppTextRole.from(textStyle)
-            self.modifier(AppFontModifier(role: appRole))
-        case .systemSize(let size, let weight, _):
-            self.modifier(CustomAppFontModifier(size: size, weight: weight, textStyle: .body))
-        }
-    }
-    
     /// Provide font manager to the environment
     func fontManager(_ manager: FontManager) -> some View {
         self.environment(\.fontManager, manager)
@@ -1602,129 +1556,6 @@ struct AppLineHeightModifier: ViewModifier {
             }
         } else {
             return content
-        }
-    }
-}
-
-// MARK: - Compatibility Types
-
-/// Represents system font calls found in existing code for compatibility
-enum SystemFontCall {
-    case system(Font.TextStyle, design: Font.Design = .default, weight: Font.Weight = .regular)
-    case systemSize(CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default)
-}
-
-// MARK: - Font Compatibility Extensions
-
-/// Extensions to handle common font patterns and method calls
-extension Font {
-    /// Compatibility layer for .system calls
-    static func appSystem(
-        _ textStyle: Font.TextStyle,
-        design: Font.Design = .default,
-        weight: Font.Weight = .regular
-    ) -> Font {
-        return .system(textStyle, design: design).weight(weight)
-    }
-    
-    /// Compatibility layer for size-based system calls
-    static func appSystem(
-        size: CGFloat,
-        weight: Font.Weight = .regular,
-        design: Font.Design = .default
-    ) -> Font {
-        return .system(size: size, weight: weight, design: design)
-    }
-}
-
-// MARK: - Global Compatibility Functions
-
-/// Global function to handle .system() calls that might appear in migrated code
-func system(
-    _ textStyle: Font.TextStyle,
-    design: Font.Design = .default
-) -> AppTextRole {
-    return AppTextRole.from(textStyle)
-}
-
-/// Global function to handle .system() calls with size
-func system(
-    size: CGFloat,
-    weight: Font.Weight = .regular,
-    design: Font.Design = .default
-) -> SystemFontCall {
-    return .systemSize(size, weight: weight, design: design)
-}
-
-// MARK: - Font Builder for System Calls
-
-/// A builder that can handle various system font calls and convert them to app font specifications
-struct SystemFontBuilder {
-    private let spec: SystemFontSpec
-    
-    enum SystemFontSpec {
-        case textStyle(Font.TextStyle, design: Font.Design, weight: Font.Weight)
-        case size(CGFloat, weight: Font.Weight, design: Font.Design)
-    }
-    
-    private init(_ spec: SystemFontSpec) {
-        self.spec = spec
-    }
-    
-    /// Create a system font with text style
-    static func system(
-        _ textStyle: Font.TextStyle,
-        design: Font.Design = .default
-    ) -> SystemFontBuilder {
-        return SystemFontBuilder(.textStyle(textStyle, design: design, weight: .regular))
-    }
-    
-    /// Create a system font with size
-    static func system(
-        size: CGFloat,
-        weight: Font.Weight = .regular,
-        design: Font.Design = .default
-    ) -> SystemFontBuilder {
-        return SystemFontBuilder(.size(size, weight: weight, design: design))
-    }
-    
-    /// Add weight to the font
-    func weight(_ weight: Font.Weight) -> SystemFontBuilder {
-        switch spec {
-        case .textStyle(let textStyle, let design, _):
-            return SystemFontBuilder(.textStyle(textStyle, design: design, weight: weight))
-        case .size(let size, _, let design):
-            return SystemFontBuilder(.size(size, weight: weight, design: design))
-        }
-    }
-    
-    /// Add design to the font
-    func design(_ design: Font.Design) -> SystemFontBuilder {
-        switch spec {
-        case .textStyle(let textStyle, _, let weight):
-            return SystemFontBuilder(.textStyle(textStyle, design: design, weight: weight))
-        case .size(let size, let weight, _):
-            return SystemFontBuilder(.size(size, weight: weight, design: design))
-        }
-    }
-    
-    /// Convert to AppTextRole for role-based fonts
-    func toAppTextRole() -> AppTextRole {
-        switch spec {
-        case .textStyle(let textStyle, _, _):
-            return AppTextRole.from(textStyle)
-        case .size:
-            return .body // Default for size-based fonts
-        }
-    }
-    
-    /// Convert to SystemFontCall for custom size fonts
-    func toSystemFontCall() -> SystemFontCall {
-        switch spec {
-        case .textStyle(let textStyle, let design, let weight):
-            return .system(textStyle, design: design, weight: weight)
-        case .size(let size, let weight, let design):
-            return .systemSize(size, weight: weight, design: design)
         }
     }
 }

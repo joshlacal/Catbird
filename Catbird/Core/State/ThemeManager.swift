@@ -7,12 +7,6 @@ import AppKit
 #endif
 import OSLog
 
-/// 6-digit hex → SwiftUI Color in sRGB, matching `docs/brand/contrast-audit.md`.
-/// Returns nil for malformed input so the caller can substitute a sane fallback.
-func brandColor(fromHex hex: String) -> Color? {
-    CatbirdSRGBColor(hex: hex)?.swiftUIColor
-}
-
 /// Catbird brand accent palettes. The raw value "default" is
 /// preserved for the renamed-from-`bluesky` case so existing
 /// UserDefaults entries continue to resolve correctly.
@@ -69,16 +63,6 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
         }
     }
 
-    /// Raw chrome / fill accent for light mode from `Brand.color`.
-    var color: Color {
-        precomputed.rawLightColor
-    }
-
-    /// Raw chrome / fill accent for dark mode from `Brand.color`.
-    var darkColor: Color {
-        precomputed.rawDarkColor
-    }
-
     /// Raw text-tier accent for light mode from `Brand.color`.
     var textColor: Color {
         precomputed.rawTextColor
@@ -96,22 +80,6 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
             return isHighContrast ? e.chromeDarkHighContrastSRGB : e.chromeDarkSRGB
         }
         return isHighContrast ? e.chromeLightHighContrastSRGB : e.chromeLightSRGB
-    }
-
-    /// WCAG AA-normal (>= 4.5:1 on canvas and card) text accent in sRGB.
-    func textAccentSRGB(for colorScheme: ColorScheme) -> CatbirdSRGBColor {
-        let e = precomputed
-        return colorScheme == .dark ? e.textDarkSRGB : e.textLightSRGB
-    }
-
-    /// WCAG 2.1 AA UI/Large-Text (>= 3.0:1 normal; >= 4.5:1 High Contrast) foreground
-    /// on top of `chromeSRGB(for:isHighContrast:)`: `#FFFFFF` or `#0B0D12`.
-    func onAccentSRGB(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> CatbirdSRGBColor {
-        let e = precomputed
-        if colorScheme == .dark {
-            return isHighContrast ? e.onAccentDarkHighContrastSRGB : e.onAccentDarkSRGB
-        }
-        return isHighContrast ? e.onAccentLightHighContrastSRGB : e.onAccentLightSRGB
     }
 
     func chromeColor(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> Color {
@@ -136,14 +104,6 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
     }
 
     #if os(iOS)
-    var uiColor: UIColor {
-        precomputed.uiLightColor
-    }
-
-    var uiDarkColor: UIColor {
-        precomputed.uiDarkColor
-    }
-
     func uiColor(for colorScheme: ColorScheme) -> UIColor {
         colorScheme == .dark ? precomputed.uiDarkColor : precomputed.uiLightColor
     }
@@ -291,7 +251,6 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
                 _ = self.applyWindowAppearanceImmediately()
             }
         }
-        ThemeColorCache.shared.invalidateTheme(theme)
 
         if isInitialBootstrap {
             #if os(iOS)
@@ -344,9 +303,6 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
 
             // Apply UI component themes in batches
             await applyUIComponentThemes()
-
-            // Selectively invalidate color cache (only for changed theme)
-            ThemeColorCache.shared.invalidateTheme(theme)
 
             // Force update navigation bars with optimized approach
             await optimizedNavigationBarUpdate()
@@ -590,155 +546,7 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
     }
     #endif
     
-    /// Force update all navigation bars typography (colors handled by system)
-    func forceUpdateNavigationBars() {
-        #if os(iOS)
-        let now = Date()
-        
-        // Debounce to prevent infinite loops
-        if now.timeIntervalSince(lastForceUpdateTime) < forceUpdateDebounceInterval {
-            logger.debug("Skipping force navigation bar update due to debouncing")
-            return
-        }
-        
-        lastForceUpdateTime = now
-        logger.info("Force updating navigation bar typography")
-        
-        // Re-apply navigation bar typography theme (not colors)
-        Task {
-            await applyToNavigationBar()
-        }
-        
-        // Force all existing navigation bars to update typography
-        Task { @MainActor in
-            self.performLegacyForceUpdate()
-        }
-        #endif
-    }
-    
-    /// Perform the legacy force update on main thread
-    private func performLegacyForceUpdate() {
-        #if os(iOS)
-        for scene in UIApplication.shared.connectedScenes {
-            guard let windowScene = scene as? UIWindowScene else { continue }
-            for window in windowScene.windows {
-                // Find all navigation controllers and force update their navigation bars
-                updateNavigationBarsRecursively(in: window.rootViewController)
-                
-                // Force update all UINavigationBar instances directly
-                forceUpdateAllNavigationBarInstances(in: window)
-                
-                // Force window to update
-                window.setNeedsDisplay()
-                window.layoutIfNeeded()
-            }
-        }
-        #endif
-    }
-#if os(iOS)
-
-    /// Aggressively find and update all UINavigationBar typography
-    private func forceUpdateAllNavigationBarInstances(in window: UIWindow) {
-        func findNavigationBars(in view: UIView) {
-            if let navBar = view as? UINavigationBar {
-                // Get current appearances (now only contain typography, not color overrides)
-                let standard = UINavigationBar.appearance().standardAppearance
-                let scrollEdge = UINavigationBar.appearance().scrollEdgeAppearance ?? standard
-                let compact = UINavigationBar.appearance().compactAppearance ?? standard
-                
-                // Force apply typography to this specific navigation bar
-                navBar.standardAppearance = standard
-                navBar.scrollEdgeAppearance = scrollEdge
-                navBar.compactAppearance = compact
-                
-                // Force immediate update (main thread only)
-                if Thread.isMainThread {
-                    navBar.setNeedsLayout()
-                    navBar.layoutIfNeeded()
-                    navBar.setNeedsDisplay()
-                }
-                
-                logger.debug("Force updated navigation bar typography: \(navBar)")
-            }
-            
-            // Recursively check all subviews
-            for subview in view.subviews {
-                findNavigationBars(in: subview)
-            }
-        }
-        
-        findNavigationBars(in: window)
-    }
-#endif // os(iOS)
-
-    /// Recursively update navigation bars in view controller hierarchy
-    #if os(iOS)
-    private func updateNavigationBarsRecursively(in viewController: UIViewController?) {
-        guard let vc = viewController else { return }
-        
-        if let navController = vc as? UINavigationController {
-            // Force the navigation bar to update its appearance
-            let navBar = navController.navigationBar
-            
-            // Get current appearances
-            let standard = UINavigationBar.appearance().standardAppearance
-            let scrollEdge = UINavigationBar.appearance().scrollEdgeAppearance ?? standard
-            let compact = UINavigationBar.appearance().compactAppearance ?? standard
-            
-            // Apply to this specific navigation bar
-            navBar.standardAppearance = standard
-            navBar.scrollEdgeAppearance = scrollEdge
-            navBar.compactAppearance = compact
-            
-            // Force update (main thread only)
-            if Thread.isMainThread {
-                navBar.setNeedsLayout()
-                navBar.layoutIfNeeded()
-                navBar.setNeedsDisplay()
-            }
-        }
-        
-        // Check children
-        for child in vc.children {
-            updateNavigationBarsRecursively(in: child)
-        }
-        
-        // Check presented view controller
-        if let presented = vc.presentedViewController {
-            updateNavigationBarsRecursively(in: presented)
-        }
-    }
-    #endif
-    
     // MARK: - SwiftUI Theme Colors
-    
-    /// Get the tab bar background color for current theme
-    func tabBarBackgroundColor(for colorScheme: ColorScheme) -> Color {
-        let effectiveScheme = effectiveColorScheme(for: colorScheme)
-        
-        switch (effectiveScheme, darkThemeMode) {
-        case (.dark, .black):
-            return Color.black
-        case (.dark, .dim):
-            return CatbirdSRGBColor.dimBackground.swiftUIColor
-        case (.light, _):
-            return Color.systemBackground
-        default:
-            return Color.systemBackground
-        }
-    }
-    
-    /// Get the tab bar background color for current theme (convenience property)
-    var tabBarBackgroundColor: Color {
-        // Default to current system color scheme if no override
-        let scheme: ColorScheme = colorSchemeOverride ?? .light
-        return tabBarBackgroundColor(for: scheme)
-    }
-    
-    /// Get the current effective color scheme based on override
-    var effectiveColorScheme: ColorScheme {
-        colorSchemeOverride ?? .light // Default to light if no override
-    }
     
     /// Get the dim background color from `Brand.color.dim.background` (`#111318`).
     var dimBackgroundColor: Color {
@@ -761,17 +569,6 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
     /// Active text-safe accent for inline links, mentions, hashtags and quiet labels.
     func activeAccentText(for colorScheme: ColorScheme) -> Color {
         currentAccentColor.textAccentColor(for: effectiveColorScheme(for: colorScheme))
-    }
-
-    /// Active WCAG AA-checked foreground (`#FFFFFF` vs `#0B0D12`) over `activeAccentChrome`.
-    func activeOnAccent(
-        for colorScheme: ColorScheme,
-        contrast: ColorSchemeContrast = .standard
-    ) -> Color {
-        currentAccentColor.onAccentColor(
-            for: effectiveColorScheme(for: colorScheme),
-            isHighContrast: contrast == .increased
-        )
     }
 
     /// Resolve the full semantic theme snapshot for SwiftUI `@Environment(\.catbirdTheme)`.
@@ -836,10 +633,9 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
     /// Called when the system appearance toggles live (e.g. Control Center Dark ↔ Light)
     /// while the app follows System appearance.
     @MainActor
-    func handleSystemColorSchemeChange(_ newScheme: ColorScheme) {
+    func handleSystemColorSchemeChange(_: ColorScheme) {
         guard colorSchemeOverride == nil else { return }
         clearLegacyListAppearanceOverrides()
-        ThemeColorCache.shared.invalidate()
         NotificationCenter.default.post(name: NSNotification.Name("ThemeChanged"), object: nil)
     }
     
@@ -894,48 +690,6 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
     var isUsingTrueBlack: Bool {
         darkThemeMode == .black
     }
-    
-    // MARK: - UIKit Bridge Methods
-    
-    #if os(iOS)
-    /// Apply typography theming to a specific navigation bar instance
-    /// This is useful for UIKit views embedded in SwiftUI (only applies fonts, not colors)
-    func applyTheme(to navigationBar: UINavigationBar) {
-        // Only apply typography - let SwiftUI handle colors for proper translucency
-        NavigationFontConfig.applyFonts(to: navigationBar, fontManager: fontManager)
-    }
-    
-    /// Apply theme to a specific toolbar instance
-    func applyTheme(to toolbar: UIToolbar) {
-        let appearance = UIToolbarAppearance()
-        
-        Task { @MainActor in
-            let isDark = await getCurrentEffectiveDarkMode()
-            self.configureToolbarAppearance(appearance, isDark: isDark)
-            toolbar.standardAppearance = appearance
-            toolbar.scrollEdgeAppearance = appearance
-        }
-    }
-    #endif
-    
-    #if os(iOS)
-    private func configureToolbarAppearance(_ appearance: UIToolbarAppearance, isDark: Bool) {
-//        if isDark {
-//            if darkThemeMode == .black {
-//                appearance.backgroundColor = UIColor.black
-//                appearance.shadowColor = .clear
-//            } else {
-//                // Dim mode
-//                let dimBackground = UIColor(red: 0.18, green: 0.18, blue: 0.20, alpha: 1.0)
-//                appearance.configureWithOpaqueBackground()
-//                appearance.backgroundColor = dimBackground
-//                appearance.shadowColor = .clear
-//            }
-//        } else {
-            appearance.configureWithDefaultBackground()
-//        }
-    }
-    #endif
 }
 
 // MARK: - View Modifiers

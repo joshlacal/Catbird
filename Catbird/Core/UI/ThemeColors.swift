@@ -6,7 +6,6 @@ import UIKit
 #elseif os(macOS)
 import AppKit
 #endif
-import os
 
 // MARK: - sRGB Token Math (WCAG 2.1)
 
@@ -238,8 +237,6 @@ struct CatbirdSRGBColor: Sendable, Equatable, Hashable {
 
 enum CatbirdThemePaletteTable {
   struct AccentEntry: Sendable {
-    let rawLightColor: Color
-    let rawDarkColor: Color
     let rawTextColor: Color
     let rawTextDarkColor: Color
 
@@ -322,9 +319,6 @@ enum CatbirdThemePaletteTable {
     let textSecondary: Color
     let textTertiary: Color
     let textDisabled: Color
-
-    let borderSubtleSRGB: CatbirdSRGBColor
-    let borderProminentSRGB: CatbirdSRGBColor
 
     let borderSubtle: Color
     let borderProminent: Color
@@ -434,8 +428,6 @@ enum CatbirdThemePaletteTable {
   static let accents: [AccentEntry] = AccentColorOption.allCases.map { option in
     let p = option.brandPalette
     let fallbackColor = CatbirdSRGBColor.catbirdFallbackAccent.swiftUIColor
-    let rawLightColor = CatbirdSRGBColor(hex: p.accentLight)?.swiftUIColor ?? fallbackColor
-    let rawDarkColor = CatbirdSRGBColor(hex: p.accentDark)?.swiftUIColor ?? fallbackColor
     let rawTextColor = CatbirdSRGBColor(hex: p.accentText)?.swiftUIColor ?? fallbackColor
     let rawTextDarkColor = CatbirdSRGBColor(hex: p.accentTextDark)?.swiftUIColor ?? fallbackColor
 
@@ -523,8 +515,6 @@ enum CatbirdThemePaletteTable {
       traits.userInterfaceStyle == .dark ? uiDark : uiLight
     }
     return AccentEntry(
-      rawLightColor: rawLightColor,
-      rawDarkColor: rawDarkColor,
       rawTextColor: rawTextColor,
       rawTextDarkColor: rawTextDarkColor,
       chromeLightSRGB: chromeLightSRGB,
@@ -567,8 +557,6 @@ enum CatbirdThemePaletteTable {
     )
     #else
     return AccentEntry(
-      rawLightColor: rawLightColor,
-      rawDarkColor: rawDarkColor,
       rawTextColor: rawTextColor,
       rawTextDarkColor: rawTextDarkColor,
       chromeLightSRGB: chromeLightSRGB,
@@ -731,8 +719,6 @@ enum CatbirdThemePaletteTable {
                 textSecondary: textSecondarySRGB.swiftUIColor,
                 textTertiary: textTertiarySRGB.swiftUIColor,
                 textDisabled: textDisabledSRGB.swiftUIColor,
-                borderSubtleSRGB: borderSubtleSRGB,
-                borderProminentSRGB: borderProminentSRGB,
                 borderSubtle: borderSubtleSRGB.swiftUIColor,
                 borderProminent: borderProminentSRGB.swiftUIColor,
                 shadowColor: shadowColor,
@@ -874,14 +860,6 @@ struct CatbirdThemeColors: Sendable, Equatable {
   }
 
   // MARK: - Border Tokens
-
-  func borderSRGB(_ role: CatbirdBorderRole) -> CatbirdSRGBColor {
-    let e = entry
-    switch role {
-    case .subtle: return e.borderSubtleSRGB
-    case .prominent: return e.borderProminentSRGB
-    }
-  }
 
   func border(_ role: CatbirdBorderRole) -> Color {
     let e = entry
@@ -1147,18 +1125,6 @@ extension Color {
         return theme.text(role)
     }
     
-    // MARK: - Separator Colors
-    
-    /// Dynamic separator color
-    static func dynamicSeparator(_ themeManager: ThemeManager, currentScheme: ColorScheme, increaseContrast: Bool = false) -> Color {
-        let theme = CatbirdThemeColors.resolve(
-            themeManager: themeManager,
-            colorScheme: currentScheme,
-            contrast: increaseContrast ? .increased : .standard
-        )
-        return theme.border(increaseContrast ? .prominent : .subtle)
-    }
-    
     // MARK: - Border Colors
     
     /// Dynamic border color for cards and containers
@@ -1171,32 +1137,6 @@ extension Color {
         return theme.border(isProminent || increaseContrast ? .prominent : .subtle)
     }
     
-    // MARK: - Special Purpose Colors
-    
-    /// Glass overlay color for blur effects
-    static func glassOverlay(_ themeManager: ThemeManager, intensity: GlassIntensity = .medium, currentScheme: ColorScheme) -> Color {
-        let colorScheme = themeManager.effectiveColorScheme(for: currentScheme)
-        
-        if colorScheme == .dark && themeManager.darkThemeMode == .black {
-            // No glass effect in true black mode
-            return Color.clear
-        }
-        
-        switch intensity {
-        case .subtle:
-            return Color.white.opacity(0.05)
-        case .medium:
-            return Color.white.opacity(0.08)
-        case .strong:
-            return Color.white.opacity(0.12)
-        }
-    }
-    
-    /// Shadow color that adapts to theme
-    static func dynamicShadow(_ themeManager: ThemeManager, currentScheme: ColorScheme) -> Color {
-        CatbirdThemeColors.resolve(themeManager: themeManager, colorScheme: currentScheme).shadowColor()
-    }
-    
     // MARK: - Cross-Platform System Colors
 
     static let systemBackground = Color(platformColor: PlatformColor.platformSystemBackground)
@@ -1204,61 +1144,10 @@ extension Color {
     static let tertiarySystemBackground = Color(platformColor: PlatformColor.platformTertiarySystemBackground)
     static let systemGroupedBackground = Color(platformColor: PlatformColor.platformSystemGroupedBackground)
     static let secondarySystemGroupedBackground = Color(platformColor: PlatformColor.platformSecondarySystemGroupedBackground)
-    static let label = Color(platformColor: PlatformColor.platformLabel)
-    static let secondaryLabel = Color(platformColor: PlatformColor.platformSecondaryLabel)
-    static let tertiaryLabel = Color(platformColor: PlatformColor.platformTertiaryLabel)
-    static let quaternaryLabel = Color(platformColor: PlatformColor.platformQuaternaryLabel)
     static let systemFill = Color(platformColor: PlatformColor.platformSystemFill)
-    static let quaternarySystemFill = Color(platformColor: PlatformColor.platformQuaternarySystemFill)
-    static let systemBlue = Color(platformColor: PlatformColor.platformSystemBlue)
-    static let systemRed = Color(platformColor: PlatformColor.platformSystemRed)
-    static let systemGreen = Color(platformColor: PlatformColor.platformSystemGreen)
-    static let systemOrange = Color(platformColor: PlatformColor.platformSystemOrange)
-    static let systemYellow = Color(platformColor: PlatformColor.platformSystemYellow)
-    static let systemPink = Color(platformColor: PlatformColor.platformSystemPink)
-    static let systemPurple = Color(platformColor: PlatformColor.platformSystemPurple)
-    static let systemTeal = Color(platformColor: PlatformColor.platformSystemTeal)
-    static let systemIndigo = Color(platformColor: PlatformColor.platformSystemIndigo)
-    static let systemBrown = Color(platformColor: PlatformColor.platformSystemBrown)
-    static let systemGray = Color(platformColor: PlatformColor.platformSystemGray)
-    static let systemGray2 = Color(platformColor: PlatformColor.platformSystemGray2)
     static let systemGray4 = Color(platformColor: PlatformColor.platformSystemGray4)
     static let systemGray6 = Color(platformColor: PlatformColor.platformSystemGray6)
     static let separator = Color(platformColor: PlatformColor.platformSeparator)
-    static let opaqueSeparator = Color(platformColor: PlatformColor.platformOpaqueSeparator)
-}
-
-// MARK: - Theme Color Cache
-
-/// Performance optimization: Cache calculated colors with lock-based thread safety
-/// Uses OSAllocatedUnfairLock for minimal blocking (nanoseconds) - much faster than DispatchQueue.sync
-class ThemeColorCache {
-    static let shared = ThemeColorCache()
-
-    private var cache: [String: Color] = [:]
-    private let lock = OSAllocatedUnfairLock()
-
-    func color(for key: String, generator: () -> Color) -> Color {
-        let cached: Color? = lock.withLock { cache[key] }
-        if let cached = cached {
-            return cached
-        }
-
-        let color = generator()
-        lock.withLock { cache[key] = color }
-        return color
-    }
-
-    func invalidate() {
-        lock.withLock { cache.removeAll() }
-    }
-
-    /// Selectively invalidate cache entries for a specific theme
-    func invalidateTheme(_ theme: String) {
-        lock.withLock {
-            cache = cache.filter { !$0.key.hasPrefix(theme) && !$0.key.hasPrefix("dynamic") }
-        }
-    }
 }
 
 // MARK: - Accessibility Color Extensions
@@ -1270,87 +1159,9 @@ extension Color {
         return increaseContrast ? defaultColor.opacity(0.95) : defaultColor
     }
     
-    /// Adaptive foreground color that respects contrast settings
-    static func adaptiveForeground(appState: AppState?, defaultColor: Color) -> Color {
-        let increaseContrast = appState?.appSettings.effectiveIncreaseContrast ?? false
-        return increaseContrast ? .primary : defaultColor
-    }
-    
-    /// Adaptive border color that respects contrast settings
-    static func adaptiveBorder(appState: AppState?) -> Color {
-        let increaseContrast = appState?.appSettings.effectiveIncreaseContrast ?? false
-        return increaseContrast ? .primary.opacity(0.3) : .gray.opacity(0.2)
-    }
-    
     /// Adaptive text color that respects contrast settings
     static func adaptiveText(appState: AppState?, themeManager: ThemeManager, style: TextStyle = .primary, currentScheme: ColorScheme) -> Color {
         let increaseContrast = appState?.appSettings.effectiveIncreaseContrast ?? false
         return dynamicText(themeManager, style: style, currentScheme: currentScheme, increaseContrast: increaseContrast)
     }
-
-    /// Adaptive text color variant that accepts AppSettings directly
-    static func adaptiveText(appSettings: AppSettings?, themeManager: ThemeManager, style: TextStyle = .primary, currentScheme: ColorScheme) -> Color {
-        let increaseContrast = appSettings?.effectiveIncreaseContrast ?? false
-        return dynamicText(themeManager, style: style, currentScheme: currentScheme, increaseContrast: increaseContrast)
-    }
-    
-    /// Adaptive border color that respects theme and contrast settings
-    static func adaptiveBorder(appState: AppState?, themeManager: ThemeManager, isProminent: Bool = false, currentScheme: ColorScheme) -> Color {
-        let increaseContrast = appState?.appSettings.effectiveIncreaseContrast ?? false
-        return dynamicBorder(themeManager, isProminent: isProminent, currentScheme: currentScheme, increaseContrast: increaseContrast)
-    }
-    
-    /// Adaptive separator color that respects contrast settings
-    static func adaptiveSeparator(appState: AppState?, themeManager: ThemeManager, currentScheme: ColorScheme) -> Color {
-        let increaseContrast = appState?.appSettings.effectiveIncreaseContrast ?? false
-        return dynamicSeparator(themeManager, currentScheme: currentScheme, increaseContrast: increaseContrast)
-    }
 }
-
-// MARK: - UIColor / NSColor Extensions
-
-#if os(iOS)
-extension UIColor {
-    
-    /// Convert our theme system colors to UIColor for UIKit components
-    static func themed(_ color: (ThemeManager) -> Color, with themeManager: ThemeManager) -> UIColor {
-        return UIColor(color(themeManager))
-    }
-    
-    /// Helper to create dynamic colors that respond to theme changes
-    static func dynamicThemed(
-        light: @escaping () -> UIColor,
-        dark: @escaping (ThemeManager.DarkThemeMode) -> UIColor
-    ) -> UIColor {
-        return UIColor { traitCollection in
-            if traitCollection.userInterfaceStyle == .dark {
-                return dark(.dim)
-            } else {
-                return light()
-            }
-        }
-    }
-}
-#elseif os(macOS)
-extension NSColor {
-    
-    /// Convert our theme system colors to NSColor for macOS components
-    static func themed(_ color: (ThemeManager) -> Color, with themeManager: ThemeManager) -> NSColor {
-        return NSColor(color(themeManager))
-    }
-    
-    /// Helper to create dynamic colors that respond to theme changes
-    static func dynamicThemed(
-        light: @escaping () -> NSColor,
-        dark: @escaping (ThemeManager.DarkThemeMode) -> NSColor
-    ) -> NSColor {
-        return NSColor(name: nil) { appearance in
-            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
-                return dark(.dim)
-            } else {
-                return light()
-            }
-        }
-    }
-}
-#endif
