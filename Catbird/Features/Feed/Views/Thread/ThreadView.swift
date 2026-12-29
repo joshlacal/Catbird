@@ -116,6 +116,20 @@ struct ThreadView: View {
             Text("Layout", comment: "Menu picker title for thread display layout")
           }
           .pickerStyle(.inline)
+
+          Divider()
+
+          Button {
+            dockCurrentThread()
+          } label: {
+            Label(
+              String(
+                localized: "Dock Thread",
+                comment: "Thread toolbar menu action to minimize the current thread to the docked pill."
+              ),
+              systemImage: "arrow.down.right.and.arrow.up.left"
+            )
+          }
         } label: {
           Image(systemName: "line.3.horizontal.decrease").macOSHitTarget()
         }
@@ -193,6 +207,22 @@ struct ThreadView: View {
         )
     }
 
+  private func dockCurrentThread() {
+    let handle = anchorPost?.author.handle.description ?? ""
+    sceneContext?.dockedThreadState.dock(
+      postURI: postURI,
+      visibilityContext: visibilityContext,
+      authorHandle: handle,
+      sourceTabIndex: sceneContext?.navigationManager.currentTabIndex ?? 0,
+      threadManager: nil,
+      scrollState: .empty,
+      isFromCollapsedPinnedPane: false
+    )
+    if !path.isEmpty {
+      path.removeLast()
+    }
+  }
+
     private func updateSort(_ sort: String) {
         appState.appSettings.threadSortOrder = sort
         Task {
@@ -241,6 +271,7 @@ private struct UIKitThreadViewWrapper: View {
 /// Uses the V2 thread API (flat array of ThreadItem with depth values)
 private struct SwiftUIThreadView: View {
     @Environment(AppState.self) private var appState: AppState
+    @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
     @Environment(\.catbirdTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let postURI: ATProtocolURI
@@ -429,7 +460,7 @@ private struct SwiftUIThreadView: View {
         makeThreadRowView(row, isActionLoading: isLoadingHiddenReplies) { loadHiddenReplies() }
       case .automatedFunnelDisclosure:
         makeThreadRowView(row) { toggleAutomatedFunnelReplies() }
-      case .collapsedBranch(let parentID, _):
+      case .collapsedBranch(let parentID, _, _):
         makeThreadRowView(row) { toggleBranchCollapse(parentID) }
       case .ancestor, .reply, .tombstone, .readMore, .collapsedCycle:
         makeThreadRowView(
@@ -504,6 +535,20 @@ private struct SwiftUIThreadView: View {
 
     private func loadInitialThread() async {
         logger.debug("loadInitialThread: Starting for URI: \(postURI.uriString())")
+      if let restored = sceneContext?.dockedThreadState.consumeRestorePayload(
+        for: postURI,
+        visibilityContext: visibilityContext
+      ), let cachedManager = restored.threadManager, cachedManager.hasReusableThreadData {
+        threadManager = cachedManager
+        collapsedBranchIDs = restored.scrollState.collapsedBranchIDs
+        hasLoadedHiddenReplies = restored.scrollState.hasLoadedHiddenReplies
+        isAutomatedFunnelRepliesExpanded = restored.scrollState.isAutomatedFunnelRepliesExpanded
+        hasOtherReplies = cachedManager.threadData?.hasOtherReplies ?? false
+        processThreadData()
+        isLoading = false
+        return
+      }
+
         isLoading = true
         contentOpacity = 0
 
