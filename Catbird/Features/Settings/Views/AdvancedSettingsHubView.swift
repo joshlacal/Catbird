@@ -1,8 +1,17 @@
 import SwiftUI
 
 struct AdvancedSettingsHubView: View {
+  @Environment(AppState.self) private var appState
   let initialFocus: SettingsControlID?
   init(initialFocus: SettingsControlID? = nil) { self.initialFocus = initialFocus }
+
+  private var developerModeBinding: Binding<Bool> {
+    Binding(
+      get: { appState.appSettings.atprotoDeveloperMode },
+      set: { appState.appSettings.atprotoDeveloperMode = $0 }
+    )
+  }
+
   var body: some View {
     SettingsFocusedForm(initialFocus: initialFocus) {
       Section {
@@ -31,8 +40,19 @@ struct AdvancedSettingsHubView: View {
           family: .advanced
         )
       }
-      #if DEBUG
-      Section("Developer") {
+      Section {
+        Toggle(isOn: developerModeBinding) {
+          VStack(alignment: .leading, spacing: Space.hairline) {
+            Text("ATProto Developer Mode")
+              .appFont(AppTextRole.body)
+            Text("Inspect raw Petrel records, DID documents, and client tags in-app")
+              .appFont(AppTextRole.caption)
+              .foregroundStyle(.secondary)
+          }
+        }
+        .settingsControl(.init(rawValue: "advanced.atprotoDeveloperMode"))
+        .accessibilityIdentifier("settings.advanced.atprotoDeveloperMode")
+        #if DEBUG
         if CatbirdFeatures.repositoryTools {
           NavigationLink(destination: DataBackupSettingsView()) {
             SettingsNavigationRow(
@@ -43,8 +63,16 @@ struct AdvancedSettingsHubView: View {
             )
           }
         }
+        #endif
+      } header: {
+        Text("Developer")
+      } footer: {
+        Text(
+          "Adds “Inspect ATProto Record”, “Copy AT-URI”, and “Copy Author DID” to post, profile, "
+            + "feed, list, and starter pack menus, shows client via tags in threads, and expands "
+            + "CID diffs on edited quotes."
+        )
       }
-      #endif
     }
     .navigationTitle("Advanced")
     .modifier(AdvancedHubInlineTitleModifier())

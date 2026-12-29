@@ -148,6 +148,10 @@
     let openAccountSwitcher: @MainActor () -> Void
     let toggleAskCatbird: @MainActor () -> Void
     let canUseAskCatbird: Bool
+    let togglePinDetailPane: @MainActor () -> Void
+    let canTogglePinDetailPane: Bool
+    let isDetailPanePinned: Bool
+    let canPinDetailPane: Bool
   }
 
   extension FocusedValues {
@@ -316,6 +320,18 @@
         }
         .keyboardShortcut("k", modifiers: .command)
         .disabled(!isAuthenticated || windowActions?.canUseAskCatbird != true)
+
+        Button {
+          windowActions?.togglePinDetailPane()
+        } label: {
+          if windowActions?.isDetailPanePinned == true {
+            Text("Unpin Detail Pane", comment: "macOS Navigate menu item to unpin the side-by-side detail pane.")
+          } else {
+            Text("Pin Detail Pane", comment: "macOS Navigate menu item to pin the current detail pane side-by-side.")
+          }
+        }
+        .keyboardShortcut("p", modifiers: [.command, .shift])
+        .disabled(!isAuthenticated || windowActions?.canTogglePinDetailPane != true)
 
         Button {
           windowActions?.navigateBack()

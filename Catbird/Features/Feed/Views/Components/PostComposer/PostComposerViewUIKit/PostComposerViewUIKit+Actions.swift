@@ -198,7 +198,9 @@ extension PostComposerViewUIKit {
         return
       }
 
-      if isPublicDestination, !appState.networkMonitor.isConnected, !appState.userDID.isEmpty {
+      if isPublicDestination, !vm.isPostingAsAlternateAccount,
+        !appState.networkMonitor.isConnected, !appState.userDID.isEmpty
+      {
         do {
           try appState.ageAccess.require(.generalContent)
           try vm.ensureDraftReferencesReadyForPosting()
@@ -245,7 +247,7 @@ extension PostComposerViewUIKit {
         case .cancelled:
           isSubmitting = false
           return
-        case .transient where isPublicDestination && !appState.userDID.isEmpty:
+        case .transient where isPublicDestination && !vm.isPostingAsAlternateAccount && !appState.userDID.isEmpty:
           pcActionsLogger.info("PostComposerActions: Transient submit failure; queueing in ComposerOutbox - error: \(String(describing: error), privacy: .public)")
           await enqueueToOutboxAndDismiss(vm: vm, snapshot: snapshot, content: content, recordKeys: preassignedRKeys)
         case .transient, .terminal:

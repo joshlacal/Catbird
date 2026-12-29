@@ -147,6 +147,9 @@
     lazy var quoteOpenHandler: (ATProtocolURI) -> Void = { [weak self] uri in
       self?.actions?.openPostURI(uri)
     }
+    lazy var staleQuoteTapHandler: (StaleQuoteState) -> Void = { [weak self] state in
+      self?.actions?.openStaleQuote(state)
+    }
     lazy var quoteImageSelectHandler:
       (
         [AppBskyEmbedImages.ViewImage], Int, NativeRowMediaZoomSource?, [String: UIImage]
