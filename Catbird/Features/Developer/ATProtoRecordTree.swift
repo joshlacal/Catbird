@@ -93,28 +93,9 @@ enum ATProtoPostMetadataExtractor {
     normalizedVia(from: post.extraFields["via"])
   }
 
-  /// Returns the trimmed non-empty `via` client tag from an `ATProtocolUnknown` record.
-  static func extractVia(from record: ATProtocolUnknown) -> String? {
-    if let feedPost = record.decoded(AppBskyFeedPost.self) {
-      return extractVia(from: feedPost)
-    }
-    if let data = try? record.toData() {
-      return extractVia(from: data)
-    }
-    return nil
-  }
-
   /// Returns the trimmed non-empty `via` client tag from untyped `ATProtoData`.
   static func extractVia(from data: ATProtoData) -> String? {
     normalizedVia(from: data["via"])
-  }
-
-  /// Returns the trimmed non-empty `via` client tag from raw JSON `Data`.
-  static func extractVia(fromJSON data: Data) -> String? {
-    guard let decoded = try? JSONDecoder().decode(ATProtoData.self, from: data) else {
-      return nil
-    }
-    return extractVia(from: decoded)
   }
 
   /// Returns all undeclared top-level extension fields on an `app.bsky.feed.post` payload.
@@ -127,14 +108,6 @@ enum ATProtoPostMetadataExtractor {
       extras[key] = value
     }
     return extras
-  }
-
-  /// Returns all undeclared top-level extension fields from raw JSON `Data`.
-  static func extensionFields(fromJSON data: Data, collection: String? = nil) -> [String: ATProtoData] {
-    guard let decoded = try? JSONDecoder().decode(ATProtoData.self, from: data) else {
-      return [:]
-    }
-    return extensionFields(from: decoded, collection: collection)
   }
 
   private static func normalizedVia(from value: ATProtoData?) -> String? {

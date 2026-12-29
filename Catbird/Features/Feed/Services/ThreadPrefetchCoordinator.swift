@@ -12,6 +12,7 @@ import os
 /// Scopes a speculative thread prefetch to one account and the active thread fetch parameters.
 struct ThreadPrefetchKey: Hashable, Sendable {
   let userDID: String
+  // periphery:ignore - Synthesized Hashable separates posts by URI in the prefetch cache.
   let uri: String
   let fetchDepth: Int
   let fetchBranchingFactor: Int?
@@ -26,20 +27,6 @@ struct ThreadPrefetchKey: Hashable, Sendable {
   ) {
     self.userDID = userDID
     self.uri = uri.uriString()
-    self.fetchDepth = fetchDepth
-    self.fetchBranchingFactor = fetchBranchingFactor
-    self.sort = sort
-  }
-
-  init(
-    userDID: String,
-    uriString: String,
-    fetchDepth: Int,
-    fetchBranchingFactor: Int?,
-    sort: String
-  ) {
-    self.userDID = userDID
-    self.uri = uriString
     self.fetchDepth = fetchDepth
     self.fetchBranchingFactor = fetchBranchingFactor
     self.sort = sort
@@ -185,31 +172,5 @@ final class ThreadPrefetchCache: @unchecked Sendable {
     for task in tasksToCancel {
       task.cancel()
     }
-  }
-
-  var entryCount: Int {
-    let now = nowProvider()
-    var expiredTasks: [Task<ThreadPrefetchResult, Never>] = []
-    let count = storage.withLock { store -> Int in
-      expiredTasks.append(contentsOf: store.pruneExpired(now: now, ttl: ttl))
-      return store.entries.count
-    }
-    for task in expiredTasks {
-      task.cancel()
-    }
-    return count
-  }
-
-  func containsEntry(for key: ThreadPrefetchKey) -> Bool {
-    let now = nowProvider()
-    var expiredTasks: [Task<ThreadPrefetchResult, Never>] = []
-    let exists = storage.withLock { store -> Bool in
-      expiredTasks.append(contentsOf: store.pruneExpired(now: now, ttl: ttl))
-      return store.entries[key] != nil
-    }
-    for task in expiredTasks {
-      task.cancel()
-    }
-    return exists
   }
 }
