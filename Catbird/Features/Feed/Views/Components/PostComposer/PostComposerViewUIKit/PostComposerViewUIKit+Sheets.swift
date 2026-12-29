@@ -115,6 +115,19 @@ extension PostComposerViewUIKit {
           }
         }
       }
+      .sheet(item: $inlineAccountPickerRequest) { _ in
+        ComposerInlineAccountPickerSheet(
+          accounts: composerPostingAccounts(viewModel: vm),
+          selectedAccountDID: vm.activePostingAccount.did,
+          primaryAccountDID: appState.userDID,
+          onSelectAccount: { account in
+            vm.selectPostingAccountInPlace(account)
+          },
+          onManageAccounts: {
+            openFullAccountSwitcherFromInlinePicker(viewModel: vm)
+          }
+        )
+      }
       .sheet(isPresented: $showingAccountSwitcher) {
         let transfer = accountSwitchSnapshot
         AccountSwitcherView(

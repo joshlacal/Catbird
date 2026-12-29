@@ -824,6 +824,104 @@ extension PostComposerViewModel {
             updatePostContent()
         }
     }
+
+  // MARK: - Tracking Parameter Paste Cleaning & Undo
+
+  /// Records a tracking-parameter clean performed during paste and immediately recomputes
+  /// Petrel UTF-8 byte-slice rich-text facets against the cleaned post string.
+  @discardableResult
+  func recordCleanedTrackingLinkPaste(
+    _ result: URLTrackerStripResult,
+    previousText: String,
+    previousSelection: NSRange,
+    previousLinkFacets: [RichTextFacetUtils.LinkFacet]
+  ) -> [AppBskyRichtextFacet] {
+    guard result.didStrip else {
+      return URLTrackerStripper.recomputeFacets(
+        in: postText,
+        manualLinkFacets: activeLinkFacets,
+        resolvedProfiles: resolvedProfiles
+      )
+    }
+
+    let application = URLTrackerStripper.applyPaste(
+      originalPastedText: result.originalText,
+      into: previousText,
+      replacingUTF16Range: previousSelection,
+      existingLinkFacets: previousLinkFacets,
+      resolvedProfiles: resolvedProfiles
+    )
+    cleanedTrackingLinkUndo = application.undoState
+    activeLinkFacets = application.updatedLinkFacets
+
+    isUpdatingText = true
+    postText = application.cleanedPostText
+    cursorPosition = application.caretUTF16
+    updateAttributedText(facets: application.facets)
+    isUpdatingText = false
+
+    handleDetectedURLsOptimized(
+      PostParser.parsePostContent(
+        postText,
+        addedLinks: manualLinkFacets,
+        resolvedProfiles: resolvedProfiles
+      ).urls
+    )
+    return application.facets
+  }
+
+  /// Restores the exact original pasted URL and recomputes UTF-8 byte-slice facets.
+  @discardableResult
+  func undoCleanedTrackingLink() -> NSRange? {
+    guard let undoState = cleanedTrackingLinkUndo else { return nil }
+    cleanedTrackingLinkUndo = nil
+
+    let restoration = URLTrackerStripper.undo(
+      undoState,
+      currentText: postText,
+      currentLinkFacets: activeLinkFacets,
+      resolvedProfiles: resolvedProfiles
+    )
+
+    textProcessingDebounceTask?.cancel()
+    isUpdatingText = true
+    activeLinkFacets = restoration.restoredLinkFacets
+    postText = restoration.restoredPostText
+    cursorPosition = restoration.caretUTF16
+    updateAttributedText(facets: restoration.facets)
+    isUpdatingText = false
+
+    #if os(iOS)
+      if let textView = activeRichTextView {
+        let font =
+          textView.font
+          ?? AppUIFont.font(
+            appState.fontManager,
+            size: Typography.Size.body,
+            weight: .regular,
+            textStyle: .body
+          )
+        let mutable = NSMutableAttributedString(attributedString: richAttributedText)
+        let fullRange = NSRange(location: 0, length: mutable.length)
+        mutable.addAttribute(.font, value: font, range: fullRange)
+        textView.attributedText = mutable
+        let safeLocation = min(max(0, restoration.caretUTF16), mutable.length)
+        textView.selectedRange = NSRange(location: safeLocation, length: 0)
+      }
+    #endif
+
+    let (_, urls) = PostParser.parsePostContent(
+      postText,
+      addedLinks: manualLinkFacets,
+      resolvedProfiles: resolvedProfiles
+    )
+    handleDetectedURLsOptimized(urls)
+    return NSRange(location: restoration.caretUTF16, length: 0)
+  }
+
+  func dismissCleanedTrackingLinkUndo() {
+    cleanedTrackingLinkUndo = nil
+  }
 }
 
 // Debug helper for attributed string summary (NSAttributedString)

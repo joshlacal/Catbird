@@ -869,6 +869,13 @@ private struct SceneSwiftUIModalSheetsModifier<ComposerContent: View>: ViewModif
             .environment(appStateManager)
             .environment(context)
         }
+        .sheet(item: $context.recordInspectorRequest) { request in
+          ATProtoRecordInspectorSheet(target: request.target)
+            .applyAppStateEnvironment(appState)
+            .environment(appStateManager)
+            .environment(context)
+            .toastContainer(using: appState.toastManager)
+        }
         .sheet(isPresented: $context.showingAccountSwitcher) {
           AccountSwitcherView()
             .applyAppStateEnvironment(appState)
