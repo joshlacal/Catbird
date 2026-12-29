@@ -105,21 +105,33 @@ struct WidgetHandoffStoreTests {
     let aliceToken2 = try register(
       did: "did:plc:alice", slotKey: "slot", defaults: defaults, now: now.addingTimeInterval(10)
     )
-    // Past the first registration's lifetime, inside the refreshed one.
-    let checkTime = now.addingTimeInterval(WidgetHandoffStore.tokenTTL + 5)
 
     #expect(aliceToken1 == aliceToken2)
     #expect(aliceToken1 != bobToken)
+
+    let coexistTime = now.addingTimeInterval(20)
     #expect(
       WidgetHandoffStore.resolveAccountDID(
-        forToken: aliceToken1, expectedHost: "compose", defaults: defaults, now: checkTime
+        forToken: aliceToken1, expectedHost: "compose", defaults: defaults, now: coexistTime
       ) == "did:plc:alice"
     )
     #expect(
       WidgetHandoffStore.resolveAccountDID(
-        forToken: bobToken, expectedHost: "compose", defaults: defaults,
-        now: now.addingTimeInterval(20)
+        forToken: bobToken, expectedHost: "compose", defaults: defaults, now: coexistTime
       ) == "did:plc:bob"
+    )
+
+    // Past the first registration's lifetime, inside the refreshed one.
+    let afterOriginalExpiry = now.addingTimeInterval(WidgetHandoffStore.tokenTTL + 5)
+    #expect(
+      WidgetHandoffStore.resolveAccountDID(
+        forToken: aliceToken1, expectedHost: "compose", defaults: defaults, now: afterOriginalExpiry
+      ) == "did:plc:alice"
+    )
+    #expect(
+      WidgetHandoffStore.resolveAccountDID(
+        forToken: bobToken, expectedHost: "compose", defaults: defaults, now: afterOriginalExpiry
+      ) == nil
     )
   }
 

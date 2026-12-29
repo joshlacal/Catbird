@@ -114,7 +114,7 @@ final class SkyResources: @unchecked Sendable {
     }
   }
 
-  // swiftlint:disable identifier_name
+  // swiftlint:disable identifier_name - -- reason: Short 2D noise coordinates match shader math (DECISIONS.md)
   /// 256×256 tileable value noise with four octaves in RGBA.
   private static func buildNoiseTexture(device: MTLDevice, queue: MTLCommandQueue) -> MTLTexture? {
     let size = 256

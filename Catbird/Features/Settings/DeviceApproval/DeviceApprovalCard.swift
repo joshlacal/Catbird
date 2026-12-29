@@ -236,16 +236,35 @@ struct DeviceApprovalTracking: ViewModifier {
     let isActive: Bool
   }
 
+  private struct DevicesRouteKey: Equatable {
+    let accountDID: String
+    let isActive: Bool
+    let handlesDevicesRoute: Bool
+    let pendingRouteID: UUID?
+  }
+
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.scenePhase) private var scenePhase
   @Bindable var model: DeviceApprovalModel
   var isActive: Bool = true
+  var handlesDevicesRoute: Bool = false
 
   private var activeTrackingKey: TrackingKey {
     TrackingKey(accountDID: appState.userDID, isActive: isActive)
   }
 
+  private var devicesRouteKey: DevicesRouteKey {
+    DevicesRouteKey(
+      accountDID: appState.userDID,
+      isActive: isActive,
+      handlesDevicesRoute: handlesDevicesRoute,
+      pendingRouteID: sceneContext?.pendingEncryptedChatDevicesRoute
+    )
+  }
+
   func body(content: Content) -> some View {
+    let route = devicesRouteKey
     content
       .task(id: activeTrackingKey) {
         guard isActive else { return }
@@ -268,9 +287,18 @@ struct DeviceApprovalTracking: ViewModifier {
           await model.refresh(appState: appState)
         }
       }
-      .onReceive(NotificationCenter.default.publisher(for: RecoveryDeviceNotifier.openDevicesNotification)) { _ in
-        guard isActive else { return }
-        model.acknowledgeRecoveryAddedDevices(accountDID: appState.userDID)
+      .task(id: route) {
+        // A task started for a previous account or request must not consume a newer route.
+        guard !Task.isCancelled, route.handlesDevicesRoute, route.isActive,
+          let pendingID = route.pendingRouteID,
+          let sceneContext,
+          !sceneContext.isInvalidated,
+          sceneContext.accountDID == route.accountDID,
+          route.accountDID == appState.userDID,
+          sceneContext.pendingEncryptedChatDevicesRoute == pendingID,
+          sceneContext.consumePendingEncryptedChatDevicesRoute() == pendingID
+        else { return }
+        model.acknowledgeRecoveryAddedDevices(accountDID: route.accountDID)
         model.presentedSheet = .devices
       }
       .signOutPreflight(coordinator: model.signOutPreflight)
