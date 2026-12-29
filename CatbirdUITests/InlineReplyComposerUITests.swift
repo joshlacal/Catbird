@@ -32,10 +32,10 @@ final class InlineReplyComposerUITests: XCTestCase {
   private func assertImagePaste(after lines: [String] = [], screenshotName: String) throws {
     let app = launch(pasteImage: true)
     let editor = try readyEditor(app)
-    let prefix = lines.joined()
-    if !lines.isEmpty {
-      for line in lines { editor.typeText(line) }
-      _ = try waitProbe(app) {
+    for (index, line) in lines.enumerated() {
+      editor.typeText(line)
+      let prefix = lines.prefix(index + 1).joined()
+      _ = try waitProbe(app, timeout: 60) {
         $0["text"] as? String == prefix && $0["draftText"] as? String == prefix
           && $0["selectionStart"] as? Int == prefix.utf16.count && $0["draftImageCount"] as? Int == 0
       }
@@ -43,8 +43,8 @@ final class InlineReplyComposerUITests: XCTestCase {
     let trigger = "Testing image paste"
     editor.typeText(trigger)
     let updated = try waitProbe(app) { ($0["draftImageCount"] as? Int) == 1 }
-    XCTAssertEqual(updated["text"] as? String, prefix + trigger)
-    XCTAssertEqual(updated["draftText"] as? String, prefix + trigger)
+    XCTAssertEqual(updated["text"] as? String, lines.joined() + trigger)
+    XCTAssertEqual(updated["draftText"] as? String, lines.joined() + trigger)
     XCTAssertEqual(updated["parentURI"] as? String, sourceURI)
     let removeButton = app.buttons["Remove Image"].firstMatch
     let addAltButton = app.buttons["Add description"].firstMatch
