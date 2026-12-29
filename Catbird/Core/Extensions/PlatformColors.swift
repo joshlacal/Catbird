@@ -347,15 +347,6 @@ public extension PlatformColor {
         #endif
     }
     
-    /// System gray 5 color (cross-platform)
-    static var platformSystemGray5: PlatformColor {
-        #if os(iOS)
-        return UIColor.systemGray5
-        #elseif os(macOS)
-        return NSColor.gridColor
-        #endif
-    }
-    
     /// System gray 6 color (cross-platform)
     static var platformSystemGray6: PlatformColor {
         #if os(iOS)

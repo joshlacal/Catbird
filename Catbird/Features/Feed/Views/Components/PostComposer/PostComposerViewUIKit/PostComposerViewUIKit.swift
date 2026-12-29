@@ -494,16 +494,16 @@ struct PostComposerViewUIKit: View {
                 let avatarSize = compactReply && !vm.isThreadMode
                   ? AvatarSize.md : Self.composerAvatarSize
                 ReplySourcePostView(post: parent, avatarSize: avatarSize, path: $replySourcePath)
-                  .padding(.horizontal, 16)
-                  .padding(.bottom, 16)
+                  .padding(.horizontal, Space.lg)
+                  .padding(.bottom, Space.lg)
                   .background(alignment: .topLeading) {
                     Rectangle()
-                      .fill(Color.systemGray4)
-                      .frame(width: 2)
-                      .padding(.top, avatarSize + 4)
+                      .fill(catbirdTheme.border(.prominent))
+                      .frame(width: Space.hairline)
+                      .padding(.top, avatarSize + Space.xs)
                       // Match the gap below the source avatar so the line stops short of the reply avatar.
-                      .padding(.bottom, 4)
-                      .padding(.leading, 16 + (avatarSize - 2) / 2)
+                      .padding(.bottom, Space.xs)
+                      .padding(.leading, Space.lg + (avatarSize - Space.hairline) / 2)
                       .allowsHitTesting(false)
                       .accessibilityHidden(true)
                   }
@@ -514,7 +514,7 @@ struct PostComposerViewUIKit: View {
                 UnresolvedCircleReplyPrompt(vm: vm)
               }
 
-              VStack(spacing: 16) {
+              VStack(spacing: Space.lg) {
                 if let revision {
                   composerEditorSection(vm: vm)
                     .id("reply-editor")
@@ -537,7 +537,7 @@ struct PostComposerViewUIKit: View {
                       evaluate: { await vm.evaluateEncryptedPostingReadiness(for: $0) },
                       refresh: { await vm.refreshEncryptedKeys(circle: $0) }
                     )
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, Space.lg)
                   } else if vm.poll == nil && vm.selectedTopic == nil && appState.circleSetupOffered {
                     EnableCirclesButton()
                       .padding(.horizontal, Space.lg)
@@ -560,13 +560,13 @@ struct PostComposerViewUIKit: View {
                   if let notice = vm.droppedLinkCardNotice {
                     Label(notice, systemImage: "link.badge.plus")
                       .appFont(AppTextRole.footnote)
-                      .foregroundStyle(.secondary)
+                      .foregroundStyle(catbirdTheme.text(.secondary))
                       .frame(maxWidth: .infinity, alignment: .leading)
-                      .padding(.horizontal, 16)
+                      .padding(.horizontal, Space.lg)
                       .onAppear { vm.markDroppedLinkCardNoticeShown() }
                   }
                   submitValidationMessageView(vm: vm)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, Space.lg)
                   composerOverflowWritingChips(vm: vm)
                     .padding(.horizontal, Space.lg)
                 }
@@ -575,7 +575,7 @@ struct PostComposerViewUIKit: View {
               .frame(minHeight: vm.isReply ? replyMinimumHeight(fallback: geometry.size.height) : nil,
                      alignment: .top)
             }
-            .padding(.top, compactReply ? 0 : 8)
+            .padding(.top, compactReply ? 0 : Space.sm)
           }
           .coordinateSpace(name: Self.composerScrollCoordinateSpace)
           .accessibilityIdentifier("reply-composer-scroll")
@@ -760,8 +760,8 @@ struct PostComposerViewUIKit: View {
   private func composerAccessoryControls(vm: PostComposerViewModel) -> some View {
     let compactReply = usesCompactReplyLayout(vm: vm)
     let layout = compactReply
-      ? AnyLayout(HStackLayout(spacing: 8))
-      : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+      ? AnyLayout(HStackLayout(spacing: Space.sm))
+      : AnyLayout(VStackLayout(alignment: .leading, spacing: Space.sm))
     return layout {
       ComposerChipsStripLeaf(
         vm: vm,
@@ -810,9 +810,9 @@ struct PostComposerViewUIKit: View {
       .disabled(hasPendingMediaIntent)
       .fixedSize(horizontal: compactReply, vertical: compactReply)
     }
-    .padding(.horizontal, 16)
-    .padding(.top, compactReply ? 0 : 4)
-    .padding(.bottom, compactReply ? 0 : 8)
+    .padding(.horizontal, Space.lg)
+    .padding(.top, compactReply ? 0 : Space.xs)
+    .padding(.bottom, compactReply ? 0 : Space.sm)
   }
 
   private func languageSummary(vm: PostComposerViewModel) -> String {
@@ -1045,8 +1045,8 @@ struct PostComposerViewUIKit: View {
   }
 }
 // MARK: - Isolated Keystroke Leaf Views (P175)
-
 struct ComposerPostToolbarButton: View {
+  @Environment(\.catbirdTheme) private var theme
   let vm: PostComposerViewModel
   let isSubmitting: Bool
   let hasPendingMediaIntent: Bool
@@ -1063,7 +1063,7 @@ struct ComposerPostToolbarButton: View {
         if isSubmitting {
           ProgressView()
             .progressViewStyle(.circular)
-            .tint(.white)
+            .tint(theme.onAccent)
         } else {
           Image(systemName: "arrow.up")
         }
@@ -1082,7 +1082,7 @@ struct ComposerPostToolbarButton: View {
         if isSubmitting {
           ProgressView()
             .progressViewStyle(.circular)
-            .tint(.white)
+            .tint(theme.onAccent)
         } else {
           Image(systemName: "arrow.up")
         }
