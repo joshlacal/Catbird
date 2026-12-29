@@ -206,6 +206,10 @@
       case .reportFeed:
         PlatformHaptics.light()
         self.presentFeedReportSheet()
+      case .inspectRecord, .copyATURI, .copyAuthorDID:
+        ATProtoDeveloperMenuActions.handleFeedOverflowAction(
+          actionID, sceneContext: self.sceneContext, appState: self.appState
+        )
       }
     }
 

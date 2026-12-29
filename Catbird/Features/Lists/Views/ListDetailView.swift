@@ -730,6 +730,14 @@ struct ListDetailView: View {
         Label("Delete List", systemImage: "trash")
       }
     }
+
+    ATProtoDeveloperMenuSection(
+      uri: viewModel.listURI,
+      liveCID: viewModel.listDetails?.cid.string,
+      authorDID: viewModel.listDetails?.creator.did.didString()
+    ) { target in
+      sceneContext.presentRecordInspector(target)
+    }
   }
 
   private func shareURL(for listDetails: AppBskyGraphDefs.ListView) -> URL? {

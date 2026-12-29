@@ -38,6 +38,9 @@ struct ThreadRowView: View {
   let onAction: (() -> Void)?
   let onToggleBranchCollapse: ((String) -> Void)?
   let onHighlightBranch: ((String?) -> Void)?
+  /// When `true` (UIKit `ThreadRowCell`), `ThreadRailTouchOverlayView` owns touch hit-testing
+  /// via `point(inside:with:)` so SwiftUI draws connectors only.
+  let usesExternalRailHitOverlay: Bool
   @Environment(\.catbirdTheme) private var theme
 
   init(
@@ -52,7 +55,8 @@ struct ThreadRowView: View {
     highlightedBranchIDs: Set<String> = [],
     onAction: (() -> Void)? = nil,
     onToggleBranchCollapse: ((String) -> Void)? = nil,
-    onHighlightBranch: ((String?) -> Void)? = nil
+    onHighlightBranch: ((String?) -> Void)? = nil,
+    usesExternalRailHitOverlay: Bool = false
   ) {
     self.row = row
     if let threadItem {
@@ -77,6 +81,7 @@ struct ThreadRowView: View {
     self.onAction = onAction
     self.onToggleBranchCollapse = onToggleBranchCollapse
     self.onHighlightBranch = onHighlightBranch
+    self.usesExternalRailHitOverlay = usesExternalRailHitOverlay
   }
 
   private var metrics: ThreadRowMetrics { ThreadRowMetrics(row: row) }
@@ -108,10 +113,17 @@ struct ThreadRowView: View {
       .background(alignment: .topLeading) {
         ThreadRowConnectors(
           metrics: metrics,
-          highlightedBranchIDs: highlightedBranchIDs,
-          onToggleBranchCollapse: onToggleBranchCollapse,
-          onHighlightBranch: onHighlightBranch
+          highlightedBranchIDs: highlightedBranchIDs
         )
+      }
+      .overlay(alignment: .topLeading) {
+        if !usesExternalRailHitOverlay && (onToggleBranchCollapse != nil || onHighlightBranch != nil) {
+          ThreadRowRailHitBands(
+            metrics: metrics,
+            onToggleBranchCollapse: onToggleBranchCollapse,
+            onHighlightBranch: onHighlightBranch
+          )
+        }
       }
   }
 
@@ -195,12 +207,12 @@ struct ThreadRowView: View {
         onToggle: { onAction?() }
       )
 
-    case .collapsedBranch(let parentID, let hiddenCount):
+    case .collapsedBranch(let parentID, let hiddenCount, let firstResponderHandle):
       ThreadCollapsedBranchRow(
         parentID: parentID,
         hiddenCount: hiddenCount,
+        firstResponderHandle: firstResponderHandle,
         onExpand: {
-          PlatformHaptics.selection()
           if let onToggleBranchCollapse {
             onToggleBranchCollapse(parentID)
           } else {
@@ -284,44 +296,48 @@ private func threadRootURI(for post: AppBskyFeedDefs.PostView) -> ATProtocolURI?
 
 // MARK: - Row content
 
-/// Single-line summary card shown in place of a collapsed reply branch.
+/// Compact semantic chip shown in place of a collapsed reply branch (`"+N replies · @handle…"`).
 private struct ThreadCollapsedBranchRow: View {
   let parentID: String
   let hiddenCount: Int
+  let firstResponderHandle: String?
   let onExpand: () -> Void
   @Environment(\.catbirdTheme) private var theme
 
   private var summaryText: String {
-    if hiddenCount == 1 {
-      return String(
-        localized: "1 reply hidden · Tap to expand",
-        comment: "Summary row shown when a single reply in a thread branch is collapsed"
-      )
-    }
-    return String(
-      localized: "\(hiddenCount) replies hidden · Tap to expand",
-      comment: "Summary row shown when multiple replies in a thread branch are collapsed"
+    ThreadCollapsedBranchSummary.text(
+      hiddenCount: hiddenCount,
+      firstResponderHandle: firstResponderHandle
     )
   }
 
   var body: some View {
     Button(action: onExpand) {
-      HStack(spacing: Space.sm) {
+      HStack(spacing: Space.xs) {
+        Image(systemName: "plus.circle.fill")
+          .appFont(AppTextRole.caption.weight(.semibold))
+          .foregroundStyle(theme.accentText)
+          .accessibilityHidden(true)
         Text(summaryText)
           .appFont(AppTextRole.footnote.weight(.medium))
           .monospacedDigit()
-          .foregroundStyle(theme.text(.secondary))
+          .foregroundStyle(theme.text(.primary))
           .lineLimit(1)
-        Spacer(minLength: Space.sm)
+          .truncationMode(.tail)
         Image(systemName: "chevron.down")
           .appFont(AppTextRole.caption2.weight(.semibold))
           .foregroundStyle(theme.text(.tertiary))
           .accessibilityHidden(true)
       }
       .padding(.horizontal, Space.md)
-      .frame(minHeight: ControlHeight.minHitTarget)
+      .padding(.vertical, Space.sm)
+      .background(theme.surface(.elevated), in: Radius.capsule)
+      .overlay {
+        Radius.capsule.stroke(theme.border(.subtle), lineWidth: 1)
+      }
+      .frame(minHeight: ControlHeight.minHitTarget, alignment: .leading)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .catbirdCard(.panel, radius: .md)
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .accessibilityLabel(summaryText)
@@ -547,13 +563,7 @@ private struct ThreadNotFoundTombstone: View {
 struct ThreadRowConnectors: View {
   let metrics: ThreadRowMetrics
   var highlightedBranchIDs: Set<String> = []
-  var onToggleBranchCollapse: ((String) -> Void)?
-  var onHighlightBranch: ((String?) -> Void)?
   @Environment(\.catbirdTheme) private var theme
-
-  private var isInteractive: Bool {
-    onToggleBranchCollapse != nil || onHighlightBranch != nil
-  }
 
   var body: some View {
     ZStack(alignment: .topLeading) {
@@ -580,14 +590,6 @@ struct ThreadRowConnectors: View {
         )
         .allowsHitTesting(false)
       }
-
-      if isInteractive {
-        ThreadRowRailHitBands(
-          metrics: metrics,
-          onToggleBranchCollapse: onToggleBranchCollapse,
-          onHighlightBranch: onHighlightBranch
-        )
-      }
     }
     .flipsForRightToLeftLayoutDirection(true)
     .accessibilityHidden(true)
@@ -598,87 +600,46 @@ private struct ThreadRowRailHitBands: View {
   let metrics: ThreadRowMetrics
   let onToggleBranchCollapse: ((String) -> Void)?
   let onHighlightBranch: ((String?) -> Void)?
+  @Environment(\.layoutDirection) private var layoutDirection
 
   var body: some View {
     GeometryReader { proxy in
-      let height = proxy.size.height
-      let row = metrics.row
+      let zones = ThreadRailHitGeometry.zones(
+        for: metrics,
+        rowHeight: proxy.size.height,
+        rowWidth: proxy.size.width,
+        isRTL: layoutDirection == .rightToLeft
+      )
       ZStack(alignment: .topLeading) {
-        ForEach(Array(row.continuingRails.enumerated()), id: \.offset) { level, continues in
-          if continues, let ownerID = railOwnerID(at: level, in: row) {
-            ThreadRailHitBand(
-              ownerID: ownerID,
-              railX: ThreadReplyGeometry.railX(level: level),
-              topY: 0,
-              bandHeight: height,
-              onToggleBranchCollapse: onToggleBranchCollapse,
-              onHighlightBranch: onHighlightBranch
-            )
-          }
-        }
-
-        if row.lineIn, let parentID = row.parentID {
-          let incomingHeight =
-            metrics.incomingLineBends
-            ? metrics.markerCenterY + ThreadReplyGeometry.lineGap
-            : max(0, metrics.markerTop - ThreadReplyGeometry.lineGap)
-          let canCollapseParent = row.depth > 1
+        ForEach(Array(zones.enumerated()), id: \.offset) { _, zone in
           ThreadRailHitBand(
-            ownerID: parentID,
-            railX: metrics.incomingLineX,
-            topY: 0,
-            bandHeight: incomingHeight,
-            onToggleBranchCollapse: canCollapseParent ? onToggleBranchCollapse : nil,
-            onHighlightBranch: onHighlightBranch
+            ownerID: zone.ownerID,
+            rect: zone.rect,
+            onToggleBranchCollapse: zone.canCollapse ? onToggleBranchCollapse : nil,
+            onHighlightBranch: zone.canHighlight ? onHighlightBranch : nil
           )
-        }
-
-        if row.lineOut {
-          let startY = metrics.outgoingLineStartY(rowHeight: height)
-          if startY < height {
-            let canCollapseSelf = row.kind == .reply
-            ThreadRailHitBand(
-              ownerID: row.id,
-              railX: metrics.outgoingLineX,
-              topY: startY,
-              bandHeight: height - startY,
-              onToggleBranchCollapse: canCollapseSelf ? onToggleBranchCollapse : nil,
-              onHighlightBranch: onHighlightBranch
-            )
-          }
         }
       }
     }
-  }
-
-  private func railOwnerID(at level: Int, in row: ThreadRow) -> String? {
-    guard row.railOwnerIDs.indices.contains(level) else { return nil }
-    let owner = row.railOwnerIDs[level]
-    return owner.isEmpty ? nil : owner
+    .accessibilityHidden(true)
   }
 }
 
 private struct ThreadRailHitBand: View {
   let ownerID: String
-  let railX: CGFloat
-  let topY: CGFloat
-  let bandHeight: CGFloat
+  let rect: CGRect
   let onToggleBranchCollapse: ((String) -> Void)?
   let onHighlightBranch: ((String?) -> Void)?
 
-  private var resolvedHeight: CGFloat {
-    max(ControlHeight.minHitTarget, bandHeight)
-  }
-
   var body: some View {
     Color.clear
-      .frame(width: ControlHeight.minHitTarget, height: resolvedHeight)
+      .frame(width: rect.width, height: rect.height)
       .contentShape(Rectangle())
       .catbirdAccessibleContainerAction(
         String(localized: "Collapse replies", comment: "VoiceOver action to collapse replies under a thread post"),
         isEnabled: onToggleBranchCollapse != nil
       ) {
-        PlatformHaptics.selection()
+        Self.triggerLightHaptic()
         onToggleBranchCollapse?(ownerID)
       }
       .modifier(
@@ -686,7 +647,7 @@ private struct ThreadRailHitBand: View {
           isEnabled: onHighlightBranch != nil,
           onHighlight: { highlighted in
             if highlighted {
-              PlatformHaptics.light()
+              Self.triggerLightHaptic()
               onHighlightBranch?(ownerID)
             } else {
               onHighlightBranch?(nil)
@@ -694,8 +655,13 @@ private struct ThreadRailHitBand: View {
           }
         )
       )
-      // Position last so both gestures stay within the 44pt rail.
-      .position(x: railX, y: topY + resolvedHeight / 2)
+      .position(x: rect.midX, y: rect.midY)
+  }
+
+  private static func triggerLightHaptic() {
+    #if os(iOS)
+      PlatformHaptics.light()
+    #endif
   }
 }
 
@@ -941,9 +907,12 @@ struct ThreadAnchorLineIn: View {
         if let parentRowID, onHighlightBranch != nil {
           ThreadRailHitBand(
             ownerID: parentRowID,
-            railX: ThreadReplyGeometry.linearLineX,
-            topY: 0,
-            bandHeight: ThreadReplyGeometry.anchorAvatarTop,
+            rect: CGRect(
+              x: max(0, ThreadReplyGeometry.linearLineX - ControlHeight.minHitTarget / 2),
+              y: 0,
+              width: ControlHeight.minHitTarget,
+              height: ThreadReplyGeometry.anchorAvatarTop
+            ),
             onToggleBranchCollapse: nil,
             onHighlightBranch: onHighlightBranch
           )
