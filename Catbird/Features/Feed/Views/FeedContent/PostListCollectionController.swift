@@ -158,6 +158,9 @@ final class PostListCollectionController: UIViewController, UICollectionViewDele
       }
     }
 
+    /// Choose the pinned background before installing the first header.
+    var pinnedHeaderBackground: PostListPinnedHeaderView.PinnedBackground = .canvas
+
   /// A header that scrolls with the content until it reaches the navigation bar, then
   /// stays pinned under it (the profile tab picker). Lists without one keep one section.
   var pinnedHeaderView: AnyView? {
@@ -1110,6 +1113,7 @@ extension PostListCollectionController {
     }
     .margins(.all, 0)
     if let collectionView {
+        view.pinnedBackground = pinnedHeaderBackground
         view.update(
           isPinned: isHeaderPinned,
           barHeight: pinnedLayout?.pinInset ?? 0,
@@ -1208,7 +1212,7 @@ extension PostListCollectionController {
   /// out instead of ending in a line; other lists keep the automatic style. Not the hard edge
   /// while pinned: it would stay opaque down to the header, but it also takes the touches meant
   /// for a header inside the scroll view, so the picker could not be used while pinned. The soft
-  /// edge fades out across the header, so the header backs its own translucent controls.
+    /// edge fades out across the header, leaving the native picker interactive.
   private func applyPinnedHeaderEdgeStyle() {
     if #available(iOS 26.0, *), let collectionView {
       let style: UIScrollEdgeEffect.Style = pinnedLayout?.pinnedSection != nil ? .soft : .automatic
