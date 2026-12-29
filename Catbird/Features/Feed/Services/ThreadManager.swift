@@ -266,7 +266,7 @@ final class ThreadManager {
         isLoading = false
         return
       }
-      try applyPublicThreadOutcome(result, uri: uri, visibilityContext: visibilityContext)
+      try applyPublicThreadOutcome(result, visibilityContext: visibilityContext)
     } catch {
       if !Task.isCancelled, !error.isCancellation {
         self.error = error

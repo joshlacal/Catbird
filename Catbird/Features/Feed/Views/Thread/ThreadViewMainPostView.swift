@@ -802,7 +802,6 @@ private struct ThreadMainPostOptionsMenu: View {
   let viewModel: PostViewModel
   let contextMenuViewModel: PostContextMenuViewModel
   let postState: PostState
-  // periphery:ignore - read by the macOS build of this menu.
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.colorScheme) private var colorScheme
 

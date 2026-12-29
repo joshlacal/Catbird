@@ -32,11 +32,6 @@ final class ATProtoDeveloperSettings {
     self.defaults = defaults
     self.isEnabled = defaults.bool(forKey: Self.storageKey)
   }
-
-  func reset() {
-    defaults.removeObject(forKey: Self.storageKey)
-    isEnabled = false
-  }
 }
 
 // MARK: - Inspector Target & Request

@@ -42,10 +42,6 @@ actor IsolatedCrossAccountEngagementStore {
     existing.setRecordURI(uri, for: kind)
     entriesByAccount[accountDID, default: [:]][postURI] = existing
   }
-
-  func clear(accountDID: String) {
-    entriesByAccount.removeValue(forKey: accountDID)
-  }
 }
 
 // MARK: - Cross-Account Action Coordinator
@@ -179,7 +175,7 @@ final class MultiAccountPostActionCoordinator {
       await persistIsolatedRecordURI(nil, kind: kind, for: account.did, postURI: postURIString)
       return CrossAccountActionOutcome(
         account: account, kind: kind, didCreate: false,
-        previousRecordURI: existingRecordURI, newRecordURI: nil
+        newRecordURI: nil
       )
     }
 
@@ -187,7 +183,7 @@ final class MultiAccountPostActionCoordinator {
     await persistIsolatedRecordURI(createdURI, kind: kind, for: account.did, postURI: postURIString)
     return CrossAccountActionOutcome(
       account: account, kind: kind, didCreate: true,
-      previousRecordURI: nil, newRecordURI: createdURI
+      newRecordURI: createdURI
     )
   }
 
