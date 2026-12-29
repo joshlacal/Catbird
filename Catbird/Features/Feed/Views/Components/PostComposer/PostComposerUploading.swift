@@ -51,26 +51,26 @@ extension PostComposerViewModel {
 
     // MARK: - Image Processing and Uploading
 
-    /// Uploads `items`, or the active post's photos when nil. Thread entries pass their own
-    /// items so the visible attachments are never swapped out during submit.
-    func createImagesEmbed(items: [MediaItem]? = nil) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-        let items = items ?? mediaItems
-        guard !items.isEmpty, appState.atProtoClient != nil else {
-            logger.trace("PostComposerUploading: createImagesEmbed - no media items or client")
-            return nil
-        }
-
-        if case .circle(let circle) = destination {
-            // Plaintext images must never be uploaded for an encrypted Circle.
-            guard !circle.isEncrypted else {
-                throw CircleError.invalidParameter("Images for encrypted Circles must be encrypted first.")
-            }
-            try await appState.circleService.requireImages()
-        }
-
-        let inputs = try snapshotImageUploadInputs(from: items)
-        return try await uploadPublicImagesEmbed(from: inputs, skipCircleCheck: true)
+  /// Uploads `items`, or the active post's photos when nil. Thread entries pass their own
+  /// items so the visible attachments are never swapped out during submit.
+  func createImagesEmbed(items: [MediaItem]? = nil) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+    let items = items ?? mediaItems
+    guard !items.isEmpty, let client = try await resolveImageUploadClient() else {
+      logger.trace("PostComposerUploading: createImagesEmbed - no media items or client")
+      return nil
     }
+
+    if case .circle(let circle) = destination {
+      // Plaintext images must never be uploaded for an encrypted Circle.
+      guard !circle.isEncrypted else {
+        throw CircleError.invalidParameter("Images for encrypted Circles must be encrypted first.")
+      }
+      try await appState.circleService.requireImages()
+    }
+
+    let inputs = try snapshotImageUploadInputs(from: items)
+    return try await uploadPublicImagesEmbed(from: inputs, skipCircleCheck: true, client: client)
+  }
 
   private func resolveImageUploadClient() async throws -> ATProtoClient? {
     if isPostingAsAlternateAccount {
@@ -79,30 +79,47 @@ extension PostComposerViewModel {
     return appState.atProtoClient
   }
 
-    /// Uploads pre-validated `Sendable` image snapshots with bounded concurrency and preserves
-    /// exact attachment ordering.
-    func uploadPublicImagesEmbed(
-        from inputs: [PreparedImageUploadInput],
-        skipCircleCheck: Bool = false
-    ) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-    guard !inputs.isEmpty, let client = try await resolveImageUploadClient() else {
-            logger.trace("PostComposerUploading: uploadPublicImagesEmbed - no media items or client")
-            return nil
+  /// Uploads pre-validated `Sendable` image snapshots with bounded concurrency and preserves
+  /// exact attachment ordering.
+  func uploadPublicImagesEmbed(
+    from inputs: [PreparedImageUploadInput],
+    skipCircleCheck: Bool = false,
+    client resolvedClient: ATProtoClient? = nil
+  ) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+    guard !inputs.isEmpty else {
+      logger.trace("PostComposerUploading: uploadPublicImagesEmbed - no media items")
+      return nil
+    }
+    let client: ATProtoClient
+    if let resolvedClient {
+      client = resolvedClient
+    } else if let activeClient = try await resolveImageUploadClient() {
+      client = activeClient
+    } else {
+      logger.trace("PostComposerUploading: uploadPublicImagesEmbed - no client")
+      return nil
+    }
+
+    if !skipCircleCheck, case .circle(let circle) = destination {
+      guard !circle.isEncrypted else {
+        throw CircleError.invalidParameter("Images for encrypted Circles must be encrypted first.")
+      }
+      try await appState.circleService.requireImages()
+    }
+
+    logger.info("PostComposerUploading: Creating images embed with \(inputs.count) items")
+
+    #if DEBUG
+      let testUpload: (@Sendable (Data, String) async throws -> Blob)?
+      if let clientUpload = clientBlobUploadForTesting {
+        testUpload = { data, mimeType in
+          try await clientUpload(client, data, mimeType)
         }
-
-        if !skipCircleCheck, case .circle(let circle) = destination {
-            guard !circle.isEncrypted else {
-                throw CircleError.invalidParameter("Images for encrypted Circles must be encrypted first.")
-            }
-            try await appState.circleService.requireImages()
-        }
-
-        logger.info("PostComposerUploading: Creating images embed with \(inputs.count) items")
-
-        #if DEBUG
-        let testUpload = imageBlobUploadForTesting
-        let e2eTransport = appState.e2eCircleTransport
-        #endif
+      } else {
+        testUpload = imageBlobUploadForTesting
+      }
+      let e2eTransport = appState.e2eCircleTransport
+    #endif
 
         let totalCount = inputs.count
         let maxConcurrency = min(Self.maxConcurrentImageUploads, totalCount)

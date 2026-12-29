@@ -47,6 +47,15 @@ struct TenorMediaItem: Codable, Hashable, Sendable {
     let size: Int?
 }
 
+// MARK: - Thumbnail Cache Key
+
+/// Composite cache key scoping link-card thumbnail blobs and in-flight upload tasks
+/// to both the uploading posting account DID and the card's resolved URL.
+struct ThumbnailCacheKey: Hashable, Sendable {
+  let accountDID: String
+  let resolvedURL: String
+}
+
 // MARK: - Thread Models
 
 struct ThreadEntry: Identifiable, Hashable {

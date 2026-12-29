@@ -135,13 +135,13 @@ final class PostComposerViewModel {
     LiveReplyPermissionPreflightFetcher()
   
   // MARK: - Thumbnail Cache
-  
-  /// Cache for uploaded thumbnail blobs by URL
-  var thumbnailCache: [String: Blob] = [:]
-  /// In-flight link-card thumbnail uploads keyed by resolved URL, so submit awaits an upload
-  /// that started when the card was selected instead of starting a second one. An entry is
-  /// removed when its upload finishes, so a failed upload is tried again.
-  @ObservationIgnored var thumbnailUploadTasks: [String: Task<Blob?, Never>] = [:]
+
+  /// Cache for uploaded thumbnail blobs scoped by posting account DID and resolved URL.
+  var thumbnailCache: [ThumbnailCacheKey: Blob] = [:]
+  /// In-flight link-card thumbnail uploads keyed by posting account DID and resolved URL, so
+  /// submit awaits an upload that started when the card was selected instead of starting a
+  /// second one. An entry is removed when its upload finishes, so a failed upload is tried again.
+  @ObservationIgnored var thumbnailUploadTasks: [ThumbnailCacheKey: Task<Blob?, Never>] = [:]
   
   // MARK: - Mention Properties
   
@@ -251,20 +251,24 @@ final class PostComposerViewModel {
   @ObservationIgnored private var unclaimedDraftImageFiles: Set<String> = []
   
   #if DEBUG
-  @ObservationIgnored
-  var thumbnailDownloadForTesting: (@Sendable (URL) async throws -> (Data, URLResponse))?
-  @ObservationIgnored
-  var imageBlobUploadForTesting: (@Sendable (Data, String) async throws -> Blob)?
-  @ObservationIgnored
-  var mentionSearchForTesting: (@Sendable (String) async throws -> AppBskyActorDefs.ProfileViewBasic?)?
-  @ObservationIgnored
-  var threadSubmitForTesting: (
-    @Sendable (
-      _ posts: [String],
-      _ facets: [[AppBskyRichtextFacet]],
-      _ embeds: [AppBskyFeedPost.AppBskyFeedPostEmbedUnion?]
-    ) async throws -> Void
-  )?
+    @ObservationIgnored
+    var thumbnailDownloadForTesting: (@Sendable (URL) async throws -> (Data, URLResponse))?
+    @ObservationIgnored
+    var imageBlobUploadForTesting: (@Sendable (Data, String) async throws -> Blob)?
+    @ObservationIgnored
+    var alternateClientResolverForTesting: (@Sendable (String) async throws -> ATProtoClient)?
+    @ObservationIgnored
+    var clientBlobUploadForTesting: (@Sendable (ATProtoClient, Data, String) async throws -> Blob)?
+    @ObservationIgnored
+    var mentionSearchForTesting: (@Sendable (String) async throws -> AppBskyActorDefs.ProfileViewBasic?)?
+    @ObservationIgnored
+    var threadSubmitForTesting: (
+      @Sendable (
+        _ posts: [String],
+        _ facets: [[AppBskyRichtextFacet]],
+        _ embeds: [AppBskyFeedPost.AppBskyFeedPostEmbedUnion?]
+      ) async throws -> Void
+    )?
   #endif
 
   // MARK: - Constants
@@ -400,10 +404,55 @@ final class PostComposerViewModel {
       selectedPostingAccount = account
     }
     if previousDID != activePostingAccount.did {
-      // Blobs uploaded for link card thumbnails belong to the uploading repo's PDS.
-      thumbnailCache.removeAll()
+      // Cancel in-flight thumbnail uploads for the previous account; keep account-scoped
+      // cache entries intact so switching back reuses already-uploaded blobs for that PDS.
+      let staleKeys = thumbnailUploadTasks.keys.filter { $0.accountDID == previousDID }
+      for key in staleKeys {
+        thumbnailUploadTasks[key]?.cancel()
+        thumbnailUploadTasks.removeValue(forKey: key)
+      }
+      clearURLCardThumbnailBlobs()
+      preUploadThumbnails()
     }
     runReplyPermissionPreflight()
+  }
+
+  private func clearURLCardThumbnailBlobs() {
+    for key in urlCards.keys where urlCards[key]?.thumbnailBlob != nil {
+      urlCards[key]?.thumbnailBlob = nil
+    }
+    for entryIndex in threadEntries.indices {
+      for key in threadEntries[entryIndex].urlCards.keys
+      where threadEntries[entryIndex].urlCards[key]?.thumbnailBlob != nil {
+        threadEntries[entryIndex].urlCards[key]?.thumbnailBlob = nil
+      }
+    }
+  }
+
+  func thumbnailCacheKey(for resolvedURL: String, accountDID: String? = nil) -> ThumbnailCacheKey {
+    ThumbnailCacheKey(
+      accountDID: accountDID ?? activePostingAccount.did,
+      resolvedURL: resolvedURL
+    )
+  }
+
+  /// Verifies that the posting account and client captured at the start of an upload
+  /// are still current (no account switch or suspension occurred while work was in flight).
+  func isPostingClientCurrent(
+    _ client: ATProtoClient,
+    targetDID: String,
+    isAlternateAccount: Bool
+  ) -> Bool {
+    guard !Task.isCancelled,
+      activePostingAccount.did == targetDID,
+      !appState.isAccountSwitchSuspended
+    else {
+      return false
+    }
+    if isAlternateAccount {
+      return isPostingAsAlternateAccount
+    }
+    return !isPostingAsAlternateAccount && appState.atProtoClient === client
   }
 
   /// Evaluates block status and `app.bsky.feed.threadgate` permissions for `parentPost`
@@ -451,6 +500,11 @@ final class PostComposerViewModel {
   /// isolated DID-pinned client for an alternate account).
   func resolveActivePostingClient() async throws -> ATProtoClient {
     if isPostingAsAlternateAccount {
+      #if DEBUG
+        if let alternateClientResolverForTesting {
+          return try await alternateClientResolverForTesting(activePostingAccount.did)
+        }
+      #endif
       return try await MultiAccountSessionClientProvider.shared.client(
         for: activePostingAccount.did
       )

@@ -1253,50 +1253,59 @@ extension PostComposerViewModel {
         _ = thumbnailUploadTask(for: urlCard)
     }
 
-    /// Returns the in-flight upload for a card's thumbnail, starting one if the card has an
-    /// image that isn't uploaded yet.
-    @MainActor
-    private func thumbnailUploadTask(for urlCard: URLCardResponse) -> Task<Blob?, Never>? {
-        let cacheKey = urlCard.resolvedURL
-        guard destination == .public, !urlCard.image.isEmpty, urlCard.thumbnailBlob == nil,
-              thumbnailCache[cacheKey] == nil else {
-            return nil
-        }
-        if let inFlight = thumbnailUploadTasks[cacheKey] { return inFlight }
-        let task = Task { [weak self] () -> Blob? in
-            guard let self else { return nil }
-            let blob = await self.uploadAndCacheThumbnail(imageURL: urlCard.image, urlCard: urlCard)
-            // A failed upload is retried by the next request for this card. A cancelled task
-            // was already removed, and a newer one may hold its key.
-            if !Task.isCancelled {
-                self.thumbnailUploadTasks[cacheKey] = nil
-            }
-            return blob
-        }
-        thumbnailUploadTasks[cacheKey] = task
-        return task
+  /// Returns the in-flight upload for a card's thumbnail, starting one if the card has an
+  /// image that isn't uploaded yet.
+  @MainActor
+  private func thumbnailUploadTask(for urlCard: URLCardResponse) -> Task<Blob?, Never>? {
+    let targetDID = activePostingAccount.did
+    guard !targetDID.isEmpty else { return nil }
+    let cacheKey = ThumbnailCacheKey(accountDID: targetDID, resolvedURL: urlCard.resolvedURL)
+    guard destination == .public, !urlCard.image.isEmpty,
+      thumbnailCache[cacheKey] == nil
+    else {
+      return nil
     }
+    if let inFlight = thumbnailUploadTasks[cacheKey] { return inFlight }
+    let task = Task { [weak self] () -> Blob? in
+      guard let self else { return nil }
+      let blob = await self.uploadAndCacheThumbnail(
+        imageURL: urlCard.image,
+        urlCard: urlCard,
+        targetDID: targetDID
+      )
+      // A failed upload is retried by the next request for this card. A cancelled task
+      // was already removed, and a newer one may hold its key.
+      if !Task.isCancelled {
+        self.thumbnailUploadTasks[cacheKey] = nil
+      }
+      return blob
+    }
+    thumbnailUploadTasks[cacheKey] = task
+    return task
+  }
 
   // periphery:ignore - CircleDestinationTests checks that private thumbnails are never uploaded.
-    /// Get thumbnail blob for a URL
-    func getThumbnail(for url: String) -> Blob? {
-        return urlCards[url]?.thumbnailBlob ?? thumbnailCache[url]
-    }
+  /// Get thumbnail blob for a URL
+  func getThumbnail(for url: String) -> Blob? {
+    guard destination == .public else { return nil }
+    let resolvedURL = urlCards[url]?.resolvedURL ?? url
+    return thumbnailCache[thumbnailCacheKey(for: resolvedURL)]
+  }
 
   // periphery:ignore - CircleDestinationTests also exercises the retry path.
-    /// Retry thumbnail upload for a specific URL
-    @MainActor
-    func retryThumbnailUpload(for url: String) async {
-        guard let urlCard = urlCards[url],
-              !urlCard.image.isEmpty,
-              thumbnailCache[url] == nil,
-              urlCard.thumbnailBlob == nil else {
-            return
-        }
-
-        logger.info("Retrying thumbnail upload for: \(url)")
-        _ = await thumbnailUploadTask(for: urlCard)?.value
+  /// Retry thumbnail upload for a specific URL
+  @MainActor
+  func retryThumbnailUpload(for url: String) async {
+    guard let urlCard = urlCards[url],
+      !urlCard.image.isEmpty,
+      thumbnailCache[thumbnailCacheKey(for: urlCard.resolvedURL)] == nil
+    else {
+      return
     }
+
+    logger.info("Retrying thumbnail upload for: \(url)")
+    _ = await thumbnailUploadTask(for: urlCard)?.value
+  }
 
     // MARK: - Additional Helper Methods
 
@@ -1448,12 +1457,17 @@ extension PostComposerViewModel {
 
     // MARK: - Embed Creation Helpers
 
-    private func createGifEmbed(_ gif: TenorGif) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-        guard destination == .public else {
-            throw CircleError.invalidParameter("GIFs are unavailable in Circles.")
-        }
-        try appState.ageAccess.require(.generalContent)
-        guard let client = appState.atProtoClient else { return nil }
+  func createGifEmbed(_ gif: TenorGif) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+    guard destination == .public else {
+      throw CircleError.invalidParameter("GIFs are unavailable in Circles.")
+    }
+    try appState.ageAccess.require(.generalContent)
+    let targetDID = activePostingAccount.did
+    let isAlternateAccount = isPostingAsAlternateAccount
+    let client = try await resolveActivePostingClient()
+    guard isPostingClientCurrent(client, targetDID: targetDID, isAlternateAccount: isAlternateAccount) else {
+      throw CancellationError()
+    }
 
         // Get the proper GIF media URL (not the Tenor page URL)
         // Debug: Log all available formats to find the right one
@@ -1510,18 +1524,55 @@ extension PostComposerViewModel {
         // Upload thumbnail if available
         var thumbBlob: Blob?
         if let previewURL = gif.media_formats.gifpreview?.url ?? gif.media_formats.tinygifpreview?.url {
-            do {
-                guard let previewRequestURL = URL(string: previewURL) else { throw URLError(.badURL) }
-                let (data, _) = try await URLSession.shared.data(from: previewRequestURL)
-                let thumbMimeType = ImageMetadataStripper.detectMIMEType(from: data)
-                try appState.ageAccess.require(.generalContent)
-                guard !Task.isCancelled, appState.atProtoClient === client,
-                      !appState.isAccountSwitchSuspended else { throw CancellationError() }
-                let (_, uploadResult) = try await client.com.atproto.repo.uploadBlob(data: data, mimeType: thumbMimeType)
-                thumbBlob = uploadResult?.blob
-            } catch {
-                logger.debug("Failed to upload GIF thumbnail: \(error)")
-            }
+      do {
+        guard let previewRequestURL = URL(string: previewURL) else { throw URLError(.badURL) }
+        let data: Data
+        #if DEBUG
+          if let thumbnailDownloadForTesting {
+            (data, _) = try await thumbnailDownloadForTesting(previewRequestURL)
+          } else {
+            (data, _) = try await URLSession.shared.data(from: previewRequestURL)
+          }
+        #else
+          (data, _) = try await URLSession.shared.data(from: previewRequestURL)
+        #endif
+        let thumbMimeType = ImageMetadataStripper.detectMIMEType(from: data)
+        guard destination == .public else {
+          throw CircleError.invalidParameter("GIFs are unavailable in Circles.")
+        }
+        try appState.ageAccess.require(.generalContent)
+        guard isPostingClientCurrent(client, targetDID: targetDID, isAlternateAccount: isAlternateAccount) else {
+          throw CancellationError()
+        }
+        let uploadedBlob: Blob?
+        #if DEBUG
+          if let clientUpload = clientBlobUploadForTesting {
+            uploadedBlob = try await clientUpload(client, data, thumbMimeType)
+          } else if let testUpload = imageBlobUploadForTesting {
+            uploadedBlob = try await testUpload(data, thumbMimeType)
+          } else {
+            let (_, uploadResult) = try await client.com.atproto.repo.uploadBlob(
+              data: data,
+              mimeType: thumbMimeType
+            )
+            uploadedBlob = uploadResult?.blob
+          }
+        #else
+          let (_, uploadResult) = try await client.com.atproto.repo.uploadBlob(
+            data: data,
+            mimeType: thumbMimeType
+          )
+          uploadedBlob = uploadResult?.blob
+        #endif
+        guard isPostingClientCurrent(client, targetDID: targetDID, isAlternateAccount: isAlternateAccount) else {
+          throw CancellationError()
+        }
+        thumbBlob = uploadedBlob
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        logger.debug("Failed to upload GIF thumbnail: \(error)")
+      }
         }
 
         // Use proper title and description
@@ -1550,128 +1601,158 @@ extension PostComposerViewModel {
         return name.isEmpty ? nil : name
     }
 
-    /// Create external embed with synchronous thumbnail if available
-    @MainActor
-    private func createExternalEmbedWithThumbnail(_ urlCard: URLCardResponse) async -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-        // Check for existing thumbnail
-        let cacheKey = urlCard.resolvedURL
-        var thumbBlob = destination == .public ? (urlCard.thumbnailBlob ?? thumbnailCache[cacheKey]) : nil
+  /// Create external embed with synchronous thumbnail if available
+  @MainActor
+  func createExternalEmbedWithThumbnail(
+    _ urlCard: URLCardResponse
+  ) async -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
+    // Resolve exclusively from the account-scoped cache for the active posting account.
+    let resolvedURL = urlCard.resolvedURL
+    let cacheKey = thumbnailCacheKey(for: resolvedURL)
+    var thumbBlob = destination == .public ? thumbnailCache[cacheKey] : nil
 
-        // Wait for the upload started when the card was selected, or start it now. A failed
-        // earlier attempt is not cached, so this tries again.
-        if destination == .public, thumbBlob == nil, let upload = thumbnailUploadTask(for: urlCard) {
-            let uploaded = await upload.value
-            thumbBlob = destination == .public ? uploaded : nil
+    // Wait for the upload started when the card was selected, or start it now. A failed
+    // earlier attempt is not cached, so this tries again.
+    if destination == .public, thumbBlob == nil, let upload = thumbnailUploadTask(for: urlCard) {
+      let uploaded = await upload.value
+      thumbBlob = destination == .public ? uploaded : nil
+    }
+
+    let external = AppBskyEmbedExternal.External(
+      uri: URI(uriString: resolvedURL),
+      title: urlCard.title,
+      description: urlCard.description,
+      thumb: thumbBlob,
+      associatedRefs: urlCard.associatedRefs
+    )
+
+    return .appBskyEmbedExternal(AppBskyEmbedExternal(external: external))
+  }
+
+  /// Uploads thumbnail for external embed and caches the blob reference
+  @MainActor
+  private func uploadAndCacheThumbnail(
+    imageURL: String,
+    urlCard: URLCardResponse,
+    targetDID: String
+  ) async -> Blob? {
+    guard destination == .public else { return nil }
+    guard let url = URL(string: imageURL) else {
+      logger.warning("Cannot upload thumbnail: invalid URL")
+      return nil
+    }
+
+    do {
+      let isAlternateAccount = isPostingAsAlternateAccount
+      guard activePostingAccount.did == targetDID, !appState.isAccountSwitchSuspended else {
+        return nil
+      }
+      let client = try await resolveActivePostingClient()
+      guard isPostingClientCurrent(client, targetDID: targetDID, isAlternateAccount: isAlternateAccount) else {
+        return nil
+      }
+
+      try appState.ageAccess.require(.generalContent)
+      logger.debug("Downloading thumbnail from: \(imageURL)")
+
+      // The og:image URL comes from the linked page, so it is untrusted: download it
+      // through the hardened fetcher (public hosts only, capped stream), then decode and
+      // re-encode it so only real image pixels ever reach the PDS.
+      let data: Data
+      let response: URLResponse
+      #if DEBUG
+        if let thumbnailDownloadForTesting {
+          (data, response) = try await thumbnailDownloadForTesting(url)
+        } else {
+          (data, response) = try await Self.downloadThumbnail(from: url)
         }
+      #else
+        (data, response) = try await Self.downloadThumbnail(from: url)
+      #endif
 
-        let external = AppBskyEmbedExternal.External(
-            uri: URI(uriString: cacheKey),
-            title: urlCard.title,
-            description: urlCard.description,
-            thumb: thumbBlob,
-            associatedRefs: urlCard.associatedRefs
+      guard let httpResponse = response as? HTTPURLResponse,
+        httpResponse.statusCode == 200
+      else {
+        logger.warning("Failed to download thumbnail: invalid HTTP response")
+        return nil
+      }
+
+      let processedData = try await Self.preparedThumbnailUpload(data)
+      let mimeType = Self.thumbnailUploadMIMEType(
+        declared: httpResponse.mimeType, data: processedData, reencoded: true
+      )
+
+      logger.debug("Uploading thumbnail (\(processedData.count) bytes) with MIME type: \(mimeType)")
+
+      // The audience or active posting account can change while the thumbnail downloads.
+      guard destination == .public else { return nil }
+      try appState.ageAccess.require(.generalContent)
+      guard isPostingClientCurrent(client, targetDID: targetDID, isAlternateAccount: isAlternateAccount) else {
+        throw CancellationError()
+      }
+      let blob: Blob
+      #if DEBUG
+        if let clientUpload = clientBlobUploadForTesting {
+          blob = try await clientUpload(client, processedData, mimeType)
+        } else if let testUpload = imageBlobUploadForTesting {
+          blob = try await testUpload(processedData, mimeType)
+        } else {
+          let (uploadCode, uploadResult) = try await client.com.atproto.repo.uploadBlob(
+            data: processedData,
+            mimeType: mimeType
+          )
+          guard uploadCode >= 200 && uploadCode < 300,
+            let uploaded = uploadResult?.blob
+          else {
+            logger.error("Failed to upload thumbnail: HTTP \(uploadCode)")
+            return nil
+          }
+          blob = uploaded
+        }
+      #else
+        let (uploadCode, uploadResult) = try await client.com.atproto.repo.uploadBlob(
+          data: processedData,
+          mimeType: mimeType
         )
 
-        return .appBskyEmbedExternal(AppBskyEmbedExternal(external: external))
-    }
-
-    /// Uploads thumbnail for external embed and caches the blob reference
-    @MainActor
-    private func uploadAndCacheThumbnail(imageURL: String, urlCard: URLCardResponse) async -> Blob? {
-        guard destination == .public else { return nil }
-        guard let client = appState.atProtoClient,
-              let url = URL(string: imageURL) else {
-            logger.warning("Cannot upload thumbnail: invalid URL or missing client")
-            return nil
+        guard uploadCode >= 200 && uploadCode < 300,
+          let uploaded = uploadResult?.blob
+        else {
+          logger.error("Failed to upload thumbnail: HTTP \(uploadCode)")
+          return nil
         }
+        blob = uploaded
+      #endif
 
-        do {
-            try appState.ageAccess.require(.generalContent)
-            logger.debug("Downloading thumbnail from: \(imageURL)")
+      // Re-verify before mutating cache or urlCards so a late completion after an account
+      // switch or audience change cannot write into the new account's state.
+      guard destination == .public,
+        isPostingClientCurrent(client, targetDID: targetDID, isAlternateAccount: isAlternateAccount)
+      else {
+        throw CancellationError()
+      }
 
-            // The og:image URL comes from the linked page, so it is untrusted: download it
-            // through the hardened fetcher (public hosts only, capped stream), then decode and
-            // re-encode it so only real image pixels ever reach the PDS.
-            let data: Data
-            let response: URLResponse
-            #if DEBUG
-            if let thumbnailDownloadForTesting {
-                (data, response) = try await thumbnailDownloadForTesting(url)
-            } else {
-                (data, response) = try await Self.downloadThumbnail(from: url)
-            }
-            #else
-            (data, response) = try await Self.downloadThumbnail(from: url)
-            #endif
+      logger.info("Successfully uploaded thumbnail for external embed: \(String(describing: blob.ref?.cid.string))")
 
-            guard let httpResponse = response as? HTTPURLResponse,
-                  httpResponse.statusCode == 200 else {
-                logger.warning("Failed to download thumbnail: invalid HTTP response")
-                return nil
-            }
+      // Cache the blob reference scoped to the uploading account and resolved URL
+      let resolvedURL = urlCard.resolvedURL
+      let cacheKey = ThumbnailCacheKey(accountDID: targetDID, resolvedURL: resolvedURL)
+      thumbnailCache[cacheKey] = blob
 
-            let processedData = try await Self.preparedThumbnailUpload(data)
-            let mimeType = Self.thumbnailUploadMIMEType(
-                declared: httpResponse.mimeType, data: processedData, reencoded: true
-            )
-
-            logger.debug("Uploading thumbnail (\(processedData.count) bytes) with MIME type: \(mimeType)")
-
-            // The audience can change while the thumbnail downloads.
-            guard destination == .public else { return nil }
-            try appState.ageAccess.require(.generalContent)
-            guard !Task.isCancelled, appState.atProtoClient === client,
-                  !appState.isAccountSwitchSuspended else { throw CancellationError() }
-            let blob: Blob
-            #if DEBUG
-            if let testUpload = imageBlobUploadForTesting {
-                blob = try await testUpload(processedData, mimeType)
-            } else {
-                let (uploadCode, uploadResult) = try await client.com.atproto.repo.uploadBlob(
-                    data: processedData,
-                    mimeType: mimeType
-                )
-                guard uploadCode >= 200 && uploadCode < 300,
-                      let uploaded = uploadResult?.blob else {
-                    logger.error("Failed to upload thumbnail: HTTP \(uploadCode)")
-                    return nil
-                }
-                blob = uploaded
-            }
-            #else
-            let (uploadCode, uploadResult) = try await client.com.atproto.repo.uploadBlob(
-                data: processedData,
-                mimeType: mimeType
-            )
-
-            guard uploadCode >= 200 && uploadCode < 300,
-                  let uploaded = uploadResult?.blob else {
-                logger.error("Failed to upload thumbnail: HTTP \(uploadCode)")
-                return nil
-            }
-            blob = uploaded
-            #endif
-
-            logger.info("Successfully uploaded thumbnail for external embed: \(String(describing:blob.ref?.cid.string))")
-
-            // Cache the blob reference for future use
-            let cacheKey = urlCard.resolvedURL
-            thumbnailCache[cacheKey] = blob
-
-            // Update the URL card if it still exists in current cards
-            if var existingCard = urlCards[cacheKey] {
-                existingCard.thumbnailBlob = blob
-                if existingCard.sourceURL == nil {
-                    existingCard.sourceURL = cacheKey
-                }
-                urlCards[cacheKey] = existingCard
-            }
-            return blob
-        } catch {
-            logger.error("Failed to upload thumbnail: \(error.localizedDescription)")
-            return nil
+      // Update the URL card if it still exists in current cards
+      if var existingCard = urlCards[resolvedURL] {
+        existingCard.thumbnailBlob = blob
+        if existingCard.sourceURL == nil {
+          existingCard.sourceURL = resolvedURL
         }
+        urlCards[resolvedURL] = existingCard
+      }
+      return blob
+    } catch {
+      logger.error("Failed to upload thumbnail: \(error.localizedDescription)")
+      return nil
     }
+  }
 
     /// Link-card thumbnails: http(s) to public hosts, at most three redirects, an image (or
     /// untyped binary that must still decode as one), and never more than 10 MB read.
@@ -1789,12 +1870,14 @@ extension PostComposerViewModel {
         return unresolved
     }
 
-    /// Attempt to resolve mentions and create facets for them
-    private func resolveAndCreateMentionFacets(
-        for mentions: [(handle: String, range: NSRange)],
-        in text: String
-    ) async -> [AppBskyRichtextFacet] {
-        guard let client = appState.atProtoClient, !mentions.isEmpty else { return [] }
+  /// Attempt to resolve mentions and create facets for them
+  private func resolveAndCreateMentionFacets(
+    for mentions: [(handle: String, range: NSRange)],
+    in text: String
+  ) async -> [AppBskyRichtextFacet] {
+    guard !mentions.isEmpty, let client = try? await resolveActivePostingClient() else {
+      return []
+    }
         #if DEBUG
         let testSearch = mentionSearchForTesting
         #endif
