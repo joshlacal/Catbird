@@ -82,6 +82,9 @@ final class SettingsRedesignFixtureUITests: XCTestCase {
       witnesses: [("search query", search), ("category result", result)])
     result.tap()
     XCTAssertTrue(app.navigationBars[category.title].waitForExistence(timeout: 5))
+    if category.id == "accountSecurity" {
+      dismissOfflineAccountAlertIfPresent(in: app)
+    }
     let state = try sample(app)
     assertIsolation(state)
     try capture(
@@ -453,18 +456,6 @@ final class SettingsRedesignFixtureUITests: XCTestCase {
     return found ? viewport : .null
   }
 
-  private func assertIsolation(_ sample: Sample, file: StaticString = #filePath, line: UInt = #line) {
-    XCTAssertTrue(sample.noAuthenticatedHost, file: file, line: line)
-    XCTAssertTrue(sample.draftTestingConfigurationApplied && sample.currentDraftAbsent, file: file, line: line)
-    XCTAssertTrue(sample.editingDefaultsSuite.hasPrefix("settings.native.fixture."), file: file, line: line)
-    XCTAssertEqual(sample.transport.attemptedWrites, 0, file: file, line: line)
-    XCTAssertEqual(sample.transport.unexpectedRequests, 0, file: file, line: line)
-    XCTAssertEqual(sample.fakeSupportPurchaseAttempts, 0, file: file, line: line)
-    XCTAssertTrue(sample.globalOrGroupDefaultsChangedKeys.isEmpty, file: file, line: line)
-    XCTAssertFalse(sample.feedLoad.editorChanged, file: file, line: line)
-    // Scoped default changes are expected AppSettings behavior within Root's
-    // disposable domains; this is not a zero-defaults-write assertion.
-  }
   private func sample(_ app: XCUIApplication) throws -> Sample {
     let raw = app.descendants(matching: .any)["settings.fixture.counters"].firstMatch.value as? String
     guard let raw else { throw FixtureError.sampleMissing }

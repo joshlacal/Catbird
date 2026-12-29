@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import XCTest
 
 /// Counters read from the offline Settings fixture.
 extension SettingsRedesignFixtureUITests {
@@ -40,5 +41,26 @@ extension SettingsRedesignFixtureUITests {
     let feedLoad: FeedLoad
     let systemTextCategory: String, fontManagerTextCategory: String, nativeWindowStyle: Int
     let nativeWindowWidth: Double, nativeWindowHeight: Double
+  }
+
+  func assertIsolation(_ sample: Sample, file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertTrue(sample.noAuthenticatedHost, file: file, line: line)
+    XCTAssertTrue(sample.draftTestingConfigurationApplied && sample.currentDraftAbsent, file: file, line: line)
+    XCTAssertTrue(sample.editingDefaultsSuite.hasPrefix("settings.native.fixture."), file: file, line: line)
+    XCTAssertEqual(sample.transport.attemptedWrites, 0, file: file, line: line)
+    XCTAssertEqual(sample.transport.unexpectedRequests, 0, file: file, line: line)
+    XCTAssertEqual(sample.fakeSupportPurchaseAttempts, 0, file: file, line: line)
+    XCTAssertTrue(sample.globalOrGroupDefaultsChangedKeys.isEmpty, file: file, line: line)
+    XCTAssertFalse(sample.feedLoad.editorChanged, file: file, line: line)
+    // Scoped default changes are expected AppSettings behavior within Root's
+    // disposable domains; this is not a zero-defaults-write assertion.
+  }
+  func dismissOfflineAccountAlertIfPresent(in app: XCUIApplication) {
+    // The offline fixture has no authenticated session for fetching the account details.
+    let alert = app.alerts["Something Went Wrong"].firstMatch
+    guard alert.waitForExistence(timeout: 2) else { return }
+    let message = NSPredicate(format: "label CONTAINS %@", "load your account details")
+    XCTAssertTrue(alert.staticTexts.containing(message).firstMatch.exists)
+    alert.buttons["OK"].tap()
   }
 }
