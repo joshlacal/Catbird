@@ -209,7 +209,8 @@ struct CircleReportView: View {
     let reasonType = CatbirdModeration.reasonType(for: selectedReason)
     let reason = CatbirdModeration.circleReason(space: circle.uri.uriString())
 
-    Task {
+    Task { @MainActor in
+      defer { isSubmitting = false }
       do {
         let sent = try await ReportingService(client: client).submitReport(
           subject: subject,
@@ -217,27 +218,21 @@ struct CircleReportView: View {
           reason: reason,
           labelerDid: serviceDID
         )
-        await MainActor.run {
-          self.isSubmitting = false
-          if sent {
-            self.isSubmitted = true
-          } else {
-            self.errorMessage = notSent
-          }
+        if sent {
+          isSubmitted = true
+        } else {
+          errorMessage = notSent
         }
       } catch {
         Logger(subsystem: "blue.catbird", category: "CircleReport")
           .error("Failed to submit Circle report: \(error.localizedDescription, privacy: .public)")
-        await MainActor.run {
-          self.isSubmitting = false
-          self.errorMessage = UserFacingError.message(
-            for: error,
-            action: String(
-              localized: "send this report",
-              comment: "Action phrase when submitting a Circle moderation report fails"
-            )
+        errorMessage = UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "send this report",
+            comment: "Action phrase when submitting a Circle moderation report fails"
           )
-        }
+        )
       }
     }
   }

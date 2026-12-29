@@ -212,8 +212,8 @@ enum ComposerImagePreparation {
   static func prepareEditedImage(_ image: NSImage) async -> EditedImage? {
     guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
     return await Task.detached(priority: .userInitiated) {
-      ImageIOPipeline.opaqueImageForJPEG(cgImage)
-        .flatMap { ImageIOPipeline.encodeJPEG($0, quality: editedImageQuality) }
+        ImageIOPipeline.opaqueImageForJPEG(cgImage)
+          .flatMap { ImageIOPipeline.encodeJPEG($0, quality: editedImageQuality) }
         .flatMap(editedImage(from:))
     }.value
   }

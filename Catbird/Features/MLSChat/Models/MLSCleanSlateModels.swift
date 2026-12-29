@@ -1146,6 +1146,23 @@ final class MLSImageSender {
     )
   }
 
+  private static func prepareGIF(_ rawData: Data, source: CGImageSource) throws -> PreparedImage {
+    guard let size = ImageIOPipeline.orientedPixelSize(of: source) else {
+      throw MLSImagePreparationError.invalidImageFormat
+    }
+    let width = Int(size.width.rounded())
+    let height = Int(size.height.rounded())
+    guard width > 0, height > 0 else {
+      throw MLSImagePreparationError.invalidImageFormat
+    }
+    return PreparedImage(
+      data: rawData,
+      contentType: "image/gif",
+      width: width,
+      height: height
+    )
+  }
+
   /// Normalizes picked image bytes for cross-platform encrypted MLS attachments:
   /// - Preserves animated/static GIFs when already within `maxBytes`.
   /// - Re-encodes PNGs with orientation baked and EXIF/GPS metadata stripped, downscaling if needed.
@@ -1163,20 +1180,7 @@ final class MLSImageSender {
 
     // Keep GIFs intact (including animated GIFs) when already within the size budget.
     if detectedType == "image/gif", rawData.count <= maxBytes {
-      guard let size = ImageIOPipeline.orientedPixelSize(of: source) else {
-        throw MLSImagePreparationError.invalidImageFormat
-      }
-      let width = Int(size.width.rounded())
-      let height = Int(size.height.rounded())
-      guard width > 0, height > 0 else {
-        throw MLSImagePreparationError.invalidImageFormat
-      }
-      return PreparedImage(
-        data: rawData,
-        contentType: "image/gif",
-        width: width,
-        height: height
-      )
+      return try prepareGIF(rawData, source: source)
     }
 
     guard
@@ -1249,7 +1253,7 @@ final class MLSImageSender {
       let edge = max(Int((Double(baseMaxEdge) * scale).rounded()), 1)
       if let resized = ImageIOPipeline.downsample(
         source, maxPixelSize: edge, shouldCacheImmediately: false),
-         let data = ImageIOPipeline.encodePNG(resized),
+        let data = ImageIOPipeline.encodePNG(resized),
          data.count <= maxBytes
       {
         return PreparedImage(
@@ -1292,7 +1296,7 @@ final class MLSImageSender {
       let edge = max(Int((Double(baseMaxEdge) * scale).rounded()), 1)
       if let resized = ImageIOPipeline.downsample(
         source, maxPixelSize: edge, shouldCacheImmediately: false),
-         let opaque = ImageIOPipeline.opaqueImageForJPEG(resized, source: source)
+        let opaque = ImageIOPipeline.opaqueImageForJPEG(resized, source: source)
       {
         let result = ImageIOPipeline.encodeWithinLimit(
           maxBytes: maxBytes,

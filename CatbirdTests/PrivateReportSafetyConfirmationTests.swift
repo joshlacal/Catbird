@@ -140,9 +140,7 @@ struct PrivateReportSafetyConfirmationTests {
   }
 
   @MainActor
-  @Test("CircleReportView retains reported author from both PostView and CircleStory")
-  func circleReportRetainsAuthorIdentity() throws {
-    let author = try makeAuthor(did: "did:plc:author1", handle: "alex.bsky.social", displayName: "Alex")
+  private func makePost(author: AppBskyActorDefs.ProfileViewBasic) throws -> AppBskyFeedDefs.PostView {
     let postURI = try ATProtocolURI(
       uriString: "at:space/did:plc:alice/blue.catbird.circle/3abc/did:plc:author1/app.bsky.feed.post/post1"
     )
@@ -157,7 +155,7 @@ struct PrivateReportSafetyConfirmationTests {
       tags: nil,
       createdAt: ATProtocolDate(date: Date())
     )
-    let postView = AppBskyFeedDefs.PostView(
+    return AppBskyFeedDefs.PostView(
       uri: postURI,
       cid: CIDString(CID.fromDAGCBOR(Data("post-cid".utf8))),
       author: author,
@@ -174,7 +172,13 @@ struct PrivateReportSafetyConfirmationTests {
       threadgate: nil,
       debug: nil
     )
+  }
 
+  @MainActor
+  @Test("CircleReportView retains reported author from both PostView and CircleStory")
+  func circleReportRetainsAuthorIdentity() throws {
+    let author = try makeAuthor(did: "did:plc:author1", handle: "alex.bsky.social", displayName: "Alex")
+    let postView = try makePost(author: author)
     let postReportView = CircleReportView(post: postView, circle: CircleTestFixtures.family)
     #expect(postReportView.author.did == author.did)
     #expect(postReportView.author.handle == author.handle)
