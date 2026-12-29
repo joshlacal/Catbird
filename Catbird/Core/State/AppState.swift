@@ -1,7 +1,6 @@
 import AVKit
 import BluemojiKit
 import CatbirdMLSCore
-import CatbirdShared
 import Foundation
 import NaturalLanguage
 import Nuke
@@ -582,7 +581,7 @@ final class AppState {
   @ObservationIgnored let feedFilterSettings: FeedFilterSettings
 
   /// Notification manager for handling push notifications
-  @ObservationIgnored private(set) var notificationManager = NotificationManager()
+  @ObservationIgnored var notificationManager = NotificationManager()
 
   /// Activity subscription manager for app-level access
   @ObservationIgnored
@@ -6182,12 +6181,7 @@ final class AppState {
       return nil
     }
     let subscriptions = stored.labelers
-    var labelerDIDs = subscriptions.map { $0.did.didString() }
-    if preferencesManager.includeCatbirdSpamLabelerInHeader,
-      !labelerDIDs.contains(AutomatedFunnelLabelPolicy.primaryLabelerDID)
-    {
-      labelerDIDs.append(AutomatedFunnelLabelPolicy.primaryLabelerDID)
-    }
+    let labelerDIDs = effectiveModerationLabelerDIDs(from: subscriptions)
     moderationLabelerDIDs = labelerDIDs
     seedModerationDefinitionsFromDisk(labelerDIDs: labelerDIDs)
     applyModerationPolicy(
@@ -6395,12 +6389,5 @@ extension Notification.Name {
 extension AppState {
   fileprivate func scopedStandardDefaultsKey(_ baseKey: String) -> String {
     AppSettingsModel.scopedKey(baseKey, accountDID: userDID)
-  }
-
-  // periphery:ignore - Used by ModerationServicesHubLifecycleTests.
-  @MainActor
-  func installNotificationManagerForTesting(_ manager: NotificationManager) {
-    notificationManager = manager
-    notificationManager.configure(with: self)
   }
 }

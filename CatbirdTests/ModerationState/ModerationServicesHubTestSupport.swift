@@ -170,9 +170,10 @@ final class HubDelayedPutProtocol: URLProtocol, @unchecked Sendable {
   override func stopLoading() {}
 
   private func deliver(url: URL, status: Int, body: Data) {
-    guard let response = HTTPURLResponse(
+    let response = HTTPURLResponse(
       url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"]
-    ) else { return }
+    )
+    guard let response else { return }
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
     client?.urlProtocol(self, didLoad: body)
     client?.urlProtocolDidFinishLoading(self)

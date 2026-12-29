@@ -185,9 +185,10 @@ extension ModerationServiceSettingsView {
       let subscribed = (confirmedPrefs?.labelers.map(\.did) ?? []).filter {
         $0 != ModerationPrefs.blueskyModerationDID
       }
-      guard ModerationServicesHub.canEnableCatbirdAntiSpam(
+      let canEnable = ModerationServicesHub.canEnableCatbirdAntiSpam(
         subscribedDIDs: subscribed, currentlyEnabled: isCatbirdToggleEnabled
-      ) else {
+      )
+      guard canEnable else {
         errorMessage = PreferencesManagerError.labelerLimitExceeded.errorDescription
         return
       }

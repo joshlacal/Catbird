@@ -52,11 +52,12 @@ extension ModerationServicesHubViewModel {
       toggleCatbirdAntiSpam(true, in: appState)
       return
     }
-    guard ModerationServicesHub.canSubscribe(
+    let canSubscribe = ModerationServicesHub.canSubscribe(
       to: didString,
       subscribedDIDs: subscribedDIDs,
       catbirdAntiSpamEnabled: catbirdAntiSpamEnabled(in: appState)
-    ) else {
+    )
+    guard canSubscribe else {
       actionError = PreferencesManagerError.labelerLimitExceeded.errorDescription
       return
     }
