@@ -56,16 +56,18 @@ struct PostShareSheet: View {
       prefersLiquidGlass: true
     )
     .modifier(PostShareSheetFrameModifier())
-    .catbirdAnimation(MotionIntent.enter, value: model.selected?.id)
-    .catbirdAnimation(MotionIntent.enter, value: model.phase)
+    .catbirdAnimation(MotionIntent.enter, value: model.selectedTargets.map(\.id))
+    .catbirdAnimation(MotionIntent.enter, value: model.isSending)
+    .catbirdAnimation(MotionIntent.enter, value: model.inlineErrorMessage)
     .catbirdAnimation(MotionIntent.enter, value: directory.showsPlaceholders)
     .catbirdAnimation(MotionIntent.enter, value: directory.encrypted)
     .task(id: query) { await people.searchRecipients(PostShareTarget.searchTerm(query)) }
-    .onChange(of: model.phase) { _, phase in
-      switch phase {
-      case .sent: onDone()
-      case .failed(let message): AccessibilityNotification.Announcement(message).post()
-      case .idle, .sending: break
+    .onChange(of: model.didFinishSending) { _, finished in
+      if finished { onDone() }
+    }
+    .onChange(of: model.failureRevision) { _, _ in
+      if let message = model.inlineErrorMessage {
+        AccessibilityNotification.Announcement(message).post()
       }
     }
     .onDisappear {
@@ -108,8 +110,8 @@ struct PostShareSheet: View {
   @ViewBuilder
   private var bottomBar: some View {
     Group {
-      if let target = model.selected {
-        PostShareComposer(model: model, target: target)
+      if !model.selectedTargets.isEmpty {
+        PostShareComposer(model: model, targets: model.selectedTargets)
       } else {
         PostShareQuickActions(actions: quickActions, choose: onQuickAction)
       }
@@ -140,7 +142,11 @@ struct PostShareSheet: View {
           PostShareEncryptedTile(state: directory.encrypted, action: showEncryptedChats)
         }
         ForEach(targets) { target in
-          PostShareTile(target: target, isSelected: model.selected?.id == target.id) { model.toggle(target) }
+          PostShareTile(
+            target: target,
+            isSelected: model.isSelected(target),
+            status: model.status(for: target)
+          ) { model.toggle(target) }
         }
       }
       .disabled(model.isSending)
@@ -290,8 +296,12 @@ private struct PostShareRows: View {
 
   var body: some View {
     ForEach(targets) { target in
-      PostShareRow(target: target, isSelected: model.selected?.id == target.id) { model.toggle(target) }
-        .disabled(model.isSending)
+      PostShareRow(
+        target: target,
+        isSelected: model.isSelected(target),
+        status: model.status(for: target)
+      ) { model.toggle(target) }
+      .disabled(model.isSending)
     }
   }
 }
