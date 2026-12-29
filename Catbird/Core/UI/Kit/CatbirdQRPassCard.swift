@@ -123,22 +123,23 @@ struct CatbirdQRPassCard: View {
   }
 
   private var headerRow: some View {
-    HStack(spacing: Space.md) {
+    let stacked = dynamicTypeSize.isAccessibilitySize && !isExporting
+    let layout = stacked ? AnyLayout(VStackLayout(spacing: Space.sm)) : AnyLayout(HStackLayout(spacing: Space.md))
+    return layout {
       avatarView
-      VStack(alignment: .leading, spacing: Space.hairline) {
+      VStack(alignment: stacked ? .center : .leading, spacing: Space.hairline) {
         Text(title)
           .appFont(AppTextRole.headline.weight(.bold))
           .foregroundStyle(palette.inkPrimary)
-          .lineLimit(dynamicTypeSize.isAccessibilitySize && !isExporting ? 2 : 1)
 
         Text(subtitle)
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(palette.inkSecondary)
-          .lineLimit(dynamicTypeSize.isAccessibilitySize && !isExporting ? 2 : 1)
       }
-      Spacer(minLength: 0)
+      .lineLimit(stacked ? 2 : 1)
+      .multilineTextAlignment(stacked ? .center : .leading)
     }
-    .frame(minHeight: ControlHeight.minHitTarget)
+    .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: stacked ? .center : .leading)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(verbatim: "\(title), \(subtitle)"))
   }

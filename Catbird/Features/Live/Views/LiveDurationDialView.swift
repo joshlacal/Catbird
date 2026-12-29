@@ -65,6 +65,7 @@ struct LiveDurationDialView: View {
   var referenceDate: Date = Date()
 
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.locale) private var locale
   @State private var isDragging = false
 
@@ -94,11 +95,31 @@ struct LiveDurationDialView: View {
 
   var body: some View {
     VStack(spacing: Space.lg) {
+      if dynamicTypeSize.isAccessibilitySize {
+        // Preserve the full text size and keep the draggable track clear.
+        readout
+          .accessibilityHidden(true)  // The adjustable dial announces both values.
+      }
       rotaryDial
       accessibleStepperControls
     }
     .frame(maxWidth: .infinity)
     .padding(.vertical, Space.sm)
+  }
+
+  private var readout: some View {
+    VStack(spacing: Space.xs) {
+      Text(durationText)
+        .appFont(AppTextRole.title3.weight(.bold))
+        .foregroundStyle(theme.text(.primary))
+
+      Text("Ends \(endTimeText)", comment: "Computed local end time shown with the live broadcast duration dial")
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.secondary))
+    }
+    .monospacedDigit()
+    .multilineTextAlignment(.center)
+    .fixedSize(horizontal: false, vertical: true)
   }
 
   private var rotaryDial: some View {
@@ -147,20 +168,14 @@ struct LiveDurationDialView: View {
         .offset(x: knobOffsetX, y: knobOffsetY)
         .catbirdAnimation(Motion.gesture, value: progress)
 
-      // Center tabular readout
-      VStack(spacing: Space.xs) {
-        Text(durationText)
-          .appFont(AppTextRole.title3.weight(.bold))
-          .monospacedDigit()
-          .foregroundStyle(theme.text(.primary))
-
-        Text("Ends \(endTimeText)", comment: "Computed local end time shown inside live broadcast duration dial")
-          .appFont(AppTextRole.caption)
-          .monospacedDigit()
+      if dynamicTypeSize.isAccessibilitySize {
+        Image(systemName: "timer")
+          .catbirdSymbol(.hero)
           .foregroundStyle(theme.text(.secondary))
+      } else {
+        readout
+          .padding(.horizontal, Space.lg)
       }
-      .multilineTextAlignment(.center)
-      .padding(.horizontal, Space.lg)
     }
     .frame(width: dialDiameter, height: dialDiameter)
     .contentShape(Circle())
@@ -211,6 +226,7 @@ struct LiveDurationDialView: View {
         .appFont(AppTextRole.caption)
         .monospacedDigit()
         .foregroundStyle(theme.text(.secondary))
+        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
 
       CatbirdIconButton(
