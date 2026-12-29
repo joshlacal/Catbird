@@ -884,9 +884,7 @@ jobs:
         (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
         ' (ignored label)' || ''
       }}
-    if: >-
-      always() && !cancelled() && (github.event_name != 'pull_request' ||
-      (github.event.label.name == 'run-ci' && contains(github.event.pull_request.labels.*.name, 'run-ci')))
+    if: always() && !cancelled() && (github.event_name != 'pull_request' || (github.event.label.name == 'run-ci' && contains(github.event.pull_request.labels.*.name, 'run-ci')))
     needs: [build-for-testing, test-shards, pr-ui-smoke-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 15
