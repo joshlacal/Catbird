@@ -1103,6 +1103,16 @@ extension AppSettings {
         get { TrendingTopicsSource(rawValue: trendingTopicsSource) ?? .communities }
         set { trendingTopicsSource = newValue.rawValue }
     }
+
+  /// Device-scoped ATProto Developer Mode preference (observable UserDefaults-backed).
+  var atprotoDeveloperMode: Bool {
+    get { ATProtoDeveloperSettings.shared.isEnabled }
+    set {
+      guard ATProtoDeveloperSettings.shared.isEnabled != newValue else { return }
+      ATProtoDeveloperSettings.shared.isEnabled = newValue
+      NotificationCenter.default.post(name: NSNotification.Name("AppSettingsChanged"), object: nil)
+    }
+  }
 }
 
 // MARK: - Environment

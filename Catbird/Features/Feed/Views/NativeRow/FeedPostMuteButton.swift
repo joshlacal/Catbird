@@ -1,8 +1,7 @@
 #if os(iOS)
   import UIKit
 
-  /// The mute control on a native feed row's video: the UIKit twin of `MuteButton` in
-  /// `ModernVideoPlayerView`, so both players show the same small dark Liquid Glass circle.
+  /// The mute control on a native feed row's video.
   ///
   /// Follows `CatbirdIconButton(size: .sm, style: .glass)`: glass on iOS 26, a blur before that, and
   /// an opaque circle under Reduce Transparency or in True Black. The frame is the visible circle;

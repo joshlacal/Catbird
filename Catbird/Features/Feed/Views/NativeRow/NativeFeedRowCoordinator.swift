@@ -355,6 +355,8 @@ final class NativeFeedRowCoordinator {
       let video: NativeFeedRowEmbedContent.VideoContent?
         /// A quoted gallery of five or more photos, drawn as a carousel.
         let gallery: NativeFeedRowEmbedContent.ImagesContent?
+        let staleQuote: StaleQuoteState?
+        let showsStaleQuoteCIDDiff: Bool
     }
   }
 
@@ -453,6 +455,9 @@ final class NativeFeedRowCoordinator {
   private lazy var sharedOpenPostURI: (ATProtocolURI) -> Void = { [weak self] uri in
     self?.navigationPath.wrappedValue.append(NavigationDestination.post(uri))
   }
+    private lazy var sharedOpenStaleQuote: (StaleQuoteState) -> Void = { [weak self] state in
+      self?.openStaleQuote(state)
+    }
   private lazy var sharedOpenProfile: (String) -> Void = { [weak self] did in
     self?.navigationPath.wrappedValue.append(NavigationDestination.profile(did))
   }
@@ -983,7 +988,9 @@ final class NativeFeedRowCoordinator {
       images: quote.images,
       external: quote.external,
         video: quote.video,
-        gallery: quote.gallery)
+        gallery: quote.gallery,
+        staleQuote: quote.staleQuote,
+        showsStaleQuoteCIDDiff: quote.showsStaleQuoteCIDDiff)
   }
 
   /// The row's time strings now: the last ones computed for it while they still hold, new ones
@@ -1095,7 +1102,9 @@ final class NativeFeedRowCoordinator {
       mediaCount: quote.images?.images.count ?? 0,
       external: quote.external.map(externalLayoutInput),
         videoAspectRatio: quote.video?.aspectRatio,
-        galleryHeight: quote.gallery == nil ? nil : carouselHeight)
+        galleryHeight: quote.gallery == nil ? nil : carouselHeight,
+        hasStaleQuote: quote.staleQuote != nil,
+        showsStaleQuoteCIDDiff: quote.showsStaleQuoteCIDDiff)
   }
 
     private nonisolated static func embedLayoutInput(
@@ -1160,7 +1169,8 @@ final class NativeFeedRowCoordinator {
         isReposted: postBox.post.viewer?.repost != nil, isQuoteDisabled: postBox.post.viewer?.embeddingDisabled ?? false,
         likeCount: postBox.post.likeCount ?? 0, isLiked: postBox.post.viewer?.like != nil,
         isShareEnabled: isValidShareOrigin, canSendViaChat: appState.isAuthenticated,
-        canCopyLink: canCopyLink, reduceMotion: settings.reduceMotion, fonts: settings.actionBarFonts),
+          canCopyLink: canCopyLink, reduceMotion: settings.reduceMotion, fonts: settings.actionBarFonts,
+          hasMultipleAccounts: MultiAccountPostActionCoordinator.hasMultipleAuthenticatedAccounts()),
       false
     )
   }
@@ -1179,7 +1189,8 @@ final class NativeFeedRowCoordinator {
       isReposted: post.viewer?.repost != nil, isQuoteDisabled: post.viewer?.embeddingDisabled ?? false,
       likeCount: post.likeCount ?? 0, isLiked: post.viewer?.like != nil, isShareEnabled: isValidShareOrigin,
       canSendViaChat: appState.isAuthenticated, canCopyLink: canCopyLink,
-      reduceMotion: settings.reduceMotion, fonts: settings.actionBarFonts)
+        reduceMotion: settings.reduceMotion, fonts: settings.actionBarFonts,
+        hasMultipleAccounts: MultiAccountPostActionCoordinator.hasMultipleAuthenticatedAccounts())
   }
 
   // MARK: - Preparation
@@ -1241,6 +1252,7 @@ final class NativeFeedRowCoordinator {
     let built = NativeFeedRowActions(
       openPost: sharedOpenPost,
       openPostURI: sharedOpenPostURI,
+        openStaleQuote: sharedOpenStaleQuote,
       openProfile: sharedOpenProfile,
         openLikes: sharedOpenLikes,
       openLink: sharedOpenLink,
@@ -1269,6 +1281,7 @@ final class NativeFeedRowCoordinator {
     return NativeFeedRowActions(
       openPost: sharedOpenPost,
       openPostURI: sharedOpenPostURI,
+        openStaleQuote: sharedOpenStaleQuote,
       openProfile: sharedOpenProfile,
         openLikes: sharedOpenLikes,
       openLink: sharedOpenLink,
@@ -1328,6 +1341,8 @@ final class NativeFeedRowCoordinator {
         toggleLike: { [weak self] in
           self?.toggleLike(for: post, postID: postID)
         },
+        likeAsAccount: { [weak self] in self?.presentCrossAccountAction(for: post, uri: uri, kind: .like) },
+        repostAsAccount: { [weak self] in self?.presentCrossAccountAction(for: post, uri: uri, kind: .repost) },
         sendViaChat: { [weak self] in
           guard let self, self.isValidShareOrigin else { return }
           self.presentationModel.share(
@@ -1354,6 +1369,16 @@ final class NativeFeedRowCoordinator {
             self.displayedPost(uri: uri, fallback: post),
             destination: PostShareDestination(kind: .native, sceneContext: self.sceneContext))
         })
+    }
+
+    private func presentCrossAccountAction(
+      for post: AppBskyFeedDefs.PostView,
+      uri: String,
+      kind: CrossAccountPostActionKind
+    ) {
+      guard isValidShareOrigin else { return }
+      let displayed = displayedPost(uri: uri, fallback: post)
+      presentationModel.presentCrossAccountAction(for: displayed, kind: kind)
     }
 
     private func toggleLike(for post: AppBskyFeedDefs.PostView, postID: String) {
@@ -1408,20 +1433,21 @@ final class NativeFeedRowCoordinator {
     appState.toastManager.show(ToastItem(message: message, icon: "exclamationmark.triangle.fill"))
   }
 
-  /// The options menu for `post`. Opening it makes the post's models the ones the presentation
-  /// host presents for, so the menu's sheets and alerts belong to this post.
-  private func optionsMenu(
-    for post: AppBskyFeedDefs.PostView, postID: String, isParentPost: Bool = false
-  ) -> [UIMenuElement] {
-    let models = postModels(for: post, postID: postID, isParentPost: isParentPost)
-    presentationModel.activate(models)
+    /// The options menu for `post`. Opening it makes the post's models the ones the presentation
+    /// host presents for, so the menu's sheets and alerts belong to this post.
+    private func optionsMenu(
+      for post: AppBskyFeedDefs.PostView, postID: String, isParentPost: Bool = false
+    ) -> [UIMenuElement] {
+      let models = postModels(for: post, postID: postID, isParentPost: isParentPost)
+      presentationModel.activate(models)
       let preference = isParentPost ? nil : preferenceForMenu(post, postID: postID)
-    let context = PostOptionsMenuContext(
-      postState: models.postState, contextMenuViewModel: models.contextMenuViewModel,
+      let context = PostOptionsMenuContext(
+        postState: models.postState, contextMenuViewModel: models.contextMenuViewModel,
         viewModel: models.postViewModel, appState: appState, feedPreference: preference,
-      visibilityContext: .public)
-    return PostOptionsMenuBuilder.elements(post: models.postState.currentPost, context: context)
-  }
+        visibilityContext: .public,
+        sceneContext: sceneContext)
+      return PostOptionsMenuBuilder.elements(post: models.postState.currentPost, context: context)
+    }
 
     private func preferenceForMenu(_ post: AppBskyFeedDefs.PostView, postID: String) -> FeedRowPreference? {
       guard isValidShareOrigin, !appState.isAccountSwitchSuspended, feedInteractionTarget != nil,
@@ -1933,7 +1959,13 @@ final class NativeFeedRowCoordinator {
       string: handle, attributes: settings.handleHeaderAttributes)
     let replyIndicator = replyTarget.map { prepareReplyIndicator(for: $0, settings: settings) }
     let preparedEmbed = post.embed.flatMap {
-      prepareEmbed($0, postID: postID, postDate: feedPost.createdAt.date, settings: settings)
+        prepareEmbed(
+          $0,
+          parentRecord: post.record,
+          postID: postID,
+          postDate: feedPost.createdAt.date,
+          settings: settings
+        )
     }
     let avatarURL = author.finalAvatarURL()
     let avatarRequest = ImageRequestFactory.avatar(
@@ -2016,12 +2048,13 @@ final class NativeFeedRowCoordinator {
     )
   }
 
-  private nonisolated static func prepareEmbed(
-    _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
-    postID: String,
-    postDate: Date,
-    settings: Settings
-  ) -> Row.PreparedEmbed? {
+    private nonisolated static func prepareEmbed(
+      _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
+      parentRecord: ATProtocolUnknown?,
+      postID: String,
+      postDate: Date,
+      settings: Settings
+    ) -> Row.PreparedEmbed? {
     switch embed {
     case .appBskyEmbedImagesView(let imagesView):
       return .images(prepareImages(imagesView))
@@ -2039,14 +2072,18 @@ final class NativeFeedRowCoordinator {
 
     case .appBskyEmbedRecordView(let recordView):
       guard case .appBskyEmbedRecordViewRecord(let quoted) = recordView.record,
-            let preparedQuote = prepareQuote(quoted, postID: postID, postDate: postDate, settings: settings) else {
+          let preparedQuote = prepareQuote(
+            quoted, parentRecord: parentRecord, postID: postID, postDate: postDate, settings: settings)
+        else {
         return nil
       }
       return .quote(preparedQuote)
 
     case .appBskyEmbedRecordWithMediaView(let rwm):
       guard case .appBskyEmbedRecordViewRecord(let quoted) = rwm.record.record,
-            let preparedQuote = prepareQuote(quoted, postID: postID, postDate: postDate, settings: settings) else {
+          let preparedQuote = prepareQuote(
+            quoted, parentRecord: parentRecord, postID: postID, postDate: postDate, settings: settings)
+        else {
         return nil
       }
       switch rwm.media {
@@ -2258,12 +2295,13 @@ final class NativeFeedRowCoordinator {
         opensInHostedRow: treatment != .link)
   }
 
-  private nonisolated static func prepareQuote(
-    _ quoted: AppBskyEmbedRecord.ViewRecord,
-    postID: String,
-    postDate: Date,
-    settings: Settings
-  ) -> Row.PreparedQuote? {
+    private nonisolated static func prepareQuote(
+      _ quoted: AppBskyEmbedRecord.ViewRecord,
+      parentRecord: ATProtocolUnknown?,
+      postID: String,
+      postDate: Date,
+      settings: Settings
+    ) -> Row.PreparedQuote? {
     guard let feedPost = quoted.value.decoded(AppBskyFeedPost.self) else {
       return nil
     }
@@ -2330,6 +2368,7 @@ final class NativeFeedRowCoordinator {
     let quoteAvatarURL = author.finalAvatarURL()
     let quoteAvatarRequest = ImageRequestFactory.avatar(
       quoteAvatarURL, pointSize: FeedRowMetrics.quoteAvatarSize, scale: max(settings.displayScale, 1))
+      let staleQuote = StaleQuoteChecker.check(parentRecord: parentRecord, recordView: quoted)
     return Row.PreparedQuote(
       uri: quoted.uri,
       authorDID: author.did.didString(),
@@ -2346,7 +2385,19 @@ final class NativeFeedRowCoordinator {
       images: nestedImages,
       external: nestedExternal,
         video: nestedVideo,
-        gallery: nestedGallery)
+        gallery: nestedGallery,
+        staleQuote: staleQuote,
+        showsStaleQuoteCIDDiff: staleQuote != nil && settings.atprotoDeveloperMode)
+    }
+
+    private func openStaleQuote(_ state: StaleQuoteState) {
+      if state.hasRevisionHistory && !appState.appSettings.atprotoDeveloperMode {
+        presentationModel.presentRevisionHistory(uri: state.quotedURI)
+        return
+      }
+      sceneContext.presentRecordInspector(
+        .record(uri: state.quotedURI, pinnedCID: state.pinnedCID, liveCID: state.liveCID)
+      )
   }
 }
 
@@ -2631,6 +2682,7 @@ extension NativeFeedRowCoordinator {
     let colors: RowColors
     let actionBarFonts: FeedActionBarFonts
     let reduceMotion: Bool
+      let atprotoDeveloperMode: Bool
     let handleHeaderAttributes: [NSAttributedString.Key: Any]
     let timeHeaderAttributes: [NSAttributedString.Key: Any]
     let quoteNameHeaderAttributes: [NSAttributedString.Key: Any]
@@ -2650,7 +2702,8 @@ extension NativeFeedRowCoordinator {
         displayScale: CGFloat,
         colors: RowColors,
         actionBarFonts: FeedActionBarFonts,
-        reduceMotion: Bool
+        reduceMotion: Bool,
+        atprotoDeveloperMode: Bool = false
       ) {
       self.support = support
       self.policy = policy
@@ -2665,6 +2718,7 @@ extension NativeFeedRowCoordinator {
       self.colors = colors
       self.actionBarFonts = actionBarFonts
       self.reduceMotion = reduceMotion
+        self.atprotoDeveloperMode = atprotoDeveloperMode
 
       var handleAttrs: [NSAttributedString.Key: Any] = [
         .font: typography.metadata,
@@ -2731,6 +2785,7 @@ extension NativeFeedRowCoordinator {
         && lhs.colors == rhs.colors
         && lhs.actionBarFonts == rhs.actionBarFonts
         && lhs.reduceMotion == rhs.reduceMotion
+          && lhs.atprotoDeveloperMode == rhs.atprotoDeveloperMode
     }
 
     @MainActor
@@ -2772,7 +2827,8 @@ extension NativeFeedRowCoordinator {
           increaseContrast: appSettings.effectiveIncreaseContrast || traits.accessibilityContrast == .high
         ),
         actionBarFonts: .resolved(fontManager: fontManager, boldText: legibilityBold || appSettings.effectiveBoldText),
-        reduceMotion: appSettings.effectiveReduceMotion)
+          reduceMotion: appSettings.effectiveReduceMotion,
+          atprotoDeveloperMode: appSettings.atprotoDeveloperMode)
     }
 
     /// The content size the hosted row's environment has: the trait collection's, which
@@ -2855,10 +2911,7 @@ extension NativeFeedRowCoordinator {
       let videoCanvasBg = UIColor(darkTheme.surface(.canvas))
 
       cardColors = NativeFeedRowCardColors(
-        text: text,
-        metadata: metadata,
-        cardSurface: cardSurface,
-        cardBorder: cardBorder,
+          text: text, metadata: metadata, cardSurface: cardSurface, cardBorder: cardBorder,
         cardBorderWidth: increaseContrast ? 1.5 : 1,
         mediaPlaceholder: mediaPlaceholder,
           mediaBadgeBackground: videoCanvasBg.withAlphaComponent(0.72),
@@ -2869,7 +2922,8 @@ extension NativeFeedRowCoordinator {
         videoCanvasBackground: videoCanvasBg,
           accentChrome: tintLink,
           elevatedSurface: Self.adaptive(light: UIColor(lightTheme.surface(.elevated)), dark: darkElevated),
-          prominentBorder: Self.adaptive(light: UIColor(lightTheme.border(.prominent)), dark: darkProminentBorder))
+          prominentBorder: Self.adaptive(light: UIColor(lightTheme.border(.prominent)), dark: darkProminentBorder)
+        ).applyingWarningColors(light: lightTheme, dark: darkTheme, increaseContrast: increaseContrast)
     }
 
       private static func adaptive(light: UIColor, dark: UIColor) -> UIColor {
@@ -2940,6 +2994,8 @@ extension NativeFeedRowCoordinator {
     let boldText: Bool
     let isAuthenticated: Bool
     let fontGeneration: Int
+      // periphery:ignore - Synthesized SettingsFingerprint equality invalidates rows when developer mode changes.
+      let atprotoDeveloperMode: Bool
 
     @MainActor
     init(appState: AppState) {
@@ -2958,6 +3014,7 @@ extension NativeFeedRowCoordinator {
       boldText = appSettings.effectiveBoldText
       isAuthenticated = appState.isAuthenticated
       fontGeneration = appState.fontManager.generation
+        atprotoDeveloperMode = appSettings.atprotoDeveloperMode
     }
   }
 }

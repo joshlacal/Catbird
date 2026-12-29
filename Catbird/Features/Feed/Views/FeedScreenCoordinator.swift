@@ -21,18 +21,22 @@ enum FeedScreenCoordinator {
   static func overflowMenuDescriptor(
     metadata: FeedScreenMetadata,
     hasShowInHome: Bool,
-    isCopilotAvailable: Bool? = nil
+    isCopilotAvailable: Bool? = nil,
+    isDeveloperModeEnabled: Bool? = nil
   ) -> FeedMenuDescriptor {
     FeedMenuDescriptor.overflowMenu(
       context: FeedMenuContext(
         hasShowInHome: hasShowInHome,
         isCopilotAvailable: isCopilotAvailable ?? CopilotAvailability.isAvailable,
         generatorURI: metadata.generator?.uri.uriString(),
+        generatorCID: metadata.generator?.cid.string,
+        creatorDID: metadata.generator?.creator.did.didString(),
         likeMenuTitle: metadata.likeMenuTitle,
         isLiked: metadata.isLiked,
         isLiking: metadata.isLiking,
         displayedLikeCount: metadata.displayedLikeCount,
-        shareURL: metadata.shareURL
+        shareURL: metadata.shareURL,
+        isDeveloperModeEnabled: isDeveloperModeEnabled ?? ATProtoDeveloperSettings.shared.isEnabled
       )
     )
   }

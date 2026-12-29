@@ -21,6 +21,25 @@
     let appState: AppState
     let feedPreference: FeedRowPreference?
     let visibilityContext: PostVisibilityContext
+    let sceneContext: SceneNavigationContext?
+
+    init(
+      postState: PostState,
+      contextMenuViewModel: PostContextMenuViewModel,
+      viewModel: PostViewModel,
+      appState: AppState,
+      feedPreference: FeedRowPreference?,
+      visibilityContext: PostVisibilityContext,
+      sceneContext: SceneNavigationContext? = nil
+    ) {
+      self.postState = postState
+      self.contextMenuViewModel = contextMenuViewModel
+      self.viewModel = viewModel
+      self.appState = appState
+      self.feedPreference = feedPreference
+      self.visibilityContext = visibilityContext
+      self.sceneContext = sceneContext
+    }
 
     fileprivate func revisionAction(for post: AppBskyFeedDefs.PostView) -> UIAction? {
       guard visibilityContext == .public else { return nil }
@@ -35,6 +54,44 @@
       }
       return UIAction.postOption(String(localized: "Edit Post"), systemImage: "pencil") {
         postState.revisionSheet = .edit
+      }
+    }
+
+    fileprivate func openInPinnedPaneAction(for post: AppBskyFeedDefs.PostView) -> UIAction? {
+      guard let sceneContext, sceneContext.canPinDetailPane else { return nil }
+      let pinnedRoute: CatbirdRoute
+      switch visibilityContext {
+      case .public:
+        pinnedRoute = .destination(.post(post.uri))
+      case .circle(let circle):
+        pinnedRoute = .destination(.circlePost(post.uri, circle))
+      }
+      let title =
+        sceneContext.isDetailPanePinned
+        ? String(
+          localized: "Replace Pinned Pane",
+          comment: "Post options menu item to replace the pinned detail pane on iPad with this post."
+        )
+        : String(
+          localized: "Open in Pinned Pane",
+          comment: "Post options menu item to open this post in a pinned detail pane on iPad."
+        )
+      return UIAction.postOption(title, systemImage: "pin") {
+        PlatformHaptics.light()
+        sceneContext.openInPinnedPane(pinnedRoute, authorHandle: post.author.handle.description)
+      }
+    }
+
+    fileprivate func previewLoggedOutAction(for post: AppBskyFeedDefs.PostView) -> UIAction {
+      let postState = self.postState
+      return UIAction.postOption(
+        String(
+          localized: "Preview as Logged Out",
+          comment: "Post options menu item to preview how a post appears when signed out"
+        ),
+        systemImage: "eye"
+      ) {
+        postState.loggedOutPreviewTarget = .post(.init(post: post))
       }
     }
   }
@@ -56,9 +113,8 @@
       let visibilityContext = context.visibilityContext
       var sections: [[UIMenuElement]] = []
 
-      if let revision = context.revisionAction(for: post) {
-        sections.append([revision])
-      }
+      if let revision = context.revisionAction(for: post) { sections.append([revision]) }
+      if let pinAction = context.openInPinnedPaneAction(for: post) { sections.append([pinAction]) }
 
       if visibilityContext == .public {
         var keeping: [UIMenuElement] = [
@@ -82,6 +138,7 @@
               contextMenuViewModel.addAuthorToList()
             })
         }
+        keeping.append(context.previewLoggedOutAction(for: post))
         sections.append(keeping)
       }
 
@@ -298,6 +355,8 @@
       })
     }
     if !moderation.isEmpty { sections.append(moderation) }
+
+      ATProtoDeveloperMenuActions.appendPostMenuSection(to: &sections, post: post, context: context)
 
     return sections.map { UIMenu.inlineSection($0) }
   }

@@ -45,6 +45,8 @@ import SwiftUI
   var pendingDedicatedProposal: CopilotProposal?
   var showingInteractionSettings = false
   var showingLabelsOnPost = false
+  var recordInspectorTarget: ATProtoInspectorTarget?
+  var loggedOutPreviewTarget: LoggedOutPreviewTarget?
   var revealedMutedPreview: [String]?
   /// The hidden row's cause identity the viewer chose to show (see
   /// `PostModerationPresentation.filterIdentity`).
@@ -66,6 +68,8 @@ import SwiftUI
     self.initialLoadComplete = false
     self.revisionSheet = nil
     self.showingTranslationSheet = false
+    self.recordInspectorTarget = nil
+    self.loggedOutPreviewTarget = nil
     self.postError = nil
     self.copilotContextToPresent = nil
     self.pendingDedicatedProposal = nil
@@ -113,10 +117,11 @@ import SwiftUI
   /// Whether any of the post's sheets or alerts is requested; `PostView` installs its
   /// presentations only while this is true.
   var hasPresentation: Bool {
-    revisionSheet != nil || showingTranslationSheet || showingReportView || showingAddToListSheet
+    revisionSheet != nil || showingTranslationSheet || loggedOutPreviewTarget != nil
+      || showingReportView || showingAddToListSheet
       || showingInteractionSettings || showingLabelsOnPost || isShowingCopilot
       || showDeleteConfirmation || showBlockConfirmation || showMuteUserConfirmation
-      || showMuteThreadConfirmation
+      || showMuteThreadConfirmation || recordInspectorTarget != nil
   }
 
   var currentPost: AppBskyFeedDefs.PostView {
@@ -593,6 +598,7 @@ struct PostView: View, Identifiable {
 /// presentation state changes.
 private struct PostContentLayout: View {
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.feedPreference) private var feedPreference
@@ -930,17 +936,21 @@ private struct PostContentLayout: View {
   }
 
   #if os(iOS)
-  private var optionsMenuContext: PostOptionsMenuContext {
-    PostOptionsMenuContext(
-      postState: postState, contextMenuViewModel: contextMenuViewModel, viewModel: viewModel,
+    private var optionsMenuContext: PostOptionsMenuContext {
+      PostOptionsMenuContext(
+        postState: postState, contextMenuViewModel: contextMenuViewModel, viewModel: viewModel,
         appState: appState, feedPreference: isReadOnlyPreview || isParentPost ? nil : feedPreference,
-        visibilityContext: visibilityContext)
-  }
+        visibilityContext: visibilityContext,
+        sceneContext: sceneContext
+      )
+    }
   #endif
 
   // periphery:ignore - shown by the macOS build, which uses the SwiftUI options menu.
   private var swiftUIPostOptionsMenu: some View {
     Menu {
+      PinDetailPaneMenuButton(post: displayed.value, visibilityContext: visibilityContext)
+
       if visibilityContext == .public {
         Button {
           contextMenuViewModel.toggleBookmark()
@@ -958,6 +968,12 @@ private struct PostContentLayout: View {
           } label: {
             Label("Add Author to List", systemImage: "list.bullet.rectangle")
           }
+        }
+
+        Button {
+          postState.loggedOutPreviewTarget = .post(.init(post: displayed.value))
+        } label: {
+          Label("Preview as Logged Out", systemImage: "eye")
         }
 
         Divider()
@@ -1171,6 +1187,34 @@ private struct PostContentLayout: View {
           Label("Delete Post", systemImage: "trash")
         }
       }
+
+      if appState.appSettings.atprotoDeveloperMode {
+        Divider()
+        Button {
+          postState.recordInspectorTarget = .record(
+            uri: displayed.value.uri,
+            liveCID: displayed.value.cid.string
+          )
+        } label: {
+          Label("Inspect ATProto Record", systemImage: "curlybraces")
+        }
+        Button {
+          ATProtoDeveloperClipboard.copyATURI(
+            displayed.value.uri.uriString(),
+            toastManager: appState.toastManager
+          )
+        } label: {
+          Label("Copy AT-URI", systemImage: "link")
+        }
+        Button {
+          ATProtoDeveloperClipboard.copyAuthorDID(
+            displayed.value.author.did.didString(),
+            toastManager: appState.toastManager
+          )
+        } label: {
+          Label("Copy Author DID", systemImage: "person.text.rectangle")
+        }
+      }
     } label: {
       postOptionsGlyph.postOptionsMenuLabel()
     }
@@ -1285,7 +1329,8 @@ private struct PostModeratedBody: View {
         mediaModeration: moderation.media,
         path: $path,
         visibilityContext: visibilityContext,
-        authorDID: displayed.value.author.did
+        authorDID: displayed.value.author.did,
+        parentRecord: displayed.value.record
       )
       .environment(\.postID, postID)
       .environment(\.videoAutoplayPostDate, record.value.createdAt.date)

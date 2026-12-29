@@ -268,7 +268,8 @@
           onSeeAllSavedSearches: { [weak self] in
             self?.setSearchFieldFocused(false)
             self?.presentAllSavedSearchesSheet()
-          }
+          },
+          onUpdateSearchText: { [weak self] query in self?.applyOperatorQueryUpdate(query) }
         )
       )
     }

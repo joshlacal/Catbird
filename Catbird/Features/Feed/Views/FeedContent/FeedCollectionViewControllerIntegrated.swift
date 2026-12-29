@@ -205,8 +205,8 @@ import os
   final class FeedCollectionViewControllerIntegrated: UIViewController {
     // MARK: - Types
 
-    private enum Section: Int, CaseIterable { case main }
-    private enum Item: Hashable {
+    enum Section: Int, CaseIterable { case main }
+    enum Item: Hashable {
       case header
       case liveEvent(id: String)
       case trendingInterstitial
@@ -216,14 +216,14 @@ import os
 
     // MARK: - Properties
 
-    private(set) var updateDiagnostics: FeedCollectionUpdateDiagnostics?
+    var updateDiagnostics: FeedCollectionUpdateDiagnostics?
 
     func enableUpdateDiagnostics() {
       updateDiagnostics = FeedCollectionUpdateDiagnostics()
     }
 
     var collectionView: UICollectionView!
-    private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
+    var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
     #if DEBUG
       var trendingIndexPathForBenchmark: IndexPath? { dataSource?.indexPath(for: .trendingInterstitial) }
     #endif
@@ -234,7 +234,7 @@ import os
 
     /// State management
     var stateManager: FeedStateManager
-    private var sceneContext: SceneNavigationContext
+    var sceneContext: SceneNavigationContext
     private(set) var viewportState: FeedViewportState
     private let viewportOwnerID = UUID()
 
@@ -254,7 +254,7 @@ import os
     private let seenTrackingDedupInterval: TimeInterval = 0.75
 
     /// Update serialization - prevents concurrent performUpdate calls
-    private let updateScheduler = FeedSnapshotUpdateScheduler()
+    let updateScheduler = FeedSnapshotUpdateScheduler()
 
     /// Initial load serialization - de-dupes overlapping loadInitialData calls
     /// (viewWillAppear, account-switch observer, updateStateManager can race)
@@ -284,7 +284,7 @@ import os
     private var isRefreshing = false
 
     /// App lifecycle tracking
-    private var isAppInBackground = false
+    var isAppInBackground = false
     /// An update asked for in the background was skipped; it is applied on the return to the
     /// foreground, since nothing else needs to ask again then.
     private var hasSkippedBackgroundUpdate = false
@@ -295,7 +295,7 @@ import os
     let controllerLogger = Logger(subsystem: "blue.catbird", category: "FeedCollectionIntegrated")
 
     /// Optional SwiftUI header that should scroll with the feed
-    private var headerView: AnyView?
+    var headerView: AnyView?
     /// Track header presence to avoid rebuilding during scroll updates
     private var headerPresent: Bool = false
     /// Background hosting controller for loading/empty states
@@ -304,14 +304,14 @@ import os
     private var currentScenePhase: ScenePhase = .active
 
     /// Apply a full reload on the next snapshot (set when feed switches)
-    private var shouldReloadDataOnce = false
-    private var shouldReconfigureAllOnce = false
+    var shouldReloadDataOnce = false
+    var shouldReconfigureAllOnce = false
     /// O(1) post lookup used during cell configuration
-    private var postsByID: [String: CachedFeedViewPost] = [:]
+    var postsByID: [String: CachedFeedViewPost] = [:]
     /// O(1) index lookup used during willDisplay / triggerLoadMore (P064)
-    private var postIndicesByID: [String: Int] = [:]
+    var postIndicesByID: [String: Int] = [:]
     /// The posts of `postIndicesByID` in feed order, for the native row preparation window.
-    private var postIDsInOrder: [String] = []
+    var postIDsInOrder: [String] = []
     /// Which native rows to prepare next as the feed scrolls.
     private var nativeRowPreparationWindow = NativeFeedRowPreparationWindow()
     /// Measured row height cache
@@ -320,25 +320,26 @@ import os
     private var lastHorizontalSafeAreaInset: CGFloat = 0
     private var isTransitioningSize = false
     /// FirstFeedContent signpost interval state
-    private var firstFeedContentSignpostState: OSSignpostIntervalState?
+    var firstFeedContentSignpostState: OSSignpostIntervalState?
     /// Track fling velocity and throttle row building during fast flings (feed-perf step 3)
-    private var trendingContent = TrendingFeedContent()
-    private var appliedTrendingContent = TrendingFeedContent()
-    private var appliedFooterState: FeedPaginationFooterState?
-    private var appliedPostSignatures: [String: FeedPostContentSignature] = [:]
+    var trendingContent = TrendingFeedContent()
+    var appliedTrendingContent = TrendingFeedContent()
+    var appliedFooterState: FeedPaginationFooterState?
+    var appliedPostSignatures: [String: FeedPostContentSignature] = [:]
     private var prefetchTasks: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     private var titleAnchor: FeedTitleCollapseAnchor?
     private var viewportInteractionGeneration = 0 {
       didSet { titleAnchor = nil }
     }
-    private var isUserScrolling = false
+    var isUserScrolling = false
     private var hasDeferredChanges = false
     private var resumeTask: Task<Void, Never>?
     private var resumePagesRemaining = FeedHeadMerge.maxConnectingPages
-    private var feedGeneration = 0
-    private var appliedSnapshotGeneration: Int?
-    private var settledHeadID: String?
-    private let scrollRestoration: FeedViewportRestoration
+    var feedGeneration = 0
+    var appliedSnapshotGeneration: Int?
+    var settledHeadID: String?
+    let scrollRestoration: FeedViewportRestoration
+    let velocity = FeedCollectionVelocityState()
     private let scrollToTopDriver = ScrollToTopDriver()
     /// True while UIKit runs the scroll a status-bar tap started.
     private var systemScrollToTopTimeout: Task<Void, Never>?
@@ -347,7 +348,7 @@ import os
     private let scrollReturnPill = ScrollReturnPillHost()
     private let newPostsPill = NewPostsPillHost()
     /// Native UIKit rows for the posts they support (`NativeFeedRowSupport`).
-    private let nativeRows: NativeFeedRowCoordinator
+    let nativeRows: NativeFeedRowCoordinator
     private var firstUsePreparationTask: Task<Void, Never>?
     private var firstUsePreparationGeneration = 0
     private var firstContentVisibleSince: TimeInterval?
@@ -379,7 +380,7 @@ import os
     /// Wait beyond the first visible content frames, then use a default-mode run-loop turn.
     /// Live visibility and scrolling are checked again there; a drag or deceleration defers work.
     /// Each kind of framework warmup is shared by all feed controllers, once per process.
-    private func scheduleFirstUsePreparation() {
+    func scheduleFirstUsePreparation() {
       guard firstUsePreparationTask == nil, !isAppInBackground,
         let collectionView, collectionView.window != nil,
         appliedSnapshotGeneration != nil, !postIDsInOrder.isEmpty else { return }
@@ -657,6 +658,7 @@ import os
 
     override func viewWillDisappear(_ animated: Bool) {
       cancelScrollToTop()
+      velocity.touchPrefetchController?.abort()
       viewportInteractionGeneration += 1
       isUserScrolling = false
       setScrollHighFrameRateActive(false)
@@ -780,6 +782,7 @@ import os
 
     isolated deinit {
       cancelScrollToTop()
+      velocity.touchPrefetchController?.abort()
       scrollReturnPill.offer.dismiss()
       viewportState.unregisterScrollToTopHandler(ownerID: viewportOwnerID)
       cancelPendingLoadMoreRequest()
@@ -818,6 +821,7 @@ import os
       collectionView.delegate = self
       collectionView.prefetchDataSource = self
       collectionView.addGestureRecognizer(FeedTouchEndObserver { [weak self] in self?.resumeDeferredChanges() })
+      installTouchPrefetchObserver()
 
       // Remove all margins and insets
       collectionView.layoutMargins = .zero
@@ -1461,7 +1465,13 @@ import os
       shouldReconfigureAllOnce = false
       if shouldReloadDataOnce {
         shouldReloadDataOnce = false
-        await dataSource.applySnapshotUsingReloadData(snapshot)
+        await applyReloadSnapshotWithFrame1Restore(
+          snapshot,
+          signatures: captured.signatures,
+          trending: capturedTrendingContent,
+          footer: capturedFooterState,
+          generation: generation
+        )
       } else {
         updateDiagnostics?.reconfiguredItems += reconfiguredItems.count
         snapshot.reconfigureItems(reconfiguredItems.filter { !reloadedItems.contains($0) })
@@ -1785,23 +1795,30 @@ import os
     // MARK: - Scroll Position Management
 
     /// Captures this scene's position without mutating the shared feed manager.
-    private func captureCurrentScrollPosition() {
+    func captureCurrentScrollPosition() {
       guard !scrollRestoration.isPending, let collectionView else { return }
       viewportState.captureScrollAnchor(from: collectionView, postIDAt: postIDAt)
     }
 
-    private func postIDAt(_ indexPath: IndexPath) -> String? {
+    func postIDAt(_ indexPath: IndexPath) -> String? {
       guard case .post(_, _, let id) = dataSource?.itemIdentifier(for: indexPath) else { return nil }
       return id
     }
 
-    private func restoreScrollPositionIfReady() {
+    func restoreScrollPositionIfReady() {
       guard scrollRestoration.isPending, let collectionView, let dataSource,
         let appliedSnapshotGeneration else { return }
       let snapshot = dataSource.snapshot()
       let postItems = snapshot.itemIdentifiers.compactMap { item -> (String, Item)? in
         if case .post(_, _, let id) = item { return (id, item) }
         return nil
+      }
+      if restorePendingSwapAnchorIfReady(
+        in: collectionView,
+        postItems: postItems,
+        appliedGeneration: appliedSnapshotGeneration
+      ) {
+        return
       }
       if viewportState.keepsPlace, let id = scrollRestoration.pendingPostID,
         appliedSnapshotGeneration == feedGeneration, !postItems.isEmpty,
@@ -2024,6 +2041,8 @@ import os
       feedGeneration += 1
       settledHeadID = nil
       titleAnchor = nil
+      velocity.pendingSwapAnchor = nil
+      velocity.touchPrefetchController?.abort()
       isUserScrolling = false
       hasDeferredChanges = false
       resumeTask?.cancel()
@@ -2065,19 +2084,25 @@ import os
         "🔄 Fast switching state manager: \\(self.stateManager.currentFeedType.identifier) → \\(newStateManager.currentFeedType.identifier)"
       )
 
-      // Capture scroll position for the current feed before switching
-      captureCurrentScrollPosition()
+      let feedTypeChanged = newStateManager.currentFeedType != stateManager.currentFeedType
+      if feedTypeChanged {
+        captureSwapAnchorForCurrentFeed()
+      } else {
+        captureCurrentScrollPosition()
+      }
       viewportState.unregisterScrollToTopHandler(ownerID: viewportOwnerID)
 
       cancelOutgoingFeedUpdates()
 
-      // Update the state manager
       stateManager = newStateManager
       viewportState = newViewportState
-      scrollRestoration.reset(to: newViewportState.restorationAnchor)
+      prepareIncomingSwapAnchor(
+        for: newStateManager,
+        viewportState: newViewportState,
+        feedTypeChanged: feedTypeChanged
+      )
       resetTriggerDedupState()
 
-      // Restart observations
       setupObservers()
       setupScrollToTopCallback()
       setupThemeObserver()
@@ -2087,7 +2112,8 @@ import os
       installScrollReturnPill()
       installNewPostsPill()
 
-      // The snapshot/layout boundary restores this feed, without a timed callback.
+      if applyWarmFeedSwitchSynchronously() { return }
+
       shouldReloadDataOnce = true
       let generation = feedGeneration
       Task { @MainActor [weak self] in
@@ -2247,7 +2273,7 @@ import os
 
     /// Prepares the native rows around the first visible post, off the main actor, so cells that
     /// scroll in find them ready, and starts the preparation window over for the new snapshot.
-    private func prepareNativeRows(near posts: [CachedFeedViewPost]) {
+    func prepareNativeRows(near posts: [CachedFeedViewPost]) {
       let firstVisibleID = collectionView.indexPathsForVisibleItems.sorted().compactMap { postIDAt($0) }.first
       let start = firstVisibleID.flatMap { id in posts.firstIndex { $0.id == id } } ?? 0
       let window = nativeRowPreparationWindow.reset(at: start, count: posts.count)
@@ -2308,8 +2334,10 @@ import os
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+      velocity.pendingSwapAnchor = nil
       scrollRestoration.cancel()
       cancelScrollToTop()
+      velocity.touchPrefetchController?.scrollDidStart()
       viewportInteractionGeneration += 1
       isUserScrolling = true
       setScrollHighFrameRateActive(true, velocity: abs(scrollView.panGestureRecognizer.velocity(in: scrollView).y))
@@ -2375,6 +2403,9 @@ import os
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
       guard !CollectionViewCellResizeAnchor.isPerformingResize else { return }
+      if scrollView.isDragging || scrollView.isDecelerating {
+        velocity.touchPrefetchController?.scrollDidStart()
+      }
       if firstUsePreparationTask != nil {
         lastScrollAt = ProcessInfo.processInfo.systemUptime
       }
@@ -2683,7 +2714,7 @@ import os
 
     /// What the end of a non-empty feed shows: a spinner while more pages may load,
     /// a retry after a failed page, or a quiet end-of-feed line.
-    private var currentFooterState: FeedPaginationFooterState {
+    var currentFooterState: FeedPaginationFooterState {
       if stateManager.paginationError != nil { return .failed }
       let model = stateManager.feedModel
       if model.usesCommunityPagination {
@@ -2703,7 +2734,7 @@ import os
       }
     }
 
-    private func updateBackgroundState() {
+    func updateBackgroundState() {
       guard let collectionView = collectionView else { return }
 
       let currentState = currentBackgroundState

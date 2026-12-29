@@ -23,6 +23,7 @@ final class FeedStateStore: StateInvalidationSubscriber {
   private weak var appState: AppState?
   nonisolated(unsafe) private var memoryWarningObserver: NSObjectProtocol?
   private var attachedCounts: [String: Int] = [:]
+  let quickSwitcher: FeedQuickSwitcherState
 
   func attach(_ manager: FeedStateManager) {
     attach(cacheKey: manager.cacheKey)
@@ -55,7 +56,8 @@ final class FeedStateStore: StateInvalidationSubscriber {
   private var activeResumeRefreshTask: Task<Void, Never>?
   private var activeResumeRefreshRevision: UInt64?
 
-  private init() {
+  init(quickSwitcher: FeedQuickSwitcherState? = nil) {
+    self.quickSwitcher = quickSwitcher ?? FeedQuickSwitcherState()
     #if canImport(UIKit) && !os(watchOS)
       memoryWarningObserver = NotificationCenter.default.addObserver(
         forName: UIApplication.didReceiveMemoryWarningNotification,
@@ -301,6 +303,7 @@ final class FeedStateStore: StateInvalidationSubscriber {
     }
     stateManagers.removeAll()
     accessOrder.removeAll()
+    quickSwitcher.clearInMemoryState()
     logger.debug("Cleared all state managers")
   }
 

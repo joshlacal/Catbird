@@ -131,10 +131,9 @@
       guard !trimmed.isEmpty else { return }
       self.setSearchFieldFocused(false)
       self.searchController.searchBar.resignFirstResponder()
+      guard !self.tryOpenATProtoInput(trimmed) else { return }
       self.viewModel.searchQuery = trimmed
-      if let client = self.appState.atProtoClient {
-        self.viewModel.commitSearch(client: client)
-      }
+      if let client = self.appState.atProtoClient { self.viewModel.commitSearch(client: client) }
       self.reconcileContent()
     }
 

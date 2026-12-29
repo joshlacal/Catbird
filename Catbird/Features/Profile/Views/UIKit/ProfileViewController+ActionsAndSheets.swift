@@ -73,6 +73,12 @@
       )
     }
 
+    func presentLoggedOutPreview(for profile: AppBskyActorDefs.ProfileViewDetailed) {
+      self.presentHostedSheet(
+        LoggedOutPreviewSheet(target: .profile(.init(profile: profile)))
+      )
+    }
+
     func presentLiveStatusEditor() {
       self.presentHostedSheet(LiveStatusEditorSheet()) { [weak self] in
         guard let self else { return }

@@ -16,11 +16,19 @@
         policy: .wideAdaptive(),
         primaryRootViewController: rootViewController,
         shellEnvironment: self.shellEnvironment,
+        dockedThreadState: self.sceneContext.dockedThreadState,
         makeViewController: { [weak self] route in
           guard let self else { return UIViewController() }
           return self.destinationFactory.makeViewController(
             for: route,
             pathBinding: self.sceneContext.navigationManager.pathBinding(for: tabIndex)
+          )
+        },
+        makeDetailViewController: { [weak self] route, detailBinding in
+          guard let self else { return UIViewController() }
+          return self.destinationFactory.makeViewController(
+            for: route,
+            pathBinding: detailBinding
           )
         },
         onRoutesChanged: { [weak self] updated in
@@ -29,6 +37,9 @@
       )
       split.onHidesBottomBarChanged = { [weak self] _ in
         self?.updateTabBarVisibility(animated: true)
+      }
+      split.onPinStateChanged = { [weak self] in
+        self?.syncActiveSplitSceneCapabilities()
       }
       return split
     }
@@ -41,14 +52,22 @@
         policy: .wideAdaptive(),
         primaryRootViewController: rootViewController,
         shellEnvironment: self.shellEnvironment,
+        dockedThreadState: self.sceneContext.dockedThreadState,
         makeViewController: { [weak self] route in
           guard let self else { return UIViewController() }
           return self.destinationFactory.makeViewController(for: route, pathBinding: slot.pathBinding)
+        },
+        makeDetailViewController: { [weak self] route, detailBinding in
+          guard let self else { return UIViewController() }
+          return self.destinationFactory.makeViewController(for: route, pathBinding: detailBinding)
         },
         onRoutesChanged: { [weak slot] updated in slot?.path = CatbirdNavigationPath(updated) }
       )
       split.onHidesBottomBarChanged = { [weak self] _ in
         self?.updateTabBarVisibility(animated: true)
+      }
+      split.onPinStateChanged = { [weak self] in
+        self?.syncActiveSplitSceneCapabilities()
       }
       let observerKey = ObjectIdentifier(slot)
       self.sidebarSlotObservers[observerKey]?.stopObserving()

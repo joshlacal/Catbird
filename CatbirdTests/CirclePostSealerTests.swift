@@ -526,6 +526,30 @@ struct CirclePostSealerTests {
     #expect(properties?[kCGImagePropertyGPSDictionary] == nil)
   }
 
+  @Test(
+    "withoutIdentifyingMetadata decodes the designated primary image of multi-image HEIF",
+    .enabled(
+      if: ComposerHEIFFixtures.encodes(.heic),
+      "HEIC encoder cannot finalize a fixture on this host"
+    )
+  )
+  func withoutIdentifyingMetadataUsesHEIFPrimaryImage() throws {
+    let heic = try #require(ComposerHEIFFixtures.heicWithSecondImagePrimary())
+    let stripped = try CircleMediaSealer.withoutIdentifyingMetadata(heic)
+
+    let outProps = ComposerHEIFFixtures.properties(stripped)
+    #expect(outProps[kCGImagePropertyGPSDictionary as String] == nil)
+    #expect(outProps[kCGImagePropertyPixelWidth as String] as? Int == 64)
+    #expect(outProps[kCGImagePropertyPixelHeight as String] as? Int == 96)
+
+    let actual = ComposerHEIFFixtures.storedQuadrantColours(of: stripped)
+    let expected = ComposerHEIFFixtures.expectedUprightColours(orientation: 6)
+    #expect(
+      ComposerHEIFFixtures.coloursMatch(actual, expected),
+      "Expected HEIF primary image quadrants, got \(String(describing: actual))"
+    )
+  }
+
   @Test func payloadMatchesRustShape() async throws {
     let h = SealHarness()
     try await h.publishKeys(1...1)
