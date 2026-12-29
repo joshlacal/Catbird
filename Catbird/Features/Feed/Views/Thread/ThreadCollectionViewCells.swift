@@ -7,6 +7,8 @@ import UIKit
 // MARK: - Cell Types
 /// Hosts one `ThreadRowView`: an ancestor, reply, tombstone or control row.
 final class ThreadRowCell: UICollectionViewCell {
+    let railTouchOverlay = ThreadRailTouchOverlayView()
+
   override init(frame: CGRect) {
     super.init(frame: frame)
     backgroundColor = .clear
@@ -22,11 +24,22 @@ final class ThreadRowCell: UICollectionViewCell {
     ]
     layer.actions = noAnim
     contentView.layer.actions = noAnim
+      railTouchOverlay.layer.actions = noAnim
+      addSubview(railTouchOverlay)
   }
 
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
   }
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      railTouchOverlay.frame = contentView.frame
+      if railTouchOverlay.superview !== self {
+        addSubview(railTouchOverlay)
+      }
+      bringSubviewToFront(railTouchOverlay)
+    }
 
   override func invalidateIntrinsicContentSize() {
     UIView.performWithoutAnimation {
@@ -64,20 +77,28 @@ final class ThreadRowCell: UICollectionViewCell {
     backgroundColor = .clear
     contentView.backgroundColor = .clear
 
-    let content = ThreadRowView(
-      row: row,
-      threadItem: threadItem,
-      parentAuthor: parentAuthor,
-      path: path,
-      appState: appState,
-      visibilityContext: visibilityContext,
-      measureRole: .feed,
-      isActionLoading: isActionLoading,
+      let content = ThreadRowView(
+        row: row,
+        threadItem: threadItem,
+        parentAuthor: parentAuthor,
+        path: path,
+        appState: appState,
+        visibilityContext: visibilityContext,
+        measureRole: .feed,
+        isActionLoading: isActionLoading,
         highlightedBranchIDs: highlightedBranchIDs,
         onAction: onAction,
         onToggleBranchCollapse: onToggleBranchCollapse,
+        onHighlightBranch: onHighlightBranch,
+        usesExternalRailHitOverlay: true
+      )
+
+      railTouchOverlay.configure(
+        metrics: ThreadRowMetrics(row: row),
+        fontManager: appState.fontManager,
+        onToggleBranchCollapse: onToggleBranchCollapse,
         onHighlightBranch: onHighlightBranch
-    )
+      )
 
     // The configuration closure runs once, here: the policy it injects is a
     // snapshot, so the row tracks the live policy itself.
@@ -100,6 +121,7 @@ final class ThreadRowCell: UICollectionViewCell {
 
   override func prepareForReuse() {
     super.prepareForReuse()
+      railTouchOverlay.reset()
     if #available(anyAppleOS 26.0, *) {
       appEntityIdentifier = nil
     }

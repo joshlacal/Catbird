@@ -117,6 +117,22 @@ final class PostComposerViewModel {
   /// URLs that should be kept as embeds even when removed from text
   /// This allows users to paste a URL, generate preview, then delete the URL text
   var urlsKeptForEmbed: Set<String> = []
+
+  /// Undo state for the most recent pasted URL whose tracking query parameters were stripped.
+  var cleanedTrackingLinkUndo: CleanedTrackingLinkUndoState?
+
+  // MARK: - In-Place Posting Account & Reply Permission Preflight
+
+  /// Optional alternate posting account chosen in place without closing the composer.
+  /// When nil, posts are published using the active `appState` account.
+  var selectedPostingAccount: ComposerPostingAccount?
+
+  /// Live block & threadgate preflight status from `activePostingAccount`'s perspective.
+  var replyPermissionState: ReplyPermissionPreflightState = .notApplicable
+
+  @ObservationIgnored var replyPreflightTask: Task<Void, Never>?
+  @ObservationIgnored var replyPreflightFetcher: any ReplyPermissionPreflightFetching =
+    LiveReplyPermissionPreflightFetcher()
   
   // MARK: - Thumbnail Cache
   
@@ -347,6 +363,102 @@ final class PostComposerViewModel {
   
   var isOverCharacterLimit: Bool {
     return postText.count > maxCharacterCount
+  }
+
+  /// The account currently selected to publish this draft (defaults to `appState`'s active account).
+  var activePostingAccount: ComposerPostingAccount {
+    if let selectedPostingAccount {
+      return selectedPostingAccount
+    }
+    let handle =
+      appState.currentUserProfile?.handle.description
+      ?? AppStateManager.shared.authentication.availableAccounts.first(
+        where: { $0.did == appState.userDID }
+      )?.loginHandle
+      ?? appState.userDID
+    return ComposerPostingAccount(
+      did: appState.userDID,
+      handle: handle,
+      displayName: appState.currentUserProfile?.displayName,
+      avatarURL: appState.currentUserProfile?.finalAvatarURL()
+    )
+  }
+
+  /// True when the user switched the posting account in place to an account other than `appState`.
+  var isPostingAsAlternateAccount: Bool {
+    guard let selectedPostingAccount else { return false }
+    return !selectedPostingAccount.did.isEmpty && selectedPostingAccount.did != appState.userDID
+  }
+
+  /// Switches the posting account in place without discarding draft text, facets, or media,
+  /// then immediately re-runs block & threadgate preflight from the newly selected account.
+  func selectPostingAccountInPlace(_ account: ComposerPostingAccount) {
+    let previousDID = activePostingAccount.did
+    if account.did == appState.userDID {
+      selectedPostingAccount = nil
+    } else {
+      selectedPostingAccount = account
+    }
+    if previousDID != activePostingAccount.did {
+      // Blobs uploaded for link card thumbnails belong to the uploading repo's PDS.
+      thumbnailCache.removeAll()
+    }
+    runReplyPermissionPreflight()
+  }
+
+  /// Evaluates block status and `app.bsky.feed.threadgate` permissions for `parentPost`
+  /// from `activePostingAccount`'s perspective.
+  func runReplyPermissionPreflight() {
+    replyPreflightTask?.cancel()
+    replyPreflightTask = nil
+
+    guard isReply, destination == .public else {
+      replyPermissionState = .notApplicable
+      return
+    }
+
+    guard let uriString = parentPost?.uri.uriString() ?? pendingParentPostURI,
+      let parentURI = try? ATProtocolURI(uriString: uriString)
+    else {
+      replyPermissionState = .notApplicable
+      return
+    }
+
+    let targetAccount = activePostingAccount
+    guard !targetAccount.did.isEmpty else {
+      replyPermissionState = .notApplicable
+      return
+    }
+
+    replyPermissionState = .checking(accountHandle: targetAccount.handle)
+    let fetcher = replyPreflightFetcher
+
+    replyPreflightTask = Task { [weak self] in
+      let state = await fetcher.evaluateReplyPermission(
+        parentURI: parentURI,
+        as: targetAccount.did,
+        accountHandle: targetAccount.handle
+      )
+      guard !Task.isCancelled, let self, self.activePostingAccount.did == targetAccount.did else {
+        return
+      }
+      self.replyPermissionState = state
+      self.replyPreflightTask = nil
+    }
+  }
+
+  /// Returns the ATProtoClient for `activePostingAccount` (active client for primary,
+  /// isolated DID-pinned client for an alternate account).
+  func resolveActivePostingClient() async throws -> ATProtoClient {
+    if isPostingAsAlternateAccount {
+      return try await MultiAccountSessionClientProvider.shared.client(
+        for: activePostingAccount.did
+      )
+    }
+    guard let client = appState.atProtoClient else {
+      throw AuthError.clientNotInitialized
+    }
+    return client
   }
   
   // MARK: - Circle Destination and Submission State

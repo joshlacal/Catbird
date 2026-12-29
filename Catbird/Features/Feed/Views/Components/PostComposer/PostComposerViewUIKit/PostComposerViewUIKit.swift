@@ -78,6 +78,7 @@ struct PostComposerViewUIKit: View {
   @State var showingAudioRecorder = false
   @State var showingAudioVisualizerPreview = false
   @State var showingAccountSwitcher = false
+  @State var inlineAccountPickerRequest: ComposerInlineAccountPickerRequest?
   @State var accountSwitchSnapshot: ComposerEditingSnapshot?
   @State private var initializationError: String?
   @State var showingLanguagePicker = false
@@ -244,6 +245,10 @@ struct PostComposerViewUIKit: View {
       #endif
 
       viewModel = vm
+
+      if vm.isReply && vm.destination == .public {
+        vm.runReplyPermissionPreflight()
+      }
 
       // Request focus before any asynchronous media or preference load can
       // finish after the user has already started reading the source post.
@@ -539,6 +544,15 @@ struct PostComposerViewUIKit: View {
                   }
                   composerEditorSection(vm: vm)
                     .id("reply-editor")
+                  if vm.isReply {
+                    ComposerReplyPermissionBanner(
+                      state: vm.replyPermissionState,
+                      canSwitchAccount: vm.destination == .public
+                        && MultiAccountPostActionCoordinator.hasMultipleAuthenticatedAccounts(),
+                      onSwitchAccount: { openComposerAccountSwitcher(viewModel: vm) }
+                    )
+                    .padding(.horizontal, Space.screenMargin)
+                  }
                   if vm.isEditingPollPost { ComposerPollEditor(editor: vm) }
                   mediaAttachmentsSection(vm: vm)
                     .id(ComposerAttachmentScrollPolicy.Anchor.singlePost)
@@ -722,10 +736,25 @@ struct PostComposerViewUIKit: View {
         revisionAccessory(revision, vm: vm)
           .disabled(!revision.readable || revision.unconfirmed)
       } else {
+        if let undoState = vm.cleanedTrackingLinkUndo {
+          CleanedTrackingLinkChipBar(
+            undoState: undoState,
+            onUndo: {
+              if let restoredRange = vm.undoCleanedTrackingLink() {
+                pendingSelectionRange = restoredRange
+              }
+            },
+            onDismiss: {
+              vm.dismissCleanedTrackingLinkUndo()
+            }
+          )
+          .catbirdTransition(.move(edge: .bottom).combined(with: .opacity))
+        }
         mentionSuggestionsSection(vm: vm)
         composerAccessoryControls(vm: vm)
       }
     }
+    .catbirdAnimation(Motion.enter, value: vm.cleanedTrackingLinkUndo?.id)
   }
 
   private func composerAccessoryControls(vm: PostComposerViewModel) -> some View {
@@ -844,23 +873,20 @@ struct PostComposerViewUIKit: View {
   
   @ViewBuilder
   func composerAvatarButton(vm: PostComposerViewModel, size: CGFloat) -> some View {
+    let activeAccount = vm.activePostingAccount
     Button(action: {
       pcUIKitLogger.info("PostComposerViewUIKit: Avatar tapped - opening account switcher")
-      if hasContent(vm: vm) {
-        vm.saveDraftIfNeeded()
-      }
-      accountSwitchSnapshot = vm.captureEditingSnapshot()
-      showingAccountSwitcher = accountSwitchSnapshot != nil
+      openComposerAccountSwitcher(viewModel: vm)
     }) {
       ZStack(alignment: .bottomTrailing) {
         CatbirdAvatar(
-          url: appState.currentUserProfile?.finalAvatarURL(),
-          displayName: appState.currentUserProfile?.displayName,
-          handle: appState.currentUserProfile?.handle.description,
+          url: activeAccount.avatarURL,
+          displayName: activeAccount.displayName,
+          handle: activeAccount.handle,
           size: size,
           shape: .circle,
-          did: appState.userDID,
-          labels: appState.currentUserProfile?.labels
+          did: activeAccount.did,
+          labels: vm.isPostingAsAlternateAccount ? nil : appState.currentUserProfile?.labels
         )
         .contentShape(Circle())
 
@@ -884,45 +910,63 @@ struct PostComposerViewUIKit: View {
   private func composerEditorSection(vm: PostComposerViewModel) -> some View {
     let avatarSize = usesCompactReplyLayout(vm: vm) ? AvatarSize.md : Self.composerAvatarSize
     let minHeight = editorMinHeight(vm: vm)
-    HStack(alignment: .top, spacing: 12) {
-      if let revision {
-        CatbirdAvatar(
-          url: revision.post.author.finalAvatarURL(), displayName: revision.post.author.displayName,
-          handle: revision.post.author.handle.description, size: avatarSize, shape: .circle,
-          did: appState.userDID, labels: revision.post.author.labels)
-      } else {
-        composerAvatarButton(vm: vm, size: avatarSize)
+    let canSwitchAccount =
+      revision == nil && vm.destination == .public
+      && MultiAccountPostActionCoordinator.hasMultipleAuthenticatedAccounts()
+    VStack(alignment: .leading, spacing: Space.sm) {
+      if revision == nil && (vm.isReply || canSwitchAccount) {
+        ComposerPostingAccountPill(
+          account: vm.activePostingAccount,
+          isReply: vm.isReply,
+          canSwitchInPlace: canSwitchAccount,
+          isDisabled: hasPendingMediaIntent || isSubmitting
+        ) {
+          openComposerAccountSwitcher(viewModel: vm)
+        }
       }
-      
-      RichEditorContainer(
-        attributedText: Binding(
-          get: { vm.richAttributedText },
-          set: { vm.richAttributedText = $0 }
-        ),
-        linkFacets: Binding(
-          get: { vm.activeLinkFacets },
-          set: { vm.activeLinkFacets = $0 }
-        ),
-        pendingSelectionRange: $pendingSelectionRange,
-        placeholder: vm.isReply
-          ? String(localized: "Write your reply…", comment: "Placeholder text when composing a reply")
-          : String(localized: "What’s on your mind?", comment: "Placeholder text in the post composer"),
-        onMediaPasted: { if revision == nil { attachPastedImages($0, to: vm) } },
-        onGenmojiDetected: { emojis in
-          pcUIKitLogger.info("PostComposerViewUIKit: Detected genmoji: \(emojis)")
-        },
-        onTextChanged: { attrString, cursorPos in
-          if let revision {
-            revision.updateText(attrString, in: vm)
-            return
-          }
-          vm.updateFromAttributedText(attrString, cursorPosition: cursorPos)
-          vm.updateManualLinkFacets(from: vm.activeLinkFacets)
-        },
-        onLinkCreationRequested: { selectedText, range in
-          pcUIKitLogger.info("PostComposerViewUIKit: Link creation requested - text: '\(selectedText)', range: \(range)")
-          presentLinkCreation(vm: vm, suggestedRange: range)
-        },
+
+      HStack(alignment: .top, spacing: Space.md) {
+        if let revision {
+          CatbirdAvatar(
+            url: revision.post.author.finalAvatarURL(), displayName: revision.post.author.displayName,
+            handle: revision.post.author.handle.description, size: avatarSize, shape: .circle,
+            did: appState.userDID, labels: revision.post.author.labels)
+        } else {
+          composerAvatarButton(vm: vm, size: avatarSize)
+        }
+
+        RichEditorContainer(
+          attributedText: Binding(
+            get: { vm.richAttributedText },
+            set: { vm.richAttributedText = $0 }
+          ),
+          linkFacets: Binding(
+            get: { vm.activeLinkFacets },
+            set: { vm.activeLinkFacets = $0 }
+          ),
+          pendingSelectionRange: $pendingSelectionRange,
+          placeholder: vm.isReply
+            ? String(localized: "Write your reply…", comment: "Placeholder text when composing a reply")
+            : String(localized: "What’s on your mind?", comment: "Placeholder text in the post composer"),
+          onMediaPasted: { if revision == nil { attachPastedImages($0, to: vm) } },
+          onGenmojiDetected: { emojis in
+            pcUIKitLogger.info("PostComposerViewUIKit: Detected genmoji: \(emojis)")
+          },
+          onTextChanged: { attrString, cursorPos in
+            if let revision {
+              revision.updateText(attrString, in: vm)
+              return
+            }
+            vm.updateFromAttributedText(attrString, cursorPosition: cursorPos)
+            vm.updateManualLinkFacets(from: vm.activeLinkFacets)
+          },
+          onLinkCreationRequested: { selectedText, range in
+            pcUIKitLogger.info(
+              "PostComposerViewUIKit: Link creation requested - text: '\(selectedText)', range: \(range)"
+            )
+            presentLinkCreation(vm: vm, suggestedRange: range)
+          },
+          onTrackingLinkStripped: trackingLinkStrippedHandler(for: vm),
         // Avoid auto-focus on every attach to prevent keyboard reloads.
         focusOnAppear: false,
         focusActivationID: vm.isEditingPollPost ? nil : activeEditorFocusID,
@@ -972,8 +1016,9 @@ struct PostComposerViewUIKit: View {
         }
       )
       .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+      }
     }
-    .padding(.horizontal, 16)
+    .padding(.horizontal, Space.screenMargin)
     .onAppear {
         pcUIKitLogger.debug("PostComposerViewUIKit: Rendering composer editor section")
     }

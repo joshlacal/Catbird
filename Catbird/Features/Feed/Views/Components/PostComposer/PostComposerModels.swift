@@ -102,6 +102,8 @@ struct PostComposerSubmitValidationState: Equatable {
     case threadPostMissingAltText(postNumber: Int)
     case replyLoading
     case replyUnavailable
+    case replyPermissionChecking
+    case replyNotPermitted(String)
     case quoteLoading
     case pendingAudio
     case circleImagesUnavailable
@@ -183,6 +185,12 @@ struct PostComposerSubmitValidationState: Equatable {
       return String(
         localized: "The post you’re replying to is unavailable.",
         comment: "Validation message when parent post for a reply cannot be loaded")
+    case .replyPermissionChecking:
+      return String(
+        localized: "Checking reply permissions…",
+        comment: "Validation message while reply preflight checks block and threadgate rules")
+    case .replyNotPermitted(let message):
+      return message
     case .quoteLoading:
       return String(
         localized: "The quoted post must load before this draft can be posted.",
@@ -204,7 +212,7 @@ struct PostComposerSubmitValidationState: Equatable {
       .circleMembersUnconfirmed,
       .circleAudienceUnresolved:
       return true
-    case .emptyContent, .pollDraftOnly, .posting, nil:
+    case .emptyContent, .pollDraftOnly, .posting, .replyPermissionChecking, .replyNotPermitted, nil:
       return false
     }
   }
