@@ -75,6 +75,7 @@ struct StarterPackView: View {
     @State private var showingDeleteConfirmation = false
     @State private var isDeleting = false
     @State private var deleteErrorMessage: String?
+  @State private var localInspectorTarget: ATProtoInspectorTarget?
     
     var body: some View {
         Group {
@@ -170,6 +171,39 @@ struct StarterPackView: View {
                                 Label("Report Starter Pack", systemImage: "flag")
                             }
                         }
+
+            if appState.appSettings.atprotoDeveloperMode {
+              Divider()
+              Button {
+                let target: ATProtoInspectorTarget = .record(
+                  uri: pack.uri,
+                  liveCID: pack.cid.string
+                )
+                if let sceneContext {
+                  sceneContext.presentRecordInspector(target)
+                } else {
+                  localInspectorTarget = target
+                }
+              } label: {
+                Label("Inspect ATProto Record", systemImage: "curlybraces")
+              }
+              Button {
+                ATProtoDeveloperClipboard.copyATURI(
+                  pack.uri.uriString(),
+                  toastManager: appState.toastManager
+                )
+              } label: {
+                Label("Copy AT-URI", systemImage: "link")
+              }
+              Button {
+                ATProtoDeveloperClipboard.copyAuthorDID(
+                  pack.creator.did.didString(),
+                  toastManager: appState.toastManager
+                )
+              } label: {
+                Label("Copy Author DID", systemImage: "person.text.rectangle")
+              }
+            }
                     } label: {
                         Image(systemName: "ellipsis")
                             .accessibilityLabel("More Options")
@@ -230,6 +264,10 @@ struct StarterPackView: View {
                 StarterPackShareView(starterPack: pack)
             }
         }
+    .sheet(item: $localInspectorTarget) { target in
+      ATProtoRecordInspectorSheet(target: target)
+        .toastContainer(using: appState.toastManager)
+    }
         .sheet(isPresented: $showingEditWizard) {
             if let pack = starterPack {
                 StarterPackWizardView(mode: .edit(existingPack: pack)) { _ in
