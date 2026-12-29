@@ -51,7 +51,7 @@ struct LabelsOnMeView: View {
             CatbirdNotice(
               tone: .warning,
               message: Text(metadataError),
-              actionTitle: "Retry Label Details"
+              actionTitle: Text("Retry Label Details")
             ) {
               Task { await loadMetadata() }
             }
@@ -245,10 +245,15 @@ private struct AppealLabelSheet: SettingsFormContent {
               .lineLimit(4...8)
               .focused($isAppealReasonFocused)
               .accessibilityIdentifier("appealReason")
-            Text("\(appealDetails.count)/300 characters", comment: "Character count indicator for moderation appeal reason — variable is typed character count.")
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(appealDetails.count > 300 ? theme.semantic(.danger) : theme.text(.secondary))
-              .monospacedDigit()
+            Text(
+              "\(appealDetails.count)/300 characters",
+              comment: "Character count for moderation appeal reason — variable is typed count."
+            )
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(
+              appealDetails.count > 300 ? theme.semantic(.danger) : theme.text(.secondary)
+            )
+            .monospacedDigit()
           } header: { Text("Reason for Appeal") } footer: {
             Text("Your appeal will be sent to the service that issued this label.")
           }

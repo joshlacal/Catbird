@@ -197,7 +197,10 @@ struct AccountTakedownView: View {
       CatbirdNotice(
         tone: .success,
         title: "Appeal Submitted",
-        message: "Your appeal was received and is waiting for a moderator to review it. You’ll be notified when a decision is made."
+        message: """
+          Your appeal was received and is waiting for a moderator to review it. \
+          You’ll be notified when a decision is made.
+          """
       )
 
       VStack(spacing: Space.md) {

@@ -52,7 +52,7 @@ struct BlockAccountView: View {
   }
 
   private var viewerDID: String {
-    appState.userDID ?? ""
+    appState.userDID
   }
 
   private var displayNameOrHandle: String {
@@ -92,7 +92,7 @@ struct BlockAccountView: View {
     } else {
       return String(
         localized: "Leave \(selectedActionCount) Chats & Block \(handle)",
-        comment: "Destructive button to leave multiple selected chats and block an account — variables are chat count and @handle."
+        comment: "Destructive button to leave selected chats and block an account — chat count and @handle."
       )
     }
   }
@@ -116,9 +116,9 @@ struct BlockAccountView: View {
           if let partialFailureMessage {
             CatbirdNotice(
               tone: .error,
-              title: "Some Chats Couldn’t Be Updated",
+              title: Text("Some Chats Couldn’t Be Updated"),
               message: Text(partialFailureMessage),
-              actionTitle: "Retry Failed"
+              actionTitle: Text("Retry Failed")
             ) {
               Task { await performBatchExitAndBlock() }
             }
@@ -274,7 +274,7 @@ struct BlockAccountView: View {
         CatbirdHairline(extent: .fullWidth)
         Text(
           "You share \(effectiveMLSAffectedCount) end-to-end encrypted conversations with this user. You can leave them after blocking if needed.",
-          comment: "Fallback notice when affected E2EE conversation details are unavailable — variable is conversation count."
+          comment: "Fallback notice when E2EE chat details are unavailable — variable is conversation count."
         )
         .appFont(AppTextRole.footnote)
         .foregroundStyle(theme.text(.secondary))
@@ -344,7 +344,7 @@ struct BlockAccountView: View {
         CatbirdNotice(
           tone: .warning,
           message: Text(loadError),
-          actionTitle: "Retry"
+          actionTitle: Text("Retry")
         ) {
           Task { await loadMutualGroups() }
         }
@@ -372,7 +372,7 @@ struct BlockAccountView: View {
           CatbirdNotice(
             tone: .warning,
             message: Text(loadError),
-            actionTitle: "Retry"
+            actionTitle: Text("Retry")
           ) {
             Task { await loadMutualGroups() }
           }
@@ -506,7 +506,10 @@ struct BlockAccountView: View {
         comment: "Encrypted chat metadata with member count — variable is member count."
       )
     }
-    return String(localized: "Encrypted", comment: "Fallback metadata for an encrypted chat when member count is unavailable.")
+    return String(
+      localized: "Encrypted",
+      comment: "Fallback metadata for an encrypted chat when member count is unavailable."
+    )
   }
 
   private func isViewerOwner(of convo: ChatBskyConvoDefs.ConvoView) -> Bool {
@@ -717,8 +720,9 @@ struct BlockAccountView: View {
       isBlocking = false
       let joined = failures.joined(separator: ", ")
       partialFailureMessage = String(
-        localized: "Couldn’t update \(joined). Retry failed chats or tap Block Without Leaving Chats to proceed.",
-        comment: "Partial failure message when batch chat exit fails before blocking — variable is comma-separated chat names."
+        localized:
+          "Couldn’t update \(joined). Retry failed chats or tap Block Without Leaving Chats to proceed.",
+        comment: "Partial failure message when batch chat exit fails — variable is chat names."
       )
       return
     }
