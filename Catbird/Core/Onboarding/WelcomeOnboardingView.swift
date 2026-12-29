@@ -22,13 +22,17 @@ public struct WelcomeOnboardingView: View {
   @State private var flowState: OnboardingFlowState = .spatialPrimer(
     cohort: .coldStart(cameFromStarterPack: false)
   )
-  /// Persisted resume position: 0 = primer, 1 = Choose Topics, 2 = lens surface (lineup).
+  /// Persisted resume position: 0 = primer, 1 = Choose Topics, 2 = lens surface (lineup), 3 = profile identity.
   @State private var resumeStep: Int = 0
   @State private var sceneViewModel: SceneOnboardingViewModel?
   @State private var boundUserDID: String?
   @State private var didFailToLoadInterests = false
   @State private var isShowingUnsavedConfirmation = false
   @State private var pendingPrimerFocusDetent: Int?
+  @State private var existingProfileDisplayName: String?
+  @State private var existingProfileBio: String?
+  @State private var visitedProfileIdentity = false
+  @State private var isSavingProfileIdentity = false
 
   private let isReplay: Bool
   private let initialStep: Int?
@@ -50,16 +54,21 @@ public struct WelcomeOnboardingView: View {
     self.preconfiguredSceneViewModel = preconfiguredSceneViewModel
     self.onDismissOverride = onDismissOverride
     if let initialStep {
-      let clamped = min(max(initialStep, 0), 2)
+      let clamped = min(max(initialStep, 0), OnboardingResumeStep.profileIdentity.rawValue)
       _resumeStep = State(initialValue: clamped)
       let cohort = preconfiguredSceneViewModel?.cohortBranch ?? .coldStart(cameFromStarterPack: false)
-      _flowState = State(initialValue: clamped >= 1 ? .lensCalibration(cohort: cohort) : .spatialPrimer(cohort: cohort))
+      let resolvedState: OnboardingFlowState = switch OnboardingResumeStep(rawValue: clamped) {
+      case .profileIdentity: .profileIdentity(cohort: cohort)
+      case .lensExplorer, .lensLineup: .lensCalibration(cohort: cohort)
+      default: .spatialPrimer(cohort: cohort)
+      }
+      _flowState = State(initialValue: resolvedState)
     }
   }
 
   private var activeCohort: OnboardingCohortBranch {
     switch flowState {
-    case .spatialPrimer(let cohort), .lensCalibration(let cohort):
+    case .spatialPrimer(let cohort), .profileIdentity(let cohort), .lensCalibration(let cohort):
       return cohort
     case .offlineFallbackSuggestedAccounts, .completed:
       return sceneViewModel?.cohortBranch
@@ -73,7 +82,16 @@ public struct WelcomeOnboardingView: View {
   }
 
   private var isBusy: Bool {
-    sceneViewModel?.isCommitting == true
+    sceneViewModel?.isCommitting == true || isSavingProfileIdentity
+  }
+
+  private var resolvedExistingDisplayName: String? {
+    existingProfileDisplayName ?? appState.currentUserProfile?.displayName
+  }
+
+  private var showsProfileIdentityTitle: Bool {
+    if case .profileIdentity = flowState { return true }
+    return false
   }
 
   public var body: some View {
@@ -108,17 +126,13 @@ public struct WelcomeOnboardingView: View {
         .catbirdAnimation(Motion.enter, value: starterPackBannerAnimationValue)
         .catbirdAnimation(Motion.enter, value: flowState)
         .background(catbirdTheme.surface(.canvas))
+        .navigationTitle(showsProfileIdentityTitle ? "Catbird" : "")
         .modifier(WelcomeInlineToolbarTitleModifier())
         .toolbar {
-          if case .lensCalibration(let cohort) = flowState {
+          if let backCohort = toolbarBackCohort {
             ToolbarItem(placement: .cancellationAction) {
               Button("Back", systemImage: "chevron.backward") {
-                OnboardingHaptics.selection()
-                Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-                  flowState = .spatialPrimer(cohort: cohort)
-                }
-                resumeStep = 0
-                appState.onboardingManager.saveStep(0, for: appState.userDID)
+                handleToolbarBack(cohort: backCohort)
               }
               .disabled(isBusy)
               .accessibilityIdentifier("onboarding.nav.back")
@@ -169,6 +183,7 @@ public struct WelcomeOnboardingView: View {
             _ = try? await appState.onboardingManager.checkSignupQueue(client: client)
           }
           restoreSavedState()
+          await loadExistingProfileIdentityIfNeeded()
           await ensureSceneViewModelPrepared()
           finalizeStarterPackIfNeeded()
         }
@@ -195,6 +210,24 @@ public struct WelcomeOnboardingView: View {
         onSkipToTimeline: { skipToTimelineImmediately(step: "spatialPrimer") }
       )
       .transition(.opacity)
+
+    case .profileIdentity(let cohort):
+      OnboardingProfileIdentityView(
+        initialDisplayName: resolvedExistingDisplayName,
+        initialBio: existingProfileBio,
+        onSavingStateChanged: { saving in
+          isSavingProfileIdentity = saving
+        },
+        onContinue: { savedPatch in
+          if let savedName = savedPatch?.displayName { existingProfileDisplayName = savedName }
+          if let savedBio = savedPatch?.description { existingProfileBio = savedBio }
+          advanceFromProfileIdentityToCalibration(cohort: cohort)
+        },
+        onSkipForNow: {
+          advanceFromProfileIdentityToCalibration(cohort: cohort)
+        }
+      )
+      .catbirdTransition(.opacity)
 
     case .lensCalibration:
       lensCalibrationStepView
@@ -426,9 +459,79 @@ public struct WelcomeOnboardingView: View {
     switch flowState {
     case .spatialPrimer:
       flowState = .spatialPrimer(cohort: cohort)
+    case .profileIdentity:
+      flowState = .profileIdentity(cohort: cohort)
     case .lensCalibration:
       flowState = .lensCalibration(cohort: cohort)
     case .offlineFallbackSuggestedAccounts, .completed:
+      break
+    }
+  }
+
+  private var toolbarBackCohort: OnboardingCohortBranch? {
+    switch flowState {
+    case .profileIdentity(let cohort), .lensCalibration(let cohort):
+      return cohort
+    case .spatialPrimer, .offlineFallbackSuggestedAccounts, .completed:
+      return nil
+    }
+  }
+
+  private func shouldPresentProfileIdentity(cohort: OnboardingCohortBranch) -> Bool {
+    OnboardingProfileIdentityPolicy.shouldPresent(
+      cohort: cohort,
+      displayName: resolvedExistingDisplayName,
+      description: existingProfileBio
+    )
+  }
+
+  @MainActor
+  private func loadExistingProfileIdentityIfNeeded() async {
+    let accountDID = appState.userDID
+    guard !accountDID.isEmpty else { return }
+    if appState.currentUserProfile == nil {
+      await appState.refreshCurrentUserProfile()
+    }
+    guard !Task.isCancelled, appState.userDID == accountDID else { return }
+    if let client = appState.atProtoClient,
+      let existing = await OnboardingProfileRecordWriter.fetchExistingProfile(
+        client: client,
+        userDID: accountDID
+      ) {
+      guard !Task.isCancelled, appState.userDID == accountDID else { return }
+      existingProfileDisplayName = existing.displayName
+      existingProfileBio = existing.description
+    }
+  }
+
+  @MainActor
+  private func handleToolbarBack(cohort: OnboardingCohortBranch) {
+    OnboardingHaptics.selection()
+    switch flowState {
+    case .profileIdentity:
+      Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+        flowState = .spatialPrimer(cohort: cohort)
+      }
+      resumeStep = OnboardingResumeStep.spatialPrimer.rawValue
+      appState.onboardingManager.saveStep(OnboardingResumeStep.spatialPrimer.rawValue, for: appState.userDID)
+    case .lensCalibration:
+      if visitedProfileIdentity || shouldPresentProfileIdentity(cohort: cohort) {
+        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+          flowState = .profileIdentity(cohort: cohort)
+        }
+        resumeStep = OnboardingResumeStep.profileIdentity.rawValue
+        appState.onboardingManager.saveStep(
+          OnboardingResumeStep.profileIdentity.rawValue,
+          for: appState.userDID
+        )
+      } else {
+        Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+          flowState = .spatialPrimer(cohort: cohort)
+        }
+        resumeStep = OnboardingResumeStep.spatialPrimer.rawValue
+        appState.onboardingManager.saveStep(OnboardingResumeStep.spatialPrimer.rawValue, for: appState.userDID)
+      }
+    case .spatialPrimer, .offlineFallbackSuggestedAccounts, .completed:
       break
     }
   }
@@ -443,6 +546,23 @@ public struct WelcomeOnboardingView: View {
     } else {
       pendingPrimerFocusDetent = focusDetent
     }
+    if shouldPresentProfileIdentity(cohort: cohort) {
+      visitedProfileIdentity = true
+      Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
+        flowState = .profileIdentity(cohort: cohort)
+      }
+      resumeStep = OnboardingResumeStep.profileIdentity.rawValue
+      appState.onboardingManager.saveStep(
+        OnboardingResumeStep.profileIdentity.rawValue,
+        for: appState.userDID
+      )
+      return
+    }
+    advanceFromProfileIdentityToCalibration(cohort: cohort)
+  }
+
+  @MainActor
+  private func advanceFromProfileIdentityToCalibration(cohort: OnboardingCohortBranch) {
     if sceneViewModel?.shouldFallbackToLegacySuggested == true, !isReplay {
       Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
         flowState = .offlineFallbackSuggestedAccounts
@@ -452,8 +572,8 @@ public struct WelcomeOnboardingView: View {
     Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
       flowState = .lensCalibration(cohort: cohort)
     }
-    resumeStep = max(resumeStep, 1)
-    appState.onboardingManager.saveStep(1, for: appState.userDID)
+    resumeStep = OnboardingResumeStep.lensExplorer.rawValue
+    appState.onboardingManager.saveStep(OnboardingResumeStep.lensExplorer.rawValue, for: appState.userDID)
   }
 
   /// Remembers where the user is in the lens flow so a relaunch resumes there with their selections.
@@ -471,19 +591,28 @@ public struct WelcomeOnboardingView: View {
   }
 
   private func restoreSavedState() {
+    let maxStep = OnboardingResumeStep.profileIdentity.rawValue
     if let requested = initialStep ?? appState.onboardingManager.requestedWelcomeStartStep {
-      let clamped = min(max(requested, 0), 2)
+      let clamped = min(max(requested, 0), maxStep)
       resumeStep = clamped
       appState.onboardingManager.requestedWelcomeStartStep = nil
     } else {
       let saved = appState.onboardingManager.savedStep(for: appState.userDID)
       if saved > 0 {
-        resumeStep = min(saved, 2)
+        resumeStep = min(saved, maxStep)
         logger.debug("Restored onboarding step \(self.resumeStep) for user: \(self.appState.userDID)")
       }
     }
-    if resumeStep >= 1, case .spatialPrimer(let cohort) = flowState {
-      flowState = .lensCalibration(cohort: cohort)
+    if case .spatialPrimer(let cohort) = flowState {
+      switch OnboardingResumeStep(rawValue: resumeStep) {
+      case .profileIdentity:
+        visitedProfileIdentity = true
+        flowState = .profileIdentity(cohort: cohort)
+      case .lensExplorer, .lensLineup:
+        flowState = .lensCalibration(cohort: cohort)
+      default:
+        break
+      }
     }
   }
 
@@ -498,6 +627,7 @@ public struct WelcomeOnboardingView: View {
     } else {
       let stepName: String = switch flowState {
       case .spatialPrimer: "spatialPrimer"
+      case .profileIdentity: "profileIdentity"
       case .lensCalibration: "lensCalibration"
       case .offlineFallbackSuggestedAccounts: "offlineFallback"
       case .completed: "completed"

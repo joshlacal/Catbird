@@ -53,6 +53,18 @@ public enum OnboardingTelemetry {
     signposter.emitEvent("Onboarding.PrimerCompleted", "skipped=\(skipped ? 1 : 0)")
   }
 
+  public static func emitProfileIdentityCompleted(
+    skipped: Bool,
+    setDisplayName: Bool,
+    setBio: Bool,
+    setAvatar: Bool
+  ) {
+    signposter.emitEvent(
+      "Onboarding.ProfileIdentityCompleted",
+      "skipped=\(skipped ? 1 : 0) name=\(setDisplayName ? 1 : 0) bio=\(setBio ? 1 : 0) avatar=\(setAvatar ? 1 : 0)"
+    )
+  }
+
   public static func emitCalibrationCommitted(batchCount: Int, skipped: Bool) {
     signposter.emitEvent(
       "Onboarding.CalibrationCommitted",

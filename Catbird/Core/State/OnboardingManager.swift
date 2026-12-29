@@ -17,9 +17,19 @@ public enum OnboardingCohortBranch: Equatable, Sendable {
 
 public enum OnboardingFlowState: Equatable, Sendable {
   case spatialPrimer(cohort: OnboardingCohortBranch)
+  case profileIdentity(cohort: OnboardingCohortBranch)
   case lensCalibration(cohort: OnboardingCohortBranch)
   case offlineFallbackSuggestedAccounts  // ONLY entered if CatbirdIntelligenceService is unreachable
   case completed
+}
+
+/// Persisted step indices for `WelcomeOnboardingView` resume across app restarts.
+/// Raw values `0`, `1`, and `2` preserve backwards compatibility with existing persisted state.
+public enum OnboardingResumeStep: Int, Equatable, Sendable {
+  case spatialPrimer = 0
+  case lensExplorer = 1
+  case lensLineup = 2
+  case profileIdentity = 3
 }
 
 public enum DiscourseTemperature: Int, CaseIterable, Identifiable, Sendable {
