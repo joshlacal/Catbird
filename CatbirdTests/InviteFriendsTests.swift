@@ -75,4 +75,34 @@ struct InviteFriendsTests {
         #expect(InviteURLHelper.parseProfilePayload("not a url at all") == nil)
         #expect(InviteURLHelper.parseProfilePayload("") == nil)
     }
+
+  @Test("Sky theme stepping cycles cleanly and display URL strips scheme")
+  func skyThemeSteppingAndDisplayURL() {
+    #expect(InviteTheme.dawn.stepping(by: 1) == .sunlight)
+    #expect(InviteTheme.night.stepping(by: 1) == .dawn)
+    #expect(InviteTheme.dawn.stepping(by: -1) == .night)
+    #expect(InviteTheme.day.stepping(by: 6) == .day)
+
+    guard let url = InviteURLHelper.canonicalInviteURL(for: "maya.bsky.social") else {
+      Issue.record("Expected canonical invite URL")
+      return
+    }
+    #expect(InviteURLHelper.displayURLText(for: url) == "bsky.app/profile/maya.bsky.social")
+  }
+
+  @Test("Generated QR code decodes back to canonical Bluesky profile URL")
+  func qrCodeGenerationAndDecodingRoundTrip() {
+    let canonical = "https://bsky.app/profile/maya.bsky.social"
+    guard let qrImage = InviteURLHelper.generateQRCode(from: canonical, size: 300),
+      let pngData = qrImage.pngData()
+    else {
+      Issue.record("Expected generated QR image PNG data")
+      return
+    }
+
+    let decoded = InviteURLHelper.decodeQRCode(from: pngData)
+    #expect(decoded == canonical)
+    #expect(InviteURLHelper.parseProfilePayload(decoded ?? "") == "maya.bsky.social")
+    #expect(InviteURLHelper.decodeQRCode(from: Data()) == nil)
+  }
 }

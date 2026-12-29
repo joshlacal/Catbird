@@ -1153,4 +1153,30 @@ struct MLSImageAttachmentPipelineTests {
       _ = try MLSImageSender.prepareImageForUpload(from: Data())
     }
   }
+
+  @Test(
+    "Multi-image HEIF selects the designated primary image rather than index 0",
+    .enabled(
+      if: ComposerHEIFFixtures.encodes(.heic),
+      "HEIC encoder cannot finalize a fixture on this host"
+    )
+  )
+  func prepareImageUsesHEIFPrimaryImageIndex() throws {
+    let heic = try #require(ComposerHEIFFixtures.heicWithSecondImagePrimary())
+    let prepared = try MLSImageSender.prepareImageForUpload(from: heic)
+
+    #expect(prepared.contentType == "image/jpeg")
+    #expect(prepared.width == 64)
+    #expect(prepared.height == 96)
+
+    let outProps = ComposerHEIFFixtures.properties(prepared.data)
+    #expect(outProps[kCGImagePropertyGPSDictionary as String] == nil)
+
+    let actual = ComposerHEIFFixtures.storedQuadrantColours(of: prepared.data)
+    let expected = ComposerHEIFFixtures.expectedUprightColours(orientation: 6)
+    #expect(
+      ComposerHEIFFixtures.coloursMatch(actual, expected),
+      "Expected HEIF primary image quadrants, got \(String(describing: actual))"
+    )
+  }
 }
