@@ -21,6 +21,7 @@ final class QRDeviceRendezvousInitiatorController {
     case showingCheckCode(checkCode: String, expiresAt: Date)
     case completingHandoff
     case readyForStandardSignIn(did: String)
+    case cancelledOrRejected
     case expired
     case failed(String)
   }
@@ -162,7 +163,12 @@ final class QRDeviceRendezvousInitiatorController {
     case .notModified:
       return true
     case .notFound:
-      phase = .expired
+      activeChannelURL = nil
+      if session.acceptedKemReply && Date() < session.expiresAt {
+        phase = .cancelledOrRejected
+      } else {
+        phase = .expired
+      }
       return false
     case .payload(let frameBody, let frameETag, _):
       if let frameETag, frameETag == session.lastETag {

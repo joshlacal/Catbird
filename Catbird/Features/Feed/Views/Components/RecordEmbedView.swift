@@ -11,6 +11,7 @@ struct RecordEmbedView: View {
     @Environment(\.postID) var postID
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
     @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
     @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
     @Environment(\.moderationPolicy) private var moderationPolicy
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -31,10 +32,14 @@ struct RecordEmbedView: View {
     }
     /// DID of the post author enclosing this record embed, used for cross-author tile moderation.
     var enclosingAuthorDID: String? = nil
+  /// Enclosing parent post record used for stale-quote strongRef CID verification.
+  var parentRecord: ATProtocolUnknown?
     /// Quotes from muted accounts stay collapsed until the viewer asks to see them.
     @State private var revealedMutedQuote: [String]?
     @State private var mutedQuoteMeasurement: MutedQuoteMeasurement?
     @State private var quoteWidth: CGFloat = 0
+  @State private var staleQuoteRevisionRequest: PostRevisionHistoryRequest?
+  @State private var localInspectorTarget: ATProtoInspectorTarget?
 
     private struct MutedQuoteMeasurement: Equatable {
         let identity: [String]
@@ -99,16 +104,25 @@ struct RecordEmbedView: View {
     record: AppBskyEmbedRecord.ViewRecordUnion,
     path: Binding<CatbirdNavigationPath>,
     useFullPostStyle: Bool = false,
-    enclosingAuthorDID: String? = nil
+    enclosingAuthorDID: String? = nil,
+    parentRecord: ATProtocolUnknown? = nil
   ) {
         self.record = record
         self._path = path
         self.useFullPostStyle = useFullPostStyle
         self.enclosingAuthorDID = enclosingAuthorDID
+    self.parentRecord = parentRecord
     }
 
     var body: some View {
         standardRecordBody
+      .sheet(item: $staleQuoteRevisionRequest) { request in
+        PostRevisionHistory(uri: request.uri)
+      }
+      .sheet(item: $localInspectorTarget) { target in
+        ATProtoRecordInspectorSheet(target: target)
+          .toastContainer(using: appState.toastManager)
+      }
     }
 
     @ViewBuilder
@@ -295,6 +309,7 @@ struct RecordEmbedView: View {
 
     @ViewBuilder
     private func quotedPostView(_ post: AppBskyEmbedRecord.ViewRecord, moderation: PostModerationPresentation) -> some View {
+    let staleQuote = StaleQuoteChecker.check(parentRecord: parentRecord, recordView: post)
         Group {
             if useFullPostStyle || isReadOnlyPreview {
                 // Render a fuller post style with standard card background and let tap navigate
@@ -330,6 +345,15 @@ struct RecordEmbedView: View {
                     }
                     // Embeds
                     embeddedContent(for: post, media: moderation.media)
+
+          if let staleQuote {
+            StaleQuoteStatusChip(
+              state: staleQuote,
+              isDeveloperMode: appState.appSettings.atprotoDeveloperMode
+            ) {
+              handleStaleQuoteTap(staleQuote)
+            }
+          }
                 }
         .catbirdAccessibleContainerAction(
           CatbirdAccessibilityCopy.openQuotedPost,
@@ -345,8 +369,8 @@ struct RecordEmbedView: View {
                     contentInset: quotedPostPadding(for: post)
                 )
                 .fixedSize(horizontal: false, vertical: true)
-            } else if Self.containsTileEmbed(in: post) {
-                compactQuotedPostContent(post, moderation: moderation)
+      } else if Self.containsTileEmbed(in: post) || staleQuote != nil {
+        compactQuotedPostContent(post, moderation: moderation, staleQuote: staleQuote)
           .catbirdAccessibleContainerAction(
             CatbirdAccessibilityCopy.openQuotedPost,
             isEnabled: !isReadOnlyPreview
@@ -359,7 +383,7 @@ struct RecordEmbedView: View {
                 Button {
                     path.append(NavigationDestination.post(post.uri))
                 } label: {
-                    compactQuotedPostContent(post, moderation: moderation)
+          compactQuotedPostContent(post, moderation: moderation, staleQuote: nil)
                 }
                 .buttonStyle(.plain)
                 // Use fixed sizing to prevent layout jumps
@@ -368,10 +392,28 @@ struct RecordEmbedView: View {
         }
     }
 
-    private func compactQuotedPostContent(
-        _ post: AppBskyEmbedRecord.ViewRecord,
-        moderation: PostModerationPresentation
-    ) -> some View {
+  private func handleStaleQuoteTap(_ staleQuote: StaleQuoteState) {
+    if staleQuote.hasRevisionHistory && !appState.appSettings.atprotoDeveloperMode {
+      staleQuoteRevisionRequest = PostRevisionHistoryRequest(uri: staleQuote.quotedURI)
+      return
+    }
+    let target: ATProtoInspectorTarget = .record(
+      uri: staleQuote.quotedURI,
+      pinnedCID: staleQuote.pinnedCID,
+      liveCID: staleQuote.liveCID
+    )
+    if let sceneContext {
+      sceneContext.presentRecordInspector(target)
+    } else {
+      localInspectorTarget = target
+    }
+  }
+
+  private func compactQuotedPostContent(
+    _ post: AppBskyEmbedRecord.ViewRecord,
+    moderation: PostModerationPresentation,
+    staleQuote: StaleQuoteState?
+  ) -> some View {
         VStack(alignment: .leading, spacing: Space.sm) {
             // Author info
             HStack(spacing: Space.sm) {
@@ -404,6 +446,15 @@ struct RecordEmbedView: View {
                 // Add embed content if present
                 embeddedContent(for: post, media: moderation.media)
             }
+
+      if let staleQuote {
+        StaleQuoteStatusChip(
+          state: staleQuote,
+          isDeveloperMode: appState.appSettings.atprotoDeveloperMode
+        ) {
+          handleStaleQuoteTap(staleQuote)
+        }
+      }
         }
         .padding(quotedPostPadding(for: post))
         .frame(maxWidth: .infinity, alignment: .leading)

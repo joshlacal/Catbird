@@ -168,10 +168,12 @@ enum ProfileScreenCoordinator {
   ) -> ProfileMenuDescriptor {
     ProfileMenuDescriptor.currentUser(
       context: ProfileCurrentUserMenuContext(
+        did: profile?.did.didString() ?? (appState.userDID.isEmpty ? nil : appState.userDID),
         shareURL: profile.flatMap(Self.profileShareURL(for:)),
         isLiveFeatureEnabled: CatbirdFeatures.live,
         hasActiveLiveStatus: appState.liveStatusManager.hasActiveLiveStatus,
-        isSignOutBusy: isSignOutBusy
+        isSignOutBusy: isSignOutBusy,
+        isDeveloperModeEnabled: appState.appSettings.atprotoDeveloperMode
       )
     )
   }
@@ -202,7 +204,8 @@ enum ProfileScreenCoordinator {
         areRepostsMuted: input.appState.feedFilterSettings.isRepostMuted(for: did),
         isMuting: input.isMuting,
         muteRemainingDescription: input.muteRemainingDescription,
-        isBlocking: input.isBlocking
+        isBlocking: input.isBlocking,
+        isDeveloperModeEnabled: input.appState.appSettings.atprotoDeveloperMode
       )
     )
   }
