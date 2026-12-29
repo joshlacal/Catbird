@@ -27,15 +27,21 @@
   /// size transitions and supports fold-aware division regions on iOS 27.1+.
   @MainActor
   final class CatbirdAdaptiveSplitController: UIViewController {
+    typealias DetailViewControllerFactory =
+      @MainActor (CatbirdRoute, Binding<CatbirdNavigationPath>) -> UIViewController
+
     let policy: CatbirdSplitPolicy
     let primaryNavigationController: CatbirdNavigationController
     private(set) var detailNavigationController: CatbirdNavigationController?
+    let pinnedDetailState: PinnedDetailPaneState
+    let dockedThreadState: DockedThreadState?
 
     var isSplitActive = false
     var showsDetailPane = false
 
     var onIsRootChanged: ((Bool) -> Void)?
     var onHidesBottomBarChanged: (@MainActor (Bool) -> Void)?
+    var onPinStateChanged: (@MainActor () -> Void)?
 
     var shouldHideBottomBar: Bool {
       !self.isSplitActive && self.primaryNavigationController.hidesBottomBarForStack
@@ -57,6 +63,7 @@
 
     let shellEnvironment: CatbirdShellEnvironment
     private let makeViewController: @MainActor (CatbirdRoute) -> UIViewController
+    private let makeDetailViewController: DetailViewControllerFactory?
     private let onRoutesChanged: @MainActor ([CatbirdRoute]) -> Void
     private var detailRootViewController: UIViewController
 
@@ -73,13 +80,19 @@
       primaryRootViewController: UIViewController,
       detailPlaceholderViewController: UIViewController? = nil,
       shellEnvironment: CatbirdShellEnvironment? = nil,
+      pinnedDetailState: PinnedDetailPaneState? = nil,
+      dockedThreadState: DockedThreadState? = nil,
       makeViewController: @escaping @MainActor (CatbirdRoute) -> UIViewController,
+      makeDetailViewController: DetailViewControllerFactory? = nil,
       onRoutesChanged: @escaping @MainActor ([CatbirdRoute]) -> Void
     ) {
       let resolvedEnv = shellEnvironment ?? CatbirdShellEnvironment()
       self.policy = policy
       self.shellEnvironment = resolvedEnv
+      self.pinnedDetailState = pinnedDetailState ?? PinnedDetailPaneState()
+      self.dockedThreadState = dockedThreadState
       self.makeViewController = makeViewController
+      self.makeDetailViewController = makeDetailViewController
       self.onRoutesChanged = onRoutesChanged
 
       switch policy {
@@ -107,6 +120,9 @@
       }
       self.primaryNavigationController.onHidesBottomBarChanged = { [weak self] _ in
         self?.reportHidesBottomBarIfNeeded()
+      }
+      self.primaryNavigationController.onDidShowViewController = { [weak self] _ in
+        self?.syncPinToolbarButtons()
       }
     }
 
@@ -162,29 +178,43 @@
     func apply(routes: [CatbirdRoute], animated: Bool) {
       self.currentRoutes = routes
 
-      if self.isSplitActive {
+      if self.isSplitActive && !self.isDetailPanePinned {
         let detailNav = self.ensureDetailNavigationController()
         detailNav.apply(routes: routes, animated: animated && self.isDetailMounted)
         self.reconcileSplitLayout(animated: animated)
       } else {
         self.primaryNavigationController.apply(routes: routes, animated: animated)
+        self.syncPinToolbarButtons()
         self.reportIsRootIfNeeded()
+        self.onPinStateChanged?()
       }
     }
 
     /// Handles a navigation triggered from the primary pane:
     /// - In compact mode, pushes onto `primaryNavigationController`.
-    /// - In split mode (`.wideAdaptive`), replaces the detail stack with `[route]`.
+    /// - When pinned in split mode, pushes locally onto `primaryNavigationController` without
+    ///   clobbering the pinned detail column.
+    /// - In unpinned split mode (`.wideAdaptive`), replaces the detail stack with `[route]`.
     /// - In split mode (`.regularSplit`), replaces the detail root and clears nested detail routes.
     func navigateFromPrimary(_ route: CatbirdRoute, animated: Bool = true) {
       if self.isSplitActive {
         switch self.policy {
         case .wideAdaptive:
-          self.currentRoutes = [route]
-          let detailNav = self.ensureDetailNavigationController()
-          detailNav.apply(routes: [route], animated: animated && self.isDetailMounted)
-          self.reconcileSplitLayout(animated: animated)
-          self.onRoutesChanged([route])
+          if self.isDetailPanePinned {
+            var updated = self.currentRoutes
+            updated.append(route)
+            self.currentRoutes = updated
+            self.primaryNavigationController.apply(routes: updated, animated: animated)
+            self.syncPinToolbarButtons()
+            self.reportIsRootIfNeeded()
+            self.onRoutesChanged(updated)
+          } else {
+            self.currentRoutes = [route]
+            let detailNav = self.ensureDetailNavigationController()
+            detailNav.apply(routes: [route], animated: animated && self.isDetailMounted)
+            self.reconcileSplitLayout(animated: animated)
+            self.onRoutesChanged([route])
+          }
         case .regularSplit:
           self.currentRoutes = []
           let replacementRoot = self.makeViewController(route)
@@ -199,12 +229,23 @@
       }
     }
 
-    /// Appends a route inside the currently active stack (detail pane when split, primary when compact).
+    /// Appends a route inside the currently active detail stack (pinned pane when pinned,
+    /// detail pane when split, primary when compact).
     func navigateInDetail(_ route: CatbirdRoute, animated: Bool = true) {
+      if self.isDetailPanePinned {
+        var updated = self.pinnedDetailState.pinnedRoutes
+        updated.append(route)
+        self.applyPinnedRoutes(updated, animated: animated)
+        return
+      }
       var updated = self.currentRoutes
       updated.append(route)
       self.apply(routes: updated, animated: animated)
       self.onRoutesChanged(updated)
+    }
+
+    func notifyRoutesChanged(_ routes: [CatbirdRoute]) {
+      self.onRoutesChanged(routes)
     }
 
     /// Replaces the detail navigation controller's root view controller (used by Messages `.regularSplit`
@@ -226,28 +267,51 @@
       }
       let detailNav = CatbirdNavigationController(
         rootViewController: self.detailRootViewController,
-        makeViewController: self.makeViewController,
+        makeViewController: { [weak self] route in
+          guard let self else { return UIViewController() }
+          if let makeDetail = self.makeDetailViewController {
+            return makeDetail(route, self.detailPathBinding)
+          }
+          return self.makeViewController(route)
+        },
         onRoutesChanged: { [weak self] updated in
           self?.handleDetailRoutesChanged(updated)
         }
       )
+      detailNav.onDidShowViewController = { [weak self] _ in
+        self?.syncPinToolbarButtons()
+      }
       self.detailNavigationController = detailNav
       return detailNav
     }
 
     private func handlePrimaryRoutesChanged(_ updated: [CatbirdRoute]) {
-      guard !self.isSplitActive else { return }
+      guard !self.isSplitActive || self.isDetailPanePinned else { return }
       self.currentRoutes = updated
       self.onRoutesChanged(updated)
+      self.syncPinToolbarButtons()
       self.reportIsRootIfNeeded()
+      self.onPinStateChanged?()
     }
 
     private func handleDetailRoutesChanged(_ updated: [CatbirdRoute]) {
       guard self.isSplitActive else { return }
+      if self.isDetailPanePinned {
+        if updated.isEmpty {
+          self.unpinDetail(animated: true)
+        } else {
+          self.pinnedDetailState.setPinnedRoutes(updated)
+          self.syncPinToolbarButtons()
+          self.onPinStateChanged?()
+        }
+        return
+      }
       self.currentRoutes = updated
       self.onRoutesChanged(updated)
       self.reconcileSplitLayout(animated: true)
+      self.syncPinToolbarButtons()
       self.reportIsRootIfNeeded()
+      self.onPinStateChanged?()
     }
   }
 #endif

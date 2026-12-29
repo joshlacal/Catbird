@@ -41,6 +41,7 @@
     var didInstallTopEdgeInteraction = false
     var settingsAvatarToolbarHost: UIHostingController<CatbirdLeafRootView<SettingsAvatarToolbarButton>>?
     var drawerBarButtonItem: UIBarButtonItem?
+    var drawerSwitcherControl: FeedSwitcherQuickSwapControl?
     private var traitRegistration: (any UITraitChangeRegistration)?
 
     var feedSelectionObserver: UIKitStateObserver<HomeFeedShellState>?
@@ -152,6 +153,11 @@
 
       let manager = FeedStateStore.shared.stateManager(for: self.feedState.selectedFeed, appState: self.appState)
       FeedStateStore.shared.attach(manager)
+      FeedStateStore.shared.recordActiveFeed(
+        self.feedState.selectedFeed,
+        displayName: self.feedState.currentFeedName,
+        accountDID: self.appState.userDID
+      )
       self.stateManager = manager
 
       self.installInitialFeedController(manager: manager)
@@ -240,11 +246,16 @@
         // feeds and can be hidden, so the Feeds drawer stays one tap away.
         let drawerItem = self.drawerBarButtonItem ?? self.makeDrawerBarButtonItem()
         self.drawerBarButtonItem = drawerItem
-        drawerItem.isEnabled = self.feedState.isRootView
-        drawerItem.tintColor =
+        let tintColor =
           self.feedState.isRootView
           ? UIColor(self.shellEnvironment.catbirdTheme.accentChrome)
           : UIColor(self.shellEnvironment.catbirdTheme.text(.secondary))
+        drawerItem.isEnabled = self.feedState.isRootView
+        drawerItem.tintColor = tintColor
+        self.drawerSwitcherControl?.isEnabled = self.feedState.isRootView
+        self.drawerSwitcherControl?.tintColor = tintColor
+        self.drawerSwitcherControl?.previousFeedName =
+          FeedStateStore.shared.previousFeed(for: self.appState.userDID)?.displayName
         navigationItem.leftBarButtonItems = [drawerItem]
 
         navigationItem.rightBarButtonItems = [self.makeSettingsAvatarBarButtonItem()]

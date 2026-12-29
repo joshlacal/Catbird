@@ -7,6 +7,25 @@ import CatbirdShared
 import Foundation
 import Petrel
 
+private struct TreeNodeVisit {
+  let index: Int
+  let level: Int
+  let isLast: Bool
+  let isLinearContinuation: Bool
+}
+
+private struct TreeChildrenEmission {
+  let visit: TreeNodeVisit
+  let children: [Int]
+  let hasSingleLinearChild: Bool
+  let readMoreCount: Int
+}
+
+private struct LinearCollapsedInfo {
+  let hiddenCount: Int
+  let firstResponderHandle: String?
+}
+
 // MARK: - Builder
 
 /// Turns a flat, depth-first `getPostThreadV2` response into display rows.
@@ -19,7 +38,13 @@ import Petrel
 enum ThreadRowBuilder {
   struct Item: Equatable, Sendable {
     enum Content: Equatable, Sendable {
-      case post(recordParentID: String?, isOpThread: Bool, moreReplies: Int, moreParents: Bool)
+      case post(
+        recordParentID: String?,
+        isOpThread: Bool,
+        moreReplies: Int,
+        moreParents: Bool,
+        authorHandle: String? = nil
+      )
       case tombstone(ThreadRow.TombstoneReason)
     }
 
@@ -50,23 +75,28 @@ enum ThreadRowBuilder {
     }
 
     var recordParentID: String? {
-      if case .post(let parent, _, _, _) = content { return parent }
+      if case .post(let parent, _, _, _, _) = content { return parent }
       return nil
     }
 
     var isOpThread: Bool {
-      if case .post(_, let isOpThread, _, _) = content { return isOpThread }
+      if case .post(_, let isOpThread, _, _, _) = content { return isOpThread }
       return false
     }
 
     var moreReplies: Int {
-      if case .post(_, _, let moreReplies, _) = content { return max(0, moreReplies) }
+      if case .post(_, _, let moreReplies, _, _) = content { return max(0, moreReplies) }
       return 0
     }
 
     var moreParents: Bool {
-      if case .post(_, _, _, let moreParents) = content { return moreParents }
+      if case .post(_, _, _, let moreParents, _) = content { return moreParents }
       return false
+    }
+
+    var authorHandle: String? {
+      if case .post(_, _, _, _, let authorHandle) = content { return authorHandle }
+      return nil
     }
 
     var tombstoneReason: ThreadRow.TombstoneReason? {
@@ -437,7 +467,7 @@ enum ThreadRowBuilder {
 
   /// Replies arranged by parent, with API order kept among siblings, and
   /// preorder intervals so each subtree is a slice of one shared array.
-  private struct Forest {
+  fileprivate struct Forest {
     struct Node {
       let item: Item
       let parent: Int?
@@ -584,6 +614,19 @@ enum ThreadRowBuilder {
       return count
     }
 
+    /// Returns the first non-empty author handle among hidden descendants in DFS order.
+    func firstResponderHandle(in hidden: Range<Int>) -> String? {
+      guard hidden.lowerBound < hidden.upperBound else { return nil }
+      for descendant in dfsOrder[hidden] {
+        if let handle = nodes[descendant].item.authorHandle?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !handle.isEmpty
+        {
+          return handle
+        }
+      }
+      return nil
+    }
+
     func isLastSibling(_ index: Int) -> Bool {
       if let parent = nodes[index].parent {
         return nodes[parent].children.last == index
@@ -595,7 +638,7 @@ enum ThreadRowBuilder {
     }
   }
 
-  private struct BranchEmitter {
+  fileprivate struct BranchEmitter {
     let mode: ThreadLayoutMode
     let maxIndentLevels: Int
     let collapsedBranchIDs: Set<String>
@@ -611,10 +654,8 @@ enum ThreadRowBuilder {
           appendLinearBranch(root, forest: forest, into: &rows)
         case .tree:
           appendTreeNode(
-            root,
-            level: 0,
+            TreeNodeVisit(index: root, level: 0, isLast: forest.isLastSibling(root), isLinearContinuation: false),
             railStack: &railStack,
-            isLast: forest.isLastSibling(root),
             forest: forest,
             into: &rows
           )
@@ -625,96 +666,118 @@ enum ThreadRowBuilder {
     // MARK: Tree
 
     private func collapsedTreeBranchRows(
-      _ index: Int, level: Int, railStack: [(continues: Bool, ownerID: String)],
-      isLast: Bool, forest: Forest
+      _ visit: TreeNodeVisit,
+      railStack: [(continues: Bool, ownerID: String)],
+      forest: Forest
     ) -> [ThreadRow] {
-      let node = forest.nodes[index]
+      let node = forest.nodes[visit.index]
       let item = node.item
-      let start = forest.tin[index]
-      let end = forest.tout[index]
-      let hiddenCount = forest.readMoreCount(for: index, hidden: (start + 1)..<end)
-      let childRails = railStack + [(continues: false, ownerID: item.id)]
-      return [
-        ThreadRow(
-          id: item.id,
-          kind: item.tombstoneReason.map(ThreadRow.Kind.tombstone) ?? .reply,
-          depth: level + 1,
-          parentID: node.parent.map { forest.nodes[$0].item.id },
-          indentLevel: level,
-          continuingRails: railStack.map(\.continues),
-          railOwnerIDs: railStack.map(\.ownerID),
-          lineIn: level > 0,
-          lineOut: true,
-          isLastSibling: isLast,
-          startsBranch: level == 0,
-          mode: .tree
+      let hiddenRange = (forest.tin[visit.index] + 1)..<forest.tout[visit.index]
+      let hiddenCount = forest.readMoreCount(for: visit.index, hidden: hiddenRange)
+      let firstResponder = forest.firstResponderHandle(in: hiddenRange)
+      let isSingleLinear = node.children.count == 1 && item.moreReplies == 0
+      let chipLevel = isSingleLinear ? visit.level : visit.level + 1
+      let chipRails = isSingleLinear ? railStack : railStack + [(continues: false, ownerID: item.id)]
+      let parentRow = ThreadRow(
+        id: item.id, kind: item.tombstoneReason.map(ThreadRow.Kind.tombstone) ?? .reply,
+        depth: node.depth, parentID: node.parent.map { forest.nodes[$0].item.id },
+        indentLevel: visit.level, continuingRails: railStack.map(\.continues),
+        railOwnerIDs: railStack.map(\.ownerID), lineIn: node.parent != nil, lineOut: true,
+        isLastSibling: visit.isLast, startsBranch: node.parent == nil,
+        mode: .tree, isLinearContinuation: visit.isLinearContinuation
+      )
+      let chipRow = ThreadRow(
+        id: ThreadRowBuilder.collapsedBranchID(for: item.id),
+        kind: .collapsedBranch(
+          parentID: item.id, hiddenCount: max(1, hiddenCount), firstResponderHandle: firstResponder
         ),
-        ThreadRow(
-          id: ThreadRowBuilder.collapsedBranchID(for: item.id),
-          kind: .collapsedBranch(parentID: item.id, hiddenCount: max(1, hiddenCount)),
-          depth: level + 2,
-          parentID: item.id,
-          indentLevel: level + 1,
-          continuingRails: childRails.map(\.continues),
-          railOwnerIDs: childRails.map(\.ownerID),
-          lineIn: true,
-          lineOut: false,
-          isLastSibling: true,
-          startsBranch: false,
-          mode: .tree
-        )
-      ]
+        depth: node.depth + 1, parentID: item.id, indentLevel: chipLevel,
+        continuingRails: chipRails.map(\.continues), railOwnerIDs: chipRails.map(\.ownerID),
+        lineIn: true, lineOut: false, isLastSibling: true, startsBranch: false,
+        mode: .tree, isLinearContinuation: isSingleLinear
+      )
+      return [parentRow, chipRow]
     }
 
     private func appendTreeNode(
-      _ index: Int,
-      level: Int,
+      _ visit: TreeNodeVisit,
       railStack: inout [(continues: Bool, ownerID: String)],
-      isLast: Bool,
       forest: Forest,
       into rows: inout [ThreadRow]
     ) {
-      let node = forest.nodes[index]
+      let node = forest.nodes[visit.index]
       let item = node.item
-      let showsChildren = level + 1 <= maxIndentLevels
-      let start = forest.tin[index]
-      let end = forest.tout[index]
+      let start = forest.tin[visit.index]
+      let end = forest.tout[visit.index]
 
       if ((end - start > 1) || item.moreReplies > 0) && collapsedBranchIDs.contains(item.id) {
-        rows.append(
-          contentsOf: collapsedTreeBranchRows(
-            index, level: level, railStack: railStack, isLast: isLast, forest: forest))
+        rows.append(contentsOf: collapsedTreeBranchRows(visit, railStack: railStack, forest: forest))
         return
       }
 
+      let hasSingleLinearChild = node.children.count == 1 && item.moreReplies == 0
+      let showsChildren = hasSingleLinearChild || (visit.level + 1 <= maxIndentLevels)
       let children = showsChildren ? node.children : []
       let readMoreCount =
-        showsChildren
-        ? item.moreReplies
-        : forest.readMoreCount(for: index, hidden: (start + 1)..<end)
+        showsChildren ? item.moreReplies : forest.readMoreCount(for: visit.index, hidden: (start + 1)..<end)
       let hasReadMore = readMoreCount > 0
 
       rows.append(
         ThreadRow(
-          id: item.id,
-          kind: item.tombstoneReason.map(ThreadRow.Kind.tombstone) ?? .reply,
-          depth: level + 1,
-          parentID: node.parent.map { forest.nodes[$0].item.id },
-          indentLevel: level,
-          continuingRails: railStack.map(\.continues),
-          railOwnerIDs: railStack.map(\.ownerID),
-          lineIn: level > 0,
-          lineOut: !children.isEmpty || hasReadMore,
-          isLastSibling: isLast,
-          startsBranch: level == 0,
-          mode: .tree
+          id: item.id, kind: item.tombstoneReason.map(ThreadRow.Kind.tombstone) ?? .reply,
+          depth: node.depth, parentID: node.parent.map { forest.nodes[$0].item.id },
+          indentLevel: visit.level, continuingRails: railStack.map(\.continues),
+          railOwnerIDs: railStack.map(\.ownerID), lineIn: node.parent != nil,
+          lineOut: !children.isEmpty || hasReadMore, isLastSibling: visit.isLast,
+          startsBranch: node.parent == nil, mode: .tree, isLinearContinuation: visit.isLinearContinuation
         ))
 
+      emitTreeChildren(
+        TreeChildrenEmission(
+          visit: visit, children: children,
+          hasSingleLinearChild: hasSingleLinearChild, readMoreCount: readMoreCount
+        ),
+        railStack: &railStack,
+        forest: forest,
+        into: &rows
+      )
+    }
+
+    private func emitTreeChildren(
+      _ emission: TreeChildrenEmission,
+      railStack: inout [(continues: Bool, ownerID: String)],
+      forest: Forest,
+      into rows: inout [ThreadRow]
+    ) {
+      let visit = emission.visit
+      let children = emission.children
+      let readMoreCount = emission.readMoreCount
+      let node = forest.nodes[visit.index]
+      let item = node.item
+      let hasReadMore = readMoreCount > 0
+
+      if emission.hasSingleLinearChild, let onlyChild = children.first {
+        let next = TreeNodeVisit(index: onlyChild, level: visit.level, isLast: true, isLinearContinuation: true)
+        appendTreeNode(next, railStack: &railStack, forest: forest, into: &rows)
+        return
+      }
+
+      let branches = (children.count + (hasReadMore ? 1 : 0)) >= 2
       for (position, child) in children.enumerated() {
         let childIsLast = position == children.count - 1 && !hasReadMore
-        railStack.append((continues: !childIsLast, ownerID: item.id))
-        appendTreeNode(child, level: level + 1, railStack: &railStack, isLast: childIsLast, forest: forest, into: &rows)
-        railStack.removeLast()
+        if branches {
+          railStack.append((continues: !childIsLast, ownerID: item.id))
+          let next = TreeNodeVisit(
+            index: child, level: visit.level + 1, isLast: childIsLast, isLinearContinuation: false
+          )
+          appendTreeNode(next, railStack: &railStack, forest: forest, into: &rows)
+          railStack.removeLast()
+        } else {
+          let next = TreeNodeVisit(
+            index: child, level: visit.level, isLast: childIsLast, isLinearContinuation: true
+          )
+          appendTreeNode(next, railStack: &railStack, forest: forest, into: &rows)
+        }
       }
 
       if hasReadMore {
@@ -723,142 +786,147 @@ enum ThreadRowBuilder {
           ThreadRow(
             id: ThreadRowBuilder.readMoreID(after: item.id),
             kind: .readMore(count: readMoreCount, target: item.uri),
-            depth: level + 2,
-            parentID: item.id,
-            indentLevel: level + 1,
-            continuingRails: railStack.map(\.continues),
-            railOwnerIDs: railStack.map(\.ownerID),
-            lineIn: true,
-            lineOut: false,
-            isLastSibling: true,
-            startsBranch: false,
-            mode: .tree
+            depth: node.depth + 1, parentID: item.id, indentLevel: visit.level + 1,
+            continuingRails: railStack.map(\.continues), railOwnerIDs: railStack.map(\.ownerID),
+            lineIn: true, lineOut: false, isLastSibling: true, startsBranch: false, mode: .tree
           ))
         railStack.removeLast()
       }
     }
+  }
+}
 
-    // MARK: Linear
+extension ThreadRowBuilder.BranchEmitter {
+  // MARK: Linear
 
-    private func collectLinearBranch(
-      _ root: Int, forest: Forest, hiddenStart: inout Int
-    ) -> (visible: [Int], collapsedCounts: [Int: Int]) {
-      let branchStart = forest.tin[root]
-      let branchEnd = forest.tout[root]
+  fileprivate func collectLinearBranch(
+    _ root: Int, forest: ThreadRowBuilder.Forest, hiddenStart: inout Int
+  ) -> (visible: [Int], collapsedInfo: [Int: LinearCollapsedInfo]) {
+    let branchStart = forest.tin[root]
+    let branchEnd = forest.tout[root]
 
-      // The OP's own continuation is never truncated; everyone else's
-      // replies share the per-branch budget. Collapsing any reply hides its
-      // descendants behind a single summary row.
-      var visible: [Int] = []
-      visible.reserveCapacity(min(branchEnd - branchStart, ThreadReplyGeometry.linearBranchPostLimit + 4))
-      var collapsedCounts: [Int: Int] = [:]
-      var budget = ThreadReplyGeometry.linearBranchPostLimit
-      var cursor = branchStart
+    // The OP's own continuation is never truncated; everyone else's
+    // replies share the per-branch budget. Collapsing any reply hides its
+    // descendants behind a single summary row.
+    var visible: [Int] = []
+    visible.reserveCapacity(min(branchEnd - branchStart, ThreadReplyGeometry.linearBranchPostLimit + 4))
+    var collapsedInfo: [Int: LinearCollapsedInfo] = [:]
+    var budget = ThreadReplyGeometry.linearBranchPostLimit
+    var cursor = branchStart
 
-      while cursor < branchEnd {
-        let index = forest.dfsOrder[cursor]
-        let node = forest.nodes[index]
-        if node.item.isOpThread {
-          visible.append(index)
-        } else if budget > 0 {
-          visible.append(index)
-          budget -= 1
-        } else {
-          break
-        }
-
-        let nodeStart = forest.tin[index]
-        let nodeEnd = forest.tout[index]
-        let hasDescendants = (nodeEnd - nodeStart > 1) || node.item.moreReplies > 0
-        if hasDescendants && collapsedBranchIDs.contains(node.item.id) {
-          let hiddenCount = forest.readMoreCount(for: index, hidden: (nodeStart + 1)..<nodeEnd)
-          collapsedCounts[index] = max(1, hiddenCount)
-          cursor = nodeEnd
-        } else {
-          cursor += 1
-        }
+    while cursor < branchEnd {
+      let index = forest.dfsOrder[cursor]
+      let node = forest.nodes[index]
+      if node.item.isOpThread {
+        visible.append(index)
+      } else if budget > 0 {
+        visible.append(index)
+        budget -= 1
+      } else {
+        break
       }
 
-      hiddenStart = cursor
-      return (visible, collapsedCounts)
+      let nodeStart = forest.tin[index]
+      let nodeEnd = forest.tout[index]
+      let hasDescendants = (nodeEnd - nodeStart > 1) || node.item.moreReplies > 0
+      if hasDescendants && collapsedBranchIDs.contains(node.item.id) {
+        let hiddenRange = (nodeStart + 1)..<nodeEnd
+        let hiddenCount = forest.readMoreCount(for: index, hidden: hiddenRange)
+        collapsedInfo[index] = LinearCollapsedInfo(
+          hiddenCount: max(1, hiddenCount),
+          firstResponderHandle: forest.firstResponderHandle(in: hiddenRange)
+        )
+        cursor = nodeEnd
+      } else {
+        cursor += 1
+      }
     }
 
-    private func appendLinearBranch(_ root: Int, forest: Forest, into rows: inout [ThreadRow]) {
-      let branchEnd = forest.tout[root]
-      var hiddenStart = branchEnd
-      let (visible, collapsedCountsByNode) = collectLinearBranch(
-        root, forest: forest, hiddenStart: &hiddenStart)
-      let firstHidden = hiddenStart < branchEnd ? forest.dfsOrder[hiddenStart] : nil
+    hiddenStart = cursor
+    return (visible, collapsedInfo)
+  }
 
-      // Read more opens the post whose thread reveals what was left out, and
-      // counts only the replies that post's thread shows.
-      let readMoreTarget = firstHidden.flatMap { forest.nodes[$0].parent } ?? visible.last
-      let readMoreCount: Int
-      if let target = readMoreTarget, collapsedCountsByNode[target] == nil {
-        let lo = max(hiddenStart, forest.tin[target] + 1)
-        let hi = min(branchEnd, forest.tout[target])
-        readMoreCount = forest.readMoreCount(for: target, hidden: min(lo, hi)..<hi)
-      } else {
-        readMoreCount = 0
-      }
-      let readMoreConnects = readMoreTarget == visible.last && readMoreCount > 0
+  fileprivate func appendLinearBranch(
+    _ root: Int, forest: ThreadRowBuilder.Forest, into rows: inout [ThreadRow]
+  ) {
+    let branchEnd = forest.tout[root]
+    var hiddenStart = branchEnd
+    let (visible, collapsedInfoByNode) = collectLinearBranch(
+      root, forest: forest, hiddenStart: &hiddenStart)
+    let firstHidden = hiddenStart < branchEnd ? forest.dfsOrder[hiddenStart] : nil
 
-      for (position, index) in visible.enumerated() {
-        let node = forest.nodes[index]
-        let isLastVisible = position == visible.count - 1
-        let isCollapsed = collapsedCountsByNode[index] != nil
-        let prevCollapsed = position > 0 && collapsedCountsByNode[visible[position - 1]] != nil
-        let nextIsChild = !isCollapsed && !isLastVisible && forest.nodes[visible[position + 1]].parent == index
+    // Read more opens the post whose thread reveals what was left out, and
+    // counts only the replies that post's thread shows.
+    let readMoreTarget = firstHidden.flatMap { forest.nodes[$0].parent } ?? visible.last
+    let readMoreCount: Int
+    if let target = readMoreTarget, collapsedInfoByNode[target] == nil {
+      let lo = max(hiddenStart, forest.tin[target] + 1)
+      let hi = min(branchEnd, forest.tout[target])
+      readMoreCount = forest.readMoreCount(for: target, hidden: min(lo, hi)..<hi)
+    } else {
+      readMoreCount = 0
+    }
+    let readMoreConnects = readMoreTarget == visible.last && readMoreCount > 0
+
+    for (position, index) in visible.enumerated() {
+      let node = forest.nodes[index]
+      let isLastVisible = position == visible.count - 1
+      let isCollapsed = collapsedInfoByNode[index] != nil
+      let prevCollapsed = position > 0 && collapsedInfoByNode[visible[position - 1]] != nil
+      let nextIsChild = !isCollapsed && !isLastVisible && forest.nodes[visible[position + 1]].parent == index
+      rows.append(
+        ThreadRow(
+          id: node.item.id,
+          kind: node.item.tombstoneReason.map(ThreadRow.Kind.tombstone) ?? .reply,
+          depth: node.depth,
+          parentID: node.parent.map { forest.nodes[$0].item.id },
+          indentLevel: 0,
+          continuingRails: [],
+          lineIn: position > 0 && !prevCollapsed && node.parent == visible[position - 1],
+          lineOut: isCollapsed || nextIsChild || (isLastVisible && readMoreConnects),
+          isLastSibling: forest.isLastSibling(index),
+          startsBranch: position == 0,
+          mode: .linear
+        ))
+
+      if let info = collapsedInfoByNode[index] {
         rows.append(
           ThreadRow(
-            id: node.item.id,
-            kind: node.item.tombstoneReason.map(ThreadRow.Kind.tombstone) ?? .reply,
-            depth: node.depth,
-            parentID: node.parent.map { forest.nodes[$0].item.id },
-            indentLevel: 0,
-            continuingRails: [],
-            lineIn: position > 0 && !prevCollapsed && node.parent == visible[position - 1],
-            lineOut: isCollapsed || nextIsChild || (isLastVisible && readMoreConnects),
-            isLastSibling: forest.isLastSibling(index),
-            startsBranch: position == 0,
-            mode: .linear
-          ))
-
-        if let hiddenCount = collapsedCountsByNode[index] {
-          rows.append(
-            ThreadRow(
-              id: ThreadRowBuilder.collapsedBranchID(for: node.item.id),
-              kind: .collapsedBranch(parentID: node.item.id, hiddenCount: hiddenCount),
-              depth: node.depth + 1,
+            id: ThreadRowBuilder.collapsedBranchID(for: node.item.id),
+            kind: .collapsedBranch(
               parentID: node.item.id,
-              indentLevel: 0,
-              continuingRails: [],
-              lineIn: true,
-              lineOut: false,
-              isLastSibling: true,
-              startsBranch: false,
-              mode: .linear
-            ))
-        }
-      }
-
-      if readMoreCount > 0, let target = readMoreTarget, let last = visible.last {
-        let targetItem = forest.nodes[target].item
-        rows.append(
-          ThreadRow(
-            id: ThreadRowBuilder.readMoreID(after: forest.nodes[last].item.id),
-            kind: .readMore(count: readMoreCount, target: targetItem.uri),
-            depth: forest.nodes[target].depth + 1,
-            parentID: targetItem.id,
+              hiddenCount: info.hiddenCount,
+              firstResponderHandle: info.firstResponderHandle
+            ),
+            depth: node.depth + 1,
+            parentID: node.item.id,
             indentLevel: 0,
             continuingRails: [],
-            lineIn: readMoreConnects,
+            lineIn: true,
             lineOut: false,
             isLastSibling: true,
             startsBranch: false,
             mode: .linear
           ))
       }
+    }
+
+    if readMoreCount > 0, let target = readMoreTarget, let last = visible.last {
+      let targetItem = forest.nodes[target].item
+      rows.append(
+        ThreadRow(
+          id: ThreadRowBuilder.readMoreID(after: forest.nodes[last].item.id),
+          kind: .readMore(count: readMoreCount, target: targetItem.uri),
+          depth: forest.nodes[target].depth + 1,
+          parentID: targetItem.id,
+          indentLevel: 0,
+          continuingRails: [],
+          lineIn: readMoreConnects,
+          lineOut: false,
+          isLastSibling: true,
+          startsBranch: false,
+          mode: .linear
+        ))
     }
   }
 }
@@ -930,7 +998,8 @@ extension ThreadRowBuilder.Item {
         recordParentID: recordParentID,
         isOpThread: itemPost.opThread,
         moreReplies: itemPost.moreReplies,
-        moreParents: itemPost.moreParents
+        moreParents: itemPost.moreParents,
+        authorHandle: itemPost.post.author.handle.description
       )
       isAutomatedFunnel =
         threadItem.depth > 0
