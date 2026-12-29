@@ -19,7 +19,12 @@ struct ScreenCoordinatorMenuDescriptorTests {
     let shareURL = try #require(URL(string: "https://bsky.app/profile/alice.bsky.social"))
     let liveOff = ProfileMenuDescriptor.currentUser(
       context: ProfileCurrentUserMenuContext(
-        shareURL: shareURL, isLiveFeatureEnabled: false, hasActiveLiveStatus: false, isSignOutBusy: false
+        did: nil,
+        shareURL: shareURL,
+        isLiveFeatureEnabled: false,
+        hasActiveLiveStatus: false,
+        isSignOutBusy: false,
+        isDeveloperModeEnabled: false
       )
     )
     #expect(liveOff.sections.map(\.id) == ["share", "account"])
@@ -31,7 +36,12 @@ struct ScreenCoordinatorMenuDescriptorTests {
 
     let liveActiveBusy = ProfileMenuDescriptor.currentUser(
       context: ProfileCurrentUserMenuContext(
-        shareURL: nil, isLiveFeatureEnabled: true, hasActiveLiveStatus: true, isSignOutBusy: true
+        did: nil,
+        shareURL: nil,
+        isLiveFeatureEnabled: true,
+        hasActiveLiveStatus: true,
+        isSignOutBusy: true,
+        isDeveloperModeEnabled: false
       )
     )
     #expect(liveActiveBusy.sections.map(\.id) == ["preview", "account"])
@@ -173,7 +183,12 @@ struct ScreenCoordinatorMenuDescriptorTests {
       let shareURL = try #require(URL(string: "https://bsky.app/profile/alice.bsky.social"))
       let descriptor = ProfileMenuDescriptor.currentUser(
         context: ProfileCurrentUserMenuContext(
-          shareURL: shareURL, isLiveFeatureEnabled: true, hasActiveLiveStatus: false, isSignOutBusy: true
+          did: nil,
+          shareURL: shareURL,
+          isLiveFeatureEnabled: true,
+          hasActiveLiveStatus: false,
+          isSignOutBusy: true,
+          isDeveloperModeEnabled: false
         )
       )
       let uiMenu = descriptor.makeUIMenu(appState: appState) { _ in }
