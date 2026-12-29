@@ -823,6 +823,119 @@ class ReleaseGateTests(unittest.TestCase):
         server.shutdown()
         server.server_close()
 
+  def test_check_run_caller_sha_verification(self):
+    server, state = start_mock_github_server(
+        [
+            (
+                200,
+                {
+                    "check_runs": [
+                        {"id": 1, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+                    ]
+                },
+            )
+        ]
+    )
+    try:
+      with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = init_test_repo(tmp_path)
+        tag_sha = git(repo, "rev-parse", "HEAD")
+
+        # Advance main past the tag commit to simulate a caller on a different branch commit.
+        (repo / "README.md").write_text("newer main commit\n", encoding="utf-8")
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "Newer main commit")
+        main_sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "checkout", "--detach", tag_sha)
+
+        env = os.environ.copy()
+        env["GITHUB_TOKEN"] = FAKE_TOKEN
+
+        # Mismatched caller SHA fails closed before hitting the GitHub API.
+        mismatch = subprocess.run(
+            [
+                "python3",
+                str(GATE_SCRIPT),
+                "check-run",
+                "--check",
+                "Release Build (macOS)",
+                "--caller-sha",
+                main_sha,
+                "--repo-dir",
+                str(repo),
+                "--github-repo",
+                "joshlacal/Catbird",
+                "--github-api-url",
+                f"http://127.0.0.1:{server.server_port}",
+            ],
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn(main_sha, mismatch.stderr)
+        self.assertIn(tag_sha, mismatch.stderr)
+        self.assertEqual(state["calls"], 0)
+
+        # Empty/invalid caller SHA fails closed before hitting the GitHub API.
+        invalid = subprocess.run(
+            [
+                "python3",
+                str(GATE_SCRIPT),
+                "check-run",
+                "--check",
+                "Release Build (macOS)",
+                "--caller-sha",
+                "",
+                "--repo-dir",
+                str(repo),
+                "--github-repo",
+                "joshlacal/Catbird",
+                "--github-api-url",
+                f"http://127.0.0.1:{server.server_port}",
+            ],
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("Invalid caller commit SHA", invalid.stderr)
+        self.assertEqual(state["calls"], 0)
+
+        # Exact matching caller SHA succeeds and queries check runs on the tag commit.
+        out_file = tmp_path / "github_output.txt"
+        matching = subprocess.run(
+            [
+                "python3",
+                str(GATE_SCRIPT),
+                "check-run",
+                "--check",
+                "Release Build (macOS)",
+                "--caller-sha",
+                tag_sha,
+                "--repo-dir",
+                str(repo),
+                "--github-repo",
+                "joshlacal/Catbird",
+                "--github-api-url",
+                f"http://127.0.0.1:{server.server_port}",
+                "--github-output",
+                str(out_file),
+            ],
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(matching.returncode, 0, msg=matching.stderr)
+        outputs = parse_github_output(out_file)
+        self.assertEqual(outputs["commit_sha"], tag_sha)
+        self.assertEqual(outputs["has_passing_build"], "true")
+        self.assertEqual(state["calls"], 1)
+    finally:
+      server.shutdown()
+      server.server_close()
+
   def test_workflow_lint_required_when_workflow_modified(self):
     server, _ = start_mock_github_server(
         [

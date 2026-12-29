@@ -1014,6 +1014,17 @@ def cmd_check_run(args: argparse.Namespace) -> None:
   if not re.fullmatch(r"[0-9a-f]{40}", commit_sha):
     fail(f"Invalid commit SHA {commit_sha!r} (expected 40-character lowercase hex).")
 
+  if args.caller_sha is not None:
+    caller_sha = args.caller_sha.strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", caller_sha):
+      fail(f"Invalid caller commit SHA {args.caller_sha!r} (expected 40-character lowercase hex).")
+    if caller_sha != commit_sha:
+      fail(
+          f"Caller workflow commit SHA {caller_sha} does not match checked-out release tag "
+          f"commit SHA {commit_sha}. Dispatch Release CD directly against the requested tag ref "
+          "so any fallback macOS Release build qualifies this exact commit."
+      )
+
   token = args.github_token if args.github_token is not None else os.environ.get("GITHUB_TOKEN", "")
   check_runs = fetch_commit_check_runs(
       api_url=args.github_api_url,
@@ -1156,6 +1167,11 @@ def build_parser() -> argparse.ArgumentParser:
       "--commit-sha",
       default=None,
       help="Commit SHA to query (defaults to HEAD in --repo-dir)",
+  )
+  check_run_cmd.add_argument(
+      "--caller-sha",
+      default=None,
+      help="Optional workflow caller commit SHA (github.sha); fails if it differs from the checked-out commit SHA",
   )
   check_run_cmd.add_argument(
       "--repo-dir",

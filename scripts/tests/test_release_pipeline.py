@@ -692,6 +692,15 @@ class WorkflowValidationTests(unittest.TestCase):
     check_runs_script = "\n".join(s.get("run", "") for s in check_job["steps"])
     self.assertIn("verify_release_gate.py check-run", check_runs_script)
     self.assertIn('Release Build (macOS)', check_runs_script)
+    self.assertIn('--caller-sha "$CALLER_SHA"', check_runs_script)
+    check_resolve_step = next(s for s in check_job["steps"] if s.get("id") == "resolve")
+    self.assertEqual(check_resolve_step["env"]["CALLER_REF"], "${{ github.ref }}")
+    self.assertIn('refs/tags/$tag', check_resolve_step["run"])
+    check_step = next(s for s in check_job["steps"] if s.get("id") == "check")
+    self.assertEqual(check_step["env"]["CALLER_SHA"], "${{ github.sha }}")
+    gate_resolve_step = next(s for s in jobs["release-gate"]["steps"] if s.get("id") == "resolve")
+    self.assertEqual(gate_resolve_step["env"]["CALLER_REF"], "${{ github.ref }}")
+    self.assertIn('refs/tags/$tag', gate_resolve_step["run"])
 
     verify_job = jobs["verify-macos-build"]
     self.assertNotIn("environment", verify_job)
@@ -827,6 +836,299 @@ class WorkflowValidationTests(unittest.TestCase):
       ]
       self.assertEqual(len(cleanup_steps), 1, msg=f"{archive_job} must clean up in if: always()")
       self.assertIn("security delete-keychain", cleanup_steps[0]["run"])
+
+  def test_release_cd_manual_dispatch_offline_fixtures(self):
+    data = load_yaml(RELEASE_CD_WORKFLOW)
+    check_resolve_script = next(
+        s["run"] for s in data["jobs"]["check-macos-build"]["steps"] if s.get("id") == "resolve"
+    )
+    gate_resolve_script = next(
+        s["run"] for s in data["jobs"]["release-gate"]["steps"] if s.get("id") == "resolve"
+    )
+    gate_script = REPO_ROOT / "scripts/verify_release_gate.py"
+
+    def run_git_cmd(repo: Path, *args: str) -> str:
+      env = os.environ.copy()
+      env.update(
+          {
+              "GIT_AUTHOR_NAME": "Test Bot",
+              "GIT_AUTHOR_EMAIL": "test@catbird.blue",
+              "GIT_COMMITTER_NAME": "Test Bot",
+              "GIT_COMMITTER_EMAIL": "test@catbird.blue",
+          }
+      )
+      proc = subprocess.run(
+          ["git", *args],
+          cwd=str(repo),
+          env=env,
+          text=True,
+          capture_output=True,
+          check=True,
+      )
+      return proc.stdout.strip()
+
+    def run_resolve(script: str, env_overrides: dict[str, str], output_file: Path) -> subprocess.CompletedProcess[str]:
+      env = os.environ.copy()
+      env.update(env_overrides)
+      env["GITHUB_OUTPUT"] = str(output_file)
+      return subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True)
+
+    def start_check_runs_server(check_runs: list[dict]):
+      state = {"calls": 0, "paths": []}
+
+      class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+          state["calls"] += 1
+          state["paths"].append(self.path)
+          self.send_response(200)
+          self.send_header("Content-Type", "application/json")
+          self.end_headers()
+          self.wfile.write(json.dumps({"check_runs": check_runs}).encode("utf-8"))
+
+        def log_message(self, format, *args):
+          return
+
+      server = HTTPServer(("127.0.0.1", 0), Handler)
+      thread = threading.Thread(target=server.serve_forever, daemon=True)
+      thread.start()
+      return server, state
+
+    with tempfile.TemporaryDirectory() as tmp:
+      tmp_path = Path(tmp)
+      repo = tmp_path / "repo"
+      repo.mkdir()
+      run_git_cmd(repo, "init", "-b", "main")
+      pbx = repo / "Catbird.xcodeproj/project.pbxproj"
+      pbx.parent.mkdir(parents=True)
+      pbx.write_text(
+          """// !$*UTF8*$!
+{
+	objects = {
+		212E94262D60132A00D3E1DD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 100;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = blue.catbird;
+			};
+			name = Release;
+		};
+	};
+}
+""",
+          encoding="utf-8",
+      )
+      run_git_cmd(repo, "add", ".")
+      run_git_cmd(repo, "commit", "-m", "Release 1.0.0")
+      tag_sha = run_git_cmd(repo, "rev-parse", "HEAD")
+      run_git_cmd(repo, "tag", "v1.0.0")
+
+      # Advance main past v1.0.0 so caller on main has a different commit SHA.
+      (repo / "README.md").write_text("post-release change on main\n", encoding="utf-8")
+      run_git_cmd(repo, "add", ".")
+      run_git_cmd(repo, "commit", "-m", "Post-release commit on main")
+      main_sha = run_git_cmd(repo, "rev-parse", "HEAD")
+      run_git_cmd(repo, "update-ref", "refs/remotes/origin/main", main_sha)
+      self.assertNotEqual(tag_sha, main_sha)
+
+      # Checkout the requested release tag commit, matching actions/checkout ref: refs/tags/v1.0.0.
+      run_git_cmd(repo, "checkout", "--detach", "refs/tags/v1.0.0")
+
+      # Fixture 1: matching tag dispatch with no existing passing macOS build -> allows fallback on exact tag commit.
+      server1, state1 = start_check_runs_server(
+          [{"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"}]
+      )
+      try:
+        resolve_out1 = tmp_path / "resolve_matching.out"
+        res1 = run_resolve(
+            check_resolve_script,
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "INPUT_TAG": "v1.0.0",
+                "REF_NAME": "v1.0.0",
+                "CALLER_REF": "refs/tags/v1.0.0",
+            },
+            resolve_out1,
+        )
+        self.assertEqual(res1.returncode, 0, msg=res1.stderr)
+        self.assertIn("tag=v1.0.0", resolve_out1.read_text(encoding="utf-8").splitlines())
+
+        check_out1 = tmp_path / "check_matching.out"
+        env1 = os.environ.copy()
+        env1["GITHUB_TOKEN"] = VALID_TOKEN
+        chk1 = subprocess.run(
+            [
+                "python3",
+                str(gate_script),
+                "check-run",
+                "--check",
+                "Release Build (macOS)",
+                "--caller-sha",
+                tag_sha,
+                "--repo-dir",
+                str(repo),
+                "--github-repo",
+                "joshlacal/Catbird",
+                "--github-api-url",
+                f"http://127.0.0.1:{server1.server_port}",
+                "--github-output",
+                str(check_out1),
+            ],
+            env=env1,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(chk1.returncode, 0, msg=chk1.stderr)
+        out_map1 = dict(
+            line.split("=", 1) for line in check_out1.read_text(encoding="utf-8").splitlines() if "=" in line
+        )
+        self.assertEqual(out_map1["commit_sha"], tag_sha)
+        self.assertEqual(out_map1["has_passing_build"], "false")
+        self.assertEqual(state1["calls"], 1)
+        self.assertIn(f"/commits/{tag_sha}/check-runs", state1["paths"][0])
+      finally:
+        server1.shutdown()
+        server1.server_close()
+
+      # Fixture 2: different caller branch (`main`) with input tag `v1.0.0` -> rejected by tag resolution and caller-sha check.
+      for script_label, script_body in (
+          ("check-macos-build", check_resolve_script),
+          ("release-gate", gate_resolve_script),
+      ):
+        resolve_out2 = tmp_path / f"resolve_branch_{script_label}.out"
+        res2 = run_resolve(
+            script_body,
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "INPUT_TAG": "v1.0.0",
+                "REF_NAME": "main",
+                "CALLER_REF": "refs/heads/main",
+            },
+            resolve_out2,
+        )
+        self.assertNotEqual(res2.returncode, 0, msg=f"{script_label} must reject caller on refs/heads/main")
+        self.assertIn("refs/tags/v1.0.0", res2.stderr)
+        self.assertIn("refs/heads/main", res2.stderr)
+
+      server2, state2 = start_check_runs_server([])
+      try:
+        env2 = os.environ.copy()
+        env2["GITHUB_TOKEN"] = VALID_TOKEN
+        chk2 = subprocess.run(
+            [
+                "python3",
+                str(gate_script),
+                "check-run",
+                "--check",
+                "Release Build (macOS)",
+                "--caller-sha",
+                main_sha,
+                "--repo-dir",
+                str(repo),
+                "--github-repo",
+                "joshlacal/Catbird",
+                "--github-api-url",
+                f"http://127.0.0.1:{server2.server_port}",
+            ],
+            env=env2,
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(chk2.returncode, 0)
+        self.assertIn(main_sha, chk2.stderr)
+        self.assertIn(tag_sha, chk2.stderr)
+        self.assertEqual(state2["calls"], 0, msg="Must fail fast before querying GitHub API on SHA mismatch")
+      finally:
+        server2.shutdown()
+        server2.server_close()
+
+      # Fixture 3: existing passing result on the exact tag -> skips fallback and passes final release-gate checks.
+      server3, state3 = start_check_runs_server(
+          [
+              {"id": 10, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+              {"id": 11, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+              {"id": 12, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+          ]
+      )
+      try:
+        resolve_out3 = tmp_path / "resolve_passing.out"
+        res3 = run_resolve(
+            check_resolve_script,
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "INPUT_TAG": "v1.0.0",
+                "REF_NAME": "v1.0.0",
+                "CALLER_REF": "refs/tags/v1.0.0",
+            },
+            resolve_out3,
+        )
+        self.assertEqual(res3.returncode, 0, msg=res3.stderr)
+        self.assertIn("tag=v1.0.0", resolve_out3.read_text(encoding="utf-8").splitlines())
+
+        check_out3 = tmp_path / "check_passing.out"
+        env3 = os.environ.copy()
+        env3["GITHUB_TOKEN"] = VALID_TOKEN
+        chk3 = subprocess.run(
+            [
+                "python3",
+                str(gate_script),
+                "check-run",
+                "--check",
+                "Release Build (macOS)",
+                "--caller-sha",
+                tag_sha,
+                "--repo-dir",
+                str(repo),
+                "--github-repo",
+                "joshlacal/Catbird",
+                "--github-api-url",
+                f"http://127.0.0.1:{server3.server_port}",
+                "--github-output",
+                str(check_out3),
+            ],
+            env=env3,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(chk3.returncode, 0, msg=chk3.stderr)
+        out_map3 = dict(
+            line.split("=", 1) for line in check_out3.read_text(encoding="utf-8").splitlines() if "=" in line
+        )
+        self.assertEqual(out_map3["commit_sha"], tag_sha)
+        self.assertEqual(out_map3["has_passing_build"], "true")
+
+        # Final release-gate check still passes on the exact tag commit.
+        gate_out3 = tmp_path / "gate_passing.out"
+        gate3 = subprocess.run(
+            [
+                "python3",
+                str(gate_script),
+                "gate",
+                "--tag",
+                "v1.0.0",
+                "--repo-dir",
+                str(repo),
+                "--github-repo",
+                "joshlacal/Catbird",
+                "--github-api-url",
+                f"http://127.0.0.1:{server3.server_port}",
+                "--github-output",
+                str(gate_out3),
+            ],
+            env=env3,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(gate3.returncode, 0, msg=gate3.stderr)
+        gate_map3 = dict(
+            line.split("=", 1) for line in gate_out3.read_text(encoding="utf-8").splitlines() if "=" in line
+        )
+        self.assertEqual(gate_map3["commit_sha"], tag_sha)
+        self.assertEqual(gate_map3["tag"], "v1.0.0")
+        self.assertTrue(all(f"/commits/{tag_sha}/check-runs" in p for p in state3["paths"]))
+      finally:
+        server3.shutdown()
+        server3.server_close()
 
   def test_entitlement_audit_workflow_runs_on_linux(self):
     data = self._check_workflow_shell_steps(ENTITLEMENT_AUDIT_WORKFLOW)
