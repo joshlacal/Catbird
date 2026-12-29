@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Observation
 import Petrel
 import SwiftUI
 
@@ -7,8 +8,10 @@ extension StarterPackLandingView {
   // MARK: - Actions
 
   func handleDismiss() {
-    if !appStateManager.lifecycle.isAuthenticated {
-      StarterPackOnboardingManager.shared.clearPendingContext()
+    if appStateManager.lifecycle.isAuthenticated {
+      confirmation.cancel()
+    } else {
+      confirmation.abandon(flowID: flowID, manager: .shared)
     }
     if let onDismiss {
       onDismiss()
@@ -28,7 +31,7 @@ extension StarterPackLandingView {
   }
 
   func signupWithoutPackAction() {
-    StarterPackOnboardingManager.shared.clearPendingContext()
+    confirmation.abandon(flowID: flowID, manager: .shared)
     logger.info("Cleared pending starter pack context; proceeding to standard signup")
     presentAuthFlow(.signup)
   }
@@ -84,21 +87,16 @@ extension StarterPackLandingView {
       return
     }
 
-    isConfirmingSelection = true
-    Task {
-      let loadedAll = await fetchRemainingMemberPages(for: pack)
-      await MainActor.run {
-        isConfirmingSelection = false
-        guard loadedAll, let confirmedMemberDIDs = memberCuration.confirmedMemberDIDs else {
-          return
-        }
-        saveContextAndPresentAuth(
-          for: pack,
-          entryIntent: entryIntent,
-          target: target,
-          confirmedMemberDIDs: confirmedMemberDIDs
-        )
-      }
+    confirmation.start(flowID: flowID, manager: .shared) {
+      await self.fetchRemainingMemberPages(for: pack)
+    } onConfirmed: {
+      guard let confirmedMemberDIDs = self.memberCuration.confirmedMemberDIDs else { return }
+      self.saveContextAndPresentAuth(
+        for: pack,
+        entryIntent: entryIntent,
+        target: target,
+        confirmedMemberDIDs: confirmedMemberDIDs
+      )
     }
   }
 
@@ -131,6 +129,10 @@ extension StarterPackLandingView {
 
   // MARK: - Data Fetching
 
+  private var isCurrentPackRequest: Bool {
+    !Task.isCancelled && StarterPackOnboardingManager.shared.activeFlowID == flowID
+  }
+
   func fetchStarterPack() async {
     isLoading = true
     errorMessage = nil
@@ -147,7 +149,7 @@ extension StarterPackLandingView {
             localized: "This starter pack is unavailable or may have been deleted.",
             comment: "Error shown when a starter pack link cannot be found."
           )
-          StarterPackOnboardingManager.shared.clearPendingContext()
+          if self.isCurrentPackRequest { StarterPackOnboardingManager.shared.clearPendingContext() }
         }
         return
       }
@@ -173,7 +175,7 @@ extension StarterPackLandingView {
           comment: "Error shown when loading a starter pack fails due to a network error."
         )
         self.isLoading = false
-        StarterPackOnboardingManager.shared.clearPendingContext()
+        if self.isCurrentPackRequest { StarterPackOnboardingManager.shared.clearPendingContext() }
       }
     }
   }
@@ -227,26 +229,24 @@ extension StarterPackLandingView {
     guard let listUri = pack.list?.uri else { return true }
     let unauthClient = await ATProtoClient(baseURL: URL(string: "https://public.api.bsky.app")!)
 
-    while let cursor = await MainActor.run(body: { memberCuration.nextCursor }) {
-      guard let listData = await fetchMemberPage(client: unauthClient, listUri: listUri, limit: 100, cursor: cursor)
-      else {
-        await MainActor.run {
-          memberCuration.markPageLoadFailed(
-            message: String(
-              localized: "Couldn’t load the remaining accounts to confirm your selection. Try again.",
-              comment: "Error when confirming a starter pack fails to load remaining member pages."
-            )
+    while let cursor = memberCuration.nextCursor {
+      guard isCurrentPackRequest else { return false }
+      let page = await fetchMemberPage(client: unauthClient, listUri: listUri, limit: 100, cursor: cursor)
+      guard isCurrentPackRequest else { return false }
+      guard let listData = page else {
+        memberCuration.markPageLoadFailed(
+          message: String(
+            localized: "Couldn’t load the remaining accounts to confirm your selection. Try again.",
+            comment: "Error when confirming a starter pack fails to load remaining member pages."
           )
-        }
+        )
         return false
       }
-      await MainActor.run {
-        memberCuration.appendPage(
-          items: listData.items,
-          requestedCursor: cursor,
-          nextCursor: listData.cursor
-        )
-      }
+      memberCuration.appendPage(
+        items: listData.items,
+        requestedCursor: cursor,
+        nextCursor: listData.cursor
+      )
     }
     return true
   }
@@ -292,5 +292,42 @@ extension StarterPackLandingView {
       logger.error("Failed to fetch starter pack member page: \(error)")
       return nil
     }
+  }
+}
+
+/// Each tap owns a separate task, even when the same landing sheet is used again.
+@MainActor
+@Observable
+final class StarterPackConfirmation {
+  private(set) var task: Task<Void, Never>?
+
+  func start(
+    flowID: UUID,
+    manager: StarterPackOnboardingManager,
+    load: @escaping @MainActor () async -> Bool,
+    onConfirmed: @escaping @MainActor () -> Void
+  ) {
+    guard task == nil else { return }
+    manager.setActiveFlowID(flowID)
+    task = Task { @MainActor in
+      guard !Task.isCancelled else { return }
+      let loaded = await load()
+      // A cancelled request must leave a subsequent attempt's progress and selection alone.
+      guard !Task.isCancelled else { return }
+      self.task = nil
+      guard loaded, manager.activeFlowID == flowID else { return }
+      onConfirmed()
+    }
+  }
+
+  func cancel() {
+    task?.cancel()
+    task = nil
+  }
+
+  func abandon(flowID: UUID, manager: StarterPackOnboardingManager) {
+    cancel()
+    guard manager.activeFlowID == flowID else { return }
+    manager.clearPendingContext()
   }
 }

@@ -22,7 +22,7 @@ public struct StarterPackLandingView: View {
   @State var starterPack: AppBskyGraphDefs.StarterPackView?
   @State var memberCuration = StarterPackMemberCuration()
   @State var isLoadingMoreMembers: Bool = false
-  @State var isConfirmingSelection: Bool = false
+  @State private(set) var confirmation = StarterPackConfirmation()
   @State var excludedFeedURIs: Set<String> = []
   @State var expandedMemberDIDs: Set<String> = []
   @State var expandedFeedURIs: Set<String> = []
@@ -32,6 +32,8 @@ public struct StarterPackLandingView: View {
   @State var pendingAuthAfterAgreement: PendingAuthSheet?
   @AppStorage(CommunityStandards.acceptedAgreementVersionKey) var acceptedAgreementVersion = 0
   let logger = Logger(subsystem: "blue.catbird", category: "StarterPackLandingView")
+
+  var isConfirmingSelection: Bool { confirmation.task != nil }
 
   var reduceMotion: Bool {
     accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
@@ -113,6 +115,7 @@ public struct StarterPackLandingView: View {
         StarterPackOnboardingManager.shared.setActiveFlowID(flowID)
         await fetchStarterPack()
       }
+      .onDisappear { confirmation.cancel() }
     }
     .modifier(StarterPackLandingSheetSizingModifier())
   }
