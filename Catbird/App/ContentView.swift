@@ -1062,6 +1062,7 @@ private struct MainComposeOverlayEnvironmentModifier: ViewModifier {
     private func fab(actions: MainComposeOverlayActions) -> some View {
       let session = sceneContext.composerEditingSession
       let outbox = ComposerOutbox.shared
+      let dockedThread = sceneContext.dockedThreadState.descriptor
       return FAB(
         composeAction: { actions.compose() },
         feedsAction: {},
@@ -1077,6 +1078,9 @@ private struct MainComposeOverlayEnvironmentModifier: ViewModifier {
         revertDraftAction: { actions.revertDraft() },
         clearDraftAction: { actions.clearDraft() },
         askCatbirdAction: fabAskCatbirdAction,
+        dockedThreadTitle: dockedThread?.pillTitle,
+        restoreDockedThreadAction: dockedThread == nil ? nil : { sceneContext.restoreDockedThread() },
+        dismissDockedThreadAction: dockedThread == nil ? nil : { sceneContext.dockedThreadState.dismiss() },
         matchedSourceID: matchedSourceID,
         embedsInUIKitHost: embedsInUIKitHost
       )

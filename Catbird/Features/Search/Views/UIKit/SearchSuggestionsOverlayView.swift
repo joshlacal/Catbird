@@ -18,6 +18,7 @@
     let onSelectRecentProfile: @MainActor (RecentProfileSearch) -> Void
     let onSelectSavedSearch: @MainActor (SavedSearch) -> Void
     let onSeeAllSavedSearches: @MainActor () -> Void
+    let onUpdateSearchText: @MainActor (String) -> Void
 
     @Environment(\.catbirdTheme) private var theme
 
@@ -31,45 +32,57 @@
     }
 
     var body: some View {
-      List {
-        if !trimmedText.isEmpty {
-          typeaheadContent(trimmed: trimmedText)
-        } else if hasSearchHistory || !viewModel.savedSearches.isEmpty {
-          if !viewModel.recentProfileSearches.isEmpty {
-            RecentProfilesSection(
-              profiles: viewModel.recentProfileSearches,
-              onSelect: onSelectRecentProfile,
-              onClear: { viewModel.clearRecentProfileSearches() }
-            )
-            .modifier(SearchSuggestionRowModifier())
-          }
-
-          if !viewModel.recentSearchEntries.isEmpty, appState.atProtoClient != nil {
-            RecentSearchesSection(
-              entries: viewModel.recentSearchEntries,
-              onSelect: onApplyRecentSearch,
-              onFill: onFillRecentSearch,
-              onDelete: { viewModel.deleteRecentSearch($0) },
-              onClear: { viewModel.clearRecentSearches() }
-            )
-          }
-
-          if !viewModel.savedSearches.isEmpty, appState.atProtoClient != nil {
-            savedSearchesSection
-          }
-        } else {
-          SearchHistoryEmptyHint()
-            .modifier(SearchSuggestionRowModifier())
-        }
-      }
-      .listStyle(.plain)
-      .scrollContentBackground(
-        SearchSuggestionsOverlayGate.suggestionsBackground(
-          suggestionsFillPage: SearchSuggestionsOverlayGate.suggestionsFillPage
+      VStack(spacing: 0) {
+        SearchOperatorChipBar(
+          searchText: bridgeState.searchText,
+          isSignedIn: appState.isAuthenticated && !appState.userDID.isEmpty,
+          recentProfiles: viewModel.recentProfileSearches,
+          client: appState.atProtoClient,
+          primaryLanguageSetting: appState.appSettings.primaryLanguage,
+          onUpdateQuery: onUpdateSearchText
         )
-      )
+
+        List {
+          if !trimmedText.isEmpty {
+            typeaheadContent(trimmed: trimmedText)
+          } else if hasSearchHistory || !viewModel.savedSearches.isEmpty {
+            if !viewModel.recentProfileSearches.isEmpty {
+              RecentProfilesSection(
+                profiles: viewModel.recentProfileSearches,
+                onSelect: onSelectRecentProfile,
+                onClear: { viewModel.clearRecentProfileSearches() }
+              )
+              .modifier(SearchSuggestionRowModifier())
+            }
+
+            if !viewModel.recentSearchEntries.isEmpty, appState.atProtoClient != nil {
+              RecentSearchesSection(
+                entries: viewModel.recentSearchEntries,
+                onSelect: onApplyRecentSearch,
+                onFill: onFillRecentSearch,
+                onDelete: { viewModel.deleteRecentSearch($0) },
+                onClear: { viewModel.clearRecentSearches() }
+              )
+            }
+
+            if !viewModel.savedSearches.isEmpty, appState.atProtoClient != nil {
+              savedSearchesSection
+            }
+          } else {
+            SearchHistoryEmptyHint()
+              .modifier(SearchSuggestionRowModifier())
+          }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(
+          SearchSuggestionsOverlayGate.suggestionsBackground(
+            suggestionsFillPage: SearchSuggestionsOverlayGate.suggestionsFillPage
+          )
+        )
+        .background(theme.surface(.canvas))
+        .scrollDismissesKeyboard(.interactively)
+      }
       .background(theme.surface(.canvas))
-      .scrollDismissesKeyboard(.interactively)
       .accessibilityIdentifier("search.suggestionsOverlay")
     }
 
@@ -84,46 +97,6 @@
       if !profiles.isEmpty {
         typeaheadProfilesSection(profiles)
       }
-    }
-
-    private func submitAndAskCatbirdRows(trimmed: String, hasMoreRows: Bool) -> some View {
-      VStack(spacing: 0) {
-        Button(action: onCommitSearch) {
-          SearchSuggestionRow(systemImage: "magnifyingglass", tint: theme.accentChrome) {
-            Text(
-              "Search for “\(trimmed)”",
-              comment: "Search suggestion row to submit the typed query"
-            )
-            .appFont(AppTextRole.body.weight(.medium))
-            .foregroundStyle(theme.accentText)
-          }
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("search.suggestion.submit")
-
-        if canUseAskCatbird {
-          CatbirdHairline(extent: .leadingInset(Space.screenMargin))
-          Button {
-            onAskCatbird(trimmed)
-          } label: {
-            SearchSuggestionRow(systemImage: "sparkles", tint: theme.accentChrome) {
-              Text(
-                "Ask Catbird “\(trimmed)”",
-                comment: "Search suggestion row to ask Catbird about the typed query"
-              )
-              .appFont(AppTextRole.body.weight(.medium))
-              .foregroundStyle(theme.accentText)
-            }
-          }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("search.suggestion.askCatbird")
-        }
-
-        if hasMoreRows {
-          CatbirdHairline(extent: .leadingInset(Space.screenMargin))
-        }
-      }
-      .modifier(SearchSuggestionRowModifier())
     }
 
     private func matchingRecentRows(_ entries: [RecentSearchEntry]) -> some View {
@@ -229,8 +202,10 @@
         .padding(.top, Space.sm)
       }
     }
+  }
 
-    private func profileRow(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
+  extension SearchSuggestionsOverlayView {
+    fileprivate func profileRow(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
       HStack(spacing: Space.md) {
         AsyncProfileImage(
           url: URL(string: profile.avatar?.uriString() ?? ""),
@@ -278,6 +253,53 @@
       .padding(.vertical, Space.sm)
       .frame(minHeight: AvatarSize.xl)
       .accessibilityElement(children: .combine)
+    }
+  }
+
+  extension SearchSuggestionsOverlayView {
+    fileprivate func submitAndAskCatbirdRows(trimmed: String, hasMoreRows: Bool) -> some View {
+      VStack(spacing: 0) {
+        if let parsedATProto = ATProtoURIResolver.parse(trimmed) {
+          ATProtoURISuggestionRow(parsed: parsedATProto, onActivate: onCommitSearch)
+          CatbirdHairline(extent: .leadingInset(Space.screenMargin))
+        }
+
+        Button(action: onCommitSearch) {
+          SearchSuggestionRow(systemImage: "magnifyingglass", tint: theme.accentChrome) {
+            Text(
+              "Search for “\(trimmed)”",
+              comment: "Search suggestion row to submit the typed query"
+            )
+            .appFont(AppTextRole.body.weight(.medium))
+            .foregroundStyle(theme.accentText)
+          }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("search.suggestion.submit")
+
+        if canUseAskCatbird {
+          CatbirdHairline(extent: .leadingInset(Space.screenMargin))
+          Button {
+            onAskCatbird(trimmed)
+          } label: {
+            SearchSuggestionRow(systemImage: "sparkles", tint: theme.accentChrome) {
+              Text(
+                "Ask Catbird “\(trimmed)”",
+                comment: "Search suggestion row to ask Catbird about the typed query"
+              )
+              .appFont(AppTextRole.body.weight(.medium))
+              .foregroundStyle(theme.accentText)
+            }
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("search.suggestion.askCatbird")
+        }
+
+        if hasMoreRows {
+          CatbirdHairline(extent: .leadingInset(Space.screenMargin))
+        }
+      }
+      .modifier(SearchSuggestionRowModifier())
     }
   }
 #endif

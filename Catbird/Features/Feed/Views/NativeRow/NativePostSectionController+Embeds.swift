@@ -127,6 +127,7 @@
         colors: content.cardColors, largerAltTextBadges: content.largerAltTextBadges,
         autoplayVideos: content.autoplayVideos)
       card.onOpenQuotedPost = quoteOpenHandler
+      card.onTapStaleQuote = staleQuoteTapHandler
       card.onSelectQuotedImageWithZoom = quoteImageSelectHandler
       card.onShowAltText = altTextHandler
       card.onOpenLink = externalLinkHandler

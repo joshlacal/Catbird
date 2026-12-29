@@ -141,6 +141,8 @@ struct PostShareEncryptedTile: View {
   let state: PostShareDirectory.EncryptedState
   /// Matches the rows it sits above at large text sizes.
   var isRow = false
+  /// Shows search-specific unlock guidance when placed inside search results.
+  var inSearch = false
   let action: () -> Void
 
   @Environment(\.catbirdTheme) private var theme
@@ -148,7 +150,13 @@ struct PostShareEncryptedTile: View {
   var body: some View {
     Button(action: action) {
       if isRow {
-        PostShareRowLayout(title: title) { picture(size: AvatarSize.lg) }
+        PostShareRowLayout(
+          title: title,
+          detail: detail,
+          showsDisclosure: inSearch && state != .loading
+        ) {
+          picture(size: AvatarSize.lg)
+        }
       } else {
         PostShareTileLayout(title: title) { picture(size: AvatarSize.xl) }
       }
@@ -179,16 +187,44 @@ struct PostShareEncryptedTile: View {
       : String(localized: "Encrypted chats", comment: "Share sheet: tile that loads encrypted chats when tapped")
   }
 
+  private var detail: String? {
+    guard inSearch else { return nil }
+    switch state {
+    case .closed:
+      return String(
+        localized: "Unlock to search encrypted chats",
+        comment: "Share sheet: subtitle on the encrypted-chat unlock row in search results")
+    case .loading:
+      return String(
+        localized: "Loading encrypted chats…",
+        comment: "Share sheet: subtitle while encrypted chats are loading in search results")
+    case .failed:
+      return String(
+        localized: "Couldn’t load encrypted chats. Try again.",
+        comment: "Share sheet: subtitle when loading encrypted chats failed in search results")
+    case .off, .ready:
+      return nil
+    }
+  }
+
   private var accessibilityLabel: String {
     switch state {
     case .loading:
-      String(localized: "Loading encrypted chats", comment: "VoiceOver: encrypted chats are loading")
+      return String(localized: "Loading encrypted chats", comment: "VoiceOver: encrypted chats are loading")
     case .failed:
-      String(
+      return String(
         localized: "Encrypted chats couldn’t be loaded. Try again.",
         comment: "VoiceOver: share sheet tile that retries loading encrypted chats")
     case .off, .closed, .ready:
-      String(localized: "Show encrypted chats", comment: "VoiceOver: share sheet tile that loads encrypted chats")
+      if inSearch {
+        return String(
+          localized: "Encrypted chats, unlock to search encrypted chats",
+          comment: "VoiceOver: share sheet search row that unlocks encrypted chats")
+      } else {
+        return String(
+          localized: "Show encrypted chats",
+          comment: "VoiceOver: share sheet tile that loads encrypted chats")
+      }
     }
   }
 }
@@ -270,6 +306,7 @@ private struct PostShareRowLayout<Picture: View>: View {
   let title: String
   var detail: String?
   var isAvailable = true
+  var showsDisclosure = false
   @ViewBuilder let picture: Picture
 
   @Environment(\.catbirdTheme) private var theme
@@ -290,6 +327,12 @@ private struct PostShareRowLayout<Picture: View>: View {
         }
       }
       Spacer(minLength: 0)
+      if showsDisclosure {
+        Image(systemName: "chevron.right")
+          .catbirdSymbol(.compact)
+          .foregroundStyle(theme.text(.tertiary))
+          .accessibilityHidden(true)
+      }
     }
     .padding(.vertical, Space.sm)
     .contentShape(.rect)
