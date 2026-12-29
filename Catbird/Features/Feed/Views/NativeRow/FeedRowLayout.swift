@@ -40,6 +40,8 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
     var videoAspectRatio: CGFloat?
       /// Height of a quoted gallery of five or more photos, drawn as a carousel.
       var galleryHeight: CGFloat?
+      var hasStaleQuote: Bool
+      var showsStaleQuoteCIDDiff: Bool
 
       /// The quote shows only text, which the SwiftUI card insets further than one with media.
       var isTextOnly: Bool {
@@ -57,7 +59,9 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
         mediaCount: Int,
         external: ExternalInput? = nil,
         videoAspectRatio: CGFloat? = nil,
-        galleryHeight: CGFloat? = nil
+        galleryHeight: CGFloat? = nil,
+        hasStaleQuote: Bool = false,
+        showsStaleQuoteCIDDiff: Bool = false
       ) {
       self.displayName = displayName
       self.handle = handle
@@ -70,6 +74,8 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
       self.external = external
       self.videoAspectRatio = videoAspectRatio
         self.galleryHeight = galleryHeight
+        self.hasStaleQuote = hasStaleQuote
+        self.showsStaleQuoteCIDDiff = showsStaleQuoteCIDDiff
     }
   }
 
@@ -276,6 +282,8 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
     let videoFrame: CGRect?
       /// Nested carousel frame, for a quoted gallery of five or more photos, in local coordinates of `frame`.
       var galleryFrame: CGRect?
+      /// Frame of the semantic "Edited since quoted" chip (>=44pt hit target) in local coordinates of `frame`.
+      var staleChipFrame: CGRect?
   }
 }
 
@@ -1081,6 +1089,21 @@ enum FeedRowLayoutEngine {
       videoFrame = nil
     }
 
+      var staleChipFrame: CGRect?
+      if input.hasStaleQuote {
+        cursorY += m.quoteCardSpacing
+        let cidDiffHeight = max(
+          ControlHeight.minHitTarget,
+          pixelCeil(typography.quoteMetadata.lineHeight * 2 + Space.md, scale: displayScale)
+        )
+        let chipHeight: CGFloat =
+          input.showsStaleQuoteCIDDiff
+          ? cidDiffHeight
+          : ControlHeight.minHitTarget
+        staleChipFrame = CGRect(x: pad, y: cursorY, width: innerWidth, height: chipHeight)
+        cursorY += chipHeight
+      }
+
     let totalHeight = cursorY + pad
     let frame = CGRect(x: origin.x, y: origin.y, width: width, height: totalHeight)
     return FeedRowEmbedLayout.QuoteLayout(
@@ -1096,7 +1119,8 @@ enum FeedRowLayoutEngine {
       imagesLayout: imagesLayout,
       externalLayout: externalLayout,
         videoFrame: videoFrame,
-        galleryFrame: galleryFrame)
+        galleryFrame: galleryFrame,
+        staleChipFrame: staleChipFrame)
   }
 }
 #endif

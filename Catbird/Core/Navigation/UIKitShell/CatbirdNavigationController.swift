@@ -14,6 +14,7 @@
   {
     private(set) var renderedRoutes: [CatbirdRoute] = []
     var onHidesBottomBarChanged: (@MainActor (Bool) -> Void)?
+    var onDidShowViewController: (@MainActor (UIViewController) -> Void)?
 
     var hidesBottomBarForStack: Bool {
       self.viewControllers.contains(where: \.hidesBottomBarWhenPushed)
@@ -173,6 +174,7 @@
       animated: Bool
     ) {
       self.notifyHidesBottomBarIfNeeded()
+      self.onDidShowViewController?(viewController)
       guard !self.isReconciling else { return }
 
       let actualPushedCount = max(0, self.viewControllers.count - 1)
