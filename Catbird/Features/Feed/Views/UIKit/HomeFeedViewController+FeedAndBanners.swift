@@ -8,12 +8,21 @@
   extension HomeFeedViewController {
     func switchToCurrentSelectedFeed() {
       let targetFeed = self.feedState.selectedFeed
-      self.configureShellNavigationItem(self.shellNavigationItem)
-      self.updateFABContent()
+      let accountDID = self.appState.userDID
 
       if self.stateManager?.currentFeedType == targetFeed {
+        FeedStateStore.shared.recordActiveFeed(
+          targetFeed, displayName: self.feedState.currentFeedName, accountDID: accountDID)
+        self.configureShellNavigationItem(self.shellNavigationItem)
+        self.updateFABContent()
         return
       }
+
+      self.feedController?.captureSwapAnchorForCurrentFeed()
+      FeedStateStore.shared.recordActiveFeed(
+        targetFeed, displayName: self.feedState.currentFeedName, accountDID: accountDID)
+      self.configureShellNavigationItem(self.shellNavigationItem)
+      self.updateFABContent()
 
       self.catchUpDates.removeAll(keepingCapacity: false)
       self.setCatchUpState(nil)

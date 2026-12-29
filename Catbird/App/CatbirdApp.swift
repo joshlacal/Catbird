@@ -1541,12 +1541,12 @@ private extension CatbirdApp {
   }
   }
 
-  /// Hosts emitted by the Compose and Feed widgets (and post links from widget timelines).
-  static let widgetRouteHosts: Set<String> = ["compose", "feed", "profile", "post"]
+  /// Hosts emitted by the Compose, Feed, and Trending widgets (and post links from widget timelines).
+  static let widgetRouteHosts: Set<String> = WidgetURLRouter.supportedHosts
 
-  /// Routes widget taps such as `blue.catbird://compose?token=<opaque>`, `blue.catbird://feed/timeline`,
-  /// `blue.catbird://feed?url=<at-uri>`, `blue.catbird://profile/<handle>` and `blue.catbird://post?uri=<at-uri>`.
-  /// Requests go through the scene route coordinator so they wait for an account switch to finish.
+  /// Routes widget taps (`compose`, `feed`, `search`, `profile`, `post`) via `WidgetURLRouter`.
+  /// Requests go through the scene route coordinator so they wait for an account switch to finish,
+  /// and unauthenticated cross-account taps stay on the active account.
   func handleWidgetURL(_ url: URL, components: URLComponents, host: String, in scene: SceneWindowState) {
     guard let appState = self.appState else {
       scene.retainLaunchURL(url)

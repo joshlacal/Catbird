@@ -85,6 +85,25 @@
         .help(composeHelpText)
         .accessibilityIdentifier("macos.toolbar.compose")
       }
+      if actions.canPinDetailPane && actions.canTogglePinDetailPane {
+        ToolbarItem(placement: .primaryAction) {
+          Button(action: actions.togglePinDetailPane) {
+            Label(
+              actions.isDetailPanePinned
+                ? String(localized: "Unpin Detail Pane", comment: "macOS toolbar label to unpin the detail column.")
+                : String(localized: "Pin Detail Pane", comment: "macOS toolbar label to pin the detail column."),
+              systemImage: actions.isDetailPanePinned ? "pin.fill" : "pin"
+            )
+            .macOSHitTarget()
+          }
+          .help(
+            actions.isDetailPanePinned
+              ? Text("Unpin Detail Pane (⇧⌘P)", comment: "Tooltip for unpinning the detail pane on macOS.")
+              : Text("Pin Detail Pane (⇧⌘P)", comment: "Tooltip for pinning the detail pane on macOS.")
+          )
+          .accessibilityIdentifier("macos.toolbar.pinDetailPane")
+        }
+      }
       if actions.canUseAskCatbird {
         ToolbarItem(placement: .primaryAction) {
           Button(action: actions.toggleAskCatbird) {
