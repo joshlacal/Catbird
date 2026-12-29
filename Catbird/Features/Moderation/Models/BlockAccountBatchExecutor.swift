@@ -275,17 +275,4 @@ extension BlockAccountBatchExecutor {
       comment: "Encrypted conversation subtitle when member count is unavailable."
     )
   }
-
-  static func deduplicatedMemberCounts(membersByConversationID: [String: [String]]) -> [String: Int] {
-    var counts: [String: Int] = [:]
-    for (convoID, memberDIDs) in membersByConversationID {
-      let uniqueRoots = Set(
-        memberDIDs
-          .map(MLSConversationMemberCache.normalizedRootDID)
-          .filter { !$0.isEmpty }
-      )
-      counts[convoID] = uniqueRoots.count
-    }
-    return counts
-  }
 }

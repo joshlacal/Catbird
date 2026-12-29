@@ -23,7 +23,8 @@ struct BlockAccountView: View {
   @State var unverifiedMLSConversationIDs: Set<String> = []
   @State var isMLSMembershipVerificationUnavailable = false
   @State var selectedMLSConversationIDs: Set<String> = []
-  @State var isMLSChecklistExpanded = true
+  // periphery:ignore - The conversation checklist reads and writes the projected $isMLSChecklistExpanded binding.
+  @State private var isMLSChecklistExpanded = true
   @State var resolvedMLSAffectedConvoCount: Int?
   @State var isLoadingMLSCount = false
 

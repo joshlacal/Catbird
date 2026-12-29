@@ -41,17 +41,19 @@ extension CircleReportView {
   }
 
   var safetyActions: [PrivateReportSafetyAction] {
+    let options = safetyOptions
+    guard options.hasAnyAction else { return [] }
     var items: [PrivateReportSafetyAction] = []
-    if safetyOptions.canMuteAuthor {
+    if options.canMuteAuthor {
       items.append(muteAuthorAction)
     }
-    if safetyOptions.canBlockAuthor {
+    if options.canBlockAuthor {
       items.append(blockAuthorAction)
     }
-    if safetyOptions.canMuteCircle {
+    if options.canMuteCircle {
       items.append(muteCircleAction)
     }
-    if safetyOptions.canRemoveMember {
+    if options.canRemoveMember {
       items.append(removeMemberAction)
     }
     return items

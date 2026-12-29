@@ -9,19 +9,28 @@ enum BlockAccountMLSMembershipState: Equatable, Sendable {
 struct BlockAccountMLSReconciliationResult: Equatable, Sendable {
   let conversations: [MLSConversationModel]
   let membershipStates: [String: BlockAccountMLSMembershipState]
-  let verifiedMemberCounts: [String: Int]
-  let verifiedConversationIDs: Set<String>
   let unverifiedConversationIDs: Set<String>
-  let preselectedConversationIDs: Set<String>
   let isVerificationUnavailable: Bool
+
+  var verifiedMemberCounts: [String: Int] {
+    membershipStates.compactMapValues { state in
+      guard case .verified(let count) = state else { return nil }
+      return count
+    }
+  }
+
+  var verifiedConversationIDs: Set<String> {
+    Set(verifiedMemberCounts.keys)
+  }
+
+  var preselectedConversationIDs: Set<String> {
+    verifiedConversationIDs
+  }
 
   static let empty = BlockAccountMLSReconciliationResult(
     conversations: [],
     membershipStates: [:],
-    verifiedMemberCounts: [:],
-    verifiedConversationIDs: [],
     unverifiedConversationIDs: [],
-    preselectedConversationIDs: [],
     isVerificationUnavailable: false
   )
 }
@@ -55,10 +64,7 @@ enum BlockAccountMLSMembershipVerifier {
       return BlockAccountMLSReconciliationResult(
         conversations: [],
         membershipStates: [:],
-        verifiedMemberCounts: [:],
-        verifiedConversationIDs: [],
         unverifiedConversationIDs: [],
-        preselectedConversationIDs: [],
         isVerificationUnavailable: (providedCount ?? 0) > 0
       )
     }
@@ -84,8 +90,6 @@ enum BlockAccountMLSMembershipVerifier {
     var seenIDs = Set<String>()
     var keptConversations: [MLSConversationModel] = []
     var states: [String: BlockAccountMLSMembershipState] = [:]
-    var memberCounts: [String: Int] = [:]
-    var verifiedIDs = Set<String>()
     var unverifiedIDs = Set<String>()
 
     for convo in candidates {
@@ -103,23 +107,18 @@ enum BlockAccountMLSMembershipVerifier {
       if !normalizedTarget.isEmpty && uniqueNormalizedMembers.contains(normalizedTarget) {
         keptConversations.append(convo)
         states[convoID] = .verified(memberCount: uniqueNormalizedMembers.count)
-        memberCounts[convoID] = uniqueNormalizedMembers.count
-        verifiedIDs.insert(convoID)
       }
     }
 
     return BlockAccountMLSReconciliationResult(
       conversations: keptConversations,
       membershipStates: states,
-      verifiedMemberCounts: memberCounts,
-      verifiedConversationIDs: verifiedIDs,
       unverifiedConversationIDs: unverifiedIDs,
-      preselectedConversationIDs: verifiedIDs,
       isVerificationUnavailable: !unverifiedIDs.isEmpty
     )
   }
 
-  private static func normalizedMemberSet(from rawMembers: [String]) -> Set<String> {
+  static func normalizedMemberSet(from rawMembers: [String]) -> Set<String> {
     Set(
       rawMembers
         .map(MLSConversationMemberCache.normalizedRootDID)

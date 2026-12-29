@@ -76,8 +76,10 @@ struct MLSReportSpamSheet: View {
   }
 
   private var safetyActions: [PrivateReportSafetyAction] {
+    let options = safetyOptions
+    guard options.hasAnyAction else { return [] }
     var items: [PrivateReportSafetyAction] = []
-    if safetyOptions.canBlockSender {
+    if options.canBlockSender {
       items.append(
         PrivateReportSafetyAction(
           id: "block-sender",
@@ -103,7 +105,7 @@ struct MLSReportSpamSheet: View {
       )
     }
 
-    if safetyOptions.canLeaveConversation {
+    if options.canLeaveConversation {
       items.append(
         PrivateReportSafetyAction(
           id: "leave-chat",

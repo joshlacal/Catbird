@@ -249,6 +249,7 @@ struct DeviceApprovalTracking: ViewModifier {
   }
 
   func body(content: Content) -> some View {
+    let route = devicesRouteKey
     content
       .task(id: activeTrackingKey) {
         guard isActive else { return }
@@ -271,14 +272,18 @@ struct DeviceApprovalTracking: ViewModifier {
           await model.refresh(appState: appState)
         }
       }
-      .task(id: devicesRouteKey) {
-        guard handlesDevicesRoute, isActive,
+      .task(id: route) {
+        // A task started for a previous account or request must not consume a newer route.
+        guard !Task.isCancelled, route.handlesDevicesRoute, route.isActive,
+          let pendingID = route.pendingRouteID,
           let sceneContext,
           !sceneContext.isInvalidated,
-          sceneContext.accountDID == appState.userDID,
-          sceneContext.consumePendingEncryptedChatDevicesRoute() != nil
+          sceneContext.accountDID == route.accountDID,
+          route.accountDID == appState.userDID,
+          sceneContext.pendingEncryptedChatDevicesRoute == pendingID,
+          sceneContext.consumePendingEncryptedChatDevicesRoute() == pendingID
         else { return }
-        model.acknowledgeRecoveryAddedDevices(accountDID: appState.userDID)
+        model.acknowledgeRecoveryAddedDevices(accountDID: route.accountDID)
         model.presentedSheet = .devices
       }
       .signOutPreflight(coordinator: model.signOutPreflight)

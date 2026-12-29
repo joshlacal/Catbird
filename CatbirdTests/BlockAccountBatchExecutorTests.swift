@@ -109,19 +109,20 @@ struct BlockAccountBatchExecutorTests {
   }
 
   @Test func deduplicatedMemberCountsCollapsesDeviceCredentials() {
-    let counts = BlockAccountBatchExecutor.deduplicatedMemberCounts(
-      membersByConversationID: [
-        "mls-1": [
-          "did:plc:alice#device-1",
-          "did:plc:alice#device-2",
-          "did:plc:bob#device-1"
-        ],
-        "mls-2": [
-          "did:plc:carol",
-          "did:plc:carol"
-        ]
+    let membersByConversationID = [
+      "mls-1": [
+        "did:plc:alice#device-1",
+        "did:plc:alice#device-2",
+        "did:plc:bob#device-1"
+      ],
+      "mls-2": [
+        "did:plc:carol",
+        "did:plc:carol"
       ]
-    )
+    ]
+    let counts = membersByConversationID.mapValues {
+      BlockAccountMLSMembershipVerifier.normalizedMemberSet(from: $0).count
+    }
     #expect(counts["mls-1"] == 2)
     #expect(counts["mls-2"] == 1)
   }
