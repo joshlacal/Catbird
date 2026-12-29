@@ -190,39 +190,6 @@
       #expect(textView.textStorage?.attribute(.link, at: 10, effectiveRange: nil) as? URL == url)
     }
 
-    @Test("A cleaned URL paste preserves the original selection and text for undo")
-    func trackingPastePreservesUndo() {
-      let (_, textView) = MacOSTextEditorBridge.LinkEditableTextView.makeScrollableTextView()
-      let pasteboard = NSPasteboard.withUniqueName()
-      defer { pasteboard.releaseGlobally() }
-      let pasted = "https://example.com/article?utm_source=feed&keep=yes"
-      let original = "🐦 replace this"
-      let selection = (original as NSString).range(of: "replace")
-      pasteboard.setString(pasted, forType: .string)
-      let coordinator = makeCoordinator()
-      var calls = 0
-      coordinator.parent.onTrackingLinkStripped = { result, oldText, oldSelection, links in
-        calls += 1
-        #expect(result.originalText == pasted)
-        #expect(oldText == original)
-        #expect(oldSelection == selection)
-        #expect(links.isEmpty)
-      }
-      textView.delegate = coordinator
-      textView.string = original
-      textView.setSelectedRange(selection)
-      textView.isEditable = false
-      textView.handlePaste(from: pasteboard, sender: nil)
-      #expect(textView.string == original)
-      #expect(calls == 0)
-
-      textView.isEditable = true
-      textView.setSelectedRange(selection)
-      textView.handlePaste(from: pasteboard, sender: nil)
-      #expect(textView.string == "🐦 https://example.com/article?keep=yes this")
-      #expect(calls == 1)
-    }
-
     @Test("Image paste routes to onMediaPasted normally and is blocked in textOnly mode")
     func imagePasteRespectsTextOnly() throws {
       let (_, textView) = MacOSTextEditorBridge.LinkEditableTextView.makeScrollableTextView()
@@ -308,6 +275,42 @@
   }
 
   extension MacOSTextEditorBridgeTests {
+  }
+
+  extension MacOSTextEditorBridgeTests {
+    @Test("A cleaned URL paste preserves the original selection and text for undo")
+    func trackingPastePreservesUndo() {
+      let (_, textView) = MacOSTextEditorBridge.LinkEditableTextView.makeScrollableTextView()
+      let pasteboard = NSPasteboard.withUniqueName()
+      defer { pasteboard.releaseGlobally() }
+      let pasted = "https://example.com/article?utm_source=feed&keep=yes"
+      let original = "🐦 replace this"
+      let selection = (original as NSString).range(of: "replace")
+      pasteboard.setString(pasted, forType: .string)
+      let coordinator = makeCoordinator()
+      var calls = 0
+      coordinator.parent.onTrackingLinkStripped = { result, oldText, oldSelection, links in
+        calls += 1
+        #expect(result.originalText == pasted)
+        #expect(oldText == original)
+        #expect(oldSelection == selection)
+        #expect(links.isEmpty)
+      }
+      textView.delegate = coordinator
+      textView.string = original
+      textView.setSelectedRange(selection)
+      textView.isEditable = false
+      textView.handlePaste(from: pasteboard, sender: nil)
+      #expect(textView.string == original)
+      #expect(calls == 0)
+
+      textView.isEditable = true
+      textView.setSelectedRange(selection)
+      textView.handlePaste(from: pasteboard, sender: nil)
+      #expect(textView.string == "🐦 https://example.com/article?keep=yes this")
+      #expect(calls == 1)
+    }
+
     @Test("Rich paste uses editor defaults and keeps link destinations and selection")
     func richPasteResetsForeignStyles() throws {
       let (_, textView) = MacOSTextEditorBridge.LinkEditableTextView.makeScrollableTextView()
