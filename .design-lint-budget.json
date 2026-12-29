@@ -123,16 +123,6 @@
       "swiftlint.no_hardcoded_blue" : 2,
       "swiftlint.no_raw_text_style_font" : 4
     },
-    "Catbird/Features/Auth/Views/AccountProviderPicker.swift" : {
-      "raw_symbol_effect" : 1
-    },
-    "Catbird/Features/Auth/Views/AccountSwitcherView.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_color" : 1,
-      "raw_corner_radius" : 1,
-      "raw_spacing" : 3,
-      "swiftlint.no_raw_corner_radius" : 1
-    },
     "Catbird/Features/Auth/Views/LoginView.swift" : {
       "deprecated_foreground_color" : 2,
       "off_grid_spacing" : 2,
@@ -151,9 +141,6 @@
       "swiftlint.no_raw_corner_radius" : 1,
       "swiftlint.no_raw_system_font_size" : 1
     },
-    "Catbird/Features/Auth/Views/SkyView.swift" : {
-      "unreasoned_lint_disable" : 1
-    },
     "Catbird/Features/Auth/Views/StarterPackLandingView.swift" : {
       "raw_color" : 6,
       "raw_corner_radius" : 4,
@@ -162,11 +149,6 @@
     },
     "Catbird/Features/Chat/Models/MessageRequestsStore.swift" : {
       "raw_animation" : 4
-    },
-    "Catbird/Features/Chat/Views/BlockedConversationFooter.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_color" : 1,
-      "raw_spacing" : 5
     },
     "Catbird/Features/Chat/Views/ChatModerationView.swift" : {
       "deprecated_foreground_color" : 10,
@@ -220,10 +202,6 @@
       "deprecated_foreground_color" : 3,
       "raw_color" : 1,
       "raw_spacing" : 6
-    },
-    "Catbird/Features/Circles/Views/CircleReportView.swift" : {
-      "raw_color" : 1,
-      "raw_font" : 1
     },
     "Catbird/Features/Circles/Views/CreateCircleView.swift" : {
       "raw_font" : 2
@@ -351,12 +329,6 @@
       "raw_corner_radius" : 1,
       "swiftlint.no_raw_corner_radius" : 2
     },
-    "Catbird/Features/Feed/Views/Moderation/ModerationGateViews.swift" : {
-      "deprecated_foreground_color" : 1,
-      "off_grid_spacing" : 3,
-      "raw_color" : 3,
-      "raw_spacing" : 6
-    },
     "Catbird/Features/Feed/Views/MuteWordsSettingsView.swift" : {
       "raw_color" : 5,
       "raw_font" : 1,
@@ -439,36 +411,11 @@
     "Catbird/Features/Media/Views/FullscreenVideoPlayerView.swift" : {
       "raw_color" : 1
     },
-    "Catbird/Features/Moderation/BlockedContentCard.swift" : {
-      "off_grid_spacing" : 3,
-      "raw_spacing" : 4
-    },
-    "Catbird/Features/Moderation/Views/AccountDeactivatedView.swift" : {
-      "raw_color" : 1,
-      "raw_font" : 3,
-      "raw_spacing" : 10
-    },
-    "Catbird/Features/Moderation/Views/AccountTakedownView.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_color" : 6,
-      "raw_font" : 3,
-      "raw_spacing" : 17
-    },
-    "Catbird/Features/Moderation/Views/BlockAccountView.swift" : {
-      "raw_color" : 6,
-      "raw_font" : 1,
-      "raw_spacing" : 18
-    },
     "Catbird/Features/Moderation/Views/DefaultPostInteractionSettingsView.swift" : {
       "raw_spacing" : 1
     },
     "Catbird/Features/Moderation/Views/LabelerPickerView.swift" : {
       "deprecated_foreground_color" : 1
-    },
-    "Catbird/Features/Moderation/Views/LabelsOnMeView.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_animation" : 1,
-      "raw_color" : 2
     },
     "Catbird/Features/Notifications/Views/NotificationsActivityListView.swift" : {
       "raw_spacing" : 2
@@ -611,23 +558,22 @@
     }
   },
   "ruleTotals" : {
-    "deprecated_foreground_color" : 59,
-    "off_grid_spacing" : 37,
-    "raw_animation" : 26,
-    "raw_color" : 207,
-    "raw_corner_radius" : 25,
-    "raw_font" : 92,
-    "raw_spacing" : 429,
-    "raw_symbol_effect" : 4,
+    "deprecated_foreground_color" : 58,
+    "off_grid_spacing" : 27,
+    "raw_animation" : 25,
+    "raw_color" : 186,
+    "raw_corner_radius" : 24,
+    "raw_font" : 84,
+    "raw_spacing" : 366,
+    "raw_symbol_effect" : 3,
     "raw_transition" : 19,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 6,
-    "swiftlint.no_raw_corner_radius" : 24,
+    "swiftlint.no_raw_corner_radius" : 23,
     "swiftlint.no_raw_system_font_size" : 7,
     "swiftlint.no_raw_system_text_style_font" : 2,
-    "swiftlint.no_raw_text_style_font" : 33,
-    "unreasoned_lint_disable" : 1
+    "swiftlint.no_raw_text_style_font" : 33
   },
   "schemaVersion" : 1,
-  "totalViolations" : 972
+  "totalViolations" : 864
 }

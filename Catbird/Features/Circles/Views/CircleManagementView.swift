@@ -151,8 +151,19 @@ struct CircleManagementView: View {
         }
       }
       .sheet(isPresented: $showingUpgradeSheet) {
-        if let vm = activeViewModel {
-          upgradeSheet(vm: vm)
+        if let model = activeViewModel {
+          CircleUpgradeEncryptionSheet(
+            viewModel: model,
+            profiles: memberProfiles,
+            isAuthorizing: isAuthorizingActivation,
+            onCancel: { showingUpgradeSheet = false },
+            onConfirm: { runUpgrade(vm: model) },
+            onRetryCheck: {
+              guard await authorizeEncryption(for: model) else { return }
+              await model.prepareUpgrade()
+            },
+            onRetryActivation: { retryActivation(for: model) }
+          )
         }
       }
       .circleBackupSetupSheet(isPresented: $showingBackupSetup) {
@@ -446,41 +457,6 @@ struct CircleManagementView: View {
     }
   }
 
-  /// Lists the members a dry-run wrap could not carry over before the owner
-  /// confirms the upgrade.
-  private func upgradeSheet(vm: CircleManagementViewModel) -> some View {
-    NavigationStack {
-      List {
-        if let blocked = vm.upgradeBlockedReason {
-          Label(blocked, systemImage: "exclamationmark.triangle.fill")
-            .appFont(AppTextRole.subheadline)
-            .foregroundStyle(.orange)
-        }
-        ForEach(vm.upgradeIneligible, id: \.did) { entry in
-          Label(vm.ineligibleMessage(for: entry.did), systemImage: "lock.slash")
-            .appFont(AppTextRole.subheadline)
-        }
-      }
-      .navigationTitle(CircleManagementCopy.upgradeToEncrypted)
-      .platformInlineNavigationTitle()
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") {
-            showingUpgradeSheet = false
-          }
-        }
-        ToolbarItem(placement: .confirmationAction) {
-          Button(CircleManagementCopy.upgradeToEncrypted) {
-            showingUpgradeSheet = false
-            runUpgrade(vm: vm)
-          }
-          .fontWeight(.semibold)
-          .disabled(!vm.canConfirmUpgrade)
-        }
-      }
-    }
-  }
-
   private func addMemberDisclosure(vm: CircleManagementViewModel?) -> String {
     guard let vm, vm.circle.isEncrypted, !vm.historyForNewMembers else {
       return CircleManagementCopy.addMemberDisclosure
@@ -577,44 +553,7 @@ struct CircleManagementView: View {
             .foregroundStyle(.orange)
             .appFont(AppTextRole.subheadline)
           Button("Retry Activation") {
-            guard !isAuthorizingActivation else { return }
-            isAuthorizingActivation = true
-            Task {
-              defer { isAuthorizingActivation = false }
-              var startedRetry = false
-              do {
-                let currentDID = appState.userDID
-                guard currentDID == vm.userDID,
-                      appStateManager.lifecycle.userDID == currentDID,
-                      let did = try? DID(didString: currentDID) else {
-                  throw GatewayPermissionError.stateChanged
-                }
-                try await ensurePermission(for: vm, encrypted: vm.circle.isEncrypted)
-                try await CircleAppViewAuthCoordinator.shared.ensureAuthorization(
-                  did: did, using: webAuthenticationSession
-                )
-                guard appStateManager.lifecycle.userDID == currentDID else {
-                  throw GatewayPermissionError.stateChanged
-                }
-                startedRetry = true
-                try await vm.retryActivation()
-              } catch is CancellationError, GatewayPermissionError.cancelled, GatewayPermissionError.stateChanged {
-                // Keep the existing Space available for another authorization attempt.
-              } catch {
-                if !startedRetry {
-                  Logger(subsystem: "blue.catbird", category: "CircleManagement")
-                    .error("Failed to authorize Circle activation retry: \(error.localizedDescription, privacy: .public)")
-                  if let message = (error as? CircleError)?.userFacingMessage(
-                    action: String(localized: "activate this Circle", comment: "Action phrase when retrying Circle activation fails")
-                  ) ?? UserFacingError.message(
-                    for: error,
-                    action: String(localized: "activate this Circle", comment: "Action phrase when retrying Circle activation fails")
-                  ) {
-                    vm.state = .activationFailed(message: message)
-                  }
-                }
-              }
-            }
+            retryActivation(for: vm)
           }
           .buttonStyle(.catbird(.tonal, size: .md))
           .disabled(isAuthorizingActivation)
@@ -623,6 +562,47 @@ struct CircleManagementView: View {
       }
     case .complete, .idle:
       EmptyView()
+    }
+  }
+
+  private func retryActivation(for model: CircleManagementViewModel) {
+    guard !isAuthorizingActivation else { return }
+    isAuthorizingActivation = true
+    Task {
+      defer { isAuthorizingActivation = false }
+      var startedRetry = false
+      do {
+        let currentDID = appState.userDID
+        guard currentDID == model.userDID,
+              appStateManager.lifecycle.userDID == currentDID,
+              let did = try? DID(didString: currentDID) else {
+          throw GatewayPermissionError.stateChanged
+        }
+        try await ensurePermission(for: model, encrypted: model.circle.isEncrypted)
+        try await CircleAppViewAuthCoordinator.shared.ensureAuthorization(
+          did: did, using: webAuthenticationSession
+        )
+        guard appStateManager.lifecycle.userDID == currentDID else {
+          throw GatewayPermissionError.stateChanged
+        }
+        startedRetry = true
+        try await model.retryActivation()
+      } catch is CancellationError, GatewayPermissionError.cancelled, GatewayPermissionError.stateChanged {
+        // Keep the existing Space available for another authorization attempt.
+      } catch {
+        if !startedRetry {
+          Logger(subsystem: "blue.catbird", category: "CircleManagement")
+            .error("Failed to authorize Circle activation retry: \(error.localizedDescription, privacy: .public)")
+          if let message = (error as? CircleError)?.userFacingMessage(
+            action: String(localized: "activate this Circle", comment: "Action phrase when retrying Circle activation fails")
+          ) ?? UserFacingError.message(
+            for: error,
+            action: String(localized: "activate this Circle", comment: "Action phrase when retrying Circle activation fails")
+          ) {
+            model.state = .activationFailed(message: message)
+          }
+        }
+      }
     }
   }
 

@@ -13,6 +13,7 @@ struct PostShareModelTests {
     var isOriginValid = true
     var isOnline = true
     var failuresLeft = 0
+    var failingRoutes: Set<PostShareTarget.Route> = []
     var bluesky: [(chat: String, note: String)] = []
     var encrypted: [PostShareTarget.Route] = []
     var messageIDs: [String] = []
@@ -24,9 +25,14 @@ struct PostShareModelTests {
     var refreshed: [String] = []
     var attempts = EncryptedShareAttempts()
     var onSend: () -> Void = {}
+    var onRouteSend: (PostShareTarget.Route) -> Void = { _ in }
 
-    func attempt() throws {
+    func attempt(route: PostShareTarget.Route) throws {
       onSend()
+      onRouteSend(route)
+      if failingRoutes.contains(route) {
+        throw PostShareStubError()
+      }
       guard failuresLeft > 0 else { return }
       failuresLeft -= 1
       throw PostShareStubError()
@@ -40,14 +46,15 @@ struct PostShareModelTests {
           prepare: { self.prepared.append($0.route) },
           sendBluesky: { chat, note in
             self.bluesky.append((chat, note))
-            try self.attempt()
+            try self.attempt(route: .bluesky(conversationID: chat))
           },
           encryptedBody: { "\($0) \(self.likes) likes" },
           sendEncrypted: { chat, messageID, body in
-            self.encrypted.append(.encrypted(conversationID: chat))
+            let route = PostShareTarget.Route.encrypted(conversationID: chat)
+            self.encrypted.append(route)
             self.messageIDs.append(messageID)
             self.bodies.append(body)
-            try self.attempt()
+            try self.attempt(route: route)
           },
           resolvePerson: { did in
             self.resolved.append(did)
@@ -66,9 +73,13 @@ struct PostShareModelTests {
     }
   }
 
-  private func target(_ route: PostShareTarget.Route, unavailable: String? = nil) -> PostShareTarget {
+  private func target(
+    _ route: PostShareTarget.Route,
+    title: String = "Maya",
+    unavailable: String? = nil
+  ) -> PostShareTarget {
     PostShareTarget(
-      route: route, title: "Maya", subtitle: nil, avatar: .group([], imageData: nil), lastActivity: nil,
+      route: route, title: title, subtitle: nil, avatar: .group([], imageData: nil), lastActivity: nil,
       searchTerms: [], unavailableReason: unavailable)
   }
 
@@ -79,12 +90,13 @@ struct PostShareModelTests {
     let chat = target(.bluesky(conversationID: "a"))
     #expect(!model.canSend)
     model.toggle(chat)
-    #expect(model.selected == chat)
+    #expect(model.selectedTargets == [chat])
+    #expect(model.isSelected(chat))
     #expect(model.canSend)
     #expect(recorder.prepared == [chat.route])
     #expect(recorder.bluesky.isEmpty)
     model.toggle(chat)
-    #expect(model.selected == nil)
+    #expect(model.selectedTargets.isEmpty)
     #expect(!model.canSend)
   }
 
@@ -92,19 +104,21 @@ struct PostShareModelTests {
   func unavailableTarget() {
     let model = Recorder().makeModel()
     model.toggle(target(.bluesky(conversationID: "a"), unavailable: "This chat is locked"))
-    #expect(model.selected == nil)
+    #expect(model.selectedTargets.isEmpty)
   }
 
   @Test("Sends once with a trimmed message and says where it went")
   func sendsToBluesky() async {
     let recorder = Recorder()
     let model = recorder.makeModel()
-    model.toggle(target(.bluesky(conversationID: "a")))
+    let chat = target(.bluesky(conversationID: "a"))
+    model.toggle(chat)
     model.note = "  look at this \n"
     model.send()
     model.send()
     await model.waitForSend()
-    #expect(model.phase == .sent)
+    #expect(model.didFinishSending)
+    #expect(model.status(for: chat) == .sent)
     #expect(recorder.bluesky.map(\.chat) == ["a"])
     #expect(recorder.bluesky.map(\.note) == ["look at this"])
     #expect(recorder.sentRoutes == [.bluesky(conversationID: "a")])
@@ -118,18 +132,22 @@ struct PostShareModelTests {
     let recorder = Recorder()
     recorder.failuresLeft = 1
     let model = recorder.makeModel()
-    model.toggle(target(.bluesky(conversationID: "a")))
+    let chat = target(.bluesky(conversationID: "a"))
+    model.toggle(chat)
     model.note = "hello"
     model.send()
     await model.waitForSend()
-    #expect(model.phase == .failed("Not sent."))
+    #expect(model.status(for: chat) == .failed("Not sent."))
+    #expect(model.inlineErrorMessage == "Not sent.")
+    #expect(!model.didFinishSending)
     #expect(model.note == "hello")
-    #expect(model.selected != nil)
+    #expect(model.selectedTargets == [chat])
     #expect(recorder.announcements.isEmpty, "The open sheet already shows the error")
     #expect(model.canSend)
     model.send()
     await model.waitForSend()
-    #expect(model.phase == .sent)
+    #expect(model.didFinishSending)
+    #expect(model.status(for: chat) == .sent)
   }
 
   @Test("A failed send doesn't keep the closed sheet's model in memory")
@@ -185,11 +203,12 @@ struct PostShareModelTests {
     let recorder = Recorder()
     recorder.isOnline = false
     let model = recorder.makeModel()
-    model.toggle(target(.encrypted(conversationID: "a")))
+    let chat = target(.encrypted(conversationID: "a"))
+    model.toggle(chat)
     model.send()
     await model.waitForSend()
     #expect(recorder.encrypted.isEmpty)
-    guard case .failed(let message) = model.phase else {
+    guard case .failed(let message) = model.status(for: chat) else {
       Issue.record("Expected a failure")
       return
     }
@@ -206,7 +225,7 @@ struct PostShareModelTests {
     await model.waitForSend()
     #expect(recorder.bluesky.isEmpty)
     #expect(recorder.announcements.isEmpty)
-    #expect(model.phase != .sent)
+    #expect(!model.didFinishSending)
   }
 
   @Test("A person's chat isn't written to if the account changed while it was looked up")
@@ -244,7 +263,7 @@ struct PostShareModelTests {
     }
     retry()
     await model.waitForSend()
-    #expect(model.phase == .sent)
+    #expect(model.didFinishSending)
     #expect(recorder.sentRoutes == [.bluesky(conversationID: "a")])
   }
 
@@ -257,6 +276,194 @@ struct PostShareModelTests {
     model.note += "bc"
     #expect(model.excessCharacters == 2)
     #expect(!model.canSend)
+  }
+}
+
+// MARK: - Multi-select batch sending
+
+extension PostShareModelTests {
+  @Test("Additive selection preserves order, prepares each added chat, and toggles off individually")
+  func additiveSelectionAndDeselection() {
+    let recorder = Recorder()
+    let model = recorder.makeModel()
+    let maya = target(.bluesky(conversationID: "maya"), title: "Maya Lin")
+    let club = target(.encrypted(conversationID: "club"), title: "Design Club")
+    let devon = target(.person(did: "did:plc:devon"), title: "Devon Park")
+
+    model.toggle(maya)
+    model.toggle(club)
+    model.toggle(devon)
+    #expect(model.selectedTargets == [maya, club, devon])
+    #expect(recorder.prepared == [maya.route, club.route, devon.route])
+    #expect(model.canSend)
+
+    model.toggle(club)
+    #expect(model.selectedTargets == [maya, devon])
+    #expect(!model.isSelected(club))
+    #expect(model.isSelected(maya))
+    #expect(model.isSelected(devon))
+  }
+
+  @Test("Full batch send delivers to Bluesky and encrypted chats and announces a batch summary")
+  func fullBatchSendSuccess() async {
+    let recorder = Recorder()
+    let model = recorder.makeModel()
+    let maya = target(.bluesky(conversationID: "maya"), title: "Maya Lin")
+    let club = target(.encrypted(conversationID: "club"), title: "Design Club")
+    let devon = target(.bluesky(conversationID: "devon"), title: "Devon Park")
+
+    model.toggle(maya)
+    model.toggle(club)
+    model.toggle(devon)
+    model.note = "  check this out  "
+    model.send()
+    await model.waitForSend()
+
+    #expect(model.didFinishSending)
+    #expect(model.sentTargets == [maya, club, devon])
+    #expect(model.status(for: maya) == .sent)
+    #expect(model.status(for: club) == .sent)
+    #expect(model.status(for: devon) == .sent)
+    #expect(recorder.bluesky.map(\.chat) == ["maya", "devon"])
+    #expect(recorder.bluesky.map(\.note) == ["check this out", "check this out"])
+    #expect(recorder.encrypted == [.encrypted(conversationID: "club")])
+    guard case .sentBatch(let targets)? = recorder.announcements.first, recorder.announcements.count == 1 else {
+      Issue.record("Expected a single sentBatch announcement")
+      return
+    }
+    #expect(targets == [maya, club, devon])
+  }
+
+  @Test("Partial failure deselects delivered chats and retries only the failed recipient")
+  func partialFailureRetriesOnlyFailedTarget() async {
+    let recorder = Recorder()
+    let maya = target(.bluesky(conversationID: "maya"), title: "Maya Lin")
+    let club = target(.encrypted(conversationID: "club"), title: "Design Club")
+    let devon = target(.bluesky(conversationID: "devon"), title: "Devon Park")
+    recorder.failingRoutes = [club.route]
+
+    let model = recorder.makeModel()
+    model.toggle(maya)
+    model.toggle(club)
+    model.toggle(devon)
+    model.note = "worth reading"
+    model.send()
+    await model.waitForSend()
+
+    #expect(!model.didFinishSending)
+    #expect(model.status(for: maya) == .sent)
+    #expect(model.status(for: devon) == .sent)
+    #expect(model.status(for: club) == .failed("Not sent."))
+    #expect(model.sentTargets == [maya, devon])
+    #expect(model.selectedTargets == [club])
+    #expect(model.failedTargets.map(\.target) == [club])
+    #expect(model.inlineErrorMessage?.contains("Design Club") == true)
+    #expect(recorder.announcements.isEmpty, "Open sheet keeps partial failure inline")
+
+    // Already-delivered targets cannot be re-selected in the same session.
+    model.toggle(maya)
+    #expect(model.selectedTargets == [club])
+
+    // Retrying sends only to Design Club without duplicating Maya or Devon.
+    recorder.failingRoutes.removeAll()
+    model.send()
+    await model.waitForSend()
+
+    #expect(model.didFinishSending)
+    #expect(model.status(for: club) == .sent)
+    #expect(model.sentTargets == [maya, devon, club])
+    #expect(recorder.bluesky.map(\.chat) == ["maya", "devon"])
+    #expect(recorder.encrypted == [.encrypted(conversationID: "club"), .encrypted(conversationID: "club")])
+    guard case .sentBatch(let targets)? = recorder.announcements.last else {
+      Issue.record("Expected sentBatch announcement after retry completes")
+      return
+    }
+    #expect(targets.count == 3)
+  }
+
+  @Test("Closing the sheet mid-batch announces partial failure whose Try Again retries only failed targets")
+  func closedMidBatchPartialFailureRetry() async {
+    let recorder = Recorder()
+    let maya = target(.bluesky(conversationID: "maya"), title: "Maya Lin")
+    let club = target(.encrypted(conversationID: "club"), title: "Design Club")
+    let devon = target(.bluesky(conversationID: "devon"), title: "Devon Park")
+    recorder.failingRoutes = [club.route]
+
+    let model = recorder.makeModel()
+    recorder.onSend = { model.sheetClosed() }
+    model.toggle(maya)
+    model.toggle(club)
+    model.toggle(devon)
+    model.send()
+    await model.waitForSend()
+
+    guard case .failedBatch(let failedTargets, let sentCount, _, let retry)? = recorder.announcements.first else {
+      Issue.record("Expected failedBatch announcement when sheet closed mid-batch")
+      return
+    }
+    #expect(failedTargets == [club])
+    #expect(sentCount == 2)
+
+    recorder.failingRoutes.removeAll()
+    retry()
+    await model.waitForSend()
+
+    #expect(model.didFinishSending)
+    #expect(recorder.bluesky.map(\.chat) == ["maya", "devon"])
+    #expect(recorder.encrypted.count == 2)
+    guard case .sentBatch(let targets)? = recorder.announcements.last else {
+      Issue.record("Expected sentBatch announcement after background retry succeeds")
+      return
+    }
+    #expect(targets.count == 3)
+  }
+
+  @Test("Offline batch attempts no deliveries and keeps all recipients selected")
+  func offlineBatchCancelsAll() async {
+    let recorder = Recorder()
+    recorder.isOnline = false
+    let model = recorder.makeModel()
+    let maya = target(.bluesky(conversationID: "maya"), title: "Maya Lin")
+    let club = target(.encrypted(conversationID: "club"), title: "Design Club")
+
+    model.toggle(maya)
+    model.toggle(club)
+    model.send()
+    await model.waitForSend()
+
+    #expect(!model.didFinishSending)
+    #expect(recorder.bluesky.isEmpty)
+    #expect(recorder.encrypted.isEmpty)
+    #expect(model.selectedTargets == [maya, club])
+    #expect(model.failedTargets.count == 2)
+    #expect(model.inlineErrorMessage?.contains("offline") == true)
+  }
+
+  @Test("Account switch mid-batch stops before remaining recipients and emits no announcement")
+  func accountSwitchMidBatchStopsRemaining() async {
+    let recorder = Recorder()
+    let maya = target(.bluesky(conversationID: "maya"), title: "Maya Lin")
+    let club = target(.encrypted(conversationID: "club"), title: "Design Club")
+    let devon = target(.bluesky(conversationID: "devon"), title: "Devon Park")
+
+    let model = recorder.makeModel()
+    recorder.onRouteSend = { route in
+      if route == maya.route {
+        recorder.isOriginValid = false
+      }
+    }
+    model.toggle(maya)
+    model.toggle(club)
+    model.toggle(devon)
+    model.send()
+    await model.waitForSend()
+
+    #expect(!model.didFinishSending)
+    #expect(recorder.bluesky.map(\.chat) == ["maya"])
+    #expect(recorder.encrypted.isEmpty)
+    #expect(model.sentTargets == [maya])
+    #expect(model.selectedTargets == [club, devon])
+    #expect(recorder.announcements.isEmpty)
   }
 }
 
