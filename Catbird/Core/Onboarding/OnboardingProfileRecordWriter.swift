@@ -119,15 +119,16 @@ public enum OnboardingProfileRecordLookupResult: Sendable {
 
 /// Testable transport seam for `OnboardingProfileRecordWriter`.
 public struct OnboardingProfileRecordTransport: Sendable {
-  public let getRecord:
-    @Sendable (ComAtprotoRepoGetRecord.Parameters) async throws -> (Int, ComAtprotoRepoGetRecord.Output?)
+  public typealias GetRecordResult = (Int, ComAtprotoRepoGetRecord.Output?)
+  public typealias GetRecordHandler =
+    @Sendable (ComAtprotoRepoGetRecord.Parameters) async throws -> GetRecordResult
+
+  public let getRecord: GetRecordHandler
   public let putRecord: @Sendable (ComAtprotoRepoPutRecord.Input) async throws -> Int
   public let createRecord: @Sendable (ComAtprotoRepoCreateRecord.Input) async throws -> Int
 
   public init(
-    getRecord: @escaping @Sendable (ComAtprotoRepoGetRecord.Parameters) async throws -> (
-      Int, ComAtprotoRepoGetRecord.Output?
-    ),
+    getRecord: @escaping GetRecordHandler,
     putRecord: @escaping @Sendable (ComAtprotoRepoPutRecord.Input) async throws -> Int,
     createRecord: @escaping @Sendable (ComAtprotoRepoCreateRecord.Input) async throws -> Int
   ) {

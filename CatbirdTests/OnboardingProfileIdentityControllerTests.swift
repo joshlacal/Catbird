@@ -129,18 +129,24 @@ struct OnboardingProfileIdentityControllerTests {
     let secondData = Data("second-photo".utf8)
 
     let firstTask = Task { @MainActor in
-      await controller.prepareAvatar(currentAccountDID: { "did:plc:alice" }) {
-        await firstGate.wait()
-        return Data("first-photo".utf8)
-      }
+      await controller.prepareAvatar(
+        currentAccountDID: { "did:plc:alice" },
+        loadAndPrepare: {
+          await firstGate.wait()
+          return Data("first-photo".utf8)
+        }
+      )
     }
     await Task.yield()
 
     let secondTask = Task { @MainActor in
-      await controller.prepareAvatar(currentAccountDID: { "did:plc:alice" }) {
-        await secondGate.wait()
-        return secondData
-      }
+      await controller.prepareAvatar(
+        currentAccountDID: { "did:plc:alice" },
+        loadAndPrepare: {
+          await secondGate.wait()
+          return secondData
+        }
+      )
     }
     await Task.yield()
 

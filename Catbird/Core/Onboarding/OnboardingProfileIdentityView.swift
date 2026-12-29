@@ -24,6 +24,7 @@ public struct OnboardingProfileIdentityView: View {
   private static let cameraBadgeDiameter: CGFloat = 28
 
   public init(
+    accountDID: String = "",
     initialDisplayName: String? = nil,
     initialBio: String? = nil,
     onSavingStateChanged: ((Bool) -> Void)? = nil,
@@ -34,6 +35,7 @@ public struct OnboardingProfileIdentityView: View {
     self.initialBio = initialBio
     _controller = State(
       initialValue: OnboardingProfileIdentityController(
+        accountDID: accountDID,
         initialDisplayName: initialDisplayName,
         initialBio: initialBio
       )
@@ -79,7 +81,7 @@ public struct OnboardingProfileIdentityView: View {
               message: Text(verbatim: saveFailure.message),
               onDismiss: { controller.saveFailure = nil },
               actionTitle: saveFailure.canRetry ? Text("Retry") : nil,
-              action: saveFailure.canRetry ? { Task { await saveAndContinue() } } : nil
+              action: saveFailure.canRetry ? { startSaveAndContinue() } : nil
             )
             .accessibilityIdentifier("onboarding.profileIdentity.errorNotice")
           }
@@ -105,18 +107,28 @@ public struct OnboardingProfileIdentityView: View {
         .catbirdMeasure(.form)
     }
     .background(catbirdTheme.surface(.canvas))
+    .onAppear {
+      if controller.boundAccountDID.isEmpty, !appState.userDID.isEmpty {
+        controller.handleAccountChange(
+          newAccountDID: appState.userDID,
+          initialDisplayName: initialDisplayName,
+          initialBio: initialBio,
+          onSavingStateChanged: onSavingStateChanged
+        )
+      }
+    }
     .onChange(of: selectedPhotoItem) { _, newItem in
       guard let newItem else { return }
-      Task { await prepareSelectedAvatar(from: newItem) }
+      startAvatarPreparation(from: newItem)
     }
     .onChange(of: controller.preparedAvatar?.selectionGeneration) { _, _ in
       avatarPreviewImage = controller.preparedAvatar.flatMap { Self.previewImage(from: $0.data) }
     }
     .onChange(of: initialDisplayName) { _, newValue in
-      controller.applyLatePrefill(displayName: newValue, bio: initialBio)
+      controller.applyLatePrefill(displayName: newValue, bio: initialBio, accountDID: appState.userDID)
     }
     .onChange(of: initialBio) { _, newValue in
-      controller.applyLatePrefill(displayName: initialDisplayName, bio: newValue)
+      controller.applyLatePrefill(displayName: initialDisplayName, bio: newValue, accountDID: appState.userDID)
     }
     .onChange(of: appState.userDID) { _, newDID in
       selectedPhotoItem = nil
@@ -182,7 +194,8 @@ public struct OnboardingProfileIdentityView: View {
         .resizable()
         .scaledToFill()
     } else if let urlString = appState.currentUserProfile?.avatar?.uriString(),
-      let avatarURL = URL(string: urlString) {
+      let avatarURL = URL(string: urlString)
+    {
       AsyncProfileImage(
         url: avatarURL,
         displayName: trimmedDisplayName.isEmpty ? appState.currentUserProfile?.displayName : trimmedDisplayName,
@@ -205,7 +218,7 @@ public struct OnboardingProfileIdentityView: View {
   private var bottomActionDock: some View {
     VStack(spacing: Space.md) {
       Button {
-        Task { await saveAndContinue() }
+        startSaveAndContinue()
       } label: {
         HStack(spacing: Space.sm) {
           if controller.isSaving {
@@ -254,22 +267,28 @@ extension OnboardingProfileIdentityView {
   }
 
   @MainActor
-  private func prepareSelectedAvatar(from item: PhotosPickerItem) async {
-    await controller.prepareAvatar(
-      currentAccountDID: { appState.userDID },
-      loadAndPrepare: {
-        guard let rawData = try await item.loadTransferable(type: Data.self) else {
-          throw ProfileImagePreparation.PreparationError.unreadableImage
+  private func startAvatarPreparation(from item: PhotosPickerItem) {
+    guard let context = controller.beginAvatarPreparation(currentAccountDID: appState.userDID) else {
+      return
+    }
+    Task {
+      await controller.prepareAvatar(
+        context: context,
+        currentAccountDID: { appState.userDID },
+        loadAndPrepare: {
+          guard let rawData = try await item.loadTransferable(type: Data.self) else {
+            throw ProfileImagePreparation.PreparationError.unreadableImage
+          }
+          return try await ProfileImagePreparation.prepareAvatarData(from: rawData)
         }
-        return try await ProfileImagePreparation.prepareAvatarData(from: rawData)
-      }
-    )
+      )
+    }
   }
 
   @MainActor
-  private func makeSaveDependencies() throws -> OnboardingProfileSaveDependencies {
+  private func makeSaveDependencies(expectedAccountDID: String) throws -> OnboardingProfileSaveDependencies {
     let targetDID = appState.userDID
-    guard let client = appState.atProtoClient, !targetDID.isEmpty else {
+    guard targetDID == expectedAccountDID, let client = appState.atProtoClient, !targetDID.isEmpty else {
       throw OnboardingProfileWriteError.clientUnavailable
     }
     return OnboardingProfileSaveDependencies(
@@ -300,26 +319,37 @@ extension OnboardingProfileIdentityView {
   }
 
   @MainActor
-  private func saveAndContinue() async {
+  private func startSaveAndContinue() {
     focusedField = nil
-    await controller.saveAndContinue(
-      currentAccountDID: { appState.userDID },
-      resolveDependencies: { try makeSaveDependencies() },
-      onSavingStateChanged: onSavingStateChanged,
-      onContinue: { savedPatch in
-        if savedPatch != nil {
-          OnboardingHaptics.success()
-        } else {
-          OnboardingHaptics.selection()
+    guard
+      let context = controller.beginSave(
+        currentAccountDID: appState.userDID,
+        onSavingStateChanged: onSavingStateChanged
+      )
+    else {
+      return
+    }
+    Task {
+      await controller.saveAndContinue(
+        context: context,
+        currentAccountDID: { appState.userDID },
+        resolveDependencies: { try makeSaveDependencies(expectedAccountDID: context.accountDID) },
+        onSavingStateChanged: onSavingStateChanged,
+        onContinue: { savedPatch in
+          if savedPatch != nil {
+            OnboardingHaptics.success()
+          } else {
+            OnboardingHaptics.selection()
+          }
+          OnboardingTelemetry.emitProfileIdentityCompleted(
+            skipped: false,
+            setDisplayName: savedPatch?.displayName != nil,
+            setBio: savedPatch?.description != nil,
+            setAvatar: savedPatch?.avatar != nil
+          )
+          onContinue(savedPatch)
         }
-        OnboardingTelemetry.emitProfileIdentityCompleted(
-          skipped: false,
-          setDisplayName: savedPatch?.displayName != nil,
-          setBio: savedPatch?.description != nil,
-          setAvatar: savedPatch?.avatar != nil
-        )
-        onContinue(savedPatch)
-      }
-    )
+      )
+    }
   }
 }
