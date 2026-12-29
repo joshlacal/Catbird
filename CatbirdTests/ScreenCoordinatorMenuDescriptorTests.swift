@@ -24,7 +24,9 @@ struct ScreenCoordinatorMenuDescriptorTests {
     )
     #expect(liveOff.sections.map(\.id) == ["share", "account"])
     #expect(
-      liveOff.flattenedActionIDs == [.shareProfile(shareURL), .labelsOnAccount, .switchAccount, .signOut]
+      liveOff.flattenedActionIDs == [
+        .shareProfile(shareURL), .previewLoggedOut, .labelsOnAccount, .switchAccount, .signOut
+      ]
     )
 
     let liveActiveBusy = ProfileMenuDescriptor.currentUser(
@@ -32,11 +34,13 @@ struct ScreenCoordinatorMenuDescriptorTests {
         shareURL: nil, isLiveFeatureEnabled: true, hasActiveLiveStatus: true, isSignOutBusy: true
       )
     )
-    #expect(liveActiveBusy.sections.map(\.id) == ["account"])
+    #expect(liveActiveBusy.sections.map(\.id) == ["preview", "account"])
     #expect(
-      liveActiveBusy.flattenedActionIDs == [.editOrGoLive, .labelsOnAccount, .switchAccount, .signOut]
+      liveActiveBusy.flattenedActionIDs == [
+        .previewLoggedOut, .editOrGoLive, .labelsOnAccount, .switchAccount, .signOut
+      ]
     )
-    let accountActions = liveActiveBusy.sections[0].items.compactMap { item -> ProfileMenuAction? in
+    let accountActions = liveActiveBusy.sections[1].items.compactMap { item -> ProfileMenuAction? in
       guard case .action(let action) = item else { return nil }
       return action
     }
@@ -58,7 +62,7 @@ struct ScreenCoordinatorMenuDescriptorTests {
     )
     #expect(standard.sections.map(\.id) == ["top", "copilot", "collections", "feed", "moderation"])
     var expectedIDs: [ProfileMenuActionID] = [
-      .shareProfile(shareURL), .germDM, .askCatbird, .addToList, .addToStarterPacks,
+      .shareProfile(shareURL), .previewLoggedOut, .germDM, .askCatbird, .addToList, .addToStarterPacks,
       .searchProfile, .toggleMutedReposts(currentlyMuted: false), .reportProfile
     ]
     expectedIDs.append(contentsOf: TimedMuteDuration.allCases.map { .muteUser($0) })
@@ -80,7 +84,7 @@ struct ScreenCoordinatorMenuDescriptorTests {
     #expect(labeler.sections.map(\.id) == ["top", "labeler", "feed", "moderation"])
     #expect(
       labeler.flattenedActionIDs == [
-        .shareProfile(shareURL), .toggleLabelerSubscription(wasSubscribed: true),
+        .shareProfile(shareURL), .previewLoggedOut, .toggleLabelerSubscription(wasSubscribed: true),
         .searchProfile, .toggleMutedReposts(currentlyMuted: true),
         .reportProfile, .unmuteUser, .toggleBlock
       ]

@@ -130,8 +130,8 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
     case showOtherReplies
     /// Sunk replies from `automated-funnel` accounts, collapsed behind a tappable disclosure row.
     case automatedFunnelDisclosure(count: Int, isExpanded: Bool)
-    /// Descendants of a user-collapsed reply branch, rendered as a single-line summary row.
-    case collapsedBranch(parentID: String, hiddenCount: Int)
+    /// Descendants of a user-collapsed reply branch, rendered as a compact semantic summary chip.
+    case collapsedBranch(parentID: String, hiddenCount: Int, firstResponderHandle: String? = nil)
   }
 
   let id: String
@@ -154,6 +154,9 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
   let isLastSibling: Bool
   /// First row of a top-level reply branch; drawn with a divider above it.
   let startsBranch: Bool
+  /// Tree: `true` when this row is a single-child linear continuation kept at its
+  /// parent's `indentLevel` (`indentLevel + 0`) connected by a straight vertical rail.
+  let isLinearContinuation: Bool
   let mode: ThreadLayoutMode
   private let cachedHash: Int
 
@@ -169,7 +172,8 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
     lineOut: Bool,
     isLastSibling: Bool,
     startsBranch: Bool,
-    mode: ThreadLayoutMode
+    mode: ThreadLayoutMode,
+    isLinearContinuation: Bool = false
   ) {
     self.id = id
     self.kind = kind
@@ -182,6 +186,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
     self.lineOut = lineOut
     self.isLastSibling = isLastSibling
     self.startsBranch = startsBranch
+    self.isLinearContinuation = isLinearContinuation
     self.mode = mode
 
     var hasher = Hasher()
@@ -195,6 +200,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
     hasher.combine(lineIn)
     hasher.combine(lineOut)
     hasher.combine(startsBranch)
+    hasher.combine(isLinearContinuation)
     hasher.combine(mode)
     self.cachedHash = hasher.finalize()
   }
@@ -230,6 +236,7 @@ struct ThreadRow: Hashable, Sendable, Identifiable {
       && lhs.lineIn == rhs.lineIn
       && lhs.lineOut == rhs.lineOut
       && lhs.startsBranch == rhs.startsBranch
+      && lhs.isLinearContinuation == rhs.isLinearContinuation
       && lhs.mode == rhs.mode
   }
 
@@ -286,11 +293,20 @@ struct ThreadRowMetrics: Equatable, Sendable {
     self.outgoingLineX = usesTree
       ? ThreadReplyGeometry.railX(level: row.indentLevel)
       : ThreadReplyGeometry.linearLineX
-    let inLineX = (usesTree && row.indentLevel > 0)
-      ? ThreadReplyGeometry.railX(level: row.indentLevel - 1)
-      : ThreadReplyGeometry.linearLineX
+    let inLineX: CGFloat
+    if usesTree {
+      if row.isLinearContinuation {
+        inLineX = ThreadReplyGeometry.railX(level: row.indentLevel)
+      } else if row.indentLevel > 0 {
+        inLineX = ThreadReplyGeometry.railX(level: row.indentLevel - 1)
+      } else {
+        inLineX = ThreadReplyGeometry.railX(level: 0)
+      }
+    } else {
+      inLineX = ThreadReplyGeometry.linearLineX
+    }
     self.incomingLineX = inLineX
-    self.incomingLineBends = abs(inLineX - (mLeading + mSize / 2)) > 0.5
+    self.incomingLineBends = !row.isLinearContinuation && abs(inLineX - (mLeading + mSize / 2)) > 0.5
     self.isCardRow = Self.isCardKind(row.kind)
   }
 

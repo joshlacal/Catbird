@@ -56,6 +56,7 @@ struct UnifiedProfileView: View {
   @State private var blockAffectedConvos: [MLSConversationModel] = []
   @State private var isMuting = false
   @State private var profileForAddToList: AppBskyActorDefs.ProfileViewDetailed?
+    @State private var loggedOutPreviewTarget: LoggedOutPreviewTarget?
   @State private var hasAttemptedLoad = false
   @State private var hasAttemptedLoadPosts = false
   @State private var hasAttemptedLoadReplies = false
@@ -778,6 +779,9 @@ struct UnifiedProfileView: View {
           )
         }
       }
+        .sheet(item: $loggedOutPreviewTarget) { target in
+          LoggedOutPreviewSheet(target: target)
+        }
   }
 
   @ViewBuilder
@@ -938,6 +942,9 @@ struct UnifiedProfileView: View {
       _ actionID: ProfileMenuActionID,
       profile: AppBskyActorDefs.ProfileViewDetailed?
     ) {
+      if handleDeveloperMenuAction(actionID) {
+        return
+      }
       if handleAccountMenuAction(actionID) {
         return
       }
@@ -947,10 +954,30 @@ struct UnifiedProfileView: View {
       handleModerationMenuAction(actionID)
     }
 
+    private func handleDeveloperMenuAction(_ actionID: ProfileMenuActionID) -> Bool {
+      switch actionID {
+      case .inspectRecord(let atURI):
+        if let uri = try? ATProtocolURI(uriString: atURI) {
+          sceneContext.presentRecordInspector(.record(uri: uri))
+        }
+      case .copyATURI(let atURI):
+        ATProtoDeveloperClipboard.copyATURI(atURI, toastManager: appState.toastManager)
+      case .copyAuthorDID(let did):
+        ATProtoDeveloperClipboard.copyAuthorDID(did, toastManager: appState.toastManager)
+      default:
+        return false
+      }
+      return true
+    }
+
     private func handleAccountMenuAction(_ actionID: ProfileMenuActionID) -> Bool {
       switch actionID {
       case .shareProfile:
         break
+      case .previewLoggedOut:
+        if let profile = viewModel.profile {
+          loggedOutPreviewTarget = .profile(.init(profile: profile))
+        }
       case .editOrGoLive:
         Task {
           await appState.liveStatusManager.fetchCurrentStatus()
