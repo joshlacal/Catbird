@@ -394,6 +394,7 @@ enum SettingsCatalog {
         add(SettingsScreenID.providers.title, .providers, nil, SettingsScreenID.advanced.title, currentAccountScope, ["Servers", "Service Providers", "server", "Server address", "AppView", "App Server", "Feed Server", "Chat Server", "Blacksky", "Eurosky", "chat"])
         add(SettingsScreenID.systemLogs.title, .systemLogs, nil, SettingsScreenID.advanced.title, thisDeviceScope, ["System Logs", "Diagnostics", "logs", "app logs", "export logs"])
         add(String(localized: "Clear Image & Web Cache", comment: "Settings search entry."), .cache, "advanced.cache", SettingsScreenID.advanced.title, thisDeviceScope, ["Clear Image & Web Cache", "storage", "Nuke", "WKWebView"])
+    Self.applyDeveloperCatalog(to: &rows, thisDeviceScope: thisDeviceScope)
         return rows
     }()
 }

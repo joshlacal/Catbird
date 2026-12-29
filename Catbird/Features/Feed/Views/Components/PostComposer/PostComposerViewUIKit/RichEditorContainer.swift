@@ -21,6 +21,7 @@ struct RichEditorContainer: View {
   let onGenmojiDetected: ([String]) -> Void
   let onTextChanged: (NSAttributedString, Int) -> Void
   let onLinkCreationRequested: (String, NSRange) -> Void
+  var onTrackingLinkStripped: TrackingLinkStrippedCallback?
 
   let focusOnAppear: Bool
   let focusActivationID: UUID?
@@ -69,7 +70,8 @@ struct RichEditorContainer: View {
         // The real caret, so @ mention suggestions follow the mention being typed.
         onTextChanged(NSAttributedString(attributed), cursor)
       },
-      onLinkCreationRequested: onLinkCreationRequested
+        onLinkCreationRequested: onLinkCreationRequested,
+        onTrackingLinkStripped: onTrackingLinkStripped
     )
     .frame(minHeight: effectiveHeight, alignment: .topLeading)
     #else
@@ -81,6 +83,7 @@ struct RichEditorContainer: View {
       onMediaPasted: onMediaPasted,
       onTextChanged: onTextChanged,
       onLinkCreationRequested: onLinkCreationRequested,
+        onTrackingLinkStripped: onTrackingLinkStripped,
       focusOnAppear: focusOnAppear,
       focusActivationID: focusActivationID,
       onPhotosAction: onPhotosAction,
