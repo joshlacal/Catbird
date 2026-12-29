@@ -21,7 +21,7 @@ struct CircleStoryEditorRequest: Identifiable {
 }
 
 extension View {
-  /// The full-screen story screens. The editor exists on iPhone and iPad only.
+  /// The story viewer and editor screens (full-screen cover on iOS, sheet on macOS).
   func circleStoryScreens(
     viewer: Binding<CircleStoryViewerRequest?>, editor: Binding<CircleStoryEditorRequest?>
   ) -> some View {
@@ -51,6 +51,11 @@ private struct CircleStoryScreens: ViewModifier {
           CircleStoryViewerView(request: request)
             .environment(appState)
             .frame(minWidth: 420, idealWidth: 480, minHeight: 640, idealHeight: 820)
+        }
+        .sheet(item: $editor) { request in
+          CircleStoryEditorScreen(circle: request.circle)
+            .environment(appState)
+            .frame(minWidth: 480, idealWidth: 540, minHeight: 700, idealHeight: 820)
         }
     #endif
   }

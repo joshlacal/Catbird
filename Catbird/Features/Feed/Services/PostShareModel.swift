@@ -4,8 +4,17 @@ import Observation
 /// What the share sheet tells the person after it has closed.
 enum PostShareAnnouncement {
   case sent(target: PostShareTarget, conversation: PostShareTarget.Route)
+  /// Multiple chats received the post in one batch.
+  case sentBatch(targets: [PostShareTarget])
   /// Sending failed after the sheet was closed, so nothing on screen shows it.
   case failed(target: PostShareTarget, message: String, retry: @MainActor () -> Void)
+  /// Sending to multiple chats failed (in part or in full) after the sheet was closed.
+  case failedBatch(
+    failedTargets: [PostShareTarget],
+    sentCount: Int,
+    message: String,
+    retry: @MainActor () -> Void
+  )
 }
 
 /// A send that failed for a reason worth showing as written.
@@ -87,15 +96,17 @@ final class PostShareModel {
     var refreshEncrypted: @MainActor (_ conversationID: String) async -> Void = { _ in }
   }
 
-  enum Phase: Equatable {
-    case idle, sending, sent
+  enum DeliveryStatus: Equatable, Sendable {
+    case idle
+    case sending
+    case sent
     case failed(String)
   }
 
   private struct UnreadFailure {
     let time: ContinuousClock.Instant
-    let target: PostShareTarget
-    let message: String
+    let failedTargets: [(target: PostShareTarget, message: String)]
+    let sentCount: Int
   }
 
   static let maxNoteLength = ChatManager.maxMessageGraphemes
@@ -112,8 +123,12 @@ final class PostShareModel {
   @ObservationIgnored private var isSheetOpen = true
   @ObservationIgnored private var unreadFailure: UnreadFailure?
 
-  private(set) var selected: PostShareTarget?
-  private(set) var phase: Phase = .idle
+  private(set) var selectedTargets: [PostShareTarget] = []
+  private(set) var deliveryStatuses: [PostShareTarget.Route: DeliveryStatus] = [:]
+  private(set) var sentTargets: [PostShareTarget] = []
+  private(set) var isSending = false
+  private(set) var didFinishSending = false
+  private(set) var failureRevision = 0
   var note = ""
 
   init(services: Services, attempts: EncryptedShareAttempts? = nil, attemptScope: String = "") {
@@ -122,34 +137,77 @@ final class PostShareModel {
     self.attemptScope = attemptScope
   }
 
-  var isSending: Bool { phase == .sending }
   /// Characters over the limit, or 0.
   var excessCharacters: Int { max(0, trimmedNote.count - Self.maxNoteLength) }
+
   var canSend: Bool {
-    selected?.isAvailable == true && phase != .sending && phase != .sent && excessCharacters == 0
+    !selectedTargets.isEmpty
+      && selectedTargets.allSatisfy(\.isAvailable)
+      && !isSending
+      && !didFinishSending
+      && excessCharacters == 0
+  }
+
+  var failedTargets: [(target: PostShareTarget, message: String)] {
+    selectedTargets.compactMap { target in
+      if case .failed(let message) = deliveryStatuses[target.id] {
+        return (target: target, message: message)
+      }
+      return nil
+    }
+  }
+
+  var inlineErrorMessage: String? {
+    let failures = failedTargets
+    guard !failures.isEmpty else { return nil }
+    if failures.count == 1, let first = failures.first {
+      if sentTargets.isEmpty, selectedTargets.count == 1 {
+        return first.message
+      }
+      return String(
+        localized: "Couldn’t send to \(first.target.title): \(first.message)",
+        comment: "Share sheet: inline error naming the failed recipient and reason (%1$@ = chat name, %2$@ = reason)")
+    }
+    return Self.batchFailureSummary(for: failures)
+  }
+
+  func status(for target: PostShareTarget) -> DeliveryStatus {
+    deliveryStatuses[target.id] ?? .idle
+  }
+
+  func isSelected(_ target: PostShareTarget) -> Bool {
+    selectedTargets.contains { $0.id == target.id }
   }
 
   private var trimmedNote: String { note.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-  /// Selects a chat, or clears the selection when it is tapped again.
+  /// Adds a chat to the selection, or removes it when tapped again.
   func toggle(_ target: PostShareTarget) {
-    guard target.isAvailable, phase != .sending, phase != .sent else { return }
-    phase = .idle
-    if selected?.id == target.id {
-      selected = nil
+    guard target.isAvailable, !isSending, !didFinishSending else { return }
+    guard deliveryStatuses[target.id] != .sent else { return }
+    if let index = selectedTargets.firstIndex(where: { $0.id == target.id }) {
+      selectedTargets.remove(at: index)
+      if case .failed = deliveryStatuses[target.id] {
+        deliveryStatuses[target.id] = nil
+      }
     } else {
-      selected = target
+      selectedTargets.append(target)
+      deliveryStatuses[target.id] = .idle
       services.prepare(target)
     }
   }
 
   func send() {
-    guard canSend, let target = selected else { return }
-    phase = .sending
+    let targets = selectedTargets.filter { deliveryStatuses[$0.id] != .sent }
+    guard canSend, !targets.isEmpty else { return }
+    isSending = true
     unreadFailure = nil
+    for target in targets {
+      deliveryStatuses[target.id] = .sending
+    }
     let note = trimmedNote
     sendTask = Task {
-      await deliver(to: target, note: note)
+      await deliverBatch(targets, note: note)
       sendTask = nil
     }
   }
@@ -157,10 +215,11 @@ final class PostShareModel {
   func sheetClosed() {
     guard isSheetOpen else { return }
     isSheetOpen = false
-    guard let unread = unreadFailure, case .failed = phase, unread.time.duration(to: .now) < Self.unreadWindow,
+    guard let unread = unreadFailure, !failedTargets.isEmpty,
+      unread.time.duration(to: .now) < Self.unreadWindow,
       services.isOriginValid()
     else { return }
-    announceFailure(to: unread.target, message: unread.message)
+    announceFailure(failedTargets: unread.failedTargets, sentCount: unread.sentCount)
   }
 
   // periphery:ignore - PostShareModelTests waits for sends with it.
@@ -171,30 +230,84 @@ final class PostShareModel {
 
   // MARK: - Delivery
 
-  private func deliver(to target: PostShareTarget, note: String) async {
-    do {
-      guard services.isOriginValid() else { throw ShareRecipientError.accountChanged }
-      guard services.isOnline() else { throw Self.offlineError }
-      let conversation = try await deliver(target.route, note: note)
-      phase = .sent
+  private func deliverBatch(_ targets: [PostShareTarget], note: String) async {
+    var batchSucceeded: [(target: PostShareTarget, route: PostShareTarget.Route)] = []
+    var batchFailed: [(target: PostShareTarget, message: String)] = []
+
+    // Execute sequentially so Bluesky sends cannot race on shared ChatManager.errorState,
+    // and origin validity is checked before each delivery.
+    for target in targets {
+      do {
+        guard services.isOriginValid() else { throw ShareRecipientError.accountChanged }
+        guard services.isOnline() else { throw Self.offlineError }
+        let conversation = try await deliver(target.route, note: note)
+        deliveryStatuses[target.id] = .sent
+        sentTargets.append(target)
+        batchSucceeded.append((target: target, route: conversation))
+      } catch {
+        let message = services.failureMessage(error)
+        deliveryStatuses[target.id] = .failed(message)
+        batchFailed.append((target: target, message: message))
+      }
+    }
+
+    isSending = false
+
+    if batchFailed.isEmpty {
+      didFinishSending = true
       // The account or window that sent it is gone, so there is nowhere right to say so.
       guard services.isOriginValid() else { return }
-      services.announce(.sent(target: target, conversation: conversation))
-    } catch {
-      let message = services.failureMessage(error)
-      phase = .failed(message)
-      guard !isSheetOpen else {
-        unreadFailure = UnreadFailure(time: .now, target: target, message: message)
-        return
+      if sentTargets.count == 1, let first = batchSucceeded.first {
+        services.announce(.sent(target: first.target, conversation: first.route))
+      } else {
+        services.announce(.sentBatch(targets: sentTargets))
       }
-      guard services.isOriginValid() else { return }
-      announceFailure(to: target, message: message)
+      return
     }
+
+    let succeededIDs = Set(batchSucceeded.map(\.target.id))
+    selectedTargets.removeAll { succeededIDs.contains($0.id) }
+    failureRevision += 1
+
+    guard !isSheetOpen else {
+      unreadFailure = UnreadFailure(time: .now, failedTargets: batchFailed, sentCount: batchSucceeded.count)
+      return
+    }
+    guard services.isOriginValid() else { return }
+    announceFailure(failedTargets: batchFailed, sentCount: batchSucceeded.count)
   }
 
   /// The message on screen keeps this model alive until it goes away, so Try Again still works without the sheet.
-  private func announceFailure(to target: PostShareTarget, message: String) {
-    services.announce(.failed(target: target, message: message) { self.send() })
+  private func announceFailure(
+    failedTargets: [(target: PostShareTarget, message: String)],
+    sentCount: Int
+  ) {
+    guard !failedTargets.isEmpty else { return }
+    if failedTargets.count == 1, sentCount == 0, let first = failedTargets.first {
+      services.announce(.failed(target: first.target, message: first.message) { self.send() })
+    } else {
+      let message = Self.batchFailureSummary(for: failedTargets)
+      services.announce(
+        .failedBatch(
+          failedTargets: failedTargets.map(\.target),
+          sentCount: sentCount,
+          message: message
+        ) { self.send() })
+    }
+  }
+
+  private static func batchFailureSummary(for failures: [(target: PostShareTarget, message: String)]) -> String {
+    guard let first = failures.first else { return "" }
+    if failures.count == 1 {
+      return first.message
+    }
+    let allSameMessage = failures.allSatisfy { $0.message == first.message }
+    if allSameMessage {
+      return String(
+        localized: "Couldn’t send to \(failures.count) chats: \(first.message)",
+        comment: "Share sheet: inline error when multiple recipients failed for the same reason")
+    }
+    return failures.map { "\($0.target.title): \($0.message)" }.joined(separator: "\n")
   }
 
   private func deliver(_ route: PostShareTarget.Route, note: String) async throws -> PostShareTarget.Route {

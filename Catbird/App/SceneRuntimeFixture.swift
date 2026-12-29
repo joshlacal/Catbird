@@ -129,6 +129,9 @@
                       .navigationTitle(Text(verbatim: "Scene marker"))
                   }
               }
+              // One stack per tab, as the app's tab roots have. A live stack whose path binding is
+              // swapped can stay on its root although the new path already holds a route.
+              .id(context.navigationManager.currentTabIndex)
               .frame(height: 180)
             }
           }
