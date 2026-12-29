@@ -6,11 +6,13 @@ and fails if any of the following guardrails are violated:
 
   1. Every external `uses:` reference (step-level or reusable workflow) must pin
      to a full 40-character lowercase hexadecimal commit SHA.
-  2. Every workflow must declare top-level `concurrency`, and any workflow
+  2. Every workflow must declare top-level `concurrency`, any workflow
      triggered by `push` to `main` or `staging` must not allow
      `cancel-in-progress` on those branches (either set
      `cancel-in-progress: false` or guard with `github.ref != 'refs/heads/main'`
-     and `refs/heads/staging` as applicable).
+     and `refs/heads/staging` as applicable), and any workflow triggered by
+     `pull_request` `labeled` events must isolate ignored labels in
+     `concurrency.group` via `github.event.label.name`.
   3. Every job must declare explicit `permissions` (either on the job or at the
      workflow top level).
   4. Every non-reusable job must declare a positive integer `timeout-minutes`.
@@ -108,8 +110,11 @@ class Workflow:
     path: pathlib.Path
     has_concurrency: bool = False
     concurrency_line: int | None = None
+    concurrency_group: str | None = None
+    concurrency_group_line: int | None = None
     cancel_in_progress: str | None = None
     cancel_in_progress_line: int | None = None
+    pull_request_types: list[str] = dataclasses.field(default_factory=list)
     has_push_trigger: bool = False
     push_unfiltered: bool = False
     push_has_branches: bool = False
@@ -227,6 +232,11 @@ def has_branch_exclusion_guard(expr: str, branch: str) -> bool:
     return bool(pattern.search(expr))
 
 
+def has_label_group_isolation(expr: str) -> bool:
+    """Check that a labeled-PR concurrency group branches on `github.event.label.name`."""
+    return bool(re.search(r"\bgithub\.event\.label\.name\b", expr))
+
+
 def parse_workflow(path: pathlib.Path) -> Workflow:
     """Parse the workflow fields needed for guardrail checks."""
     wf = Workflow(path=path)
@@ -235,11 +245,16 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
     block_scalar_parent_indent: int | None = None
     capturing_step_run = False
     capturing_job_if = False
+    capturing_concurrency_group = False
     capturing_cancel_in_progress = False
     in_job_if_plain = False
+    in_group_plain = False
     in_cancel_plain = False
     in_on = False
     on_event_indent: int | None = None
+    in_on_pull_request = False
+    on_pr_prop_indent: int | None = None
+    in_pr_types = False
     in_on_push = False
     on_push_prop_indent: int | None = None
     in_push_branches = False
@@ -303,6 +318,14 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
                             if current_job.if_expr
                             else part
                         )
+                elif capturing_concurrency_group:
+                    part = raw_line[indent:].strip()
+                    if part:
+                        wf.concurrency_group = (
+                            f"{wf.concurrency_group} {part}"
+                            if wf.concurrency_group
+                            else part
+                        )
                 elif capturing_cancel_in_progress:
                     part = raw_line[indent:].strip()
                     if part:
@@ -315,6 +338,7 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
             block_scalar_parent_indent = None
             capturing_step_run = False
             capturing_job_if = False
+            capturing_concurrency_group = False
             capturing_cancel_in_progress = False
 
         cleaned = strip_comment(raw_line)
@@ -326,12 +350,16 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
         if indent == 0:
             in_on = False
             on_event_indent = None
+            in_on_pull_request = False
+            on_pr_prop_indent = None
+            in_pr_types = False
             in_on_push = False
             on_push_prop_indent = None
             in_push_branches = False
             in_push_branches_ignore = False
             in_concurrency = False
             concurrency_prop_indent = None
+            in_group_plain = False
             in_cancel_plain = False
             in_jobs = False
             job_indent = None
@@ -369,6 +397,9 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
                 wf.concurrency_line = lineno
                 if val.startswith("{"):
                     flow = parse_flow_mapping(val)
+                    if "group" in flow:
+                        wf.concurrency_group = flow["group"]
+                        wf.concurrency_group_line = lineno
                     if "cancel-in-progress" in flow:
                         wf.cancel_in_progress = flow["cancel-in-progress"]
                         wf.cancel_in_progress_line = lineno
@@ -385,6 +416,9 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
                 if on_event_indent is None:
                     on_event_indent = indent
                 if indent == on_event_indent:
+                    in_on_pull_request = False
+                    on_pr_prop_indent = None
+                    in_pr_types = False
                     in_on_push = False
                     on_push_prop_indent = None
                     in_push_branches = False
@@ -393,7 +427,16 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
                     if m:
                         key = unquote(m.group("key"))
                         val = (m.group("val") or "").strip()
-                        if key == "push":
+                        if key == "pull_request":
+                            if not val:
+                                in_on_pull_request = True
+                            elif val.startswith("{"):
+                                m_types = re.search(r"types\s*:\s*(\[[^\]]*\])", val)
+                                if m_types:
+                                    wf.pull_request_types.extend(
+                                        parse_flow_sequence(m_types.group(1))
+                                    )
+                        elif key == "push":
                             wf.has_push_trigger = True
                             if not val:
                                 in_on_push = True
@@ -406,6 +449,32 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
                                     wf.push_has_tags = True
                         elif BLOCK_SCALAR_RE.match(val):
                             block_scalar_parent_indent = indent
+                elif in_on_pull_request and indent > on_event_indent:
+                    if on_pr_prop_indent is None:
+                        on_pr_prop_indent = indent
+                    if (
+                        in_pr_types
+                        and indent >= on_pr_prop_indent
+                        and content.startswith("-")
+                    ):
+                        item = unquote(content[1:].strip())
+                        if item:
+                            wf.pull_request_types.append(item)
+                    elif indent == on_pr_prop_indent:
+                        in_pr_types = False
+                        m = KEY_VALUE_RE.match(content)
+                        if m:
+                            key = unquote(m.group("key"))
+                            val = (m.group("val") or "").strip()
+                            if key == "types":
+                                if val.startswith("["):
+                                    wf.pull_request_types.extend(parse_flow_sequence(val))
+                                elif val:
+                                    wf.pull_request_types.append(unquote(val))
+                                else:
+                                    in_pr_types = True
+                            elif BLOCK_SCALAR_RE.match(val):
+                                block_scalar_parent_indent = indent
                 elif in_on_push and indent > on_event_indent:
                     if on_push_prop_indent is None:
                         on_push_prop_indent = indent
@@ -457,15 +526,27 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
                 if concurrency_prop_indent is None:
                     concurrency_prop_indent = indent
                 if indent == concurrency_prop_indent:
+                    in_group_plain = False
                     in_cancel_plain = False
                     m = KEY_VALUE_RE.match(content)
                     if m:
                         key = unquote(m.group("key"))
                         val = (m.group("val") or "").strip()
-                        if key == "cancel-in-progress":
+                        if key == "group":
+                            wf.concurrency_group_line = lineno
+                            if BLOCK_SCALAR_RE.match(val):
+                                block_scalar_parent_indent = indent
+                                capturing_concurrency_group = True
+                                capturing_cancel_in_progress = False
+                                wf.concurrency_group = ""
+                            else:
+                                wf.concurrency_group = unquote(val)
+                                in_group_plain = True
+                        elif key == "cancel-in-progress":
                             wf.cancel_in_progress_line = lineno
                             if BLOCK_SCALAR_RE.match(val):
                                 block_scalar_parent_indent = indent
+                                capturing_concurrency_group = False
                                 capturing_cancel_in_progress = True
                                 wf.cancel_in_progress = ""
                             else:
@@ -473,7 +554,16 @@ def parse_workflow(path: pathlib.Path) -> Workflow:
                                 in_cancel_plain = True
                         elif BLOCK_SCALAR_RE.match(val):
                             block_scalar_parent_indent = indent
+                            capturing_concurrency_group = False
                             capturing_cancel_in_progress = False
+                elif in_group_plain and indent > concurrency_prop_indent:
+                    part = content.strip()
+                    if part:
+                        wf.concurrency_group = (
+                            f"{wf.concurrency_group} {part}"
+                            if wf.concurrency_group
+                            else part
+                        )
                 elif in_cancel_plain and indent > concurrency_prop_indent:
                     part = content.strip()
                     if part:
@@ -698,6 +788,15 @@ def check_workflow(path: pathlib.Path, root: pathlib.Path = ROOT) -> list[str]:
                         f"protected branch(es) but 'concurrency.cancel-in-progress' does not "
                         f"exclude {missing_label} (e.g. github.ref != '{missing_guards[0]}')."
                     )
+        if "labeled" in wf.pull_request_types:
+            group_val = (wf.concurrency_group or "").strip()
+            group_line = wf.concurrency_group_line or wf.concurrency_line or 1
+            if not has_label_group_isolation(group_val):
+                errors.append(
+                    f"::error file={shown},line={group_line}::Workflow triggers on "
+                    "'pull_request' 'labeled' events but 'concurrency.group' does not "
+                    "isolate ignored label events via 'github.event.label.name'."
+                )
 
     if not wf.jobs:
         errors.append(
