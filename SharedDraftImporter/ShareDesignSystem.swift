@@ -5,20 +5,20 @@ import UIKit
 
 enum ShareSpacing {
   static let hairline: CGFloat = 2
-  static let xs: CGFloat = 4
-  static let sm: CGFloat = 8
-  static let md: CGFloat = 12
-  static let lg: CGFloat = 16
-  static let xl: CGFloat = 20
+  static let extraSmall: CGFloat = 4
+  static let small: CGFloat = 8
+  static let medium: CGFloat = 12
+  static let large: CGFloat = 16
+  static let extraLarge: CGFloat = 20
 }
 
 // MARK: - Corner Radius (Continuous)
 
 enum ShareRadius: CGFloat, CaseIterable, Sendable {
-  case xs = 4
-  case sm = 8
-  case md = 12
-  case lg = 16
+  case extraSmall = 4
+  case small = 8
+  case medium = 12
+  case large = 16
 
   var shape: RoundedRectangle {
     RoundedRectangle(cornerRadius: rawValue, style: .continuous)
@@ -56,6 +56,7 @@ enum ShareColors {
   static let textPrimary = Color(uiColor: .label)
   static let textSecondary = Color(uiColor: .secondaryLabel)
   static let border = Color(uiColor: .separator)
+  static let borderSubtle = Color(uiColor: .separator).opacity(0.45)
   static let accent = Color(
     uiColor: UIColor { traits in
       if traits.userInterfaceStyle == .dark {
@@ -176,13 +177,13 @@ struct SharePrimaryPillButtonStyle: ButtonStyle {
     configuration.label
       .shareFont(.labelSmall)
       .foregroundStyle(ShareColors.onAccent)
-      .padding(.horizontal, ShareSpacing.md)
-      .padding(.vertical, ShareSpacing.sm)
+      .padding(.horizontal, ShareSpacing.medium)
+      .padding(.vertical, ShareSpacing.small)
       .frame(minHeight: ShareControlSize.minHitTarget)
       .background(
         ShareRadius.capsule
           .fill(ShareColors.accent.opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1.0) : 0.4))
-          .padding(.vertical, ShareSpacing.xs)
+          .padding(.vertical, ShareSpacing.extraSmall)
       )
       .contentShape(Rectangle())
   }
@@ -227,7 +228,7 @@ struct ShareAccountAvatar: View {
         .fill(ShareColors.accent.opacity(0.16))
         .overlay(
           Circle()
-            .strokeBorder(ShareColors.border.opacity(0.45), lineWidth: 1)
+            .strokeBorder(ShareColors.borderSubtle, lineWidth: 1)
         )
       Text(initial)
         .shareFont(.monogram)

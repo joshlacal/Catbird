@@ -12,8 +12,8 @@ struct SharePostTextEditor: View {
         Text("Add a caption…")
           .shareFont(.bodyLarge)
           .foregroundStyle(ShareColors.textSecondary)
-          .padding(.top, ShareSpacing.sm)
-          .padding(.leading, ShareSpacing.xs)
+          .padding(.top, ShareSpacing.small)
+          .padding(.leading, ShareSpacing.extraSmall)
           .allowsHitTesting(false)
       }
       TextEditor(text: $text)
@@ -30,7 +30,7 @@ struct ShareWarningBanner: View {
   let message: String
 
   var body: some View {
-    HStack(alignment: .top, spacing: ShareSpacing.sm) {
+    HStack(alignment: .top, spacing: ShareSpacing.small) {
       Image(systemName: "info.circle")
         .shareFont(.labelMedium)
         .foregroundStyle(ShareColors.warningForeground)
@@ -40,10 +40,10 @@ struct ShareWarningBanner: View {
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: ShareSpacing.hairline)
     }
-    .padding(.horizontal, ShareSpacing.md)
-    .padding(.vertical, ShareSpacing.sm)
+    .padding(.horizontal, ShareSpacing.medium)
+    .padding(.vertical, ShareSpacing.small)
     .background(ShareColors.warningBackground)
-    .shareClip(.md)
+    .shareClip(.medium)
   }
 }
 
@@ -53,21 +53,21 @@ struct SharePhotoThumbnailStrip: View {
 
   var body: some View {
     ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: ShareSpacing.sm) {
+      HStack(spacing: ShareSpacing.small) {
         ForEach(images) { item in
           ZStack(alignment: .topTrailing) {
             Group {
               if let thumbnail = item.thumbnail {
                 Image(uiImage: thumbnail)
                   .resizable()
-                  .aspectRatio(contentMode: .fill)
+                  .scaledToFill()
               } else {
                 ShareColors.surfaceSubtle
                   .overlay(ProgressView())
               }
             }
             .frame(width: ShareControlSize.thumbnail, height: ShareControlSize.thumbnail)
-            .shareClip(.md)
+            .shareClip(.medium)
 
             Button {
               onRemove(item.id)
@@ -96,7 +96,7 @@ struct ShareVideoPreviewCard: View {
           if let thumbnail = video.thumbnail {
             Image(uiImage: thumbnail)
               .resizable()
-              .aspectRatio(contentMode: .fill)
+              .scaledToFill()
           } else {
             ShareColors.surfaceSubtle
               .overlay(
@@ -108,9 +108,9 @@ struct ShareVideoPreviewCard: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: ShareControlSize.videoPreviewHeight)
-        .shareClip(.md)
+        .shareClip(.medium)
 
-        HStack(spacing: ShareSpacing.xs) {
+        HStack(spacing: ShareSpacing.extraSmall) {
           Image(systemName: "play.fill")
             .shareFont(.monogram)
           if let duration = video.formattedDuration {
@@ -122,11 +122,11 @@ struct ShareVideoPreviewCard: View {
           }
         }
         .foregroundStyle(ShareColors.badgeForeground)
-        .padding(.horizontal, ShareSpacing.sm)
-        .padding(.vertical, ShareSpacing.xs)
+        .padding(.horizontal, ShareSpacing.small)
+        .padding(.vertical, ShareSpacing.extraSmall)
         .background(ShareColors.badgeScrim)
-        .shareClip(.sm)
-        .padding(ShareSpacing.sm)
+        .shareClip(.small)
+        .padding(ShareSpacing.small)
       }
 
       Button(action: onRemove) {
@@ -155,16 +155,16 @@ struct ShareLinkPreviewCard: View {
   }
 
   var body: some View {
-    HStack(spacing: ShareSpacing.md) {
+    HStack(spacing: ShareSpacing.medium) {
       Image(systemName: "globe")
         .shareFont(.headlineSmall)
         .foregroundStyle(ShareColors.accent)
         .frame(width: ShareControlSize.linkIcon, height: ShareControlSize.linkIcon)
         .background(ShareColors.surface)
-        .shareClip(.sm)
+        .shareClip(.small)
         .overlay(
-          ShareRadius.sm.shape
-            .strokeBorder(ShareColors.border.opacity(0.45), lineWidth: 1)
+          ShareRadius.small.shape
+            .strokeBorder(ShareColors.borderSubtle, lineWidth: 1)
         )
 
       VStack(alignment: .leading, spacing: ShareSpacing.hairline) {
@@ -178,14 +178,14 @@ struct ShareLinkPreviewCard: View {
           .lineLimit(1)
       }
 
-      Spacer(minLength: ShareSpacing.xs)
+      Spacer(minLength: ShareSpacing.extraSmall)
     }
-    .padding(ShareSpacing.md)
+    .padding(ShareSpacing.medium)
     .background(ShareColors.surfaceSubtle)
-    .shareClip(.md)
+    .shareClip(.medium)
     .overlay(
-      ShareRadius.md.shape
-        .strokeBorder(ShareColors.border.opacity(0.45), lineWidth: 1)
+      ShareRadius.medium.shape
+        .strokeBorder(ShareColors.borderSubtle, lineWidth: 1)
     )
   }
 }
@@ -196,7 +196,7 @@ struct ShareStatusPlaceholder: View {
   let message: String
 
   var body: some View {
-    VStack(spacing: ShareSpacing.sm) {
+    VStack(spacing: ShareSpacing.small) {
       Image(systemName: symbol)
         .shareFont(.headlineSmall)
         .foregroundStyle(ShareColors.textSecondary)
@@ -209,6 +209,6 @@ struct ShareStatusPlaceholder: View {
         .multilineTextAlignment(.center)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(ShareSpacing.xl)
+    .padding(ShareSpacing.extraLarge)
   }
 }

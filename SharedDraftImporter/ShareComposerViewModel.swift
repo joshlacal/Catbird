@@ -1,7 +1,7 @@
 import CatbirdShared
 import Foundation
-import Observation
 import OSLog
+import Observation
 import UIKit
 
 private let shareLogger = Logger(subsystem: "blue.catbird", category: "ShareExtension")
@@ -186,13 +186,15 @@ final class ShareComposerViewModel {
     let textPayload: String? = trimmedText.isEmpty ? nil : postText
     let urlsPayload = ShareComposerHelpers.deduplicatedURLs(sharedURLs, excludingText: textPayload)
 
-    guard let data = encodePayload(
-      accountDID: accountDID,
-      text: textPayload,
-      urls: urlsPayload,
-      imageURLs: relocatedImages,
-      videoURLs: relocatedVideos
-    ) else {
+    guard
+      let data = encodePayload(
+        accountDID: accountDID,
+        text: textPayload,
+        urls: urlsPayload,
+        imageURLs: relocatedImages,
+        videoURLs: relocatedVideos
+      )
+    else {
       phase = .ready
       inlineErrorMessage = String(
         localized: "This draft is too large to save. Try removing an attachment.",
@@ -236,7 +238,8 @@ extension ShareComposerViewModel {
     else {
       return nil
     }
-    let dir = containerURL
+    let dir =
+      containerURL
       .appendingPathComponent(AppGroupConstants.ContainerPaths.sharedDraftsDirectory, isDirectory: true)
       .appendingPathComponent("Incoming", isDirectory: true)
       .appendingPathComponent(dirName, isDirectory: true)

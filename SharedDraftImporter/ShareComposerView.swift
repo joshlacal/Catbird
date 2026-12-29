@@ -45,14 +45,14 @@ struct ShareComposerView: View {
   private var contentArea: some View {
     switch viewModel.phase {
     case .loading:
-      VStack(spacing: ShareSpacing.md) {
+      VStack(spacing: ShareSpacing.medium) {
         ProgressView()
         Text("Loading shared content…")
           .shareFont(.bodySmall)
           .foregroundStyle(ShareColors.textSecondary)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .padding(ShareSpacing.xl)
+      .padding(ShareSpacing.extraLarge)
 
     case .signedOut:
       ShareStatusPlaceholder(
@@ -75,7 +75,7 @@ struct ShareComposerView: View {
 
   private var composerScrollBody: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: ShareSpacing.md) {
+      VStack(alignment: .leading, spacing: ShareSpacing.medium) {
         SharePostTextEditor(text: $viewModel.postText, isFocused: $isEditorFocused)
 
         if let warning = viewModel.warningBannerMessage {
@@ -112,8 +112,8 @@ struct ShareComposerView: View {
           ShareWarningBanner(message: errorMessage)
         }
       }
-      .padding(.horizontal, ShareSpacing.lg)
-      .padding(.vertical, ShareSpacing.md)
+      .padding(.horizontal, ShareSpacing.large)
+      .padding(.vertical, ShareSpacing.medium)
     }
     .scrollDismissesKeyboard(.interactively)
   }
@@ -127,24 +127,24 @@ private struct ShareComposerHeaderBar: View {
   let onOpenInCatbird: () -> Void
 
   var body: some View {
-    HStack(spacing: ShareSpacing.sm) {
+    HStack(spacing: ShareSpacing.small) {
       Button("Cancel", action: onCancel)
         .shareFont(.bodyLarge)
         .foregroundStyle(ShareColors.accent)
         .frame(minHeight: ShareControlSize.minHitTarget)
 
-      Spacer(minLength: ShareSpacing.xs)
+      Spacer(minLength: ShareSpacing.extraSmall)
 
       accountSelector
 
-      Spacer(minLength: ShareSpacing.xs)
+      Spacer(minLength: ShareSpacing.extraSmall)
 
       Button("Open in Catbird", action: onOpenInCatbird)
         .buttonStyle(SharePrimaryPillButtonStyle())
         .disabled(!viewModel.canSubmit)
     }
-    .padding(.horizontal, ShareSpacing.lg)
-    .padding(.vertical, ShareSpacing.xs)
+    .padding(.horizontal, ShareSpacing.large)
+    .padding(.vertical, ShareSpacing.extraSmall)
   }
 
   @ViewBuilder
@@ -175,7 +175,7 @@ private struct ShareComposerHeaderBar: View {
   }
 
   private func accountChipLabel(for account: WidgetAccount, showsChevron: Bool) -> some View {
-    HStack(spacing: ShareSpacing.xs) {
+    HStack(spacing: ShareSpacing.extraSmall) {
       ShareAccountAvatar(
         displayName: account.displayName,
         handle: account.handle,
@@ -192,7 +192,7 @@ private struct ShareComposerHeaderBar: View {
           .foregroundStyle(ShareColors.textSecondary)
       }
     }
-    .padding(.horizontal, ShareSpacing.xs)
+    .padding(.horizontal, ShareSpacing.extraSmall)
     .frame(minHeight: ShareControlSize.minHitTarget)
   }
 }
@@ -202,9 +202,9 @@ private struct ShareComposerFooterBar: View {
   let onSaveDraft: () -> Void
 
   var body: some View {
-    HStack(spacing: ShareSpacing.md) {
+    HStack(spacing: ShareSpacing.medium) {
       if case .savedInline(let message) = viewModel.phase {
-        HStack(spacing: ShareSpacing.xs) {
+        HStack(spacing: ShareSpacing.extraSmall) {
           Image(systemName: "checkmark.circle.fill")
             .foregroundStyle(ShareColors.success)
           Text(message)
@@ -227,8 +227,8 @@ private struct ShareComposerFooterBar: View {
         .foregroundStyle(viewModel.isOverCharacterLimit ? ShareColors.error : ShareColors.textSecondary)
         .accessibilityLabel("\(viewModel.remainingGraphemes) characters remaining")
     }
-    .padding(.horizontal, ShareSpacing.lg)
-    .padding(.vertical, ShareSpacing.xs)
+    .padding(.horizontal, ShareSpacing.large)
+    .padding(.vertical, ShareSpacing.extraSmall)
     .background(ShareColors.surface)
   }
 }
