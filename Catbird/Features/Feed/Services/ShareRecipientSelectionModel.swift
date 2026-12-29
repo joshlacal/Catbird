@@ -156,6 +156,25 @@ final class ShareRecipientSelectionModel {
     manager.updateConversationsByStatus()
   }
 
+  /// Stateless per-call person lookup safe for concurrent multi-recipient sharing.
+  /// Resolves or creates the Bluesky chat for `recipientDID`, verifies origin validity,
+  /// caches the `ConvoView` in `ChatManager` on `@MainActor`, and throws `ShareRecipientError`
+  /// directly without touching `isSelecting` or shared `errorMessage`.
+  static func resolveConversation(
+    recipientDID: String,
+    accountDID: String,
+    appState: AppState,
+    isOriginValid: @escaping @MainActor () -> Bool
+  ) async throws -> String {
+    guard isOriginValid() else { throw ShareRecipientError.accountChanged }
+    guard recipientDID != accountDID else { throw ShareRecipientError.unavailable }
+    let lookup = LiveLookup(accountDID: accountDID, client: appState.atProtoClient, isOriginValid: isOriginValid)
+    let conversation = try await lookup.conversation(with: recipientDID)
+    guard isOriginValid(), appState.userDID == accountDID else { throw ShareRecipientError.accountChanged }
+    cache(conversation, in: appState)
+    return conversation.id
+  }
+
   static func live(appState: AppState, sceneContext: SceneNavigationContext) -> ShareRecipientSelectionModel {
     let accountDID = appState.userDID
     // Capture this context, not a proxy for whichever window becomes active.
@@ -169,9 +188,12 @@ final class ShareRecipientSelectionModel {
       isOriginValid: isOriginValid,
       search: { try await lookup.people(matching: $0) },
       resolve: { recipientDID in
-        let conversation = try await lookup.conversation(with: recipientDID)
-        cache(conversation, in: appState)
-        return conversation.id
+        try await resolveConversation(
+          recipientDID: recipientDID,
+          accountDID: accountDID,
+          appState: appState,
+          isOriginValid: isOriginValid
+        )
       }
     )
   }
