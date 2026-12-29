@@ -14,31 +14,13 @@ enum LoggedOutPreviewTarget: Identifiable, Hashable, Sendable {
   struct PostContext: Hashable, Sendable {
     let uriString: String
     let authorHandle: String
-    let authorDID: String
     let sourceAuthorLabels: [String]
     let sourcePostLabels: [String]
     let sourceThreadgateSummary: String?
 
-    init(
-      uriString: String,
-      authorHandle: String,
-      authorDID: String,
-      sourceAuthorLabels: [String] = [],
-      sourcePostLabels: [String] = [],
-      sourceThreadgateSummary: String? = nil
-    ) {
-      self.uriString = uriString
-      self.authorHandle = authorHandle
-      self.authorDID = authorDID
-      self.sourceAuthorLabels = sourceAuthorLabels
-      self.sourcePostLabels = sourcePostLabels
-      self.sourceThreadgateSummary = sourceThreadgateSummary
-    }
-
     init(post: AppBskyFeedDefs.PostView) {
       self.uriString = post.uri.uriString()
       self.authorHandle = post.author.handle.description
-      self.authorDID = post.author.did.didString()
       self.sourceAuthorLabels = (post.author.labels ?? []).map(\.val)
       self.sourcePostLabels = (post.labels ?? []).map(\.val)
       self.sourceThreadgateSummary = LoggedOutPublicPreviewService.summarizeThreadgate(post.threadgate)
@@ -48,25 +30,11 @@ enum LoggedOutPreviewTarget: Identifiable, Hashable, Sendable {
   struct ProfileContext: Hashable, Sendable {
     let did: String
     let handle: String
-    let displayName: String?
     let sourceAccountLabels: [String]
-
-    init(
-      did: String,
-      handle: String,
-      displayName: String? = nil,
-      sourceAccountLabels: [String] = []
-    ) {
-      self.did = did
-      self.handle = handle
-      self.displayName = displayName
-      self.sourceAccountLabels = sourceAccountLabels
-    }
 
     init(profile: AppBskyActorDefs.ProfileViewDetailed) {
       self.did = profile.did.didString()
       self.handle = profile.handle.description
-      self.displayName = profile.displayName
       self.sourceAccountLabels = (profile.labels ?? []).map(\.val)
     }
   }
@@ -92,7 +60,15 @@ struct LoggedOutVisibilityExplanation: Identifiable, Equatable, Sendable {
     case notFoundOrUnavailable
   }
 
-  let id: String
+  var id: String {
+    switch kind {
+    case .noUnauthenticatedOptOut: "no-unauthenticated"
+    case .moderationLabels: "moderation-labels"
+    case .threadgateRestricted: "threadgate"
+    case .notFoundOrUnavailable: "unavailable"
+    }
+  }
+
   let kind: Kind
   let title: String
   let detail: String
@@ -197,7 +173,6 @@ enum LoggedOutVisibilityClassifier: Sendable {
     isProfile: Bool
   ) -> LoggedOutVisibilityExplanation {
     LoggedOutVisibilityExplanation(
-      id: "no-unauthenticated",
       kind: .noUnauthenticatedOptOut,
       title: isProfile
         ? String(
@@ -237,7 +212,6 @@ enum LoggedOutVisibilityClassifier: Sendable {
         : String(localized: "Moderation labels applied", comment: "Notice title for labeled post")
     }
     return LoggedOutVisibilityExplanation(
-      id: "moderation-labels",
       kind: .moderationLabels(labels),
       title: title,
       detail: String(
@@ -251,7 +225,6 @@ enum LoggedOutVisibilityClassifier: Sendable {
 
   private static func threadgateExplanation(summary: String) -> LoggedOutVisibilityExplanation {
     LoggedOutVisibilityExplanation(
-      id: "threadgate",
       kind: .threadgateRestricted(summary),
       title: String(
         localized: "Threadgate reply rules active", comment: "Notice title for threadgate in logged-out preview"),
@@ -268,7 +241,6 @@ enum LoggedOutVisibilityClassifier: Sendable {
     isProfile: Bool
   ) -> LoggedOutVisibilityExplanation {
     LoggedOutVisibilityExplanation(
-      id: "unavailable",
       kind: .notFoundOrUnavailable,
       title: isProfile
         ? String(localized: "Profile unavailable while logged out", comment: "Notice title when public profile missing")
