@@ -117,7 +117,7 @@ struct CatbirdQRPassCard: View {
     .catbirdClip(.xl)
     .overlay(
       Radius.xl.shape
-        .stroke(palette.border, lineWidth: 1.5)
+        .strokeBorder(palette.border, lineWidth: 1.5)
     )
     .catbirdElevation(isExporting ? .flat : .floating)
   }

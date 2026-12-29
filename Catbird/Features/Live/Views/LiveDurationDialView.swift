@@ -122,6 +122,28 @@ struct LiveDurationDialView: View {
     .fixedSize(horizontal: false, vertical: true)
   }
 
+  private func dialTicks(radius: CGFloat) -> some View {
+    let hour = theme.text(.secondary)
+    let quarter = theme.border(.prominent)
+    let step = Angle.degrees(360 / Double(LiveBroadcastDuration.stepCount))
+
+    // The ticks are decorations on a single track, with no individual hit targets.
+    return Canvas { context, size in
+      context.translateBy(x: size.width / 2, y: size.height / 2)
+      for index in 0..<LiveBroadcastDuration.stepCount {
+        let isHour = index.isMultiple(of: 4)
+        let height = isHour ? Space.sm : Space.xs
+        let rect = CGRect(
+          x: -Space.hairline / 2, y: -radius - height / 2, width: Space.hairline, height: height
+        )
+        context.fill(Capsule(style: .continuous).path(in: rect), with: .color(isHour ? hour : quarter))
+        context.rotate(by: step)
+      }
+    }
+    .frame(width: dialDiameter, height: dialDiameter)
+    .allowsHitTesting(false)
+  }
+
   private var rotaryDial: some View {
     let radius = (dialDiameter - knobDiameter) / 2
     let knobAngle = progress * Double.pi * 2 - Double.pi / 2
@@ -134,16 +156,7 @@ struct LiveDurationDialView: View {
         .stroke(theme.border(.subtle), style: StrokeStyle(lineWidth: trackWidth, lineCap: .round))
         .frame(width: radius * 2, height: radius * 2)
 
-      // 24 quarter-hour detent ticks around the dial perimeter
-      ForEach(0..<LiveBroadcastDuration.stepCount, id: \.self) { index in
-        let isHourTick = index % 4 == 0
-        let tickAngle = Angle.degrees(Double(index) / Double(LiveBroadcastDuration.stepCount) * 360)
-        Capsule(style: .continuous)
-          .fill(isHourTick ? theme.text(.secondary) : theme.border(.prominent))
-          .frame(width: Space.hairline, height: isHourTick ? Space.sm : Space.xs)
-          .offset(y: -(radius - trackWidth))
-          .rotationEffect(tickAngle)
-      }
+      dialTicks(radius: radius - trackWidth)
 
       // Active duration arc
       Circle()
