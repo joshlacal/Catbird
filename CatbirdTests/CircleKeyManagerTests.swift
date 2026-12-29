@@ -1476,20 +1476,20 @@ extension CircleKeyManagerTests {
       muted: nil
     )
 
-    async let a = manager.refreshKeys(circle: circleA)
-    async let b = manager.refreshKeys(circle: circleB)
-    _ = try await (a, b)
+    async let firstRefresh = manager.refreshKeys(circle: circleA)
+    async let secondRefresh = manager.refreshKeys(circle: circleB)
+    _ = try await (firstRefresh, secondRefresh)
     #expect(await barrier.peakConcurrent == 2)
   }
 
   @Test("Operations on the same Circle remain strictly serialized in FIFO order")
   func sameCircleOperationsStayFIFO() async throws {
-    let h = CircleKeyHarness()
+    let harness = CircleKeyHarness()
     let recorder = SequenceRecorder()
     let gate = SignalGate()
 
     let first = Task {
-      try await h.manager.serialized(circle: KeyFixtures.circle) {
+      try await harness.manager.serialized(circle: KeyFixtures.circle) {
         await recorder.record("start-1")
         await gate.wait()
         await recorder.record("end-1")
@@ -1498,7 +1498,7 @@ extension CircleKeyManagerTests {
     await recorder.waitFor("start-1")
 
     let second = Task {
-      try await h.manager.serialized(circle: KeyFixtures.circle) {
+      try await harness.manager.serialized(circle: KeyFixtures.circle) {
         await recorder.record("start-2")
         await recorder.record("end-2")
       }

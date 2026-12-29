@@ -1696,9 +1696,9 @@ struct EncryptedCircleManagementTests {
   }
 
   @Test func batchAddMembersRunsSingleEligibilityPassSkipsIneligibleAndRefreshesOnce() async throws {
-    let h = H()
+    let harness = H()
     for version in UInt64(1)...UInt64(4) {
-      try await h.store.store(
+      try await harness.store.store(
         spaceURI: H.encryptedCircle.uri.uriString(),
         keyVersion: version,
         circleKey: Data(repeating: UInt8(version), count: 32),
@@ -1706,44 +1706,44 @@ struct EncryptedCircleManagementTests {
         reason: version == 1 ? "created" : "manualRotation"
       )
     }
-    await h.crypto.setCurrentVersion(H.circleID, 4)
-    await h.crypto.setMembers(H.circleID, [H.bob.didString()])
-    await h.transport.setRoster(H.encryptedCircle.uri, [H.bob])
-    await h.crypto.setExclusions([H.dave.didString(): "no published Labyrinth epoch"])
+    await harness.crypto.setCurrentVersion(H.circleID, 4)
+    await harness.crypto.setMembers(H.circleID, [H.bob.didString()])
+    await harness.transport.setRoster(H.encryptedCircle.uri, [H.bob])
+    await harness.crypto.setExclusions([H.dave.didString(): "no published Labyrinth epoch"])
 
     let eve = try DID(didString: "did:plc:eve123")
-    let model = h.model(H.encryptedCircle)
+    let model = harness.model(H.encryptedCircle)
     model.members = [H.bob]
     model.knownHandles[H.dave.didString()] = "dave.test"
-    let listCallsBefore = await h.transport.listMembersCallCount
-    let writesBefore = h.keychain.writeCount
+    let listCallsBefore = await harness.transport.listMembersCallCount
+    let writesBefore = harness.keychain.writeCount
 
     let skipped = try await model.addMembers(dids: [H.carol, H.dave, eve])
 
     #expect(skipped == [CircleManagementCopy.ineligibleMember(handle: "dave.test")])
     // Eligibility runs once for the 3-DID selection without re-checking inside CircleKeyManager.
-    #expect(await h.crypto.recipientCheckCalls.count == 3)
+    #expect(await harness.crypto.recipientCheckCalls.count == 3)
     // One batch putMembers call for the 2 eligible DIDs.
-    #expect(await h.transport.addMembersBatches == [[H.carol, eve]])
+    #expect(await harness.transport.addMembersBatches == [[H.carol, eve]])
     // M = 4 putKeyRecord uploads (not N x M = 8) and 1 Keychain write for the re-wrap pass.
-    let keyPuts = await h.transport.events.filter { $0.hasPrefix("putKeyRecord:") }
+    let keyPuts = await harness.transport.events.filter { $0.hasPrefix("putKeyRecord:") }
     #expect(keyPuts.count == 4)
-    #expect(h.keychain.writeCount == writesBefore + 1)
+    #expect(harness.keychain.writeCount == writesBefore + 1)
     // 1 serverView inside finish + 1 refreshOwnerState = 2 listMembers calls total.
-    #expect(await h.transport.listMembersCallCount - listCallsBefore == 2)
+    #expect(await harness.transport.listMembersCallCount - listCallsBefore == 2)
     #expect(model.members == [H.bob, H.carol, eve])
     #expect(model.state == .complete)
   }
 
   @Test func batchAddMembersEnforces150MemberCapAcrossBatch() async throws {
-    let h = H()
-    let model = h.model(H.plaintextCircle)
+    let harness = H()
+    let model = harness.model(H.plaintextCircle)
     model.members = try (0..<149).map { try DID(didString: "did:plc:existing\($0)") }
 
     await #expect(throws: CircleError.self) {
       try await model.addMembers(dids: [H.bob, H.carol])
     }
-    #expect(await h.transport.events.isEmpty)
+    #expect(await harness.transport.events.isEmpty)
     if case .failed = model.state {
       // Expected failure state.
     } else {

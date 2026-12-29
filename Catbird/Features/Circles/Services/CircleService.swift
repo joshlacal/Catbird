@@ -1297,22 +1297,14 @@ actor CircleService {
       }
       guard !owned.isEmpty else { return [] }
       let maxConcurrent = Self.maxConcurrentResumes
-      var attentionByIndex = Array<CircleAttention?>(repeating: nil, count: owned.count)
+      var attentionByIndex = [CircleAttention?](repeating: nil, count: owned.count)
       await withTaskGroup(of: (Int, CircleAttention?).self) { group in
         var nextIndex = 0
         while nextIndex < min(maxConcurrent, owned.count) {
           let index = nextIndex
           let circle = owned[index]
           group.addTask {
-            do {
-              let roster = try await manager.resume(circle: circle)
-              let announced = try await manager.announceUnapproved(circle: circle, roster: roster)
-              return (index, CircleAttention(circle: circle, roster: roster, newlyListed: announced))
-            } catch {
-              Self.logger.notice(
-                "Circles: resuming deferred (\(String(describing: type(of: error)), privacy: .public))")
-              return (index, nil)
-            }
+            (index, await self.resumeSingleCircle(circle, using: manager))
           }
           nextIndex += 1
         }
@@ -1322,15 +1314,7 @@ actor CircleService {
             let idx = nextIndex
             let circle = owned[idx]
             group.addTask {
-              do {
-                let roster = try await manager.resume(circle: circle)
-                let announced = try await manager.announceUnapproved(circle: circle, roster: roster)
-                return (idx, CircleAttention(circle: circle, roster: roster, newlyListed: announced))
-              } catch {
-                Self.logger.notice(
-                  "Circles: resuming deferred (\(String(describing: type(of: error)), privacy: .public))")
-                return (idx, nil)
-              }
+              (idx, await self.resumeSingleCircle(circle, using: manager))
             }
             nextIndex += 1
           }
@@ -1341,6 +1325,20 @@ actor CircleService {
       Self.logger.notice(
         "Circles: could not look up owned Circles (\(String(describing: type(of: error)), privacy: .public))")
       return []
+    }
+  }
+
+  private func resumeSingleCircle(
+    _ circle: CircleSummary, using manager: CircleKeyManager
+  ) async -> CircleAttention? {
+    do {
+      let roster = try await manager.resume(circle: circle)
+      let announced = try await manager.announceUnapproved(circle: circle, roster: roster)
+      return CircleAttention(circle: circle, roster: roster, newlyListed: announced)
+    } catch {
+      Self.logger.notice(
+        "Circles: resuming deferred (\(String(describing: type(of: error)), privacy: .public))")
+      return nil
     }
   }
 
@@ -1371,7 +1369,7 @@ actor CircleService {
     _ = try await crypto.circleIDsWithRoster()
     guard !dids.isEmpty else { return ([], []) }
     let maxConcurrent = Self.maxConcurrentEligibilityChecks
-    var results = Array<(did: DID, check: CircleRecipientCheck)?>(repeating: nil, count: dids.count)
+    var results = [(did: DID, check: CircleRecipientCheck)?](repeating: nil, count: dids.count)
     try await withThrowingTaskGroup(of: (Int, DID, CircleRecipientCheck).self) { group in
       var nextIndex = 0
       while nextIndex < min(maxConcurrent, dids.count) {

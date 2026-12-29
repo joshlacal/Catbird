@@ -167,7 +167,7 @@ extension CircleKeyManager {
   /// ineligible DID in input order, if any.
   private func firstIneligibleRecipient(in dids: [DID]) async throws -> DID? {
     let maxConcurrent = Self.maxConcurrentOperations
-    var results = Array<(did: DID, canReceiveKey: Bool)?>(repeating: nil, count: dids.count)
+    var results = [(did: DID, canReceiveKey: Bool)?](repeating: nil, count: dids.count)
     try await withThrowingTaskGroup(of: (Int, DID, Bool).self) { group in
       var nextIndex = 0
       while nextIndex < min(maxConcurrent, dids.count) {

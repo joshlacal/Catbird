@@ -599,38 +599,13 @@ final class CircleManagementViewModel {
     let uniqueDIDs = dids.filter { seen.insert($0.didString()).inserted }
     guard !uniqueDIDs.isEmpty else { return [] }
 
-    let memberCapError = CircleError.invalidParameter(String(
-      localized: "Circle cannot exceed 150 unique members",
-      comment: "Validation error when more than 150 members are added to a Circle."
-    ))
     guard members.count < 150 else {
       state = .failed(message: memberCapError.userFacingMessage())
       throw memberCapError
     }
 
-    let toAdd: [DID]
-    let skippedMessages: [String]
-    if circle.isEncrypted {
-      let outcome = await checkEligibleMembers(uniqueDIDs, flow: .addMember)
-      switch outcome.eligibility {
-      case .checkFailed(let failure):
-        let message = outcome.detail ?? CircleManagementCopy.eligibilityFailure(failure, flow: .addMember)
-        state = .failed(message: message)
-        throw CircleError.invalidParameter(message)
-      case .checked(let eligible, let ineligible):
-        skippedMessages = ineligible.map { ineligibleMessage(for: $0.did) }
-        guard !eligible.isEmpty else {
-          if let first = skippedMessages.first {
-            state = .failed(message: first)
-          }
-          return skippedMessages
-        }
-        toAdd = eligible
-      }
-    } else {
-      toAdd = uniqueDIDs
-      skippedMessages = []
-    }
+    let (toAdd, skippedMessages) = try await resolveEligibleMembersForAdd(uniqueDIDs)
+    guard !toAdd.isEmpty else { return skippedMessages }
 
     let existingDIDStrings = Set(members.map { $0.didString() })
     let newMemberCount = toAdd.filter { !existingDIDStrings.contains($0.didString()) }.count
@@ -656,11 +631,41 @@ final class CircleManagementViewModel {
     } catch {
       Self.activationLogger.error("Failed to add Circle member: \(error.localizedDescription, privacy: .public)")
       let cError = circleError(from: error)
-      state = .failed(message: cError.userFacingMessage(
-        action: String(localized: "add this member", comment: "Action phrase when adding a member to a Circle fails")
-      ))
+      state = .failed(
+        message: cError.userFacingMessage(
+          action: String(localized: "add this member", comment: "Action phrase when adding a member to a Circle fails")
+        )
+      )
       await refreshOwnerState()
       throw cError
+    }
+  }
+
+  private var memberCapError: CircleError {
+    CircleError.invalidParameter(
+      String(
+        localized: "Circle cannot exceed 150 unique members",
+        comment: "Validation error when more than 150 members are added to a Circle."
+      )
+    )
+  }
+
+  private func resolveEligibleMembersForAdd(
+    _ uniqueDIDs: [DID]
+  ) async throws -> (toAdd: [DID], skippedMessages: [String]) {
+    guard circle.isEncrypted else { return (uniqueDIDs, []) }
+    let outcome = await checkEligibleMembers(uniqueDIDs, flow: .addMember)
+    switch outcome.eligibility {
+    case .checkFailed(let failure):
+      let message = outcome.detail ?? CircleManagementCopy.eligibilityFailure(failure, flow: .addMember)
+      state = .failed(message: message)
+      throw CircleError.invalidParameter(message)
+    case .checked(let eligible, let ineligible):
+      let skippedMessages = ineligible.map { ineligibleMessage(for: $0.did) }
+      if eligible.isEmpty, let first = skippedMessages.first {
+        state = .failed(message: first)
+      }
+      return (eligible, skippedMessages)
     }
   }
 
