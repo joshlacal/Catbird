@@ -77,6 +77,21 @@ struct DeviceLimitRecoveryTests {
 
   // MARK: - DeviceManagementViewModel
 
+  private static func makeRow(
+    id: String,
+    name: String,
+    state: DeviceActivityState,
+    now: Date
+  ) -> DeviceRowModel {
+    DeviceRowModel(
+      deviceId: id,
+      deviceName: name,
+      activityState: state,
+      currentDeviceId: Self.currentDeviceID,
+      now: now
+    )
+  }
+
   @MainActor
   @Test("DeviceManagementViewModel counts active and dormant devices and separates pending devices")
   func deviceManagementCapacityStatus() {
@@ -84,55 +99,13 @@ struct DeviceLimitRecoveryTests {
     let viewModel = DeviceManagementViewModel()
     viewModel.currentDeviceId = Self.currentDeviceID
     viewModel.devices = [
-      DeviceRowModel(
-        deviceId: Self.currentDeviceID,
-        deviceName: "iPhone 16 Pro",
-        activityState: .active,
-        currentDeviceId: Self.currentDeviceID,
-        now: now
-      ),
-      DeviceRowModel(
-        deviceId: "aaaa1111-1111-4111-8111-111111111111",
-        deviceName: "MacBook Pro",
-        activityState: .active,
-        currentDeviceId: Self.currentDeviceID,
-        now: now
-      ),
-      DeviceRowModel(
-        deviceId: "aaaa2222-1111-4111-8111-111111111111",
-        deviceName: "iPad mini",
-        activityState: .dormant,
-        currentDeviceId: Self.currentDeviceID,
-        now: now
-      ),
-      DeviceRowModel(
-        deviceId: "aaaa3333-1111-4111-8111-111111111111",
-        deviceName: "Work iPhone",
-        activityState: .dormant,
-        currentDeviceId: Self.currentDeviceID,
-        now: now
-      ),
-      DeviceRowModel(
-        deviceId: "aaaa4444-1111-4111-8111-111111111111",
-        deviceName: "Old iPhone 13",
-        activityState: .dormant,
-        currentDeviceId: Self.currentDeviceID,
-        now: now
-      ),
-      DeviceRowModel(
-        deviceId: Self.waitingDeviceID,
-        deviceName: "iPad Air",
-        activityState: .pendingApproval,
-        currentDeviceId: Self.currentDeviceID,
-        now: now
-      ),
-      DeviceRowModel(
-        deviceId: "aaaa5555-1111-4111-8111-111111111111",
-        deviceName: "Revoked Phone",
-        activityState: .revoked,
-        currentDeviceId: Self.currentDeviceID,
-        now: now
-      )
+      Self.makeRow(id: Self.currentDeviceID, name: "iPhone 16 Pro", state: .active, now: now),
+      Self.makeRow(id: "aaaa1111-1111-4111-8111-111111111111", name: "MacBook Pro", state: .active, now: now),
+      Self.makeRow(id: "aaaa2222-1111-4111-8111-111111111111", name: "iPad mini", state: .dormant, now: now),
+      Self.makeRow(id: "aaaa3333-1111-4111-8111-111111111111", name: "Work iPhone", state: .dormant, now: now),
+      Self.makeRow(id: "aaaa4444-1111-4111-8111-111111111111", name: "Old iPhone 13", state: .dormant, now: now),
+      Self.makeRow(id: Self.waitingDeviceID, name: "iPad Air", state: .pendingApproval, now: now),
+      Self.makeRow(id: "aaaa5555-1111-4111-8111-111111111111", name: "Revoked Phone", state: .revoked, now: now)
     ]
 
     #expect(viewModel.activeDeviceCount == 5)

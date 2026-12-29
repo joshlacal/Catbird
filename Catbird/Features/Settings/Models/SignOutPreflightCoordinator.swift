@@ -147,7 +147,8 @@ final class SignOutPreflightCoordinator {
   /// the user is still signed in and offers "Review Devices" when the active device limit is hit.
   nonisolated static func approvalFailureAlert(for error: Error, deviceName: String) -> AlertMessage {
     let failure = DeviceApprovalFailure(error: error, deviceName: deviceName)
-    let title = failure.isDeviceLimitReached
+    let title =
+      failure.isDeviceLimitReached
       ? String(localized: "Device Limit Reached", comment: "Error title when sign-out device approval hits the limit.")
       : String(localized: "Couldn’t Approve Device", comment: "Error title when device approval fails.")
     let message = String(

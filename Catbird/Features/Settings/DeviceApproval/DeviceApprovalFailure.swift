@@ -70,44 +70,46 @@ struct DeviceApprovalFailure: Equatable, Sendable {
       self.init(reason: .deviceLimitReached, message: message, detail: detail)
       return
     }
+    let (reason, message) = Self.classify(detail: detail, deviceName: deviceName)
+    self.init(reason: reason, message: message, detail: detail)
+  }
+
+  /// Classifies non-network, non-device-limit engine detail strings into a typed reason and message.
+  private static func classify(detail: String, deviceName: String) -> (Reason, String) {
     let lowered = detail.lowercased()
     if lowered.contains("missing verified pds blue.catbird.chat.device record") {
       // The device registered with the chat server but never published its key to the
       // account's own server, so there is nothing to check its key against.
-      self.init(
-        reason: .missingPDSRecord,
-        message: String(
+      return (
+        .missingPDSRecord,
+        String(
           localized: "\(deviceName) didn’t finish setting up, so it can’t be approved yet. Open \(deviceName) again to finish, or remove it in Devices.",
           comment: "Device approval: the waiting device never published its key record to the account's server. The placeholder is the device's name."
-        ),
-        detail: detail
+        )
       )
     } else if lowered.contains("signaturepublickey mismatch") {
-      self.init(
-        reason: .keyMismatch,
-        message: String(
+      return (
+        .keyMismatch,
+        String(
           localized: "\(deviceName)’s key on your account doesn’t match the one it registered, so approving it isn’t safe. Remove it in Devices and set it up again.",
           comment: "Device approval: the key published on the account's server differs from the chat server's. The placeholder is the device's name."
-        ),
-        detail: detail
+        )
       )
     } else if lowered.contains("not found in getowndevices") {
-      self.init(
-        reason: .noLongerWaiting,
-        message: String(
+      return (
+        .noLongerWaiting,
+        String(
           localized: "\(deviceName) isn’t waiting for approval anymore.",
           comment: "Device approval: the device left the waiting list before it was approved. The placeholder is the device's name."
-        ),
-        detail: detail
+        )
       )
     } else {
-      self.init(
-        reason: .other,
-        message: String(
+      return (
+        .other,
+        String(
           localized: "Couldn’t approve \(deviceName). Try again, or remove it in Devices if it keeps failing.",
           comment: "Device approval: any other failure. The placeholder is the device's name."
-        ),
-        detail: detail
+        )
       )
     }
   }

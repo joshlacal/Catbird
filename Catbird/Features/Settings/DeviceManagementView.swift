@@ -1257,32 +1257,6 @@ final class DeviceManagementViewModel {
         }
     }
 
-  @MainActor
-  func approveDevice(_ device: DeviceRowModel) async {
-    do {
-      if let customApprover = customApproverForTesting {
-        try await customApprover(device.deviceId)
-      } else {
-        guard let appState else { return }
-        guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
-          handleApprovalFailure(.notReady, for: device)
-          return
-        }
-        try await coordinator.approveDevice(targetDeviceId: device.deviceId)
-      }
-      deviceLimitNotice = nil
-      approvalFailureMessage = nil
-      deleteError = nil
-      if appState != nil {
-        await loadDevices()
-      }
-    } catch {
-      logger.error("Failed to approve device \(device.deviceId): \(error.localizedDescription)")
-      let failure = DeviceApprovalFailure(error: error, deviceName: device.deviceName)
-      handleApprovalFailure(failure, for: device, rawError: error)
-    }
-  }
-
     static let selfRevokeBlockedMessage =
         "You can’t remove the device you’re using here. To remove this device, sign out from Account."
     static let coordinatorUnavailableMessage =
@@ -1398,6 +1372,34 @@ final class DeviceManagementViewModel {
             userInfo: [NSLocalizedDescriptionKey: pendingDeviceCannotRemoveMessage]
         )
     }
+}
+
+extension DeviceManagementViewModel {
+  @MainActor
+  func approveDevice(_ device: DeviceRowModel) async {
+    do {
+      if let customApprover = customApproverForTesting {
+        try await customApprover(device.deviceId)
+      } else {
+        guard let appState else { return }
+        guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
+          handleApprovalFailure(.notReady, for: device)
+          return
+        }
+        try await coordinator.approveDevice(targetDeviceId: device.deviceId)
+      }
+      deviceLimitNotice = nil
+      approvalFailureMessage = nil
+      deleteError = nil
+      if appState != nil {
+        await loadDevices()
+      }
+    } catch {
+      logger.error("Failed to approve device \(device.deviceId): \(error.localizedDescription)")
+      let failure = DeviceApprovalFailure(error: error, deviceName: device.deviceName)
+      handleApprovalFailure(failure, for: device, rawError: error)
+    }
+  }
 }
 
 /// The signed device list was refused for a reason that says nothing about this device's key:
