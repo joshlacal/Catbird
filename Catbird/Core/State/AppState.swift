@@ -582,7 +582,7 @@ final class AppState {
   @ObservationIgnored let feedFilterSettings: FeedFilterSettings
 
   /// Notification manager for handling push notifications
-  @ObservationIgnored let notificationManager = NotificationManager()
+  @ObservationIgnored private(set) var notificationManager = NotificationManager()
 
   /// Activity subscription manager for app-level access
   @ObservationIgnored
@@ -6395,5 +6395,12 @@ extension Notification.Name {
 extension AppState {
   fileprivate func scopedStandardDefaultsKey(_ baseKey: String) -> String {
     AppSettingsModel.scopedKey(baseKey, accountDID: userDID)
+  }
+
+  // periphery:ignore - Used by ModerationServicesHubLifecycleTests.
+  @MainActor
+  func installNotificationManagerForTesting(_ manager: NotificationManager) {
+    notificationManager = manager
+    notificationManager.configure(with: self)
   }
 }

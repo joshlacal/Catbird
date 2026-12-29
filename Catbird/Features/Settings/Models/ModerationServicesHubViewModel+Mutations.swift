@@ -18,21 +18,28 @@ extension ModerationServicesHubViewModel {
     let account = appState.userDID
     let notifManager = appState.notificationManager
     let prefsManager = appState.preferencesManager
-    let editRequest = request
+    let epoch = accountEpoch
+    let token = UUID()
+    activeCatbirdToggleToken = token
     isUpdatingCatbirdAntiSpam = true
     actionError = nil
     Task { @MainActor in
-      defer { if request == editRequest, appState.userDID == account { isUpdatingCatbirdAntiSpam = false } }
+      defer {
+        if accountEpoch == epoch, activeCatbirdToggleToken == token, appState.userDID == account {
+          activeCatbirdToggleToken = nil
+          isUpdatingCatbirdAntiSpam = false
+        }
+      }
       do {
         _ = try await notifManager.updatePreferences(
           { $0.filterSuspectedSpam = enabled }, expectedAccountDID: account
         )
-        guard request == editRequest, appState.userDID == account else { return }
+        guard accountEpoch == epoch, activeCatbirdToggleToken == token, appState.userDID == account else { return }
         await prefsManager.setIncludeCatbirdSpamLabeler(enabled)
       } catch is CancellationError {
         return
       } catch {
-        guard request == editRequest, appState.userDID == account else { return }
+        guard accountEpoch == epoch, activeCatbirdToggleToken == token, appState.userDID == account else { return }
         actionError = UserFacingError.message(for: error, action: "update Catbird Anti-Spam")
       }
     }
@@ -55,22 +62,29 @@ extension ModerationServicesHubViewModel {
     }
     let account = appState.userDID
     let manager = appState.preferencesManager
-    let editRequest = request
+    let epoch = accountEpoch
+    let token = UUID()
+    subscribingTokens[didString] = token
     subscribingDIDs.insert(didString)
     actionError = nil
     Task { @MainActor in
       defer {
-        if request == editRequest, manager.accountDID == account, appState.userDID == account {
+        if accountEpoch == epoch, subscribingTokens[didString] == token, appState.userDID == account {
+          subscribingTokens.removeValue(forKey: didString)
           subscribingDIDs.remove(didString)
         }
       }
       do {
         try await manager.addLabeler(labeler.creator.did, expectedAccountDID: account)
-        guard request == editRequest, manager.accountDID == account, appState.userDID == account else { return }
+        guard accountEpoch == epoch, manager.accountDID == account, appState.userDID == account else { return }
+        mutationVersion &+= 1
+        confirmedRemovals.removeValue(forKey: didString)
+        confirmedAdditions[didString] = ConfirmedAddition(version: mutationVersion, labeler: labeler)
         if !subscribedDIDs.contains(didString) { subscribedDIDs.append(didString) }
         if !labelers.contains(where: { $0.creator.did == labeler.creator.did }) { labelers.append(labeler) }
+        unavailable.removeAll { $0 == labeler.creator.did }
       } catch {
-        guard request == editRequest, manager.accountDID == account, appState.userDID == account else { return }
+        guard accountEpoch == epoch, manager.accountDID == account, appState.userDID == account else { return }
         actionError = UserFacingError.message(for: error, action: "subscribe to this service")
       }
     }
@@ -98,21 +112,30 @@ extension ModerationServicesHubViewModel {
     onSuccess: @escaping @MainActor () -> Void
   ) {
     guard hasConfirmedPreferences, !isSaving else { return }
+    let didString = did.didString()
     let account = appState.userDID
     let manager = appState.preferencesManager
-    let editRequest = request
+    let epoch = accountEpoch
+    let token = UUID()
+    activeRemovalToken = token
     isSaving = true
     actionError = nil
     Task { @MainActor in
       defer {
-        if request == editRequest, manager.accountDID == account, appState.userDID == account { isSaving = false }
+        if accountEpoch == epoch, activeRemovalToken == token, appState.userDID == account {
+          activeRemovalToken = nil
+          isSaving = false
+        }
       }
       do {
-        try await manager.removeLabelers([did.didString()], expectedAccountDID: account)
-        guard request == editRequest, appState.userDID == account, manager.accountDID == account else { return }
+        try await manager.removeLabelers([didString], expectedAccountDID: account)
+        guard accountEpoch == epoch, appState.userDID == account, manager.accountDID == account else { return }
+        mutationVersion &+= 1
+        confirmedAdditions.removeValue(forKey: didString)
+        confirmedRemovals[didString] = mutationVersion
         onSuccess()
       } catch {
-        guard request == editRequest, manager.accountDID == account, appState.userDID == account else { return }
+        guard accountEpoch == epoch, manager.accountDID == account, appState.userDID == account else { return }
         hasConfirmedPreferences = false
         errorMessage = UserFacingError.message(for: error, action: "remove this service")
       }

@@ -30,9 +30,22 @@ final class ModerationServicesHubViewModel {
   var errorMessage: String?
   var actionError: String?
 
+  struct ConfirmedAddition {
+    let version: UInt64
+    let labeler: AppBskyLabelerDefs.LabelerViewDetailed
+  }
+
   @ObservationIgnored var request = UUID()
+  @ObservationIgnored var accountEpoch = UUID()
+  @ObservationIgnored var activeCatbirdToggleToken: UUID?
+  @ObservationIgnored var subscribingTokens: [String: UUID] = [:]
+  @ObservationIgnored var activeRemovalToken: UUID?
+  @ObservationIgnored var mutationVersion: UInt64 = 0
+  @ObservationIgnored var confirmedAdditions: [String: ConfirmedAddition] = [:]
+  @ObservationIgnored var confirmedRemovals: [String: UInt64] = [:]
   @ObservationIgnored private var suggestionsRequest = UUID()
   @ObservationIgnored private var directLookupRequest = UUID()
+  @ObservationIgnored private var loadedAccountDID: String?
 
   var blueskyLabeler: AppBskyLabelerDefs.LabelerViewDetailed? {
     labelers.first { Self.isDefault($0) }
@@ -70,8 +83,11 @@ final class ModerationServicesHubViewModel {
   }
 
   func catbirdAntiSpamEnabled(in appState: AppState) -> Bool {
-    appState.notificationManager.preferences.filterSuspectedSpam
-      || appState.preferencesManager.includeCatbirdSpamLabelerInHeader
+    let notifMatches = appState.notificationManager.notificationAccountDID == appState.userDID
+    let filterSpam = notifMatches && appState.notificationManager.preferences.filterSuspectedSpam
+    let prefsMatches = appState.preferencesManager.accountDID == appState.userDID
+    let includeInHeader = prefsMatches && appState.preferencesManager.includeCatbirdSpamLabelerInHeader
+    return filterSpam || includeInHeader
   }
 
   func canToggleCatbirdAntiSpam(in appState: AppState) -> Bool {
@@ -99,14 +115,40 @@ final class ModerationServicesHubViewModel {
   }
 
   func resetForAccountChange() {
+    accountEpoch = UUID()
+    loadedAccountDID = nil
+    request = UUID()
+    suggestionsRequest = UUID()
+    directLookupRequest = UUID()
+
+    labelers = []
+    catbirdLabeler = nil
+    unavailable = []
+    subscribedDIDs = []
+    suggestions = []
+    isLoadingSuggestions = false
+    suggestionsError = nil
+
     search.reset()
     searchText = ""
     directLookupResult = nil
     directLookupError = nil
     isLookingUpDirect = false
-    directLookupRequest = UUID()
-    subscribingDIDs.removeAll()
+
+    isLoading = false
+    isSaving = false
     isUpdatingCatbirdAntiSpam = false
+    subscribingDIDs.removeAll()
+    activeCatbirdToggleToken = nil
+    subscribingTokens.removeAll()
+    activeRemovalToken = nil
+    mutationVersion = 0
+    confirmedAdditions.removeAll()
+    confirmedRemovals.removeAll()
+
+    hasConfirmedPreferences = false
+    hasLoadedOnce = false
+    errorMessage = nil
     actionError = nil
   }
 
@@ -127,16 +169,19 @@ final class ModerationServicesHubViewModel {
 
 extension ModerationServicesHubViewModel {
   func load(in appState: AppState) async {
-    let token = UUID()
-    request = token
     let account = appState.userDID
+    if let loadedAccountDID, loadedAccountDID != account { resetForAccountChange() }
+    let token = UUID()
+    let epoch = accountEpoch
+    let startMutationVersion = mutationVersion
+    request = token
+    loadedAccountDID = account
     let manager = appState.preferencesManager
     let client = appState.atProtoClient
     isLoading = true
-    isSaving = false
     errorMessage = nil
     hasConfirmedPreferences = false
-    defer { if request == token { isLoading = false } }
+    defer { if request == token, accountEpoch == epoch { isLoading = false } }
     do {
       guard let client else { throw PreferencesManagerError.clientNotInitialized }
       async let notifRefresh: Void = appState.notificationManager.refreshNotificationPreferences(
@@ -150,23 +195,55 @@ extension ModerationServicesHubViewModel {
       let finishAccountIO = try manager.beginSettingsAccountIO()
       defer { finishAccountIO?() }
       let detailed = try await fetchDetailedLabelers(dids: bounded, client: client)
-      guard request == token, manager.accountDID == account, appState.userDID == account,
-        appState.atProtoClient === client
+      guard request == token, accountEpoch == epoch, manager.accountDID == account,
+        appState.userDID == account, appState.atProtoClient === client
       else { return }
-      labelers = bounded.compactMap { did in detailed.first { $0.creator.did == did } }
-      subscribedDIDs = preferences.labelers.map { $0.did.didString() }
-      let returned = Set(labelers.map { $0.creator.did })
-      unavailable = preferences.labelers.map(\.did).filter {
-        !returned.contains($0) && $0.didString() != ModerationPrefs.blueskyModerationDID
-      }
-      catbirdLabeler = await resolveCatbirdLabeler(from: detailed, client: client)
-      guard request == token, appState.userDID == account else { return }
+      applyLoadedLabelers(
+        bounded: bounded, detailed: detailed, preferencesLabelers: preferences.labelers.map(\.did),
+        sinceMutationVersion: startMutationVersion
+      )
+      let resolvedCatbird = await resolveCatbirdLabeler(from: detailed, client: client)
+      guard request == token, accountEpoch == epoch, appState.userDID == account else { return }
+      catbirdLabeler = resolvedCatbird
       hasConfirmedPreferences = true
       hasLoadedOnce = true
     } catch {
-      guard request == token, manager.accountDID == account else { return }
+      guard request == token, accountEpoch == epoch, manager.accountDID == account,
+        appState.userDID == account
+      else { return }
       errorMessage = UserFacingError.message(for: error, action: "load moderation services")
     }
+  }
+
+  private func applyLoadedLabelers(
+    bounded: [DID],
+    detailed: [AppBskyLabelerDefs.LabelerViewDetailed],
+    preferencesLabelers: [DID],
+    sinceMutationVersion: UInt64
+  ) {
+    var nextLabelers = bounded.compactMap { did in detailed.first { $0.creator.did == did } }
+    var nextSubscribedDIDs = preferencesLabelers.map { $0.didString() }
+    let returned = Set(nextLabelers.map { $0.creator.did })
+    var nextUnavailable = preferencesLabelers.filter {
+      !returned.contains($0) && $0.didString() != ModerationPrefs.blueskyModerationDID
+    }
+    for (didString, entry) in confirmedAdditions where entry.version > sinceMutationVersion {
+      if !nextSubscribedDIDs.contains(didString) { nextSubscribedDIDs.append(didString) }
+      if !nextLabelers.contains(where: { $0.creator.did.didString() == didString }) {
+        nextLabelers.append(entry.labeler)
+      }
+      nextUnavailable.removeAll { $0.didString() == didString }
+    }
+    for (didString, version) in confirmedRemovals where version > sinceMutationVersion {
+      nextSubscribedDIDs.removeAll { $0 == didString }
+      nextLabelers.removeAll { $0.creator.did.didString() == didString }
+      nextUnavailable.removeAll { $0.didString() == didString }
+    }
+    confirmedAdditions = confirmedAdditions.filter { $0.value.version > sinceMutationVersion }
+    confirmedRemovals = confirmedRemovals.filter { $0.value > sinceMutationVersion }
+    labelers = nextLabelers
+    subscribedDIDs = nextSubscribedDIDs
+    unavailable = nextUnavailable
   }
 
   func loadSuggestions(in appState: AppState) async {

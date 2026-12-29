@@ -266,6 +266,10 @@ struct LabelerLabelRowView: View {
   let pending: LabelPreference?
   let isSaving: Bool
   let accessibilityID: String
+  /// Live moderation engine preview for this row's active choice. `nil` omits the line.
+  var outcome: ContentFilterPreview.Outcome?
+  /// Whether this specific row is currently saving a preference or reset write.
+  var isSavingRow = false
   let onSelect: (LabelPreference) -> Void
   /// Removes this service's saved choice. `nil` hides the button.
   var onReset: (() -> Void)?
@@ -278,6 +282,8 @@ struct LabelerLabelRowView: View {
           title: row.name,
           description: row.description,
           canWarn: canWarn,
+          outcome: outcome,
+          isSavingRow: isSavingRow || pending != nil,
           selection: Binding(get: { pending ?? value }, set: { onSelect($0) })
         )
         .disabled(isSaving)

@@ -143,6 +143,29 @@ struct ModerationServicesHubTests {
     #expect(search.task == nil)
   }
 
+  @Test("LabelerLabelRowView preserves PR #731 outcome and isSavingRow parameters")
+  @MainActor
+  func labelerLabelRowViewAcceptsOutcomeAndIsSavingRow() {
+    let row = LabelerLabelRow(
+      identifier: "spoiler",
+      name: "Spoiler",
+      description: "Spoils a story.",
+      control: .selectable(value: .warn, canWarn: true, source: .service)
+    )
+    let view = LabelerLabelRowView(
+      row: row,
+      pending: .hide,
+      isSaving: true,
+      accessibilityID: "profile.labeler.setting.spoiler",
+      outcome: .removedFromFeeds,
+      isSavingRow: true,
+      onSelect: { _ in },
+      onReset: {}
+    )
+    #expect(view.outcome == .removedFromFeeds)
+    #expect(view.isSavingRow)
+  }
+
   // MARK: - Helpers
 
   private func decodeProfile(
