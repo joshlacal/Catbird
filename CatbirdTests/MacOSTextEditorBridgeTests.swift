@@ -299,4 +299,41 @@
       #expect(reportedHeights[1] > singleLineHeight)
     }
   }
+
+  extension MacOSTextEditorBridgeTests {
+    @Test("Rich paste uses editor defaults and keeps link destinations and selection")
+    func richPasteResetsForeignStyles() throws {
+      let (_, textView) = MacOSTextEditorBridge.LinkEditableTextView.makeScrollableTextView()
+      let storage = try #require(textView.textStorage)
+      let coordinator = makeCoordinator()
+      let url = try #require(URL(string: "https://example.com/article"))
+      let pasted = NSMutableAttributedString(
+        string: "Read this now",
+        attributes: [
+          .font: NSFont.boldSystemFont(ofSize: 64),
+          .foregroundColor: NSColor.black,
+          .backgroundColor: NSColor.yellow
+        ]
+      )
+      pasted.addAttribute(.link, value: url, range: NSRange(location: 5, length: 4))
+      storage.setAttributedString(pasted)
+      let selection = NSRange(location: pasted.length, length: 0)
+      textView.setSelectedRange(selection)
+      coordinator.sanitizeTextViewIfNeeded(textView)
+
+      let body = MacOSTextEditorBridge.defaultBodyFont
+      #expect(textView.string == pasted.string)
+      #expect(textView.selectedRange() == selection)
+      for index in [0, 6, 11] {
+        #expect(storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont == body)
+        #expect(storage.attribute(.backgroundColor, at: index, effectiveRange: nil) == nil)
+      }
+      #expect(storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == NSColor.labelColor)
+      #expect(storage.attribute(.foregroundColor, at: 6, effectiveRange: nil) == nil)
+      #expect(storage.attribute(.link, at: 6, effectiveRange: nil) as? URL == url)
+      #expect(storage.attribute(.link, at: 11, effectiveRange: nil) == nil)
+      #expect(textView.typingAttributes[.font] as? NSFont == body)
+      #expect(textView.typingAttributes[.foregroundColor] as? NSColor == NSColor.labelColor)
+    }
+  }
 #endif

@@ -77,11 +77,10 @@
       defer { isSanitizing = false }
 
       let previousRange = textView.selectedRange()
-      let bodyFont = textView.font ?? MacOSTextEditorBridge.defaultBodyFont
-      let withFont = MacOSTextEditorBridge.applyingDefaultAttributes(to: sanitized, defaultFont: bodyFont)
-      storage.setAttributedString(withFont)
-      let totalUTF16 = (textView.string as NSString).length
-      textView.setSelectedRange(MacOSTextEditorBridge.clampedRange(previousRange, utf16Length: totalUTF16))
+      storage.setAttributedString(sanitized)
+      let selection = MacOSTextEditorBridge.clampedRange(previousRange, utf16Length: sanitized.length)
+      textView.setSelectedRange(selection)
+      resetTypingAttributesIfNeeded(textView, at: selection.location)
 
       let updated = NSAttributedString(attributedString: storage)
       parent.attributedText = updated
@@ -178,7 +177,7 @@
     }
 
     private func setDefaultTypingAttributesIfNeeded(_ textView: NSTextView) {
-      let bodyFont = textView.font ?? MacOSTextEditorBridge.defaultBodyFont
+      let bodyFont = MacOSTextEditorBridge.defaultBodyFont
       let currentFont = textView.typingAttributes[.font] as? NSFont
       let currentColor = textView.typingAttributes[.foregroundColor] as? NSColor
       let hasExtras = textView.typingAttributes.keys.contains { $0 != .font && $0 != .foregroundColor }

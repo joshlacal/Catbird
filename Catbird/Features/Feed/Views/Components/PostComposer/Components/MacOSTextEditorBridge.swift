@@ -318,28 +318,14 @@
     }
 
     static func sanitizingLinksOnly(_ source: NSAttributedString) -> NSAttributedString {
-      let mutable = NSMutableAttributedString(attributedString: source)
-      var location = 0
-      while location < mutable.length {
-        var range = NSRange(location: 0, length: 0)
-        let attrs = mutable.attributes(at: location, effectiveRange: &range)
-        var preservedAttrs: [NSAttributedString.Key: Any] = [:]
-
-        let hasLink = attrs[.link] != nil
-        if let link = attrs[.link] {
-          preservedAttrs[.link] = link
-        }
-        if let font = attrs[.font] {
-          preservedAttrs[.font] = font
-        }
-        if let color = attrs[.foregroundColor] {
-          preservedAttrs[.foregroundColor] = color
-        } else if !hasLink {
-          preservedAttrs[.foregroundColor] = NSColor.labelColor
-        }
-
-        mutable.setAttributes(preservedAttrs, range: range)
-        location = range.location + range.length
+      let mutable = NSMutableAttributedString(
+        string: source.string, attributes: [.font: defaultBodyFont, .foregroundColor: NSColor.labelColor]
+      )
+      // Link appearance belongs to the editor's themed linkTextAttributes.
+      source.enumerateAttribute(.link, in: NSRange(location: 0, length: source.length)) { link, range, _ in
+        guard let link else { return }
+        mutable.removeAttribute(.foregroundColor, range: range)
+        mutable.addAttribute(.link, value: link, range: range)
       }
       return mutable
     }
