@@ -27,6 +27,7 @@ struct ModernTextEditor: View {
     var onGenmojiDetected: (([Data]) -> Void)?
     var onTextChanged: ((AttributedString) -> Void)?
     var onLinkCreationRequested: ((String, NSRange) -> Void)?
+    var onTrackingLinkStripped: TrackingLinkStrippedCallback?
     
     @State private var mentionSuggestions: [String] = []
     @State private var showingMentionSuggestions = false
@@ -49,7 +50,20 @@ struct ModernTextEditor: View {
                 .contextMenu {
                     enhancedContextMenu
                 }
-                .onChange(of: attributedText) { _, newValue in
+          .onChange(of: attributedText) { oldValue, newValue in
+            if let cleaned = stripTrackingPasteIfNeeded(from: oldValue, to: newValue) {
+              if !isSanitizing {
+                isSanitizing = true
+                attributedText = cleaned
+                isSanitizing = false
+              }
+              DispatchQueue.main.async {
+                handleTextChange(cleaned)
+                onTextChanged?(cleaned)
+                applyAutoLinks()
+              }
+              return
+            }
                     // Debug summary before sanitize
                     let pre = summarizeNS(NSAttributedString(newValue))
                     rtLogger.debug("Change: len=\(newValue.characters.count), runs=\(pre.runs), linkRuns=\(pre.linkRuns)")
@@ -256,9 +270,50 @@ struct ModernTextEditor: View {
     }
     
     private func pasteText() {
-        if let string = NSPasteboard.general.string(forType: .string) {
-            insertText(string)
+      if let string = NSPasteboard.general.string(forType: .string) {
+        insertPastedText(string)
+      }
+    }
+
+    private func insertPastedText(_ rawText: String) {
+      let previousText = String(attributedText.characters)
+      let insertionRange = getInsertionRange()
+      let previousSelection = convertToNSRange(insertionRange)
+      let stripResult = URLTrackerStripper.stripTrackingParameters(in: rawText)
+      let textToInsert = stripResult.didStrip ? stripResult.cleanedText : rawText
+      attributedText.replaceSubrange(insertionRange, with: AttributedString(textToInsert))
+      if stripResult.didStrip {
+        onTrackingLinkStripped?(stripResult, previousText, previousSelection, [])
+      }
+    }
+
+    private func stripTrackingPasteIfNeeded(
+      from oldValue: AttributedString,
+      to newValue: AttributedString
+    ) -> AttributedString? {
+      guard !isSanitizing, let onTrackingLinkStripped else { return nil }
+      #if os(macOS)
+        guard let clipboard = NSPasteboard.general.string(forType: .string), !clipboard.isEmpty else {
+          return nil
         }
+        let oldString = String(oldValue.characters)
+        let newString = String(newValue.characters)
+        guard newString.count > oldString.count, newString.contains(clipboard) else { return nil }
+        let stripResult = URLTrackerStripper.stripTrackingParameters(in: clipboard)
+        guard stripResult.didStrip else { return nil }
+        let nsNew = newString as NSString
+        let pasteRange = nsNew.range(of: clipboard)
+        guard pasteRange.location != NSNotFound,
+          let swiftRange = Range(pasteRange, in: newString)
+        else { return nil }
+        var replaced = newString
+        replaced.replaceSubrange(swiftRange, with: stripResult.cleanedText)
+        let previousSelection = NSRange(location: pasteRange.location, length: 0)
+        onTrackingLinkStripped(stripResult, oldString, previousSelection, [])
+        return AttributedString(replaced)
+      #else
+        return nil
+      #endif
     }
     
     private func canPaste() -> Bool {
@@ -820,6 +875,7 @@ struct ModernEnhancedRichTextEditor: View {
     /// selection when a range is selected), for @ mention detection.
     var onAttributedTextAndCursorChanged: ((AttributedString, Int) -> Void)?
     var onLinkCreationRequested: ((String, NSRange) -> Void)?
+    var onTrackingLinkStripped: TrackingLinkStrippedCallback?
     
     // Local selection state for modern TextEditor; stored as Any for availability safety
     @State private var modernSelectionStorage: Any? = nil
@@ -845,7 +901,8 @@ struct ModernEnhancedRichTextEditor: View {
                         onAttributedTextChanged?(text)
                         onAttributedTextAndCursorChanged?(text, cursorUTF16Offset(in: text))
                     },
-                    onLinkCreationRequested: onLinkCreationRequested
+            onLinkCreationRequested: onLinkCreationRequested,
+            onTrackingLinkStripped: onTrackingLinkStripped
                 )
                 .onAppear {
                     // Convert NSAttributedString to AttributedString for new implementation
@@ -906,6 +963,7 @@ private struct ModernTextEditorWrapper: View {
     var onGenmojiDetected: (([Data]) -> Void)?
     var onTextChanged: ((AttributedString) -> Void)?
     var onLinkCreationRequested: ((String, NSRange) -> Void)?
+    var onTrackingLinkStripped: TrackingLinkStrippedCallback?
     
     var body: some View {
         ModernTextEditor(
@@ -915,7 +973,8 @@ private struct ModernTextEditorWrapper: View {
             onImagePasted: onImagePasted,
             onGenmojiDetected: onGenmojiDetected,
             onTextChanged: onTextChanged,
-            onLinkCreationRequested: onLinkCreationRequested
+        onLinkCreationRequested: onLinkCreationRequested,
+        onTrackingLinkStripped: onTrackingLinkStripped
         )
     }
 }

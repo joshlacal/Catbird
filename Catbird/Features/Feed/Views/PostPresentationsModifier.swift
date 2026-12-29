@@ -60,6 +60,9 @@ struct PostPresentationsModifier: ViewModifier {
         anchor
           .modifier(PostRevisionPresenter(state: postState, viewModel: viewModel, menu: contextMenuViewModel))
           .modifier(PostTranslationPresenter(state: postState, post: postState.currentPost))
+          .sheet(item: $postState.loggedOutPreviewTarget) { target in
+            LoggedOutPreviewSheet(target: target)
+          }
           .sheet(isPresented: $postState.showingReportView) {
             if case .circle(let circle) = visibilityContext {
               CircleReportView(
@@ -148,6 +151,10 @@ struct PostPresentationsModifier: ViewModifier {
             }
           } message: {
             Text(postState.muteUserConfirmationMessage(handle: postState.currentPostBox.value.author.handle.description))
+          }
+          .sheet(item: $postState.recordInspectorTarget) { target in
+            ATProtoRecordInspectorSheet(target: target)
+              .toastContainer(using: appState.toastManager)
           }
           .alert("Mute Thread", isPresented: $postState.showMuteThreadConfirmation) {
             Button("Cancel", role: .cancel) { }
