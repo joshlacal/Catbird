@@ -2844,7 +2844,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     _ requestedID: String,
     recipientDID: String,
     maxWaitTime _: TimeInterval = 10.0
-  ) async -> (conversationID: String, groupID: Data)? {
+  ) async -> MLSConversationRoute? {
     guard let recipientAppState = await getAppStateForUser(recipientDID),
           let coordinator = await recipientAppState.getOrOpenMLSCoordinator(),
           let rows = try? await coordinator.listConversations(limit: 200)
@@ -2862,7 +2862,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     else {
       return nil
     }
-    return (canonicalID, match.groupId)
+    return MLSConversationRoute(conversationID: canonicalID, groupID: match.groupId, title: match.title)
   }
 
   private func decryptAndPresentMLSNotification(
@@ -2876,8 +2876,10 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) async {
     let resolvedConvoID: String
+    var resolvedTitle: String?
     if let resolved = await resolveMLSConversationRoute(convoId, recipientDID: recipientDid) {
       resolvedConvoID = resolved.conversationID
+      resolvedTitle = resolved.title
     } else if MLSConversationIdentityBoundary.isCanonicalStableID(convoId) {
       resolvedConvoID = convoId
     } else {
@@ -2930,14 +2932,26 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
       if !preview.fallbackGeneric {
         if let recipientState = await getAppStateForUser(recipientDid) {
-          await recipientState.loadMLSConversations()
+          Task { @MainActor in
+            await recipientState.loadMLSConversations()
+          }
         }
-        await presentDecryptedNotification(
+        let knownTitle = ForegroundMLSPushEnrichment.preferredTitle(
+          previewTitle: preview.groupTitle,
+          routeTitle: resolvedTitle
+        )
+        let decrypted = ForegroundMLSDecryptedMessage(
           plaintext: preview.body,
           convoId: resolvedConvoID,
           messageId: preview.messageId,
           recipientDid: recipientDid,
           senderDid: preview.senderDid.isEmpty ? senderHint : preview.senderDid,
+          conversationTitle: knownTitle,
+          epoch: epoch,
+          seq: seq
+        )
+        await presentDecryptedNotification(
+          decrypted,
           originalNotification: originalNotification,
           completionHandler: completionHandler
         )
@@ -2949,12 +2963,18 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
          let messages = try? await coordinator.listMessages(conversationId: resolvedConvoID, limit: 50),
          let cached = messages.first(where: { $0.messageId == messageId || (seq != nil && $0.seq == entrySeq) })
       {
-        await presentDecryptedNotification(
+        let decrypted = ForegroundMLSDecryptedMessage(
           plaintext: cached.plaintext,
           convoId: resolvedConvoID,
           messageId: cached.messageId,
           recipientDid: recipientDid,
           senderDid: cached.senderDid,
+          conversationTitle: resolvedTitle,
+          epoch: epoch,
+          seq: seq
+        )
+        await presentDecryptedNotification(
+          decrypted,
           originalNotification: originalNotification,
           completionHandler: completionHandler
         )
@@ -3099,14 +3119,14 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   /// NOTE: When the app is in foreground, iOS bypasses the Notification Service Extension,
   /// so we must replicate its “rich notification” logic here (sender + group title + avatar).
   private func presentDecryptedNotification(
-    plaintext: String,
-    convoId: String,
-    messageId: String,
-    recipientDid: String,
-    senderDid knownSenderDid: String? = nil,
+    _ message: ForegroundMLSDecryptedMessage,
     originalNotification: UNNotification,
     completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) async {
+    let convoId = message.convoId
+    let messageId = message.messageId
+    let recipientDid = message.recipientDid
+
     // Suppress notification if user is currently viewing this conversation
     #if os(iOS)
     if MLSActiveConversationTracker.shared.isActive(convoId) {
@@ -3126,7 +3146,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     // The engine returns the message text for a text message and the raw payload JSON for
     // anything else; control messages (removed reactions, edits, receipts) are not announced.
-    switch MLSChatPayloadPreview.notificationBody(forEngineBody: plaintext) {
+    switch MLSChatPayloadPreview.notificationBody(forEngineBody: message.plaintext) {
     case .visible(let body):
       content.body = body
     case .silent:
@@ -3136,13 +3156,22 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     let conversationTitle = await getMLSConversationTitle(
-      convoId: convoId, recipientDid: recipientDid)
+      convoId: convoId,
+      recipientDid: recipientDid,
+      knownTitle: message.conversationTitle
+    )
 
     // Prefer known sender DID (from MLS credential), fall back to DB lookup, then push payload.
     // Treat empty strings as nil to trigger fallbacks.
-    var senderDid = knownSenderDid?.isEmpty == false ? knownSenderDid : nil
+    var senderDid = message.senderDid?.isEmpty == false ? message.senderDid : nil
     if senderDid == nil {
-      senderDid = await getMLSSenderDID(messageId: messageId, recipientDid: recipientDid)
+      senderDid = await getMLSSenderDID(
+        convoId: convoId,
+        messageId: messageId,
+        recipientDid: recipientDid,
+        epoch: message.epoch,
+        seq: message.seq
+      )
     }
     if senderDid == nil {
       senderDid = originalNotification.request.content.userInfo["sender_did"] as? String
@@ -3212,8 +3241,13 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     if let senderDid = canonicalSenderDid { modifiedUserInfo["sender_did"] = senderDid }
     content.userInfo = modifiedUserInfo
 
-    if let avatarURL = senderAvatarURL {
-      await attachProfilePhoto(to: content, from: avatarURL)
+    if canonicalSenderDid != nil || senderAvatarURL != nil {
+      await attachProfilePhoto(
+        to: content,
+        from: senderAvatarURL,
+        senderDid: canonicalSenderDid,
+        recipientDid: recipientDid
+      )
     }
 
     await scheduleDecrypted(content, completionHandler: completionHandler)
@@ -3244,72 +3278,66 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       String.init) ?? trimmed
   }
 
-  private func getMLSConversationTitle(convoId: String, recipientDid: String) async -> String? {
-    guard let recipientState = await getAppStateForUser(recipientDid),
-          let coordinator = await recipientState.getOrOpenMLSCoordinator(),
-          let rows = try? await coordinator.listConversations(limit: 200)
-    else {
-      return nil
-    }
-    guard let title = rows.first(where: { $0.conversationId == convoId })?.title?
-      .trimmingCharacters(in: .whitespacesAndNewlines),
-      !title.isEmpty
-    else {
-      return nil
-    }
-    // A chat with one other person is named after them, and a title saved when it was
-    // made can hold that person's old name, so leave it out and show only the sender.
-    if let members = try? await coordinator.listMembers(conversationId: convoId) {
-      var others = Set<String>()
-      for member in members {
-        let root = MLSCredentialBinding.credentialRootDID(member)
-        let did = root.isEmpty ? member : root
-        guard !did.isEmpty, !MLSCredentialBinding.isSameAccount(did, as: recipientDid) else { continue }
-        others.insert(did)
-      }
-      if others.count == 1 {
-        return nil
-      }
-    }
-    return title
-  }
-
-  private func getMLSSenderDIDByOrder(
-    convoId: String, recipientDid: String, epoch: Int?, seq: Int?
+  private func getMLSConversationTitle(
+    convoId: String,
+    recipientDid: String,
+    knownTitle: String? = nil
   ) async -> String? {
-    guard let epoch, let seq,
-          let recipientState = await getAppStateForUser(recipientDid),
-          let coordinator = await recipientState.getOrOpenMLSCoordinator(),
-          let messages = try? await coordinator.listMessages(conversationId: convoId, limit: 100)
-    else {
+    guard let recipientState = await getAppStateForUser(recipientDid) else {
       return nil
     }
-    guard let match = messages.first(where: { $0.epoch == UInt64(max(0, epoch)) && $0.seq == Int64(seq) }),
-          !match.senderDid.isEmpty,
-          match.senderDid != "unknown"
-    else {
-      return nil
-    }
-    return match.senderDid
+    return await ForegroundMLSPushEnrichment.resolveConversationTitle(
+      knownTitle: knownTitle,
+      recipientDid: recipientDid,
+      inMemoryTitle: {
+        await MainActor.run {
+          recipientState.mlsConversations.first(where: { $0.id == convoId })?.name
+        }
+      },
+      fetchStoredTitle: {
+        guard let coordinator = await recipientState.getOrOpenMLSCoordinator(),
+          let rows = try? await coordinator.listConversations(limit: 200)
+        else {
+          return nil
+        }
+        return rows.first(where: { $0.conversationId == convoId })?.title
+      },
+      fetchMembers: {
+        guard let coordinator = await recipientState.getOrOpenMLSCoordinator() else {
+          return nil
+        }
+        return try? await coordinator.listMembers(conversationId: convoId)
+      }
+    )
   }
 
-  private func getMLSSenderDID(messageId: String, recipientDid: String) async -> String? {
+  private func getMLSSenderDID(
+    convoId: String,
+    messageId: String,
+    recipientDid: String,
+    epoch: Int? = nil,
+    seq: Int? = nil
+  ) async -> String? {
     guard let recipientState = await getAppStateForUser(recipientDid),
-          let coordinator = await recipientState.getOrOpenMLSCoordinator(),
-          let convos = try? await coordinator.listConversations(limit: 50)
+      let coordinator = await recipientState.getOrOpenMLSCoordinator(),
+      let messages = try? await coordinator.listMessages(conversationId: convoId, limit: 50)
     else {
       return nil
     }
-    for convo in convos {
-      if let messages = try? await coordinator.listMessages(conversationId: convo.conversationId, limit: 50),
-         let match = messages.first(where: { $0.messageId == messageId }),
-         !match.senderDid.isEmpty,
-         match.senderDid != "unknown"
-      {
-        return match.senderDid
-      }
+    let candidates = messages.map {
+      MLSMessageSenderCandidate(
+        messageId: $0.messageId,
+        epoch: $0.epoch,
+        seq: $0.seq,
+        senderDid: $0.senderDid
+      )
     }
-    return nil
+    return ForegroundMLSPushEnrichment.selectSenderDID(
+      from: candidates,
+      messageId: messageId,
+      epoch: epoch,
+      seq: seq
+    )
   }
 
   private func getMLSMemberInfo(
@@ -3323,35 +3351,18 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     return (displayName: cached.displayName, handle: cached.handle, avatarURL: cached.avatarURL)
   }
 
-  private func attachProfilePhoto(to content: UNMutableNotificationContent, from url: URL) async {
-    do {
-      let (data, response) = try await URLSession.shared.data(from: url)
-      guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
-        return
-      }
-
-      let mimeType = httpResponse.mimeType ?? "image/jpeg"
-      let fileExtension: String
-      switch mimeType {
-      case "image/png": fileExtension = "png"
-      case "image/gif": fileExtension = "gif"
-      default: fileExtension = "jpg"
-      }
-
-      let tempDir = FileManager.default.temporaryDirectory
-      let fileURL = tempDir.appendingPathComponent("\(UUID().uuidString).\(fileExtension)")
-      try data.write(to: fileURL)
-
-      let attachment = try UNNotificationAttachment(
-        identifier: "avatar",
-        url: fileURL,
-        options: [UNNotificationAttachmentOptionsTypeHintKey: mimeType]
-      )
-
-      content.attachments = [attachment]
-    } catch {
-      // Non-fatal
-    }
+  private func attachProfilePhoto(
+    to content: UNMutableNotificationContent,
+    from url: URL?,
+    senderDid: String?,
+    recipientDid: String
+  ) async {
+    await ForegroundMLSPushEnrichment.attachProfilePhoto(
+      to: content,
+      avatarURL: url,
+      senderDid: senderDid,
+      recipientDid: recipientDid
+    )
   }
 
   private func formatShortDID(_ did: String) -> String {
