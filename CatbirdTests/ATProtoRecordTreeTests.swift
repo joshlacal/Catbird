@@ -91,10 +91,12 @@ struct ATProtoRecordTreeTests {
 
     let typedPost = try JSONDecoder().decode(AppBskyFeedPost.self, from: jsonData)
     #expect(ATProtoPostMetadataExtractor.extractVia(from: typedPost) == "Catbird iOS")
-    #expect(ATProtoPostMetadataExtractor.extractVia(from: ATProtocolUnknown(typedPost)) == "Catbird iOS")
-    #expect(ATProtoPostMetadataExtractor.extractVia(fromJSON: jsonData) == "Catbird iOS")
+    let record = try ATProtocolUnknown(typedPost).toData()
+    #expect(ATProtoPostMetadataExtractor.extractVia(from: record) == "Catbird iOS")
+    let decoded = try JSONDecoder().decode(ATProtoData.self, from: jsonData)
+    #expect(ATProtoPostMetadataExtractor.extractVia(from: decoded) == "Catbird iOS")
 
-    let extras = ATProtoPostMetadataExtractor.extensionFields(fromJSON: jsonData)
+    let extras = ATProtoPostMetadataExtractor.extensionFields(from: decoded)
     #expect(Set(extras.keys) == Set(["via", "blue.catbird.clientBuild"]))
     #expect(extras["blue.catbird.clientBuild"]?.intValue == 542)
 
@@ -105,7 +107,8 @@ struct ATProtoRecordTreeTests {
   @Test("Structured record tree emits extension, byteSlice facet, and strongRef badges with graph links")
   func structuredTreeBadgesAndGraphTraversal() throws {
     let jsonData = try Self.samplePostJSONData()
-    let nodes = try ATProtoRecordTreeBuilder.buildNodes(fromJSON: jsonData)
+    let decoded = try JSONDecoder().decode(ATProtoData.self, from: jsonData)
+    let nodes = ATProtoRecordTreeBuilder.buildNodes(from: decoded)
 
     let viaNode = try #require(nodes.first(where: { $0.key == "via" }))
     #expect(viaNode.isExtensionField == true)

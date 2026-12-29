@@ -46,7 +46,7 @@
         split.canPinOrUnpinDetail
       else { return }
       PlatformHaptics.light()
-      _ = split.togglePinDetailPane(animated: true)
+      self.mainTabBarController.sceneContext.togglePinDetailPane()
     }
   }
 #endif
