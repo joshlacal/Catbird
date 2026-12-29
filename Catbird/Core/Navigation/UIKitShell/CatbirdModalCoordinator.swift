@@ -91,6 +91,7 @@
     var presentedSettingsRequestID: UUID?
     var presentedCopilotRequestID: UUID?
     var presentedExternalIntent: ExternalURLIntent?
+    let recordInspector = CatbirdRecordInspectorModalState()
 
     private var lastReportedModalBlocked = false
     private var wasAppLockWithholdingContent = false
@@ -164,6 +165,7 @@
       self.reconcileSettingsRequest(self.sceneContext.settingsRequest)
       self.reconcileAccountSwitcher(showing: self.sceneContext.showingAccountSwitcher)
       self.reconcileCopilotRequest(self.sceneContext.copilotRequest)
+      self.reconcileRecordInspector()
       self.reconcileExternalIntent(self.sceneContext.urlHandler.externalIntentPresenter.activeIntent)
     }
 
@@ -181,6 +183,7 @@
       self.sceneContext.settingsRequest = nil
       self.sceneContext.showingAccountSwitcher = false
       self.sceneContext.copilotRequest = nil
+      self.sceneContext.recordInspectorRequest = nil
       self.sceneContext.urlHandler.externalIntentPresenter.clearActiveIntent()
       self.dismissAllModals(animated: false)
       self.notifyModalBlockedIfNeeded()
@@ -225,12 +228,11 @@
         tracking: { _ = $0.copilotRequest?.id },
         onChange: { [weak self] in self?.reconcileCopilotRequest($0.copilotRequest) }
       )
+      self.startObservingRecordInspector()
       self.intentObserver = UIKitStateObserver(
         observing: self.sceneContext.urlHandler.externalIntentPresenter,
         tracking: { _ = $0.activeIntent },
-        onChange: { [weak self] presenter in
-          self?.reconcileExternalIntent(presenter.activeIntent)
-        }
+        onChange: { [weak self] in self?.reconcileExternalIntent($0.activeIntent) }
       )
       self.appLockObserver = UIKitStateObserver(
         observing: self.appStateManager.appLock,
@@ -252,6 +254,7 @@
       self.settingsObserver?.stopObserving()
       self.switcherObserver?.stopObserving()
       self.copilotObserver?.stopObserving()
+      self.recordInspector.stopObserving()
       self.intentObserver?.stopObserving()
       self.appLockObserver?.stopObserving()
       self.lifecycleObserver?.stopObserving()
@@ -387,6 +390,7 @@
       self.presentedSettingsRequestID = nil
       self.presentedCopilotRequestID = nil
       self.presentedExternalIntent = nil
+      self.recordInspector.reset()
       if let host = self.hostViewController, host.presentedViewController != nil {
         host.dismiss(animated: animated)
       }

@@ -14,6 +14,9 @@ enum FeedMenuActionID: Hashable, Sendable {
   case likedBy(feedURI: String)
   case shareFeed(URL)
   case reportFeed
+  case inspectRecord(uriString: String, liveCID: String?)
+  case copyATURI(String)
+  case copyAuthorDID(String)
 }
 
 struct FeedMenuAction: Equatable, Sendable {
@@ -55,11 +58,40 @@ struct FeedMenuContext: Sendable {
   let hasShowInHome: Bool
   let isCopilotAvailable: Bool
   let generatorURI: String?
+  let generatorCID: String?
+  let creatorDID: String?
   let likeMenuTitle: String
   let isLiked: Bool
   let isLiking: Bool
   let displayedLikeCount: Int
   let shareURL: URL?
+  let isDeveloperModeEnabled: Bool
+
+  init(
+    hasShowInHome: Bool,
+    isCopilotAvailable: Bool,
+    generatorURI: String?,
+    generatorCID: String? = nil,
+    creatorDID: String? = nil,
+    likeMenuTitle: String,
+    isLiked: Bool,
+    isLiking: Bool,
+    displayedLikeCount: Int,
+    shareURL: URL?,
+    isDeveloperModeEnabled: Bool = false
+  ) {
+    self.hasShowInHome = hasShowInHome
+    self.isCopilotAvailable = isCopilotAvailable
+    self.generatorURI = generatorURI
+    self.generatorCID = generatorCID
+    self.creatorDID = creatorDID
+    self.likeMenuTitle = likeMenuTitle
+    self.isLiked = isLiked
+    self.isLiking = isLiking
+    self.displayedLikeCount = displayedLikeCount
+    self.shareURL = shareURL
+    self.isDeveloperModeEnabled = isDeveloperModeEnabled
+  }
 }
 
 // MARK: - FeedMenuDescriptor
@@ -82,7 +114,47 @@ struct FeedMenuDescriptor: Equatable, Sendable {
       sections.append(copilotSection)
     }
     sections.append(contentsOf: Self.makeGeneratorSections(context: context))
+    if let developerSection = Self.makeDeveloperSection(context: context) {
+      sections.append(developerSection)
+    }
     return FeedMenuDescriptor(sections: sections)
+  }
+
+  private static func makeDeveloperSection(context: FeedMenuContext) -> FeedMenuSection? {
+    guard context.isDeveloperModeEnabled, let generatorURI = context.generatorURI else {
+      return nil
+    }
+    var items: [FeedMenuItem] = [
+      .action(
+        FeedMenuAction(
+          id: .inspectRecord(uriString: generatorURI, liveCID: context.generatorCID),
+          title: String(
+            localized: "Inspect ATProto Record",
+            comment: "Developer menu item to inspect feed generator record."
+          ),
+          systemImage: "curlybraces"
+        )
+      ),
+      .action(
+        FeedMenuAction(
+          id: .copyATURI(generatorURI),
+          title: String(localized: "Copy AT-URI", comment: "Developer menu item to copy feed AT-URI."),
+          systemImage: "link"
+        )
+      )
+    ]
+    if let creatorDID = context.creatorDID, !creatorDID.isEmpty {
+      items.append(
+        .action(
+          FeedMenuAction(
+            id: .copyAuthorDID(creatorDID),
+            title: String(localized: "Copy Author DID", comment: "Developer menu item to copy feed creator DID."),
+            systemImage: "person.text.rectangle"
+          )
+        )
+      )
+    }
+    return FeedMenuSection(id: "developer", items: items)
   }
 
   private static func makeHomeSection(context: FeedMenuContext) -> FeedMenuSection? {

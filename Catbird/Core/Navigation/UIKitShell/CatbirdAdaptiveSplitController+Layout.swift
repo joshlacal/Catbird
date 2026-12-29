@@ -16,12 +16,15 @@
 
       let bounds = self.view.bounds
       let usableWidth = bounds.width
+      let isRegular = self.traitCollection.horizontalSizeClass == .regular
+      self.pinnedDetailState.updateGeometry(width: usableWidth, isRegularHorizontalSizeClass: isRegular)
+
       let newIsSplit = self.shouldActivateSplit(for: usableWidth)
       let wasSplit = self.isSplitActive
       self.isSplitActive = newIsSplit
 
       if newIsSplit != wasSplit {
-        self.transferPushedStack(enteringSplit: newIsSplit)
+        self.handleSplitTransition(enteringSplit: newIsSplit)
       }
 
       let newShowsDetail = self.shouldShowDetailPane(isSplit: newIsSplit)
@@ -39,8 +42,12 @@
         )
       }
 
+      self.syncPinToolbarButtons()
       self.reportIsRootIfNeeded()
       self.reportHidesBottomBarIfNeeded()
+      if newIsSplit != wasSplit {
+        self.onPinStateChanged?()
+      }
     }
 
     private func shouldActivateSplit(for usableWidth: CGFloat) -> Bool {
@@ -56,10 +63,27 @@
     private func shouldShowDetailPane(isSplit: Bool) -> Bool {
       switch self.policy {
       case .wideAdaptive:
-        return isSplit && !self.currentRoutes.isEmpty
+        return isSplit && (!self.currentRoutes.isEmpty || self.isDetailPanePinned)
       case .regularSplit:
         return isSplit
       }
+    }
+
+    private func handleSplitTransition(enteringSplit: Bool) {
+      if self.isDetailPanePinned {
+        if enteringSplit {
+          self.dockedThreadState?.clearCollapsedPinnedFallbackIfNeeded()
+          let detailNav = self.ensureDetailNavigationController()
+          if detailNav.renderedRoutes != self.pinnedDetailState.pinnedRoutes {
+            detailNav.apply(routes: self.pinnedDetailState.pinnedRoutes, animated: false)
+          }
+          self.rebindDetailControllersToDetailPath()
+        } else {
+          self.surfaceCollapsedPinnedFallbackIfPossible()
+        }
+        return
+      }
+      self.transferPushedStack(enteringSplit: enteringSplit)
     }
 
     private func transferPushedStack(enteringSplit: Bool) {
