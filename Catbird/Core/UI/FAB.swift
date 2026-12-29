@@ -84,6 +84,9 @@ struct FAB: View {
   let revertDraftAction: (() -> Void)?
   let clearDraftAction: (() -> Void)?
   let askCatbirdAction: (() -> Void)?
+  let dockedThreadTitle: String?
+  let restoreDockedThreadAction: (() -> Void)?
+  let dismissDockedThreadAction: (() -> Void)?
   let matchedSourceID: String
   let embedsInUIKitHost: Bool
 
@@ -113,6 +116,9 @@ struct FAB: View {
     revertDraftAction: (() -> Void)? = nil,
     clearDraftAction: (() -> Void)? = nil,
     askCatbirdAction: (() -> Void)? = nil,
+    dockedThreadTitle: String? = nil,
+    restoreDockedThreadAction: (() -> Void)? = nil,
+    dismissDockedThreadAction: (() -> Void)? = nil,
     matchedSourceID: String = "compose",
     embedsInUIKitHost: Bool = false
   ) {
@@ -130,6 +136,9 @@ struct FAB: View {
     self.revertDraftAction = revertDraftAction
     self.clearDraftAction = clearDraftAction
     self.askCatbirdAction = askCatbirdAction
+    self.dockedThreadTitle = dockedThreadTitle
+    self.restoreDockedThreadAction = restoreDockedThreadAction
+    self.dismissDockedThreadAction = dismissDockedThreadAction
     self.matchedSourceID = matchedSourceID
     self.embedsInUIKitHost = embedsInUIKitHost
   }
@@ -145,7 +154,11 @@ struct FAB: View {
   var body: some View {
     Group {
       if embedsInUIKitHost {
-        composeMenuControl
+        HStack(spacing: Space.md) {
+          dockedThreadPillIfVisible
+          composeMenuControl
+        }
+        .catbirdAnimation(MotionIntent.enter, value: showsDockedThreadPill)
       } else {
         VStack {
           Spacer()
@@ -155,10 +168,12 @@ struct FAB: View {
                 .accessibilityLabel("Feeds")
                 .accessibilityHint("Browse and switch feeds")
             }
-            Spacer()
+            Spacer(minLength: 0)
+            dockedThreadPillIfVisible
             composeMenuControl
           }
           .padding(buttonInsets)
+          .catbirdAnimation(MotionIntent.enter, value: showsDockedThreadPill)
         }
       }
     }
@@ -449,7 +464,7 @@ struct FAB: View {
     )
   }
 
-  private static func triggerTapHaptic() {
+  static func triggerTapHaptic() {
     #if os(iOS)
     PlatformHaptics.light()
     #endif

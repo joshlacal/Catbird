@@ -72,13 +72,20 @@ extension PostComposerViewModel {
         return try await uploadPublicImagesEmbed(from: inputs, skipCircleCheck: true)
     }
 
+  private func resolveImageUploadClient() async throws -> ATProtoClient? {
+    if isPostingAsAlternateAccount {
+      return try await resolveActivePostingClient()
+    }
+    return appState.atProtoClient
+  }
+
     /// Uploads pre-validated `Sendable` image snapshots with bounded concurrency and preserves
     /// exact attachment ordering.
     func uploadPublicImagesEmbed(
         from inputs: [PreparedImageUploadInput],
         skipCircleCheck: Bool = false
     ) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-        guard !inputs.isEmpty, let client = appState.atProtoClient else {
+    guard !inputs.isEmpty, let client = try await resolveImageUploadClient() else {
             logger.trace("PostComposerUploading: uploadPublicImagesEmbed - no media items or client")
             return nil
         }
@@ -285,12 +292,25 @@ extension PostComposerViewModel {
             throw CircleError.invalidParameter("Video and audio are unavailable in Circles.")
         }
         guard let videoItem = suppliedItem ?? videoItem else { return nil }
-        guard let mediaUploadManager = mediaUploadManager, let client = appState.atProtoClient else {
-            throw VideoUploadError.noClientAvailable
+    let client: ATProtoClient
+    let mediaUploadManager: MediaUploadManager
+    let targetAccountDID: String
+    if isPostingAsAlternateAccount {
+      client = try await resolveActivePostingClient()
+      mediaUploadManager = MediaUploadManager(client: client)
+      targetAccountDID = activePostingAccount.did
+    } else {
+      guard let existingManager = self.mediaUploadManager, let activeClient = appState.atProtoClient else {
+        throw VideoUploadError.noClientAvailable
+      }
+      client = activeClient
+      mediaUploadManager = existingManager
+      targetAccountDID = appState.userDID
         }
 
         let context = mediaLoadContext()
-        guard let accountDID = context.accountDID else { throw VideoUploadError.noClientAvailable }
+    let accountDID = targetAccountDID
+    guard !accountDID.isEmpty else { throw VideoUploadError.noClientAvailable }
         let videoID = videoItem.id
         let originalURL = videoItem.rawVideoURL
         let originalData = videoItem.videoData
@@ -302,15 +322,26 @@ extension PostComposerViewModel {
         guard let owner = videoUploadOwner(for: videoID, entryID: entryID) else {
             throw VideoUploadError.noClientAvailable
         }
+    let isAlternateAccount = isPostingAsAlternateAccount
         let initiatingAppState = appState
         let isAccountCurrent: @MainActor @Sendable () -> Bool = { [weak initiatingAppState] in
             guard let initiatingAppState else { return false }
+      if isAlternateAccount {
+        return !initiatingAppState.isAccountSwitchSuspended
+      }
             return initiatingAppState.userDID == accountDID && initiatingAppState.atProtoClient === client
         }
         let isCurrent: @MainActor @Sendable () -> Bool = { [weak self, weak mediaUploadManager] in
             guard let self, let mediaUploadManager,
-                  self.ownsMediaLoad(context), self.appState.atProtoClient === client,
-                  self.mediaUploadManager === mediaUploadManager else { return false }
+        self.ownsMediaLoad(context)
+      else { return false }
+      if isAlternateAccount {
+        guard self.activePostingAccount.did == accountDID else { return false }
+      } else {
+        guard self.appState.atProtoClient === client,
+          self.mediaUploadManager === mediaUploadManager
+        else { return false }
+      }
             let currentItem: MediaItem?
             if let entryID {
                 currentItem = self.threadEntries.first(where: { $0.id == entryID })?.videoItem

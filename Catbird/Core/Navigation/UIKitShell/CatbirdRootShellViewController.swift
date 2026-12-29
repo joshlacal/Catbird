@@ -119,18 +119,22 @@
     override var canBecomeFirstResponder: Bool { true }
 
     override var keyCommands: [UIKeyCommand]? {
-      guard CopilotAvailability.isAvailable,
-        !self.appStateManager.appLock.shouldWithholdContent(for: self.appStateManager.lifecycle),
-        !self.appState.userDID.isEmpty,
-        self.appState.ageAccess.allows(.generalContent)
-      else { return super.keyCommands }
-      let askCommand = UIKeyCommand(
-        title: String(localized: "Ask Catbird", comment: "Keyboard shortcut command to toggle Ask Catbird."),
-        action: #selector(self.handleAskCatbirdKeyCommand),
-        input: "k",
-        modifierFlags: .command
-      )
-      return (super.keyCommands ?? []) + [askCommand]
+      var commands = super.keyCommands ?? []
+      guard self.isShellContentUnlocked else { return commands.isEmpty ? nil : commands }
+      if CopilotAvailability.isAvailable {
+        commands.append(
+          UIKeyCommand(
+            title: String(localized: "Ask Catbird", comment: "Keyboard shortcut command to toggle Ask Catbird."),
+            action: #selector(self.handleAskCatbirdKeyCommand),
+            input: "k",
+            modifierFlags: .command
+          )
+        )
+      }
+      if let pinCommand = self.makePinDetailPaneKeyCommand() {
+        commands.append(pinCommand)
+      }
+      return commands.isEmpty ? nil : commands
     }
 
     override func viewDidLoad() {
@@ -257,11 +261,7 @@
     }
 
     @objc fileprivate func handleAskCatbirdKeyCommand() {
-      guard CopilotAvailability.isAvailable,
-        !self.appStateManager.appLock.shouldWithholdContent(for: self.appStateManager.lifecycle),
-        !self.appState.userDID.isEmpty,
-        self.appState.ageAccess.allows(.generalContent)
-      else { return }
+      guard CopilotAvailability.isAvailable, self.isShellContentUnlocked else { return }
       if self.sceneContext.copilotRequest != nil {
         self.sceneContext.copilotRequest = nil
       } else {

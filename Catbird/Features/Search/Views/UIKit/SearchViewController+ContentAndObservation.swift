@@ -247,6 +247,9 @@
           onSeeAllSavedSearches: { [weak self] in
             self?.setSearchFieldFocused(false)
             self?.presentAllSavedSearchesSheet()
+          },
+          onUpdateSearchText: { [weak self] updatedQuery in
+            self?.applyOperatorQueryUpdate(updatedQuery)
           }
         )
       )
