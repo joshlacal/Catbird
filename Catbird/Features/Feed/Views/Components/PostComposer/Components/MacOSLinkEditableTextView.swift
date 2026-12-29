@@ -9,6 +9,7 @@
       weak var linkCreationDelegate: LinkCreationDelegate?
       var isTextOnly = false
       var onMediaPasted: (([NSItemProvider]) -> Void)?
+      var onTrackingLinkStripped: ((URLTrackerStripResult, String, NSRange) -> Void)?
       var onRichTextPasted: ((NSTextView) -> Void)?
       var onBoundsWidthChanged: ((NSTextView) -> Void)?
       var requestFocusOnAttach = false
@@ -121,6 +122,10 @@
           return
         }
 
+        if tryPasteWithTrackingStrip(from: pasteboard) {
+          return
+        }
+
         if isTextOnly {
           pasteAsPlainText(sender)
           return
@@ -128,6 +133,20 @@
 
         super.paste(sender)
         onRichTextPasted?(self)
+      }
+
+      private func tryPasteWithTrackingStrip(from pasteboard: NSPasteboard) -> Bool {
+        guard isEditable, let onTrackingLinkStripped else { return false }
+        let rawText = pasteboard.string(forType: .string) ?? pasteboard.string(forType: .URL)
+        guard let rawText, !rawText.isEmpty else { return false }
+        let stripResult = URLTrackerStripper.stripTrackingParameters(in: rawText)
+        guard stripResult.didStrip else { return false }
+
+        let previousText = string
+        let previousSelection = selectedRange()
+        insertText(stripResult.cleanedText, replacementRange: previousSelection)
+        onTrackingLinkStripped(stripResult, previousText, previousSelection)
+        return true
       }
 
       @objc private func handleCreateLinkMenuAction(_ sender: Any?) {

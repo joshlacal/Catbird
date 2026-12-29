@@ -18,6 +18,7 @@ struct RichEditorContainer: View {
   let onGenmojiDetected: ([String]) -> Void
   let onTextChanged: (NSAttributedString, Int) -> Void
   let onLinkCreationRequested: (String, NSRange) -> Void
+  var onTrackingLinkStripped: TrackingLinkStrippedCallback?
 
   let focusOnAppear: Bool
   let focusActivationID: UUID?
@@ -56,6 +57,7 @@ struct RichEditorContainer: View {
         onMediaPasted: onMediaPasted,
         onTextChanged: onTextChanged,
         onLinkCreationRequested: onLinkCreationRequested,
+        onTrackingLinkStripped: onTrackingLinkStripped,
         focusOnAppear: focusOnAppear,
         focusActivationID: focusActivationID,
         textOnly: textOnly,
@@ -84,6 +86,7 @@ struct RichEditorContainer: View {
       onMediaPasted: onMediaPasted,
       onTextChanged: onTextChanged,
       onLinkCreationRequested: onLinkCreationRequested,
+        onTrackingLinkStripped: onTrackingLinkStripped,
       focusOnAppear: focusOnAppear,
       focusActivationID: focusActivationID,
       onPhotosAction: onPhotosAction,

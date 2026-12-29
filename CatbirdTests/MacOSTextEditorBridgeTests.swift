@@ -215,6 +215,39 @@
       #expect(receivedProviders.count == 1)
     }
 
+    @Test("Pasting a URL with tracking parameters strips trackers and notifies callback")
+    func trackingLinkPasteStripsParameters() {
+      let (_, textView) = MacOSTextEditorBridge.LinkEditableTextView.makeScrollableTextView()
+      textView.isEditable = true
+      textView.string = "Check "
+      textView.setSelectedRange(NSRange(location: 6, length: 0))
+
+      let pasteboard = NSPasteboard.withUniqueName()
+      defer { pasteboard.releaseGlobally() }
+      pasteboard.clearContents()
+      pasteboard.setString("https://example.com/post?id=42&utm_source=test", forType: .string)
+
+      struct StrippedEvent {
+        let result: URLTrackerStripResult
+        let previousText: String
+        let previousSelection: NSRange
+      }
+
+      var strippedEvents: [StrippedEvent] = []
+      textView.onTrackingLinkStripped = { result, previousText, previousSelection in
+        strippedEvents.append(
+          StrippedEvent(result: result, previousText: previousText, previousSelection: previousSelection)
+        )
+      }
+
+      textView.handlePaste(from: pasteboard, sender: nil)
+      #expect(textView.string == "Check https://example.com/post?id=42")
+      #expect(strippedEvents.count == 1)
+      #expect(strippedEvents[0].result.cleanedText == "https://example.com/post?id=42")
+      #expect(strippedEvents[0].previousText == "Check ")
+      #expect(strippedEvents[0].previousSelection == NSRange(location: 6, length: 0))
+    }
+
     @Test("Context menu exposes Create Link only when non-whitespace text is selected and not textOnly")
     func contextMenuLinkCreation() throws {
       let (_, textView) = MacOSTextEditorBridge.LinkEditableTextView.makeScrollableTextView()

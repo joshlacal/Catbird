@@ -13,6 +13,7 @@
     let onMediaPasted: ([NSItemProvider]) -> Void
     let onTextChanged: (NSAttributedString, Int) -> Void
     let onLinkCreationRequested: (String, NSRange) -> Void
+    var onTrackingLinkStripped: TrackingLinkStrippedCallback?
     var focusOnAppear = false
     var focusActivationID: UUID?
     var textOnly = false
@@ -147,6 +148,7 @@
       textView.linkCreationDelegate = textOnly ? nil : context.coordinator
       textView.isTextOnly = textOnly
       textView.onMediaPasted = onMediaPasted
+      textView.onTrackingLinkStripped = makeTrackingStripHandler(coordinator: context.coordinator)
       textView.onRichTextPasted = { [weak coordinator = context.coordinator] pastedTextView in
         coordinator?.sanitizeTextViewIfNeeded(pastedTextView)
       }
@@ -211,6 +213,7 @@
 
       textView.isTextOnly = textOnly
       textView.onMediaPasted = onMediaPasted
+      textView.onTrackingLinkStripped = makeTrackingStripHandler(coordinator: context.coordinator)
       textView.linkCreationDelegate = textOnly ? nil : context.coordinator
       textView.linkTextAttributes = [
         .foregroundColor: NSColor(context.environment.catbirdTheme.accentText),
@@ -221,6 +224,20 @@
       if textView.registeredDraggedTypes != [.string] {
         textView.unregisterDraggedTypes()
         textView.registerForDraggedTypes([.string])
+      }
+    }
+
+    private func makeTrackingStripHandler(
+      coordinator: Coordinator
+    ) -> ((URLTrackerStripResult, String, NSRange) -> Void)? {
+      guard onTrackingLinkStripped != nil else { return nil }
+      return { [weak coordinator] result, previousText, previousSelection in
+        coordinator?.parent.onTrackingLinkStripped?(
+          result,
+          previousText,
+          previousSelection,
+          coordinator?.parent.linkFacets ?? []
+        )
       }
     }
 
