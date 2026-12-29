@@ -10,17 +10,18 @@ struct ReplySourcePostView: View {
   @Binding var path: CatbirdNavigationPath
   @State private var revealsBlockedSource = false
   @Environment(\.moderationPolicy) private var moderationPolicy
+  @Environment(\.catbirdTheme) private var theme
 
   var body: some View {
     let relationship = BlockRelationship(viewer: post.author.viewer)
     Group {
       if relationship.direction != .unknown && !(relationship.canReveal && revealsBlockedSource) {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Space.md) {
           Label(relationship.statusText, systemImage: "hand.raised")
-            .foregroundStyle(.secondary)
+            .foregroundStyle(theme.text(.secondary))
           if relationship.canReveal {
             Button("Show Original Post") { revealsBlockedSource = true }
-              .frame(minHeight: 44)
+              .frame(minHeight: ControlHeight.minHitTarget)
               .accessibilityIdentifier("reply-blocked-source-reveal")
           }
         }
@@ -38,10 +39,10 @@ struct ReplySourcePostView: View {
   /// Header beside the avatar; text and embed behind one body gate, with the
   /// embed behind the media gate as in the feed.
   private func sourceContent(_ moderation: PostModerationPresentation) -> some View {
-    HStack(alignment: .top, spacing: 12) {
+    HStack(alignment: .top, spacing: Space.md) {
       sourceAvatar(concealed: moderation.concealsAvatar)
 
-      VStack(alignment: .leading, spacing: 6) {
+      VStack(alignment: .leading, spacing: Space.sm) {
         if let feedPost = post.record.decoded(AppBskyFeedPost.self) {
           // Same header the feed and thread use: name, verification, pronouns, handle, time.
           PostHeaderView(
@@ -61,11 +62,11 @@ struct ReplySourcePostView: View {
             if let embed = post.embed {
               PostEmbed(embed: embed, mediaModeration: moderation.media, path: $path, authorDID: post.author.did)
                 .environment(\.postID, post.uri.uriString())
-                .padding(.top, 6)
+                .padding(.top, Space.sm)
             }
           }
         } else {
-          VStack(alignment: .leading, spacing: 2) {
+          VStack(alignment: .leading, spacing: Space.hairline) {
             EmbeddedAuthorNameView(
               name: post.author.displayName ?? post.author.handle.description,
               verification: post.author.verification,
@@ -74,11 +75,11 @@ struct ReplySourcePostView: View {
             .appHeadline()
             Text(verbatim: "@\(post.author.handle.description)")
               .appSubheadline()
-              .foregroundStyle(.secondary)
+              .foregroundStyle(theme.text(.secondary))
           }
           .accessibilityElement(children: .combine)
           Text("Original post text is unavailable.")
-            .foregroundStyle(.secondary)
+            .foregroundStyle(theme.text(.secondary))
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -104,7 +105,7 @@ struct ReplySourcePostView: View {
     .clipShape(Circle())
     .overlay {
       if post.author.status?.isLiveNow == true {
-        Circle().strokeBorder(Color.red, lineWidth: 2)
+        Circle().strokeBorder(theme.semantic(.danger), lineWidth: Space.hairline)
       }
     }
     .accessibilityHidden(true)

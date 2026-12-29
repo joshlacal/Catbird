@@ -2983,6 +2983,7 @@ extension NativeFeedRowCoordinator {
     let boldText: Bool
     let isAuthenticated: Bool
     let fontGeneration: Int
+      // periphery:ignore - Synthesized SettingsFingerprint equality invalidates rows when developer mode changes.
       let atprotoDeveloperMode: Bool
 
     @MainActor

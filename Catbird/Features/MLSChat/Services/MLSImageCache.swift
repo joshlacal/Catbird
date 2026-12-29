@@ -268,21 +268,10 @@ final class MLSImageCache: Sendable {
 
   private static func decodeThumbnailCGImage(from data: Data, maxPixelSize: CGFloat) async -> CGImage? {
     guard !Task.isCancelled else { return nil }
+    let targetMaxPixelSize = max(1, Int(maxPixelSize.rounded()))
     let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
       guard !Task.isCancelled else { return nil }
-      let sourceOptions: [CFString: Any] = [
-        kCGImageSourceShouldCache: false
-      ]
-      guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
-        return nil
-      }
-      let thumbOptions: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceShouldCacheImmediately: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-      ]
-      return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary)
+      return ImageIOPipeline.downsample(data: data, maxPixelSize: targetMaxPixelSize)
     }
     return await withTaskCancellationHandler {
       await task.value
@@ -300,32 +289,11 @@ final class MLSImageCache: Sendable {
     guard !Task.isCancelled else { return nil }
     let task = Task.detached(priority: .userInitiated) { () -> CGImage? in
       guard !Task.isCancelled else { return nil }
-      let sourceOptions: [CFString: Any] = [
-        kCGImageSourceShouldCache: false
-      ]
-      guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
+      guard let source = ImageIOPipeline.makeImageSource(from: data) else {
         return nil
       }
-      if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-         let pixelWidth = props[kCGImagePropertyPixelWidth] as? Int,
-         let pixelHeight = props[kCGImagePropertyPixelHeight] as? Int {
-        let maxPixelSize = max(pixelWidth, pixelHeight)
-        if maxPixelSize > 0 {
-          let fullOptions: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-          ]
-          if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, fullOptions as CFDictionary) {
-            return cgImage
-          }
-        }
-      }
-      let decodeOptions: [CFString: Any] = [
-        kCGImageSourceShouldCacheImmediately: true
-      ]
-      return CGImageSourceCreateImageAtIndex(source, 0, decodeOptions as CFDictionary)
+      return ImageIOPipeline.downsample(source, maxPixelSize: nil)
+        ?? ImageIOPipeline.decodePrimaryImage(from: source)
     }
     return await withTaskCancellationHandler {
       await task.value

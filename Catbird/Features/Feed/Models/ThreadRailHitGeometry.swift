@@ -60,17 +60,6 @@ private struct ContinuingRailEntry {
 enum ThreadRailHitGeometry {
   static let hitStripWidth: CGFloat = ControlHeight.minHitTarget
 
-  /// Avatar rect excluded from rail hit zones for post rows.
-  static func avatarExclusionRect(for metrics: ThreadRowMetrics) -> CGRect? {
-    guard metrics.row.isPost else { return nil }
-    return CGRect(
-      x: metrics.markerLeading,
-      y: metrics.markerTop,
-      width: metrics.markerSize,
-      height: metrics.markerSize
-    )
-  }
-
   /// Leading x of the post body/link column excluded from rail hit zones.
   static func bodyColumnLeadingX(for metrics: ThreadRowMetrics) -> CGFloat {
     if metrics.row.isPost {

@@ -625,19 +625,13 @@ enum CopilotImageSupport {
   static func decodeThumbnail(_ data: Data) throws -> CGImage {
     try Task.checkCancellation()
     guard data.count <= maximumDownloadBytes,
-          let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+      let source = ImageIOPipeline.makeImageSource(from: data),
           CGImageSourceGetCount(source) == 1,
-          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let properties = ImageIOPipeline.primaryImageProperties(of: source),
           let width = properties[kCGImagePropertyPixelWidth] as? Int,
           let height = properties[kCGImagePropertyPixelHeight] as? Int,
           width > 0, height > 0, width <= maximumSourcePixels / height else { throw ImageLoadError.invalidImage }
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceShouldCacheImmediately: true,
-      kCGImageSourceThumbnailMaxPixelSize: maximumImageDimension
-    ]
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+    guard let image = ImageIOPipeline.downsample(source, maxPixelSize: maximumImageDimension) else {
       throw ImageLoadError.invalidImage
     }
     try Task.checkCancellation()
