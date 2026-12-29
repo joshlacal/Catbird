@@ -550,8 +550,8 @@ struct CircleManagementView: View {
           } icon: {
             Image(systemName: "exclamationmark.triangle.fill")
           }
-            .foregroundStyle(catbirdTheme.semantic(.warning))
-            .appFont(AppTextRole.subheadline)
+          .foregroundStyle(catbirdTheme.semantic(.warning))
+          .appFont(AppTextRole.subheadline)
           Button("Retry Activation") {
             retryActivation(for: vm)
           }

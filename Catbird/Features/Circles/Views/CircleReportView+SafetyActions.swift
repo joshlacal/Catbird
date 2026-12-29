@@ -243,18 +243,17 @@ extension CircleReportView {
     do {
       let updatedMuted = try await appState.circleService.updatePreferences(space: circle.uri, muted: true)
       if updatedMuted {
-        if let accountDID = appState.userDID {
-          await CircleFeedCache.shared.purgeMutedSpaceFromUnified(accountDID: accountDID, space: circle.uri)
-          await CircleNotificationCache.shared.purgeMutedSpace(accountDID: accountDID, space: circle.uri)
-          NotificationCenter.default.post(
-            name: .circleMuteStateChanged,
-            object: nil,
-            userInfo: [
-              "accountDID": accountDID,
-              "spaceURI": circle.uri.uriString()
-            ]
-          )
-        }
+        let accountDID = appState.userDID
+        await CircleFeedCache.shared.purgeMutedSpaceFromUnified(accountDID: accountDID, space: circle.uri)
+        await CircleNotificationCache.shared.purgeMutedSpace(accountDID: accountDID, space: circle.uri)
+        NotificationCenter.default.post(
+          name: .circleMuteStateChanged,
+          object: nil,
+          userInfo: [
+            "accountDID": accountDID,
+            "spaceURI": circle.uri.uriString()
+          ]
+        )
         didMuteCircle = true
       } else {
         followUpError = String(
