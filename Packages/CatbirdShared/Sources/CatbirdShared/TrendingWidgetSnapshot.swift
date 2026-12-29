@@ -21,8 +21,10 @@ public struct TrendingWidgetSnapshot: Codable, Equatable, Sendable {
 
     /// Route through Catbird's existing feed handler, without requesting an account switch.
     public var destination: URL? {
-      guard feedURI.hasPrefix("at://did:"), feedURI.contains("/app.bsky.feed.generator/") else { return nil }
-      return TrendingWidgetSnapshot.route(feedURI)
+      guard feedURI.hasPrefix("at://did:"), feedURI.contains("/\(WidgetDeepLink.FeedCollection.generator)/") else {
+        return nil
+      }
+      return WidgetDeepLink.feed(feedURI: feedURI).url
     }
   }
 
@@ -42,13 +44,5 @@ public struct TrendingWidgetSnapshot: Codable, Equatable, Sendable {
     !accountDID.isEmpty && activeDID == accountDID && fetchedAt <= now && now < expiresAt
   }
 
-  public static var searchURL: URL? { route("https://bsky.app/search") }
-
-  private static func route(_ target: String) -> URL? {
-    var components = URLComponents()
-    components.scheme = "blue.catbird"
-    components.host = "feed"
-    components.queryItems = [URLQueryItem(name: "url", value: target)]
-    return components.url
-  }
+  public static var searchURL: URL? { WidgetDeepLink.search.url }
 }

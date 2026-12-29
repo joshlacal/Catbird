@@ -94,6 +94,7 @@ final class ThreadManager {
     prefillLock.withLock {
       prefillEntries.removeAll()
     }
+    prefetchCache.clear()
   }
   // MARK: - Published Properties
 
@@ -242,84 +243,30 @@ final class ThreadManager {
     }
 
     do {
-      guard let client = client else {
+      // Linear threads fetch one deep chain per reply; tree threads fetch a
+      // shallower but fully branching tree.
+      let layoutMode = ThreadLayoutMode(threadedReplies: appState.appSettings.threadedReplies)
+      let key = ThreadPrefetchKey(
+        userDID: appState.userDID,
+        uri: uri,
+        fetchDepth: layoutMode.fetchDepth,
+        fetchBranchingFactor: layoutMode.fetchBranchingFactor,
+        sort: ThreadSortAPIMapper.apiValue(for: appState.appSettings.threadSortOrder)
+      )
+      guard let result = try await resolvePublicThreadFetch(uri: uri, key: key, client: client) else {
+        let message = String(
+          localized: "Couldn’t load this thread. Check your connection and try again.",
+          comment: "Error when loading a thread fails because no network client is available"
+        )
         self.error = NSError(
-          domain: "ThreadManager", code: -1,
-          userInfo: [NSLocalizedDescriptionKey: String(localized: "Couldn’t load this thread. Check your connection and try again.", comment: "Error when loading a thread fails because no network client is available")]
+          domain: "ThreadManager",
+          code: -1,
+          userInfo: [NSLocalizedDescriptionKey: message]
         )
         isLoading = false
         return
       }
-      
-      // Linear threads fetch one deep chain per reply; tree threads fetch a
-      // shallower but fully branching tree.
-      let layoutMode = ThreadLayoutMode(threadedReplies: appState.appSettings.threadedReplies)
-      let params = AppBskyUnspeccedGetPostThreadV2.Parameters(
-        anchor: uri,
-        above: true,  // Load parent posts
-        below: layoutMode.fetchDepth,
-        branchingFactor: layoutMode.fetchBranchingFactor,
-        sort: ThreadSortAPIMapper.apiValue(for: appState.appSettings.threadSortOrder)
-      )
-      let (responseCode, output) = try await client.app.bsky.unspecced.getPostThreadV2(input: params)
-      try Task.checkCancellation()
-
-      if responseCode == 200, let output = output {
-        // Log the number of items in the thread response
-        let parentCount = output.thread.filter { $0.depth < 0 }.count
-        logger.debug(
-          "Initial thread load: Found \(parentCount) parent posts and \(output.thread.count) total items for thread: \(uri.uriString())"
-        )
-
-        let hydratedThread = await hydrateThreadSpamLabels(output.thread, client: client)
-        try Task.checkCancellation()
-        let hydratedOutput = AppBskyUnspeccedGetPostThreadV2.Output(
-          thread: hydratedThread,
-          threadgate: output.threadgate,
-          hasOtherReplies: output.hasOtherReplies
-        )
-
-        // Store the thread data directly (no shadow merging needed with v2)
-        self.threadData = hydratedOutput
-
-        // Detect a blocked anchor (200 with a blocked depth-0 item). This is a
-        // valid state, not an error — the views render the anchor tombstone card.
-        // The AppView returns no parents or replies alongside a blocked anchor.
-        self.blockedAnchor = Self.detectBlockedAnchor(in: hydratedOutput.thread)
-
-        // Opening a thread is deliberate engagement: make its anchor post
-        // findable in Spotlight. Non-public contexts stay out of the index.
-        if visibilityContext == .public,
-          let anchor = hydratedOutput.thread.first(where: { $0.depth == 0 }),
-          case .appBskyUnspeccedDefsThreadItemPost(let anchorItem) = anchor.value
-        {
-          let anchorPost = anchorItem.post
-          Task(priority: .utility) {
-            await SpotlightEntityDonator.shared.donate(posts: [anchorPost])
-          }
-        }
-      } else {
-        // Handle specific errors
-        if responseCode == 404 {
-          self.error = NSError(
-            domain: "ThreadManager", code: 404,
-            userInfo: [NSLocalizedDescriptionKey: String(localized: "This post may have been deleted.", comment: "Error when a thread's post returns HTTP 404")])
-        } else if responseCode == 403 {
-          // Genuine forbidden fetch (no body). A blocked *anchor* is NOT this
-          // case — it arrives as a 200 with a `threadItemBlocked` at depth 0 and
-          // is surfaced via `blockedAnchor`, not as an error.
-          self.error = NSError(
-            domain: "ThreadManager", code: 403,
-            userInfo: [NSLocalizedDescriptionKey: String(localized: "This post isn’t available.", comment: "Error when a thread's post returns HTTP 403")])
-        } else {
-          logger.error("Thread fetch failed with response code \(responseCode)")
-          self.error = NSError(
-            domain: "ThreadManager", code: responseCode,
-            userInfo: [
-              NSLocalizedDescriptionKey: String(localized: "Couldn’t load this thread. Please try again.", comment: "Generic error when fetching a thread fails")
-            ])
-        }
-      }
+      try applyPublicThreadOutcome(result, visibilityContext: visibilityContext)
     } catch {
       if !Task.isCancelled, !error.isCancellation {
         self.error = error
@@ -516,14 +463,7 @@ final class ThreadManager {
     _ items: [AppBskyUnspeccedGetPostThreadV2.ThreadItem],
     client: ATProtoClient
   ) async -> [AppBskyUnspeccedGetPostThreadV2.ThreadItem] {
-    let authorDIDs = items.compactMap { item -> String? in
-      guard case .appBskyUnspeccedDefsThreadItemPost(let itemPost) = item.value else { return nil }
-      return itemPost.post.author.did.didString()
-    }
-    guard !authorDIDs.isEmpty else { return items }
-    let labelsByDID = await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: authorDIDs, client: client)
-    guard !labelsByDID.isEmpty else { return items }
-    return CatbirdSpamLabelHydrator.hydrateThreadItems(items, labelsByDID: labelsByDID)
+    await Self.hydrateThreadSpamLabelsStatic(items, client: client)
   }
 
   /// Batch-hydrates Catbird anti-spam labels onto hidden/other replies loaded via `getPostThreadOtherV2`.
