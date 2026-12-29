@@ -16,7 +16,6 @@
   final class FeedCollectionVelocityState {
     var pendingSwapAnchor: FeedSwapScrollAnchor?
     var touchPrefetchController: FeedTouchPrefetchController?
-    var touchPrefetchRecognizer: FeedTouchPrefetchGestureRecognizer?
   }
 
   // MARK: - Touch Prefetch & Frame-1 Feed Swap Restoration
@@ -41,7 +40,6 @@
         self?.resolveTouchPrefetchURI(at: location, event: event)
       }
       velocity.touchPrefetchController = controller
-      velocity.touchPrefetchRecognizer = recognizer
       collectionView.addGestureRecognizer(recognizer)
     }
 

@@ -134,7 +134,6 @@ extension ThreadManager {
   /// Applies a resolved public thread fetch outcome to `ThreadManager` state.
   func applyPublicThreadOutcome(
     _ result: ThreadPrefetchResult,
-    uri: ATProtocolURI,
     visibilityContext: PostVisibilityContext
   ) throws {
     switch result {
