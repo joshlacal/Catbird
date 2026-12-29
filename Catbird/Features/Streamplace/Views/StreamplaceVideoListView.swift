@@ -4,7 +4,7 @@ import SwiftUI
 struct StreamplaceVideoListView: View {
   let userDID: String
   @Environment(AppState.self) private var appState
-  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var theme
   @State private var service: StreamplaceService?
   @State private var selectedVideo: StreamplaceService.VideoRecord?
   @Namespace private var videoTransition
@@ -88,7 +88,14 @@ struct StreamplaceVideoListView: View {
             selectedVideo = video
           }
           .matchedTransitionSource(id: video.id, in: videoTransition)
-          .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+          .listRowInsets(
+            EdgeInsets(
+              top: Space.sm,
+              leading: Space.screenMargin,
+              bottom: Space.sm,
+              trailing: Space.screenMargin
+            )
+          )
           .listRowBackground(Color.clear)
           .onAppear {
             if video == service.videos.last && service.hasMore && !service.isLoading {
@@ -110,18 +117,19 @@ struct StreamplaceVideoListView: View {
   }
 
   private var emptyState: some View {
-    VStack(spacing: 16) {
+    VStack(spacing: Space.lg) {
       Spacer()
       Image(systemName: "play.rectangle.fill")
         .appFont(size: 48)
-        .foregroundColor(.secondary)
+        .foregroundStyle(theme.text(.secondary))
       Text("No Videos")
-        .appFont(AppTextRole.title3)
-        .fontWeight(.semibold)
+        .appFont(AppTextRole.title3.weight(.semibold))
+        .foregroundStyle(theme.text(.primary))
       Text("This user hasn't published any videos yet.")
-        .foregroundColor(.secondary)
+        .appFont(AppTextRole.subheadline)
+        .foregroundStyle(theme.text(.secondary))
         .multilineTextAlignment(.center)
-        .padding(.horizontal)
+        .padding(.horizontal, Space.screenMargin)
       Spacer()
     }
     .frame(maxWidth: .infinity, minHeight: 300)

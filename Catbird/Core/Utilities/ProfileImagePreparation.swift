@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 import ImageIO
-import UniformTypeIdentifiers
 
 #if os(iOS)
   import UIKit
@@ -36,14 +35,11 @@ enum ProfileImagePreparation {
   }
 
   /// Bluesky rejects profile image blobs over 1,000,000 bytes; stay safely below that.
-  static let maxImageBytes = 976_000
+  static let maxImageBytes = BlueskyBlobLimits.maxImageBytes
   static let avatarPixelSize = CGSize(width: 1000, height: 1000)
   static let bannerPixelSize = CGSize(width: 3000, height: 1000)
   static let jpegMIMEType = "image/jpeg"
 
-  private static let initialQuality: CGFloat = 0.85
-  private static let qualityStep: CGFloat = 0.15
-  private static let minimumQuality: CGFloat = 0.3
   private static let minimumDownscaleSide: CGFloat = 64
 
   // MARK: - Raw Data Preparation
@@ -64,7 +60,10 @@ enum ProfileImagePreparation {
     guard targetSize.width > 0, targetSize.height > 0, maxBytes > 0 else {
       throw PreparationError.encodingFailed
     }
-    guard let source = makeImageSource(data), let orientedSize = orientedPixelSize(of: source) else {
+    guard
+      let source = ImageIOPipeline.makeImageSource(from: data),
+      let orientedSize = ImageIOPipeline.orientedPixelSize(of: source)
+    else {
       throw PreparationError.unreadableImage
     }
 
@@ -72,13 +71,16 @@ enum ProfileImagePreparation {
     let thumbnailLimit = requiredThumbnailMaxPixelSize(
       for: orientedSize, targetSize: targetSize, outputSize: initialOutputSize
     )
-    guard let decoded = downsample(source, maxPixelSize: thumbnailLimit) else {
+    guard let decoded = ImageIOPipeline.downsample(source, maxPixelSize: thumbnailLimit) else {
       throw PreparationError.unreadableImage
     }
 
     return try encodeCroppedImage(
-      decoded, initialOutputSize: initialOutputSize,
-      aspect: targetSize.width / targetSize.height, maxBytes: maxBytes
+      decoded,
+      source: source,
+      initialOutputSize: initialOutputSize,
+      aspect: targetSize.width / targetSize.height,
+      maxBytes: maxBytes
     )
   }
 
@@ -100,13 +102,17 @@ enum ProfileImagePreparation {
     while true {
       let drawRect = centeredDrawRect(sourceSize: sourceSize, canvasSize: currentSize)
       guard let rendered = renderImage(image, in: drawRect, canvasSize: currentSize) else { return nil }
-      let (encoded, smallestSize) = encodeWithinLimit(maxBytes: maxBytes) { quality in
+      let result = ImageIOPipeline.encodeWithinLimit(maxBytes: maxBytes) { quality in
         rendered.jpegData(compressionQuality: quality)
       }
-      if let encoded { return encoded }
-      guard let smallestSize,
-        let nextSize = downscaledSize(
-          from: currentSize, aspect: aspect, smallestBytes: smallestSize, maxBytes: maxBytes
+      if let encoded = result.data { return encoded }
+      guard let smallestBytes = result.smallestBytes,
+        let nextSize = ImageIOPipeline.nextDownscaleSize(
+          currentSize: currentSize,
+          aspect: aspect,
+          smallestBytes: smallestBytes,
+          maxBytes: maxBytes,
+          minimumDownscaleSide: minimumDownscaleSide
         )
       else { return nil }
       currentSize = nextSize
@@ -134,7 +140,7 @@ enum ProfileImagePreparation {
   }
 }
 
-// MARK: - Geometry, Encoding & ImageIO
+// MARK: - Geometry & Encoding
 
 extension ProfileImagePreparation {
   private static func croppedOutputSize(for sourceSize: CGSize, targetSize: CGSize) -> CGSize {
@@ -171,188 +177,54 @@ extension ProfileImagePreparation {
     return min(Int(longSide.rounded(.up)), max(1, desired))
   }
 
-  private static func downscaledSize(
-    from currentSize: CGSize,
-    aspect: CGFloat,
-    smallestBytes: Int,
-    maxBytes: Int
-  ) -> CGSize? {
-    guard smallestBytes > maxBytes else { return nil }
-    let byteScale = (Double(maxBytes) / Double(smallestBytes)).squareRoot() * 0.9
-    let clampedScale = min(byteScale, 0.85)
-    let nextWidth = (currentSize.width * clampedScale).rounded(.down)
-    let nextHeight = (nextWidth / aspect).rounded(.down)
-    guard
-      nextWidth >= minimumDownscaleSide,
-      nextHeight >= minimumDownscaleSide,
-      nextWidth < currentSize.width
-    else {
-      return nil
-    }
-    return CGSize(width: nextWidth, height: nextHeight)
-  }
-
   private static func encodeCroppedImage(
     _ image: CGImage,
+    source: CGImageSource,
     initialOutputSize: CGSize,
     aspect: CGFloat,
     maxBytes: Int
   ) throws -> Data {
+    let sourceSize = CGSize(width: image.width, height: image.height)
     var currentSize = initialOutputSize
     while true {
-      guard let rendered = renderCGImage(image, canvasSize: currentSize) else {
+      let targetWidth = max(1, Int(currentSize.width.rounded()))
+      let targetHeight = max(1, Int(currentSize.height.rounded()))
+      let rendered: CGImage?
+      if targetWidth == image.width, targetHeight == image.height {
+        rendered = ImageIOPipeline.opaqueImageForJPEG(image, source: source)
+      } else {
+        let canvasSize = CGSize(width: targetWidth, height: targetHeight)
+        let drawRect = centeredDrawRect(sourceSize: sourceSize, canvasSize: canvasSize)
+        rendered = ImageIOPipeline.renderOntoOpaqueWhite(
+          image,
+          canvasSize: canvasSize,
+          drawRect: drawRect,
+          interpolationQuality: .high
+        )
+      }
+      guard let rendered else {
         throw PreparationError.encodingFailed
       }
-      let (encoded, smallestSize) = encodeWithinLimit(maxBytes: maxBytes) { quality in
-        encodeJPEG(rendered, quality: quality)
+      let result = ImageIOPipeline.encodeWithinLimit(maxBytes: maxBytes) { quality in
+        ImageIOPipeline.encodeJPEG(rendered, quality: quality)
       }
-      if let encoded {
+      if let encoded = result.data {
         return encoded
       }
       guard
-        let smallestSize,
-        let nextSize = downscaledSize(
-          from: currentSize,
+        let smallestBytes = result.smallestBytes,
+        let nextSize = ImageIOPipeline.nextDownscaleSize(
+          currentSize: currentSize,
           aspect: aspect,
-          smallestBytes: smallestSize,
-          maxBytes: maxBytes
+          smallestBytes: smallestBytes,
+          maxBytes: maxBytes,
+          minimumDownscaleSide: minimumDownscaleSide
         )
       else {
         throw PreparationError.encodingFailed
       }
       currentSize = nextSize
     }
-  }
-
-  private static func renderCGImage(_ image: CGImage, canvasSize: CGSize) -> CGImage? {
-    let width = max(1, Int(canvasSize.width.rounded()))
-    let height = max(1, Int(canvasSize.height.rounded()))
-    let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-    let sourceSize = CGSize(width: image.width, height: image.height)
-    let drawRect = centeredDrawRect(sourceSize: sourceSize, canvasSize: bounds.size)
-    let sourceSpace = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
-    let colorSpaces = [sourceSpace, CGColorSpace(name: CGColorSpace.sRGB)].compactMap { $0 }
-
-    for space in colorSpaces {
-      guard
-        let context = CGContext(
-          data: nil,
-          width: width,
-          height: height,
-          bitsPerComponent: 8,
-          bytesPerRow: 0,
-          space: space,
-          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        )
-      else {
-        continue
-      }
-      context.interpolationQuality = .high
-      context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
-      context.fill(bounds)
-      context.draw(image, in: drawRect)
-      return context.makeImage()
-    }
-    return nil
-  }
-
-  private static func encodeWithinLimit(
-    maxBytes: Int,
-    encode: (CGFloat) -> Data?
-  ) -> (Data?, smallestSize: Int?) {
-    var quality = initialQuality
-    var smallestSize: Int?
-    while quality > minimumQuality {
-      guard let encoded = encode(quality) else { return (nil, nil) }
-      if encoded.count <= maxBytes { return (encoded, encoded.count) }
-      smallestSize = smallestSize.map { min($0, encoded.count) } ?? encoded.count
-      quality -= qualityStep
-    }
-
-    guard let lowest = encode(minimumQuality) else { return (nil, nil) }
-    if lowest.count <= maxBytes { return (lowest, lowest.count) }
-    let bestSize = smallestSize.map { min($0, lowest.count) } ?? lowest.count
-    return (nil, bestSize)
-  }
-
-  private static func encodeJPEG(_ image: CGImage, quality: CGFloat) -> Data? {
-    let output = NSMutableData()
-    guard
-      let destination = CGImageDestinationCreateWithData(
-        output as CFMutableData,
-        UTType.jpeg.identifier as CFString,
-        1,
-        nil
-      )
-    else {
-      return nil
-    }
-    let options = [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary
-    CGImageDestinationAddImage(destination, image, options)
-    guard CGImageDestinationFinalize(destination) else { return nil }
-    return output as Data
-  }
-
-  private static func makeImageSource(_ data: Data) -> CGImageSource? {
-    let options = [kCGImageSourceShouldCache: false] as CFDictionary
-    guard
-      let source = CGImageSourceCreateWithData(data as CFData, options),
-      CGImageSourceGetCount(source) > 0
-    else {
-      return nil
-    }
-    return source
-  }
-
-  private static func downsample(_ source: CGImageSource, maxPixelSize: Int) -> CGImage? {
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceShouldCacheImmediately: true,
-      kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-    ]
-    return CGImageSourceCreateThumbnailAtIndex(
-      source,
-      primaryImageIndex(in: source),
-      options as CFDictionary
-    )
-  }
-
-  private static func orientedPixelSize(of source: CGImageSource) -> CGSize? {
-    guard
-      let properties = CGImageSourceCopyPropertiesAtIndex(
-        source,
-        primaryImageIndex(in: source),
-        nil
-      ) as? [CFString: Any],
-      let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
-      let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
-      width > 0,
-      height > 0
-    else {
-      return nil
-    }
-
-    let rawOrientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
-    switch CGImagePropertyOrientation(rawValue: rawOrientation) {
-    case .left, .leftMirrored, .right, .rightMirrored:
-      return CGSize(width: height, height: width)
-    default:
-      return CGSize(width: width, height: height)
-    }
-  }
-
-  private static func primaryImageIndex(in source: CGImageSource) -> Int {
-    let count = CGImageSourceGetCount(source)
-    guard count > 1 else { return 0 }
-    let properties = CGImageSourceCopyProperties(source, nil) as? [CFString: Any]
-    if let index = properties?[kCGImagePropertyPrimaryImage] as? Int,
-      (0..<count).contains(index)
-    {
-      return index
-    }
-    let index = CGImageSourceGetPrimaryImageIndex(source)
-    return (0..<count).contains(index) ? index : 0
   }
 }
 

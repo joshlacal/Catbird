@@ -37,6 +37,7 @@ extension ModerationSubjectContextSection: SettingsFormContent {}
 extension NewCircleFields: SettingsFormContent {}
 extension NewCirclePrivacySection: SettingsFormContent {}
 extension PostInteractionSettingsView: SettingsFormContent {}
+extension PrivateReportSubmittedView: SettingsFormContent {}
 extension RecoveryMethodsView: SettingsFormContent {}
 extension ReportFormView: SettingsFormContent {}
 extension SaveSearchSheet: SettingsFormContent {}
