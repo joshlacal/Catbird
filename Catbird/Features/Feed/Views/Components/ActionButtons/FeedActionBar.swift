@@ -31,6 +31,39 @@ struct FeedActionBarState: Equatable {
   var canCopyLink: Bool
   var reduceMotion: Bool
   var fonts: FeedActionBarFonts
+    var hasMultipleAccounts: Bool
+
+    init(
+      postURI: String,
+      replyCount: Int,
+      isReplyDisabled: Bool,
+      repostCount: Int,
+      isReposted: Bool,
+      isQuoteDisabled: Bool,
+      likeCount: Int,
+      isLiked: Bool,
+      isShareEnabled: Bool,
+      canSendViaChat: Bool,
+      canCopyLink: Bool,
+      reduceMotion: Bool,
+      fonts: FeedActionBarFonts,
+      hasMultipleAccounts: Bool = false
+    ) {
+      self.postURI = postURI
+      self.replyCount = replyCount
+      self.isReplyDisabled = isReplyDisabled
+      self.repostCount = repostCount
+      self.isReposted = isReposted
+      self.isQuoteDisabled = isQuoteDisabled
+      self.likeCount = likeCount
+      self.isLiked = isLiked
+      self.isShareEnabled = isShareEnabled
+      self.canSendViaChat = canSendViaChat
+      self.canCopyLink = canCopyLink
+      self.reduceMotion = reduceMotion
+      self.fonts = fonts
+      self.hasMultipleAccounts = hasMultipleAccounts
+    }
 }
 
 /// The row's fonts, resolved from the app's font settings the same way `appFont` does.
@@ -176,6 +209,8 @@ struct FeedActionBarCounts: Sendable {
     let toggleRepost: () -> Void
     let quote: () -> Void
     let toggleLike: () -> Void
+    let likeAsAccount: (() -> Void)?
+    let repostAsAccount: (() -> Void)?
     /// Opens the share sheet, where chats come first.
     let sendViaChat: () -> Void
     let copyLink: () -> Void
@@ -188,6 +223,8 @@ struct FeedActionBarCounts: Sendable {
       toggleRepost: @escaping () -> Void,
       quote: @escaping () -> Void,
       toggleLike: @escaping () -> Void,
+      likeAsAccount: (() -> Void)? = nil,
+      repostAsAccount: (() -> Void)? = nil,
       sendViaChat: @escaping () -> Void,
       copyLink: @escaping () -> Void,
       canShareImage: @escaping () -> Bool = { false },
@@ -198,6 +235,8 @@ struct FeedActionBarCounts: Sendable {
       self.toggleRepost = toggleRepost
       self.quote = quote
       self.toggleLike = toggleLike
+      self.likeAsAccount = likeAsAccount
+      self.repostAsAccount = repostAsAccount
       self.sendViaChat = sendViaChat
       self.copyLink = copyLink
       self.canShareImage = canShareImage
@@ -264,6 +303,12 @@ final class FeedActionBarView: UIView {
 
       likeButton.accessibilityIdentifier = "likeButton"
       likeButton.addAction(UIAction { [weak self] _ in self?.actions?.toggleLike() }, for: .primaryActionTriggered)
+      let likeLongPress = UILongPressGestureRecognizer(
+        target: self,
+        action: #selector(handleLikeLongPress(_:))
+      )
+      likeLongPress.minimumPressDuration = 0.4
+      likeButton.addGestureRecognizer(likeLongPress)
 
       shareButton.accessibilityIdentifier = "shareButton"
       shareButton.accessibilityLabel = String(
@@ -343,6 +388,7 @@ final class FeedActionBarView: UIView {
       layoutInvalidated = true
     }
     likeButton.accessibilitySpec = .like(isLiked: new.isLiked, count: new.likeCount)
+      updateCrossAccountAccessibilityActions(hasMultipleAccounts: new.hasMultipleAccounts)
     if animates, old?.isLiked == false, new.isLiked {
       likeButton.bounceIcon()
     }
@@ -389,7 +435,7 @@ final class FeedActionBarView: UIView {
 
     private func repostMenuItems() -> [UIMenuElement] {
       guard let state else { return [] }
-      return [
+      var items: [UIMenuElement] = [
         UIAction(
           title: state.isReposted
             ? String(localized: "Remove Repost", comment: "Menu action to undo reposting a post")
@@ -407,6 +453,20 @@ final class FeedActionBarView: UIView {
           self?.actions?.quote()
         }
       ]
+      if state.hasMultipleAccounts, let repostAsAccount = actions?.repostAsAccount {
+        items.append(
+          UIAction(
+            title: String(
+              localized: "Repost as…",
+              comment: "Menu action to repost a post from another signed-in account"
+            ),
+            systemImage: "person.2"
+          ) {
+            repostAsAccount()
+          }
+        )
+      }
+      return items
     }
 
     private func openShareSheet() {
@@ -481,6 +541,41 @@ final class FeedActionBarView: UIView {
     )
   }
 }
+
+  extension FeedActionBarView {
+    fileprivate func updateCrossAccountAccessibilityActions(hasMultipleAccounts: Bool) {
+      guard hasMultipleAccounts else {
+        likeButton.accessibilityCustomActions = nil
+        repostButton.accessibilityCustomActions = nil
+        return
+      }
+      likeButton.accessibilityCustomActions = [
+        UIAccessibilityCustomAction(
+          name: String(localized: "Like as…", comment: "VoiceOver custom action to like a post as another account")
+        ) { [weak self] _ in
+          self?.actions?.likeAsAccount?()
+          return true
+        }
+      ]
+      repostButton.accessibilityCustomActions = [
+        UIAccessibilityCustomAction(
+          name: String(localized: "Repost as…", comment: "VoiceOver custom action to repost a post as another account")
+        ) { [weak self] _ in
+          self?.actions?.repostAsAccount?()
+          return true
+        }
+      ]
+    }
+
+    @objc fileprivate func handleLikeLongPress(_ recognizer: UILongPressGestureRecognizer) {
+      guard recognizer.state == .began,
+        state?.hasMultipleAccounts == true,
+        let likeAsAccount = actions?.likeAsAccount
+      else { return }
+      PlatformHaptics.selection()
+      likeAsAccount()
+    }
+  }
 
 // MARK: - Button
 

@@ -163,36 +163,42 @@ struct ThreadReplyLayoutTests {
     #expect(readMore.parentID == Self.id("a"))
   }
 
-  @Test("Tree: the indent cap collapses deeper replies into one read-more row")
+  @Test("Tree: the indent cap collapses deeper branching replies into one read-more row")
   func treeDepthCap() throws {
     let rows = build(
       [
         anchor,
         post("a", depth: 1, parent: "anchor"),
         post("b", depth: 2, parent: "a"),
+        post("b-sib", depth: 2, parent: "a"),
         post("c", depth: 3, parent: "b"),
-        post("d", depth: 4, parent: "c", moreReplies: 1),
+        post("c-sib", depth: 3, parent: "b"),
+        post("d1", depth: 4, parent: "c", moreReplies: 1),
+        post("d2", depth: 4, parent: "c"),
         post("sibling", depth: 1, parent: "anchor")
       ],
       mode: .tree,
       maxIndentLevels: 2
     )
 
-    #expect(rows.map(\.id) == [
-      Self.id("anchor"), Self.id("a"), Self.id("b"), Self.id("c"),
-      ThreadRowBuilder.readMoreID(after: Self.id("c")), Self.id("sibling")
-    ])
-    #expect(rows.allSatisfy { $0.kind == .readMore(count: 2, target: Self.uri("c")) || $0.indentLevel <= 2 })
+    #expect(
+      rows.map(\.id) == [
+        Self.id("anchor"), Self.id("a"), Self.id("b"), Self.id("c"),
+        ThreadRowBuilder.readMoreID(after: Self.id("c")),
+        Self.id("c-sib"), Self.id("b-sib"), Self.id("sibling")
+      ])
+    #expect(rows.allSatisfy { $0.kind == .readMore(count: 3, target: Self.uri("c")) || $0.indentLevel <= 2 })
     let c = try row("c", in: rows)
+    #expect(c.indentLevel == 2)
     #expect(c.lineOut)
-    #expect(c.continuingRails == [false, false])
+    #expect(c.continuingRails == [true, true])
     let readMore = rows[4]
-    #expect(readMore.kind == .readMore(count: 2, target: Self.uri("c")))
+    #expect(readMore.kind == .readMore(count: 3, target: Self.uri("c")))
     #expect(readMore.indentLevel == 3)
     #expect(try row("sibling", in: rows).startsBranch)
   }
 
-  @Test("Tree: tombstones keep their depth-derived subtree connected")
+  @Test("Tree: tombstones keep their depth-derived single-child subtree linearly connected")
   func treeTombstoneSubtree() throws {
     let rows = build(
       [
@@ -206,10 +212,14 @@ struct ThreadReplyLayoutTests {
 
     #expect(try row("blocked", in: rows).kind == .tombstone(.blocked))
     #expect(try row("blocked", in: rows).lineOut)
-    #expect(try row("child", in: rows).parentID == Self.id("blocked"))
+    let child = try row("child", in: rows)
+    #expect(child.parentID == Self.id("blocked"))
+    #expect(child.indentLevel == 0)
+    #expect(child.isLinearContinuation)
     let missing = try row("missing", in: rows)
     #expect(missing.parentID == Self.id("child"))
-    #expect(missing.indentLevel == 2)
+    #expect(missing.indentLevel == 0)
+    #expect(missing.isLinearContinuation)
     #expect(missing.lineIn)
   }
 
@@ -502,7 +512,9 @@ struct ThreadReplyLayoutTests {
         anchor,
         post("a", depth: 1, parent: "anchor"),
         post("b", depth: 2, parent: "a"),
-        post("c", depth: 3, parent: "b")
+        post("b2", depth: 2, parent: "a"),
+        post("c", depth: 3, parent: "b"),
+        post("c2", depth: 3, parent: "b")
       ],
       mode: .tree
     )

@@ -54,6 +54,8 @@ struct NativeFeedRowActions {
   let openPost: (AppBskyFeedDefs.PostView) -> Void
   /// A tap on a quoted post card, with the quoted post's AT URI.
   let openPostURI: (ATProtocolURI) -> Void
+    /// A tap on a stale-quote CID mismatch chip on a quoted post card.
+    let openStaleQuote: (StaleQuoteState) -> Void
   /// A tap on the avatar or repost banner, with the actor's DID.
   let openProfile: (String) -> Void
     /// A tap on the hydrated preview of people the viewer follows who liked this post.
@@ -101,6 +103,7 @@ struct NativeFeedRowActions {
     init(
       openPost: @escaping (AppBskyFeedDefs.PostView) -> Void,
       openPostURI: @escaping (ATProtocolURI) -> Void = { _ in },
+      openStaleQuote: @escaping (StaleQuoteState) -> Void = { _ in },
       openProfile: @escaping (String) -> Void,
       openLikes: @escaping (String) -> Void = { _ in },
       openLink: @escaping (URL) -> Void,
@@ -124,6 +127,7 @@ struct NativeFeedRowActions {
     ) {
       self.openPost = openPost
       self.openPostURI = openPostURI
+      self.openStaleQuote = openStaleQuote
       self.openProfile = openProfile
       self.openLikes = openLikes
       self.openLink = openLink
@@ -192,6 +196,51 @@ struct NativeFeedRowCardColors: Equatable, @unchecked Sendable {
     /// Fill and edge of a control that follows the app's appearance when it can't be glass.
     let elevatedSurface: UIColor
     let prominentBorder: UIColor
+    /// Semantic warning tint, fill, and border for stale-quote integrity chips.
+    let warningTint: UIColor
+    let warningFill: UIColor
+    let warningBorder: UIColor
+
+    init(
+      text: UIColor,
+      metadata: UIColor,
+      cardSurface: UIColor,
+      cardBorder: UIColor,
+      cardBorderWidth: CGFloat,
+      mediaPlaceholder: UIColor,
+      mediaBadgeBackground: UIColor,
+      mediaBadgeForeground: UIColor,
+      mediaControlSurface: UIColor,
+      mediaControlBorder: UIColor,
+      usesOpaqueMediaControls: Bool,
+      videoCanvasBackground: UIColor,
+      accentChrome: UIColor,
+      elevatedSurface: UIColor,
+      prominentBorder: UIColor,
+      warningTint: UIColor? = nil,
+      warningFill: UIColor? = nil,
+      warningBorder: UIColor? = nil
+    ) {
+      let defaultWarning = UIColor(CatbirdThemeColors.resolve(colorScheme: .light).semantic(.warning))
+      self.text = text
+      self.metadata = metadata
+      self.cardSurface = cardSurface
+      self.cardBorder = cardBorder
+      self.cardBorderWidth = cardBorderWidth
+      self.mediaPlaceholder = mediaPlaceholder
+      self.mediaBadgeBackground = mediaBadgeBackground
+      self.mediaBadgeForeground = mediaBadgeForeground
+      self.mediaControlSurface = mediaControlSurface
+      self.mediaControlBorder = mediaControlBorder
+      self.usesOpaqueMediaControls = usesOpaqueMediaControls
+      self.videoCanvasBackground = videoCanvasBackground
+      self.accentChrome = accentChrome
+      self.elevatedSurface = elevatedSurface
+      self.prominentBorder = prominentBorder
+      self.warningTint = warningTint ?? defaultWarning
+      self.warningFill = warningFill ?? defaultWarning.withAlphaComponent(0.14)
+      self.warningBorder = warningBorder ?? defaultWarning.withAlphaComponent(0.35)
+    }
 
   static let fallback = NativeFeedRowCardColors(
     text: .label,
@@ -359,6 +408,10 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let video: VideoContent?
       /// A quoted gallery of five or more photos, drawn as a carousel.
       let gallery: ImagesContent?
+      /// Present when the quoting post's pinned strongRef CID differs from the hydrated record CID.
+      let staleQuote: StaleQuoteState?
+      /// Expands compact pinned -> live CID diff details when ATProto Developer Mode is active.
+      let showsStaleQuoteCIDDiff: Bool
 
       init(
         uri: ATProtocolURI,
@@ -379,7 +432,9 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
         images: ImagesContent?,
         external: ExternalContent? = nil,
         video: VideoContent? = nil,
-        gallery: ImagesContent? = nil
+        gallery: ImagesContent? = nil,
+        staleQuote: StaleQuoteState? = nil,
+        showsStaleQuoteCIDDiff: Bool = false
       ) {
       self.uri = uri
       self.authorDID = authorDID
@@ -400,6 +455,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
       self.external = external
       self.video = video
         self.gallery = gallery
+        self.staleQuote = staleQuote
+        self.showsStaleQuoteCIDDiff = showsStaleQuoteCIDDiff
     }
   }
 }
