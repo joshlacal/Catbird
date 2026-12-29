@@ -24,9 +24,26 @@ struct MLSWorkspaceChannelBannersView: View {
       .catbirdCard(.panel, radius: .md)
       .accessibilityIdentifier("mls-workspace-d1-verification-status")
     }
+    if let scrollbackPresentation = self.controller.workspaceChannelContext?.scrollbackState?.presentation
+      ?? self.controller.dataSource?.channelScrollbackState.presentation
+    {
+      HStack(spacing: Space.sm) {
+        WorkspaceChannelScrollbackSourceBadge(presentation: scrollbackPresentation)
+        Text(verbatim: scrollbackPresentation.detailMessage)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(self.theme.text(.secondary))
+          .lineLimit(2)
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, Space.md)
+      .padding(.vertical, Space.xs)
+      .catbirdCard(.panel, radius: .md)
+      .accessibilityIdentifier("mls-workspace-scrollback-source-status")
+    }
     ForEach(self.controller.workspaceStatusBanners) { banner in
       switch banner {
-      case .hostUnreachable, .channelUnlinked, .unverifiedWorkspaceBinding:
+      case .hostUnreachable, .od1cStaleAllowOutage, .od1cRateLimited, .channelUnlinked,
+        .unverifiedWorkspaceBinding:
         CatbirdNotice(
           tone: banner.tone,
           title: Text(verbatim: banner.title),

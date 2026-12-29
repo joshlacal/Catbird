@@ -168,6 +168,10 @@ struct MLSTopBannersView: View {
         || !progress.quarantinedLeafIdentities.isEmpty
     }()
 
+    let showsScrollbackBanner =
+      (controller.workspaceChannelContext?.scrollbackState?.presentation
+        ?? dataSource.channelScrollbackState.presentation) != nil
+
     return dataSource.isRemovedFromGroup
       || showsSecurityBanners
       || blockedNotice != nil
@@ -179,6 +183,7 @@ struct MLSTopBannersView: View {
       || controller.groupInfoError != nil
       || !controller.workspaceStatusBanners.isEmpty
       || showsVerificationBanner
+      || showsScrollbackBanner
       || isUploading
       || syncIncomplete
   }

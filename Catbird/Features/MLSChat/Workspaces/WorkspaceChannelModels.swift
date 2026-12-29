@@ -103,6 +103,8 @@ struct WorkspaceDriftSummary: Equatable, Sendable {
 
 enum WorkspaceChannelStatusBanner: Equatable, Sendable, Identifiable {
   case hostUnreachable(reason: String)
+  case od1cStaleAllowOutage(ChannelAuthOutageState)
+  case od1cRateLimited(retryAfterSeconds: UInt64)
   case channelUnlinked
   case unverifiedWorkspaceBinding(reason: String)
   case rosterDrift(WorkspaceDriftSummary)
@@ -110,6 +112,8 @@ enum WorkspaceChannelStatusBanner: Equatable, Sendable, Identifiable {
   var id: String {
     switch self {
     case .hostUnreachable: return "host-unreachable"
+    case .od1cStaleAllowOutage: return "od1c-stale-allow"
+    case .od1cRateLimited: return "od1c-rate-limited"
     case .channelUnlinked: return "channel-unlinked"
     case .unverifiedWorkspaceBinding: return "unverified-binding"
     case .rosterDrift: return "roster-drift"
@@ -118,7 +122,7 @@ enum WorkspaceChannelStatusBanner: Equatable, Sendable, Identifiable {
 
   var tone: CatbirdTone {
     switch self {
-    case .hostUnreachable, .channelUnlinked, .rosterDrift: return .warning
+    case .hostUnreachable, .od1cStaleAllowOutage, .od1cRateLimited, .channelUnlinked, .rosterDrift: return .warning
     case .unverifiedWorkspaceBinding: return .danger
     }
   }
@@ -127,6 +131,14 @@ enum WorkspaceChannelStatusBanner: Equatable, Sendable, Identifiable {
     switch self {
     case .hostUnreachable:
       return String(localized: "Workspace host unreachable", comment: "Workspace host outage banner title.")
+    case .od1cStaleAllowOutage(let state):
+      return WorkspaceOd1cOutagePresentation.evaluate(state)?.title
+        ?? String(localized: "Workspace host reconnecting", comment: "Non-blocking Policy B stale-allow title.")
+    case .od1cRateLimited:
+      return String(
+        localized: "Channel verification rate-limited",
+        comment: "Banner title when channel delegation verification is rate-limited."
+      )
     case .channelUnlinked:
       return String(localized: "Channel unlinked", comment: "Channel unlinked banner title.")
     case .unverifiedWorkspaceBinding:
@@ -149,6 +161,19 @@ enum WorkspaceChannelStatusBanner: Equatable, Sendable, Identifiable {
       return String(
         localized: "Encrypted chat continues normally while workspace updates reconnect (\(trimmed)).",
         comment: "Body for workspace host unreachable banner with reason."
+      )
+    case .od1cStaleAllowOutage(let state):
+      return WorkspaceOd1cOutagePresentation.evaluate(state)?.message
+        ?? String(
+          localized:
+            "Workspace host is temporarily unreachable. Messages continue sending during the 15-minute grace window; new channel joins are paused until the host recovers.",
+          comment: "Fallback Policy B stale-allow banner body."
+        )
+    case .od1cRateLimited(let retryAfterSeconds):
+      return String(
+        localized:
+          "Workspace verification is temporarily busy. Wait \(max(1, retryAfterSeconds))s before sending or joining again.",
+        comment: "Body for OD-1C rate-limited banner."
       )
     case .channelUnlinked:
       return String(
@@ -182,6 +207,11 @@ struct WorkspaceChannelContext: Equatable, Sendable {
   let hostOutageReason: String?
   let verificationProgress: ChannelVerificationProgress?
   let notificationMode: ChannelNotificationMode
+  let eraState: ChannelEraStateDto?
+  let historyVisibility: ChannelHistoryVisibilityDto
+  let scrollbackState: WorkspaceChannelScrollbackState?
+  let authOutageState: ChannelAuthOutageState?
+  let od1cEnabled: Bool
 
   init(
     workspace: WorkspaceSummary,
@@ -190,7 +220,12 @@ struct WorkspaceChannelContext: Equatable, Sendable {
     driftReport: WorkspaceDriftReport?,
     hostOutageReason: String?,
     verificationProgress: ChannelVerificationProgress? = nil,
-    notificationMode: ChannelNotificationMode? = nil
+    notificationMode: ChannelNotificationMode? = nil,
+    eraState: ChannelEraStateDto? = nil,
+    historyVisibility: ChannelHistoryVisibilityDto? = nil,
+    scrollbackState: WorkspaceChannelScrollbackState? = nil,
+    authOutageState: ChannelAuthOutageState? = nil,
+    od1cEnabled: Bool = false
   ) {
     self.workspace = workspace
     self.channel = channel
@@ -201,6 +236,14 @@ struct WorkspaceChannelContext: Equatable, Sendable {
     self.notificationMode =
       notificationMode
       ?? ChannelNotificationMode.defaultForChannelMemberCount(UInt32(clamping: workspace.memberCount))
+    self.eraState = eraState
+    self.historyVisibility =
+      historyVisibility
+      ?? eraState?.historyVisibility
+      ?? ChannelHistoryVisibilityDto.from(historyPolicy: channel.historyPolicy, rollingDays: channel.rollingDays)
+    self.scrollbackState = scrollbackState
+    self.authOutageState = authOutageState
+    self.od1cEnabled = od1cEnabled
   }
 
   var isPrivateRoleGatedSpace: Bool { !channel.spaceUri.hasSuffix("/default") }
@@ -227,7 +270,17 @@ struct WorkspaceChannelContext: Equatable, Sendable {
     case .unverifiedWorkspaceBinding(let reason): banners.append(.unverifiedWorkspaceBinding(reason: reason))
     }
 
-    if let hostOutageReason, !banners.contains(where: { $0.id == "host-unreachable" }) {
+    if let authOutageState {
+      if authOutageState.active {
+        banners.append(.od1cStaleAllowOutage(authOutageState))
+      } else if let retryAfter = authOutageState.retryAfterSeconds, retryAfter > 0 {
+        banners.append(.od1cRateLimited(retryAfterSeconds: retryAfter))
+      }
+    }
+
+    if let hostOutageReason,
+      !banners.contains(where: { $0.id == "host-unreachable" || $0.id == "od1c-stale-allow" })
+    {
       banners.append(.hostUnreachable(reason: hostOutageReason))
     }
 

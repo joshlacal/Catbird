@@ -232,6 +232,11 @@ extension MLSConversationDetailController {
       conversationId: conversationId,
       memberCount: UInt32(clamping: context.workspace.memberCount)
     )
+    await owningStore.loadChannelArchiveAndOd1cState(
+      appState: appState,
+      workspace: context.workspace,
+      channel: context.channel
+    )
     guard appState.userDID == expectedUserDID else { return }
     workspaceChannelContext =
       appState.workspaceStore.channelContext(for: conversationId)

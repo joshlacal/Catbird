@@ -88,6 +88,10 @@ struct MLSMessageActionPerformer {
     (
       @MainActor (_ conversationID: String, _ beforeSeq: Int64?, _ limit: Int) async throws -> [MLSMessageRow]
     )?
+  var fetchChannelScrollback:
+    (
+      @MainActor (_ conversationID: String, _ beforeSeq: UInt64?, _ limit: UInt32?) async throws -> ChannelScrollbackPage
+    )?
 }
 
 private enum DecodedMLSRowEvent {
@@ -196,6 +200,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   @ObservationIgnored private var localBlockedSenderDIDs: Set<String> = []
   @ObservationIgnored private var isWorkspaceChannelFlag: Bool
   @ObservationIgnored private var hasAttemptedBlockCacheWarmup = false
+  @ObservationIgnored private var archiveScrollbackRowsByID: [String: MLSMessageRow] = [:]
+  @ObservationIgnored private var hasExhaustedLocalWindow = false
+  private(set) var channelScrollbackState = WorkspaceChannelScrollbackState()
   @ObservationIgnored nonisolated(unsafe) private var graphChangedObserver: NSObjectProtocol?
 
   /// Stored snapshot of visible messages (`confirmedMessages` + unsuperseded `pendingSends`)
@@ -440,6 +447,38 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
     if isWorkspaceChannelFlag { return true }
     if appState?.workspaceStore.channelContext(for: conversationId) != nil { return true }
     return AppStateManager.shared.lifecycle.appState?.workspaceStore.channelContext(for: conversationId) != nil
+  }
+
+  private var owningWorkspaceStore: WorkspaceStore? {
+    if appState?.workspaceStore.channelContext(for: conversationId) != nil {
+      return appState?.workspaceStore
+    }
+    if let sharedState = AppStateManager.shared.lifecycle.appState,
+      sharedState.workspaceStore.channelContext(for: conversationId) != nil
+    {
+      return sharedState.workspaceStore
+    }
+    return appState?.workspaceStore
+  }
+
+  private func mergedRowsWithArchiveScrollback(_ localRows: [MLSMessageRow]) -> [MLSMessageRow] {
+    guard !archiveScrollbackRowsByID.isEmpty else { return localRows }
+    var merged = localRows
+    var localIDs = Set(localRows.map(\.messageId))
+    merged.reserveCapacity(localRows.count + archiveScrollbackRowsByID.count)
+    for (id, row) in archiveScrollbackRowsByID where localIDs.insert(id).inserted {
+      merged.append(row)
+    }
+    return merged
+  }
+
+  private func computedHasMoreMessages(localHasMore: Bool) -> Bool {
+    if localHasMore { return true }
+    guard resolvedIsWorkspaceChannel else { return false }
+    if owningWorkspaceStore?.channelHistoryVisibilityByConversationID[conversationId] == .fromJoin {
+      return false
+    }
+    return channelScrollbackState.hasMoreArchivePages
   }
 
   private func handleUserGraphChanged() async {
@@ -806,9 +845,10 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       nextOldestSeq: nextOldestSeq
     )
     loadedRowsByID = nextRowsByID
-    sortedLoadedRows = Self.sortRowsChronologically(rows)
-    oldestLoadedSeq = nextOldestSeq
-    maxLoadedSeq = rows.lazy.map(\.seq).max() ?? 0
+    let combinedRows = mergedRowsWithArchiveScrollback(rows)
+    sortedLoadedRows = Self.sortRowsChronologically(combinedRows)
+    oldestLoadedSeq = combinedRows.lazy.map(\.seq).filter { $0 > 0 }.min()
+    maxLoadedSeq = combinedRows.lazy.map(\.seq).max() ?? 0
     confirmedMessages = MLSMessageAdapter.sortedForDisplay(
       buildAdapters(fromChronologicalRows: sortedLoadedRows)
     )
@@ -1039,7 +1079,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       self.transcriptLoadState = .loaded
       applyWindowReloadForTesting(window.rows)
       hasReceivedInitialMessages = true
-      hasMoreMessages = window.hasMore
+      hasExhaustedLocalWindow = !window.hasMore
+      hasMoreMessages = computedHasMoreMessages(localHasMore: window.hasMore)
     } catch {
       if error is CancellationError || Task.isCancelled {
         if !hasReceivedInitialMessages && messages.isEmpty {
@@ -1172,9 +1213,25 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
   }
 
   func loadMoreMessages() async {
-    guard !isLoading, hasMoreMessages, let coordinator = activeCoordinator else { return }
+    guard !isLoading, hasMoreMessages else { return }
     isLoading = true
     defer { isLoading = false }
+
+    if resolvedIsWorkspaceChannel && hasExhaustedLocalWindow && channelScrollbackState.hasMoreArchivePages {
+      await loadMoreChannelArchiveScrollback()
+      return
+    }
+
+    if let listMessages = actionPerformer?.listMessages {
+      requestedRowCount = max(loadedRowsByID.count, requestedRowCount) + Self.pageSize
+      await loadFromActionPerformer(listMessages)
+      if resolvedIsWorkspaceChannel && hasExhaustedLocalWindow && channelScrollbackState.hasMoreArchivePages {
+        await loadMoreChannelArchiveScrollback()
+      }
+      return
+    }
+
+    guard let coordinator = activeCoordinator else { return }
     requestedRowCount = max(loadedRowsByID.count, requestedRowCount) + Self.pageSize
     await refreshFromCoordinator(
       coordinator,
@@ -1182,6 +1239,102 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       needsConsentCheck: false,
       allowRemoteReadAck: false
     )
+  }
+
+  /// Wave 3 1-request archive scrollback loader with transparent per-era owner-shard fallback.
+  /// Preserves chronological ordering, deduplicates against local rows, and updates source badges.
+  func loadMoreChannelArchiveScrollback() async {
+    guard resolvedIsWorkspaceChannel, channelScrollbackState.hasMoreArchivePages else { return }
+    channelScrollbackState.isLoading = true
+    let cursorBeforeSeq = channelScrollbackState.nextBeforeSeq ?? oldestLoadedSeq.flatMap { $0 > 0 ? UInt64($0) : nil }
+    let pageLimit = UInt32(Self.pageSize)
+
+    do {
+      let page: ChannelScrollbackPage
+      if let customFetch = actionPerformer?.fetchChannelScrollback {
+        page = try await customFetch(conversationId, cursorBeforeSeq, pageLimit)
+      } else if let appState, let owningStore = owningWorkspaceStore {
+        let workspace = owningStore.channelContext(for: conversationId)?.workspace
+        let query = WorkspaceScrollbackQuery(
+          conversationId: conversationId,
+          beforeSeq: cursorBeforeSeq,
+          limit: pageLimit
+        )
+        page = try await owningStore.fetchChannelScrollbackPage(
+          appState: appState,
+          workspace: workspace,
+          query: query
+        )
+      } else if let coordinator = activeCoordinator {
+        page = try await coordinator.fetchChannelScrollbackPage(
+          conversationId: conversationId,
+          beforeSeq: cursorBeforeSeq,
+          afterSeq: nil,
+          eraId: nil,
+          limit: pageLimit
+        )
+      } else {
+        channelScrollbackState.isLoading = false
+        channelScrollbackState.hasMoreArchivePages = false
+        hasMoreMessages = !hasExhaustedLocalWindow
+        return
+      }
+
+      applyChannelScrollbackPage(page)
+      if appState != nil {
+        await enrichMissingProfilesIfNeeded(observationID: observationID)
+      }
+    } catch {
+      channelScrollbackState.isLoading = false
+      if let owningStore = owningWorkspaceStore {
+        owningStore.channelScrollbackStateByConversationID[conversationId] = channelScrollbackState
+      }
+      logger.error(
+        "Failed to fetch channel archive scrollback for \(self.conversationId, privacy: .public): \(error.localizedDescription)"
+      )
+    }
+  }
+
+  private func applyChannelScrollbackPage(_ page: ChannelScrollbackPage) {
+    channelScrollbackState.apply(page)
+    if let owningStore = owningWorkspaceStore {
+      owningStore.channelScrollbackStateByConversationID[conversationId] = channelScrollbackState
+    }
+
+    var insertedAny = false
+    for item in page.messages {
+      guard !deletedMessageIDs.contains(item.messageId),
+        loadedRowsByID[item.messageId] == nil
+      else {
+        continue
+      }
+      let row = MLSMessageRow(
+        messageId: item.messageId,
+        conversationId: item.conversationId,
+        groupId: Data(),
+        epoch: Int64(clamping: item.epoch),
+        seq: Int64(clamping: item.seq),
+        senderDid: item.senderDid,
+        senderDeviceId: item.senderDeviceId,
+        plaintextJson: item.plaintextJson,
+        createdAtMs: Int64(clamping: item.timestampMs),
+        isOwn: MLSCredentialBinding.isSameAccount(item.senderDid, as: currentUserDID)
+      )
+      archiveScrollbackRowsByID[item.messageId] = row
+      insertedAny = true
+    }
+
+    if insertedAny {
+      let combinedRows = mergedRowsWithArchiveScrollback(Array(loadedRowsByID.values))
+      sortedLoadedRows = Self.sortRowsChronologically(combinedRows)
+      oldestLoadedSeq = combinedRows.lazy.map(\.seq).filter { $0 > 0 }.min()
+      maxLoadedSeq = combinedRows.lazy.map(\.seq).max() ?? maxLoadedSeq
+      confirmedMessages = MLSMessageAdapter.sortedForDisplay(
+        buildAdapters(fromChronologicalRows: sortedLoadedRows)
+      )
+      rebuildVisibleMessages()
+    }
+    hasMoreMessages = computedHasMoreMessages(localHasMore: !hasExhaustedLocalWindow)
   }
 
   func refreshRecoveryState() async {
@@ -1489,7 +1642,7 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       // identically, skip rebuilding adapters and avoid redundant @Observable churn.
       if hasReceivedInitialMessages,
          optimisticReactionsByMessageID.isEmpty,
-         window.hasMore == hasMoreMessages,
+         computedHasMoreMessages(localHasMore: window.hasMore) == hasMoreMessages,
          rowsMatchLoadedSnapshot(window.rows)
       {
         if maxSeq > lastMarkedReadSeq, mayMarkReadNow(maxSeq: maxSeq) {
@@ -1520,7 +1673,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         )
         let maxExistingTime = confirmedMessages.last?.sentAt ?? .distantPast
         if tryApplyStrictlyNewerRowsIncrementally(addedRows) {
-          hasMoreMessages = window.hasMore
+          hasExhaustedLocalWindow = !window.hasMore
+          hasMoreMessages = computedHasMoreMessages(localHasMore: window.hasMore)
           let incomingSentAt = addedRows.compactMap { row -> Date? in
             let cached = decodeRowCached(row)
             if case .display? = cached.event, !cached.isCurrentUser, cached.sentAt > maxExistingTime {
@@ -1554,12 +1708,12 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       }
 
       loadedRowsByID = nextRowsByID
-      decodedRowCache.reserveCapacity(nextRowsByID.count)
-      sortedLoadedRows = Self.sortRowsChronologically(
-        window.rows.count == nextRowsByID.count ? window.rows : Array(nextRowsByID.values)
-      )
-      oldestLoadedSeq = nextOldestSeq
-      maxLoadedSeq = maxSeq
+      decodedRowCache.reserveCapacity(nextRowsByID.count + archiveScrollbackRowsByID.count)
+      let baseRows = window.rows.count == nextRowsByID.count ? window.rows : Array(nextRowsByID.values)
+      let combinedRows = mergedRowsWithArchiveScrollback(baseRows)
+      sortedLoadedRows = Self.sortRowsChronologically(combinedRows)
+      oldestLoadedSeq = combinedRows.lazy.map(\.seq).filter { $0 > 0 }.min()
+      maxLoadedSeq = max(maxSeq, combinedRows.lazy.map(\.seq).max() ?? 0)
       optimisticReactionsByMessageID.removeAll()
 
       var adapters = buildAdapters(fromChronologicalRows: sortedLoadedRows)
@@ -1581,7 +1735,8 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         rebuildVisibleMessages()
       }
       hasReceivedInitialMessages = true
-      hasMoreMessages = window.hasMore
+      hasExhaustedLocalWindow = !window.hasMore
+      hasMoreMessages = computedHasMoreMessages(localHasMore: window.hasMore)
 
       // Clear the unread count before anything slow below, so leaving the conversation
       // quickly still leaves it read.
@@ -2393,6 +2548,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
       if appState?.isCatbirdAccountRestricted == true {
         appState?.isCatbirdAccountRestricted = false
       }
+      if resolvedIsWorkspaceChannel, let appState, let owningStore = owningWorkspaceStore {
+        await owningStore.refreshChannelAuthOutageState(appState: appState, conversationId: conversationId)
+      }
     } catch {
       self.error = error
       logger.error(
@@ -2409,6 +2567,9 @@ final class MLSConversationDataSource: UnifiedChatDataSource {
         }
       }
       await refreshRecoveryState()
+      if resolvedIsWorkspaceChannel, let appState, let owningStore = owningWorkspaceStore {
+        await owningStore.refreshChannelAuthOutageState(appState: appState, conversationId: conversationId)
+      }
       if isRemovedFromGroup {
         reason = String(
           localized: "You were removed from this group and can no longer send messages.",

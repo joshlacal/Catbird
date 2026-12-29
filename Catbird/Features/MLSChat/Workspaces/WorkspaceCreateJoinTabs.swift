@@ -12,7 +12,7 @@ struct WorkspaceCreateFormTab: View {
   @State private var workspaceHandle = ""
   @State private var workspaceDescription = ""
   @State private var joinPolicy = "approval"
-  @State private var historyPolicy: ChannelHistoryPolicy = .shared
+  @State private var historyVisibility: ChannelHistoryVisibilityDto = .shared
   @State private var useCustomHost = false
   @State private var customHostURL = ""
 
@@ -86,9 +86,12 @@ struct WorkspaceCreateFormTab: View {
         Text("Open").tag("open")
       }
 
-      Picker("Default Channel History", selection: $historyPolicy) {
-        Text("Shared with New Members").tag(ChannelHistoryPolicy.shared)
-        Text("From Join Onward").tag(ChannelHistoryPolicy.fromJoin)
+      WorkspaceChannelHistoryVisibilityPicker(
+        title: "Default Channel History",
+        selection: historyVisibility,
+        identifierPrefix: "workspaces.create.historyVisibility"
+      ) { nextVisibility in
+        historyVisibility = nextVisibility
       }
     } header: {
       CatbirdSectionHeader("Access & History")
@@ -144,7 +147,7 @@ struct WorkspaceCreateFormTab: View {
       handle: workspaceHandle,
       description: workspaceDescription,
       joinPolicy: joinPolicy,
-      historyPolicy: historyPolicy,
+      historyPolicy: historyVisibility.channelHistoryPolicy,
       useCustomHost: useCustomHost,
       customHostOrigin: customHostURL
     )

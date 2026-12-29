@@ -184,7 +184,7 @@ extension WorkspaceStore {
         topic: (cleanTopic?.isEmpty ?? true) ? nil : cleanTopic,
         order: nextOrder,
         historyPolicy: draft.historyPolicy,
-        rollingDays: nil,
+        rollingDays: draft.rollingDays,
         postPolicy: draft.postPolicy,
         unlisted: draft.isPrivateRoleGated,
         allowedRoles: draft.isPrivateRoleGated ? draft.allowedRoles : [],
@@ -193,13 +193,16 @@ extension WorkspaceStore {
       )
       let channel = try await operations.createChannel(appState, input)
       appendChannel(channel, toWorkspace: workspace.groupDid)
+      channelHistoryVisibilityByConversationID[channel.conversationId] = draft.historyVisibility
       CatbirdFeedback.play(.messageSent)
       return channel
     } catch {
-      statusBannerError = UserFacingError.message(
-        for: error,
-        action: String(localized: "create this channel", comment: "Error action when creating a channel fails.")
-      )
+      statusBannerError =
+        WorkspaceOd1cErrorCopy.message(for: error)
+        ?? UserFacingError.message(
+          for: error,
+          action: String(localized: "create this channel", comment: "Error action when creating a channel fails.")
+        )
       return nil
     }
   }
@@ -213,13 +216,55 @@ extension WorkspaceStore {
     if await operations.isLocallyJoinedConversation(appState, channel.conversationId) {
       return true
     }
+    let hasLegacyInviteSecret = !(channel.inviteLinkId ?? "").isEmpty && !(channel.inviteSecret ?? "").isEmpty
+    let useOd1cDelegation =
+      od1cEnforcementEnabled
+      || (channelOd1cEnabledByConversationID[channel.conversationId] ?? false)
+      || !hasLegacyInviteSecret
+    if useOd1cDelegation {
+      return await joinChannelViaOd1c(appState: appState, workspace: workspace, channel: channel)
+    }
+    return await joinChannelViaLegacyInvite(appState: appState, workspace: workspace, channel: channel)
+  }
 
+  private func joinChannelViaOd1c(
+    appState: AppState,
+    workspace: WorkspaceSummary,
+    channel: ChannelRecordDto
+  ) async -> Bool {
+    let approvalRequired =
+      channel.inviteMode == "approval"
+      || channel.inviteMode == "approval_required"
+      || channel.inviteMode == "approvalRequired"
+    let od1cInput = JoinChannelOd1cInput(
+      groupDid: workspace.groupDid,
+      hostOrigin: workspace.hostOrigin,
+      hostDid: workspace.hostDid,
+      channelSpaceUri: channel.spaceUri,
+      channelRkey: channel.rkey,
+      conversationId: channel.conversationId,
+      sequencerDid: channel.sequencerDid,
+      approvalRequired: approvalRequired
+    )
+    do {
+      _ = try await operations.joinChannelWithDelegation(appState, od1cInput)
+      return true
+    } catch {
+      recordJoinChannelFailure(error, channelName: channel.name)
+      return false
+    }
+  }
+
+  private func joinChannelViaLegacyInvite(
+    appState: AppState,
+    workspace: WorkspaceSummary,
+    channel: ChannelRecordDto
+  ) async -> Bool {
     guard let inviteLinkId = channel.inviteLinkId,
       let inviteSecret = channel.inviteSecret,
       !inviteLinkId.isEmpty,
       !inviteSecret.isEmpty
     else { return true }
-
     do {
       let input = JoinChannelInput(
         groupDid: workspace.groupDid,
@@ -235,12 +280,18 @@ extension WorkspaceStore {
       _ = try await operations.joinChannel(appState, input)
       return true
     } catch {
-      statusBannerError = UserFacingError.message(
-        for: error,
-        action: String(localized: "join #\(channel.name)", comment: "Error action when joining a channel fails.")
-      )
+      recordJoinChannelFailure(error, channelName: channel.name)
       return false
     }
+  }
+
+  private func recordJoinChannelFailure(_ error: Error, channelName: String) {
+    statusBannerError =
+      WorkspaceOd1cErrorCopy.message(for: error)
+      ?? UserFacingError.message(
+        for: error,
+        action: String(localized: "join #\(channelName)", comment: "Error action when joining a channel fails.")
+      )
   }
 
   func inspectDrift(

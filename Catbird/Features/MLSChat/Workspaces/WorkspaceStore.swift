@@ -25,6 +25,12 @@ final class WorkspaceStore {
   var channelVerificationByConversationID: [String: ChannelVerificationProgress] = [:]
   var channelNotificationModesByConversationID: [String: ChannelNotificationMode] = [:]
   var advancingVerificationConversationIDs: Set<String> = []
+  var channelEraStateByConversationID: [String: ChannelEraStateDto] = [:]
+  var channelHistoryVisibilityByConversationID: [String: ChannelHistoryVisibilityDto] = [:]
+  var channelScrollbackStateByConversationID: [String: WorkspaceChannelScrollbackState] = [:]
+  var channelAuthOutageByConversationID: [String: ChannelAuthOutageState] = [:]
+  var od1cEnforcementEnabled: Bool = false
+  var channelOd1cEnabledByConversationID: [String: Bool] = [:]
 
   var isLoading: Bool = false
   var isSubmitting: Bool = false
@@ -145,7 +151,16 @@ final class WorkspaceStore {
           notificationMode: effectiveNotificationMode(
             for: conversationId,
             memberCount: UInt32(clamping: workspace.memberCount)
-          )
+          ),
+          eraState: channelEraStateByConversationID[conversationId],
+          historyVisibility: channelHistoryVisibilityByConversationID[conversationId]
+            ?? channelEraStateByConversationID[conversationId]?.historyVisibility
+            ?? ChannelHistoryVisibilityDto.from(historyPolicy: channel.historyPolicy, rollingDays: channel.rollingDays),
+          scrollbackState: channelScrollbackStateByConversationID[conversationId],
+          authOutageState: channelAuthOutageByConversationID[conversationId],
+          od1cEnabled: od1cEnforcementEnabled
+            || (channelOd1cEnabledByConversationID[conversationId] ?? false)
+            || channel.inviteSecret == nil
         )
       }
     }
@@ -243,7 +258,9 @@ final class WorkspaceStore {
   private static func categoryKey(workspaceDID: String, categoryRkey: String) -> String {
     "\(workspaceDID)::\(categoryRkey)"
   }
+}
 
+extension WorkspaceStore {
   private func resetAccountState(for accountDID: String) {
     boundAccountDID = accountDID
     workspaces = []
@@ -257,6 +274,7 @@ final class WorkspaceStore {
     channelVerificationByConversationID = [:]
     channelNotificationModesByConversationID = [:]
     advancingVerificationConversationIDs = []
+    resetArchiveAndOd1cState()
     actingGroupPlaceholder = nil
     statusBannerError = nil
     lastDiscoveredAt = nil

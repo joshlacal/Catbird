@@ -76,6 +76,53 @@ struct WorkspaceOperations: Sendable {
     WorkspaceOperations.liveFetchChannelNotificationMode
   var cleanupDormantChannelLeaves: @MainActor @Sendable (AppState, String, UInt32) async throws -> UInt32 =
     WorkspaceOperations.liveCleanupDormantChannelLeaves
+  var getChannelEraState: @MainActor @Sendable (AppState, String) async throws -> ChannelEraStateDto =
+    WorkspaceOperations.liveGetChannelEraState
+  var setChannelHistoryVisibility:
+    @MainActor @Sendable (AppState, String, ChannelHistoryVisibilityDto) async throws -> ChannelEraStateDto =
+      WorkspaceOperations.liveSetChannelHistoryVisibility
+  var getChannelHistoryVisibility: @MainActor @Sendable (AppState, String) async throws -> ChannelHistoryVisibilityDto =
+    WorkspaceOperations.liveGetChannelHistoryVisibility
+  var setChannelArchiveIndexerConfig: @MainActor @Sendable (AppState, String, String?, String?) async throws -> Void =
+    WorkspaceOperations.liveSetChannelArchiveIndexerConfig
+  var fetchChannelScrollbackPage:
+    @MainActor @Sendable (AppState, WorkspaceScrollbackQuery) async throws -> ChannelScrollbackPage =
+      WorkspaceOperations.liveFetchChannelScrollbackPage
+  var flushChannelArchiveV2: @MainActor @Sendable (AppState, String) async throws -> ChannelArchiveFlushReport =
+    WorkspaceOperations.liveFlushChannelArchiveV2
+  var requestChannelEraRoll: @MainActor @Sendable (AppState, String) async throws -> ChannelEraStateDto =
+    WorkspaceOperations.liveRequestChannelEraRoll
+  var setOd1cEnforcementEnabled: @MainActor @Sendable (AppState, Bool) async throws -> Void =
+    WorkspaceOperations.liveSetOd1cEnforcementEnabled
+  var isOd1cEnforcementEnabled: @MainActor @Sendable (AppState) async throws -> Bool =
+    WorkspaceOperations.liveIsOd1cEnforcementEnabled
+  var setChannelOd1cEnabled: @MainActor @Sendable (AppState, String, Bool) async throws -> Void =
+    WorkspaceOperations.liveSetChannelOd1cEnabled
+  var isChannelOd1cEnabled: @MainActor @Sendable (AppState, String) async throws -> Bool =
+    WorkspaceOperations.liveIsChannelOd1cEnabled
+  var setWorkspaceBinding:
+    @MainActor @Sendable (AppState, String, WorkspaceBinding) async throws -> SetWorkspaceBindingResult =
+      WorkspaceOperations.liveSetWorkspaceBinding
+  var stripChannelInviteSecret:
+    @MainActor @Sendable (AppState, WorkspaceChannelTarget) async throws -> ChannelRecordDto =
+      WorkspaceOperations.liveStripChannelInviteSecret
+  var joinChannelWithDelegation:
+    @MainActor @Sendable (AppState, JoinChannelOd1cInput) async throws -> RedeemInviteLinkResult =
+      WorkspaceOperations.liveJoinChannelWithDelegation
+  var mintChannelDelegationToken: @MainActor @Sendable (AppState, String, String) async throws -> String =
+    WorkspaceOperations.liveMintChannelDelegationToken
+  var tryAcquireDelegationRefreshSlot:
+    @MainActor @Sendable (AppState, String, String, String, Int64?) async throws -> DelegationRefreshSlotAcquisition =
+      WorkspaceOperations.liveTryAcquireDelegationRefreshSlot
+  var releaseDelegationRefreshSlot: @MainActor @Sendable (AppState, String, String) async throws -> Void =
+    WorkspaceOperations.liveReleaseDelegationRefreshSlot
+  var recordDelegationLease:
+    @MainActor @Sendable (AppState, String, String, Int64?) async throws -> ChannelDelegationLeaseRecord =
+      WorkspaceOperations.liveRecordDelegationLease
+  var getChannelAuthOutageState: @MainActor @Sendable (AppState, String) async throws -> ChannelAuthOutageState =
+    WorkspaceOperations.liveGetChannelAuthOutageState
+  var listActiveChannelAuthOutages: @MainActor @Sendable (AppState) async throws -> [ChannelAuthOutageState] =
+    WorkspaceOperations.liveListActiveChannelAuthOutages
 
   static let live = WorkspaceOperations(
     discoverJoinedGroupsPartitioned: { appState in
@@ -324,22 +371,6 @@ extension WorkspaceOperations {
     )
   }
 
-  private static func resolveGroupDID(
-    identifier: String,
-    client: ATProtoClient
-  ) async throws -> String {
-    let normalized = identifier.hasPrefix("@") ? String(identifier.dropFirst()) : identifier
-    if normalized.hasPrefix("did:") {
-      return normalized
-    }
-    let handle = try Handle(handleString: normalized)
-    let (_, output) = try await client.com.atproto.identity.resolveHandle(input: .init(handle: handle))
-    guard let didString = output?.did.didString() else {
-      throw MlsError.InvalidInput(message: "Could not resolve workspace handle.")
-    }
-    return didString
-  }
-
   @MainActor
   static func requireCoordinator(for appState: AppState) async throws -> MLSClientCoordinator {
     let resolution = appState.workspaceSessionIdentityResolution()
@@ -359,15 +390,7 @@ extension WorkspaceOperations {
   }
 
   @MainActor
-  fileprivate static func personalATProtoClient(for appState: AppState) -> ATProtoClient {
+  static func personalATProtoClient(for appState: AppState) -> ATProtoClient {
     appState.routedPersonalAppStateForGroupSession()?.client ?? appState.client
-  }
-
-  private static func resolveGroupHostEndpoint(
-    groupDID: String,
-    client: ATProtoClient
-  ) async -> (origin: String, did: String) {
-    let pdsURL = try? await client.resolveDIDToPDSURL(did: groupDID, forceRefresh: false)
-    return resolveHostEndpoint(groupDID: groupDID, resolvedPDSURL: pdsURL)
   }
 }

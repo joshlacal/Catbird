@@ -191,6 +191,19 @@
       VStack(spacing: 0) {
         if let context {
           VStack(spacing: Space.sm) {
+            if let scrollbackPresentation = context.scrollbackState?.presentation {
+              HStack(spacing: Space.sm) {
+                WorkspaceChannelScrollbackSourceBadge(presentation: scrollbackPresentation)
+                Text(verbatim: scrollbackPresentation.detailMessage)
+                  .appFont(AppTextRole.caption)
+                  .foregroundStyle(theme.text(.secondary))
+                  .lineLimit(2)
+                Spacer(minLength: 0)
+              }
+              .padding(.horizontal, Space.md)
+              .padding(.vertical, Space.xs)
+              .catbirdCard(.panel, radius: .md)
+            }
             ForEach(context.statusBanners) { banner in
               CatbirdNotice(
                 tone: banner.tone,

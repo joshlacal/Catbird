@@ -54,6 +54,7 @@
         inviteLinkRotationNeeded: true,
         affectedUnjoinedChannels: ["ch-mods"]
       )
+      applyWave3And4FixtureState(to: store)
       return store
     }
 
@@ -105,6 +106,9 @@
       let order: Int64
       var spaceUri: String?
       var postPolicy: ChannelPostPolicy = .allMembers
+      var historyPolicy: ChannelHistoryPolicy = .shared
+      var rollingDays: UInt32?
+      var inviteSecret: String?
       var archived: Bool = false
       var bindingStatus: WorkspaceBindingStatus = .verified
     }
@@ -113,46 +117,24 @@
       [
         makeChannel(
           .init(
-            rkey: "general", id: "ch-general", cat: "cat-core", name: "general", topic: "Daily check-ins", order: 10)),
+            rkey: "general", id: "ch-general", cat: "cat-core", name: "general", topic: "Daily check-ins", order: 10,
+            historyPolicy: .shared, rollingDays: 30)),
         makeChannel(
           .init(
-            rkey: "announcements",
-            id: "ch-announcements",
-            cat: "cat-core",
-            name: "announcements",
-            topic: "Admins-only release notes",
-            order: 20,
-            postPolicy: .adminsOnly,
-            bindingStatus: .hostUnreachable(reason: "Reconnecting to group host")
-          )
-        ),
+            rkey: "announcements", id: "ch-announcements", cat: "cat-core", name: "announcements",
+            topic: "Admins-only release notes", order: 20, postPolicy: .adminsOnly, bindingStatus: .verified)),
         makeChannel(
           .init(
-            rkey: "mods",
-            id: "ch-mods",
-            cat: "cat-private",
-            name: "mods",
-            topic: "Role-gated moderator coordination",
-            order: 30,
-            spaceUri: modsSpaceURI,
-            postPolicy: .moderatorsAndAdmins
-          )
-        ),
+            rkey: "mods", id: "ch-mods", cat: "cat-private", name: "mods", topic: "Role-gated moderator coordination",
+            order: 30, spaceUri: modsSpaceURI, postPolicy: .moderatorsAndAdmins, historyPolicy: .fromJoin,
+            inviteSecret: "legacy-static-secret-fixture")),
         makeChannel(
           .init(
             rkey: "coord-raw", id: "ch-coord-raw", cat: "cat-core", name: "coord-raw", topic: "Raw stream", order: 40)),
         makeChannel(
           .init(
-            rkey: "archive-q3",
-            id: "ch-archive",
-            cat: "cat-private",
-            name: "archive-q3",
-            topic: nil,
-            order: 50,
-            postPolicy: .adminsOnly,
-            archived: true
-          )
-        )
+            rkey: "archive-q3", id: "ch-archive", cat: "cat-private", name: "archive-q3", topic: nil, order: 50,
+            postPolicy: .adminsOnly, archived: true))
       ]
     }
 
@@ -167,11 +149,11 @@
         name: spec.name,
         topic: spec.topic,
         order: spec.order,
-        historyPolicy: .shared,
-        rollingDays: nil,
+        historyPolicy: spec.historyPolicy,
+        rollingDays: spec.rollingDays,
         postPolicy: spec.postPolicy,
         inviteLinkId: nil,
-        inviteSecret: nil,
+        inviteSecret: spec.inviteSecret,
         inviteMode: "open",
         archived: spec.archived,
         createdAt: "2026-12-28T12:00:00Z",

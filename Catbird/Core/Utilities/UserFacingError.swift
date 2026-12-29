@@ -166,18 +166,40 @@ enum UserFacingError {
     mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch?
   ) -> String? {
     let errorKind = kind(of: error)
-    if errorKind == .cancelled {
-      return nil
+    if errorKind == .cancelled { return nil }
+    if let specialized = specializedMessage(
+      for: error,
+      action: action,
+      serverTarget: serverTarget,
+      mismatch: mismatch
+    ) {
+      return specialized
     }
+    return fallbackMessage(for: errorKind, action: action)
+  }
+
+  private static func specializedMessage(
+    for error: Error,
+    action: String,
+    serverTarget: ServerTarget?,
+    mismatch: CatbirdOAuthScopes.CustomServerAuthorizationMismatch?
+  ) -> String? {
     if let userFacing = error as? any UserFacingLocalizedError,
        let description = userFacing.errorDescription,
        !description.isEmpty
     {
       return description
     }
+    if let od1cMessage = WorkspaceOd1cErrorCopy.message(for: error) {
+      return od1cMessage
+    }
     if isCustomServerAuthorizationError(error, target: serverTarget, mismatch: mismatch) {
       return customServerRecoveryMessage(action: action, target: serverTarget, mismatch: mismatch)
     }
+    return nil
+  }
+
+  private static func fallbackMessage(for errorKind: Kind, action: String) -> String? {
     switch errorKind {
     case .offline:
       return String(

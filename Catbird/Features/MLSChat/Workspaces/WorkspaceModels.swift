@@ -56,8 +56,13 @@ struct WorkspaceChannelDraft: Sendable {
   var categoryRkey: String?
   var postPolicy: ChannelPostPolicy
   var historyPolicy: ChannelHistoryPolicy
+  var rollingDays: UInt32?
   var isPrivateRoleGated: Bool
   var allowedRoles: [String]
+
+  var historyVisibility: ChannelHistoryVisibilityDto {
+    ChannelHistoryVisibilityDto.from(historyPolicy: historyPolicy, rollingDays: rollingDays)
+  }
 }
 
 struct WorkspaceIdentityInput: Sendable {

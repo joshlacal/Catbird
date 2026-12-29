@@ -319,12 +319,41 @@
         : appState.effectiveMLSAppState.workspaceStore
     }
 
+    private var activeEraState: ChannelEraStateDto? {
+      owningStore.channelEraStateByConversationID[context.channel.conversationId] ?? context.eraState
+    }
+
     var body: some View {
+      if let outageState = owningStore.channelAuthOutageByConversationID[context.channel.conversationId]
+        ?? context.authOutageState
+      {
+        WorkspaceChannelOutageNotice(outageState: outageState)
+      }
       if let progress = owningStore.channelVerificationByConversationID[context.channel.conversationId]
         ?? context.verificationProgress
       {
         LabeledContent("Verification") {
           WorkspaceChannelVerificationBadge(progress: progress)
+        }
+      }
+      LabeledContent("History") {
+        WorkspaceChannelHistoryBadge(visibility: owningStore.effectiveHistoryVisibility(for: context.channel))
+      }
+      if let eraState = activeEraState {
+        LabeledContent("Archive Era") {
+          CatbirdBadge(
+            Text("Era \(eraState.eraId)", comment: "Partridge v2 era label in macOS channel inspector."),
+            systemImage: "archivebox",
+            tone: eraState.eraArchiveUnavailable ? .warning : .neutral
+          )
+        }
+      }
+      if let scrollback =
+        (owningStore.channelScrollbackStateByConversationID[context.channel.conversationId]
+        ?? context.scrollbackState)?.presentation
+      {
+        LabeledContent("Scrollback") {
+          WorkspaceChannelScrollbackSourceBadge(presentation: scrollback)
         }
       }
       WorkspaceChannelNotificationPicker(
