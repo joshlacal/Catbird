@@ -102,12 +102,20 @@ final class SceneNavigationContext {
   let composerEditingSession: SceneComposerEditingSession
   let feedViewportStore: FeedViewportStore
   let activeTileCoordinator = ActiveTileCoordinator()
+  let dockedThreadState = DockedThreadState()
+  let pinnedDetailState = PinnedDetailPaneState()
+
+  /// Whether the active wide container (iPadOS split or macOS window) is >= 800pt and eligible for pinning.
+  var canPinDetailPane = false
+  /// Whether the active container currently has a pinned detail column.
+  var isDetailPanePinned = false
 
   var pendingSearchRequest: AppState.SearchRequest?
   var tabTappedAgain: Int?
   var postComposerRequest: ScenePostComposerRequest?
   var settingsRequest: SceneSettingsRequest?
   var copilotRequest: SceneCopilotRequest?
+  var recordInspectorRequest: SceneRecordInspectorRequest?
   var showingAccountSwitcher = false
   /// Tracks locally presented `AccountSwitcherView` sheets in this scene so
   /// `isAccountSwitcherPresented` stays accurate regardless of which view presented it.
@@ -129,6 +137,9 @@ final class SceneNavigationContext {
   /// Hook supplied by `SceneWindowState` to dismiss blocking UIKit modals (e.g. `MediaPagerViewController`,
   /// `UIActivityViewController`, `SFSafariViewController`) before presenting an external composer route.
   @ObservationIgnored var modalDismissalHandler: ((@escaping @MainActor () -> Void) -> Void)?
+  @ObservationIgnored var openInPinnedPaneHandler: (@MainActor (CatbirdRoute, String?) -> Void)?
+  @ObservationIgnored var togglePinDetailPaneHandler: (@MainActor () -> Void)?
+  @ObservationIgnored var dockedThreadRestoreHandler: (@MainActor (DockedThreadDescriptor) -> Void)?
   @ObservationIgnored private var pendingImportedComposerClaim: ComposerDraftClaim?
 
   init(
@@ -153,11 +164,19 @@ final class SceneNavigationContext {
     self.navigationManager.settingsPresenter = { [weak self] route in
       self?.presentSettings(route)
     }
+    self.urlHandler.recordInspectorAction = { [weak self] target in
+      self?.presentRecordInspector(target)
+    }
   }
 
   func presentSettings(_ route: SettingsRoute) {
     guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
     settingsRequest = SceneSettingsRequest(route: route)
+  }
+
+  func presentRecordInspector(_ target: ATProtoInspectorTarget) {
+    guard !isInvalidated, let appState, appState.userDID == accountDID else { return }
+    recordInspectorRequest = SceneRecordInspectorRequest(target: target)
   }
 
   func presentAccountSwitcher() {
@@ -198,6 +217,7 @@ final class SceneNavigationContext {
     settingsRequest = nil
     showingAccountSwitcher = false
     copilotRequest = nil
+    recordInspectorRequest = nil
     postComposerRequest = nil
 
     let presentNow: @MainActor () -> Void = { [weak self] in
@@ -254,11 +274,52 @@ final class SceneNavigationContext {
     return current
   }
 
+  /// Opens or replaces the active scene's pinned detail pane at >= 800pt.
+  func openInPinnedPane(_ route: CatbirdRoute, authorHandle: String? = nil) {
+    guard !isInvalidated else { return }
+    if let openInPinnedPaneHandler {
+      openInPinnedPaneHandler(route, authorHandle)
+    } else if pinnedDetailState.canSplitForCurrentWidth {
+      pinnedDetailState.pin(route: route, authorHandle: authorHandle)
+      isDetailPanePinned = pinnedDetailState.isPinned
+    }
+  }
+
+  /// Toggles the active scene's pinned detail pane via toolbar button or Cmd+Shift+P.
+  func togglePinDetailPane() {
+    guard !isInvalidated else { return }
+    togglePinDetailPaneHandler?()
+  }
+
+  /// Restores the currently docked thread pill into the active navigation stack.
+  func restoreDockedThread() {
+    guard !isInvalidated, let descriptor = dockedThreadState.beginRestore() else { return }
+    if let dockedThreadRestoreHandler {
+      dockedThreadRestoreHandler(descriptor)
+      return
+    }
+    let destination: NavigationDestination
+    switch descriptor.visibilityContext {
+    case .public:
+      destination = .post(descriptor.postURI)
+    case .circle(let circle):
+      destination = .circlePost(descriptor.postURI, circle)
+    }
+    navigationManager.navigate(to: destination, in: descriptor.sourceTabIndex)
+  }
+
   /// Retire an account's scene context before replacing or disconnecting it.
   func invalidate() {
     guard !isInvalidated else { return }
     isInvalidated = true
     composerEditingSession.invalidate()
+    dockedThreadState.dismiss()
+    pinnedDetailState.clear()
+    canPinDetailPane = false
+    isDetailPanePinned = false
+    openInPinnedPaneHandler = nil
+    togglePinDetailPaneHandler = nil
+    dockedThreadRestoreHandler = nil
     PendingChatShareStore.shared.discard(sceneID: sceneID, accountDID: accountDID)
     ChatDraftHandoff.shared.invalidate(sceneID: sceneID, accountDID: accountDID)
     activeTileCoordinator.clear()
@@ -267,6 +328,7 @@ final class SceneNavigationContext {
     navigationManager.settingsPresenter = nil
     settingsRequest = nil
     copilotRequest = nil
+    recordInspectorRequest = nil
     showingAccountSwitcher = false
     presentedAccountSwitcherIDs.removeAll()
     pendingCopilotRoute = nil
