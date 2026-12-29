@@ -72,20 +72,6 @@ actor MultiAccountSessionClientProvider {
     return created
   }
 
-  func invalidate(did: String) {
-    pinnedClientsByDID.removeValue(forKey: did)
-    inFlightByDID[did]?.cancel()
-    inFlightByDID.removeValue(forKey: did)
-  }
-
-  func invalidateAll() {
-    pinnedClientsByDID.removeAll()
-    for task in inFlightByDID.values {
-      task.cancel()
-    }
-    inFlightByDID.removeAll()
-  }
-
   private func activeAppClient(matching did: String) async -> ATProtoClient? {
     await MainActor.run {
       guard let active = AppStateManager.shared.lifecycle.appState,
