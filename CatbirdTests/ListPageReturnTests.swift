@@ -59,6 +59,39 @@ struct ListPageReturnTests {
     }
   }
 
+  @Test("A list shows its Posts tab only after the first page identifies a curated list")
+  func postsWaitForListPurpose() async throws {
+    let server = ProfileSectionStubProtocol.makeServer()
+    server.holdNextListMembers(answering: 200)
+    let uri = "at://\(ProfileSectionStubServer.ownerDID)/app.bsky.graph.list/l1"
+    let list = ListDetailView(listURIString: uri, path: .constant(CatbirdNavigationPath()))
+    try await withSpokenScreen(showing: list, server: server) { screen in
+      defer { server.releaseHeldPages() }
+      let window = try #require(screen.page.window)
+      try await PostListTestSupport.waitUntil(window: window, timeout: .seconds(5)) {
+        server.heldRequestCount == 1 && Self.isNavigationReady(in: window)
+      }
+      #expect(screen.find(UISegmentedControl.self) == nil)
+      Self.record(window, named: "list-loading.png")
+      server.releaseHeldPages()
+      try await PostListTestSupport.waitUntil(window: window, timeout: .seconds(5)) {
+        screen.find(UISegmentedControl.self)?.numberOfSegments == 2
+      }
+      let tabs = try #require(screen.find(UISegmentedControl.self))
+      #expect(tabs.titleForSegment(at: 0) == "Posts")
+      #expect(tabs.titleForSegment(at: 1) == "People")
+      #expect(server.listLoads == 1)
+      Self.record(window, named: "list-curated.png")
+    }
+  }
+
+  private static func record(_ window: UIWindow, named name: String) {
+    let data = UIGraphicsImageRenderer(bounds: window.bounds).pngData { _ in
+      window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+    }
+    Attachment.record(Array(data), named: name)
+  }
+
   private static func isNavigationReady(in window: UIWindow) -> Bool {
     guard let root = window.rootViewController,
       root.transitionCoordinator == nil,

@@ -489,11 +489,15 @@ struct ListDetailView: View {
   
   var body: some View {
     Group {
-      if let viewModel = model {
+      if let viewModel = model, viewModel.listDetails != nil || viewModel.errorMessage != nil {
         contentView(viewModel: viewModel)
-      } else if !didAttemptInit {
+      } else if model != nil || !didAttemptInit {
+        // Wait for the first response before creating the feed, menu and sheets.
+        // The list purpose determines whether the Posts tab is available.
         ProgressView()
           .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .navigationTitle(Text("List", comment: "Navigation title while a list loads."))
+          .navigationBarTitleDisplayMode(.inline)
       } else {
         errorView
       }
@@ -601,19 +605,12 @@ struct ListDetailView: View {
       // List header with details
       if let listDetails = viewModel.listDetails {
         listHeaderView(listDetails, viewModel: viewModel)
-      } else if viewModel.isLoading {
-        ProgressView()
-          .padding()
       }
-      
-      if hostedMembers != nil
-        || usesLocalNavigation
-        || (viewModel.listDetails != nil && !viewModel.hasPostsFeed)
-        || (viewModel.listDetails == nil && viewModel.errorMessage != nil)
-      {
-        membersView(viewModel: viewModel)
-      } else {
+
+      if hostedMembers == nil, !usesLocalNavigation, viewModel.hasPostsFeed {
         tabPickerAndContent(viewModel: viewModel)
+      } else {
+        membersView(viewModel: viewModel)
       }
     }
     .themedPrimaryBackground(appState.themeManager, appSettings: appState.appSettings)
