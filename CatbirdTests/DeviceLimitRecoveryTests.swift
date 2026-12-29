@@ -80,7 +80,7 @@ struct DeviceLimitRecoveryTests {
   private static func makeRow(
     id: String,
     name: String,
-    state: DeviceActivityState,
+    state: MLSDeviceActivityState,
     now: Date
   ) -> DeviceRowModel {
     DeviceRowModel(
