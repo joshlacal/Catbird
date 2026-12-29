@@ -77,6 +77,16 @@ final class Wave2VisualVerificationUITests: XCTestCase {
   }
 
   @MainActor
+  private func revealAccountControl(_ control: XCUIElement, in app: XCUIApplication) {
+    XCTAssertTrue(app.navigationBars["Account"].waitForExistence(timeout: 20))
+    for _ in 0..<6 {
+      if control.exists && control.isHittable { return }
+      app.swipeUp()
+    }
+    XCTAssertTrue(control.exists && control.isHittable, "Expected a reachable account control")
+  }
+
+  @MainActor
   func testCaptureMLSChatDetailAndLabyrinthSettings() throws {
     // 3. Production `MLSConversationDetailView` (`UnifiedChatView` + resurrected MLS composer + reactions)
     let chatApp = XCUIApplication()
@@ -98,12 +108,10 @@ final class Wave2VisualVerificationUITests: XCTestCase {
     let settingsApp = XCUIApplication()
     settingsApp.launchArguments = ["--settings-ui-fixture", "--settings-screen=accountSecurity"]
     settingsApp.launch()
-    let backupsLink = settingsApp.buttons.matching(
-      NSPredicate(format: "identifier == 'settings.encryptedChatBackups' OR label CONTAINS 'Encrypted Chat Backups'")
-    ).firstMatch
-    XCTAssertTrue(backupsLink.waitForExistence(timeout: 10), "Expected Encrypted Chat Backups link")
+    let backupsLink = settingsApp.buttons["account.labyrinthBackup"]
+    revealAccountControl(backupsLink, in: settingsApp)
     backupsLink.tap()
-    RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+    XCTAssertTrue(settingsApp.navigationBars["Encrypted Chat Backups"].waitForExistence(timeout: 10))
     try saveScreenshot(settingsApp, name: "wave2_05_labyrinth_settings_restore")
     settingsApp.terminate()
 
@@ -111,8 +119,9 @@ final class Wave2VisualVerificationUITests: XCTestCase {
     let deleteApp = XCUIApplication()
     deleteApp.launchArguments = ["--settings-ui-fixture", "--settings-screen=accountSecurity"]
     deleteApp.launch()
-    let deleteButton = deleteApp.buttons["Delete Account"]
-    XCTAssertTrue(deleteButton.waitForExistence(timeout: 10), "Expected Delete Account button in Account Security")
+    let deleteButton = deleteApp.buttons["account.delete"]
+    revealAccountControl(deleteButton, in: deleteApp)
+    try saveScreenshot(deleteApp, name: "wave2_06_account_delete_entry")
     deleteButton.tap()
     XCTAssertTrue(
       deleteApp.navigationBars["Delete Account"].waitForExistence(timeout: 8),
