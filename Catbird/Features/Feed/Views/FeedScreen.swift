@@ -196,6 +196,14 @@ struct FeedScreen: View {
       case .reportFeed:
         PlatformHaptics.light()
         isShowingReportSheet = true
+      case .inspectRecord(let uriString, let liveCID):
+        if let uri = try? ATProtocolURI(uriString: uriString) {
+          sceneContext.presentRecordInspector(.record(uri: uri, liveCID: liveCID))
+        }
+      case .copyATURI(let uriString):
+        ATProtoDeveloperClipboard.copyATURI(uriString, toastManager: appState.toastManager)
+      case .copyAuthorDID(let did):
+        ATProtoDeveloperClipboard.copyAuthorDID(did, toastManager: appState.toastManager)
       }
     }
 
