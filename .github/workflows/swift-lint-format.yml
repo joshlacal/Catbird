@@ -1,14 +1,24 @@
 name: Swift Lint & Format
+run-name: >-
+  ${{
+    github.event_name == 'pull_request' &&
+    (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+    'Ignored label (no Mac checks)' ||
+    (github.event_name == 'pull_request' && format('{0} for PR #{1}', github.workflow, github.event.pull_request.number)) ||
+    format('{0} on {1}', github.workflow, github.ref_name)
+  }}
 
-# Enforces general Swift formatting, baseline ratchet, and SwiftLint checks on PRs, pushes, and manual runs:
+# Check Swift formatting and SwiftLint on opted-in PRs, merge groups, main and staging pushes, and manual runs.
 #   1. Apple built-in `swift format lint --strict` (full-file on newly added Swift files; diff-scoped on modified Swift files; skipped on workflow_dispatch/zero-base runs)
 #   2. Zero-growth ratchet on `.swiftlint-baseline.json` (`scripts/check_swiftlint_baseline.py`)
-#   3. Strict baseline-aware general SwiftLint (`.swiftlint.yml` + `.swiftlint-baseline.json`), scoped to PR-changed files on `pull_request` and full-repo on `push`/`workflow_dispatch`
+#   3. Strict baseline-aware general SwiftLint (`.swiftlint.yml` + `.swiftlint-baseline.json`), scoped to PR-changed files on `pull_request` and full-repo otherwise
 #
 # Design-system checks remain isolated in `.github/workflows/design-lint.yml`.
 
 on:
+  # Reapply run-ci after refreshing a protected PR. Other labels cannot request a Mac.
   pull_request:
+    types: [labeled]
     paths:
       - "**/*.swift"
       - ".swift-format"
@@ -35,17 +45,41 @@ on:
       - ".github/workflows/swift-lint-format.yml"
       - "scripts/ci/install_swiftlint.sh"
       - "scripts/ci/resolve_pr_base.sh"
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 concurrency:
-  group: swift-lint-format-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Concurrency is evaluated before job conditions. Keep ignored events out of the PR queue.
+  group: >-
+    swift-lint-format-${{
+      github.event_name == 'pull_request' &&
+      (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+      format('ignored-{0}', github.run_id) ||
+      github.event.pull_request.number || github.ref
+    }}
+  cancel-in-progress: >-
+    ${{
+      github.event_name == 'pull_request' && github.event.label.name == 'run-ci' &&
+      contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+      github.ref != 'refs/heads/main' &&
+      github.ref != 'refs/heads/staging'
+    }}
 
 permissions:
   contents: read
 
 jobs:
   swift-lint-format:
+    name: >-
+      swift-lint-format${{
+        github.event_name == 'pull_request' &&
+        (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+        ' (ignored label)' || ''
+      }}
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.label.name == 'run-ci' && contains(github.event.pull_request.labels.*.name, 'run-ci'))
     runs-on: xcode-27
     timeout-minutes: 20
     env:
@@ -83,7 +117,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ env.PR_BASE_SHA }}
-          BEFORE_SHA: ${{ github.event.before }}
+          BEFORE_SHA: ${{ github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -92,7 +126,7 @@ jobs:
           DIFF_RANGE=""
           if [[ "$EVENT_NAME" == "pull_request" && -n "$BASE_SHA" ]]; then
             DIFF_RANGE="${BASE_SHA}...HEAD"
-          elif [[ "$EVENT_NAME" == "push" && -n "$BEFORE_SHA" && "$BEFORE_SHA" != "$ZERO_SHA" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+          elif [[ ( "$EVENT_NAME" == "push" || "$EVENT_NAME" == "merge_group" ) && -n "$BEFORE_SHA" && "$BEFORE_SHA" != "$ZERO_SHA" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
             DIFF_RANGE="${BEFORE_SHA}..${HEAD_SHA}"
           else
             echo "Skipping whole-repo swift format lint on ${EVENT_NAME} without a base commit (legacy files predate .swift-format)."
@@ -105,7 +139,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ env.PR_BASE_SHA }}
-          BEFORE_SHA: ${{ github.event.before }}
+          BEFORE_SHA: ${{ github.event.merge_group.base_sha || github.event.before }}
         run: |
           set -euo pipefail
           ZERO_SHA="0000000000000000000000000000000000000000"
@@ -113,7 +147,7 @@ jobs:
           BASE_REF=""
           if [[ "$EVENT_NAME" == "pull_request" && -n "$BASE_SHA" ]]; then
             BASE_REF="$BASE_SHA"
-          elif [[ "$EVENT_NAME" == "push" && -n "$BEFORE_SHA" && "$BEFORE_SHA" != "$ZERO_SHA" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+          elif [[ ( "$EVENT_NAME" == "push" || "$EVENT_NAME" == "merge_group" ) && -n "$BEFORE_SHA" && "$BEFORE_SHA" != "$ZERO_SHA" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
             BASE_REF="$BEFORE_SHA"
           fi
 

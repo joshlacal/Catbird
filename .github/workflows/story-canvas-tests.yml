@@ -1,11 +1,21 @@
 name: Story Canvas Tests
+run-name: >-
+  ${{
+    github.event_name == 'pull_request' &&
+    (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+    'Ignored label (no Mac checks)' ||
+    (github.event_name == 'pull_request' && format('{0} for PR #{1}', github.workflow, github.event.pull_request.number)) ||
+    format('{0} on {1}', github.workflow, github.ref_name)
+  }}
 
 # Runs the CatbirdStoryCanvas package's own tests. They draw real pictures with
 # Metal and compare pixels, so they need a Mac but no simulator and no sibling
 # checkouts. The Catbird scheme doesn't include them.
 
 on:
+  # Reapply run-ci after refreshing a protected PR. Other labels cannot request a Mac.
   pull_request:
+    types: [labeled]
     paths:
       - "Packages/CatbirdStoryCanvas/**"
       - ".github/workflows/story-canvas-tests.yml"
@@ -14,17 +24,41 @@ on:
     paths:
       - "Packages/CatbirdStoryCanvas/**"
       - ".github/workflows/story-canvas-tests.yml"
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 concurrency:
-  group: story-canvas-tests-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Concurrency is evaluated before job conditions. Keep ignored events out of the PR queue.
+  group: >-
+    story-canvas-tests-${{
+      github.event_name == 'pull_request' &&
+      (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+      format('ignored-{0}', github.run_id) ||
+      github.event.pull_request.number || github.ref
+    }}
+  cancel-in-progress: >-
+    ${{
+      github.event_name == 'pull_request' && github.event.label.name == 'run-ci' &&
+      contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+      github.ref != 'refs/heads/main' &&
+      github.ref != 'refs/heads/staging'
+    }}
 
 permissions:
   contents: read
 
 jobs:
   story-canvas-tests:
+    name: >-
+      story-canvas-tests${{
+        github.event_name == 'pull_request' &&
+        (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+        ' (ignored label)' || ''
+      }}
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.label.name == 'run-ci' && contains(github.event.pull_request.labels.*.name, 'run-ci'))
     # Same standard GitHub-hosted arm64 image as the other Catbird workflows.
     runs-on: xcode-27
     timeout-minutes: 20

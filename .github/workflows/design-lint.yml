@@ -1,6 +1,14 @@
 name: Design System Lint
+run-name: >-
+  ${{
+    github.event_name == 'pull_request' &&
+    (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+    'Ignored label (no Mac checks)' ||
+    (github.event_name == 'pull_request' && format('{0} for PR #{1}', github.workflow, github.event.pull_request.number)) ||
+    format('{0} on {1}', github.workflow, github.ref_name)
+  }}
 
-# Enforces Catbird's neurotic design-system guardrails on every PR and push:
+# Check the design system on opted-in PRs, merge groups, main and staging pushes, and manual runs.
 #   1. SwiftSyntax unit tests for `tools/design-lint`
 #   2. Strict design-only SwiftLint (`.swiftlint-design.yml`, no lenient mode)
 #   3. SwiftSyntax AST linter + monotonic per-(file, rule) ratchet (`.design-lint-budget.json`)
@@ -8,7 +16,9 @@ name: Design System Lint
 #      `DESIGN_DEBT_APPROVED` PR label and a `docs/DECISIONS.md` reference.
 
 on:
+  # Reapply run-ci after refreshing a protected PR. Other labels cannot request a Mac.
   pull_request:
+    types: [labeled]
     paths:
       - "**/*.swift"
       - ".swiftlint-design.yml"
@@ -29,11 +39,26 @@ on:
       - ".github/workflows/design-lint.yml"
       - "scripts/ci/install_swiftlint.sh"
       - "scripts/ci/resolve_pr_base.sh"
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 concurrency:
-  group: design-lint-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Concurrency is evaluated before job conditions. Keep ignored events out of the PR queue.
+  group: >-
+    design-lint-${{
+      github.event_name == 'pull_request' &&
+      (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+      format('ignored-{0}', github.run_id) ||
+      github.event.pull_request.number || github.ref
+    }}
+  cancel-in-progress: >-
+    ${{
+      github.event_name == 'pull_request' && github.event.label.name == 'run-ci' &&
+      contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+      github.ref != 'refs/heads/main' &&
+      github.ref != 'refs/heads/staging'
+    }}
 
 permissions:
   contents: read
@@ -41,6 +66,15 @@ permissions:
 
 jobs:
   design-lint:
+    name: >-
+      design-lint${{
+        github.event_name == 'pull_request' &&
+        (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+        ' (ignored label)' || ''
+      }}
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.label.name == 'run-ci' && contains(github.event.pull_request.labels.*.name, 'run-ci'))
     runs-on: xcode-27
     timeout-minutes: 25
     env:

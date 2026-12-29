@@ -1,11 +1,21 @@
 name: Periphery Dead Code Check
+run-name: >-
+  ${{
+    github.event_name == 'pull_request' &&
+    (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+    'Ignored label (no Mac checks)' ||
+    (github.event_name == 'pull_request' && format('{0} for PR #{1}', github.workflow, github.event.pull_request.number)) ||
+    format('{0} on {1}', github.workflow, github.ref_name)
+  }}
 
 # Prevents new unreferenced Swift declarations from accumulating in the Catbird
 # target under PBXFileSystemSynchronizedRootGroup, backed by a monotonic
 # baseline (`.periphery-baseline.json`).
 
 on:
+  # Reapply run-ci after refreshing a protected PR. Other labels cannot request a Mac.
   pull_request:
+    types: [labeled]
     paths:
       - "Catbird/**"
       - "Catbird.xcodeproj/**"
@@ -26,20 +36,44 @@ on:
       - "scripts/check_periphery_baseline.py"
       - ".github/workflows/periphery-dead-code.yml"
       - "scripts/ci/resolve_pr_base.sh"
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
   schedule:
     # Weekly Monday 07:00 UTC full-repository monotonic ratchet audit
     - cron: "0 7 * * 1"
 
 concurrency:
-  group: periphery-dead-code-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Concurrency is evaluated before job conditions. Keep ignored events out of the PR queue.
+  group: >-
+    periphery-dead-code-${{
+      github.event_name == 'pull_request' &&
+      (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+      format('ignored-{0}', github.run_id) ||
+      github.event.pull_request.number || github.ref
+    }}
+  cancel-in-progress: >-
+    ${{
+      github.event_name == 'pull_request' && github.event.label.name == 'run-ci' &&
+      contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+      github.ref != 'refs/heads/main' &&
+      github.ref != 'refs/heads/staging'
+    }}
 
 permissions:
   contents: read
 
 jobs:
   periphery-dead-code:
+    name: >-
+      periphery-dead-code${{
+        github.event_name == 'pull_request' &&
+        (github.event.label.name != 'run-ci' || !contains(github.event.pull_request.labels.*.name, 'run-ci')) &&
+        ' (ignored label)' || ''
+      }}
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.label.name == 'run-ci' && contains(github.event.pull_request.labels.*.name, 'run-ci'))
     runs-on: xcode-27
     # A cold indexed simulator build compiles both architectures before the scan.
     timeout-minutes: 90
