@@ -20,6 +20,7 @@
     private var task: Task<Void, Never>?
     private var needsUpdate = false
     private(set) var requestCount = 0
+    var isRunning: Bool { task != nil }
 
     func perform(_ apply: @escaping @MainActor () async -> Void) async {
       requestCount += 1
