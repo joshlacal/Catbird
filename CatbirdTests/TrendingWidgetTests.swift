@@ -68,8 +68,18 @@ struct TrendingWidgetTests {
     let target = "at://\(TrendingTopicPreviewPolicy.trendingDID)/app.bsky.feed.generator/swift"
     #expect(components.queryItems == [URLQueryItem(name: "url", value: target)])
     let search = try #require(TrendingWidgetSnapshot.searchURL)
-    let items = URLComponents(url: search, resolvingAgainstBaseURL: false)?.queryItems
-    #expect(items == [URLQueryItem(name: "url", value: "https://bsky.app/search")])
+    let searchComponents = try #require(URLComponents(url: search, resolvingAgainstBaseURL: false))
+    #expect(search.absoluteString == "blue.catbird://search")
+    #expect(searchComponents.scheme == "blue.catbird")
+    #expect(searchComponents.host == "search")
+    #expect(searchComponents.queryItems == nil)
+    let resolution = WidgetURLRouter.resolve(
+      components: searchComponents,
+      host: try #require(searchComponents.host),
+      activeAccountDID: owner
+    )
+    #expect(resolution.targetDID == owner)
+    #expect(resolution.command == .showTab(1, resetPath: false))
   }
 
   @Test func storedTopicsExpireAndNeverCrossAccountsOrAppearAfterLogout() throws {

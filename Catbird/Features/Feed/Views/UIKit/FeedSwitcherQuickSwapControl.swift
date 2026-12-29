@@ -17,9 +17,11 @@ import Foundation
 /// per crossing, supports hysteresis cancel-back, and detects brisk horizontal flicks.
 struct FeedSwitcherScrubGestureLogic: Equatable, Sendable {
   struct ScrubUpdate: Equatable, Sendable {
-    let didCrossThreshold: Bool
+    let wasArmed: Bool
     let isArmed: Bool
     let visualOffsetX: CGFloat
+
+    var didCrossThreshold: Bool { isArmed && !wasArmed }
   }
 
   struct FinishOutcome: Equatable, Sendable {
@@ -54,9 +56,10 @@ struct FeedSwitcherScrubGestureLogic: Equatable, Sendable {
     canSwap: Bool,
     reduceMotion: Bool = false
   ) -> ScrubUpdate {
+    let wasArmed = isArmed
     guard canSwap else {
       isArmed = false
-      return ScrubUpdate(didCrossThreshold: false, isArmed: false, visualOffsetX: 0)
+      return ScrubUpdate(wasArmed: wasArmed, isArmed: false, visualOffsetX: 0)
     }
 
     let absX = abs(translation.x)
@@ -65,13 +68,11 @@ struct FeedSwitcherScrubGestureLogic: Equatable, Sendable {
 
     guard isHorizontallyDominant else {
       isArmed = false
-      return ScrubUpdate(didCrossThreshold: false, isArmed: false, visualOffsetX: 0)
+      return ScrubUpdate(wasArmed: wasArmed, isArmed: false, visualOffsetX: 0)
     }
 
-    var didCrossThreshold = false
     if !isArmed, absX >= scrubDistanceThreshold {
       isArmed = true
-      didCrossThreshold = true
     } else if isArmed, absX < hysteresisReturnThreshold {
       isArmed = false
     }
@@ -86,7 +87,7 @@ struct FeedSwitcherScrubGestureLogic: Equatable, Sendable {
     }
 
     return ScrubUpdate(
-      didCrossThreshold: didCrossThreshold,
+      wasArmed: wasArmed,
       isArmed: isArmed,
       visualOffsetX: visualOffsetX
     )

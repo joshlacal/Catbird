@@ -111,7 +111,7 @@ final class FeedTouchPrefetchController {
   }
 
   func touchMoved(to point: CGPoint) {
-    guard var current = activeTouch, !current.didTriggerPrefetch else { return }
+    guard isArmed, var current = activeTouch, !current.didTriggerPrefetch else { return }
     guard !isScrollActive(), !isContextMenuActive() else {
       abort()
       return
