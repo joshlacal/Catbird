@@ -119,8 +119,8 @@ final class SettingsSupportJourneyTests: XCTestCase {
   }
 
   func testSupportCopyAndLargeText() {
-    let app = launch(screen: "about", extra: ["--settings-large-text"])
-    XCTAssertTrue(app.navigationBars["About & Support"].waitForExistence(timeout: 10))
+    let app = launch(screen: "supportCatbird", extra: ["--settings-large-text"])
+    XCTAssertTrue(app.navigationBars["Support Catbird"].waitForExistence(timeout: 10))
     let copy = app.staticTexts.matching(NSPredicate(
       format: "label BEGINSWITH %@", "Leave an optional tip to support Catbird’s development."
     )).firstMatch
@@ -137,6 +137,11 @@ final class SettingsSupportJourneyTests: XCTestCase {
       reveal(tip, in: app)
       XCTAssertTrue(tip.label.contains(name) && tip.label.contains(price))
       let window = app.windows.firstMatch.frame
+      // A button can be hittable while its price is still below the fold.
+      if tip.frame.maxY > window.maxY { app.swipeUp() }
+      XCTAssertTrue(tip.isHittable)
+      XCTAssertGreaterThanOrEqual(tip.frame.minY, app.navigationBars["Support Catbird"].frame.maxY - 1)
+      XCTAssertLessThanOrEqual(tip.frame.maxY, window.maxY + 1)
       XCTAssertGreaterThanOrEqual(tip.frame.minX, window.minX - 1)
       XCTAssertLessThanOrEqual(tip.frame.maxX, window.maxX + 1)
       capture(app, "Support \(identifier) label and price at large text")
@@ -148,7 +153,7 @@ final class SettingsSupportJourneyTests: XCTestCase {
       let app = launch(screen: screen)
       let title = [
         "accessibility": "Accessibility", "textReadability": "Text & Readability",
-        "content": "Content & Media", "about": "About & Support"
+        "content": "Content & Media", "about": "Help & About"
       ][screen]!
       XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10))
       // The last element of each form.
@@ -185,8 +190,8 @@ final class SettingsSupportJourneyTests: XCTestCase {
   }
 
   func testSupportUnavailableCanRetry() {
-    let app = launch(screen: "about", extra: ["--settings-support-retry"])
-    XCTAssertTrue(app.navigationBars["About & Support"].waitForExistence(timeout: 10))
+    let app = launch(screen: "supportCatbird", extra: ["--settings-support-retry"])
+    XCTAssertTrue(app.navigationBars["Support Catbird"].waitForExistence(timeout: 10))
     let retry = app.buttons["SupportProductsRetry"].firstMatch
     reveal(retry, in: app)
     capture(app, "Support products unavailable with retry")
@@ -218,11 +223,11 @@ final class SettingsSupportJourneyTests: XCTestCase {
     XCTAssertTrue(helpAbout.isEnabled)
     helpAbout.tap()
     XCTAssertTrue(app.navigationBars["Help & About"].waitForExistence(timeout: 5))
-    let about = row(beginningWith: "About & Support", in: app)
-    reveal(about, in: app)
-    XCTAssertTrue(about.isEnabled)
-    about.tap()
-    XCTAssertTrue(app.navigationBars["About & Support"].waitForExistence(timeout: 5))
+    let support = row(beginningWith: "Support Catbird", in: app)
+    reveal(support, in: app)
+    XCTAssertTrue(support.isEnabled)
+    support.tap()
+    XCTAssertTrue(app.navigationBars["Support Catbird"].waitForExistence(timeout: 5))
     // Navigation is independent of local preference storage; no tip action is selected.
     capture(app, "Support remains accessible when local settings cannot load")
   }
@@ -249,42 +254,6 @@ final class SettingsSupportJourneyTests: XCTestCase {
     waitUntilEnabled(altText)
     XCTAssertEqual(altText.value as? String, "1")
     capture(app, "Local settings retry saved the attempted value")
-  }
-
-  private func waitUntilEnabled(_ element: XCUIElement) {
-    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: element)
-    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
-  }
-
-  private func launch(screen: String, extra: [String] = []) -> XCUIApplication {
-    let app = XCUIApplication()
-    app.launchArguments = ["--settings-ui-fixture", "--settings-screen=\(screen)"] + extra
-    app.launchArguments += [
-      "-UIPreferredContentSizeCategoryName",
-      extra.contains("--settings-large-text") ? "UICTContentSizeCategoryAccessibilityXL" : "UICTContentSizeCategoryL"
-    ]
-    app.launch()
-    return app
-  }
-
-  /// A navigation row, whose label is its title followed by its summary.
-  private func row(beginningWith title: String, in app: XCUIApplication) -> XCUIElement {
-    app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-  }
-
-  private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-    for _ in 0..<12 {
-      if element.exists && element.isHittable { return }
-      app.swipeUp()
-    }
-    XCTAssertTrue(element.exists && element.isHittable, "Expected a reachable control: \(element)")
-  }
-
-  private func capture(_ app: XCUIApplication, _ name: String) {
-    let attachment = XCTAttachment(screenshot: app.screenshot())
-    attachment.name = name
-    attachment.lifetime = .keepAlways
-    add(attachment)
   }
 }
 

@@ -18,30 +18,44 @@ extension PostComposerViewUIKit {
   /// Shown on top of the composer's accessory bar, just above the keyboard.
   @ViewBuilder
   func mentionSuggestionsSection(vm: PostComposerViewModel) -> some View {
-    if Date.now >= mentionOverlayCooldownUntil, !vm.mentionSuggestions.isEmpty {
-      VStack(spacing: 0) {
-        Divider()
+    let visibleSuggestions =
+      Date.now >= mentionOverlayCooldownUntil
+      ? Array(vm.mentionSuggestions.prefix(Self.maxMentionSuggestions))
+      : []
+    Group {
+      if !visibleSuggestions.isEmpty {
+        VStack(spacing: 0) {
+          ForEach(Array(visibleSuggestions.enumerated()), id: \.element.did) { index, profile in
+            Button {
+              selectMention(profile, vm: vm)
+            } label: {
+              inlineMentionSuggestionRow(profile)
+            }
+            .buttonStyle(.plain)
 
-        ForEach(Array(vm.mentionSuggestions.prefix(Self.maxMentionSuggestions).enumerated()), id: \.element.did) { index, profile in
-          Button {
-            selectMention(profile, vm: vm)
-          } label: {
-            inlineMentionSuggestionRow(profile)
-          }
-          .buttonStyle(.plain)
-
-          if index < min(vm.mentionSuggestions.count, Self.maxMentionSuggestions) - 1 {
-            Divider()
-              .padding(.leading, 76)
+            if index < visibleSuggestions.count - 1 {
+              CatbirdHairline(
+                extent: .leadingInset(Space.lg + ControlHeight.minHitTarget + Space.md)
+              )
+            }
           }
         }
-
-        Divider()
+        .background(catbirdTheme.surface(.elevated), in: Radius.md.shape)
+        .overlay {
+          Radius.md.shape
+            .strokeBorder(catbirdTheme.border(.subtle), lineWidth: 1)
+        }
+        .catbirdElevation(.raised)
+        .padding(.horizontal, Space.sm)
+        .padding(.bottom, Space.xs)
+        .catbirdTransition(.opacity.combined(with: .move(edge: .bottom)))
+        .accessibilityIdentifier("composer-mention-suggestions")
       }
-      .background(catbirdTheme.surface(.canvas))
-      .transition(.opacity)
-      .accessibilityIdentifier("composer-mention-suggestions")
     }
+    .animation(
+      Motion.resolved(.enter, reduceMotion: reduceMotion),
+      value: visibleSuggestions.map(\.did)
+    )
   }
 
   private func selectMention(_ profile: AppBskyActorDefs.ProfileViewBasic, vm: PostComposerViewModel) {
@@ -55,7 +69,7 @@ extension PostComposerViewUIKit {
 
   @ViewBuilder
   private func inlineMentionSuggestionRow(_ profile: AppBskyActorDefs.ProfileViewBasic) -> some View {
-    HStack(spacing: 12) {
+    HStack(spacing: Space.md) {
       CatbirdAvatar(
         url: profile.finalAvatarURL(),
         displayName: profile.displayName,
@@ -65,24 +79,23 @@ extension PostComposerViewUIKit {
         labels: profile.labels
       )
 
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
         Text(profile.displayName?.isEmpty == false ? profile.displayName! : profile.handle.description)
-          .appFont(AppTextRole.body)
-          .fontWeight(.semibold)
-          .foregroundColor(.primary)
+          .appFont(AppTextRole.body.weight(.semibold))
+          .foregroundStyle(catbirdTheme.text(.primary))
           .lineLimit(1)
 
         Text(verbatim: "@\(profile.handle.description)")
           .appFont(AppTextRole.subheadline)
-          .foregroundColor(.secondary)
+          .foregroundStyle(catbirdTheme.text(.secondary))
           .lineLimit(1)
       }
 
       Spacer(minLength: 0)
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, Space.lg)
+    .padding(.vertical, Space.md)
+    .frame(maxWidth: .infinity, minHeight: ControlHeight.minHitTarget, alignment: .leading)
     .contentShape(Rectangle())
   }
   

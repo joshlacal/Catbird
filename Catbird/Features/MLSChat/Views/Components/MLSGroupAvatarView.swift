@@ -185,16 +185,8 @@ struct MLSGroupAvatarView: View {
   nonisolated static func decodeThumbnail(from data: Data, pixelSize: CGFloat) -> PlatformImage? {
     guard !data.isEmpty else { return nil }
     guard !Task.isCancelled else { return nil }
-    let maxPixelSize = max(1, pixelSize)
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-      kCGImageSourceShouldCacheImmediately: true
-    ]
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-    else {
+    let maxPixelSize = max(1, Int(pixelSize.rounded()))
+    guard let cgImage = ImageIOPipeline.downsample(data: data, maxPixelSize: maxPixelSize) else {
       return nil
     }
     #if os(iOS)
