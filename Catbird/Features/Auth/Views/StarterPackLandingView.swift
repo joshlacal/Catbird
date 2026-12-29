@@ -112,7 +112,7 @@ public struct StarterPackLandingView: View {
         }
       }
       .task {
-        StarterPackOnboardingManager.shared.setActiveFlowID(flowID)
+        StarterPackOnboardingManager.shared.activateLanding(flowID: flowID)
         await fetchStarterPack()
       }
       .onDisappear { confirmation.cancel() }

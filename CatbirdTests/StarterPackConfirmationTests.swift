@@ -1,4 +1,5 @@
 import Foundation
+import Petrel
 import Testing
 
 @testable import Catbird
@@ -97,6 +98,83 @@ struct StarterPackConfirmationTests {
     let retry = try await start(pack, manager: manager)
     await retry.complete()
     #expect(manager.pendingContext == pack)
+  }
+
+  @Test("Dismissing the first window cannot discard the second window's later confirmation")
+  func oldWindowDismissesWhileNewJoinLoads() async throws {
+    let suite = "test.pack.\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let manager = StarterPackOnboardingManager(defaults: defaults, observeAuthChanges: false)
+    let (window, earlier) = try presentedPack()
+    manager.setPendingContext(earlier)
+    let page = try await start(pack, manager: manager)
+    #expect(manager.pendingContext == nil)
+    #expect(StarterPackOnboardingManager(defaults: defaults, observeAuthChanges: false).pendingContext == nil)
+
+    window.unauthenticatedStarterPackItem = nil
+    window.dismissStarterPackIfOwned(using: manager)
+    #expect(manager.activeFlowID == pack.flowID)
+    await page.complete()
+    #expect(manager.pendingContext == pack)
+    #expect(manager.bindPendingJoin(flowID: pack.flowID, accountDID: "did:plc:viewer"))
+  }
+
+  @Test("An older pending selection and newer active flow are dismissed independently")
+  func pendingAndActiveOwnersDiffer() throws {
+    let suite = "test.pack.\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let manager = StarterPackOnboardingManager(defaults: defaults, observeAuthChanges: false)
+    let (window, earlier) = try presentedPack()
+    manager.setPendingContext(earlier)
+    manager.setActiveFlowID(pack.flowID)
+    window.dismissStarterPackIfOwned(using: manager)
+    #expect(manager.pendingContext == nil)
+    #expect(manager.activeFlowID == pack.flowID)
+    #expect(window.starterPackFlowID == nil)
+    #expect(window.pendingLaunchURL == nil)
+  }
+
+  @Test("Swiping down before choosing a pack clears the active flow")
+  func swipeDismissesActiveFlowOnly() throws {
+    let suite = "test.pack.\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let manager = StarterPackOnboardingManager(defaults: defaults, observeAuthChanges: false)
+    let (window, selection) = try presentedPack()
+    manager.activateLanding(flowID: selection.flowID)
+    #expect(manager.activeFlowID == selection.flowID)
+    window.unauthenticatedStarterPackItem = nil
+    window.dismissStarterPackIfOwned(using: manager)
+    #expect(manager.activeFlowID == nil)
+    #expect(manager.pendingContext == nil)
+  }
+
+  @Test("A landing sheet cannot replace or dismiss a join bound to its account")
+  func boundJoinSurvivesLandingChanges() throws {
+    let suite = "test.pack.\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let manager = StarterPackOnboardingManager(defaults: defaults, observeAuthChanges: false)
+    let (window, selection) = try presentedPack()
+    let viewer = "did:plc:viewer"
+    manager.setPendingContext(selection)
+    try #require(manager.bindPendingJoin(flowID: selection.flowID, accountDID: viewer))
+    manager.activateLanding(flowID: pack.flowID)
+    window.dismissStarterPackIfOwned(using: manager)
+    #expect(manager.pendingJoin(flowID: selection.flowID, viewer: viewer, signupReady: true) == selection)
+  }
+
+  private func presentedPack() throws -> (SceneWindowState, StarterPackPendingContext) {
+    let window = SceneWindowState(
+      coordinator: SceneRouteCoordinator(),
+      feedActivity: SceneFeedActivityRegistration(register: { _, _ in }, update: { _, _ in }, unregister: { _ in })
+    )
+    let item = SceneStarterPackLandingItem(uri: try ATProtocolURI(uriString: pack.uri))
+    window.pendingLaunchURL = URL(string: "https://bsky.app/start/did:plc:creator/pack")
+    window.presentStarterPack(item)
+    return (window, StarterPackPendingContext(flowID: item.flowID, uri: pack.uri, cid: "earlier"))
   }
 
   private struct DeferredPage {

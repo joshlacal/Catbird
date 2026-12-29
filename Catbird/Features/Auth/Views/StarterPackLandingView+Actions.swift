@@ -106,6 +106,7 @@ extension StarterPackLandingView {
     target: PendingAuthSheet,
     confirmedMemberDIDs: [String]
   ) {
+    guard StarterPackOnboardingManager.shared.joinAccountDID == nil else { return }
     let pending = makePendingContext(
       for: pack,
       entryIntent: entryIntent,
@@ -149,7 +150,7 @@ extension StarterPackLandingView {
             localized: "This starter pack is unavailable or may have been deleted.",
             comment: "Error shown when a starter pack link cannot be found."
           )
-          if self.isCurrentPackRequest { StarterPackOnboardingManager.shared.clearPendingContext() }
+          if self.isCurrentPackRequest { StarterPackOnboardingManager.shared.dismissLanding(flowID: self.flowID) }
         }
         return
       }
@@ -175,7 +176,7 @@ extension StarterPackLandingView {
           comment: "Error shown when loading a starter pack fails due to a network error."
         )
         self.isLoading = false
-        if self.isCurrentPackRequest { StarterPackOnboardingManager.shared.clearPendingContext() }
+        if self.isCurrentPackRequest { StarterPackOnboardingManager.shared.dismissLanding(flowID: self.flowID) }
       }
     }
   }
@@ -307,15 +308,15 @@ final class StarterPackConfirmation {
     load: @escaping @MainActor () async -> Bool,
     onConfirmed: @escaping @MainActor () -> Void
   ) {
-    guard task == nil else { return }
-    manager.setActiveFlowID(flowID)
+    guard task == nil, manager.joinAccountDID == nil else { return }
+    manager.activateLanding(flowID: flowID)
     task = Task { @MainActor in
       guard !Task.isCancelled else { return }
       let loaded = await load()
       // A cancelled request must leave a subsequent attempt's progress and selection alone.
       guard !Task.isCancelled else { return }
       self.task = nil
-      guard loaded, manager.activeFlowID == flowID else { return }
+      guard loaded, manager.activeFlowID == flowID, manager.joinAccountDID == nil else { return }
       onConfirmed()
     }
   }
@@ -327,7 +328,6 @@ final class StarterPackConfirmation {
 
   func abandon(flowID: UUID, manager: StarterPackOnboardingManager) {
     cancel()
-    guard manager.activeFlowID == flowID else { return }
-    manager.clearPendingContext()
+    manager.dismissLanding(flowID: flowID)
   }
 }
