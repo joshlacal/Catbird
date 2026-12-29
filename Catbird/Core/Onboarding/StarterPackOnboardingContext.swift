@@ -19,12 +19,60 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
   let listUri: String?
   let feedUris: [String]?
   let entryIntent: StarterPackEntryIntent
+  let excludedMemberDIDs: Set<String>?
+  let selectedMemberDIDs: [String]?
+  let selectedMemberCount: Int?
 
   var displayTitle: String {
     if let name, !name.isEmpty {
       return name
     }
     return String(localized: "Starter Pack", comment: "Fallback title for a Bluesky Starter Pack.")
+  }
+
+  var curatedSummaryText: String? {
+    guard selectedMemberCount != nil || selectedMemberDIDs != nil || feedUris != nil else {
+      return nil
+    }
+    let peopleCount = max(0, selectedMemberCount ?? selectedMemberDIDs?.count ?? 0)
+    let feedsCount = feedUris?.count ?? 0
+    guard peopleCount > 0 || feedsCount > 0 else {
+      return nil
+    }
+    if peopleCount > 0 && feedsCount > 0 {
+      let peopleLabel =
+        peopleCount == 1
+        ? String(localized: "1 Person", comment: "Singular count of selected people in a starter pack.")
+        : String(
+          localized: "\(peopleCount) People",
+          comment: "Plural count of selected people in a starter pack."
+        )
+      let feedsLabel =
+        feedsCount == 1
+        ? String(localized: "1 Feed", comment: "Singular count of selected feeds in a starter pack.")
+        : String(
+          localized: "\(feedsCount) Feeds",
+          comment: "Plural count of selected feeds in a starter pack."
+        )
+      return String(
+        localized: "\(peopleLabel) & \(feedsLabel)",
+        comment: "Curated starter pack selection summary combining people and feed counts."
+      )
+    }
+    if peopleCount > 0 {
+      return peopleCount == 1
+        ? String(localized: "1 Person", comment: "Singular count of selected people in a starter pack.")
+        : String(
+          localized: "\(peopleCount) People",
+          comment: "Plural count of selected people in a starter pack."
+        )
+    }
+    return feedsCount == 1
+      ? String(localized: "1 Feed", comment: "Singular count of selected feeds in a starter pack.")
+      : String(
+        localized: "\(feedsCount) Feeds",
+        comment: "Plural count of selected feeds in a starter pack."
+      )
   }
 
   init(
@@ -35,7 +83,10 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
     creatorDID: String? = nil,
     listUri: String? = nil,
     feedUris: [String]? = nil,
-    entryIntent: StarterPackEntryIntent = .signup
+    entryIntent: StarterPackEntryIntent = .signup,
+    excludedMemberDIDs: Set<String>? = nil,
+    selectedMemberDIDs: [String]? = nil,
+    selectedMemberCount: Int? = nil
   ) {
     self.flowID = flowID
     self.uri = uri
@@ -45,6 +96,9 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
     self.listUri = listUri
     self.feedUris = feedUris
     self.entryIntent = entryIntent
+    self.excludedMemberDIDs = excludedMemberDIDs
+    self.selectedMemberDIDs = selectedMemberDIDs
+    self.selectedMemberCount = selectedMemberCount
   }
 
   enum CodingKeys: String, CodingKey {
@@ -56,6 +110,9 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
     case listUri
     case feedUris
     case entryIntent
+    case excludedMemberDIDs
+    case selectedMemberDIDs
+    case selectedMemberCount
   }
 
   init(from decoder: Decoder) throws {
@@ -68,6 +125,9 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
     self.listUri = try container.decodeIfPresent(String.self, forKey: .listUri)
     self.feedUris = try container.decodeIfPresent([String].self, forKey: .feedUris)
     self.entryIntent = try container.decodeIfPresent(StarterPackEntryIntent.self, forKey: .entryIntent) ?? .signup
+    self.excludedMemberDIDs = try container.decodeIfPresent(Set<String>.self, forKey: .excludedMemberDIDs)
+    self.selectedMemberDIDs = try container.decodeIfPresent([String].self, forKey: .selectedMemberDIDs)
+    self.selectedMemberCount = try container.decodeIfPresent(Int.self, forKey: .selectedMemberCount)
   }
 }
 
@@ -407,6 +467,42 @@ final class StarterPackOnboardingManager {
 
     logger.info("Finalizing starter pack onboarding for pack: \(context.uri) (flow: \(context.flowID.uuidString))")
 
+    let strongRef = try starterPackReference(context)
+
+    // Keep an explicitly confirmed selection stable even if the pack changes before sign-in completes.
+    let (targetDIDs, feeds) = try await resolveFinalizationTargets(
+      client: client, starterPackURI: strongRef.uri, context: context, currentAccountDID: accountDID
+    )
+    try checkJoin(context, viewer: accountDID, appState: appState)
+    async let pinFeedsTask = pinStarterFeeds(
+      feeds, appState: appState, context: context, accountDID: accountDID)
+
+    var followedCount = 0
+    if !targetDIDs.isEmpty {
+      try checkJoin(context, viewer: accountDID, appState: appState)
+      followedCount = try await StarterPackService.shared.bulkFollow(
+        client: client, dids: targetDIDs, via: strongRef, accountDID: accountDID
+      )
+    }
+
+    let updatedProfile = try await applyStarterPackAttribution(
+      client: client, appState: appState, context: context, accountDID: accountDID, strongRef: strongRef
+    )
+    let pinnedFeedsCount = try await pinFeedsTask
+
+    logger.info(
+      "Starter pack onboarding finalization completed: followed \(followedCount) members, pinned \(pinnedFeedsCount) feeds"
+    )
+    return StarterPackFinalizationResult(
+      followedCount: followedCount,
+      pinnedFeedsCount: pinnedFeedsCount,
+      updatedProfile: updatedProfile
+    )
+  }
+}
+
+extension StarterPackOnboardingManager {
+  private func starterPackReference(_ context: StarterPackPendingContext) throws -> ComAtprotoRepoStrongRef {
     guard let starterPackURI = try? ATProtocolURI(uriString: context.uri),
       let starterPackCID = try? CIDString(cidString: context.cid)
     else {
@@ -421,170 +517,323 @@ final class StarterPackOnboardingManager {
       )
     }
 
-    let strongRef = ComAtprotoRepoStrongRef(uri: starterPackURI, cid: starterPackCID)
+    return ComAtprotoRepoStrongRef(uri: starterPackURI, cid: starterPackCID)
+  }
 
-    // 1 & 2: Fetch members and feed URIs (skip getStarterPack if listUri is already cached)
-    var memberItems: [AppBskyGraphDefs.ListItemView] = []
-    var feedURIs: [String] = []
+  private func applyStarterPackAttribution(
+    client: ATProtoClient,
+    appState: AppState,
+    context: StarterPackPendingContext,
+    accountDID: String,
+    strongRef: ComAtprotoRepoStrongRef
+  ) async throws -> Bool {
+    guard context.entryIntent == .signup else { return false }
+    try checkJoin(context, viewer: accountDID, appState: appState)
+    let getRecordParams = ComAtprotoRepoGetRecord.Parameters(
+      repo: try ATIdentifier(string: accountDID),
+      collection: AppBskyActorProfile.typeNSID,
+      rkey: RecordKey.selfKey
+    )
+    let (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(input: getRecordParams)
 
+    try checkJoin(context, viewer: accountDID, appState: appState)
+    if getRecordCode == 200, let existingRecord = getRecordOutput,
+      let profile = existingRecord.value.decoded(AppBskyActorProfile.self)
+    {
+      // Attribution is public, so only stamp profiles created in this sign-up, never
+      // an existing account that signed in from a starter pack link.
+      if Self.shouldStampJoinedViaStarterPack(
+        entryIntent: context.entryIntent,
+        existingJoinedViaStarterPack: profile.joinedViaStarterPack,
+        profileCreatedAt: profile.createdAt?.date
+      ) {
+        try await stampExistingProfile(
+          client: client, profile: profile, existingRecord: existingRecord, accountDID: accountDID, strongRef: strongRef
+        )
+        return true
+      }
+      return false
+    }
+    if getRecordCode == 404 {
+      try await createAttributedProfile(client: client, accountDID: accountDID, strongRef: strongRef)
+      return true
+    }
+    logger.error("Failed to fetch profile for starter pack update: HTTP \(getRecordCode)")
+    throw NSError(
+      domain: "StarterPackOnboarding",
+      code: getRecordCode,
+      userInfo: [NSLocalizedDescriptionKey: "Failed to fetch profile record (HTTP \(getRecordCode))"]
+    )
+  }
+
+  private func stampExistingProfile(
+    client: ATProtoClient,
+    profile: AppBskyActorProfile,
+    existingRecord: ComAtprotoRepoGetRecord.Output,
+    accountDID: String,
+    strongRef: ComAtprotoRepoStrongRef
+  ) async throws {
+    let updated = AppBskyActorProfile(
+      displayName: profile.displayName,
+      description: profile.description,
+      pronouns: profile.pronouns,
+      website: profile.website,
+      avatar: profile.avatar,
+      banner: profile.banner,
+      labels: profile.labels,
+      joinedViaStarterPack: strongRef,
+      pinnedPost: profile.pinnedPost,
+      links: profile.links,
+      createdAt: profile.createdAt,
+      extraFields: profile.extraFields
+    )
+    let putRecordInput = ComAtprotoRepoPutRecord.Input(
+      repo: try ATIdentifier(string: accountDID),
+      collection: AppBskyActorProfile.typeNSID,
+      rkey: RecordKey.selfKey,
+      record: ATProtocolUnknown.record(updated),
+      swapRecord: existingRecord.cid.map { .value($0) }
+    )
+    let (putCode, _) = try await client.com.atproto.repo.putRecord(input: putRecordInput)
+    guard putCode >= 200 && putCode < 300 else {
+      logger.error("Failed to update profile joinedViaStarterPack: HTTP \(putCode)")
+      throw NSError(
+        domain: "StarterPackOnboarding",
+        code: putCode,
+        userInfo: [
+          NSLocalizedDescriptionKey: "Failed to update profile with starter pack attribution (HTTP \(putCode))"
+        ]
+      )
+    }
+  }
+
+  private func createAttributedProfile(
+    client: ATProtoClient,
+    accountDID: String,
+    strongRef: ComAtprotoRepoStrongRef
+  ) async throws {
+    // Profile record does not exist yet (e.g. brand new account). Create it.
+    let newProfile = AppBskyActorProfile(
+      displayName: nil,
+      description: nil,
+      pronouns: nil,
+      website: nil,
+      avatar: nil,
+      banner: nil,
+      labels: nil,
+      joinedViaStarterPack: strongRef,
+      pinnedPost: nil,
+      createdAt: ATProtocolDate(date: Date())
+    )
+    let putRecordInput = ComAtprotoRepoPutRecord.Input(
+      repo: try ATIdentifier(string: accountDID),
+      collection: AppBskyActorProfile.typeNSID,
+      rkey: RecordKey.selfKey,
+      record: ATProtocolUnknown.record(newProfile)
+    )
+    let (putCode, _) = try await client.com.atproto.repo.putRecord(input: putRecordInput)
+    guard putCode >= 200 && putCode < 300 else {
+      logger.error("Failed to create profile with joinedViaStarterPack: HTTP \(putCode)")
+      throw NSError(
+        domain: "StarterPackOnboarding",
+        code: putCode,
+        userInfo: [
+          NSLocalizedDescriptionKey: "Failed to create profile with starter pack attribution (HTTP \(putCode))"
+        ]
+      )
+    }
+  }
+
+  /// Filters eligible starter pack members by removing any DIDs explicitly deselected by the user.
+  static func filterTargetMembers(
+    _ eligibleMembers: [AppBskyGraphDefs.ListItemView],
+    excludedMemberDIDs: Set<String>?
+  ) -> [AppBskyGraphDefs.ListItemView] {
+    guard let excludedMemberDIDs, !excludedMemberDIDs.isEmpty else {
+      return eligibleMembers
+    }
+    return eligibleMembers.filter { !excludedMemberDIDs.contains($0.subject.did.didString()) }
+  }
+
+  /// Resolves final follow targets from an explicit confirmed member selection, honoring the confirmed DIDs
+  /// even if the starter pack list later changes, while still filtering out self, profiles omitted from
+  /// `getProfiles`, and already-followed, muted, or blocked accounts. A returned profile with `nil` viewer
+  /// metadata remains eligible.
+  static func resolveConfirmedTargetDIDs(
+    selectedMemberDIDs: [String],
+    profilesByDID: [String: AppBskyActorDefs.ProfileViewDetailed],
+    currentAccountDID: String
+  ) -> [DID] {
+    var seen = Set<String>()
+    var result: [DID] = []
+    for didString in selectedMemberDIDs {
+      guard seen.insert(didString).inserted,
+        didString != currentAccountDID,
+        let did = try? DID(didString: didString),
+        let profile = profilesByDID[didString]
+      else {
+        continue
+      }
+      if StarterPackService.shared.isEligibleToFollow(
+        did: did,
+        viewer: profile.viewer,
+        currentAccountDID: currentAccountDID
+      ) {
+        result.append(did)
+      }
+    }
+    return result
+  }
+
+  /// Resolves final follow targets from either an explicit confirmed selection or a legacy list-based context.
+  static func resolveTargetDIDs(
+    context: StarterPackPendingContext,
+    fetchedListMembers: [AppBskyGraphDefs.ListItemView],
+    profilesByDID: [String: AppBskyActorDefs.ProfileViewDetailed] = [:],
+    currentAccountDID: String
+  ) -> [DID] {
+    if let selectedMemberDIDs = context.selectedMemberDIDs {
+      return resolveConfirmedTargetDIDs(
+        selectedMemberDIDs: selectedMemberDIDs,
+        profilesByDID: profilesByDID,
+        currentAccountDID: currentAccountDID
+      )
+    }
+    let eligible = StarterPackService.shared.filterEligibleMembers(
+      fetchedListMembers,
+      currentAccountDID: currentAccountDID
+    )
+    let curated = filterTargetMembers(
+      eligible,
+      excludedMemberDIDs: context.excludedMemberDIDs
+    )
+    return curated.map { $0.subject.did }
+  }
+
+  fileprivate func resolveFinalizationTargets(
+    client: ATProtoClient,
+    starterPackURI: ATProtocolURI,
+    context: StarterPackPendingContext,
+    currentAccountDID: String
+  ) async throws -> (targetDIDs: [DID], feedURIs: [String]) {
+    if let confirmedMemberDIDs = context.selectedMemberDIDs {
+      let feedURIs = try await resolveFeedURIs(
+        client: client,
+        starterPackURI: starterPackURI,
+        context: context
+      )
+      guard !confirmedMemberDIDs.isEmpty else {
+        return ([], feedURIs)
+      }
+      let profilesByDID = try await fetchProfilesForEligibility(
+        client: client,
+        dids: confirmedMemberDIDs
+      )
+      let targetDIDs = Self.resolveConfirmedTargetDIDs(
+        selectedMemberDIDs: confirmedMemberDIDs,
+        profilesByDID: profilesByDID,
+        currentAccountDID: currentAccountDID
+      )
+      return (targetDIDs, feedURIs)
+    }
+
+    let (memberItems, feedURIs) = try await fetchLegacyMembersAndFeeds(
+      client: client,
+      starterPackURI: starterPackURI,
+      context: context
+    )
+    let targetDIDs = Self.resolveTargetDIDs(
+      context: context,
+      fetchedListMembers: memberItems,
+      currentAccountDID: currentAccountDID
+    )
+    return (targetDIDs, feedURIs)
+  }
+
+  private func resolveFeedURIs(
+    client: ATProtoClient,
+    starterPackURI: ATProtocolURI,
+    context: StarterPackPendingContext
+  ) async throws -> [String] {
+    if let cachedFeeds = context.feedUris {
+      return cachedFeeds
+    }
+    if context.listUri != nil {
+      return []
+    }
+    let packView = try await fetchStarterPackView(client: client, starterPackURI: starterPackURI)
+    return packView.feeds?.map { $0.uri.uriString() } ?? []
+  }
+
+  private func fetchLegacyMembersAndFeeds(
+    client: ATProtoClient,
+    starterPackURI: ATProtocolURI,
+    context: StarterPackPendingContext
+  ) async throws -> (members: [AppBskyGraphDefs.ListItemView], feedURIs: [String]) {
     if let listUriStr = context.listUri, let listUri = try? ATProtocolURI(uriString: listUriStr) {
+      let memberItems = try await StarterPackService.shared.fetchAllMembers(
+        client: client,
+        listUri: listUri
+      )
+      return (memberItems, context.feedUris ?? [])
+    }
+    let packView = try await fetchStarterPackView(client: client, starterPackURI: starterPackURI)
+    var memberItems: [AppBskyGraphDefs.ListItemView] = []
+    if let listUri = packView.list?.uri {
       memberItems = try await StarterPackService.shared.fetchAllMembers(
         client: client,
         listUri: listUri
       )
-      feedURIs = context.feedUris ?? []
-    } else {
-      let getPackParams = AppBskyGraphGetStarterPack.Parameters(starterPack: starterPackURI)
-      let (packCode, packData) = try await client.app.bsky.graph.getStarterPack(input: getPackParams)
+    }
+    let feedURIs = context.feedUris ?? (packView.feeds?.map { $0.uri.uriString() } ?? [])
+    return (memberItems, feedURIs)
+  }
 
-      guard packCode == 200, let packView = packData?.starterPack else {
-        logger.error("Failed to fetch starter pack details: HTTP \(packCode)")
+  private func fetchStarterPackView(
+    client: ATProtoClient,
+    starterPackURI: ATProtocolURI
+  ) async throws -> AppBskyGraphDefs.StarterPackView {
+    let getPackParams = AppBskyGraphGetStarterPack.Parameters(starterPack: starterPackURI)
+    let (packCode, packData) = try await client.app.bsky.graph.getStarterPack(input: getPackParams)
+    guard packCode == 200, let packView = packData?.starterPack else {
+      logger.error("Failed to fetch starter pack details: HTTP \(packCode)")
+      throw NSError(
+        domain: "StarterPackOnboarding",
+        code: packCode,
+        userInfo: [NSLocalizedDescriptionKey: "Starter pack unavailable (HTTP \(packCode))"]
+      )
+    }
+    return packView
+  }
+
+  private func fetchProfilesForEligibility(
+    client: ATProtoClient,
+    dids: [String]
+  ) async throws -> [String: AppBskyActorDefs.ProfileViewDetailed] {
+    let uniqueDIDs = Array(Set(dids))
+    var profilesByDID: [String: AppBskyActorDefs.ProfileViewDetailed] = [:]
+    for start in stride(from: 0, to: uniqueDIDs.count, by: 25) {
+      let chunk = uniqueDIDs[start..<min(start + 25, uniqueDIDs.count)]
+      let actors = chunk.compactMap { try? ATIdentifier(string: $0) }
+      guard !actors.isEmpty else { continue }
+      let (code, output) = try await client.app.bsky.actor.getProfiles(input: .init(actors: actors))
+      guard (200...299).contains(code), let output else {
+        logger.error("Failed to fetch profiles for starter pack eligibility: HTTP \(code)")
         throw NSError(
           domain: "StarterPackOnboarding",
-          code: packCode,
-          userInfo: [NSLocalizedDescriptionKey: "Starter pack unavailable (HTTP \(packCode))"]
-        )
-      }
-
-      if let listUri = packView.list?.uri {
-        memberItems = try await StarterPackService.shared.fetchAllMembers(
-          client: client,
-          listUri: listUri
-        )
-      }
-      feedURIs = packView.feeds?.map { $0.uri.uriString() } ?? []
-    }
-
-    let feeds = feedURIs
-    async let pinFeedsTask = pinStarterFeeds(
-      feeds, appState: appState, context: context, accountDID: accountDID)
-
-    try checkJoin(context, viewer: accountDID, appState: appState)
-    // 4. Bulk follow members with via strong reference using StarterPackService (idempotent)
-    var followedCount = 0
-    if !memberItems.isEmpty {
-      let eligible = StarterPackService.shared.filterEligibleMembers(
-        memberItems,
-        currentAccountDID: accountDID
-      )
-      let dids = eligible.map { $0.subject.did }
-      if !dids.isEmpty {
-        followedCount = try await StarterPackService.shared.bulkFollow(
-          client: client,
-          dids: dids,
-          via: strongRef,
-          accountDID: accountDID
-        )
-      }
-    }
-    // 5. Update profile with joinedViaStarterPack (new sign-ups only; never stamp existing accounts)
-    var updatedProfile = false
-    if context.entryIntent == .signup {
-      try checkJoin(context, viewer: accountDID, appState: appState)
-      let getRecordParams = ComAtprotoRepoGetRecord.Parameters(
-        repo: try ATIdentifier(string: accountDID),
-        collection: AppBskyActorProfile.typeNSID,
-        rkey: RecordKey.selfKey
-      )
-      let (getRecordCode, getRecordOutput) = try await client.com.atproto.repo.getRecord(input: getRecordParams)
-
-      try checkJoin(context, viewer: accountDID, appState: appState)
-      if getRecordCode == 200, let existingRecord = getRecordOutput,
-        let profile = existingRecord.value.decoded(AppBskyActorProfile.self)
-      {
-        // Attribution is public, so only stamp profiles created in this sign-up, never
-        // an existing account that signed in from a starter pack link.
-        if Self.shouldStampJoinedViaStarterPack(
-          entryIntent: context.entryIntent,
-          existingJoinedViaStarterPack: profile.joinedViaStarterPack,
-          profileCreatedAt: profile.createdAt?.date
-        ) {
-          let updated = AppBskyActorProfile(
-            displayName: profile.displayName,
-            description: profile.description,
-            pronouns: profile.pronouns,
-            website: profile.website,
-            avatar: profile.avatar,
-            banner: profile.banner,
-            labels: profile.labels,
-            joinedViaStarterPack: strongRef,
-            pinnedPost: profile.pinnedPost,
-            links: profile.links,
-            createdAt: profile.createdAt,
-            extraFields: profile.extraFields
-          )
-          let putRecordInput = ComAtprotoRepoPutRecord.Input(
-            repo: try ATIdentifier(string: accountDID),
-            collection: AppBskyActorProfile.typeNSID,
-            rkey: RecordKey.selfKey,
-            record: ATProtocolUnknown.record(updated),
-            swapRecord: existingRecord.cid.map { .value($0) }
-          )
-          let (putCode, _) = try await client.com.atproto.repo.putRecord(input: putRecordInput)
-          guard putCode >= 200 && putCode < 300 else {
-            logger.error("Failed to update profile joinedViaStarterPack: HTTP \(putCode)")
-            throw NSError(
-              domain: "StarterPackOnboarding",
-              code: putCode,
-              userInfo: [
-                NSLocalizedDescriptionKey: "Failed to update profile with starter pack attribution (HTTP \(putCode))"
-              ]
+          code: code,
+          userInfo: [
+            NSLocalizedDescriptionKey: String(
+              localized: "Couldn’t verify accounts in this starter pack. Try again.",
+              comment: "Error when verifying selected starter pack accounts before following fails."
             )
-          }
-          updatedProfile = true
-        }
-      } else if getRecordCode == 404 {
-        // Profile record does not exist yet (e.g. brand new account). Create it.
-        let newProfile = AppBskyActorProfile(
-          displayName: nil,
-          description: nil,
-          pronouns: nil,
-          website: nil,
-          avatar: nil,
-          banner: nil,
-          labels: nil,
-          joinedViaStarterPack: strongRef,
-          pinnedPost: nil,
-          createdAt: ATProtocolDate(date: Date())
-        )
-        let putRecordInput = ComAtprotoRepoPutRecord.Input(
-          repo: try ATIdentifier(string: accountDID),
-          collection: AppBskyActorProfile.typeNSID,
-          rkey: RecordKey.selfKey,
-          record: ATProtocolUnknown.record(newProfile)
-        )
-        let (putCode, _) = try await client.com.atproto.repo.putRecord(input: putRecordInput)
-        guard putCode >= 200 && putCode < 300 else {
-          logger.error("Failed to create profile with joinedViaStarterPack: HTTP \(putCode)")
-          throw NSError(
-            domain: "StarterPackOnboarding",
-            code: putCode,
-            userInfo: [
-              NSLocalizedDescriptionKey: "Failed to create profile with starter pack attribution (HTTP \(putCode))"
-            ]
-          )
-        }
-        updatedProfile = true
-      } else {
-        logger.error("Failed to fetch profile for starter pack update: HTTP \(getRecordCode)")
-        throw NSError(
-          domain: "StarterPackOnboarding",
-          code: getRecordCode,
-          userInfo: [NSLocalizedDescriptionKey: "Failed to fetch profile record (HTTP \(getRecordCode))"]
+          ]
         )
       }
+      for profile in output.profiles {
+        profilesByDID[profile.did.didString()] = profile
+      }
     }
-
-    // 6. Wait for feed pinning before completing
-    let pinnedFeedsCount = try await pinFeedsTask
-
-    logger.info(
-      "Starter pack onboarding finalization completed: followed \(followedCount) members, pinned \(pinnedFeedsCount) feeds"
-    )
-    return StarterPackFinalizationResult(
-      followedCount: followedCount,
-      pinnedFeedsCount: pinnedFeedsCount,
-      updatedProfile: updatedProfile
-    )
+    return profilesByDID
   }
 }
