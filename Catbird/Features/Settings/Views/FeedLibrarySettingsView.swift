@@ -117,9 +117,9 @@ struct FeedLibrarySettingsView: View {
   private func isList(_ uri: String) -> Bool { uri.contains("/app.bsky.graph.list/") }
 
   private func libraryRow(_ raw: String, pinned: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: Space.xs) {
     HStack {
-      VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: Space.xs) {
         Text(title(raw))
         if pinned && actions.pinnedFeeds.first == raw { Text("Default Feed").appFont(AppTextRole.caption).foregroundStyle(.secondary) }
         if let creator = creators[raw] { Text(creator).appFont(AppTextRole.caption).foregroundStyle(.secondary) }
