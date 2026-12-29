@@ -102,18 +102,15 @@ final class DockedThreadEntry {
   let descriptor: DockedThreadDescriptor
   let threadManager: ThreadManager?
   let scrollState: DockedThreadScrollState
-  let dockedAt: Date
 
   init(
     descriptor: DockedThreadDescriptor,
     threadManager: ThreadManager?,
-    scrollState: DockedThreadScrollState,
-    dockedAt: Date = Date()
+    scrollState: DockedThreadScrollState
   ) {
     self.descriptor = descriptor
     self.threadManager = threadManager
     self.scrollState = scrollState
-    self.dockedAt = dockedAt
   }
 }
 
