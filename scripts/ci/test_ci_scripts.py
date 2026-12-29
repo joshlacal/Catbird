@@ -948,7 +948,9 @@ class DurationShardingGuardrailsTest(unittest.TestCase):
                     "testLongInlineSourceKeepsEditorAcrossScrollAndRotation",
                 ):
                     self.assertIn(f"InlineReplyComposerUITests/{case}", text)
-                self.assertIn("--general-shards 4", text)
+                self.assertIn("--general-shards 2", text)
+                self.assertIn("max-parallel: 2", text)
+                self.assertIn("shard: [critical, unit-1, unit-2]", text)
                 self.assertIn("-maximum-test-execution-time-allowance 900", text)
                 self.assertIn("branches: [main, staging]", text)
                 self.assertIn("pull_request:", text)
@@ -977,7 +979,7 @@ class DurationShardingGuardrailsTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0 if build == shards == ui == "success" else 1)
 
     def test_mac_job_cache_keys_use_the_selected_xcode(self) -> None:
-        for name in ("catbird-macros-tests.yml", "design-lint.yml"):
+        for name in ("catbird-macros-tests.yml", "swift-lint-format.yml"):
             text = (self.WORKFLOWS / name).read_text(encoding="utf-8")
             version = text.split("DEVELOPER_DIR: /Applications/Xcode_", 1)[1].split(".app", 1)[0]
             cache_lines = [line for line in text.splitlines() if "${{ runner.arch }}" in line]
@@ -995,16 +997,39 @@ class DurationShardingGuardrailsTest(unittest.TestCase):
                 self.assertIn("--head-config .periphery.yml", text)
                 self.assertIn("--check", text)
 
-    def test_pinned_xcode_and_pull_request_periphery_scan_remain_enabled(self) -> None:
-        for name in ("swift-lint-format.yml", "design-lint.yml", "catbird-macros-tests.yml", "periphery-dead-code.yml"):
+    def test_pinned_xcode_consolidated_lint_and_deferred_periphery(self) -> None:
+        self.assertFalse((self.WORKFLOWS / "design-lint.yml").exists())
+        for name in ("swift-lint-format.yml", "catbird-macros-tests.yml", "periphery-dead-code.yml"):
             text = (self.WORKFLOWS / name).read_text(encoding="utf-8")
             self.assertIn("runs-on: xcode-27", text)
             self.assertIn("DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer", text)
+
+        lint_wf = (self.WORKFLOWS / "swift-lint-format.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/check_swift_format.sh", lint_wf)
+        self.assertIn("scripts/check_swiftlint_baseline_hook.sh", lint_wf)
+        self.assertIn("scripts/design_lint.sh --check-ratchet", lint_wf)
+        self.assertIn("DESIGN_DEBT_APPROVED", lint_wf)
+
         periphery = (self.WORKFLOWS / "periphery-dead-code.yml").read_text(encoding="utf-8")
-        self.assertIn("pull_request:", periphery.split("concurrency:", 1)[0])
+        triggers = periphery.split("concurrency:", 1)[0]
+        pr_block = triggers.split("push:", 1)[0]
+        self.assertIn("pull_request:", pr_block)
+        self.assertNotIn("Catbird/**", pr_block)
+        self.assertIn(".periphery-baseline.json", pr_block)
+        self.assertIn(".periphery.yml", pr_block)
+        self.assertIn("runs-on: ubuntu-24.04", periphery)
+        self.assertIn("if: github.event_name == 'pull_request'", periphery)
+        self.assertIn("if: github.event_name != 'pull_request'", periphery)
+        self.assertIn("ONLY_ACTIVE_ARCH=YES", periphery)
+        self.assertIn("ARCHS=arm64", periphery)
+        self.assertIn('cache_derived_data: "true"', periphery)
+        self.assertIn("cache_scope: periphery", periphery)
         self.assertIn("periphery scan", periphery)
         self.assertIn("--diff-budgets", periphery)
-        self.assertNotIn("if: github.event_name != 'pull_request'", periphery)
+
+        setup_action = (REPO_ROOT / ".github/actions/setup-xcode-workspace/action.yml").read_text(encoding="utf-8")
+        self.assertIn("cache_scope:", setup_action)
+        self.assertIn("derived-data-v2-${{ inputs.cache_scope }}-", setup_action)
 
 
 if __name__ == "__main__":

@@ -235,7 +235,7 @@ jobs:
             --timing-profile .github/ci/ios-test-timings.json \
             --dedicated-shard "critical:${critical_csv}" \
             --suite-override "MediaAndImagePerformanceTests=CatbirdTests/MediaAndImagePerformanceTests/hlsFeedPreviewWaitsForBuffer()" \
-            --general-shards 4 \
+            --general-shards 2 \
             --general-prefix unit \
             --min-suites 350 \
             --output "$VALIDATION_DIR/shards.json"
@@ -292,9 +292,9 @@ jobs:
     timeout-minutes: 115
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
-        shard: [critical, unit-1, unit-2, unit-3, unit-4]
+        shard: [critical, unit-1, unit-2]
     defaults:
       run:
         shell: bash

@@ -116,7 +116,7 @@ class InstallSwiftLintTests(unittest.TestCase):
     self.assertIn("version mismatch", proc.stderr)
 
   def test_workflows_do_not_use_brew_install_swiftlint(self) -> None:
-    for wf in ("swift-lint-format.yml", "design-lint.yml"):
+    for wf in ("swift-lint-format.yml",):
       text = (REPO_ROOT / ".github" / "workflows" / wf).read_text(encoding="utf-8")
       self.assertNotIn("brew install swiftlint", text)
       self.assertIn("scripts/ci/install_swiftlint.sh --print-dir", text)
