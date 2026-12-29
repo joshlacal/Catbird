@@ -269,7 +269,7 @@ struct ExternalEmbedView: View {
 
     @ViewBuilder
     private func inlineImageContent(url: URL) -> some View {
-        LazyImage(request: ExternalMediaURLPolicy.imageRequest(for: url, allowsRedirects: false)) { state in
+    LazyImage(request: ExternalMediaURLPolicy.imageRequest(for: url, allowsRedirects: false)) { state in
             if let image = state.image {
                 image
                     .resizable()
