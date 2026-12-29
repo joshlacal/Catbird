@@ -23,6 +23,9 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   private var externalView: FeedPostExternalEmbedView?
   private var videoView: FeedPostVideoEmbedView?
     private var galleryView: FeedPostGalleryCarouselView?
+    private var staleQuoteButton: UIButton?
+    private var currentStaleQuote: StaleQuoteState?
+    private var lastHasStaleQuote = false
 
   private var badgeKind: VerificationBadgeKind?
   private var badgeSymbolSide: CGFloat = 0
@@ -69,6 +72,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   }
 
   var onOpenQuotedPost: ((ATProtocolURI) -> Void)?
+    var onTapStaleQuote: ((StaleQuoteState) -> Void)?
   var onSelectQuotedImage: (([AppBskyEmbedImages.ViewImage], Int) -> Void)?
   var onSelectQuotedImageWithZoom: (([AppBskyEmbedImages.ViewImage], Int, NativeRowMediaZoomSource?, [String: UIImage]) -> Void)?
   var onShowAltText: ((String) -> Void)?
@@ -326,6 +330,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
     }
 
       let hasGallery = configureNestedGallery(content, layout: layout, typography: typography, colors: colors)
+      let hasStaleQuote = configureStaleQuoteChip(content, layout: layout, typography: typography, colors: colors)
 
     var hasExternal = false
     if let extContent = content.external, let extLayout = layout.externalLayout {
@@ -390,6 +395,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
         ?? layout.externalLayout?.frame.minY
         ?? layout.videoFrame?.minY
           ?? layout.galleryFrame?.minY
+          ?? layout.staleChipFrame?.minY
         ?? layout.frame.height
     )
     if accessibilityContainerView.frame != a11yFrame {
@@ -400,19 +406,67 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       || lastHasNestedExternal != hasExternal
         || lastHasNestedVideo != hasVideo
         || lastHasNestedGallery != hasGallery
+        || lastHasStaleQuote != hasStaleQuote
       {
       lastHasNestedMedia = hasMedia
       lastHasNestedExternal = hasExternal
       lastHasNestedVideo = hasVideo
         lastHasNestedGallery = hasGallery
+        lastHasStaleQuote = hasStaleQuote
       var a11yElements: [Any] = [accessibilityContainerView]
       if hasMedia, let imagesView { a11yElements.append(imagesView) }
       if hasExternal, let externalView { a11yElements.append(externalView) }
       if hasVideo, let videoView { a11yElements.append(videoView) }
         if hasGallery, let galleryView { a11yElements.append(galleryView) }
+        if hasStaleQuote, let staleQuoteButton { a11yElements.append(staleQuoteButton) }
       accessibilityElements = a11yElements
     }
   }
+
+    private func configureStaleQuoteChip(
+      _ content: NativeFeedRowEmbedContent.QuoteContent,
+      layout: FeedRowEmbedLayout.QuoteLayout,
+      typography: FeedRowTypography,
+      colors: NativeFeedRowCardColors
+    ) -> Bool {
+      guard let staleQuote = content.staleQuote, let chipFrame = layout.staleChipFrame else {
+        currentStaleQuote = nil
+        if let button = staleQuoteButton, !button.isHidden {
+          button.isHidden = true
+        }
+        return false
+      }
+      currentStaleQuote = staleQuote
+      let button = ensureStaleQuoteButton()
+      if button.frame != chipFrame {
+        button.frame = chipFrame
+      }
+      ATProtoDeveloperMenuActions.applyStaleQuoteConfiguration(
+        to: button,
+        staleQuote: staleQuote,
+        showsCIDDiff: content.showsStaleQuoteCIDDiff,
+        style: StaleQuoteButtonStyle(typography: typography, colors: colors)
+      )
+      if button.isHidden { button.isHidden = false }
+      return true
+    }
+
+    private func ensureStaleQuoteButton() -> UIButton {
+      if let staleQuoteButton { return staleQuoteButton }
+      let button = UIButton(type: .system)
+      button.applyCatbirdCornerRadius(.md)
+      button.accessibilityIdentifier = "quote.staleCidChip"
+      button.addTarget(self, action: #selector(staleQuoteTapped), for: .touchUpInside)
+      addSubview(button)
+      staleQuoteButton = button
+      return button
+    }
+
+    @objc private func staleQuoteTapped() {
+      guard let currentStaleQuote else { return }
+      PlatformHaptics.selection()
+      onTapStaleQuote?(currentStaleQuote)
+    }
 
     /// Shows a quoted gallery of five or more photos as a carousel, or hides the one a reused card had.
     private func configureNestedGallery(
@@ -459,7 +513,9 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   func prepareForReuse() {
     currentURI = nil
     currentQuotedImages = nil
+      currentStaleQuote = nil
     onOpenQuotedPost = nil
+      onTapStaleQuote = nil
     onSelectQuotedImage = nil
     onSelectQuotedImageWithZoom = nil
     onShowAltText = nil
@@ -480,11 +536,15 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
       videoView.isHidden = true
     }
       hideNestedGalleryIfNeeded()
+      if let staleQuoteButton, !staleQuoteButton.isHidden {
+        staleQuoteButton.isHidden = true
+      }
     accessibilityContainerView.resetAccessibility()
     lastHasNestedMedia = false
     lastHasNestedExternal = false
     lastHasNestedVideo = false
       lastHasNestedGallery = false
+      lastHasStaleQuote = false
     accessibilityElements = nil
   }
 
@@ -528,7 +588,7 @@ final class FeedPostQuoteCardView: UIView, UIGestureRecognizerDelegate {
   }
 
     private func nestedMediaContains(_ point: CGPoint) -> Bool {
-      let nested: [UIView?] = [imagesView, externalView, videoView, galleryView]
+      let nested: [UIView?] = [imagesView, externalView, videoView, galleryView, staleQuoteButton]
       return nested.contains { view in
         guard let view, !view.isHidden else { return false }
         return view.frame.contains(point)
