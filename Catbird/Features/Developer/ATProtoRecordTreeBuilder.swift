@@ -42,16 +42,6 @@ enum ATProtoRecordTreeBuilder {
     ]
   }
 
-  /// Builds top-level tree nodes directly from raw JSON `Data`.
-  static func buildNodes(
-    fromJSON data: Data,
-    collection: String? = nil,
-    postText: String? = nil
-  ) throws -> [ATProtoRecordTreeNode] {
-    let decoded = try JSONDecoder().decode(ATProtoData.self, from: data)
-    return buildNodes(from: decoded, collection: collection, postText: postText)
-  }
-
   /// Filters a list of root tree nodes using `query`.
   static func filter(_ nodes: [ATProtoRecordTreeNode], query: String) -> [ATProtoRecordTreeNode] {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)

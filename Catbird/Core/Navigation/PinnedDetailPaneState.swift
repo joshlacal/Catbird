@@ -41,24 +41,29 @@ final class PinnedDetailPaneState {
       && self.containerWidth >= Self.minimumSplitWidth
   }
 
+  // periphery:ignore - MacOSDetailRouter uses this when the window resizes.
   /// True when a detail stack is pinned AND the container is wide enough (>= 800pt) to split.
   var isShowingPinnedSplit: Bool {
     self.isPinned && self.canSplitForCurrentWidth
   }
 
+  // periphery:ignore - MacOSDetailRouter uses this when the window resizes.
   /// True when a pinned stack is preserved in memory while the window is narrowed (< 800pt).
   var isCollapsedBelowThreshold: Bool {
     self.isPinned && !self.canSplitForCurrentWidth
   }
 
+  // periphery:ignore - MacOSDetailRouter uses this when the window resizes.
   var pinnedRootRoute: CatbirdRoute? {
     self.pinnedRoutes.first
   }
 
+  // periphery:ignore - MacOSDetailRouter uses this when the window resizes.
   var pinnedTopRoute: CatbirdRoute? {
     self.pinnedRoutes.last
   }
 
+  // periphery:ignore - MacOSPinnedDetailColumn binds its NavigationStack to this path.
   /// Binding for SwiftUI `NavigationStack` / detail destinations hosted inside the pinned pane.
   ///
   /// The pinned root route renders as the stack's root view, while any routes pushed after it
@@ -80,16 +85,6 @@ final class PinnedDetailPaneState {
         if self.pinnedRoutes != updated {
           self.pinnedRoutes = updated
         }
-      }
-    )
-  }
-
-  /// Full route binding including the pinned root route (used by UIKit detail navigation stacks).
-  var fullPinnedPathBinding: Binding<CatbirdNavigationPath> {
-    Binding(
-      get: { CatbirdNavigationPath(self.pinnedRoutes) },
-      set: { newPath in
-        self.setPinnedRoutes(newPath.routes)
       }
     )
   }
@@ -117,11 +112,6 @@ final class PinnedDetailPaneState {
     self.pin(routes: [route], authorHandle: authorHandle)
   }
 
-  /// Pushes a destination onto the pinned pane's independent navigation stack.
-  func pushInPinnedPane(_ route: CatbirdRoute) {
-    self.pinnedRoutes.append(route)
-  }
-
   /// Synchronizes the full pinned route stack (for example after an interactive pop in the pinned column).
   func setPinnedRoutes(_ routes: [CatbirdRoute]) {
     if routes.isEmpty {
@@ -131,6 +121,7 @@ final class PinnedDetailPaneState {
     }
   }
 
+  // periphery:ignore - MacOSPinnedDetailColumn invokes this from the back button.
   /// Pops one destination inside the pinned pane while keeping the pinned root open.
   @discardableResult
   func popPinnedSubstack() -> Bool {
@@ -146,6 +137,7 @@ final class PinnedDetailPaneState {
     self.pinnedAuthorHandle = nil
   }
 
+  // periphery:ignore - MacOSMainView toggles the pinned pane from its toolbar.
   /// Toggles pin state using `currentDetailRoutes` when unpinned.
   /// - Returns: `true` if the pane is now pinned, `false` if unpinned or ineligible.
   @discardableResult
