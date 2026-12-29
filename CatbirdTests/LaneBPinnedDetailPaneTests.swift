@@ -43,7 +43,7 @@ struct LaneBPinnedDetailPaneTests {
     #expect(state.isPinned && state.isShowingPinnedSplit && !state.isCollapsedBelowThreshold)
     #expect(state.pinnedRoutes == [threadRoute] && state.pinnedAuthorHandle == "alice.bsky.social")
 
-    state.pushInPinnedPane(nestedRoute)
+    state.pinnedSubstackPathBinding.wrappedValue = CatbirdNavigationPath([nestedRoute])
     #expect(state.pinnedRoutes == [threadRoute, nestedRoute])
 
     // Stage Manager / narrow window (< 800pt): collapses to single column while preserving stack in memory.
@@ -56,6 +56,9 @@ struct LaneBPinnedDetailPaneTests {
     #expect(state.isPinned && state.isShowingPinnedSplit && !state.isCollapsedBelowThreshold)
     #expect(state.pinnedRoutes == [threadRoute, nestedRoute])
 
+    #expect(state.popPinnedSubstack())
+    #expect(state.pinnedRoutes == [threadRoute])
+    #expect(!state.popPinnedSubstack())
     state.unpin()
     #expect(!state.isPinned && !state.isShowingPinnedSplit && state.pinnedRoutes.isEmpty)
   }

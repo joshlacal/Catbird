@@ -14,7 +14,7 @@ import os
 let widgetLogger = Logger(subsystem: "blue.catbird", category: "feedWidget")
 
 struct FeedWidgetProvider: AppIntentTimelineProvider {
-    private let appLockReader: SharedAppLockReader
+    let appLockReader: SharedAppLockReader
 
     init(appLockReader: SharedAppLockReader = .shared) {
       self.appLockReader = appLockReader
@@ -33,22 +33,25 @@ struct FeedWidgetProvider: AppIntentTimelineProvider {
       if appLockReader.isEnabled() {
         return .locked(configuration: configuration)
       }
+      let currentDate = Date()
     let feed = loadFeedData(for: configuration)
     // Sample posts are only for the widget gallery preview; a real widget never shows them.
     if feed == nil && context.isPreview {
       return FeedWidgetEntry(
-        date: Date(),
+          date: currentDate,
         posts: createPlaceholderPosts(),
         configuration: configuration,
         isPlaceholder: true
       )
     }
+      let handoff = resolveHandoff(for: configuration, now: currentDate)
     return FeedWidgetEntry(
-      date: Date(),
+        date: currentDate,
       posts: feed.map { Array($0.posts.prefix(configuration.effectivePostCount)) } ?? [],
       configuration: configuration,
       lastUpdated: feed?.lastUpdated,
-      isSignedIn: !configuration.resolvedAccountDID.isEmpty
+        isSignedIn: !configuration.resolvedAccountDID.isEmpty,
+        handoffURL: handoff.url
     )
   }
 
@@ -59,12 +62,14 @@ struct FeedWidgetProvider: AppIntentTimelineProvider {
         entry = .locked(date: currentDate, configuration: configuration)
       } else {
         let feed = loadFeedData(for: configuration)
+        let handoff = resolveHandoff(for: configuration, now: currentDate)
         entry = FeedWidgetEntry(
           date: currentDate,
           posts: feed.map { Array($0.posts.prefix(configuration.effectivePostCount)) } ?? [],
           configuration: configuration,
           lastUpdated: feed?.lastUpdated,
-          isSignedIn: !configuration.resolvedAccountDID.isEmpty
+          isSignedIn: !configuration.resolvedAccountDID.isEmpty,
+          handoffURL: handoff.url
         )
       }
 
@@ -259,17 +264,12 @@ struct CatbirdFeedWidgetEntryView: View {
       }
     }
     .containerBackground(.clear, for: .widget)
-    .widgetURL(createWidgetURL())
-  }
-
-  private func createWidgetURL() -> URL? {
-    var components = URLComponents()
-    components.scheme = "blue.catbird"
-    components.host = "feed"
-    components.path = "/\(entry.configuration.effectiveFeedType.rawValue)"
-      return AppLockFeedWidgetPrivacy.resolvedWidgetURL(
-        unlockedURL: components.url,
-        isLocked: entry.isLocked
+      // Handoff URL is precomputed in FeedWidgetProvider so View.body stays side-effect free.
+      .widgetURL(
+        AppLockFeedWidgetPrivacy.resolvedWidgetURL(
+          unlockedURL: entry.handoffURL,
+          isLocked: entry.isLocked
+        )
       )
   }
 }

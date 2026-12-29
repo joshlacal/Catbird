@@ -16,6 +16,7 @@ struct HLSNetworkPathSnapshot: Equatable, Sendable {
 
   let status: Status
   let isConstrained: Bool
+  // periphery:ignore - Part of snapshot equality. Tests vary network cost independently of Low Data Mode.
   let isExpensive: Bool
   let usesWifi: Bool
   let usesWiredEthernet: Bool
@@ -59,12 +60,6 @@ struct HLSNetworkPathSnapshot: Equatable, Sendable {
     guard status == .satisfied, !isConstrained else { return false }
     return usesWifi || usesWiredEthernet || usesCellular
   }
-
-  static let unconstrainedWiFi = HLSNetworkPathSnapshot(
-    status: .satisfied,
-    isConstrained: false,
-    usesWifi: true
-  )
 
   static let unsatisfied = HLSNetworkPathSnapshot(
     status: .unsatisfied,
