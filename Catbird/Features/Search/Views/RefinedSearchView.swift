@@ -709,9 +709,16 @@ enum SearchSuggestionsOverlayGate {
         let profiles = viewModel.typeaheadProfiles
 
         VStack(spacing: 0) {
-            Button {
-                commitSearch()
-            } label: {
+        if let parsedATProto = ATProtoURIResolver.parse(trimmed) {
+          ATProtoURISuggestionRow(parsed: parsedATProto) {
+            commitSearch(allowATProtoRedirect: true)
+          }
+          CatbirdHairline(extent: .leadingInset(Space.screenMargin))
+        }
+
+        Button {
+          commitSearch(allowATProtoRedirect: false)
+        } label: {
                 SearchSuggestionRow(systemImage: "magnifyingglass", tint: catbirdTheme.accentChrome) {
                     Text(
                         "Search for “\(trimmed)”",
@@ -1061,14 +1068,14 @@ enum SearchSuggestionsOverlayGate {
         viewModel.unsubscribeFromEvents()
     }
     
-    private func commitSearch() {
+    private func commitSearch(allowATProtoRedirect: Bool = true) {
         logger.debug("commitSearch() called")
         cancelPendingRefill()
 
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         isSearchFieldFocused = false
-      if ATProtoURIResolver.parse(trimmed) != nil {
+      if allowATProtoRedirect, ATProtoURIResolver.parse(trimmed) != nil {
         Task { @MainActor in
           await ATProtoURIResolver.open(
             trimmed,

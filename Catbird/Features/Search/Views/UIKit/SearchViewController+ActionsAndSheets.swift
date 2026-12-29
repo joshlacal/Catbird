@@ -125,13 +125,15 @@
       self.reconcileContent()
     }
 
-    func commitSearch() {
+    func commitSearch(allowATProtoRedirect: Bool = true) {
       self.cancelPendingRefill()
       let trimmed = self.trimmedSearchText
       guard !trimmed.isEmpty else { return }
       self.setSearchFieldFocused(false)
       self.searchController.searchBar.resignFirstResponder()
-      guard !self.tryOpenATProtoInput(trimmed) else { return }
+      if allowATProtoRedirect, self.tryOpenATProtoInput(trimmed) {
+        return
+      }
       self.viewModel.searchQuery = trimmed
       if let client = self.appState.atProtoClient { self.viewModel.commitSearch(client: client) }
       self.reconcileContent()
