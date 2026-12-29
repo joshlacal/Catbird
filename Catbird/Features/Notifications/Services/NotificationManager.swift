@@ -3464,6 +3464,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     let uriString = userInfo["uri"] as? String
     let typeString = userInfo["type"] as? String
 
+    // Capture the receiving window before scheduling work. Authentication can give a
+    // different window focus by the time the main actor runs the task.
     // A new device enrolled on the account: open its chats, where the waiting device can be
     // approved or removed.
     if typeString == Self.deviceAddedNotificationType || typeString == RecoveryDeviceNotifier.notificationType {
@@ -3472,11 +3474,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         completionHandler()
         return
       }
+      guard let target = captureNavigationTarget(accountDID: recipientDid) else {
+        completionHandler()
+        return
+      }
       Task { @MainActor in
-        guard let target = captureNavigationTarget(accountDID: recipientDid) else {
-          completionHandler()
-          return
-        }
         await ensureActiveAccount(for: target.accountDID)
         guard case .authenticated(let state) = AppStateManager.shared.lifecycle,
               state.userDID == recipientDid
@@ -3510,11 +3512,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         return
       }
 
+      guard let target = captureNavigationTarget(accountDID: recipientDid) else {
+        completionHandler()
+        return
+      }
       Task { @MainActor in
-        guard let target = captureNavigationTarget(accountDID: recipientDid) else {
-          completionHandler()
-          return
-        }
         // Switch to correct account if needed
         await ensureActiveAccount(for: target.accountDID)
 
@@ -3542,20 +3544,18 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       let recipientDid =
         (userInfo["recipientDid"] as? String) ?? resolveRecipientDID(from: userInfo)
 
+      guard let target = captureNavigationTarget(accountDID: recipientDid) else {
+        completionHandler()
+        return
+      }
       Task { @MainActor in
-        guard let target = captureNavigationTarget(accountDID: recipientDid) else {
-          completionHandler()
-          return
-        }
         await ensureActiveAccount(for: target.accountDID)
 
         notificationLogger.info(
           "Chat notification tapped - navigating to conversation: \(convoId)")
         await handleChatNotificationNavigation(convoId, target: target)
 
-        await MainActor.run {
-          completionHandler()
-        }
+        completionHandler()
       }
       return
     }

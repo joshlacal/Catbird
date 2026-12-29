@@ -111,7 +111,10 @@ struct ColdLaunchNotificationTapQueueTests {
     #expect(DeferredNotificationTapQueue.shared.pendingCount == 1)
 
     AppStateManager.shared.setLifecycleForTesting(.authenticated(appState))
-    try? await Task.sleep(for: .milliseconds(200))
+    let deadline = ContinuousClock.now + .seconds(5)
+    while scene.navigationManager.targetConversationId == nil, ContinuousClock.now < deadline {
+      try? await Task.sleep(for: .milliseconds(20))
+    }
 
     #expect(DeferredNotificationTapQueue.shared.pendingCount == 0)
     #expect(selectedTab == AppNavigationManager.chatTabIndex)
@@ -151,14 +154,20 @@ struct CrossPlatformNotificationTapRoutingTests {
       "recipientDid": Self.viewerDID
     ]
 
+    let otherWindow = SceneNavigationContext(appState: appState, sceneID: UUID())
+    defer { SceneRouteCoordinator.shared.disconnect(sceneID: otherWindow.sceneID) }
     await withCheckedContinuation { continuation in
       manager.handleNotificationTap(userInfo: userInfo) {
         continuation.resume()
       }
+      // A second window gains focus before the asynchronous work resumes.
+      SceneRouteCoordinator.shared.register(otherWindow)
+      SceneRouteCoordinator.shared.setActive(sceneID: otherWindow.sceneID, isActive: true)
     }
 
     #expect(selectedTab == AppNavigationManager.chatTabIndex)
     #expect(scene.navigationManager.targetConversationId == "3kconvo123")
+    #expect(otherWindow.navigationManager.targetConversationId == nil)
   }
 
   @Test(
@@ -187,14 +196,20 @@ struct CrossPlatformNotificationTapRoutingTests {
       "recipient_did": Self.viewerDID
     ]
 
+    let otherWindow = SceneNavigationContext(appState: appState, sceneID: UUID())
+    defer { SceneRouteCoordinator.shared.disconnect(sceneID: otherWindow.sceneID) }
     await withCheckedContinuation { continuation in
       manager.handleNotificationTap(userInfo: userInfo) {
         continuation.resume()
       }
+      // A second window gains focus before the asynchronous work resumes.
+      SceneRouteCoordinator.shared.register(otherWindow)
+      SceneRouteCoordinator.shared.setActive(sceneID: otherWindow.sceneID, isActive: true)
     }
 
     #expect(selectedTab == AppNavigationManager.chatTabIndex)
     #expect(scene.navigationManager.targetMLSConversationId == Self.canonicalMLSID)
+    #expect(otherWindow.navigationManager.targetMLSConversationId == nil)
   }
 
   @Test(
