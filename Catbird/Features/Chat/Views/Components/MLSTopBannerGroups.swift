@@ -3,9 +3,27 @@ import SwiftUI
 
 struct MLSWorkspaceChannelBannersView: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
   let controller: MLSConversationDetailController
 
   var body: some View {
+    if let progress = self.controller.workspaceChannelContext?.verificationProgress,
+      progress.pendingLeaves > 0 || progress.failedLeaves > 0 || !progress.quarantinedLeafIdentities.isEmpty
+    {
+      let presentation = WorkspaceChannelVerificationPresentation(progress: progress)
+      HStack(spacing: Space.sm) {
+        WorkspaceChannelVerificationBadge(progress: progress)
+        Text(verbatim: presentation.detailMessage)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(self.theme.text(.secondary))
+          .lineLimit(2)
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, Space.md)
+      .padding(.vertical, Space.xs)
+      .catbirdCard(.panel, radius: .md)
+      .accessibilityIdentifier("mls-workspace-d1-verification-status")
+    }
     ForEach(self.controller.workspaceStatusBanners) { banner in
       switch banner {
       case .hostUnreachable, .channelUnlinked, .unverifiedWorkspaceBinding:

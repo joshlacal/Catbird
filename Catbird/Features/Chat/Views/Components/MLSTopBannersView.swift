@@ -161,6 +161,13 @@ struct MLSTopBannersView: View {
     let showsSecurityBanners =
       !controller.unexpectedOwnLeafDeviceIDs.isEmpty || !controller.peerKeyChangeDIDs.isEmpty
 
+    let showsVerificationBanner: Bool = {
+      guard let progress = controller.workspaceChannelContext?.verificationProgress else { return false }
+      return progress.pendingLeaves > 0
+        || progress.failedLeaves > 0
+        || !progress.quarantinedLeafIdentities.isEmpty
+    }()
+
     return dataSource.isRemovedFromGroup
       || showsSecurityBanners
       || blockedNotice != nil
@@ -171,6 +178,7 @@ struct MLSTopBannersView: View {
       || controller.pendingCreationStatus != nil
       || controller.groupInfoError != nil
       || !controller.workspaceStatusBanners.isEmpty
+      || showsVerificationBanner
       || isUploading
       || syncIncomplete
   }

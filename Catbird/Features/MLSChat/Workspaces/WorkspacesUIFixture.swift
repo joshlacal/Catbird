@@ -68,6 +68,18 @@
         WorkspaceCreateJoinSheet(store: store, initialTab: .enableExisting)
       case "channel-transcript":
         channelTranscriptPreview(store: store)
+      case "member-drawer":
+        if let workspace = store.workspaces.first, let channel = workspace.channels.first {
+          WorkspaceChannelMemberDrawerView(
+            store: store,
+            workspace: workspace,
+            channel: channel
+          )
+        }
+      case "workspace-settings":
+        if let workspace = store.workspaces.first {
+          WorkspaceSettingsView(store: store, workspace: workspace)
+        }
       case "group-session-prompt":
         WorkspaceMemberSignInPromptView(
           resolution: .memberSignInRequired(

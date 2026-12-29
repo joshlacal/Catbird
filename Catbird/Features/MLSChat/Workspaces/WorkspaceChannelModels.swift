@@ -180,6 +180,28 @@ struct WorkspaceChannelContext: Equatable, Sendable {
   let permissions: WorkspaceChannelPermissions
   let driftReport: WorkspaceDriftReport?
   let hostOutageReason: String?
+  let verificationProgress: ChannelVerificationProgress?
+  let notificationMode: ChannelNotificationMode
+
+  init(
+    workspace: WorkspaceSummary,
+    channel: ChannelRecordDto,
+    permissions: WorkspaceChannelPermissions,
+    driftReport: WorkspaceDriftReport?,
+    hostOutageReason: String?,
+    verificationProgress: ChannelVerificationProgress? = nil,
+    notificationMode: ChannelNotificationMode? = nil
+  ) {
+    self.workspace = workspace
+    self.channel = channel
+    self.permissions = permissions
+    self.driftReport = driftReport
+    self.hostOutageReason = hostOutageReason
+    self.verificationProgress = verificationProgress
+    self.notificationMode =
+      notificationMode
+      ?? ChannelNotificationMode.defaultForChannelMemberCount(UInt32(clamping: workspace.memberCount))
+  }
 
   var isPrivateRoleGatedSpace: Bool { !channel.spaceUri.hasSuffix("/default") }
 

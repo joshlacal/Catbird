@@ -281,6 +281,10 @@
           Text(verbatim: "#\(context.channel.name)")
             .foregroundStyle(theme.text(.secondary))
         }
+        MacOSWorkspaceChannelScalingControls(
+          conversationId: conversationId,
+          context: context
+        )
         if context.permissions.showsMegaphoneBadge {
           Label(
             context.permissions.postPolicy == .adminsOnly
@@ -299,6 +303,64 @@
           .buttonStyle(.catbird(.primary, size: .sm))
           .disabled(controller.isReconcilingWorkspaceDrift)
         }
+      }
+    }
+  }
+
+  private struct MacOSWorkspaceChannelScalingControls: View {
+    @Environment(AppState.self) private var appState
+    let conversationId: String
+    let context: WorkspaceChannelContext
+    @State private var memberDrawerTarget: WorkspaceChannelMemberDrawerTarget?
+
+    private var owningStore: WorkspaceStore {
+      appState.workspaceStore.channelContext(for: conversationId) != nil
+        ? appState.workspaceStore
+        : appState.effectiveMLSAppState.workspaceStore
+    }
+
+    var body: some View {
+      if let progress = owningStore.channelVerificationByConversationID[context.channel.conversationId]
+        ?? context.verificationProgress
+      {
+        LabeledContent("Verification") {
+          WorkspaceChannelVerificationBadge(progress: progress)
+        }
+      }
+      WorkspaceChannelNotificationPicker(
+        channelName: context.channel.name,
+        memberCount: UInt32(clamping: context.workspace.memberCount),
+        selection: owningStore.effectiveNotificationMode(
+          for: context.channel.conversationId,
+          memberCount: UInt32(clamping: context.workspace.memberCount)
+        ),
+        onSelect: { nextMode in
+          Task {
+            _ = await owningStore.setChannelNotificationMode(
+              appState: appState,
+              conversationId: context.channel.conversationId,
+              mode: nextMode
+            )
+          }
+        }
+      )
+      Button {
+        memberDrawerTarget = WorkspaceChannelMemberDrawerTarget(
+          workspace: context.workspace,
+          channel: context.channel
+        )
+      } label: {
+        Label("Browse Channel Members…", systemImage: "person.2")
+      }
+      .accessibilityIdentifier("macInspector.channelMemberDrawer")
+      .sheet(item: $memberDrawerTarget) { target in
+        WorkspaceChannelMemberDrawerView(
+          store: owningStore,
+          workspace: target.workspace,
+          channel: target.channel
+        )
+        .environment(appState)
+        .frame(minWidth: 420, minHeight: 500)
       }
     }
   }

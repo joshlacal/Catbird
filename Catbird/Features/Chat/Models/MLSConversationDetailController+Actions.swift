@@ -84,21 +84,10 @@ extension MLSConversationDetailController {
       appState.workspaceStore.channelContext(for: conversationId)
       ?? effectiveState.workspaceStore.channelContext(for: conversationId)
     await refreshInviteLinksAndRequests(appState: appState)
-    if let context = workspaceChannelContext, context.shouldAutoInspectDrift {
-      let owningStore =
-        appState.workspaceStore.channelContext(for: conversationId) != nil
-        ? appState.workspaceStore
-        : effectiveState.workspaceStore
-      _ = await owningStore.inspectDrift(
-        appState: appState,
-        workspace: context.workspace,
-        channel: context.channel
-      )
-      guard appState.userDID == expectedUserDID else { return }
-      workspaceChannelContext =
-        appState.workspaceStore.channelContext(for: conversationId)
-        ?? effectiveState.workspaceStore.channelContext(for: conversationId)
-    }
+    await refreshWorkspaceChannelScalingAndDrift(
+      appState: appState,
+      expectedUserDID: expectedUserDID
+    )
   }
 
   func reconcileWorkspaceDrift(appState: AppState) async {

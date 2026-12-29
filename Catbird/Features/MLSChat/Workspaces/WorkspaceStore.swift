@@ -22,6 +22,9 @@ final class WorkspaceStore {
   var channelMentionCounts: [String: Int] = [:]
   var mutedChannelIDs: Set<String> = []
   var revealedBlockedMessageIDs: Set<String> = []
+  var channelVerificationByConversationID: [String: ChannelVerificationProgress] = [:]
+  var channelNotificationModesByConversationID: [String: ChannelNotificationMode] = [:]
+  var advancingVerificationConversationIDs: Set<String> = []
 
   var isLoading: Bool = false
   var isSubmitting: Bool = false
@@ -137,7 +140,12 @@ final class WorkspaceStore {
           channel: channel,
           permissions: permissions,
           driftReport: driftReportsByConversationID[conversationId],
-          hostOutageReason: hostOutageByGroupDID[workspace.groupDid]
+          hostOutageReason: hostOutageByGroupDID[workspace.groupDid],
+          verificationProgress: channelVerificationByConversationID[conversationId],
+          notificationMode: effectiveNotificationMode(
+            for: conversationId,
+            memberCount: UInt32(clamping: workspace.memberCount)
+          )
         )
       }
     }
@@ -244,7 +252,11 @@ final class WorkspaceStore {
     hostOutageByGroupDID = [:]
     channelUnreadCounts = [:]
     channelMentionCounts = [:]
+    mutedChannelIDs = []
     revealedBlockedMessageIDs = []
+    channelVerificationByConversationID = [:]
+    channelNotificationModesByConversationID = [:]
+    advancingVerificationConversationIDs = []
     actingGroupPlaceholder = nil
     statusBannerError = nil
     lastDiscoveredAt = nil

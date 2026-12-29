@@ -15,6 +15,7 @@ struct WorkspaceSettingsView: View {
 
   @Bindable var store: WorkspaceStore
   let workspace: WorkspaceSummary
+  @State private var memberDrawerTarget: WorkspaceChannelMemberDrawerTarget?
 
   private var liveWorkspace: WorkspaceSummary {
     store.workspaces.first(where: { $0.groupDid == workspace.groupDid }) ?? workspace
@@ -42,6 +43,10 @@ struct WorkspaceSettingsView: View {
 
         identitySection
 
+        if !liveWorkspace.channels.isEmpty {
+          channelNotificationsAndRosterSection
+        }
+
         if canReconcile {
           rosterSyncSection
         }
@@ -55,6 +60,23 @@ struct WorkspaceSettingsView: View {
         cancelTitle: "Done",
         onCancel: { dismiss() }
       )
+    }
+    .sheet(item: $memberDrawerTarget) { target in
+      WorkspaceChannelMemberDrawerView(
+        store: store,
+        workspace: target.workspace,
+        channel: target.channel
+      )
+    }
+    .task(id: liveWorkspace.groupDid) {
+      for channel in liveWorkspace.channels {
+        await store.loadChannelScalingState(
+          appState: appState,
+          conversationId: channel.conversationId,
+          memberCount: UInt32(clamping: liveWorkspace.memberCount),
+          advanceBacklogIfPending: false
+        )
+      }
     }
     .catbirdSheetChrome(detents: [.large])
     .accessibilityIdentifier("workspaces.settingsSheet")
@@ -113,6 +135,72 @@ struct WorkspaceSettingsView: View {
     } header: {
       CatbirdSectionHeader("Overview")
     }
+  }
+
+  private var channelNotificationsAndRosterSection: some View {
+    Section {
+      ForEach(liveWorkspace.channels, id: \.rkey) { channel in
+        channelScalingRow(channel)
+      }
+    } header: {
+      CatbirdSectionHeader(
+        "Channel Notifications & Members",
+        subtitle: "Channels with over 50 members default to Mentions Only."
+      )
+    }
+  }
+
+  private func channelScalingRow(_ channel: ChannelRecordDto) -> some View {
+    let mode = store.effectiveNotificationMode(
+      for: channel.conversationId,
+      memberCount: UInt32(clamping: liveWorkspace.memberCount)
+    )
+    let verification = store.channelVerificationByConversationID[channel.conversationId]
+
+    return VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(alignment: .top, spacing: Space.sm) {
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Text(verbatim: "#\(channel.name)")
+            .appFont(AppTextRole.body.weight(.semibold))
+            .foregroundStyle(theme.text(.primary))
+            .lineLimit(1)
+
+          if let verification {
+            WorkspaceChannelVerificationBadge(progress: verification)
+          }
+        }
+
+        Spacer(minLength: Space.xs)
+
+        Button {
+          memberDrawerTarget = WorkspaceChannelMemberDrawerTarget(
+            workspace: liveWorkspace,
+            channel: channel
+          )
+        } label: {
+          Label("Members", systemImage: "person.2")
+        }
+        .buttonStyle(.catbird(.quiet, size: .sm))
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityIdentifier("workspaces.settings.members.\(channel.rkey)")
+      }
+
+      WorkspaceChannelNotificationPicker(
+        channelName: channel.name,
+        memberCount: UInt32(clamping: liveWorkspace.memberCount),
+        selection: mode,
+        onSelect: { nextMode in
+          Task {
+            _ = await store.setChannelNotificationMode(
+              appState: appState,
+              conversationId: channel.conversationId,
+              mode: nextMode
+            )
+          }
+        }
+      )
+    }
+    .padding(.vertical, Space.xs)
   }
 
   private var rosterSyncSection: some View {
@@ -185,6 +273,7 @@ private struct WorkspaceAdminChannelSections: View {
   @Environment(AppState.self) private var appState
   @Bindable var store: WorkspaceStore
   let workspace: WorkspaceSummary
+  @State private var memberDrawerTarget: WorkspaceChannelMemberDrawerTarget?
 
   @State private var newChannelName = ""
   @State private var newChannelTopic = ""

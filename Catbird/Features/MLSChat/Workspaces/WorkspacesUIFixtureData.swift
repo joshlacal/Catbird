@@ -18,6 +18,31 @@
       store.channelUnreadCounts = ["ch-general": 4, "ch-mods": 2]
       store.channelMentionCounts = ["ch-mods": 2]
       store.mutedChannelIDs = ["ch-coord-raw"]
+      store.channelNotificationModesByConversationID = [
+        "ch-general": .all,
+        "ch-announcements": .mentions,
+        "ch-coord-raw": .muted
+      ]
+      store.channelVerificationByConversationID = [
+        "ch-general": ChannelVerificationProgress(
+          conversationId: "ch-general",
+          totalLeaves: 140,
+          verifiedLeaves: 112,
+          pendingLeaves: 28,
+          failedLeaves: 0,
+          fullyVerified: false,
+          quarantinedLeafIdentities: []
+        ),
+        "ch-announcements": ChannelVerificationProgress(
+          conversationId: "ch-announcements",
+          totalLeaves: 140,
+          verifiedLeaves: 140,
+          pendingLeaves: 0,
+          failedLeaves: 0,
+          fullyVerified: true,
+          quarantinedLeafIdentities: []
+        )
+      ]
       store.driftReportsByConversationID["ch-announcements"] = WorkspaceDriftReport(
         groupDid: catbirdGroupDID,
         conversationId: "ch-announcements",
@@ -205,27 +230,153 @@
       ]
     }
 
-    static let noopOperations = WorkspaceOperations(
-      discoverJoinedGroupsPartitioned: { _ in WorkspaceDiscoveryResult(workspaces: [], withoutChannels: []) },
-      requestWorkspaceAdmission: { _, _ in nil },
-      createWorkspace: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
-      enableChannelsForGroup: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
-      joinWorkspace: { _, _, _ in
-        WorkspaceJoinOutcome(
-          joinedWorkspace: nil,
-          discovery: WorkspaceDiscoveryResult(workspaces: [], withoutChannels: [])
-        )
-      },
-      createCategory: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
-      createChannel: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
-      isLocallyJoinedConversation: { _, _ in true },
-      joinChannel: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
-      updateChannelCategory: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
-      inspectWorkspaceChannelDrift: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
-      reconcileWorkspaceChannel: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
-      reconcileWorkspaceEjection: { _, _ in [] },
-      syncLocalBlockedDids: { _, _ in },
-      listChannelMessagesWithBlockFlags: { _, _, _, _ in [] }
-    )
+    static let noopOperations: WorkspaceOperations = makeNoopOperations()
+  }
+
+  extension WorkspacesUIFixtureData {
+    private static func makeNoopOperations() -> WorkspaceOperations {
+      WorkspaceOperations(
+        discoverJoinedGroupsPartitioned: { _ in WorkspaceDiscoveryResult(workspaces: [], withoutChannels: []) },
+        requestWorkspaceAdmission: { _, _ in nil },
+        createWorkspace: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
+        enableChannelsForGroup: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
+        joinWorkspace: { _, _, _ in
+          WorkspaceJoinOutcome(
+            joinedWorkspace: nil,
+            discovery: WorkspaceDiscoveryResult(workspaces: [], withoutChannels: [])
+          )
+        },
+        createCategory: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
+        createChannel: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
+        isLocallyJoinedConversation: { _, _ in true },
+        joinChannel: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
+        updateChannelCategory: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
+        inspectWorkspaceChannelDrift: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
+        reconcileWorkspaceChannel: { _, _ in throw MlsError.InvalidInput(message: "fixture") },
+        reconcileWorkspaceEjection: { _, _ in [] },
+        syncLocalBlockedDids: { _, _ in },
+        listChannelMessagesWithBlockFlags: { _, _, _, _ in [] },
+        getConversationRosterPage: { _, conversationId, cursor, _, _ in
+          makeFixtureRosterPage(conversationId: conversationId, cursor: cursor)
+        },
+        getChannelVerificationProgress: { _, conversationId in
+          makeFixtureVerificationProgress(conversationId: conversationId, fullyVerified: false)
+        },
+        advanceChannelD1VerificationBacklog: { _, conversationId, _ in
+          makeFixtureVerificationProgress(conversationId: conversationId, fullyVerified: true)
+        },
+        getChannelNotificationMode: { _, conversationId in
+          conversationId == "ch-coord-raw" ? .muted : .mentions
+        },
+        setChannelNotificationMode: { _, _, mode in mode },
+        fetchChannelNotificationMode: { _, _ in .mentions },
+        cleanupDormantChannelLeaves: { _, _, _ in 1 }
+      )
+    }
+
+    private static func makeFixtureVerificationProgress(
+      conversationId: String,
+      fullyVerified: Bool
+    ) -> ChannelVerificationProgress {
+      ChannelVerificationProgress(
+        conversationId: conversationId,
+        totalLeaves: 140,
+        verifiedLeaves: fullyVerified ? 140 : 112,
+        pendingLeaves: fullyVerified ? 0 : 28,
+        failedLeaves: 0,
+        fullyVerified: fullyVerified,
+        quarantinedLeafIdentities: []
+      )
+    }
+
+    static func makeFixtureRosterPage(
+      conversationId: String,
+      cursor: String?
+    ) -> PaginatedRosterPage {
+      cursor == "page-2"
+        ? makeFixtureRosterSecondPage(conversationId: conversationId)
+        : makeFixtureRosterFirstPage(conversationId: conversationId)
+    }
+
+    private static func makeFixtureRosterFirstPage(conversationId: String) -> PaginatedRosterPage {
+      PaginatedRosterPage(
+        conversationId: conversationId,
+        rosterVersion: 7,
+        rosterHash: Data(repeating: 0xAA, count: 32),
+        memberCount: 72,
+        leafCount: 140,
+        participants: [
+          ChannelRosterParticipant(
+            userDid: "did:plc:adminpriya00000000000000",
+            role: "admin",
+            status: "active",
+            leafCount: 2,
+            invitationTransitionId: nil,
+            invitedByDid: nil,
+            invitedByDeviceId: nil
+          ),
+          ChannelRosterParticipant(
+            userDid: "did:plc:modsam000000000000000000",
+            role: "moderator",
+            status: "active",
+            leafCount: 2,
+            invitationTransitionId: nil,
+            invitedByDid: nil,
+            invitedByDeviceId: nil
+          )
+        ],
+        leaves: [
+          ChannelRosterLeaf(
+            userDid: "did:plc:adminpriya00000000000000",
+            deviceId: "dev-1",
+            leafOrigin: "member",
+            keyId: "k-1",
+            deviceStatus: "active",
+            isDormant: false
+          ),
+          ChannelRosterLeaf(
+            userDid: "did:plc:modsam000000000000000000",
+            deviceId: "dev-2",
+            leafOrigin: "member",
+            keyId: "k-2",
+            deviceStatus: "dormant",
+            isDormant: true
+          )
+        ],
+        nextCursor: "page-2"
+      )
+    }
+
+    private static func makeFixtureRosterSecondPage(conversationId: String) -> PaginatedRosterPage {
+      PaginatedRosterPage(
+        conversationId: conversationId,
+        rosterVersion: 7,
+        rosterHash: Data(repeating: 0xAA, count: 32),
+        memberCount: 72,
+        leafCount: 140,
+        participants: [
+          ChannelRosterParticipant(
+            userDid: "did:plc:dormantmember00000000000",
+            role: "member",
+            status: "active",
+            leafCount: 1,
+            invitationTransitionId: nil,
+            invitedByDid: nil,
+            invitedByDeviceId: nil
+          )
+        ],
+        leaves: [
+          ChannelRosterLeaf(
+            userDid: "did:plc:dormantmember00000000000",
+            deviceId: "dormant-dev-1",
+            leafOrigin: "member",
+            keyId: "k-dormant",
+            deviceStatus: "dormant",
+            isDormant: true
+          )
+        ],
+        nextCursor: nil
+      )
+    }
   }
 #endif

@@ -3754,7 +3754,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     // The extension already quieted it: a group change with no message, or a message this
     // account sent from its other device. Showing it as a banner would undo that.
     if (userInfo["suppressedForControlMessage"] as? Bool) == true
-      || (userInfo["suppressedForOwnSiblingDevice"] as? Bool) == true
+      || Self.isExtensionQuietedSecondaryReason(userInfo)
     {
       return []
     }

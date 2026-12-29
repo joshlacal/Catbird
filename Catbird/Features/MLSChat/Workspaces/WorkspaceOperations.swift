@@ -58,6 +58,24 @@ struct WorkspaceOperations: Sendable {
   var syncLocalBlockedDids: @MainActor @Sendable (AppState, [String]) async throws -> Void
   var listChannelMessagesWithBlockFlags:
     @MainActor @Sendable (AppState, String, Int64?, UInt32) async throws -> [ChannelMessageRow]
+  var getConversationRosterPage:
+    @MainActor @Sendable (AppState, String, String?, UInt32?, Int64?) async throws -> PaginatedRosterPage =
+      WorkspaceOperations.liveGetConversationRosterPage
+  var getChannelVerificationProgress:
+    @MainActor @Sendable (AppState, String) async throws -> ChannelVerificationProgress =
+      WorkspaceOperations.liveGetChannelVerificationProgress
+  var advanceChannelD1VerificationBacklog:
+    @MainActor @Sendable (AppState, String, UInt32?) async throws -> ChannelVerificationProgress =
+      WorkspaceOperations.liveAdvanceChannelD1VerificationBacklog
+  var getChannelNotificationMode: @MainActor @Sendable (AppState, String) async throws -> ChannelNotificationMode =
+    WorkspaceOperations.liveGetChannelNotificationMode
+  var setChannelNotificationMode:
+    @MainActor @Sendable (AppState, String, ChannelNotificationMode) async throws -> ChannelNotificationMode =
+      WorkspaceOperations.liveSetChannelNotificationMode
+  var fetchChannelNotificationMode: @MainActor @Sendable (AppState, String) async throws -> ChannelNotificationMode =
+    WorkspaceOperations.liveFetchChannelNotificationMode
+  var cleanupDormantChannelLeaves: @MainActor @Sendable (AppState, String, UInt32) async throws -> UInt32 =
+    WorkspaceOperations.liveCleanupDormantChannelLeaves
 
   static let live = WorkspaceOperations(
     discoverJoinedGroupsPartitioned: { appState in
@@ -170,7 +188,14 @@ struct WorkspaceOperations: Sendable {
         beforeSeq: beforeSeq,
         limit: limit
       )
-    }
+    },
+    getConversationRosterPage: WorkspaceOperations.liveGetConversationRosterPage,
+    getChannelVerificationProgress: WorkspaceOperations.liveGetChannelVerificationProgress,
+    advanceChannelD1VerificationBacklog: WorkspaceOperations.liveAdvanceChannelD1VerificationBacklog,
+    getChannelNotificationMode: WorkspaceOperations.liveGetChannelNotificationMode,
+    setChannelNotificationMode: WorkspaceOperations.liveSetChannelNotificationMode,
+    fetchChannelNotificationMode: WorkspaceOperations.liveFetchChannelNotificationMode,
+    cleanupDormantChannelLeaves: WorkspaceOperations.liveCleanupDormantChannelLeaves
   )
 }
 
@@ -316,7 +341,7 @@ extension WorkspaceOperations {
   }
 
   @MainActor
-  fileprivate static func requireCoordinator(for appState: AppState) async throws -> MLSClientCoordinator {
+  static func requireCoordinator(for appState: AppState) async throws -> MLSClientCoordinator {
     let resolution = appState.workspaceSessionIdentityResolution()
     switch resolution {
     case .memberSignInRequired(let groupDid, _, _, let memberDid, _):
