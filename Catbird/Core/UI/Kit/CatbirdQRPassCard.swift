@@ -31,6 +31,7 @@ struct CatbirdQRPassCard: View {
   let onTapFooter: (() -> Void)?
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @GestureState private var dragOffset: CGFloat = 0
 
   private static let qrSize: CGFloat = 200
@@ -76,22 +77,32 @@ struct CatbirdQRPassCard: View {
       .offset(x: reduceMotion ? 0 : dragOffset)
       .catbirdAnimation(MotionIntent.enter, value: theme)
       .gesture(swipeGesture, including: onSwipeStep != nil && !isExporting ? .all : .subviews)
-      .accessibilityAdjustableAction { direction in
-        guard let onSwipeStep else { return }
-        switch direction {
-        case .increment:
-          onSwipeStep(1)
-        case .decrement:
-          onSwipeStep(-1)
-        @unknown default:
-          break
+  }
+
+  @ViewBuilder
+  private var passHeader: some View {
+    if let onSwipeStep, !isExporting {
+      headerRow
+        .accessibilityValue(Text(theme.displayName))
+        .accessibilityHint(Text("Swipe up or down to change the card theme."))
+        .accessibilityAdjustableAction { direction in
+          switch direction {
+          case .increment:
+            onSwipeStep(1)
+          case .decrement:
+            onSwipeStep(-1)
+          @unknown default:
+            break
+          }
         }
-      }
+    } else {
+      headerRow
+    }
   }
 
   private var cardSurface: some View {
     VStack(spacing: Space.lg) {
-      headerRow
+      passHeader
       qrPlate
       footerView
     }
@@ -118,15 +129,18 @@ struct CatbirdQRPassCard: View {
         Text(title)
           .appFont(AppTextRole.headline.weight(.bold))
           .foregroundStyle(palette.inkPrimary)
-          .lineLimit(1)
+          .lineLimit(dynamicTypeSize.isAccessibilitySize && !isExporting ? 2 : 1)
 
         Text(subtitle)
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(palette.inkSecondary)
-          .lineLimit(1)
+          .lineLimit(dynamicTypeSize.isAccessibilitySize && !isExporting ? 2 : 1)
       }
       Spacer(minLength: 0)
     }
+    .frame(minHeight: ControlHeight.minHitTarget)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: "\(title), \(subtitle)"))
   }
 
   @ViewBuilder
