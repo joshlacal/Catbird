@@ -14,17 +14,16 @@ struct ListPageReturnTests {
     case members = "Manage Members"
   }
 
-  @Observable
+  @MainActor
   final class Cover {
-    var isShown = false
-    var hasAppeared = false
+    var appearances = 0
     var hidesPage = false
   }
 
   /// A page that another screen can cover, as Edit List does.
   private struct CoverablePage: View {
     let page: Page
-    @Bindable var cover: Cover
+    let cover: Cover
 
     private static let listURI = "at://\(ProfileSectionStubServer.ownerDID)/app.bsky.graph.list/moderation-list"
 
@@ -35,9 +34,8 @@ struct ListPageReturnTests {
         case .members: ListMemberManagementView(listURI: Self.listURI)
         }
       }
-      .onAppear { cover.hasAppeared = true }
+      .onAppear { cover.appearances += 1 }
       .onDisappear { cover.hidesPage = true }
-      .navigationDestination(isPresented: $cover.isShown) { Text(verbatim: "Another screen") }
     }
   }
 
@@ -47,15 +45,28 @@ struct ListPageReturnTests {
     server.holdNextListMembers(answering: 400)
     let cover = Cover()
     try await withSpokenScreen(showing: CoverablePage(page: page, cover: cover), server: server) { screen in
+      defer { server.releaseHeldPages() }
       let window = try #require(screen.page.window)
+      let host = try #require(window.rootViewController)
       try await PostListTestSupport.waitUntil(window: window, timeout: .seconds(5)) {
-        server.heldRequestCount == 1 && cover.hasAppeared && Self.isNavigationReady(in: window)
+        server.heldRequestCount == 1 && cover.appearances == 1 && Self.isNavigationReady(in: window)
       }
-      cover.isShown = true
-      try await PostListTestSupport.waitUntil(window: window, timeout: .seconds(5)) { cover.hidesPage }
+      // A full-screen presentation removes the page from its window. Check the
+      // actual disappearance before answering the request, then check its return.
+      let editor = UIViewController()
+      editor.modalPresentationStyle = .fullScreen
+      host.present(editor, animated: false)
+      try await PostListTestSupport.waitUntil(window: window, timeout: .seconds(5)) {
+        cover.hidesPage && editor.viewIfLoaded?.window === window && screen.page.window == nil
+      }
+      #expect(server.cancelledHeldRequestCount == 0)
       server.releaseHeldPages()
-      cover.isShown = false
+      editor.dismiss(animated: false)
+      try await PostListTestSupport.waitUntil(window: window, timeout: .seconds(5)) {
+        cover.appearances >= 2 && screen.page.window === window && host.presentedViewController == nil
+      }
       try await screen.wait(for: "Couldn’t Load Members")
+      #expect(server.listLoads == 1)
     }
   }
 
