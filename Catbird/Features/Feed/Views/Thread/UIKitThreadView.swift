@@ -11,27 +11,27 @@
   {
     // MARK: - Properties
     private var appState: AppState
-    private var sceneContext: SceneNavigationContext
-    private let postURI: ATProtocolURI
-    private var path: Binding<CatbirdNavigationPath>
+    var sceneContext: SceneNavigationContext
+    let postURI: ATProtocolURI
+    var path: Binding<CatbirdNavigationPath>
     let visibilityContext: PostVisibilityContext
 
-    private var threadManager: ThreadManager?
-    private var isLoading = true
+    var threadManager: ThreadManager?
+    var isLoading = true
     private var isLoadingMoreParents = false
-    private var hasScrolledToMainPost = false
+    var hasScrolledToMainPost = false
     private var lastParentLoadTime: Date?
     private var parentLoadAttempts = 0
-    private var hasReachedTopOfThread = false
+    var hasReachedTopOfThread = false
     private var pendingLoadTask: Task<Void, Never>?
     private var optimisticRetryTasks: [String: Task<Void, Never>] = [:]
     private var loadGeneration = 0
     // Hidden replies state
-    private var hasOtherReplies = false  // Whether the thread has additional hidden replies
+    var hasOtherReplies = false  // Whether the thread has additional hidden replies
     private var isLoadingHiddenReplies = false  // Loading state for hidden replies
-    private var hasLoadedHiddenReplies = false  // Whether hidden replies have been loaded
-    private var isAutomatedFunnelRepliesExpanded = false  // Whether sunk automated-funnel replies are revealed inline
-    private var collapsedBranchIDs: Set<String> = []
+    var hasLoadedHiddenReplies = false  // Whether hidden replies have been loaded
+    var isAutomatedFunnelRepliesExpanded = false  // Whether sunk automated-funnel replies are revealed inline
+    var collapsedBranchIDs: Set<String> = []
     private var highlightedBranchIDs: Set<String> = []
 
     /// The open's ThreadOpen interval (teardown L4), from view load until the positioned
@@ -52,7 +52,7 @@
     var onAnchorPostChanged: ((AppBskyFeedDefs.PostView?) -> Void)?
 
     private var parentPosts: [ParentPost] = []
-    private var mainPost: AppBskyFeedDefs.PostView? {
+    var mainPost: AppBskyFeedDefs.PostView? {
       didSet {
         let changed =
           oldValue?.uri != mainPost?.uri
@@ -107,8 +107,14 @@
     private var themeObserver: UIKitStateObserver<ThemeManager>?
     private var circleObservers: [NSObjectProtocol] = []
     private var isCircleUnavailable = false
-    private var isTornDown = false
+    var isTornDown = false
     private var threadOptionsBarButtonItem: UIBarButtonItem?
+    lazy var dockPanGesture: UIPanGestureRecognizer = {
+      let pan = UIPanGestureRecognizer(target: self, action: #selector(self.handleDockPanGesture(_:)))
+      pan.delegate = self
+      pan.cancelsTouchesInView = false
+      return pan
+    }()
 
     // periphery:ignore - used by ThreadComposePromptLayoutTests.
     var threadCollectionView: UICollectionView { self.collectionView }
@@ -128,13 +134,13 @@
       subsystem: "blue.catbird", category: "ThreadViewController")
 
     // MARK: - UI Components
-    private lazy var refreshControl: UIRefreshControl = {
+    lazy var refreshControl: UIRefreshControl = {
       let control = UIRefreshControl()
       control.addTarget(self, action: #selector(handlePullToRefresh), for: .valueChanged)
       return control
     }()
 
-    private lazy var collectionView: UICollectionView = {
+    lazy var collectionView: UICollectionView = {
       let layout = createCompositionalLayout()
       let collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
       collectionView.backgroundColor = .systemBackground
@@ -190,7 +196,7 @@
     }()
 
     // MARK: - Data Source
-    private enum Section: Int, CaseIterable {
+    enum Section: Int, CaseIterable {
       case loadMoreParents
       case parentPosts
       case mainPost
@@ -198,7 +204,7 @@
       case bottomSpacer
     }
 
-    private enum Item: Hashable, Sendable {
+    enum Item: Hashable, Sendable {
       case loadMoreParentsTrigger
       case parentPost(ThreadRow)
       case mainPost(ThreadRow)
@@ -210,11 +216,11 @@
       case spacer
     }
 
-    private lazy var dataSource = createDataSource()
+    lazy var dataSource = createDataSource()
 
     // Centralized, serialized snapshot application to avoid race conditions
     @MainActor
-    private func applySnapshot(
+    func applySnapshot(
       _ snapshot: NSDiffableDataSourceSnapshot<Section, Item>
     ) {
       // If an apply is in-flight, coalesce to the latest snapshot
@@ -359,17 +365,13 @@
         }
       }
 
-      // Prevent VoiceOver from auto-scrolling
-      collectionView.accessibilityTraits = .none
-      collectionView.shouldGroupAccessibilityChildren = true
-      // P080: a post tapped in a feed shows as the anchor straight away. VoiceOver users
-      // keep the spinner, so focus moves once, to the positioned thread.
+      configureAccessibilityAndDocking()
+      if tryRestoreDockedThreadIfAvailable() { return }
       if let prefilled = ThreadManager.prefillPost(for: postURI, userDID: appState.userDID),
         mainPost == nil, !UIAccessibility.isVoiceOverRunning
       {
         showPrefilledAnchor(prefilled)
       }
-
       reloadThread()
     }
 
@@ -752,7 +754,7 @@
         action = { [weak self] in self?.loadMoreParents() }
       case .automatedFunnelDisclosure:
         action = { [weak self] in self?.toggleAutomatedFunnelReplies() }
-      case .collapsedBranch(let parentID, _):
+      case .collapsedBranch(let parentID, _, _):
         action = { [weak self] in self?.toggleBranchCollapse(parentID) }
       case .ancestor, .anchor, .reply, .tombstone, .readMore, .collapsedCycle:
         action = nil
@@ -785,6 +787,7 @@
 
     /// Toggles collapse state for a reply branch rooted at `parentID`.
     private func toggleBranchCollapse(_ parentID: String) {
+      PlatformHaptics.light()
       if collapsedBranchIDs.contains(parentID) {
         collapsedBranchIDs.remove(parentID)
       } else {
@@ -1015,7 +1018,7 @@
       }
     }
 
-    private func processThreadData() {
+    func processThreadData() {
       guard let threadManager = threadManager,
         let threadData = threadManager.threadData
       else {
@@ -1076,7 +1079,7 @@
 
     /// Whether the topmost loaded ancestor is the thread's root, or one that can't
     /// be walked past (deleted, blocked, hidden, or cyclic), so no earlier posts can load.
-    private static func isTopOfThreadLoaded(in thread: [AppBskyUnspeccedGetPostThreadV2.ThreadItem]) -> Bool {
+    static func isTopOfThreadLoaded(in thread: [AppBskyUnspeccedGetPostThreadV2.ThreadItem]) -> Bool {
       if ThreadRowBuilder.hasCyclicParentChain(in: thread.map(ThreadRowBuilder.Item.init)) {
         return true
       }
@@ -1093,7 +1096,7 @@
 
     /// Shows a full-screen message when the thread's post can't be displayed, so a
     /// deleted post, a failed load or a connection problem never leaves a blank screen.
-    private func updateUnavailableState() {
+    func updateUnavailableState() {
       guard mainPost == nil, threadManager?.blockedAnchor == nil else {
         contentUnavailableConfiguration = nil
         return
@@ -1369,7 +1372,7 @@
         children: layoutActions
       )
 
-      return UIMenu(children: [sortMenu, layoutMenu])
+      return UIMenu(children: [sortMenu, layoutMenu, buildDockThreadMenu()])
     }
 
     private func updateThreadSortOrder(_ sort: String) {
@@ -1585,7 +1588,7 @@
       composePromptContainer.isHidden = true
     }
 
-    private func updateDataSnapshot() {
+    func updateDataSnapshot() {
       seedThreadEntityCache()
       updateComposePrompt()
       applySnapshot(makeSnapshot())
@@ -1692,7 +1695,7 @@
 
     /// Swaps the loading view for the thread in a single frame, with no fade, once the
     /// anchor is in place.
-    private func revealContent() {
+    func revealContent() {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       CATransaction.setCompletionBlock { [weak self] in
@@ -2277,7 +2280,7 @@
     // MARK: - Thread-Specific Anchor Capture
 
     @MainActor
-    private func captureThreadPreciseAnchor(from collectionView: UICollectionView) -> PreciseScrollAnchor? {
+    func captureThreadPreciseAnchor(from collectionView: UICollectionView) -> PreciseScrollAnchor? {
       // Prefer the first visible CONTENT item (skip load-more trigger)
       let sortedVisible = collectionView.indexPathsForVisibleItems.sorted()
       var candidateIndexPath =
@@ -2374,7 +2377,7 @@
     // MARK: - Thread-Specific Position Calculation
 
     @MainActor
-    private func calculateThreadTargetOffset(
+    func calculateThreadTargetOffset(
       for anchor: PreciseScrollAnchor,
       in collectionView: UICollectionView
     ) -> CGPoint? {
