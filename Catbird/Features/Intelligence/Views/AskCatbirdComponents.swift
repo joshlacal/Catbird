@@ -29,20 +29,14 @@ enum AskCatbirdLocalImageLoader {
     maxPixelSize: Int = CopilotImageSupport.maximumImageDimension
   ) -> CGImage? {
     guard !data.isEmpty, maxPixelSize > 0 else { return nil }
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-    if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+    guard let source = ImageIOPipeline.makeImageSource(from: data) else { return nil }
+    if let properties = ImageIOPipeline.primaryImageProperties(of: source),
        let width = properties[kCGImagePropertyPixelWidth] as? Int,
        let height = properties[kCGImagePropertyPixelHeight] as? Int,
        width > 0, height > 0 {
       guard width <= CopilotImageSupport.maximumSourcePixels / height else { return nil }
     }
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceShouldCacheImmediately: true,
-      kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-    ]
-    guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+    guard let thumbnail = ImageIOPipeline.downsample(source, maxPixelSize: maxPixelSize) else {
       return nil
     }
     guard thumbnail.width > 0, thumbnail.height > 0,

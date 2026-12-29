@@ -883,83 +883,6 @@ struct BlockChatSenderSheet: View {
   }
 }
 
-/// Reports an encrypted chat to Catbird's moderation service (Ozone) through
-/// the reporter's PDS. Like Signal, the report names the account, the
-/// conversation and, when one was picked, the message by id, plus a reason
-/// category. It never carries message text and has no free-text box.
-struct MLSReportSpamSheet: View {
-  @Environment(AppState.self) private var appState
-  @Environment(\.dismiss) private var dismiss
-
-  let conversationId: String
-  let reportedDid: String
-  let reportedDisplayName: String
-  /// The reported message, when the report started from a message.
-  var messageId: String? = nil
-  var apiClient: MLSAPIClient? = nil
-  var client: ATProtoClient? = nil
-
-  @State private var isSubmitting = false
-  @State private var errorMessage: String?
-
-  var body: some View {
-    NavigationStack {
-      ChatReportFormView(
-        title: messageId == nil
-          ? String(localized: "Report Account", comment: "Navigation title for reporting an encrypted chat participant")
-          : String(localized: "Report Message", comment: "Navigation title for reporting an encrypted chat message"),
-        subtitle: reportedDisplayName,
-        isSubmitting: isSubmitting,
-        errorMessage: errorMessage,
-        onSubmit: { reason, _ in
-          Task { await submitReport(reason: reason) }
-        },
-        onCancel: { dismiss() },
-        showsDetails: false,
-        footnote: CatbirdModeration.whatIsShared
-      )
-    }
-  }
-
-  @MainActor
-  private func submitReport(reason: ComAtprotoModerationDefs.ReasonType) async {
-    guard let serviceDID = CatbirdModeration.serviceDID else {
-      errorMessage = CatbirdModeration.notConfigured
-      return
-    }
-    guard let activeClient = apiClient?.client ?? client ?? appState.atProtoClient else {
-      errorMessage = String(localized: "Reporting is unavailable while offline.", comment: "Error when submitting a moderation report without a network client")
-      return
-    }
-    isSubmitting = true
-    defer { isSubmitting = false }
-    do {
-      let subject = try CatbirdModeration.chatSubject(
-        senderDID: reportedDid, conversationID: conversationId, messageID: messageId
-      )
-      let sent = try await ReportingService(client: activeClient).submitReport(
-        subject: subject,
-        reasonType: reason,
-        reason: CatbirdModeration.chatReason,
-        labelerDid: serviceDID
-      )
-      guard sent else {
-        errorMessage = String(localized: "Couldn’t send the report. Please try again.", comment: "Error message when submitting a chat report fails")
-        return
-      }
-      appState.toastManager.show(ToastItem(message: CatbirdModeration.sent))
-      dismiss()
-    } catch {
-      Logger(subsystem: "blue.catbird", category: "MLSReportSpam")
-        .error("Failed to submit encrypted chat report: \(error.localizedDescription, privacy: .public)")
-      errorMessage = UserFacingError.message(
-        for: error,
-        action: String(localized: "send this report", comment: "Action phrase when submitting an encrypted chat moderation report fails")
-      )
-    }
-  }
-}
-
 // MARK: - Block Coordinator
 
 @MainActor
@@ -1232,10 +1155,7 @@ final class MLSImageSender {
     from rawData: Data,
     maxBytes: Int = maxPlaintextBytes
   ) throws -> PreparedImage {
-    guard !rawData.isEmpty,
-          let source = CGImageSourceCreateWithData(rawData as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-          CGImageSourceGetCount(source) > 0
-    else {
+    guard let source = ImageIOPipeline.makeImageSource(from: rawData) else {
       throw MLSImagePreparationError.invalidImageFormat
     }
 
@@ -1243,24 +1163,32 @@ final class MLSImageSender {
 
     // Keep GIFs intact (including animated GIFs) when already within the size budget.
     if detectedType == "image/gif", rawData.count <= maxBytes {
-      let dims = orientedSourcePixelDimensions(from: source)
-      guard dims.width > 0, dims.height > 0 else {
+      guard let size = ImageIOPipeline.orientedPixelSize(of: source) else {
+        throw MLSImagePreparationError.invalidImageFormat
+      }
+      let width = Int(size.width.rounded())
+      let height = Int(size.height.rounded())
+      guard width > 0, height > 0 else {
         throw MLSImagePreparationError.invalidImageFormat
       }
       return PreparedImage(
         data: rawData,
         contentType: "image/gif",
-        width: dims.width,
-        height: dims.height
+        width: width,
+        height: height
       )
     }
 
-    guard let baseImage = decodeOrientedCGImage(from: source, maxPixelSize: nil) else {
+    guard
+      let baseImage =
+        ImageIOPipeline.downsample(source, maxPixelSize: nil, shouldCacheImmediately: false)
+        ?? ImageIOPipeline.decodePrimaryImage(from: source, shouldCacheImmediately: false)
+    else {
       throw MLSImagePreparationError.invalidImageFormat
     }
 
     if detectedType == "image/png" {
-      if let pngData = encodeCGImage(baseImage, type: .png), pngData.count <= maxBytes {
+      if let pngData = ImageIOPipeline.encodePNG(baseImage), pngData.count <= maxBytes {
         return PreparedImage(
           data: pngData,
           contentType: "image/png",
@@ -1268,7 +1196,11 @@ final class MLSImageSender {
           height: baseImage.height
         )
       }
-      if let fitted = fitPNG(source: source, baseMaxEdge: max(baseImage.width, baseImage.height), maxBytes: maxBytes) {
+      if let fitted = fitPNG(
+        source: source,
+        baseMaxEdge: max(baseImage.width, baseImage.height),
+        maxBytes: maxBytes
+      ) {
         return fitted
       }
       throw MLSImagePreparationError.imageTooLarge
@@ -1285,8 +1217,12 @@ final class MLSImageSender {
   }
 
   static func makePreviewThumbnail(from data: Data, maxPixelSize: CGFloat = 128) -> PlatformImage? {
-    guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-          let cgImage = decodeOrientedCGImage(from: source, maxPixelSize: Int(maxPixelSize.rounded()))
+    guard
+      let cgImage = ImageIOPipeline.downsample(
+        data: data,
+        maxPixelSize: max(1, Int(maxPixelSize.rounded())),
+        shouldCacheImmediately: false
+      )
     else {
       return PlatformImage(data: data)
     }
@@ -1303,58 +1239,6 @@ final class MLSImageSender {
     return "image/jpeg"
   }
 
-  private static func orientedSourcePixelDimensions(from source: CGImageSource) -> (width: Int, height: Int) {
-    guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-          let rawWidth = props[kCGImagePropertyPixelWidth] as? Int,
-          let rawHeight = props[kCGImagePropertyPixelHeight] as? Int,
-          rawWidth > 0, rawHeight > 0
-    else {
-      return (0, 0)
-    }
-    let orientation = props[kCGImagePropertyOrientation] as? UInt32 ?? 1
-    if (5...8).contains(orientation) {
-      return (rawHeight, rawWidth)
-    }
-    return (rawWidth, rawHeight)
-  }
-
-  private static func decodeOrientedCGImage(from source: CGImageSource, maxPixelSize: Int?) -> CGImage? {
-    let dims = orientedSourcePixelDimensions(from: source)
-    let fallbackMaxEdge = max(dims.width, dims.height)
-    let targetMaxEdge = maxPixelSize ?? fallbackMaxEdge
-    guard targetMaxEdge > 0 else {
-      return CGImageSourceCreateImageAtIndex(source, 0, nil)
-    }
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceShouldCacheImmediately: false,
-      kCGImageSourceThumbnailMaxPixelSize: targetMaxEdge
-    ]
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-  }
-
-  private static func encodeCGImage(_ cgImage: CGImage, type: UTType, quality: CGFloat? = nil) -> Data? {
-    let output = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(
-      output as CFMutableData,
-      type.identifier as CFString,
-      1,
-      nil
-    ) else {
-      return nil
-    }
-    var properties: [CFString: Any] = [:]
-    if let quality {
-      properties[kCGImageDestinationLossyCompressionQuality] = quality
-    }
-    CGImageDestinationAddImage(destination, cgImage, properties.isEmpty ? nil : properties as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else {
-      return nil
-    }
-    return output as Data
-  }
-
   private static func fitPNG(
     source: CGImageSource,
     baseMaxEdge: Int,
@@ -1363,8 +1247,9 @@ final class MLSImageSender {
     var scale: Double = 0.75
     for _ in 0..<8 {
       let edge = max(Int((Double(baseMaxEdge) * scale).rounded()), 1)
-      if let resized = decodeOrientedCGImage(from: source, maxPixelSize: edge),
-         let data = encodeCGImage(resized, type: .png),
+      if let resized = ImageIOPipeline.downsample(
+        source, maxPixelSize: edge, shouldCacheImmediately: false),
+         let data = ImageIOPipeline.encodePNG(resized),
          data.count <= maxBytes
       {
         return PreparedImage(
@@ -1384,8 +1269,14 @@ final class MLSImageSender {
     baseImage: CGImage,
     maxBytes: Int
   ) -> PreparedImage? {
-    for quality: CGFloat in [0.88, 0.78, 0.62, 0.45] {
-      if let data = encodeCGImage(baseImage, type: .jpeg, quality: quality), data.count <= maxBytes {
+    if let opaque = ImageIOPipeline.opaqueImageForJPEG(baseImage, source: source) {
+      let result = ImageIOPipeline.encodeWithinLimit(
+        maxBytes: maxBytes,
+        strategy: .discrete([0.88, 0.78, 0.62, 0.45])
+      ) { quality in
+        ImageIOPipeline.encodeJPEG(opaque, quality: quality)
+      }
+      if let data = result.data {
         return PreparedImage(
           data: data,
           contentType: "image/jpeg",
@@ -1399,16 +1290,23 @@ final class MLSImageSender {
     var scale: Double = 0.75
     for _ in 0..<8 {
       let edge = max(Int((Double(baseMaxEdge) * scale).rounded()), 1)
-      if let resized = decodeOrientedCGImage(from: source, maxPixelSize: edge) {
-        for quality: CGFloat in [0.80, 0.60, 0.45] {
-          if let data = encodeCGImage(resized, type: .jpeg, quality: quality), data.count <= maxBytes {
-            return PreparedImage(
-              data: data,
-              contentType: "image/jpeg",
-              width: resized.width,
-              height: resized.height
-            )
-          }
+      if let resized = ImageIOPipeline.downsample(
+        source, maxPixelSize: edge, shouldCacheImmediately: false),
+         let opaque = ImageIOPipeline.opaqueImageForJPEG(resized, source: source)
+      {
+        let result = ImageIOPipeline.encodeWithinLimit(
+          maxBytes: maxBytes,
+          strategy: .discrete([0.80, 0.60, 0.45])
+        ) { quality in
+          ImageIOPipeline.encodeJPEG(opaque, quality: quality)
+        }
+        if let data = result.data {
+          return PreparedImage(
+            data: data,
+            contentType: "image/jpeg",
+            width: resized.width,
+            height: resized.height
+          )
         }
       }
       scale *= 0.75
