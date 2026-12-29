@@ -76,12 +76,13 @@ final class VideoAssetManager {
   }
 
   private nonisolated static func loadAsset(for url: URL) async throws -> AVURLAsset {
-    let asset = AVURLAsset(url: url, options: [
+    let options: [String: Any] = [
       AVURLAssetPreferPreciseDurationAndTimingKey: false,
       AVURLAssetAllowsCellularAccessKey: true,
       AVURLAssetAllowsConstrainedNetworkAccessKey: true,
       AVURLAssetAllowsExpensiveNetworkAccessKey: true,
-    ])
+    ]
+    let asset = CatbirdHLSManifestPrioritizer.shared.makeAsset(for: url, options: options)
     try await withTimeout(seconds: 15) {
       _ = try await asset.load(.isPlayable, .duration)
     }
