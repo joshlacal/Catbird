@@ -3,7 +3,7 @@ import Petrel
 import PetrelCatbird
 import SwiftUI
 
-/// Report sheet for Circle posts.
+/// Report sheet for Circle posts and stories.
 /// Reports go through the reporter's PDS to Catbird's moderation service
 /// (`CatbirdModeration`), never to Bluesky. Like Signal, they carry ids only:
 /// the post's URI and CID, the Circle, and a reason category. No post text,
@@ -11,22 +11,37 @@ import SwiftUI
 struct CircleReportView: View {
   private let subjectURI: ATProtocolURI
   private let subjectCID: CIDString?
-  private let isStory: Bool
+  let isStory: Bool
+  let author: AppBskyActorDefs.ProfileViewBasic
   let circle: CircleSummary
 
-  @Environment(AppState.self) private var appState
+  @Environment(AppState.self) var appState
   @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
 
   @State private var selectedReason: CircleReportReason = .abuse
-  @State private var isSubmitting: Bool = false
+  @State private var isSubmitting = false
   @State private var errorMessage: String?
-  @State private var isSubmitted: Bool = false
+  @State private var isSubmitted = false
+
+  @State var isMutingAuthor = false
+  @State var didMuteAuthor = false
+  @State var isBlockingAuthor = false
+  @State var didBlockAuthor = false
+  @State var showingBlockConfirmation = false
+
+  @State var isMutingCircle = false
+  @State var didMuteCircle = false
+  @State var isRemovingMember = false
+  @State var didRemoveMember = false
+  @State var showingRemoveConfirmation = false
+  @State var followUpError: String?
 
   init(post: AppBskyFeedDefs.PostView, circle: CircleSummary) {
     subjectURI = post.uri
     subjectCID = post.cid
     isStory = false
+    author = post.author
     self.circle = circle
   }
 
@@ -34,6 +49,7 @@ struct CircleReportView: View {
     subjectURI = story.uri
     subjectCID = story.cid
     isStory = true
+    author = story.author
     circle = story.circle
   }
 
@@ -49,64 +65,116 @@ struct CircleReportView: View {
 
   var body: some View {
     NavigationStack {
-      Form {
-        Section {
-          subjectContextCard
-        } header: {
-          Text("Reported Item", comment: "Section header for metadata-only reported Circle item summary.")
-        }
-
-        Section("Reason") {
-          ForEach(Self.reportReasonOptions, id: \.reason) { option in
-            reasonRow(for: option)
-          }
-        }
-
-        if let errorMessage {
-          Section {
-            CatbirdNotice(
-              tone: .error,
-              message: Text(errorMessage)
-            )
-            .catbirdNoticeRow()
-          }
+      Group {
+        if isSubmitted {
+          PrivateReportSubmittedView(
+            confirmationMessage: confirmationMessage,
+            actions: safetyActions,
+            actionsFooter: PrivateReportSafetyPolicy.circleFooter(for: safetyOptions),
+            errorMessage: followUpError,
+            onDone: { dismiss() }
+          )
+        } else {
+          reportFormView
         }
       }
-      .scrollContentBackground(.hidden)
-      .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
       .navigationTitle(isStory ? Text("Report Story") : Text("Report Circle Post"))
-      .platformInlineNavigationTitle()
+      .toolbarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") {
-            dismiss()
-          }
-          .disabled(isSubmitting)
-          .accessibilityLabel("Cancel report")
-        }
-
-        ToolbarItem(placement: .confirmationAction) {
-          if isSubmitting {
-            ProgressView()
-          } else {
-            Button("Submit Report") {
-              submitReport()
+        if !isSubmitted {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel") {
+              dismiss()
             }
-            .appFont(AppTextRole.body.weight(.semibold))
-            .disabled(isSubmitting)
-            .accessibilityLabel("Submit report")
-            .accessibilityHint("Sends the report to Catbird")
+            .disabled(isSubmitting || isSubmitted)
+            .accessibilityLabel("Cancel report")
+          }
+
+          ToolbarItem(placement: .confirmationAction) {
+            if isSubmitting {
+              ProgressView()
+            } else {
+              Button("Submit Report") {
+                submitReport()
+              }
+              .appFont(AppTextRole.body.weight(.semibold))
+              .disabled(isSubmitting || isSubmitted)
+              .accessibilityLabel("Submit report")
+              .accessibilityHint("Sends the report to Catbird")
+            }
           }
         }
       }
-      .alert("Report Submitted", isPresented: $isSubmitted) {
-        Button("OK") {
-          dismiss()
+      .alert(
+        String(
+          localized: "Block \(authorLabel)?",
+          comment: "Confirmation alert title before blocking a reported Circle author"
+        ),
+        isPresented: $showingBlockConfirmation
+      ) {
+        Button("Cancel", role: .cancel) {}
+        Button("Block", role: .destructive) {
+          Task { await blockAuthor() }
         }
       } message: {
-        Text(CatbirdModeration.sent)
+        Text(
+          "Blocking prevents all interaction on Bluesky and declines pending encrypted chat requests from this account."
+        )
+      }
+      .alert(
+        String(
+          localized: "Remove \(authorLabel) from \"\(circle.name)\"?",
+          comment: "Confirmation alert title before removing a reported member from a Circle"
+        ),
+        isPresented: $showingRemoveConfirmation
+      ) {
+        Button("Cancel", role: .cancel) {}
+        Button("Remove", role: .destructive) {
+          Task { await removeAuthorFromCircle() }
+        }
+      } message: {
+        if circle.isEncrypted {
+          Text(
+            "Removing this member rotates the Circle’s encryption keys so they cannot read future posts."
+          )
+        } else {
+          Text(
+            "This member will no longer be able to view or post in this Circle."
+          )
+        }
       }
     }
+  }
+}
+
+extension CircleReportView {
+  private var reportFormView: some View {
+    Form {
+      Section {
+        subjectContextCard
+      } header: {
+        Text("Reported Item", comment: "Section header for metadata-only reported Circle item summary.")
+      }
+
+      Section("Reason") {
+        ForEach(Self.reportReasonOptions, id: \.reason) { option in
+          reasonRow(for: option)
+        }
+      }
+
+      if let errorMessage {
+        Section {
+          CatbirdNotice(
+            tone: .error,
+            message: Text(errorMessage)
+          )
+          .catbirdNoticeRow()
+        }
+      }
+    }
+    .formStyle(.grouped)
+    .scrollContentBackground(.hidden)
+    .themedGroupedBackground(appState.themeManager, appSettings: appState.appSettings)
   }
 
   private var subjectContextCard: some View {
@@ -200,7 +268,8 @@ struct CircleReportView: View {
   private var notSent: String {
     String(
       localized: "Couldn’t send the report. Please try again.",
-      comment: "Error message when submitting a Circle report fails")
+      comment: "Error message when submitting a Circle report fails"
+    )
   }
 
   private func submitReport() {
@@ -226,7 +295,8 @@ struct CircleReportView: View {
     let reasonType = CatbirdModeration.reasonType(for: selectedReason)
     let reason = CatbirdModeration.circleReason(space: circle.uri.uriString())
 
-    Task {
+    Task { @MainActor in
+      defer { isSubmitting = false }
       do {
         let sent = try await ReportingService(client: client).submitReport(
           subject: subject,
@@ -234,24 +304,21 @@ struct CircleReportView: View {
           reason: reason,
           labelerDid: serviceDID
         )
-        await MainActor.run {
-          self.isSubmitting = false
-          if sent {
-            self.isSubmitted = true
-          } else {
-            self.errorMessage = notSent
-          }
+        if sent {
+          isSubmitted = true
+        } else {
+          errorMessage = notSent
         }
       } catch {
         Logger(subsystem: "blue.catbird", category: "CircleReport")
           .error("Failed to submit Circle report: \(error.localizedDescription, privacy: .public)")
-        await MainActor.run {
-          self.isSubmitting = false
-          self.errorMessage = UserFacingError.message(
-            for: error,
-            action: String(localized: "send this report", comment: "Action phrase when submitting a Circle moderation report fails")
+        errorMessage = UserFacingError.message(
+          for: error,
+          action: String(
+            localized: "send this report",
+            comment: "Action phrase when submitting a Circle moderation report fails"
           )
-        }
+        )
       }
     }
   }

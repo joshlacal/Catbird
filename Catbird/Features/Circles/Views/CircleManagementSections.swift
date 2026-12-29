@@ -205,43 +205,6 @@ struct CircleManagementOperationStateSection: View {
   }
 }
 
-/// Lists the members a dry-run wrap could not carry over before the owner confirms the upgrade.
-struct CircleManagementUpgradeSheet: View {
-  let model: CircleManagementViewModel
-  let onCancel: () -> Void
-  let onConfirm: () -> Void
-
-  @Environment(\.catbirdTheme) private var catbirdTheme
-
-  var body: some View {
-    NavigationStack {
-      List {
-        if let blocked = model.upgradeBlockedReason {
-          Label(blocked, systemImage: "exclamationmark.triangle.fill")
-            .appFont(AppTextRole.subheadline)
-            .foregroundStyle(catbirdTheme.semantic(.warning))
-        }
-        ForEach(model.upgradeIneligible, id: \.did) { entry in
-          Label(model.ineligibleMessage(for: entry.did), systemImage: "lock.slash")
-            .appFont(AppTextRole.subheadline)
-        }
-      }
-      .navigationTitle(CircleManagementCopy.upgradeToEncrypted)
-      .platformInlineNavigationTitle()
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", action: onCancel)
-        }
-        ToolbarItem(placement: .confirmationAction) {
-          Button(CircleManagementCopy.upgradeToEncrypted, action: onConfirm)
-            .appFont(AppTextRole.body.weight(.semibold))
-            .disabled(!model.canConfirmUpgrade)
-        }
-      }
-    }
-  }
-}
-
 /// Encryption settings section for `CircleManagementView`.
 struct CircleManagementEncryptionSection: View {
   let model: CircleManagementViewModel

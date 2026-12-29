@@ -146,13 +146,17 @@ struct CircleManagementView: View {
       }
       .sheet(isPresented: $showingUpgradeSheet) {
         if let model = activeViewModel {
-          CircleManagementUpgradeSheet(
-            model: model,
+          CircleUpgradeEncryptionSheet(
+            viewModel: model,
+            profiles: memberProfiles,
+            isAuthorizing: isAuthorizingActivation,
             onCancel: { showingUpgradeSheet = false },
-            onConfirm: {
-              showingUpgradeSheet = false
-              runUpgrade(for: model)
-            }
+            onConfirm: { runUpgrade(for: model) },
+            onRetryCheck: {
+              guard await authorizeEncryption(for: model) else { return }
+              await model.prepareUpgrade()
+            },
+            onRetryActivation: { retryActivation(for: model) }
           )
         }
       }

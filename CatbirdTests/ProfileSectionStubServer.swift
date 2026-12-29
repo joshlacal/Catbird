@@ -37,6 +37,7 @@ final class ProfileSectionStubServer: @unchecked Sendable {
   /// whether the answer is held until `releaseHeldPages()`.
   private var firstPagePlans: [Section: [(status: Int, isHeld: Bool)]] = [:]
   private var heldListMembersStatus: Int?
+  private var listHasMember = true
   private var otherAnswers: [String: String] = [:]
   private var heldPaths: Set<String> = []
   private var otherPaths: [String] = []
@@ -74,6 +75,11 @@ final class ProfileSectionStubServer: @unchecked Sendable {
     lock.withLock { otherAnswers[path] = json }
   }
 
+  /// Controls whether `getList` includes the default list member (`listItemCount: 1`) or is empty (`listItemCount: 0`).
+  func setListHasMember(_ hasMember: Bool) {
+    lock.withLock { listHasMember = hasMember }
+  }
+
   /// Holds the answers to requests for `path` until `releaseHeldPages()`.
   func holdRequests(for path: String) {
     lock.withLock { _ = heldPaths.insert(path) }
@@ -92,10 +98,15 @@ final class ProfileSectionStubServer: @unchecked Sendable {
 
   private func listDetails(_ url: URL) -> Reply {
     let isModeration = url.absoluteString.contains("moderation-list")
-    let list = isModeration ? Self.listJSON.replacingOccurrences(of: "curatelist", with: "modlist") : Self.listJSON
+    let hasMember = lock.withLock { listHasMember }
+    var list = isModeration ? Self.listJSON.replacingOccurrences(of: "curatelist", with: "modlist") : Self.listJSON
+    if !hasMember {
+      list = list.replacingOccurrences(of: #""listItemCount":1"#, with: #""listItemCount":0"#)
+    }
     let member = #"{"did":"did:plc:listmember","handle":"reader.section.test","displayName":"List Reader"}"#
     let entry = #"{"uri":"at://\#(Self.ownerDID)/app.bsky.graph.listitem/m1","subject":\#(member)}"#
-    let response = #"{"list":\#(list),"items":[\#(entry)]}"#
+    let items = hasMember ? entry : ""
+    let response = #"{"list":\#(list),"items":[\#(items)]}"#
     let limit = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "limit" }
     let heldStatus = lock.withLock { () -> Int? in
       listRequests += 1
