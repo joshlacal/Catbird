@@ -890,7 +890,12 @@ class SelectIOSSimulatorTest(unittest.TestCase):
                     text,
                     f"{workflow.name} must call scripts/ci/select_ios_simulator.sh instead of hardcoding iOS-27-0",
                 )
-        for name in ("ios-keychain-tests.yml", "ios-nightly-full-tests.yml", "ios-visual-qa.yml"):
+        for name in (
+            "ios-keychain-tests.yml",
+            "ios-nightly-full-tests.yml",
+            "ios-nightly-ui-tests.yml",
+            "ios-visual-qa.yml",
+        ):
             with self.subTest(workflow=name):
                 text = (workflows_dir / name).read_text(encoding="utf-8")
                 self.assertIn("scripts/ci/select_ios_simulator.sh", text)
@@ -931,31 +936,119 @@ class DurationShardingGuardrailsTest(unittest.TestCase):
             self.assertCountEqual(assigned, expected)
 
     def test_pr_and_nightly_publish_timings_and_preserve_coverage(self) -> None:
-        for name, count in (("ios-keychain-tests.yml", 1), ("ios-nightly-full-tests.yml", 2)):
-            text = (self.WORKFLOWS / name).read_text(encoding="utf-8")
-            self.assertEqual(text.count("--timing-profile .github/ci/ios-test-timings.json"), count)
-            self.assertIn('--output-timings-json "$REPORT_DIR/ios-test-timings.json"', text)
-            self.assertIn('${{ env.REPORT_DIR }}/ios-test-timings.json', text)
-            self.assertIn("--min-suites 350", text)
+        for name, count in (
+            ("ios-keychain-tests.yml", 1),
+            ("ios-nightly-full-tests.yml", 1),
+            ("ios-nightly-ui-tests.yml", 1),
+        ):
+            with self.subTest(workflow=name):
+                text = (self.WORKFLOWS / name).read_text(encoding="utf-8")
+                self.assertEqual(text.count("--timing-profile .github/ci/ios-test-timings.json"), count)
+                self.assertIn('--output-timings-json "$REPORT_DIR/ios-test-timings.json"', text)
+                self.assertIn('${{ env.REPORT_DIR }}/ios-test-timings.json', text)
+                self.assertIn("runs-on: xcode-27", text)
+                if name == "ios-keychain-tests.yml":
+                    self.assertIn("--min-suites 350", text)
+                    self.assertIn("Run PR UI smoke tests", text)
+                    self.assertIn("needs: [build-for-testing, test-shards, pr-ui-smoke-tests]", text)
+                    self.assertIn('ui_result="${{ needs.pr-ui-smoke-tests.result }}"', text)
+                    self.assertIn('"$ui_result" != "success"', text)
+                    for case in (
+                        "testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder",
+                        "testLongInlineSourceKeepsEditorAcrossScrollAndRotation",
+                    ):
+                        self.assertIn(f"InlineReplyComposerUITests/{case}", text)
+                    self.assertIn("--general-shards 4", text)
+                    self.assertIn("-maximum-test-execution-time-allowance 900", text)
+                    self.assertIn("branches: [main, staging]", text)
+                    self.assertIn("pull_request:", text)
+                elif name == "ios-nightly-full-tests.yml":
+                    self.assertIn("--min-suites 350", text)
+                    self.assertIn('--dedicated-shard "mls-lifecycle:', text)
+                    self.assertIn("-testPlan NightlyUnitTests", text)
+                    self.assertIn("-enableCodeCoverage YES", text)
+                    self.assertNotIn("--target CatbirdUITests", text)
+                else:
+                    self.assertIn("--target CatbirdUITests", text)
+                    self.assertIn("--min-suites 20", text)
+                    self.assertIn("-testPlan NightlyUITests", text)
+                    self.assertIn("-enableCodeCoverage NO", text)
+                    self.assertNotIn("-enableCodeCoverage YES", text)
+                    self.assertNotIn("xccov", text)
+
+    def test_nightly_split_test_plans_timeouts_parallelism_and_staggered_schedules(self) -> None:
+        unit_plan = json.loads((REPO_ROOT / "TestPlans" / "NightlyUnitTests.xctestplan").read_text(encoding="utf-8"))
+        self.assertIs(unit_plan["defaultOptions"]["codeCoverage"], True)
+        self.assertIs(unit_plan["defaultOptions"]["testTimeoutsEnabled"], True)
+        self.assertEqual(unit_plan["defaultOptions"]["defaultTestExecutionTimeAllowance"], 180)
+        self.assertEqual(unit_plan["defaultOptions"]["maximumTestExecutionTimeAllowance"], 300)
+        self.assertEqual([t["target"]["name"] for t in unit_plan["testTargets"]], ["CatbirdTests"])
+
+        ui_plan = json.loads((REPO_ROOT / "TestPlans" / "NightlyUITests.xctestplan").read_text(encoding="utf-8"))
+        self.assertIs(ui_plan["defaultOptions"]["codeCoverage"], False)
+        self.assertIs(ui_plan["defaultOptions"]["testTimeoutsEnabled"], True)
+        self.assertEqual(ui_plan["defaultOptions"]["defaultTestExecutionTimeAllowance"], 300)
+        self.assertEqual(ui_plan["defaultOptions"]["maximumTestExecutionTimeAllowance"], 480)
+        self.assertEqual([t["target"]["name"] for t in ui_plan["testTargets"]], ["CatbirdUITests"])
+        self.assertEqual(ui_plan["testTargets"][0].get("skippedTests"), ["MLSChatModerationUITests"])
+
+        unit_wf = (self.WORKFLOWS / "ios-nightly-full-tests.yml").read_text(encoding="utf-8")
+        self.assertIn("max-parallel: 2", unit_wf)
+        self.assertIn("-default-test-execution-time-allowance 180", unit_wf)
+        self.assertIn("-maximum-test-execution-time-allowance 300", unit_wf)
+        self.assertIn("workflow_dispatch:", unit_wf)
+        self.assertIn("scripts/ci/xcodebuild_stall_watchdog.sh", unit_wf)
+
+        ui_wf = (self.WORKFLOWS / "ios-nightly-ui-tests.yml").read_text(encoding="utf-8")
+        self.assertIn("max-parallel: 1", ui_wf)
+        self.assertIn("-default-test-execution-time-allowance 300", ui_wf)
+        self.assertIn("-maximum-test-execution-time-allowance 480", ui_wf)
+        self.assertIn("workflow_dispatch:", ui_wf)
+        self.assertIn("scripts/ci/xcodebuild_stall_watchdog.sh", ui_wf)
+
+        # Verify no two scheduled xcode-27 workflows share a cron hour.
+        def expand_cron_hours(hour_field: str) -> set[int]:
+            hours: set[int] = set()
+            for part in hour_field.split(","):
+                if part == "*":
+                    hours.update(range(24))
+                elif part.startswith("*/"):
+                    step = int(part[2:])
+                    hours.update(range(0, 24, step))
+                elif "-" in part:
+                    start, end = part.split("-", 1)
+                    hours.update(range(int(start), int(end) + 1))
+                else:
+                    hours.add(int(part))
+            return hours
+
+        scheduled_xcode_workflows = (
+            "ios-nightly-full-tests.yml",
+            "ios-nightly-ui-tests.yml",
+            "periphery-dead-code.yml",
+            "macos-build.yml",
+            "release-build-macos.yml",
+        )
+        seen_hours: dict[int, str] = {}
+        for wf_name in scheduled_xcode_workflows:
+            text = (self.WORKFLOWS / wf_name).read_text(encoding="utf-8")
             self.assertIn("runs-on: xcode-27", text)
-            if name == "ios-keychain-tests.yml":
-                self.assertIn("Run PR UI smoke tests", text)
-                self.assertIn("needs: [build-for-testing, test-shards, pr-ui-smoke-tests]", text)
-                self.assertIn('ui_result="${{ needs.pr-ui-smoke-tests.result }}"', text)
-                self.assertIn('"$ui_result" != "success"', text)
-                for case in (
-                    "testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder",
-                    "testLongInlineSourceKeepsEditorAcrossScrollAndRotation",
-                ):
-                    self.assertIn(f"InlineReplyComposerUITests/{case}", text)
-                self.assertIn("--general-shards 4", text)
-                self.assertIn("-maximum-test-execution-time-allowance 900", text)
-                self.assertIn("branches: [main, staging]", text)
-                self.assertIn("pull_request:", text)
-            else:
-                self.assertIn("--target CatbirdUITests", text)
-                self.assertIn("--min-suites 20", text)
-                self.assertIn('--dedicated-shard "mls-lifecycle:', text)
+            crons = [
+                line.split("cron:", 1)[1].strip().strip("\"'")
+                for line in text.splitlines()
+                if "cron:" in line and not line.lstrip().startswith("#")
+            ]
+            self.assertTrue(crons, f"{wf_name} must define a cron schedule")
+            for expr in crons:
+                parts = expr.split()
+                self.assertEqual(len(parts), 5, f"Invalid cron expression in {wf_name}: {expr}")
+                for hour in expand_cron_hours(parts[1]):
+                    self.assertNotIn(
+                        hour,
+                        seen_hours,
+                        f"Scheduled xcode-27 hour collision at {hour:02d}:xx UTC between {seen_hours.get(hour)} and {wf_name}",
+                    )
+                    seen_hours[hour] = wf_name
 
     def test_ui_smoke_failure_blocks_the_pr_summary(self) -> None:
         text = (self.WORKFLOWS / "ios-keychain-tests.yml").read_text(encoding="utf-8")

@@ -40,7 +40,10 @@
             reference = "container:TestPlans/MacOSTests.xctestplan">
          </TestPlanReference>
          <TestPlanReference
-            reference = "container:TestPlans/NightlyFullAndUITests.xctestplan">
+            reference = "container:TestPlans/NightlyUnitTests.xctestplan">
+         </TestPlanReference>
+         <TestPlanReference
+            reference = "container:TestPlans/NightlyUITests.xctestplan">
          </TestPlanReference>
       </TestPlans>
    </TestAction>
