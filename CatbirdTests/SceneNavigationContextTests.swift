@@ -163,4 +163,36 @@ final class SceneNavigationContextTests: XCTestCase {
     XCTAssertNil(presenter.pendingIntent)
     XCTAssertNil(presenter.lastDeliveredURL)
   }
+
+  @MainActor
+  func testPendingEncryptedChatDevicesRouteConsumesOnceAndIsolatesScenes() async {
+    let appState = await makeAppState()
+    let first = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let second = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let routeID = UUID()
+
+    first.enqueueEncryptedChatDevicesRoute(id: routeID)
+
+    XCTAssertEqual(first.pendingEncryptedChatDevicesRoute, routeID)
+    XCTAssertNil(second.pendingEncryptedChatDevicesRoute)
+    XCTAssertEqual(first.consumePendingEncryptedChatDevicesRoute(), routeID)
+    XCTAssertNil(first.pendingEncryptedChatDevicesRoute)
+    XCTAssertNil(first.consumePendingEncryptedChatDevicesRoute())
+  }
+
+  @MainActor
+  func testInvalidatingSceneClearsPendingEncryptedChatDevicesRouteAndBlocksEnqueue() async {
+    let appState = await makeAppState()
+    let context = SceneNavigationContext(appState: appState, sceneID: UUID())
+    let routeID = UUID()
+
+    context.enqueueEncryptedChatDevicesRoute(id: routeID)
+    XCTAssertEqual(context.pendingEncryptedChatDevicesRoute, routeID)
+
+    context.invalidate()
+    XCTAssertNil(context.pendingEncryptedChatDevicesRoute)
+
+    context.enqueueEncryptedChatDevicesRoute(id: UUID())
+    XCTAssertNil(context.pendingEncryptedChatDevicesRoute)
+  }
 }

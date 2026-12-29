@@ -59,10 +59,9 @@ struct RecoveryDeviceNoticeStore {
 /// it held the recovery code, so they can remove it if it isn't theirs.
 @MainActor
 enum RecoveryDeviceNotifier {
-  /// The local notification's `type`. Tapping it opens Messages and the Devices screen.
+  /// The local notification's `type`. Tapping it submits `.openEncryptedChatDevices` through
+  /// `SceneRouteCoordinator` so the targeted Messages scene opens and presents Devices.
   nonisolated static let notificationType = "mls_recovery_device_added"
-  /// Posted when the person tapped the notification; the Messages list presents Devices.
-  nonisolated static let openDevicesNotification = Notification.Name("CatbirdOpenEncryptedChatDevices")
 
   nonisolated private static let logger = Logger(subsystem: "blue.catbird", category: "DeviceApproval")
 

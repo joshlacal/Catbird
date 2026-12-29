@@ -120,7 +120,10 @@
             conversationId: conversationId,
             reportedDid: target.did,
             reportedDisplayName: target.reportDisplayName,
-            messageId: target.messageId
+            messageId: target.messageId,
+            onConversationLeft: {
+              showingGroupInfo = false
+            }
           )
           .environment(appState)
           .frame(minWidth: 420, minHeight: 460)
