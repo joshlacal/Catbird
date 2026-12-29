@@ -1327,11 +1327,20 @@ final class PreferencesManager {
 
   @MainActor
   func addLabeler(_ did: DID, expectedAccountDID: String? = nil) async throws {
+    let reservesCatbirdSlot =
+      includeCatbirdSpamLabelerInHeader
+      && did.didString() != AutomatedFunnelLabelPolicy.primaryLabelerDID
     try await updateSpecificPreferences(preferenceType: "labelers", expectedAccountDID: expectedAccountDID) {
       (current: [AppBskyActorDefs.LabelerPrefItem]?) -> [AppBskyActorDefs.LabelerPrefItem]? in
       var labelers = current ?? []
       guard !labelers.contains(where: { $0.did == did }) else { return nil }
-      guard labelers.count < 19 else { throw PreferencesManagerError.labelerLimitExceeded }
+      let alreadyHasCatbird = labelers.contains {
+        $0.did.didString() == AutomatedFunnelLabelPolicy.primaryLabelerDID
+      }
+      let maxCustomLabelers = (reservesCatbirdSlot && !alreadyHasCatbird)
+        ? (Self.maxAcceptedLabelers - 2)
+        : (Self.maxAcceptedLabelers - 1)
+      guard labelers.count < maxCustomLabelers else { throw PreferencesManagerError.labelerLimitExceeded }
       labelers.append(.init(did: did))
       return labelers
     }
@@ -2092,6 +2101,20 @@ final class PreferencesManager {
 
   // MARK: - Accept-Labelers Header Application
 
+  /// ATProto `atproto-accept-labelers` maximum total service count (Bluesky Moderation + up to 19 others).
+  nonisolated static let maxAcceptedLabelers = 20
+
+  /// Count of unique active services sent in `atproto-accept-labelers`, capped at `maxAcceptedLabelers`.
+  nonisolated static func effectiveActiveLabelerCount(
+    subscribedDIDs: [String],
+    includeCatbirdSpamLabeler: Bool
+  ) -> Int {
+    acceptLabelers(
+      subscribedDIDs: subscribedDIDs,
+      includeCatbirdSpamLabeler: includeCatbirdSpamLabeler
+    ).count
+  }
+
   /// The labelers sent in `atproto-accept-labelers`: the Bluesky moderation service first, then the
   /// account's subscribed labelers, deduplicated and capped at 20 in total. Only the Bluesky moderation
   /// service carries `redact`, which makes the AppView apply its takedowns to this client's requests.
@@ -2113,7 +2136,7 @@ final class PreferencesManager {
       uniqueDIDs.compactMap { didString -> AcceptedLabeler? in
         guard let did = try? DID(didString: didString) else { return nil }
         return AcceptedLabeler(did: did, redact: didString == ModerationPrefs.blueskyModerationDID)
-      }.prefix(20)
+      }.prefix(maxAcceptedLabelers)
     )
   }
 
@@ -2127,6 +2150,9 @@ final class PreferencesManager {
       await applyAcceptLabelersHeader(from: local)
     } else if let confirmed = try? confirmedFeedFilterPreferences(), confirmed.accountDID == accountDID {
       await applyAcceptLabelersHeader(from: confirmed)
+    }
+    if !accountDID.isEmpty {
+      storedPreferencesDidChange?(accountDID)
     }
   }
 

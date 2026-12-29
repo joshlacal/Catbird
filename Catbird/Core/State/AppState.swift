@@ -1,6 +1,7 @@
 import AVKit
 import BluemojiKit
 import CatbirdMLSCore
+import CatbirdShared
 import Foundation
 import NaturalLanguage
 import Nuke
@@ -6181,7 +6182,12 @@ final class AppState {
       return nil
     }
     let subscriptions = stored.labelers
-    let labelerDIDs = subscriptions.map { $0.did.didString() }
+    var labelerDIDs = subscriptions.map { $0.did.didString() }
+    if preferencesManager.includeCatbirdSpamLabelerInHeader,
+      !labelerDIDs.contains(AutomatedFunnelLabelPolicy.primaryLabelerDID)
+    {
+      labelerDIDs.append(AutomatedFunnelLabelPolicy.primaryLabelerDID)
+    }
     moderationLabelerDIDs = labelerDIDs
     seedModerationDefinitionsFromDisk(labelerDIDs: labelerDIDs)
     applyModerationPolicy(
