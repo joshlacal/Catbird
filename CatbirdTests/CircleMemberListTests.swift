@@ -290,4 +290,114 @@ struct CircleMemberListTests {
     #expect(key.version == 2)
     #expect(await wrapsNeverInclude(KeyFixtures.bob, harness))
   }
+
+  // MARK: Batching, fallback, and coalesced re-wrap
+
+  @Test("Adding N members to a Circle with M versions runs 1 batch putMembers, M putKeyRecord calls, and 1 Keychain write")
+  func batchAddMembersCoalescesUploadsAndKeychainWrites() async throws {
+    let harness = CircleKeyHarness()
+    try await harness.seed(versions: 1...6)
+    await harness.setMembers([KeyFixtures.bob])
+    let eve = #did("did:plc:eve")
+    let writesBefore = harness.keychain.writeCount
+
+    try await harness.manager.addMembers(
+      circle: KeyFixtures.circle,
+      dids: [KeyFixtures.carol, KeyFixtures.dave, eve]
+    )
+
+    #expect(await harness.transport.addMembersCalls == [[KeyFixtures.carol, KeyFixtures.dave, eve]])
+    #expect(await harness.transport.puts.count == 6)
+    #expect(harness.keychain.writeCount == writesBefore + 1)
+    let roster = await harness.transport.roster
+    #expect(roster.contains(KeyFixtures.carol))
+    #expect(roster.contains(KeyFixtures.dave))
+    #expect(roster.contains(eve))
+    #expect(await harness.entry(KeyFixtures.carol)?.settled == true)
+    #expect(await harness.entry(KeyFixtures.dave)?.settled == true)
+    #expect(await harness.entry(eve)?.settled == true)
+  }
+
+  @Test("settle falls back to per-member PDS grants when a batch addMembers call fails")
+  func settleFallsBackOnBatchAddFailure() async throws {
+    let harness = CircleKeyHarness()
+    try await harness.seed(versions: 1...1)
+    await harness.setMembers([KeyFixtures.bob])
+    await harness.transport.setAddMembersError(CircleError.upstreamUnavailable)
+    await harness.transport.setFailingAddMemberDIDs([KeyFixtures.dave.didString()])
+
+    await #expect(throws: CircleError.upstreamUnavailable) {
+      try await harness.manager.addMembers(
+        circle: KeyFixtures.circle,
+        dids: [KeyFixtures.carol, KeyFixtures.dave]
+      )
+    }
+
+    #expect(await harness.transport.addMembersCalls.count == 1)
+    #expect(await harness.transport.roster.contains(KeyFixtures.carol))
+    #expect(await harness.entry(KeyFixtures.carol)?.settled == true)
+    #expect(await !harness.transport.roster.contains(KeyFixtures.dave))
+    #expect(await harness.entry(KeyFixtures.dave)?.settled == false)
+  }
+
+  @Test("settle falls back to per-member PDS removals when a batch removeMembers call fails")
+  func settleFallsBackOnBatchRemoveFailure() async throws {
+    let harness = CircleKeyHarness()
+    try await harness.seed(versions: 1...1)
+    await harness.setMembers([KeyFixtures.bob, KeyFixtures.carol, KeyFixtures.dave])
+    _ = try await harness.crypto.removeCircleMember(
+      circleID: CircleKeyHarness.circleID, did: KeyFixtures.bob.didString())
+    _ = try await harness.crypto.removeCircleMember(
+      circleID: CircleKeyHarness.circleID, did: KeyFixtures.carol.didString())
+    await harness.transport.setRemoveMembersError(CircleError.upstreamUnavailable)
+    await harness.transport.setFailingRemoveMemberDIDs([KeyFixtures.carol.didString()])
+
+    _ = try await harness.manager.resume(circle: KeyFixtures.circle)
+
+    #expect(await harness.transport.removeMembersCalls.count == 1)
+    #expect(await !harness.transport.roster.contains(KeyFixtures.bob))
+    #expect(await harness.entry(KeyFixtures.bob)?.settled == true)
+    #expect(await harness.transport.roster.contains(KeyFixtures.carol))
+    #expect(await harness.entry(KeyFixtures.carol)?.settled == false)
+  }
+
+  @Test("Mid-pass rewrap failure flushes completed outcomes to Keychain without clearing historyRewrapPending")
+  func rewrapFlushesPartialOutcomesAndPreservesHistoryPendingOnError() async throws {
+    let harness = CircleKeyHarness()
+    // 5 versions with max concurrency 4 guarantees at least one version completes before version 1 starts and fails.
+    try await harness.seed(versions: 1...5)
+    await harness.setMembers([KeyFixtures.bob])
+    try await harness.store.setPendingRewrap(
+      spaceURI: KeyFixtures.space,
+      did: KeyFixtures.bob.didString(),
+      reason: CircleKeyManager.historyPendingPrefix + "transient"
+    )
+    let updatedHead = Data(repeating: 0xC3, count: 32)
+    await harness.crypto.setOwnerHead(updatedHead)
+    await harness.transport.setFailingPutRkeys(["000001"])
+
+    await #expect(throws: CircleError.upstreamUnavailable) {
+      try await harness.manager.addMember(circle: KeyFixtures.circle, did: KeyFixtures.dave)
+    }
+
+    // Completed versions had their updated owner epoch head flushed to CircleKeyStore.
+    let flushedCount = try await (2...5).asyncFilter { version in
+      try await harness.store.senderEpochHead(spaceURI: KeyFixtures.space, keyVersion: version) == updatedHead
+    }.count
+    #expect(flushedCount > 0)
+    // History-pending marker remains intact for retry.
+    let pending = try await harness.store.pendingRewraps(spaceURI: KeyFixtures.space)
+    #expect(pending.contains { $0.did == KeyFixtures.bob.didString() && $0.reason.hasPrefix(CircleKeyManager.historyPendingPrefix) })
+    #expect(await harness.entry(KeyFixtures.dave)?.settled == false)
+  }
+}
+
+private extension Sequence {
+  func asyncFilter(_ predicate: (Element) async throws -> Bool) async rethrows -> [Element] {
+    var result: [Element] = []
+    for element in self where try await predicate(element) {
+      result.append(element)
+    }
+    return result
+  }
 }

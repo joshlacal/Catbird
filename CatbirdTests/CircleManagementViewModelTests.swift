@@ -806,6 +806,8 @@ struct CircleManagementViewModelTests {
 actor EncryptedManagementTransport: CircleTransport {
   let publicEndpointCallCount: Int = 0
   private(set) var events: [String] = []
+  private(set) var addMembersBatches: [[DID]] = []
+  private(set) var listMembersCallCount = 0
   private(set) var metadataPuts: [(space: SpaceRef, metadata: BlueCatbirdCircleMetadata)] = []
   private(set) var createdEncrypted: [(circleId: String, name: String, migratedFrom: SpaceRef?)] = []
   var rosters: [String: [DID]] = [:]
@@ -903,12 +905,23 @@ actor EncryptedManagementTransport: CircleTransport {
     events.append("addMember:\(did.didString())")
     if !roster(space).contains(did) { rosters[space.uriString(), default: []].append(did) }
   }
+  func addMembers(space: SpaceRef, dids: [DID]) async throws {
+    addMembersBatches.append(dids)
+    for did in dids where failingAdds.contains(did.didString()) {
+      throw CircleError.upstreamUnavailable
+    }
+    for did in dids {
+      events.append("addMember:\(did.didString())")
+      if !roster(space).contains(did) { rosters[space.uriString(), default: []].append(did) }
+    }
+  }
   func removeMember(space: SpaceRef, did: DID) async throws {
     events.append("removeMember:\(did.didString())")
     rosters[space.uriString(), default: []].removeAll { $0 == did }
   }
   func listMembers(space: SpaceRef) async throws -> [CircleMember] {
-    roster(space).map { CircleMember(did: $0, read: true, write: true) }
+    listMembersCallCount += 1
+    return roster(space).map { CircleMember(did: $0, read: true, write: true) }
   }
   var activationError: CircleError?
   func setActivationError(_ error: CircleError?) { activationError = error }
@@ -972,6 +985,7 @@ struct EncryptedManagementHarness {
   )
 
   let crypto = ScriptedCircleCrypto()
+  let keychain = InMemoryCircleKeychain()
   let transport = EncryptedManagementTransport()
   let store: CircleKeyStore
   let manager: CircleKeyManager
@@ -979,7 +993,7 @@ struct EncryptedManagementHarness {
 
   /// `enrollmentThrows`: the enrollment check itself fails (I9).
   init(enrolled: Bool = true, enrollmentThrows: Bool = false) {
-    store = CircleKeyStore(accountDID: Self.owner.didString(), keychain: InMemoryCircleKeychain())
+    store = CircleKeyStore(accountDID: Self.owner.didString(), keychain: keychain)
     manager = CircleKeyManager(crypto: crypto, store: store, transport: transport, ownerDID: Self.owner)
     service = CircleService(
       transport: transport, keyManager: manager, crypto: crypto, accountDID: Self.owner,
@@ -1679,5 +1693,61 @@ struct EncryptedCircleManagementTests {
     await model.prepareCreate(memberDIDs: [H.bob])
     #expect(model.createEligibilityFailure == nil)
     #expect(model.createEligibilityDetail == nil)
+  }
+
+  @Test func batchAddMembersRunsSingleEligibilityPassSkipsIneligibleAndRefreshesOnce() async throws {
+    let h = H()
+    for version in UInt64(1)...UInt64(4) {
+      try await h.store.store(
+        spaceURI: H.encryptedCircle.uri.uriString(),
+        keyVersion: version,
+        circleKey: Data(repeating: UInt8(version), count: 32),
+        createdAt: Date(),
+        reason: version == 1 ? "created" : "manualRotation"
+      )
+    }
+    await h.crypto.setCurrentVersion(H.circleID, 4)
+    await h.crypto.setMembers(H.circleID, [H.bob.didString()])
+    await h.transport.setRoster(H.encryptedCircle.uri, [H.bob])
+    await h.crypto.setExclusions([H.dave.didString(): "no published Labyrinth epoch"])
+
+    let eve = try DID(didString: "did:plc:eve123")
+    let model = h.model(H.encryptedCircle)
+    model.members = [H.bob]
+    model.knownHandles[H.dave.didString()] = "dave.test"
+    let listCallsBefore = await h.transport.listMembersCallCount
+    let writesBefore = h.keychain.writeCount
+
+    let skipped = try await model.addMembers(dids: [H.carol, H.dave, eve])
+
+    #expect(skipped == [CircleManagementCopy.ineligibleMember(handle: "dave.test")])
+    // Eligibility runs once for the 3-DID selection without re-checking inside CircleKeyManager.
+    #expect(await h.crypto.recipientCheckCalls.count == 3)
+    // One batch putMembers call for the 2 eligible DIDs.
+    #expect(await h.transport.addMembersBatches == [[H.carol, eve]])
+    // M = 4 putKeyRecord uploads (not N x M = 8) and 1 Keychain write for the re-wrap pass.
+    let keyPuts = await h.transport.events.filter { $0.hasPrefix("putKeyRecord:") }
+    #expect(keyPuts.count == 4)
+    #expect(h.keychain.writeCount == writesBefore + 1)
+    // 1 serverView inside finish + 1 refreshOwnerState = 2 listMembers calls total.
+    #expect(await h.transport.listMembersCallCount - listCallsBefore == 2)
+    #expect(model.members == [H.bob, H.carol, eve])
+    #expect(model.state == .complete)
+  }
+
+  @Test func batchAddMembersEnforces150MemberCapAcrossBatch() async throws {
+    let h = H()
+    let model = h.model(H.plaintextCircle)
+    model.members = try (0..<149).map { try DID(didString: "did:plc:existing\($0)") }
+
+    await #expect(throws: CircleError.self) {
+      try await model.addMembers(dids: [H.bob, H.carol])
+    }
+    #expect(await h.transport.events.isEmpty)
+    if case .failed = model.state {
+      // Expected failure state.
+    } else {
+      Issue.record("expected failed state when batch exceeds 150-member cap")
+    }
   }
 }

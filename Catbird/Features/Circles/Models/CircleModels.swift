@@ -548,7 +548,9 @@ protocol CircleTransport: Sendable {
   func createSpace(skey: String, circleId: String, name: String, memberDIDs: [DID]) async throws -> CircleSummary
   func deleteSpace(space: SpaceRef) async throws
   func addMember(space: SpaceRef, did: DID) async throws
+  func addMembers(space: SpaceRef, dids: [DID]) async throws
   func removeMember(space: SpaceRef, did: DID) async throws
+  func removeMembers(space: SpaceRef, dids: [DID]) async throws
   func listMembers(space: SpaceRef) async throws -> [CircleMember]
 
   // MARK: Encrypted Circles (spec §4.2, §6)
@@ -612,6 +614,18 @@ protocol CircleTransport: Sendable {
 /// Transports that predate encrypted Circles (test doubles, the E2E harness)
 /// refuse the encrypted surface loudly instead of silently succeeding.
 extension CircleTransport {
+  func addMembers(space: SpaceRef, dids: [DID]) async throws {
+    for did in dids {
+      try await addMember(space: space, did: did)
+    }
+  }
+
+  func removeMembers(space: SpaceRef, dids: [DID]) async throws {
+    for did in dids {
+      try await removeMember(space: space, did: did)
+    }
+  }
+
   func createEncryptedSpace(skey: String, circleId: String, name: String) async throws -> CircleSummary {
     throw CircleError.invalidParameter("Encrypted Circles are not supported by this transport.")
   }

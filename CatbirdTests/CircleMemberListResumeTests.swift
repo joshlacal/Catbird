@@ -259,6 +259,120 @@ struct CircleMemberListResumeTests {
     #expect(await harness.transport.puts.map(\.rkey).allSatisfy { $0 == "000002" })
     #expect(await harness.transport.puts.count >= 2)
   }
+
+  @Test("resumeOwnedCircles resumes multiple owned Circles concurrently while isolating per-Circle errors")
+  func resumeOwnedCirclesRunsConcurrentlyAndIsolatesErrors() async throws {
+    let circleA = BlueCatbirdCircleDefs.CircleSummary(
+      uri: try SpaceRef(uriString: "at:space/did:plc:alice/blue.catbird.circle.encrypted/3resA"),
+      circleId: try TID(tidString: "3l7resumecira"),
+      name: "Circle A",
+      owner: KeyFixtures.owner,
+      memberCount: 1,
+      muted: nil
+    )
+    let circleB = BlueCatbirdCircleDefs.CircleSummary(
+      uri: try SpaceRef(uriString: "at:space/did:plc:alice/blue.catbird.circle.encrypted/3resB"),
+      circleId: try TID(tidString: "3l7resumecirb"),
+      name: "Circle B",
+      owner: KeyFixtures.owner,
+      memberCount: 1,
+      muted: nil
+    )
+    let circleFailing = BlueCatbirdCircleDefs.CircleSummary(
+      uri: try SpaceRef(uriString: "at:space/did:plc:alice/blue.catbird.circle.encrypted/3resC"),
+      circleId: try TID(tidString: "3l7resumecirc"),
+      name: "Circle Failing",
+      owner: KeyFixtures.owner,
+      memberCount: 1,
+      muted: nil
+    )
+
+    let crypto = ScriptedCircleCrypto()
+    for circle in [circleA, circleB, circleFailing] {
+      await crypto.setMembers(circle.circleId.description, [KeyFixtures.bob.didString()])
+      await crypto.setCurrentVersion(circle.circleId.description, 1)
+    }
+
+    let barrier = RendezvousBarrier(expected: 2)
+    let transport = ConcurrentResumeTransport(
+      circles: [circleA, circleFailing, circleB],
+      failingSpaces: [circleFailing.uri.uriString()],
+      barrier: barrier
+    )
+    let store = CircleKeyStore(accountDID: KeyFixtures.owner.didString(), keychain: InMemoryCircleKeychain())
+    let manager = CircleKeyManager(crypto: crypto, store: store, transport: transport, ownerDID: KeyFixtures.owner)
+    let service = CircleService(transport: transport, keyManager: manager, crypto: crypto)
+
+    let attention = await service.resumeOwnedCircles()
+
+    #expect(await barrier.peakConcurrent == 2)
+    #expect(attention.map(\.circle.uri) == [circleA.uri, circleB.uri])
+  }
+}
+
+private actor ConcurrentResumeTransport: CircleTransport {
+  let publicEndpointCallCount: Int = 0
+  let circles: [CircleSummary]
+  let failingSpaces: Set<String>
+  let barrier: RendezvousBarrier
+
+  init(circles: [CircleSummary], failingSpaces: Set<String>, barrier: RendezvousBarrier) {
+    self.circles = circles
+    self.failingSpaces = failingSpaces
+    self.barrier = barrier
+  }
+
+  func listCircles(cursor: String?) async throws -> CircleListPage {
+    CircleListPage(circles: circles, cursor: nil)
+  }
+
+  func getKeys(space: SpaceRef, sinceVersion: Int?) async throws -> CircleKeysResponse {
+    if failingSpaces.contains(space.uriString()) {
+      throw CircleError.upstreamUnavailable
+    }
+    await barrier.arrive()
+    return .testing([], latest: 1, raw: [:])
+  }
+
+  func listMembers(space: SpaceRef) async throws -> [CircleMember] {
+    if failingSpaces.contains(space.uriString()) {
+      throw CircleError.upstreamUnavailable
+    }
+    return [CircleMember(did: KeyFixtures.bob, read: true, write: true)]
+  }
+
+  func createSpace(skey: String, circleId: String, name: String, memberDIDs: [DID]) async throws -> CircleSummary {
+    KeyFixtures.circle
+  }
+  func deleteSpace(space: SpaceRef) async throws {}
+  func addMember(space: SpaceRef, did: DID) async throws {}
+  func removeMember(space: SpaceRef, did: DID) async throws {}
+  func capabilities() async throws -> CircleCapability {
+    CircleCapability(enabled: true, protocolRevision: CircleConfiguration.protocolRevision, supportsImages: true)
+  }
+  func getFeed(space: SpaceRef?, cursor: String?) async throws -> CircleFeedPage {
+    CircleFeedPage(items: [], cursor: nil)
+  }
+  func getPostThread(uri: ATProtocolURI, space: SpaceRef) async throws -> CircleThreadPage {
+    throw CircleError.invalidResponse
+  }
+  func listNotifications(cursor: String?) async throws -> CircleNotificationPage {
+    CircleNotificationPage(notifications: [], cursor: nil)
+  }
+  func media(space: SpaceRef, authorDID: DID, cid: CID) async throws -> Data { Data() }
+  func updatePreferences(space: SpaceRef, muted: Bool) async throws -> Bool { muted }
+  func report(
+    post: ATProtocolURI, circle: CircleSummary, reason: CircleReportReason, details: String?
+  ) async throws -> UUID { UUID() }
+  func activateCircle(space: SpaceRef) async throws -> CircleSummary { KeyFixtures.circle }
+  func publishPost(destination: CircleSummary, draft: CirclePostDraft) async throws -> ATProtocolURI {
+    throw CircleError.invalidResponse
+  }
+  func like(post: AppBskyFeedDefs.PostView, circle: CircleSummary) async throws -> ATProtocolURI {
+    throw CircleError.invalidResponse
+  }
+  func deletePost(uri: ATProtocolURI, circle: CircleSummary) async throws {}
+  func deleteLike(uri: ATProtocolURI, circle: CircleSummary) async throws {}
 }
 
 /// `base`, except that the owner's server already holds `recordJSON` at every

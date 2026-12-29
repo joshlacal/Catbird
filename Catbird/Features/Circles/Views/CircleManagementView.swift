@@ -682,19 +682,9 @@ struct CircleManagementView: View {
     Task {
       guard activeViewModel === model else { return }
       if model.circle.isEncrypted, !(await authorizeEncryption(for: model)) { return }
-      var skipped: [String] = []
-      for did in dids {
-        guard activeViewModel === model, appStateManager.lifecycle.userDID == model.userDID else { return }
-        do {
-          try await model.addMember(did: did, includeMissedPosts: includeMissedPosts)
-        } catch CircleError.ineligibleMember(let reason) {
-          skipped.append(reason)
-          continue
-        } catch {
-          // State already carries the failure; remaining adds would repeat it.
-          break
-        }
-      }
+      guard activeViewModel === model, appStateManager.lifecycle.userDID == model.userDID else { return }
+      let skipped = (try? await model.addMembers(dids: dids, includeMissedPosts: includeMissedPosts)) ?? []
+      guard activeViewModel === model, appStateManager.lifecycle.userDID == model.userDID else { return }
       ineligibleAddMessages = skipped
       await reloadMemberList(for: model)
     }
