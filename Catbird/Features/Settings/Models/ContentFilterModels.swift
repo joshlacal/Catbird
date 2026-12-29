@@ -85,11 +85,12 @@ enum ContentFilterSettings {
 
 // MARK: - Content preview
 
-/// What the engine does with a post that carries one builtin label from the
-/// Bluesky moderation service, under the given preferences.
+/// What the engine does with a post that carries one label under the given preferences.
 enum ContentFilterPreview {
   enum Outcome: Equatable {
     case shown
+    case labeled
+    case contentBlurred(canReveal: Bool)
     case mediaBlurred(canReveal: Bool)
     case removedFromFeeds(canRevealMedia: Bool)
 
@@ -97,6 +98,12 @@ enum ContentFilterPreview {
       switch self {
       case .shown:
         String(localized: "Shown without a warning.", comment: "Moderation preview summary when labeled posts are shown normally.")
+      case .labeled:
+        String(localized: "Posts show a label badge in your feed.", comment: "Moderation preview summary when labeled posts display a badge without blurring.")
+      case .contentBlurred(true):
+        String(localized: "Posts show a warning banner until you choose to show them.", comment: "Moderation preview summary when post content is blurred with a reveal button.")
+      case .contentBlurred(false):
+        String(localized: "Posts stay hidden behind a warning.", comment: "Moderation preview summary when post content stays permanently blurred.")
       case .mediaBlurred(true):
         String(localized: "Post text is shown. Images and video are blurred until you choose to show them.", comment: "Moderation preview summary when media is blurred with a reveal button.")
       case .mediaBlurred(false):
@@ -111,7 +118,8 @@ enum ContentFilterPreview {
     var systemImage: String {
       switch self {
       case .shown: "eye"
-      case .mediaBlurred: "eye.trianglebadge.exclamationmark"
+      case .labeled: "tag"
+      case .contentBlurred, .mediaBlurred: "eye.trianglebadge.exclamationmark"
       case .removedFromFeeds: "eye.slash"
       }
     }
@@ -127,9 +135,53 @@ enum ContentFilterPreview {
       src: source, uri: URI(uriString: samplePostURI), val: identifier, cts: ATProtocolDate(date: now))
     var decision = ModerationDecision(did: sampleAuthorDID)
     decision.addLabel(label, target: .content, options: ModerationOptions(userDID: nil, prefs: prefs, now: now))
+    return outcome(from: decision)
+  }
+
+  /// The engine's decision for a sample post labeled `identifier` by a specific moderation service.
+  static func outcome(
+    for identifier: String,
+    labelerDID: String,
+    definitions: [ComAtprotoLabelDefs.LabelValueDefinition],
+    prefs: ModerationPrefs,
+    pendingPreference: LabelPreference? = nil,
+    now: Date = Date()
+  ) -> Outcome? {
+    guard LabelerLabelSettings.isSubscribed(labelerDID, prefs: prefs),
+          let source = try? DID(didString: labelerDID)
+    else { return nil }
+
+    var effectivePrefs = prefs
+    if let pendingPreference,
+       let index = effectivePrefs.labelers.firstIndex(where: { $0.did == labelerDID })
+    {
+      effectivePrefs.labelers[index].labels[identifier] = pendingPreference
+    }
+
+    let interpreted = ModerationLabelDefinition.interpretAll(definitions, definedBy: labelerDID)
+    let label = ComAtprotoLabelDefs.Label(
+      src: source, uri: URI(uriString: samplePostURI), val: identifier, cts: ATProtocolDate(date: now))
+    var decision = ModerationDecision(did: sampleAuthorDID)
+    decision.addLabel(
+      label,
+      target: .content,
+      options: ModerationOptions(
+        userDID: nil,
+        prefs: effectivePrefs,
+        labelDefinitions: [labelerDID: interpreted],
+        now: now
+      )
+    )
+    return outcome(from: decision)
+  }
+
+  private static func outcome(from decision: ModerationDecision) -> Outcome {
+    let list = decision.ui(.contentList)
     let media = decision.ui(.contentMedia)
-    if decision.ui(.contentList).filter { return .removedFromFeeds(canRevealMedia: !media.noOverride) }
+    if list.filter { return .removedFromFeeds(canRevealMedia: !media.noOverride) }
+    if list.blur { return .contentBlurred(canReveal: !list.noOverride) }
     if media.blur { return .mediaBlurred(canReveal: !media.noOverride) }
+    if list.alert || list.inform { return .labeled }
     return .shown
   }
 }

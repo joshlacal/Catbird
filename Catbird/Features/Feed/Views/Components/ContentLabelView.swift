@@ -59,41 +59,64 @@ struct ContentLabels {
 /// so a post never carries two warnings for the same label.
 struct ContentLabelView: View {
     let causes: [ModerationCause]
-    @State private var showsDetails = false
+    @State private var selectedCause: SelectedCausePresentation?
 
-    private var names: [String] {
+    private struct SelectedCausePresentation: Identifiable {
+        let cause: ModerationCause
+        var id: ModerationCauseKey { cause.key }
+    }
+
+    private var chipItems: [(title: String, cause: ModerationCause)] {
         var seen = Set<String>()
-        return causes.map { ModerationPresentation.title(for: $0) }.filter { seen.insert($0).inserted }
+        return causes.compactMap { cause in
+            let title = ModerationPresentation.title(for: cause)
+            guard seen.insert(title).inserted else { return nil }
+            return (title, cause)
+        }
+    }
+
+    private func chipTone(for cause: ModerationCause) -> CatbirdTone {
+        if cause.definition.severity == .alert {
+            return .warning
+        }
+        return .neutral
+    }
+
+    private func chipSystemImage(for cause: ModerationCause, index: Int) -> String? {
+        if cause.definition.severity == .alert {
+            return "exclamationmark.triangle.fill"
+        }
+        return index == 0 ? "tag" : nil
     }
 
     var body: some View {
         if !causes.isEmpty {
-            let names = self.names
-            Button {
-                showsDetails = true
-            } label: {
-                LabelChipFlowLayout {
-                    ForEach(Array(names.enumerated()), id: \.offset) { index, name in
-                        LabelChip(title: name, systemImage: index == 0 ? "tag" : nil)
+            let items = chipItems
+            LabelChipFlowLayout {
+                ForEach(Array(items.enumerated()), id: \.element.cause.key) { index, item in
+                    LabelChip(
+                        title: item.title,
+                        systemImage: chipSystemImage(for: item.cause, index: index),
+                        tone: chipTone(for: item.cause)
+                    ) {
+                        selectedCause = SelectedCausePresentation(cause: item.cause)
                     }
+                    .accessibilityLabel(
+                        Text(
+                            "Post label: \(item.title)",
+                            comment: "Accessibility label for one moderation label chip on a post — variable is the label name"
+                        )
+                    )
+                    .accessibilityHint("Shows label description and who applied it")
+                    .accessibilityIdentifier("postLabelChip.\(item.cause.label.val)")
                 }
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            // The button stays the accessibility element, so VoiceOver announces a button and
-            // activating it opens the details; a replacement element would drop both.
-            .accessibilityLabel(
-                Text(
-                    "Post labels: \(names.joined(separator: ", "))",
-                    comment: "Accessibility label listing moderation labels on a post — variable is the formatted list of label names"
-                )
-            )
-            .accessibilityHint("Shows label descriptions and who applied them")
+            .padding(.vertical, Space.xs)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("postLabelSummary")
-            .sheet(isPresented: $showsDetails) {
-                ModerationCauseDetailsView(causes: causes)
+            .sheet(item: $selectedCause) { presentation in
+                ModerationCauseDetailsView(causes: causes, focusedCauseKey: presentation.cause.key)
             }
         }
     }
@@ -103,15 +126,23 @@ struct ContentLabelView: View {
 /// looked up only while the sheet is open.
 struct ModerationCauseDetailsView: View {
     let causes: [ModerationCause]
+    var focusedCauseKey: ModerationCauseKey? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
     @State private var services: ContentLabelDefinitionLookup.Services = [:]
     @State private var accountDID = ""
 
+    private var orderedCauses: [ModerationCause] {
+        guard let focusedCauseKey else { return causes }
+        let focused = causes.filter { $0.key == focusedCauseKey }
+        let others = causes.filter { $0.key != focusedCauseKey }
+        return focused + others
+    }
+
     var body: some View {
         NavigationStack {
-            List(causes, id: \.key) { cause in
-                VStack(alignment: .leading, spacing: 8) {
+            List(orderedCauses, id: \.key) { cause in
+                VStack(alignment: .leading, spacing: Space.sm) {
                     Text(ModerationPresentation.title(for: cause)).appFont(AppTextRole.headline)
                     let description = ModerationPresentation.description(for: cause.definition)
                     if !description.isEmpty {
@@ -124,10 +155,10 @@ struct ModerationCauseDetailsView: View {
                 }
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 4)
+                .padding(.vertical, Space.xs)
                 .accessibilityElement(children: .combine)
             }
-      .settingsPageBackground()
+            .settingsPageBackground()
             .navigationTitle("Post Labels")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }

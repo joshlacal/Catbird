@@ -172,4 +172,40 @@ struct LabelerLabelSettingsTests {
     let listed = rows(["first", "undefined", "second", "first", "Bad-Case", "!no-unauthenticated"], definitions, prefs())
     #expect(listed.map(\.identifier) == ["first", "second"])
   }
+
+  @Test("Inline subscribe transition unlocks custom rows and unsubscribe restores requiresSubscription")
+  func inlineSubscribeStateTransitions() throws {
+    let definitions = [
+      definition("misleading-claim", blurs: "content", severity: "alert", defaultSetting: "warn"),
+      definition("ai-media", blurs: "none", severity: "inform", defaultSetting: "ignore")
+    ]
+    let stored = [try pref("ai-media", "warn", scoped: true)]
+
+    let unsubscribed = prefs(stored, subscribed: false)
+    #expect(!LabelerLabelSettings.isSubscribed(service, prefs: unsubscribed))
+    #expect(
+      rows(["misleading-claim", "ai-media"], definitions, unsubscribed).map(\.control) == [
+        .requiresSubscription,
+        .requiresSubscription
+      ]
+    )
+
+    let subscribed = prefs(stored, subscribed: true)
+    #expect(LabelerLabelSettings.isSubscribed(service, prefs: subscribed))
+    #expect(
+      rows(["misleading-claim", "ai-media"], definitions, subscribed).map(\.control) == [
+        .selectable(.warn, canWarn: true, source: .serviceDefault),
+        .selectable(.warn, canWarn: true, source: .service)
+      ]
+    )
+
+    // Unsubscribing again locks rows back without discarding saved per-service overrides.
+    let unsubscribedAgain = prefs(stored, subscribed: false)
+    #expect(
+      rows(["misleading-claim", "ai-media"], definitions, unsubscribedAgain).map(\.control) == [
+        .requiresSubscription,
+        .requiresSubscription
+      ]
+    )
+  }
 }

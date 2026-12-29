@@ -5,8 +5,8 @@ import SwiftUI
 /// Places label chips left to right and wraps them onto new rows, so many
 /// labels (for example from several novelty labelers) stay compact.
 struct LabelChipFlowLayout: Layout {
-  var horizontalSpacing: CGFloat = 6
-  var verticalSpacing: CGFloat = 6
+  var horizontalSpacing: CGFloat = Space.sm
+  var verticalSpacing: CGFloat = Space.sm
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let rows = arrange(subviews: subviews, maxWidth: proposal.width ?? .infinity)
@@ -59,28 +59,101 @@ struct LabelChipFlowLayout: Layout {
 
 // MARK: - Chip
 
-/// One label as a compact capsule.
+/// One label as a compact, high-contrast capsule backed by `CatbirdTheme` and `CatbirdTone`.
+/// When `action` is provided, the chip acts as an independent 44pt minimum hit-target button.
 struct LabelChip: View {
   let title: String
   var systemImage: String? = nil
-  var tint: Color = .secondary
+  var tone: CatbirdTone = .neutral
+  private let customTint: Color?
+  var action: (() -> Void)? = nil
+
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  private var increased: Bool { theme.isHighContrast || contrast == .increased }
+
+  init(
+    title: String,
+    systemImage: String? = nil,
+    tone: CatbirdTone = .neutral,
+    action: (() -> Void)? = nil
+  ) {
+    self.title = title
+    self.systemImage = systemImage
+    self.tone = tone
+    self.customTint = nil
+    self.action = action
+  }
+
+  /// Backward-compatible initializer for callers supplying an explicit `Color` tint.
+  init(
+    title: String,
+    systemImage: String? = nil,
+    tint: Color,
+    action: (() -> Void)? = nil
+  ) {
+    self.title = title
+    self.systemImage = systemImage
+    self.tone = .neutral
+    self.customTint = tint
+    self.action = action
+  }
+
+  private var iconColor: Color {
+    customTint ?? tone.color(in: theme)
+  }
+
+  private var wordColor: Color {
+    if customTint != nil {
+      return theme.text(.primary)
+    }
+    return tone.plateWordColor(in: theme)
+  }
+
+  private var fillColor: Color {
+    if let customTint {
+      return theme.chipPlateFill(for: customTint, increasedContrast: increased)
+    }
+    return tone.plateFill(in: theme, increasedContrast: increased)
+  }
+
+  private var borderColor: Color {
+    if let customTint {
+      return theme.chipPlateBorder(for: customTint, increasedContrast: increased)
+    }
+    return tone.plateBorder(in: theme, increasedContrast: increased)
+  }
 
   var body: some View {
-    HStack(spacing: 4) {
+    if let action {
+      Button(action: action) {
+        chipPlate
+          .catbirdMinHitTarget()
+      }
+      .buttonStyle(.plain)
+    } else {
+      chipPlate
+    }
+  }
+
+  private var chipPlate: some View {
+    HStack(spacing: Space.xs) {
       if let systemImage {
         Image(systemName: systemImage)
           .imageScale(.small)
+          .foregroundStyle(iconColor)
           .accessibilityHidden(true)
       }
       Text(title)
         .lineLimit(1)
         .truncationMode(.tail)
+        .foregroundStyle(wordColor)
     }
-    .appFont(AppTextRole.caption)
-    .foregroundStyle(tint)
-    .padding(.horizontal, 10)
-    .padding(.vertical, 5)
-    .background(Capsule().fill(tint.opacity(0.12)))
-    .overlay(Capsule().strokeBorder(tint.opacity(0.18), lineWidth: 0.5))
+    .appFont(AppTextRole.caption.weight(.medium))
+    .padding(.horizontal, Space.sm)
+    .padding(.vertical, Space.xs)
+    .background(Radius.capsule.fill(fillColor))
+    .overlay(Radius.capsule.strokeBorder(borderColor, lineWidth: increased ? 1 : 0.5))
   }
 }

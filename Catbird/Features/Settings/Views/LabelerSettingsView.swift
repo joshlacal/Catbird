@@ -318,6 +318,10 @@ struct LabelerLabelRowView: View {
   let pending: LabelPreference?
   let isSaving: Bool
   let accessibilityID: String
+  /// Live moderation engine preview for this row's active choice. `nil` omits the line.
+  var outcome: ContentFilterPreview.Outcome? = nil
+  /// Whether this specific row is currently saving a preference or reset write.
+  var isSavingRow: Bool = false
   let onSelect: (LabelPreference) -> Void
   /// Removes this service's saved choice. `nil` hides the button.
   var onReset: (() -> Void)?
@@ -327,10 +331,15 @@ struct LabelerLabelRowView: View {
     case .selectable(let value, let canWarn, let source):
       VStack(alignment: .leading, spacing: Space.xs) {
         LabelPreferenceSelector(
-          title: row.name, description: row.description, canWarn: canWarn,
-          selection: Binding(get: { pending ?? value }, set: { onSelect($0) }))
-          .disabled(isSaving)
-          .accessibilityIdentifier(accessibilityID)
+          title: row.name,
+          description: row.description,
+          canWarn: canWarn,
+          outcome: outcome,
+          isSavingRow: isSavingRow || pending != nil,
+          selection: Binding(get: { pending ?? value }, set: { onSelect($0) })
+        )
+        .disabled(isSaving)
+        .accessibilityIdentifier(accessibilityID)
         // Only a choice saved for this service needs calling out; the others follow the defaults.
         if source == .service {
           HStack {
