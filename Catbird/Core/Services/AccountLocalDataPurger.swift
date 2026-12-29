@@ -32,6 +32,8 @@ enum AccountLocalDataPurger {
     imageCache: MLSImageCache = .shared,
     chatAvatars: ChatAvatarStore = .shared,
     circleKeyStoreRegistry: CircleKeyStoreRegistry = .shared,
+    multiAccountSessionClients: MultiAccountSessionClientProvider = .shared,
+    crossAccountEngagementStore: IsolatedCrossAccountEngagementStore = .shared,
     defaults: UserDefaults = .standard,
     askCatbirdSettings: AskCatbirdSettings? = nil,
     composerOutbox: ComposerOutbox? = nil,
@@ -44,6 +46,8 @@ enum AccountLocalDataPurger {
     await profileCache.clear(accountDID: accountDID)
     await chatAvatars.clear(accountDID: accountDID)
     await circleKeyStoreRegistry.invalidate(accountDID: accountDID)
+    await multiAccountSessionClients.invalidate(accountDID: accountDID)
+    await crossAccountEngagementStore.clear(accountDID: accountDID)
     if let accountDidHash = ChatAvatarFiles.accountDidHash(for: accountDID) {
       await deleteSiriInteractions(accountDidHash)
     }

@@ -21,7 +21,9 @@ actor IsolatedCrossAccountEngagementStore {
   init() {}
 
   func engagement(for accountDID: String, postURI: String) -> CrossAccountViewerEngagement? {
-    entriesByAccount[accountDID]?[postURI]
+    let normalizedDID = normalize(accountDID)
+    guard !normalizedDID.isEmpty else { return nil }
+    return entriesByAccount[normalizedDID]?[postURI]
   }
 
   func setEngagement(
@@ -29,7 +31,9 @@ actor IsolatedCrossAccountEngagementStore {
     for accountDID: String,
     postURI: String
   ) {
-    entriesByAccount[accountDID, default: [:]][postURI] = engagement
+    let normalizedDID = normalize(accountDID)
+    guard !normalizedDID.isEmpty else { return }
+    entriesByAccount[normalizedDID, default: [:]][postURI] = engagement
   }
 
   func setRecordURI(
@@ -38,9 +42,25 @@ actor IsolatedCrossAccountEngagementStore {
     for accountDID: String,
     postURI: String
   ) {
-    var existing = entriesByAccount[accountDID]?[postURI] ?? CrossAccountViewerEngagement()
+    let normalizedDID = normalize(accountDID)
+    guard !normalizedDID.isEmpty else { return }
+    var existing = entriesByAccount[normalizedDID]?[postURI] ?? CrossAccountViewerEngagement()
     existing.setRecordURI(uri, for: kind)
-    entriesByAccount[accountDID, default: [:]][postURI] = existing
+    entriesByAccount[normalizedDID, default: [:]][postURI] = existing
+  }
+
+  func clear(accountDID: String) {
+    let normalizedDID = normalize(accountDID)
+    guard !normalizedDID.isEmpty else { return }
+    entriesByAccount.removeValue(forKey: normalizedDID)
+  }
+
+  func clearAll() {
+    entriesByAccount.removeAll()
+  }
+
+  private func normalize(_ accountDID: String) -> String {
+    accountDID.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 }
 
