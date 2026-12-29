@@ -211,6 +211,13 @@
       textView.delegate = coordinator
       textView.string = original
       textView.setSelectedRange(selection)
+      textView.isEditable = false
+      textView.handlePaste(from: pasteboard, sender: nil)
+      #expect(textView.string == original)
+      #expect(calls == 0)
+
+      textView.isEditable = true
+      textView.setSelectedRange(selection)
       textView.handlePaste(from: pasteboard, sender: nil)
       #expect(textView.string == "🐦 https://example.com/article?keep=yes this")
       #expect(calls == 1)

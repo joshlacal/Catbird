@@ -113,6 +113,7 @@
       }
 
       func handlePaste(from pasteboard: NSPasteboard, sender: Any?) {
+        guard isEditable else { return }
         let imageProviders = Self.extractImageProviders(from: pasteboard)
         if !imageProviders.isEmpty {
           if !isTextOnly {
