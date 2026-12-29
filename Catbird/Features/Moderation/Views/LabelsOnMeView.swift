@@ -4,6 +4,7 @@ import Petrel
 /// Shared inspector for labels on owned and other subjects. Appeals require ownership.
 struct LabelsOnMeView: View {
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.catbirdTheme) private var theme
   @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
 
@@ -111,7 +112,7 @@ struct LabelsOnMeView: View {
     return VStack(alignment: .leading, spacing: Space.sm) {
       Label(info.name, systemImage: info.severity == .warning ? "exclamationmark.triangle" : "info.circle")
         .appFont(AppTextRole.headline)
-        .foregroundStyle(info.severity == .warning ? Color.orange : Color.primary)
+        .foregroundStyle(info.severity == .warning ? theme.semantic(.warning) : theme.text(.primary))
       if let description = info.description, !description.isEmpty {
         Text(description).appFont(AppTextRole.subheadline).fixedSize(horizontal: false, vertical: true)
       }
@@ -131,7 +132,7 @@ struct LabelsOnMeView: View {
         Button("Appeal Label") { beginAppeal(label) }.buttonStyle(.catbird(.tonal, size: .md))
       }
     }
-    .padding(.vertical, 6)
+    .padding(.vertical, Space.sm)
   }
 
   private func appealSheet(for label: ComAtprotoLabelDefs.Label) -> some View {
@@ -215,6 +216,8 @@ private struct AppealLabelSheet: SettingsFormContent {
   let onCancel: @MainActor () -> Void
 
   @FocusState private var isAppealReasonFocused: Bool
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
 
   var body: some View {
     NavigationStack {
@@ -230,14 +233,19 @@ private struct AppealLabelSheet: SettingsFormContent {
               .lineLimit(4...8)
               .focused($isAppealReasonFocused)
               .accessibilityIdentifier("appealReason")
-            Text("\(appealDetails.count)/300 characters", comment: "Character count indicator for moderation appeal reason — variable is typed character count.").appFont(AppTextRole.caption).foregroundStyle(.secondary)
+            Text(
+              "\(appealDetails.count)/300 characters",
+              comment: "Character count indicator for moderation appeal reason — variable is typed character count."
+            )
+            .appFont(AppTextRole.caption)
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
           } header: { Text("Reason for Appeal") } footer: {
             Text("Your appeal will be sent to the service that issued this label.")
           }
           Section {
             if let errorMessage = submission.errorMessage {
-              Text(errorMessage).foregroundStyle(.red)
-                .fixedSize(horizontal: false, vertical: true)
+              CatbirdNotice(tone: .error, message: Text(errorMessage))
                 .accessibilityIdentifier("appealSubmissionError")
             }
             Button {
@@ -245,12 +253,9 @@ private struct AppealLabelSheet: SettingsFormContent {
               isAppealReasonFocused = false
               onSubmit(appealDetails)
             } label: {
-              HStack {
-                if submission.isSubmitting { ProgressView() }
-                Text(appealSubmissionTitle)
-              }
-              .frame(maxWidth: .infinity)
+              Text(appealSubmissionTitle)
             }
+            .buttonStyle(.catbird(.primary, size: .md, fullWidth: true, isLoading: submission.isSubmitting))
             .accessibilityIdentifier("appealSubmit")
             .disabled(submission.isSubmitting || appealDetails.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
               || appealDetails.count > 300 || !isCurrentPresentation)
@@ -260,7 +265,10 @@ private struct AppealLabelSheet: SettingsFormContent {
         .onChange(of: submission.errorMessage) { _, errorMessage in
           guard errorMessage != nil, isCurrentPresentation else { return }
           isAppealReasonFocused = false
-          withAnimation { scroll.scrollTo("appealSubmission", anchor: .bottom) }
+          let reduceMotion = accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+          Motion.withAnimation(MotionIntent.enter, reduceMotion: reduceMotion) {
+            scroll.scrollTo("appealSubmission", anchor: .bottom)
+          }
         }
       }
       .navigationTitle("Appeal Label")

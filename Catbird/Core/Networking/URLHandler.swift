@@ -39,6 +39,7 @@ final class URLHandler {
     #endif
     
     var navigateAction: ((NavigationDestination, Int?) -> Void)?
+  var recordInspectorAction: ((ATProtoInspectorTarget) -> Void)?
   /// Replaces the OAuth callback hand-off to `AppState` (used by tests); `nil` processes it.
   var oauthCallbackAction: ((URL) -> Void)?
     var useInAppBrowser = true
@@ -88,6 +89,7 @@ final class URLHandler {
         configurationID = UUID()
         isInvalidated = true
         navigateAction = nil
+    recordInspectorAction = nil
         navigationManager = nil
         appState = nil
         settingsObservation = nil
@@ -163,6 +165,17 @@ final class URLHandler {
             return handleHashtag(urlString, tabIndex: effectiveTabIndex)
         }
 
+    if ATProtoURIResolver.parse(urlString) != nil {
+      Task {
+        await routeATProtoIdentifier(
+          urlString,
+          tabIndex: effectiveTabIndex,
+          configurationID: requestConfigurationID
+        )
+      }
+      return .handled
+    }
+
         if isBlueskyOrBskyAppURL(url) {
             Task {
                 let handled = await routeResolvedURL(url, tabIndex: effectiveTabIndex, configurationID: requestConfigurationID)
@@ -213,8 +226,42 @@ final class URLHandler {
             return true
         }
 
+    if ATProtoURIResolver.parse(urlString) != nil {
+      return await routeATProtoIdentifier(
+        urlString,
+        tabIndex: effectiveTabIndex,
+        configurationID: requestConfigurationID
+      )
+    }
+
         return await routeResolvedURL(url, tabIndex: effectiveTabIndex, configurationID: requestConfigurationID)
     }
+
+  @MainActor
+  @discardableResult
+  private func routeATProtoIdentifier(
+    _ rawIdentifier: String,
+    tabIndex: Int?,
+    configurationID: UUID
+  ) async -> Bool {
+    guard !isInvalidated, self.configurationID == configurationID else { return false }
+    guard
+      let resolved = await ATProtoURIResolver.resolve(
+        rawIdentifier,
+        client: appState?.atProtoClient
+      )
+    else {
+      return false
+    }
+    guard !isInvalidated, self.configurationID == configurationID else { return false }
+    switch resolved {
+    case .navigation(let destination):
+      navigateAction?(destination, tabIndex)
+    case .recordInspector(let target):
+      recordInspectorAction?(target)
+    }
+    return true
+  }
 
     /// Routes a non-callback, non-intent URL to a navigation destination or the
     /// in-app browser. Returns whether the URL was handled.

@@ -13,47 +13,49 @@ final class InlineReplyComposerUITests: XCTestCase {
   }
 
   override func tearDownWithError() throws {
-    if let app = launchedApp {
-      if app.state != .notRunning {
-        app.terminate()
-      }
-      launchedApp = nil
-    }
+    if let app = launchedApp, app.state != .notRunning { app.terminate() }
+    launchedApp = nil
     if XCUIDevice.shared.orientation != .portrait {
       XCUIDevice.shared.orientation = .portrait
     }
   }
 
   func testPastingAnImageAttachesItToTheReplyWithoutAPlaceholder() throws {
-    let app = launch(pasteImage: true)
-    let editor = try readyEditor(app)
-    editor.typeText("Testing image paste")
-    let updated = try waitProbe(app) { ($0["draftImageCount"] as? Int) == 1 }
-    XCTAssertEqual(updated["text"] as? String, "Testing image paste")
-    XCTAssertEqual(updated["draftText"] as? String, "Testing image paste")
-    XCTAssertEqual(updated["parentURI"] as? String, sourceURI)
-    try assertAttachedImagePreviewAboveKeyboard(app, screenshotName: "inline-reply-18-pasted-image-short-reply")
+    try assertImagePaste(screenshotName: "inline-reply-18-pasted-image-short-reply")
   }
 
   func testPastingAnImageBelowMultilineReplyScrollsPreviewAboveKeyboard() throws {
-    let app = launch(pasteImage: true)
-    let editor = try readyEditor(app)
-    let lines = (1...7).map { "Reply line \($0) with enough text to push attachments down." }.joined(separator: "\n")
-    editor.typeText(lines + "\nTesting image paste")
-    let updated = try waitProbe(app) { ($0["draftImageCount"] as? Int) == 1 }
-    XCTAssertEqual(updated["parentURI"] as? String, sourceURI)
-    try assertAttachedImagePreviewAboveKeyboard(app, screenshotName: "inline-reply-19-pasted-image-multiline-reply")
+    let lines = (1...7).map { "Reply line \($0) with enough text to push attachments down.\n" }
+    try assertImagePaste(after: lines, screenshotName: "inline-reply-19-pasted-image-multiline-reply")
   }
 
-  private func assertAttachedImagePreviewAboveKeyboard(_ app: XCUIApplication, screenshotName: String) throws {
+  private func assertImagePaste(after lines: [String] = [], screenshotName: String) throws {
+    let app = launch(pasteImage: true)
+    let editor = try readyEditor(app)
+    for (index, line) in lines.enumerated() {
+      editor.typeText(line)
+      let prefix = lines.prefix(index + 1).joined()
+      _ = try waitProbe(app, timeout: 60) {
+        $0["text"] as? String == prefix && $0["draftText"] as? String == prefix
+          && $0["selectionStart"] as? Int == prefix.utf16.count && $0["draftImageCount"] as? Int == 0
+      }
+    }
+    let trigger = "Testing image paste"
+    editor.typeText(trigger)
+    let updated = try waitProbe(app) { ($0["draftImageCount"] as? Int) == 1 }
+    XCTAssertEqual(updated["text"] as? String, lines.joined() + trigger)
+    XCTAssertEqual(updated["draftText"] as? String, lines.joined() + trigger)
+    XCTAssertEqual(updated["parentURI"] as? String, sourceURI)
     let removeButton = app.buttons["Remove Image"].firstMatch
     let addAltButton = app.buttons["Add description"].firstMatch
     XCTAssertTrue(removeButton.waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertTrue(addAltButton.waitForExistence(timeout: 8), app.debugDescription)
+    waitForVisibleKeyboard(app)
     try capture(app, screenshotName)
 
     let keyboard = app.keyboards.firstMatch
     XCTAssertTrue(keyboard.exists, "Software keyboard must stay visible while verifying preview placement")
+    XCTAssertLessThanOrEqual(keyboard.frame.maxY, app.windows.firstMatch.frame.maxY + 1)
     let afterScroll = try probe(app)
     XCTAssertEqual(afterScroll["focused"] as? Bool, true, "Reply editor must keep keyboard focus after attachment scroll")
     let region = try XCTUnwrap(unobscuredReadingRegion(app),
@@ -279,9 +281,7 @@ final class InlineReplyComposerUITests: XCTestCase {
       XCTAssertEqual(quickPath.buttons.matching(identifier: "Continue").count, 1)
       proceed.tap()
     }
-    XCTAssertTrue(app.keyboards.keys.matching(NSPredicate(format: "label ==[c] %@", "q"))
-      .firstMatch.waitForExistence(timeout: 5),
-                  "Typing requires actual alphabetic keys after keyboard onboarding")
+    waitForVisibleKeyboard(app)
     XCTAssertTrue(editor.isHittable, "Initial source positioning must leave the native editor reachable")
     return editor
   }

@@ -6,9 +6,6 @@
 import SwiftUI
 #if os(iOS)
 import UIKit
-#elseif os(macOS)
-import AppKit
-import UniformTypeIdentifiers
 #endif
 
 struct RichEditorContainer: View {
@@ -21,6 +18,7 @@ struct RichEditorContainer: View {
   let onGenmojiDetected: ([String]) -> Void
   let onTextChanged: (NSAttributedString, Int) -> Void
   let onLinkCreationRequested: (String, NSRange) -> Void
+  var onTrackingLinkStripped: TrackingLinkStrippedCallback?
 
   let focusOnAppear: Bool
   let focusActivationID: UUID?
@@ -51,27 +49,34 @@ struct RichEditorContainer: View {
 
   var body: some View {
     #if os(macOS)
-    // macOS: use the native SwiftUI TextEditor path (available macOS 26+)
-    // EnhancedRichTextEditor is UIKit-only; ModernEnhancedRichTextEditor works on both platforms.
-    ModernEnhancedRichTextEditor(
-      attributedText: $attributedText,
-      linkFacets: $linkFacets,
-      placeholder: placeholder,
-      onImagePasted: { image in
-        if let pngData = Self.pngData(from: image) {
-          let provider = NSItemProvider(item: pngData as NSData, typeIdentifier: UTType.png.identifier)
-          onMediaPasted([provider])
-        }
-      },
-      onGenmojiDetected: onGenmojiDetected,
-      onTextChanged: nil,
-      onAttributedTextAndCursorChanged: { attributed, cursor in
-        // The real caret, so @ mention suggestions follow the mention being typed.
-        onTextChanged(NSAttributedString(attributed), cursor)
-      },
-      onLinkCreationRequested: onLinkCreationRequested
-    )
-    .frame(minHeight: effectiveHeight, alignment: .topLeading)
+      EnhancedRichTextEditor(
+        attributedText: $attributedText,
+        linkFacets: $linkFacets,
+        pendingSelectionRange: $pendingSelectionRange,
+        placeholder: placeholder,
+        onMediaPasted: onMediaPasted,
+        onTextChanged: onTextChanged,
+        onLinkCreationRequested: onLinkCreationRequested,
+        onTrackingLinkStripped: onTrackingLinkStripped,
+        focusOnAppear: focusOnAppear,
+        focusActivationID: focusActivationID,
+        textOnly: textOnly,
+        onTextViewCreated: { textView in
+          onTextViewCreated?(textView)
+        },
+        onHeightChange: { newHeight in
+          let next = max(newHeight, 1)
+          if abs(next - measuredTextHeight) > 1 {
+            DispatchQueue.main.async {
+              if abs(next - measuredTextHeight) > 1 {
+                measuredTextHeight = next
+              }
+            }
+          }
+        },
+        minHeight: minEditorHeight
+      )
+      .frame(minHeight: effectiveHeight, alignment: .topLeading)
     #else
     EnhancedRichTextEditor(
       attributedText: $attributedText,
@@ -81,6 +86,7 @@ struct RichEditorContainer: View {
       onMediaPasted: onMediaPasted,
       onTextChanged: onTextChanged,
       onLinkCreationRequested: onLinkCreationRequested,
+        onTrackingLinkStripped: onTrackingLinkStripped,
       focusOnAppear: focusOnAppear,
       focusActivationID: focusActivationID,
       onPhotosAction: onPhotosAction,
@@ -112,14 +118,4 @@ struct RichEditorContainer: View {
     .frame(minHeight: effectiveHeight, alignment: .topLeading)
     #endif
   }
-
-  #if os(macOS)
-  private static func pngData(from image: NSImage) -> Data? {
-    guard let tiffData = image.tiffRepresentation,
-          let rep = NSBitmapImageRep(data: tiffData) else {
-      return nil
-    }
-    return rep.representation(using: .png, properties: [:])
-  }
-  #endif
 }

@@ -76,7 +76,7 @@ final class LoopingPlayerWrapper {
     
     // Create a new wrapper with a URL
     init?(url: URL) {
-        let asset = AVURLAsset(url: url)
+    let asset = CatbirdHLSManifestPrioritizer.shared.makeAsset(for: url)
         let item = AVPlayerItem(asset: asset)
         
         // Create queue player

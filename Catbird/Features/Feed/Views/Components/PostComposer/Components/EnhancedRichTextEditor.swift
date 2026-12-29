@@ -97,6 +97,18 @@ class LinkEditableTextView: UITextView {
     }
 }
 
+  private final class UncheckedPasteItemBox: @unchecked Sendable {
+    let item: UITextPasteItem
+    init(_ item: UITextPasteItem) { self.item = item }
+  }
+
+  private struct TrackingPasteContext: @unchecked Sendable {
+    let previousText: String
+    let previousSelection: NSRange
+    let previousLinkFacets: [RichTextFacetUtils.LinkFacet]
+    let onStripped: TrackingLinkStrippedCallback
+  }
+
   // MARK: - Enhanced Rich Text Editor with Link Support
 
   @MainActor
@@ -115,6 +127,7 @@ class LinkEditableTextView: UITextView {
   let onMediaPasted: ([NSItemProvider]) -> Void
   let onTextChanged: (NSAttributedString, Int) -> Void
   let onLinkCreationRequested: (String, NSRange) -> Void
+    var onTrackingLinkStripped: TrackingLinkStrippedCallback?
   var focusOnAppear: Bool = false
   // When this value changes, we explicitly request first responder again
   var focusActivationID: UUID? = nil
@@ -284,6 +297,7 @@ class LinkEditableTextView: UITextView {
   
   func updateUIView(_ uiView: UITextView, context: Context) {
     context.coordinator.onMediaPasted = onMediaPasted
+      context.coordinator.onTrackingLinkStripped = onTrackingLinkStripped
       let enabled = context.environment.isEnabled
       if uiView.isEditable != enabled {
         if !enabled && uiView.isFirstResponder { uiView.resignFirstResponder() }
@@ -414,6 +428,7 @@ class LinkEditableTextView: UITextView {
   class Coordinator: NSObject, UITextViewDelegate, LinkCreationDelegate, UITextPasteDelegate {
     let parent: EnhancedRichTextEditor
     var onMediaPasted: ([NSItemProvider]) -> Void
+      var onTrackingLinkStripped: TrackingLinkStrippedCallback?
   #if targetEnvironment(macCatalyst)
   // Stored on coordinator to keep UIKit ownership semantics
   private weak var catalystToolbarContainer: UIView?
@@ -505,6 +520,7 @@ class LinkEditableTextView: UITextView {
     init(_ parent: EnhancedRichTextEditor) {
       self.parent = parent
       onMediaPasted = parent.onMediaPasted
+        onTrackingLinkStripped = parent.onTrackingLinkStripped
       super.init()
     }
     
@@ -642,21 +658,85 @@ class LinkEditableTextView: UITextView {
     }
     
     // MARK: - UITextPasteDelegate (iOS 18+)
-    
+
     func textPasteConfigurationSupporting(
       _ textPasteConfigurationSupporting: UITextPasteConfigurationSupporting,
       transform item: UITextPasteItem
     ) {
       let provider = item.itemProvider
-      // Images and videos become attachments; a post's text cannot hold them.
-      guard ComposerImageInput.shouldAttachDirectly(provider)
+        if ComposerImageInput.shouldAttachDirectly(provider)
         || PostComposerViewModel.pastedMovieType(in: provider) != nil
-      else {
+        {
+          onMediaPasted([provider])
+          item.setNoResult()
+          return
+        }
+
+        guard let onTrackingLinkStripped else {
         item.setDefaultResult()
         return
       }
-      onMediaPasted([provider])
-      item.setNoResult()
+
+        let textView = textPasteConfigurationSupporting as? UITextView
+        let previousText = textView?.text ?? ""
+        let previousSelection =
+          textView?.selectedRange
+          ?? NSRange(location: (previousText as NSString).length, length: 0)
+        let context = TrackingPasteContext(
+          previousText: previousText,
+          previousSelection: previousSelection,
+          previousLinkFacets: parent.linkFacets,
+          onStripped: onTrackingLinkStripped
+        )
+        transformTrackingLinkPaste(item: item, context: context)
+      }
+
+      private func transformTrackingLinkPaste(
+        item: UITextPasteItem,
+        context: TrackingPasteContext
+      ) {
+        let provider = item.itemProvider
+        let itemBox = UncheckedPasteItemBox(item)
+
+        if provider.canLoadObject(ofClass: String.self) {
+          _ = provider.loadObject(ofClass: String.self) { loaded, _ in
+            Self.finishTrackingPaste(rawText: loaded, itemBox: itemBox, context: context)
+          }
+          return
+        }
+
+        if provider.canLoadObject(ofClass: URL.self) {
+          _ = provider.loadObject(ofClass: URL.self) { loaded, _ in
+            Self.finishTrackingPaste(
+              rawText: loaded?.absoluteString, itemBox: itemBox, context: context
+            )
+          }
+          return
+        }
+
+        item.setDefaultResult()
+      }
+
+      private static func finishTrackingPaste(
+        rawText: String?,
+        itemBox: UncheckedPasteItemBox,
+        context: TrackingPasteContext
+      ) {
+        Task { @MainActor in
+          guard let rawText else {
+            itemBox.item.setDefaultResult()
+            return
+          }
+          let stripResult = URLTrackerStripper.stripTrackingParameters(in: rawText)
+          guard stripResult.didStrip else {
+            itemBox.item.setDefaultResult()
+            return
+          }
+          itemBox.item.setResult(string: stripResult.cleanedText)
+          context.onStripped(
+            stripResult, context.previousText, context.previousSelection, context.previousLinkFacets
+          )
+        }
     }
 
     private var isConvertingAttachments = false
@@ -1179,214 +1259,57 @@ struct KeyboardToolbarView: View {
 }
 
 #else
+  import AppKit
 
-// MARK: - macOS EnhancedRichTextEditor (NSTextView-based)
+  // MARK: - macOS EnhancedRichTextEditor (NSTextView-based)
 
-struct EnhancedRichTextEditor: View {
-  @Binding var attributedText: NSAttributedString
-  @Binding var linkFacets: [RichTextFacetUtils.LinkFacet]
-  @Binding var pendingSelectionRange: NSRange?
+  struct EnhancedRichTextEditor: View {
+    @Binding var attributedText: NSAttributedString
+    @Binding var linkFacets: [RichTextFacetUtils.LinkFacet]
+    @Binding var pendingSelectionRange: NSRange?
 
-  let placeholder: String
-  let onImagePasted: (NSImage) -> Void
-  let onGenmojiDetected: ([String]) -> Void
-  let onTextChanged: (NSAttributedString, Int) -> Void
-  let onLinkCreationRequested: (String, NSRange) -> Void
-  var focusOnAppear: Bool = false
-  var focusActivationID: UUID = UUID()
-  var onPhotosAction: (() -> Void)? = nil
-  var onVideoAction: (() -> Void)? = nil
-  var onAudioAction: (() -> Void)? = nil
-  var onGifAction: (() -> Void)? = nil
-  var onLabelsAction: (() -> Void)? = nil
-  var onThreadgateAction: (() -> Void)? = nil
-  var onLanguageAction: (() -> Void)? = nil
-  var onThreadAction: (() -> Void)? = nil
-  var onLinkAction: (() -> Void)? = nil
-  var allowTenor: Bool = false
-  var onTextViewCreated: ((Any) -> Void)? = nil
-  var onHeightChange: ((CGFloat) -> Void)? = nil
+    let placeholder: String
+    let onMediaPasted: ([NSItemProvider]) -> Void
+    let onTextChanged: (NSAttributedString, Int) -> Void
+    let onLinkCreationRequested: (String, NSRange) -> Void
+    var onTrackingLinkStripped: TrackingLinkStrippedCallback?
+    var focusOnAppear = false
+    var focusActivationID: UUID?
+    var onPhotosAction: (() -> Void)?
+    var onVideoAction: (() -> Void)?
+    var onAudioAction: (() -> Void)?
+    var onGifAction: (() -> Void)?
+    var onLabelsAction: (() -> Void)?
+    var onThreadgateAction: (() -> Void)?
+    var onLanguageAction: (() -> Void)?
+    var onThreadAction: (() -> Void)?
+    var onLinkAction: (() -> Void)?
+    var allowTenor = false
+    var textOnly = false
+    var onTextViewCreated: ((Any) -> Void)?
+    var onHeightChange: ((CGFloat) -> Void)?
+    var minHeight: CGFloat = 1
 
-  var body: some View {
-    VStack(spacing: 0) {
+    var body: some View {
       MacOSTextEditorBridge(
         attributedText: $attributedText,
+        linkFacets: $linkFacets,
+        pendingSelectionRange: $pendingSelectionRange,
         placeholder: placeholder,
+        onMediaPasted: onMediaPasted,
+        onTextChanged: onTextChanged,
+        onLinkCreationRequested: onLinkCreationRequested,
+        onTrackingLinkStripped: onTrackingLinkStripped,
         focusOnAppear: focusOnAppear,
         focusActivationID: focusActivationID,
-        onTextChanged: onTextChanged,
-        onTextViewCreated: onTextViewCreated
+        textOnly: textOnly,
+        onTextViewCreated: onTextViewCreated,
+        onHeightChange: onHeightChange,
+        minHeight: minHeight
       )
-      .frame(minHeight: 140)
-
-      macOSActionBar
+      .frame(minHeight: minHeight, alignment: .topLeading)
     }
   }
-
-  private var macOSActionBar: some View {
-    HStack(spacing: 4) {
-      if let onPhotosAction {
-        Button { onPhotosAction() } label: {
-          Image(systemName: "photo")
-        }
-        .help("Add photo")
-      }
-      if let onVideoAction {
-        Button { onVideoAction() } label: {
-          Image(systemName: "video")
-        }
-        .help("Add video")
-      }
-      if let onGifAction {
-        Button { onGifAction() } label: {
-          Image(systemName: "gift")
-        }
-        .help("Add GIF")
-      }
-      if let onThreadAction {
-        Button { onThreadAction() } label: {
-          Image(systemName: "text.append")
-        }
-        .help("Add thread post")
-      }
-      if let onLanguageAction {
-        Button { onLanguageAction() } label: {
-          Image(systemName: "globe")
-        }
-        .help("Set language")
-      }
-      if let onLabelsAction {
-        Button { onLabelsAction() } label: {
-          Image(systemName: "tag")
-        }
-        .help("Add content label")
-      }
-      Spacer()
-    }
-    .buttonStyle(.borderless)
-    .padding(.horizontal, 8)
-    .padding(.vertical, 6)
-  }
-}
-
-// MARK: - NSTextView bridge
-
-struct MacOSTextEditorBridge: NSViewRepresentable {
-  @Binding var attributedText: NSAttributedString
-  let placeholder: String
-  let focusOnAppear: Bool
-  let focusActivationID: UUID
-  let onTextChanged: (NSAttributedString, Int) -> Void
-  var onTextViewCreated: ((Any) -> Void)?
-
-  func makeNSView(context: Context) -> NSScrollView {
-    let scrollView = NSTextView.scrollableTextView()
-    guard let textView = scrollView.documentView as? NSTextView else { return scrollView }
-
-    textView.delegate = context.coordinator
-    textView.isRichText = false
-    textView.importsGraphics = false
-    textView.unregisterDraggedTypes()
-    textView.registerForDraggedTypes([.string])
-    textView.allowsUndo = true
-    textView.isAutomaticSpellingCorrectionEnabled = true
-    textView.isAutomaticQuoteSubstitutionEnabled = false
-    textView.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-    textView.textColor = NSColor.labelColor
-    textView.drawsBackground = false
-    textView.isVerticallyResizable = true
-    textView.isHorizontallyResizable = false
-    textView.autoresizingMask = [.width]
-    textView.textContainer?.widthTracksTextView = true
-
-    scrollView.drawsBackground = false
-    scrollView.hasVerticalScroller = false
-    scrollView.hasHorizontalScroller = false
-
-    context.coordinator.placeholderLabel = makePlaceholderLabel()
-    if let placeholderLabel = context.coordinator.placeholderLabel {
-      textView.addSubview(placeholderLabel)
-    }
-
-    if attributedText.length > 0 {
-      textView.textStorage?.setAttributedString(attributedText)
-      context.coordinator.updatePlaceholder(textView: textView)
-    }
-
-    onTextViewCreated?(textView)
-
-    if focusOnAppear {
-      DispatchQueue.main.async {
-        textView.window?.makeFirstResponder(textView)
-      }
-    }
-
-    return scrollView
-  }
-
-  func updateNSView(_ scrollView: NSScrollView, context: Context) {
-    guard let textView = scrollView.documentView as? NSTextView else { return }
-
-    if textView.registeredDraggedTypes != [.string] {
-      textView.unregisterDraggedTypes()
-      textView.registerForDraggedTypes([.string])
-    }
-
-    // Sync attributedText only when it differs to avoid cursor jumps
-    if textView.attributedString() != attributedText {
-      let selectedRange = textView.selectedRange()
-      textView.textStorage?.setAttributedString(attributedText)
-      let safeRange = NSRange(
-        location: min(selectedRange.location, textView.string.count),
-        length: 0
-      )
-      textView.setSelectedRange(safeRange)
-    }
-
-    // Focus when activation ID changes
-    if context.coordinator.lastFocusID != focusActivationID, focusOnAppear {
-      context.coordinator.lastFocusID = focusActivationID
-      DispatchQueue.main.async {
-        textView.window?.makeFirstResponder(textView)
-      }
-    }
-
-    context.coordinator.updatePlaceholder(textView: textView)
-  }
-
-  func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-  private func makePlaceholderLabel() -> NSTextField {
-    let label = NSTextField(labelWithString: placeholder)
-    label.textColor = NSColor.placeholderTextColor
-    label.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-    label.frame = CGRect(x: 4, y: 0, width: 300, height: 20)
-    label.isHidden = false
-    return label
-  }
-
-  final class Coordinator: NSObject, NSTextViewDelegate {
-    var parent: MacOSTextEditorBridge
-    var placeholderLabel: NSTextField?
-    var lastFocusID: UUID = UUID()
-
-    init(_ parent: MacOSTextEditorBridge) {
-      self.parent = parent
-    }
-
-    func textDidChange(_ notification: Notification) {
-      guard let textView = notification.object as? NSTextView else { return }
-      let attrStr = NSAttributedString(attributedString: textView.attributedString())
-      parent.attributedText = attrStr
-      parent.onTextChanged(attrStr, textView.selectedRange().location)
-      updatePlaceholder(textView: textView)
-    }
-
-    func updatePlaceholder(textView: NSTextView) {
-      placeholderLabel?.isHidden = !textView.string.isEmpty
-    }
-  }
-}
 
 #endif
 
