@@ -102,7 +102,6 @@ struct CrossAccountActionOutcome: Equatable, Sendable {
   let account: CrossAccountActionAccount
   let kind: CrossAccountPostActionKind
   let didCreate: Bool
-  let previousRecordURI: ATProtocolURI?
   let newRecordURI: ATProtocolURI?
 
   var toastMessage: String {

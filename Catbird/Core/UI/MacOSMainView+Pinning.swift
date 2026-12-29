@@ -66,15 +66,10 @@
 
     func togglePinDetailPane() {
       let pinned = sceneContext.pinnedDetailState
-      if pinned.isPinned {
-        pinned.unpin()
+      guard pinned.togglePin(currentDetailRoutes: activeStackRoutes()) else {
         syncPinnedCapabilities()
         return
       }
-      guard pinned.canSplitForCurrentWidth else { return }
-      let routes = activeStackRoutes()
-      guard !routes.isEmpty else { return }
-      pinned.pin(routes: routes)
       if let item = selectedItem {
         popToRoot(for: item)
       }

@@ -9,6 +9,14 @@ import Testing
 
 @testable import Catbird
 
+extension HLSNetworkPathSnapshot {
+  fileprivate static let unconstrainedWiFi = HLSNetworkPathSnapshot(
+    status: .satisfied,
+    isConstrained: false,
+    usesWifi: true
+  )
+}
+
 @Suite("CatbirdHLSManifestPrioritizer")
 struct CatbirdHLSManifestPrioritizerTests {
   private static let bskyPlaylistURL = URL(
