@@ -63,10 +63,17 @@ enum CrossAccountPostActionKind: String, Hashable, Sendable {
   }
 }
 
-struct CrossAccountPostActionRequest: Identifiable {
+/// Feed rows keep an optional sheet request in SwiftUI state. Store only a reference
+/// there, so the full post never occupies space in every row's view value.
+final class CrossAccountPostActionRequest: Identifiable, Sendable {
   let id = UUID()
   let post: AppBskyFeedDefs.PostView
   let kind: CrossAccountPostActionKind
+
+  init(post: AppBskyFeedDefs.PostView, kind: CrossAccountPostActionKind) {
+    self.post = post
+    self.kind = kind
+  }
 }
 
 struct CrossAccountActionAccount: Identifiable, Equatable, Hashable, Sendable {
@@ -102,7 +109,6 @@ struct CrossAccountActionOutcome: Equatable, Sendable {
   let account: CrossAccountActionAccount
   let kind: CrossAccountPostActionKind
   let didCreate: Bool
-  let previousRecordURI: ATProtocolURI?
   let newRecordURI: ATProtocolURI?
 
   var toastMessage: String {

@@ -30,7 +30,6 @@ private enum ATProtoInspectorDisplayMode: String, CaseIterable, Hashable {
 struct ATProtoRecordInspectorSheet: View {
   let initialTarget: ATProtoInspectorTarget
 
-  @Environment(AppState.self) private var appState
   @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
   @Environment(\.dismiss) private var dismiss
 

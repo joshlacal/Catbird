@@ -41,44 +41,45 @@ struct FeedQuickSwitcherTests {
     let feedB = FeedDescriptor(feedType: .feed(try Self.makeFeedURI("discover")), displayName: "Discover")
     let feedC = FeedDescriptor(feedType: .feed(try Self.makeFeedURI("science")), displayName: "Science")
 
-    let store = FeedStateStore.makeIsolatedTestStore(defaults: defaults)
-    store.recordActiveFeed(feedA, accountDID: accountDID)
-    #expect(store.activeFeedDescriptor == feedA)
-    #expect(store.previousFeedDescriptor == nil)
-    #expect(!store.canSwapToPreviousFeed(accountDID: accountDID))
+    let store = FeedStateStore(quickSwitcher: FeedQuickSwitcherState(defaults: defaults))
+    store.quickSwitcher.recordActiveFeed(feedA, accountDID: accountDID)
+    #expect(store.quickSwitcher.activeFeedDescriptor == feedA)
+    #expect(store.quickSwitcher.previousFeedDescriptor == nil)
+    #expect(!store.quickSwitcher.canSwapToPreviousFeed(accountDID: accountDID))
 
     // Updating the same feed's display name must not overwrite previousFeedDescriptor.
-    store.recordActiveFeed(FeedDescriptor(feedType: .timeline, displayName: "Timeline"), accountDID: accountDID)
-    #expect(store.previousFeedDescriptor == nil)
-    #expect(store.activeFeedDescriptor?.displayName == "Timeline")
+    store.quickSwitcher.recordActiveFeed(
+      FeedDescriptor(feedType: .timeline, displayName: "Timeline"), accountDID: accountDID)
+    #expect(store.quickSwitcher.previousFeedDescriptor == nil)
+    #expect(store.quickSwitcher.activeFeedDescriptor?.displayName == "Timeline")
 
     // Switching to Feed B persists Feed A as previousFeedDescriptor.
-    store.recordActiveFeed(feedB, accountDID: accountDID)
-    #expect(store.activeFeedDescriptor == feedB)
-    #expect(store.previousFeedDescriptor?.feedType == feedA.feedType)
-    #expect(store.canSwapToPreviousFeed(accountDID: accountDID))
+    store.quickSwitcher.recordActiveFeed(feedB, accountDID: accountDID)
+    #expect(store.quickSwitcher.activeFeedDescriptor == feedB)
+    #expect(store.quickSwitcher.previousFeedDescriptor?.feedType == feedA.feedType)
+    #expect(store.quickSwitcher.canSwapToPreviousFeed(accountDID: accountDID))
 
     // A fresh FeedStateStore instance reloads persisted previousFeedDescriptor from UserDefaults.
-    let reloadedStore = FeedStateStore.makeIsolatedTestStore(defaults: defaults)
-    reloadedStore.recordActiveFeed(feedB, accountDID: accountDID)
-    #expect(reloadedStore.previousFeedDescriptor?.feedType == feedA.feedType)
+    let reloadedStore = FeedStateStore(quickSwitcher: FeedQuickSwitcherState(defaults: defaults))
+    reloadedStore.quickSwitcher.recordActiveFeed(feedB, accountDID: accountDID)
+    #expect(reloadedStore.quickSwitcher.previousFeedDescriptor?.feedType == feedA.feedType)
 
     // Swap B -> A.
     let swappedToA = reloadedStore.swapToPreviousFeed(accountDID: accountDID)
     #expect(swappedToA?.feedType == feedA.feedType)
-    #expect(reloadedStore.activeFeedDescriptor?.feedType == feedA.feedType)
-    #expect(reloadedStore.previousFeedDescriptor == feedB)
+    #expect(reloadedStore.quickSwitcher.activeFeedDescriptor?.feedType == feedA.feedType)
+    #expect(reloadedStore.quickSwitcher.previousFeedDescriptor == feedB)
 
     // Swap A -> B.
     let swappedToB = reloadedStore.swapToPreviousFeed(accountDID: accountDID)
     #expect(swappedToB == feedB)
-    #expect(reloadedStore.activeFeedDescriptor == feedB)
-    #expect(reloadedStore.previousFeedDescriptor?.feedType == feedA.feedType)
+    #expect(reloadedStore.quickSwitcher.activeFeedDescriptor == feedB)
+    #expect(reloadedStore.quickSwitcher.previousFeedDescriptor?.feedType == feedA.feedType)
 
     // Switching to Feed C makes Feed B the new previousFeedDescriptor.
-    reloadedStore.recordActiveFeed(feedC, accountDID: accountDID)
-    #expect(reloadedStore.activeFeedDescriptor == feedC)
-    #expect(reloadedStore.previousFeedDescriptor == feedB)
+    reloadedStore.quickSwitcher.recordActiveFeed(feedC, accountDID: accountDID)
+    #expect(reloadedStore.quickSwitcher.activeFeedDescriptor == feedC)
+    #expect(reloadedStore.quickSwitcher.previousFeedDescriptor == feedB)
   }
 
   @Test("Isolates previousFeedDescriptor and swap anchors per account")
@@ -90,7 +91,7 @@ struct FeedQuickSwitcherTests {
     let account2 = "did:plc:account2"
     let discover = FetchType.feed(try Self.makeFeedURI("whats-hot"))
 
-    let store = FeedStateStore.makeIsolatedTestStore(defaults: defaults)
+    let store = FeedStateStore(quickSwitcher: FeedQuickSwitcherState(defaults: defaults))
     store.recordActiveFeed(.timeline, displayName: "Following", accountDID: account1)
     store.recordActiveFeed(discover, displayName: "Discover", accountDID: account1)
     store.storeSwapAnchor(
@@ -104,16 +105,16 @@ struct FeedQuickSwitcherTests {
 
     #expect(store.previousFeed(for: account1)?.feedType == .timeline)
     #expect(store.previousFeed(for: account2) == nil)
-    #expect(store.swapAnchor(for: .timeline, accountDID: account2) == nil)
+    #expect(store.consumeSwapAnchor(for: .timeline, accountDID: account2) == nil)
 
     store.recordActiveFeed(.timeline, displayName: "Following", accountDID: account2)
-    #expect(store.previousFeedDescriptor == nil)
+    #expect(store.quickSwitcher.previousFeedDescriptor == nil)
     #expect(store.swapToPreviousFeed(accountDID: account2) == nil)
 
     let consumed = store.consumeSwapAnchor(for: .timeline, accountDID: account1)
     #expect(consumed?.topVisibleItemURI == "at://did:plc:author/app.bsky.feed.post/p1")
     #expect(consumed?.topCellPixelOffsetFromSafeArea == -22.5)
-    #expect(store.swapAnchor(for: .timeline, accountDID: account1) == nil)
+    #expect(store.consumeSwapAnchor(for: .timeline, accountDID: account1) == nil)
   }
 
   // MARK: - Horizontal Flick / Scrub-Release Gesture Tests
@@ -330,7 +331,7 @@ struct FeedQuickSwitcherTests {
       window.rootViewController = nil
       stateA.cleanup()
       stateB.cleanup()
-      FeedStateStore.shared.clearSwapAnchors(for: appState.userDID)
+      FeedStateStore.shared.quickSwitcher.clearSwapAnchors(for: appState.userDID)
       appState.cleanup()
     }
 
