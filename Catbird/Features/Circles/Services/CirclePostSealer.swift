@@ -62,35 +62,37 @@ enum CircleMediaSealer {
   /// no metadata at all, and verifies the result. Fails closed.
   static func withoutIdentifyingMetadata(_ jpeg: Data) throws -> Data {
     let failure = CircleError.invalidParameter("An attachment couldn’t be prepared. Retry it or remove it before posting.")
-    guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil) else { throw failure }
+    guard let source = ImageIOPipeline.makeImageSource(from: jpeg) else { throw failure }
     guard hasIdentifyingMetadata(source) else { return jpeg }
 
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceShouldCacheImmediately: true,
-      kCGImageSourceThumbnailMaxPixelSize: maxPixelDimension(source),
-    ]
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { throw failure }
-    let output = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else {
+    guard
+      let image = ImageIOPipeline.downsample(source, maxPixelSize: nil),
+      let opaque = ImageIOPipeline.opaqueImageForJPEG(image, source: source),
+      let clean = ImageIOPipeline.encodeJPEG(opaque, quality: 0.9)
+    else {
       throw failure
     }
-    CGImageDestinationAddImage(
-      destination, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary
-    )
-    guard CGImageDestinationFinalize(destination) else { throw failure }
-    let clean = output as Data
-    guard let check = CGImageSourceCreateWithData(clean as CFData, nil), !hasIdentifyingMetadata(check) else {
+    guard let check = ImageIOPipeline.makeImageSource(from: clean), !hasIdentifyingMetadata(check) else {
       throw failure
     }
     return clean
   }
 
   private static func hasIdentifyingMetadata(_ source: CGImageSource) -> Bool {
-    guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
-      return true
+    let count = CGImageSourceGetCount(source)
+    guard count > 0 else { return true }
+    for index in 0..<count {
+      guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else {
+        return true
+      }
+      if hasIdentifyingMetadata(in: properties) {
+        return true
+      }
     }
+    return false
+  }
+
+  private static func hasIdentifyingMetadata(in properties: [CFString: Any]) -> Bool {
     if properties[kCGImagePropertyGPSDictionary] != nil
       || properties[kCGImagePropertyIPTCDictionary] != nil
       || properties[kCGImagePropertyMakerAppleDictionary] != nil {
@@ -111,13 +113,6 @@ enum CircleMediaSealer {
       if identifying.contains(where: { exif[$0] != nil }) { return true }
     }
     return false
-  }
-
-  private static func maxPixelDimension(_ source: CGImageSource) -> Int {
-    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-    let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
-    let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
-    return max(width, height, 1)
   }
 }
 
