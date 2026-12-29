@@ -96,19 +96,32 @@ import SwiftData
 
       let refreshWork = Task<Bool, Never> {
         let restoredState = await BackgroundTaskReadiness.restoredAppState()
-        if let restoredState {
-          // After a cold launch, push registration can finish shortly after the account.
-          _ = await BackgroundTaskReadiness.waitUntil(timeout: .seconds(8)) {
-            restoredState.notificationManager.status == .registered
-          }
+        if Task.isCancelled { return false }
+
+        let isValidAccount = await MainActor.run {
+          guard let restoredState else { return false }
+          return restoredState.isAuthenticated && !restoredState.userDID.isEmpty
+        }
+
+        guard let restoredState, isValidAccount else {
+          logger.info("Skipping cache refresh - user not authenticated")
+          return true
+        }
+
+        // After a cold launch, push registration can finish shortly after the account.
+        let pushReady = await BackgroundTaskReadiness.waitForPushRegistration(
+          on: restoredState.notificationManager,
+          timeout: .seconds(8)
+        )
+        if Task.isCancelled { return false }
+        guard pushReady else {
+          logger.info("Skipping cache refresh - push notifications not ready")
+          return true
         }
 
         // Capture AppContext on main actor before starting background work
         let context = await MainActor.run {
-          guard let restoredState else {
-            return AppContext.unauthenticated
-          }
-          return AppContext.from(restoredState)
+          AppContext.from(restoredState)
         }
 
         guard context.isValidForBackgroundWork else {

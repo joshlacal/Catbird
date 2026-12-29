@@ -144,6 +144,13 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
+  /// Readiness of push registration for background refresh tasks.
+  enum BackgroundPushReadiness: Equatable, Sendable {
+    case registered
+    case pending
+    case unavailable
+  }
+
   enum NotificationServiceError: Error, LocalizedError {
     case clientUnavailable
     case clientNotConfigured
@@ -337,6 +344,39 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         : String(localized: "Not set up", comment: "Push delivery status before initial setup")
     }
   }
+
+  /// Classifies whether background refresh tasks should run, keep waiting, or exit early.
+  @MainActor
+  var backgroundPushReadiness: BackgroundPushReadiness {
+    guard isPushRequested else {
+      return .unavailable
+    }
+    switch status {
+    case .registered:
+      return notificationsEnabled ? .registered : .unavailable
+    case .disabled, .permissionDenied, .waitingForPermission, .registrationFailed:
+      return .unavailable
+    case .unknown:
+      if systemAuthorizationStatus != nil, !notificationsEnabled {
+        return .unavailable
+      }
+      return .pending
+    }
+  }
+
+  #if DEBUG
+    // periphery:ignore - BackgroundTaskReadinessTests drives push readiness state transitions.
+    @MainActor
+    func setPushReadinessForTesting(
+      status: NotificationStatus,
+      notificationsEnabled: Bool,
+      systemAuthorizationStatus: UNAuthorizationStatus? = nil
+    ) {
+      self.status = status
+      self.notificationsEnabled = notificationsEnabled
+      self.systemAuthorizationStatus = systemAuthorizationStatus
+    }
+  #endif
 
   @ObservationIgnored private let preferencesService: NotificationPreferencesService
   @ObservationIgnored private let accountDIDProvider: (() -> String?)?
