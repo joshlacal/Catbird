@@ -82,11 +82,6 @@
       return canHandleTap || canHandleHighlight
     }
 
-    /// Exposed for unit tests to verify rail hit-testing against avatar & body exclusions.
-    func hitZone(at point: CGPoint) -> ThreadRailHitZone? {
-      self.resolvedZone(at: point)
-    }
-
     private func resolvedZone(at point: CGPoint) -> ThreadRailHitZone? {
       guard let metrics = self.metrics else { return nil }
       let columnWidth: CGFloat

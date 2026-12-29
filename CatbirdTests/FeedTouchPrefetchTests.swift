@@ -229,11 +229,11 @@ struct FeedTouchPrefetchTests {
       tasks.append(task)
     }
 
-    #expect(cache.entryCount == 8)
-    #expect(!cache.containsEntry(for: keys[0]), "Oldest entry must be evicted once capacity exceeds 8")
+    #expect(cache.consume(for: keys[0]) == nil, "Oldest entry must be evicted once capacity exceeds 8")
     #expect(tasks[0].isCancelled, "Evicted in-flight prefetch task must be cancelled")
     for index in 1..<9 {
-      #expect(cache.containsEntry(for: keys[index]))
+      #expect(cache.consume(for: keys[index]) == tasks[index])
+      #expect(cache.consume(for: keys[index]) == nil)
     }
   }
 
@@ -244,13 +244,14 @@ struct FeedTouchPrefetchTests {
     let key = try Self.makeKey("ttl-post")
     let expected = AppBskyUnspeccedGetPostThreadV2.Output(thread: [], hasOtherReplies: false)
 
+    let freshKey = try Self.makeKey("ttl-fresh")
+    let freshTask = cache.prefetch(for: freshKey) { .loaded(expected) }
     _ = cache.prefetch(for: key) { .loaded(expected) }
 
     clock.advance(by: .milliseconds(19_900))
-    #expect(cache.containsEntry(for: key))
+    #expect(cache.consume(for: freshKey) == freshTask)
 
     clock.advance(by: .milliseconds(100))
-    #expect(!cache.containsEntry(for: key))
     #expect(cache.consume(for: key) == nil)
   }
 
