@@ -284,7 +284,7 @@ private struct BlockedContentFullCard: View {
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: Space.sm) {
       BlockedContentIdentityRow(
         relationship: relationship,
         authorDid: authorDid,
@@ -326,7 +326,7 @@ private struct BlockedContentFullCard: View {
         )
       }
     }
-    .padding(variant == .anchor ? 16 : 12)
+    .padding(variant == .anchor ? Space.lg : Space.md)
     .frame(maxWidth: .infinity, alignment: .leading)
     .catbirdCard(.embed)
   }
@@ -346,14 +346,13 @@ private struct BlockedContentIdentityRow: View {
   @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
 
   var body: some View {
-    HStack(spacing: 8) {
+    HStack(spacing: Space.sm) {
       avatarView
-      VStack(alignment: .leading, spacing: 1) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
         if let identity {
           if let displayName = identity.displayName, !displayName.isEmpty {
             Text(displayName)
-              .appFont(AppTextRole.subheadline)
-              .fontWeight(.medium)
+              .appFont(AppTextRole.subheadline.weight(.medium))
               .lineLimit(1)
           }
           Text(verbatim: "@\(identity.handle)")
@@ -362,8 +361,7 @@ private struct BlockedContentIdentityRow: View {
             .lineLimit(1)
         } else if hydrationSettled {
           Text("Blocked account")
-            .appFont(AppTextRole.subheadline)
-            .fontWeight(.medium)
+            .appFont(AppTextRole.subheadline.weight(.medium))
           Button {
             withoutRevealAnimation {
               showIdentifier.toggle()
@@ -423,7 +421,7 @@ private struct BlockedContentIdentityRow: View {
       url: identity?.avatarURL,
       displayName: identity?.displayName,
       handle: identity?.handle,
-      size: 28,
+      size: AvatarSize.sm,
       did: authorDid
     )
     .accessibilityHidden(true)
@@ -443,7 +441,7 @@ private struct BlockedContentActionRow: View {
   let onUnblock: () -> Void
 
   var body: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: Space.md) {
       if unblockSucceeded, relationship.canReveal, hasPostUri {
         Button("Load post") { onReveal() }
           .buttonStyle(.catbird(.tonal, size: .sm, isLoading: isRevealing))
@@ -504,7 +502,7 @@ private struct BlockedContentRevealedPost: View {
   @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       HStack {
         if !unblockSucceeded {
           Text("Shown once — the account stays blocked")
@@ -550,13 +548,9 @@ private struct BlockedContentRevealedPost: View {
 private enum BlockedContentCardPreviewStubs {
   static let authorDid = "did:plc:stubblockedauthor"
 
-  static let postUri: ATProtocolURI = try! ATProtocolURI(
-    uriString: "at://did:plc:stubblockedauthor/app.bsky.feed.post/3preview1"
-  )
+  static let postUri: ATProtocolURI = #atURI("at://did:plc:stubblockedauthor/app.bsky.feed.post/3preview1")
 
-  private static let directBlockUri: ATProtocolURI = try! ATProtocolURI(
-    uriString: "at://did:plc:me/app.bsky.graph.block/3previewblock"
-  )
+  private static let directBlockUri: ATProtocolURI = #atURI("at://did:plc:me/app.bsky.graph.block/3previewblock")
 
   private static let listRef = BlockRelationship.ListRef(
     uri: #atURI("at://did:plc:me/app.bsky.graph.list/3previewlist"),
@@ -580,7 +574,7 @@ private struct BlockedContentCardVariantPreview: View {
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 16) {
+      VStack(alignment: .leading, spacing: Space.lg) {
         labeledCard("You blocked them", BlockedContentCardPreviewStubs.youBlocked)
         labeledCard("They blocked you", BlockedContentCardPreviewStubs.blockedYou)
         labeledCard("Mutual block", BlockedContentCardPreviewStubs.mutual)
@@ -592,7 +586,7 @@ private struct BlockedContentCardVariantPreview: View {
 
   @ViewBuilder
   private func labeledCard(_ label: String, _ relationship: BlockRelationship) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: Space.xs) {
       Text(label)
         .appFont(AppTextRole.caption)
         .foregroundStyle(.tertiary)

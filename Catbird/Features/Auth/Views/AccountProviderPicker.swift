@@ -105,7 +105,7 @@ private struct AccountProviderRow: View {
         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
           .appFont(AppTextRole.title3)
           .foregroundStyle(isSelected ? theme.onAccent : theme.text(.secondary))
-          .contentTransition(.symbolEffect(.replace))
+          .catbirdSymbolReplace()
           .accessibilityHidden(true)
       }
       .padding(.horizontal, Space.md)
