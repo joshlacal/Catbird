@@ -19,7 +19,7 @@ struct StarterPackConfirmationTests {
     defer { defaults.removePersistentDomain(forName: suite) }
     let manager = StarterPackOnboardingManager(defaults: defaults, observeAuthChanges: false)
     let page = try await start(pack, manager: manager)
-    confirmation.abandon(flowID: pack.flowID, manager: manager)
+    confirmation.continueWithoutPack(manager: manager)
     await page.complete()
 
     #expect(confirmation.task == nil)
@@ -52,7 +52,7 @@ struct StarterPackConfirmationTests {
     defer { defaults.removePersistentDomain(forName: suite) }
     let manager = StarterPackOnboardingManager(defaults: defaults, observeAuthChanges: false)
     let first = try await start(pack, manager: manager)
-    confirmation.abandon(flowID: pack.flowID, manager: manager)
+    confirmation.continueWithoutPack(manager: manager)
     let revised = StarterPackPendingContext(
       flowID: pack.flowID, uri: pack.uri, cid: pack.cid, entryIntent: .existingAccountLogin,
       selectedMemberDIDs: ["did:plc:revised"])
@@ -151,6 +151,41 @@ struct StarterPackConfirmationTests {
     #expect(manager.pendingContext == nil)
   }
 
+  @Test("Signup without a pack rejects another window's pending selection")
+  func signupWithoutPackRejectsOtherPendingJoin() throws {
+    let suite = "test.pack.\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let manager = StarterPackOnboardingManager(defaults: defaults, observeAuthChanges: false)
+    manager.activateLanding(flowID: UUID())
+    manager.setPendingContext(pack)
+    confirmation.continueWithoutPack(manager: manager)
+
+    #expect(manager.activeFlowID == nil)
+    #expect(manager.pendingContext == nil)
+    #expect(!manager.bindPendingJoin(flowID: pack.flowID, accountDID: "did:plc:viewer"))
+    let restored = StarterPackOnboardingManager(defaults: defaults, observeAuthChanges: false)
+    #expect(restored.pendingContext == nil)
+  }
+
+  @Test("An outstanding page in another window cannot override signup without a pack")
+  func signupWithoutPackRejectsOtherLatePage() async throws {
+    let suite = "test.pack.\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let manager = StarterPackOnboardingManager(defaults: defaults, observeAuthChanges: false)
+    let signupWindow = StarterPackConfirmation()
+    manager.activateLanding(flowID: UUID())
+    let page = try await start(pack, manager: manager)
+    signupWindow.continueWithoutPack(manager: manager)
+    await page.complete()
+
+    #expect(confirmation.task == nil)
+    #expect(manager.activeFlowID == nil)
+    #expect(manager.pendingContext == nil)
+    #expect(!manager.bindPendingJoin(flowID: pack.flowID, accountDID: "did:plc:viewer"))
+  }
+
   @Test("A landing sheet cannot replace or dismiss a join bound to its account")
   func boundJoinSurvivesLandingChanges() throws {
     let suite = "test.pack.\(UUID())"
@@ -162,6 +197,7 @@ struct StarterPackConfirmationTests {
     manager.setPendingContext(selection)
     try #require(manager.bindPendingJoin(flowID: selection.flowID, accountDID: viewer))
     manager.activateLanding(flowID: pack.flowID)
+    confirmation.continueWithoutPack(manager: manager)
     window.dismissStarterPackIfOwned(using: manager)
     #expect(manager.pendingJoin(flowID: selection.flowID, viewer: viewer, signupReady: true) == selection)
   }

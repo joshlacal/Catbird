@@ -31,7 +31,7 @@ extension StarterPackLandingView {
   }
 
   func signupWithoutPackAction() {
-    confirmation.abandon(flowID: flowID, manager: .shared)
+    confirmation.continueWithoutPack(manager: .shared)
     logger.info("Cleared pending starter pack context; proceeding to standard signup")
     presentAuthFlow(.signup)
   }
@@ -329,5 +329,12 @@ final class StarterPackConfirmation {
   func abandon(flowID: UUID, manager: StarterPackOnboardingManager) {
     cancel()
     manager.dismissLanding(flowID: flowID)
+  }
+
+  /// Signup is shared by all windows, so no unbound selection may follow this choice into the new account.
+  func continueWithoutPack(manager: StarterPackOnboardingManager) {
+    cancel()
+    guard manager.joinAccountDID == nil else { return }
+    manager.clearPendingContext()
   }
 }
