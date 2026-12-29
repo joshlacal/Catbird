@@ -1329,14 +1329,13 @@ private struct DraftThumbnail: View {
   }
 
   private static func loadThumbnail(from url: URL, pixelSize: CGFloat) async -> CGImage? {
-    await Task.detached(priority: .utility) {
-      let options: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: pixelSize
-      ]
-      guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-      return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    let maxPixelSize = max(1, Int(pixelSize.rounded()))
+    return await Task.detached(priority: .utility) {
+      ImageIOPipeline.downsample(
+        url: url,
+        maxPixelSize: maxPixelSize,
+        shouldCacheImmediately: false
+      )
     }.value
   }
 }
