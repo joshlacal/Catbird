@@ -8,7 +8,6 @@ struct CreateCircleView: View {
   var onCreated: ((CircleSummary) -> Void)?
 
   @Environment(AppState.self) private var appState
-  @Environment(\.catbirdTheme) private var catbirdTheme
   @Environment(\.dismiss) private var dismiss
   @Environment(AppStateManager.self) private var appStateManager
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession

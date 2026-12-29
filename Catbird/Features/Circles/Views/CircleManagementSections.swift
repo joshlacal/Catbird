@@ -1,5 +1,4 @@
 import Petrel
-import PetrelCatbird
 import SwiftUI
 
 /// Member row inside `CircleManagementView` with 40pt `AvatarSize.md`,

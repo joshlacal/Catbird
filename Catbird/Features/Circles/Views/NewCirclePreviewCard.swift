@@ -1,5 +1,4 @@
 import Petrel
-import PetrelCatbird
 import SwiftUI
 
 /// Live identity preview card shown at the top of `CreateCircleView` reflecting

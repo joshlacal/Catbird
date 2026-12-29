@@ -1,5 +1,4 @@
 import Petrel
-import PetrelCatbird
 import SwiftUI
 
 /// The form sections accept display state and actions. They never request permissions
