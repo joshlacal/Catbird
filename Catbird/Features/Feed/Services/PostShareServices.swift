@@ -102,7 +102,7 @@ struct PostShareLiveServices {
 
   private func prepareEncryptedBatch(
     conversationIDs: [String]
-  ) async throws -> PostShareModel.Services.EncryptedSender {
+  ) async throws -> PostShareEncryptedSender {
     try Self.checkShareable(postBox.value)
     guard isOriginValid else { throw ShareRecipientError.accountChanged }
     guard let coordinator = await appState.getOrOpenMLSCoordinator() else {
@@ -121,18 +121,19 @@ struct PostShareLiveServices {
     return Self.makeEncryptedBatchSender(
       snapshot: snapshot,
       accountDID: accountDID,
-      isOriginValid: { isOriginValid }
-    ) { conversationID, messageID, body in
-      _ = try await coordinator.sendMessage(conversationId: conversationID, messageId: messageID, text: body)
-    }
+      isOriginValid: { isOriginValid },
+      sendMessage: { conversationID, messageID, body in
+        _ = try await coordinator.sendMessage(conversationId: conversationID, messageId: messageID, text: body)
+      }
+    )
   }
 
   static func makeEncryptedBatchSender(
     snapshot: EncryptedBatchSnapshot,
     accountDID: String,
     isOriginValid: @escaping @MainActor () -> Bool,
-    sendMessage: @escaping PostShareModel.Services.EncryptedSender
-  ) -> PostShareModel.Services.EncryptedSender {
+    sendMessage: @escaping PostShareEncryptedSender
+  ) -> PostShareEncryptedSender {
     { conversationID, messageID, body in
       guard isOriginValid() else { throw ShareRecipientError.accountChanged }
       guard !snapshot.pendingRequestIDs.contains(conversationID) else {
@@ -161,10 +162,8 @@ struct PostShareLiveServices {
 
   /// The encrypted message for a shared post. Falls back to its address if the preview can't be encoded.
   static func encryptedBody(for post: AppBskyFeedDefs.PostView, note: String) -> String {
-    if let encoded = try? MLSMessagePayload.text(note, embed: .post(PendingChatShare.makeMLSPostEmbed(from: post)))
-      .encodeToJSON(),
-      let body = String(data: encoded, encoding: .utf8)
-    {
+    let payload = MLSMessagePayload.text(note, embed: .post(PendingChatShare.makeMLSPostEmbed(from: post)))
+    if let encoded = try? payload.encodeToJSON(), let body = String(data: encoded, encoding: .utf8) {
       return body
     }
     let address = post.uri.uriString()
@@ -178,9 +177,11 @@ struct PostShareLiveServices {
     default: ChatFailureMessage.text(for: error, context: .sendMessage)
     }
   }
+}
 
-  // MARK: - After the sheet
+// MARK: - After the sheet
 
+extension PostShareLiveServices {
   private func announce(_ announcement: PostShareAnnouncement) {
     switch announcement {
     case .sent(let target, let conversation):

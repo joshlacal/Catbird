@@ -1769,6 +1769,91 @@ final class ChatManager: StateInvalidationSubscriber {
   }
 
   @MainActor
+  private func validateSendMessageText(
+    _ text: String,
+    embed: ChatBskyConvoDefs.MessageInputEmbedUnion?,
+    convoId: String
+  ) -> (trimmedText: String?, failure: SendMessageOutcome?) {
+    // Basic validation - allow empty text only if there's an embed (e.g., sharing a post)
+    let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedText.isEmpty || embed != nil else {
+      logger.warning("Attempted to send empty message to \(convoId) without embed")
+      let message = String(
+        localized: "Enter a message to send.",
+        comment: "Chat error when attempting to send an empty message"
+      )
+      return (nil, .failed(.invalidInput(message), surfaceInErrorState: false))
+    }
+    guard trimmedText.count <= Self.maxMessageGraphemes else {
+      logger.warning("Attempted to send a \(trimmedText.count)-character message to \(convoId)")
+      return (nil, .failed(.messageTooLong, surfaceInErrorState: true))
+    }
+    return (trimmedText, nil)
+  }
+
+  private struct SendMessageContext {
+    let convoId: String
+    let ticket: PollingBarrierTicket
+    let client: ATProtoClient
+    let source: AppState
+    let onConfirmedMessage: ((ChatBskyConvoDefs.MessageView) -> Void)?
+  }
+
+  @MainActor
+  private func handleSendMessageResponse(
+    responseCode: Int,
+    response: ChatBskyConvoDefs.MessageView?,
+    context: SendMessageContext
+  ) async -> SendMessageOutcome {
+    let convoId = context.convoId
+    guard isCurrentPollingOperation(context.ticket, client: context.client), appState === context.source else {
+      // The account was suspended while the server accepted this message. Report the delivery, or
+      // the pending send stays as Not Delivered and Retry posts it twice. Shared state is left alone.
+      guard (200..<300).contains(responseCode), let messageView = response else {
+        return .failed(.operationFailed(operation: "send this message"), surfaceInErrorState: false)
+      }
+      context.onConfirmedMessage?(messageView)
+      return .sent
+    }
+
+    guard (200..<300).contains(responseCode) else {
+      // `ConvoLocked` / `ConvoLockedByModeration` are the lexicon 400s for group
+      // sends; the error body is dropped by the generated wrapper, so map from
+      // the conversation's locally known lock state.
+      let typedError: ChatError? =
+        conversation(withID: convoId)?.isLockedForSending == true ? .conversationLocked : nil
+      let error = resolveInteractiveNetworkError(
+        code: responseCode,
+        context: "sendMessage(\(convoId))",
+        typedError: typedError,
+        operation: "send this message"
+      )
+      return .failed(error, surfaceInErrorState: true)
+    }
+
+    guard let messageView = response else {
+      logger.warning("sendMessage(\(convoId)): Empty response from server, will retry on next poll")
+      return .failed(.emptyResponse, surfaceInErrorState: false)
+    }
+
+    // Notify caller before mutating originalMessagesMap so optimistic pending
+    // messages can bind their stable diffableID before @Observable fires.
+    context.onConfirmedMessage?(messageView)
+
+    var existingOriginals = originalMessagesMap[convoId] ?? [:]
+    existingOriginals[messageView.id] = messageView
+    originalMessagesMap[convoId] = existingOriginals
+
+    await updateConversationLastMessage(convoId: convoId, messageView: messageView)
+    guard !Task.isCancelled, pollingBarrier.isCurrent(context.ticket, accountDID: pollingAccountDID) else {
+      return .failed(.operationFailed(operation: "send this message"), surfaceInErrorState: false)
+    }
+
+    logger.debug("Message sent successfully to conversation \(convoId)")
+    return .sent
+  }
+
+  @MainActor
   private func sendMessageCore(
     convoId: String,
     text: String,
@@ -1781,36 +1866,19 @@ final class ChatManager: StateInvalidationSubscriber {
     }
     defer { pollingBarrier.finish(ticket) }
 
-    guard let client = client else {
+    guard let client else {
       logger.error("Cannot send message to \(convoId): client or session is nil")
       return .failed(.noClient, surfaceInErrorState: true)
     }
 
-    // Basic validation - allow empty text only if there's an embed (e.g., sharing a post)
-    let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedText.isEmpty || embed != nil else {
-      logger.warning("Attempted to send empty message to \(convoId) without embed")
-      return .failed(
-        .invalidInput(
-          String(
-            localized: "Enter a message to send.",
-            comment: "Chat error when attempting to send an empty message"
-          )),
-        surfaceInErrorState: false
-      )
+    let validation = validateSendMessageText(text, embed: embed, convoId: convoId)
+    guard let trimmedText = validation.trimmedText else {
+      return validation.failure ?? .failed(.operationFailed(operation: "send this message"), surfaceInErrorState: false)
     }
-    guard trimmedText.count <= Self.maxMessageGraphemes else {
-      logger.warning("Attempted to send a \(trimmedText.count)-character message to \(convoId)")
-      return .failed(.messageTooLong, surfaceInErrorState: true)
-    }
-
-    // Note: The UI handles optimistic updates, so we don't create them here
-    // This prevents message duplication
 
     do {
       guard let source = appState else { throw AuthError.clientNotInitialized }
       try await requireMessagingAccess(source: source, client: client, ticket: ticket, convoId: convoId)
-      // Build mention facets for @handles in chat (skip if text is empty)
       let facets = trimmedText.isEmpty ? [] : await buildChatFacets(for: trimmedText, convoId: convoId)
       guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else {
         return .failed(.operationFailed(operation: "send this message"), surfaceInErrorState: false)
@@ -1821,80 +1889,45 @@ final class ChatManager: StateInvalidationSubscriber {
         embed: embed,
         replyTo: replyTo
       )
-
-      let input = ChatBskyConvoSendMessage.Input(
-        convoId: convoId,
-        message: messageInput
-      )
-
+      let input = ChatBskyConvoSendMessage.Input(convoId: convoId, message: messageInput)
       logger.debug("Sending message to conversation \(convoId)\(embed != nil ? " with embed" : "")")
       try await requireMessagingAccess(source: source, client: client, ticket: ticket, convoId: convoId)
       let (responseCode, response) = try await client.chat.bsky.convo.sendMessage(input: input)
-      guard isCurrentPollingOperation(ticket, client: client), appState === source else {
-        // The account was suspended while the server accepted this message. Report the delivery, or
-        // the pending send stays as Not Delivered and Retry posts it twice. Shared state is left alone.
-        guard (200..<300).contains(responseCode), let messageView = response else {
-          return .failed(.operationFailed(operation: "send this message"), surfaceInErrorState: false)
-        }
-        onConfirmedMessage?(messageView)
-        return .sent
-      }
-
-      guard responseCode >= 200 && responseCode < 300 else {
-        // `ConvoLocked` / `ConvoLockedByModeration` are the lexicon 400s for group
-        // sends; the error body is dropped by the generated wrapper, so map from
-        // the conversation's locally known lock state.
-        let typedError: ChatError? =
-          conversation(withID: convoId)?.isLockedForSending == true ? .conversationLocked : nil
-        let error = resolveInteractiveNetworkError(
-          code: responseCode,
-          context: "sendMessage(\(convoId))",
-          typedError: typedError,
-          operation: "send this message"
-        )
-        return .failed(error, surfaceInErrorState: true)
-      }
-
-      guard let messageView = response else {
-        logger.warning("sendMessage(\(convoId)): Empty response from server, will retry on next poll")
-        return .failed(.emptyResponse, surfaceInErrorState: false)
-      }
-
-      // Notify caller before mutating originalMessagesMap so optimistic pending
-      // messages can bind their stable diffableID before @Observable fires.
-      onConfirmedMessage?(messageView)
-
-      // Add the real message to our local state
-      if var existingOriginals = originalMessagesMap[convoId] {
-        existingOriginals[messageView.id] = messageView
-        originalMessagesMap[convoId] = existingOriginals
-      } else {
-        originalMessagesMap[convoId] = [messageView.id: messageView]
-      }
-
-      // Update conversation list's last message preview
-      await updateConversationLastMessage(convoId: convoId, messageView: messageView)
-      guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else {
-        return .failed(.operationFailed(operation: "send this message"), surfaceInErrorState: false)
-      }
-
-      logger.debug("Message sent successfully to conversation \(convoId)")
-      return .sent
-
+      let context = SendMessageContext(
+        convoId: convoId,
+        ticket: ticket,
+        client: client,
+        source: source,
+        onConfirmedMessage: onConfirmedMessage
+      )
+      return await handleSendMessageResponse(
+        responseCode: responseCode,
+        response: response,
+        context: context
+      )
     } catch {
-      guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else {
-        return .failed(.operationFailed(operation: "send this message"), surfaceInErrorState: false)
-      }
-      logger.error("Error sending message to \(convoId): \(error.localizedDescription)")
-      if let chatError = resolveInteractiveThrownError(
-        error,
-        context: "sendMessage(\(convoId))",
-        operation: "send this message"
-      ) {
-        return .failed(chatError, surfaceInErrorState: true)
-      }
+      return handleSendMessageThrownError(error, convoId: convoId, ticket: ticket)
+    }
+  }
+
+  @MainActor
+  private func handleSendMessageThrownError(
+    _ error: Error,
+    convoId: String,
+    ticket: PollingBarrierTicket
+  ) -> SendMessageOutcome {
+    guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else {
       return .failed(.operationFailed(operation: "send this message"), surfaceInErrorState: false)
     }
+    logger.error("Error sending message to \(convoId): \(error.localizedDescription)")
+    if let chatError = resolveInteractiveThrownError(
+      error,
+      context: "sendMessage(\(convoId))",
+      operation: "send this message"
+    ) {
+      return .failed(chatError, surfaceInErrorState: true)
+    }
+    return .failed(.operationFailed(operation: "send this message"), surfaceInErrorState: false)
   }
 
   // MARK: - Mention Typeahead & Resolution Cache
@@ -4105,7 +4138,7 @@ final class ChatManager: StateInvalidationSubscriber {
       logger.debug("\(context): cancelled, not surfacing")
       return nil
     }
-    if case let Petrel.NetworkError.responseError(statusCode) = error {
+    if case Petrel.NetworkError.responseError(let statusCode) = error {
       return resolveInteractiveNetworkError(code: statusCode, context: context, operation: operation)
     }
     if case Petrel.NetworkError.authenticationRequired = error {
