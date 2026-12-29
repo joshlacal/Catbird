@@ -268,6 +268,19 @@ enum SearchSuggestionsOverlayGate {
 
             // Edge-to-edge content; individual rows constrain via .mainContentFrame()
             VStack(spacing: 0) {
+          if isSearchFieldFocused {
+            SearchOperatorChipBar(
+              searchText: searchText,
+              isSignedIn: appState.isAuthenticated && !appState.userDID.isEmpty,
+              recentProfiles: viewModel.recentProfileSearches,
+              client: appState.atProtoClient,
+              primaryLanguageSetting: appState.appSettings.primaryLanguage,
+              onUpdateQuery: { updated in
+                searchText = updated
+              }
+            )
+            .catbirdTransition(.move(edge: .top).combined(with: .opacity))
+          }
           if shouldShowFilterBar {
                     SearchFilterBar(
                         filterState: viewModel.filterState,
@@ -1055,6 +1068,17 @@ enum SearchSuggestionsOverlayGate {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         isSearchFieldFocused = false
+      if ATProtoURIResolver.parse(trimmed) != nil {
+        Task { @MainActor in
+          await ATProtoURIResolver.open(
+            trimmed,
+            appState: appState,
+            sceneContext: sceneContext,
+            tabIndex: 1
+          )
+        }
+        return
+      }
         // The field can hold text the view model no longer has (for example after
         // "Explore Trending Content"), so always commit what the user sees.
         viewModel.searchQuery = trimmed
