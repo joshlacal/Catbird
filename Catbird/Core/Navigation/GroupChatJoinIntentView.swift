@@ -82,7 +82,8 @@ struct GroupChatJoinIntentView: View {
       title: String(
         localized: "Invalid Invite Link", comment: "Empty-state title when a group chat invite link is invalid."),
       systemImage: "link.badge.plus",
-      style: .overlay
+      style: .overlay,
+      allowsSupportReport: false
     )
   }
 
@@ -95,7 +96,8 @@ struct GroupChatJoinIntentView: View {
         localized: "Invite Link Disabled",
         comment: "Empty-state title when a group chat invite link was disabled."),
       systemImage: "slash.circle",
-      style: .overlay
+      style: .overlay,
+      allowsSupportReport: false
     )
   }
 

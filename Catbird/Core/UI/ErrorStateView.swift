@@ -38,6 +38,7 @@ struct ErrorStateView: View {
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
   @State var isSigningIn = false
   @State var isResettingServers = false
+  @State var supportSheetRequest: ErrorSupportSheetRequest?
   let error: Error?
   let title: String?
   let action: String?
@@ -45,6 +46,8 @@ struct ErrorStateView: View {
   let messageOverride: String?
   let systemImage: String?
   let style: Style
+  let supportCategory: DiagnosticProblemCategory?
+  let allowsSupportReport: Bool?
   let retryAction: (() -> Void)?
   let signInAction: (() -> Void)?
 
@@ -54,6 +57,8 @@ struct ErrorStateView: View {
     action: String? = nil,
     serverTarget: UserFacingError.ServerTarget? = nil,
     style: Style = .fullScreen,
+    supportCategory: DiagnosticProblemCategory? = nil,
+    allowsSupportReport: Bool? = nil,
     retryAction: (() -> Void)? = nil,
     signInAction: (() -> Void)? = nil
   ) {
@@ -64,6 +69,8 @@ struct ErrorStateView: View {
     self.messageOverride = nil
     self.systemImage = nil
     self.style = style
+    self.supportCategory = supportCategory
+    self.allowsSupportReport = allowsSupportReport
     self.retryAction = retryAction
     self.signInAction = signInAction
   }
@@ -73,6 +80,8 @@ struct ErrorStateView: View {
     title: String? = nil,
     systemImage: String? = nil,
     style: Style = .compact,
+    supportCategory: DiagnosticProblemCategory? = nil,
+    allowsSupportReport: Bool? = nil,
     retryAction: (() -> Void)? = nil,
     signInAction: (() -> Void)? = nil
   ) {
@@ -83,11 +92,21 @@ struct ErrorStateView: View {
     self.messageOverride = message
     self.systemImage = systemImage
     self.style = style
+    self.supportCategory = supportCategory
+    self.allowsSupportReport = allowsSupportReport
     self.retryAction = retryAction
     self.signInAction = signInAction
   }
 
   var body: some View {
+    contentBody
+      .sheet(item: $supportSheetRequest) { request in
+        request.makeSupportReportSheet(mlsRuntimeAllowed: isMLSRuntimeAllowed)
+      }
+  }
+
+  @ViewBuilder
+  private var contentBody: some View {
     switch style {
     case .fullScreen:
       screenBody
@@ -125,7 +144,7 @@ struct ErrorStateView: View {
       }
       .allowsHitTesting(false)
 
-      actionButtons
+      actionStack
     }
     .padding(Space.x3l)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -142,6 +161,9 @@ struct ErrorStateView: View {
       )
       if showsCustomServerRecovery {
         compactServerRecovery
+      }
+      if showsSupportReportButton {
+        supportReportButton(size: .sm)
       }
     }
     .accessibilityElement(children: .contain)
@@ -166,6 +188,19 @@ struct ErrorStateView: View {
       )
     }
     return retryAction != nil ? .retryOnly : .none
+  }
+
+  @ViewBuilder
+  private var actionStack: some View {
+    let hasPrimaryActions = showsCustomServerRecovery || actionMode != .none
+    if hasPrimaryActions || showsSupportReportButton {
+      VStack(spacing: Space.sm) {
+        actionButtons
+        if showsSupportReportButton {
+          supportReportButton(size: .md)
+        }
+      }
+    }
   }
 
   @ViewBuilder
