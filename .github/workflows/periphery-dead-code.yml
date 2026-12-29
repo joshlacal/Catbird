@@ -5,11 +5,11 @@ name: Periphery Dead Code Check
 # baseline (`.periphery-baseline.json`).
 #
 # - Pull requests that touch `.periphery-baseline.json` or `.periphery.yml` run
-#   a fast `ubuntu-24.04` diff-budget check to block baseline ceiling increases
-#   without allocating an `xcode-27` runner.
+#   a fast `ubuntu-24.04` diff-budget check automatically (no Mac runner or
+#   `run-ci` label required) to block baseline ceiling increases.
 # - Full single-architecture (`arm64`) indexed builds and Periphery scans run on
-#   `push` (`main`, `staging`), weekly `schedule`, and `workflow_dispatch` using
-#   an isolated `periphery` DerivedData cache.
+#   `push` (`main`, `staging`), `merge_group`, weekly `schedule`, and
+#   `workflow_dispatch` using an isolated `periphery` DerivedData cache.
 
 on:
   pull_request:
@@ -30,6 +30,8 @@ on:
       - "scripts/check_periphery_baseline.py"
       - ".github/workflows/periphery-dead-code.yml"
       - "scripts/ci/resolve_pr_base.sh"
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
   schedule:
     # Weekly Monday 07:00 UTC full-repository monotonic ratchet audit
@@ -37,7 +39,12 @@ on:
 
 concurrency:
   group: periphery-dead-code-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: >-
+    ${{
+      github.event_name == 'pull_request' &&
+      github.ref != 'refs/heads/main' &&
+      github.ref != 'refs/heads/staging'
+    }}
 
 permissions:
   contents: read

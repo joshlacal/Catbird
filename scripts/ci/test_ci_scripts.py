@@ -954,6 +954,14 @@ class DurationShardingGuardrailsTest(unittest.TestCase):
                 self.assertIn("-maximum-test-execution-time-allowance 900", text)
                 self.assertIn("branches: [main, staging]", text)
                 self.assertIn("pull_request:", text)
+                self.assertIn("types: [labeled]", text)
+                self.assertIn("merge_group:", text)
+                self.assertIn("github.event.label.name == 'run-ci'", text)
+                self.assertIn(
+                    "if: always() && !cancelled() && (github.event_name != 'pull_request' || "
+                    "(github.event.label.name == 'run-ci' && contains(github.event.pull_request.labels.*.name, 'run-ci')))",
+                    text,
+                )
             else:
                 self.assertIn("--target CatbirdUITests", text)
                 self.assertIn("--min-suites 20", text)
@@ -1009,6 +1017,10 @@ class DurationShardingGuardrailsTest(unittest.TestCase):
         self.assertIn("scripts/check_swiftlint_baseline_hook.sh", lint_wf)
         self.assertIn("scripts/design_lint.sh --check-ratchet", lint_wf)
         self.assertIn("DESIGN_DEBT_APPROVED", lint_wf)
+        self.assertIn("types: [labeled]", lint_wf)
+        self.assertIn("merge_group:", lint_wf)
+        self.assertIn("github.event.label.name == 'run-ci'", lint_wf)
+        self.assertIn("github.event.merge_group.base_sha || github.event.before", lint_wf)
 
         periphery = (self.WORKFLOWS / "periphery-dead-code.yml").read_text(encoding="utf-8")
         triggers = periphery.split("concurrency:", 1)[0]
@@ -1017,6 +1029,7 @@ class DurationShardingGuardrailsTest(unittest.TestCase):
         self.assertNotIn("Catbird/**", pr_block)
         self.assertIn(".periphery-baseline.json", pr_block)
         self.assertIn(".periphery.yml", pr_block)
+        self.assertIn("merge_group:", triggers)
         self.assertIn("runs-on: ubuntu-24.04", periphery)
         self.assertIn("if: github.event_name == 'pull_request'", periphery)
         self.assertIn("if: github.event_name != 'pull_request'", periphery)
