@@ -22,12 +22,18 @@ public struct ComposeWidgetHandoff: Equatable, Sendable {
     defaults: UserDefaults? = AppGroupConstants.sharedDefaults,
     now: Date = Date()
   ) -> ComposeWidgetHandoff {
-    let slotKey = "compose:\(configuredAccountID ?? "active")"
+    let slotKey = "\(WidgetDeepLink.Host.compose.rawValue):\(configuredAccountID ?? "active")"
     func link(to did: String) -> URL? {
-      composeURL(
+      WidgetDeepLink.compose(
         token: WidgetHandoffStore.registerToken(
-          forAccountDID: did, host: "compose", slotKey: slotKey, defaults: defaults, now: now)
-          ?? unavailableToken)
+          forAccountDID: did,
+          host: WidgetDeepLink.Host.compose.rawValue,
+          slotKey: slotKey,
+          defaults: defaults,
+          now: now
+        )
+          ?? unavailableToken
+      ).url
     }
 
     // Under App Lock the widget names nobody, but a configured account still applies.
@@ -37,7 +43,7 @@ public struct ComposeWidgetHandoff: Equatable, Sendable {
         displayName: nil,
         handle: nil,
         isSignedIn: true,
-        url: configuredAccountID.map(link(to:)) ?? composeURL(token: nil)
+        url: configuredAccountID.map(link(to:)) ?? WidgetDeepLink.compose().url
       )
     }
 
@@ -47,7 +53,7 @@ public struct ComposeWidgetHandoff: Equatable, Sendable {
     guard let account else {
       return ComposeWidgetHandoff(
         accountDID: nil, displayName: nil, handle: nil, isSignedIn: false,
-        url: composeURL(token: nil))
+        url: WidgetDeepLink.compose().url)
     }
     return ComposeWidgetHandoff(
       accountDID: account.did,
@@ -56,15 +62,5 @@ public struct ComposeWidgetHandoff: Equatable, Sendable {
       isSignedIn: true,
       url: link(to: account.did)
     )
-  }
-
-  private static func composeURL(token: String?) -> URL? {
-    var components = URLComponents()
-    components.scheme = "blue.catbird"
-    components.host = "compose"
-    if let token {
-      components.queryItems = [URLQueryItem(name: "token", value: token)]
-    }
-    return components.url
   }
 }
