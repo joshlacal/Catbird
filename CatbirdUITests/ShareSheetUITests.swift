@@ -21,6 +21,32 @@ final class ShareSheetUITests: SocialActionsUITestCase {
     XCTAssertTrue(send.waitForNonExistence(timeout: 5))
   }
 
+  func testMixedRecipientsUpdatePrivacyNoticeAndDeliveryCount() {
+    let app = launch()
+    app.buttons["shareButton"].tap()
+    let maya = app.buttons["Maya Okafor, encrypted chat"]
+    let theo = app.buttons["Theo Lindqvist"]
+    let send = app.buttons["postShareSend"]
+    let notice = app.descendants(matching: .any)["postShareMixedPrivacy"].firstMatch
+    XCTAssertTrue(maya.waitForExistence(timeout: 5))
+    maya.tap()
+    XCTAssertTrue(send.waitForExistence(timeout: 5))
+    XCTAssertFalse(notice.exists)
+    theo.tap()
+    XCTAssertTrue(notice.waitForExistence(timeout: 5))
+    XCTAssertEqual(send.label, "Send to 2 chats")
+    attach(app, name: "share-sheet-mixed-recipients")
+
+    app.buttons["Remove Theo Lindqvist"].tap()
+    XCTAssertTrue(notice.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(send.label, "Send to Maya Okafor, encrypted chat")
+    theo.tap()
+    XCTAssertTrue(notice.waitForExistence(timeout: 5))
+    send.tap()
+    XCTAssertTrue(app.staticTexts["Sent to 2 chats"].waitForExistence(timeout: 5))
+    XCTAssertTrue(send.waitForNonExistence(timeout: 5))
+  }
+
   func testFailedSendKeepsTheMessageAndCanBeRetried() {
     let app = launch()
     app.buttons["shareButton"].tap()

@@ -142,6 +142,15 @@ struct PostShareLiveServices {
           actionTitle: String(localized: "Open Chat", comment: "Toast action: opens the chat a post was sent to"),
           action: { openChat(conversation) }
         ))
+    case .sentBatch(let targets):
+      CatbirdFeedback.play(.messageSent)
+      appState.toastManager.show(
+        ToastItem(
+          message: String(
+            localized: "Sent to \(targets.count) chats",
+            comment: "Toast after sharing a post to multiple chats (%lld = number of chats)"),
+          icon: "checkmark.circle.fill"
+        ))
     case .failed(let target, let message, let retry):
       appState.toastManager.show(
         ToastItem(
@@ -153,7 +162,51 @@ struct PostShareLiveServices {
           actionTitle: String(localized: "Try Again", comment: "Toast action: sends the post again"),
           action: retry
         ))
+    case .failedBatch(let failedTargets, let sentCount, let message, let retry):
+      appState.toastManager.show(
+        ToastItem(
+          message: Self.batchFailureToastMessage(failedTargets: failedTargets, sentCount: sentCount, message: message),
+          icon: "exclamationmark.triangle.fill",
+          duration: 6,
+          actionTitle: String(localized: "Try Again", comment: "Toast action: sends the post again"),
+          action: retry
+        ))
     }
+  }
+
+  private static func batchFailureToastMessage(
+    failedTargets: [PostShareTarget],
+    sentCount: Int,
+    message: String
+  ) -> String {
+    if failedTargets.count == 1, let target = failedTargets.first {
+      if sentCount == 1 {
+        return String(
+          localized: "Sent to 1 chat. Not sent to \(target.title). \(message)",
+          comment: "Toast when 1 chat succeeded and 1 failed (%1$@ = failed chat name, %2$@ = reason)")
+      }
+      if sentCount > 1 {
+        return String(
+          localized: "Sent to \(sentCount) chats. Not sent to \(target.title). \(message)",
+          comment: "Toast when multiple chats succeeded and 1 failed")
+      }
+      return String(
+        localized: "Not sent to \(target.title). \(message)",
+        comment: "Toast when sharing a post to a chat failed (%1$@ = person or group name, %2$@ = reason)")
+    }
+    if sentCount == 1 {
+      return String(
+        localized: "Sent to 1 chat. Not sent to \(failedTargets.count) chats.",
+        comment: "Toast when 1 chat succeeded and multiple failed (%lld = failed count)")
+    }
+    if sentCount > 1 {
+      return String(
+        localized: "Sent to \(sentCount) chats. Not sent to \(failedTargets.count) chats.",
+        comment: "Toast when multiple chats succeeded and multiple failed (%1$lld = sent count, %2$lld = failed count)")
+    }
+    return String(
+      localized: "Not sent to \(failedTargets.count) chats. \(message)",
+      comment: "Toast when sharing a post to multiple chats failed (%1$lld = failed count, %2$@ = reason)")
   }
 
   private func openChat(_ conversation: PostShareTarget.Route) {

@@ -3451,10 +3451,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   ) {
     notificationLogger.info("User interacted with notification: \(userInfo)")
     if let kind = userInfo["kind"] as? String, kind == "circle_activity" {
-      Task { @MainActor in
-        await self.handlePush(userInfo)
-      }
-      completionHandler()
+      handleCircleActivityNotificationTap(userInfo: userInfo, completionHandler: completionHandler)
       return
     }
 
@@ -3487,15 +3484,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
           completionHandler()
           return
         }
-        SceneRouteCoordinator.shared.submit(SceneRouteRequest(
-          accountDID: target.accountDID,
-          command: .showTab(AppNavigationManager.chatTabIndex, resetPath: true),
-          preferredSceneID: target.preferredSceneID
-        ))
-        if opensDevices {
-          // Messages presents Devices, where the new device can be removed.
-          NotificationCenter.default.post(name: RecoveryDeviceNotifier.openDevicesNotification, object: nil)
-        }
+        SceneRouteCoordinator.shared.submit(
+          SceneRouteRequest(
+            accountDID: target.accountDID,
+            command: opensDevices
+              ? .openEncryptedChatDevices
+              : .showTab(AppNavigationManager.chatTabIndex, resetPath: true),
+            preferredSceneID: target.preferredSceneID
+          )
+        )
         completionHandler()
       }
       return
@@ -3532,9 +3529,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         // Navigate to MLS conversation
         notificationLogger.info(
           "MLS notification tapped - navigating to conversation: \(convoId.prefix(16))...")
-        #if os(iOS)
         await handleMLSNotificationNavigation(convoId, target: target)
-        #endif
 
         completionHandler()
       }
@@ -3556,9 +3551,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
         notificationLogger.info(
           "Chat notification tapped - navigating to conversation: \(convoId)")
-        #if os(iOS)
         await handleChatNotificationNavigation(convoId, target: target)
-        #endif
 
         await MainActor.run {
           completionHandler()

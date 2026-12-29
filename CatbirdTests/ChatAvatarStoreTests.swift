@@ -179,6 +179,29 @@ struct ChatAvatarStoreTests {
     #expect(ChatAvatarStore.thumbnailJPEG(from: Data("not an image".utf8)) == nil)
   }
 
+  @Test(
+    "thumbnailJPEG selects the designated primary image of multi-image HEIF",
+    .enabled(
+      if: ComposerHEIFFixtures.encodes(.heic),
+      "HEIC encoder cannot finalize a fixture on this host"
+    )
+  )
+  func thumbnailJPEGUsesHEIFPrimaryImage() throws {
+    let heic = try #require(ComposerHEIFFixtures.heicWithSecondImagePrimary())
+    let jpeg = try #require(ChatAvatarStore.thumbnailJPEG(from: heic, maxPixelSize: 96))
+
+    let size = try pixelSize(of: jpeg)
+    #expect(size.width == 64)
+    #expect(size.height == 96)
+
+    let actual = ComposerHEIFFixtures.storedQuadrantColours(of: jpeg)
+    let expected = ComposerHEIFFixtures.expectedUprightColours(orientation: 6)
+    #expect(
+      ComposerHEIFFixtures.coloursMatch(actual, expected),
+      "Expected HEIF primary image quadrants, got \(String(describing: actual))"
+    )
+  }
+
   @Test("The store saves under the account-hash cache directory, excludes from backup, and hashes source metadata")
   func storeFollowsTheProfileAndProtectsFiles() async throws {
     let container = try scratchContainer()
