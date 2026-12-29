@@ -174,9 +174,6 @@
       "raw_spacing" : 32,
       "swiftlint.no_raw_corner_radius" : 4
     },
-    "Catbird/Features/Chat/Models/MessageRequestsStore.swift" : {
-      "raw_animation" : 4
-    },
     "Catbird/Features/Chat/Views/BlockedConversationFooter.swift" : {
       "off_grid_spacing" : 1,
       "raw_color" : 1,
@@ -189,34 +186,6 @@
       "raw_font" : 1,
       "raw_spacing" : 2,
       "swiftlint.no_raw_corner_radius" : 1
-    },
-    "Catbird/Features/Chat/Views/ChatSettingsView.swift" : {
-      "raw_spacing" : 2
-    },
-    "Catbird/Features/Chat/Views/Components/RequestRow.swift" : {
-      "raw_color" : 2
-    },
-    "Catbird/Features/Chat/Views/ContactSearchList.swift" : {
-      "deprecated_foreground_color" : 3,
-      "raw_spacing" : 1
-    },
-    "Catbird/Features/Chat/Views/ConversationKindChooserView.swift" : {
-      "off_grid_spacing" : 3,
-      "raw_color" : 1,
-      "raw_spacing" : 3
-    },
-    "Catbird/Features/Chat/Views/ConversationManagementView.swift" : {
-      "deprecated_foreground_color" : 6,
-      "raw_color" : 3
-    },
-    "Catbird/Features/Chat/Views/MessageRequestsView.swift" : {
-      "raw_color" : 1,
-      "raw_corner_radius" : 1,
-      "raw_spacing" : 1,
-      "swiftlint.no_raw_corner_radius" : 1
-    },
-    "Catbird/Features/Chat/Views/ReportConversationView.swift" : {
-      "raw_color" : 2
     },
     "Catbird/Features/Circles/Views/CircleFeedItemRow.swift" : {
       "raw_spacing" : 4
@@ -684,21 +653,6 @@
     "Catbird/Features/UnifiedChat/Views/Components/UnifiedInputBar.swift" : {
       "raw_color" : 3
     },
-    "Catbird/Features/UnifiedChat/Views/Components/UnifiedMessageReactions.swift" : {
-      "raw_transition" : 1
-    },
-    "Catbird/Features/UnifiedChat/Views/Components/UnifiedSystemMessageView.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_font" : 3,
-      "raw_spacing" : 2
-    },
-    "Catbird/Features/UnifiedChat/Views/iOS/ChatCollectionViewController.swift" : {
-      "off_grid_spacing" : 1,
-      "raw_color" : 5,
-      "raw_corner_radius" : 1,
-      "raw_spacing" : 4,
-      "swiftlint.no_raw_corner_radius" : 1
-    },
     "Catbird/Features/UnifiedChat/Views/macOS/ChatListView.swift" : {
       "raw_animation" : 1,
       "raw_spacing" : 7
@@ -708,23 +662,23 @@
     }
   },
   "ruleTotals" : {
-    "deprecated_foreground_color" : 88,
-    "off_grid_spacing" : 51,
-    "raw_animation" : 28,
-    "raw_color" : 301,
-    "raw_corner_radius" : 35,
-    "raw_font" : 110,
-    "raw_spacing" : 533,
+    "deprecated_foreground_color" : 79,
+    "off_grid_spacing" : 46,
+    "raw_animation" : 24,
+    "raw_color" : 287,
+    "raw_corner_radius" : 33,
+    "raw_font" : 107,
+    "raw_spacing" : 520,
     "raw_symbol_effect" : 4,
-    "raw_transition" : 19,
+    "raw_transition" : 18,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 6,
-    "swiftlint.no_raw_corner_radius" : 34,
+    "swiftlint.no_raw_corner_radius" : 32,
     "swiftlint.no_raw_system_font_size" : 16,
     "swiftlint.no_raw_system_text_style_font" : 2,
     "swiftlint.no_raw_text_style_font" : 35,
     "unreasoned_lint_disable" : 1
   },
   "schemaVersion" : 1,
-  "totalViolations" : 1264
+  "totalViolations" : 1211
 }

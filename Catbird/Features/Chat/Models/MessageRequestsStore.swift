@@ -31,8 +31,12 @@ protocol MessageRequestsStore: AnyObject, Observable {
   func refresh() async
   /// Accepts the request. Returns where to go on success, nil on failure.
   func accept(_ item: MessageRequestItem) async -> MessageRequestAcceptance?
+  /// Accepts the request and immediately sends a first reply when `text` is non-empty.
+  func acceptAndReply(_ item: MessageRequestItem, text: String) async -> MessageRequestAcceptance?
   /// Declines the request. Returns true once it has been removed.
   func decline(_ item: MessageRequestItem) async -> Bool
+  /// Batch-declines multiple pending Bluesky and/or encrypted requests.
+  func decline(_ items: [MessageRequestItem]) async
   /// Blocks the sender and closes the request. Returns true on success.
   func blockAndClose(_ item: MessageRequestItem) async -> Bool
   /// Declines every pending Bluesky request.
@@ -51,6 +55,16 @@ extension MessageRequestsStore {
   var isEmpty: Bool {
     blueskyRequests.isEmpty && encryptedRequests.isEmpty && outgoingJoinRequests.isEmpty
       && groupInvitationNotes.isEmpty && savedInvitationNotes.isEmpty
+  }
+
+  func decline(_ items: [MessageRequestItem]) async {
+    for item in items {
+      _ = await decline(item)
+    }
+  }
+
+  func acceptAndReply(_ item: MessageRequestItem, text: String) async -> MessageRequestAcceptance? {
+    await accept(item)
   }
 }
 
@@ -226,7 +240,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         incoming.map { ($0.conversationId, $0) },
         uniquingKeysWith: { _, latest in latest }
       )
-      withAnimation {
+      Motion.withAnimation(.enter, reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled) {
         loadedEncryptedRequests = items.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
       }
     } catch is CancellationError {
@@ -265,7 +279,9 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         try ensureCurrent(coordinator, generation: generation)
         try await coordinator.acceptDirectRequest(requestId: row.requestId)
         try ensureCurrent(coordinator, generation: generation)
-        withAnimation { loadedEncryptedRequests.removeAll { $0.id == item.id } }
+        Motion.withAnimation(.exit, reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled) {
+          loadedEncryptedRequests.removeAll { $0.id == item.id }
+        }
         await appState.loadMLSConversations()
         return .encrypted(conversationID: conversationID)
       } catch is CancellationError {
@@ -284,6 +300,33 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         return nil
       }
     }
+  }
+
+  func acceptAndReply(_ item: MessageRequestItem, text: String) async -> MessageRequestAcceptance? {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let generation = self.generation
+    guard let acceptance = await accept(item) else { return nil }
+    guard !trimmed.isEmpty, isCurrentAccount(generation: generation) else { return acceptance }
+
+    switch acceptance {
+    case .bluesky(let convoID):
+      let sent = await appState.chatManager.sendMessage(convoId: convoID, text: trimmed)
+      if !sent {
+        appState.chatManager.errorState = nil
+        logger.error("Accepted Bluesky request \(convoID, privacy: .public) but failed to send initial reply")
+      }
+    case .encrypted(let conversationID):
+      do {
+        let coordinator = try await currentCoordinator(generation: generation)
+        try ensureCurrent(coordinator, generation: generation)
+        _ = try await coordinator.sendMessage(conversationId: conversationID, text: trimmed)
+      } catch is CancellationError {
+        return acceptance
+      } catch {
+        logger.error("Accepted encrypted request \(conversationID, privacy: .public) but failed to send initial reply: \(error.localizedDescription, privacy: .public)")
+      }
+    }
+    return acceptance
   }
 
   func decline(_ item: MessageRequestItem) async -> Bool {
@@ -309,7 +352,9 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         try ensureCurrent(coordinator, generation: generation)
         try await coordinator.declineDirectRequest(requestId: row.requestId)
         try ensureCurrent(coordinator, generation: generation)
-        withAnimation { loadedEncryptedRequests.removeAll { $0.id == item.id } }
+        Motion.withAnimation(.exit, reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled) {
+          loadedEncryptedRequests.removeAll { $0.id == item.id }
+        }
         await reconcileEncrypted()
         return true
       } catch is CancellationError {
@@ -360,7 +405,9 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
         try ensureCurrent(coordinator, generation: generation)
         try await coordinator.declineDirectRequest(requestId: row.requestId)
         try ensureCurrent(coordinator, generation: generation)
-        withAnimation { loadedEncryptedRequests.removeAll { $0.id == item.id } }
+        Motion.withAnimation(.exit, reduceMotion: CatbirdAccessibilityRuntime.isReduceMotionEnabled) {
+          loadedEncryptedRequests.removeAll { $0.id == item.id }
+        }
         await reconcileEncrypted()
         return true
       }

@@ -158,7 +158,6 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     button.translatesAutoresizingMaskIntoConstraints = false
     button.accessibilityLabel = newMessagesTitle
     button.accessibilityHint = String(localized: "Jump to latest messages", comment: "Accessibility hint for the new messages pill button")
-    button.layer.shadowColor = UIColor.black.cgColor
     button.layer.shadowOpacity = 0.12
     button.layer.shadowRadius = 8
     button.layer.shadowOffset = CGSize(width: 0, height: 2)
@@ -340,8 +339,28 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     }
   }
 
+  private var resolvedTheme: CatbirdThemeColors {
+    CatbirdThemeColors.resolve(
+      themeManager: appState?.themeManager,
+      colorScheme: ColorScheme(traitCollection.userInterfaceStyle) ?? .light,
+      contrast: ColorSchemeContrast(traitCollection.accessibilityContrast) ?? .standard
+    )
+  }
+
+  private func applyNewMessagesPillTheme() {
+    let theme = resolvedTheme
+    if theme.isTrueBlack {
+      newMessagesPillButton.layer.shadowOpacity = 0
+      newMessagesPillButton.layer.shadowColor = UIColor.clear.cgColor
+    } else {
+      newMessagesPillButton.layer.shadowOpacity = 1
+      newMessagesPillButton.layer.shadowColor = UIColor(theme.shadowColor()).cgColor
+    }
+  }
+
   private func handleLiveAppearanceChange() {
     guard isViewLoaded, diffableDataSource != nil else { return }
+    applyNewMessagesPillTheme()
     var snapshot = diffableDataSource.snapshot()
     let items = snapshot.itemIdentifiers
     guard !items.isEmpty else { return }
@@ -475,11 +494,17 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   private func setupNewMessagesPill() {
     view.addSubview(newMessagesPillButton)
       updateNewMessagesFont()
+      applyNewMessagesPillTheme()
       NotificationCenter.default.addObserver(
         self, selector: #selector(updateNewMessagesFont), name: Notification.Name("FontChanged"), object: nil)
-      let contentSize = UITraitPreferredContentSizeCategory.self
-      newMessagesPillButton.registerForTraitChanges([contentSize]) { [weak self] (_: UIButton, _) in
+      let traits: [UITrait] = [
+        UITraitPreferredContentSizeCategory.self,
+        UITraitUserInterfaceStyle.self,
+        UITraitAccessibilityContrast.self
+      ]
+      newMessagesPillButton.registerForTraitChanges(traits) { [weak self] (_: UIButton, _) in
         self?.updateNewMessagesFont()
+        self?.applyNewMessagesPillTheme()
       }
     newMessagesPillButton.addTarget(self, action: #selector(didTapNewMessagesPill), for: .touchUpInside)
 
@@ -1739,9 +1764,10 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
     if highlight {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-        guard let cell = self?.collectionView.cellForItem(at: indexPath) else { return }
+        guard let self, let cell = self.collectionView.cellForItem(at: indexPath) else { return }
+        let highlightColor = UIColor(self.resolvedTheme.surface(.card))
         CatbirdUIMotion.animate(.instant) {
-          cell.contentView.backgroundColor = UIColor.systemFill.withAlphaComponent(0.3)
+          cell.contentView.backgroundColor = highlightColor
         } completion: { [weak cell] in
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             guard let cell else { return }
@@ -1936,10 +1962,11 @@ extension ChatCollectionViewController: ChatMessageContextMenuFixtureReporting {
 private struct TypingIndicatorView: View {
   let avatarURL: URL?
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.catbirdTheme) private var theme
   @State private var animate = false
 
   var body: some View {
-    HStack(spacing: 8) {
+    HStack(spacing: Space.sm) {
       if let avatarURL {
         let request = ImageRequestFactory.avatar(avatarURL, pointSize: 28, scale: displayScale)
         LazyImage(request: request) { state in
@@ -1949,22 +1976,22 @@ private struct TypingIndicatorView: View {
               .scaledToFill()
           } else {
             Circle()
-              .fill(Color.gray.opacity(0.3))
+              .fill(theme.surface(.card))
           }
         }
         .frame(width: 28, height: 28)
         .clipShape(Circle())
       } else {
         Circle()
-          .fill(Color.gray.opacity(0.3))
+          .fill(theme.surface(.card))
           .frame(width: 28, height: 28)
       }
 
-      HStack(spacing: 6) {
+      HStack(spacing: Space.xs) {
         ForEach(0..<3, id: \.self) { index in
           Circle()
-            .fill(Color.secondary)
-            .frame(width: 8, height: 8)
+            .fill(theme.text(.secondary))
+            .frame(width: Space.sm, height: Space.sm)
             .scaleEffect(animate ? 1.0 : 0.6)
             .opacity(animate ? 1 : 0.4)
             .catbirdAnimation(
@@ -1976,12 +2003,12 @@ private struct TypingIndicatorView: View {
             )
         }
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
-      .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 16))
+      .padding(.horizontal, Space.md)
+      .padding(.vertical, Space.sm)
+      .background(theme.surface(.card), in: Radius.lg.shape)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.leading, 12)
+    .padding(.leading, Space.md)
     .onAppear { animate = true }
   }
 }

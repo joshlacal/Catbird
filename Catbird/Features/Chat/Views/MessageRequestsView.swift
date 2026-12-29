@@ -108,11 +108,19 @@ extension MessageRequestRoute {
 
 // MARK: - Screen
 
+private enum MessageRequestFilter: String, Hashable, CaseIterable {
+  case all
+  case encrypted
+  case bluesky
+}
+
 /// The Message Requests list. One inset-grouped list with a section per
 /// provider; profiles and request details push inside the sheet's own stack
 /// so nothing is pushed onto the tab underneath.
 struct MessageRequestsScreen: View {
   @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let store: any MessageRequestsStore
   let onAccepted: (MessageRequestAcceptance) -> Void
   let onClose: () -> Void
@@ -127,8 +135,13 @@ struct MessageRequestsScreen: View {
   @State private var noteDraft: MLSDirectComposeDraft?
   @State private var showingChatSettings = false
   @State private var showingDeclineAll = false
+  @State private var showingBatchDecline = false
   @State private var withdrawalCandidate: ChatBskyGroupDefs.JoinRequestConvoView?
   @State private var isUpdatingBluesky = false
+  @State private var filter: MessageRequestFilter = .all
+  @State private var isSelecting = false
+  @State private var selectedRequestIDs: Set<MessageRequestItem.ID> = []
+  @State private var isBatchDeclining = false
 
   init(
     store: any MessageRequestsStore,
@@ -205,6 +218,27 @@ struct MessageRequestsScreen: View {
       Text("This declines incoming Bluesky requests. Your outgoing join requests and encrypted chats stay unchanged.")
     }
     .confirmationDialog(
+      String(
+        localized: "Decline \(selectedPendingItems.count) Selected Requests?",
+        comment: "Confirmation dialog title for batch-declining selected Bluesky and encrypted message requests (%lld = count)"
+      ),
+      isPresented: $showingBatchDecline,
+      titleVisibility: .visible
+    ) {
+      Button(
+        String(
+          localized: "Decline \(selectedPendingItems.count) Requests",
+          comment: "Destructive confirm button for batch-declining selected message requests (%lld = count)"
+        ),
+        role: .destructive
+      ) {
+        Task { await batchDeclineSelected() }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Selected Bluesky and encrypted message requests will be declined and removed.")
+    }
+    .confirmationDialog(
       "Withdraw Join Request?",
       isPresented: Binding(get: { withdrawalCandidate != nil }, set: { if !$0 { withdrawalCandidate = nil } }),
       titleVisibility: .visible,
@@ -259,51 +293,181 @@ struct MessageRequestsScreen: View {
     }
   }
 
+  private var allPendingRequests: [MessageRequestItem] {
+    store.blueskyRequests + store.encryptedRequests
+  }
+
+  private var filteredBlueskyRequests: [MessageRequestItem] {
+    filter == .encrypted ? [] : store.blueskyRequests
+  }
+
+  private var filteredEncryptedRequests: [MessageRequestItem] {
+    filter == .bluesky ? [] : store.encryptedRequests
+  }
+
+  private var visiblePendingRequests: [MessageRequestItem] {
+    filteredBlueskyRequests + filteredEncryptedRequests
+  }
+
+  private var selectedPendingItems: [MessageRequestItem] {
+    allPendingRequests.filter { selectedRequestIDs.contains($0.id) }
+  }
+
+  private var allVisibleSelected: Bool {
+    !visiblePendingRequests.isEmpty && visiblePendingRequests.allSatisfy { selectedRequestIDs.contains($0.id) }
+  }
+
   private var requestList: some View {
-    List {
-      ForEach(MessageRequestPresentation.sections(bluesky: store.blueskyRequests, encrypted: store.encryptedRequests)) { section in
-        Section {
-          ForEach(section.items) { item in
-            row(for: item)
-          }
-        } header: {
-          MessageRequestsSectionHeader(source: section.source, count: section.items.count)
-        } footer: {
-          if section.source == .encrypted {
-            Text("Encrypted requests are end-to-end encrypted. Only the people in the chat can read them.")
-          }
-        }
+    VStack(spacing: 0) {
+      if !allPendingRequests.isEmpty {
+        filterStrip
+        CatbirdHairline()
       }
-      if !store.outgoingJoinRequests.isEmpty {
-        Section("Sent Group Requests") {
-          ForEach(store.outgoingJoinRequests, id: \.convoId) { request in
-            VStack(alignment: .leading, spacing: Space.xs) {
-              Text(verbatim: request.name)
-                .appFont(AppTextRole.body.weight(.semibold))
-              Text("Waiting for approval from @\(request.owner.handle.description)")
-                .appFont(AppTextRole.subheadline)
-                .foregroundStyle(.secondary)
-              Button("Withdraw Request", role: .destructive) { withdrawalCandidate = request }
-                .buttonStyle(.borderless)
-                .frame(minHeight: ControlHeight.minHitTarget)
-                .disabled(isUpdatingBluesky || store.isLoading)
-                .accessibilityIdentifier("messageRequests.withdraw.\(request.convoId)")
+
+      List {
+        ForEach(MessageRequestPresentation.sections(bluesky: filteredBlueskyRequests, encrypted: filteredEncryptedRequests)) { section in
+          Section {
+            ForEach(section.items) { item in
+              row(for: item)
+            }
+          } header: {
+            MessageRequestsSectionHeader(source: section.source, count: section.items.count)
+          } footer: {
+            if section.source == .encrypted {
+              Text("Encrypted requests are end-to-end encrypted. Only the people in the chat can read them.")
             }
           }
         }
+        if filter != .encrypted && !store.outgoingJoinRequests.isEmpty {
+          Section("Sent Group Requests") {
+            ForEach(store.outgoingJoinRequests, id: \.convoId) { request in
+              VStack(alignment: .leading, spacing: Space.xs) {
+                Text(verbatim: request.name)
+                  .appFont(AppTextRole.body.weight(.semibold))
+                Text("Waiting for approval from @\(request.owner.handle.description)")
+                  .appFont(AppTextRole.subheadline)
+                  .foregroundStyle(.secondary)
+                Button("Withdraw Request", role: .destructive) { withdrawalCandidate = request }
+                  .buttonStyle(.borderless)
+                  .frame(minHeight: ControlHeight.minHitTarget)
+                  .disabled(isUpdatingBluesky || store.isLoading)
+                  .accessibilityIdentifier("messageRequests.withdraw.\(request.convoId)")
+              }
+            }
+          }
+        }
+        if filter != .bluesky {
+          invitationNoteSections
+        }
       }
-      invitationNoteSections
+      .modifier(MessageRequestsListStyle())
+      .catbirdAnimation(Motion.enter, value: store.blueskyRequests.map(\.id))
+      .catbirdAnimation(Motion.enter, value: store.encryptedRequests.map(\.id))
+      .accessibilityIdentifier("messageRequests.list")
     }
-    .modifier(MessageRequestsListStyle())
-    .catbirdAnimation(Motion.enter, value: store.blueskyRequests.map(\.id))
-    .catbirdAnimation(Motion.enter, value: store.encryptedRequests.map(\.id))
-    .accessibilityIdentifier("messageRequests.list")
+    .safeAreaInset(edge: .bottom) {
+      if isSelecting {
+        batchTriageBar
+      }
+    }
+    .onChange(of: allPendingRequests.map(\.id)) { _, validIDs in
+      let validSet = Set(validIDs)
+      selectedRequestIDs = selectedRequestIDs.intersection(validSet)
+      if validSet.isEmpty && isSelecting {
+        isSelecting = false
+      }
+    }
+  }
+
+  private var filterStrip: some View {
+    let totalCount = allPendingRequests.count
+    let encryptedCount = store.encryptedRequests.count
+    let blueskyCount = store.blueskyRequests.count
+
+    return ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: Space.sm) {
+        CatbirdChip(
+          title: Text("All \(totalCount)", comment: "Filter chip showing all message requests (%lld = count)").monospacedDigit(),
+          isSelected: filter == .all
+        ) {
+          filter = .all
+        }
+        .accessibilityIdentifier("messageRequests.filter.all")
+
+        CatbirdChip(
+          title: Text("Encrypted \(encryptedCount)", comment: "Filter chip showing encrypted message requests (%lld = count)").monospacedDigit(),
+          systemImage: "lock.fill",
+          isSelected: filter == .encrypted
+        ) {
+          filter = .encrypted
+        }
+        .accessibilityIdentifier("messageRequests.filter.encrypted")
+
+        CatbirdChip(
+          title: Text("Bluesky \(blueskyCount)", comment: "Filter chip showing Bluesky message requests (%lld = count)").monospacedDigit(),
+          isSelected: filter == .bluesky
+        ) {
+          filter = .bluesky
+        }
+        .accessibilityIdentifier("messageRequests.filter.bluesky")
+      }
+      .padding(.horizontal, Space.lg)
+      .padding(.vertical, Space.sm)
+    }
+    .background(theme.surface(.canvas))
+  }
+
+  private var batchTriageBar: some View {
+    VStack(spacing: Space.sm) {
+      HStack(spacing: Space.md) {
+        Button(allVisibleSelected ? "Deselect All" : "Select All") {
+          toggleSelectAllVisible()
+        }
+        .appFont(AppTextRole.subheadline.weight(.semibold))
+        .buttonStyle(.borderless)
+        .catbirdMinHitTarget()
+        .disabled(isBatchDeclining || visiblePendingRequests.isEmpty)
+        .accessibilityIdentifier("messageRequests.selectAll")
+
+        Spacer(minLength: Space.xs)
+
+        Text(
+          "\(selectedPendingItems.count) selected",
+          comment: "Count of selected message requests in batch triage mode (%lld = count)"
+        )
+        .appFont(AppTextRole.footnote)
+        .monospacedDigit()
+        .foregroundStyle(theme.text(.secondary))
+      }
+
+      Button(role: .destructive) {
+        showingBatchDecline = true
+      } label: {
+        Text(
+          "Decline Selected (\(selectedPendingItems.count))",
+          comment: "Batch decline button label with selected count (%lld = count)"
+        )
+        .monospacedDigit()
+      }
+      .buttonStyle(.catbird(.destructive, size: .md, fullWidth: true, isLoading: isBatchDeclining))
+      .disabled(selectedPendingItems.isEmpty || isBatchDeclining)
+      .accessibilityIdentifier("messageRequests.batchDecline")
+    }
+    .padding(.horizontal, Space.lg)
+    .padding(.vertical, Space.md)
+    .background(theme.surface(.elevated))
+    .overlay(alignment: .top) {
+      CatbirdHairline()
+    }
   }
 
   private func row(for item: MessageRequestItem) -> some View {
     RequestRow(
       item: item,
       inFlight: store.inFlight[item.id],
+      isSelecting: isSelecting,
+      isSelected: selectedRequestIDs.contains(item.id),
+      onToggleSelect: { toggleSelection(for: item.id) },
       onOpenProfile: { did in path.append(NavigationDestination.profile(did)) },
       onOpenDetail: { path.append(MessageRequestRoute.detail(item.id)) },
       onAccept: { Task { await accept(item) } },
@@ -389,7 +553,10 @@ struct MessageRequestsScreen: View {
           }
         },
         onBlock: { requestBlock(item, fromDetail: true) },
-        onReport: { Task { await requestReport(item) } }
+        onReport: { Task { await requestReport(item) } },
+        onAcceptAndReply: { replyText in
+          Task { await acceptAndReply(item, text: replyText) }
+        }
       )
     case .handled:
       ContentUnavailableView(
@@ -408,7 +575,21 @@ struct MessageRequestsScreen: View {
       Button("Close") { onClose() }
         .keyboardShortcut(.cancelAction)
     }
-    ToolbarItem(placement: .primaryAction) {
+    ToolbarItemGroup(placement: .primaryAction) {
+      if !allPendingRequests.isEmpty {
+        Button(isSelecting ? "Done" : "Select") {
+          Motion.withAnimation(.instant, reduceMotion: reduceMotion) {
+            isSelecting.toggle()
+            if !isSelecting {
+              selectedRequestIDs.removeAll()
+            }
+          }
+        }
+        .appFont(AppTextRole.subheadline.weight(.semibold))
+        .disabled(isBatchDeclining)
+        .accessibilityIdentifier("messageRequests.selectToggle")
+      }
+
       Menu {
         Button {
           Task { await store.refresh() }
@@ -453,6 +634,43 @@ struct MessageRequestsScreen: View {
   private func accept(_ item: MessageRequestItem) async {
     guard let acceptance = await store.accept(item) else { return }
     onAccepted(acceptance)
+  }
+
+  private func acceptAndReply(_ item: MessageRequestItem, text: String) async {
+    guard let acceptance = await store.acceptAndReply(item, text: text) else { return }
+    onAccepted(acceptance)
+  }
+
+  private func toggleSelection(for id: MessageRequestItem.ID) {
+    if selectedRequestIDs.contains(id) {
+      selectedRequestIDs.remove(id)
+    } else {
+      selectedRequestIDs.insert(id)
+    }
+  }
+
+  private func toggleSelectAllVisible() {
+    if allVisibleSelected {
+      for item in visiblePendingRequests {
+        selectedRequestIDs.remove(item.id)
+      }
+    } else {
+      for item in visiblePendingRequests {
+        selectedRequestIDs.insert(item.id)
+      }
+    }
+  }
+
+  private func batchDeclineSelected() async {
+    let items = selectedPendingItems
+    guard !items.isEmpty, !isBatchDeclining else { return }
+    isBatchDeclining = true
+    defer { isBatchDeclining = false }
+    await store.decline(items)
+    selectedRequestIDs.removeAll()
+    if allPendingRequests.isEmpty {
+      isSelecting = false
+    }
   }
 
   private func requestBlock(_ item: MessageRequestItem, fromDetail: Bool) {
@@ -644,8 +862,8 @@ private struct MessageRequestsListStyle: ViewModifier {
 
 // MARK: - Request Detail
 
-/// Read-only view of one request: the full message, who is in the chat (each
-/// opens their profile), and a floating Decline/Accept bar.
+/// Detail view of one request: the full message, who is in the chat (each
+/// opens their profile), and a floating Decline/Accept bar with inline accept-and-reply.
 struct MessageRequestDetailView: View {
   let item: MessageRequestItem
   let inFlight: MessageRequestDecision?
@@ -654,8 +872,14 @@ struct MessageRequestDetailView: View {
   let onDecline: () -> Void
   let onBlock: () -> Void
   let onReport: () -> Void
+  var onAcceptAndReply: ((String) -> Void)? = nil
 
   @Environment(\.catbirdTheme) private var theme
+  @State private var replyText = ""
+
+  private var trimmedReplyText: String {
+    replyText.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
 
   var body: some View {
     ScrollView {
@@ -681,10 +905,14 @@ struct MessageRequestDetailView: View {
     .background(theme.surface(.canvas))
     .safeAreaInset(edge: .bottom) {
       RequestDecisionBar(inFlight: inFlight, onAccept: onAccept, onDecline: onDecline) {
-        Text("Accepting moves this chat to your inbox so you can reply.")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(.secondary)
-          .multilineTextAlignment(.center)
+        if onAcceptAndReply != nil {
+          inlineAcceptAndReplyBar
+        } else {
+          Text("Accepting moves this chat to your inbox so you can reply.")
+            .appFont(AppTextRole.caption)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+        }
       }
     }
     .navigationTitle(
@@ -694,6 +922,50 @@ struct MessageRequestDetailView: View {
     )
     .toolbarTitleDisplayMode(.inline)
     .accessibilityIdentifier("messageRequests.detailView")
+  }
+
+  private var inlineAcceptAndReplyBar: some View {
+    HStack(spacing: Space.sm) {
+      TextField(
+        String(localized: "Accept and reply…", comment: "Placeholder for inline accept-and-reply input on a message request"),
+        text: $replyText,
+        axis: .vertical
+      )
+      .appFont(AppTextRole.body)
+      .lineLimit(1...3)
+      .disabled(inFlight != nil)
+      .submitLabel(.send)
+      .onSubmit {
+        submitAcceptAndReply()
+      }
+      .accessibilityIdentifier("messageRequests.detail.replyField")
+
+      Button {
+        submitAcceptAndReply()
+      } label: {
+        Image(systemName: "arrow.up")
+          .accessibilityHidden(true)
+      }
+      .buttonStyle(.catbird(.primary, size: .sm))
+      .disabled(trimmedReplyText.isEmpty || inFlight != nil)
+      .accessibilityLabel(
+        Text("Accept and send reply", comment: "VoiceOver label for inline accept-and-reply send button")
+      )
+      .accessibilityIdentifier("messageRequests.detail.sendReply")
+    }
+    .padding(.leading, Space.md)
+    .padding(.trailing, Space.xs)
+    .padding(.vertical, Space.xs)
+    .background(theme.surface(.elevated), in: Radius.md.shape)
+    .overlay {
+      Radius.md.shape.strokeBorder(theme.border(.subtle), lineWidth: 1)
+    }
+  }
+
+  private func submitAcceptAndReply() {
+    let text = trimmedReplyText
+    guard !text.isEmpty, inFlight == nil, let onAcceptAndReply else { return }
+    onAcceptAndReply(text)
   }
 
   private var header: some View {
@@ -709,10 +981,17 @@ struct MessageRequestDetailView: View {
               .appFont(AppTextRole.caption)
           }
         }
-        if let handle = item.sender?.secondaryHandle {
-          Text(verbatim: handle)
-            .appFont(AppTextRole.footnote)
-            .foregroundStyle(.secondary)
+        HStack(spacing: Space.sm) {
+          if let handle = item.sender?.secondaryHandle {
+            Text(verbatim: handle)
+              .appFont(AppTextRole.footnote)
+              .foregroundStyle(.secondary)
+          }
+          if item.source == .encrypted {
+            Label("Encrypted", systemImage: "lock.fill")
+              .appFont(AppTextRole.caption.weight(.semibold))
+              .foregroundStyle(theme.semantic(.encryptionShield))
+          }
         }
         if let context = item.context {
           Text(context)
@@ -753,12 +1032,13 @@ struct MessageRequestDetailView: View {
       if let date = item.date {
         Text(date.formatted(date: .abbreviated, time: .shortened))
           .appFont(AppTextRole.caption)
+          .monospacedDigit()
           .foregroundStyle(.secondary)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(Space.lg)
-    .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 18))
+    .background(theme.surface(.card), in: Radius.lg.shape)
   }
 
   private var participantsSection: some View {
@@ -797,7 +1077,7 @@ struct MessageRequestDetailView: View {
         size: AvatarSize.md,
         did: participant.did
       )
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Space.hairline) {
         Group {
           if let name = participant.name {
             Text(name)
