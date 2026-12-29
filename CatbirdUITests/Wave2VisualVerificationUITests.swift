@@ -79,7 +79,14 @@ final class Wave2VisualVerificationUITests: XCTestCase {
   @MainActor
   private func revealAccountControl(_ control: XCUIElement, in app: XCUIApplication) {
     XCTAssertTrue(app.navigationBars["Account"].waitForExistence(timeout: 20))
+    // The settings fixture has no authenticated client. Dismiss only its account
+    // lookup failure, leaving any unexpected alert in place so the test fails.
+    let lookupFailure = app.staticTexts["Couldn’t load your account details. Try again."]
     for _ in 0..<6 {
+      if lookupFailure.exists {
+        app.buttons["OK"].tap()
+        continue
+      }
       if control.exists && control.isHittable { return }
       app.swipeUp()
     }
