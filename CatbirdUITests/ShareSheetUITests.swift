@@ -159,11 +159,18 @@ final class ShareSheetUITests: SocialActionsUITestCase {
     let more = app.buttons["morePostSharing"]
     XCTAssertTrue(more.waitForExistence(timeout: 5))
     more.tap()
-    let close = app.buttons["Close"]
-    XCTAssertTrue(close.waitForExistence(timeout: 5))
+    // The system share service loads its controls after dimming the presenting view.
+    let close = app.buttons["Close"].firstMatch
+    let ready = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in close.exists && close.isHittable }, object: close)
+    guard XCTWaiter.wait(for: [ready], timeout: 20) == .completed else {
+      attach(app, name: "native-sharing-not-ready")
+      return XCTFail("The native share sheet did not present a usable Close button")
+    }
     attach(app, name: "native-sharing")
     close.tap()
-    XCTAssertTrue(app.buttons["shareButton"].waitForExistence(timeout: 5))
+    XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["shareButton"].wait(for: \.isHittable, toEqual: true, timeout: 5))
   }
 
   func testShareSheetAtLargeText() {

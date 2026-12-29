@@ -39,8 +39,19 @@ final class InlineReplyComposerUITests: XCTestCase {
     let app = launch(pasteImage: true)
     let editor = try readyEditor(app)
     let lines = (1...7).map { "Reply line \($0) with enough text to push attachments down." }.joined(separator: "\n")
-    editor.typeText(lines + "\nTesting image paste")
+    // Confirm the long draft and its insertion point before typing the image fixture's trigger.
+    let prefix = lines + "\n"
+    editor.typeText(prefix)
+    let ready = try waitProbe(app) {
+      $0["text"] as? String == prefix && $0["draftText"] as? String == prefix
+        && $0["selectionStart"] as? Int == prefix.utf16.count
+    }
+    XCTAssertEqual(ready["draftImageCount"] as? Int, 0)
+    let trigger = "Testing image paste"
+    editor.typeText(trigger)
     let updated = try waitProbe(app) { ($0["draftImageCount"] as? Int) == 1 }
+    XCTAssertEqual(updated["text"] as? String, prefix + trigger)
+    XCTAssertEqual(updated["draftText"] as? String, prefix + trigger)
     XCTAssertEqual(updated["parentURI"] as? String, sourceURI)
     try assertAttachedImagePreviewAboveKeyboard(app, screenshotName: "inline-reply-19-pasted-image-multiline-reply")
   }
