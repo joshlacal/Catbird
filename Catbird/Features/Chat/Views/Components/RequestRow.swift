@@ -416,7 +416,7 @@ struct RequestRow: View {
   let inFlight: MessageRequestDecision?
   var isSelecting: Bool = false
   var isSelected: Bool = false
-  var onToggleSelect: (() -> Void)? = nil
+  var onToggleSelect: (() -> Void)?
   let onOpenProfile: (String) -> Void
   let onOpenDetail: () -> Void
   let onAccept: () -> Void
@@ -442,8 +442,14 @@ struct RequestRow: View {
         .buttonStyle(.plain)
         .accessibilityLabel(
           isSelected
-            ? Text("Deselect \(item.title)", comment: "VoiceOver label to deselect a message request for batch triage (%@ = sender name)")
-            : Text("Select \(item.title)", comment: "VoiceOver label to select a message request for batch triage (%@ = sender name)")
+            ? Text(
+              "Deselect \(item.title)",
+              comment: "VoiceOver label to deselect a message request for batch triage (%@ = sender name)"
+            )
+            : Text(
+              "Select \(item.title)",
+              comment: "VoiceOver label to select a message request for batch triage (%@ = sender name)"
+            )
         )
         .accessibilityIdentifier("messageRequests.select.\(item.id)")
       }

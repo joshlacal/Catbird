@@ -323,7 +323,12 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
       } catch is CancellationError {
         return acceptance
       } catch {
-        logger.error("Accepted encrypted request \(conversationID, privacy: .public) but failed to send initial reply: \(error.localizedDescription, privacy: .public)")
+        logger.error(
+          """
+          Accepted encrypted request \(conversationID, privacy: .public) \
+          but failed to send initial reply: \(error.localizedDescription, privacy: .public)
+          """
+        )
       }
     }
     return acceptance

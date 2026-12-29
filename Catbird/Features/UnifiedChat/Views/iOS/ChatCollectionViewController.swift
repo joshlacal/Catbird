@@ -339,28 +339,28 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     }
   }
 
-  private var resolvedTheme: CatbirdThemeColors {
-    CatbirdThemeColors.resolve(
-      themeManager: appState?.themeManager,
-      colorScheme: ColorScheme(traitCollection.userInterfaceStyle) ?? .light,
-      contrast: ColorSchemeContrast(traitCollection.accessibilityContrast) ?? .standard
-    )
-  }
-
-  private func applyNewMessagesPillTheme() {
-    let theme = resolvedTheme
-    if theme.isTrueBlack {
-      newMessagesPillButton.layer.shadowOpacity = 0
-      newMessagesPillButton.layer.shadowColor = UIColor.clear.cgColor
-    } else {
-      newMessagesPillButton.layer.shadowOpacity = 1
-      newMessagesPillButton.layer.shadowColor = UIColor(theme.shadowColor()).cgColor
+    private var resolvedTheme: CatbirdThemeColors {
+      CatbirdThemeColors.resolve(
+        themeManager: appState?.themeManager,
+        colorScheme: ColorScheme(traitCollection.userInterfaceStyle) ?? .light,
+        contrast: ColorSchemeContrast(traitCollection.accessibilityContrast) ?? .standard
+      )
     }
-  }
+
+    private func applyNewMessagesPillTheme() {
+      let theme = resolvedTheme
+      if theme.isTrueBlack {
+        newMessagesPillButton.layer.shadowOpacity = 0
+        newMessagesPillButton.layer.shadowColor = UIColor.clear.cgColor
+      } else {
+        newMessagesPillButton.layer.shadowOpacity = 1
+        newMessagesPillButton.layer.shadowColor = UIColor(theme.shadowColor()).cgColor
+      }
+    }
 
   private func handleLiveAppearanceChange() {
     guard isViewLoaded, diffableDataSource != nil else { return }
-    applyNewMessagesPillTheme()
+      applyNewMessagesPillTheme()
     var snapshot = diffableDataSource.snapshot()
     let items = snapshot.itemIdentifiers
     guard !items.isEmpty else { return }
@@ -1764,10 +1764,10 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
 
     if highlight {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-        guard let self, let cell = self.collectionView.cellForItem(at: indexPath) else { return }
-        let highlightColor = UIColor(self.resolvedTheme.surface(.card))
+          guard let self, let cell = self.collectionView.cellForItem(at: indexPath) else { return }
+          let highlightColor = UIColor(self.resolvedTheme.surface(.card))
         CatbirdUIMotion.animate(.instant) {
-          cell.contentView.backgroundColor = highlightColor
+            cell.contentView.backgroundColor = highlightColor
         } completion: { [weak cell] in
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             guard let cell else { return }
@@ -1962,11 +1962,11 @@ extension ChatCollectionViewController: ChatMessageContextMenuFixtureReporting {
 private struct TypingIndicatorView: View {
   let avatarURL: URL?
   @Environment(\.displayScale) private var displayScale
-  @Environment(\.catbirdTheme) private var theme
+    @Environment(\.catbirdTheme) private var theme
   @State private var animate = false
 
   var body: some View {
-    HStack(spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
       if let avatarURL {
         let request = ImageRequestFactory.avatar(avatarURL, pointSize: 28, scale: displayScale)
         LazyImage(request: request) { state in
@@ -1976,22 +1976,22 @@ private struct TypingIndicatorView: View {
               .scaledToFill()
           } else {
             Circle()
-              .fill(theme.surface(.card))
+                .fill(theme.surface(.card))
           }
         }
         .frame(width: 28, height: 28)
         .clipShape(Circle())
       } else {
         Circle()
-          .fill(theme.surface(.card))
+            .fill(theme.surface(.card))
           .frame(width: 28, height: 28)
       }
 
-      HStack(spacing: Space.xs) {
+        HStack(spacing: Space.xs) {
         ForEach(0..<3, id: \.self) { index in
           Circle()
-            .fill(theme.text(.secondary))
-            .frame(width: Space.sm, height: Space.sm)
+              .fill(theme.text(.secondary))
+              .frame(width: Space.sm, height: Space.sm)
             .scaleEffect(animate ? 1.0 : 0.6)
             .opacity(animate ? 1 : 0.4)
             .catbirdAnimation(
@@ -2003,12 +2003,12 @@ private struct TypingIndicatorView: View {
             )
         }
       }
-      .padding(.horizontal, Space.md)
-      .padding(.vertical, Space.sm)
-      .background(theme.surface(.card), in: Radius.lg.shape)
+        .padding(.horizontal, Space.md)
+        .padding(.vertical, Space.sm)
+        .background(theme.surface(.card), in: Radius.lg.shape)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.leading, Space.md)
+      .padding(.leading, Space.md)
     .onAppear { animate = true }
   }
 }

@@ -159,95 +159,85 @@ struct UnifiedSystemMessageView: View {
     )
   }
 
+  private enum GroupSummaryBucket: CaseIterable {
+    case joined
+    case left
+    case keyRotation
+    case groupEdited
+    case inviteLink
+    case stateChanged
+  }
+
   /// Concise event-type preview for a collapsed system-update group (e.g. "3 updates · 2 joined, 1 left").
   static func groupSummary(for events: [UnifiedSystemEvent]) -> String {
-    let total = events.count
     let base = String(
-      localized: "\(total) chat updates",
+      localized: "\(events.count) chat updates",
       comment: "Count prefix for grouped chat system updates (%lld = update count)"
     )
     guard !events.isEmpty else { return base }
 
-    var joinedCount = 0
-    var leftCount = 0
-    var groupEditCount = 0
-    var inviteLinkCount = 0
-    var stateChangeCount = 0
-    var keyRotationCount = 0
-
+    var counts: [GroupSummaryBucket: Int] = [:]
     for event in events {
-      switch event.kind {
-      case .memberJoined, .memberAdded:
-        joinedCount += 1
-      case .memberLeave, .memberRemoved:
-        leftCount += 1
-      case .groupEdited:
-        groupEditCount += 1
-      case .joinLinkCreated, .joinLinkEdited, .joinLinkEnabled, .joinLinkDisabled:
-        inviteLinkCount += 1
-      case .convoLocked, .convoUnlocked, .convoEnded:
-        stateChangeCount += 1
-      case .generic(let text):
-        let lowered = text.lowercased()
-        if lowered.contains("key") || lowered.contains("encrypt") || lowered.contains("epoch") {
-          keyRotationCount += 1
-        }
+      if let bucket = summaryBucket(for: event.kind) {
+        counts[bucket, default: 0] += 1
       }
     }
 
-    var parts: [String] = []
-    if joinedCount > 0 {
-      parts.append(
-        String(
-          localized: "\(joinedCount) joined",
-          comment: "Summary segment for member join/add events (%lld = count)"
-        )
-      )
-    }
-    if leftCount > 0 {
-      parts.append(
-        String(
-          localized: "\(leftCount) left",
-          comment: "Summary segment for member leave/remove events (%lld = count)"
-        )
-      )
-    }
-    if keyRotationCount > 0 {
-      parts.append(
-        String(
-          localized: "\(keyRotationCount) key updates",
-          comment: "Summary segment for encryption key update events (%lld = count)"
-        )
-      )
-    }
-    if groupEditCount > 0 {
-      parts.append(
-        String(
-          localized: "group edited",
-          comment: "Summary segment for group edit events"
-        )
-      )
-    }
-    if inviteLinkCount > 0 {
-      parts.append(
-        String(
-          localized: "invite link updated",
-          comment: "Summary segment for invite link change events"
-        )
-      )
-    }
-    if stateChangeCount > 0 {
-      parts.append(
-        String(
-          localized: "chat status changed",
-          comment: "Summary segment for chat lock/unlock/end events"
-        )
-      )
-    }
+    let preview = GroupSummaryBucket.allCases
+      .compactMap { bucket -> String? in
+        guard let count = counts[bucket], count > 0 else { return nil }
+        return summarySegment(for: bucket, count: count)
+      }
+      .prefix(2)
+      .joined(separator: ", ")
 
-    let preview = parts.prefix(2).joined(separator: ", ")
     guard !preview.isEmpty else { return base }
     return "\(base) · \(preview)"
+  }
+
+  private static func summaryBucket(for kind: UnifiedSystemEvent.Kind) -> GroupSummaryBucket? {
+    switch kind {
+    case .memberJoined, .memberAdded:
+      return .joined
+    case .memberLeave, .memberRemoved:
+      return .left
+    case .groupEdited:
+      return .groupEdited
+    case .joinLinkCreated, .joinLinkEdited, .joinLinkEnabled, .joinLinkDisabled:
+      return .inviteLink
+    case .convoLocked, .convoUnlocked, .convoEnded:
+      return .stateChanged
+    case .generic(let text):
+      let lowered = text.lowercased()
+      let isKeyEvent = lowered.contains("key") || lowered.contains("encrypt") || lowered.contains("epoch")
+      return isKeyEvent ? .keyRotation : nil
+    }
+  }
+
+  private static func summarySegment(for bucket: GroupSummaryBucket, count: Int) -> String {
+    switch bucket {
+    case .joined:
+      return String(
+        localized: "\(count) joined",
+        comment: "Summary segment for member join/add events (%lld = count)"
+      )
+    case .left:
+      return String(
+        localized: "\(count) left",
+        comment: "Summary segment for member leave/remove events (%lld = count)"
+      )
+    case .keyRotation:
+      return String(
+        localized: "\(count) key updates",
+        comment: "Summary segment for encryption key update events (%lld = count)"
+      )
+    case .groupEdited:
+      return String(localized: "group edited", comment: "Summary segment for group edit events")
+    case .inviteLink:
+      return String(localized: "invite link updated", comment: "Summary segment for invite link change events")
+    case .stateChanged:
+      return String(localized: "chat status changed", comment: "Summary segment for chat lock/unlock/end events")
+    }
   }
 }
 

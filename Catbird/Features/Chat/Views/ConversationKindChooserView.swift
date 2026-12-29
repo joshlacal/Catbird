@@ -103,36 +103,13 @@ struct ConversationKindChooserView: View {
       userSelectedExplicitly = true
       selectedKind = kind
     } label: {
-      HStack(spacing: Space.sm) {
-        if isCheckingEncrypted {
-          ProgressView()
-            .controlSize(.mini)
-            .accessibilityIdentifier("newConversation.checking")
-        } else {
-          Image(systemName: kind.optionSystemImage)
-            .appFont(AppTextRole.subheadline.weight(.semibold))
-            .foregroundStyle(isAvailable ? iconColor : theme.text(.disabled))
-            .accessibilityHidden(true)
-        }
-        Text(kind.optionTitle)
-          .appFont(AppTextRole.subheadline.weight(.semibold))
-          .foregroundStyle(isAvailable ? theme.text(.primary) : theme.text(.disabled))
-          .lineLimit(1)
-      }
-      .frame(maxWidth: .infinity)
-      .frame(minHeight: ControlHeight.minHitTarget)
-      .padding(.horizontal, Space.sm)
-      .background(
-        isSelected ? theme.surface(.card) : theme.surface(.canvas),
-        in: Radius.md.shape
+      protocolToggleLabel(
+        kind: kind,
+        isAvailable: isAvailable,
+        isCheckingEncrypted: isCheckingEncrypted,
+        isSelected: isSelected,
+        iconColor: iconColor
       )
-      .overlay {
-        Radius.md.shape.strokeBorder(
-          isSelected ? iconColor : theme.border(.subtle),
-          lineWidth: isSelected ? 2 : 1
-        )
-      }
-      .contentShape(Radius.md.shape)
     }
     .buttonStyle(.plain)
     .disabled(!isAvailable || model.isStarting)
@@ -140,12 +117,68 @@ struct ConversationKindChooserView: View {
     .accessibilityAddTraits(isSelected ? .isSelected : [])
     .accessibilityLabel(kind.optionTitle)
     .accessibilityValue(
-      isCheckingEncrypted
-        ? Text("Checking availability", comment: "VoiceOver value while checking encrypted chat eligibility")
-        : (isAvailable
-          ? (isSelected ? Text("Selected", comment: "VoiceOver selected state") : Text("Available", comment: "VoiceOver available state"))
-          : Text("Unavailable", comment: "VoiceOver unavailable state"))
+      protocolOptionAccessibilityValue(
+        isCheckingEncrypted: isCheckingEncrypted,
+        isAvailable: isAvailable,
+        isSelected: isSelected
+      )
     )
+  }
+
+  private func protocolToggleLabel(
+    kind: ChatConversationKind,
+    isAvailable: Bool,
+    isCheckingEncrypted: Bool,
+    isSelected: Bool,
+    iconColor: Color
+  ) -> some View {
+    HStack(spacing: Space.sm) {
+      if isCheckingEncrypted {
+        ProgressView()
+          .controlSize(.mini)
+          .accessibilityIdentifier("newConversation.checking")
+      } else {
+        Image(systemName: kind.optionSystemImage)
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(isAvailable ? iconColor : theme.text(.disabled))
+          .accessibilityHidden(true)
+      }
+      Text(kind.optionTitle)
+        .appFont(AppTextRole.subheadline.weight(.semibold))
+        .foregroundStyle(isAvailable ? theme.text(.primary) : theme.text(.disabled))
+        .lineLimit(1)
+    }
+    .frame(maxWidth: .infinity)
+    .frame(minHeight: ControlHeight.minHitTarget)
+    .padding(.horizontal, Space.sm)
+    .background(
+      isSelected ? theme.surface(.card) : theme.surface(.canvas),
+      in: Radius.md.shape
+    )
+    .overlay {
+      Radius.md.shape.strokeBorder(
+        isSelected ? iconColor : theme.border(.subtle),
+        lineWidth: isSelected ? 2 : 1
+      )
+    }
+    .contentShape(Radius.md.shape)
+  }
+
+  private func protocolOptionAccessibilityValue(
+    isCheckingEncrypted: Bool,
+    isAvailable: Bool,
+    isSelected: Bool
+  ) -> Text {
+    if isCheckingEncrypted {
+      return Text("Checking availability", comment: "VoiceOver value while checking encrypted chat eligibility")
+    }
+    guard isAvailable else {
+      return Text("Unavailable", comment: "VoiceOver unavailable state")
+    }
+    if isSelected {
+      return Text("Selected", comment: "VoiceOver selected state")
+    }
+    return Text("Available", comment: "VoiceOver available state")
   }
 
   private var startActionButton: some View {

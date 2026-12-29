@@ -325,7 +325,7 @@ struct UnifiedSystemMessageGroupSummaryTests {
         sentAt: now,
         messageText: "Carol left",
         iconName: "person.badge.minus"
-      ),
+      )
     ]
     #expect(UnifiedSystemMessageView.groupSummary(for: events) == "3 chat updates · 2 joined, 1 left")
   }

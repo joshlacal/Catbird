@@ -220,7 +220,7 @@ struct MessageRequestsScreen: View {
     .confirmationDialog(
       String(
         localized: "Decline \(selectedPendingItems.count) Selected Requests?",
-        comment: "Confirmation dialog title for batch-declining selected Bluesky and encrypted message requests (%lld = count)"
+        comment: "Confirmation dialog title for batch-declining selected requests (%lld = count)"
       ),
       isPresented: $showingBatchDecline,
       titleVisibility: .visible
@@ -325,7 +325,12 @@ struct MessageRequestsScreen: View {
       }
 
       List {
-        ForEach(MessageRequestPresentation.sections(bluesky: filteredBlueskyRequests, encrypted: filteredEncryptedRequests)) { section in
+        ForEach(
+          MessageRequestPresentation.sections(
+            bluesky: filteredBlueskyRequests,
+            encrypted: filteredEncryptedRequests
+          )
+        ) { section in
           Section {
             ForEach(section.items) { item in
               row(for: item)
@@ -387,7 +392,10 @@ struct MessageRequestsScreen: View {
     return ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: Space.sm) {
         CatbirdChip(
-          title: Text("All \(totalCount)", comment: "Filter chip showing all message requests (%lld = count)").monospacedDigit(),
+          title: Text(
+            "All \(totalCount)",
+            comment: "Filter chip showing all message requests (%lld = count)"
+          ).monospacedDigit(),
           isSelected: filter == .all
         ) {
           filter = .all
@@ -395,7 +403,10 @@ struct MessageRequestsScreen: View {
         .accessibilityIdentifier("messageRequests.filter.all")
 
         CatbirdChip(
-          title: Text("Encrypted \(encryptedCount)", comment: "Filter chip showing encrypted message requests (%lld = count)").monospacedDigit(),
+          title: Text(
+            "Encrypted \(encryptedCount)",
+            comment: "Filter chip showing encrypted message requests (%lld = count)"
+          ).monospacedDigit(),
           systemImage: "lock.fill",
           isSelected: filter == .encrypted
         ) {
@@ -404,7 +415,10 @@ struct MessageRequestsScreen: View {
         .accessibilityIdentifier("messageRequests.filter.encrypted")
 
         CatbirdChip(
-          title: Text("Bluesky \(blueskyCount)", comment: "Filter chip showing Bluesky message requests (%lld = count)").monospacedDigit(),
+          title: Text(
+            "Bluesky \(blueskyCount)",
+            comment: "Filter chip showing Bluesky message requests (%lld = count)"
+          ).monospacedDigit(),
           isSelected: filter == .bluesky
         ) {
           filter = .bluesky
@@ -872,7 +886,7 @@ struct MessageRequestDetailView: View {
   let onDecline: () -> Void
   let onBlock: () -> Void
   let onReport: () -> Void
-  var onAcceptAndReply: ((String) -> Void)? = nil
+  var onAcceptAndReply: ((String) -> Void)?
 
   @Environment(\.catbirdTheme) private var theme
   @State private var replyText = ""
@@ -922,50 +936,6 @@ struct MessageRequestDetailView: View {
     )
     .toolbarTitleDisplayMode(.inline)
     .accessibilityIdentifier("messageRequests.detailView")
-  }
-
-  private var inlineAcceptAndReplyBar: some View {
-    HStack(spacing: Space.sm) {
-      TextField(
-        String(localized: "Accept and reply…", comment: "Placeholder for inline accept-and-reply input on a message request"),
-        text: $replyText,
-        axis: .vertical
-      )
-      .appFont(AppTextRole.body)
-      .lineLimit(1...3)
-      .disabled(inFlight != nil)
-      .submitLabel(.send)
-      .onSubmit {
-        submitAcceptAndReply()
-      }
-      .accessibilityIdentifier("messageRequests.detail.replyField")
-
-      Button {
-        submitAcceptAndReply()
-      } label: {
-        Image(systemName: "arrow.up")
-          .accessibilityHidden(true)
-      }
-      .buttonStyle(.catbird(.primary, size: .sm))
-      .disabled(trimmedReplyText.isEmpty || inFlight != nil)
-      .accessibilityLabel(
-        Text("Accept and send reply", comment: "VoiceOver label for inline accept-and-reply send button")
-      )
-      .accessibilityIdentifier("messageRequests.detail.sendReply")
-    }
-    .padding(.leading, Space.md)
-    .padding(.trailing, Space.xs)
-    .padding(.vertical, Space.xs)
-    .background(theme.surface(.elevated), in: Radius.md.shape)
-    .overlay {
-      Radius.md.shape.strokeBorder(theme.border(.subtle), lineWidth: 1)
-    }
-  }
-
-  private func submitAcceptAndReply() {
-    let text = trimmedReplyText
-    guard !text.isEmpty, inFlight == nil, let onAcceptAndReply else { return }
-    onAcceptAndReply(text)
   }
 
   private var header: some View {
@@ -1132,5 +1102,54 @@ struct MessageRequestDetailView: View {
     .appFont(AppTextRole.footnote)
     .disabled(inFlight != nil)
     .frame(maxWidth: .infinity)
+  }
+}
+
+extension MessageRequestDetailView {
+  fileprivate var inlineAcceptAndReplyBar: some View {
+    HStack(spacing: Space.sm) {
+      TextField(
+        String(
+          localized: "Accept and reply…",
+          comment: "Placeholder for inline accept-and-reply input on a message request"
+        ),
+        text: $replyText,
+        axis: .vertical
+      )
+      .appFont(AppTextRole.body)
+      .lineLimit(1...3)
+      .disabled(inFlight != nil)
+      .submitLabel(.send)
+      .onSubmit {
+        submitAcceptAndReply()
+      }
+      .accessibilityIdentifier("messageRequests.detail.replyField")
+
+      Button {
+        submitAcceptAndReply()
+      } label: {
+        Image(systemName: "arrow.up")
+          .accessibilityHidden(true)
+      }
+      .buttonStyle(.catbird(.primary, size: .sm))
+      .disabled(trimmedReplyText.isEmpty || inFlight != nil)
+      .accessibilityLabel(
+        Text("Accept and send reply", comment: "VoiceOver label for inline accept-and-reply send button")
+      )
+      .accessibilityIdentifier("messageRequests.detail.sendReply")
+    }
+    .padding(.leading, Space.md)
+    .padding(.trailing, Space.xs)
+    .padding(.vertical, Space.xs)
+    .background(theme.surface(.elevated), in: Radius.md.shape)
+    .overlay {
+      Radius.md.shape.strokeBorder(theme.border(.subtle), lineWidth: 1)
+    }
+  }
+
+  fileprivate func submitAcceptAndReply() {
+    let text = trimmedReplyText
+    guard !text.isEmpty, inFlight == nil, let onAcceptAndReply else { return }
+    onAcceptAndReply(text)
   }
 }
