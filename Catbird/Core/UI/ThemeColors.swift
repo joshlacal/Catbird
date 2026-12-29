@@ -1223,7 +1223,6 @@ extension Color {
     static let systemGray = Color(platformColor: PlatformColor.platformSystemGray)
     static let systemGray2 = Color(platformColor: PlatformColor.platformSystemGray2)
     static let systemGray4 = Color(platformColor: PlatformColor.platformSystemGray4)
-    static let systemGray5 = Color(platformColor: PlatformColor.platformSystemGray5)
     static let systemGray6 = Color(platformColor: PlatformColor.platformSystemGray6)
     static let separator = Color(platformColor: PlatformColor.platformSeparator)
     static let opaqueSeparator = Color(platformColor: PlatformColor.platformOpaqueSeparator)

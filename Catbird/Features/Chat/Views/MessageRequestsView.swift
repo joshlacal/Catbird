@@ -722,7 +722,7 @@ struct MessageRequestsScreen: View {
         conversationId: conversationID,
         reportedDid: reportedDID,
         reportedDisplayName: reportedName,
-        apiClient: client
+        apiClient: client, onConversationLeft: { Task { await store.refresh() } }
       )
     }
   }

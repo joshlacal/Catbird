@@ -67,3 +67,31 @@ extension NotificationManager {
     return true
   }
 }
+
+extension DeferredNotificationTapQueue {
+  /// Handles notification tap payloads arriving while App Lock withholds content or
+  /// while cold-launch authentication is still in flight.
+  /// Returns `true` when the tap was handled (deferred for replay or dropped while
+  /// signed out), or `false` when an account state is ready to handle it immediately.
+  @discardableResult
+  func handlePreReadyNotificationTap(
+    userInfo: [AnyHashable: Any],
+    lifecycle: AppLifecycle,
+    shouldWithholdContent: Bool
+  ) -> Bool {
+    if shouldWithholdContent {
+      enqueue(userInfo: userInfo)
+      return true
+    }
+
+    switch lifecycle {
+    case .launching:
+      enqueue(userInfo: userInfo)
+      return true
+    case .unauthenticated:
+      return true
+    case .authenticated, .deactivated, .takendown:
+      return false
+    }
+  }
+}
