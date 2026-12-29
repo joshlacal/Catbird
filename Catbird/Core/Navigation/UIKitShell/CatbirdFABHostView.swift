@@ -20,6 +20,7 @@
     private let shellEnvironment: CatbirdShellEnvironment
     private let hostingController: UIHostingController<CatbirdLeafRootView<AnyView>>
     private weak var attachedParent: UIViewController?
+    private var dockedThreadObserver: UIKitStateObserver<DockedThreadState>?
 
     init<Content: View>(
       appState: AppState,
@@ -59,6 +60,23 @@
         host.view.trailingAnchor.constraint(equalTo: self.trailingAnchor),
         host.view.bottomAnchor.constraint(equalTo: self.bottomAnchor)
       ])
+
+      self.dockedThreadObserver = UIKitStateObserver(
+        observing: sceneContext.dockedThreadState,
+        tracking: { state in
+          _ = state.descriptor
+        },
+        onChange: { [weak self] _ in
+          guard let self else { return }
+          self.hostingController.view.invalidateIntrinsicContentSize()
+          self.invalidateIntrinsicContentSize()
+          self.superview?.setNeedsLayout()
+        }
+      )
+    }
+
+    isolated deinit {
+      self.dockedThreadObserver?.stopObserving()
     }
 
     @available(*, unavailable)
