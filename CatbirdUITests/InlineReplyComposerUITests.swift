@@ -50,10 +50,12 @@ final class InlineReplyComposerUITests: XCTestCase {
     let addAltButton = app.buttons["Add description"].firstMatch
     XCTAssertTrue(removeButton.waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertTrue(addAltButton.waitForExistence(timeout: 8), app.debugDescription)
+    waitForVisibleKeyboard(app)
     try capture(app, screenshotName)
 
     let keyboard = app.keyboards.firstMatch
     XCTAssertTrue(keyboard.exists, "Software keyboard must stay visible while verifying preview placement")
+    XCTAssertLessThanOrEqual(keyboard.frame.maxY, app.windows.firstMatch.frame.maxY + 1)
     let afterScroll = try probe(app)
     XCTAssertEqual(afterScroll["focused"] as? Bool, true, "Reply editor must keep keyboard focus after attachment scroll")
     let region = try XCTUnwrap(unobscuredReadingRegion(app),
@@ -279,9 +281,7 @@ final class InlineReplyComposerUITests: XCTestCase {
       XCTAssertEqual(quickPath.buttons.matching(identifier: "Continue").count, 1)
       proceed.tap()
     }
-    XCTAssertTrue(app.keyboards.keys.matching(NSPredicate(format: "label ==[c] %@", "q"))
-      .firstMatch.waitForExistence(timeout: 5),
-                  "Typing requires actual alphabetic keys after keyboard onboarding")
+    waitForVisibleKeyboard(app)
     XCTAssertTrue(editor.isHittable, "Initial source positioning must leave the native editor reachable")
     return editor
   }
