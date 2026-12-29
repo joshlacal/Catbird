@@ -119,8 +119,8 @@ final class SettingsSupportJourneyTests: XCTestCase {
   }
 
   func testSupportCopyAndLargeText() {
-    let app = launch(screen: "about", extra: ["--settings-large-text"])
-    XCTAssertTrue(app.navigationBars["About & Support"].waitForExistence(timeout: 10))
+    let app = launch(screen: "supportCatbird", extra: ["--settings-large-text"])
+    XCTAssertTrue(app.navigationBars["Support Catbird"].waitForExistence(timeout: 10))
     let copy = app.staticTexts.matching(NSPredicate(
       format: "label BEGINSWITH %@", "Leave an optional tip to support Catbird’s development."
     )).firstMatch
@@ -148,7 +148,7 @@ final class SettingsSupportJourneyTests: XCTestCase {
       let app = launch(screen: screen)
       let title = [
         "accessibility": "Accessibility", "textReadability": "Text & Readability",
-        "content": "Content & Media", "about": "About & Support"
+        "content": "Content & Media", "about": "Help & About"
       ][screen]!
       XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10))
       // The last element of each form.
@@ -185,8 +185,8 @@ final class SettingsSupportJourneyTests: XCTestCase {
   }
 
   func testSupportUnavailableCanRetry() {
-    let app = launch(screen: "about", extra: ["--settings-support-retry"])
-    XCTAssertTrue(app.navigationBars["About & Support"].waitForExistence(timeout: 10))
+    let app = launch(screen: "supportCatbird", extra: ["--settings-support-retry"])
+    XCTAssertTrue(app.navigationBars["Support Catbird"].waitForExistence(timeout: 10))
     let retry = app.buttons["SupportProductsRetry"].firstMatch
     reveal(retry, in: app)
     capture(app, "Support products unavailable with retry")
@@ -218,11 +218,11 @@ final class SettingsSupportJourneyTests: XCTestCase {
     XCTAssertTrue(helpAbout.isEnabled)
     helpAbout.tap()
     XCTAssertTrue(app.navigationBars["Help & About"].waitForExistence(timeout: 5))
-    let about = row(beginningWith: "About & Support", in: app)
-    reveal(about, in: app)
-    XCTAssertTrue(about.isEnabled)
-    about.tap()
-    XCTAssertTrue(app.navigationBars["About & Support"].waitForExistence(timeout: 5))
+    let support = row(beginningWith: "Support Catbird", in: app)
+    reveal(support, in: app)
+    XCTAssertTrue(support.isEnabled)
+    support.tap()
+    XCTAssertTrue(app.navigationBars["Support Catbird"].waitForExistence(timeout: 5))
     // Navigation is independent of local preference storage; no tip action is selected.
     capture(app, "Support remains accessible when local settings cannot load")
   }
