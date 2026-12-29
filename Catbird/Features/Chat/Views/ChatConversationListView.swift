@@ -31,7 +31,13 @@
         // A conversation that moves (new message, send) slides to its new place.
         .catbirdAnimation(Motion.enter, value: self.coordinator.conversations.map(\.id))
         .scrollContentBackground(.hidden)
-        .modifier(DeviceApprovalTracking(model: self.deviceApproval, isActive: self.session.isTabVisible))
+        .modifier(
+          DeviceApprovalTracking(
+            model: self.deviceApproval,
+            isActive: self.session.isTabVisible,
+            handlesDevicesRoute: true
+          )
+        )
         .themedPrimaryBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
         .background(MLSIntroSheetHost(isActive: self.session.isTabVisible))
         .onChange(of: self.session.blueskyLoadSnapshot(for: self.appState)) { _, newValue in
