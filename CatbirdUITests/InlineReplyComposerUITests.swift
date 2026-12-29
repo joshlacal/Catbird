@@ -25,15 +25,16 @@ final class InlineReplyComposerUITests: XCTestCase {
   }
 
   func testPastingAnImageBelowMultilineReplyScrollsPreviewAboveKeyboard() throws {
-    let prefix = (1...7).map { "Reply line \($0) with enough text to push attachments down.\n" }.joined()
-    try assertImagePaste(after: prefix, screenshotName: "inline-reply-19-pasted-image-multiline-reply")
+    let lines = (1...7).map { "Reply line \($0) with enough text to push attachments down.\n" }
+    try assertImagePaste(after: lines, screenshotName: "inline-reply-19-pasted-image-multiline-reply")
   }
 
-  private func assertImagePaste(after prefix: String = "", screenshotName: String) throws {
+  private func assertImagePaste(after lines: [String] = [], screenshotName: String) throws {
     let app = launch(pasteImage: true)
     let editor = try readyEditor(app)
-    if !prefix.isEmpty {
-      editor.typeText(prefix)
+    let prefix = lines.joined()
+    if !lines.isEmpty {
+      for line in lines { editor.typeText(line) }
       _ = try waitProbe(app) {
         $0["text"] as? String == prefix && $0["draftText"] as? String == prefix
           && $0["selectionStart"] as? Int == prefix.utf16.count && $0["draftImageCount"] as? Int == 0
@@ -42,9 +43,8 @@ final class InlineReplyComposerUITests: XCTestCase {
     let trigger = "Testing image paste"
     editor.typeText(trigger)
     let updated = try waitProbe(app) { ($0["draftImageCount"] as? Int) == 1 }
-    let expectedText = prefix + trigger
-    XCTAssertEqual(updated["text"] as? String, expectedText)
-    XCTAssertEqual(updated["draftText"] as? String, expectedText)
+    XCTAssertEqual(updated["text"] as? String, prefix + trigger)
+    XCTAssertEqual(updated["draftText"] as? String, prefix + trigger)
     XCTAssertEqual(updated["parentURI"] as? String, sourceURI)
     let removeButton = app.buttons["Remove Image"].firstMatch
     let addAltButton = app.buttons["Add description"].firstMatch
