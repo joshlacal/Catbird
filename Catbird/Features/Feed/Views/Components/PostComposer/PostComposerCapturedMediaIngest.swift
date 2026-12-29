@@ -25,14 +25,63 @@ extension PostComposerViewModel {
 
     var item = MediaItem()
     item.rawData = data
-    item.isLoading = false
-    // A thumbnail decode, not the full camera bitmap.
-    if let preview = ComposerImagePreparation.makePreviewSynchronously(from: data) {
-      item.applyPreview(preview)
-    }
+    item.isLoading = true
+    let id = item.id
     mediaItems.append(item)
     syncMediaStateToCurrentThread()
-    saveDraftIfNeeded()
+
+    let context = mediaLoadContext()
+    let writesDraftFile = ownsEditingDraft
+    let attempt = mediaPreviewLoads.begin(for: id)
+
+    Task { @MainActor [weak self, weak session = editingSession] in
+      let (preview, draftFile) = await Self.prepareImageAttachment(
+        data, writesDraftFile: writesDraftFile
+      )
+      guard let self else {
+        Self.releaseUnusedDraftImageFile(draftFile, session: session)
+        return
+      }
+      defer {
+        if self.mediaPreviewLoads.finish(attempt, for: id) {
+          self.finishMediaLoad(withId: id, context: context)
+        }
+      }
+      guard !Task.isCancelled,
+            self.mediaPreviewLoads.owns(attempt, for: id),
+            self.ownsMediaLoadDraft(context),
+            let preview else {
+        self.releaseUnusedDraftImageFile(draftFile)
+        return
+      }
+
+      var applied = false
+      if let index = self.mediaItems.firstIndex(where: { $0.id == id }),
+         self.mediaItems[index].rawData == data {
+        self.mediaItems[index].applyPreview(preview)
+        self.mediaItems[index].isLoading = false
+        applied = true
+      }
+      for entryIndex in self.threadEntries.indices {
+        guard let index = self.threadEntries[entryIndex].mediaItems.firstIndex(where: { $0.id == id }),
+              self.threadEntries[entryIndex].mediaItems[index].rawData == data else { continue }
+        self.threadEntries[entryIndex].mediaItems[index].applyPreview(preview)
+        self.threadEntries[entryIndex].mediaItems[index].isLoading = false
+        applied = true
+      }
+
+      guard applied else {
+        self.releaseUnusedDraftImageFile(draftFile)
+        return
+      }
+      if let draftFile {
+        self.rememberDraftImageFile(draftFile, for: id, data: data, claim: context.claim)
+      }
+      if self.ownsMediaLoad(context) {
+        self.syncMediaStateToCurrentThread()
+      }
+      self.saveDraftIfNeeded(claim: context.claim)
+    }
   }
 
   @MainActor

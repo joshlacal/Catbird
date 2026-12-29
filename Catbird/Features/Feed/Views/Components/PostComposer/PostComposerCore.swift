@@ -713,6 +713,8 @@ extension PostComposerViewModel {
 
         let vm = PostComposerViewModel(parentPost: resolvedParent, appState: appState)
         vm.restoreDraftState(draft, hydrateRemoteReferences: false)
+        await vm.awaitDraftMediaHydration()
+        try Task.checkCancellation()
         if let resolvedParent {
             vm.parentPost = resolvedParent
             vm.replyTo = resolvedParent
@@ -1387,11 +1389,13 @@ extension PostComposerViewModel {
         )
         #endif
 
-        // Restoring a value does not resume its former task.
-        for index in mediaItems.indices where mediaItems[index].image == nil {
+        // Restoring a value does not resume its former task, unless a load is still active.
+        for index in mediaItems.indices where mediaItems[index].image == nil
+            && !mediaPreviewLoads.hasActiveLoad(for: mediaItems[index].id) {
             mediaItems[index].isLoading = false
         }
-        if videoItem?.image == nil {
+        if let currentVideo = videoItem, currentVideo.image == nil,
+           !mediaPreviewLoads.hasActiveLoad(for: currentVideo.id) {
             videoItem?.isLoading = false
         }
 
