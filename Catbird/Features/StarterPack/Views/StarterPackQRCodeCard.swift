@@ -5,224 +5,245 @@
 //  Created for Bluesky social app parity (WS-H / G58).
 //
 
-import SwiftUI
 import Nuke
-import CoreImage
-import CoreImage.CIFilterBuiltins
 import Petrel
+import SwiftUI
 
 #if os(iOS)
-import UIKit
+  import UIKit
 #elseif os(macOS)
-import AppKit
+  import AppKit
 #endif
 
 public struct StarterPackQRCodeCard: View {
-    let starterPack: AppBskyGraphDefs.StarterPackView
-    let shareURL: URL
-    
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.moderationPolicy) private var moderationPolicy
-    @State private var qrImage: PlatformImage?
-    @State private var renderedCardImage: PlatformImage?
-    @State private var creatorAvatar: PlatformImage?
-    
-    public init(starterPack: AppBskyGraphDefs.StarterPackView, shareURL: URL) {
-        self.starterPack = starterPack
-        self.shareURL = shareURL
+  let starterPack: AppBskyGraphDefs.StarterPackView
+  let shareURL: URL
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.displayScale) private var displayScale
+  @Environment(\.fontManager) private var fontManager
+  @Environment(\.moderationPolicy) private var moderationPolicy
+
+  @State private var selectedTheme: InviteTheme = .day
+  @State private var qrImage: PlatformImage?
+  @State private var renderedCardImage: PlatformImage?
+  @State private var creatorAvatar: PlatformImage?
+  @State private var copiedLink: Bool = false
+
+  public init(starterPack: AppBskyGraphDefs.StarterPackView, shareURL: URL) {
+    self.starterPack = starterPack
+    self.shareURL = shareURL
+  }
+
+  private var packName: String {
+    if let starterpack = starterPack.record.decoded(AppBskyGraphStarterpack.self) {
+      return starterpack.name
     }
-    
-    private var packName: String {
-        if let starterpack = starterPack.record.decoded(AppBskyGraphStarterpack.self) {
-            return starterpack.name
-        }
-        return String(localized: "Starter Pack", comment: "Fallback title when a starter pack has no custom name.")
-    }
-    
-    public var body: some View {
-        NavigationStack {
-            VStack(spacing: 20) {
-                // Renderable Card
-                qrCardContent(avatar: nil)
-          .padding(Space.xxl)
-          .catbirdCard(.embed, radius: .xl)
-          .padding(.horizontal, Space.xl)
-                
-                // Export / Share Button
-                if let cardImage = renderedCardImage {
-                    #if os(iOS)
-                    ShareLink(
-                        item: Image(uiImage: cardImage),
-                        preview: SharePreview(packName, image: Image(uiImage: cardImage))
-                    ) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "square.and.arrow.up")
-                            Text("Export QR Card")
-                                .fontWeight(.semibold)
-                        }
-                    }
-                    .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-                    .padding(.horizontal, 24)
-                    #endif
-                }
-                
-                Spacer()
-            }
-            .padding(.top, 20)
-            .navigationTitle("QR Code")
-            #if os(iOS)
-            .toolbarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                }
-            }
-            .task {
-                generateQR()
-                await loadCreatorAvatar()
-                // Render the exported card once, off the body path, with the avatar already loaded
-                // (ImageRenderer can't wait for async image loads).
-                renderedCardImage = renderCardToImage()
-            }
-        }
-    .catbirdSheetChrome()
-    }
-    
-    // MARK: - Card Content
-    
-    /// - Parameter avatar: A preloaded avatar for the exported image; `nil` loads it on screen.
-    private func qrCardContent(avatar: PlatformImage?) -> some View {
-        VStack(spacing: 16) {
-            // Header
-            HStack(spacing: 12) {
-                if let avatar {
-                    platformImageView(avatar)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 48, height: 48)
-                        .clipShape(Circle())
-                } else {
-                    AsyncProfileImage(
-            url: URL(string: starterPack.creator.avatar?.uriString() ?? ""),
-            displayName: starterPack.creator.displayName,
-            handle: starterPack.creator.handle.description,
-            size: 48,
-            did: starterPack.creator.did.didString(),
-            labels: starterPack.creator.labels
-          )
-                }
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(packName)
-                        .appFont(AppTextRole.headline)
-                        .fontWeight(.bold)
-                        .lineLimit(1)
-                    
-                    Text("Starter pack by @\(starterPack.creator.handle.description)", comment: "Creator attribution on starter pack QR code card. Placeholder is the creator's Bluesky handle.")
-                        .appFont(AppTextRole.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                }
-                
-                Spacer()
-            }
-            
-            Divider()
-            
-            // QR Code Image
-            Group {
-                if let qrImage = qrImage {
-                    #if os(iOS)
-                    Image(uiImage: qrImage)
-                        .interpolation(.none)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 200, height: 200)
-                    #elseif os(macOS)
-                    Image(nsImage: qrImage)
-                        .interpolation(.none)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 200, height: 200)
-                    #endif
-                } else {
-                    Rectangle()
-                        .fill(Color.systemGray6)
-                        .frame(width: 200, height: 200)
-                        .overlay(ProgressView())
-                }
-            }
-            .padding(12)
-            .background(Color.white)
-            .catbirdClip(.md)
-            .overlay(
-                Radius.md.shape
-                    .stroke(Color.gray.opacity(0.2), lineWidth: 1)
+    return String(
+      localized: "Starter Pack",
+      comment: "Fallback title when a starter pack has no custom name."
+    )
+  }
+
+  private var creatorSubtitle: String {
+    String(
+      localized: "Starter pack by @\(starterPack.creator.handle.description)",
+      comment: "Creator attribution on starter pack QR code card. Placeholder is the creator handle."
+    )
+  }
+
+  private var creatorAvatarURL: URL? {
+    guard let raw = starterPack.creator.avatar?.uriString() else { return nil }
+    return URL(string: raw)
+  }
+
+  private var footerDisplayText: String {
+    InviteURLHelper.displayURLText(for: shareURL)
+  }
+
+  public var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(spacing: Space.xl) {
+          VStack(spacing: Space.md) {
+            CatbirdQRPassCard(
+              title: packName,
+              subtitle: creatorSubtitle,
+              footerText: footerDisplayText,
+              theme: selectedTheme,
+              qrImage: qrImage,
+              avatarURL: creatorAvatarURL,
+              avatarDID: starterPack.creator.did.didString(),
+              avatarLabels: starterPack.creator.labels,
+              footerCopied: copiedLink,
+              onSwipeStep: { step in
+                stepTheme(by: step)
+              },
+              onTapFooter: {
+                copyLink()
+              }
             )
-            
-            // Footer Info
-            Text("Scan to view and follow on Bluesky")
-                .appFont(AppTextRole.caption)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
+            .frame(maxWidth: CatbirdQRPassRenderer.exportWidth)
+
+            CatbirdSkyThemeIndicator(
+              selectedTheme: selectedTheme,
+              onStep: { step in
+                stepTheme(by: step)
+              }
+            )
+          }
+          .padding(.horizontal, Space.xxl)
+
+          actionButtons
+            .frame(maxWidth: CatbirdQRPassRenderer.exportWidth)
+            .padding(.horizontal, Space.xxl)
+            .padding(.bottom, Space.xxl)
         }
+        .padding(.top, Space.xl)
+        .frame(maxWidth: .infinity)
+      }
+      .background(catbirdTheme.surface(.grouped))
+      .navigationTitle("QR Code")
+      .modifier(StarterPackQRInlineTitleModifier())
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Done") {
+            dismiss()
+          }
+        }
+      }
+      .task(id: shareURL.absoluteString) {
+        qrImage = InviteURLHelper.generateQRCode(from: shareURL.absoluteString, size: 220)
+        await loadCreatorAvatar()
+        refreshRenderedCard()
+      }
+      .onChange(of: selectedTheme) { _, _ in
+        refreshRenderedCard()
+      }
     }
-    
-    // MARK: - QR Code Generation
-    
-    private func generateQR() {
-        let context = CIContext()
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(shareURL.absoluteString.utf8)
-        filter.correctionLevel = "M"
-        
-        guard let outputImage = filter.outputImage else { return }
-        let transform = CGAffineTransform(scaleX: 10, y: 10)
-        let scaledImage = outputImage.transformed(by: transform)
-        
-        guard let cgImage = context.createCGImage(scaledImage, from: scaledImage.extent) else { return }
-        
-        #if os(iOS)
-        self.qrImage = UIImage(cgImage: cgImage)
-        #elseif os(macOS)
-        self.qrImage = NSImage(cgImage: cgImage, size: NSSize(width: scaledImage.extent.width, height: scaledImage.extent.height))
-        #endif
+    .catbirdSheetChrome(usesGroupedBackground: true)
+  }
+
+  // MARK: - Actions
+
+  private var actionButtons: some View {
+    VStack(spacing: Space.md) {
+      sharePassButton
+
+      Button {
+        copyLink()
+      } label: {
+        HStack(spacing: Space.sm) {
+          Image(systemName: copiedLink ? "checkmark" : "doc.on.doc")
+          Text(copiedLink ? "Link Copied" : "Copy Link")
+        }
+      }
+      .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
     }
-    
-    // MARK: - Image Rendering
-    
-    private func platformImageView(_ image: PlatformImage) -> Image {
-        #if os(iOS)
-        Image(uiImage: image)
-        #else
-        Image(nsImage: image)
-        #endif
+  }
+
+  @ViewBuilder
+  private var sharePassButton: some View {
+    let shareMessage = Text(
+      "\(packName) — \(shareURL.absoluteString)",
+      comment: "Share message for Starter Pack QR pass. First placeholder is name, second is URL."
+    )
+
+    if let cardImage = renderedCardImage {
+      ShareLink(
+        item: Image(platformImage: cardImage),
+        subject: Text(packName),
+        message: shareMessage,
+        preview: SharePreview(packName, image: Image(platformImage: cardImage))
+      ) {
+        HStack(spacing: Space.sm) {
+          Image(systemName: "square.and.arrow.up")
+          Text("Share Pass")
+        }
+      }
+      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+    } else {
+      ShareLink(
+        item: shareURL,
+        subject: Text(packName),
+        message: shareMessage
+      ) {
+        HStack(spacing: Space.sm) {
+          Image(systemName: "square.and.arrow.up")
+          Text("Share Pass")
+        }
+      }
+      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
     }
-    
-    /// Preloads the creator's avatar for the exported card. An avatar the
-    /// moderation policy blurs is not downloaded; the card keeps the placeholder.
-    private func loadCreatorAvatar() async {
-        let creator = starterPack.creator
-        guard !moderationPolicy.concealsAvatar(did: creator.did.didString(), labels: creator.labels) else { return }
-        guard let url = URL(string: creator.avatar?.uriString() ?? ""), url.scheme != nil else { return }
-        creatorAvatar = try? await ImageLoadingManager.shared.pipeline.image(for: url)
+  }
+
+  // MARK: - Helpers
+
+  private func stepTheme(by delta: Int) {
+    let nextTheme = selectedTheme.stepping(by: delta)
+    PlatformHaptics.selection()
+    Motion.withAnimation(MotionIntent.enter, reduceMotion: reduceMotion) {
+      selectedTheme = nextTheme
     }
-    
-    @MainActor
-    private func renderCardToImage() -> PlatformImage? {
-        #if os(iOS)
-        // ImageRenderer content does not inherit this view's environment, so the
-        // moderation policy is passed in for the card's avatar placeholder.
-        let renderer = ImageRenderer(
-            content: qrCardContent(avatar: creatorAvatar).frame(width: 320).padding(20).background(Color.white)
-                .environment(\.moderationPolicy, moderationPolicy))
-        renderer.scale = 2.0
-        return renderer.uiImage
-        #else
-        return nil
-        #endif
+  }
+
+  private func copyLink() {
+    #if os(iOS)
+      UIPasteboard.general.string = shareURL.absoluteString
+    #elseif os(macOS)
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(shareURL.absoluteString, forType: .string)
+    #endif
+    PlatformHaptics.light()
+    copiedLink = true
+
+    Task { @MainActor in
+      try? await Task.sleep(for: .seconds(2))
+      copiedLink = false
     }
+  }
+
+  /// Preloads the creator's avatar for the exported pass. An avatar the
+  /// moderation policy conceals is not downloaded; the pass keeps the placeholder.
+  private func loadCreatorAvatar() async {
+    let creator = starterPack.creator
+    guard !moderationPolicy.concealsAvatar(did: creator.did.didString(), labels: creator.labels) else {
+      creatorAvatar = nil
+      return
+    }
+    guard let url = creatorAvatarURL, url.scheme != nil else {
+      creatorAvatar = nil
+      return
+    }
+    creatorAvatar = try? await ImageLoadingManager.shared.pipeline.image(for: url)
+  }
+
+  @MainActor
+  private func refreshRenderedCard() {
+    renderedCardImage = CatbirdQRPassRenderer.renderPassImage(
+      CatbirdQRPassExportRequest(
+        title: packName,
+        subtitle: creatorSubtitle,
+        footerText: footerDisplayText,
+        theme: selectedTheme,
+        qrImage: qrImage,
+        preloadedAvatar: creatorAvatar,
+        displayScale: displayScale,
+        fontManager: fontManager,
+        moderationPolicy: moderationPolicy
+      )
+    )
+  }
+}
+
+private struct StarterPackQRInlineTitleModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      content.toolbarTitleDisplayMode(.inline)
+    #else
+      content
+    #endif
+  }
 }

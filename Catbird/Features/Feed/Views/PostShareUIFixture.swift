@@ -87,7 +87,14 @@
           announce: { announcement in
             switch announcement {
             case .sent(let target, _): report("Sent to \(target.title)")
+            case .sentBatch(let targets): report("Sent to \(targets.count) chats")
             case .failed(let target, _, _): report("Not sent to \(target.title)")
+            case .failedBatch(let failedTargets, _, _, _):
+              if failedTargets.count == 1, let target = failedTargets.first {
+                report("Not sent to \(target.title)")
+              } else {
+                report("Not sent to \(failedTargets.count) chats")
+              }
             }
           }
         ))

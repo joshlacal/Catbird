@@ -32,6 +32,7 @@
       verifyFormConformance(NewCircleFields.self)
       verifyFormConformance(NewCirclePrivacySection.self)
       verifyFormConformance(PostInteractionSettingsView.self)
+      verifyFormConformance(PrivateReportSubmittedView.self)
       verifyFormConformance(RecoveryMethodsView.self)
       verifyFormConformance(ReportFormView.self)
       verifyFormConformance(SaveSearchSheet.self)
