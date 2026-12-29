@@ -25,11 +25,8 @@ struct ATProtoInspectedRecord: Sendable {
   let liveCID: String?
   let pinnedCID: String?
   let pdsEndpoint: URL?
-  let collections: [String]
-  let rawData: ATProtoData
   let prettyJSON: String
   let treeNodes: [ATProtoRecordTreeNode]
-  let postText: String?
   let viaClient: String?
   let extensionFieldKeys: [String]
 
@@ -47,9 +44,7 @@ struct ATProtoInspectedRecord: Sendable {
 struct ATProtoInspectedDIDDocument: Sendable {
   let did: String
   let handle: String?
-  let handleVerified: Bool?
   let pdsEndpoint: URL?
-  let document: DIDDocument
   let collections: [String]
   let prettyJSON: String
   let treeNodes: [ATProtoRecordTreeNode]
@@ -172,9 +167,7 @@ actor ATProtoRecordInspectorService {
     return ATProtoInspectedDIDDocument(
       did: didString,
       handle: handleDisplay,
-      handleVerified: repoDescription?.handleIsCorrect ?? resolved.isHandleVerified,
       pdsEndpoint: resolved.pdsEndpoint ?? document.pdsEndpoint,
-      document: document,
       collections: repoDescription?.collections.map(\.description) ?? [],
       prettyJSON: ATProtoRecordTreeBuilder.prettyJSON(from: documentData),
       treeNodes: ATProtoRecordTreeBuilder.buildNodes(from: documentData)
@@ -256,15 +249,12 @@ extension ATProtoRecordInspectorService {
       liveCID: assembly.output.cid?.string ?? assembly.fallbackLiveCID,
       pinnedCID: assembly.pinnedCID,
       pdsEndpoint: assembly.identity?.pdsEndpoint ?? assembly.description?.didDoc.pdsEndpoint,
-      collections: assembly.description?.collections.map(\.description) ?? [],
-      rawData: rawData,
       prettyJSON: ATProtoRecordTreeBuilder.prettyJSON(from: rawData),
       treeNodes: ATProtoRecordTreeBuilder.buildNodes(
         from: rawData,
         collection: collection,
         postText: postText
       ),
-      postText: postText,
       viaClient: ATProtoPostMetadataExtractor.extractVia(from: rawData),
       extensionFieldKeys: extensionKeys
     )
