@@ -29,6 +29,7 @@ struct CleanedTrackingLinkUndoState: Equatable, Identifiable, Sendable {
   let id: UUID
   let originalPastedText: String
   let cleanedPastedText: String
+  // periphery:ignore - Included in undo state equality and checked by URLTrackerStripperTests.
   let strippedParameters: [String]
   let cleanedURLCount: Int
   let originalPostText: String
