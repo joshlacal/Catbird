@@ -137,6 +137,11 @@ final class SettingsSupportJourneyTests: XCTestCase {
       reveal(tip, in: app)
       XCTAssertTrue(tip.label.contains(name) && tip.label.contains(price))
       let window = app.windows.firstMatch.frame
+      // A button can be hittable while its price is still below the fold.
+      if tip.frame.maxY > window.maxY { app.swipeUp() }
+      XCTAssertTrue(tip.isHittable)
+      XCTAssertGreaterThanOrEqual(tip.frame.minY, app.navigationBars["Support Catbird"].frame.maxY - 1)
+      XCTAssertLessThanOrEqual(tip.frame.maxY, window.maxY + 1)
       XCTAssertGreaterThanOrEqual(tip.frame.minX, window.minX - 1)
       XCTAssertLessThanOrEqual(tip.frame.maxX, window.maxX + 1)
       capture(app, "Support \(identifier) label and price at large text")
