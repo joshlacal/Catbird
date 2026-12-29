@@ -42,11 +42,6 @@ private struct HLSManifestCacheStore: Sendable {
       entries.removeValue(forKey: evicted)
     }
   }
-
-  mutating func removeAll() {
-    entries.removeAll()
-    accessOrder.removeAll()
-  }
 }
 
 private struct HLSLoadingRequestBox: @unchecked Sendable {
@@ -133,10 +128,6 @@ final class CatbirdHLSManifestPrioritizer: NSObject, AVAssetResourceLoaderDelega
 
   func updatePathSnapshot(_ snapshot: HLSNetworkPathSnapshot) {
     pathState.withLock { $0 = snapshot }
-  }
-
-  func clearCache() {
-    cacheState.withLock { $0.removeAll() }
   }
 
   func shouldPrioritize(url: URL) -> Bool {

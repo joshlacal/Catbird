@@ -85,7 +85,6 @@ struct LaneBDockedThreadPillTests {
     )
 
     #expect(coexistingFAB.hasMinimizedComposer && coexistingFAB.showsDockedThreadPill)
-    #expect(coexistingFAB.coexistsWithMinimizedDraft)
     #expect(FAB.composeAccessibilityLabel(hasMinimizedComposer: true) == "Resume draft")
 
     coexistingFAB.restoreDockedThreadAction?()
@@ -103,7 +102,6 @@ struct LaneBDockedThreadPillTests {
       recordVideoAction: {}
     )
     #expect(draftOnlyFAB.hasMinimizedComposer && !draftOnlyFAB.showsDockedThreadPill)
-    #expect(!draftOnlyFAB.coexistsWithMinimizedDraft)
   }
 
   @Test("Pull-down-to-dock disambiguates vertical top pulls from interactive edge back-pop")

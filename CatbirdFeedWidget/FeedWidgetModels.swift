@@ -23,6 +23,8 @@ struct FeedWidgetEntry: TimelineEntry {
   let isSignedIn: Bool
     /// True when App Lock is enabled and feed content must stay hidden.
     let isLocked: Bool
+    /// Precomputed deep-link URL resolved by `FeedWidgetProvider` via `FeedWidgetHandoff`.
+    let handoffURL: URL?
 
     init(
       date: Date,
@@ -31,7 +33,8 @@ struct FeedWidgetEntry: TimelineEntry {
       isPlaceholder: Bool = false,
       lastUpdated: Date? = nil,
       isSignedIn: Bool = true,
-      isLocked: Bool = false
+      isLocked: Bool = false,
+      handoffURL: URL? = WidgetDeepLink.feed().url
     ) {
       self.date = date
       self.posts = posts
@@ -40,6 +43,7 @@ struct FeedWidgetEntry: TimelineEntry {
       self.lastUpdated = lastUpdated
       self.isSignedIn = isSignedIn
       self.isLocked = isLocked
+      self.handoffURL = handoffURL
     }
 }
 
@@ -48,4 +52,32 @@ struct WidgetFeedSnapshot {
   let posts: [WidgetPost]
   let lastUpdated: Date
 }
+
+  extension FeedWidgetProvider {
+    func resolveHandoff(
+      for configuration: ConfigurationAppIntent,
+      now: Date
+    ) -> FeedWidgetHandoff {
+      let feedKind: FeedWidgetHandoff.FeedKind
+      switch configuration.effectiveFeedType {
+      case .timeline:
+        feedKind = .timeline
+      case .pinnedFeed:
+        feedKind = .pinnedFeed
+      case .savedFeed:
+        feedKind = .savedFeed
+      }
+      return FeedWidgetHandoff.resolve(
+        configuration: FeedWidgetHandoff.Configuration(
+          feedKind: feedKind,
+          selectedFeedURI: configuration.selectedFeedURI,
+          configuredAccountID: configuration.account?.id
+        ),
+        accounts: WidgetDataReader.allAccounts(appLockReader: appLockReader),
+        activeAccountDID: WidgetDataReader.activeAccountDID(appLockReader: appLockReader),
+        isAppLockEnabled: appLockReader.isEnabled(),
+        now: now
+      )
+    }
+  }
 #endif
