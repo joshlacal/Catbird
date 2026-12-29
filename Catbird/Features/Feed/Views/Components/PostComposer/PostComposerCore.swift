@@ -49,6 +49,7 @@ extension PostComposerViewModel {
         urlCards.removeAll()
         selectedEmbedURL = nil
         urlsKeptForEmbed.removeAll()
+    cleanedTrackingLinkUndo = nil
         thumbnailCache.removeAll()
         mentionSuggestions.removeAll()
         resolvedProfiles.removeAll()
@@ -94,6 +95,7 @@ extension PostComposerViewModel {
         urlCards = [:]
         selectedEmbedURL = nil
         urlsKeptForEmbed = []
+    cleanedTrackingLinkUndo = nil
         outlineTags = []
         activeLinkFacets = []
         richAttributedText = NSAttributedString()
@@ -154,6 +156,14 @@ extension PostComposerViewModel {
         if let reason = draftReferenceLoadingReason {
             return PostComposerSubmitValidationState(canSubmit: false, reason: reason)
         }
+
+    if replyPermissionState.isChecking {
+      return PostComposerSubmitValidationState(canSubmit: false, reason: .replyPermissionChecking)
+    }
+
+    if let denial = replyPermissionState.denial {
+      return PostComposerSubmitValidationState(canSubmit: false, reason: .replyNotPermitted(denial.message))
+    }
 
         if let videoUploadBlockedReason {
             return PostComposerSubmitValidationState(canSubmit: false, reason: .videoBlocked(videoUploadBlockedReason))
@@ -924,7 +934,19 @@ extension PostComposerViewModel {
             return completeEditingSubmission(submissionSnapshot, content: submittedContent)
         }
         #endif
-        try await postManager.createThread(
+    let targetDID = activePostingAccount.did
+    let activePostManager: PostManager
+    if isPostingAsAlternateAccount {
+      let altClient = try await resolveActivePostingClient()
+      activePostManager = PostManager(
+        client: altClient,
+        appState: nil,
+        standalonePostingAuthorization: { targetDID }
+      )
+    } else {
+      activePostManager = postManager
+    }
+    try await activePostManager.createThread(
             posts: postTexts,
             languages: perPostLanguages.first ?? selectedLanguages,
             selfLabels: selfLabels,
@@ -938,7 +960,7 @@ extension PostComposerViewModel {
             perPostHashtags: perPostHashtags,
       perPostTopics: validEntries.map(\.topic),
             preassignedRKeys: recordKeys,
-            expectedAccountDID: appState.userDID,
+      expectedAccountDID: targetDID,
             playFeedback: playFeedback
         )
 
@@ -1138,13 +1160,24 @@ extension PostComposerViewModel {
 
         switch submission.destination {
         case .public:
-            let postManager = appState.postManager
+      let targetDID = activePostingAccount.did
+      let activePostManager: PostManager
+      if isPostingAsAlternateAccount {
+        let altClient = try await resolveActivePostingClient()
+        activePostManager = PostManager(
+          client: altClient,
+          appState: nil,
+          standalonePostingAuthorization: { targetDID }
+        )
+      } else {
+        activePostManager = appState.postManager
+      }
 
             logger.info("Calling postManager.createPost with text: '\(self.postText)', languages: \(self.selectedLanguages.count), facets: \(facets.count), hasEmbed: \(embed != nil), isReply: \(self.parentPost != nil)")
 
             // Failures propagate so the composer stays open with the draft intact.
             try appState.ageAccess.require(.generalContent)
-            try await postManager.createPost(
+      try await activePostManager.createPost(
                 postText,
                 languages: selectedLanguages,
                 metadata: [:],
@@ -1157,7 +1190,7 @@ extension PostComposerViewModel {
                 threadgateAllowRules: threadgateRules,
                 postgateEmbeddingRules: postgateRules,
                 preassignedRKey: recordKey,
-                expectedAccountDID: appState.userDID,
+        expectedAccountDID: targetDID,
                 playFeedback: playFeedback
             )
 

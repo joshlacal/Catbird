@@ -18,8 +18,8 @@
       return direction == .rightToLeft ? .rightToLeft : .leftToRight
     }()
 
-    @State private var selectedItem: SidebarItem? = .feed(.timeline)
-    @State private var navigationPaths: [SidebarItem: CatbirdNavigationPath] = [:]
+    @State var selectedItem: SidebarItem? = .feed(.timeline)
+    @State var navigationPaths: [SidebarItem: CatbirdNavigationPath] = [:]
     @State private var showingResumableLensTuner = false
     @State private var resolvedFeedTitles: [String: String] = [:]
     @State private var newConversationRecipient: NewConversationRecipient?
@@ -153,8 +153,18 @@
           selection: $selectedItem,
           navigationPaths: $navigationPaths,
           resolvedFeedTitles: resolvedFeedTitles,
-          onNewConversation: { showingNewConversationSheet = true }
+          onNewConversation: { showingNewConversationSheet = true },
+          onReplacePinnedFromPrimary: canPopActiveStack ? { replacePinnedPaneFromPrimary() } : nil
         )
+        .onGeometryChange(for: CGFloat.self) { proxy in
+          proxy.size.width
+        } action: { width in
+          sceneContext.pinnedDetailState.updateGeometry(width: width, isRegularHorizontalSizeClass: true)
+          syncPinnedCapabilities()
+        }
+        .onChange(of: sceneContext.pinnedDetailState.isPinned) { _, _ in
+          syncPinnedCapabilities()
+        }
         .environment(\.layoutDirection, layoutDirection)
         .navigationTitle(windowTitle)
         .environment(\.macOSSearchCommand, $searchCommand)
@@ -283,10 +293,12 @@
         openAccountSwitcher: {
           showingAccountSwitcher = true
         },
-        toggleAskCatbird: {
-          toggleAskCatbirdInspector()
-        },
-        canUseAskCatbird: canUseAskCatbird
+        toggleAskCatbird: { toggleAskCatbirdInspector() },
+        canUseAskCatbird: canUseAskCatbird,
+        togglePinDetailPane: { togglePinDetailPane() },
+        canTogglePinDetailPane: canTogglePinDetailPane,
+        isDetailPanePinned: sceneContext.pinnedDetailState.isPinned,
+        canPinDetailPane: sceneContext.pinnedDetailState.canSplitForCurrentWidth
       )
     }
 
@@ -304,6 +316,7 @@
       if let tabIndex = selectedItem?.tabIndex {
         sceneContext.navigationManager.updateCurrentTab(tabIndex)
       }
+      registerSpatialHandlers()
     }
 
     private var openFeedFilters: (() -> Void)? {
@@ -334,7 +347,7 @@
 
     // MARK: - Stack Navigation & Keyboard Back
 
-    private var canPopActiveStack: Bool {
+    var canPopActiveStack: Bool {
       guard let item = selectedItem else { return false }
       if let tabIndex = sharedTabIndexForPath(of: item) {
         return sceneContext.navigationManager.hasItems(in: tabIndex)
@@ -343,7 +356,7 @@
     }
 
     @discardableResult
-    private func popActiveStack() -> Bool {
+    func popActiveStack() -> Bool {
       guard let item = selectedItem else { return false }
       if let tabIndex = sharedTabIndexForPath(of: item) {
         let binding = sceneContext.navigationManager.pathBinding(for: tabIndex)
@@ -362,39 +375,8 @@
       return false
     }
 
-    private func popToRoot(for item: SidebarItem) {
-      if let tabIndex = sharedTabIndexForPath(of: item) {
-        sceneContext.navigationManager.clearPath(for: tabIndex)
-      } else {
-        navigationPaths[item] = CatbirdNavigationPath()
-      }
-    }
-
-    private func sharedTabIndexForPath(of item: SidebarItem) -> Int? {
-      switch item {
-      case .feed(.timeline): return 0
-      case .search: return 1
-      case .notifications: return 2
-      case .profile: return 3
-      case .chat: return 4
-      case .bookmarks, .feed: return nil
-      }
-    }
-
     var isContentConcealedByAppLock: Bool {
       appStateManager.appLock.shouldConcealContent(for: appStateManager.lifecycle)
-    }
-
-    private func handleEscape() -> KeyPress.Result {
-      guard !isContentConcealedByAppLock else { return .ignored }
-      if popActiveStack() {
-        return .handled
-      }
-      if sceneContext.copilotRequest != nil {
-        sceneContext.copilotRequest = nil
-        return .handled
-      }
-      return .ignored
     }
   }
 #endif

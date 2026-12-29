@@ -267,6 +267,9 @@
       "identifier_name": 22,
       "type_body_length": 1
     },
+    "Catbird/Core/UI/FAB.swift": {
+      "type_body_length": 1
+    },
     "Catbird/Core/UI/Kit/BirdMotionCore.swift": {
       "cyclomatic_complexity": 1,
       "file_length": 1,
@@ -476,7 +479,6 @@
       "type_body_length": 1
     },
     "Catbird/Features/Feed/Services/ThreadManager.swift": {
-      "function_body_length": 1,
       "identifier_name": 1,
       "type_body_length": 1
     },
@@ -571,7 +573,7 @@
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/PostComposerViewUIKit/PostComposerViewUIKit.swift": {
       "file_length": 1,
-      "function_body_length": 1,
+      "function_body_length": 2,
       "type_body_length": 1
     },
     "Catbird/Features/Feed/Views/Components/PostComposer/Utils/LanguageHelpers.swift": {
@@ -2942,8 +2944,7 @@
     "Catbird/Features/Feed/Models/ThreadRowBuilder.swift": {
       "cyclomatic_complexity": 2,
       "file_length": 1,
-      "function_body_length": 5,
-      "function_parameter_count": 1,
+      "function_body_length": 4,
       "identifier_name": 2,
       "nesting": 2,
       "type_body_length": 1
@@ -3098,7 +3099,6 @@
       "function_parameter_count": 1
     },
     "Catbird/Features/Feed/Services/ThreadManager.swift": {
-      "cyclomatic_complexity": 1,
       "file_length": 1,
       "function_body_length": 3,
       "identifier_name": 1,
