@@ -6,6 +6,7 @@ private let liveStatusEditorLogger = Logger(subsystem: "blue.catbird", category:
 
 public struct LiveStatusEditorSheet: View {
     @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
 
@@ -17,11 +18,11 @@ public struct LiveStatusEditorSheet: View {
     @State private var errorMessage: String?
     @State private var showingStopConfirmation = false
 
-    private let durations = [30, 60, 120, 240]
-
     public init(initialURL: String? = nil, initialDuration: Int? = nil) {
         _streamURLString = State(initialValue: initialURL ?? "")
-        _selectedDuration = State(initialValue: initialDuration ?? 60)
+    _selectedDuration = State(
+      initialValue: LiveBroadcastDuration.clamped(initialDuration ?? 60)
+    )
     }
 
     private var isLive: Bool {
@@ -31,6 +32,23 @@ public struct LiveStatusEditorSheet: View {
     private var validation: (isValid: Bool, error: String?, apexDomain: String?) {
         LiveStatusManager.validateStreamURL(streamURLString)
     }
+
+  private var previewTitle: String {
+    if let title = previewCard?.title, !title.isEmpty {
+      return title
+    }
+    if let apexDomain = validation.apexDomain, !apexDomain.isEmpty {
+      return apexDomain
+    }
+    return String(localized: "Live Stream", comment: "Fallback title for a live stream preview card")
+  }
+
+  private var previewEndTimeText: String {
+    LiveBroadcastDuration.formattedEndTime(
+      durationMinutes: selectedDuration,
+      locale: locale
+    )
+  }
 
     public var body: some View {
         NavigationStack {
@@ -49,11 +67,11 @@ public struct LiveStatusEditorSheet: View {
                         if let error = validation.error {
                             Text(error)
                                 .appFont(AppTextRole.caption)
-                                .foregroundColor(.red)
+                .foregroundStyle(theme.semantic(.danger))
                         } else {
                             Text("Invalid URL")
                                 .appFont(AppTextRole.caption)
-                                .foregroundColor(.red)
+                .foregroundStyle(theme.semantic(.danger))
                         }
                     }
                 } header: {
@@ -63,45 +81,28 @@ public struct LiveStatusEditorSheet: View {
                         .appFont(AppTextRole.caption)
                 }
 
-                if let card = previewCard {
+        if validation.isValid {
                     Section("Preview") {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if !card.title.isEmpty {
-                                Text(card.title)
-                                    .appFont(AppTextRole.headline)
-                            } else if let apexDomain = validation.apexDomain {
-                                Text(verbatim: apexDomain)
-                                    .appFont(AppTextRole.headline)
-                            } else {
-                                Text("Live Stream", comment: "Fallback title for a live stream preview card")
-                                    .appFont(AppTextRole.headline)
-                            }
-                            if !card.description.isEmpty {
-                                Text(card.description)
-                                    .appFont(AppTextRole.caption)
-                                    .foregroundColor(.secondary)
-                                    .lineLimit(2)
-                            }
-                        }
-                        .padding(.vertical, 4)
+            LiveStatusPreviewCard(
+              imageURLString: previewCard?.image,
+              title: previewTitle,
+              description: previewCard?.description,
+              apexDomain: validation.apexDomain,
+              endTimeText: previewEndTimeText
+            )
+            .listRowInsets(EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md))
                     }
                 }
 
                 Section("Duration") {
-                    Picker("Active for", selection: $selectedDuration) {
-                        ForEach(durations, id: \.self) { duration in
-                            Text(LiveStatusManager.displayDuration(minutes: duration, locale: locale))
-                                .tag(duration)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+          LiveDurationDialView(durationMinutes: $selectedDuration)
                 }
 
                 if let errorMessage {
                     Section {
                         Text(errorMessage)
                             .appFont(AppTextRole.caption)
-                            .foregroundColor(.red)
+              .foregroundStyle(theme.semantic(.danger))
                     }
                 }
 
@@ -113,7 +114,7 @@ public struct LiveStatusEditorSheet: View {
                             HStack {
                                 Spacer()
                                 Text("End Live Stream")
-                                    .bold()
+                  .appFont(AppTextRole.body.weight(.semibold))
                                 Spacer()
                             }
                         }
@@ -142,11 +143,12 @@ public struct LiveStatusEditorSheet: View {
                     } label: {
                         if isLive {
                             Text("Save", comment: "Toolbar button to save live stream status changes")
+                .appFont(AppTextRole.body.weight(.semibold))
                         } else {
                             Text("Go Live", comment: "Toolbar button to publish live stream status")
+                .appFont(AppTextRole.body.weight(.semibold))
                         }
                     }
-                    .bold()
                     .disabled(!validation.isValid || isSubmitting)
                 }
             }
@@ -167,7 +169,7 @@ public struct LiveStatusEditorSheet: View {
     private func initializeFromCurrentStatus() async {
         if let current = appState.liveStatusManager.currentStatus {
             if let duration = current.durationMinutes {
-                self.selectedDuration = duration
+        self.selectedDuration = LiveBroadcastDuration.clamped(duration)
             }
             if case .appBskyEmbedExternal(let ext) = current.embed {
                 self.streamURLString = ext.external.uri.uriString()
