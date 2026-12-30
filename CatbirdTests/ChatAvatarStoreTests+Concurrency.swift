@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 @testable import Catbird
 
 extension ChatAvatarStoreTests {
-  private static let concurrencyAccountA = "did:plc:concurrentaccounta00000000"
+  static let concurrencyAccountA = "did:plc:concurrentaccounta00000000"
   private static let concurrencyAccountB = "did:plc:concurrentaccountb00000000"
 
   private final class ConcurrencyTracker: @unchecked Sendable {
@@ -82,14 +82,14 @@ extension ChatAvatarStoreTests {
     }
   }
 
-  private func makeConcurrencyContainer() throws -> URL {
+  func makeConcurrencyContainer() throws -> URL {
     let url = FileManager.default.temporaryDirectory
       .appendingPathComponent("ChatAvatarStoreConcurrencyTests-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
   }
 
-  private func makeSamplePNG(width: Int = 200, height: Int = 200) throws -> Data {
+  func makeSamplePNG(width: Int = 200, height: Int = 200) throws -> Data {
     let context = try #require(
       CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

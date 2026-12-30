@@ -34,45 +34,56 @@ actor ChatAvatarStore {
     headers: ["Accept": "image/*"]
   )
 
-  private struct SaveContext: Sendable {
+  struct SaveContext: Sendable {
     let accountHash: String
     let accountDir: URL
     let container: URL
     let generationToMatch: UInt64
   }
 
-  private struct PendingAvatar: Sendable {
+  struct LatestRequest: Equatable {
+    let sequence: UInt64
+    let sourceDigest: String
+  }
+
+  struct PendingAvatar: Sendable {
     let file: URL
     let sourceRecord: URL
     let avatarURL: URL
     let sourceDigest: String
+    let requestSequence: UInt64
   }
 
-  private struct InFlightDownload {
+  struct InFlightDownload {
     let token: UUID
     let accountHash: String
     let generation: UInt64
+    let requestSequence: UInt64
     let sourceDigest: String
     let task: Task<Data?, Error>
   }
 
-  private let logger = Logger(subsystem: "blue.catbird", category: "ChatAvatarStore")
+  let logger = Logger(subsystem: "blue.catbird", category: "ChatAvatarStore")
   private let container: URL?
   private let maxConcurrentDownloads: Int
-  private let download: @Sendable (URL) async throws -> Data
+  let download: @Sendable (URL) async throws -> Data
   /// The hashed source digest each saved file (by path) is known to match, or "" for a file
   /// known to be absent, so a repeated save of the same members touches neither the disk nor
   /// the network. A failed download records nothing, so the next save tries it again.
-  private var knownSources: [String: String] = [:]
+  var knownSources: [String: String] = [:]
   /// Bumped by `clear(accountDID:)`. A writer that captured a generation before a purge drops
   /// its late write so a departed account's avatar files are not recreated.
-  private var purgeGenerations: [String: UInt64] = [:]
+  var purgeGenerations: [String: UInt64] = [:]
   /// Active downloads keyed by destination file path so overlapping saves coalesce onto a single
   /// network fetch and `clear(accountDID:)` can cancel work for a purged account.
-  private var inFlightDownloads: [String: InFlightDownload] = [:]
+  var inFlightDownloads: [String: InFlightDownload] = [:]
+  /// Latest requested source digest per destination path so queued or in-flight older work is
+  /// invalidated before cache checks and cannot resurrect a removed or superseded avatar.
+  var nextRequestSequence: UInt64 = 0
+  var latestRequests: [String: LatestRequest] = [:]
   /// Cached directory protection state to avoid repeating filesystem metadata writes per avatar.
-  private var protectedRootDir = false
-  private var protectedAccountHashes: Set<String> = []
+  var protectedRootDir = false
+  var protectedAccountHashes: Set<String> = []
 
   init(
     container: URL? = FileManager.default.containerURL(
@@ -202,6 +213,7 @@ actor ChatAvatarStore {
     else { return }
     let prefix = accountDir.path + "/"
     knownSources = knownSources.filter { key, _ in key != accountDir.path && !key.hasPrefix(prefix) }
+    latestRequests = latestRequests.filter { key, _ in key != accountDir.path && !key.hasPrefix(prefix) }
     if FileManager.default.fileExists(atPath: accountDir.path) {
       do {
         try FileManager.default.removeItem(at: accountDir)
@@ -221,166 +233,5 @@ actor ChatAvatarStore {
       return nil
     }
     return ImageIOPipeline.encodeJPEG(opaque, quality: 0.8)
-  }
-}
-
-// MARK: - Concurrency & Disk Commit Helpers
-
-extension ChatAvatarStore {
-  private func deduplicatedAvatars(
-    from avatars: [(did: String, avatarURL: URL?)],
-    context: SaveContext
-  ) -> [(file: URL, avatarURL: URL?)] {
-    var orderedPaths: [String] = []
-    var latestByPath: [String: (file: URL, avatarURL: URL?)] = [:]
-    for (did, avatarURL) in avatars {
-      guard
-        let file = ChatAvatarFiles.fileURL(
-          forDID: did, accountHash: context.accountHash, container: context.container)
-      else { continue }
-      if latestByPath[file.path] == nil { orderedPaths.append(file.path) }
-      latestByPath[file.path] = (file: file, avatarURL: avatarURL)
-    }
-    return orderedPaths.compactMap { latestByPath[$0] }
-  }
-
-  private func preparePendingAvatars(
-    from avatars: [(did: String, avatarURL: URL?)],
-    context: SaveContext
-  ) -> [PendingAvatar] {
-    var pending: [PendingAvatar] = []
-    for entry in deduplicatedAvatars(from: avatars, context: context) {
-      let path = entry.file.path
-      let sourceRecord = ChatAvatarFiles.sourceRecordURL(for: entry.file)
-      let sourceDigest = entry.avatarURL.map(ChatAvatarFiles.sourceDigest(for:)) ?? ""
-      if knownSources[path] == sourceDigest { continue }
-
-      guard let avatarURL = entry.avatarURL else {
-        inFlightDownloads.removeValue(forKey: path)?.task.cancel()
-        try? FileManager.default.removeItem(at: entry.file)
-        try? FileManager.default.removeItem(at: sourceRecord)
-        knownSources[path] = ""
-        continue
-      }
-
-      if FileManager.default.fileExists(atPath: path),
-        (try? String(contentsOf: sourceRecord, encoding: .utf8)) == sourceDigest
-      {
-        knownSources[path] = sourceDigest
-        continue
-      }
-
-      pending.append(
-        PendingAvatar(
-          file: entry.file, sourceRecord: sourceRecord, avatarURL: avatarURL, sourceDigest: sourceDigest
-        ))
-    }
-    return pending
-  }
-
-  private func fetchAndSave(_ item: PendingAvatar, context: SaveContext) async {
-    guard purgeGenerations[context.accountHash, default: 0] == context.generationToMatch else {
-      logger.debug("Stopped a chat avatar write because the account was purged mid-batch")
-      return
-    }
-    if knownSources[item.file.path] == item.sourceDigest { return }
-
-    let entry = acquireInFlightDownload(for: item, context: context)
-    do {
-      let jpeg = try await entry.task.value
-      finishInFlightDownload(entry, jpeg: jpeg, item: item, context: context)
-    } catch is CancellationError {
-      clearInFlightEntry(token: entry.token, forPath: item.file.path)
-    } catch {
-      clearInFlightEntry(token: entry.token, forPath: item.file.path)
-      logger.debug("Chat member picture not saved: \(error.localizedDescription)")
-    }
-  }
-
-  private func acquireInFlightDownload(for item: PendingAvatar, context: SaveContext) -> InFlightDownload {
-    if let existing = inFlightDownloads[item.file.path] {
-      if existing.sourceDigest == item.sourceDigest, existing.generation == context.generationToMatch {
-        return existing
-      }
-      existing.task.cancel()
-    }
-
-    let download = self.download
-    let avatarURL = item.avatarURL
-    let task = Task.detached(priority: Task.currentPriority) { () async throws -> Data? in
-      try Task.checkCancellation()
-      let data = try await download(avatarURL)
-      try Task.checkCancellation()
-      return Self.thumbnailJPEG(from: data)
-    }
-    let entry = InFlightDownload(
-      token: UUID(), accountHash: context.accountHash,
-      generation: context.generationToMatch, sourceDigest: item.sourceDigest, task: task
-    )
-    inFlightDownloads[item.file.path] = entry
-    return entry
-  }
-
-  private func finishInFlightDownload(
-    _ entry: InFlightDownload,
-    jpeg: Data?,
-    item: PendingAvatar,
-    context: SaveContext
-  ) {
-    defer { clearInFlightEntry(token: entry.token, forPath: item.file.path) }
-    // Re-check purge generation after the off-actor download and decode so `clear` always wins.
-    guard purgeGenerations[context.accountHash, default: 0] == context.generationToMatch else {
-      logger.debug("Dropped a downloaded chat avatar because the account was purged")
-      return
-    }
-    guard inFlightDownloads[item.file.path]?.token == entry.token else { return }
-    if knownSources[item.file.path] == item.sourceDigest { return }
-
-    guard let jpeg else {
-      logger.debug("Chat member picture could not be decoded; not saved")
-      knownSources[item.file.path] = item.sourceDigest
-      return
-    }
-    do {
-      try ensureProtectedAccountDirectory(for: context)
-      // The extension runs while the phone is locked, any time after its first unlock.
-      try jpeg.write(to: item.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-      LocalCacheFileProtection.protect(item.file, logger: logger)
-      try Data(item.sourceDigest.utf8).write(
-        to: item.sourceRecord, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-      LocalCacheFileProtection.protect(item.sourceRecord, logger: logger)
-      knownSources[item.file.path] = item.sourceDigest
-    } catch {
-      protectedAccountHashes.remove(context.accountHash)
-      protectedRootDir = false
-      logger.debug("Chat member picture not saved: \(error.localizedDescription)")
-    }
-  }
-
-  private func ensureProtectedAccountDirectory(for context: SaveContext) throws {
-    guard !protectedAccountHashes.contains(context.accountHash) else { return }
-    try FileManager.default.createDirectory(at: context.accountDir, withIntermediateDirectories: true)
-    if !protectedRootDir {
-      let rootDir = ChatAvatarFiles.directory(in: context.container)
-      LocalCacheFileProtection.protect(rootDir, logger: logger)
-      protectedRootDir = true
-    }
-    LocalCacheFileProtection.protect(context.accountDir, logger: logger)
-    protectedAccountHashes.insert(context.accountHash)
-  }
-
-  private func clearInFlightEntry(token: UUID, forPath path: String) {
-    if inFlightDownloads[path]?.token == token {
-      inFlightDownloads.removeValue(forKey: path)
-    }
-  }
-
-  private func cancelInFlightDownloads(forAccountHash accountHash: String) {
-    let keysToCancel = inFlightDownloads.compactMap { path, entry in
-      entry.accountHash == accountHash ? path : nil
-    }
-    for path in keysToCancel {
-      inFlightDownloads.removeValue(forKey: path)?.task.cancel()
-    }
   }
 }
