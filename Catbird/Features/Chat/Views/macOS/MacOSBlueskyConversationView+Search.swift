@@ -12,8 +12,8 @@
       } label: {
         Label("Search in Chat", systemImage: "magnifyingglass")
       }
-      .keyboardShortcut("f", modifiers: .command)
-      .help(Text("Search in Chat (⌘F)", comment: "Tooltip for Search in Chat button on macOS."))
+      .keyboardShortcut("f", modifiers: [.command, .shift])
+      .help(Text("Search in Chat (⇧⌘F)", comment: "Tooltip for Search in Chat button on macOS."))
 
       Button {
         openSharedGallery()
