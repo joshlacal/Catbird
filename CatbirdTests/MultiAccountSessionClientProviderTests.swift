@@ -177,4 +177,29 @@ struct MultiAccountSessionClientProviderTests {
     #expect(resolved === activeClient)
     #expect(await counter.count(for: accountA) == 0)
   }
+
+  @Test("Default initializer handles empty DIDs and falls back to injected factory when inactive")
+  func defaultInitializerHandlesEmptyDIDAndFallback() async throws {
+    let defaultProvider = MultiAccountSessionClientProvider()
+    await #expect(throws: MultiAccountSessionError.accountUnavailable(did: "  ")) {
+      _ = try await defaultProvider.client(for: "  ")
+    }
+    await defaultProvider.invalidate(accountDID: "  ")
+    await defaultProvider.invalidateAll()
+
+    let baseURL = try #require(URL(string: "https://127.0.0.1"))
+    let counter = ClientCounter()
+    let defaultLookupProvider = MultiAccountSessionClientProvider(
+      clientFactory: { did in
+        _ = await counter.increment(for: did)
+        return await ATProtoClient(baseURL: baseURL)
+      }
+    )
+
+    let unmatchedDID = "did:plc:default-lookup-unmatched"
+    let client = try await defaultLookupProvider.client(for: unmatchedDID)
+    let cached = try await defaultLookupProvider.client(for: unmatchedDID)
+    #expect(client === cached)
+    #expect(await counter.count(for: unmatchedDID) == 1)
+  }
 }

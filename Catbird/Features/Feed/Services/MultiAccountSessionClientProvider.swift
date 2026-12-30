@@ -47,8 +47,12 @@ actor MultiAccountSessionClientProvider {
   private var globalInvalidationEpoch: UInt64 = 0
 
   init(
-    activeClientLookup: @escaping ActiveClientLookup = Self.defaultActiveAppClient(matching:),
-    clientFactory: @escaping ClientFactory = Self.defaultMakePinnedGatewayClient(for:)
+    activeClientLookup: @escaping ActiveClientLookup = { did in
+      await MultiAccountSessionClientProvider.defaultActiveAppClient(matching: did)
+    },
+    clientFactory: @escaping ClientFactory = { did in
+      try await MultiAccountSessionClientProvider.defaultMakePinnedGatewayClient(for: did)
+    }
   ) {
     self.activeClientLookup = activeClientLookup
     self.clientFactory = clientFactory
