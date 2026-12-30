@@ -145,8 +145,7 @@ struct MuteWordsSettingsView: View {
   }
   
   // MARK: - View Components
-  
-  
+
   @ViewBuilder
   private var addWordSection: some View {
     Section {
@@ -256,65 +255,82 @@ struct MuteWordsSettingsView: View {
       word: word,
       hasUniqueID: uniqueID,
       editable: editable,
-      fallbackTargetsDescription: word.targets.isEmpty
-        ? String(localized: "Not muting anything", comment: "Muted word rule target description when targets are empty")
-        : targetsDescription(word.targets),
+      fallbackTargetsDescription: fallbackTargetsDescription(for: word),
       onEditText: {
         if editable { editingWord = word }
       },
-      onToggleScope: {
-        let nextTargets = word.targets.contains("content")
-          ? MuteScope.tagsOnly.targets
-          : MuteScope.contentAndTags.targets
-        updateMuteWordInline(
-          word,
-          targets: nextTargets,
-          actorTarget: word.actorTarget ?? "all",
-          expiresAt: word.expiresAt
-        )
-      },
-      onToggleExcludeFollowing: {
-        let nextActorTarget = word.actorTarget == "exclude-following" ? "all" : "exclude-following"
-        updateMuteWordInline(
-          word,
-          targets: word.targets.isEmpty ? MuteScope.contentAndTags.targets : word.targets,
-          actorTarget: nextActorTarget,
-          expiresAt: word.expiresAt
-        )
-      },
-      onSelectDuration: { duration in
-        updateMuteWordInline(
-          word,
-          targets: word.targets.isEmpty ? MuteScope.contentAndTags.targets : word.targets,
-          actorTarget: word.actorTarget ?? "all",
-          expiresAt: duration.expirationDate()
-        )
-      },
-      onRemove: {
-        removeMuteWordOptimistically(word)
-      }
+      onToggleScope: { toggleMuteWordScope(word) },
+      onToggleExcludeFollowing: { toggleMuteWordExcludeFollowing(word) },
+      onSelectDuration: { duration in selectMuteWordDuration(word, duration: duration) },
+      onRemove: { removeMuteWordOptimistically(word) }
     )
     #if os(iOS)
-    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-      Button("Remove", role: .destructive) {
-        removeMuteWordOptimistically(word)
+      .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+        Button("Remove", role: .destructive) {
+          removeMuteWordOptimistically(word)
+        }
+        .disabled(!editable)
       }
-      .disabled(!editable)
-    }
     #endif
     .contextMenu {
-      if editable {
-        Button {
-          editingWord = word
-        } label: {
-          Label("Edit", systemImage: "pencil")
-        }
-      }
-      Button("Remove", role: .destructive) {
-        removeMuteWordOptimistically(word)
-      }
-      .disabled(!editable)
+      muteWordContextMenu(for: word, editable: editable)
     }
+  }
+
+  private func fallbackTargetsDescription(for word: MutedWord) -> String {
+    word.targets.isEmpty
+      ? String(
+        localized: "Not muting anything",
+        comment: "Muted word rule target description when targets are empty"
+      )
+      : targetsDescription(word.targets)
+  }
+
+  @ViewBuilder
+  private func muteWordContextMenu(for word: MutedWord, editable: Bool) -> some View {
+    if editable {
+      Button {
+        editingWord = word
+      } label: {
+        Label("Edit", systemImage: "pencil")
+      }
+    }
+    Button("Remove", role: .destructive) {
+      removeMuteWordOptimistically(word)
+    }
+    .disabled(!editable)
+  }
+
+  private func toggleMuteWordScope(_ word: MutedWord) {
+    let nextTargets =
+      word.targets.contains("content")
+      ? MuteScope.tagsOnly.targets
+      : MuteScope.contentAndTags.targets
+    updateMuteWordInline(
+      word,
+      targets: nextTargets,
+      actorTarget: word.actorTarget ?? "all",
+      expiresAt: word.expiresAt
+    )
+  }
+
+  private func toggleMuteWordExcludeFollowing(_ word: MutedWord) {
+    let nextActorTarget = word.actorTarget == "exclude-following" ? "all" : "exclude-following"
+    updateMuteWordInline(
+      word,
+      targets: word.targets.isEmpty ? MuteScope.contentAndTags.targets : word.targets,
+      actorTarget: nextActorTarget,
+      expiresAt: word.expiresAt
+    )
+  }
+
+  private func selectMuteWordDuration(_ word: MutedWord, duration: MuteDuration) {
+    updateMuteWordInline(
+      word,
+      targets: word.targets.isEmpty ? MuteScope.contentAndTags.targets : word.targets,
+      actorTarget: word.actorTarget ?? "all",
+      expiresAt: duration.expirationDate()
+    )
   }
   
   @ViewBuilder
@@ -495,10 +511,12 @@ struct MuteWordsSettingsView: View {
           newScope = .contentAndTags
           newExcludeFollowing = false
         }
-        originatingState.toastManager.show(ToastItem(
-          message: String(localized: "Word muted", comment: "Toast message when a muted word is added"),
-          icon: "checkmark.circle.fill"
-        ))
+        originatingState.toastManager.show(
+          ToastItem(
+            message: String(localized: "Word muted", comment: "Toast message when a muted word is added"),
+            icon: "checkmark.circle.fill"
+          )
+        )
       } catch {
         guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
         hasConfirmedPreferences = false
@@ -524,6 +542,31 @@ struct MuteWordsSettingsView: View {
     )
   }
 
+  private struct MuteWordMutationContext {
+    let request: UUID
+    let account: String
+    let state: AppState
+    let manager: PreferencesManager
+  }
+
+  private struct MuteWordEditPayload {
+    let originalID: String
+    let value: String
+    let targets: [String]
+    let actorTarget: String
+    let expiresAt: Date?
+  }
+
+  private func currentMutationContext() -> MuteWordMutationContext {
+    let originatingState = appState
+    return MuteWordMutationContext(
+      request: loadRequest,
+      account: originatingState.userDID,
+      state: originatingState,
+      manager: originatingState.preferencesManager
+    )
+  }
+
   private func updateMuteWord(
     original: MutedWord,
     value: String,
@@ -534,63 +577,81 @@ struct MuteWordsSettingsView: View {
     guard canEdit, hasUniqueIdentifier(original.id) else { return }
     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
-    let originatingState = appState
-    let manager = originatingState.preferencesManager
-    let account = originatingState.userDID
-    let request = loadRequest
+
+    let context = currentMutationContext()
     let previousWords = muteWords
-    if let index = muteWords.firstIndex(where: { $0.id == original.id }) {
-      muteWords[index] = MutedWord(
-        id: original.id,
-        value: trimmed,
-        targets: targets,
-        actorTarget: actorTarget,
-        expiresAt: expiresAt
-      )
-      filterMuteWords()
-    }
+    let payload = MuteWordEditPayload(
+      originalID: original.id,
+      value: trimmed,
+      targets: targets,
+      actorTarget: actorTarget,
+      expiresAt: expiresAt
+    )
+    applyOptimisticMuteWordUpdate(payload)
     isSaving = true
     errorMessage = nil
+
     Task { @MainActor in
-      defer {
-        if isCurrent(request, account: account, state: originatingState, manager: manager) { isSaving = false }
-      }
-      do {
-        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
-        try await manager.addMutedWord(
-          word: trimmed,
-          targets: targets,
-          actorTarget: actorTarget,
-          expiresAt: expiresAt,
-          expectedAccountDID: account
+      await commitMuteWordUpdate(payload, previousWords: previousWords, context: context)
+    }
+  }
+
+  private func applyOptimisticMuteWordUpdate(_ payload: MuteWordEditPayload) {
+    guard let index = muteWords.firstIndex(where: { $0.id == payload.originalID }) else { return }
+    muteWords[index] = MutedWord(
+      id: payload.originalID,
+      value: payload.value,
+      targets: payload.targets,
+      actorTarget: payload.actorTarget,
+      expiresAt: payload.expiresAt
+    )
+    filterMuteWords()
+  }
+
+  @MainActor
+  private func isCurrent(_ context: MuteWordMutationContext) -> Bool {
+    isCurrent(context.request, account: context.account, state: context.state, manager: context.manager)
+  }
+
+  @MainActor
+  private func commitMuteWordUpdate(
+    _ payload: MuteWordEditPayload,
+    previousWords: [MutedWord],
+    context: MuteWordMutationContext
+  ) async {
+    defer {
+      if isCurrent(context) { isSaving = false }
+    }
+    do {
+      guard isCurrent(context) else { return }
+      try await context.manager.addMutedWord(
+        word: payload.value,
+        targets: payload.targets,
+        actorTarget: payload.actorTarget,
+        expiresAt: payload.expiresAt,
+        expectedAccountDID: context.account
+      )
+      guard isCurrent(context) else { return }
+      try await context.manager.removeMutedWord(id: payload.originalID, expectedAccountDID: context.account)
+      guard isCurrent(context) else { return }
+      try await refreshConfirmedMuteWords(context: context)
+    } catch {
+      rollbackOptimisticMutation(
+        previousWords: previousWords,
+        context: context,
+        error: error,
+        action: "update this muted word",
+        fallback: String(
+          localized: "Couldn’t update this muted word. Try again.",
+          comment: "Error message when updating a muted word fails"
         )
-        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
-        try await manager.removeMutedWord(id: original.id, expectedAccountDID: account)
-        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
-        let preferences = try await manager.refreshSettingsPreferences(expectedAccountDID: account)
-        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
-        guard preferences.accountDID == account, preferences.hasConfirmedServerPreferences else {
-          throw PreferencesManagerError.invalidData
-        }
-        muteWords = preferences.mutedWords
-        filterMuteWords()
-      } catch {
-        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
-        muteWords = previousWords
-        filterMuteWords()
-        hasConfirmedPreferences = false
-        errorMessage = UserFacingError.message(for: error, action: "update this muted word")
-          ?? String(localized: "Couldn’t update this muted word. Try again.", comment: "Error message when updating a muted word fails")
-      }
+      )
     }
   }
 
   private func removeMuteWordOptimistically(_ word: MutedWord) {
     guard canEdit, hasUniqueIdentifier(word.id) else { return }
-    let originatingState = appState
-    let manager = originatingState.preferencesManager
-    let account = originatingState.userDID
-    let request = loadRequest
+    let context = currentMutationContext()
     let previousWords = muteWords
     let originalIndex = muteWords.firstIndex(where: { $0.id == word.id })
     muteWords.removeAll { $0.id == word.id }
@@ -598,50 +659,95 @@ struct MuteWordsSettingsView: View {
     isSaving = true
     errorMessage = nil
 
-    originatingState.toastManager.show(ToastItem(
-      message: String(
-        localized: "Removed “\(word.value)”",
-        comment: "Toast message when a muted word is removed"
-      ),
-      icon: "trash",
-      duration: 5.0,
-      actionTitle: String(localized: "Undo", comment: "Undo button title on muted word removal toast"),
-      action: {
-        restoreMuteWord(word, preferredIndex: originalIndex)
-      }
-    ))
+    showRemovedWordToast(for: word, originalIndex: originalIndex, using: context.state.toastManager)
 
-    let removalTask = Task { @MainActor in
-      defer {
-        activeRemovalTasks.removeValue(forKey: word.id)
-        if isCurrent(request, account: account, state: originatingState, manager: manager) { isSaving = false }
-      }
-      var isConfirmingRemoval = false
-      do {
-        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
-        try await manager.removeMutedWord(id: word.id, expectedAccountDID: account)
-        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
-        isConfirmingRemoval = true
-        let preferences = try await manager.refreshSettingsPreferences(expectedAccountDID: account)
-        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
-        guard preferences.accountDID == account, preferences.hasConfirmedServerPreferences else {
-          throw PreferencesManagerError.invalidData
-        }
-        muteWords = preferences.mutedWords
-        filterMuteWords()
-      } catch {
-        guard isCurrent(request, account: account, state: originatingState, manager: manager) else { return }
-        muteWords = previousWords
-        filterMuteWords()
-        hasConfirmedPreferences = false
-        let action = isConfirmingRemoval ? "refresh your muted words" : "remove this muted word"
-        let fallback = isConfirmingRemoval
-          ? String(localized: "Couldn’t refresh your muted words. Try again.", comment: "Error message when refreshing muted words after removal fails")
-          : String(localized: "Couldn’t remove this muted word. Try again.", comment: "Error message when removing a muted word fails")
-        errorMessage = UserFacingError.message(for: error, action: action) ?? fallback
-      }
+    activeRemovalTasks[word.id] = Task { @MainActor in
+      await commitMuteWordRemoval(word, previousWords: previousWords, context: context)
     }
-    activeRemovalTasks[word.id] = removalTask
+  }
+
+  private func showRemovedWordToast(
+    for word: MutedWord,
+    originalIndex: Int?,
+    using toastManager: ToastManager
+  ) {
+    toastManager.show(
+      ToastItem(
+        message: String(
+          localized: "Removed “\(word.value)”",
+          comment: "Toast message when a muted word is removed"
+        ),
+        icon: "trash",
+        duration: 5.0,
+        actionTitle: String(localized: "Undo", comment: "Undo button title on muted word removal toast"),
+        action: { restoreMuteWord(word, preferredIndex: originalIndex) }
+      )
+    )
+  }
+
+  @MainActor
+  private func commitMuteWordRemoval(
+    _ word: MutedWord,
+    previousWords: [MutedWord],
+    context: MuteWordMutationContext
+  ) async {
+    defer {
+      activeRemovalTasks.removeValue(forKey: word.id)
+      if isCurrent(context) { isSaving = false }
+    }
+    var isConfirmingRemoval = false
+    do {
+      guard isCurrent(context) else { return }
+      try await context.manager.removeMutedWord(id: word.id, expectedAccountDID: context.account)
+      guard isCurrent(context) else { return }
+      isConfirmingRemoval = true
+      try await refreshConfirmedMuteWords(context: context)
+    } catch {
+      let action = isConfirmingRemoval ? "refresh your muted words" : "remove this muted word"
+      let fallback =
+        isConfirmingRemoval
+        ? String(
+          localized: "Couldn’t refresh your muted words. Try again.",
+          comment: "Error message when refreshing muted words after removal fails"
+        )
+        : String(
+          localized: "Couldn’t remove this muted word. Try again.",
+          comment: "Error message when removing a muted word fails"
+        )
+      rollbackOptimisticMutation(
+        previousWords: previousWords,
+        context: context,
+        error: error,
+        action: action,
+        fallback: fallback
+      )
+    }
+  }
+
+  @MainActor
+  private func refreshConfirmedMuteWords(context: MuteWordMutationContext) async throws {
+    let preferences = try await context.manager.refreshSettingsPreferences(expectedAccountDID: context.account)
+    guard isCurrent(context) else { return }
+    guard preferences.accountDID == context.account, preferences.hasConfirmedServerPreferences else {
+      throw PreferencesManagerError.invalidData
+    }
+    muteWords = preferences.mutedWords
+    filterMuteWords()
+  }
+
+  @MainActor
+  private func rollbackOptimisticMutation(
+    previousWords: [MutedWord],
+    context: MuteWordMutationContext,
+    error: Error,
+    action: String,
+    fallback: String
+  ) {
+    guard isCurrent(context) else { return }
+    muteWords = previousWords
+    filterMuteWords()
+    hasConfirmedPreferences = false
+    errorMessage = UserFacingError.message(for: error, action: action) ?? fallback
   }
 
   private func restoreMuteWord(_ word: MutedWord, preferredIndex: Int?) {
@@ -679,8 +785,12 @@ struct MuteWordsSettingsView: View {
         muteWords.removeAll { $0.id == word.id }
         filterMuteWords()
         hasConfirmedPreferences = false
-        errorMessage = UserFacingError.message(for: error, action: "restore this muted word")
-          ?? String(localized: "Couldn’t restore this muted word. Try again.", comment: "Error message when restoring a muted word fails")
+        errorMessage =
+          UserFacingError.message(for: error, action: "restore this muted word")
+          ?? String(
+            localized: "Couldn’t restore this muted word. Try again.",
+            comment: "Error message when restoring a muted word fails"
+          )
       }
     }
   }

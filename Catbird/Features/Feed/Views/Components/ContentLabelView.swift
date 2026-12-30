@@ -89,7 +89,7 @@ struct ContentLabelView: View {
       .accessibilityLabel(
         Text(
           "Post labels: \(names.joined(separator: ", "))",
-          comment: "Accessibility label listing moderation labels on a post — variable is the formatted list of label names"
+          comment: "Accessibility label listing moderation labels on a post — variable is the label list"
         )
       )
       .accessibilityHint("Shows label descriptions and who applied them")
@@ -220,10 +220,10 @@ struct ModerationCauseDetailsView: View {
     guard let client = appState.atProtoClient else { return }
     let manager = appState.preferencesManager
     do {
-      guard let preferences = try manager.confirmedFeedFilterPreferences()
-        ?? manager.retainedLocalFeedFilterPreferences(),
-        preferences.accountDID == account
-      else { return }
+      let resolvedPreferences =
+        try manager.confirmedFeedFilterPreferences()
+        ?? manager.retainedLocalFeedFilterPreferences()
+      guard let preferences = resolvedPreferences, preferences.accountDID == account else { return }
       let loaded = try await ContentLabelDefinitionLookup.subscribedServices(
         appState: appState, preferences: preferences, client: client)
       guard !Task.isCancelled, appState.userDID == account else { return }
