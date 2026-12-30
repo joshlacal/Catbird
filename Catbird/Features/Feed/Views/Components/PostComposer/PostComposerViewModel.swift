@@ -274,7 +274,8 @@ final class PostComposerViewModel {
   /// to app.bsky.embed.gallery; at or below it the legacy images embed is kept
   /// so older clients can still render the post.
   let legacyImagesEmbedMax = 4
-  let maxAltTextLength = 1000
+  static let maxAltTextLength = 2000
+  var maxAltTextLength: Int { Self.maxAltTextLength }
   let maxCharacterCount = 300
   
   // MARK: - Computed Properties

@@ -263,6 +263,7 @@ extension PostComposerViewUIKit {
             image: videoItem.image ?? Image(systemName: "video.fill"),
             imageId: videoItem.id,
             imageData: videoItem.rawData,
+            maxLength: vm.maxAltTextLength,
             onSave: vm.updateAltText
           )
         } else if let index = vm.mediaItems.firstIndex(where: { $0.id == vm.currentEditingMediaId }) {
@@ -271,6 +272,7 @@ extension PostComposerViewUIKit {
             image: vm.mediaItems[index].image ?? Image(systemName: "photo"),
             imageId: vm.mediaItems[index].id,
             imageData: vm.mediaItems[index].rawData,
+            maxLength: vm.maxAltTextLength,
             onSave: vm.updateAltText
           )
         }
