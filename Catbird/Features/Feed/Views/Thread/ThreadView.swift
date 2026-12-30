@@ -14,10 +14,10 @@ struct ThreadView: View {
     @Environment(AppState.self) private var appState: AppState
     @Environment(SceneNavigationContext.self) private var sceneContext: SceneNavigationContext?
     #if os(iOS)
-      @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    #elseif os(macOS)
-      @Environment(\.dismissPinnedDetailRoot) private var dismissPinnedDetailRoot
-      @State private var dockRequestCount = 0
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  #elseif os(macOS)
+    @Environment(\.dismissPinnedDetailRoot) private var dismissPinnedDetailRoot
+    @State private var dockRequestCount = 0
     #endif
     let postURI: ATProtocolURI
   @Binding var path: CatbirdNavigationPath
@@ -62,7 +62,7 @@ struct ThreadView: View {
                 postURI: postURI,
                 path: $path,
                 visibilityContext: visibilityContext,
-                dockRequestCount: dockRequestCount,
+            dockRequestCount: dockRequestCount,
                 onAnchorPostChanged: { loaded in
                     let changed = anchorPost?.uri != loaded?.uri
                         || anchorPost?.cid != loaded?.cid
