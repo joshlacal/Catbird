@@ -7,8 +7,11 @@ struct PostShareAvatar: View {
   let target: PostShareTarget
   let size: CGFloat
   var isSelected = false
+  var status: PostShareModel.DeliveryStatus = .idle
 
   @Environment(\.catbirdTheme) private var theme
+
+  private var isSent: Bool { status == .sent }
 
   var body: some View {
     picture
@@ -21,11 +24,18 @@ struct PostShareAvatar: View {
             .padding(-Space.xs)
         }
       }
+      .overlay(alignment: .bottomLeading) {
+        if (isSelected || isSent) && target.isEncrypted {
+          PostShareBadge(systemImage: "lock.fill", style: .neutral, edge: .leading)
+        }
+      }
       .overlay(alignment: .bottomTrailing) {
         if isSelected {
-          PostShareBadge(systemImage: "checkmark", isSelected: true)
+          PostShareBadge(systemImage: "checkmark", style: .selected)
+        } else if isSent {
+          PostShareBadge(systemImage: "checkmark", style: .sent)
         } else if target.isEncrypted {
-          PostShareBadge(systemImage: "lock.fill")
+          PostShareBadge(systemImage: "lock.fill", style: .neutral)
         }
       }
       .accessibilityHidden(true)
@@ -45,22 +55,56 @@ struct PostShareAvatar: View {
 
 /// The small mark on the corner of a chat's picture.
 private struct PostShareBadge: View {
+  enum Style {
+    case neutral
+    case selected
+    case sent
+  }
+
+  enum Edge {
+    case leading
+    case trailing
+  }
+
   let systemImage: String
-  var isSelected = false
+  var style: Style = .neutral
+  var edge: Edge = .trailing
 
   @Environment(\.catbirdTheme) private var theme
+
+  private var foreground: Color {
+    switch style {
+    case .neutral: theme.text(.primary)
+    case .selected, .sent: theme.onAccent
+    }
+  }
+
+  private var fill: Color {
+    switch style {
+    case .neutral: theme.surface(.elevated)
+    case .selected: theme.accentChrome
+    case .sent: CatbirdTone.success.color(in: theme)
+    }
+  }
+
+  private var border: Color {
+    switch style {
+    case .neutral: theme.border(.subtle)
+    case .selected, .sent: theme.surface(.canvas)
+    }
+  }
 
   var body: some View {
     Image(systemName: systemImage)
       // The picture it sits on keeps its size, and the row says "Encrypted chat" in words that do grow.
       .appFont(fixedSize: IconSize.inline, weight: .bold)
-      .foregroundStyle(isSelected ? theme.onAccent : theme.text(.primary))
+      .foregroundStyle(foreground)
       .frame(width: AvatarSize.xs, height: AvatarSize.xs)
-      .background(isSelected ? theme.accentChrome : theme.surface(.elevated), in: .circle)
+      .background(fill, in: .circle)
       .overlay {
-        Circle().strokeBorder(isSelected ? theme.surface(.canvas) : theme.border(.subtle), lineWidth: Space.hairline)
+        Circle().strokeBorder(border, lineWidth: Space.hairline)
       }
-      .offset(x: Space.xs, y: Space.xs)
+      .offset(x: edge == .leading ? -Space.xs : Space.xs, y: Space.xs)
   }
 }
 
@@ -70,16 +114,23 @@ private struct PostShareBadge: View {
 struct PostShareTile: View {
   let target: PostShareTarget
   let isSelected: Bool
+  var status: PostShareModel.DeliveryStatus = .idle
   let action: () -> Void
 
   var body: some View {
     Button(action: action) {
       PostShareTileLayout(title: target.title) {
-        PostShareAvatar(target: target, size: AvatarSize.xl, isSelected: isSelected)
+        PostShareAvatar(target: target, size: AvatarSize.xl, isSelected: isSelected, status: status)
       }
     }
     .buttonStyle(.plain)
+    .disabled(status == .sent)
     .accessibilityLabel(target.accessibilityLabel)
+    .accessibilityValue(
+      status == .sent
+        ? String(localized: "Sent", comment: "VoiceOver: chat already received the shared post")
+        : ""
+    )
     .accessibilityAddTraits(isSelected ? .isSelected : [])
     .accessibilityIdentifier("postShareTarget")
   }
@@ -90,6 +141,8 @@ struct PostShareEncryptedTile: View {
   let state: PostShareDirectory.EncryptedState
   /// Matches the rows it sits above at large text sizes.
   var isRow = false
+  /// Shows search-specific unlock guidance when placed inside search results.
+  var inSearch = false
   let action: () -> Void
 
   @Environment(\.catbirdTheme) private var theme
@@ -97,7 +150,13 @@ struct PostShareEncryptedTile: View {
   var body: some View {
     Button(action: action) {
       if isRow {
-        PostShareRowLayout(title: title) { picture(size: AvatarSize.lg) }
+        PostShareRowLayout(
+          title: title,
+          detail: detail,
+          showsDisclosure: inSearch && state != .loading
+        ) {
+          picture(size: AvatarSize.lg)
+        }
       } else {
         PostShareTileLayout(title: title) { picture(size: AvatarSize.xl) }
       }
@@ -128,16 +187,44 @@ struct PostShareEncryptedTile: View {
       : String(localized: "Encrypted chats", comment: "Share sheet: tile that loads encrypted chats when tapped")
   }
 
+  private var detail: String? {
+    guard inSearch else { return nil }
+    switch state {
+    case .closed:
+      return String(
+        localized: "Unlock to search encrypted chats",
+        comment: "Share sheet: subtitle on the encrypted-chat unlock row in search results")
+    case .loading:
+      return String(
+        localized: "Loading encrypted chats…",
+        comment: "Share sheet: subtitle while encrypted chats are loading in search results")
+    case .failed:
+      return String(
+        localized: "Couldn’t load encrypted chats. Try again.",
+        comment: "Share sheet: subtitle when loading encrypted chats failed in search results")
+    case .off, .ready:
+      return nil
+    }
+  }
+
   private var accessibilityLabel: String {
     switch state {
     case .loading:
-      String(localized: "Loading encrypted chats", comment: "VoiceOver: encrypted chats are loading")
+      return String(localized: "Loading encrypted chats", comment: "VoiceOver: encrypted chats are loading")
     case .failed:
-      String(
+      return String(
         localized: "Encrypted chats couldn’t be loaded. Try again.",
         comment: "VoiceOver: share sheet tile that retries loading encrypted chats")
     case .off, .closed, .ready:
-      String(localized: "Show encrypted chats", comment: "VoiceOver: share sheet tile that loads encrypted chats")
+      if inSearch {
+        return String(
+          localized: "Encrypted chats, unlock to search encrypted chats",
+          comment: "VoiceOver: share sheet search row that unlocks encrypted chats")
+      } else {
+        return String(
+          localized: "Show encrypted chats",
+          comment: "VoiceOver: share sheet tile that loads encrypted chats")
+      }
     }
   }
 }
@@ -186,22 +273,30 @@ private struct PostShareTileLayout<Picture: View>: View {
 struct PostShareRow: View {
   let target: PostShareTarget
   let isSelected: Bool
+  var status: PostShareModel.DeliveryStatus = .idle
   let action: () -> Void
+
+  private var rowDetail: String? {
+    if status == .sent {
+      return String(localized: "Sent", comment: "Share sheet: status subtitle for an already-delivered chat")
+    }
+    return target.unavailableReason ?? target.subtitle
+  }
 
   var body: some View {
     Button(action: action) {
       PostShareRowLayout(
         title: target.title,
-        detail: target.unavailableReason ?? target.subtitle,
-        isAvailable: target.isAvailable
+        detail: rowDetail,
+        isAvailable: target.isAvailable && status != .sent
       ) {
-        PostShareAvatar(target: target, size: AvatarSize.lg, isSelected: isSelected)
+        PostShareAvatar(target: target, size: AvatarSize.lg, isSelected: isSelected, status: status)
       }
     }
     .buttonStyle(.plain)
-    .disabled(!target.isAvailable)
+    .disabled(!target.isAvailable || status == .sent)
     .accessibilityLabel(target.accessibilityLabel)
-    .accessibilityValue(target.unavailableReason ?? target.subtitle ?? "")
+    .accessibilityValue(rowDetail ?? "")
     .accessibilityAddTraits(isSelected ? .isSelected : [])
     .accessibilityIdentifier("postShareTarget")
   }
@@ -211,6 +306,7 @@ private struct PostShareRowLayout<Picture: View>: View {
   let title: String
   var detail: String?
   var isAvailable = true
+  var showsDisclosure = false
   @ViewBuilder let picture: Picture
 
   @Environment(\.catbirdTheme) private var theme
@@ -231,6 +327,12 @@ private struct PostShareRowLayout<Picture: View>: View {
         }
       }
       Spacer(minLength: 0)
+      if showsDisclosure {
+        Image(systemName: "chevron.right")
+          .catbirdSymbol(.compact)
+          .foregroundStyle(theme.text(.tertiary))
+          .accessibilityHidden(true)
+      }
     }
     .padding(.vertical, Space.sm)
     .contentShape(.rect)
@@ -280,69 +382,5 @@ struct PostShareQuickActions: View {
         .accessibilityLabel("More ways to share")
         .accessibilityIdentifier("morePostSharing")
     }
-  }
-}
-
-/// An optional message and Send, shown once a chat is picked.
-struct PostShareComposer: View {
-  @Bindable var model: PostShareModel
-  let target: PostShareTarget
-
-  @Environment(\.catbirdTheme) private var theme
-
-  var body: some View {
-    VStack(spacing: Space.sm) {
-      if case .failed(let message) = model.phase {
-        Label {
-          Text(verbatim: message)
-            .foregroundStyle(theme.text(.primary))
-            .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-          Image(systemName: CatbirdTone.danger.systemImage)
-            .foregroundStyle(CatbirdTone.danger.color(in: theme))
-        }
-        .appFont(AppTextRole.footnote)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Space.sm)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("postShareError")
-      }
-      HStack(alignment: .top, spacing: Space.sm) {
-        CatbirdTextField(
-          text: $model.note,
-          prompt: String(
-            localized: "Message \(target.title)",
-            comment: "Share sheet: optional message sent with a post (%@ = person or group name)"),
-          leadingSystemImage: target.isEncrypted ? "lock.fill" : nil,
-          validationError: lengthError,
-          isDisabled: model.isSending,
-          shape: .capsule,
-          submitLabel: .send,
-          onSubmit: { model.send() }
-        )
-        .accessibilityIdentifier("postShareNote")
-        CatbirdIconButton(
-          systemImage: "arrow.up",
-          label: Text(
-            "Send to \(target.accessibilityLabel)",
-            comment: "VoiceOver label for Send in the share sheet (%@ = person or group name)"
-          ),
-          size: .lg,
-          style: .primary,
-          isLoading: model.isSending
-        ) {
-          model.send()
-        }
-        .disabled(!model.canSend)
-        .accessibilityIdentifier("postShareSend")
-      }
-    }
-  }
-
-  private var lengthError: String? {
-    guard model.excessCharacters > 0 else { return nil }
-    return String(
-      localized: "Too long by \(model.excessCharacters)",
-      comment: "Share sheet: the message is over the length limit (%lld = characters over)")
   }
 }

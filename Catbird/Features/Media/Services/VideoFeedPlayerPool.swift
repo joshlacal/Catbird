@@ -115,7 +115,7 @@ public final class VideoFeedPlayerPool {
 
   public convenience init() {
     self.init(players: nil, audioSession: AudioSessionManager.shared) {
-      AVPlayerItem(asset: AVURLAsset(url: $0))
+      AVPlayerItem(asset: CatbirdHLSManifestPrioritizer.shared.makeAsset(for: $0))
     }
   }
 

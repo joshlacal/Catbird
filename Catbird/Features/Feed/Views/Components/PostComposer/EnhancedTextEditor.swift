@@ -5,16 +5,12 @@
 //  Created by Claude Code on 12/31/24.
 //
 
+#if os(macOS)
 import SwiftUI
 import Foundation
 import Petrel
 import os
-
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
 import AppKit
-#endif
 
 // MARK: - Rich Text Attributes (using Petrel's RichTextAttributes)
 // Petrel provides richText.mentionLink and richText.tagLink attributes
@@ -26,15 +22,13 @@ struct ModernTextEditor: View {
     @Binding var attributedText: AttributedString
     @Binding var textSelection: AttributedTextSelection
     
-    @Environment(\.fontResolutionContext) private var fontResolutionContext
-    
     var placeholder: String = String(localized: "What’s on your mind?", comment: "Placeholder text in the post composer")
     var onImagePasted: ((PlatformImage) -> Void)?
     var onGenmojiDetected: (([Data]) -> Void)?
     var onTextChanged: ((AttributedString) -> Void)?
     var onLinkCreationRequested: ((String, NSRange) -> Void)?
+    var onTrackingLinkStripped: TrackingLinkStrippedCallback?
     
-    @State private var isShowingFormatting = false
     @State private var mentionSuggestions: [String] = []
     @State private var showingMentionSuggestions = false
     private let rtLogger = Logger(subsystem: "blue.catbird", category: "RichText.Modern")
@@ -56,7 +50,20 @@ struct ModernTextEditor: View {
                 .contextMenu {
                     enhancedContextMenu
                 }
-                .onChange(of: attributedText) { _, newValue in
+          .onChange(of: attributedText) { oldValue, newValue in
+            if let cleaned = stripTrackingPasteIfNeeded(from: oldValue, to: newValue) {
+              if !isSanitizing {
+                isSanitizing = true
+                attributedText = cleaned
+                isSanitizing = false
+              }
+              DispatchQueue.main.async {
+                handleTextChange(cleaned)
+                onTextChanged?(cleaned)
+                applyAutoLinks()
+              }
+              return
+            }
                     // Debug summary before sanitize
                     let pre = summarizeNS(NSAttributedString(newValue))
                     rtLogger.debug("Change: len=\(newValue.characters.count), runs=\(pre.runs), linkRuns=\(pre.linkRuns)")
@@ -86,11 +93,9 @@ struct ModernTextEditor: View {
                         applyAutoLinks()
                     }
                 }
-                #if os(macOS)
                 .onPasteCommand(of: [.image]) { providers in
                     handleImagePaste(providers)
                 }
-                #endif
                 .overlay(
                     Group {
                         if attributedText.characters.isEmpty {
@@ -240,24 +245,16 @@ struct ModernTextEditor: View {
         guard let range = getSelectedRange(),
               let url = attributedText[range].link else { return }
         
-        #if os(iOS)
-        UIPasteboard.general.url = url
-        #elseif os(macOS)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url.absoluteString, forType: .string)
-        #endif
     }
     
     private func copySelectedText() {
         guard let range = getSelectedRange() else { return }
         let text = String(attributedText[range].characters)
         
-        #if os(iOS)
-        UIPasteboard.general.string = text
-        #elseif os(macOS)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        #endif
     }
     
     private func cutSelectedText() {
@@ -265,35 +262,62 @@ struct ModernTextEditor: View {
         let text = String(attributedText[range].characters)
         
         // Copy to clipboard
-        #if os(iOS)
-        UIPasteboard.general.string = text
-        #elseif os(macOS)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        #endif
         
         // Remove from text
         attributedText.removeSubrange(range)
     }
     
     private func pasteText() {
-        #if os(iOS)
-        if let string = UIPasteboard.general.string {
-            insertText(string)
+      if let string = NSPasteboard.general.string(forType: .string) {
+        insertPastedText(string)
+      }
+    }
+
+    private func insertPastedText(_ rawText: String) {
+      let previousText = String(attributedText.characters)
+      let insertionRange = getInsertionRange()
+      let previousSelection = convertToNSRange(insertionRange)
+      let stripResult = URLTrackerStripper.stripTrackingParameters(in: rawText)
+      let textToInsert = stripResult.didStrip ? stripResult.cleanedText : rawText
+      attributedText.replaceSubrange(insertionRange, with: AttributedString(textToInsert))
+      if stripResult.didStrip {
+        onTrackingLinkStripped?(stripResult, previousText, previousSelection, [])
+      }
+    }
+
+    private func stripTrackingPasteIfNeeded(
+      from oldValue: AttributedString,
+      to newValue: AttributedString
+    ) -> AttributedString? {
+      guard !isSanitizing, let onTrackingLinkStripped else { return nil }
+      #if os(macOS)
+        guard let clipboard = NSPasteboard.general.string(forType: .string), !clipboard.isEmpty else {
+          return nil
         }
-        #elseif os(macOS)
-        if let string = NSPasteboard.general.string(forType: .string) {
-            insertText(string)
-        }
-        #endif
+        let oldString = String(oldValue.characters)
+        let newString = String(newValue.characters)
+        guard newString.count > oldString.count, newString.contains(clipboard) else { return nil }
+        let stripResult = URLTrackerStripper.stripTrackingParameters(in: clipboard)
+        guard stripResult.didStrip else { return nil }
+        let nsNew = newString as NSString
+        let pasteRange = nsNew.range(of: clipboard)
+        guard pasteRange.location != NSNotFound,
+          let swiftRange = Range(pasteRange, in: newString)
+        else { return nil }
+        var replaced = newString
+        replaced.replaceSubrange(swiftRange, with: stripResult.cleanedText)
+        let previousSelection = NSRange(location: pasteRange.location, length: 0)
+        onTrackingLinkStripped(stripResult, oldString, previousSelection, [])
+        return AttributedString(replaced)
+      #else
+        return nil
+      #endif
     }
     
     private func canPaste() -> Bool {
-        #if os(iOS)
-        return UIPasteboard.general.hasStrings
-        #elseif os(macOS)
         return NSPasteboard.general.string(forType: .string) != nil
-        #endif
     }
     
     private func selectAll() {
@@ -406,52 +430,7 @@ struct ModernTextEditor: View {
         .shadow(color: Color.black.opacity(0.1), radius: 4, x: 0, y: 2)
     }
     
-    // MARK: - Text Formatting Methods
-    
-    func toggleBold() {
-        attributedText.transformAttributes(in: &textSelection) { container in
-            let currentFont = container.font ?? .body
-            let resolved = currentFont.resolve(in: fontResolutionContext)
-            container.font = currentFont.bold(!resolved.isBold)
-        }
-    }
-    
-    func toggleItalic() {
-        attributedText.transformAttributes(in: &textSelection) { container in
-            let currentFont = container.font ?? .body
-            let resolved = currentFont.resolve(in: fontResolutionContext)
-            container.font = currentFont.italic(!resolved.isItalic)
-        }
-    }
-    
-    func toggleUnderline() {
-        attributedText.transformAttributes(in: &textSelection) { container in
-            let currentStyle = container.underlineStyle ?? .none
-            container.underlineStyle = currentStyle == .none ? .single : .none
-        }
-    }
-    
-    func setForegroundColor(_ color: Color) {
-        attributedText.transformAttributes(in: &textSelection) { container in
-            container.foregroundColor = color
-        }
-    }
-    
     // MARK: - Link Creation
-    
-    func createLink(url: URL, displayText: String? = nil) {
-        let rtLogger = Logger(subsystem: "blue.catbird", category: "RichText.Modern")
-        rtLogger.debug("CreateLink: url=\(url.absoluteString) displayText='\(displayText ?? "nil")'")
-        
-        // Apply link attribute to current selection or insertion point
-        attributedText.transformAttributes(in: &textSelection) { container in
-            container.link = url
-            if displayText != nil {
-                // Note: In a full implementation, we would need to replace the text content too
-                // For now, just apply the link attribute
-            }
-        }
-    }
     
     func requestLinkCreation() {
         // Get selection information for link creation
@@ -536,19 +515,6 @@ struct ModernTextEditor: View {
     // MARK: - Image Paste Handling
     
     private func handleImagePaste(_ providers: [NSItemProvider]) {
-        #if os(iOS)
-        for provider in providers {
-            if provider.canLoadObject(ofClass: UIImage.self) {
-                provider.loadObject(ofClass: UIImage.self) { object, error in
-                    if let image = object as? UIImage {
-                        DispatchQueue.main.async {
-                            onImagePasted?(image)
-                        }
-                    }
-                }
-            }
-        }
-        #elseif os(macOS)
         for provider in providers {
             if provider.canLoadObject(ofClass: NSImage.self) {
                 provider.loadObject(ofClass: NSImage.self) { object, error in
@@ -560,7 +526,6 @@ struct ModernTextEditor: View {
                 }
             }
         }
-        #endif
     }
     
     // MARK: - Genmoji Detection
@@ -889,19 +854,9 @@ struct LegacyTextEditor: View {
     var onLinkCreationRequested: ((String, NSRange) -> Void)?
     
     var body: some View {
-        // Fallback to existing RichTextEditor for iOS < 26
-        RichTextEditor(
-            attributedText: $attributedText,
-            placeholder: placeholder,
-            onImagePasted: { image in
-                onImagePasted?(image)
-            },
-            onGenmojiDetected: { genmojis in
-                let genmojiStrings = genmojis.map { String(data: $0.imageData, encoding: .utf8) ?? "" }
-                onGenmojiDetected?(genmojiStrings)
-            },
-            onTextChanged: onTextChanged
-        )
+      // Fallback text editor for macOS < 26.
+      TextEditor(text: .constant(attributedText.string))
+        .frame(minHeight: 100)
     }
 }
 
@@ -920,6 +875,7 @@ struct ModernEnhancedRichTextEditor: View {
     /// selection when a range is selected), for @ mention detection.
     var onAttributedTextAndCursorChanged: ((AttributedString, Int) -> Void)?
     var onLinkCreationRequested: ((String, NSRange) -> Void)?
+    var onTrackingLinkStripped: TrackingLinkStrippedCallback?
     
     // Local selection state for modern TextEditor; stored as Any for availability safety
     @State private var modernSelectionStorage: Any? = nil
@@ -945,7 +901,8 @@ struct ModernEnhancedRichTextEditor: View {
                         onAttributedTextChanged?(text)
                         onAttributedTextAndCursorChanged?(text, cursorUTF16Offset(in: text))
                     },
-                    onLinkCreationRequested: onLinkCreationRequested
+            onLinkCreationRequested: onLinkCreationRequested,
+            onTrackingLinkStripped: onTrackingLinkStripped
                 )
                 .onAppear {
                     // Convert NSAttributedString to AttributedString for new implementation
@@ -1006,6 +963,7 @@ private struct ModernTextEditorWrapper: View {
     var onGenmojiDetected: (([Data]) -> Void)?
     var onTextChanged: ((AttributedString) -> Void)?
     var onLinkCreationRequested: ((String, NSRange) -> Void)?
+    var onTrackingLinkStripped: TrackingLinkStrippedCallback?
     
     var body: some View {
         ModernTextEditor(
@@ -1015,62 +973,9 @@ private struct ModernTextEditorWrapper: View {
             onImagePasted: onImagePasted,
             onGenmojiDetected: onGenmojiDetected,
             onTextChanged: onTextChanged,
-            onLinkCreationRequested: onLinkCreationRequested
+        onLinkCreationRequested: onLinkCreationRequested,
+        onTrackingLinkStripped: onTrackingLinkStripped
         )
     }
 }
-
-// MARK: - Main EnhancedTextEditor Type for External Reference
-@available(iOS 26.0, macOS 26.0, *)
-struct EnhancedTextEditor: View {
-    @Binding var attributedText: AttributedString
-    @Binding var textSelection: AttributedTextSelection
-    
-    var placeholder: String = String(localized: "What’s on your mind?", comment: "Placeholder text in the post composer")
-    var onImagePasted: ((PlatformImage) -> Void)?
-    var onGenmojiDetected: (([Data]) -> Void)?
-    var onTextChanged: ((AttributedString) -> Void)?
-    var onLinkCreationRequested: ((String, NSRange) -> Void)?
-    
-    var body: some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
-            ModernTextEditor(
-                attributedText: $attributedText,
-                textSelection: $textSelection,
-                placeholder: placeholder,
-                onImagePasted: onImagePasted,
-                onGenmojiDetected: onGenmojiDetected,
-                onTextChanged: onTextChanged,
-                onLinkCreationRequested: onLinkCreationRequested
-            )
-        } else {
-            // For now, just show a simple text editor fallback
-            Text("Enhanced text editor requires iOS 26+")
-                .foregroundColor(.secondary)
-        }
-    }
-}
-
-// MARK: - Cross-Platform Image Type Alias
-
-// MARK: - NSAttributedString Sanitizer (links-only)
-
-private extension NSAttributedString {
-    /// Returns a copy of the receiver where only the `.link` attribute is preserved
-    /// for each attributed run. All other attributes are stripped.
-    func ctb_keepOnlyLinkAttribute() -> NSAttributedString {
-        let mutable = NSMutableAttributedString(attributedString: self)
-        var location = 0
-        while location < mutable.length {
-            var range = NSRange(location: 0, length: 0)
-            let attrs = mutable.attributes(at: location, effectiveRange: &range)
-            if let link = attrs[.link] {
-                mutable.setAttributes([.link: link], range: range)
-            } else {
-                mutable.setAttributes([:], range: range)
-            }
-            location = range.location + range.length
-        }
-        return mutable
-    }
-}
+#endif

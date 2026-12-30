@@ -35,13 +35,30 @@
       }
     }
 
+    func performQuickFeedSwap() {
+      guard self.feedState.isRootView else { return }
+      let accountDID = self.appState.userDID
+      self.feedController?.captureSwapAnchorForCurrentFeed()
+      guard let target = FeedStateStore.shared.swapToPreviousFeed(accountDID: accountDID) else {
+        return
+      }
+      self.selectFeed(target.feedType, name: target.displayName)
+    }
+
     func makeDrawerBarButtonItem() -> UIBarButtonItem {
-      let item = UIBarButtonItem(
-        image: UIImage(systemName: "square.grid.3x3.fill"),
-        primaryAction: UIAction { [weak self] _ in
+      let control = FeedSwitcherQuickSwapControl(
+        onOpenDrawer: { [weak self] in
           self?.onOpenDrawer()
+        },
+        onQuickSwap: { [weak self] in
+          self?.performQuickFeedSwap()
         }
       )
+      control.previousFeedName =
+        FeedStateStore.shared.previousFeed(for: self.appState.userDID)?.displayName
+      self.drawerSwitcherControl = control
+
+      let item = UIBarButtonItem(customView: control)
       item.accessibilityLabel = String(
         localized: "Feed selector",
         comment: "Accessibility label for the Home leading drawer toolbar button."

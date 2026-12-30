@@ -36,6 +36,8 @@ struct QRDeviceLoginSheet: View {
             loadingCard(message: String(localized: "Receiving encrypted chat handoff…"))
           case .readyForStandardSignIn(let did):
             readyForStandardSignInContent(did: did)
+          case .cancelledOrRejected:
+            cancelledOrRejectedContent
           case .expired:
             expiredContent
           case .failed(let message):
@@ -102,7 +104,7 @@ struct QRDeviceLoginSheet: View {
   private func showingQRContent(qrJSON: String, expiresAt: Date) -> some View {
     VStack(alignment: .leading, spacing: Space.lg) {
       Text(
-        "On a device where you’re already signed in to Catbird, open Settings > Messages > Chat Backup & Recovery > Link Another Device and scan this QR code."
+        "On a device where you’re already signed in to Catbird, open Settings > Account > Chat Backup & Recovery > Link Another Device and scan this QR code."
       )
       .appFont(AppTextRole.subheadline)
       .foregroundStyle(catbirdTheme.text(.secondary))
@@ -263,6 +265,27 @@ struct QRDeviceLoginSheet: View {
 }
 
 extension QRDeviceLoginSheet {
+  private var cancelledOrRejectedContent: some View {
+    VStack(alignment: .leading, spacing: Space.lg) {
+      CatbirdNotice(
+        tone: .warning,
+        title: Text(String(localized: "Approval Cancelled or Code Mismatched")),
+        message: Text(
+          String(
+            localized:
+              "The 2-digit check code didn’t match or approval was cancelled on your other device. Generate a new QR code to try again.",
+            comment:
+              "Shown on the new device when the existing device deletes the rendezvous channel after Stage 2"
+          )
+        ),
+        actionTitle: Text(String(localized: "Get New QR Code"))
+      ) {
+        Task { @MainActor in await startRendezvous() }
+      }
+      .accessibilityIdentifier("qr-login-cancelled-or-rejected-notice")
+    }
+  }
+
   private var expiredContent: some View {
     VStack(alignment: .leading, spacing: Space.lg) {
       CatbirdNotice(

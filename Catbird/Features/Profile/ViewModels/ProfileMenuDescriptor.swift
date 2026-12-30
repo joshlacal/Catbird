@@ -5,6 +5,7 @@ import Petrel
 
 enum ProfileMenuActionID: Hashable, Sendable {
   case shareProfile(URL)
+  case previewLoggedOut
   case editOrGoLive
   case labelsOnAccount
   case switchAccount
@@ -21,6 +22,9 @@ enum ProfileMenuActionID: Hashable, Sendable {
   case unmuteUser
   case muteUser(TimedMuteDuration)
   case toggleBlock
+  case inspectRecord(atURI: String)
+  case copyATURI(String)
+  case copyAuthorDID(String)
 }
 
 enum ProfileMenuImage: Equatable, Sendable {
@@ -71,10 +75,12 @@ struct ProfileMenuSection: Equatable, Sendable, Identifiable {
 // MARK: - Menu Contexts
 
 struct ProfileCurrentUserMenuContext: Sendable {
+  let did: String?
   let shareURL: URL?
   let isLiveFeatureEnabled: Bool
   let hasActiveLiveStatus: Bool
   let isSignOutBusy: Bool
+  var isDeveloperModeEnabled = false
 }
 
 struct ProfileOtherUserMenuContext: Sendable {
@@ -90,6 +96,7 @@ struct ProfileOtherUserMenuContext: Sendable {
   let isMuting: Bool
   let muteRemainingDescription: String?
   let isBlocking: Bool
+  var isDeveloperModeEnabled = false
 }
 
 // MARK: - ProfileMenuDescriptor
@@ -118,12 +125,18 @@ struct ProfileMenuDescriptor: Equatable, Sendable {
               url: shareURL,
               title: String(localized: "Share Profile", comment: "Profile menu action to share profile URL."),
               systemImage: "square.and.arrow.up"
-            )
+            ),
+            previewLoggedOutItem
           ]
         )
       )
+    } else {
+      sections.append(ProfileMenuSection(id: "preview", items: [previewLoggedOutItem]))
     }
     sections.append(Self.makeCurrentUserAccountSection(context: context))
+    if context.isDeveloperModeEnabled, let did = context.did, !did.isEmpty {
+      sections.append(Self.makeDeveloperSection(did: did))
+    }
     return ProfileMenuDescriptor(sections: sections)
   }
 
@@ -143,6 +156,9 @@ struct ProfileMenuDescriptor: Equatable, Sendable {
     sections.append(contentsOf: Self.makeOtherUserAccountSections(context: context))
     sections.append(Self.makeOtherUserFeedSection(context: context))
     sections.append(Self.makeOtherUserModerationSection(context: context))
+    if context.isDeveloperModeEnabled, !context.did.isEmpty {
+      sections.append(Self.makeDeveloperSection(did: context.did))
+    }
     return ProfileMenuDescriptor(sections: sections)
   }
 }
@@ -210,6 +226,7 @@ extension ProfileMenuDescriptor {
         )
       )
     }
+    items.append(Self.previewLoggedOutItem)
     if context.hasGermAction {
       items.append(
         .action(
