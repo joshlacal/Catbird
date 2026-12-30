@@ -217,10 +217,6 @@
     "Catbird/Features/Feed/Views/Components/ActionButtons/FeedActionBar.swift" : {
       "raw_animation" : 1
     },
-    "Catbird/Features/Feed/Views/Components/ContentLabelView.swift" : {
-      "raw_animation" : 2,
-      "raw_spacing" : 3
-    },
     "Catbird/Features/Feed/Views/Components/GalleryEmbedView.swift" : {
       "raw_color" : 5
     },
@@ -294,9 +290,6 @@
     "Catbird/Features/Feed/Views/FeedContent/PostListPinnedHeaderView.swift" : {
       "raw_animation" : 1
     },
-    "Catbird/Features/Feed/Views/FeedFilterSettingsView.swift" : {
-      "raw_spacing" : 1
-    },
     "Catbird/Features/Feed/Views/FeedRemovalBadgeOverlay.swift" : {
       "raw_animation" : 1,
       "raw_color" : 2,
@@ -323,11 +316,6 @@
       "raw_color" : 2,
       "raw_corner_radius" : 1,
       "swiftlint.no_raw_corner_radius" : 2
-    },
-    "Catbird/Features/Feed/Views/MuteWordsSettingsView.swift" : {
-      "raw_color" : 5,
-      "raw_font" : 1,
-      "swiftlint.no_raw_text_style_font" : 1
     },
     "Catbird/Features/Feed/Views/NativeRow/FeedPostAvatarView.swift" : {
       "raw_color" : 1,
