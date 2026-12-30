@@ -574,15 +574,6 @@ final class CircleManagementViewModel {
 
   private static let activationLogger = Logger(subsystem: "blue.catbird", category: "CircleActivation")
 
-  /// Adds a member to an existing Circle (owner only). `includeMissedPosts`
-  /// matters only for someone removed earlier from an encrypted Circle.
-  func addMember(did: DID, includeMissedPosts: Bool = false) async throws {
-    let skipped = try await addMembers(dids: [did], includeMissedPosts: includeMissedPosts)
-    if let reason = skipped.first {
-      throw CircleError.ineligibleMember(reason: reason)
-    }
-  }
-
   /// Adds multiple members to an existing Circle in a single batch (owner only).
   /// On an encrypted Circle, runs eligibility once for the selection, skips and
   /// returns messages for ineligible accounts, approves and settles all eligible

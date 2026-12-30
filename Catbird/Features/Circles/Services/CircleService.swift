@@ -1179,10 +1179,6 @@ actor CircleService {
     return dids.filter { seen.insert($0.didString()).inserted }
   }
 
-  func addMember(space: SpaceRef, did: DID) async throws {
-    try await addMembers(space: space, dids: [did])
-  }
-
   func addMembers(space: SpaceRef, dids: [DID]) async throws {
     // An encrypted Circle needs its key records updated; see `addMembers(circle:dids:)`.
     guard space.spaceType != CircleConfiguration.encryptedSpaceType else {
@@ -1209,12 +1205,6 @@ actor CircleService {
       throw CircleError.invalidParameter("Encrypted Circles require a key rotation to remove a member.")
     }
     try await transport.removeMember(space: space, did: did)
-  }
-
-  /// Adds a member. Encrypted: `CircleKeyManager.addMember`. `includeMissedPosts`
-  /// matters only for someone the owner removed earlier.
-  func addMember(circle: CircleSummary, did: DID, includeMissedPosts: Bool = false) async throws {
-    try await addMembers(circle: circle, dids: [did], includeMissedPosts: includeMissedPosts)
   }
 
   /// Adds multiple members in a single batch. Plaintext Circles read the server

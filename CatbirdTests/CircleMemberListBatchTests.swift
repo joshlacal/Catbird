@@ -245,3 +245,28 @@ private actor ConcurrentResumeTransport: CircleTransport {
   func deletePost(uri: ATProtocolURI, circle: CircleSummary) async throws {}
   func deleteLike(uri: ATProtocolURI, circle: CircleSummary) async throws {}
 }
+
+extension CircleManagementViewModel {
+  func addMember(did: DID, includeMissedPosts: Bool = false) async throws {
+    let skipped = try await addMembers(dids: [did], includeMissedPosts: includeMissedPosts)
+    if let reason = skipped.first {
+      throw CircleError.ineligibleMember(reason: reason)
+    }
+  }
+}
+
+extension CircleService {
+  func addMember(space: SpaceRef, did: DID) async throws {
+    try await addMembers(space: space, dids: [did])
+  }
+
+  func addMember(circle: CircleSummary, did: DID, includeMissedPosts: Bool = false) async throws {
+    try await addMembers(circle: circle, dids: [did], includeMissedPosts: includeMissedPosts)
+  }
+}
+
+extension CircleKeyManager {
+  func addMember(circle: CircleSummary, did: DID, includeMissedPosts: Bool = false) async throws {
+    try await addMembers(circle: circle, dids: [did], includeMissedPosts: includeMissedPosts)
+  }
+}

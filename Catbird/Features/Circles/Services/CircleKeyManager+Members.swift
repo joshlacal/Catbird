@@ -129,13 +129,6 @@ extension CircleKeyManager {
     }
   }
 
-  /// Adds `did`, or adds them back. `includeMissedPosts` matters only for
-  /// someone removed earlier: it also lets them read what was posted meanwhile.
-  /// Whether earlier posts are visible otherwise follows the Circle's setting.
-  func addMember(circle: CircleSummary, did: DID, includeMissedPosts: Bool = false) async throws {
-    try await addMembers(circle: circle, dids: [did], includeMissedPosts: includeMissedPosts)
-  }
-
   /// Adds everyone in `dids` in a single serialized roster + key re-wrap pass.
   /// When `verifiedEligible` is `true`, the caller has already verified
   /// recipient eligibility for `dids` in a batch check.
