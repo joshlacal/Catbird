@@ -299,8 +299,11 @@ extension ForegroundMLSPushEnrichmentTests {
   @Test("Canonical DID trims whitespace, strips device fragments, and rejects blanks")
   func canonicalDIDNormalization() {
     #expect(ForegroundMLSPushEnrichment.canonicalDID("  \(Self.aliceDID)#iphone  ") == Self.aliceDID)
+    #expect(ForegroundMLSPushEnrichment.canonicalDID("  \(Self.aliceDID)  #iphone  ") == Self.aliceDID)
     #expect(ForegroundMLSPushEnrichment.canonicalDID(Self.bobDID) == Self.bobDID)
     #expect(ForegroundMLSPushEnrichment.canonicalDID("   ") == nil)
+    #expect(ForegroundMLSPushEnrichment.canonicalDID("#iphone") == nil)
+    #expect(ForegroundMLSPushEnrichment.canonicalDID("   #iphone  ") == nil)
   }
 
   @Test("Notification title formats sender, group title, and generic fallback")

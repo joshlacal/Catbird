@@ -242,9 +242,8 @@ enum ForegroundMLSPushEnrichment {
 extension ForegroundMLSPushEnrichment {
   /// Strips any device fragment (`#...`) and whitespace from a DID, returning `nil` if empty.
   static func canonicalDID(_ did: String) -> String? {
-    let trimmed = did.trimmingCharacters(in: .whitespacesAndNewlines)
-    let canonical = trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: true)
-      .first.map(String.init) ?? trimmed
+    let prefix = did.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+    let canonical = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
     return canonical.isEmpty ? nil : canonical
   }
 
