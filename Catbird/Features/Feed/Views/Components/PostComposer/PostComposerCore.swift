@@ -1466,11 +1466,11 @@ extension PostComposerViewModel {
         return unresolved
     }
 
-  /// Attempt to resolve mentions and create facets for them
-  private func resolveAndCreateMentionFacets(
-    for mentions: [(handle: String, range: NSRange)],
-    in text: String
-  ) async -> [AppBskyRichtextFacet] {
+    /// Attempt to resolve mentions and create facets for them
+    private func resolveAndCreateMentionFacets(
+        for mentions: [(handle: String, range: NSRange)],
+        in text: String
+    ) async -> [AppBskyRichtextFacet] {
     guard !mentions.isEmpty, let client = try? await resolveActivePostingClient() else { return [] }
         #if DEBUG
         let testSearch = mentionSearchForTesting
