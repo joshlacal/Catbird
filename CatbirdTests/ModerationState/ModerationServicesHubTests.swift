@@ -150,19 +150,20 @@ struct ModerationServicesHubTests {
       identifier: "spoiler",
       name: "Spoiler",
       description: "Spoils a story.",
-      control: .selectable(value: .warn, canWarn: true, source: .service)
+      isBuiltin: false,
+      control: .selectable(.warn, canWarn: true, source: .service)
     )
     let view = LabelerLabelRowView(
       row: row,
       pending: .hide,
       isSaving: true,
       accessibilityID: "profile.labeler.setting.spoiler",
-      outcome: .removedFromFeeds,
+      outcome: .removedFromFeeds(canRevealMedia: false),
       isSavingRow: true,
       onSelect: { _ in },
       onReset: {}
     )
-    #expect(view.outcome == .removedFromFeeds)
+    #expect(view.outcome == .removedFromFeeds(canRevealMedia: false))
     #expect(view.isSavingRow)
   }
 
