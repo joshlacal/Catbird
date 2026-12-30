@@ -3491,10 +3491,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   ) {
     notificationLogger.info("User interacted with notification: \(userInfo)")
     if let kind = userInfo["kind"] as? String, kind == "circle_activity" {
-      Task { @MainActor in
-        await self.handlePush(userInfo)
-      }
-      completionHandler()
+      handleCircleActivityNotificationTap(userInfo: userInfo, completionHandler: completionHandler)
       return
     }
 
@@ -3507,6 +3504,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     let uriString = userInfo["uri"] as? String
     let typeString = userInfo["type"] as? String
 
+    // Capture the receiving window before scheduling work. Authentication can give a
+    // different window focus by the time the main actor runs the task.
     // A new device enrolled on the account: open its chats, where the waiting device can be
     // approved or removed.
     if typeString == Self.deviceAddedNotificationType || typeString == RecoveryDeviceNotifier.notificationType {
@@ -3515,11 +3514,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         completionHandler()
         return
       }
+      guard let target = captureNavigationTarget(accountDID: recipientDid) else {
+        completionHandler()
+        return
+      }
       Task { @MainActor in
-        guard let target = captureNavigationTarget(accountDID: recipientDid) else {
-          completionHandler()
-          return
-        }
         await ensureActiveAccount(for: target.accountDID)
         guard case .authenticated(let state) = AppStateManager.shared.lifecycle,
               state.userDID == recipientDid
@@ -3527,15 +3526,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
           completionHandler()
           return
         }
-        SceneRouteCoordinator.shared.submit(SceneRouteRequest(
-          accountDID: target.accountDID,
-          command: .showTab(AppNavigationManager.chatTabIndex, resetPath: true),
-          preferredSceneID: target.preferredSceneID
-        ))
-        if opensDevices {
-          // Messages presents Devices, where the new device can be removed.
-          NotificationCenter.default.post(name: RecoveryDeviceNotifier.openDevicesNotification, object: nil)
-        }
+        SceneRouteCoordinator.shared.submit(
+          SceneRouteRequest(
+            accountDID: target.accountDID,
+            command: opensDevices
+              ? .openEncryptedChatDevices
+              : .showTab(AppNavigationManager.chatTabIndex, resetPath: true),
+            preferredSceneID: target.preferredSceneID
+          )
+        )
         completionHandler()
       }
       return
@@ -3553,11 +3552,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         return
       }
 
+      guard let target = captureNavigationTarget(accountDID: recipientDid) else {
+        completionHandler()
+        return
+      }
       Task { @MainActor in
-        guard let target = captureNavigationTarget(accountDID: recipientDid) else {
-          completionHandler()
-          return
-        }
         // Switch to correct account if needed
         await ensureActiveAccount(for: target.accountDID)
 
@@ -3572,9 +3571,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         // Navigate to MLS conversation
         notificationLogger.info(
           "MLS notification tapped - navigating to conversation: \(convoId.prefix(16))...")
-        #if os(iOS)
         await handleMLSNotificationNavigation(convoId, target: target)
-        #endif
 
         completionHandler()
       }
@@ -3587,22 +3584,18 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       let recipientDid =
         (userInfo["recipientDid"] as? String) ?? resolveRecipientDID(from: userInfo)
 
+      guard let target = captureNavigationTarget(accountDID: recipientDid) else {
+        completionHandler()
+        return
+      }
       Task { @MainActor in
-        guard let target = captureNavigationTarget(accountDID: recipientDid) else {
-          completionHandler()
-          return
-        }
         await ensureActiveAccount(for: target.accountDID)
 
         notificationLogger.info(
           "Chat notification tapped - navigating to conversation: \(convoId)")
-        #if os(iOS)
         await handleChatNotificationNavigation(convoId, target: target)
-        #endif
 
-        await MainActor.run {
-          completionHandler()
-        }
+        completionHandler()
       }
       return
     }

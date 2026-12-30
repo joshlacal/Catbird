@@ -268,7 +268,6 @@ struct ListMemberManagementView: View {
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(AppState.self) private var appState
   @Environment(\.dismiss) private var dismiss
-  @Environment(\.listsUseLocalNavigation) private var usesLocalNavigation
   @State private var viewModel: ListMemberManagementViewModel?
   @State private var searchText = ""
   @State private var search = PickerSearch<AppBskyActorDefs.ProfileView>()
@@ -507,10 +506,7 @@ extension ListMemberManagementView {
     PersonPickerRow(
       person: person,
       about: person.description,
-      // Profiles open in the main app, not inside Settings.
-      onOpen: usesLocalNavigation
-        ? nil
-        : { sceneContext.navigationManager.navigate(to: .profile(person.did.didString()), in: nil) },
+      onOpen: { sceneContext.navigationManager.navigate(to: .profile(person.did.didString()), in: nil) },
       control: control
     )
   }
