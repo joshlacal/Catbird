@@ -224,14 +224,14 @@ extension CreateCircleView {
   private func ensureAppViewConsent() async throws {
     let currentDID = appState.userDID
     guard !currentDID.isEmpty,
-          appStateManager.lifecycle.userDID == currentDID,
-          let did = try? DID(didString: currentDID)
+      appStateManager.lifecycle.userDID == currentDID,
+      let did = try? DID(didString: currentDID)
     else {
       throw GatewayPermissionError.stateChanged
     }
     try await authCoordinator.ensureAuthorization(did: did, using: webAuthenticationSession)
     guard appState.userDID == currentDID,
-          appStateManager.lifecycle.userDID == currentDID
+      appStateManager.lifecycle.userDID == currentDID
     else {
       throw GatewayPermissionError.stateChanged
     }
@@ -290,8 +290,8 @@ extension CreateCircleView {
 
   private func reauthorizeAndRetryActivationIfNeeded(model: CircleManagementViewModel) async throws {
     guard activeViewModel === model,
-          model.canRetryActivation,
-          authCoordinator.needsAuthorization(for: model.userDID)
+      model.canRetryActivation,
+      authCoordinator.needsAuthorization(for: model.userDID)
     else {
       return
     }
@@ -310,13 +310,15 @@ extension CreateCircleView {
   private func reportCreateFailure(_ error: Error, for model: CircleManagementViewModel) {
     Logger(subsystem: "blue.catbird", category: "CreateCircle")
       .error("Failed to create Circle: \(error.localizedDescription, privacy: .public)")
-    let action = model.hasCreatedSpace
+    let action =
+      model.hasCreatedSpace
       ? String(localized: "activate this Circle", comment: "Action phrase when activating a newly created Circle fails")
       : String(localized: "create this Circle", comment: "Action phrase when creating a Circle fails")
     if let message = (error as? CircleError)?.userFacingMessage(action: action)
       ?? UserFacingError.message(for: error, action: action)
     {
-      model.state = model.hasCreatedSpace
+      model.state =
+        model.hasCreatedSpace
         ? .activationFailed(message: message)
         : .failed(message: message)
     }

@@ -160,8 +160,8 @@ extension CircleManagementView {
   private func authorizeAppViewSession(for model: CircleManagementViewModel, encrypted: Bool) async throws {
     let currentDID = appState.userDID
     guard currentDID == model.userDID,
-          appStateManager.lifecycle.userDID == currentDID,
-          let did = try? DID(didString: currentDID)
+      appStateManager.lifecycle.userDID == currentDID,
+      let did = try? DID(didString: currentDID)
     else {
       throw GatewayPermissionError.stateChanged
     }

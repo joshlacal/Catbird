@@ -276,7 +276,10 @@ extension CircleMediaView {
         Text("Image failed to load", comment: "Accessibility label for a failed Circle image placeholder.")
       )
       .accessibilityHint(
-        Text("Double-tap to retry loading this image", comment: "Accessibility hint for retrying a failed Circle image.")
+        Text(
+          "Double-tap to retry loading this image",
+          comment: "Accessibility hint for retrying a failed Circle image."
+        )
       )
       .accessibilityAction(
         named: Text("Retry image", comment: "VoiceOver custom action to retry loading a failed Circle image.")

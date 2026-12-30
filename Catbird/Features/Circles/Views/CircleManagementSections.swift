@@ -219,12 +219,14 @@ struct CircleManagementEncryptionSection: View {
   var body: some View {
     if model.circle.isEncrypted {
       Section("Encryption") {
-        Toggle(isOn: Binding(
-          get: { model.historyForNewMembers },
-          set: { newValue in
-            Task { await model.setHistoryForNewMembers(newValue) }
-          }
-        )) {
+        Toggle(
+          isOn: Binding(
+            get: { model.historyForNewMembers },
+            set: { newValue in
+              Task { await model.setHistoryForNewMembers(newValue) }
+            }
+          )
+        ) {
           VStack(alignment: .leading, spacing: Space.hairline) {
             Text(CircleManagementCopy.historyToggleLabel)
             Text(addMemberDisclosureText)

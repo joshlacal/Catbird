@@ -235,7 +235,10 @@ struct CircleEncryptedStatusRow: View {
       return RecoveryAction(
         title: "Retry",
         systemImage: "arrow.clockwise",
-        accessibilityLabel: Text("Retry opening encrypted post", comment: "Accessibility label for retrying an unavailable encrypted Circle post."),
+        accessibilityLabel: Text(
+          "Retry opening encrypted post",
+          comment: "Accessibility label for retrying an unavailable encrypted Circle post."
+        ),
         perform: onRetry
       )
     case .waitingForKey:
@@ -243,7 +246,10 @@ struct CircleEncryptedStatusRow: View {
       return RecoveryAction(
         title: "Refresh",
         systemImage: "arrow.clockwise",
-        accessibilityLabel: Text("Refresh Circle access", comment: "Accessibility label for refreshing encryption keys for a pending Circle post."),
+        accessibilityLabel: Text(
+          "Refresh Circle access",
+          comment: "Accessibility label for refreshing encryption keys for a pending Circle post."
+        ),
         perform: onRetry
       )
     case .unverifiable:
@@ -251,14 +257,20 @@ struct CircleEncryptedStatusRow: View {
       return RecoveryAction(
         title: "Retry",
         systemImage: "arrow.clockwise",
-        accessibilityLabel: Text("Retry verifying encrypted post", comment: "Accessibility label for retrying verification of an encrypted Circle post."),
+        accessibilityLabel: Text(
+          "Retry verifying encrypted post",
+          comment: "Accessibility label for retrying verification of an encrypted Circle post."
+        ),
         perform: onRetry
       )
     case .updateRequired:
       return RecoveryAction(
         title: "Update",
         systemImage: "arrow.down.app",
-        accessibilityLabel: Text("Update Catbird", comment: "Accessibility label for opening updates when an encrypted Circle post requires a newer app version."),
+        accessibilityLabel: Text(
+          "Update Catbird",
+          comment: "Accessibility label for opening updates when an encrypted Circle post requires a newer app version."
+        ),
         perform: {
           if let onUpdateApp {
             onUpdateApp()

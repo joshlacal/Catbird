@@ -279,12 +279,14 @@ extension CircleManagementView {
       }
 
       if let model = activeViewModel {
-        Toggle(isOn: Binding(
-          get: { model.isMuted },
-          set: { newValue in
-            Task { try? await model.setMuted(newValue) }
-          }
-        )) {
+        Toggle(
+          isOn: Binding(
+            get: { model.isMuted },
+            set: { newValue in
+              Task { try? await model.setMuted(newValue) }
+            }
+          )
+        ) {
           VStack(alignment: .leading, spacing: Space.hairline) {
             Text("Mute Circle")
             Text("Hides posts from unified feed and silences notifications. You can still open this Circle directly.")
