@@ -543,11 +543,11 @@
   "ruleTotals" : {
     "deprecated_foreground_color" : 58,
     "off_grid_spacing" : 27,
-    "raw_animation" : 25,
-    "raw_color" : 180,
+    "raw_animation" : 23,
+    "raw_color" : 175,
     "raw_corner_radius" : 24,
-    "raw_font" : 82,
-    "raw_spacing" : 359,
+    "raw_font" : 81,
+    "raw_spacing" : 355,
     "raw_symbol_effect" : 3,
     "raw_transition" : 19,
     "small_tap_target" : 1,
@@ -555,8 +555,8 @@
     "swiftlint.no_raw_corner_radius" : 23,
     "swiftlint.no_raw_system_font_size" : 7,
     "swiftlint.no_raw_system_text_style_font" : 2,
-    "swiftlint.no_raw_text_style_font" : 33
+    "swiftlint.no_raw_text_style_font" : 32
   },
   "schemaVersion" : 1,
-  "totalViolations" : 849
+  "totalViolations" : 836
 }
