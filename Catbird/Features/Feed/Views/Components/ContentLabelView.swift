@@ -109,8 +109,8 @@ struct ModerationCauseDetailsView: View {
   @Environment(AppState.self) private var appState
   @State private var services: ContentLabelDefinitionLookup.Services = [:]
   @State private var accountDID = ""
-  @State private var overrides: [String: LabelPreference] = [:]
-  @State private var savingCauseKey: String?
+  @State private var overrides: [ModerationCauseKey: LabelPreference] = [:]
+  @State private var savingCauseKey: ModerationCauseKey?
 
   var body: some View {
     NavigationStack {
@@ -164,16 +164,17 @@ struct ModerationCauseDetailsView: View {
     guard !cause.noOverride, cause.definition.configurable, savingCauseKey == nil else { return }
     let account = accountDID.isEmpty ? appState.userDID : accountDID
     guard !account.isEmpty, account == appState.userDID else { return }
-    let previous = overrides[cause.key] ?? resolvedSetting(for: cause)
+    let causeKey = cause.key
+    let previous = overrides[causeKey] ?? resolvedSetting(for: cause)
     guard newValue != previous else { return }
     let labelerDid = cause.definition.definedBy.flatMap { try? DID(didString: $0) }
     let manager = appState.preferencesManager
     let toastManager = appState.toastManager
-    overrides[cause.key] = newValue
-    savingCauseKey = cause.key
+    overrides[causeKey] = newValue
+    savingCauseKey = causeKey
     Task { @MainActor in
       defer {
-        if savingCauseKey == cause.key { savingCauseKey = nil }
+        if savingCauseKey == causeKey { savingCauseKey = nil }
       }
       do {
         try await manager.setContentLabelVisibility(
@@ -184,7 +185,7 @@ struct ModerationCauseDetailsView: View {
         )
       } catch {
         guard appState.userDID == account else { return }
-        overrides[cause.key] = previous
+        overrides[causeKey] = previous
         toastManager.showError(error, action: "update this label setting")
       }
     }
