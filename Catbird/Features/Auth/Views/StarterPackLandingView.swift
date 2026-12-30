@@ -244,7 +244,9 @@ public struct StarterPackLandingView: View {
       HStack(spacing: 0) {
         summaryStatCell(
           value: totalMemberCount.formatted(.number),
-          label: String(localized: "People", comment: "Stat label next to the member count in a starter pack.")
+          label: totalMemberCount == 1
+            ? String(localized: "Person", comment: "Singular stat label next to the member count in a starter pack.")
+            : String(localized: "People", comment: "Stat label next to the member count in a starter pack.")
         )
 
         if feedCount > 0 {
@@ -252,7 +254,12 @@ public struct StarterPackLandingView: View {
             .frame(height: Space.xl)
           summaryStatCell(
             value: feedCount.formatted(.number),
-            label: String(localized: "Feeds", comment: "Stat label next to the custom feed count in a starter pack.")
+            label: feedCount == 1
+              ? String(
+                localized: "Feed",
+                comment: "Singular stat label next to the custom feed count in a starter pack."
+              )
+              : String(localized: "Feeds", comment: "Stat label next to the custom feed count in a starter pack.")
           )
         }
 
@@ -552,28 +559,62 @@ public struct StarterPackLandingView: View {
   }
 
   private func primaryJoinButtonTitle(for pack: AppBskyGraphDefs.StarterPackView) -> String {
-    let people = selectedMemberCount
-    let feeds = selectedFeeds(in: pack).count
+    Self.primaryJoinButtonTitle(
+      peopleCount: selectedMemberCount,
+      feedCount: selectedFeeds(in: pack).count
+    )
+  }
 
-    if people > 0 && feeds > 0 {
+  static func primaryJoinButtonTitle(peopleCount: Int, feedCount: Int) -> String {
+    if peopleCount > 0 && feedCount > 0 {
+      let peopleText = localizedButtonPeopleCount(peopleCount)
+      let feedsText = localizedButtonFeedCount(feedCount)
       return String(
-        localized: "Join with \(people) People & \(feeds) Feeds",
+        localized: "Join with \(peopleText) & \(feedsText)",
         comment: "Primary button title showing selected people and feed counts in a starter pack."
       )
-    } else if people > 0 {
+    } else if peopleCount > 0 {
+      let peopleText = localizedButtonPeopleCount(peopleCount)
       return String(
-        localized: "Join with \(people) People",
+        localized: "Join with \(peopleText)",
         comment: "Primary button title showing selected people count in a starter pack."
       )
-    } else if feeds > 0 {
+    } else if feedCount > 0 {
+      let feedsText = localizedButtonFeedCount(feedCount)
       return String(
-        localized: "Join with \(feeds) Feeds",
+        localized: "Join with \(feedsText)",
         comment: "Primary button title showing selected feed count in a starter pack."
       )
     }
     return String(
       localized: "Join This Starter Pack",
       comment: "Fallback primary button title for joining a starter pack."
+    )
+  }
+
+  private static func localizedButtonPeopleCount(_ count: Int) -> String {
+    if count == 1 {
+      return String(
+        localized: "1 Person",
+        comment: "Singular people count label in the starter pack join button."
+      )
+    }
+    return String(
+      localized: "\(count) People",
+      comment: "Plural people count label in the starter pack join button."
+    )
+  }
+
+  private static func localizedButtonFeedCount(_ count: Int) -> String {
+    if count == 1 {
+      return String(
+        localized: "1 Feed",
+        comment: "Singular feed count label in the starter pack join button."
+      )
+    }
+    return String(
+      localized: "\(count) Feeds",
+      comment: "Plural feed count label in the starter pack join button."
     )
   }
 

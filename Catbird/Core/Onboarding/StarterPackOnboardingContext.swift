@@ -34,22 +34,44 @@ struct StarterPackPendingContext: Codable, Sendable, Equatable {
     guard let selectedMemberCount else { return nil }
     let selectedFeedCount = feedUris?.count ?? 0
     if selectedMemberCount > 0 && selectedFeedCount > 0 {
+      let peopleSummary = Self.localizedPeopleCount(selectedMemberCount)
+      let feedsSummary = Self.localizedFeedCount(selectedFeedCount)
       return String(
-        localized: "\(selectedMemberCount) people · \(selectedFeedCount) feeds",
-        comment: "Curated starter pack summary showing selected people and feeds."
+        localized: "\(peopleSummary) · \(feedsSummary)",
+        comment: "Curated starter pack summary combining selected people and feeds counts."
       )
     } else if selectedMemberCount > 0 {
-      return String(
-        localized: "\(selectedMemberCount) people",
-        comment: "Curated starter pack selection summary showing count of selected people."
-      )
+      return Self.localizedPeopleCount(selectedMemberCount)
     } else if selectedFeedCount > 0 {
-      return String(
-        localized: "\(selectedFeedCount) feeds",
-        comment: "Curated starter pack selection summary showing count of selected feeds."
-      )
+      return Self.localizedFeedCount(selectedFeedCount)
     }
     return nil
+  }
+
+  private static func localizedPeopleCount(_ count: Int) -> String {
+    if count == 1 {
+      return String(
+        localized: "1 person",
+        comment: "Curated starter pack selection summary for one selected person."
+      )
+    }
+    return String(
+      localized: "\(count) people",
+      comment: "Curated starter pack selection summary showing count of selected people."
+    )
+  }
+
+  private static func localizedFeedCount(_ count: Int) -> String {
+    if count == 1 {
+      return String(
+        localized: "1 feed",
+        comment: "Curated starter pack selection summary for one selected feed."
+      )
+    }
+    return String(
+      localized: "\(count) feeds",
+      comment: "Curated starter pack selection summary showing count of selected feeds."
+    )
   }
 
   init(

@@ -452,26 +452,65 @@ struct OnboardingGrowthTests {
     #expect(decoded.curatedSelectionSummary == "12 people · 2 feeds")
   }
 
-  @Test("StarterPackPendingContext formats curatedSelectionSummary for people-only and feeds-only")
+  @Test("StarterPackPendingContext formats curatedSelectionSummary for singular, mixed, and plural counts")
   func starterPackPendingContextCuratedSelectionSummary() {
     let uri = "at://did:plc:creator123/app.bsky.graph.starterpack/3k2vcurated"
     let cid = "bafyreih3curatedcid"
+    let feed1 = "at://did:plc:creator123/app.bsky.feed.generator/swiftui-weekly"
+    let feed2 = "at://did:plc:creator123/app.bsky.feed.generator/ios-design"
 
-    let peopleOnly = StarterPackPendingContext(
+    let onePerson = StarterPackPendingContext(uri: uri, cid: cid, feedUris: [], selectedMemberCount: 1)
+    #expect(onePerson.curatedSelectionSummary == "1 person")
+
+    let oneFeed = StarterPackPendingContext(uri: uri, cid: cid, feedUris: [feed1], selectedMemberCount: 0)
+    #expect(oneFeed.curatedSelectionSummary == "1 feed")
+
+    let bothSingular = StarterPackPendingContext(uri: uri, cid: cid, feedUris: [feed1], selectedMemberCount: 1)
+    #expect(bothSingular.curatedSelectionSummary == "1 person · 1 feed")
+
+    let onePersonTwoFeeds = StarterPackPendingContext(
       uri: uri,
       cid: cid,
-      feedUris: [],
-      selectedMemberCount: 8
+      feedUris: [feed1, feed2],
+      selectedMemberCount: 1
     )
-    #expect(peopleOnly.curatedSelectionSummary == "8 people")
+    #expect(onePersonTwoFeeds.curatedSelectionSummary == "1 person · 2 feeds")
 
-    let feedsOnly = StarterPackPendingContext(
-      uri: uri,
-      cid: cid,
-      feedUris: ["at://did:plc:creator123/app.bsky.feed.generator/swiftui-weekly"],
-      selectedMemberCount: 0
+    let threePeopleOneFeed = StarterPackPendingContext(uri: uri, cid: cid, feedUris: [feed1], selectedMemberCount: 3)
+    #expect(threePeopleOneFeed.curatedSelectionSummary == "3 people · 1 feed")
+
+    let pluralPeople = StarterPackPendingContext(uri: uri, cid: cid, feedUris: [], selectedMemberCount: 8)
+    #expect(pluralPeople.curatedSelectionSummary == "8 people")
+
+    let pluralFeeds = StarterPackPendingContext(uri: uri, cid: cid, feedUris: [feed1, feed2], selectedMemberCount: 0)
+    #expect(pluralFeeds.curatedSelectionSummary == "2 feeds")
+
+    let bothPlural = StarterPackPendingContext(uri: uri, cid: cid, feedUris: [feed1, feed2], selectedMemberCount: 12)
+    #expect(bothPlural.curatedSelectionSummary == "12 people · 2 feeds")
+
+    let noneSelected = StarterPackPendingContext(uri: uri, cid: cid, feedUris: [], selectedMemberCount: 0)
+    #expect(noneSelected.curatedSelectionSummary == nil)
+  }
+
+  @Test("StarterPackLandingView formats primaryJoinButtonTitle for singular, mixed, and plural counts")
+  func starterPackLandingPrimaryJoinButtonTitleCounts() {
+    #expect(StarterPackLandingView.primaryJoinButtonTitle(peopleCount: 1, feedCount: 0) == "Join with 1 Person")
+    #expect(StarterPackLandingView.primaryJoinButtonTitle(peopleCount: 0, feedCount: 1) == "Join with 1 Feed")
+    #expect(
+      StarterPackLandingView.primaryJoinButtonTitle(peopleCount: 1, feedCount: 1) == "Join with 1 Person & 1 Feed"
     )
-    #expect(feedsOnly.curatedSelectionSummary == "1 feeds")
+    #expect(
+      StarterPackLandingView.primaryJoinButtonTitle(peopleCount: 1, feedCount: 3) == "Join with 1 Person & 3 Feeds"
+    )
+    #expect(
+      StarterPackLandingView.primaryJoinButtonTitle(peopleCount: 4, feedCount: 1) == "Join with 4 People & 1 Feed"
+    )
+    #expect(StarterPackLandingView.primaryJoinButtonTitle(peopleCount: 8, feedCount: 0) == "Join with 8 People")
+    #expect(StarterPackLandingView.primaryJoinButtonTitle(peopleCount: 0, feedCount: 3) == "Join with 3 Feeds")
+    #expect(
+      StarterPackLandingView.primaryJoinButtonTitle(peopleCount: 12, feedCount: 2) == "Join with 12 People & 2 Feeds"
+    )
+    #expect(StarterPackLandingView.primaryJoinButtonTitle(peopleCount: 0, feedCount: 0) == "Join This Starter Pack")
   }
 
   @Test("StarterPackOnboardingManager.filterFinalizationMembers skips excluded DIDs while preserving eligible members")
