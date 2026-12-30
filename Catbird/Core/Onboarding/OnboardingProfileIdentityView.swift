@@ -146,7 +146,8 @@ public struct OnboardingProfileIdentityView: View {
   // MARK: - Live Identity Header
 
   private var liveIdentityHeader: some View {
-    VStack(spacing: Space.md) {
+    let isPreparingAvatar = controller.isPreparingAvatar
+    return VStack(spacing: Space.md) {
       PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
         ZStack(alignment: .bottomTrailing) {
           avatarPreviewContent
@@ -159,7 +160,7 @@ public struct OnboardingProfileIdentityView: View {
 
           ProfileIdentityCameraBadge(
             diameter: Self.cameraBadgeDiameter,
-            isLoading: controller.isPreparingAvatar
+            isLoading: isPreparingAvatar
           )
         }
         .contentShape(Circle())
