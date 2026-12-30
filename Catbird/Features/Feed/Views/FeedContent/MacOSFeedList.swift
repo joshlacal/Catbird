@@ -28,7 +28,7 @@
     }
   }
 
-  /// The Mac feed shares post content, paging and refresh behavior across its two scrolling surfaces.
+  /// The Mac feed shares post content, paging, and refresh behavior on a unified scrolling surface.
   struct FeedCollectionViewWrapper: View {
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.displayScale) private var displayScale
@@ -147,33 +147,19 @@
       }
     }
 
-    @ViewBuilder
     private func scrollingContent(proxy: ScrollViewProxy) -> some View {
-      // Only a feed generator can offer swipe feedback. Keep its List even while
-      // metadata is loading so the scroll position survives the response.
-      if case .feed = stateManager.currentFeedType {
-        List {
-          if let headerView { headerView.macOSFeedRow() }
+      let viewport = sceneContext.feedViewportStore.state(
+        accountDID: sceneContext.accountDID, feedType: stateManager.currentFeedType)
+      return ScrollView {
+        LazyVStack(spacing: 0) {
+          headerView
           postRows(feedbackTarget: stateManager.feedInteractionTarget)
-            .macOSFeedRow()
-          paginationFooter.macOSFeedRow()
+          paginationFooter
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-      } else {
-        let viewport = sceneContext.feedViewportStore.state(
-          accountDID: sceneContext.accountDID, feedType: stateManager.currentFeedType)
-        ScrollView {
-          LazyVStack(spacing: 0) {
-            headerView
-            postRows(feedbackTarget: nil)
-            paginationFooter
-          }
-          .scrollTargetLayout()
-          .catbirdMeasure(.feed)
-        }
-        .modifier(MacOSFeedReadingPosition(viewport: viewport, manager: stateManager, proxy: proxy))
+        .scrollTargetLayout()
+        .catbirdMeasure(.feed)
       }
+      .modifier(MacOSFeedReadingPosition(viewport: viewport, manager: stateManager, proxy: proxy))
     }
 
     private func postRows(feedbackTarget: FeedInteractionTarget?) -> some View {
@@ -267,15 +253,6 @@
         .onDisappear {
           manager.rememberMacOSReadingPosition(visibleIDs: visibleIDs, in: viewport)
         }
-    }
-  }
-
-  extension View {
-    fileprivate func macOSFeedRow() -> some View {
-      catbirdMeasure(.feed)
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
     }
   }
 #endif
