@@ -12,6 +12,7 @@ import SwiftUI
 struct MacOSChatSidebar: View {
   @Environment(AppState.self) private var appState
   @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Bindable var session: ChatTabSessionController
 
   var onNewConversation: () -> Void = {}
@@ -53,9 +54,13 @@ struct MacOSChatSidebar: View {
         appState.chatManager.searchLocal(searchTerm: newValue, currentUserDID: appState.userDID)
       }
       .overlay {
-          if session.searchText.isEmpty, statePlacement == .overlay {
-            inboxState
-        }
+          if session.searchText.isEmpty {
+            if isFilteredEmpty {
+              filteredEmptyState
+            } else if statePlacement == .overlay {
+              inboxState
+            }
+          }
       }
     }
     .background(theme.surface(.canvas))
@@ -97,6 +102,35 @@ struct MacOSChatSidebar: View {
     private var statePlacement: ChatInboxStatePlacement {
       let notices = ChatInboxNotice.visible(appState: appState, session: session, deviceApproval: deviceApproval)
       return .of(coordinator.inboxLoadStatus, hasNotices: !notices.isEmpty)
+    }
+
+    private var isFilteredEmpty: Bool {
+      let partitions = session.filteredPartitions()
+      return session.effectiveFilter != .all
+        && !coordinator.conversations.isEmpty
+        && partitions.pinned.isEmpty
+        && partitions.unpinned.isEmpty
+    }
+
+    private var filteredEmptyState: some View {
+      let filter = session.effectiveFilter
+      return ContentUnavailableView {
+        Label {
+          Text(filter.emptyStateTitle)
+        } icon: {
+          Image(systemName: filter.emptyStateSystemImage)
+        }
+      } description: {
+        Text(filter.emptyStateMessage)
+      } actions: {
+        Button("Show All Chats") {
+          Motion.withAnimation(MotionIntent.instant, reduceMotion: reduceMotion) {
+            session.activeFilter = .all
+          }
+        }
+        .buttonStyle(.catbird(.tonal, size: .sm))
+        .accessibilityIdentifier("chat.inbox.showAllChats")
+      }
     }
 
     private var inboxState: some View {
@@ -171,6 +205,15 @@ struct MacOSChatSidebar: View {
       .padding(.trailing, session.searchText.isEmpty ? Space.sm : 0)
       .frame(minHeight: ControlHeight.minHitTarget)
       .catbirdCard(.embed, radius: .sm)
+
+      if session.searchText.isEmpty && (!coordinator.conversations.isEmpty || session.effectiveFilter != .all) {
+        ChatInboxFilterStrip(
+          filters: session.availableFilters,
+          selectedFilter: $session.activeFilter,
+          chipSize: .sm,
+          horizontalPadding: 0
+        )
+      }
     }
     .padding(.horizontal, Space.md)
     .padding(.vertical, Space.sm)
@@ -180,32 +223,58 @@ struct MacOSChatSidebar: View {
 
   @ViewBuilder
   private var conversationListContent: some View {
-    MessageRequestsInboxRow()
-      .listRowBackground(Color.clear)
+    let partitions = session.filteredPartitions()
+
+    if !partitions.pinned.isEmpty {
+      Section {
+        ForEach(partitions.pinned) { item in
+          sidebarConversationRow(for: item)
+        }
+      } header: {
+        ChatInboxPinnedSectionHeader()
+          .padding(.vertical, Space.xs)
+      }
+    }
+
+    Section {
+      if session.effectiveFilter == .all {
+        MessageRequestsInboxRow()
+          .listRowBackground(Color.clear)
+      }
 
       if statePlacement == .row {
         inboxState.modifier(ChatInboxStateRowStyle())
       }
 
-    ForEach(coordinator.conversations) { item in
-      MacOSUnifiedConversationRow(item: item, currentUserDID: appState.userDID)
-        .tag(item.id)
-        .listRowBackground(session.selectedConvoId == item.id ? theme.surface(.elevated) : Color.clear)
-        .contextMenu {
-          conversationContextMenu(for: item)
-        }
-    }
+      ForEach(partitions.unpinned) { item in
+        sidebarConversationRow(for: item)
+      }
 
-    if session.shouldShowPagination(for: appState.chatManager) {
-      ProgressView()
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, Space.sm)
-        .listRowBackground(Color.clear)
-        .onAppear {
-          Task {
-            await appState.chatManager.loadConversations(refresh: false)
+      if session.effectiveFilter == .all && session.shouldShowPagination(for: appState.chatManager) {
+        ProgressView()
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, Space.sm)
+          .listRowBackground(Color.clear)
+          .onAppear {
+            Task {
+              await appState.chatManager.loadConversations(refresh: false)
+            }
           }
-        }
+      }
+    }
+  }
+
+  private func sidebarConversationRow(for item: UnifiedConversation) -> some View {
+    MacOSUnifiedConversationRow(
+      item: item,
+      currentUserDID: appState.userDID,
+      isPinned: coordinator.isPinned(item.id),
+      isManuallyUnread: coordinator.isManuallyUnread(item.id)
+    )
+    .tag(item.id)
+    .listRowBackground(session.selectedConvoId == item.id ? theme.surface(.elevated) : Color.clear)
+    .contextMenu {
+      conversationContextMenu(for: item)
     }
   }
 
@@ -263,15 +332,7 @@ struct MacOSChatSidebar: View {
           .listRowBackground(Color.clear)
         },
         conversationRow: { item in
-          MacOSUnifiedConversationRow(
-            item: item,
-            currentUserDID: appState.userDID
-          )
-          .tag(item.id)
-          .listRowBackground(session.selectedConvoId == item.id ? theme.surface(.elevated) : Color.clear)
-          .contextMenu {
-            conversationContextMenu(for: item)
-        }
+          sidebarConversationRow(for: item)
         },
         emptyResults: {
           Text("No matching conversations or contacts")
@@ -287,10 +348,16 @@ struct MacOSChatSidebar: View {
 
   @ViewBuilder
   private func conversationContextMenu(for item: UnifiedConversation) -> some View {
+    let isPinned = coordinator.isPinned(item.id)
+    let isEffectivelyUnread = coordinator.isEffectivelyUnread(item)
+
     switch item {
     case .bluesky(let convo):
-      Button("Mark as Read") {
-        Task { await appState.chatManager.markConversationAsRead(convoId: convo.id) }
+      Button(isEffectivelyUnread ? "Mark as Read" : "Mark as Unread") {
+        Task { await session.toggleBlueskyReadState(convo, appState: appState) }
+      }
+      Button(isPinned ? "Unpin" : "Pin") {
+        togglePin(conversationID: convo.id)
       }
       if convo.muted {
         Button("Unmute") {
@@ -304,14 +371,16 @@ struct MacOSChatSidebar: View {
       Divider()
       let isOwnedGroup = convo.isOwnedGroupConversation(currentUserDID: appState.userDID)
       Button(isOwnedGroup ? "Lock & Leave Group…" : "Leave Conversation…", role: .destructive) {
-          inboxPrompt = .leaveBluesky(convo, isOwnedGroup: isOwnedGroup)
+        inboxPrompt = .leaveBluesky(convo, isOwnedGroup: isOwnedGroup)
       }
 
     case .mls(let convo, _, let unreadCount, _, _, _):
-      Button("Mark as Read") {
-        markMLSConversationAsRead(convo)
+      Button(isEffectivelyUnread ? "Mark as Read" : "Mark as Unread") {
+        toggleMLSReadState(convo, unreadCount: unreadCount)
       }
-      .disabled(unreadCount == 0)
+      Button(isPinned ? "Unpin" : "Pin") {
+        togglePin(conversationID: convo.conversationID)
+      }
 
       if convo.isMuted {
         Button("Unmute") {
@@ -332,11 +401,11 @@ struct MacOSChatSidebar: View {
       Divider()
 
       Button("Delete for Me…", role: .destructive) {
-          inboxPrompt = .deleteMLSForMe(convo, targetDID: appState.userDID)
+        inboxPrompt = .deleteMLSForMe(convo, targetDID: appState.userDID)
       }
 
       Button("Leave Conversation…", role: .destructive) {
-          inboxPrompt = .leaveMLS(convo)
+        inboxPrompt = .leaveMLS(convo)
       }
     }
   }
@@ -376,9 +445,20 @@ struct MacOSChatSidebar: View {
       }
     }
 
-  private func markMLSConversationAsRead(_ conversation: MLSConversationModel) {
+  private func togglePin(conversationID: String) {
+    let result = session.togglePin(conversationID: conversationID, appState: appState)
+    if case .limitReached(let max) = result {
+      inboxPrompt = .pinLimitReached(max: max)
+    }
+  }
+
+  private func toggleMLSReadState(_ conversation: MLSConversationModel, unreadCount: Int) {
     Task {
-      if let errorMessage = await session.markMLSConversationAsRead(conversation, appState: appState) {
+      if let errorMessage = await session.toggleMLSReadState(
+        conversation,
+        unreadCount: unreadCount,
+        appState: appState
+      ) {
         onMLSError(errorMessage)
       }
     }

@@ -9,6 +9,7 @@
     @Environment(AppState.self) var appState
     @Environment(SceneNavigationContext.self) private var sceneContext
     @Environment(\.catbirdTheme) var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Bindable var session: ChatTabSessionController
     @Bindable var deviceApproval: DeviceApprovalModel
@@ -43,6 +44,9 @@
         .onChange(of: self.session.blueskyLoadSnapshot(for: self.appState)) { _, newValue in
           guard self.session.isTabVisible else { return }
           self.coordinator.syncBlueskyLoadState(newValue)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ChatInboxTriageStore.didChangeNotification)) { note in
+          self.session.handleTriageNotification(note, userDID: self.appState.userDID)
         }
         .refreshable {
           await self.session.refreshAllConversations(appState: self.appState)
@@ -106,6 +110,19 @@
           }
         )
       } else {
+        if !self.coordinator.conversations.isEmpty || self.session.effectiveFilter != .all {
+          Section {
+            ChatInboxFilterStrip(
+              filters: self.session.availableFilters,
+              selectedFilter: self.$session.activeFilter
+            )
+            .listRowInsets(EdgeInsets(top: Space.xs, leading: 0, bottom: Space.sm, trailing: 0))
+            .listRowSeparator(.hidden)
+            .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
+          }
+          .listSectionSeparator(.hidden)
+        }
+
         ChatInboxNoticeBanners(
           session: self.session,
           deviceApproval: self.deviceApproval,
@@ -114,23 +131,59 @@
           }
         )
 
-        Section {
-          MessageRequestsInboxRow()
-            .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
+        let partitions = self.session.filteredPartitions()
 
-          ForEach(self.coordinator.conversations) { item in
+        if !partitions.pinned.isEmpty {
+          Section {
+            ChatInboxPinnedSectionHeader()
+              .listRowInsets(EdgeInsets(top: Space.xs, leading: Space.lg, bottom: Space.xs, trailing: Space.lg))
+              .listRowSeparator(.hidden)
+              .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
+
+            ForEach(partitions.pinned) { item in
+              self.unifiedRow(for: item)
+                .listRowSeparator(
+                  item.id == partitions.pinned.first?.id ? .hidden : .visible,
+                  edges: .top
+                )
+                .listRowSeparator(
+                  item.id == partitions.pinned.last?.id ? .hidden : .visible,
+                  edges: .bottom
+                )
+            }
+
+            CatbirdHairline(extent: .fullWidth)
+              .listRowInsets(EdgeInsets(top: Space.xs, leading: 0, bottom: Space.xs, trailing: 0))
+              .listRowSeparator(.hidden)
+              .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
+          }
+          .listSectionSeparator(.hidden)
+        }
+
+        Section {
+          if self.session.effectiveFilter == .all {
+            MessageRequestsInboxRow()
+              .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
+          }
+
+          ForEach(partitions.unpinned) { item in
             self.unifiedRow(for: item)
               .listRowSeparator(
-                item.id == self.coordinator.conversations.first?.id ? .hidden : .visible,
+                item.id == partitions.unpinned.first?.id ? .hidden : .visible,
                 edges: .top
               )
           }
 
-          if self.statePlacement == .row {
+          if self.isFilteredEmpty {
+            self.filteredEmptyState
+              .modifier(ChatInboxStateRowStyle())
+          } else if self.statePlacement == .row {
             self.inboxState.modifier(ChatInboxStateRowStyle())
           }
 
-          if self.session.shouldShowPagination(for: self.appState.chatManager) {
+          if self.session.effectiveFilter == .all
+            && self.session.shouldShowPagination(for: self.appState.chatManager)
+          {
             self.paginationView
           }
 
@@ -155,6 +208,31 @@
         }
       } else if self.statePlacement == .overlay {
         self.inboxState
+      }
+    }
+
+    private var isFilteredEmpty: Bool {
+      let partitions = self.session.filteredPartitions()
+      return self.session.effectiveFilter != .all
+        && !self.coordinator.conversations.isEmpty
+        && partitions.pinned.isEmpty
+        && partitions.unpinned.isEmpty
+    }
+
+    @ViewBuilder
+    private var filteredEmptyState: some View {
+      let filter = self.session.effectiveFilter
+      CatbirdEmptyState(
+        filter.emptyStateTitle,
+        message: filter.emptyStateMessage
+      ) {
+        Button("Show All Chats") {
+          Motion.withAnimation(MotionIntent.instant, reduceMotion: self.reduceMotion) {
+            self.session.activeFilter = .all
+          }
+        }
+        .buttonStyle(.catbird(.tonal, size: .md))
+        .accessibilityIdentifier("chat.inbox.showAllChats")
       }
     }
 

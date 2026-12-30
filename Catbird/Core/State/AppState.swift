@@ -4484,6 +4484,9 @@ final class AppState {
   /// Marks every MLS conversation as read up to its latest known sequence number and refreshes unread counts.
   @MainActor
   func markAllMLSConversationsAsRead() async -> Bool {
+    ChatInboxTriageStore.clearAllManualUnread(accountDID: userDID)
+    updateChatUnreadCount()
+    updateMLSUnreadCount()
     guard isMLSRuntimeAllowed else { return true }
     guard let coordinator = await getOrOpenMLSCoordinator() else {
       return mlsConversations.isEmpty
@@ -4942,10 +4945,17 @@ final class AppState {
     #endif
   }
 
-  /// Update chat unread count from chat manager
+  /// Update chat unread count from chat manager plus any unmuted manually-unread Bluesky threads.
   @MainActor
   func updateChatUnreadCount() {
-    let newCount = chatManager.totalUnreadCount
+    let manualUnreadIDs = ChatInboxTriageStore.manualUnreadIDs(accountDID: userDID)
+    let extraManualUnread = chatManager.acceptedConversations.reduce(0) { sum, convo in
+      guard !convo.muted, convo.unreadCount == 0, manualUnreadIDs.contains(convo.id) else {
+        return sum
+      }
+      return sum + 1
+    }
+    let newCount = chatManager.totalUnreadCount + extraManualUnread
     if chatUnreadCount != newCount {
       chatUnreadCount = newCount
       logger.debug("Chat unread count updated: \(newCount)")
@@ -4953,15 +4963,19 @@ final class AppState {
   }
 
   /// Update MLS unread count from current canonical conversation projection, leaving out
-  /// muted conversations
+  /// muted conversations and including manually-unread unmuted conversations.
   @MainActor
   func updateMLSUnreadCount() {
     let account = userDID
+    let manualUnreadIDs = ChatInboxTriageStore.manualUnreadIDs(accountDID: account)
     let unreadCountTotal = ChatUnreadBadge.total(
-      mlsConversations.map {
+      mlsConversations.map { convo in
         (
-          unread: $0.unreadCount,
-          isMuted: MLSConversationMuteStore.isMuted(accountDID: account, conversationID: $0.id)
+          unread: ChatUnreadBadge.effectiveUnread(
+            serverUnread: convo.unreadCount,
+            isManuallyUnread: manualUnreadIDs.contains(convo.id)
+          ),
+          isMuted: MLSConversationMuteStore.isMuted(accountDID: account, conversationID: convo.id)
         )
       })
     if mlsUnreadCount != unreadCountTotal {

@@ -89,7 +89,10 @@ struct MacOSChatContentView: View {
           await session.refreshAllConversations(appState: appState, clearStaleSelection: true)
         }
       )
-    .onChange(of: session.selectedConvoId) { _, _ in
+    .onChange(of: session.selectedConvoId) { _, newValue in
+      if let convoID = newValue {
+        session.clearManualUnread(conversationID: convoID, appState: appState)
+      }
       session.publishOpenConversation(appState: appState)
     }
     .onChange(of: appState.chatManager.acceptedConversations) { _, newValue in
@@ -134,10 +137,13 @@ struct MacOSChatContentView: View {
       session.handleErrorStateChange(oldError: oldError, newError: newError)
     }
     .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSConversationLeft"))) { note in
-      session.handleMLSConversationLeftNotification(note)
+      session.handleMLSConversationLeftNotification(note, appState: appState)
     }
     .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MLSConversationDeleted"))) { note in
       session.handleMLSConversationDeletedNotification(note, appState: appState)
+    }
+    .onReceive(NotificationCenter.default.publisher(for: ChatInboxTriageStore.didChangeNotification)) { note in
+      session.handleTriageNotification(note, userDID: appState.userDID)
     }
     .alert("Chat Error", isPresented: $session.isShowingErrorAlert) {
         if session.isCustomServerUnauthorizedError {

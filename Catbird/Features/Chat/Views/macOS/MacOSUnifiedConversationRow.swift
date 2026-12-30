@@ -12,6 +12,8 @@ struct MacOSUnifiedConversationRow: View {
   @Environment(\.catbirdTheme) private var theme
   let item: UnifiedConversation
   let currentUserDID: String
+  var isPinned: Bool = false
+  var isManuallyUnread: Bool = false
 
   var body: some View {
     switch item {
@@ -34,6 +36,7 @@ struct MacOSUnifiedConversationRow: View {
   private func blueskyRow(_ convo: ChatBskyConvoDefs.ConvoView) -> some View {
     let otherMembers = convo.members.filter { $0.did.description != currentUserDID }
     let primaryMember = otherMembers.first
+    let hasUnread = convo.unreadCount > 0 || isManuallyUnread
 
     HStack(spacing: Space.md) {
       CatbirdAvatar(
@@ -47,7 +50,7 @@ struct MacOSUnifiedConversationRow: View {
       VStack(alignment: .leading, spacing: Space.hairline) {
         HStack(spacing: Space.xs) {
           Text(displayName(for: otherMembers))
-            .appFont(AppTextRole.body.weight(convo.unreadCount > 0 ? .semibold : .regular))
+            .appFont(AppTextRole.body.weight(hasUnread ? .semibold : .regular))
             .foregroundStyle(theme.text(.primary))
             .lineLimit(1)
             .truncationMode(.tail)
@@ -65,6 +68,10 @@ struct MacOSUnifiedConversationRow: View {
           }
 
           Spacer(minLength: Space.xs)
+
+          if isPinned {
+            pinIndicator
+          }
 
           if let lastMessage = convo.lastMessage,
              case .chatBskyConvoDefsMessageView(let msg) = lastMessage {
@@ -92,6 +99,8 @@ struct MacOSUnifiedConversationRow: View {
 
           if convo.unreadCount > 0 {
             unreadPill(count: convo.unreadCount)
+          } else if isManuallyUnread {
+            manualUnreadDot(isMuted: convo.muted)
           }
         }
       }
@@ -110,6 +119,8 @@ struct MacOSUnifiedConversationRow: View {
     lastMessage: MLSLastMessagePreview?,
     memberChange: MemberChangeInfo?
   ) -> some View {
+    let hasUnread = unreadCount > 0 || isManuallyUnread
+
     HStack(spacing: Space.md) {
       groupAvatar(participants: participants)
 
@@ -121,7 +132,7 @@ struct MacOSUnifiedConversationRow: View {
               .foregroundStyle(theme.semantic(.encryptionShield))
 
             Text(groupName(convo, participants: participants))
-              .appFont(AppTextRole.body.weight(unreadCount > 0 ? .semibold : .regular))
+              .appFont(AppTextRole.body.weight(hasUnread ? .semibold : .regular))
               .foregroundStyle(theme.text(.primary))
               .lineLimit(1)
               .truncationMode(.tail)
@@ -144,6 +155,10 @@ struct MacOSUnifiedConversationRow: View {
           }
 
           Spacer(minLength: Space.xs)
+
+          if isPinned {
+            pinIndicator
+          }
 
           Text(convo.updatedAt, style: .relative)
             .appFont(AppTextRole.caption)
@@ -179,6 +194,8 @@ struct MacOSUnifiedConversationRow: View {
 
           if unreadCount > 0 {
             unreadPill(count: unreadCount)
+          } else if isManuallyUnread {
+            manualUnreadDot(isMuted: convo.isMuted)
           }
         }
       }
@@ -203,7 +220,21 @@ struct MacOSUnifiedConversationRow: View {
     .lineLimit(1)
   }
 
-  // MARK: - Unread Pill
+  // MARK: - Pin & Unread Indicators
+
+  private var pinIndicator: some View {
+    Image(systemName: "pin.fill")
+      .appFont(AppTextRole.caption2)
+      .foregroundStyle(theme.text(.tertiary))
+      .accessibilityLabel(Text("Pinned", comment: "Accessibility label for pinned conversation icon."))
+  }
+
+  private func manualUnreadDot(isMuted: Bool) -> some View {
+    Circle()
+      .fill(isMuted ? theme.text(.tertiary) : theme.newMark)
+      .frame(width: Space.sm, height: Space.sm)
+      .accessibilityLabel(Text("Marked as unread", comment: "Accessibility label for manually unread indicator."))
+  }
 
   private func unreadPill(count: Int) -> some View {
     Text(count, format: .number)

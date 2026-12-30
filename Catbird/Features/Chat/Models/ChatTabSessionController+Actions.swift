@@ -37,9 +37,17 @@ extension ChatTabSessionController {
     return try? MLSConversationIdentityBoundary.resolve(requestedID, in: records)
   }
 
-  func handleMLSConversationLeftNotification(_ notification: Notification) {
-    if let convoID = notification.object as? String, convoID == selectedConvoId {
-      selectedConvoId = nil
+  func handleMLSConversationLeftNotification(
+    _ notification: Notification,
+    appState: AppState? = nil
+  ) {
+    if let convoID = notification.object as? String {
+      if let appState {
+        removeConversationTriageState(conversationID: convoID, appState: appState)
+      }
+      if convoID == selectedConvoId {
+        selectedConvoId = nil
+      }
     }
   }
 
@@ -51,6 +59,7 @@ extension ChatTabSessionController {
     if let noteDID = notification.userInfo?["userDID"] as? String, noteDID != appState.userDID {
       return
     }
+    removeConversationTriageState(conversationID: convoID, appState: appState)
     mlsController.removeConversationLocally(convoID, appState: appState, from: coordinator)
     if convoID == selectedConvoId {
       selectedConvoId = nil
@@ -163,6 +172,116 @@ extension ChatTabSessionController {
     userDefaults.set(true, forKey: key)
   }
 
+  // MARK: - Local Triage (Pins & Manual Unread)
+
+  func reloadTriageState(for userDID: String) {
+    coordinator.pinnedConversationIDs = ChatInboxTriageStore.pinnedIDs(
+      accountDID: userDID,
+      in: triageDefaults
+    )
+    coordinator.manuallyUnreadConversationIDs = ChatInboxTriageStore.manualUnreadIDs(
+      accountDID: userDID,
+      in: triageDefaults
+    )
+  }
+
+  func handleTriageNotification(_ notification: Notification, userDID: String) {
+    if let noteDID = notification.userInfo?["accountDID"] as? String,
+      noteDID.caseInsensitiveCompare(userDID) != .orderedSame
+    {
+      return
+    }
+    reloadTriageState(for: userDID)
+  }
+
+  @discardableResult
+  func togglePin(conversationID: String, appState: AppState) -> ChatInboxPinResult {
+    let result = ChatInboxTriageStore.togglePin(
+      accountDID: appState.userDID,
+      conversationID: conversationID,
+      in: triageDefaults
+    )
+    reloadTriageState(for: appState.userDID)
+    return result
+  }
+
+  func setManualUnread(_ isUnread: Bool, conversationID: String, appState: AppState) {
+    ChatInboxTriageStore.setManuallyUnread(
+      isUnread,
+      accountDID: appState.userDID,
+      conversationID: conversationID,
+      in: triageDefaults
+    )
+    reloadTriageState(for: appState.userDID)
+    appState.updateChatUnreadCount()
+    appState.updateMLSUnreadCount()
+  }
+
+  func clearManualUnread(conversationID: String, appState: AppState) {
+    guard coordinator.isManuallyUnread(conversationID)
+      || ChatInboxTriageStore.isManuallyUnread(
+        accountDID: appState.userDID,
+        conversationID: conversationID,
+        in: triageDefaults
+      )
+    else {
+      return
+    }
+    setManualUnread(false, conversationID: conversationID, appState: appState)
+  }
+
+  func clearAllManualUnread(appState: AppState) {
+    ChatInboxTriageStore.clearAllManualUnread(accountDID: appState.userDID, in: triageDefaults)
+    reloadTriageState(for: appState.userDID)
+    appState.updateChatUnreadCount()
+    appState.updateMLSUnreadCount()
+  }
+
+  func removeConversationTriageState(conversationID: String, appState: AppState) {
+    ChatInboxTriageStore.removeConversation(
+      accountDID: appState.userDID,
+      conversationID: conversationID,
+      in: triageDefaults
+    )
+    reloadTriageState(for: appState.userDID)
+    appState.updateChatUnreadCount()
+    appState.updateMLSUnreadCount()
+  }
+
+  func toggleBlueskyReadState(
+    _ conversation: ChatBskyConvoDefs.ConvoView,
+    appState: AppState
+  ) async {
+    let isEffectivelyUnread = conversation.unreadCount > 0 || coordinator.isManuallyUnread(conversation.id)
+    if isEffectivelyUnread {
+      clearManualUnread(conversationID: conversation.id, appState: appState)
+      if conversation.unreadCount > 0 {
+        await appState.chatManager.markConversationAsRead(convoId: conversation.id)
+        appState.updateChatUnreadCount()
+      }
+    } else {
+      setManualUnread(true, conversationID: conversation.id, appState: appState)
+    }
+  }
+
+  func toggleMLSReadState(
+    _ conversation: MLSConversationModel,
+    unreadCount: Int,
+    appState: AppState
+  ) async -> String? {
+    let isEffectivelyUnread = unreadCount > 0 || coordinator.isManuallyUnread(conversation.conversationID)
+    if isEffectivelyUnread {
+      clearManualUnread(conversationID: conversation.conversationID, appState: appState)
+      if unreadCount > 0 {
+        return await markMLSConversationAsRead(conversation, appState: appState)
+      }
+      return nil
+    } else {
+      setManualUnread(true, conversationID: conversation.conversationID, appState: appState)
+      return nil
+    }
+  }
+
   // MARK: - MLS Row Actions
 
   func markMLSConversationAsRead(
@@ -170,6 +289,7 @@ extension ChatTabSessionController {
     appState: AppState
   ) async -> String? {
     let expectedUserDID = appState.userDID
+    clearManualUnread(conversationID: conversation.conversationID, appState: appState)
     let errorMessage = await mlsController.markAsRead(
       conversation,
       appState: appState,
@@ -191,8 +311,11 @@ extension ChatTabSessionController {
       appState: appState,
       coordinator: coordinator
     )
-    if deleted, selectedConvoId == conversation.conversationID {
-      selectedConvoId = nil
+    if deleted {
+      removeConversationTriageState(conversationID: conversation.conversationID, appState: appState)
+      if selectedConvoId == conversation.conversationID {
+        selectedConvoId = nil
+      }
     }
     return deleted
   }
@@ -206,8 +329,11 @@ extension ChatTabSessionController {
       appState: appState,
       coordinator: coordinator
     )
-    if outcome == .succeeded, selectedConvoId == conversation.conversationID {
-      selectedConvoId = nil
+    if outcome == .succeeded {
+      removeConversationTriageState(conversationID: conversation.conversationID, appState: appState)
+      if selectedConvoId == conversation.conversationID {
+        selectedConvoId = nil
+      }
     }
     return outcome
   }
@@ -230,6 +356,7 @@ extension ChatTabSessionController {
       didLeave = await appState.chatManager.leaveConversation(convoId: conversation.id) == .success
     }
     guard didLeave, appState.userDID == expectedUserDID else { return didLeave }
+    removeConversationTriageState(conversationID: conversation.id, appState: appState)
     if selectedConvoId == conversation.id {
       selectedConvoId = nil
     }
@@ -348,6 +475,19 @@ struct ChatInboxPrompt: Identifiable {
       cancelButtonTitle: String(
         localized: "Cancel",
         comment: "Cancel action dismissing leave encrypted conversation alert"
+      )
+    )
+  }
+
+  static func pinLimitReached(max: Int = ChatInboxTriageStore.maxPinnedCount) -> Self {
+    .status(
+      title: String(
+        localized: "Pin Limit Reached",
+        comment: "Alert title when the user tries to pin more than the maximum allowed chats"
+      ),
+      message: String(
+        localized: "You can pin up to \(max) chats. Unpin one to pin another.",
+        comment: "Alert message explaining the maximum number of pinned chats (%lld = max pinned count)"
       )
     )
   }

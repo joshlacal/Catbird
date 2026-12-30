@@ -36,6 +36,7 @@ final class ChatTabSessionController {
 
   var selectedConvoId: String?
   var searchText: String = ""
+  var activeFilter: ChatInboxFilter = .all
   var isTabVisible: Bool = false
   var isShowingErrorAlert: Bool = false
   var lastErrorMessage: String?
@@ -43,16 +44,19 @@ final class ChatTabSessionController {
   var dismissedSpacesNoticeKey: String?
 
   let userDefaults: UserDefaults
+  let triageDefaults: UserDefaults
   let logger = Logger(subsystem: "blue.catbird", category: "ChatTabSession")
 
   init(
     coordinator: UnifiedChatCoordinator? = nil,
     mlsController: MLSUnifiedListController? = nil,
-    userDefaults: UserDefaults = .standard
+    userDefaults: UserDefaults = .standard,
+    triageDefaults: UserDefaults = ChatInboxTriageStore.defaults
   ) {
     self.coordinator = coordinator ?? UnifiedChatCoordinator()
     self.mlsController = mlsController ?? MLSUnifiedListController()
     self.userDefaults = userDefaults
+    self.triageDefaults = triageDefaults
   }
 
   // MARK: - Snapshots & Filtering
@@ -77,6 +81,18 @@ final class ChatTabSessionController {
     resetUnifiedListForCurrentAccountIfNeeded(appState: appState, onReset: onAccountReset)
     guard mlsController.accountDID == appState.userDID else { return }
     coordinator.blueskyConversations = conversations
+  }
+
+  var availableFilters: [ChatInboxFilter] {
+    ChatInboxFilter.availableFilters(mlsEnabled: coordinator.mlsEnabled)
+  }
+
+  var effectiveFilter: ChatInboxFilter {
+    availableFilters.contains(activeFilter) ? activeFilter : .all
+  }
+
+  func filteredPartitions() -> (pinned: [UnifiedConversation], unpinned: [UnifiedConversation]) {
+    coordinator.filteredPartitions(for: effectiveFilter)
   }
 
   func filteredUnifiedConversations(currentUserDID: String) -> [UnifiedConversation] {
@@ -142,6 +158,8 @@ extension ChatTabSessionController {
     }
     selectedConvoId = nil
     searchText = ""
+    activeFilter = .all
+    reloadTriageState(for: appState.userDID)
     onReset?()
     return true
   }

@@ -14,6 +14,9 @@ struct ChatToolbarMenu: View {
     Menu {
       Button {
         Task {
+          ChatInboxTriageStore.clearAllManualUnread(accountDID: appState.userDID)
+          appState.updateChatUnreadCount()
+          appState.updateMLSUnreadCount()
           _ = await appState.chatManager.markAllConversationsAsRead()
           _ = await appState.markAllMLSConversationsAsRead()
         }
@@ -161,6 +164,10 @@ struct ChatToolbarMenu: View {
 struct ConversationContextMenu: ViewModifier {
   @Environment(AppState.self) private var appState
   let conversation: ChatBskyConvoDefs.ConvoView
+  var isPinned: Bool = false
+  var isEffectivelyUnread: Bool? = nil
+  var onToggleRead: (() -> Void)? = nil
+  var onTogglePin: (() -> Void)? = nil
   var onRequestLeave: ((ChatBskyConvoDefs.ConvoView, Bool) -> Void)?
   @State private var showingSettings = false
   @State private var localLeavePrompt: ChatInboxPrompt?
@@ -171,17 +178,58 @@ struct ConversationContextMenu: ViewModifier {
     conversation.isOwnedGroupConversation(currentUserDID: appState.userDID)
   }
 
+  private var resolvedEffectivelyUnread: Bool {
+    isEffectivelyUnread
+      ?? (conversation.unreadCount > 0
+        || ChatInboxTriageStore.isManuallyUnread(
+          accountDID: appState.userDID,
+          conversationID: conversation.id
+        ))
+  }
+
   func body(content: Content) -> some View {
     content
       .contextMenu {
         Button {
-          Task {
-            await appState.chatManager.markConversationAsRead(convoId: conversation.id)
+          if let onToggleRead {
+            onToggleRead()
+          } else if resolvedEffectivelyUnread {
+            ChatInboxTriageStore.clearManualUnread(
+              accountDID: appState.userDID,
+              conversationID: conversation.id
+            )
+            appState.updateChatUnreadCount()
+            if conversation.unreadCount > 0 {
+              Task {
+                await appState.chatManager.markConversationAsRead(convoId: conversation.id)
+                appState.updateChatUnreadCount()
+              }
+            }
+          } else {
+            ChatInboxTriageStore.setManuallyUnread(
+              true,
+              accountDID: appState.userDID,
+              conversationID: conversation.id
+            )
+            appState.updateChatUnreadCount()
           }
         } label: {
-          Label("Mark as Read", systemImage: "envelope.open")
+          if resolvedEffectivelyUnread {
+            Label("Mark as Read", systemImage: "envelope.open")
+          } else {
+            Label("Mark as Unread", systemImage: "envelope.badge")
+          }
         }
-        .disabled(conversation.unreadCount == 0)
+
+        if let onTogglePin {
+          Button(action: onTogglePin) {
+            if isPinned {
+              Label("Unpin", systemImage: "pin.slash")
+            } else {
+              Label("Pin", systemImage: "pin")
+            }
+          }
+        }
 
         Button {
           if conversation.muted {

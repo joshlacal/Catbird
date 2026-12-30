@@ -55,13 +55,25 @@
     }
 
     private func blueskyRow(id: String, conversation: ChatBskyConvoDefs.ConvoView) -> some View {
-      self.selectableConversationRow(id: id) {
-        ConversationRow(convo: conversation, currentUserDID: self.appState.userDID)
+      let isPinned = self.session.coordinator.isPinned(id)
+      let isManuallyUnread = self.session.coordinator.isManuallyUnread(id)
+      let isEffectivelyUnread = conversation.unreadCount > 0 || isManuallyUnread
+      return self.selectableConversationRow(id: id) {
+        ConversationRow(
+          convo: conversation,
+          currentUserDID: self.appState.userDID,
+          isPinned: isPinned,
+          isManuallyUnread: isManuallyUnread
+        )
       }
       .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
       .modifier(
         BlueskySwipeActions(
           conversation: conversation,
+          isPinned: isPinned,
+          isEffectivelyUnread: isEffectivelyUnread,
+          onToggleRead: { self.toggleBlueskyReadState(conversation) },
+          onTogglePin: { self.togglePin(conversationID: conversation.id) },
           onRequestLeave: { convo, isOwnedGroup in
             self.inboxPrompt = .leaveBluesky(convo, isOwnedGroup: isOwnedGroup)
           }
@@ -70,6 +82,10 @@
       .modifier(
         ConversationContextMenu(
           conversation: conversation,
+          isPinned: isPinned,
+          isEffectivelyUnread: isEffectivelyUnread,
+          onToggleRead: { self.toggleBlueskyReadState(conversation) },
+          onTogglePin: { self.togglePin(conversationID: conversation.id) },
           onRequestLeave: { convo, isOwnedGroup in
             self.inboxPrompt = .leaveBluesky(convo, isOwnedGroup: isOwnedGroup)
           }
@@ -79,19 +95,28 @@
 
     private func mlsRow(_ row: MLSRowPayload) -> some View {
       let conversation = row.conversation
+      let isPinned = self.session.coordinator.isPinned(row.id)
+      let isManuallyUnread = self.session.coordinator.isManuallyUnread(row.id)
+      let isEffectivelyUnread = row.unreadCount > 0 || isManuallyUnread
       return self.selectableConversationRow(id: row.id) {
         MLSConversationRowView(
           conversation: conversation,
           participants: row.participants,
           recentMemberChange: row.memberChange,
           unreadCount: row.unreadCount,
-          lastMessage: row.lastMessage
+          lastMessage: row.lastMessage,
+          isPinned: isPinned,
+          isManuallyUnread: isManuallyUnread
         )
       }
       .themedListRowBackground(self.appState.themeManager, appSettings: self.appState.appSettings)
       .modifier(
         MLSConversationSwipeActions(
           conversation: conversation,
+          isPinned: isPinned,
+          isEffectivelyUnread: isEffectivelyUnread,
+          onToggleRead: { self.toggleMLSReadState(conversation, unreadCount: row.unreadCount) },
+          onTogglePin: { self.togglePin(conversationID: conversation.conversationID) },
           onDeleteForMe: {
             self.inboxPrompt = .deleteMLSForMe(conversation, targetDID: self.appState.userDID)
           },
@@ -102,8 +127,10 @@
       .modifier(
         MLSConversationContextMenu(
           conversation: conversation,
-          unreadCount: row.unreadCount,
-          onMarkAsRead: { self.markMLSConversationAsRead(conversation) },
+          isPinned: isPinned,
+          isEffectivelyUnread: isEffectivelyUnread,
+          onToggleRead: { self.toggleMLSReadState(conversation, unreadCount: row.unreadCount) },
+          onTogglePin: { self.togglePin(conversationID: conversation.conversationID) },
           onToggleMute: { self.toggleMLSMute(conversation) },
           onOpenInfo: { self.openMLSConversationInfo(conversation.conversationID) },
           onDeleteForMe: {
@@ -154,10 +181,33 @@
     @Environment(\.catbirdTheme) private var theme
 
     let conversation: ChatBskyConvoDefs.ConvoView
+    let isPinned: Bool
+    let isEffectivelyUnread: Bool
+    let onToggleRead: () -> Void
+    let onTogglePin: () -> Void
     let onRequestLeave: (ChatBskyConvoDefs.ConvoView, Bool) -> Void
 
     func body(content: Content) -> some View {
       content
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+          Button(action: self.onToggleRead) {
+            if self.isEffectivelyUnread {
+              Label("Read", systemImage: "envelope.open")
+            } else {
+              Label("Unread", systemImage: "envelope.badge")
+            }
+          }
+          .tint(self.theme.accentChrome)
+
+          Button(action: self.onTogglePin) {
+            if self.isPinned {
+              Label("Unpin", systemImage: "pin.slash")
+            } else {
+              Label("Pin", systemImage: "pin")
+            }
+          }
+          .tint(self.theme.semantic(.warning))
+        }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
           Button(role: .destructive) {
             let isOwnedGroup = self.conversation.isOwnedGroupConversation(
@@ -190,12 +240,35 @@
     @Environment(\.catbirdTheme) private var theme
 
     let conversation: MLSConversationModel
+    let isPinned: Bool
+    let isEffectivelyUnread: Bool
+    let onToggleRead: () -> Void
+    let onTogglePin: () -> Void
     let onDeleteForMe: () -> Void
     let onLeave: () -> Void
     let onToggleMute: () -> Void
 
     func body(content: Content) -> some View {
       content
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+          Button(action: self.onToggleRead) {
+            if self.isEffectivelyUnread {
+              Label("Read", systemImage: "envelope.open")
+            } else {
+              Label("Unread", systemImage: "envelope.badge")
+            }
+          }
+          .tint(self.theme.accentChrome)
+
+          Button(action: self.onTogglePin) {
+            if self.isPinned {
+              Label("Unpin", systemImage: "pin.slash")
+            } else {
+              Label("Pin", systemImage: "pin")
+            }
+          }
+          .tint(self.theme.semantic(.warning))
+        }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
           Button(role: .destructive, action: self.onDeleteForMe) {
             Label("Delete for Me", systemImage: "trash")
@@ -217,8 +290,10 @@
 
   private struct MLSConversationContextMenu: ViewModifier {
     let conversation: MLSConversationModel
-    let unreadCount: Int
-    let onMarkAsRead: () -> Void
+    let isPinned: Bool
+    let isEffectivelyUnread: Bool
+    let onToggleRead: () -> Void
+    let onTogglePin: () -> Void
     let onToggleMute: () -> Void
     let onOpenInfo: () -> Void
     let onDeleteForMe: () -> Void
@@ -227,10 +302,21 @@
     func body(content: Content) -> some View {
       content
         .contextMenu {
-          Button(action: self.onMarkAsRead) {
-            Label("Mark as Read", systemImage: "envelope.open")
+          Button(action: self.onToggleRead) {
+            if self.isEffectivelyUnread {
+              Label("Mark as Read", systemImage: "envelope.open")
+            } else {
+              Label("Mark as Unread", systemImage: "envelope.badge")
+            }
           }
-          .disabled(self.unreadCount == 0)
+
+          Button(action: self.onTogglePin) {
+            if self.isPinned {
+              Label("Unpin", systemImage: "pin.slash")
+            } else {
+              Label("Pin", systemImage: "pin")
+            }
+          }
 
           Button(action: self.onToggleMute) {
             if self.conversation.isMuted {
