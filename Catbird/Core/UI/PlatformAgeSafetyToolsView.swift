@@ -140,8 +140,8 @@ struct PlatformAgeSafetyToolsView: View {
   private enum SafetyAction { case block, mute }
 }
 
-private extension PlatformAgeSafetyToolsView {
-  func captureAccount() -> PlatformAgeSafetyAccountContext? {
+extension PlatformAgeSafetyToolsView {
+  private func captureAccount() -> PlatformAgeSafetyAccountContext? {
     guard appStateManager.lifecycle.appState === appState,
       appStateManager.lifecycle.isAuthenticated, !appState.isTransitioningAccounts,
       !sceneContext.isInvalidated, sceneContext.accountDID == appState.userDID
@@ -154,20 +154,20 @@ private extension PlatformAgeSafetyToolsView {
     )
   }
 
-  func isCurrent(_ account: PlatformAgeSafetyAccountContext, generation expected: UUID) -> Bool {
+  private func isCurrent(_ account: PlatformAgeSafetyAccountContext, generation expected: UUID) -> Bool {
     guard !Task.isCancelled, generation == expected, let current = captureAccount() else { return false }
     return current.accountDID == account.accountDID && current.revision == account.revision
       && current.registrationID == account.registrationID && current.client === account.client
   }
 
-  func invalidateWork() {
+  private func invalidateWork() {
     generation = UUID()
     work?.cancel()
     work = nil
     activeWork = nil
   }
 
-  func copyDID(_ did: String) {
+  private func copyDID(_ did: String) {
     PlatformApplication.copyToClipboard(did)
     #if os(iOS)
       PlatformHaptics.light()
@@ -183,13 +183,13 @@ private extension PlatformAgeSafetyToolsView {
     }
   }
 
-  func cancelCopyFeedback() {
+  private func cancelCopyFeedback() {
     copyResetTask?.cancel()
     copyResetTask = nil
     copiedDID = nil
   }
 
-  func lookUp() {
+  private func lookUp() {
     guard work == nil, let account = captureAccount() else { return }
     let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
     let requestID = UUID()
@@ -209,7 +209,7 @@ private extension PlatformAgeSafetyToolsView {
     }
   }
 
-  func runLookup(text: String, account: PlatformAgeSafetyAccountContext, requestID: UUID) async {
+  private func runLookup(text: String, account: PlatformAgeSafetyAccountContext, requestID: UUID) async {
     do {
       let parsed = try PlatformAgeSafetyLookup.parseTarget(text)
       guard isCurrent(account, generation: requestID) else { return }
@@ -236,12 +236,12 @@ private extension PlatformAgeSafetyToolsView {
     }
   }
 
-  func presentReport(for target: PlatformAgeSafetyTarget, post: Bool) {
+  private func presentReport(for target: PlatformAgeSafetyTarget, post: Bool) {
     guard work == nil, let account = captureAccount() else { return }
     report = PlatformAgeSafetyLookup.makeReport(target: target, post: post, account: account)
   }
 
-  func performSafetyAction(_ action: SafetyAction, target: PlatformAgeSafetyTarget) {
+  private func performSafetyAction(_ action: SafetyAction, target: PlatformAgeSafetyTarget) {
     guard work == nil, let account = captureAccount(), target.did.didString() != account.accountDID else { return }
     let requestID = UUID()
     generation = requestID
@@ -255,29 +255,48 @@ private extension PlatformAgeSafetyToolsView {
           activeWork = nil
         }
       }
-      do {
-        guard isCurrent(account, generation: requestID) else { return }
-        let finish = try appState.preferencesManager.beginSettingsAccountIO()
-        defer { finish?() }
-        let success: Bool
-        switch action {
-        case .block: success = try await appState.graphManager.block(did: target.did.didString())
-        case .mute: success = try await appState.graphManager.mute(did: target.did.didString())
-        }
-        guard isCurrent(account, generation: requestID) else { return }
-        guard success else { throw PreferencesManagerError.invalidData }
-        switch action {
-        case .block:
-          blockedDID = target.did.didString()
-          statusNotice = PlatformAgeSafetyLookup.actionSuccessNotice(blocked: true)
-        case .mute:
-          mutedDID = target.did.didString()
-          statusNotice = PlatformAgeSafetyLookup.actionSuccessNotice(blocked: false)
-        }
-      } catch {
-        guard isCurrent(account, generation: requestID) else { return }
-        errorMessage = PlatformAgeSafetyLookup.actionErrorMessage
-      }
+      await runSafetyAction(action, target: target, account: account, requestID: requestID)
+    }
+  }
+
+  private func runSafetyAction(
+    _ action: SafetyAction,
+    target: PlatformAgeSafetyTarget,
+    account: PlatformAgeSafetyAccountContext,
+    requestID: UUID
+  ) async {
+    do {
+      guard isCurrent(account, generation: requestID) else { return }
+      let finish = try appState.preferencesManager.beginSettingsAccountIO()
+      defer { finish?() }
+      let targetDID = target.did.didString()
+      let success = try await executeSafetyAction(action, targetDID: targetDID)
+      guard isCurrent(account, generation: requestID) else { return }
+      guard success else { throw PreferencesManagerError.invalidData }
+      recordSafetyActionSuccess(action, targetDID: targetDID)
+    } catch {
+      guard isCurrent(account, generation: requestID) else { return }
+      errorMessage = PlatformAgeSafetyLookup.actionErrorMessage
+    }
+  }
+
+  private func executeSafetyAction(_ action: SafetyAction, targetDID: String) async throws -> Bool {
+    switch action {
+    case .block:
+      return try await appState.graphManager.block(did: targetDID)
+    case .mute:
+      return try await appState.graphManager.mute(did: targetDID)
+    }
+  }
+
+  private func recordSafetyActionSuccess(_ action: SafetyAction, targetDID: String) {
+    switch action {
+    case .block:
+      blockedDID = targetDID
+      statusNotice = PlatformAgeSafetyLookup.actionSuccessNotice(blocked: true)
+    case .mute:
+      mutedDID = targetDID
+      statusNotice = PlatformAgeSafetyLookup.actionSuccessNotice(blocked: false)
     }
   }
 }
