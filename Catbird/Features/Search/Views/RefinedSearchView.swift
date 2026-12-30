@@ -546,11 +546,11 @@ enum SearchSuggestionsOverlayGate {
         let currentQuery = viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if viewModel.isCommittedSearch && !currentQuery.isEmpty && (trimmed.isEmpty || trimmed == currentQuery) {
-            isOperatorPickerActive = false
+        isOperatorPickerActive = false
             isSearchFieldFocused = false
             viewModel.setScope(newScope, client: client)
         } else if !trimmed.isEmpty {
-            isOperatorPickerActive = false
+        isOperatorPickerActive = false
             isSearchFieldFocused = false
             viewModel.selectedContentType = newScope
             viewModel.searchQuery = trimmed
@@ -849,7 +849,7 @@ enum SearchSuggestionsOverlayGate {
     private func applyRecentSearch(_ entry: RecentSearchEntry) {
         cancelPendingRefill()
         guard let client = appState.atProtoClient else { return }
-        isOperatorPickerActive = false
+      isOperatorPickerActive = false
         isSearchFieldFocused = false
         viewModel.applyRecentSearchEntry(
             entry,
@@ -988,7 +988,7 @@ enum SearchSuggestionsOverlayGate {
         if !navigationPath.wrappedValue.isEmpty {
             // Reselecting a deeper destination returns to Search first.
             // Keep the query and results available when the root reappears.
-            isOperatorPickerActive = false
+        isOperatorPickerActive = false
             isSearchFieldFocused = false
       navigationPath.wrappedValue = CatbirdNavigationPath()
         } else {
@@ -1066,7 +1066,7 @@ enum SearchSuggestionsOverlayGate {
     
     private func handleViewDisappear() {
         isTabVisible = false
-        isOperatorPickerActive = false
+      isOperatorPickerActive = false
         cancelPendingRefill()
         // Always unsubscribe when view disappears to prevent memory leaks
         viewModel.unsubscribeFromEvents()
@@ -1078,7 +1078,7 @@ enum SearchSuggestionsOverlayGate {
 
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        isOperatorPickerActive = false
+      isOperatorPickerActive = false
         isSearchFieldFocused = false
       if ATProtoURIResolver.parse(trimmed) != nil {
         Task { @MainActor in
@@ -1104,7 +1104,7 @@ enum SearchSuggestionsOverlayGate {
     _ profile: AppBskyActorDefs.ProfileViewBasic,
     navigationPath: Binding<CatbirdNavigationPath>
   ) {
-        isOperatorPickerActive = false
+      isOperatorPickerActive = false
         isSearchFieldFocused = false
         viewModel.addRecentProfileSearchBasic(profile: profile)
         navigationPath.wrappedValue.append(NavigationDestination.profile(profile.did.didString()))
@@ -1159,7 +1159,7 @@ enum SearchSuggestionsOverlayGate {
     
     private func reset() {
         cancelPendingRefill()
-        isOperatorPickerActive = false
+      isOperatorPickerActive = false
         searchText = ""
         viewModel.resetSearch()
         navigationPath.wrappedValue.removeLast(navigationPath.wrappedValue.count)
