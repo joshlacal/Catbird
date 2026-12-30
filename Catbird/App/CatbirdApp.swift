@@ -1531,12 +1531,12 @@ private extension CatbirdApp {
   }
   }
 
-  /// Hosts emitted by the Compose and Feed widgets (and post links from widget timelines).
-  static let widgetRouteHosts: Set<String> = ["compose", "feed", "profile", "post"]
+  /// Hosts emitted by the Compose, Feed, and Trending widgets (and post links from widget timelines).
+  static let widgetRouteHosts: Set<String> = WidgetURLRouter.supportedHosts
 
-  /// Routes widget taps such as `blue.catbird://compose?token=<opaque>`, `blue.catbird://feed/timeline`,
-  /// `blue.catbird://feed?url=<at-uri>`, `blue.catbird://profile/<handle>` and `blue.catbird://post?uri=<at-uri>`.
-  /// Requests go through the scene route coordinator so they wait for an account switch to finish.
+  /// Routes widget taps (`compose`, `feed`, `search`, `profile`, `post`) via `WidgetURLRouter`.
+  /// Requests go through the scene route coordinator so they wait for an account switch to finish,
+  /// and unauthenticated cross-account taps stay on the active account.
   func handleWidgetURL(_ url: URL, components: URLComponents, host: String, in scene: SceneWindowState) {
     guard let appState = self.appState else {
       scene.retainLaunchURL(url)
@@ -3493,21 +3493,33 @@ extension CatbirdApp.AppDelegate {
   ) {
     let logger = Logger(subsystem: "blue.catbird", category: "AppDelegate")
     let userInfo = response.notification.request.content.userInfo
+      let stateManager = AppStateManager.shared
+      let lifecycle = stateManager.lifecycle
+      let shouldWithhold = stateManager.appLock.shouldWithholdContent(for: lifecycle)
 
     logger.info("User tapped notification")
 
-    if AppStateManager.shared.appLock.shouldWithholdContent(for: AppStateManager.shared.lifecycle) {
-      logger.info("Deferring notification tap until App Lock unlocks")
-      DeferredNotificationTapQueue.shared.enqueue(userInfo: userInfo)
+      if DeferredNotificationTapQueue.shared.handlePreReadyNotificationTap(
+        userInfo: userInfo,
+        lifecycle: lifecycle,
+        shouldWithholdContent: shouldWithhold
+      ) {
+        if shouldWithhold {
+          logger.info("Deferring notification tap until App Lock unlocks")
+        } else if case .launching = lifecycle {
+          logger.info("Deferring notification tap until cold-launch authentication completes")
+        }
       completionHandler()
       return
     }
 
     if let type = userInfo["type"] as? String,
-       type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested" {
+        type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested"
+      {
       Task { @MainActor in
         if let appState = AppStateManager.shared.lifecycle.appState,
-           let coordinator = await appState.getOrOpenMLSCoordinator() {
+            let coordinator = await appState.getOrOpenMLSCoordinator()
+          {
           try? await coordinator.resumeFromBackground()
           _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
         }
@@ -3516,106 +3528,16 @@ extension CatbirdApp.AppDelegate {
       return
     }
 
-    if let appState = AppStateManager.shared.lifecycle.appState {
-      appState.notificationManager.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
+      if let appState = lifecycle.appState {
+        appState.notificationManager.userNotificationCenter(
+          center,
+          didReceive: response,
+          withCompletionHandler: completionHandler
+        )
       return
-    }
-
-    if let type = userInfo["type"] as? String {
-      switch type {
-      case "mls_message", "mls_message_decrypted", "mls_message_request":
-        guard let convoId = userInfo["convo_id"] as? String else {
-          completionHandler()
-          return
-        }
-        let recipientDid: String? = {
-          if let did = userInfo["recipient_did"] as? String {
-            return did
-          }
-          if let hash = userInfo["recipient_account"] as? String {
-            return Self.resolveRecipientDID(fromHash: hash)
-          }
-          return nil
-        }()
-
-        Task { @MainActor in
-          if let targetDid = recipientDid {
-            await self.switchToAccountIfNeeded(did: targetDid)
-          }
-          await self.navigateToMLSConversation(convoId: convoId)
-          completionHandler()
-        }
-        return
-
-      default:
-        break
-      }
     }
 
     completionHandler()
-  }
-
-  @MainActor
-  private func switchToAccountIfNeeded(did: String) async {
-    let logger = Logger(subsystem: "blue.catbird", category: "AppDelegate")
-    let appStateManager = AppStateManager.shared
-
-    if appStateManager.lifecycle.userDID == did {
-      return
-    }
-
-    logger.info("🔄 Switching account to \(did.prefix(24))... for notification navigation")
-    _ = await appStateManager.switchAccount(to: did)
-  }
-
-  private static func resolveRecipientDID(fromHash hash: String) -> String? {
-    MainActor.assumeIsolated {
-      AppStateManager.shared.signedInAccountDID(matchingPushAccountHash: hash)
-    }
-  }
-
-  @MainActor
-  private func navigateToMLSConversation(convoId: String) async {
-    let logger = Logger(subsystem: "blue.catbird", category: "AppDelegate")
-    let maxTransitionWait: TimeInterval = 10.0
-    let transitionCheckInterval: TimeInterval = 0.1
-    var transitionElapsed: TimeInterval = 0
-
-    while AppStateManager.shared.isTransitioning && transitionElapsed < maxTransitionWait {
-      try? await Task.sleep(nanoseconds: UInt64(transitionCheckInterval * 1_000_000_000))
-      transitionElapsed += transitionCheckInterval
-    }
-
-    guard let appState = AppStateManager.shared.lifecycle.appState else {
-      logger.warning("Cannot navigate to MLS conversation - AppState not available")
-      return
-    }
-
-    guard let coordinator = await appState.getOrOpenMLSCoordinator(),
-          let canonicalID = await resolveMLSConversationRoute(convoId, coordinator: coordinator) else {
-      logger.warning("Refusing navigation for unresolved MLS conversation route")
-      return
-    }
-
-    appState.navigateToMLSConversation(canonicalID)
-  }
-
-  internal func resolveMLSConversationRoute(
-    _ requestedID: String,
-    coordinator: MLSClientCoordinator
-  ) async -> String? {
-    do {
-      let conversations = try await coordinator.listConversations()
-      let records = conversations.map {
-        MLSConversationIdentityBoundary.Record(
-          conversationID: $0.conversationId,
-          groupID: $0.groupIdHex
-        )
-      }
-      return try MLSConversationIdentityBoundary.resolve(requestedID, in: records)
-    } catch {
-      return nil
-    }
   }
 
   func userNotificationCenter(
@@ -3626,12 +3548,18 @@ extension CatbirdApp.AppDelegate {
     let userInfo = notification.request.content.userInfo
 
     if let type = userInfo["type"] as? String,
-       type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested" {
-      Task { @MainActor in
-        if let appState = AppStateManager.shared.lifecycle.appState,
-           let coordinator = await appState.getOrOpenMLSCoordinator() {
-          try? await coordinator.resumeFromBackground()
-          _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
+        type == "keyPackageLowInventory" || type == "keyPackageReplenishRequested"
+      {
+        if case .launching = AppStateManager.shared.lifecycle {
+          DeferredNotificationTapQueue.shared.enqueue(userInfo: userInfo)
+        } else {
+          Task { @MainActor in
+            if let appState = AppStateManager.shared.lifecycle.appState,
+              let coordinator = await appState.getOrOpenMLSCoordinator()
+            {
+              try? await coordinator.resumeFromBackground()
+              _ = try? await coordinator.ensureKeyPackagesReplenishedIfNeeded(force: true)
+            }
         }
       }
       completionHandler([])

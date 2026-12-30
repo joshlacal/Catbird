@@ -89,20 +89,17 @@ struct FeedSwapScrollAnchor: Equatable, Sendable {
   let postID: String
   let topCellPixelOffsetFromSafeArea: CGFloat
   let isAtTop: Bool
-  let capturedAt: Date
 
   init(
     topVisibleItemURI: String,
     postID: String? = nil,
     topCellPixelOffsetFromSafeArea: CGFloat,
-    isAtTop: Bool = false,
-    capturedAt: Date = Date()
+    isAtTop: Bool = false
   ) {
     self.topVisibleItemURI = topVisibleItemURI
     self.postID = postID ?? topVisibleItemURI
     self.topCellPixelOffsetFromSafeArea = topCellPixelOffsetFromSafeArea
     self.isAtTop = isAtTop
-    self.capturedAt = capturedAt
   }
 
   /// Pure content-offset solver matching `FeedViewportAnchor` semantics so offset restoration
@@ -270,9 +267,9 @@ final class FeedQuickSwitcherState {
         previousFeedDescriptor = persisted
       }
     }
-    guard let current = activeFeedDescriptor,
-      let previous = previousFeedDescriptor,
-      current.feedType != previous.feedType
+    guard canSwapToPreviousFeed(accountDID: accountDID),
+      let current = activeFeedDescriptor,
+      let previous = previousFeedDescriptor
     else {
       return nil
     }
@@ -304,11 +301,6 @@ final class FeedQuickSwitcherState {
     swapAnchors[Self.swapAnchorKey(feedType: feedType, accountDID: accountDID)] = anchor
   }
 
-  func swapAnchor(for feedType: FetchType, accountDID: String) -> FeedSwapScrollAnchor? {
-    guard !accountDID.isEmpty else { return nil }
-    return swapAnchors[Self.swapAnchorKey(feedType: feedType, accountDID: accountDID)]
-  }
-
   func consumeSwapAnchor(for feedType: FetchType, accountDID: String) -> FeedSwapScrollAnchor? {
     guard !accountDID.isEmpty else { return nil }
     return swapAnchors.removeValue(forKey: Self.swapAnchorKey(feedType: feedType, accountDID: accountDID))
@@ -327,25 +319,13 @@ final class FeedQuickSwitcherState {
     activeFeedDescriptor = nil
     previousFeedDescriptor = nil
     activeDescriptorAccountDID = nil
-    swapAnchors.removeAll()
+    clearSwapAnchors()
   }
 }
 
 // MARK: - FeedStateStore A↔B Switcher API
 
 extension FeedStateStore {
-  var activeFeedDescriptor: FeedDescriptor? {
-    quickSwitcher.activeFeedDescriptor
-  }
-
-  var previousFeedDescriptor: FeedDescriptor? {
-    quickSwitcher.previousFeedDescriptor
-  }
-
-  func recordActiveFeed(_ descriptor: FeedDescriptor, accountDID: String) {
-    quickSwitcher.recordActiveFeed(descriptor, accountDID: accountDID)
-  }
-
   func recordActiveFeed(_ feedType: FetchType, displayName: String? = nil, accountDID: String) {
     quickSwitcher.recordActiveFeed(
       FeedDescriptor(feedType: feedType, displayName: displayName),
@@ -362,29 +342,11 @@ extension FeedStateStore {
     quickSwitcher.previousFeed(for: accountDID)
   }
 
-  func canSwapToPreviousFeed(accountDID: String) -> Bool {
-    quickSwitcher.canSwapToPreviousFeed(accountDID: accountDID)
-  }
-
   func storeSwapAnchor(_ anchor: FeedSwapScrollAnchor, for feedType: FetchType, accountDID: String) {
     quickSwitcher.storeSwapAnchor(anchor, for: feedType, accountDID: accountDID)
-  }
-
-  func swapAnchor(for feedType: FetchType, accountDID: String) -> FeedSwapScrollAnchor? {
-    quickSwitcher.swapAnchor(for: feedType, accountDID: accountDID)
   }
 
   func consumeSwapAnchor(for feedType: FetchType, accountDID: String) -> FeedSwapScrollAnchor? {
     quickSwitcher.consumeSwapAnchor(for: feedType, accountDID: accountDID)
   }
-
-  func clearSwapAnchors(for accountDID: String? = nil) {
-    quickSwitcher.clearSwapAnchors(for: accountDID)
-  }
-
-  #if DEBUG
-    static func makeIsolatedTestStore(defaults: UserDefaults = .standard) -> FeedStateStore {
-      FeedStateStore(quickSwitcher: FeedQuickSwitcherState(defaults: defaults))
-    }
-  #endif
 }
