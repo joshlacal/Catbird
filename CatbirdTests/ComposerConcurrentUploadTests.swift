@@ -626,11 +626,7 @@ struct ComposerConcurrentUploadTests {
     for handle in profilesByHandle.keys {
       #expect(model.resolvedProfiles[handle] != nil, "Resolved profile for \(handle) must be cached")
     }
-    let cardCacheKey = ThumbnailCacheKey(
-      accountDID: model.activePostingAccount.did,
-      resolvedURL: cardURL
-    )
-    #expect(model.thumbnailCache[cardCacheKey] != nil, "Link card thumbnail must be cached on @MainActor")
+    #expect(model.thumbnailCache[model.thumbnailCacheKey(for: cardURL)] != nil, "Thumbnail must be cached")
 
     // Verify embed order matches each entry.
     if case .appBskyEmbedImages(let images0) = submittedEmbeds[0] {

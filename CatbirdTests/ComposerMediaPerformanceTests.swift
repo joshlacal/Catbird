@@ -495,18 +495,14 @@ struct ComposerMediaPerformanceTests {
     model.urlCards[url] = card
     model.selectedEmbedURL = url
 
-    let cacheKey = ThumbnailCacheKey(
-      accountDID: model.activePostingAccount.did,
-      resolvedURL: card.resolvedURL
-    )
-    let first = try #require(model.thumbnailUploadTasks[cacheKey])
+    let first = try #require(model.thumbnailUploadTasks[model.thumbnailCacheKey(for: card.resolvedURL)])
     let blob = await first.value
     #expect(blob == nil)
     #expect(model.thumbnailUploadTasks.isEmpty)
-    #expect(model.thumbnailCache[cacheKey] == nil)
+    #expect(model.thumbnailCache[model.thumbnailCacheKey(for: card.resolvedURL)] == nil)
 
     model.preUploadThumbnails()
-    let second = try #require(model.thumbnailUploadTasks[cacheKey])
+    let second = try #require(model.thumbnailUploadTasks[model.thumbnailCacheKey(for: card.resolvedURL)])
     _ = await second.value
     #expect(model.thumbnailUploadTasks.isEmpty)
   }
@@ -521,11 +517,7 @@ struct ComposerMediaPerformanceTests {
 
     model.selectedEmbedURL = selected.url
 
-    let selectedKey = ThumbnailCacheKey(
-      accountDID: model.activePostingAccount.did,
-      resolvedURL: selected.resolvedURL
-    )
-    #expect(Set(model.thumbnailUploadTasks.keys) == [selectedKey])
+    #expect(Set(model.thumbnailUploadTasks.keys) == [model.thumbnailCacheKey(for: selected.resolvedURL)])
     model.clearAll()
     #expect(model.thumbnailUploadTasks.isEmpty)
   }

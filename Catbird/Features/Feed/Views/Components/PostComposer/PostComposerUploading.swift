@@ -72,11 +72,10 @@ extension PostComposerViewModel {
     return try await uploadPublicImagesEmbed(from: inputs, skipCircleCheck: true, client: client)
   }
 
-  private func resolveImageUploadClient() async throws -> ATProtoClient? {
-    if isPostingAsAlternateAccount {
-      return try await resolveActivePostingClient()
-    }
-    return appState.atProtoClient
+  private func resolveImageUploadClient(_ preferred: ATProtoClient? = nil) async throws -> ATProtoClient? {
+    if let preferred { return preferred }
+    return isPostingAsAlternateAccount
+      ? try await resolveActivePostingClient() : appState.atProtoClient
   }
 
   /// Uploads pre-validated `Sendable` image snapshots with bounded concurrency and preserves
@@ -86,17 +85,8 @@ extension PostComposerViewModel {
     skipCircleCheck: Bool = false,
     client resolvedClient: ATProtoClient? = nil
   ) async throws -> AppBskyFeedPost.AppBskyFeedPostEmbedUnion? {
-    guard !inputs.isEmpty else {
-      logger.trace("PostComposerUploading: uploadPublicImagesEmbed - no media items")
-      return nil
-    }
-    let client: ATProtoClient
-    if let resolvedClient {
-      client = resolvedClient
-    } else if let activeClient = try await resolveImageUploadClient() {
-      client = activeClient
-    } else {
-      logger.trace("PostComposerUploading: uploadPublicImagesEmbed - no client")
+    guard !inputs.isEmpty, let client = try await resolveImageUploadClient(resolvedClient) else {
+      logger.trace("PostComposerUploading: uploadPublicImagesEmbed - no media items or client")
       return nil
     }
 
@@ -110,14 +100,7 @@ extension PostComposerViewModel {
     logger.info("PostComposerUploading: Creating images embed with \(inputs.count) items")
 
     #if DEBUG
-      let testUpload: (@Sendable (Data, String) async throws -> Blob)?
-      if let clientUpload = clientBlobUploadForTesting {
-        testUpload = { data, mimeType in
-          try await clientUpload(client, data, mimeType)
-        }
-      } else {
-        testUpload = imageBlobUploadForTesting
-      }
+      let testUpload = makeImageTestUpload(for: client)
       let e2eTransport = appState.e2eCircleTransport
     #endif
 

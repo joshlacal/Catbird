@@ -255,10 +255,8 @@ final class PostComposerViewModel {
     var thumbnailDownloadForTesting: (@Sendable (URL) async throws -> (Data, URLResponse))?
     @ObservationIgnored
     var imageBlobUploadForTesting: (@Sendable (Data, String) async throws -> Blob)?
-    @ObservationIgnored
-    var alternateClientResolverForTesting: (@Sendable (String) async throws -> ATProtoClient)?
-    @ObservationIgnored
-    var clientBlobUploadForTesting: (@Sendable (ATProtoClient, Data, String) async throws -> Blob)?
+    @ObservationIgnored var alternateClientResolverForTesting: (@Sendable (String) async throws -> ATProtoClient)?
+    @ObservationIgnored var clientBlobUploadForTesting: (@Sendable (ATProtoClient, Data, String) async throws -> Blob)?
     @ObservationIgnored
     var mentionSearchForTesting: (@Sendable (String) async throws -> AppBskyActorDefs.ProfileViewBasic?)?
     @ObservationIgnored
@@ -404,55 +402,9 @@ final class PostComposerViewModel {
       selectedPostingAccount = account
     }
     if previousDID != activePostingAccount.did {
-      // Cancel in-flight thumbnail uploads for the previous account; keep account-scoped
-      // cache entries intact so switching back reuses already-uploaded blobs for that PDS.
-      let staleKeys = thumbnailUploadTasks.keys.filter { $0.accountDID == previousDID }
-      for key in staleKeys {
-        thumbnailUploadTasks[key]?.cancel()
-        thumbnailUploadTasks.removeValue(forKey: key)
-      }
-      clearURLCardThumbnailBlobs()
-      preUploadThumbnails()
+      handlePostingAccountDidChange(from: previousDID)
     }
     runReplyPermissionPreflight()
-  }
-
-  private func clearURLCardThumbnailBlobs() {
-    for key in urlCards.keys where urlCards[key]?.thumbnailBlob != nil {
-      urlCards[key]?.thumbnailBlob = nil
-    }
-    for entryIndex in threadEntries.indices {
-      for key in threadEntries[entryIndex].urlCards.keys
-      where threadEntries[entryIndex].urlCards[key]?.thumbnailBlob != nil {
-        threadEntries[entryIndex].urlCards[key]?.thumbnailBlob = nil
-      }
-    }
-  }
-
-  func thumbnailCacheKey(for resolvedURL: String, accountDID: String? = nil) -> ThumbnailCacheKey {
-    ThumbnailCacheKey(
-      accountDID: accountDID ?? activePostingAccount.did,
-      resolvedURL: resolvedURL
-    )
-  }
-
-  /// Verifies that the posting account and client captured at the start of an upload
-  /// are still current (no account switch or suspension occurred while work was in flight).
-  func isPostingClientCurrent(
-    _ client: ATProtoClient,
-    targetDID: String,
-    isAlternateAccount: Bool
-  ) -> Bool {
-    guard !Task.isCancelled,
-      activePostingAccount.did == targetDID,
-      !appState.isAccountSwitchSuspended
-    else {
-      return false
-    }
-    if isAlternateAccount {
-      return isPostingAsAlternateAccount
-    }
-    return !isPostingAsAlternateAccount && appState.atProtoClient === client
   }
 
   /// Evaluates block status and `app.bsky.feed.threadgate` permissions for `parentPost`
@@ -496,25 +448,6 @@ final class PostComposerViewModel {
     }
   }
 
-  /// Returns the ATProtoClient for `activePostingAccount` (active client for primary,
-  /// isolated DID-pinned client for an alternate account).
-  func resolveActivePostingClient() async throws -> ATProtoClient {
-    if isPostingAsAlternateAccount {
-      #if DEBUG
-        if let alternateClientResolverForTesting {
-          return try await alternateClientResolverForTesting(activePostingAccount.did)
-        }
-      #endif
-      return try await MultiAccountSessionClientProvider.shared.client(
-        for: activePostingAccount.did
-      )
-    }
-    guard let client = appState.atProtoClient else {
-      throw AuthError.clientNotInitialized
-    }
-    return client
-  }
-  
   // MARK: - Circle Destination and Submission State
 
   private(set) var destination: CircleDestination = .public
