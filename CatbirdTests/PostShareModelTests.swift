@@ -9,10 +9,11 @@ private struct PostShareStubError: Error {}
 @MainActor
 struct PostShareModelTests {
   @MainActor
-  private final class Recorder {
+  final class Recorder {
     var isOriginValid = true
     var isOnline = true
     var failuresLeft = 0
+    var failingRoutes: Set<PostShareTarget.Route> = []
     var bluesky: [(chat: String, note: String)] = []
     var encrypted: [PostShareTarget.Route] = []
     var messageIDs: [String] = []
@@ -24,9 +25,14 @@ struct PostShareModelTests {
     var refreshed: [String] = []
     var attempts = EncryptedShareAttempts()
     var onSend: () -> Void = {}
+    var onRouteSend: (PostShareTarget.Route) -> Void = { _ in }
 
-    func attempt() throws {
+    func attempt(route: PostShareTarget.Route) throws {
       onSend()
+      onRouteSend(route)
+      if failingRoutes.contains(route) {
+        throw PostShareStubError()
+      }
       guard failuresLeft > 0 else { return }
       failuresLeft -= 1
       throw PostShareStubError()
@@ -40,14 +46,15 @@ struct PostShareModelTests {
           prepare: { self.prepared.append($0.route) },
           sendBluesky: { chat, note in
             self.bluesky.append((chat, note))
-            try self.attempt()
+            try self.attempt(route: .bluesky(conversationID: chat))
           },
           encryptedBody: { "\($0) \(self.likes) likes" },
           sendEncrypted: { chat, messageID, body in
-            self.encrypted.append(.encrypted(conversationID: chat))
+            let route = PostShareTarget.Route.encrypted(conversationID: chat)
+            self.encrypted.append(route)
             self.messageIDs.append(messageID)
             self.bodies.append(body)
-            try self.attempt()
+            try self.attempt(route: route)
           },
           resolvePerson: { did in
             self.resolved.append(did)
@@ -66,45 +73,28 @@ struct PostShareModelTests {
     }
   }
 
-  private func target(_ route: PostShareTarget.Route, unavailable: String? = nil) -> PostShareTarget {
+  func target(
+    _ route: PostShareTarget.Route,
+    title: String = "Maya",
+    unavailable: String? = nil
+  ) -> PostShareTarget {
     PostShareTarget(
-      route: route, title: "Maya", subtitle: nil, avatar: .group([], imageData: nil), lastActivity: nil,
+      route: route, title: title, subtitle: nil, avatar: .group([], imageData: nil), lastActivity: nil,
       searchTerms: [], unavailableReason: unavailable)
-  }
-
-  @Test("Picking a chat only selects it")
-  func pickingDoesNotSend() {
-    let recorder = Recorder()
-    let model = recorder.makeModel()
-    let chat = target(.bluesky(conversationID: "a"))
-    #expect(!model.canSend)
-    model.toggle(chat)
-    #expect(model.selected == chat)
-    #expect(model.canSend)
-    #expect(recorder.prepared == [chat.route])
-    #expect(recorder.bluesky.isEmpty)
-    model.toggle(chat)
-    #expect(model.selected == nil)
-    #expect(!model.canSend)
-  }
-
-  @Test("A chat that can't receive a post can't be picked")
-  func unavailableTarget() {
-    let model = Recorder().makeModel()
-    model.toggle(target(.bluesky(conversationID: "a"), unavailable: "This chat is locked"))
-    #expect(model.selected == nil)
   }
 
   @Test("Sends once with a trimmed message and says where it went")
   func sendsToBluesky() async {
     let recorder = Recorder()
     let model = recorder.makeModel()
-    model.toggle(target(.bluesky(conversationID: "a")))
+    let chat = target(.bluesky(conversationID: "a"))
+    model.toggle(chat)
     model.note = "  look at this \n"
     model.send()
     model.send()
     await model.waitForSend()
-    #expect(model.phase == .sent)
+    #expect(model.didFinishSending)
+    #expect(model.status(for: chat) == .sent)
     #expect(recorder.bluesky.map(\.chat) == ["a"])
     #expect(recorder.bluesky.map(\.note) == ["look at this"])
     #expect(recorder.sentRoutes == [.bluesky(conversationID: "a")])
@@ -118,18 +108,22 @@ struct PostShareModelTests {
     let recorder = Recorder()
     recorder.failuresLeft = 1
     let model = recorder.makeModel()
-    model.toggle(target(.bluesky(conversationID: "a")))
+    let chat = target(.bluesky(conversationID: "a"))
+    model.toggle(chat)
     model.note = "hello"
     model.send()
     await model.waitForSend()
-    #expect(model.phase == .failed("Not sent."))
+    #expect(model.status(for: chat) == .failed("Not sent."))
+    #expect(model.inlineErrorMessage == "Not sent.")
+    #expect(!model.didFinishSending)
     #expect(model.note == "hello")
-    #expect(model.selected != nil)
+    #expect(model.selectedTargets == [chat])
     #expect(recorder.announcements.isEmpty, "The open sheet already shows the error")
     #expect(model.canSend)
     model.send()
     await model.waitForSend()
-    #expect(model.phase == .sent)
+    #expect(model.didFinishSending)
+    #expect(model.status(for: chat) == .sent)
   }
 
   @Test("A failed send doesn't keep the closed sheet's model in memory")
@@ -185,11 +179,12 @@ struct PostShareModelTests {
     let recorder = Recorder()
     recorder.isOnline = false
     let model = recorder.makeModel()
-    model.toggle(target(.encrypted(conversationID: "a")))
+    let chat = target(.encrypted(conversationID: "a"))
+    model.toggle(chat)
     model.send()
     await model.waitForSend()
     #expect(recorder.encrypted.isEmpty)
-    guard case .failed(let message) = model.phase else {
+    guard case .failed(let message) = model.status(for: chat) else {
       Issue.record("Expected a failure")
       return
     }
@@ -206,7 +201,7 @@ struct PostShareModelTests {
     await model.waitForSend()
     #expect(recorder.bluesky.isEmpty)
     #expect(recorder.announcements.isEmpty)
-    #expect(model.phase != .sent)
+    #expect(!model.didFinishSending)
   }
 
   @Test("A person's chat isn't written to if the account changed while it was looked up")
@@ -244,7 +239,7 @@ struct PostShareModelTests {
     }
     retry()
     await model.waitForSend()
-    #expect(model.phase == .sent)
+    #expect(model.didFinishSending)
     #expect(recorder.sentRoutes == [.bluesky(conversationID: "a")])
   }
 
