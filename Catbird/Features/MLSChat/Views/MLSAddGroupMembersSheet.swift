@@ -196,16 +196,12 @@ extension MLSAddGroupMembersSheet {
 
     let directDIDs = split.directNativeInvite
     let scopedDIDs = split.scopedInviteLink
-    if !directDIDs.isEmpty {
-      do {
-        try await operations.addGroupMembers(context.conversationId, directDIDs)
-      } catch {
-        guard !(error is CancellationError), !Task.isCancelled else { return .cancelled }
-        return .error(ChatFailureMessage.text(for: error, context: .addMembers))
-      }
-      guard !Task.isCancelled else { return .cancelled }
-      await operations.onMembersUpdated()
-      guard !Task.isCancelled else { return .cancelled }
+    if let directOutcome = await performDirectAddAndRefresh(
+      directDIDs: directDIDs,
+      conversationId: context.conversationId,
+      operations: operations
+    ) {
+      return directOutcome
     }
 
     if !scopedDIDs.isEmpty {
@@ -225,6 +221,25 @@ extension MLSAddGroupMembersSheet {
 
     guard !Task.isCancelled else { return .cancelled }
     return .dismissed
+  }
+
+  @MainActor
+  private static func performDirectAddAndRefresh(
+    directDIDs: [String],
+    conversationId: String,
+    operations: SplitAddOperations
+  ) async -> SplitAddOutcome? {
+    guard !directDIDs.isEmpty else { return nil }
+    do {
+      try await operations.addGroupMembers(conversationId, directDIDs)
+    } catch {
+      guard !(error is CancellationError), !Task.isCancelled else { return .cancelled }
+      return .error(ChatFailureMessage.text(for: error, context: .addMembers))
+    }
+    guard !Task.isCancelled else { return .cancelled }
+    await operations.onMembersUpdated()
+    guard !Task.isCancelled else { return .cancelled }
+    return nil
   }
 
   @MainActor
