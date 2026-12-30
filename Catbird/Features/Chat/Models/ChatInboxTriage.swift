@@ -82,18 +82,20 @@ enum ChatInboxFilter: String, CaseIterable, Identifiable, Equatable, Sendable {
     }
   }
 
-  var emptyStateSystemImage: String {
-    switch self {
-    case .all:
-      return "bubble.left.and.bubble.right"
-    case .unread:
-      return "envelope.open"
-    case .encrypted:
-      return "lock.shield"
-    case .bluesky:
-      return "bubble.left.and.text.bubble.right"
+  #if os(macOS)
+    var emptyStateSystemImage: String {
+      switch self {
+      case .all:
+        return "bubble.left.and.bubble.right"
+      case .unread:
+        return "envelope.open"
+      case .encrypted:
+        return "lock.shield"
+      case .bluesky:
+        return "bubble.left.and.text.bubble.right"
+      }
     }
-  }
+  #endif
 }
 
 // MARK: - Pin Result

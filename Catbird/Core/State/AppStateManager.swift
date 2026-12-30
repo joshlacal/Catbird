@@ -187,7 +187,7 @@ final class AppStateManager {
   private var pushPresenceDefaults: UserDefaults? = UserDefaults(suiteName: SignedOutPushSuppression.appGroupSuiteName)
 
   @ObservationIgnored
-  private var chatInboxTriageDefaults: UserDefaults = ChatInboxTriageStore.defaults
+  var chatInboxTriageDefaults: UserDefaults = ChatInboxTriageStore.defaults
 
   #if DEBUG
     @ObservationIgnored private var registeredAccountDIDsForTesting: [String]?
@@ -234,10 +234,6 @@ final class AppStateManager {
 
     func setPushPresenceDefaultsForTesting(_ defaults: UserDefaults?) {
       self.pushPresenceDefaults = defaults
-    }
-
-    func setChatInboxTriageDefaultsForTesting(_ defaults: UserDefaults) {
-      self.chatInboxTriageDefaults = defaults
     }
 
     func setRegisteredAccountDIDsForTesting(_ dids: [String]?) {

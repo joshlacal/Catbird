@@ -312,7 +312,7 @@ struct ChatInboxCoordinatorTriageTests {
     ChatInboxTriageStore.setManuallyUnread(true, accountDID: accountB, conversationID: "b-unread-1", in: defaults)
 
     let manager = AppStateManager.isolatedForTesting()
-    manager.setChatInboxTriageDefaultsForTesting(defaults)
+    manager.chatInboxTriageDefaults = defaults
 
     // Removes Account A through the secondary-account path (not cached in authenticatedStates).
     try await manager.removeAccount(accountA)
