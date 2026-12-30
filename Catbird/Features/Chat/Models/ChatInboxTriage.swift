@@ -279,6 +279,23 @@ enum ChatInboxTriageStore {
     clearManualUnread(accountDID: accountDID, conversationID: conversationID, in: defaults)
   }
 
+  /// Removes all pinned and manual-unread state for an account on permanent removal.
+  static func removeAll(
+    accountDID: String,
+    in defaults: UserDefaults = Self.defaults
+  ) {
+    guard !accountDID.isEmpty else { return }
+    let pinnedStorageKey = pinnedKey(accountDID: accountDID)
+    let manualUnreadStorageKey = manualUnreadKey(accountDID: accountDID)
+    let hadPinned = defaults.object(forKey: pinnedStorageKey) != nil
+    let hadManualUnread = defaults.object(forKey: manualUnreadStorageKey) != nil
+    defaults.removeObject(forKey: pinnedStorageKey)
+    defaults.removeObject(forKey: manualUnreadStorageKey)
+    if hadPinned || hadManualUnread {
+      postChangeNotification(accountDID: accountDID)
+    }
+  }
+
   private static func postChangeNotification(accountDID: String) {
     NotificationCenter.default.post(
       name: didChangeNotification,

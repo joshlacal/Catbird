@@ -95,6 +95,31 @@ struct ChatInboxTriageStoreTests {
     #expect(!ChatInboxTriageStore.isManuallyUnread(accountDID: account, conversationID: "c1", in: defaults))
   }
 
+  @Test("removeAll clears both keys for the removed account while preserving other accounts")
+  func removeAllClearsOnlyRemovedAccount() throws {
+    let (defaults, suite) = try makeIsolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let accountA = "did:plc:AccountA111111111111"
+    let accountB = "did:plc:accountb222222222222"
+
+    ChatInboxTriageStore.pin(accountDID: accountA, conversationID: "a-pin-1", in: defaults)
+    ChatInboxTriageStore.setManuallyUnread(true, accountDID: accountA, conversationID: "a-unread-1", in: defaults)
+    ChatInboxTriageStore.pin(accountDID: accountB, conversationID: "b-pin-1", in: defaults)
+    ChatInboxTriageStore.pin(accountDID: accountB, conversationID: "b-pin-2", in: defaults)
+    ChatInboxTriageStore.setManuallyUnread(true, accountDID: accountB, conversationID: "b-unread-1", in: defaults)
+
+    ChatInboxTriageStore.removeAll(accountDID: accountA.lowercased(), in: defaults)
+
+    #expect(ChatInboxTriageStore.pinnedIDs(accountDID: accountA, in: defaults).isEmpty)
+    #expect(ChatInboxTriageStore.manualUnreadIDs(accountDID: accountA, in: defaults).isEmpty)
+    #expect(defaults.object(forKey: ChatInboxTriageStore.pinnedKey(accountDID: accountA)) == nil)
+    #expect(defaults.object(forKey: ChatInboxTriageStore.manualUnreadKey(accountDID: accountA)) == nil)
+
+    #expect(ChatInboxTriageStore.pinnedIDs(accountDID: accountB, in: defaults) == ["b-pin-1", "b-pin-2"])
+    #expect(ChatInboxTriageStore.manualUnreadIDs(accountDID: accountB, in: defaults) == ["b-unread-1"])
+  }
+
   @Test("Badge effectiveUnread adds 1 for manually-unread read threads without double-counting")
   func badgeEffectiveUnreadCalculation() {
     #expect(ChatUnreadBadge.effectiveUnread(serverUnread: 0, isManuallyUnread: false) == 0)
@@ -256,5 +281,47 @@ struct ChatInboxCoordinatorTriageTests {
     #expect(!session.coordinator.isManuallyUnread("convo-a1"))
     #expect(session.coordinator.isPinned("convo-b1"))
     #expect(session.coordinator.isManuallyUnread("convo-b2"))
+
+    // Switch back to Account A: routine account switch preserves Account A's pins and unread markers.
+    let didSwitchBack = session.resetUnifiedListForCurrentAccountIfNeeded(appState: accountA)
+    #expect(didSwitchBack)
+    #expect(session.coordinator.isPinned("convo-a1"))
+    #expect(session.coordinator.isManuallyUnread("convo-a1"))
+    #expect(!session.coordinator.isPinned("convo-b1"))
+    #expect(!session.coordinator.isManuallyUnread("convo-b2"))
+  }
+
+  @Test("AppStateManager.removeAccount clears triage keys for the removed account while preserving the other account")
+  func accountRemovalClearsRemovedAccountTriageWhilePreservingOtherAccount() async throws {
+    let suite = "ChatInboxAccountRemovalTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let accountA = "did:plc:removea\(UUID().uuidString.prefix(8).lowercased())"
+    let accountB = "did:plc:keepb\(UUID().uuidString.prefix(8).lowercased())"
+
+    ChatInboxTriageStore.pin(accountDID: accountA, conversationID: "a-pin-1", in: defaults)
+    ChatInboxTriageStore.setManuallyUnread(true, accountDID: accountA, conversationID: "a-unread-1", in: defaults)
+    ChatInboxTriageStore.pin(accountDID: accountB, conversationID: "b-pin-1", in: defaults)
+    ChatInboxTriageStore.setManuallyUnread(true, accountDID: accountB, conversationID: "b-unread-1", in: defaults)
+
+    let manager = AppStateManager.isolatedForTesting()
+    manager.setChatInboxTriageDefaultsForTesting(defaults)
+
+    // Removes Account A through the secondary-account path (not cached in authenticatedStates).
+    try await manager.removeAccount(accountA)
+
+    #expect(defaults.object(forKey: ChatInboxTriageStore.pinnedKey(accountDID: accountA)) == nil)
+    #expect(defaults.object(forKey: ChatInboxTriageStore.manualUnreadKey(accountDID: accountA)) == nil)
+
+    let reloadedA = ChatTabSessionController(triageDefaults: defaults)
+    reloadedA.reloadTriageState(for: accountA)
+    #expect(reloadedA.coordinator.pinnedConversationIDs.isEmpty)
+    #expect(reloadedA.coordinator.manuallyUnreadConversationIDs.isEmpty)
+
+    let reloadedB = ChatTabSessionController(triageDefaults: defaults)
+    reloadedB.reloadTriageState(for: accountB)
+    #expect(reloadedB.coordinator.pinnedConversationIDs == ["b-pin-1"])
+    #expect(reloadedB.coordinator.manuallyUnreadConversationIDs == ["b-unread-1"])
   }
 }
