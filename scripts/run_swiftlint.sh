@@ -12,11 +12,11 @@
 
 set -euo pipefail
 
-QUIET_ARGS=()
+QUIET=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --quiet)
-      QUIET_ARGS=(--quiet)
+      QUIET=1
       shift
       ;;
     --)
@@ -35,8 +35,15 @@ SWIFTLINT_BIN="$SWIFTLINT_DIR/swiftlint"
 
 cd "$ROOT"
 
-if [[ $# -eq 0 ]]; then
-  exec "$SWIFTLINT_BIN" lint --strict "${QUIET_ARGS[@]}" --baseline .swiftlint-baseline.json
-else
-  exec "$SWIFTLINT_BIN" lint --strict "${QUIET_ARGS[@]}" --force-exclude --baseline .swiftlint-baseline.json -- "$@"
+SWIFTLINT_ARGS=(lint --strict)
+if [[ "$QUIET" -eq 1 ]]; then
+  SWIFTLINT_ARGS+=(--quiet)
 fi
+
+if [[ $# -eq 0 ]]; then
+  SWIFTLINT_ARGS+=(--baseline .swiftlint-baseline.json)
+else
+  SWIFTLINT_ARGS+=(--force-exclude --baseline .swiftlint-baseline.json -- "$@")
+fi
+
+exec "$SWIFTLINT_BIN" "${SWIFTLINT_ARGS[@]}"

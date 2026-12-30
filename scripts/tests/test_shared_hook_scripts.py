@@ -310,7 +310,7 @@ if [[ "${{1:-}}" == "version" ]]; then
   echo "0.65.1"
   exit 0
 fi
-printf 'SWIFTLINT:%s\\n' "$*" > "{args_log}"
+printf '%s\\n' "$@" > "{args_log}"
 """,
             encoding="utf-8",
         )
@@ -337,31 +337,63 @@ printf 'SWIFTLINT:%s\\n' "$*" > "{args_log}"
             env["SWIFTLINT_TOOLS_ROOT"] = str(tools_root)
             env["PATH"] = self._make_poisoned_path(tmp_path / "bad-path")
 
-            proc_full = subprocess.run(
-                [str(self.RUN_SWIFTLINT_SCRIPT), "--quiet"],
-                cwd=REPO_ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc_full.returncode, 0, msg=proc_full.stderr)
-            self.assertEqual(
-                args_log.read_text(encoding="utf-8").strip(),
-                "SWIFTLINT:lint --strict --quiet --baseline .swiftlint-baseline.json",
-            )
+            cases = [
+                (
+                    "full_default",
+                    [],
+                    ["lint", "--strict", "--baseline", ".swiftlint-baseline.json"],
+                ),
+                (
+                    "full_quiet",
+                    ["--quiet"],
+                    ["lint", "--strict", "--quiet", "--baseline", ".swiftlint-baseline.json"],
+                ),
+                (
+                    "scoped_default",
+                    ["Catbird/App/CatbirdApp.swift", "Catbird/Features/With Space.swift"],
+                    [
+                        "lint",
+                        "--strict",
+                        "--force-exclude",
+                        "--baseline",
+                        ".swiftlint-baseline.json",
+                        "--",
+                        "Catbird/App/CatbirdApp.swift",
+                        "Catbird/Features/With Space.swift",
+                    ],
+                ),
+                (
+                    "scoped_quiet",
+                    ["--quiet", "Catbird/App/CatbirdApp.swift"],
+                    [
+                        "lint",
+                        "--strict",
+                        "--quiet",
+                        "--force-exclude",
+                        "--baseline",
+                        ".swiftlint-baseline.json",
+                        "--",
+                        "Catbird/App/CatbirdApp.swift",
+                    ],
+                ),
+            ]
 
-            proc_scoped = subprocess.run(
-                [str(self.RUN_SWIFTLINT_SCRIPT), "Catbird/App/CatbirdApp.swift"],
-                cwd=REPO_ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc_scoped.returncode, 0, msg=proc_scoped.stderr)
-            self.assertEqual(
-                args_log.read_text(encoding="utf-8").strip(),
-                "SWIFTLINT:lint --strict --force-exclude --baseline .swiftlint-baseline.json -- Catbird/App/CatbirdApp.swift",
-            )
+            for label, cli_args, expected_args in cases:
+                with self.subTest(mode=label):
+                    if args_log.exists():
+                        args_log.unlink()
+                    proc = subprocess.run(
+                        ["/bin/bash", str(self.RUN_SWIFTLINT_SCRIPT), *cli_args],
+                        cwd=REPO_ROOT,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+                    self.assertEqual(
+                        args_log.read_text(encoding="utf-8").splitlines(),
+                        expected_args,
+                    )
 
     def test_lefthook_and_local_checks_use_pinned_wrapper_and_workflow_guardrails(self) -> None:
         lefthook = (REPO_ROOT / "lefthook.yml").read_text(encoding="utf-8")
