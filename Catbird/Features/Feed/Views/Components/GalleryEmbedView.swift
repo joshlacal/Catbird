@@ -438,42 +438,79 @@ struct GalleryEmbedView: View {
   }
 }
 
+/// Locks the initial drag direction on the gallery scrubber so vertical feed scrolling
+/// starting on the capsule is never swallowed or turned into a horizontal scrub.
+enum GalleryScrubberDrag: Equatable, Sendable {
+  static let threshold: CGFloat = 8
+  static let pointsPerStep: CGFloat = 18
+
+  case undecided
+  case scrolling
+  case scrubbing(originIndex: Int)
+
+  var isScrubbing: Bool {
+    if case .scrubbing = self { return true }
+    return false
+  }
+
+  mutating func begin(translation: CGSize, originIndex: Int) {
+    guard self == .undecided else { return }
+    let horizontal = abs(translation.width)
+    let vertical = abs(translation.height)
+    guard max(horizontal, vertical) >= Self.threshold else { return }
+    self = horizontal > vertical * 1.2 ? .scrubbing(originIndex: originIndex) : .scrolling
+  }
+
+  func targetIndex(translationWidth: CGFloat, totalCount: Int) -> Int? {
+    guard case .scrubbing(let originIndex) = self, totalCount > 0 else { return nil }
+    let stepDelta = Int((translationWidth / Self.pointsPerStep).rounded())
+    return min(max(originIndex + stepDelta, 0), totalCount - 1)
+  }
+
+  mutating func reset() {
+    self = .undecided
+  }
+}
+
 private struct GalleryScrubberCapsule: View {
   let currentIndex: Int
   let totalCount: Int
   let onSelectIndex: (Int) -> Void
 
   @Environment(\.catbirdTheme) private var theme
-  @State private var dragOriginIndex: Int?
-
-  private static let pointsPerStep: CGFloat = 18
+  @State private var dragState = GalleryScrubberDrag.undecided
+  @GestureState private var trackingDrag = false
 
   var body: some View {
-    Button(action: advanceToNext) {
-      HStack(spacing: Space.xs) {
-        Image(systemName: "chevron.left")
-          .appFont(AppTextRole.caption2.weight(.semibold))
-          .foregroundStyle(theme.text(.secondary))
-          .accessibilityHidden(true)
+    HStack(spacing: Space.xs) {
+      Image(systemName: "chevron.left")
+        .appFont(AppTextRole.caption2.weight(.semibold))
+        .foregroundStyle(theme.text(.secondary))
+        .accessibilityHidden(true)
 
-        Text(verbatim: "\(currentIndex + 1) / \(totalCount)")
-          .appFont(AppTextRole.caption2.weight(.semibold))
-          .monospacedDigit()
-          .foregroundStyle(theme.text(.primary))
+      Text(verbatim: "\(currentIndex + 1) / \(totalCount)")
+        .appFont(AppTextRole.caption2.weight(.semibold))
+        .monospacedDigit()
+        .foregroundStyle(theme.text(.primary))
 
-        Image(systemName: "chevron.right")
-          .appFont(AppTextRole.caption2.weight(.semibold))
-          .foregroundStyle(theme.text(.secondary))
-          .accessibilityHidden(true)
-      }
-      .padding(.horizontal, Space.sm)
-      .padding(.vertical, Space.xs)
-      .catbirdGlass(.regular, interactive: true)
+      Image(systemName: "chevron.right")
+        .appFont(AppTextRole.caption2.weight(.semibold))
+        .foregroundStyle(theme.text(.secondary))
+        .accessibilityHidden(true)
     }
-    .buttonStyle(.plain)
+    .padding(.horizontal, Space.sm)
+    .padding(.vertical, Space.xs)
+    .catbirdGlass(.regular, interactive: true)
     .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
     .contentShape(Rectangle())
-    .highPriorityGesture(scrubGesture)
+    .simultaneousGesture(interactionGesture)
+    .onChange(of: trackingDrag) { _, active in
+      // SwiftUI resets GestureState without calling onEnded when vertical feed scrolling wins.
+      if !active { dragState.reset() }
+    }
+    .onDisappear {
+      dragState.reset()
+    }
     .accessibilityElement(children: .ignore)
     .accessibilityAddTraits(.isButton)
     .accessibilityLabel(
@@ -494,6 +531,9 @@ private struct GalleryScrubberCapsule: View {
         comment: "Accessibility hint for the interactive photo gallery scrubber"
       )
     )
+    .accessibilityAction {
+      advanceToNext()
+    }
     .accessibilityAdjustableAction { direction in
       switch direction {
       case .increment:
@@ -506,22 +546,34 @@ private struct GalleryScrubberCapsule: View {
     }
   }
 
-  private var scrubGesture: some Gesture {
-    DragGesture(minimumDistance: 8)
+  private var interactionGesture: some Gesture {
+    let scrub = DragGesture(minimumDistance: GalleryScrubberDrag.threshold)
+      .updating($trackingDrag) { _, active, _ in active = true }
       .onChanged { value in
-        let origin = dragOriginIndex ?? currentIndex
-        if dragOriginIndex == nil {
-          dragOriginIndex = origin
+        if dragState == .undecided {
+          dragState.begin(translation: value.translation, originIndex: currentIndex)
         }
-        let stepDelta = Int((value.translation.width / Self.pointsPerStep).rounded())
-        let target = min(max(origin + stepDelta, 0), max(totalCount - 1, 0))
+        guard dragState.isScrubbing,
+          let target = dragState.targetIndex(
+            translationWidth: value.translation.width,
+            totalCount: totalCount
+          )
+        else {
+          return
+        }
         if target != currentIndex {
           selectIndex(target)
         }
       }
       .onEnded { _ in
-        dragOriginIndex = nil
+        dragState.reset()
       }
+
+    let tap = TapGesture().onEnded {
+      advanceToNext()
+    }
+
+    return scrub.exclusively(before: tap)
   }
 
   private func advanceToNext() {
@@ -540,8 +592,7 @@ private struct GalleryScrubberCapsule: View {
 
   private func triggerSelectionHaptic() {
     #if os(iOS)
-    let generator = UISelectionFeedbackGenerator()
-    generator.selectionChanged()
+    PlatformHaptics.selection()
     #endif
   }
 }
