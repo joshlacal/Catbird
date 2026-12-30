@@ -175,27 +175,39 @@ extension CircleKeyManager {
     return failures
   }
 
+  private static func deduplicatedEntries(
+    _ entries: [(member: CircleRosterMember, did: DID)]
+  ) -> [(member: CircleRosterMember, did: DID)] {
+    var seen: Set<String> = []
+    return entries.filter { seen.insert($0.did.didString()).inserted }
+  }
+
   private func settleOpenGrants(
-    circle: CircleSummary,
-    entries: [(member: CircleRosterMember, did: DID)],
-    view: inout ServerView,
-    granted: inout [CircleRosterMember],
-    failures: inout [String: any Error]
+    circle: CircleSummary, entries: [(member: CircleRosterMember, did: DID)],
+    view: inout ServerView, granted: inout [CircleRosterMember], failures: inout [String: any Error]
   ) async {
-    guard !entries.isEmpty else { return }
-    if entries.count > 1 {
+    for chunk in CircleConfiguration.chunked(Self.deduplicatedEntries(entries)) {
+      await settleGrantChunk(circle: circle, chunk: chunk, view: &view, granted: &granted, failures: &failures)
+    }
+  }
+
+  private func settleGrantChunk(
+    circle: CircleSummary, chunk: [(member: CircleRosterMember, did: DID)],
+    view: inout ServerView, granted: inout [CircleRosterMember], failures: inout [String: any Error]
+  ) async {
+    if chunk.count > 1 {
       do {
-        try await transport.addMembers(space: circle.uri, dids: entries.map(\.did))
-        for entry in entries {
+        try await transport.addMembers(space: circle.uri, dids: chunk.map(\.did))
+        for entry in chunk {
           if !view.members.contains(entry.did) { view.members.append(entry.did) }
           granted.append(entry.member)
         }
         return
       } catch {
-        // Batch PDS grant failed; fall back to per-member grants so valid members still settle.
+        // Fall back per member for this failed chunk only.
       }
     }
-    for entry in entries {
+    for entry in chunk {
       do {
         try await transport.addMember(space: circle.uri, did: entry.did)
         if !view.members.contains(entry.did) { view.members.append(entry.did) }
@@ -208,25 +220,32 @@ extension CircleKeyManager {
   }
 
   private func settleOpenRemovals(
-    circle: CircleSummary,
-    entries: [(member: CircleRosterMember, did: DID)],
-    view: inout ServerView,
-    removedToSettle: inout [CircleRosterMember],
-    failures: inout [String: any Error]
+    circle: CircleSummary, entries: [(member: CircleRosterMember, did: DID)],
+    view: inout ServerView, removedToSettle: inout [CircleRosterMember], failures: inout [String: any Error]
   ) async {
-    guard !entries.isEmpty else { return }
-    if entries.count > 1 {
+    for chunk in CircleConfiguration.chunked(Self.deduplicatedEntries(entries)) {
+      await settleRemovalChunk(
+        circle: circle, chunk: chunk, view: &view, removedToSettle: &removedToSettle, failures: &failures
+      )
+    }
+  }
+
+  private func settleRemovalChunk(
+    circle: CircleSummary, chunk: [(member: CircleRosterMember, did: DID)],
+    view: inout ServerView, removedToSettle: inout [CircleRosterMember], failures: inout [String: any Error]
+  ) async {
+    if chunk.count > 1 {
       do {
-        try await transport.removeMembers(space: circle.uri, dids: entries.map(\.did))
-        let removedSet = Set(entries.map(\.did))
+        try await transport.removeMembers(space: circle.uri, dids: chunk.map(\.did))
+        let removedSet = Set(chunk.map(\.did))
         view.members.removeAll { removedSet.contains($0) }
-        removedToSettle.append(contentsOf: entries.map(\.member))
+        removedToSettle.append(contentsOf: chunk.map(\.member))
         return
       } catch {
-        // Batch PDS removal failed; fall back to per-member removals so valid removals still settle.
+        // Fall back per member for this failed chunk only.
       }
     }
-    for entry in entries {
+    for entry in chunk {
       do {
         try await transport.removeMember(space: circle.uri, did: entry.did)
         view.members.removeAll { $0 == entry.did }
@@ -239,9 +258,7 @@ extension CircleKeyManager {
   }
 
   private func settleRemovedMembers(
-    circle: CircleSummary,
-    members: [CircleRosterMember],
-    failures: inout [String: any Error]
+    circle: CircleSummary, members: [CircleRosterMember], failures: inout [String: any Error]
   ) async {
     for member in members {
       do {

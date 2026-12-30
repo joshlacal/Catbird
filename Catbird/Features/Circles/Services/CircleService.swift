@@ -256,15 +256,16 @@ actor GatewayCircleTransport: CircleTransport {
       skey: skey, circleId: circleId, name: name,
       spaceType: CircleConfiguration.spaceType, encrypted: false
     )
-    if !memberDIDs.isEmpty {
-      try await addMembers(space: summary.uri, dids: memberDIDs)
+    let unique = CircleService.deduplicatedDIDs(memberDIDs)
+    if !unique.isEmpty {
+      try await addMembers(space: summary.uri, dids: unique)
     }
     return CircleSummary(
       uri: summary.uri,
       circleId: summary.circleId,
       name: summary.name,
       owner: summary.owner,
-      memberCount: memberDIDs.count,
+      memberCount: unique.count,
       muted: false
     )
   }
@@ -548,13 +549,15 @@ actor GatewayCircleTransport: CircleTransport {
   }
 
   func addMembers(space: SpaceRef, dids: [DID]) async throws {
-    guard !dids.isEmpty else { return }
-    _ = try await client.com.atproto.memberspace.putMembers(
-      input: ComAtprotoMemberspacePutMembers.Input(
-        space: space,
-        members: dids.map { ComAtprotoMemberspaceDefs.Member(did: $0, read: true, write: true) }
+    let unique = CircleService.deduplicatedDIDs(dids)
+    for chunk in CircleConfiguration.chunked(unique) {
+      _ = try await client.com.atproto.memberspace.putMembers(
+        input: ComAtprotoMemberspacePutMembers.Input(
+          space: space,
+          members: chunk.map { ComAtprotoMemberspaceDefs.Member(did: $0, read: true, write: true) }
+        )
       )
-    )
+    }
   }
 
   func removeMember(space: SpaceRef, did: DID) async throws {
@@ -562,10 +565,12 @@ actor GatewayCircleTransport: CircleTransport {
   }
 
   func removeMembers(space: SpaceRef, dids: [DID]) async throws {
-    guard !dids.isEmpty else { return }
-    _ = try await client.com.atproto.memberspace.removeMembers(
-      input: ComAtprotoMemberspaceRemoveMembers.Input(space: space, dids: dids)
-    )
+    let unique = CircleService.deduplicatedDIDs(dids)
+    for chunk in CircleConfiguration.chunked(unique) {
+      _ = try await client.com.atproto.memberspace.removeMembers(
+        input: ComAtprotoMemberspaceRemoveMembers.Input(space: space, dids: chunk)
+      )
+    }
   }
 
   /// Full member roster from the owner's own PDS. Paginates to completion so a
@@ -1174,7 +1179,7 @@ actor CircleService {
     retireSpace(space)
   }
 
-  private static func deduplicatedDIDs(_ dids: [DID]) -> [DID] {
+  static func deduplicatedDIDs(_ dids: [DID]) -> [DID] {
     var seen: Set<String> = []
     return dids.filter { seen.insert($0.didString()).inserted }
   }
@@ -1191,10 +1196,12 @@ actor CircleService {
     let existing = Set(roster.map(\.did))
     let missing = unique.filter { !existing.contains($0) }
     guard !missing.isEmpty else { return }
-    if missing.count == 1, let single = missing.first {
-      try await transport.addMember(space: space, did: single)
-    } else {
-      try await transport.addMembers(space: space, dids: missing)
+    for chunk in CircleConfiguration.chunked(missing) {
+      if chunk.count == 1, let single = chunk.first {
+        try await transport.addMember(space: space, did: single)
+      } else {
+        try await transport.addMembers(space: space, dids: chunk)
+      }
     }
   }
 

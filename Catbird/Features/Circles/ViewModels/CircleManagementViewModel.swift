@@ -628,6 +628,7 @@ final class CircleManagementViewModel {
         )
       )
       await refreshOwnerState()
+      await refreshPlaintextMembersAfterFailure()
       throw cError
     }
   }
@@ -683,6 +684,7 @@ final class CircleManagementViewModel {
       ))
       // The decision is stored; the row keeps its badge until it is through.
       await refreshOwnerState()
+      await refreshPlaintextMembersAfterFailure()
       throw cError
     }
   }
@@ -1080,6 +1082,13 @@ final class CircleManagementViewModel {
     guard circle.isEncrypted else { return }
     await loadMemberList()
     await refreshPendingRewraps()
+  }
+
+  private func refreshPlaintextMembersAfterFailure() async {
+    guard !circle.isEncrypted, canManageMembers else { return }
+    guard let listed = try? await service.listMembers(space: circle.uri) else { return }
+    memberPermissions = listed
+    members = listed.map(\.did)
   }
 
   private func refreshPendingRewraps() async {

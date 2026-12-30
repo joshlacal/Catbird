@@ -73,6 +73,24 @@ enum CircleConfiguration {
   /// Most key versions a member is re-wrapped to when joining.
   static let maxRewrapVersions = 24
 
+  /// Maximum members accepted per `com.atproto.memberspace.putMembers` or
+  /// `com.atproto.memberspace.removeMembers` request (Petrel lexicon limit).
+  static let maxMembersPerRequest = 100
+
+  /// Splits `elements` into ordered slices of at most `size` elements.
+  static func chunked<Element>(_ elements: [Element], size: Int = maxMembersPerRequest) -> [[Element]] {
+    guard !elements.isEmpty, size > 0 else { return [] }
+    var chunks: [[Element]] = []
+    chunks.reserveCapacity((elements.count + size - 1) / size)
+    var index = 0
+    while index < elements.count {
+      let end = min(index + size, elements.count)
+      chunks.append(Array(elements[index..<end]))
+      index = end
+    }
+    return chunks
+  }
+
   /// Oldest key version (by age) that is still re-wrapped to a new member.
   static let maxRewrapAge: TimeInterval = 365 * 24 * 3600
 
