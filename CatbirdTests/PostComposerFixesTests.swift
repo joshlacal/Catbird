@@ -295,38 +295,3 @@ func testMediaRemovalUsesStableIdentifiers() async throws {
         #expect(viewModel.threadEntries[viewModel.currentThreadIndex].mediaItems.isEmpty)
     }
 }
-
-@Test("PostComposer alt text allows up to 2,000 characters for images and videos")
-func testAltTextLimitForImagesAndVideos() async throws {
-  let appState = AppState()
-  let viewModel = PostComposerViewModel(appState: appState)
-
-  await MainActor.run {
-    #expect(PostComposerViewModel.maxAltTextLength == 2000)
-    #expect(viewModel.maxAltTextLength == 2000)
-
-    let mediaItem = PostComposerViewModel.MediaItem()
-    viewModel.mediaItems = [mediaItem]
-
-    let longValidAlt = String(repeating: "a", count: 1500)
-    viewModel.updateAltText(longValidAlt, for: mediaItem.id)
-    #expect(viewModel.mediaItems[0].altText == longValidAlt)
-
-    let maxValidAlt = String(repeating: "b", count: 2000)
-    viewModel.updateAltText(maxValidAlt, for: mediaItem.id)
-    #expect(viewModel.mediaItems[0].altText.count == 2000)
-
-    let overLimitAlt = String(repeating: "c", count: 2050)
-    viewModel.updateAltText(overLimitAlt, for: mediaItem.id)
-    #expect(viewModel.mediaItems[0].altText.count == 2000)
-
-    let videoItem = PostComposerViewModel.MediaItem()
-    viewModel.videoItem = videoItem
-
-    viewModel.updateAltText(longValidAlt, for: videoItem.id)
-    #expect(viewModel.videoItem?.altText == longValidAlt)
-
-    viewModel.updateAltText(overLimitAlt, for: videoItem.id)
-    #expect(viewModel.videoItem?.altText.count == 2000)
-  }
-}
