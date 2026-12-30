@@ -42,7 +42,7 @@ struct SupportCatbirdSection: View {
             }
 
             if supportStore.isLoadingProducts {
-                HStack(spacing: Space.md) {
+        HStack(spacing: Space.md) {
                     ProgressView()
                     Text("Loading tips…")
                         .appFont(AppTextRole.body)
@@ -84,12 +84,12 @@ struct SupportCatbirdSection: View {
             Task { await supportStore.purchase(product) }
         } label: {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: Space.md) {
+        HStack(spacing: Space.md) {
                     tipName(product)
-                    Spacer(minLength: Space.md)
+          Spacer(minLength: Space.md)
                     priceCapsule(product, isPurchasing: isPurchasingThis)
                 }
-                VStack(alignment: .leading, spacing: Space.sm) {
+        VStack(alignment: .leading, spacing: Space.sm) {
                     tipName(product)
                     priceCapsule(product, isPurchasing: isPurchasingThis)
                 }
@@ -130,8 +130,8 @@ struct SupportCatbirdSection: View {
         .fontWeight(.semibold)
         .monospacedDigit()
         .foregroundStyle(theme.accentText)
-        .padding(.horizontal, Space.md)
-        .padding(.vertical, Space.xs)
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.xs)
         .background(theme.accentChrome.opacity(tonalOpacity), in: Capsule())
         .opacity(supportStore.isPurchasing && !isPurchasing ? 0.5 : 1)
     }
@@ -145,7 +145,7 @@ struct SupportCatbirdSection: View {
                         .foregroundStyle(Color.primary)
                 } icon: {
                     Image(systemName: "heart.fill")
-                        .foregroundStyle(theme.hue(.rosehip).ink)
+            .foregroundStyle(theme.hue(.rosehip).ink)
                 }
             } else {
                 Text(message)

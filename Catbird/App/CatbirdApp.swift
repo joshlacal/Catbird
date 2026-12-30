@@ -2034,9 +2034,7 @@ private extension CatbirdApp {
       )
     }
 
-    private var errorDetails: String {
-      formatErrorDetails(error)
-    }
+    private var errorDetails: String { formatErrorDetails(error) }
 
     var body: some View {
       ScrollView {
@@ -2116,10 +2114,12 @@ private extension CatbirdApp {
           .padding(.top, Space.sm)
 
           // Help text
-          Text("Resetting clears cached data. Your account and posts are stored on the server and will not be affected.")
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(theme.text(.secondary))
-            .multilineTextAlignment(.center)
+          Text(
+            "Resetting clears cached data. Your account and posts are stored on the server and will not be affected."
+          )
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
+          .multilineTextAlignment(.center)
         }
         .padding(.horizontal, Space.x3l)
         .padding(.vertical, Space.x4l)

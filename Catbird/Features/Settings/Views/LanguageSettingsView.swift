@@ -630,14 +630,14 @@ struct EnhancedContentLanguagesView: View {
             // Selected Languages Summary
             if !selectedLanguageObjects.isEmpty && searchText.isEmpty {
                 Section {
-                    VStack(alignment: .leading, spacing: Space.sm) {
+          VStack(alignment: .leading, spacing: Space.sm) {
                         Text("Selected Languages (\(selectedLanguageObjects.count))", comment: "Header showing how many preferred reading languages are selected.")
                             .appFont(AppTextRole.headline)
                         
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: Space.sm) {
+              HStack(spacing: Space.sm) {
                                 ForEach(selectedLanguageObjects) { language in
-                                    HStack(spacing: Space.xs) {
+                  HStack(spacing: Space.xs) {
                                         Text(verbatim: language.flag)
                                         CatbirdBadge(Text(language.localizedName(in: locale)), tone: .accent)
                                     }
