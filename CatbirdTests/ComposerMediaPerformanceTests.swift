@@ -241,21 +241,7 @@ struct ComposerMediaPerformanceTests {
     #expect(try Data(contentsOf: restoredFile) == data)
   }
 
-  @Test("Multi-post thread drafts hydrate images progressively off the main actor with lossless autosave")
-  func threadDraftHydratesProgressively() async throws {
-    let firstData = try jpeg(color: .systemRed, size: CGSize(width: 80, height: 60))
-    let secondData = try jpeg(color: .systemBlue, size: CGSize(width: 100, height: 50))
-    let firstURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent("thread-hydrate-1-\(UUID().uuidString).jpg")
-    let secondURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent("thread-hydrate-2-\(UUID().uuidString).jpg")
-    try firstData.write(to: firstURL)
-    try secondData.write(to: secondURL)
-    defer {
-      try? FileManager.default.removeItem(at: firstURL)
-      try? FileManager.default.removeItem(at: secondURL)
-    }
-
+  private func makeTwoPostThreadDraft(firstURL: URL, secondURL: URL) -> PostComposerDraft {
     var firstItem = CodableMediaItem(
       altText: "First photo", aspectRatio: nil, isLoading: false, isAudioVisualizerVideo: false,
       rawVideoURLString: nil, rawImageURLString: firstURL.absoluteString
@@ -272,7 +258,7 @@ struct ComposerMediaPerformanceTests {
     var entry2 = ThreadEntry(text: "Post two")
     entry2.mediaItems = [secondItem.toMediaItemPlaceholder()]
 
-    let draft = PostComposerDraft(
+    return PostComposerDraft(
       postText: "Post one",
       mediaItems: [firstItem],
       videoItem: nil,
@@ -289,6 +275,24 @@ struct ComposerMediaPerformanceTests {
       parentPostURI: nil,
       quotedPostURI: nil
     )
+  }
+
+  @Test("Multi-post thread drafts hydrate images progressively off the main actor with lossless autosave")
+  func threadDraftHydratesProgressively() async throws {
+    let firstData = try jpeg(color: .systemRed, size: CGSize(width: 80, height: 60))
+    let secondData = try jpeg(color: .systemBlue, size: CGSize(width: 100, height: 50))
+    let firstURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("thread-hydrate-1-\(UUID().uuidString).jpg")
+    let secondURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("thread-hydrate-2-\(UUID().uuidString).jpg")
+    try firstData.write(to: firstURL)
+    try secondData.write(to: secondURL)
+    defer {
+      try? FileManager.default.removeItem(at: firstURL)
+      try? FileManager.default.removeItem(at: secondURL)
+    }
+
+    let draft = makeTwoPostThreadDraft(firstURL: firstURL, secondURL: secondURL)
 
     let model = await makeViewModel()
     model.restoreDraftState(draft, hydrateRemoteReferences: false)

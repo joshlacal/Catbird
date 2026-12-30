@@ -734,11 +734,13 @@ final class PostComposerViewModel {
 
   /// Flushes the body and captures its ownership before any asynchronous work.
   func captureEditingSnapshot(allowSynchronousImageWrite: Bool = true) -> ComposerEditingSnapshot? {
-    guard !Task.isCancelled, let editingSession, let editingClaim, ownsEditingDraft,
-          editingSession.update(
-            serializedDraftForCurrentContent(allowSynchronousImageWrite: allowSynchronousImageWrite),
-            claim: editingClaim
-          ) else { return nil }
+    guard
+      !Task.isCancelled, let editingSession, let editingClaim, ownsEditingDraft,
+      editingSession.update(
+        serializedDraftForCurrentContent(allowSynchronousImageWrite: allowSynchronousImageWrite),
+        claim: editingClaim
+      )
+    else { return nil }
     return editingSession.snapshot()
   }
 
@@ -1318,9 +1320,11 @@ final class PostComposerViewModel {
       if self.pendingDraftImageWriteTasks[id]?.revision == revision {
         self.pendingDraftImageWriteTasks[id] = nil
       }
-      guard !Task.isCancelled, self.ownsMediaLoadDraft(context),
-            self.attachmentStillHoldsBytes(id: id, data: data),
-            let file else {
+      guard
+        !Task.isCancelled, self.ownsMediaLoadDraft(context),
+        self.attachmentStillHoldsBytes(id: id, data: data),
+        let file
+      else {
         self.releaseUnusedDraftImageFile(file)
         return
       }
@@ -1554,15 +1558,17 @@ final class PostComposerViewModel {
   }
 
   private func ownsDraftMediaHydration(_ context: MediaLoadContext) -> Bool {
-    guard context.generation == draftRestorationGeneration,
-          context.accountDID == appState.userDID else { return false }
+    guard
+      context.generation == draftRestorationGeneration,
+      context.accountDID == appState.userDID
+    else { return false }
     if let expectedClaim = context.claim {
       guard expectedClaim == editingClaim else { return false }
     }
     return editingSession == nil || ownsEditingDraft
   }
 
-  private func startDraftMediaHydration() {
+  private func collectDraftMediaHydrationTargets() -> [DraftMediaHydrationTarget] {
     var seenIDs = Set<UUID>()
     var targets: [DraftMediaHydrationTarget] = []
     func collect(_ item: MediaItem) {
@@ -1576,23 +1582,32 @@ final class PostComposerViewModel {
         )
       )
     }
-    mediaItems.forEach(collect)
+    for item in mediaItems { collect(item) }
     if let videoItem { collect(videoItem) }
     for entry in threadEntries {
-      entry.mediaItems.forEach(collect)
+      for item in entry.mediaItems { collect(item) }
       if let entryVideo = entry.videoItem { collect(entryVideo) }
     }
-    guard !targets.isEmpty else { return }
+    return targets
+  }
 
-    let hydrationTargets = targets
-    let context = mediaLoadContext()
+  private func beginDraftMediaHydrationLoads(
+    for targets: [DraftMediaHydrationTarget]
+  ) -> [UUID: MediaPreviewLoadAttempt] {
     var attemptsByID: [UUID: MediaPreviewLoadAttempt] = [:]
-    attemptsByID.reserveCapacity(hydrationTargets.count)
-    for target in hydrationTargets {
+    attemptsByID.reserveCapacity(targets.count)
+    for target in targets {
       attemptsByID[target.id] = mediaPreviewLoads.begin(for: target.id)
       draftMediaHydrationIDs.insert(target.id)
     }
-    let hydrationAttempts = attemptsByID
+    return attemptsByID
+  }
+
+  private func startDraftMediaHydration() {
+    let hydrationTargets = collectDraftMediaHydrationTargets()
+    guard !hydrationTargets.isEmpty else { return }
+    let context = mediaLoadContext()
+    let hydrationAttempts = beginDraftMediaHydrationLoads(for: hydrationTargets)
 
     let maxConcurrentHydrations = 4
     draftMediaHydrationTask = Task { @MainActor [weak self] in
@@ -1644,8 +1659,10 @@ final class PostComposerViewModel {
     context: MediaLoadContext
   ) {
     draftMediaHydrationIDs.remove(target.id)
-    guard mediaPreviewLoads.finish(attempt, for: target.id),
-          ownsDraftMediaHydration(context) else { return }
+    guard
+      mediaPreviewLoads.finish(attempt, for: target.id),
+      ownsDraftMediaHydration(context)
+    else { return }
 
     func update(_ item: inout MediaItem) -> Bool {
       guard item.id == target.id else { return false }
@@ -1683,7 +1700,8 @@ final class PostComposerViewModel {
     }
 
     if applied, let hydrated,
-       target.url.isFileURL, target.url.lastPathComponent.hasPrefix("draft_image_") {
+      target.url.isFileURL, target.url.lastPathComponent.hasPrefix("draft_image_")
+    {
       draftImageFiles[target.id] = DraftImageFile(data: hydrated.data, urlString: target.url.absoluteString)
       LiveDraftMediaReferences.recordMutation()
     }
@@ -1697,7 +1715,9 @@ final class PostComposerViewModel {
       mediaPreviewLoads.cancel(for: id)
     }
     draftMediaHydrationIDs.removeAll()
-    pendingDraftImageWriteTasks.values.forEach { $0.task.cancel() }
+    for entry in pendingDraftImageWriteTasks.values {
+      entry.task.cancel()
+    }
     pendingDraftImageWriteTasks.removeAll()
     parentRestoreFailed = false
     parentRestorationTask?.cancel()
@@ -2057,7 +2077,9 @@ final class PostComposerViewModel {
     }
     draftMediaHydrationTask?.cancel()
     draftMediaHydrationTask = nil
-    pendingDraftImageWriteTasks.values.forEach { $0.task.cancel() }
+    for entry in pendingDraftImageWriteTasks.values {
+      entry.task.cancel()
+    }
     pendingDraftImageWriteTasks.removeAll()
     parentRestorationTask?.cancel()
     circleConfirmationTask?.cancel()

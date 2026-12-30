@@ -327,7 +327,8 @@ struct CodableMediaItem: Codable, Hashable, Sendable {
       if let persistedImageURLString {
         self.rawImageURLString = persistedImageURLString
       } else if allowSynchronousImageWrite {
-        self.rawImageURLString = CodableMediaItem.persistImageData(rawData)
+        self.rawImageURLString =
+          CodableMediaItem.persistImageData(rawData)
           ?? mediaItem.rawImageURL?.absoluteString
       } else {
         self.rawImageURLString = mediaItem.rawImageURL?.absoluteString
@@ -431,8 +432,10 @@ struct CodableMediaItem: Codable, Hashable, Sendable {
       if isGifConversion && !hasVideoURL {
         return HydratedImage(data: data, preview: nil)
       }
-      guard !Task.isCancelled,
-            let preview = ComposerImagePreparation.makePreviewSynchronously(from: data) else {
+      guard
+        !Task.isCancelled,
+        let preview = ComposerImagePreparation.makePreviewSynchronously(from: data)
+      else {
         return nil
       }
       return HydratedImage(data: data, preview: preview)
