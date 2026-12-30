@@ -140,7 +140,12 @@ struct ChatConversationRowLayout<Avatar: View, TitleAccessory: View, Preview: Vi
     if unreadCount > 0 {
       parts.append(String(localized: "\(unreadCount) unread messages", comment: "VoiceOver unread count for a conversation (%lld = unread message count)"))
     } else if isManuallyUnread {
-      parts.append(String(localized: "Marked as unread", comment: "VoiceOver status when a conversation is manually marked unread"))
+      parts.append(
+        String(
+          localized: "Marked as unread",
+          comment: "VoiceOver status when a conversation is manually marked unread"
+        )
+      )
     }
     if isMuted {
       parts.append(String(localized: "Muted", comment: "VoiceOver status when a conversation is muted"))

@@ -196,7 +196,9 @@
         .listSectionSeparator(.hidden, edges: .top)
       }
     }
+  }
 
+  extension ChatConversationListView {
     @ViewBuilder
     private var listOverlay: some View {
       let chatManager = self.appState.chatManager

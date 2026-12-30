@@ -49,7 +49,13 @@ struct ChatInboxTriageStoreTests {
     #expect(ChatInboxTriageStore.pin(accountDID: accountB, conversationID: "convo-10", in: defaults) == .pinned)
 
     // Unpinning one frees a slot for Account A.
-    #expect(ChatInboxTriageStore.togglePin(accountDID: accountALower, conversationID: "convo-3", in: defaults) == .unpinned)
+    #expect(
+      ChatInboxTriageStore.togglePin(
+        accountDID: accountALower,
+        conversationID: "convo-3",
+        in: defaults
+      ) == .unpinned
+    )
     #expect(ChatInboxTriageStore.togglePin(accountDID: accountA, conversationID: "convo-10", in: defaults) == .pinned)
     #expect(ChatInboxTriageStore.pinnedIDs(accountDID: accountA, in: defaults).count == 9)
     #expect(ChatInboxTriageStore.isPinned(accountDID: accountA, conversationID: "convo-10", in: defaults))
@@ -161,12 +167,12 @@ struct ChatInboxCoordinatorTriageTests {
     unreadCount: Int = 0,
     muted: Bool = false
   ) throws -> ChatBskyConvoDefs.ConvoView {
-    let me = try makeProfile(did: meDID, handle: "me.test", name: "Me")
+    let currentUser = try makeProfile(did: meDID, handle: "me.test", name: "Me")
     let peer = try makeProfile(did: "did:plc:peer\(id)", handle: "\(id).test", name: "Peer \(id)")
     return ChatBskyConvoDefs.ConvoView(
       id: id,
       rev: "rev-\(id)",
-      members: [me, peer],
+      members: [currentUser, peer],
       lastMessage: nil,
       lastReaction: nil,
       muted: muted,
@@ -197,15 +203,15 @@ struct ChatInboxCoordinatorTriageTests {
     coordinator.mlsEnabled = true
 
     let now = Date()
-    let b1 = try makeBlueskyConvo(id: "bsky-1", unreadCount: 0)
-    let b2 = try makeBlueskyConvo(id: "bsky-2", unreadCount: 2)
-    let b3 = try makeBlueskyConvo(id: "bsky-3", unreadCount: 0)
-    coordinator.blueskyConversations = [b1, b2, b3]
+    let firstBluesky = try makeBlueskyConvo(id: "bsky-1", unreadCount: 0)
+    let secondBluesky = try makeBlueskyConvo(id: "bsky-2", unreadCount: 2)
+    let thirdBluesky = try makeBlueskyConvo(id: "bsky-3", unreadCount: 0)
+    coordinator.blueskyConversations = [firstBluesky, secondBluesky, thirdBluesky]
 
-    let m1 = makeMLSConvo(id: "mls-1", title: "Design Crew", updatedAt: now)
-    let m2 = makeMLSConvo(id: "mls-2", title: "Security Ops", updatedAt: now.addingTimeInterval(-600))
+    let firstMLS = makeMLSConvo(id: "mls-1", title: "Design Crew", updatedAt: now)
+    let secondMLS = makeMLSConvo(id: "mls-2", title: "Security Ops", updatedAt: now.addingTimeInterval(-600))
     var mlsState = MLSConversationListState()
-    mlsState.conversations = [m1, m2]
+    mlsState.conversations = [firstMLS, secondMLS]
     mlsState.unreadCounts = ["mls-1": 0, "mls-2": 1]
     mlsState.latestActivity = ["mls-1": now, "mls-2": now.addingTimeInterval(-600)]
     coordinator.mlsState = mlsState
