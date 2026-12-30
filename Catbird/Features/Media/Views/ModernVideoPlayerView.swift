@@ -79,12 +79,15 @@ struct ModernVideoPlayerView: View {
   @State private var setupFlight = PlayerSetupFlight()
   @State private var isVisible = false
   @State private var showControls = false
+  @State private var isScrubbing = false
+  @State private var controlsAutoHideTimer = InlineVideoControlsAutoHideTimer()
   @State private var showFullscreen = false
   @State private var loadFailed = false
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.videoAutoplayPostDate) private var autoplayPostDate
   @Environment(\.displayScale) private var displayScale
   @Environment(\.embedCornerRadius) private var embedCornerRadius
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
   @Environment(AppState.self) private var appState
   let postID: String
   private var preparePlayer: (@MainActor (VideoModel) async throws -> AVPlayer)?
@@ -178,8 +181,8 @@ struct ModernVideoPlayerView: View {
       ZStack {
         playerLayerView()
 
-        // Show play glyph overlay if video is not playing and autoplay is disabled
-        if !model.isPlaying && !appState.appSettings.autoplayVideos && !loadFailed {
+        // Show play glyph overlay only when no prepared player is showing the transport bar
+        if shouldShowCenteredPlayOverlay {
           Image(systemName: "play.fill")
             .appFont(AppTextRole.title2)
             .foregroundStyle(CatbirdScrim.inkPrimary)
@@ -230,6 +233,8 @@ struct ModernVideoPlayerView: View {
         }
       }
       .onDisappear {
+        cancelControlsAutoHide()
+        isScrubbing = false
         // Fullscreen presents over this view, firing onDisappear while the same
         // AVPlayer is still playing in the cover. Skipping cleanup keeps the
         // coordinator from muting/pausing the shared player.
@@ -259,11 +264,21 @@ struct ModernVideoPlayerView: View {
       .onChange(of: showFullscreen) { _, isFullscreen in
         VideoCoordinator.shared.setFullscreenActive(isFullscreen, for: model.id)
         if isFullscreen {
+          cancelControlsAutoHide()
           stopTimeObserver()
-        } else if let player, isVisible {
-          syncPlaybackMetrics(from: player)
-          startTimeObserver(for: player)
+        } else {
+          refreshControlsAutoHide()
+          if let player, isVisible {
+            syncPlaybackMetrics(from: player)
+            startTimeObserver(for: player)
+          }
         }
+      }
+      .onChange(of: model.isPlaying) { _, _ in
+        refreshControlsAutoHide()
+      }
+      .onChange(of: voiceOverEnabled) { _, _ in
+        refreshControlsAutoHide()
       }
 
     finalView
@@ -304,14 +319,6 @@ struct ModernVideoPlayerView: View {
         .overlay {
           if appState.appSettings.autoplayVideos || model.type.isGif {
             ProgressView().tint(CatbirdScrim.inkPrimary)
-          } else {
-            Image(systemName: "play.fill")
-              .appFont(AppTextRole.title2)
-              .foregroundStyle(CatbirdScrim.inkPrimary)
-              .frame(width: 52, height: 52)
-              .catbirdGlass(.clear, in: Circle())
-              .catbirdForcedDarkTheme()
-              .accessibilityHidden(true)
           }
         }
         .catbirdClip(embedCornerRadius)
@@ -401,6 +408,25 @@ struct ModernVideoPlayerView: View {
       .accessibilityHidden(true)
   }
 
+  private var effectiveControlsVisible: Bool {
+    InlineVideoControlsPolicy.shouldRevealControls(
+      showControls: showControls,
+      isPlaying: model.isPlaying,
+      isScrubbing: isScrubbing,
+      voiceOverEnabled: voiceOverEnabled
+    )
+  }
+
+  private var shouldShowCenteredPlayOverlay: Bool {
+    InlineVideoControlsPolicy.shouldShowCenteredPlayOverlay(
+      hasPlayer: player != nil,
+      isPlaying: model.isPlaying,
+      autoplayVideos: appState.appSettings.autoplayVideos,
+      loadFailed: loadFailed,
+      isGif: model.type.isGif
+    )
+  }
+
   @ViewBuilder
   private func videoControls(player: AVPlayer) -> some View {
     InlineVideoTransportBar(
@@ -409,22 +435,31 @@ struct ModernVideoPlayerView: View {
       currentTime: currentTime,
       duration: duration,
       bufferedTime: bufferedTime,
+      isControlsVisible: effectiveControlsVisible,
       onTogglePlayPause: {
         toggleInlinePlayback()
+        revealControlsAndScheduleAutoHide()
       },
       onToggleMute: {
         VideoCoordinator.shared.setUnmuted(model.id, unmuted: model.isMuted)
+        revealControlsAndScheduleAutoHide()
       },
       onExpandFullscreen: {
+        cancelControlsAutoHide()
         showFullscreen = true
       },
       onScrubBegin: {
+        isScrubbing = true
+        showControls = true
+        cancelControlsAutoHide()
         inlineScrub.beginScrub(model: model, player: player)
       },
       onSeek: { seconds in
+        cancelControlsAutoHide()
         seekInline(player: player, to: seconds)
       },
       onScrubEnd: { seconds in
+        isScrubbing = false
         let clamped = inlineScrub.endScrub(
           at: seconds,
           duration: duration,
@@ -434,10 +469,11 @@ struct ModernVideoPlayerView: View {
         )
         currentTime = clamped
         recordPlaybackPosition(clamped)
+        revealControlsAndScheduleAutoHide()
       }
     )
     .catbirdClip(embedCornerRadius)
-    .allowsHitTesting(true)
+    .allowsHitTesting(effectiveControlsVisible)
     .zIndex(5)
   }
 
@@ -492,11 +528,56 @@ struct ModernVideoPlayerView: View {
       return
     }
 
-    if !model.isPlaying && (model.type.isGif || !appState.appSettings.autoplayVideos) {
-      VideoCoordinator.shared.forcePlayVideo(model.id)
-    } else if case .hlsStream = model.type {
-      showFullscreen = true
+    if model.type.isGif {
+      if !model.isPlaying {
+        VideoCoordinator.shared.forcePlayVideo(model.id)
+      }
+      return
     }
+
+    if case .hlsStream = model.type {
+      if !model.isPlaying {
+        VideoCoordinator.shared.forcePlayVideo(model.id)
+        revealControlsAndScheduleAutoHide()
+      } else {
+        toggleControlsVisibility()
+      }
+    }
+  }
+
+  private func toggleControlsVisibility() {
+    if showControls {
+      showControls = false
+      cancelControlsAutoHide()
+    } else {
+      revealControlsAndScheduleAutoHide()
+    }
+  }
+
+  private func revealControlsAndScheduleAutoHide() {
+    showControls = true
+    refreshControlsAutoHide()
+  }
+
+  private func refreshControlsAutoHide() {
+    let shouldSchedule = InlineVideoControlsPolicy.shouldScheduleAutoHide(
+      showControls: showControls,
+      isPlaying: model.isPlaying,
+      isScrubbing: isScrubbing,
+      voiceOverEnabled: voiceOverEnabled,
+      isFullscreen: showFullscreen
+    )
+    if shouldSchedule {
+      controlsAutoHideTimer.schedule {
+        showControls = false
+      }
+    } else {
+      controlsAutoHideTimer.cancel()
+    }
+  }
+
+  private func cancelControlsAutoHide() {
+    controlsAutoHideTimer.cancel()
   }
 
   // MARK: - Private Methods
@@ -649,6 +730,7 @@ struct ModernVideoPlayerView: View {
         startTimeObserver(for: player)
       }
     } else {
+      cancelControlsAutoHide()
       stopTimeObserver()
     }
   }
