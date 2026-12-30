@@ -96,9 +96,10 @@ struct Post: View, Equatable {
     }
     let targetBase = targetLanguage.baseLanguageCode?.lowercased()
     let fallbackCodes = ["en", "es", "ja", "fr", "de", "pt", "ko", "zh-Hans"]
-    return fallbackCodes
-      .map { Locale.Language(identifier: $0) }
-      .filter { $0.baseLanguageCode?.lowercased() != targetBase }
+    return fallbackCodes.compactMap { code in
+      let language = Locale.Language(identifier: code)
+      return language.baseLanguageCode?.lowercased() == targetBase ? nil : language
+    }
   }
     
     private var targetLanguage: Locale.Language {
@@ -153,10 +154,10 @@ struct Post: View, Equatable {
         }()
         let displayString = displayAttributedString(base: baseForBody, key: key)
 
-        VStack(alignment: .leading, spacing: Space.sm) {
+    VStack(alignment: .leading, spacing: Space.sm) {
             // Main post content with translation inline
             if !post.text.isEmpty {
-                VStack(alignment: .leading, spacing: Space.xs) {
+        VStack(alignment: .leading, spacing: Space.xs) {
                     // Show translated text or original text
                     #if os(iOS)
                     if useUIKitSelectableText && isSelectable {
@@ -263,7 +264,7 @@ struct Post: View, Equatable {
         .deferredPresentations(when: showLanguageSelection) { anchor in
             anchor
                 .confirmationDialog("Select Language", isPresented: $showLanguageSelection, titleVisibility: .visible) {
-                    ForEach(selectableSourceLanguages, id: \.languageCode) { language in
+          ForEach(selectableSourceLanguages, id: \.languageCode) { language in
                         Button(languageName(for: language)) {
                             Task {
                                 await setupTranslation(sourceLanguage: language)
@@ -277,17 +278,17 @@ struct Post: View, Equatable {
                 }
         }
 
-            // Translation error with actionable recovery controls
-            if let error = translationError {
-                PostTranslationErrorBanner(
-                    message: error,
-                    onRetry: retryTranslation,
-                    onSelectLanguage: {
-                        showLanguageSelection = true
-                    }
-                )
-                .padding(.horizontal, Self.bodyTextInset)
-            }
+    // Translation error with actionable recovery controls
+    if let error = translationError {
+      PostTranslationErrorBanner(
+        message: error,
+        onRetry: retryTranslation,
+        onSelectLanguage: {
+          showLanguageSelection = true
+        }
+      )
+      .padding(.horizontal, Self.bodyTextInset)
+    }
     // Out-of-band `post.tags` stay hidden on public posts (used for search/mute indexing only).
         }
 

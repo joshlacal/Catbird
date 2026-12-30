@@ -73,7 +73,7 @@ enum FeedRowMetrics {
   static let repostBannerHeight: CGFloat = 24       // baseUnit * 8
   static let repostBannerHorizontal: CGFloat = 6    // baseUnit * 2
   static let repostBannerBottom: CGFloat = 6        // baseUnit * 2
-  static let repostBannerLeadInset: CGFloat = Space.xs // RepostHeaderView .padding(.leading, Space.xs)
+    static let repostBannerLeadInset: CGFloat = Space.xs  // RepostHeaderView .padding(.leading, Space.xs)
 
   // MARK: - Embeds (PostModeratedBody / PostEmbed)
 

@@ -120,17 +120,17 @@ struct FeedPostRow: View, Identifiable {
     
     var body: some View {
         VStack(spacing: 0) {
-            if let ruleID = viewModel.post.smartFilterCollapseRuleID, !isSmartFilterRevealed {
-                SmartFilterCollapsedCard(
-                    ruleID: ruleID,
-                    authorName: smartFilterAuthorName
-                ) {
-                    Motion.withAnimation(MotionIntent.enter, reduceMotion: effectiveReduceMotion) {
-                        isSmartFilterRevealed = true
-                    }
-                    effectiveInvalidateHeight?()
-                }
-                .catbirdTransition(.opacity)
+      if let ruleID = viewModel.post.smartFilterCollapseRuleID, !isSmartFilterRevealed {
+        SmartFilterCollapsedCard(
+          ruleID: ruleID,
+          authorName: smartFilterAuthorName
+        ) {
+          Motion.withAnimation(MotionIntent.enter, reduceMotion: effectiveReduceMotion) {
+            isSmartFilterRevealed = true
+          }
+          effectiveInvalidateHeight?()
+        }
+        .catbirdTransition(.opacity)
             } else {
                 EnhancedFeedPost(
                     cachedPost: viewModel.post,
@@ -151,7 +151,7 @@ struct FeedPostRow: View, Identifiable {
                         SmartFilterPendingIndicator().id(viewModel.post.id)
                     }
                 }
-                .catbirdTransition(.opacity)
+        .catbirdTransition(.opacity)
             }
             
             // Full-width divider
@@ -184,9 +184,8 @@ struct FeedPostRow: View, Identifiable {
                                 .labelStyle(.iconOnly)
 
                         }
-                        .tint(catbirdTheme.semantic(.success))
-                    
-                    
+            .tint(catbirdTheme.semantic(.success))
+
                     Button {
                         guard let item = try? viewModel.post.feedViewPost else { return }
                         let postURI = item.post.uri
@@ -206,7 +205,7 @@ struct FeedPostRow: View, Identifiable {
                             .imageScale(.large)
                             .labelStyle(.iconOnly)
                     }
-                    .tint(catbirdTheme.semantic(.danger))
+            .tint(catbirdTheme.semantic(.danger))
                 }
             }
             
@@ -277,9 +276,12 @@ private struct SmartFilterCollapsedCard: View {
           .foregroundStyle(theme.text(.primary))
           .lineLimit(2)
 
-        Text("Private on-device filter", comment: "Subtitle explaining that Smart Filter rules run privately on the device")
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(theme.text(.secondary))
+        Text(
+          "Private on-device filter",
+          comment: "Subtitle explaining that Smart Filter rules run privately on the device"
+        )
+        .appFont(AppTextRole.caption)
+        .foregroundStyle(theme.text(.secondary))
       }
       .accessibilityElement(children: .combine)
 
@@ -352,63 +354,4 @@ private struct FeedRowVisibilityModifier: ViewModifier {
             content
         }
     }
-    
 }
-
-// MARK: - Equatable
-
-
-// MARK: - Preview Support
-
-//#Preview {
-//    @Previewable @Environment(AppState.self) var appState
-//    @State var navigationPath = NavigationPath()
-//
-//    // Create a mock post for preview
-//    let mockPost = CachedFeedViewPost(
-//        id: "preview-post",
-//        feedViewPost: AppBskyFeedDefs.FeedViewPost(
-//            post: AppBskyFeedDefs.PostView(
-//                uri: try! ATProtocolURI(uriString: "at://did:example/app.bsky.feed.post/preview"),
-//                cid: "preview-cid",
-//                author: AppBskyActorDefs.ProfileViewBasic(
-//                    did: try! DID(didString: "did:example:123"),
-//                    handle: Handle(handle: "preview.user"),
-//                    displayName: "Preview User",
-//                    avatar: nil,
-//                    associated: nil,
-//                    viewer: nil,
-//                    labels: [],
-//                    createdAt: nil
-//                ),
-//                record: ATProtocolUnknown(
-//                    lexicon: "app.bsky.feed.post",
-//                    data: Data()
-//                ),
-//                embed: nil,
-//                replyCount: 0,
-//                repostCount: 0,
-//                likeCount: 0,
-//                quoteCount: 0,
-//                indexedAt: ATProtocolDate(date: Date()),
-//                viewer: nil,
-//                labels: [],
-//                threadgate: nil
-//            ),
-//            reply: nil,
-//            reason: nil,
-//            feedContext: nil, reqId: nil
-//        )
-//    )
-//
-//    let mockViewModel = FeedPostViewModel(post: mockPost, appState: appState)
-//
-//    NavigationStack(path: $navigationPath) {
-//        FeedPostRow(
-//            viewModel: mockViewModel,
-//            navigationPath: $navigationPath
-//        )
-//        .padding()
-//    }
-//}
-//

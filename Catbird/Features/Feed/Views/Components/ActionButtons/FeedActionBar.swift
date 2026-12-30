@@ -785,7 +785,7 @@ final class FeedActionBarButton: UIButton {
       self.transform = targetTransform
       self.icon.alpha = targetAlpha
     }
-    CatbirdUIMotion.animate(.instant, animated: animated && !reduceMotion, changes: changes)
+      CatbirdUIMotion.animate(.instant, animated: animated && !reduceMotion, changes: changes)
   }
 
   private func applyColor() {

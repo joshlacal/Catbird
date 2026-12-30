@@ -204,17 +204,17 @@ enum AppUIFont {
     }
   }
 
-  /// System environment font for `textStyle` at `contentSize`, mirroring SwiftUI's default
-  /// environment font so UIKit native rows match hosted SwiftUI chrome metrics.
-  static func systemEnvironmentFont(
-    forTextStyle style: UIFont.TextStyle = .body,
-    contentSize: UIContentSizeCategory
-  ) -> UIFont {
-    UIFont.preferredFont(
-      forTextStyle: style,
-      compatibleWith: UITraitCollection(preferredContentSizeCategory: contentSize)
-    )
-  }
+    /// System environment font for `textStyle` at `contentSize`, mirroring SwiftUI's default
+    /// environment font so UIKit native rows match hosted SwiftUI chrome metrics.
+    static func systemEnvironmentFont(
+      forTextStyle style: UIFont.TextStyle = .body,
+      contentSize: UIContentSizeCategory
+    ) -> UIFont {
+      UIFont.preferredFont(
+        forTextStyle: style,
+        compatibleWith: UITraitCollection(preferredContentSizeCategory: contentSize)
+      )
+    }
 
   private static func textStyleCode(for style: UIFont.TextStyle) -> (UInt8, String?) {
     switch style {

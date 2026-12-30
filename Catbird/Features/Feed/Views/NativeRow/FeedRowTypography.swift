@@ -677,7 +677,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
 
   /// The environment's font in the SwiftUI row: the system body style at `contentSize`.
   static func environmentFont(contentSize: UIContentSizeCategory) -> UIFont {
-    AppUIFont.systemEnvironmentFont(forTextStyle: .body, contentSize: contentSize)
+      AppUIFont.systemEnvironmentFont(forTextStyle: .body, contentSize: contentSize)
   }
 
   /// The options glyph's symbol configuration: the system body style at `contentSize`.
