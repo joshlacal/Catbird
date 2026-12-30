@@ -141,7 +141,11 @@ enum ExternalMediaURLPolicy {
         let slug = mp4Items[0].value,
         isValidKlipyMP4Slug(slug)
       else { return nil }
-      let derived = url.deletingLastPathComponent().appendingPathComponent("\(slug).mp4")
+      var derivedComponents = components
+      derivedComponents.query = nil
+      derivedComponents.fragment = nil
+      guard let baseURL = derivedComponents.url else { return nil }
+      let derived = baseURL.deletingLastPathComponent().appendingPathComponent("\(slug).mp4")
       return isKlipyMediaURL(derived) ? derived : nil
     }
     let file = url.lastPathComponent.lowercased()
