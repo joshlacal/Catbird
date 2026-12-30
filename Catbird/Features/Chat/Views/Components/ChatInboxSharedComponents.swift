@@ -203,6 +203,7 @@ private struct ChatInboxMessageRowStyle: ViewModifier {
 /// Shared Contacts, Conversations, and Messages search result sections for iOS and macOS chat inboxes.
 struct ChatInboxSearchSections<ContactRow: View, ConversationRow: View, EmptyResults: View>: View {
   @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
 
   let session: ChatTabSessionController
   let usesSettingsSectionStyle: Bool
@@ -254,12 +255,18 @@ struct ChatInboxSearchSections<ContactRow: View, ConversationRow: View, EmptyRes
       }
 
       if !matchedMessages.isEmpty {
+        let selectionContext = ChatMessageSelectionContext(
+          sceneID: self.sceneContext.sceneID,
+          accountDID: self.appState.userDID,
+          isSceneInvalidated: self.sceneContext.isInvalidated,
+          expectedGeneration: self.session.accountSessionGeneration
+        )
         self.section(
           title: String(localized: "Messages", comment: "Search section header for matching chat messages")
         ) {
           ForEach(matchedMessages) { result in
             ChatInboxMessageSearchRow(result: result) {
-              self.handleSelectMessage(result)
+              self.handleSelectMessage(result, capturedContext: selectionContext)
             }
             .modifier(ChatInboxMessageRowStyle(appState: self.appState))
           }
@@ -284,18 +291,22 @@ struct ChatInboxSearchSections<ContactRow: View, ConversationRow: View, EmptyRes
     }
   }
 
-  private func handleSelectMessage(_ result: ChatInboxMessageSearchResult) {
-    ChatMessageJumpTargetStore.shared.setPendingJump(
-      conversationID: result.conversationID,
-      messageID: result.messageID,
-      seq: result.seq,
-      highlightQuery: result.query
-    )
-    if let onSelectMessage {
-      onSelectMessage(result)
-    } else {
-      self.session.selectedConvoId = result.conversationID
+  private func handleSelectMessage(
+    _ result: ChatInboxMessageSearchResult,
+    capturedContext: ChatMessageSelectionContext
+  ) {
+    guard
+      !self.sceneContext.isInvalidated,
+      self.sceneContext.sceneID == capturedContext.sceneID,
+      self.appState.userDID == capturedContext.accountDID
+    else {
+      return
     }
+    self.session.selectMessageSearchResult(
+      result,
+      context: capturedContext,
+      onSelect: self.onSelectMessage
+    )
   }
 
   @ViewBuilder

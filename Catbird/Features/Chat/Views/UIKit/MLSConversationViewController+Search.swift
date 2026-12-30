@@ -49,17 +49,48 @@
     }
 
     func consumePendingMessageJumpIfNeeded() {
-      guard let jump = ChatMessageJumpTargetStore.shared.consumePendingJump(for: self.conversationId) else {
+      guard !self.sceneContext.isInvalidated else { return }
+      let scope = ChatMessageJumpScope(
+        sceneID: self.sceneContext.sceneID,
+        accountDID: self.appState.userDID,
+        transport: .mls,
+        conversationID: self.conversationId
+      )
+      guard let jump = ChatMessageJumpTargetStore.shared.consumePendingJump(for: scope) else {
         return
       }
-      self.jumpToMessage(id: jump.messageID, seq: jump.seq)
+      self.jumpToMessage(id: jump.messageID, seq: jump.seq, scope: scope)
     }
 
-    func jumpToMessage(id messageID: String, seq: Int64?) {
+    func jumpToMessage(
+      id messageID: String,
+      seq: Int64?,
+      scope: ChatMessageJumpScope? = nil
+    ) {
+      let expectedSceneID = scope?.sceneID ?? self.sceneContext.sceneID
+      let expectedAccountDID = scope?.accountDID ?? self.appState.userDID
+      let expectedConversationID = scope?.conversationID ?? self.conversationId
       Task { @MainActor [weak self] in
-        guard let self, let dataSource = self.controller.dataSource else { return }
+        guard
+          let self,
+          !self.sceneContext.isInvalidated,
+          self.sceneContext.sceneID == expectedSceneID,
+          self.appState.userDID == expectedAccountDID,
+          self.conversationId == expectedConversationID,
+          let dataSource = self.controller.dataSource
+        else {
+          return
+        }
         let loaded = await dataSource.ensureMessageLoaded(id: messageID, seq: seq)
-        guard loaded else { return }
+        guard
+          loaded,
+          !self.sceneContext.isInvalidated,
+          self.sceneContext.sceneID == expectedSceneID,
+          self.appState.userDID == expectedAccountDID,
+          self.conversationId == expectedConversationID
+        else {
+          return
+        }
         self.collectionViewController?.scrollToMessageWithSearchHighlight(id: messageID)
       }
     }
@@ -71,10 +102,20 @@
         self.searchState.clearQuery()
         return
       }
+      let expectedSceneID = self.sceneContext.sceneID
+      let expectedAccountDID = self.appState.userDID
       self.searchState.isSearching = true
       self.searchTask = Task { @MainActor [weak self] in
         try? await Task.sleep(for: .milliseconds(120))
-        guard let self, !Task.isCancelled else { return }
+        guard
+          let self,
+          !Task.isCancelled,
+          !self.sceneContext.isInvalidated,
+          self.sceneContext.sceneID == expectedSceneID,
+          self.appState.userDID == expectedAccountDID
+        else {
+          return
+        }
         guard let dataSource = self.controller.dataSource else {
           self.searchState.isSearching = false
           return
@@ -83,7 +124,14 @@
           query: trimmed,
           coordinator: self.appState.mlsCoordinator
         )
-        guard !Task.isCancelled else { return }
+        guard
+          !Task.isCancelled,
+          !self.sceneContext.isInvalidated,
+          self.sceneContext.sceneID == expectedSceneID,
+          self.appState.userDID == expectedAccountDID
+        else {
+          return
+        }
         self.searchState.isSearching = false
         self.searchState.updateMatches(matches)
         if let first = self.searchState.currentMatch {

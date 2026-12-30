@@ -2,9 +2,28 @@ import Foundation
 import Observation
 import SwiftUI
 
+/// Transport namespace for a pending cross-inbox message jump.
+enum ChatMessageJumpTransport: Hashable, Sendable {
+  case mls
+  case bluesky
+
+  init(isMLS: Bool) {
+    self = isMLS ? .mls : .bluesky
+  }
+}
+
+/// Scope identifying which scene/session, account, transport, and conversation owns a pending jump.
+struct ChatMessageJumpScope: Hashable, Sendable {
+  let sceneID: UUID
+  let accountDID: String
+  let transport: ChatMessageJumpTransport
+  let conversationID: String
+}
+
 /// A single message match shown in the unified chat inbox search `Messages` section.
 struct ChatInboxMessageSearchResult: Identifiable, Equatable, Hashable, Sendable {
   let id: String
+  let accountDID: String
   let messageID: String
   let conversationID: String
   let isMLS: Bool
@@ -15,7 +34,12 @@ struct ChatInboxMessageSearchResult: Identifiable, Equatable, Hashable, Sendable
   let query: String
   let seq: Int64?
 
+  var transport: ChatMessageJumpTransport {
+    ChatMessageJumpTransport(isMLS: isMLS)
+  }
+
   init(
+    accountDID: String = "",
     messageID: String,
     conversationID: String,
     isMLS: Bool,
@@ -27,6 +51,7 @@ struct ChatInboxMessageSearchResult: Identifiable, Equatable, Hashable, Sendable
     seq: Int64? = nil
   ) {
     self.id = "\(isMLS ? "mls" : "bsky"):\(conversationID):\(messageID)"
+    self.accountDID = accountDID
     self.messageID = messageID
     self.conversationID = conversationID
     self.isMLS = isMLS
@@ -96,30 +121,39 @@ struct ChatInboxMessageSearchResult: Identifiable, Equatable, Hashable, Sendable
 
 /// Pending cross-inbox jump target consumed by an opened MLS or Bluesky conversation controller.
 struct ChatPendingMessageJump: Equatable, Sendable {
-  let conversationID: String
+  let scope: ChatMessageJumpScope
   let messageID: String
   let seq: Int64?
   let highlightQuery: String?
+
+  var sceneID: UUID { scope.sceneID }
+  var accountDID: String { scope.accountDID }
+  var transport: ChatMessageJumpTransport { scope.transport }
+  var conversationID: String { scope.conversationID }
 }
 
-/// Lightweight `@MainActor @Observable` handoff store so selecting a message from inbox search
-/// opens the target conversation scrolled directly to and highlighting that message.
+/// Lightweight `@MainActor @Observable` handoff store scoped by scene, account, transport,
+/// and conversation so selecting a message from inbox search opens the target conversation
+/// scrolled directly to and highlighting that message without leaking across accounts or windows.
 @MainActor
 @Observable
 final class ChatMessageJumpTargetStore {
   static let shared = ChatMessageJumpTargetStore()
 
-  private(set) var pendingJump: ChatPendingMessageJump?
+  private var entries: [ChatMessageJumpScope: ChatPendingMessageJump] = [:]
   private(set) var revision: Int = 0
 
   func setPendingJump(
-    conversationID: String,
+    for scope: ChatMessageJumpScope,
     messageID: String,
     seq: Int64? = nil,
     highlightQuery: String? = nil
   ) {
-    pendingJump = ChatPendingMessageJump(
-      conversationID: conversationID,
+    guard !scope.accountDID.isEmpty, !scope.conversationID.isEmpty, !messageID.isEmpty else {
+      return
+    }
+    entries[scope] = ChatPendingMessageJump(
+      scope: scope,
       messageID: messageID,
       seq: seq,
       highlightQuery: highlightQuery
@@ -127,15 +161,37 @@ final class ChatMessageJumpTargetStore {
     revision &+= 1
   }
 
-  func consumePendingJump(for conversationID: String) -> ChatPendingMessageJump? {
-    guard let pending = pendingJump, pending.conversationID == conversationID else {
+  func consumePendingJump(for scope: ChatMessageJumpScope) -> ChatPendingMessageJump? {
+    guard let pending = entries.removeValue(forKey: scope) else {
       return nil
     }
-    pendingJump = nil
+    revision &+= 1
     return pending
   }
 
+  func discard(sceneID: UUID, accountDID: String? = nil) {
+    let remaining = entries.filter { entry in
+      guard entry.key.sceneID == sceneID else { return true }
+      if let accountDID {
+        return entry.key.accountDID != accountDID
+      }
+      return false
+    }
+    guard remaining.count != entries.count else { return }
+    entries = remaining
+    revision &+= 1
+  }
+
+  func discard(accountDID: String) {
+    let remaining = entries.filter { $0.key.accountDID != accountDID }
+    guard remaining.count != entries.count else { return }
+    entries = remaining
+    revision &+= 1
+  }
+
   func clear() {
-    pendingJump = nil
+    guard !entries.isEmpty else { return }
+    entries.removeAll()
+    revision &+= 1
   }
 }

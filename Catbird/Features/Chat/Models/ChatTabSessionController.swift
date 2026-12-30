@@ -33,6 +33,9 @@ struct ChatTabSessionBehavior: Equatable, Sendable {
 final class ChatTabSessionController {
   let coordinator: UnifiedChatCoordinator
   let mlsController: MLSUnifiedListController
+  let jumpTargetStore: ChatMessageJumpTargetStore
+  private(set) var jumpSceneID: UUID
+  private(set) var accountSessionGeneration: Int = 0
 
   var selectedConvoId: String?
   var searchText: String = ""
@@ -50,11 +53,21 @@ final class ChatTabSessionController {
   init(
     coordinator: UnifiedChatCoordinator? = nil,
     mlsController: MLSUnifiedListController? = nil,
-    userDefaults: UserDefaults = .standard
+    userDefaults: UserDefaults = .standard,
+    jumpTargetStore: ChatMessageJumpTargetStore = .shared,
+    sceneID: UUID = UUID()
   ) {
     self.coordinator = coordinator ?? UnifiedChatCoordinator()
     self.mlsController = mlsController ?? MLSUnifiedListController()
     self.userDefaults = userDefaults
+    self.jumpTargetStore = jumpTargetStore
+    self.jumpSceneID = sceneID
+  }
+
+  func bindScene(id sceneID: UUID) {
+    guard jumpSceneID != sceneID else { return }
+    jumpTargetStore.discard(sceneID: jumpSceneID)
+    jumpSceneID = sceneID
   }
 
   // MARK: - Snapshots & Filtering
@@ -142,9 +155,11 @@ extension ChatTabSessionController {
     guard mlsController.resetForAccountIfNeeded(appState: appState, coordinator: coordinator) else {
       return false
     }
+    accountSessionGeneration &+= 1
     selectedConvoId = nil
     searchText = ""
     clearInboxMessageSearch()
+    clearPendingMessageJumps()
     onReset?()
     return true
   }

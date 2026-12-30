@@ -1,5 +1,6 @@
 import CatbirdMLSCore
 import Foundation
+import Petrel
 import Testing
 
 @testable import Catbird
@@ -93,29 +94,6 @@ struct ChatSearchAndGalleryTests {
     #expect(snippet.hasSuffix("…"))
   }
 
-  @Test("Jump target store hands off and consumes matching conversation targets once")
-  @MainActor
-  func jumpTargetStoreLifecycle() {
-    let store = ChatMessageJumpTargetStore.shared
-    store.clear()
-    let revisionBefore = store.revision
-
-    store.setPendingJump(
-      conversationID: "convo-42",
-      messageID: "msg-99",
-      seq: 99,
-      highlightQuery: "launch"
-    )
-    #expect(store.revision == revisionBefore &+ 1)
-    #expect(store.consumePendingJump(for: "other-convo") == nil)
-
-    let consumed = store.consumePendingJump(for: "convo-42")
-    #expect(consumed?.messageID == "msg-99")
-    #expect(consumed?.seq == 99)
-    #expect(consumed?.highlightQuery == "launch")
-    #expect(store.consumePendingJump(for: "convo-42") == nil)
-  }
-
   @Test("Shared gallery extractor maps MLS link and post items into segments")
   func sharedGalleryMLSExtraction() {
     let baseMs = Int64(baseDate.timeIntervalSince1970 * 1000)
@@ -169,5 +147,175 @@ struct ChatSearchAndGalleryTests {
     #expect(mapped.filter { $0.segment == .links }.count == 1)
     #expect(mapped.filter { $0.segment == .posts }.count == 1)
     #expect(mapped.first?.senderName == "Alice")
+  }
+}
+
+@Suite("Chat pending message jump scoping")
+@MainActor
+struct ChatPendingMessageJumpScopingTests {
+  private let baseDate = Date(timeIntervalSince1970: 1_800_000_000)
+
+  private func makeSearchResult(
+    accountDID: String,
+    messageID: String,
+    conversationID: String,
+    isMLS: Bool,
+    query: String,
+    seq: Int64? = nil
+  ) -> ChatInboxMessageSearchResult {
+    ChatInboxMessageSearchResult(
+      accountDID: accountDID,
+      messageID: messageID,
+      conversationID: conversationID,
+      isMLS: isMLS,
+      conversationTitle: "Project",
+      senderName: "Alice",
+      sentAt: baseDate,
+      snippet: "match \(query)",
+      query: query,
+      seq: seq
+    )
+  }
+
+  @Test("Jump target store matches scene, account, transport, and conversation once")
+  func jumpTargetStoreLifecycle() {
+    let store = ChatMessageJumpTargetStore()
+    let sceneID = UUID()
+    let mlsScope = ChatMessageJumpScope(
+      sceneID: sceneID, accountDID: "did:plc:alice", transport: .mls, conversationID: "convo-42"
+    )
+    let otherConvo = ChatMessageJumpScope(
+      sceneID: sceneID, accountDID: "did:plc:alice", transport: .mls, conversationID: "other-convo"
+    )
+    let blueskyScope = ChatMessageJumpScope(
+      sceneID: sceneID, accountDID: "did:plc:alice", transport: .bluesky, conversationID: "convo-42"
+    )
+    let otherAccount = ChatMessageJumpScope(
+      sceneID: sceneID, accountDID: "did:plc:bob", transport: .mls, conversationID: "convo-42"
+    )
+    let revisionBefore = store.revision
+
+    store.setPendingJump(for: mlsScope, messageID: "msg-99", seq: 99, highlightQuery: "launch")
+    #expect(store.revision == revisionBefore &+ 1)
+    #expect(store.consumePendingJump(for: otherConvo) == nil)
+    #expect(store.consumePendingJump(for: blueskyScope) == nil)
+    #expect(store.consumePendingJump(for: otherAccount) == nil)
+
+    let consumed = store.consumePendingJump(for: mlsScope)
+    #expect(consumed?.messageID == "msg-99")
+    #expect(consumed?.seq == 99)
+    #expect(consumed?.highlightQuery == "launch")
+    #expect(store.consumePendingJump(for: mlsScope) == nil)
+  }
+
+  @Test("Account reset clears pending jumps and discards callbacks from previous session")
+  func accountResetClearsPendingJumpAndDiscardsStaleCallbacks() async {
+    let store = ChatMessageJumpTargetStore()
+    let sceneID = UUID()
+    let session = ChatTabSessionController(jumpTargetStore: store, sceneID: sceneID)
+    let clientA = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let clientB = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+    let accountA = AppState(userDID: "did:plc:accounta111111111111", client: clientA)
+    let accountB = AppState(userDID: "did:plc:accountb222222222222", client: clientB)
+
+    session.syncAcceptedConversations([], appState: accountA)
+    let generationA = session.accountSessionGeneration
+    let resultA = makeSearchResult(
+      accountDID: accountA.userDID,
+      messageID: "msg-from-a",
+      conversationID: "shared-convo-id",
+      isMLS: true,
+      query: "launch",
+      seq: 42
+    )
+    let contextA = ChatMessageSelectionContext(
+      sceneID: sceneID, accountDID: accountA.userDID, expectedGeneration: generationA
+    )
+
+    var selectedIDs: [String] = []
+    #expect(session.selectMessageSearchResult(resultA, context: contextA) { selectedIDs.append($0.messageID) })
+    #expect(session.resetUnifiedListForCurrentAccountIfNeeded(appState: accountB))
+    #expect(session.accountSessionGeneration != generationA)
+
+    let scopeB = ChatMessageJumpScope(
+      sceneID: sceneID, accountDID: accountB.userDID, transport: .mls, conversationID: "shared-convo-id"
+    )
+    let scopeA = ChatMessageJumpScope(
+      sceneID: sceneID, accountDID: accountA.userDID, transport: .mls, conversationID: "shared-convo-id"
+    )
+    #expect(store.consumePendingJump(for: scopeB) == nil)
+    #expect(store.consumePendingJump(for: scopeA) == nil)
+
+    // Stale callback from account A's previous session must be discarded.
+    #expect(!session.selectMessageSearchResult(resultA, context: contextA) { selectedIDs.append($0.messageID) })
+    #expect(selectedIDs == ["msg-from-a"])
+    #expect(session.selectedConvoId == nil)
+
+    // Callbacks from an invalidated scene must also be discarded.
+    let invalidated = ChatMessageSelectionContext(
+      sceneID: sceneID,
+      accountDID: accountB.userDID,
+      isSceneInvalidated: true,
+      expectedGeneration: session.accountSessionGeneration
+    )
+    let resultB = makeSearchResult(
+      accountDID: accountB.userDID, messageID: "msg-from-b", conversationID: "shared-convo-id", isMLS: true,
+      query: "hi", seq: 7
+    )
+    #expect(!session.selectMessageSearchResult(resultB, context: invalidated))
+    #expect(store.consumePendingJump(for: scopeB) == nil)
+  }
+
+  @Test("Two windows selecting the same conversation keep independent pending jumps")
+  func twoWindowsSelectingSameConversationKeepIndependentJumps() {
+    let store = ChatMessageJumpTargetStore()
+    let sceneOne = UUID()
+    let sceneTwo = UUID()
+    let sessionOne = ChatTabSessionController(jumpTargetStore: store, sceneID: sceneOne)
+    let sessionTwo = ChatTabSessionController(jumpTargetStore: store, sceneID: sceneTwo)
+    let accountDID = "did:plc:multiwindow111111111"
+
+    let hitOne = makeSearchResult(
+      accountDID: accountDID, messageID: "msg-win-1", conversationID: "convo-shared", isMLS: false,
+      query: "window one", seq: 10
+    )
+    let hitTwo = makeSearchResult(
+      accountDID: accountDID, messageID: "msg-win-2", conversationID: "convo-shared", isMLS: false,
+      query: "window two", seq: 20
+    )
+
+    let ctxOne = ChatMessageSelectionContext(
+      sceneID: sceneOne, accountDID: accountDID, expectedGeneration: sessionOne.accountSessionGeneration
+    )
+    let ctxTwo = ChatMessageSelectionContext(
+      sceneID: sceneTwo, accountDID: accountDID, expectedGeneration: sessionTwo.accountSessionGeneration
+    )
+    #expect(sessionOne.selectMessageSearchResult(hitOne, context: ctxOne))
+    #expect(sessionTwo.selectMessageSearchResult(hitTwo, context: ctxTwo))
+
+    let scopeOne = ChatMessageJumpScope(
+      sceneID: sceneOne, accountDID: accountDID, transport: .bluesky, conversationID: "convo-shared"
+    )
+    let scopeTwo = ChatMessageJumpScope(
+      sceneID: sceneTwo, accountDID: accountDID, transport: .bluesky, conversationID: "convo-shared"
+    )
+
+    let consumedOne = store.consumePendingJump(for: scopeOne)
+    #expect(consumedOne?.messageID == "msg-win-1")
+    #expect(consumedOne?.seq == 10)
+    #expect(consumedOne?.highlightQuery == "window one")
+    #expect(store.consumePendingJump(for: scopeOne) == nil)
+
+    let consumedTwo = store.consumePendingJump(for: scopeTwo)
+    #expect(consumedTwo?.messageID == "msg-win-2")
+    #expect(consumedTwo?.seq == 20)
+    #expect(consumedTwo?.highlightQuery == "window two")
+    #expect(store.consumePendingJump(for: scopeTwo) == nil)
+
+    store.setPendingJump(for: scopeOne, messageID: "msg-win-1-b", seq: 11, highlightQuery: "q1")
+    store.setPendingJump(for: scopeTwo, messageID: "msg-win-2-b", seq: 21, highlightQuery: "q2")
+    sessionOne.clearPendingMessageJumps()
+    #expect(store.consumePendingJump(for: scopeOne) == nil)
+    #expect(store.consumePendingJump(for: scopeTwo)?.messageID == "msg-win-2-b")
   }
 }

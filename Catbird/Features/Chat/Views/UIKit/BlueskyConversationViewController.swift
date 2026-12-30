@@ -47,6 +47,7 @@
     var dataSourceObserver: UIKitStateObserver<BlueskyConversationDataSource>?
     var draftBoxObserver: UIKitStateObserver<MessageDraft<BlueskyConversationDraft>>?
     var shareStoreObserver: UIKitStateObserver<PendingChatShareStore>?
+    var jumpStoreObserver: UIKitStateObserver<ChatMessageJumpTargetStore>?
     var sceneInvalidationObserver: UIKitStateObserver<SceneNavigationContext>?
     var shellEnvironmentObserver: UIKitStateObserver<CatbirdShellEnvironment>?
     var draftHandoffToken: NSObjectProtocol?

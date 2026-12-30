@@ -45,7 +45,14 @@
     }
 
     func consumePendingMessageJumpIfNeeded() {
-      guard let jump = ChatMessageJumpTargetStore.shared.consumePendingJump(for: self.convoId) else {
+      guard !self.sceneContext.isInvalidated else { return }
+      let scope = ChatMessageJumpScope(
+        sceneID: self.sceneContext.sceneID,
+        accountDID: self.appState.userDID,
+        transport: .bluesky,
+        conversationID: self.convoId
+      )
+      guard let jump = ChatMessageJumpTargetStore.shared.consumePendingJump(for: scope) else {
         return
       }
       self.collectionViewController?.scrollToMessageWithSearchHighlight(id: jump.messageID)
@@ -75,10 +82,20 @@
       self.searchState.isLoadingOlderHistory = true
       let preservedID = self.searchState.currentMatch?.messageID
       let activeQuery = self.searchState.query
+      let expectedAccountDID = self.appState.userDID
+      let expectedSceneID = self.sceneContext.sceneID
       self.searchTask?.cancel()
       self.searchTask = Task { @MainActor [weak self] in
         await dataSource.loadOlderMessagesPageForSearch()
-        guard let self, !Task.isCancelled else { return }
+        guard
+          let self,
+          !Task.isCancelled,
+          !self.sceneContext.isInvalidated,
+          self.sceneContext.sceneID == expectedSceneID,
+          self.appState.userDID == expectedAccountDID
+        else {
+          return
+        }
         self.searchState.isLoadingOlderHistory = false
         self.searchState.canLoadOlderHistory = dataSource.hasMoreMessages
         self.runBlueskyLoadedSearch(query: activeQuery, preservingMessageID: preservedID)

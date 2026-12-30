@@ -4,10 +4,82 @@ import Petrel
 
 // MARK: - Unified Inbox Message Search
 
+/// Captures scene and session ownership when selecting an inbox message search result.
+struct ChatMessageSelectionContext: Sendable {
+  let sceneID: UUID
+  let accountDID: String
+  let isSceneInvalidated: Bool
+  let expectedGeneration: Int?
+
+  init(
+    sceneID: UUID,
+    accountDID: String,
+    isSceneInvalidated: Bool = false,
+    expectedGeneration: Int? = nil
+  ) {
+    self.sceneID = sceneID
+    self.accountDID = accountDID
+    self.isSceneInvalidated = isSceneInvalidated
+    self.expectedGeneration = expectedGeneration
+  }
+}
+
 extension ChatTabSessionController {
   func clearInboxMessageSearch() {
     messageSearchResults = []
     isSearchingMessages = false
+  }
+
+  func clearPendingMessageJumps() {
+    jumpTargetStore.discard(sceneID: jumpSceneID)
+  }
+
+  /// Stages a scene-, account-, and transport-scoped jump target for a selected search result,
+  /// discarding stale callbacks from invalidated scenes or previous account sessions.
+  @discardableResult
+  func selectMessageSearchResult(
+    _ result: ChatInboxMessageSearchResult,
+    context: ChatMessageSelectionContext,
+    onSelect: ((ChatInboxMessageSearchResult) -> Void)? = nil
+  ) -> Bool {
+    guard !context.isSceneInvalidated, !context.accountDID.isEmpty else {
+      return false
+    }
+    if let expectedGeneration = context.expectedGeneration,
+      expectedGeneration != accountSessionGeneration
+    {
+      return false
+    }
+    if let activeAccountDID = mlsController.accountDID,
+      !activeAccountDID.isEmpty,
+      activeAccountDID != context.accountDID
+    {
+      return false
+    }
+    if !result.accountDID.isEmpty, result.accountDID != context.accountDID {
+      return false
+    }
+    if jumpSceneID != context.sceneID {
+      bindScene(id: context.sceneID)
+    }
+    let scope = ChatMessageJumpScope(
+      sceneID: context.sceneID,
+      accountDID: context.accountDID,
+      transport: result.transport,
+      conversationID: result.conversationID
+    )
+    jumpTargetStore.setPendingJump(
+      for: scope,
+      messageID: result.messageID,
+      seq: result.seq,
+      highlightQuery: result.query
+    )
+    if let onSelect {
+      onSelect(result)
+    } else {
+      selectedConvoId = result.conversationID
+    }
+    return true
   }
 
   /// Searches local MLS FTS5 messages and cached Bluesky DM messages for the unified inbox
@@ -20,13 +92,26 @@ extension ChatTabSessionController {
     }
 
     let expectedUserDID = appState.userDID
+    let expectedGeneration = accountSessionGeneration
     isSearchingMessages = true
 
     try? await Task.sleep(for: .milliseconds(150))
-    guard !Task.isCancelled, appState.userDID == expectedUserDID else { return }
+    guard
+      !Task.isCancelled,
+      appState.userDID == expectedUserDID,
+      accountSessionGeneration == expectedGeneration
+    else {
+      return
+    }
 
     let mlsHits = await searchMLSMessages(query: trimmed, appState: appState)
-    guard !Task.isCancelled, appState.userDID == expectedUserDID else { return }
+    guard
+      !Task.isCancelled,
+      appState.userDID == expectedUserDID,
+      accountSessionGeneration == expectedGeneration
+    else {
+      return
+    }
 
     let blueskyHits = searchCachedBlueskyMessages(query: trimmed, appState: appState)
 
@@ -85,6 +170,7 @@ extension ChatTabSessionController {
           )
       }
       return ChatInboxMessageSearchResult(
+        accountDID: appState.userDID,
         messageID: hit.messageId,
         conversationID: hit.conversationId,
         isMLS: true,
@@ -134,6 +220,7 @@ extension ChatTabSessionController {
         )
         results.append(
           ChatInboxMessageSearchResult(
+            accountDID: appState.userDID,
             messageID: message.id,
             conversationID: convoID,
             isMLS: false,

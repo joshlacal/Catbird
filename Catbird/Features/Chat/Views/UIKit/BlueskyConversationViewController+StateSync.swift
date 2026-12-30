@@ -8,7 +8,30 @@
   extension BlueskyConversationViewController {
     func startObserving() {
       self.startObservingControllerAndChat()
+      self.startObservingHandoffStores()
       self.startObservingEnvironmentAndHandoffs()
+    }
+
+    private func startObservingHandoffStores() {
+      self.shareStoreObserver = UIKitStateObserver(
+        observing: PendingChatShareStore.shared,
+        tracking: { store in
+          _ = store.revision
+        },
+        onChange: { [weak self] _ in
+          self?.consumePendingShareIfNeeded()
+        }
+      )
+
+      self.jumpStoreObserver = UIKitStateObserver(
+        observing: ChatMessageJumpTargetStore.shared,
+        tracking: { store in
+          _ = store.revision
+        },
+        onChange: { [weak self] _ in
+          self?.consumePendingMessageJumpIfNeeded()
+        }
+      )
     }
 
     private func startObservingControllerAndChat() {
@@ -35,16 +58,6 @@
     }
 
     private func startObservingEnvironmentAndHandoffs() {
-      self.shareStoreObserver = UIKitStateObserver(
-        observing: PendingChatShareStore.shared,
-        tracking: { store in
-          _ = store.revision
-        },
-        onChange: { [weak self] _ in
-          self?.consumePendingShareIfNeeded()
-        }
-      )
-
       self.sceneInvalidationObserver = UIKitStateObserver(
         observing: self.sceneContext,
         tracking: { context in
@@ -112,6 +125,7 @@
       self.dataSourceObserver?.stopObserving()
       self.draftBoxObserver?.stopObserving()
       self.shareStoreObserver?.stopObserving()
+      self.jumpStoreObserver?.stopObserving()
       self.sceneInvalidationObserver?.stopObserving()
       self.shellEnvironmentObserver?.stopObserving()
     }

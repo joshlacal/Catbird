@@ -101,6 +101,7 @@ struct MacOSChatContentView: View {
       session.coordinator.syncBlueskyLoadState(newValue)
     }
     .onChange(of: appState.userDID) { _, _ in
+        session.bindScene(id: sceneContext.sceneID)
       session.handleAccountContextChanged(
         appState: appState,
         behavior: macOSBehavior,
@@ -181,6 +182,7 @@ struct MacOSChatContentView: View {
   // MARK: - Event Handlers
 
   private func handleOnAppear() {
+      session.bindScene(id: sceneContext.sceneID)
     session.handleOnAppear(
       appState: appState,
       behavior: macOSBehavior,

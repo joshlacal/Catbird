@@ -83,12 +83,38 @@
       }
     }
 
-    func jumpToMessage(id messageID: String, seq: Int64? = nil) async {
-      guard let dataSource = controller.dataSource else { return }
+    func jumpToMessage(
+      id messageID: String,
+      seq: Int64? = nil,
+      highlightQuery: String? = nil,
+      scope: ChatMessageJumpScope? = nil
+    ) async {
+      let expectedSceneID = scope?.sceneID ?? sceneContext.sceneID
+      let expectedAccountDID = scope?.accountDID ?? appState.userDID
+      let expectedConversationID = scope?.conversationID ?? conversationId
+      guard
+        !sceneContext.isInvalidated,
+        sceneContext.sceneID == expectedSceneID,
+        appState.userDID == expectedAccountDID,
+        conversationId == expectedConversationID,
+        let dataSource = controller.dataSource
+      else {
+        return
+      }
       _ = await dataSource.ensureMessageLoaded(id: messageID, seq: seq)
+      guard
+        !sceneContext.isInvalidated,
+        sceneContext.sceneID == expectedSceneID,
+        appState.userDID == expectedAccountDID,
+        conversationId == expectedConversationID
+      else {
+        return
+      }
+      let resolvedHighlight =
+        highlightQuery ?? (searchState.hasActiveQuery ? searchState.query : nil)
       scrollToMessageRequest = ChatScrollToMessageRequest(
         messageID: messageID,
-        highlightQuery: searchState.hasActiveQuery ? searchState.query : nil
+        highlightQuery: resolvedHighlight
       )
     }
 
@@ -102,15 +128,23 @@
     }
 
     func consumePendingMessageJumpIfNeeded() {
-      guard
-        let target = ChatMessageJumpTargetStore.shared.consumePendingJump(
-          for: conversationId
-        )
-      else {
+      guard !sceneContext.isInvalidated else { return }
+      let scope = ChatMessageJumpScope(
+        sceneID: sceneContext.sceneID,
+        accountDID: appState.userDID,
+        transport: .mls,
+        conversationID: conversationId
+      )
+      guard let target = ChatMessageJumpTargetStore.shared.consumePendingJump(for: scope) else {
         return
       }
       Task { @MainActor in
-        await jumpToMessage(id: target.messageID, seq: target.seq)
+        await jumpToMessage(
+          id: target.messageID,
+          seq: target.seq,
+          highlightQuery: target.highlightQuery,
+          scope: scope
+        )
       }
     }
   }

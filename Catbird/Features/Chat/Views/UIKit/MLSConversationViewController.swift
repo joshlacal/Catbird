@@ -65,6 +65,7 @@
     var appStateObserver: UIKitStateObserver<AppState>?
     var voiceObserver: UIKitStateObserver<MLSVoiceSender>?
     var shareStoreObserver: UIKitStateObserver<PendingChatShareStore>?
+    var jumpStoreObserver: UIKitStateObserver<ChatMessageJumpTargetStore>?
     var sceneObserver: UIKitStateObserver<SceneNavigationContext>?
     var shellEnvironmentObserver: UIKitStateObserver<CatbirdShellEnvironment>?
     var coordinatorObserver: UIKitStateObserver<MLSClientCoordinator>?
