@@ -133,6 +133,23 @@ struct InlineMediaTransportTests {
     #expect(coordinator.activeVideos[model.id]?.lastPlaybackTime.seconds == 34)
   }
 
+  private func makeHLSModel() -> VideoModel {
+    let url = URL(fileURLWithPath: "/inline-seek-fixture/video.m3u8")
+    return VideoModel(
+      id: "inline-seek-\(UUID().uuidString)",
+      url: url,
+      type: .hlsStream(
+        playlistURL: url,
+        cid: CIDString(CID.fromDAGCBOR(Data("inline-seek-cid".utf8))),
+        aspectRatio: nil
+      ),
+      aspectRatio: 16.0 / 9.0
+    )
+  }
+}
+
+@Suite("Inline video controls visibility and auto-hide timer")
+struct InlineVideoControlsTests {
   @Test("InlineVideoControlsPolicy reveals controls on tap, pause, scrub, or VoiceOver")
   func inlineControlsVisibilityPolicy() {
     #expect(
@@ -177,8 +194,8 @@ struct InlineMediaTransportTests {
     )
   }
 
-  @Test("InlineVideoControlsPolicy schedules auto-hide only during active inline playback")
-  func inlineControlsAutoHideSchedulePolicy() {
+  @Test("InlineVideoControlsPolicy schedules auto-hide during active inline playback")
+  func inlineControlsAutoHideSchedulesDuringActivePlayback() {
     #expect(InlineVideoControlsPolicy.autoHideDelay == .seconds(3))
     #expect(
       InlineVideoControlsPolicy.shouldScheduleAutoHide(
@@ -189,6 +206,10 @@ struct InlineMediaTransportTests {
         isFullscreen: false
       )
     )
+  }
+
+  @Test("InlineVideoControlsPolicy suppresses auto-hide when hidden, paused, scrubbing, VoiceOver, or fullscreen")
+  func inlineControlsAutoHideSuppressionCases() {
     #expect(
       !InlineVideoControlsPolicy.shouldScheduleAutoHide(
         showControls: false,
@@ -310,20 +331,6 @@ struct InlineMediaTransportTests {
 
     try await Task.sleep(for: .milliseconds(45))
     #expect(fireCount == 1)
-  }
-
-  private func makeHLSModel() -> VideoModel {
-    let url = URL(fileURLWithPath: "/inline-seek-fixture/video.m3u8")
-    return VideoModel(
-      id: "inline-seek-\(UUID().uuidString)",
-      url: url,
-      type: .hlsStream(
-        playlistURL: url,
-        cid: CIDString(CID.fromDAGCBOR(Data("inline-seek-cid".utf8))),
-        aspectRatio: nil
-      ),
-      aspectRatio: 16.0 / 9.0
-    )
   }
 }
 
