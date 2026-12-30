@@ -495,7 +495,6 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
         card.removeTarget(nil, action: nil, for: .allEvents)
         card.addTarget(self, action: #selector(topicCardTapped(_:)), for: .touchUpInside)
         if card.superview !== topicsScrollView { topicsScrollView.addSubview(card) }
-        topicsScrollView.panGestureRecognizer.require(toFail: card.fanScrubGesture)
         visibleTopicCards[index] = card
       }
       let x = isRightToLeft ? layout.topicsContentWidth - layout.topicCardX[index] - size.width : layout.topicCardX[index]

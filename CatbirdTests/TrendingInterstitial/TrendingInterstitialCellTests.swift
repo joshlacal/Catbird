@@ -349,6 +349,65 @@ struct TrendingInterstitialCellTests {
     #expect(control.transform == .identity)
     #expect(control.alpha == 1)
   }
+
+  @Test("Fan scrub gesture gates horizontal fan drags, allows outer paging and vertical scrolling, and survives reuse")
+  func fanScrubGestureDelegateAndReuse() async throws {
+    let appState = try await makeAppState()
+    let card = try makeConfiguredTopicCard(appState: appState, mediaCount: 3)
+    #expect(card.fanScrubGesture.delegate === card)
+
+    let carouselScrollView = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 220))
+    let feedScrollView = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+    feedScrollView.addSubview(carouselScrollView)
+    carouselScrollView.addSubview(card)
+
+    let insideFan = CGPoint(x: card.fanFrameForTesting.midX, y: card.fanFrameForTesting.midY)
+    let outsideFan = CGPoint(x: 8, y: 8)
+    let horizontalVelocity = CGPoint(x: 240, y: 12)
+    let verticalVelocity = CGPoint(x: 12, y: 240)
+
+    #expect(card.shouldBeginFanScrub(at: insideFan, velocity: horizontalVelocity))
+    #expect(!card.shouldBeginFanScrub(at: outsideFan, velocity: horizontalVelocity))
+    #expect(!card.shouldBeginFanScrub(at: insideFan, velocity: verticalVelocity))
+
+    #expect(
+      card.gestureRecognizer(card.fanScrubGesture, shouldBeRequiredToFailBy: carouselScrollView.panGestureRecognizer)
+    )
+    #expect(
+      !card.gestureRecognizer(card.fanScrubGesture, shouldBeRequiredToFailBy: feedScrollView.panGestureRecognizer)
+    )
+
+    card.prepareForRecycle()
+    card.removeFromSuperview()
+    #expect(
+      !card.gestureRecognizer(card.fanScrubGesture, shouldBeRequiredToFailBy: carouselScrollView.panGestureRecognizer)
+    )
+
+    let singleMediaCard = try makeConfiguredTopicCard(appState: appState, mediaCount: 1)
+    carouselScrollView.addSubview(singleMediaCard)
+    #expect(!singleMediaCard.shouldBeginFanScrub(at: insideFan, velocity: horizontalVelocity))
+    #expect(
+      !singleMediaCard.gestureRecognizer(
+        singleMediaCard.fanScrubGesture,
+        shouldBeRequiredToFailBy: carouselScrollView.panGestureRecognizer
+      )
+    )
+
+    let cell = TrendingInterstitialCell(frame: .zero)
+    let first = TrendingFeedContent(trends: [makeTopic("First Topic")], videos: [])
+    _ = layOut(cell, content: first, appState: appState)
+    cell.prepareForReuse()
+    let second = TrendingFeedContent(trends: [makeTopic("Second Topic")], videos: [])
+    _ = layOut(cell, content: second, appState: appState)
+    let reusedCard = try #require(descendants(of: TrendingTopicCardView.self, in: cell).first)
+    #expect(reusedCard.fanScrubGesture.delegate === reusedCard)
+    #expect(
+      !reusedCard.gestureRecognizer(
+        reusedCard.fanScrubGesture,
+        shouldBeRequiredToFailBy: feedScrollView.panGestureRecognizer
+      )
+    )
+  }
 }
 
 private extension UICollectionViewLayoutAttributes {

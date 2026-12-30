@@ -29,10 +29,8 @@ final class TrendingTopicCardView: TrendingCardControl {
   var startedImageRequestCountForTesting: Int {
     (fanSlots + participantSlots).reduce(0) { $0 + $1.startedRequestCountForTesting }
   }
-
-  var fanShadowOpacitiesForTesting: [Float] {
-    fanCards.filter { !$0.isHidden }.map(\.layer.shadowOpacity)
-  }
+  var fanShadowOpacitiesForTesting: [Float] { fanCards.filter { !$0.isHidden }.map(\.layer.shadowOpacity) }
+  var fanFrameForTesting: CGRect { fanView.frame }
 
   private struct AppliedSignature: Equatable {
     let trendLink: String
@@ -268,24 +266,37 @@ extension TrendingTopicCardView {
   }
 
   private func updateCardBorder() {
-    layer.borderColor = TrendingInterstitialColors
-      .cardBorder(isTrueBlackDarkMode: isTrueBlackDarkMode)
-      .resolvedColor(with: traitCollection)
-      .cgColor
+    let border = TrendingInterstitialColors.cardBorder(isTrueBlackDarkMode: isTrueBlackDarkMode)
+    layer.borderColor = border.resolvedColor(with: traitCollection).cgColor
   }
 }
 
 // MARK: - Media Fan Scrubbing
 
-extension TrendingTopicCardView {
+extension TrendingTopicCardView: UIGestureRecognizerDelegate {
   override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
     guard gestureRecognizer === fanScrubGesture else {
       return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
+    return shouldBeginFanScrub(
+      at: fanScrubGesture.location(in: self),
+      velocity: fanScrubGesture.velocity(in: self)
+    )
+  }
+
+  func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    guard gestureRecognizer === fanScrubGesture, appliedMediaCount > 1,
+      let scrollView = superview as? UIScrollView
+    else { return false }
+    return otherGestureRecognizer === scrollView.panGestureRecognizer
+  }
+
+  func shouldBeginFanScrub(at location: CGPoint, velocity: CGPoint) -> Bool {
     guard appliedMediaCount > 1 else { return false }
-    let location = fanScrubGesture.location(in: self)
     guard fanView.frame.insetBy(dx: -Space.xs, dy: -Space.xs).contains(location) else { return false }
-    let velocity = fanScrubGesture.velocity(in: self)
     return abs(velocity.x) > abs(velocity.y) * 1.25
   }
 
@@ -304,9 +315,9 @@ extension TrendingTopicCardView {
       updateFocusedMedia(forLocationX: recognizer.location(in: self).x)
     case .changed:
       updateFocusedMedia(forLocationX: recognizer.location(in: self).x)
-    case .ended, .cancelled, .failed:
+    case .ended, .cancelled, .failed, .possible:
       break
-    default:
+    @unknown default:
       break
     }
   }
@@ -364,15 +375,12 @@ extension TrendingTopicCardView {
       accessibilityCustomActions = nil
       return
     }
+    let name = String(
+      localized: "Cycle preview photo",
+      comment: "VoiceOver custom action to cycle through preview photos on a trending topic card"
+    )
     accessibilityCustomActions = [
-      UIAccessibilityCustomAction(
-        name: String(
-          localized: "Cycle preview photo",
-          comment: "VoiceOver custom action to cycle through preview photos on a trending topic card"
-        ),
-        target: self,
-        selector: #selector(cycleFocusedMediaForAccessibility)
-      )
+      UIAccessibilityCustomAction(name: name, target: self, selector: #selector(cycleFocusedMediaForAccessibility))
     ]
   }
 
