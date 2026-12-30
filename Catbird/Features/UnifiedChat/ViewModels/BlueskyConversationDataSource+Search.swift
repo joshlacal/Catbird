@@ -13,7 +13,8 @@ extension BlueskyConversationDataSource {
       guard message.text.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive]) != nil else {
         continue
       }
-      let sender = message.isFromCurrentUser
+      let sender =
+        message.isFromCurrentUser
         ? String(localized: "You", comment: "Sender name for current user in DM search")
         : (message.senderDisplayName ?? String(localized: "Member", comment: "Fallback DM sender name"))
       let snippet = ChatInboxMessageSearchResult.makeSnippet(from: message.text, query: trimmed)

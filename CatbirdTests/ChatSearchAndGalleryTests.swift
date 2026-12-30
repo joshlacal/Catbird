@@ -1,6 +1,7 @@
 import CatbirdMLSCore
 import Foundation
 import Testing
+
 @testable import Catbird
 
 @Suite("Chat search and shared gallery")
@@ -26,8 +27,10 @@ struct ChatSearchAndGalleryTests {
 
     let hits = [
       ChatSearchMatch(messageID: "m3", seq: 3, sentAt: baseDate, senderName: "Alice", snippet: "sunset 3"),
-      ChatSearchMatch(messageID: "m2", seq: 2, sentAt: baseDate.addingTimeInterval(-60), senderName: "Bob", snippet: "sunset 2"),
-      ChatSearchMatch(messageID: "m1", seq: 1, sentAt: baseDate.addingTimeInterval(-120), senderName: "Alice", snippet: "sunset 1")
+      ChatSearchMatch(
+        messageID: "m2", seq: 2, sentAt: baseDate.addingTimeInterval(-60), senderName: "Bob", snippet: "sunset 2"),
+      ChatSearchMatch(
+        messageID: "m1", seq: 1, sentAt: baseDate.addingTimeInterval(-120), senderName: "Alice", snippet: "sunset 1")
     ]
     state.updateMatches(hits)
     #expect(state.currentMatch?.messageID == "m3")
@@ -71,9 +74,11 @@ struct ChatSearchAndGalleryTests {
     _ = state.stepPrevious()
     #expect(state.currentMatch?.messageID == "m1")
 
-    let expanded = initial + [
-      ChatSearchMatch(messageID: "m0", sentAt: baseDate.addingTimeInterval(-60), senderName: "Alice", snippet: "plan 0")
-    ]
+    let expanded =
+      initial + [
+        ChatSearchMatch(
+          messageID: "m0", sentAt: baseDate.addingTimeInterval(-60), senderName: "Alice", snippet: "plan 0")
+      ]
     state.updateMatches(expanded, preservingMessageID: "m1")
     #expect(state.currentMatch?.messageID == "m1")
     #expect(state.matchCounterLabel == "2 of 3")

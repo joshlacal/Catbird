@@ -93,80 +93,79 @@
     }
 
     private func mountSearchChromeIfNeeded() {
-      if self.searchBarHostController == nil {
-        let bar = ChatInlineSearchBar(
-          state: self.searchState,
-          onQueryChanged: { [weak self] query in
-            self?.scheduleMLSSearch(query: query)
-          },
-          onStepPrevious: { [weak self] in
-            if let match = self?.searchState.stepPrevious() {
-              self?.jumpToMessage(id: match.messageID, seq: match.seq)
-            }
-          },
-          onStepNext: { [weak self] in
-            if let match = self?.searchState.stepNext() {
-              self?.jumpToMessage(id: match.messageID, seq: match.seq)
-            }
-          },
-          onDone: { [weak self] in
-            self?.dismissInChatSearch()
-          }
-        )
-        let wrapped = CatbirdLeafRootView(
-          appState: self.appState,
-          appStateManager: self.appStateManager,
-          sceneContext: self.sceneContext,
-          shellEnvironment: self.shellEnvironment,
-          content: bar
-        )
-        let host = UIHostingController(rootView: wrapped)
-        host.safeAreaRegions = []
-        host.sizingOptions = .intrinsicContentSize
-        host.view.translatesAutoresizingMaskIntoConstraints = false
-        host.view.backgroundColor = .clear
-        self.addChild(host)
-        self.view.addSubview(host.view)
-        NSLayoutConstraint.activate([
-          host.view.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor),
-          host.view.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
-          host.view.trailingAnchor.constraint(equalTo: self.view.trailingAnchor)
-        ])
-        host.didMove(toParent: self)
-        self.searchBarHostController = host
-      }
+      self.mountSearchBarIfNeeded()
+      self.mountSearchBottomBarIfNeeded()
+    }
 
-      if self.searchBottomBarHostController == nil {
-        let bottomBar = ChatSearchBottomBar(
-          onJumpToLatest: { [weak self] in
-            self?.collectionViewController?.scrollToLatestMessageFromSearch()
-          },
-          onOpenSharedGallery: { [weak self] in
-            self?.presentSharedMediaGallery()
+    private func mountSearchBarIfNeeded() {
+      guard self.searchBarHostController == nil else { return }
+      let bar = ChatInlineSearchBar(
+        state: self.searchState,
+        onQueryChanged: { [weak self] query in
+          self?.scheduleMLSSearch(query: query)
+        },
+        onStepPrevious: { [weak self] in
+          if let match = self?.searchState.stepPrevious() {
+            self?.jumpToMessage(id: match.messageID, seq: match.seq)
           }
-        )
-        let wrapped = CatbirdLeafRootView(
-          appState: self.appState,
-          appStateManager: self.appStateManager,
-          sceneContext: self.sceneContext,
-          shellEnvironment: self.shellEnvironment,
-          content: bottomBar
-        )
-        let host = UIHostingController(rootView: wrapped)
-        host.safeAreaRegions = []
-        host.sizingOptions = .intrinsicContentSize
-        host.view.translatesAutoresizingMaskIntoConstraints = false
-        host.view.backgroundColor = .clear
-        self.addChild(host)
-        self.view.addSubview(host.view)
-        NSLayoutConstraint.activate([
-          host.view.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
-          host.view.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
-          host.view.bottomAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.bottomAnchor)
-        ])
-        host.didMove(toParent: self)
-        self.searchBottomBarHostController = host
-      }
+        },
+        onStepNext: { [weak self] in
+          if let match = self?.searchState.stepNext() {
+            self?.jumpToMessage(id: match.messageID, seq: match.seq)
+          }
+        },
+        onDone: { [weak self] in
+          self?.dismissInChatSearch()
+        }
+      )
+      let host = self.makeSearchHostController(content: bar)
+      NSLayoutConstraint.activate([
+        host.view.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor),
+        host.view.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
+        host.view.trailingAnchor.constraint(equalTo: self.view.trailingAnchor)
+      ])
+      host.didMove(toParent: self)
+      self.searchBarHostController = host
+    }
+
+    private func mountSearchBottomBarIfNeeded() {
+      guard self.searchBottomBarHostController == nil else { return }
+      let bottomBar = ChatSearchBottomBar(
+        onJumpToLatest: { [weak self] in
+          self?.collectionViewController?.scrollToLatestMessageFromSearch()
+        },
+        onOpenSharedGallery: { [weak self] in
+          self?.presentSharedMediaGallery()
+        }
+      )
+      let host = self.makeSearchHostController(content: bottomBar)
+      NSLayoutConstraint.activate([
+        host.view.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
+        host.view.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
+        host.view.bottomAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.bottomAnchor)
+      ])
+      host.didMove(toParent: self)
+      self.searchBottomBarHostController = host
+    }
+
+    private func makeSearchHostController<Content: View>(
+      content: Content
+    ) -> UIHostingController<CatbirdLeafRootView<Content>> {
+      let wrapped = CatbirdLeafRootView(
+        appState: self.appState,
+        appStateManager: self.appStateManager,
+        sceneContext: self.sceneContext,
+        shellEnvironment: self.shellEnvironment,
+        content: content
+      )
+      let host = UIHostingController(rootView: wrapped)
+      host.safeAreaRegions = []
+      host.sizingOptions = .intrinsicContentSize
+      host.view.translatesAutoresizingMaskIntoConstraints = false
+      host.view.backgroundColor = .clear
+      self.addChild(host)
+      self.view.addSubview(host.view)
+      return host
     }
 
     private func unmountSearchChrome() {

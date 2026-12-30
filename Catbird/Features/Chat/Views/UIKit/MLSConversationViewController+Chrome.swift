@@ -77,6 +77,30 @@
     }
 
     func updateTrailingMenu(on navigationItem: UINavigationItem) {
+      let primaryActions = self.makePrimaryTrailingActions()
+      let moderationMenu = self.makeModerationMenu()
+      let leaveAction = UIAction(
+        title: String(localized: "Leave Conversation", comment: "Leave encrypted conversation"),
+        image: UIImage(systemName: "rectangle.portrait.and.arrow.right"),
+        attributes: .destructive
+      ) { [weak self] _ in
+        self?.presentLeaveConfirmationAlert()
+      }
+
+      let item = UIBarButtonItem(
+        title: String(localized: "More", comment: "MLS conversation menu"),
+        image: UIImage(systemName: "ellipsis"),
+        menu: UIMenu(children: [
+          UIMenu(options: .displayInline, children: primaryActions),
+          UIMenu(options: .displayInline, children: moderationMenu),
+          UIMenu(options: .displayInline, children: [leaveAction])
+        ])
+      )
+      item.accessibilityIdentifier = "mlsConversation.menu"
+      navigationItem.rightBarButtonItem = item
+    }
+
+    private func makePrimaryTrailingActions() -> [UIMenuElement] {
       let searchAction = UIAction(
         title: String(localized: "Search in Chat", comment: "MLS menu item to open in-chat search"),
         image: UIImage(systemName: "magnifyingglass")
@@ -116,27 +140,7 @@
           self?.presentLabyrinthSettings()
         }
       )
-
-      let moderationMenu = self.makeModerationMenu()
-      let leaveAction = UIAction(
-        title: String(localized: "Leave Conversation", comment: "Leave encrypted conversation"),
-        image: UIImage(systemName: "rectangle.portrait.and.arrow.right"),
-        attributes: .destructive
-      ) { [weak self] _ in
-        self?.presentLeaveConfirmationAlert()
-      }
-
-      let item = UIBarButtonItem(
-        title: String(localized: "More", comment: "MLS conversation menu"),
-        image: UIImage(systemName: "ellipsis"),
-        menu: UIMenu(children: [
-          UIMenu(options: .displayInline, children: primaryActions),
-          UIMenu(options: .displayInline, children: moderationMenu),
-          UIMenu(options: .displayInline, children: [leaveAction])
-        ])
-      )
-      item.accessibilityIdentifier = "mlsConversation.menu"
-      navigationItem.rightBarButtonItem = item
+      return primaryActions
     }
 
     private func makeModerationMenu() -> [UIMenuElement] {

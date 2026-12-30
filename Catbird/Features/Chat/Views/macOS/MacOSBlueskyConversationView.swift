@@ -226,7 +226,9 @@
         )
       )
     }
+  }
 
+  extension MacOSBlueskyConversationView {
     // MARK: - Transcript States
 
     @ViewBuilder

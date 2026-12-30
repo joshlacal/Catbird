@@ -96,12 +96,12 @@
       ZStack {
         ScrollViewReader { proxy in
           ScrollView {
-            LazyVStack(spacing: 4) {
+            LazyVStack(spacing: Space.xs) {
               // Older-messages loading indicator
               if dataSource.hasMoreMessages {
                 ProgressView()
                   .frame(maxWidth: .infinity)
-                  .padding(.vertical, 8)
+                  .padding(.vertical, Space.sm)
                   .onAppear {
                     loadOlderMessagesIfNeeded()
                   }
@@ -111,8 +111,8 @@
                 itemView(for: item)
               }
             }
-            .padding(.top, 8)
-            .padding(.bottom, 8)
+            .padding(.top, Space.sm)
+            .padding(.bottom, Space.sm)
           }
           .onAppear {
             scrollProxy = proxy
@@ -230,8 +230,8 @@
             mentionSource: mentionSource,
             mentionSourceID: mentionSourceID
           )
-          .padding(.horizontal, 16)
-          .padding(.bottom, 8)
+          .padding(.horizontal, Space.lg)
+          .padding(.bottom, Space.sm)
         }
       }
       .task {
@@ -273,62 +273,68 @@
       switch item {
       case .message(let id, let groupPosition, let ownsStatusLine):
         if let message = dataSource.message(for: id) {
-          UnifiedMessageBubble(
-            message: message,
-            navigationPath: $navigationPath,
-            onReactionTapped: { emoji in
-              dataSource.toggleReaction(messageID: id, emoji: emoji)
-            },
-            onLongPress: { bubbleGlobalFrame in
-              reactionOverlay = ReactionOverlayState(
-                messageID: id,
-                bubbleGlobalFrame: bubbleGlobalFrame,
-                isFromCurrentUser: message.isFromCurrentUser
-              )
-            },
-            onReactionLongPress: nil,
-            // A failed send keeps its row with a Retry button unless the account can no longer send.
-            onRetry: dataSource.canRetryFailedSends
-              ? {
-                let pendingID = message.diffableID
-                Task { await dataSource.retryFailedSend(pendingID: pendingID) }
-              }
-              : nil,
-            showSenderInfo: dataSource.isGroupConversation,
-            showSenderName: dataSource.isGroupConversation,
-            groupPosition: groupPosition,
-            ownsStatusLine: ownsStatusLine,
-            timeReveal: timeReveal
-          )
-          .contextMenu {
-            messageContextMenu(for: message)
-          }
-          .padding(.vertical, highlightedMessageID == id ? Space.xs : 0)
-          .background(
-            highlightedMessageID == id ? theme.surface(.elevated) : Color.clear,
-            in: Radius.lg.shape
-          )
-          .overlay(
-            Radius.lg.shape.strokeBorder(
-              highlightedMessageID == id ? theme.accentChrome : Color.clear,
-              lineWidth: 1.5
-            )
-          )
-          .catbirdAnimation(Motion.enter, value: highlightedMessageID)
-          .id(id)
-          .padding(.horizontal, Space.md)
+          messageItemView(message: message, id: id, groupPosition: groupPosition, ownsStatusLine: ownsStatusLine)
         }
-
       case .timeSeparator(_, let date):
         ChatTimestampSeparatorView(date: date)
-
       case .typingIndicator(let avatarURL):
         MacTypingIndicatorView(avatarURL: avatarURL)
           .id("typing-indicator")
-
       case .historyBoundary(_, let text):
         HistoryBoundaryView(text: text, onRestoreFromBackup: onRestoreFromBackup)
       }
+    }
+
+    private func messageItemView(
+      message: DataSource.Message,
+      id: String,
+      groupPosition: UnifiedMessageGroupPosition,
+      ownsStatusLine: Bool
+    ) -> some View {
+      UnifiedMessageBubble(
+        message: message,
+        navigationPath: $navigationPath,
+        onReactionTapped: { emoji in
+          dataSource.toggleReaction(messageID: id, emoji: emoji)
+        },
+        onLongPress: { bubbleGlobalFrame in
+          reactionOverlay = ReactionOverlayState(
+            messageID: id,
+            bubbleGlobalFrame: bubbleGlobalFrame,
+            isFromCurrentUser: message.isFromCurrentUser
+          )
+        },
+        onReactionLongPress: nil,
+        // A failed send keeps its row with a Retry button unless the account can no longer send.
+        onRetry: dataSource.canRetryFailedSends
+          ? {
+            let pendingID = message.diffableID
+            Task { await dataSource.retryFailedSend(pendingID: pendingID) }
+          }
+          : nil,
+        showSenderInfo: dataSource.isGroupConversation,
+        showSenderName: dataSource.isGroupConversation,
+        groupPosition: groupPosition,
+        ownsStatusLine: ownsStatusLine,
+        timeReveal: timeReveal
+      )
+      .contextMenu {
+        messageContextMenu(for: message)
+      }
+      .padding(.vertical, highlightedMessageID == id ? Space.xs : 0)
+      .background(
+        highlightedMessageID == id ? theme.surface(.elevated) : Color.clear,
+        in: Radius.lg.shape
+      )
+      .overlay(
+        Radius.lg.shape.strokeBorder(
+          highlightedMessageID == id ? theme.accentChrome : Color.clear,
+          lineWidth: 1.5
+        )
+      )
+      .catbirdAnimation(Motion.enter, value: highlightedMessageID)
+      .id(id)
+      .padding(.horizontal, Space.md)
     }
 
     private var resolvedUnavailableComposerReason: String? {

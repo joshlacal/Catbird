@@ -38,12 +38,7 @@
         appState: self.appState,
         controller: self.controller,
         onSelectMember: { [weak self] member in
-          self?.dismissPresentedThen {
-            self?.sceneContext.navigationManager.navigate(
-              to: .profile(member.id),
-              in: AppNavigationManager.chatTabIndex
-            )
-          }
+          self?.dismissPresentedThen { self?.navigateToMemberProfile(member) }
         },
         onAddMembers: { [weak self] in
           self?.dismissPresentedThen { self?.presentAddMembersSheet() }
@@ -54,33 +49,19 @@
           }
         },
         onReport: { [weak self] member in
-          self?.dismissPresentedThen {
-            self?.reportMember(member)
-          }
+          self?.dismissPresentedThen { self?.reportMember(member) }
         },
         onBlock: { [weak self] member in
-          self?.dismissPresentedThen {
-            self?.presentBlockSheet(
-              did: member.id,
-              handle: member.handle,
-              displayName: MLSConversationInfoSheet<EmptyView>.name(of: member)
-            )
-          }
+          self?.dismissPresentedThen { self?.blockMember(member) }
         },
         onVerifyMember: { [weak self] member in
-          self?.dismissPresentedThen {
-            self?.presentPeerRepinSheet(peerDID: member.id)
-          }
+          self?.dismissPresentedThen { self?.presentPeerRepinSheet(peerDID: member.id) }
         },
         onSearchInChat: { [weak self] in
-          self?.dismissPresentedThen {
-            self?.presentInChatSearch()
-          }
+          self?.dismissPresentedThen { self?.presentInChatSearch() }
         },
         onOpenSharedGallery: { [weak self] in
-          self?.dismissPresentedThen {
-            self?.presentSharedMediaGallery()
-          }
+          self?.dismissPresentedThen { self?.presentSharedMediaGallery() }
         },
         onLeave: { [weak self] in
           self?.dismissPresentedThen {
@@ -92,6 +73,21 @@
         }
       )
       self.presentHostedSheet(sheet)
+    }
+
+    private func navigateToMemberProfile(_ member: MLSParticipantViewModel) {
+      self.sceneContext.navigationManager.navigate(
+        to: .profile(member.id),
+        in: AppNavigationManager.chatTabIndex
+      )
+    }
+
+    private func blockMember(_ member: MLSParticipantViewModel) {
+      self.presentBlockSheet(
+        did: member.id,
+        handle: member.handle,
+        displayName: MLSConversationInfoSheet<EmptyView>.name(of: member)
+      )
     }
 
     private func reportMember(_ member: MLSParticipantViewModel) {

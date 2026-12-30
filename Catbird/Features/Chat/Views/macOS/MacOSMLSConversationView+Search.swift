@@ -102,9 +102,11 @@
     }
 
     func consumePendingMessageJumpIfNeeded() {
-      guard let target = ChatMessageJumpTargetStore.shared.consumePendingJump(
-        for: conversationId
-      ) else {
+      guard
+        let target = ChatMessageJumpTargetStore.shared.consumePendingJump(
+          for: conversationId
+        )
+      else {
         return
       }
       Task { @MainActor in

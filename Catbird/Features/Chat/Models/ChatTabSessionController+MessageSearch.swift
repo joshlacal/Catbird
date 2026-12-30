@@ -67,18 +67,22 @@ extension ChatTabSessionController {
     let mlsLookup = makeMLSConversationLookup(currentUserDID: appState.userDID)
     return ftsResults.map { hit in
       let meta = mlsLookup[hit.conversationId]
-      let title = meta?.title ?? String(
-        localized: "Encrypted Chat",
-        comment: "Fallback conversation title in unified inbox message search"
-      )
+      let title =
+        meta?.title
+        ?? String(
+          localized: "Encrypted Chat",
+          comment: "Fallback conversation title in unified inbox message search"
+        )
       let senderName: String
       if MLSCredentialBinding.isSameAccount(hit.senderDid, as: appState.userDID) {
         senderName = String(localized: "You", comment: "Sender label for current user's own message")
       } else {
-        senderName = meta?.senderNames[hit.senderDid] ?? String(
-          localized: "Member",
-          comment: "Fallback sender label in unified inbox message search"
-        )
+        senderName =
+          meta?.senderNames[hit.senderDid]
+          ?? String(
+            localized: "Member",
+            comment: "Fallback sender label in unified inbox message search"
+          )
       }
       return ChatInboxMessageSearchResult(
         messageID: hit.messageId,
@@ -107,15 +111,19 @@ extension ChatTabSessionController {
 
     for (convoID, messagesByID) in originalMessagesMap {
       let convo = convoLookup[convoID]
-      let title = convo?.displayTitle(currentUserDID: appState.userDID) ?? String(
-        localized: "Direct Message",
-        comment: "Fallback conversation title for a Bluesky DM in inbox message search"
-      )
+      let title =
+        convo?.displayTitle(currentUserDID: appState.userDID)
+        ?? String(
+          localized: "Direct Message",
+          comment: "Fallback conversation title for a Bluesky DM in inbox message search"
+        )
       for message in messagesByID.values {
-        guard message.text.range(
-          of: query,
-          options: [.caseInsensitive, .diacriticInsensitive]
-        ) != nil else {
+        guard
+          message.text.range(
+            of: query,
+            options: [.caseInsensitive, .diacriticInsensitive]
+          ) != nil
+        else {
           continue
         }
         let senderDID = message.sender.did.didString()

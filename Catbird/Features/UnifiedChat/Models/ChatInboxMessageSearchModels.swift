@@ -44,7 +44,8 @@ struct ChatInboxMessageSearchResult: Identifiable, Equatable, Hashable, Sendable
     let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedQuery.isEmpty else { return attributed }
 
-    let tokens = trimmedQuery
+    let tokens =
+      trimmedQuery
       .components(separatedBy: CharacterSet.whitespacesAndNewlines)
       .filter { !$0.isEmpty }
     for token in tokens {
@@ -64,23 +65,26 @@ struct ChatInboxMessageSearchResult: Identifiable, Equatable, Hashable, Sendable
   }
 
   static func makeSnippet(from text: String, query: String, maxLength: Int = 120) -> String {
-    let collapsed = text
+    let collapsed =
+      text
       .replacingOccurrences(of: "\n", with: " ")
       .trimmingCharacters(in: .whitespacesAndNewlines)
     guard collapsed.count > maxLength else { return collapsed }
 
     if let range = collapsed.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
       let half = maxLength / 2
-      let start = collapsed.index(
-        range.lowerBound,
-        offsetBy: -half,
-        limitedBy: collapsed.startIndex
-      ) ?? collapsed.startIndex
-      let end = collapsed.index(
-        start,
-        offsetBy: maxLength,
-        limitedBy: collapsed.endIndex
-      ) ?? collapsed.endIndex
+      let start =
+        collapsed.index(
+          range.lowerBound,
+          offsetBy: -half,
+          limitedBy: collapsed.startIndex
+        ) ?? collapsed.startIndex
+      let end =
+        collapsed.index(
+          start,
+          offsetBy: maxLength,
+          limitedBy: collapsed.endIndex
+        ) ?? collapsed.endIndex
       let prefix = start > collapsed.startIndex ? "…" : ""
       let suffix = end < collapsed.endIndex ? "…" : ""
       return "\(prefix)\(collapsed[start..<end])\(suffix)"

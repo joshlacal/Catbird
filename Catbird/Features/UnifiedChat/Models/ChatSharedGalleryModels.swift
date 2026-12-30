@@ -73,7 +73,7 @@ struct ChatSharedGalleryItem: Identifiable, Hashable, Sendable {
       return title ?? String(localized: "Shared GIF", comment: "Accessibility label for shared GIF")
     case .audio(let durationMs, _):
       return String(
-        localized: "Voice message, \(Self.formatDuration(ms: durationMs))",
+        localized: "Voice message, \(Self.formatDuration(milliseconds: durationMs))",
         comment: "Accessibility label for shared audio message"
       )
     case .link(_, let domain, let title, _):
@@ -84,8 +84,8 @@ struct ChatSharedGalleryItem: Identifiable, Hashable, Sendable {
     }
   }
 
-  static func formatDuration(ms: UInt64) -> String {
-    let totalSeconds = Int(ms / 1000)
+  static func formatDuration(milliseconds: UInt64) -> String {
+    let totalSeconds = Int(milliseconds / 1000)
     let minutes = totalSeconds / 60
     let seconds = totalSeconds % 60
     return String(format: "%d:%02d", minutes, seconds)
@@ -99,84 +99,60 @@ enum ChatSharedGalleryExtractor {
     senderNameResolver: (String) -> String
   ) -> [ChatSharedGalleryItem] {
     mlsItems.compactMap { item in
-      let sentAt = Date(timeIntervalSince1970: TimeInterval(item.createdAtMs) / 1000.0)
-      let sender = senderNameResolver(item.senderDid)
-      switch item.embed {
-      case .image(let image):
-        let embedData = ImageEmbedData(
-          blobId: image.blobId,
-          key: image.key,
-          iv: image.iv,
-          sha256: image.sha256,
-          contentType: image.contentType,
-          size: image.size,
-          width: image.width,
-          height: image.height,
-          altText: image.altText,
-          blurhash: image.blurhash
-        )
-        return ChatSharedGalleryItem(
-          id: item.id,
-          segment: .media,
-          messageID: item.messageId,
-          seq: item.seq,
-          sentAt: sentAt,
-          senderName: sender,
-          payload: .image(embedData)
-        )
-      case .gif(let gif):
-        guard let url = URL(string: gif.mp4URL) ?? URL(string: gif.tenorURL) else { return nil }
-        let preview = gif.thumbnailURL.flatMap { URL(string: $0) }
-        return ChatSharedGalleryItem(
-          id: item.id,
-          segment: .media,
-          messageID: item.messageId,
-          seq: item.seq,
-          sentAt: sentAt,
-          senderName: sender,
-          payload: .gif(url: url, previewURL: preview, title: gif.title)
-        )
-      case .audio(let audio):
-        return ChatSharedGalleryItem(
-          id: item.id,
-          segment: .media,
-          messageID: item.messageId,
-          seq: item.seq,
-          sentAt: sentAt,
-          senderName: sender,
-          payload: .audio(durationMs: audio.durationMs, transcript: audio.transcript)
-        )
-      case .link(let link):
-        guard let url = URL(string: link.url) else { return nil }
-        let domain = link.domain ?? url.host ?? link.url
-        let title = link.title ?? domain
-        return ChatSharedGalleryItem(
-          id: item.id,
-          segment: .links,
-          messageID: item.messageId,
-          seq: item.seq,
-          sentAt: sentAt,
-          senderName: sender,
-          payload: .link(url: url, domain: domain, title: title, subtitle: link.description)
-        )
-      case .post(let post):
-        return ChatSharedGalleryItem(
-          id: item.id,
-          segment: .posts,
-          messageID: item.messageId,
-          seq: item.seq,
-          sentAt: sentAt,
-          senderName: sender,
-          payload: .post(
-            uri: post.uri,
-            cid: post.cid,
-            authorHandle: post.authorHandle,
-            excerpt: post.text
-          )
-        )
-      case .groupInvitation, .unknown:
-        return nil
-      }
+      galleryItem(from: item, senderNameResolver: senderNameResolver)
+    }
+  }
+
+  private static func galleryItem(
+    from item: MLSMediaMessageItem,
+    senderNameResolver: (String) -> String
+  ) -> ChatSharedGalleryItem? {
+    guard let mapped = mlsSegmentAndPayload(from: item.embed) else {
+      return nil
+    }
+    return ChatSharedGalleryItem(
+      id: item.id,
+      segment: mapped.segment,
+      messageID: item.messageId,
+      seq: item.seq,
+      sentAt: Date(timeIntervalSince1970: TimeInterval(item.createdAtMs) / 1000.0),
+      senderName: senderNameResolver(item.senderDid),
+      payload: mapped.payload
+    )
+  }
+
+  private static func mlsSegmentAndPayload(
+    from embed: MLSMediaEmbed
+  ) -> (segment: ChatSharedGallerySegment, payload: ChatSharedGalleryPayload)? {
+    switch embed {
+    case .image(let image):
+      let embedData = ImageEmbedData(
+        blobId: image.blobId,
+        key: image.key,
+        iv: image.iv,
+        sha256: image.sha256,
+        contentType: image.contentType,
+        size: image.size,
+        width: image.width,
+        height: image.height,
+        altText: image.altText,
+        blurhash: image.blurhash
+      )
+      return (.media, .image(embedData))
+    case .gif(let gif):
+      guard let url = URL(string: gif.mp4URL) ?? URL(string: gif.tenorURL) else { return nil }
+      let preview = gif.thumbnailURL.flatMap { URL(string: $0) }
+      return (.media, .gif(url: url, previewURL: preview, title: gif.title))
+    case .audio(let audio):
+      return (.media, .audio(durationMs: audio.durationMs, transcript: audio.transcript))
+    case .link(let link):
+      guard let url = URL(string: link.url) else { return nil }
+      let domain = link.domain ?? url.host ?? link.url
+      return (.links, .link(url: url, domain: domain, title: link.title ?? domain, subtitle: link.description))
+    case .post(let post):
+      return (.posts, .post(uri: post.uri, cid: post.cid, authorHandle: post.authorHandle, excerpt: post.text))
+    case .groupInvitation, .unknown:
+      return nil
     }
   }
 
@@ -221,76 +197,63 @@ enum ChatSharedGalleryExtractor {
     sentAt: Date,
     sender: String
   ) -> ChatSharedGalleryItem? {
+    guard let mapped = unifiedEmbedPayload(from: embed) else {
+      return nil
+    }
+    return ChatSharedGalleryItem(
+      id: "\(messageID):\(mapped.suffix)",
+      segment: mapped.segment,
+      messageID: messageID,
+      seq: nil,
+      sentAt: sentAt,
+      senderName: sender,
+      payload: mapped.payload
+    )
+  }
+
+  private struct MappedGalleryPayload {
+    let suffix: String
+    let segment: ChatSharedGallerySegment
+    let payload: ChatSharedGalleryPayload
+  }
+
+  private static func unifiedEmbedPayload(from embed: UnifiedEmbed) -> MappedGalleryPayload? {
     switch embed {
     case .image(let image):
-      return ChatSharedGalleryItem(
-        id: "\(messageID):image",
-        segment: .media,
-        messageID: messageID,
-        seq: nil,
-        sentAt: sentAt,
-        senderName: sender,
-        payload: .image(image)
-      )
+      return MappedGalleryPayload(suffix: "image", segment: .media, payload: .image(image))
     case .gif(let gif):
-      return ChatSharedGalleryItem(
-        id: "\(messageID):gif",
+      return MappedGalleryPayload(
+        suffix: "gif",
         segment: .media,
-        messageID: messageID,
-        seq: nil,
-        sentAt: sentAt,
-        senderName: sender,
         payload: .gif(url: gif.url, previewURL: gif.previewURL, title: nil)
       )
     case .audio(let audio):
-      return ChatSharedGalleryItem(
-        id: "\(messageID):audio",
+      return MappedGalleryPayload(
+        suffix: "audio",
         segment: .media,
-        messageID: messageID,
-        seq: nil,
-        sentAt: sentAt,
-        senderName: sender,
         payload: .audio(durationMs: audio.durationMs, transcript: audio.transcript)
       )
     case .link(let link):
       let domain = link.url.host ?? link.url.absoluteString
-      return ChatSharedGalleryItem(
-        id: "\(messageID):link",
-        segment: .links,
-        messageID: messageID,
-        seq: nil,
-        sentAt: sentAt,
-        senderName: sender,
-        payload: .link(
-          url: link.url,
-          domain: domain,
-          title: link.title ?? domain,
-          subtitle: link.description
-        )
+      let payload = ChatSharedGalleryPayload.link(
+        url: link.url,
+        domain: domain,
+        title: link.title ?? domain,
+        subtitle: link.description
       )
+      return MappedGalleryPayload(suffix: "link", segment: .links, payload: payload)
     case .post(let post):
-      return ChatSharedGalleryItem(
-        id: "\(messageID):post",
-        segment: .posts,
-        messageID: messageID,
-        seq: nil,
-        sentAt: sentAt,
-        senderName: sender,
-        payload: .post(
-          uri: post.uri,
-          cid: post.cid,
-          authorHandle: post.authorHandle,
-          excerpt: post.text
-        )
+      let payload = ChatSharedGalleryPayload.post(
+        uri: post.uri,
+        cid: post.cid,
+        authorHandle: post.authorHandle,
+        excerpt: post.text
       )
+      return MappedGalleryPayload(suffix: "post", segment: .posts, payload: payload)
     case .blueskyRecord(let record):
-      return ChatSharedGalleryItem(
-        id: "\(messageID):record",
+      return MappedGalleryPayload(
+        suffix: "record",
         segment: .posts,
-        messageID: messageID,
-        seq: nil,
-        sentAt: sentAt,
-        senderName: sender,
         payload: .post(uri: record.uri, cid: record.cid, authorHandle: nil, excerpt: nil)
       )
     case .tile, .groupInvite, .groupInvitation, .encryptedGroupInviteLink:

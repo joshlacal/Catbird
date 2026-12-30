@@ -48,8 +48,8 @@ struct ChatInboxMessageSearchRow: View {
           .appFont(AppTextRole.footnote.weight(.medium))
           .foregroundStyle(theme.text(.secondary))
           + Text(result.highlightedSnippet(accentColor: theme.accentText))
-            .appFont(AppTextRole.footnote)
-            .foregroundStyle(theme.text(.secondary))
+          .appFont(AppTextRole.footnote)
+          .foregroundStyle(theme.text(.secondary))
       } else {
         Text(result.highlightedSnippet(accentColor: theme.accentText))
           .appFont(AppTextRole.footnote)

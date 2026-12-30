@@ -64,70 +64,80 @@ extension ChatSharedGalleryView {
   private func mediaTileContent(for item: ChatSharedGalleryItem) -> some View {
     switch item.payload {
     case .image(let image):
-      VStack(spacing: Space.xs) {
-        Image(systemName: "photo")
-          .foregroundStyle(theme.accentText)
-        if let altText = image.altText, !altText.isEmpty {
-          Text(altText)
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(theme.text(.secondary))
-            .lineLimit(2)
-            .multilineTextAlignment(.center)
-        } else {
-          Text(item.sentAt, style: .date)
-            .appFont(AppTextRole.caption)
-            .monospacedDigit()
-            .foregroundStyle(theme.text(.secondary))
-        }
-      }
-      .padding(Space.sm)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background(theme.surface(.grouped))
-
+      imageTile(altText: image.altText, sentAt: item.sentAt)
     case .gif(_, let previewURL, let title):
-      if let previewURL {
-        LazyImage(url: previewURL) { state in
-          if let image = state.image {
-            image.resizable().scaledToFill()
-          } else {
-            theme.surface(.grouped)
-          }
-        }
-      } else {
-        VStack(spacing: Space.xs) {
-          Image(systemName: "play.rectangle")
-            .foregroundStyle(theme.accentText)
-          Text(title ?? String(localized: "GIF", comment: "GIF label"))
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(theme.text(.secondary))
-            .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.surface(.grouped))
-      }
-
+      gifTile(previewURL: previewURL, title: title)
     case .audio(let durationMs, let transcript):
-      VStack(spacing: Space.xs) {
-        Image(systemName: "waveform")
-          .foregroundStyle(theme.accentText)
-        Text(ChatSharedGalleryItem.formatDuration(ms: durationMs))
-          .appFont(AppTextRole.caption)
-          .monospacedDigit()
-          .foregroundStyle(theme.text(.primary))
-        if let transcript, !transcript.isEmpty {
-          Text(transcript)
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(theme.text(.secondary))
-            .lineLimit(1)
-        }
-      }
-      .padding(Space.sm)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background(theme.surface(.grouped))
-
+      audioTile(durationMs: durationMs, transcript: transcript)
     case .link, .post:
       EmptyView()
     }
+  }
+
+  private func imageTile(altText: String?, sentAt: Date) -> some View {
+    VStack(spacing: Space.xs) {
+      Image(systemName: "photo")
+        .foregroundStyle(theme.accentText)
+      if let altText, !altText.isEmpty {
+        Text(altText)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
+          .lineLimit(2)
+          .multilineTextAlignment(.center)
+      } else {
+        Text(sentAt, style: .date)
+          .appFont(AppTextRole.caption)
+          .monospacedDigit()
+          .foregroundStyle(theme.text(.secondary))
+      }
+    }
+    .padding(Space.sm)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(theme.surface(.grouped))
+  }
+
+  @ViewBuilder
+  private func gifTile(previewURL: URL?, title: String?) -> some View {
+    if let previewURL {
+      LazyImage(url: previewURL) { state in
+        if let image = state.image {
+          image.resizable().scaledToFill()
+        } else {
+          theme.surface(.grouped)
+        }
+      }
+    } else {
+      VStack(spacing: Space.xs) {
+        Image(systemName: "play.rectangle")
+          .foregroundStyle(theme.accentText)
+        Text(title ?? String(localized: "GIF", comment: "GIF label"))
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
+          .lineLimit(1)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(theme.surface(.grouped))
+    }
+  }
+
+  private func audioTile(durationMs: UInt64, transcript: String?) -> some View {
+    VStack(spacing: Space.xs) {
+      Image(systemName: "waveform")
+        .foregroundStyle(theme.accentText)
+      Text(ChatSharedGalleryItem.formatDuration(milliseconds: durationMs))
+        .appFont(AppTextRole.caption)
+        .monospacedDigit()
+        .foregroundStyle(theme.text(.primary))
+      if let transcript, !transcript.isEmpty {
+        Text(transcript)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
+          .lineLimit(1)
+      }
+    }
+    .padding(Space.sm)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(theme.surface(.grouped))
   }
 
   private func linkRow(
