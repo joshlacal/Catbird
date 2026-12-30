@@ -122,7 +122,7 @@ final class PostShareModel {
   }
 
   static let maxNoteLength = ChatManager.maxMessageGraphemes
-  static let defaultMaxConcurrentDeliveries = 4
+  nonisolated static let defaultMaxConcurrentDeliveries = 4
 
   /// A failure this close to the sheet closing can't have been read, so it is said again afterwards.
   private static let unreadWindow: Duration = .seconds(1)

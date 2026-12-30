@@ -1804,7 +1804,7 @@ final class ChatManager: StateInvalidationSubscriber {
     responseCode: Int,
     response: ChatBskyConvoDefs.MessageView?,
     context: SendMessageContext
-  ) async -> SendMessageOutcome {
+  ) -> SendMessageOutcome {
     let convoId = context.convoId
     guard isCurrentPollingOperation(context.ticket, client: context.client), appState === context.source else {
       // The account was suspended while the server accepted this message. Report the delivery, or
@@ -1844,7 +1844,7 @@ final class ChatManager: StateInvalidationSubscriber {
     existingOriginals[messageView.id] = messageView
     originalMessagesMap[convoId] = existingOriginals
 
-    await updateConversationLastMessage(convoId: convoId, messageView: messageView)
+    updateConversationLastMessage(convoId: convoId, messageView: messageView)
     guard !Task.isCancelled, pollingBarrier.isCurrent(context.ticket, accountDID: pollingAccountDID) else {
       return .failed(.operationFailed(operation: "send this message"), surfaceInErrorState: false)
     }
@@ -1900,7 +1900,7 @@ final class ChatManager: StateInvalidationSubscriber {
         source: source,
         onConfirmedMessage: onConfirmedMessage
       )
-      return await handleSendMessageResponse(
+      return handleSendMessageResponse(
         responseCode: responseCode,
         response: response,
         context: context
