@@ -9,14 +9,13 @@ import ImageIO
 import Petrel
 import SwiftUI
 import Testing
+@testable import Catbird
 
 #if os(iOS)
   import UIKit
 #else
   import AppKit
 #endif
-
-@testable import Catbird
 
 actor RecordedClientUploads {
   struct Entry: Sendable {

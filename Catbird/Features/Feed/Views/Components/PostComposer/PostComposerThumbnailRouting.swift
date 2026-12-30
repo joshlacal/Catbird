@@ -246,12 +246,14 @@ extension PostComposerViewModel {
       guard isPostingClientCurrent(client, targetDID: targetDID, isAlternateAccount: isAlternateAccount) else {
         throw CancellationError()
       }
-      guard let blob = try await uploadThumbnailBlob(
-        using: client,
-        data: processedData,
-        mimeType: mimeType,
-        requireSuccessStatus: true
-      ) else {
+      guard
+        let blob = try await uploadThumbnailBlob(
+          using: client,
+          data: processedData,
+          mimeType: mimeType,
+          requireSuccessStatus: true
+        )
+      else {
         return nil
       }
       guard destination == .public,
