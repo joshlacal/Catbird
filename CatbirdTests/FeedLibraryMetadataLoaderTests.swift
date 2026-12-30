@@ -27,8 +27,14 @@ struct FeedLibraryMetadataLoaderTests {
     var listCalls = 0
     let loader = FeedLibraryMetadataLoader(
       cache: cache,
-      fetchFeedBatch: { _ in feedBatchCalls += 1; return [] },
-      fetchListDetails: { uri in listCalls += 1; return try self.makeListView(uri: uri, name: "Unused") }
+      fetchFeedBatch: { _ in
+        feedBatchCalls += 1
+        return []
+      },
+      fetchListDetails: { uri in
+        listCalls += 1
+        return try self.makeListView(uri: uri, name: "Unused")
+      }
     )
     let fetched = await loader.loadRemaining(
       feedURIs: preparation.uncachedFeedURIs,
