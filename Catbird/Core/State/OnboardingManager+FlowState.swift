@@ -55,8 +55,8 @@ extension OnboardingManager {
     defaults.removeObject(forKey: scopedKey(UserDefaultsKeys.explorerSnapshot, for: did))
   }
 
-  /// True when the user asked to replay onboarding on the next launch for `did`.
   // periphery:ignore - FeedDiscoveryOnboardingTests verifies pending welcome replay state.
+  /// True when the user asked to replay onboarding on the next launch for `did`.
   func hasPendingWelcomeReplay(for did: String) -> Bool {
     let key = scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: did)
     return defaults.bool(forKey: key)
@@ -70,8 +70,8 @@ extension OnboardingManager {
     return true
   }
 
-  /// Immediately presents the welcome onboarding flow for an existing account.
   // periphery:ignore - FeedDiscoveryOnboardingTests exercises manual welcome onboarding replay.
+  /// Immediately presents the welcome onboarding flow for an existing account.
   @MainActor
   func presentWelcomeOnboardingNow(for did: String? = nil, startingAtStep step: Int = 0) {
     let targetDID = did ?? accountDID
