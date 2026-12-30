@@ -1793,7 +1793,7 @@ final class ChatManager: StateInvalidationSubscriber {
 
   private struct SendMessageContext {
     let convoId: String
-    let ticket: PollingBarrierTicket
+    let ticket: AccountPollingBarrier.Ticket
     let client: ATProtoClient
     let source: AppState
     let onConfirmedMessage: ((ChatBskyConvoDefs.MessageView) -> Void)?
@@ -1914,7 +1914,7 @@ final class ChatManager: StateInvalidationSubscriber {
   private func handleSendMessageThrownError(
     _ error: Error,
     convoId: String,
-    ticket: PollingBarrierTicket
+    ticket: AccountPollingBarrier.Ticket
   ) -> SendMessageOutcome {
     guard !Task.isCancelled, pollingBarrier.isCurrent(ticket, accountDID: pollingAccountDID) else {
       return .failed(.operationFailed(operation: "send this message"), surfaceInErrorState: false)

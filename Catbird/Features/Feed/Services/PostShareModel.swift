@@ -104,7 +104,8 @@ final class PostShareModel {
     /// Catches an encrypted chat up before a retry, in case the first try failed because it was behind.
     var refreshEncrypted: @MainActor (_ conversationID: String) async -> Void = { _ in }
     /// Pre-fetches shared encrypted batch state (such as pending requests and member lists) once per batch.
-    var prepareEncryptedBatch: (@MainActor (_ conversationIDs: [String]) async throws -> PostShareEncryptedSender)?
+    var prepareEncryptedBatch: (@MainActor (_ conversationIDs: [String]) async throws -> PostShareEncryptedSender)? =
+      .none
   }
 
   enum DeliveryStatus: Equatable, Sendable {

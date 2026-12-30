@@ -122,6 +122,7 @@ extension PostShareModel {
     var invalidatedOrigin = false
 
     await withTaskGroup(of: BatchItemResult.self) { group in
+      @MainActor
       func scheduleNext() {
         guard nextIndex < targets.count else { return }
         guard services.isOriginValid() else {
@@ -226,6 +227,7 @@ extension PostShareModel {
   private func refreshEncryptedBatch(_ conversationIDs: [String], maxConcurrent: Int) async {
     var nextIndex = 0
     await withTaskGroup(of: Void.self) { group in
+      @MainActor
       func enqueueOne() {
         guard nextIndex < conversationIDs.count, services.isOriginValid() else { return }
         let conversationID = conversationIDs[nextIndex]
