@@ -20,7 +20,7 @@ struct MLSAddGroupMembersSheet: View {
   @State private var routingPayload: RoutingPayload?
   @State private var addTask: Task<Void, Never>?
 
-  private struct RoutingPayload: Identifiable, Hashable {
+  struct RoutingPayload: Identifiable, Hashable, Sendable {
     let id = UUID()
     let inviteLink: MLSInviteRoutingLink
     let directMembers: [MLSParticipantViewModel]
@@ -106,8 +106,29 @@ struct MLSAddGroupMembersSheet: View {
 }
 
 extension MLSAddGroupMembersSheet {
+  struct SplitAddContext: Sendable {
+    let conversationId: String
+    let groupTitle: String
+    let inviterHandle: String?
+    let selectedProfiles: [String: MLSParticipantViewModel]
+  }
+
+  struct SplitAddOperations {
+    let addGroupMembers: @MainActor (String, [String]) async throws -> Void
+    let createInviteLink: @MainActor (CreateInviteLinkInput) async throws -> InviteLinkInfo
+    let onMembersUpdated: @MainActor () async -> Void
+  }
+
+  enum SplitAddOutcome: Equatable, Sendable {
+    case cancelled
+    case dismissed
+    case routing(RoutingPayload)
+    case error(String)
+  }
+
   @MainActor
   private func addSelectedMembers() async {
+    guard !Task.isCancelled else { return }
     let candidateDIDs = newSelectedDIDs
     guard !candidateDIDs.isEmpty, !isAdding else { return }
     guard let coordinator = appState.mlsCoordinator else {
@@ -128,61 +149,100 @@ extension MLSAddGroupMembersSheet {
       client: appState.atProtoClient
     )
     guard !Task.isCancelled else { return }
-    await executeSplitAdd(split, using: coordinator)
+
+    let context = SplitAddContext(
+      conversationId: conversationId,
+      groupTitle: groupTitle,
+      inviterHandle: appState.currentUserProfile?.handle.description,
+      selectedProfiles: selectedProfiles
+    )
+    let operations = SplitAddOperations(
+      addGroupMembers: { convoId, dids in
+        _ = try await coordinator.addGroupMembers(conversationId: convoId, memberDids: dids)
+      },
+      createInviteLink: { input in
+        try await coordinator.createInviteLink(input)
+      },
+      onMembersUpdated: {
+        await onMembersUpdated()
+      }
+    )
+    let outcome = await Self.executeSplitAdd(split, context: context, operations: operations)
+    guard !Task.isCancelled else { return }
+    applySplitAddOutcome(outcome)
   }
 
   @MainActor
-  private func executeSplitAdd(
+  private func applySplitAddOutcome(_ outcome: SplitAddOutcome) {
+    switch outcome {
+    case .cancelled:
+      break
+    case .dismissed:
+      dismiss()
+    case .routing(let payload):
+      routingPayload = payload
+    case .error(let message):
+      errorMessage = message
+    }
+  }
+
+  @MainActor
+  static func executeSplitAdd(
     _ split: MLSGroupSmartSplitResult,
-    using coordinator: MLSClientCoordinator
-  ) async {
+    context: SplitAddContext,
+    operations: SplitAddOperations
+  ) async -> SplitAddOutcome {
+    guard !Task.isCancelled else { return .cancelled }
+
     let directDIDs = split.directNativeInvite
     let scopedDIDs = split.scopedInviteLink
     if !directDIDs.isEmpty {
       do {
-        _ = try await coordinator.addGroupMembers(
-          conversationId: conversationId,
-          memberDids: directDIDs
-        )
-        await onMembersUpdated()
+        try await operations.addGroupMembers(context.conversationId, directDIDs)
       } catch {
-        errorMessage = ChatFailureMessage.text(for: error, context: .addMembers)
-        return
+        guard !(error is CancellationError), !Task.isCancelled else { return .cancelled }
+        return .error(ChatFailureMessage.text(for: error, context: .addMembers))
       }
+      guard !Task.isCancelled else { return .cancelled }
+      await operations.onMembersUpdated()
+      guard !Task.isCancelled else { return .cancelled }
     }
 
     if !scopedDIDs.isEmpty {
-      if await createScopedInviteRouting(split, using: coordinator) {
-        return
-      }
-      if errorMessage != nil { return }
+      guard !Task.isCancelled else { return .cancelled }
+      return await createScopedInviteRouting(split, context: context, operations: operations)
     }
 
-    if directDIDs.isEmpty && scopedDIDs.isEmpty {
-      errorMessage = String(
-        localized: "None of the selected people can be added because of their privacy or block settings.",
-        comment: "Error when Smart Split excludes every selected contact while adding members"
+    if directDIDs.isEmpty {
+      guard !Task.isCancelled else { return .cancelled }
+      return .error(
+        String(
+          localized: "None of the selected people can be added because of their privacy or block settings.",
+          comment: "Error when Smart Split excludes every selected contact while adding members"
+        )
       )
-      return
     }
 
-    dismiss()
+    guard !Task.isCancelled else { return .cancelled }
+    return .dismissed
   }
 
   @MainActor
-  private func createScopedInviteRouting(
+  static func createScopedInviteRouting(
     _ split: MLSGroupSmartSplitResult,
-    using coordinator: MLSClientCoordinator
-  ) async -> Bool {
+    context: SplitAddContext,
+    operations: SplitAddOperations
+  ) async -> SplitAddOutcome {
+    guard !Task.isCancelled else { return .cancelled }
     let sortedScoped = split.scopedInviteLink.sorted()
     let effectiveTitle =
-      groupTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      context.groupTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       ? String(localized: "Encrypted Group", comment: "Fallback group name for scoped invite link")
-      : groupTitle
+      : context.groupTitle
     do {
-      let link = try await coordinator.createInviteLink(
+      let link = try await operations.createInviteLink(
         CreateInviteLinkInput(
-          conversationId: conversationId,
+          conversationId: context.conversationId,
           mode: .open,
           allowedDids: sortedScoped,
           maxUses: UInt32(sortedScoped.count),
@@ -190,22 +250,24 @@ extension MLSAddGroupMembersSheet {
           replaceInviteLinkId: nil,
           previewTitle: effectiveTitle,
           previewDescription: nil,
-          inviterHandle: appState.currentUserProfile?.handle.description
+          inviterHandle: context.inviterHandle
         )
       )
-      await onMembersUpdated()
-      guard let routingLink = MLSInviteRoutingLink(link) else { return false }
-      routingPayload = RoutingPayload(
+      guard !Task.isCancelled else { return .cancelled }
+      await operations.onMembersUpdated()
+      guard !Task.isCancelled else { return .cancelled }
+      guard let routingLink = MLSInviteRoutingLink(link) else { return .dismissed }
+      let payload = RoutingPayload(
         inviteLink: routingLink,
-        directMembers: split.directNativeInvite.compactMap { selectedProfiles[$0] },
-        scopedRecipients: split.scopedInviteLink.compactMap { selectedProfiles[$0] },
-        excludedAllowIncomingNone: split.excludedAllowIncomingNone.compactMap { selectedProfiles[$0] },
-        excludedBlocked: split.excludedBlocked.compactMap { selectedProfiles[$0] }
+        directMembers: split.directNativeInvite.compactMap { context.selectedProfiles[$0] },
+        scopedRecipients: split.scopedInviteLink.compactMap { context.selectedProfiles[$0] },
+        excludedAllowIncomingNone: split.excludedAllowIncomingNone.compactMap { context.selectedProfiles[$0] },
+        excludedBlocked: split.excludedBlocked.compactMap { context.selectedProfiles[$0] }
       )
-      return true
+      return .routing(payload)
     } catch {
-      errorMessage = ChatFailureMessage.text(for: error, context: .addMembers)
-      return false
+      guard !(error is CancellationError), !Task.isCancelled else { return .cancelled }
+      return .error(ChatFailureMessage.text(for: error, context: .addMembers))
     }
   }
 }
