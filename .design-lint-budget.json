@@ -102,16 +102,6 @@
       "raw_color" : 3,
       "raw_spacing" : 3
     },
-    "Catbird/Core/UI/PlatformAgeAccessView.swift" : {
-      "raw_font" : 4,
-      "raw_spacing" : 1,
-      "swiftlint.no_raw_text_style_font" : 4
-    },
-    "Catbird/Core/UI/PlatformAgeSafetyToolsView.swift" : {
-      "raw_color" : 1,
-      "raw_font" : 1,
-      "swiftlint.no_raw_text_style_font" : 1
-    },
     "Catbird/Core/UI/ToastNotification.swift" : {
       "raw_transition" : 1
     },
@@ -556,10 +546,10 @@
     "deprecated_foreground_color" : 58,
     "off_grid_spacing" : 27,
     "raw_animation" : 25,
-    "raw_color" : 180,
+    "raw_color" : 179,
     "raw_corner_radius" : 24,
-    "raw_font" : 82,
-    "raw_spacing" : 359,
+    "raw_font" : 77,
+    "raw_spacing" : 358,
     "raw_symbol_effect" : 3,
     "raw_transition" : 19,
     "small_tap_target" : 1,
@@ -567,8 +557,8 @@
     "swiftlint.no_raw_corner_radius" : 23,
     "swiftlint.no_raw_system_font_size" : 7,
     "swiftlint.no_raw_system_text_style_font" : 2,
-    "swiftlint.no_raw_text_style_font" : 33
+    "swiftlint.no_raw_text_style_font" : 28
   },
   "schemaVersion" : 1,
-  "totalViolations" : 849
+  "totalViolations" : 837
 }
