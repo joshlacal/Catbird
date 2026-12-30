@@ -36,26 +36,26 @@ struct PlatformAgeSafetyLookupSection: View {
       comment: "Placeholder for safety tools account or post lookup input."
     )
     #if os(iOS)
-    CatbirdTextField(
-      text: $input,
-      prompt: prompt,
-      isDisabled: isBusy,
-      autocorrectionDisabled: true,
-      shape: .rounded(.lg),
-      autocapitalization: .never,
-      submitLabel: .search,
-      onSubmit: onLookup
-    )
+      CatbirdTextField(
+        text: $input,
+        prompt: prompt,
+        isDisabled: isBusy,
+        autocorrectionDisabled: true,
+        shape: .rounded(.lg),
+        autocapitalization: .never,
+        submitLabel: .search,
+        onSubmit: onLookup
+      )
     #else
-    CatbirdTextField(
-      text: $input,
-      prompt: prompt,
-      isDisabled: isBusy,
-      autocorrectionDisabled: true,
-      shape: .rounded(.lg),
-      submitLabel: .search,
-      onSubmit: onLookup
-    )
+      CatbirdTextField(
+        text: $input,
+        prompt: prompt,
+        isDisabled: isBusy,
+        autocorrectionDisabled: true,
+        shape: .rounded(.lg),
+        submitLabel: .search,
+        onSubmit: onLookup
+      )
     #endif
   }
 }
@@ -193,9 +193,9 @@ struct PlatformAgeSafetyActionsSection: View {
 struct SafetySheetInlineTitleModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.navigationBarTitleDisplayMode(.inline)
+      content.navigationBarTitleDisplayMode(.inline)
     #else
-    content
+      content
     #endif
   }
 }
