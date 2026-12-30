@@ -56,6 +56,7 @@ extension OnboardingManager {
   }
 
   /// True when the user asked to replay onboarding on the next launch for `did`.
+  // periphery:ignore - FeedDiscoveryOnboardingTests verifies pending welcome replay state.
   func hasPendingWelcomeReplay(for did: String) -> Bool {
     let key = scopedKey(UserDefaultsKeys.pendingWelcomeReplay, for: did)
     return defaults.bool(forKey: key)
@@ -70,6 +71,7 @@ extension OnboardingManager {
   }
 
   /// Immediately presents the welcome onboarding flow for an existing account.
+  // periphery:ignore - FeedDiscoveryOnboardingTests exercises manual welcome onboarding replay.
   @MainActor
   func presentWelcomeOnboardingNow(for did: String? = nil, startingAtStep step: Int = 0) {
     let targetDID = did ?? accountDID
@@ -154,19 +156,6 @@ extension OnboardingManager {
     logger.info("Welcome onboarding completed for: \(targetDID ?? "global")")
   }
 
-  /// Mark settings tip as seen and invalidate TipKit tip
-  @MainActor
-  func markSettingsTipAsSeen() {
-    hasSeenSettingsTip = true
-    saveOnboardingState()
-
-    Task {
-      settingsAccessTip.invalidate(reason: .actionPerformed)
-    }
-
-    logger.info("Settings tip marked as seen")
-  }
-
   /// Reset all onboarding state (for testing or "show tips again" feature)
   @MainActor
   func resetAllOnboarding(for did: String? = nil) {
@@ -188,23 +177,6 @@ extension OnboardingManager {
     defaults.set(true, forKey: Self.resetTipsOnNextLaunchKey)
 
     logger.info("All onboarding state reset for: \(targetDID ?? "global")")
-  }
-
-  /// Force the settings tip to show again (for debugging)
-  @MainActor
-  func forceShowSettingsTip() {
-    hasSeenSettingsTip = false
-    saveOnboardingState()
-
-    Task {
-      settingsAccessTip.invalidate(reason: .actionPerformed)
-      logger.info("Settings tip invalidated and reset for debugging")
-    }
-  }
-
-  /// Check if all onboarding has been completed
-  var hasCompletedAllOnboarding: Bool {
-    hasCompletedWelcome && hasSeenSettingsTip
   }
 
   public struct SignupQueueState: Equatable, Sendable {

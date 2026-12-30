@@ -20,8 +20,6 @@ public struct OnboardingSpatialPrimerView: View {
   @State private var avatarUploadFailure: OnboardingAvatarUploadFailure?
   @Namespace private var glassUnionNamespace
 
-  private var shieldGreen: Color { catbirdTheme.semantic(.encryptionShield) }
-
   public init(
     cohort: OnboardingCohortBranch,
     onContinueToCalibration: @escaping (Int) -> Void,

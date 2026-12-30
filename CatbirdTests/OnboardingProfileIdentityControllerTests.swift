@@ -32,6 +32,12 @@ private actor LockedList<T: Sendable> {
   func append(_ item: T) { items.append(item) }
 }
 
+@MainActor
+private final class MainActorBox<T> {
+  var value: T
+  init(_ value: T) { self.value = value }
+}
+
 private func makeTestBlob(tag: String) -> Blob {
   let payload = Data(tag.utf8)
   return Blob(
@@ -82,7 +88,7 @@ struct OnboardingProfileIdentityControllerTests {
 
     let freshRemote = AppBskyActorProfile(displayName: "Fresh Name", description: "Fresh Bio")
     let recordURI = try ATProtocolURI(uriString: "at://did:plc:alice/app.bsky.actor.profile/self")
-    let recordCID = CID.fromBlob(Data("fresh-record".utf8))
+    let recordCID = CIDString(CID.fromBlob(Data("fresh-record".utf8)))
     let putProfiles = LockedList<AppBskyActorProfile>()
     let transport = OnboardingProfileRecordTransport(
       getRecord: { _ in
@@ -165,22 +171,25 @@ struct OnboardingProfileIdentityControllerTests {
   @Test("Account switch during upload ignores stale completion and does not advance new account")
   @MainActor
   func accountSwitchDuringUploadIgnoresStaleCompletion() async {
-    var activeAccountDID = "did:plc:alice"
-    let controller = OnboardingProfileIdentityController(accountDID: activeAccountDID)
+    let activeAccountDID = MainActorBox("did:plc:alice")
+    let controller = OnboardingProfileIdentityController(accountDID: activeAccountDID.value)
     let uploadStarted = AsyncGate()
     let uploadFinish = AsyncGate()
     let writeDIDs = LockedList<String>()
     let refreshCalls = LockedCounter()
-    var continued = false
+    let continued = MainActorBox(false)
 
-    await controller.prepareAvatar(currentAccountDID: { activeAccountDID }, loadAndPrepare: { Data("alice".utf8) })
+    await controller.prepareAvatar(
+      currentAccountDID: { activeAccountDID.value },
+      loadAndPrepare: { Data("alice".utf8) }
+    )
 
     let saveTask = Task { @MainActor in
       await controller.saveAndContinue(
-        currentAccountDID: { activeAccountDID },
+        currentAccountDID: { activeAccountDID.value },
         resolveDependencies: {
           OnboardingProfileSaveDependencies(
-            accountDID: activeAccountDID,
+            accountDID: activeAccountDID.value,
             uploadBlob: { _ in
               await uploadStarted.open()
               await uploadFinish.wait()
@@ -190,20 +199,20 @@ struct OnboardingProfileIdentityControllerTests {
             refreshProfile: { await refreshCalls.increment() }
           )
         },
-        onContinue: { _ in continued = true }
+        onContinue: { _ in continued.value = true }
       )
     }
 
     await uploadStarted.wait()
-    activeAccountDID = "did:plc:bob"
-    controller.handleAccountChange(newAccountDID: activeAccountDID, initialDisplayName: nil, initialBio: nil)
+    activeAccountDID.value = "did:plc:bob"
+    controller.handleAccountChange(newAccountDID: activeAccountDID.value, initialDisplayName: nil, initialBio: nil)
 
     await uploadFinish.open()
     await saveTask.value
 
     #expect(await writeDIDs.items.isEmpty)
     #expect(await refreshCalls.value == 0)
-    #expect(!continued)
+    #expect(!continued.value)
     #expect(controller.preparedAvatar == nil)
     #expect(!controller.isSaving)
   }
@@ -270,9 +279,9 @@ extension OnboardingProfileIdentityControllerTests {
 
     let writeGate = AsyncGate()
     let writeStarted = AsyncGate()
-    var parentIsSaving = false
-    var childMounted = true
-    var events: [String] = []
+    let parentIsSaving = MainActorBox(false)
+    let childMounted = MainActorBox(true)
+    let events = MainActorBox<[String]>([])
 
     let saveTask = Task { @MainActor in
       await controller.saveAndContinue(
@@ -289,26 +298,26 @@ extension OnboardingProfileIdentityControllerTests {
           )
         },
         onSavingStateChanged: { saving in
-          guard childMounted else { return }
-          parentIsSaving = saving
-          events.append("saving:\(saving)")
+          guard childMounted.value else { return }
+          parentIsSaving.value = saving
+          events.value.append("saving:\(saving)")
         },
         onContinue: { _ in
-          events.append("continue")
-          childMounted = false
+          events.value.append("continue")
+          childMounted.value = false
         }
       )
     }
 
     await writeStarted.wait()
-    #expect(parentIsSaving)
+    #expect(parentIsSaving.value)
 
     await writeGate.open()
     await saveTask.value
 
-    #expect(!childMounted)
-    #expect(!parentIsSaving)
+    #expect(!childMounted.value)
+    #expect(!parentIsSaving.value)
     #expect(!controller.isSaving)
-    #expect(events == ["saving:true", "saving:false", "continue"])
+    #expect(events.value == ["saving:true", "saving:false", "continue"])
   }
 }

@@ -132,9 +132,9 @@ struct OnboardingProfileIdentityTests {
     )
     let starterPackRef = ComAtprotoRepoStrongRef(
       uri: starterPackURI,
-      cid: try CID.parse("bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku")
+      cid: CIDString(try CID.parse("bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"))
     )
-    let website = URI("https://mayalin.example")
+    let website = URI(uriString: "https://mayalin.example")
     let createdAt = ATProtocolDate(date: Date(timeIntervalSince1970: 1_700_000_000))
 
     let existing = AppBskyActorProfile(

@@ -28,10 +28,6 @@ extension OnboardingManager {
     }
   }
 
-  func isEditorialCalmLandingActive(for did: String? = nil) -> Bool {
-    defaults.bool(forKey: scopedKey(UserDefaultsKeys.editorialCalmLanding, for: did))
-  }
-
   @MainActor
   func dismissResumableLensPill(for did: String? = nil) {
     let targetDID = did ?? accountDID
