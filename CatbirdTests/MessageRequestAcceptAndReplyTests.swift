@@ -1,7 +1,8 @@
-@testable import Catbird
 import Foundation
 import Petrel
 import Testing
+
+@testable import Catbird
 
 @MainActor
 @Suite("Message request accept and reply delivery")
@@ -52,7 +53,7 @@ struct MessageRequestAcceptAndReplyTests {
     #expect(sentPayloads.count == 1)
     #expect(appState.chatManager.errorState == nil)
 
-    let retryState = try #require(store.pendingReplyRetry)
+    let retryState = try #require(store.pendingReplyRetry(for: "bsky:maya"))
     #expect(retryState.accountDID == accountDID)
     #expect(MessageRequestRoute.detail("bsky:maya").destination(in: store) == .acceptedReplyRetry(retryState))
     #expect(MessageRequestRoute.detail("bsky:other").destination(in: store) == .handled)
@@ -63,7 +64,7 @@ struct MessageRequestAcceptAndReplyTests {
     #expect(acceptCalls == 1)
     #expect(sentPayloads.count == 2)
     #expect(sentPayloads[1].1 == "Hey Maya, coffee Friday?")
-    #expect(store.pendingReplyRetry == nil)
+    #expect(store.pendingReplyRetries.isEmpty)
   }
 
   @Test("Retrying a different conversation than the failed reply is rejected without sending")
@@ -180,7 +181,7 @@ struct MessageRequestAcceptAndReplyTests {
     #expect(!message.isEmpty)
     #expect(acceptCalls == 1)
     #expect(sendCalls == 1)
-    #expect(store.pendingReplyRetry?.unsentText == "Sounds good!")
+    #expect(store.pendingReplyRetry(for: "mls:designcrit")?.unsentText == "Sounds good!")
 
     shouldThrow = false
     let retryResult = await store.retryAcceptedReply(
@@ -190,7 +191,64 @@ struct MessageRequestAcceptAndReplyTests {
     #expect(retryResult == .accepted(.encrypted(conversationID: "designcrit")))
     #expect(acceptCalls == 1)
     #expect(sendCalls == 2)
-    #expect(store.pendingReplyRetry == nil)
+    #expect(store.pendingReplyRetries.isEmpty)
+  }
+
+  @Test("Two failed replies on the same account preserve the first draft and never accept twice")
+  func twoFailedRepliesOnSameAccountPreserveFirstDraftAndNeverAcceptTwice() async throws {
+    let appState = await makeAcceptAndReplyTestAppState(userDID: accountDID)
+    let itemA = makeAcceptAndReplyTestItem(id: "bsky:alpha", origin: .bluesky(convoID: "alpha"))
+    let itemB = makeAcceptAndReplyTestItem(id: "bsky:beta", origin: .bluesky(convoID: "beta"))
+    var acceptCounts: [String: Int] = [:]
+    var sentPayloads: [(String, String)] = []
+    var shouldSucceedSend = false
+
+    let store = LiveMessageRequestsStore(
+      appState: appState,
+      replyHooks: .init(
+        currentAccountDID: { self.accountDID },
+        acceptItem: { accepted in
+          acceptCounts[accepted.id, default: 0] += 1
+          return .bluesky(convoID: accepted.conversationID)
+        },
+        sendBlueskyReply: { convoID, text in
+          sentPayloads.append((convoID, text))
+          return shouldSucceedSend
+        }
+      )
+    )
+
+    guard case .acceptedReplyFailed = await store.acceptAndReply(itemA, text: "Draft for A") else {
+      Issue.record("Expected acceptedReplyFailed for A")
+      return
+    }
+    guard case .acceptedReplyFailed = await store.acceptAndReply(itemB, text: "Draft for B") else {
+      Issue.record("Expected acceptedReplyFailed for B")
+      return
+    }
+
+    let retryA = try #require(store.pendingReplyRetry(for: itemA.id))
+    let retryB = try #require(store.pendingReplyRetry(for: itemB.id))
+    #expect(store.pendingReplyRetries.count == 2)
+    #expect(retryA.unsentText == "Draft for A")
+    #expect(retryB.unsentText == "Draft for B")
+    #expect(MessageRequestRoute.detail(itemA.id).destination(in: store) == .acceptedReplyRetry(retryA))
+    #expect(MessageRequestRoute.detail(itemB.id).destination(in: store) == .acceptedReplyRetry(retryB))
+
+    shouldSucceedSend = true
+    let retryResultA = await store.retryAcceptedReply(for: .bluesky(convoID: "alpha"), text: retryA.unsentText)
+    #expect(retryResultA == .accepted(.bluesky(convoID: "alpha")))
+    #expect(acceptCounts[itemA.id] == 1)
+    #expect(acceptCounts[itemB.id] == 1)
+    #expect(store.pendingReplyRetry(for: itemA.id) == nil)
+    #expect(MessageRequestRoute.detail(itemB.id).destination(in: store) == .acceptedReplyRetry(retryB))
+
+    let retryResultB = await store.retryAcceptedReply(for: .bluesky(convoID: "beta"), text: retryB.unsentText)
+    #expect(retryResultB == .accepted(.bluesky(convoID: "beta")))
+    #expect(acceptCounts[itemA.id] == 1)
+    #expect(acceptCounts[itemB.id] == 1)
+    #expect(sentPayloads.count == 4)
+    #expect(store.pendingReplyRetries.isEmpty)
   }
 }
 
@@ -219,7 +277,7 @@ struct MessageRequestAcceptAndReplyFencingTests {
 
     let result = await store.acceptAndReply(item, text: "Hi there")
     #expect(result == .cancelled)
-    #expect(store.pendingReplyRetry == nil)
+    #expect(store.pendingReplyRetries.isEmpty)
     #expect(appState.chatManager.errorState == .customServerUnauthorized)
   }
 
@@ -249,7 +307,7 @@ struct MessageRequestAcceptAndReplyFencingTests {
       return
     }
     #expect(sendCalls == 1)
-    #expect(store.pendingReplyRetry != nil)
+    #expect(store.pendingReplyRetry(for: item.id) != nil)
     #expect(appState.chatManager.errorState == .customServerUnauthorized)
 
     activeDID = otherAccountDID
@@ -259,7 +317,7 @@ struct MessageRequestAcceptAndReplyFencingTests {
 
     activeDID = accountDID
     store.invalidate()
-    #expect(store.pendingReplyRetry == nil)
+    #expect(store.pendingReplyRetries.isEmpty)
     let invalidatedRetry = await store.retryAcceptedReply(for: .bluesky(convoID: "maya"), text: "First reply")
     #expect(invalidatedRetry == .cancelled)
     #expect(sendCalls == 1)
@@ -291,7 +349,7 @@ struct MessageRequestAcceptAndReplyFencingTests {
     let result = await store.acceptAndReply(item, text: "Should not send")
     #expect(result == .cancelled)
     #expect(sendCalls == 0)
-    #expect(store.pendingReplyRetry == nil)
+    #expect(store.pendingReplyRetries.isEmpty)
     #expect(appState.chatManager.errorState == .customServerUnauthorized)
   }
 }

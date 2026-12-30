@@ -99,10 +99,7 @@ extension MessageRequestRoute {
   func destination(in store: any MessageRequestsStore) -> MessageRequestDestination {
     switch self {
     case .detail(let id):
-      if let retry = store.pendingReplyRetry,
-         retry.item.id == id,
-         retry.accountDID == store.accountDID
-      {
+      if let retry = store.pendingReplyRetry(for: id) {
         return .acceptedReplyRetry(retry)
       }
       guard let item = store.item(withID: id) else { return .handled }
@@ -296,8 +293,8 @@ struct MessageRequestsScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else if store.isEmpty {
       VStack(spacing: 0) {
-        if let retry = activePendingReplyRetry {
-          pendingReplyRetryBanner(retry)
+        if !activePendingReplyRetries.isEmpty {
+          pendingReplyRetryBanners
         }
         MessageRequestsEmptyState(onOpenSettings: { showingChatSettings = true })
       }
@@ -306,12 +303,9 @@ struct MessageRequestsScreen: View {
     }
   }
 
-  private var activePendingReplyRetry: MessageRequestPendingReplyRetry? {
-    guard let retry = store.pendingReplyRetry,
-          retry.accountDID == appState.userDID,
-          store.accountDID == appState.userDID
-    else { return nil }
-    return retry
+  private var activePendingReplyRetries: [MessageRequestPendingReplyRetry] {
+    guard store.accountDID == appState.userDID else { return [] }
+    return store.pendingReplyRetries.filter { $0.accountDID == appState.userDID }
   }
 
   private var allPendingRequests: [MessageRequestItem] {
@@ -340,8 +334,8 @@ struct MessageRequestsScreen: View {
 
   private var requestList: some View {
     VStack(spacing: 0) {
-      if let retry = activePendingReplyRetry {
-        pendingReplyRetryBanner(retry)
+      if !activePendingReplyRetries.isEmpty {
+        pendingReplyRetryBanners
       }
       if !allPendingRequests.isEmpty {
         filterStrip
@@ -713,16 +707,27 @@ struct MessageRequestsScreen: View {
 
   private func openAcceptedChatAfterReplyFailure(_ retry: MessageRequestPendingReplyRetry) {
     guard retry.accountDID == appState.userDID, store.accountDID == appState.userDID else { return }
-    store.clearPendingReplyRetry()
+    store.clearPendingReplyRetry(for: retry.acceptance)
     onAccepted(retry.acceptance)
+  }
+
+  private var pendingReplyRetryBanners: some View {
+    VStack(spacing: Space.sm) {
+      ForEach(activePendingReplyRetries) { retry in
+        pendingReplyRetryBanner(retry)
+      }
+    }
+    .padding(.horizontal, Space.lg)
+    .padding(.top, Space.md)
+    .padding(.bottom, Space.sm)
   }
 
   private func pendingReplyRetryBanner(_ retry: MessageRequestPendingReplyRetry) -> some View {
     CatbirdNotice(
       tone: .warning,
       title: Text(
-        "Request accepted, reply not sent",
-        comment: "Banner title when an accepted message request has an unsent initial reply"
+        "Reply to \(retry.item.title) not sent",
+        comment: "Banner title when an accepted message request has an unsent initial reply (%@ = sender or chat name)"
       ),
       message: Text(retry.failureMessage),
       actionTitle: Text(
@@ -733,10 +738,7 @@ struct MessageRequestsScreen: View {
         path.append(MessageRequestRoute.detail(retry.item.id))
       }
     )
-    .padding(.horizontal, Space.lg)
-    .padding(.top, Space.md)
-    .padding(.bottom, Space.sm)
-    .accessibilityIdentifier("messageRequests.pendingReplyRetryBanner")
+    .accessibilityIdentifier("messageRequests.pendingReplyRetryBanner.\(retry.item.id)")
   }
 
   private func toggleSelection(for id: MessageRequestItem.ID) {

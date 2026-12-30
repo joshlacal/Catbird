@@ -11,12 +11,14 @@ enum MessageRequestAcceptance: Hashable, Sendable {
 
 /// Retains an accepted request whose initial reply failed to send so the user
 /// can retry only the send in the same account and conversation.
-struct MessageRequestPendingReplyRetry: Equatable, Sendable {
+struct MessageRequestPendingReplyRetry: Equatable, Identifiable, Sendable {
   let accountDID: String
   let item: MessageRequestItem
   let acceptance: MessageRequestAcceptance
   let unsentText: String
   let failureMessage: String
+
+  var id: String { "\(accountDID):\(item.id)" }
 }
 
 /// Outcome of accepting a message request with an optional initial reply,
@@ -48,7 +50,7 @@ protocol MessageRequestsStore: AnyObject, Observable {
   var isLoading: Bool { get }
   var hasLoaded: Bool { get }
   var inFlight: [MessageRequestItem.ID: MessageRequestDecision] { get }
-  var pendingReplyRetry: MessageRequestPendingReplyRetry? { get }
+  var pendingReplyRetries: [MessageRequestPendingReplyRetry] { get }
   var errorMessage: String? { get set }
   /// Verified encrypted requests open through `MLSRequestConversationGate`.
   var usesVerifiedEncryptedDetail: Bool { get }
@@ -63,8 +65,8 @@ protocol MessageRequestsStore: AnyObject, Observable {
     for acceptance: MessageRequestAcceptance,
     text: String
   ) async -> MessageRequestAcceptAndReplyResult
-  /// Clears any retained failed-reply retry state (e.g. when opening the accepted conversation as-is).
-  func clearPendingReplyRetry()
+  /// Clears any retained failed-reply retry state for one accepted conversation.
+  func clearPendingReplyRetry(for acceptance: MessageRequestAcceptance)
   /// Declines the request. Returns true once it has been removed.
   func decline(_ item: MessageRequestItem) async -> Bool
   /// Batch-declines multiple pending Bluesky and/or encrypted requests.
@@ -80,7 +82,11 @@ protocol MessageRequestsStore: AnyObject, Observable {
 }
 
 extension MessageRequestsStore {
-  var pendingReplyRetry: MessageRequestPendingReplyRetry? { nil }
+  var pendingReplyRetries: [MessageRequestPendingReplyRetry] { [] }
+
+  func pendingReplyRetry(for itemID: MessageRequestItem.ID) -> MessageRequestPendingReplyRetry? {
+    pendingReplyRetries.first { $0.item.id == itemID && $0.accountDID == accountDID }
+  }
 
   func item(withID id: MessageRequestItem.ID) -> MessageRequestItem? {
     blueskyRequests.first { $0.id == id } ?? encryptedRequests.first { $0.id == id }
@@ -109,7 +115,7 @@ extension MessageRequestsStore {
     .cancelled
   }
 
-  func clearPendingReplyRetry() {}
+  func clearPendingReplyRetry(for acceptance: MessageRequestAcceptance) {}
 }
 
 // MARK: - Live Store
@@ -127,7 +133,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
   private(set) var isLoading = false
   private(set) var hasLoaded = false
   private(set) var inFlight: [MessageRequestItem.ID: MessageRequestDecision] = [:]
-  private(set) var pendingReplyRetry: MessageRequestPendingReplyRetry?
+  private(set) var pendingReplyRetries: [MessageRequestPendingReplyRetry] = []
   var errorMessage: String?
 
   let usesVerifiedEncryptedDetail = true
@@ -195,11 +201,11 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
     generation = UUID()
     isLoadingEncrypted = false
     isLoading = false
-    pendingReplyRetry = nil
+    pendingReplyRetries.removeAll()
   }
 
-  func clearPendingReplyRetry() {
-    pendingReplyRetry = nil
+  func clearPendingReplyRetry(for acceptance: MessageRequestAcceptance) {
+    removePendingReplyRetry(for: acceptance)
   }
 
   // MARK: Loading
@@ -363,7 +369,7 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
     }
     guard !Task.isCancelled, isCurrentAccount(generation: generation) else { return .cancelled }
     guard !trimmed.isEmpty else {
-      if pendingReplyRetry?.acceptance == acceptance { pendingReplyRetry = nil }
+      removePendingReplyRetry(for: acceptance)
       return .accepted(acceptance)
     }
     guard begin(.accept, on: item) else { return .cancelled }
@@ -377,13 +383,10 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
   ) async -> MessageRequestAcceptAndReplyResult {
     let generation = self.generation
     guard !Task.isCancelled, isCurrentAccount(generation: generation) else { return .cancelled }
-    guard let pending = pendingReplyRetry,
-          pending.accountDID == accountDID,
-          pending.acceptance == acceptance
-    else { return .cancelled }
+    guard let pending = pendingReplyRetry(for: acceptance) else { return .cancelled }
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
-      pendingReplyRetry = nil
+      removePendingReplyRetry(for: acceptance)
       return .accepted(acceptance)
     }
     guard begin(.accept, on: pending.item) else { return .cancelled }
@@ -622,6 +625,28 @@ extension LiveMessageRequestsStore {
     var sendEncryptedReply: (@MainActor (String, String, UUID) async throws -> Void)?
   }
 
+  fileprivate func pendingReplyRetry(for acceptance: MessageRequestAcceptance) -> MessageRequestPendingReplyRetry? {
+    pendingReplyRetries.first {
+      $0.accountDID == accountDID && $0.acceptance == acceptance
+    }
+  }
+
+  fileprivate func upsertPendingReplyRetry(_ retry: MessageRequestPendingReplyRetry) {
+    if let index = pendingReplyRetries.firstIndex(where: {
+      $0.accountDID == retry.accountDID && $0.acceptance == retry.acceptance
+    }) {
+      pendingReplyRetries[index] = retry
+    } else {
+      pendingReplyRetries.append(retry)
+    }
+  }
+
+  fileprivate func removePendingReplyRetry(for acceptance: MessageRequestAcceptance) {
+    pendingReplyRetries.removeAll {
+      $0.accountDID == accountDID && $0.acceptance == acceptance
+    }
+  }
+
   fileprivate func performAcceptForReply(_ item: MessageRequestItem) async -> MessageRequestAcceptance? {
     if let acceptOverride = replyHooks?.acceptItem {
       return await acceptOverride(item)
@@ -671,7 +696,7 @@ extension LiveMessageRequestsStore {
     }
     guard !Task.isCancelled, isCurrentAccount(generation: generation) else { return .cancelled }
     if sent {
-      if pendingReplyRetry?.acceptance == acceptance { pendingReplyRetry = nil }
+      removePendingReplyRetry(for: acceptance)
       return .accepted(acceptance)
     }
     let currentError = appState.chatManager.errorState
@@ -680,12 +705,14 @@ extension LiveMessageRequestsStore {
       appState.chatManager.errorState = priorError
     }
     logger.error("Accepted Bluesky request \(convoID, privacy: .public) but failed to send initial reply")
-    pendingReplyRetry = MessageRequestPendingReplyRetry(
-      accountDID: accountDID,
-      item: item,
-      acceptance: acceptance,
-      unsentText: text,
-      failureMessage: failureMessage
+    upsertPendingReplyRetry(
+      MessageRequestPendingReplyRetry(
+        accountDID: accountDID,
+        item: item,
+        acceptance: acceptance,
+        unsentText: text,
+        failureMessage: failureMessage
+      )
     )
     return .acceptedReplyFailed(acceptance: acceptance, unsentText: text, message: failureMessage)
   }
@@ -707,7 +734,7 @@ extension LiveMessageRequestsStore {
         try ensureCurrent(coordinator, generation: generation)
       }
       guard !Task.isCancelled, isCurrentAccount(generation: generation) else { return .cancelled }
-      if pendingReplyRetry?.acceptance == acceptance { pendingReplyRetry = nil }
+      removePendingReplyRetry(for: acceptance)
       return .accepted(acceptance)
     } catch is CancellationError {
       return .cancelled
@@ -720,12 +747,14 @@ extension LiveMessageRequestsStore {
         """
       )
       let failureMessage = Self.defaultReplyFailureMessage
-      pendingReplyRetry = MessageRequestPendingReplyRetry(
-        accountDID: accountDID,
-        item: item,
-        acceptance: acceptance,
-        unsentText: text,
-        failureMessage: failureMessage
+      upsertPendingReplyRetry(
+        MessageRequestPendingReplyRetry(
+          accountDID: accountDID,
+          item: item,
+          acceptance: acceptance,
+          unsentText: text,
+          failureMessage: failureMessage
+        )
       )
       return .acceptedReplyFailed(acceptance: acceptance, unsentText: text, message: failureMessage)
     }
