@@ -45,6 +45,9 @@
          <TestPlanReference
             reference = "container:TestPlans/NightlyUITests.xctestplan">
          </TestPlanReference>
+         <TestPlanReference
+            reference = "container:TestPlans/NightlyFullAndUITests.xctestplan">
+         </TestPlanReference>
       </TestPlans>
    </TestAction>
    <LaunchAction

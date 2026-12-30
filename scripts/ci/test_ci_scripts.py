@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -1049,6 +1050,54 @@ class DurationShardingGuardrailsTest(unittest.TestCase):
                         f"Scheduled xcode-27 hour collision at {hour:02d}:xx UTC between {seen_hours.get(hour)} and {wf_name}",
                     )
                     seen_hours[hour] = wf_name
+
+    def test_nightly_compatibility_plan_matches_split_targets_and_scheme_defaults(self) -> None:
+        combined_plan = json.loads(
+            (REPO_ROOT / "TestPlans" / "NightlyFullAndUITests.xctestplan").read_text(encoding="utf-8")
+        )
+        unit_plan = json.loads(
+            (REPO_ROOT / "TestPlans" / "NightlyUnitTests.xctestplan").read_text(encoding="utf-8")
+        )
+        ui_plan = json.loads(
+            (REPO_ROOT / "TestPlans" / "NightlyUITests.xctestplan").read_text(encoding="utf-8")
+        )
+
+        self.assertEqual(
+            combined_plan["testTargets"],
+            unit_plan["testTargets"] + ui_plan["testTargets"],
+        )
+
+        scheme_root = ET.fromstring(
+            (REPO_ROOT / "Catbird.xcodeproj" / "xcshareddata" / "xcschemes" / "Catbird.xcscheme").read_text(
+                encoding="utf-8"
+            )
+        )
+        plan_refs = {
+            elem.attrib["reference"]: elem.attrib.get("default")
+            for elem in scheme_root.findall("./TestAction/TestPlans/TestPlanReference")
+        }
+        self.assertEqual(
+            [ref for ref, is_default in plan_refs.items() if is_default == "YES"],
+            ["container:TestPlans/PRUnitTests.xctestplan"],
+        )
+        for non_default_ref in (
+            "container:TestPlans/NightlyUnitTests.xctestplan",
+            "container:TestPlans/NightlyUITests.xctestplan",
+            "container:TestPlans/NightlyFullAndUITests.xctestplan",
+        ):
+            self.assertIn(non_default_ref, plan_refs)
+            self.assertIsNone(plan_refs[non_default_ref])
+
+        unit_wf = (self.WORKFLOWS / "ios-nightly-full-tests.yml").read_text(encoding="utf-8")
+        self.assertIn("-testPlan NightlyUnitTests", unit_wf)
+        self.assertNotIn("NightlyFullAndUITests", unit_wf)
+        self.assertNotIn("NightlyUITests", unit_wf)
+
+        ui_wf = (self.WORKFLOWS / "ios-nightly-ui-tests.yml").read_text(encoding="utf-8")
+        self.assertIn("-testPlan NightlyUITests", ui_wf)
+        self.assertIn("--test-plan TestPlans/NightlyUITests.xctestplan", ui_wf)
+        self.assertNotIn("NightlyFullAndUITests", ui_wf)
+        self.assertNotIn("NightlyUnitTests", ui_wf)
 
     def test_ui_smoke_failure_blocks_the_pr_summary(self) -> None:
         text = (self.WORKFLOWS / "ios-keychain-tests.yml").read_text(encoding="utf-8")
