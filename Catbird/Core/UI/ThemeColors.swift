@@ -818,54 +818,54 @@ struct CatbirdThemeColors: Sendable, Equatable {
   // MARK: - Surface Tokens
 
   func surfaceSRGB(_ surface: CatbirdSurface) -> CatbirdSRGBColor {
-    let e = entry
+    let themeEntry = entry
     switch surface {
-    case .canvas: return e.surfaceCanvasSRGB
-    case .card: return e.surfaceCardSRGB
-    case .elevated: return e.surfaceElevatedSRGB
-    case .grouped: return e.surfaceGroupedSRGB
+    case .canvas: return themeEntry.surfaceCanvasSRGB
+    case .card: return themeEntry.surfaceCardSRGB
+    case .elevated: return themeEntry.surfaceElevatedSRGB
+    case .grouped: return themeEntry.surfaceGroupedSRGB
     }
   }
 
   func surface(_ surface: CatbirdSurface) -> Color {
-    let e = entry
+    let themeEntry = entry
     switch surface {
-    case .canvas: return e.surfaceCanvas
-    case .card: return e.surfaceCard
-    case .elevated: return e.surfaceElevated
-    case .grouped: return e.surfaceGrouped
+    case .canvas: return themeEntry.surfaceCanvas
+    case .card: return themeEntry.surfaceCard
+    case .elevated: return themeEntry.surfaceElevated
+    case .grouped: return themeEntry.surfaceGrouped
     }
   }
 
   // MARK: - Text Tokens
 
   func textSRGB(_ role: CatbirdTextRoleColor) -> CatbirdSRGBColor {
-    let e = entry
+    let themeEntry = entry
     switch role {
-    case .primary: return e.textPrimarySRGB
-    case .secondary: return e.textSecondarySRGB
-    case .tertiary: return e.textTertiarySRGB
-    case .disabled: return e.textDisabledSRGB
+    case .primary: return themeEntry.textPrimarySRGB
+    case .secondary: return themeEntry.textSecondarySRGB
+    case .tertiary: return themeEntry.textTertiarySRGB
+    case .disabled: return themeEntry.textDisabledSRGB
     }
   }
 
   func text(_ role: CatbirdTextRoleColor) -> Color {
-    let e = entry
+    let themeEntry = entry
     switch role {
-    case .primary: return e.textPrimary
-    case .secondary: return e.textSecondary
-    case .tertiary: return e.textTertiary
-    case .disabled: return e.textDisabled
+    case .primary: return themeEntry.textPrimary
+    case .secondary: return themeEntry.textSecondary
+    case .tertiary: return themeEntry.textTertiary
+    case .disabled: return themeEntry.textDisabled
     }
   }
 
   // MARK: - Border Tokens
 
   func border(_ role: CatbirdBorderRole) -> Color {
-    let e = entry
+    let themeEntry = entry
     switch role {
-    case .subtle: return e.borderSubtle
-    case .prominent: return e.borderProminent
+    case .subtle: return themeEntry.borderSubtle
+    case .prominent: return themeEntry.borderProminent
     }
   }
 

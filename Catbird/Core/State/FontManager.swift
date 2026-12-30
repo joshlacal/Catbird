@@ -522,7 +522,7 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
         #endif
     }
     
-    @objc private func contentSizeCategoryDidChange(_: Notification) {
+  @objc private func contentSizeCategoryDidChange(_: Notification) {
         #if os(iOS)
         let newCategory = CrossPlatformContentSizeCategory(from: UIApplication.shared.preferredContentSizeCategory)
         if Thread.isMainThread {
@@ -1033,16 +1033,16 @@ enum CrossPlatformContentSizeCategory: String, CaseIterable, Sendable {
 
     /// The spacing `appFont(_: AppTextRole)` gives body text: the body size's spacing scaled
     /// by the line-spacing multiplier. Retained for native feed parity tests.
-    var roleLineSpacing: CGFloat {
-        let m = activeTypographySnapshot.lineSpacingMultiplier
-        return max(0, Typography.Size.body * (m - 1.0)) * m
-    }
+  var roleLineSpacing: CGFloat {
+    let multiplier = activeTypographySnapshot.lineSpacingMultiplier
+    return max(0, Typography.Size.body * (multiplier - 1.0)) * multiplier
+  }
 
     /// Per-role line spacing scaled by the role's base point size and line-spacing multiplier.
-    func lineSpacing(for role: AppTextRole) -> CGFloat {
-        let m = activeTypographySnapshot.lineSpacingMultiplier
-        return max(0, role.baseSize * (m - 1.0)) * m
-    }
+  func lineSpacing(for role: AppTextRole) -> CGFloat {
+    let multiplier = activeTypographySnapshot.lineSpacingMultiplier
+    return max(0, role.baseSize * (multiplier - 1.0)) * multiplier
+  }
 
     #if DEBUG
     private static let overrideCategoryLock = OSAllocatedUnfairLock<CrossPlatformContentSizeCategory?>(initialState: nil)

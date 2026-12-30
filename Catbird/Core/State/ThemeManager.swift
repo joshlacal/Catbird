@@ -74,34 +74,34 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
     }
 
     /// WCAG AA-large (>= 3.0:1 on canvas and card) chrome accent in sRGB.
-    func chromeSRGB(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> CatbirdSRGBColor {
-        let e = precomputed
-        if colorScheme == .dark {
-            return isHighContrast ? e.chromeDarkHighContrastSRGB : e.chromeDarkSRGB
-        }
-        return isHighContrast ? e.chromeLightHighContrastSRGB : e.chromeLightSRGB
+  func chromeSRGB(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> CatbirdSRGBColor {
+    let accentEntry = precomputed
+    if colorScheme == .dark {
+      return isHighContrast ? accentEntry.chromeDarkHighContrastSRGB : accentEntry.chromeDarkSRGB
     }
+    return isHighContrast ? accentEntry.chromeLightHighContrastSRGB : accentEntry.chromeLightSRGB
+  }
 
-    func chromeColor(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> Color {
-        let e = precomputed
-        if colorScheme == .dark {
-            return isHighContrast ? e.chromeDarkHighContrastColor : e.chromeDarkColor
-        }
-        return isHighContrast ? e.chromeLightHighContrastColor : e.chromeLightColor
+  func chromeColor(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> Color {
+    let accentEntry = precomputed
+    if colorScheme == .dark {
+      return isHighContrast ? accentEntry.chromeDarkHighContrastColor : accentEntry.chromeDarkColor
     }
+    return isHighContrast ? accentEntry.chromeLightHighContrastColor : accentEntry.chromeLightColor
+  }
 
-    func textAccentColor(for colorScheme: ColorScheme) -> Color {
-        let e = precomputed
-        return colorScheme == .dark ? e.textDarkColor : e.textLightColor
-    }
+  func textAccentColor(for colorScheme: ColorScheme) -> Color {
+    let accentEntry = precomputed
+    return colorScheme == .dark ? accentEntry.textDarkColor : accentEntry.textLightColor
+  }
 
-    func onAccentColor(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> Color {
-        let e = precomputed
-        if colorScheme == .dark {
-            return isHighContrast ? e.onAccentDarkHighContrastColor : e.onAccentDarkColor
-        }
-        return isHighContrast ? e.onAccentLightHighContrastColor : e.onAccentLightColor
+  func onAccentColor(for colorScheme: ColorScheme, isHighContrast: Bool = false) -> Color {
+    let accentEntry = precomputed
+    if colorScheme == .dark {
+      return isHighContrast ? accentEntry.onAccentDarkHighContrastColor : accentEntry.onAccentDarkColor
     }
+    return isHighContrast ? accentEntry.onAccentLightHighContrastColor : accentEntry.onAccentLightColor
+  }
 
     #if os(iOS)
     func uiColor(for colorScheme: ColorScheme) -> UIColor {
@@ -633,7 +633,7 @@ enum AccentColorOption: String, CaseIterable, Identifiable, Sendable, Hashable {
     /// Called when the system appearance toggles live (e.g. Control Center Dark ↔ Light)
     /// while the app follows System appearance.
     @MainActor
-    func handleSystemColorSchemeChange(_: ColorScheme) {
+  func handleSystemColorSchemeChange(_: ColorScheme) {
         guard colorSchemeOverride == nil else { return }
         clearLegacyListAppearanceOverrides()
         NotificationCenter.default.post(name: NSNotification.Name("ThemeChanged"), object: nil)
