@@ -18,6 +18,7 @@ struct MLSAddGroupMembersSheet: View {
   @State private var isAdding = false
   @State private var errorMessage: String?
   @State private var routingPayload: RoutingPayload?
+  @State private var addTask: Task<Void, Never>?
 
   private struct RoutingPayload: Identifiable, Hashable {
     let id = UUID()
@@ -61,13 +62,24 @@ struct MLSAddGroupMembersSheet: View {
       .modifier(AddGroupMembersInlineTitleModifier())
       .catbirdSheetToolbar(
         cancelTitle: "Cancel",
-        onCancel: { dismiss() },
+        onCancel: {
+          addTask?.cancel()
+          addTask = nil
+          dismiss()
+        },
         confirmTitle: newSelectedDIDs.isEmpty
           ? "Add"
           : "Add (\(newSelectedDIDs.count))",
         confirmDisabled: newSelectedDIDs.isEmpty || isAdding,
-        onConfirm: { Task { await addSelectedMembers() } }
+        onConfirm: {
+          addTask?.cancel()
+          addTask = Task { await addSelectedMembers() }
+        }
       )
+      .onDisappear {
+        addTask?.cancel()
+        addTask = nil
+      }
       .navigationDestination(item: $routingPayload) { payload in
         MLSInviteRoutingSheet(
           groupTitle: groupTitle,
@@ -115,6 +127,7 @@ extension MLSAddGroupMembersSheet {
       viewerDID: appState.userDID,
       client: appState.atProtoClient
     )
+    guard !Task.isCancelled else { return }
     await executeSplitAdd(split, using: coordinator)
   }
 

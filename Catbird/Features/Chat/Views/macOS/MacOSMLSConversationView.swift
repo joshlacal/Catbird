@@ -82,9 +82,9 @@
             onShowLabyrinthSettings: { showingLabyrinthSettings = true },
             onShowChatCheckup: { showingChatCheckup = true },
             onRequestLeave: { showingLeaveConfirmation = true },
-            onAddMembers: { membershipSheets.showingAddMembersSheet = true },
+            onAddMembers: { membershipSheets.presentAddMembers() },
             onStartGroup: { peer in
-              membershipSheets.startGroupPrefill = EncryptedGroupPrefill(participants: [peer])
+              membershipSheets.presentStartGroup(with: peer)
             },
             onSelectBlockTarget: { blockTarget = $0 },
             onSelectMemberToRemove: { memberToRemove = $0 }
@@ -125,6 +125,7 @@
             messageId: target.messageId,
             onConversationLeft: {
               showingGroupInfo = false
+              membershipSheets.dismissAll()
             }
           )
           .environment(appState)
@@ -152,6 +153,7 @@
             conversationId: conversationId,
             onBlocked: {
               showingGroupInfo = false
+              membershipSheets.dismissAll()
               NotificationCenter.default.post(
                 name: Notification.Name("MLSConversationLeft"),
                 object: conversationId
@@ -173,9 +175,12 @@
           Button(controller.leaveConversationPrompt.cancelButtonTitle, role: .cancel) {}
           Button(controller.leaveConversationPrompt.confirmButtonTitle, role: .destructive) {
             Task {
-              if await controller.leaveCurrentConversation(appState: appState) {
-                showingGroupInfo = false
-              }
+              let succeeded = await controller.leaveCurrentConversation(appState: appState)
+              membershipSheets.applyConversationExit(
+                succeeded: succeeded,
+                hasError: controller.groupInfoError != nil,
+                showingGroupInfo: &showingGroupInfo
+              )
             }
           }
         } message: {
@@ -195,6 +200,7 @@
           Text("Remove \(MacOSMLSConversationInspector.memberDisplayName(member)) from this encrypted group?")
         }
         .task(id: "\(appState.userDID):\(conversationId)") {
+          membershipSheets.dismissAll()
           voiceSender.cancelOrDiscard()
           await controller.initializeConversation(appState: appState)
           controller.consumePendingShareIfNeeded(

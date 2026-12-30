@@ -133,15 +133,18 @@
           )
         },
         onSendSoloViaBluesky: { inviteLink in
-          membershipSheets.soloDMShareLink = inviteLink
+          membershipSheets.presentSoloDMShare(inviteLink)
         },
-        onInvitePeople: { membershipSheets.showingAddMembersSheet = true },
-        onOpenJoinRequests: { membershipSheets.showingJoinRequestsSheet = true },
+        onInvitePeople: { membershipSheets.presentAddMembers() },
+        onOpenJoinRequests: { membershipSheets.presentJoinRequests() },
         onCancelPendingCreation: {
           Task {
-            if await controller.cancelPendingCreation(appState: appState) {
-              showingGroupInfo = false
-            }
+            let succeeded = await controller.cancelPendingCreation(appState: appState)
+            membershipSheets.applyConversationExit(
+              succeeded: succeeded,
+              hasError: controller.groupInfoError != nil,
+              showingGroupInfo: &showingGroupInfo
+            )
           }
         },
         onOpenChatCheckup: { showingChatCheckup = true }

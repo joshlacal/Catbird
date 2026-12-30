@@ -200,7 +200,7 @@
             .fixedSize()
           }
         }
-        if controller.isInviteLinkAdmin {
+        if Self.showsAddMembersButton(isInviteLinkAdmin: controller.isInviteLinkAdmin) {
           Button(action: onAddMembers) {
             Label {
               Text(
@@ -240,7 +240,7 @@
             set: { _ in controller.toggleMute(appState: appState) }
           )
         )
-        if nonSelfParticipants.count == 1, let peer = nonSelfParticipants.first {
+        if let peer = Self.startGroupPeer(from: nonSelfParticipants) {
           Button {
             onStartGroup(peer)
           } label: {
@@ -285,6 +285,17 @@
           }
         }
       }
+    }
+
+    static func showsAddMembersButton(isInviteLinkAdmin: Bool) -> Bool {
+      isInviteLinkAdmin
+    }
+
+    static func startGroupPeer(
+      from nonSelfParticipants: [MLSParticipantViewModel]
+    ) -> MLSParticipantViewModel? {
+      guard nonSelfParticipants.count == 1 else { return nil }
+      return nonSelfParticipants.first
     }
 
     static func memberDisplayName(_ member: MLSParticipantViewModel) -> String {

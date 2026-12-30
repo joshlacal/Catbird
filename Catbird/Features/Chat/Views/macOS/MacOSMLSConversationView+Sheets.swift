@@ -9,6 +9,60 @@
     var showingAddMembersSheet = false
     var showingJoinRequestsSheet = false
     var startGroupPrefill: EncryptedGroupPrefill?
+
+    var hasActiveSheet: Bool {
+      soloDMShareLink != nil
+        || showingAddMembersSheet
+        || showingJoinRequestsSheet
+        || startGroupPrefill != nil
+    }
+
+    mutating func presentSoloDMShare(_ inviteLink: MLSInviteRoutingLink) {
+      dismissAll()
+      soloDMShareLink = inviteLink
+    }
+
+    mutating func presentAddMembers() {
+      dismissAll()
+      showingAddMembersSheet = true
+    }
+
+    mutating func presentJoinRequests() {
+      dismissAll()
+      showingJoinRequestsSheet = true
+    }
+
+    mutating func presentStartGroup(with peer: MLSParticipantViewModel) {
+      dismissAll()
+      startGroupPrefill = EncryptedGroupPrefill(participants: [peer])
+    }
+
+    mutating func dismissAll() {
+      soloDMShareLink = nil
+      showingAddMembersSheet = false
+      showingJoinRequestsSheet = false
+      startGroupPrefill = nil
+    }
+
+    mutating func applyConversationExit(
+      succeeded: Bool,
+      hasError: Bool,
+      showingGroupInfo: inout Bool
+    ) {
+      if succeeded {
+        showingGroupInfo = false
+        dismissAll()
+      } else if hasError {
+        showingGroupInfo = true
+      }
+    }
+
+    static func existingMemberDIDs(memberDIDs: [String], currentUserDID: String) -> Set<String> {
+      Set(
+        memberDIDs.map { MLSProfileEnricher.canonicalDID($0) }
+          + [MLSProfileEnricher.canonicalDID(currentUserDID)]
+      )
+    }
   }
 
   struct MacOSMLSMembershipSheetsModifier: ViewModifier {
@@ -19,9 +73,9 @@
     @Binding var state: MacOSMLSMembershipSheetsState
 
     private var existingMemberDIDs: Set<String> {
-      Set(
-        controller.memberDIDs.map { MLSProfileEnricher.canonicalDID($0) }
-          + [MLSProfileEnricher.canonicalDID(appState.userDID)]
+      MacOSMLSMembershipSheetsState.existingMemberDIDs(
+        memberDIDs: controller.memberDIDs,
+        currentUserDID: appState.userDID
       )
     }
 
