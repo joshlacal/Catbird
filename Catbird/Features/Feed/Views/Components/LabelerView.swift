@@ -10,9 +10,9 @@ import SwiftUI
 
 private enum LabelerDateFormatter {
   nonisolated(unsafe) private static let formatter: RelativeDateTimeFormatter = {
-    let f = RelativeDateTimeFormatter()
-    f.unitsStyle = .short
-    return f
+    let formatter = RelativeDateTimeFormatter()
+    formatter.unitsStyle = .short
+    return formatter
   }()
   private static let lock = NSLock()
 

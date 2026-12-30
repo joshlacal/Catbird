@@ -99,11 +99,20 @@ enum ContentFilterPreview {
       case .shown:
         String(localized: "Shown without a warning.", comment: "Moderation preview summary when labeled posts are shown normally.")
       case .labeled:
-        String(localized: "Posts show a label badge in your feed.", comment: "Moderation preview summary when labeled posts display a badge without blurring.")
+        String(
+          localized: "Posts show a label badge in your feed.",
+          comment: "Moderation preview summary when labeled posts display a badge without blurring."
+        )
       case .contentBlurred(true):
-        String(localized: "Posts show a warning banner until you choose to show them.", comment: "Moderation preview summary when post content is blurred with a reveal button.")
+        String(
+          localized: "Posts show a warning banner until you choose to show them.",
+          comment: "Moderation preview summary when post content is blurred with a reveal button."
+        )
       case .contentBlurred(false):
-        String(localized: "Posts stay hidden behind a warning.", comment: "Moderation preview summary when post content stays permanently blurred.")
+        String(
+          localized: "Posts stay hidden behind a warning.",
+          comment: "Moderation preview summary when post content stays permanently blurred."
+        )
       case .mediaBlurred(true):
         String(localized: "Post text is shown. Images and video are blurred until you choose to show them.", comment: "Moderation preview summary when media is blurred with a reveal button.")
       case .mediaBlurred(false):
@@ -148,12 +157,12 @@ enum ContentFilterPreview {
     now: Date = Date()
   ) -> Outcome? {
     guard LabelerLabelSettings.isSubscribed(labelerDID, prefs: prefs),
-          let source = try? DID(didString: labelerDID)
+      let source = try? DID(didString: labelerDID)
     else { return nil }
 
     var effectivePrefs = prefs
     if let pendingPreference,
-       let index = effectivePrefs.labelers.firstIndex(where: { $0.did == labelerDID })
+      let index = effectivePrefs.labelers.firstIndex(where: { $0.did == labelerDID })
     {
       effectivePrefs.labelers[index].labels[identifier] = pendingPreference
     }

@@ -66,7 +66,7 @@ struct LabelChip: View {
   var systemImage: String? = nil
   var tone: CatbirdTone = .neutral
   private let customTint: Color?
-  var action: (() -> Void)? = nil
+  var action: (() -> Void)?
 
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.colorSchemeContrast) private var contrast

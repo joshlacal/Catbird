@@ -5,8 +5,8 @@
 //  Created for labeler profile support
 //
 
-import SwiftUI
 import Petrel
+import SwiftUI
 
 /// Tab view showing labeler information, policies, and label settings
 struct LabelerInfoTab: View {
@@ -29,7 +29,8 @@ struct LabelerInfoTab: View {
   private var confirmedPrefs: ModerationPrefs? {
     let policy = appState.moderationPolicy
     guard confirmedAccountDID == appState.userDID, policy.isConfirmed,
-          policy.accountDID == appState.userDID else { return nil }
+      policy.accountDID == appState.userDID
+    else { return nil }
     return policy.prefs
   }
 
@@ -98,7 +99,13 @@ struct LabelerInfoTab: View {
 
       CatbirdHairline(extent: .fullWidth)
 
-      subscriptionControlRow
+      LabelerSubscriptionControlRow(
+        isDefaultService: isDefaultService,
+        isSubscribed: isSubscribed,
+        isSavingSubscription: isSavingSubscription,
+        isDisabled: confirmedPrefs == nil || isSaving,
+        onToggle: { setSubscribed($0) }
+      )
 
       if let prefs = confirmedPrefs {
         CatbirdHairline(extent: .fullWidth)
@@ -112,63 +119,6 @@ struct LabelerInfoTab: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(Space.lg)
     .catbirdCard(.panel)
-  }
-
-  @ViewBuilder
-  private var subscriptionControlRow: some View {
-    if isDefaultService {
-      HStack(alignment: .center, spacing: Space.sm) {
-        VStack(alignment: .leading, spacing: Space.hairline) {
-          Text("Bluesky Moderation", comment: "Title for the default Bluesky moderation service status row.")
-            .appFont(AppTextRole.subheadline.weight(.semibold))
-            .foregroundStyle(theme.text(.primary))
-          Text("Always active for your account.", comment: "Subtitle explaining that Bluesky moderation cannot be unsubscribed.")
-            .appCaption()
-            .foregroundStyle(theme.text(.secondary))
-        }
-        Spacer(minLength: Space.sm)
-        CatbirdBadge("Always active", systemImage: "checkmark.shield.fill", tone: .accent)
-      }
-      .accessibilityElement(children: .combine)
-    } else {
-      HStack(alignment: .center, spacing: Space.sm) {
-        Toggle(
-          isOn: Binding(
-            get: { isSubscribed },
-            set: { setSubscribed($0) }
-          )
-        ) {
-          VStack(alignment: .leading, spacing: Space.hairline) {
-            Text("Subscribed", comment: "Toggle label for subscribing to a moderation labeler service.")
-              .appFont(AppTextRole.subheadline.weight(.semibold))
-              .foregroundStyle(theme.text(.primary))
-            Text(
-              isSubscribed
-                ? String(
-                  localized: "Labels from this service apply to your feeds.",
-                  comment: "Subtitle when subscribed to a moderation labeler."
-                )
-                : String(
-                  localized: "Subscribe to configure and apply this service’s labels.",
-                  comment: "Subtitle when not subscribed to a moderation labeler."
-                )
-            )
-            .appCaption()
-            .foregroundStyle(theme.text(.secondary))
-          }
-        }
-        .tint(theme.accentChrome)
-        .disabled(confirmedPrefs == nil || isSaving)
-        .accessibilityIdentifier("profile.labeler.subscription.toggle")
-
-        if isSavingSubscription {
-          ProgressView()
-            .controlSize(.small)
-            .accessibilityLabel(Text("Saving subscription", comment: "Accessibility label for inline subscription saving spinner."))
-        }
-      }
-      .frame(minHeight: ControlHeight.minHitTarget)
-    }
   }
 
   @ViewBuilder
@@ -191,24 +141,13 @@ struct LabelerInfoTab: View {
             CatbirdHairline(extent: .fullWidth)
           }
           let rowPending = pending?.preference(for: row.identifier)
-          let outcome: ContentFilterPreview.Outcome? = {
-            if case .selectable = row.control {
-              return ContentFilterPreview.outcome(
-                for: row.identifier,
-                labelerDID: labelerDID,
-                definitions: definitions,
-                prefs: prefs,
-                pendingPreference: rowPending
-              )
-            }
-            return nil
-          }()
           LabelerLabelRowView(
             row: row,
             pending: rowPending,
             isSaving: isSaving,
             accessibilityID: "profile.labeler.setting.\(row.identifier)",
-            outcome: outcome,
+            outcome: previewOutcome(
+              for: row, definitions: definitions, prefs: prefs, rowPending: rowPending),
             isSavingRow: rowPending != nil || pendingResetIdentifier == row.identifier,
             onSelect: { save(identifier: row.identifier, preference: $0) },
             onReset: { reset(identifier: row.identifier) }
@@ -216,6 +155,22 @@ struct LabelerInfoTab: View {
         }
       }
     }
+  }
+
+  private func previewOutcome(
+    for row: LabelerLabelRow,
+    definitions: [ComAtprotoLabelDefs.LabelValueDefinition],
+    prefs: ModerationPrefs,
+    rowPending: LabelPreference?
+  ) -> ContentFilterPreview.Outcome? {
+    guard case .selectable = row.control else { return nil }
+    return ContentFilterPreview.outcome(
+      for: row.identifier,
+      labelerDID: labelerDID,
+      definitions: definitions,
+      prefs: prefs,
+      pendingPreference: rowPending
+    )
   }
 
   // MARK: - Loading and saving
@@ -235,7 +190,8 @@ struct LabelerInfoTab: View {
       // A confirmed fetch rebuilds `appState.moderationPolicy` before it returns.
       _ = try await manager.refreshSettingsPreferences(expectedAccountDID: account)
       guard loadRequest == request, !Task.isCancelled, manager.accountDID == account,
-            appState.userDID == account else { return }
+        appState.userDID == account
+      else { return }
       confirmedAccountDID = account
     } catch {
       guard loadRequest == request, manager.accountDID == account, appState.userDID == account else { return }
@@ -250,7 +206,8 @@ struct LabelerInfoTab: View {
   /// Subscribes or unsubscribes from this non-default moderation service inline.
   private func setSubscribed(_ enabled: Bool) {
     guard !isDefaultService, let prefs = confirmedPrefs,
-          enabled != LabelerLabelSettings.isSubscribed(labelerDID, prefs: prefs) else { return }
+      enabled != LabelerLabelSettings.isSubscribed(labelerDID, prefs: prefs)
+    else { return }
     let did = labelerDetails.creator.did
     edit(savingSubscription: true) { manager, account in
       if enabled {
@@ -313,6 +270,86 @@ struct LabelerInfoTab: View {
           comment: "Error message when saving a labeler moderation preference fails."
         )
       }
+    }
+  }
+}
+
+private struct LabelerSubscriptionControlRow: View {
+  let isDefaultService: Bool
+  let isSubscribed: Bool
+  let isSavingSubscription: Bool
+  let isDisabled: Bool
+  let onToggle: (Bool) -> Void
+
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    if isDefaultService {
+      HStack(alignment: .center, spacing: Space.sm) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
+          Text(
+            "Bluesky Moderation",
+            comment: "Title for the default Bluesky moderation service status row."
+          )
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          Text(
+            "Always active for your account.",
+            comment: "Subtitle explaining that Bluesky moderation cannot be unsubscribed."
+          )
+          .appCaption()
+          .foregroundStyle(theme.text(.secondary))
+        }
+        Spacer(minLength: Space.sm)
+        CatbirdBadge("Always active", systemImage: "checkmark.shield.fill", tone: .accent)
+      }
+      .accessibilityElement(children: .combine)
+    } else {
+      HStack(alignment: .center, spacing: Space.sm) {
+        Toggle(
+          isOn: Binding(
+            get: { isSubscribed },
+            set: { onToggle($0) }
+          )
+        ) {
+          VStack(alignment: .leading, spacing: Space.hairline) {
+            Text(
+              "Subscribed",
+              comment: "Toggle label for subscribing to a moderation labeler service."
+            )
+            .appFont(AppTextRole.subheadline.weight(.semibold))
+            .foregroundStyle(theme.text(.primary))
+            Text(
+              isSubscribed
+                ? String(
+                  localized: "Labels from this service apply to your feeds.",
+                  comment: "Subtitle when subscribed to a moderation labeler."
+                )
+                : String(
+                  localized: "Subscribe to configure and apply this service’s labels.",
+                  comment: "Subtitle when not subscribed to a moderation labeler."
+                )
+            )
+            .appCaption()
+            .foregroundStyle(theme.text(.secondary))
+          }
+        }
+        .tint(theme.accentChrome)
+        .disabled(isDisabled)
+        .accessibilityIdentifier("profile.labeler.subscription.toggle")
+
+        if isSavingSubscription {
+          ProgressView()
+            .controlSize(.small)
+            .accessibilityLabel(
+              Text(
+                "Saving subscription",
+                comment: "Accessibility label for inline subscription saving spinner."
+              )
+            )
+        }
+      }
+      .frame(minHeight: ControlHeight.minHitTarget)
     }
   }
 }

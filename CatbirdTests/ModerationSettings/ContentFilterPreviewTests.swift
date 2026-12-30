@@ -68,78 +68,86 @@ struct ContentFilterPreviewTests {
     #expect(outcomes.allSatisfy { !$0.summary.localizedCaseInsensitiveContains("text is hidden") })
   }
 
-  @Test("Labeler-scoped outcomes reflect custom content-blur, media-blur, alert, and hide settings")
-  func labelerScopedOutcomes() throws {
-    let service = "did:plc:preview-labeler"
-    let definitions = [
-      ComAtprotoLabelDefs.LabelValueDefinition(
-        identifier: "misleading",
-        severity: "alert",
-        blurs: "content",
-        defaultSetting: "warn",
-        adultOnly: nil,
-        locales: []
-      ),
-      ComAtprotoLabelDefs.LabelValueDefinition(
-        identifier: "ai-media",
-        severity: "inform",
-        blurs: "none",
-        defaultSetting: "warn",
-        adultOnly: nil,
-        locales: []
-      ),
-      ComAtprotoLabelDefs.LabelValueDefinition(
-        identifier: "spoilers",
-        severity: "alert",
-        blurs: "media",
-        defaultSetting: "warn",
-        adultOnly: nil,
-        locales: []
-      )
-    ]
+  private static let previewService = "did:plc:preview-labeler"
 
+  private static let customDefinitions = [
+    ComAtprotoLabelDefs.LabelValueDefinition(
+      identifier: "misleading",
+      severity: "alert",
+      blurs: "content",
+      defaultSetting: "warn",
+      adultOnly: nil,
+      locales: []
+    ),
+    ComAtprotoLabelDefs.LabelValueDefinition(
+      identifier: "ai-media",
+      severity: "inform",
+      blurs: "none",
+      defaultSetting: "warn",
+      adultOnly: nil,
+      locales: []
+    ),
+    ComAtprotoLabelDefs.LabelValueDefinition(
+      identifier: "spoilers",
+      severity: "alert",
+      blurs: "media",
+      defaultSetting: "warn",
+      adultOnly: nil,
+      locales: []
+    )
+  ]
+
+  @Test("Labeler-scoped outcomes reflect subscription and custom blur or alert definitions")
+  func labelerScopedCustomDefinitions() {
     let unsubscribed = ModerationPrefs(adultContentEnabled: true, contentLabelPrefs: [], labelerDIDs: [])
     #expect(
       ContentFilterPreview.outcome(
         for: "misleading",
-        labelerDID: service,
-        definitions: definitions,
+        labelerDID: Self.previewService,
+        definitions: Self.customDefinitions,
         prefs: unsubscribed
       ) == nil
     )
 
-    let subscribed = ModerationPrefs(adultContentEnabled: true, contentLabelPrefs: [], labelerDIDs: [service])
+    let subscribed = ModerationPrefs(
+      adultContentEnabled: true, contentLabelPrefs: [], labelerDIDs: [Self.previewService]
+    )
     #expect(
       ContentFilterPreview.outcome(
         for: "misleading",
-        labelerDID: service,
-        definitions: definitions,
+        labelerDID: Self.previewService,
+        definitions: Self.customDefinitions,
         prefs: subscribed
       ) == .contentBlurred(canReveal: true)
     )
     #expect(
       ContentFilterPreview.outcome(
         for: "ai-media",
-        labelerDID: service,
-        definitions: definitions,
+        labelerDID: Self.previewService,
+        definitions: Self.customDefinitions,
         prefs: subscribed
       ) == .labeled
     )
     #expect(
       ContentFilterPreview.outcome(
         for: "spoilers",
-        labelerDID: service,
-        definitions: definitions,
+        labelerDID: Self.previewService,
+        definitions: Self.customDefinitions,
         prefs: subscribed
       ) == .mediaBlurred(canReveal: true)
     )
+  }
 
-    // Pending preference updates preview immediately before confirmed server response.
+  @Test("Labeler-scoped pending preferences update outcomes before server confirmation")
+  func labelerScopedPendingPreferences() {
+    let subscribed = ModerationPrefs(
+      adultContentEnabled: true, contentLabelPrefs: [], labelerDIDs: [Self.previewService]
+    )
     #expect(
       ContentFilterPreview.outcome(
         for: "misleading",
-        labelerDID: service,
-        definitions: definitions,
+        labelerDID: Self.previewService,
+        definitions: Self.customDefinitions,
         prefs: subscribed,
         pendingPreference: .ignore
       ) == .shown
@@ -147,8 +155,8 @@ struct ContentFilterPreviewTests {
     #expect(
       ContentFilterPreview.outcome(
         for: "misleading",
-        labelerDID: service,
-        definitions: definitions,
+        labelerDID: Self.previewService,
+        definitions: Self.customDefinitions,
         prefs: subscribed,
         pendingPreference: .hide
       ) == .removedFromFeeds(canRevealMedia: true)

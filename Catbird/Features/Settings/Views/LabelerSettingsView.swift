@@ -319,7 +319,7 @@ struct LabelerLabelRowView: View {
   let isSaving: Bool
   let accessibilityID: String
   /// Live moderation engine preview for this row's active choice. `nil` omits the line.
-  var outcome: ContentFilterPreview.Outcome? = nil
+  var outcome: ContentFilterPreview.Outcome?
   /// Whether this specific row is currently saving a preference or reset write.
   var isSavingRow: Bool = false
   let onSelect: (LabelPreference) -> Void
