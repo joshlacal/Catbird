@@ -78,13 +78,13 @@ struct RepostHeaderLabel: View {
   var body: some View {
     HStack(alignment: .center, spacing: Space.xs) {
       Image(systemName: "arrow.2.squarepath")
-        .foregroundColor(metadataColor)
+        .foregroundStyle(metadataColor)
         .appFont(AppTextRole.subheadline)
 
       title
         .appFont(AppTextRole.body)
         .textScale(.secondary)
-        .foregroundColor(metadataColor)
+        .foregroundStyle(metadataColor)
         .lineLimit(1)
         .truncationMode(.tail)
         .allowsTightening(true)
@@ -92,12 +92,12 @@ struct RepostHeaderLabel: View {
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityLabel(accessibilityTitle)
     }
-    .padding(.leading, 3)
+    .padding(.leading, Space.xs)
   }
 
   static func title(name: String, badge: Text?) -> Text {
     if let badge {
-      let nameWithBadge = Text(name) + Text(verbatim: " ") + badge.font(.caption2)
+      let nameWithBadge = Text(name) + Text(verbatim: " ") + badge
       return Text(
         "Reposted by \(nameWithBadge)",
         comment: "Repost attribution header — variable is the reposter's display name or handle"

@@ -10,6 +10,9 @@
 import NukeUI
 import Petrel
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 struct GalleryEmbedView: View {
   let gallery: AppBskyEmbedGallery.View
@@ -45,6 +48,10 @@ struct GalleryEmbedView: View {
   @Namespace private var imageTransition
   #endif
   @Environment(\.embedCornerRadius) private var embedCornerRadius
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
+  @State private var scrolledIndex: Int? = 0
 
   // MARK: - Constants
   private static let itemSpacing: CGFloat = Space.sm
@@ -130,16 +137,51 @@ struct GalleryEmbedView: View {
   private func carousel(images: [AppBskyEmbedImages.ViewImage]) -> some View {
     let height = carouselHeight
 
-    ScrollView(.horizontal, showsIndicators: false) {
-      LazyHStack(spacing: Self.itemSpacing) {
-        ForEach(Array(images.enumerated()), id: \.element.id) { index, image in
-          carouselItem(image: image, index: index, allImages: images, height: height)
+    ScrollViewReader { proxy in
+      ScrollView(.horizontal, showsIndicators: false) {
+        LazyHStack(spacing: Self.itemSpacing) {
+          ForEach(Array(images.enumerated()), id: \.element.id) { index, image in
+            carouselItem(image: image, index: index, allImages: images, height: height)
+              .id(index)
+          }
+        }
+        .scrollTargetLayout()
+      }
+      .scrollPosition(id: $scrolledIndex)
+      .frame(height: height)
+      .fixedSize(horizontal: false, vertical: true)
+      .overlay(alignment: .bottomTrailing) {
+        if images.count > 1 {
+          GalleryScrubberCapsule(
+            currentIndex: clampedCarouselIndex(count: images.count),
+            totalCount: images.count
+          ) { targetIndex in
+            scrollCarousel(to: targetIndex, count: images.count, proxy: proxy)
+          }
+          .padding(Space.sm)
         }
       }
     }
-    .frame(height: height)
-    .fixedSize(horizontal: false, vertical: true)
     .modifier(macOSGallerySheetModifier(images: images))
+  }
+
+  private func clampedCarouselIndex(count: Int) -> Int {
+    guard count > 0 else { return 0 }
+    return min(max(scrolledIndex ?? 0, 0), count - 1)
+  }
+
+  private func scrollCarousel(to index: Int, count: Int, proxy: ScrollViewProxy) {
+    guard count > 0 else { return }
+    let clamped = min(max(index, 0), count - 1)
+    guard clamped != clampedCarouselIndex(count: count) else { return }
+    let reduceMotion = AccessibilityAccommodationPolicy.isEnabled(
+      system: systemReduceMotion,
+      app: accessibilityPolicy.reduceMotion
+    )
+    Motion.withAnimation(MotionIntent.gesture, reduceMotion: reduceMotion) {
+      scrolledIndex = clamped
+      proxy.scrollTo(clamped, anchor: .leading)
+    }
   }
 
   private func macOSGallerySheetModifier(images: [AppBskyEmbedImages.ViewImage]) -> some ViewModifier {
@@ -252,7 +294,7 @@ struct GalleryEmbedView: View {
 
     ZStack(alignment: .topTrailing) {
       embedCornerRadius.shape
-        .fill(Color.gray.opacity(0.1))
+        .fill(theme.surface(.card))
         .frame(width: width, height: height)
 
       let thumbURL = URL(string: image.thumb.uriString()) ?? URL(string: "about:blank")!
@@ -303,16 +345,6 @@ struct GalleryEmbedView: View {
         }
         .frame(width: width, height: height)
         .modifier(carouselZoomSourceModifier(forIndex: index))
-      }
-      if total > 1 {
-        Text(verbatim: "\(index + 1)/\(total)")
-          .appFont(AppTextRole.caption2.weight(.medium))
-          .foregroundStyle(.white)
-          .padding(.horizontal, Space.sm)
-          .padding(.vertical, Space.hairline)
-          .background(Color.black.opacity(0.55), in: Radius.capsule)
-          .padding(Space.xs)
-          .allowsHitTesting(false)
       }
     }
     .frame(width: width, height: height)
@@ -403,6 +435,114 @@ struct GalleryEmbedView: View {
       }
     }
     .catbirdClip(embedCornerRadius)
+  }
+}
+
+private struct GalleryScrubberCapsule: View {
+  let currentIndex: Int
+  let totalCount: Int
+  let onSelectIndex: (Int) -> Void
+
+  @Environment(\.catbirdTheme) private var theme
+  @State private var dragOriginIndex: Int?
+
+  private static let pointsPerStep: CGFloat = 18
+
+  var body: some View {
+    Button(action: advanceToNext) {
+      HStack(spacing: Space.xs) {
+        Image(systemName: "chevron.left")
+          .appFont(AppTextRole.caption2.weight(.semibold))
+          .foregroundStyle(theme.text(.secondary))
+          .accessibilityHidden(true)
+
+        Text(verbatim: "\(currentIndex + 1) / \(totalCount)")
+          .appFont(AppTextRole.caption2.weight(.semibold))
+          .monospacedDigit()
+          .foregroundStyle(theme.text(.primary))
+
+        Image(systemName: "chevron.right")
+          .appFont(AppTextRole.caption2.weight(.semibold))
+          .foregroundStyle(theme.text(.secondary))
+          .accessibilityHidden(true)
+      }
+      .padding(.horizontal, Space.sm)
+      .padding(.vertical, Space.xs)
+      .catbirdGlass(.regular, interactive: true)
+    }
+    .buttonStyle(.plain)
+    .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+    .contentShape(Rectangle())
+    .highPriorityGesture(scrubGesture)
+    .accessibilityElement(children: .ignore)
+    .accessibilityAddTraits(.isButton)
+    .accessibilityLabel(
+      String(
+        localized: "Gallery scrubber",
+        comment: "Accessibility label for the interactive photo gallery scrubber"
+      )
+    )
+    .accessibilityValue(
+      String(
+        localized: "Image \(currentIndex + 1) of \(totalCount)",
+        comment: "Current image position announced by the gallery scrubber"
+      )
+    )
+    .accessibilityHint(
+      String(
+        localized: "Double-tap to advance, or swipe up or down to scrub between photos.",
+        comment: "Accessibility hint for the interactive photo gallery scrubber"
+      )
+    )
+    .accessibilityAdjustableAction { direction in
+      switch direction {
+      case .increment:
+        selectIndex(currentIndex + 1)
+      case .decrement:
+        selectIndex(currentIndex - 1)
+      @unknown default:
+        break
+      }
+    }
+  }
+
+  private var scrubGesture: some Gesture {
+    DragGesture(minimumDistance: 8)
+      .onChanged { value in
+        let origin = dragOriginIndex ?? currentIndex
+        if dragOriginIndex == nil {
+          dragOriginIndex = origin
+        }
+        let stepDelta = Int((value.translation.width / Self.pointsPerStep).rounded())
+        let target = min(max(origin + stepDelta, 0), max(totalCount - 1, 0))
+        if target != currentIndex {
+          selectIndex(target)
+        }
+      }
+      .onEnded { _ in
+        dragOriginIndex = nil
+      }
+  }
+
+  private func advanceToNext() {
+    guard totalCount > 1 else { return }
+    let next = (currentIndex + 1) % totalCount
+    selectIndex(next)
+  }
+
+  private func selectIndex(_ index: Int) {
+    guard totalCount > 0 else { return }
+    let clamped = min(max(index, 0), totalCount - 1)
+    guard clamped != currentIndex else { return }
+    triggerSelectionHaptic()
+    onSelectIndex(clamped)
+  }
+
+  private func triggerSelectionHaptic() {
+    #if os(iOS)
+    let generator = UISelectionFeedbackGenerator()
+    generator.selectionChanged()
+    #endif
   }
 }
 

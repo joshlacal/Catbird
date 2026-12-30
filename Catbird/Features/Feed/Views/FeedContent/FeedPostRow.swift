@@ -77,11 +77,29 @@ struct FeedPostRow: View, Identifiable {
     @Environment(\.feedInteractionTarget) private var feedInteractionTarget
     @Environment(\.invalidateFeedRowHeight) private var inheritedInvalidateFeedRowHeight
   @Environment(\.isReadOnlyPostPreview) private var isReadOnlyPreview
+  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
     @State private var isSmartFilterRevealed = false
 
     private var effectiveInvalidateHeight: (() -> Void)? {
         onHeightInvalidated ?? inheritedInvalidateFeedRowHeight
     }
+
+  private var effectiveReduceMotion: Bool {
+    AccessibilityAccommodationPolicy.isEnabled(
+      system: systemReduceMotion,
+      app: accessibilityPolicy.reduceMotion
+    )
+  }
+
+  private var smartFilterAuthorName: String {
+    guard let author = (try? viewModel.post.feedViewPost)?.post.author else { return "" }
+    if let displayName = author.displayName, !displayName.isEmpty {
+      return displayName
+    }
+    return "@\(author.handle.description)"
+  }
 
     init(
     viewModel: FeedPostViewModel,
@@ -102,30 +120,17 @@ struct FeedPostRow: View, Identifiable {
     
     var body: some View {
         VStack(spacing: 0) {
-            if viewModel.post.smartFilterCollapseRuleID != nil && !isSmartFilterRevealed {
-                HStack(spacing: 12) {
-                    Image(systemName: "line.3.horizontal.decrease.circle")
-                        .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Collapsed by Smart Filter")
-                            .appFont(AppTextRole.subheadline.weight(.semibold))
-                        Text("This is a private rule on your device.")
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
+            if let ruleID = viewModel.post.smartFilterCollapseRuleID, !isSmartFilterRevealed {
+                SmartFilterCollapsedCard(
+                    ruleID: ruleID,
+                    authorName: smartFilterAuthorName
+                ) {
+                    Motion.withAnimation(MotionIntent.enter, reduceMotion: effectiveReduceMotion) {
+                        isSmartFilterRevealed = true
                     }
-                    Spacer()
-                    Button {
-                        withoutRevealAnimation {
-                            isSmartFilterRevealed = true
-                        }
-                        effectiveInvalidateHeight?()
-                    } label: {
-                        Text("Show", comment: "Button to reveal a post collapsed by a Smart Filter rule")
-                    }
-                    .buttonStyle(.catbird(.muted, size: .sm))
+                    effectiveInvalidateHeight?()
                 }
-                .padding()
-                .accessibilityElement(children: .combine)
+                .catbirdTransition(.opacity)
             } else {
                 EnhancedFeedPost(
                     cachedPost: viewModel.post,
@@ -146,6 +151,7 @@ struct FeedPostRow: View, Identifiable {
                         SmartFilterPendingIndicator().id(viewModel.post.id)
                     }
                 }
+                .catbirdTransition(.opacity)
             }
             
             // Full-width divider
@@ -178,7 +184,7 @@ struct FeedPostRow: View, Identifiable {
                                 .labelStyle(.iconOnly)
 
                         }
-                        .tint(.green)
+                        .tint(catbirdTheme.semantic(.success))
                     
                     
                     Button {
@@ -200,7 +206,7 @@ struct FeedPostRow: View, Identifiable {
                             .imageScale(.large)
                             .labelStyle(.iconOnly)
                     }
-                    .tint(.red)
+                    .tint(catbirdTheme.semantic(.danger))
                 }
             }
             
@@ -229,6 +235,92 @@ struct FeedPostRow: View, Identifiable {
             isSmartFilterRevealed = false
         }
     }
+}
+
+private struct SmartFilterCollapsedCard: View {
+  let ruleID: String
+  let authorName: String
+  let onReveal: () -> Void
+
+  @Environment(AppState.self) private var appState
+  @Environment(\.catbirdTheme) private var theme
+  @State private var showEditRule = false
+
+  private var matchedRule: FeedFilterRule? {
+    SmartFilterRuleStore.shared.compiledRules(for: appState.userDID).rules.first {
+      $0.id.uuidString == ruleID
+    }
+  }
+
+  private var titleText: String {
+    if let rule = matchedRule, !rule.displayText.isEmpty {
+      return String(
+        localized: "Hidden by \(rule.displayText)",
+        comment: "Title on a collapsed post card naming the Smart Filter rule that hid it"
+      )
+    }
+    return String(
+      localized: "Collapsed by Smart Filter",
+      comment: "Fallback title on a collapsed post card when the matching Smart Filter rule is unavailable"
+    )
+  }
+
+  var body: some View {
+    HStack(spacing: Space.md) {
+      Image(systemName: "line.3.horizontal.decrease.circle")
+        .foregroundStyle(theme.text(.secondary))
+        .accessibilityHidden(true)
+
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text(titleText)
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          .lineLimit(2)
+
+        Text("Private on-device filter", comment: "Subtitle explaining that Smart Filter rules run privately on the device")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
+      }
+      .accessibilityElement(children: .combine)
+
+      Spacer(minLength: Space.sm)
+
+      HStack(spacing: Space.sm) {
+        Button {
+          showEditRule = true
+        } label: {
+          Text("Edit Rule", comment: "Button to edit the Smart Filter rule that collapsed a post")
+        }
+        .buttonStyle(.catbird(.quiet, size: .sm))
+
+        Button(action: onReveal) {
+          Text("Show", comment: "Button to reveal a post collapsed by a Smart Filter rule")
+        }
+        .buttonStyle(.catbird(.muted, size: .sm))
+      }
+    }
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.md)
+    .catbirdCard(.embed, radius: .md)
+    .padding(.horizontal, Space.md)
+    .padding(.vertical, Space.sm)
+    .deferredPresentations(when: showEditRule) { anchor in
+      anchor.sheet(isPresented: $showEditRule) {
+        if let rule = matchedRule {
+          SmartFilterEditorSheet(
+            targetActorDID: rule.targetActorDID,
+            actorName: authorName,
+            existingRule: rule,
+            allowsTargetSelection: rule.isHomeWide
+          )
+        } else {
+          NavigationStack {
+            SmartFiltersManagementView()
+          }
+        }
+      }
+    }
+  }
 }
 
 private struct SmartFilterPendingIndicator: View {

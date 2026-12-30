@@ -89,6 +89,17 @@ struct Post: View, Equatable {
     private var sourceLanguages: [Locale.Language] {
         post.langs?.map { $0.lang } ?? []
     }
+
+  private var selectableSourceLanguages: [Locale.Language] {
+    if !sourceLanguages.isEmpty {
+      return sourceLanguages
+    }
+    let targetBase = targetLanguage.baseLanguageCode?.lowercased()
+    let fallbackCodes = ["en", "es", "ja", "fr", "de", "pt", "ko", "zh-Hans"]
+    return fallbackCodes
+      .map { Locale.Language(identifier: $0) }
+      .filter { $0.baseLanguageCode?.lowercased() != targetBase }
+  }
     
     private var targetLanguage: Locale.Language {
         locale.language
@@ -142,10 +153,10 @@ struct Post: View, Equatable {
         }()
         let displayString = displayAttributedString(base: baseForBody, key: key)
 
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             // Main post content with translation inline
             if !post.text.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Space.xs) {
                     // Show translated text or original text
                     #if os(iOS)
                     if useUIKitSelectableText && isSelectable {
@@ -252,7 +263,7 @@ struct Post: View, Equatable {
         .deferredPresentations(when: showLanguageSelection) { anchor in
             anchor
                 .confirmationDialog("Select Language", isPresented: $showLanguageSelection, titleVisibility: .visible) {
-                    ForEach(sourceLanguages, id: \.languageCode) { language in
+                    ForEach(selectableSourceLanguages, id: \.languageCode) { language in
                         Button(languageName(for: language)) {
                             Task {
                                 await setupTranslation(sourceLanguage: language)
@@ -266,19 +277,29 @@ struct Post: View, Equatable {
                 }
         }
 
-            // Translation error with enhanced styling
+            // Translation error with actionable recovery controls
             if let error = translationError {
-                Text(error)
-                    .appFont(AppTextRole.caption)
-                    .foregroundStyle(catbirdTheme.semantic(.danger))
-                    .padding(8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(Color.red.opacity(0.1))
-                    )
+                PostTranslationErrorBanner(
+                    message: error,
+                    onRetry: retryTranslation,
+                    onSelectLanguage: {
+                        showLanguageSelection = true
+                    }
+                )
+                .padding(.horizontal, Self.bodyTextInset)
             }
     // Out-of-band `post.tags` stay hidden on public posts (used for search/mute indexing only).
         }
+
+  private func retryTranslation() {
+    withoutRevealAnimation {
+      translationError = nil
+      showTranslation = false
+      translationConfig = nil
+      shouldPrepareTranslation = false
+    }
+    toggleTranslation()
+  }
     
     private var sourceLanguageNames: String {
         sourceLanguages
@@ -917,4 +938,43 @@ enum PostTranslationGate {
             .replacingOccurrences(of: #"#\S+"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
+}
+
+private struct PostTranslationErrorBanner: View {
+  let message: String
+  let onRetry: () -> Void
+  let onSelectLanguage: () -> Void
+
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(alignment: .top, spacing: Space.sm) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.semantic(.danger))
+          .accessibilityHidden(true)
+
+        Text(message)
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.primary))
+          .fixedSize(horizontal: false, vertical: true)
+      }
+
+      HStack(spacing: Space.sm) {
+        Button(action: onRetry) {
+          Text("Retry", comment: "Button to retry failed post translation")
+        }
+        .buttonStyle(.catbird(.muted, size: .sm))
+
+        Button(action: onSelectLanguage) {
+          Text("Language", comment: "Button to choose a different source language for translation")
+        }
+        .buttonStyle(.catbird(.quiet, size: .sm))
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(Space.sm)
+    .catbirdCard(.notice(.danger), radius: .sm)
+  }
 }

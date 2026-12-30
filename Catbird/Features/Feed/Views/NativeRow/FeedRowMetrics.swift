@@ -36,8 +36,8 @@ enum FeedRowMetrics {
   /// TappableTextView padding(3) on every side. A post without text has no text view, so this
   /// inset is absent above and below its (empty) text frame.
   static let textHorizontal: CGFloat = 3
-    /// Text to language line: TappableTextView padding (3) + `Post`'s VStack spacing (6).
-    static let languageLineTop: CGFloat = 3 + 6
+    /// Text to language line: TappableTextView padding (3) + `Post`'s VStack spacing (`Space.sm`).
+    static let languageLineTop: CGFloat = 3 + Space.sm
     /// The extra space above "Translate from" (`Post.inlineTranslationRow` `.padding(.top, Space.xs)`).
     static let translateLineExtraTop: CGFloat = Space.xs
     /// Language line to action bar: PostRecordText bottom padding (3) + postContentColumn VStack
@@ -73,7 +73,7 @@ enum FeedRowMetrics {
   static let repostBannerHeight: CGFloat = 24       // baseUnit * 8
   static let repostBannerHorizontal: CGFloat = 6    // baseUnit * 2
   static let repostBannerBottom: CGFloat = 6        // baseUnit * 2
-  static let repostBannerLeadInset: CGFloat = 3     // RepostHeaderView .padding(.leading, 3)
+  static let repostBannerLeadInset: CGFloat = Space.xs // RepostHeaderView .padding(.leading, Space.xs)
 
   // MARK: - Embeds (PostModeratedBody / PostEmbed)
 
