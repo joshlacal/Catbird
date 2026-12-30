@@ -160,10 +160,12 @@ struct LabelerLabelSettingsTests {
   @Test("Adult-flagged Bluesky labels are locked while adult content is off; nudity is not")
   func builtinAdultLocked() {
     let listed = rows(["porn", "sexual", "graphic-media", "nudity"], [], prefs(adult: false))
-    #expect(listed.map(\.control) == [
-      .hiddenWhileAdultContentOff, .hiddenWhileAdultContentOff, .hiddenWhileAdultContentOff,
-      .configuredGlobally(.ignore, hasServiceOverride: false),
-    ])
+    #expect(
+      listed.map(\.control) == [
+        .hiddenWhileAdultContentOff, .hiddenWhileAdultContentOff, .hiddenWhileAdultContentOff,
+        .configuredGlobally(.ignore, hasServiceOverride: false)
+      ]
+    )
   }
 
   @Test("Unknown, invalid and duplicate values are left out, in the service's order")

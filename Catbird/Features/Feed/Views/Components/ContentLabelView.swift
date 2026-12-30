@@ -159,7 +159,7 @@ struct ModerationCauseDetailsView: View {
         .padding(.vertical, Space.xs)
         .accessibilityElement(children: .combine)
       }
-            .settingsPageBackground()
+      .settingsPageBackground()
             .navigationTitle("Post Labels")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
