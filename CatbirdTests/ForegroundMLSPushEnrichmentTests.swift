@@ -172,40 +172,60 @@ struct ForegroundMLSPushEnrichmentTests {
 
   // MARK: - Scoped sender DID lookup
 
-  @Test("Direct per-conversation sender lookup matches messageId and ignores invalid senders")
+  @Test("Direct per-conversation sender lookup prioritizes messageId and ignores invalid senders")
   func selectSenderByMessageId() {
     let candidates = [
+      MLSMessageSenderCandidate(messageId: "msg-coord", epoch: 4, seq: 12, senderDid: Self.bobDID),
       MLSMessageSenderCandidate(messageId: "msg-1", epoch: 1, seq: 1, senderDid: "unknown"),
       MLSMessageSenderCandidate(messageId: "msg-2", epoch: 1, seq: 2, senderDid: Self.aliceDID),
       MLSMessageSenderCandidate(messageId: "msg-3", epoch: 1, seq: 3, senderDid: "")
     ]
 
     #expect(
-      ForegroundMLSPushEnrichment.selectSenderDID(from: candidates, messageId: "msg-2")
-        == Self.aliceDID
+      ForegroundMLSPushEnrichment.selectSenderDID(
+        from: candidates, messageId: "msg-2", epoch: 4, seq: 12
+      ) == Self.aliceDID
     )
-    #expect(
-      ForegroundMLSPushEnrichment.selectSenderDID(from: candidates, messageId: "msg-1") == nil
-    )
-    #expect(
-      ForegroundMLSPushEnrichment.selectSenderDID(from: candidates, messageId: "msg-3") == nil
-    )
+    #expect(ForegroundMLSPushEnrichment.selectSenderDID(from: candidates, messageId: "msg-1") == nil)
+    #expect(ForegroundMLSPushEnrichment.selectSenderDID(from: candidates, messageId: "msg-3") == nil)
   }
 
-  @Test("Direct per-conversation sender lookup falls back to epoch and seq")
+  @Test("Direct per-conversation sender lookup falls back to valid epoch and seq")
   func selectSenderFallsBackToEpochAndSeq() {
     let candidates = [
+      MLSMessageSenderCandidate(messageId: "zero-id", epoch: 0, seq: 0, senderDid: Self.aliceDID),
       MLSMessageSenderCandidate(messageId: "stored-id", epoch: 4, seq: 12, senderDid: Self.bobDID)
     ]
 
-    let sender = ForegroundMLSPushEnrichment.selectSenderDID(
-      from: candidates,
-      messageId: "different-push-id",
-      epoch: 4,
-      seq: 12
+    #expect(
+      ForegroundMLSPushEnrichment.selectSenderDID(
+        from: candidates, messageId: "different-push-id", epoch: 4, seq: 12
+      ) == Self.bobDID
     )
+    #expect(
+      ForegroundMLSPushEnrichment.selectSenderDID(
+        from: candidates, messageId: "different-push-id", epoch: 0, seq: 0
+      ) == Self.aliceDID
+    )
+  }
 
-    #expect(sender == Self.bobDID)
+  @Test("Direct per-conversation sender lookup rejects negative epoch or seq")
+  func selectSenderRejectsNegativeCoordinates() {
+    let candidates = [
+      MLSMessageSenderCandidate(messageId: "zero-id", epoch: 0, seq: 0, senderDid: Self.aliceDID),
+      MLSMessageSenderCandidate(messageId: "neg-id", epoch: -1, seq: 0, senderDid: Self.bobDID)
+    ]
+
+    #expect(
+      ForegroundMLSPushEnrichment.selectSenderDID(
+        from: candidates, messageId: "unmatched", epoch: -1, seq: 0
+      ) == nil
+    )
+    #expect(
+      ForegroundMLSPushEnrichment.selectSenderDID(
+        from: candidates, messageId: "unmatched", epoch: 0, seq: -1
+      ) == nil
+    )
   }
 }
 

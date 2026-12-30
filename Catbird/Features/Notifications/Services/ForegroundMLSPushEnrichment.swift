@@ -26,7 +26,7 @@ struct ForegroundMLSDecryptedMessage: Sendable, Equatable {
 /// Minimal projection of a stored MLS message used for per-conversation sender attribution.
 struct MLSMessageSenderCandidate: Sendable, Equatable {
   let messageId: String
-  let epoch: UInt64
+  let epoch: Int64
   let seq: Int64
   let senderDid: String
 }
@@ -109,16 +109,12 @@ enum ForegroundMLSPushEnrichment {
     {
       return match.senderDid
     }
-    if let epoch, let seq {
-      let targetEpoch = UInt64(max(0, epoch))
-      let targetSeq = Int64(seq)
-      if let match = messages.first(where: {
-        $0.epoch == targetEpoch && $0.seq == targetSeq && isValidSenderDID($0.senderDid)
-      }) {
-        return match.senderDid
-      }
-    }
-    return nil
+    guard let epoch, let seq, epoch >= 0, seq >= 0 else { return nil }
+    let targetEpoch = Int64(epoch)
+    let targetSeq = Int64(seq)
+    return messages.first(where: {
+      $0.epoch == targetEpoch && $0.seq == targetSeq && isValidSenderDID($0.senderDid)
+    })?.senderDid
   }
 
   /// Attaches the sender avatar from the local App Group `ChatAvatarFiles` cache when present,
