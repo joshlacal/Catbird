@@ -1241,7 +1241,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     return signatures
   }
 
-  private func messageMenuIdentity(messageID: String) -> ChatMessageMenuIdentity {
+  func messageMenuIdentity(messageID: String) -> ChatMessageMenuIdentity {
     ChatMessageMenuIdentity(
       messageID: messageID,
       accountID: appState?.userDID,
@@ -1513,11 +1513,6 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
   func fixturePresentAccessibleMessageActions(messageID: String) {
     presentAccessibleMessageActions(messageID: messageID)
   }
-
-  // periphery:ignore - exercised by SensitiveClipboardAndInviteCacheTests.
-  func performMessageMenuActionForTesting(_ action: ChatMessageMenuAction, messageID: String) {
-    performMessageMenuAction(action, identity: messageMenuIdentity(messageID: messageID))
-  }
   #endif
 
   /// VoiceOver's named action uses the same descriptors without attempting to
@@ -1546,7 +1541,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     present(alert, animated: true)
   }
 
-  private func performMessageMenuAction(_ action: ChatMessageMenuAction, identity: ChatMessageMenuIdentity) {
+  func performMessageMenuAction(_ action: ChatMessageMenuAction, identity: ChatMessageMenuIdentity) {
     guard viewIfLoaded?.window != nil,
           let message = message(for: identity), menuActions(for: message).contains(action) else { return }
     switch action {

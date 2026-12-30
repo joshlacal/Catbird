@@ -144,10 +144,10 @@
     }
 
     #if DEBUG
-    // periphery:ignore - exercised by SensitiveClipboardAndInviteCacheTests on macOS.
-    func performMenuActionForTesting(_ action: ChatMessageMenuAction, for message: DataSource.Message) {
-      performMenuAction(action, for: message)
-    }
+      // periphery:ignore - exercised by SensitiveClipboardAndInviteCacheTests on macOS.
+      func performMenuActionForTesting(_ action: ChatMessageMenuAction, for message: DataSource.Message) {
+        performMenuAction(action, for: message)
+      }
     #endif
 
     private func performMenuAction(_ action: ChatMessageMenuAction, for message: DataSource.Message) {
