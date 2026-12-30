@@ -12,10 +12,7 @@ struct LabelerEmbedContainerView: View {
   @Environment(AppState.self) private var appState
   @Environment(\.moderationPolicy) private var moderationPolicy
 
-  @State private var likeRecordURI: ATProtocolURI?
-  @State private var likeCount: Int
-  @State private var isLikeBusy = false
-  @State private var isSubscriptionBusy = false
+  @State private var cardState: LabelerEmbedCardState
 
   init(
     labeler: AppBskyLabelerDefs.LabelerView,
@@ -25,12 +22,28 @@ struct LabelerEmbedContainerView: View {
     self.labeler = labeler
     self.isReadOnlyPreview = isReadOnlyPreview
     self.onOpenProfile = onOpenProfile
-    self._likeRecordURI = State(initialValue: labeler.viewer?.like)
-    self._likeCount = State(initialValue: labeler.likeCount ?? 0)
+    self._cardState = State(
+      initialValue: LabelerEmbedCardState(
+        likeRecordURI: labeler.viewer?.like,
+        likeCount: labeler.likeCount ?? 0
+      )
+    )
   }
 
   private var labelerDID: String { labeler.creator.did.didString() }
   private var canSubscribe: Bool { labelerDID != ModerationPrefs.blueskyModerationDID }
+
+  private var cardIdentity: LabelerEmbedCardIdentity {
+    LabelerEmbedCardIdentity(accountDID: appState.userDID, labelerURI: labeler.uri)
+  }
+
+  private var cardSnapshot: LabelerEmbedCardSnapshot {
+    LabelerEmbedCardSnapshot(
+      identity: cardIdentity,
+      likeRecordURI: labeler.viewer?.like,
+      likeCount: labeler.likeCount ?? 0
+    )
+  }
 
   private var isSubscribed: Bool {
     guard moderationPolicy.accountDID == appState.userDID else {
@@ -40,13 +53,14 @@ struct LabelerEmbedContainerView: View {
   }
 
   var body: some View {
+    let snapshot = cardSnapshot
     LabelerView(
       labeler: labeler,
-      isLiked: likeRecordURI != nil,
-      likeCount: likeCount,
-      isLikeBusy: isLikeBusy,
+      isLiked: cardState.isLiked(for: snapshot),
+      likeCount: cardState.displayedLikeCount(for: snapshot),
+      isLikeBusy: cardState.isLikeBusy(for: snapshot.identity),
       isSubscribed: isSubscribed,
-      isSubscriptionBusy: isSubscriptionBusy,
+      isSubscriptionBusy: cardState.isSubscriptionBusy(for: snapshot.identity),
       canSubscribe: canSubscribe,
       onLikeTapped: isReadOnlyPreview ? nil : { toggleLike(shouldLike: $0) },
       onSubscribeTapped: isReadOnlyPreview ? nil : { toggleSubscription(shouldSubscribe: $0) }
@@ -59,66 +73,49 @@ struct LabelerEmbedContainerView: View {
       isEnabled: !isReadOnlyPreview,
       action: onOpenProfile
     )
-    .onChange(of: labeler.uri) { _, _ in
-      likeRecordURI = labeler.viewer?.like
-      likeCount = labeler.likeCount ?? 0
+    .onAppear {
+      cardState.sync(to: cardSnapshot)
+    }
+    .onChange(of: cardIdentity) { _, _ in
+      cardState.sync(to: cardSnapshot)
     }
   }
 
   private func toggleLike(shouldLike: Bool) {
-    guard !isLikeBusy, let client = appState.atProtoClient else { return }
-    let account = appState.userDID
-    let previousLikeURI = likeRecordURI
-    let previousCount = likeCount
-    guard shouldLike ? previousLikeURI == nil : previousLikeURI != nil else { return }
+    guard let client = appState.atProtoClient else { return }
+    let snapshot = cardSnapshot
+    let account = snapshot.identity.accountDID
+    let subject = ComAtprotoRepoStrongRef(uri: labeler.uri, cid: labeler.cid)
 
-    likeCount = shouldLike ? previousCount + 1 : max(0, previousCount - 1)
-    isLikeBusy = true
-
-    Task { @MainActor in
-      defer {
+    cardState.toggleLike(
+      shouldLike: shouldLike,
+      snapshot: snapshot,
+      onFailure: { message in
         if appState.userDID == account {
-          isLikeBusy = false
+          showFailureToast(message)
         }
-      }
-      do {
+      },
+      operation: { previousLikeURI in
         let did = try await client.getDid()
-        guard appState.userDID == account else { return }
+        guard appState.userDID == account else { return .stale }
         if shouldLike {
-          try await performLike(
-            client: client, did: did, account: account,
-            previousLikeURI: previousLikeURI, previousCount: previousCount
-          )
+          return try await performLike(client: client, did: did, subject: subject, account: account)
         } else {
-          try await performUnlike(
-            client: client, did: did, account: account,
-            previousLikeURI: previousLikeURI, previousCount: previousCount
-          )
+          return try await performUnlike(client: client, did: did, existingURI: previousLikeURI, account: account)
         }
-      } catch {
-        guard appState.userDID == account else { return }
-        rollbackLike(
-          uri: previousLikeURI,
-          count: previousCount,
-          message: String(
-            localized: "Couldn’t update your like. Try again.",
-            comment: "Error toast when updating a moderation labeler like fails."
-          )
-        )
       }
-    }
+    )
   }
 
   @MainActor
   private func performLike(
     client: ATProtoClient,
     did: String,
-    account: String,
-    previousLikeURI: ATProtocolURI?,
-    previousCount: Int
-  ) async throws {
+    subject: ComAtprotoRepoStrongRef,
+    account: String
+  ) async throws -> LabelerEmbedLikeOutcome {
     let likeRecord = AppBskyFeedLike(
-      subject: ComAtprotoRepoStrongRef(uri: labeler.uri, cid: labeler.cid),
+      subject: subject,
       createdAt: ATProtocolDate(date: Date()),
       via: nil
     )
@@ -128,32 +125,27 @@ struct LabelerEmbedContainerView: View {
       record: .record(likeRecord)
     )
     let (code, data) = try await client.com.atproto.repo.createRecord(input: input)
-    guard appState.userDID == account else { return }
+    guard appState.userDID == account else { return .stale }
     if (200..<300).contains(code), let uri = data?.uri {
-      likeRecordURI = uri
-    } else {
-      rollbackLike(
-        uri: previousLikeURI,
-        count: previousCount,
-        message: String(
-          localized: "Couldn’t like this moderation service. Try again.",
-          comment: "Error toast when liking a moderation labeler fails."
-        )
-      )
+      return .liked(uri)
     }
+    return .failed(
+      message: String(
+        localized: "Couldn’t like this moderation service. Try again.",
+        comment: "Error toast when liking a moderation labeler fails."
+      )
+    )
   }
 
   @MainActor
   private func performUnlike(
     client: ATProtoClient,
     did: String,
-    account: String,
-    previousLikeURI: ATProtocolURI?,
-    previousCount: Int
-  ) async throws {
-    guard let existingURI = previousLikeURI, let rkey = existingURI.recordKey else {
-      rollbackLike(uri: previousLikeURI, count: previousCount)
-      return
+    existingURI: ATProtocolURI?,
+    account: String
+  ) async throws -> LabelerEmbedLikeOutcome {
+    guard let existingURI, let rkey = existingURI.recordKey else {
+      return .failed(message: nil)
     }
     let input = ComAtprotoRepoDeleteRecord.Input(
       repo: try ATIdentifier(string: did),
@@ -161,44 +153,33 @@ struct LabelerEmbedContainerView: View {
       rkey: try RecordKey(keyString: rkey)
     )
     let (code, _) = try await client.com.atproto.repo.deleteRecord(input: input)
-    guard appState.userDID == account else { return }
+    guard appState.userDID == account else { return .stale }
     if (200..<300).contains(code) {
-      likeRecordURI = nil
-    } else {
-      rollbackLike(
-        uri: previousLikeURI,
-        count: previousCount,
-        message: String(
-          localized: "Couldn’t unlike this moderation service. Try again.",
-          comment: "Error toast when unliking a moderation labeler fails."
-        )
+      return .unliked
+    }
+    return .failed(
+      message: String(
+        localized: "Couldn’t unlike this moderation service. Try again.",
+        comment: "Error toast when unliking a moderation labeler fails."
       )
-    }
-  }
-
-  @MainActor
-  private func rollbackLike(uri: ATProtocolURI?, count: Int, message: String? = nil) {
-    likeRecordURI = uri
-    likeCount = count
-    if let message {
-      showFailureToast(message)
-    }
+    )
   }
 
   private func toggleSubscription(shouldSubscribe: Bool) {
-    guard canSubscribe, !isSubscriptionBusy else { return }
-    let account = appState.userDID
+    let snapshot = cardSnapshot
+    let account = snapshot.identity.accountDID
     let manager = appState.preferencesManager
     let did = labeler.creator.did
-    isSubscriptionBusy = true
 
-    Task { @MainActor in
-      defer {
+    cardState.toggleSubscription(
+      canSubscribe: canSubscribe,
+      snapshot: snapshot,
+      onFailure: { message in
         if appState.userDID == account, manager.accountDID == account {
-          isSubscriptionBusy = false
+          showFailureToast(message)
         }
-      }
-      do {
+      },
+      operation: {
         if !appState.moderationPolicy.isConfirmed || appState.moderationPolicy.accountDID != account {
           _ = try await manager.refreshSettingsPreferences(expectedAccountDID: account)
           guard appState.userDID == account, manager.accountDID == account else { return }
@@ -208,16 +189,8 @@ struct LabelerEmbedContainerView: View {
         } else {
           try await manager.removeLabeler(did, expectedAccountDID: account)
         }
-      } catch {
-        guard appState.userDID == account, manager.accountDID == account else { return }
-        showFailureToast(
-          String(
-            localized: "Couldn’t update your subscription. Try again.",
-            comment: "Error toast when subscribing or unsubscribing from a moderation labeler fails."
-          )
-        )
       }
-    }
+    )
   }
 
   private func showFailureToast(_ message: String) {
