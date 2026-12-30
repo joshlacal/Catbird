@@ -234,8 +234,9 @@ extension ChatAvatarStore {
     var orderedPaths: [String] = []
     var latestByPath: [String: (file: URL, avatarURL: URL?)] = [:]
     for (did, avatarURL) in avatars {
-      guard let file = ChatAvatarFiles.fileURL(
-        forDID: did, accountHash: context.accountHash, container: context.container)
+      guard
+        let file = ChatAvatarFiles.fileURL(
+          forDID: did, accountHash: context.accountHash, container: context.container)
       else { continue }
       if latestByPath[file.path] == nil { orderedPaths.append(file.path) }
       latestByPath[file.path] = (file: file, avatarURL: avatarURL)
@@ -263,15 +264,16 @@ extension ChatAvatarStore {
       }
 
       if FileManager.default.fileExists(atPath: path),
-         (try? String(contentsOf: sourceRecord, encoding: .utf8)) == sourceDigest
+        (try? String(contentsOf: sourceRecord, encoding: .utf8)) == sourceDigest
       {
         knownSources[path] = sourceDigest
         continue
       }
 
-      pending.append(PendingAvatar(
-        file: entry.file, sourceRecord: sourceRecord, avatarURL: avatarURL, sourceDigest: sourceDigest
-      ))
+      pending.append(
+        PendingAvatar(
+          file: entry.file, sourceRecord: sourceRecord, avatarURL: avatarURL, sourceDigest: sourceDigest
+        ))
     }
     return pending
   }

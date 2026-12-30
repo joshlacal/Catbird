@@ -39,7 +39,9 @@ extension ChatAvatarStoreTests {
         defer { peakReachedWaiters = [] }
         return peakReachedWaiters
       }
-      peakWatchers.forEach { $0.resume() }
+      for watcher in peakWatchers {
+        watcher.resume()
+      }
 
       await withCheckedContinuation { continuation in
         let shouldResume = lock.withLock { () -> Bool in
@@ -74,7 +76,9 @@ extension ChatAvatarStoreTests {
         defer { releaseWaiters = [] }
         return releaseWaiters
       }
-      pending.forEach { $0.resume() }
+      for continuation in pending {
+        continuation.resume()
+      }
     }
   }
 
@@ -86,15 +90,17 @@ extension ChatAvatarStoreTests {
   }
 
   private func makeSamplePNG(width: Int = 200, height: Int = 200) throws -> Data {
-    let context = try #require(CGContext(
-      data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let context = try #require(
+      CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     context.setFillColor(red: 0.3, green: 0.6, blue: 0.8, alpha: 1)
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
     let image = try #require(context.makeImage())
     let output = NSMutableData()
-    let destination = try #require(CGImageDestinationCreateWithData(
-      output, UTType.png.identifier as CFString, 1, nil))
+    let destination = try #require(
+      CGImageDestinationCreateWithData(
+        output, UTType.png.identifier as CFString, 1, nil))
     CGImageDestinationAddImage(destination, image, nil)
     #expect(CGImageDestinationFinalize(destination))
     return output as Data
@@ -132,8 +138,9 @@ extension ChatAvatarStoreTests {
     #expect(tracker.peak <= cap)
     #expect(tracker.total == avatars.count)
     for avatar in avatars {
-      let file = try #require(ChatAvatarFiles.fileURL(
-        forDID: avatar.did, accountDID: Self.concurrencyAccountA, container: container))
+      let file = try #require(
+        ChatAvatarFiles.fileURL(
+          forDID: avatar.did, accountDID: Self.concurrencyAccountA, container: container))
       #expect(FileManager.default.fileExists(atPath: file.path))
     }
   }
@@ -153,8 +160,9 @@ extension ChatAvatarStoreTests {
 
     let did = "did:plc:coalescedmember0000000000"
     let url = URL(string: "https://cdn.bsky.app/img/avatar/plain/\(did)/same@jpeg")!
-    let file = try #require(ChatAvatarFiles.fileURL(
-      forDID: did, accountDID: Self.concurrencyAccountA, container: container))
+    let file = try #require(
+      ChatAvatarFiles.fileURL(
+        forDID: did, accountDID: Self.concurrencyAccountA, container: container))
 
     let firstSave = Task {
       await store.save([(did: did, avatarURL: url)], accountDID: Self.concurrencyAccountA)
@@ -209,14 +217,16 @@ extension ChatAvatarStoreTests {
     await taskB.value
 
     for avatar in avatarsA {
-      let file = try #require(ChatAvatarFiles.fileURL(
-        forDID: avatar.did, accountDID: Self.concurrencyAccountA, container: container))
+      let file = try #require(
+        ChatAvatarFiles.fileURL(
+          forDID: avatar.did, accountDID: Self.concurrencyAccountA, container: container))
       #expect(!FileManager.default.fileExists(atPath: file.path))
       #expect(!FileManager.default.fileExists(atPath: ChatAvatarFiles.sourceRecordURL(for: file).path))
     }
     for avatar in avatarsB {
-      let file = try #require(ChatAvatarFiles.fileURL(
-        forDID: avatar.did, accountDID: Self.concurrencyAccountB, container: container))
+      let file = try #require(
+        ChatAvatarFiles.fileURL(
+          forDID: avatar.did, accountDID: Self.concurrencyAccountB, container: container))
       #expect(FileManager.default.fileExists(atPath: file.path))
       #expect(FileManager.default.fileExists(atPath: ChatAvatarFiles.sourceRecordURL(for: file).path))
     }
@@ -243,10 +253,12 @@ extension ChatAvatarStoreTests {
       accountDID: Self.concurrencyAccountA
     )
 
-    let firstFile = try #require(ChatAvatarFiles.fileURL(
-      forDID: firstDID, accountDID: Self.concurrencyAccountA, container: container))
-    let secondFile = try #require(ChatAvatarFiles.fileURL(
-      forDID: secondDID, accountDID: Self.concurrencyAccountA, container: container))
+    let firstFile = try #require(
+      ChatAvatarFiles.fileURL(
+        forDID: firstDID, accountDID: Self.concurrencyAccountA, container: container))
+    let secondFile = try #require(
+      ChatAvatarFiles.fileURL(
+        forDID: secondDID, accountDID: Self.concurrencyAccountA, container: container))
 
     #expect(LocalCacheFileProtection.isExcludedFromBackup(rootDir))
     #expect(LocalCacheFileProtection.isExcludedFromBackup(accountDir))
