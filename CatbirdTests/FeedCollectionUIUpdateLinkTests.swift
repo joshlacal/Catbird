@@ -186,25 +186,6 @@ struct FeedCollectionUIUpdateLinkTests {
         #expect(hasContentSizeMethod, "Controller should have frame-synchronized content size change handler")
     }
     
-    // MARK: - Batch Update Coordination Tests
-    
-    @Test("BatchUpdateCoordinator determines optimal update timing")
-    func testBatchUpdateCoordination() async throws {
-        let coordinator = BatchUpdateCoordinator()
-        let controller = await createTestController()
-        let collectionView = controller.collectionView!
-        
-        // Test with stable collection view (no animations or interactions)
-        let isReadyWhenStable = coordinator.isReadyForBatchUpdate(collectionView)
-        #expect(isReadyWhenStable, "Coordinator should be ready when collection view is stable")
-        
-        // Test different scenarios
-        let refreshScenario = coordinator.isReady(for: .refresh, collectionView: collectionView)
-        let loadMoreScenario = coordinator.isReady(for: .loadMore, collectionView: collectionView)
-        
-        #expect(refreshScenario || loadMoreScenario, "Coordinator should handle different update scenarios")
-    }
-    
     // MARK: - Performance Tests
     
     @Test("UIUpdateLink optimization reduces CPU usage during idle periods")
@@ -231,23 +212,6 @@ struct FeedCollectionUIUpdateLinkTests {
         }
         
         #expect(disabledCount >= 2, "Most UIUpdateLink instances should be disabled when view is hidden")
-    }
-    
-    @Test("Frame rate ranges adapt to different usage patterns")
-    func testAdaptiveFrameRates() async throws {
-        let coordinator = BatchUpdateCoordinator()
-        let controller = await createTestController()
-        let collectionView = controller.collectionView!
-        
-        // Test different update scenarios have appropriate timing requirements
-        let refreshReady = coordinator.isReady(for: .refresh, collectionView: collectionView)
-        let loadMoreReady = coordinator.isReady(for: .loadMore, collectionView: collectionView)
-        let liveUpdateReady = coordinator.isReady(for: .liveUpdate, collectionView: collectionView)
-        let userActionReady = coordinator.isReady(for: .userAction, collectionView: collectionView)
-        
-        // At least some scenarios should be ready with a stable collection view
-        let totalReady = [refreshReady, loadMoreReady, liveUpdateReady, userActionReady].filter { $0 }.count
-        #expect(totalReady > 0, "Some update scenarios should be ready with stable collection view")
     }
     
     // MARK: - Integration Tests

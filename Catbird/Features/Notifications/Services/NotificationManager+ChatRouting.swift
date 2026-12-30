@@ -50,4 +50,47 @@ extension NotificationManager {
       preferredSceneID: preferredSceneID
     )
   }
+
+  /// Builds the `SceneRouteRequest` for a content-free Circle activity notification tap,
+  /// opening the Notifications tab (index 2) without reading any push payload content.
+  nonisolated static func circleActivityNotificationRouteRequest(
+    accountDID: String,
+    activeAccountDID: String?,
+    preferredSceneID: UUID? = nil
+  ) -> SceneRouteRequest? {
+    guard !accountDID.isEmpty, activeAccountDID == accountDID else { return nil }
+    return SceneRouteRequest(
+      accountDID: accountDID,
+      command: .showTab(2, resetPath: false),
+      preferredSceneID: preferredSceneID
+    )
+  }
+
+  /// Refreshes the active account's Circle notifications and routes to the Notifications
+  /// tab without inspecting, rendering, or storing any private content from `userInfo`.
+  @MainActor
+  func handleCircleActivityNotificationTap(
+    userInfo: [AnyHashable: Any],
+    completionHandler: @escaping () -> Void
+  ) {
+    guard let accountDID = notificationAccountDID, !accountDID.isEmpty else {
+      completionHandler()
+      return
+    }
+    let preferredSceneID = SceneRouteCoordinator.shared.preferredSceneIDForExternalEvent()
+    Task { @MainActor in
+      defer { completionHandler() }
+      guard case .authenticated(let state) = AppStateManager.shared.lifecycle,
+        let request = Self.circleActivityNotificationRouteRequest(
+          accountDID: accountDID,
+          activeAccountDID: state.userDID,
+          preferredSceneID: preferredSceneID
+        )
+      else {
+        return
+      }
+      SceneRouteCoordinator.shared.submit(request)
+      await self.handlePush(userInfo)
+    }
+  }
 }

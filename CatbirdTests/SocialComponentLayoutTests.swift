@@ -359,7 +359,7 @@ final class SocialComponentLayoutTests: XCTestCase {
             XCTAssertEqual(queries, ["river"], "Changing geometry must not restart the search")
             XCTAssertEqual(people.searchResults.map(\.did), [SocialActionsFixtureData.post.author.did])
             XCTAssertTrue(people.isCurrent)
-            XCTAssertNil(model.selected)
+            XCTAssertTrue(model.selectedTargets.isEmpty)
             XCTAssertTrue(announcements.isEmpty)
             XCTAssertEqual(doneCount, 0)
           }

@@ -1,453 +1,304 @@
-#if os(macOS)
-import AppKit
-#endif
-import CoreImage.CIFilterBuiltins
+import Nuke
 import OSLog
 import Petrel
-import NukeUI
 import SwiftUI
 
-/// Six visual themes for the QR invite card
-public enum InviteTheme: String, CaseIterable, Identifiable, Sendable {
-    case dawn = "Dawn"
-    case sunlight = "Sunlight"
-    case day = "Day"
-    case dusk = "Dusk"
-    case twilight = "Twilight"
-    case night = "Night"
-    
-    public var id: String { rawValue }
-    
-    public var displayName: LocalizedStringResource {
-        switch self {
-        case .dawn:
-            return LocalizedStringResource("Dawn", comment: "Name of the Dawn color theme for the QR invite card.")
-        case .sunlight:
-            return LocalizedStringResource("Sunlight", comment: "Name of the Sunlight color theme for the QR invite card.")
-        case .day:
-            return LocalizedStringResource("Day", comment: "Name of the Day color theme for the QR invite card.")
-        case .dusk:
-            return LocalizedStringResource("Dusk", comment: "Name of the Dusk color theme for the QR invite card.")
-        case .twilight:
-            return LocalizedStringResource("Twilight", comment: "Name of the Twilight color theme for the QR invite card.")
-        case .night:
-            return LocalizedStringResource("Night", comment: "Name of the Night color theme for the QR invite card.")
-        }
-    }
-    
-    public var gradientColors: [Color] {
-        switch self {
-        case .dawn:
-            return [Color(red: 1.0, green: 0.88, blue: 0.88), Color(red: 0.98, green: 0.70, blue: 0.70)]
-        case .sunlight:
-            return [Color(red: 1.0, green: 0.95, blue: 0.75), Color(red: 1.0, green: 0.78, blue: 0.38)]
-        case .day:
-            return [Color(red: 0.85, green: 0.93, blue: 1.0), Color(red: 0.58, green: 0.80, blue: 0.98)]
-        case .dusk:
-            return [Color(red: 0.95, green: 0.55, blue: 0.40), Color(red: 0.58, green: 0.28, blue: 0.65)]
-        case .twilight:
-            return [Color(red: 0.35, green: 0.25, blue: 0.60), Color(red: 0.15, green: 0.15, blue: 0.40)]
-        case .night:
-            return [Color(red: 0.15, green: 0.18, blue: 0.25), Color(red: 0.08, green: 0.09, blue: 0.14)]
-        }
-    }
-    
-    public var isDark: Bool {
-        switch self {
-        case .dawn, .sunlight, .day:
-            return false
-        case .dusk, .twilight, .night:
-            return true
-        }
-    }
-    
-    public var foregroundColor: Color {
-        isDark ? .white : .black
-    }
-    
-    public var secondaryForegroundColor: Color {
-        isDark ? Color.white.opacity(0.8) : Color.black.opacity(0.7)
-    }
-    
-    public var qrBackgroundColor: Color {
-        .white
-    }
-    
-    public var qrForegroundColor: Color {
-        .black
-    }
-    
-    public var borderColor: Color {
-        isDark ? Color.white.opacity(0.2) : Color.black.opacity(0.1)
-    }
-}
+#if os(macOS)
+  import AppKit
+#elseif os(iOS)
+  import UIKit
+#endif
 
-/// Helper for generating canonical invite URLs and QR codes
-public enum InviteURLHelper {
-    public static func canonicalInviteURL(for handle: String) -> URL? {
-        let clean = handle.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
-        guard !clean.isEmpty else { return nil }
-        return URL(string: "https://bsky.app/profile/\(clean)")
-    }
-    
-    public static func parseProfilePayload(_ payload: String) -> String? {
-        let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        
-        let urlString: String
-        if !trimmed.lowercased().hasPrefix("http://") && !trimmed.lowercased().hasPrefix("https://") {
-            urlString = "https://\(trimmed)"
-        } else {
-            urlString = trimmed
-        }
-        
-        guard let url = URL(string: urlString),
-              let host = url.host?.lowercased(),
-              host == "bsky.app" || host == "www.bsky.app" else {
-            return nil
-        }
-        
-        let components = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
-        guard components.count >= 2, components[0].lowercased() == "profile" else {
-            return nil
-        }
-        
-        let handleOrDID = components[1].trimmingCharacters(in: CharacterSet(charactersIn: "@"))
-        guard !handleOrDID.isEmpty else { return nil }
-        return handleOrDID
-    }
-    
-    public static func generateQRCode(from string: String, size: CGFloat = 200) -> PlatformImage? {
-        guard let data = string.data(using: .utf8) else { return nil }
-        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
-        filter.setValue(data, forKey: "inputMessage")
-        filter.setValue("M", forKey: "inputCorrectionLevel")
-        
-        guard let outputImage = filter.outputImage else { return nil }
-        
-        let scaleX = size / outputImage.extent.size.width
-        let scaleY = size / outputImage.extent.size.height
-        let transformedImage = outputImage.transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
-        
-        let context = CIContext(options: nil)
-        guard let cgImage = context.createCGImage(transformedImage, from: transformedImage.extent) else {
-            return nil
-        }
-        #if os(iOS)
-        return UIImage(cgImage: cgImage)
-        #elseif os(macOS)
-        return NSImage(cgImage: cgImage, size: CGSize(width: size, height: size))
-        #endif
-    }
-}
-
-/// Themed QR code card and invite sharing view (G66)
+/// Themed QR pass card and invite sharing view (G66).
 public struct InviteFriendsView: View {
-    @Environment(AppState.self) private var appState
-    @Environment(SceneNavigationContext.self) private var sceneContext
+  @Environment(AppState.self) private var appState
+  @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.catbirdTheme) private var catbirdTheme
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.displayScale) private var displayScale
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.displayScale) private var displayScale
+  @Environment(\.fontManager) private var fontManager
+  @Environment(\.moderationPolicy) private var moderationPolicy
 
-    @State private var selectedTheme: InviteTheme = .day
-    @State private var showScanner: Bool = false
-    @State private var copiedToClipboard: Bool = false
+  @State private var selectedTheme: InviteTheme = .day
+  @State private var showScanner: Bool = false
+  @State private var copiedToClipboard: Bool = false
+  @State private var qrImage: PlatformImage?
+  @State private var preloadedAvatar: PlatformImage?
+  @State private var renderedPassImage: PlatformImage?
 
-    private let logger = Logger(subsystem: "blue.catbird", category: "InviteFriendsView")
-    
-    /// Opens a scanned profile after this sheet closes. Without it, the profile opens in the current tab.
-    private let onOpenProfile: ((String) -> Void)?
-    
-    public init(onOpenProfile: ((String) -> Void)? = nil) {
-        self.onOpenProfile = onOpenProfile
-    }
-    
-    /// Falls back to the cached handle, then the account DID (bsky.app profile links accept both),
-    /// so the invite never points at someone else's profile while the profile is still loading.
-    private var currentHandle: String {
-        appState.currentUserProfile?.handle.description
-            ?? AppStateManager.shared.authentication.getCachedProfileData(for: appState.userDID)?.handle
-            ?? appState.userDID
-    }
-    
-    private var currentDisplayName: String {
-        appState.currentUserProfile?.displayName ?? currentHandle
-    }
-    
-    private var currentAvatarURL: URL? {
-        guard let avatar = appState.currentUserProfile?.avatar else { return nil }
-        return URL(string: avatar.uriString())
-    }
-    
-    private var inviteURL: URL {
-        InviteURLHelper.canonicalInviteURL(for: currentHandle) ?? URL(string: "https://bsky.app")!
-    }
-    
-    private var storageKey: String {
-        let did = appState.userDID
-        return "invite.theme.\(did)"
-    }
-    
-    public var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 24) {
-          Text("Share your personal QR code or invite link to connect on Bluesky.")
+  private let logger = Logger(subsystem: "blue.catbird", category: "InviteFriendsView")
+
+  /// Opens a scanned profile after this sheet closes. Without it, the profile opens in the current tab.
+  private let onOpenProfile: ((String) -> Void)?
+
+  public init(onOpenProfile: ((String) -> Void)? = nil) {
+    self.onOpenProfile = onOpenProfile
+  }
+
+  /// Falls back to the cached handle, then the account DID (bsky.app profile links accept both),
+  /// so the invite never points at someone else's profile while the profile is still loading.
+  private var currentHandle: String {
+    appState.currentUserProfile?.handle.description
+      ?? AppStateManager.shared.authentication.getCachedProfileData(for: appState.userDID)?.handle
+      ?? appState.userDID
+  }
+
+  private var currentDisplayName: String {
+    appState.currentUserProfile?.displayName ?? currentHandle
+  }
+
+  private var currentAvatarURL: URL? {
+    guard let avatar = appState.currentUserProfile?.avatar else { return nil }
+    return URL(string: avatar.uriString())
+  }
+
+  private var inviteURL: URL {
+    InviteURLHelper.canonicalInviteURL(for: currentHandle) ?? URL(string: "https://bsky.app")!
+  }
+
+  private var footerDisplayText: String {
+    InviteURLHelper.displayURLText(for: inviteURL)
+  }
+
+  private var storageKey: String {
+    "invite.theme.\(appState.userDID)"
+  }
+
+  public var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(spacing: Space.xl) {
+          Text("Share your personal QR code or invite link to connect on Bluesky")
             .appFont(AppTextRole.subheadline)
             .foregroundStyle(catbirdTheme.text(.secondary))
             .multilineTextAlignment(.center)
             .padding(.horizontal, Space.xxl)
             .padding(.top, Space.sm)
-                    
-                    // Themed QR Card View
-                    qrCardView
-                        .padding(.horizontal, 24)
-                    
-                    // Theme Selector Chips
-                    themeSelector
-                    
-                    // Action Buttons
-                    VStack(spacing: 12) {
-                        // Share Card Link / Image
-                        ShareLink(
-                            item: inviteURL,
-                            subject: Text("Connect with me on Bluesky", comment: "Subject line when sharing a Bluesky profile invite link."),
-                            message: Text("Find me on Bluesky @\(currentHandle): \(inviteURL.absoluteString)", comment: "Share message when inviting friends to Bluesky. First placeholder is the user's handle, second is the profile URL.")
-                        ) {
-                            HStack(spacing: 8) {
-                                Image(systemName: "square.and.arrow.up")
-                                Text("Share Invite Link")
-                                    .fontWeight(.semibold)
-                            }
-                        }
-                        .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
-                        
-                        // Copy Link Button
-                        Button {
-                            handleCopyLink()
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: copiedToClipboard ? "checkmark" : "doc.on.doc")
-                                Text(copiedToClipboard ? "Link Copied!" : "Copy Link")
-                            }
-                        }
-                        .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
-                        
-                        // Scan QR Code Button
-                        Button {
-                            showScanner = true
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "qrcode.viewfinder")
-                                Text("Scan a QR Code")
-                            }
-                        }
-                        .buttonStyle(.catbird(.quiet, size: .md, fullWidth: true))
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 24)
-                }
-            }
-      .background(catbirdTheme.surface(.grouped))
-            .navigationTitle("Invite Friends")
-            .modifier(InviteFriendsInlineTitleModifier())
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                }
-            }
-            .sheet(isPresented: $showScanner) {
-                InviteScannerView(onScannedProfile: { handleOrDID in
-                    openScannedProfile(handleOrDID)
-                })
-            }
-            .onAppear {
-                loadSavedTheme()
-            }
-        }
-    .catbirdSheetChrome(usesGroupedBackground: true)
-    }
-    
-    /// Closes Invite Friends so the scanned profile isn't hidden behind this sheet.
-    private func openScannedProfile(_ handleOrDID: String) {
-        dismiss()
-        if let onOpenProfile {
-            onOpenProfile(handleOrDID)
-        } else {
-            sceneContext.navigationManager.navigate(to: .profile(handleOrDID))
-        }
-    }
-    
-    // MARK: - Themed QR Card View
-    
-    private var qrCardView: some View {
-        VStack(spacing: 18) {
-            // Profile Header
-            HStack(spacing: 12) {
-                if let currentAvatarURL {
-                    LazyImage(request: ImageRequestFactory.avatar(currentAvatarURL, pointSize: 48, scale: displayScale)) { state in
-                        if let image = state.image {
-                            image.resizable().scaledToFill()
-                        } else {
-                            Circle().fill(Color.white.opacity(0.3))
-                        }
-                    }
-                    .frame(width: 48, height: 48)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(selectedTheme.foregroundColor.opacity(0.2), lineWidth: 1.5))
-                } else {
-                    Circle()
-                        .fill(Color.white.opacity(0.3))
-                        .frame(width: 48, height: 48)
-                        .overlay {
-                            Text(String(currentDisplayName.prefix(1)).uppercased())
-                                .appFont(AppTextRole.title3)
-                                .fontWeight(.bold)
-                                .foregroundStyle(selectedTheme.foregroundColor)
-                        }
-                }
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(currentDisplayName)
-                        .appFont(AppTextRole.headline)
-                        .fontWeight(.bold)
-                        .foregroundStyle(selectedTheme.foregroundColor)
-                        .lineLimit(1)
-                    
-                    Text(verbatim: "@\(currentHandle)")
-                        .appFont(AppTextRole.subheadline)
-                        .foregroundStyle(selectedTheme.secondaryForegroundColor)
-                        .lineLimit(1)
-                }
-                
-                Spacer()
-            }
-            .padding(.horizontal, 4)
-            
-            // Generated QR Code
-            if let qrImage = InviteURLHelper.generateQRCode(from: inviteURL.absoluteString, size: 220) {
-                Image(platformImage: qrImage)
-                    .interpolation(.none)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 200, height: 200)
-                    .padding(14)
-                    .background(selectedTheme.qrBackgroundColor)
-                    .clipShape(Radius.lg.shape)
-                    .shadow(color: .black.opacity(0.1), radius: 8, x: 0, y: 4)
-            } else {
-                Radius.lg.shape
-                    .fill(Color.white)
-                    .frame(width: 200, height: 200)
-                    .overlay {
-                        ProgressView()
-                    }
-            }
-            
-            // Footer URL label
-            Text(inviteURL.absoluteString)
-                .appFont(AppTextRole.caption)
-                .fontWeight(.medium)
-                .foregroundStyle(selectedTheme.secondaryForegroundColor)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .padding(22)
-        .background(
-            LinearGradient(
-                colors: selectedTheme.gradientColors,
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        )
-    .catbirdClip(.xl)
-        .overlay(
-      Radius.xl.shape
-                .stroke(selectedTheme.borderColor, lineWidth: 1.5)
-        )
-        .shadow(color: .black.opacity(0.12), radius: 12, x: 0, y: 6)
-    }
-    
-    // MARK: - Theme Selector
-    
-    private var themeSelector: some View {
-    VStack(alignment: .leading, spacing: Space.sm) {
-            Text("Card Theme", comment: "Section header for choosing a visual theme on the QR invite card.")
-        .appFont(AppTextRole.footnote.weight(.semibold))
-        .foregroundStyle(catbirdTheme.text(.secondary))
-        .padding(.horizontal, Space.xxl)
-            
-            ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: Space.sm) {
-                    ForEach(InviteTheme.allCases) { theme in
-                        Button {
-              Motion.withAnimation(MotionIntent.instant, reduceMotion: reduceMotion) {
-                                selectedTheme = theme
-                                saveTheme(theme)
-                            }
-                        } label: {
-              HStack(spacing: Space.sm) {
-                                Circle()
-                                    .fill(
-                                        LinearGradient(
-                                            colors: theme.gradientColors,
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
-                                        )
-                                    )
-                  .frame(width: IconSize.sm, height: IconSize.sm)
-                                
-                                Text(theme.displayName)
-                            }
-                        }
-                        .buttonStyle(.catbird(selectedTheme == theme ? .tonal : .muted, size: .sm))
-                        .accessibilityAddTraits(selectedTheme == theme ? .isSelected : [])
-                    }
-                }
-      }
-      .contentMargins(.horizontal, Space.xxl, for: .scrollContent)
-        }
-    }
 
-    // MARK: - Actions
-    
-    private func handleCopyLink() {
-        #if os(iOS)
-        UIPasteboard.general.string = inviteURL.absoluteString
-        #elseif os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(inviteURL.absoluteString, forType: .string)
-        #endif
-        copiedToClipboard = true
-        
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2))
-            copiedToClipboard = false
+          VStack(spacing: Space.md) {
+            CatbirdQRPassCard(
+              title: currentDisplayName,
+              subtitle: "@\(currentHandle)",
+              footerText: footerDisplayText,
+              theme: selectedTheme,
+              qrImage: qrImage,
+              avatarURL: currentAvatarURL,
+              avatarDID: appState.userDID,
+              avatarLabels: appState.currentUserProfile?.labels,
+              footerCopied: copiedToClipboard,
+              onSwipeStep: { step in
+                stepTheme(by: step)
+              },
+              onTapFooter: {
+                handleCopyLink()
+              }
+            )
+            .frame(maxWidth: CatbirdQRPassRenderer.exportWidth)
+
+            CatbirdSkyThemeIndicator(
+              selectedTheme: selectedTheme,
+              onStep: { step in
+                stepTheme(by: step)
+              }
+            )
+          }
+          .padding(.horizontal, Space.xxl)
+
+          actionButtons
+            .frame(maxWidth: CatbirdQRPassRenderer.exportWidth)
+            .padding(.horizontal, Space.xxl)
+            .padding(.bottom, Space.xxl)
         }
-    }
-    
-    private func loadSavedTheme() {
-        if let savedName = UserDefaults.standard.string(forKey: storageKey),
-           let theme = InviteTheme(rawValue: savedName) {
-            selectedTheme = theme
+        .frame(maxWidth: .infinity)
+      }
+      .background(catbirdTheme.surface(.grouped))
+      .navigationTitle("Invite Friends")
+      .modifier(InviteFriendsInlineTitleModifier())
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Done") {
+            dismiss()
+          }
         }
+      }
+      .sheet(isPresented: $showScanner) {
+        InviteScannerView(onScannedProfile: { handleOrDID in
+          openScannedProfile(handleOrDID)
+        })
+      }
+      .task(id: inviteURL.absoluteString) {
+        loadSavedTheme()
+        qrImage = InviteURLHelper.generateQRCode(from: inviteURL.absoluteString, size: 220)
+        await preloadAvatar()
+        refreshRenderedPass()
+      }
+      .onChange(of: selectedTheme) { _, _ in
+        refreshRenderedPass()
+      }
     }
-    
-    private func saveTheme(_ theme: InviteTheme) {
-        UserDefaults.standard.set(theme.rawValue, forKey: storageKey)
+    .catbirdSheetChrome(usesGroupedBackground: true)
+  }
+
+  // MARK: - Actions Section
+
+  private var actionButtons: some View {
+    VStack(spacing: Space.md) {
+      sharePassButton
+
+      HStack(spacing: Space.md) {
+        Button {
+          handleCopyLink()
+        } label: {
+          HStack(spacing: Space.xs) {
+            Image(systemName: copiedToClipboard ? "checkmark" : "doc.on.doc")
+            Text(copiedToClipboard ? "Copied" : "Copy Link")
+          }
+        }
+        .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
+
+        Button {
+          showScanner = true
+        } label: {
+          HStack(spacing: Space.xs) {
+            Image(systemName: "qrcode.viewfinder")
+            Text("Scan QR Code")
+          }
+        }
+        .buttonStyle(.catbird(.tonal, size: .lg, fullWidth: true))
+      }
     }
+  }
+
+  @ViewBuilder
+  private var sharePassButton: some View {
+    let shareSubject = Text(
+      "Connect with me on Bluesky",
+      comment: "Subject line when sharing a Bluesky profile invite pass."
+    )
+    let shareMessage = Text(
+      "Find me on Bluesky @\(currentHandle): \(inviteURL.absoluteString)",
+      comment: "Share message when inviting friends. First placeholder is handle, second is profile URL."
+    )
+
+    if let renderedPassImage {
+      ShareLink(
+        item: Image(platformImage: renderedPassImage),
+        subject: shareSubject,
+        message: shareMessage,
+        preview: SharePreview(currentDisplayName, image: Image(platformImage: renderedPassImage))
+      ) {
+        HStack(spacing: Space.sm) {
+          Image(systemName: "square.and.arrow.up")
+          Text("Share Pass")
+        }
+      }
+      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+    } else {
+      ShareLink(
+        item: inviteURL,
+        subject: shareSubject,
+        message: shareMessage
+      ) {
+        HStack(spacing: Space.sm) {
+          Image(systemName: "square.and.arrow.up")
+          Text("Share Pass")
+        }
+      }
+      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+    }
+  }
+}
+
+// MARK: - Helpers
+
+extension InviteFriendsView {
+  /// Closes Invite Friends so the scanned profile isn't hidden behind this sheet.
+  private func openScannedProfile(_ handleOrDID: String) {
+    dismiss()
+    if let onOpenProfile {
+      onOpenProfile(handleOrDID)
+    } else {
+      sceneContext.navigationManager.navigate(to: .profile(handleOrDID))
+    }
+  }
+
+  private func stepTheme(by delta: Int) {
+    let nextTheme = selectedTheme.stepping(by: delta)
+    PlatformHaptics.selection()
+    Motion.withAnimation(MotionIntent.enter, reduceMotion: reduceMotion) {
+      selectedTheme = nextTheme
+      saveTheme(nextTheme)
+    }
+  }
+
+  private func handleCopyLink() {
+    #if os(iOS)
+      UIPasteboard.general.string = inviteURL.absoluteString
+    #elseif os(macOS)
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(inviteURL.absoluteString, forType: .string)
+    #endif
+    PlatformHaptics.light()
+    copiedToClipboard = true
+
+    Task { @MainActor in
+      try? await Task.sleep(for: .seconds(2))
+      copiedToClipboard = false
+    }
+  }
+
+  private func loadSavedTheme() {
+    if let savedName = UserDefaults.standard.string(forKey: storageKey),
+      let theme = InviteTheme(rawValue: savedName)
+    {
+      selectedTheme = theme
+    }
+  }
+
+  private func saveTheme(_ theme: InviteTheme) {
+    UserDefaults.standard.set(theme.rawValue, forKey: storageKey)
+  }
+
+  /// Preloads the current user's avatar off the body path for `ImageRenderer` export,
+  /// honoring `moderationPolicy.concealsAvatar` so moderated avatars remain concealed.
+  private func preloadAvatar() async {
+    let labels = appState.currentUserProfile?.labels
+    guard !moderationPolicy.concealsAvatar(did: appState.userDID, labels: labels) else {
+      preloadedAvatar = nil
+      return
+    }
+    guard let url = currentAvatarURL, url.scheme != nil else {
+      preloadedAvatar = nil
+      return
+    }
+    preloadedAvatar = try? await ImageLoadingManager.shared.pipeline.image(for: url)
+  }
+
+  @MainActor
+  private func refreshRenderedPass() {
+    renderedPassImage = CatbirdQRPassRenderer.renderPassImage(
+      CatbirdQRPassExportRequest(
+        title: currentDisplayName,
+        subtitle: "@\(currentHandle)",
+        footerText: footerDisplayText,
+        theme: selectedTheme,
+        qrImage: qrImage,
+        preloadedAvatar: preloadedAvatar,
+        displayScale: displayScale,
+        fontManager: fontManager,
+        moderationPolicy: moderationPolicy
+      )
+    )
+  }
 }
 
 private struct InviteFriendsInlineTitleModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        content.navigationBarTitleDisplayMode(.inline)
-        #else
-        content
-        #endif
-    }
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      content.navigationBarTitleDisplayMode(.inline)
+    #else
+      content
+    #endif
+  }
 }
