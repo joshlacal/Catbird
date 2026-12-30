@@ -293,4 +293,81 @@ extension ForegroundMLSPushEnrichmentTests {
     #expect(content.attachments.count == 1)
     #expect(content.attachments.first?.identifier == "avatar")
   }
+
+  // MARK: - Presentation & sender profile helpers
+
+  @Test("Canonical DID trims whitespace, strips device fragments, and rejects blanks")
+  func canonicalDIDNormalization() {
+    #expect(ForegroundMLSPushEnrichment.canonicalDID("  \(Self.aliceDID)#iphone  ") == Self.aliceDID)
+    #expect(ForegroundMLSPushEnrichment.canonicalDID(Self.bobDID) == Self.bobDID)
+    #expect(ForegroundMLSPushEnrichment.canonicalDID("   ") == nil)
+  }
+
+  @Test("Notification title formats sender, group title, and generic fallback")
+  func notificationTitleFormatting() {
+    #expect(
+      ForegroundMLSPushEnrichment.notificationTitle(senderName: "Alice", conversationTitle: "Design")
+        == "Alice in Design"
+    )
+    #expect(
+      ForegroundMLSPushEnrichment.notificationTitle(senderName: "Alice", conversationTitle: nil) == "Alice"
+    )
+    #expect(
+      ForegroundMLSPushEnrichment.notificationTitle(senderName: nil, conversationTitle: "Design") == "Design"
+    )
+    #expect(
+      ForegroundMLSPushEnrichment.notificationTitle(senderName: nil, conversationTitle: "") == "New Message"
+    )
+  }
+
+  @Test("Decrypted userInfo preserves base fields and marks payload as decrypted")
+  func decryptedUserInfoMetadata() {
+    let message = ForegroundMLSDecryptedMessage(
+      plaintext: "hi",
+      convoId: "convo-1",
+      messageId: "msg-1",
+      recipientDid: Self.recipientDID,
+      senderDid: Self.aliceDID,
+      conversationTitle: nil,
+      epoch: 1,
+      seq: 2
+    )
+    let info = ForegroundMLSPushEnrichment.decryptedUserInfo(
+      base: ["custom": "value"],
+      message: message,
+      canonicalSenderDid: Self.aliceDID
+    )
+    #expect(info["custom"] as? String == "value")
+    #expect(info["_mls_decrypted"] as? Bool == true)
+    #expect(info["type"] as? String == "mls_message_decrypted")
+    #expect(info["convo_id"] as? String == "convo-1")
+    #expect(info["recipient_did"] as? String == Self.recipientDID)
+    #expect(info["message_id"] as? String == "msg-1")
+    #expect(info["sender_did"] as? String == Self.aliceDID)
+  }
+
+  @Test("Sender profile resolution stops at first display name while preserving earlier avatar")
+  func senderProfileResolutionOrder() async throws {
+    let cachedAvatar = try #require(URL(string: "https://cdn.bsky.app/cached.jpg"))
+    let memberCalls = EnrichmentCallCounter()
+    let remoteCalls = EnrichmentCallCounter()
+
+    let resolved = await ForegroundMLSPushEnrichment.resolveSenderProfile(
+      canonicalSenderDid: Self.aliceDID,
+      cachedProfile: { _ in ForegroundMLSSenderProfile(displayName: nil, avatarURL: cachedAvatar) },
+      memberProfile: { _ in
+        memberCalls.increment()
+        return ForegroundMLSSenderProfile(displayName: "Alice", avatarURL: nil)
+      },
+      remoteProfile: { _ in
+        remoteCalls.increment()
+        return ForegroundMLSSenderProfile(displayName: "Remote Alice", avatarURL: nil)
+      }
+    )
+
+    #expect(resolved.displayName == "Alice")
+    #expect(resolved.avatarURL == cachedAvatar)
+    #expect(memberCalls.count == 1)
+    #expect(remoteCalls.count == 0)
+  }
 }

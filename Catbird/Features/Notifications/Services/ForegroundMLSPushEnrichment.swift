@@ -31,6 +31,23 @@ struct MLSMessageSenderCandidate: Sendable, Equatable {
   let senderDid: String
 }
 
+/// Foreground MLS push payload inputs after conversation route resolution.
+struct ForegroundMLSPushInput: Sendable, Equatable {
+  let ciphertext: String
+  let convoId: String
+  let messageId: String
+  let recipientDid: String
+  let epoch: Int?
+  let seq: Int?
+  let senderHint: String?
+}
+
+/// Resolved sender display metadata for foreground MLS notification presentation.
+struct ForegroundMLSSenderProfile: Sendable, Equatable {
+  let displayName: String?
+  let avatarURL: URL?
+}
+
 /// Injectable environment for foreground MLS avatar attachment lookup and fallback fetching.
 struct ForegroundMLSAvatarEnvironment: Sendable {
   let containerURL: URL?
@@ -68,13 +85,9 @@ enum ForegroundMLSPushEnrichment {
     fetchMembers: () async -> [String]?
   ) async -> String? {
     let candidate = await resolveCandidateTitle(
-      knownTitle: knownTitle,
-      inMemoryTitle: inMemoryTitle,
-      fetchStoredTitle: fetchStoredTitle
+      knownTitle: knownTitle, inMemoryTitle: inMemoryTitle, fetchStoredTitle: fetchStoredTitle
     )
-    guard let title = candidate else {
-      return nil
-    }
+    guard let title = candidate else { return nil }
     // A chat with one other person is named after them, and a title saved when it was
     // made can hold that person's old name, so leave it out and show only the sender.
     if let members = await fetchMembers(), isDirectMessage(members: members, recipientDid: recipientDid) {
@@ -121,14 +134,9 @@ enum ForegroundMLSPushEnrichment {
     let env = environment ?? .live()
     guard
       let loaded = await loadAvatarData(
-        avatarURL: avatarURL,
-        senderDid: senderDid,
-        recipientDid: recipientDid,
-        environment: env
+        avatarURL: avatarURL, senderDid: senderDid, recipientDid: recipientDid, environment: env
       )
-    else {
-      return
-    }
+    else { return }
     let fileURL = env.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).\(loaded.fileExtension)")
     do {
       try loaded.data.write(to: fileURL, options: .atomic)
@@ -189,25 +197,18 @@ enum ForegroundMLSPushEnrichment {
     environment: ForegroundMLSAvatarEnvironment
   ) async -> LoadedAvatar? {
     if let cached = readCachedAvatar(
-      senderDid: senderDid,
-      recipientDid: recipientDid,
-      containerURL: environment.containerURL
+      senderDid: senderDid, recipientDid: recipientDid, containerURL: environment.containerURL
     ) {
       return cached
     }
-    guard let avatarURL else {
-      return nil
-    }
+    guard let avatarURL else { return nil }
     do {
       let (data, response) = try await environment.fetchFallbackData(avatarURL)
       if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
         return nil
       }
-      guard !data.isEmpty else {
-        return nil
-      }
-      let ext = fileExtension(for: data, mimeType: response?.mimeType)
-      return LoadedAvatar(data: data, fileExtension: ext)
+      guard !data.isEmpty else { return nil }
+      return LoadedAvatar(data: data, fileExtension: fileExtension(for: data, mimeType: response?.mimeType))
     } catch {
       return nil
     }
@@ -218,18 +219,10 @@ enum ForegroundMLSPushEnrichment {
     recipientDid: String,
     containerURL: URL?
   ) -> LoadedAvatar? {
-    guard let senderDid, !senderDid.isEmpty,
-      let containerURL,
-      let cachedURL = ChatAvatarFiles.fileURL(
-        forDID: senderDid,
-        accountDID: recipientDid,
-        container: containerURL
-      ),
-      let data = try? Data(contentsOf: cachedURL),
-      !data.isEmpty
-    else {
-      return nil
-    }
+    guard let senderDid, !senderDid.isEmpty, let containerURL,
+      let cachedURL = ChatAvatarFiles.fileURL(forDID: senderDid, accountDID: recipientDid, container: containerURL),
+      let data = try? Data(contentsOf: cachedURL), !data.isEmpty
+    else { return nil }
     return LoadedAvatar(data: data, fileExtension: fileExtension(for: data, mimeType: "image/jpeg"))
   }
 
@@ -243,5 +236,148 @@ enum ForegroundMLSPushEnrichment {
     case "image/gif": return "gif"
     default: return "jpg"
     }
+  }
+}
+
+extension ForegroundMLSPushEnrichment {
+  /// Strips any device fragment (`#...`) and whitespace from a DID, returning `nil` if empty.
+  static func canonicalDID(_ did: String) -> String? {
+    let trimmed = did.trimmingCharacters(in: .whitespacesAndNewlines)
+    let canonical = trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: true)
+      .first.map(String.init) ?? trimmed
+    return canonical.isEmpty ? nil : canonical
+  }
+
+  /// Formats the localized notification title for a foreground MLS message.
+  static func notificationTitle(senderName: String?, conversationTitle: String?) -> String {
+    let nonEmptyTitle = conversationTitle.flatMap { $0.isEmpty ? nil : $0 }
+    if let sender = senderName {
+      if let convTitle = nonEmptyTitle {
+        return String(
+          localized: "\(sender) in \(convTitle)",
+          comment: "Group chat notification title with sender name and conversation title."
+        )
+      }
+      return sender
+    }
+    return nonEmptyTitle ?? String(localized: "New Message")
+  }
+
+  /// Copies original push metadata and marks it as decrypted to prevent re-processing loops.
+  static func decryptedUserInfo(
+    base: [AnyHashable: Any],
+    message: ForegroundMLSDecryptedMessage,
+    canonicalSenderDid: String?
+  ) -> [AnyHashable: Any] {
+    var modified = base
+    modified["_mls_decrypted"] = true
+    modified["type"] = "mls_message_decrypted"
+    modified["convo_id"] = message.convoId
+    modified["recipient_did"] = message.recipientDid
+    modified["message_id"] = message.messageId
+    if let senderDid = canonicalSenderDid { modified["sender_did"] = senderDid }
+    return modified
+  }
+
+  /// Constructs the `PushWakePayload` for foreground MLS push decryption.
+  static func makeWakePayload(input: ForegroundMLSPushInput, accountDidHash: String) -> PushWakePayload {
+    let inlineCiphertext = Data(base64Encoded: input.ciphertext)
+    return PushWakePayload(
+      kind: "application",
+      conversationId: input.convoId,
+      generation: Int64(input.epoch ?? 0),
+      entrySeq: Int64(input.seq ?? 0),
+      messageId: input.messageId,
+      recipientAccountHash: accountDidHash,
+      fetchRequired: inlineCiphertext == nil,
+      senderDid: input.senderHint,
+      inlineCiphertext: inlineCiphertext
+    )
+  }
+
+  /// Resolves sender display metadata across in-memory cache, member DB, and remote profile tiers.
+  static func resolveSenderProfile(
+    canonicalSenderDid: String?,
+    cachedProfile: (String) async -> ForegroundMLSSenderProfile?,
+    memberProfile: (String) async -> ForegroundMLSSenderProfile?,
+    remoteProfile: (String) async -> ForegroundMLSSenderProfile?
+  ) async -> ForegroundMLSSenderProfile {
+    guard let senderDid = canonicalSenderDid else {
+      return ForegroundMLSSenderProfile(displayName: nil, avatarURL: nil)
+    }
+    var name: String?
+    var avatarURL: URL?
+    if let cached = await cachedProfile(senderDid) {
+      name = cached.displayName
+      avatarURL = cached.avatarURL
+    }
+    if name == nil, let member = await memberProfile(senderDid) {
+      name = member.displayName
+      avatarURL = avatarURL ?? member.avatarURL
+    }
+    if name == nil, let remote = await remoteProfile(senderDid) {
+      name = remote.displayName
+      avatarURL = avatarURL ?? remote.avatarURL
+    }
+    return ForegroundMLSSenderProfile(displayName: name, avatarURL: avatarURL)
+  }
+}
+
+extension NotificationManager {
+  /// Decrypts a foreground MLS push wake and falls back to the stored conversation message if needed.
+  func processForegroundMLSPush(
+    input: ForegroundMLSPushInput,
+    resolvedTitle: String?
+  ) async throws -> ForegroundMLSDecryptedMessage? {
+    let storageRoot = try MLSAppGroupStorage.defaultStorageRoot()
+    let accountDidHash = try MLSAppGroupStorage.accountDidHash(for: input.recipientDid)
+    let apiClient = await getOrCreateAPIClient(for: input.recipientDid)
+    let homeDsEndpoint = apiClient?.environment.endpointURL ?? MLSEnvironment.production.endpointURL
+    let wake = ForegroundMLSPushEnrichment.makeWakePayload(input: input, accountDidHash: accountDidHash)
+
+    await getAppStateForUser(input.recipientDid)?.reserveMLSNotificationRead()
+    let preview = MLSPushExtensionProcessor.process(
+      storageRoot: storageRoot,
+      accountDidHash: accountDidHash,
+      keystore: MLSPushReadKeyStore(storageRoot: storageRoot),
+      transport: PetrelPlatformTransport(atProtoClient: apiClient?.client, homeDsEndpoint: homeDsEndpoint),
+      wake: wake,
+      postDarwinNotification: false
+    )
+
+    if !preview.fallbackGeneric {
+      if let recipientState = await getAppStateForUser(input.recipientDid) {
+        Task { @MainActor in await recipientState.loadMLSConversations() }
+      }
+      let knownTitle = ForegroundMLSPushEnrichment.preferredTitle(
+        previewTitle: preview.groupTitle, routeTitle: resolvedTitle
+      )
+      return ForegroundMLSDecryptedMessage(
+        plaintext: preview.body, convoId: input.convoId, messageId: preview.messageId,
+        recipientDid: input.recipientDid, senderDid: preview.senderDid.isEmpty ? input.senderHint : preview.senderDid,
+        conversationTitle: knownTitle, epoch: input.epoch, seq: input.seq
+      )
+    }
+
+    return await loadCachedForegroundMLSMessage(input: input, resolvedTitle: resolvedTitle)
+  }
+
+  private func loadCachedForegroundMLSMessage(
+    input: ForegroundMLSPushInput,
+    resolvedTitle: String?
+  ) async -> ForegroundMLSDecryptedMessage? {
+    let entrySeq = Int64(input.seq ?? 0)
+    guard let recipientState = await getAppStateForUser(input.recipientDid),
+      let coordinator = await recipientState.getOrOpenMLSCoordinator(),
+      let messages = try? await coordinator.listMessages(conversationId: input.convoId, limit: 50),
+      let cached = messages.first(where: {
+        $0.messageId == input.messageId || (input.seq != nil && $0.seq == entrySeq)
+      })
+    else { return nil }
+    return ForegroundMLSDecryptedMessage(
+      plaintext: cached.plaintext, convoId: input.convoId, messageId: cached.messageId,
+      recipientDid: input.recipientDid, senderDid: cached.senderDid,
+      conversationTitle: resolvedTitle, epoch: input.epoch, seq: input.seq
+    )
   }
 }
