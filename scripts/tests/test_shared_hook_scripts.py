@@ -298,5 +298,81 @@ class CheckSwiftLintBaselineHookTests(unittest.TestCase):
             self.assertEqual(proc_self.returncode, 0, msg=proc_self.stderr)
 
 
+class RunSwiftLintWrapperTests(unittest.TestCase):
+    RUN_SWIFTLINT_SCRIPT = REPO_ROOT / "scripts" / "run_swiftlint.sh"
+
+    def _make_stub_swiftlint(self, tools_root: pathlib.Path, args_log: pathlib.Path) -> None:
+        stub = tools_root / "swiftlint-0.65.1" / "swiftlint"
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text(
+            f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "version" ]]; then
+  echo "0.65.1"
+  exit 0
+fi
+printf 'SWIFTLINT:%s\\n' "$*" > "{args_log}"
+""",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+
+    def _make_poisoned_path(self, fake_bin_dir: pathlib.Path) -> str:
+        fake_bin_dir.mkdir(parents=True, exist_ok=True)
+        poison = fake_bin_dir / "swiftlint"
+        poison.write_text(
+            "#!/usr/bin/env bash\necho 'ERROR: unpinned PATH swiftlint invoked' >&2\nexit 99\n",
+            encoding="utf-8",
+        )
+        poison.chmod(0o755)
+        return f"{fake_bin_dir}:{os.environ.get('PATH', '')}"
+
+    def test_uses_cached_pinned_binary_for_full_repo_and_file_scoped_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = pathlib.Path(tmpdir)
+            tools_root = tmp_path / "tools"
+            args_log = tmp_path / "args.log"
+            self._make_stub_swiftlint(tools_root, args_log)
+
+            env = os.environ.copy()
+            env["SWIFTLINT_TOOLS_ROOT"] = str(tools_root)
+            env["PATH"] = self._make_poisoned_path(tmp_path / "bad-path")
+
+            proc_full = subprocess.run(
+                [str(self.RUN_SWIFTLINT_SCRIPT), "--quiet"],
+                cwd=REPO_ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc_full.returncode, 0, msg=proc_full.stderr)
+            self.assertEqual(
+                args_log.read_text(encoding="utf-8").strip(),
+                "SWIFTLINT:lint --strict --quiet --baseline .swiftlint-baseline.json",
+            )
+
+            proc_scoped = subprocess.run(
+                [str(self.RUN_SWIFTLINT_SCRIPT), "Catbird/App/CatbirdApp.swift"],
+                cwd=REPO_ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc_scoped.returncode, 0, msg=proc_scoped.stderr)
+            self.assertEqual(
+                args_log.read_text(encoding="utf-8").strip(),
+                "SWIFTLINT:lint --strict --force-exclude --baseline .swiftlint-baseline.json -- Catbird/App/CatbirdApp.swift",
+            )
+
+    def test_lefthook_and_local_checks_use_pinned_wrapper_and_workflow_guardrails(self) -> None:
+        lefthook = (REPO_ROOT / "lefthook.yml").read_text(encoding="utf-8")
+        self.assertNotIn("brew install lefthook swiftlint", lefthook)
+        self.assertIn("./scripts/run_swiftlint.sh {staged_files}", lefthook)
+        self.assertIn("python3 scripts/check_workflow_guardrails.py", lefthook)
+
+        local_checks = (REPO_ROOT / "scripts" / "ci" / "local_checks.sh").read_text(encoding="utf-8")
+        self.assertIn("./scripts/run_swiftlint.sh --quiet", local_checks)
+        self.assertNotIn("\n  swiftlint lint ", local_checks)
+
+
 if __name__ == "__main__":
     unittest.main()
