@@ -7,41 +7,38 @@ import UIKit
 /// video carousel matches `TrendingVideosSection(presentation: .timeline)`, so the row lines up with
 /// the same sections in Search.
 enum TrendingInterstitialMetrics {
-  static let verticalPadding: CGFloat = Space.md
-  static let sectionSpacing: CGFloat = Space.md
-  static let horizontalInset: CGFloat = Space.screenMargin
-  static let headerActionSpacing: CGFloat = Space.md
-  static let headerStackSpacing: CGFloat = Space.xs
-  static let optionsButtonSide: CGFloat = ControlHeight.minHitTarget
-  static let disclosureSpacing: CGFloat = Space.xs
-  static let minimumActionHeight: CGFloat = ControlHeight.minHitTarget
+    static let verticalPadding: CGFloat = Space.md
+    static let sectionSpacing: CGFloat = Space.md
+    static let horizontalInset: CGFloat = Space.screenMargin
+    static let headerActionSpacing: CGFloat = Space.md
+    static let headerStackSpacing: CGFloat = Space.xs
+    static let optionsButtonSide: CGFloat = ControlHeight.minHitTarget
+    static let disclosureSpacing: CGFloat = Space.xs
+    static let minimumActionHeight: CGFloat = ControlHeight.minHitTarget
 
-  static let topicCardSpacing: CGFloat = Space.sm
-  static let topicCardPreferredWidth: CGFloat = 300
-  static let topicCardHorizontalPadding: CGFloat = Space.md
-  static let topicCardVerticalPadding: CGFloat = Space.md
-  static let topicCardRadius: Radius = .md
-  static let topicCardCornerRadius: CGFloat = topicCardRadius.value
-  static let topicStackSpacing: CGFloat = Space.sm
-  static let topicTitleSpacing: CGFloat = Space.xs
-  static let mediaFanSize = CGSize(width: 108, height: 86)
-  static let mediaCardSize = CGSize(width: 62, height: 72)
-  static let mediaCardRadius: Radius = .sm
-  static let mediaCardCornerRadius: CGFloat = mediaCardRadius.value
-  static let participantSide: CGFloat = 26
-  static let participantOverlap: CGFloat = 6
+    static let topicCardSpacing: CGFloat = Space.sm
+    static let topicCardPreferredWidth: CGFloat = 300
+    static let topicCardHorizontalPadding: CGFloat = Space.md
+    static let topicCardVerticalPadding: CGFloat = Space.md
+    static let topicCardRadius: Radius = .md
+    static let topicStackSpacing: CGFloat = Space.sm
+    static let topicTitleSpacing: CGFloat = Space.xs
+    static let mediaFanSize = CGSize(width: 108, height: 86)
+    static let mediaCardSize = CGSize(width: 62, height: 72)
+    static let mediaCardRadius: Radius = .sm
+    static let participantSide: CGFloat = 26
+    static let participantOverlap: CGFloat = 6
 
-  static let videosStackSpacing: CGFloat = Space.sm
-  static let videoCardSpacing: CGFloat = Space.md
-  static let videoCardWidth: CGFloat = 136
-  static let videoCardAccessibilityWidth: CGFloat = 208
-  static let videoThumbnailHeight: CGFloat = 144
-  static let videoAuthorSpacing: CGFloat = Space.sm
-  static let videoRadius: Radius = .md
-  static let videoCornerRadius: CGFloat = videoRadius.value
-  static let playBadgeSide: CGFloat = 28
-  static let playBadgeInset: CGFloat = Space.sm
-  static let emptyVideosMinimumHeight: CGFloat = Space.x6l
+    static let videosStackSpacing: CGFloat = Space.sm
+    static let videoCardSpacing: CGFloat = Space.md
+    static let videoCardWidth: CGFloat = 136
+    static let videoCardAccessibilityWidth: CGFloat = 208
+    static let videoThumbnailHeight: CGFloat = 144
+    static let videoAuthorSpacing: CGFloat = Space.sm
+    static let videoRadius: Radius = .md
+    static let playBadgeSide: CGFloat = 28
+    static let playBadgeInset: CGFloat = Space.sm
+    static let emptyVideosMinimumHeight: CGFloat = Space.x6l
 }
 
 // MARK: - Layout Input

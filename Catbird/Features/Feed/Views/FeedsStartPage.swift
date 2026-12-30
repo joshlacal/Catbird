@@ -1570,7 +1570,7 @@ struct FeedsStartPage: View {
                 hitTarget44(
                   Image(systemName: layoutMode.toggleSymbol)
                     .appFont(size: 16)
-                    .catbirdSymbolReplace()
+              .catbirdSymbolReplace()
                     .foregroundStyle(Color.accentColor)
                 )
                 .modifier(LaunchpadGlassCircle(isEnabled: inSideDrawer))

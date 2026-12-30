@@ -133,23 +133,23 @@ struct TopicFeedPager<TopContent: View, LatestContent: View>: View {
 
   var body: some View {
     #if os(iOS)
-    TabView(selection: $selectedTab) {
-      topContent()
-        .tag(TopicFeedView.Tab.top)
-      latestContent()
-        .tag(TopicFeedView.Tab.latest)
-    }
-    .tabViewStyle(.page(indexDisplayMode: .never))
-    #else
-    Group {
-      switch selectedTab {
-      case .top:
+      TabView(selection: $selectedTab) {
         topContent()
-      case .latest:
+          .tag(TopicFeedView.Tab.top)
         latestContent()
+          .tag(TopicFeedView.Tab.latest)
       }
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .tabViewStyle(.page(indexDisplayMode: .never))
+    #else
+      Group {
+        switch selectedTab {
+        case .top:
+          topContent()
+        case .latest:
+          latestContent()
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     #endif
   }
 }
@@ -157,9 +157,9 @@ struct TopicFeedPager<TopContent: View, LatestContent: View>: View {
 struct TopicFeedInlineTitleModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(iOS)
-    content.toolbarTitleDisplayMode(.inline)
+      content.toolbarTitleDisplayMode(.inline)
     #else
-    content
+      content
     #endif
   }
 }

@@ -203,7 +203,8 @@ private struct TopicTabContentView: View {
 
   @ViewBuilder
   private var recoveryActions: some View {
-    let layout = dynamicTypeSize.isAccessibilitySize
+    let layout =
+      dynamicTypeSize.isAccessibilitySize
       ? AnyLayout(VStackLayout(spacing: Space.sm))
       : AnyLayout(HStackLayout(spacing: Space.sm))
     layout {
