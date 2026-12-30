@@ -1830,9 +1830,6 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       if count != unreadCount {
         unreadCount = count
 
-        // Update app badge via centralized coordinator
-        resolvedBadgeCoordinator?.updateSocialUnread(self.unreadCount)
-
         // Share data with widget
         updateWidgetUnreadCount(self.unreadCount)
 
@@ -1845,6 +1842,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
         notificationLogger.info("Unread notification count updated: \(self.unreadCount)")
       }
+
+      // Always sync with coordinator so failed OS badge writes retry on the next poll
+      resolvedBadgeCoordinator?.updateSocialUnread(self.unreadCount)
     } catch is CancellationError {
       return
     } catch {

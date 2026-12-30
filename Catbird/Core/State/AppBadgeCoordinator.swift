@@ -9,7 +9,13 @@ import UserNotifications
 /// unmuted encrypted MLS chat unreads into one badge total.
 @MainActor
 final class AppBadgeCoordinator {
-  typealias BadgeWriter = @MainActor (Int) -> Void
+  typealias BadgeWriteCompletion = @MainActor (Error?) -> Void
+  typealias BadgeWriter = @MainActor (Int, @escaping BadgeWriteCompletion) -> Void
+
+  private struct InFlightWrite {
+    let generation: UInt64
+    let target: Int
+  }
 
   private static let logger = Logger(subsystem: "blue.catbird", category: "AppBadge")
 
@@ -21,7 +27,9 @@ final class AppBadgeCoordinator {
     max(0, socialUnreadCount + chatUnreadCount + mlsUnreadCount)
   }
 
-  private var lastWrittenBadgeCount: Int?
+  private var lastConfirmedBadgeCount: Int?
+  private var inFlightWrite: InFlightWrite?
+  private var writeGeneration: UInt64 = 0
   private let canWriteBadge: @MainActor () -> Bool
   private let canClearBadgeOnCleanup: @MainActor () -> Bool
   private let badgeWriter: BadgeWriter
@@ -67,33 +75,71 @@ final class AppBadgeCoordinator {
     socialUnreadCount = 0
     chatUnreadCount = 0
     mlsUnreadCount = 0
+    inFlightWrite = nil
+    lastConfirmedBadgeCount = nil
 
     guard canClearBadgeOnCleanup() else {
-      lastWrittenBadgeCount = nil
+      writeGeneration &+= 1
       return
     }
 
-    lastWrittenBadgeCount = 0
-    badgeWriter(0)
+    dispatchBadgeWrite(0, isCleanup: true)
   }
 
   private func syncBadge(force: Bool) {
     guard canWriteBadge() else { return }
 
     let target = totalUnreadCount
-    if !force, lastWrittenBadgeCount == target {
+    let effectiveBadgeCount = inFlightWrite?.target ?? lastConfirmedBadgeCount
+    if !force, effectiveBadgeCount == target {
       return
     }
 
-    lastWrittenBadgeCount = target
-    badgeWriter(target)
+    dispatchBadgeWrite(target, isCleanup: false)
   }
 
-  private static func systemBadgeWriter(_ count: Int) {
+  private func dispatchBadgeWrite(_ target: Int, isCleanup: Bool) {
+    writeGeneration &+= 1
+    let generation = writeGeneration
+    inFlightWrite = InFlightWrite(generation: generation, target: target)
+
+    badgeWriter(target) { [weak self] error in
+      self?.handleWriteCompletion(
+        target: target,
+        generation: generation,
+        isCleanup: isCleanup,
+        error: error
+      )
+    }
+  }
+
+  private func handleWriteCompletion(
+    target: Int,
+    generation: UInt64,
+    isCleanup: Bool,
+    error: Error?
+  ) {
+    guard generation == writeGeneration else { return }
+
+    inFlightWrite = nil
+
+    let isAuthorized = isCleanup ? canClearBadgeOnCleanup() : canWriteBadge()
+    guard error == nil, isAuthorized else {
+      lastConfirmedBadgeCount = nil
+      return
+    }
+
+    lastConfirmedBadgeCount = target
+  }
+
+  private static func systemBadgeWriter(_ count: Int, completion: @escaping BadgeWriteCompletion) {
     let clamped = max(0, count)
     UNUserNotificationCenter.current().setBadgeCount(clamped) { error in
-      if let error {
-        Self.logger.error("Failed to update badge count to \(clamped): \(error.localizedDescription)")
+      Task { @MainActor in
+        if let error {
+          Self.logger.error("Failed to update badge count to \(clamped): \(error.localizedDescription)")
+        }
+        completion(error)
       }
     }
   }
