@@ -106,6 +106,14 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   /// Reference to the app state for navigation
   private weak var appState: AppState?
 
+  /// Centralized OS badge coordinator for the active account
+  @ObservationIgnored private weak var badgeCoordinator: AppBadgeCoordinator?
+
+  @MainActor
+  private var resolvedBadgeCoordinator: AppBadgeCoordinator? {
+    badgeCoordinator ?? appState?.badgeCoordinator
+  }
+
   /// Model context for SwiftData cache operations
   @ObservationIgnored private var modelContext: ModelContext?
 
@@ -883,13 +891,21 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
   }
 
   /// Configure with app state reference for navigation
+  @MainActor
   func configure(with appState: AppState) {
     guard !pollingBarrier.isSuspended else { return }
     self.appState = appState
+    setBadgeCoordinator(appState.badgeCoordinator)
     notificationLogger.debug("NotificationManager configured with AppState reference")
 
     // Initialize widget data with current count
     updateWidgetUnreadCount(unreadCount)
+  }
+
+  /// Attach the OS badge coordinator used for social unread and cleanup updates
+  @MainActor
+  func setBadgeCoordinator(_ coordinator: AppBadgeCoordinator?) {
+    self.badgeCoordinator = coordinator
   }
 
   /// Configure with model context for SwiftData cache operations
@@ -1741,12 +1757,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     activePreferenceMutationTask = nil
     lastRegisteredDeviceToken = nil
 
-    // Clear app badge
-    UNUserNotificationCenter.current().setBadgeCount(0) { error in
-      if let error = error {
-        self.notificationLogger.error(
-          "Failed to clear badge count: \(error.localizedDescription)")
-      }
+    // Clear app badge via centralized coordinator
+    if let appState {
+      appState.resetUnreadCountsForAccountCleanup()
+    } else {
+      badgeCoordinator?.resetForAccountCleanup()
     }
 
     // Update widget to clear count; always write, since the account is changing
@@ -1815,13 +1830,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       if count != unreadCount {
         unreadCount = count
 
-        // Update app badge
-        UNUserNotificationCenter.current().setBadgeCount(self.unreadCount) { error in
-          if let error = error {
-            self.notificationLogger.error(
-              "Failed to update badge count: \(error.localizedDescription)")
-          }
-        }
+        // Update app badge via centralized coordinator
+        resolvedBadgeCoordinator?.updateSocialUnread(self.unreadCount)
 
         // Share data with widget
         updateWidgetUnreadCount(self.unreadCount)
@@ -1964,13 +1974,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
       isUnreadCountResetByMarkSeen = true
       if unreadCount != 0 { unreadCount = 0 }
 
-      // Update app badge
-      UNUserNotificationCenter.current().setBadgeCount(0) { error in
-        if let error = error {
-          self.notificationLogger.error(
-            "Failed to reset badge count: \(error.localizedDescription)")
-        }
-      }
+      // Reconcile app badge with remaining chat/MLS unreads (forced to clear push-set badges)
+      resolvedBadgeCoordinator?.updateSocialUnread(0, force: true)
 
       // Share data with widget
       updateWidgetUnreadCount(0)
