@@ -281,7 +281,7 @@ extension ShareDraftStagingTests {
     }
   }
 
-  private final class FailingCopyFileManager: FileManager, @unchecked Sendable {
+  private final class FailingCopyFileManager: FileManager {
     var failCopyForSourceFileNames: Set<String> = []
 
     override func copyItem(at srcURL: URL, to dstURL: URL) throws {
