@@ -555,7 +555,7 @@
     "deprecated_foreground_color" : 58,
     "off_grid_spacing" : 27,
     "raw_animation" : 25,
-    "raw_color" : 180,
+    "raw_color" : 178,
     "raw_corner_radius" : 24,
     "raw_font" : 82,
     "raw_spacing" : 359,
@@ -569,5 +569,5 @@
     "swiftlint.no_raw_text_style_font" : 33
   },
   "schemaVersion" : 1,
-  "totalViolations" : 849
+  "totalViolations" : 847
 }
