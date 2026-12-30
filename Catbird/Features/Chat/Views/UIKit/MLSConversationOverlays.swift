@@ -56,6 +56,8 @@
     let onReport: (MLSParticipantViewModel) -> Void
     let onBlock: (MLSParticipantViewModel) -> Void
     let onVerifyMember: (MLSParticipantViewModel) -> Void
+    let onSearchInChat: (() -> Void)?
+    let onOpenSharedGallery: (() -> Void)?
     let onLeave: () -> Void
     let onDone: () -> Void
 
@@ -71,6 +73,8 @@
       onReport: @escaping (MLSParticipantViewModel) -> Void,
       onBlock: @escaping (MLSParticipantViewModel) -> Void,
       onVerifyMember: @escaping (MLSParticipantViewModel) -> Void,
+      onSearchInChat: (() -> Void)? = nil,
+      onOpenSharedGallery: (() -> Void)? = nil,
       onLeave: @escaping () -> Void,
       onDone: @escaping () -> Void
     ) {
@@ -83,6 +87,8 @@
       self.onReport = onReport
       self.onBlock = onBlock
       self.onVerifyMember = onVerifyMember
+      self.onSearchInChat = onSearchInChat
+      self.onOpenSharedGallery = onOpenSharedGallery
       self.onLeave = onLeave
       self.onDone = onDone
     }
@@ -112,6 +118,8 @@
         onDone: self.onDone,
         peerKeyChangeDIDs: Set(self.controller.peerKeyChangeDIDs.map { MLSProfileEnricher.canonicalDID($0) }),
         onVerifyMember: self.onVerifyMember,
+        onSearchInChat: self.onSearchInChat,
+        onOpenSharedGallery: self.onOpenSharedGallery,
         settings: {
           self.settingsContent
         }

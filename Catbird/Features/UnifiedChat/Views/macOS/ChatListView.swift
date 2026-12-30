@@ -40,6 +40,9 @@
     var mentionSource: ChatMentionSource?
     var mentionSourceID: String?
     var showsActionStatusBanner: Bool = true
+    var scrollToMessageRequest: ChatScrollToMessageRequest?
+    var showsSearchBottomBar: Bool = false
+    var onOpenSharedGalleryFromSearch: (() -> Void)?
 
     private let chatLogger = Logger(subsystem: "blue.catbird", category: "ChatListView")
 
@@ -84,6 +87,8 @@
     @State private var lastScrollToBottomTrigger: Int = 0
     @State private var isLoadingOlderMessages = false
     @State var actionStatusDismissTask: Task<Void, Never>?
+    @State private var highlightedMessageID: String?
+    @State private var highlightClearTask: Task<Void, Never>?
 
     // MARK: - Body
 
@@ -129,6 +134,10 @@
               scrollToBottom(animated: true)
             }
           }
+          .onChange(of: scrollToMessageRequest) { _, request in
+            guard let request else { return }
+            scrollToSearchedMessage(id: request.messageID)
+          }
         }
 
         // Reaction overlay
@@ -152,9 +161,16 @@
       .onDisappear {
         actionStatusDismissTask?.cancel()
         actionStatusDismissTask = nil
+        highlightClearTask?.cancel()
+        highlightClearTask = nil
       }
       .safeAreaInset(edge: .bottom) {
-        if let unavailableReason = resolvedUnavailableComposerReason {
+        if showsSearchBottomBar {
+          ChatSearchBottomBar(
+            onJumpToLatest: { scrollToBottom(animated: true) },
+            onOpenSharedGallery: { onOpenSharedGalleryFromSearch?() }
+          )
+        } else if let unavailableReason = resolvedUnavailableComposerReason {
           HStack(spacing: Space.sm) {
             Image(systemName: isOtherMemberDeleted ? "person.slash" : "lock.fill")
               .foregroundStyle(theme.text(.secondary))
@@ -287,8 +303,20 @@
           .contextMenu {
             messageContextMenu(for: message)
           }
+          .padding(.vertical, highlightedMessageID == id ? Space.xs : 0)
+          .background(
+            highlightedMessageID == id ? theme.surface(.elevated) : Color.clear,
+            in: Radius.lg.shape
+          )
+          .overlay(
+            Radius.lg.shape.strokeBorder(
+              highlightedMessageID == id ? theme.accentChrome : Color.clear,
+              lineWidth: 1.5
+            )
+          )
+          .catbirdAnimation(Motion.enter, value: highlightedMessageID)
           .id(id)
-          .padding(.horizontal, 12)
+          .padding(.horizontal, Space.md)
         }
 
       case .timeSeparator(_, let date):
@@ -315,6 +343,24 @@
     }
 
     // MARK: - Actions
+
+    private func scrollToSearchedMessage(id messageID: String) {
+      let itemID = dataSource.message(for: messageID)?.diffableID ?? messageID
+      Motion.withAnimation(Motion.enter) {
+        scrollProxy?.scrollTo(itemID, anchor: .center)
+        highlightedMessageID = itemID
+      }
+      highlightClearTask?.cancel()
+      highlightClearTask = Task {
+        try? await Task.sleep(for: .seconds(1.6))
+        guard !Task.isCancelled else { return }
+        Motion.withAnimation(Motion.exit) {
+          if highlightedMessageID == itemID {
+            highlightedMessageID = nil
+          }
+        }
+      }
+    }
 
     private func scrollToBottom(animated: Bool) {
       guard let lastItem = items.last else { return }

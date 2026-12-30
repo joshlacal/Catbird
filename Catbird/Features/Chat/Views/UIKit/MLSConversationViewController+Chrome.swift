@@ -77,6 +77,18 @@
     }
 
     func updateTrailingMenu(on navigationItem: UINavigationItem) {
+      let searchAction = UIAction(
+        title: String(localized: "Search in Chat", comment: "MLS menu item to open in-chat search"),
+        image: UIImage(systemName: "magnifyingglass")
+      ) { [weak self] _ in
+        self?.presentInChatSearch()
+      }
+      let galleryAction = UIAction(
+        title: String(localized: "Shared Media & Links", comment: "MLS menu item to open shared gallery"),
+        image: UIImage(systemName: "photo.on.rectangle.angled")
+      ) { [weak self] _ in
+        self?.presentSharedMediaGallery()
+      }
       let infoAction = UIAction(
         title: String(localized: "Chat Info & Metadata", comment: "MLS menu item to open chat info"),
         image: UIImage(systemName: "info.circle")
@@ -84,7 +96,7 @@
         self?.presentGroupInfoSheet()
       }
 
-      var primaryActions: [UIMenuElement] = [infoAction]
+      var primaryActions: [UIMenuElement] = [searchAction, galleryAction, infoAction]
       let participants = self.headerParticipants
       if participants.count == 1, let peer = participants.first {
         primaryActions.append(

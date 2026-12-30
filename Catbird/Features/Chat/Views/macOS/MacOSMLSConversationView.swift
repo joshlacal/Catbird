@@ -59,6 +59,12 @@
     @State private var showingGifPicker = false
     @State private var showingPostPicker = false
     @State var attachmentError: String?
+    @State var searchState = ChatInConversationSearchState()
+    @State var showingSharedGallery = false
+    @State var sharedGalleryItems: [ChatSharedGalleryItem] = []
+    @State var isLoadingSharedGallery = false
+    @State var scrollToMessageRequest: ChatScrollToMessageRequest?
+    @State var searchTask: Task<Void, Never>?
 
     init(
       conversationId: String,
@@ -82,7 +88,9 @@
             onShowChatCheckup: { showingChatCheckup = true },
             onRequestLeave: { showingLeaveConfirmation = true },
             onSelectBlockTarget: { blockTarget = $0 },
-            onSelectMemberToRemove: { memberToRemove = $0 }
+            onSelectMemberToRemove: { memberToRemove = $0 },
+            onSearchInChat: { openInChatSearch() },
+            onOpenSharedGallery: { openSharedGallery() }
           )
           .formStyle(.grouped)
           .scrollContentBackground(.hidden)
@@ -114,6 +122,9 @@
           }
           .applyAppStateEnvironment(appState)
           .frame(minWidth: 520, minHeight: 540)
+        }
+        .sheet(isPresented: $showingSharedGallery) {
+          sharedGallerySheet
         }
         .sheet(item: $controller.reportTarget) { target in
           MLSReportSpamSheet(
@@ -199,6 +210,7 @@
             sceneContext: sceneContext,
             currentUserDID: appState.userDID
           )
+          consumePendingMessageJumpIfNeeded()
         }
         .onAppear {
           controller.handleOnAppear(isChatTabActive: true)
@@ -207,6 +219,10 @@
             currentUserDID: appState.userDID
           )
           consumePendingInspectorRequest()
+          consumePendingMessageJumpIfNeeded()
+        }
+        .onChange(of: ChatMessageJumpTargetStore.shared.revision) { _, _ in
+          consumePendingMessageJumpIfNeeded()
         }
         .onChange(of: PendingChatShareStore.shared.revision) { _, _ in
           controller.consumePendingShareIfNeeded(

@@ -16,6 +16,8 @@
     let onRequestLeave: () -> Void
     let onSelectBlockTarget: (MLSConversationModerationTarget) -> Void
     let onSelectMemberToRemove: (MLSParticipantViewModel) -> Void
+    var onSearchInChat: () -> Void = {}
+    var onOpenSharedGallery: () -> Void = {}
 
     private var nonSelfParticipants: [MLSParticipantViewModel] {
       controller.nonSelfParticipants(currentUserDID: appState.userDID)
@@ -211,6 +213,16 @@
 
     private var actionsSection: some View {
       Section("Actions") {
+        Button {
+          onSearchInChat()
+        } label: {
+          Label("Search in Chat", systemImage: "magnifyingglass")
+        }
+        Button {
+          onOpenSharedGallery()
+        } label: {
+          Label("Shared Media & Links", systemImage: "photo.on.rectangle.angled")
+        }
         Toggle(
           "Mute Notifications",
           isOn: Binding(
@@ -223,8 +235,10 @@
         }
       }
     }
+  }
 
-    private var technicalDetailsSection: some View {
+  extension MacOSMLSConversationInspector {
+    var technicalDetailsSection: some View {
       Section {
         DisclosureGroup("Technical Details") {
           VStack(alignment: .leading, spacing: Space.xs) {

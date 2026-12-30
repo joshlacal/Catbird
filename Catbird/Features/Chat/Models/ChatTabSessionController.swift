@@ -36,6 +36,8 @@ final class ChatTabSessionController {
 
   var selectedConvoId: String?
   var searchText: String = ""
+  var messageSearchResults: [ChatInboxMessageSearchResult] = []
+  var isSearchingMessages: Bool = false
   var isTabVisible: Bool = false
   var isShowingErrorAlert: Bool = false
   var lastErrorMessage: String?
@@ -142,6 +144,7 @@ extension ChatTabSessionController {
     }
     selectedConvoId = nil
     searchText = ""
+    clearInboxMessageSearch()
     onReset?()
     return true
   }

@@ -18,53 +18,67 @@
       } else if !MLSConversationIdentityBoundary.isCanonicalStableID(conversationId) {
         ContentUnavailableView("Conversation unavailable", systemImage: "lock.slash")
       } else if let dataSource = controller.dataSource {
-        ChatListView(
-          dataSource: dataSource,
-          navigationPath: chatNavigationPath,
-          onRequestEmojiPicker: { messageID in
-            emojiPickerMessageID = messageID
-            showingEmojiPicker = true
-          },
-          onEditMessage: controller.showsComposer
-            ? { message in controller.beginEditing(message) }
-            : nil,
-          onReportMessage: { message in
-            controller.requestReportMessage(message, currentUserDID: appState.userDID)
-          },
-          onDeleteMessage: { message in
-            controller.requestDeleteForMe(message)
-          },
-          attachedEmbed: MLSMessageAdapter.convertEmbedStatic(dataSource.attachedEmbed),
-          onRemoveEmbed: { controller.removeAttachedEmbed() },
-          onAttachTapped: controller.showsComposer && !isComposerDisabled
-            ? {
-              dataSource.warmSendServiceAuthIfNeeded()
-              showingAttachmentMenu = true
-            }
-            : nil,
-          onMicTapped: controller.showsComposer && !isComposerDisabled
-            ? { handleMicTapped(for: dataSource) }
-            : nil,
-          isRecording: voiceSender.isRecording,
-          isEditing: controller.editSession.message != nil,
-          editingPreviewText: controller.editSession.message?.text,
-          editingErrorMessage: controller.editSession.failureMessage,
-          onEditDraftChanged: { controller.editSession.updateDraft($0) },
-          onCancelEdit: { controller.cancelEditing() },
-          onSendOverride: { text in
-            Task { @MainActor in
-              await controller.submitMessageOrEdit(text: text)
-            }
-          },
-          composerPlaceholder: dataSource.composerPlaceholder,
-          isComposerDisabled: isComposerDisabled,
-          onRestoreFromBackup: { showingLabyrinthSettings = true },
-          unavailableComposerReason: controller.showsComposer ? nil : dataSource.composerPlaceholder,
-          mentionSource: dataSource.makeEncryptedMentionSource(
-            additionalMemberDIDs: { [weak controller] in controller?.memberDIDs ?? [] }
-          ),
-          mentionSourceID: "mls:\(appState.userDID):\(conversationId)"
-        )
+        VStack(spacing: 0) {
+          if searchState.isPresented {
+            ChatInlineSearchBar(
+              state: searchState,
+              onQueryChanged: { handleInChatSearchQueryChanged($0) },
+              onStepPrevious: { stepSearchMatch(direction: -1) },
+              onStepNext: { stepSearchMatch(direction: 1) },
+              onDone: { dismissInChatSearch() }
+            )
+          }
+          ChatListView(
+            dataSource: dataSource,
+            navigationPath: chatNavigationPath,
+            onRequestEmojiPicker: { messageID in
+              emojiPickerMessageID = messageID
+              showingEmojiPicker = true
+            },
+            onEditMessage: controller.showsComposer
+              ? { message in controller.beginEditing(message) }
+              : nil,
+            onReportMessage: { message in
+              controller.requestReportMessage(message, currentUserDID: appState.userDID)
+            },
+            onDeleteMessage: { message in
+              controller.requestDeleteForMe(message)
+            },
+            attachedEmbed: MLSMessageAdapter.convertEmbedStatic(dataSource.attachedEmbed),
+            onRemoveEmbed: { controller.removeAttachedEmbed() },
+            onAttachTapped: controller.showsComposer && !isComposerDisabled
+              ? {
+                dataSource.warmSendServiceAuthIfNeeded()
+                showingAttachmentMenu = true
+              }
+              : nil,
+            onMicTapped: controller.showsComposer && !isComposerDisabled
+              ? { handleMicTapped(for: dataSource) }
+              : nil,
+            isRecording: voiceSender.isRecording,
+            isEditing: controller.editSession.message != nil,
+            editingPreviewText: controller.editSession.message?.text,
+            editingErrorMessage: controller.editSession.failureMessage,
+            onEditDraftChanged: { controller.editSession.updateDraft($0) },
+            onCancelEdit: { controller.cancelEditing() },
+            onSendOverride: { text in
+              Task { @MainActor in
+                await controller.submitMessageOrEdit(text: text)
+              }
+            },
+            composerPlaceholder: dataSource.composerPlaceholder,
+            isComposerDisabled: isComposerDisabled,
+            onRestoreFromBackup: { showingLabyrinthSettings = true },
+            unavailableComposerReason: controller.showsComposer ? nil : dataSource.composerPlaceholder,
+            mentionSource: dataSource.makeEncryptedMentionSource(
+              additionalMemberDIDs: { [weak controller] in controller?.memberDIDs ?? [] }
+            ),
+            mentionSourceID: "mls:\(appState.userDID):\(conversationId)",
+            scrollToMessageRequest: scrollToMessageRequest,
+            showsSearchBottomBar: searchState.isPresented,
+            onOpenSharedGalleryFromSearch: { openSharedGallery() }
+          )
+        }
         .overlay {
           MLSTranscriptStateOverlayView(
             state: controller.transcriptOverlayState(
@@ -98,7 +112,22 @@
           )
         }
       }
-      ToolbarItem(placement: .primaryAction) {
+      ToolbarItemGroup(placement: .primaryAction) {
+        Button {
+          openInChatSearch()
+        } label: {
+          Label("Search in Chat", systemImage: "magnifyingglass")
+        }
+        .keyboardShortcut("f", modifiers: .command)
+        .help(Text("Search in Chat (⌘F)", comment: "Tooltip for Search in Chat button on macOS."))
+
+        Button {
+          openSharedGallery()
+        } label: {
+          Label("Shared Media & Links", systemImage: "photo.on.rectangle.angled")
+        }
+        .help(Text("Shared Media & Links", comment: "Tooltip for Shared Media & Links button on macOS."))
+
         Button {
           showingGroupInfo.toggle()
         } label: {

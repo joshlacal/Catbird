@@ -133,7 +133,7 @@ struct ConversationManagementView: View {
   var body: some View {
     NavigationStack(path: $sheetPath) {
       List {
-        headerSection
+        headerAndSearchSections
         encryptedUpgradeSection
         if convo.isGroupConversation {
           membersSection

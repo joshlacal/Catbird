@@ -72,6 +72,16 @@
             self?.presentPeerRepinSheet(peerDID: member.id)
           }
         },
+        onSearchInChat: { [weak self] in
+          self?.dismissPresentedThen {
+            self?.presentInChatSearch()
+          }
+        },
+        onOpenSharedGallery: { [weak self] in
+          self?.dismissPresentedThen {
+            self?.presentSharedMediaGallery()
+          }
+        },
         onLeave: { [weak self] in
           self?.dismissPresentedThen {
             Task { @MainActor in await self?.leaveCurrentConversation() }

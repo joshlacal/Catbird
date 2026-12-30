@@ -27,12 +27,16 @@
     var stateOverlayHostController: CatbirdHostingController<BlueskyTranscriptStateOverlayView>?
     var actionStatusHostController: UIHostingController<CatbirdLeafRootView<ChatActionStatusBannerHostView>>?
     var footerHostController: UIHostingController<CatbirdLeafRootView<AnyView>>?
+    var searchBarHostController: UIHostingController<CatbirdLeafRootView<ChatInlineSearchBar>>?
+    var searchBottomBarHostController: UIHostingController<CatbirdLeafRootView<ChatSearchBottomBar>>?
     private let overhangTapView = UIView()
 
     let overlayState = BlueskyOverlayUIState()
     let actionStatusState = ChatActionStatusUIState()
+    let searchState = ChatInConversationSearchState()
     var lastObservedActionStatusID: UUID?
     var actionStatusDismissTask: Task<Void, Never>?
+    var searchTask: Task<Void, Never>?
     var draftAccountDID: String?
     var draftSceneID: UUID?
     private var loadTask: Task<Void, Never>?
@@ -74,6 +78,7 @@
     isolated deinit {
       self.loadTask?.cancel()
       self.actionStatusDismissTask?.cancel()
+      self.searchTask?.cancel()
       self.stopObservers()
       if let draftHandoffToken = self.draftHandoffToken {
         NotificationCenter.default.removeObserver(draftHandoffToken)
@@ -113,6 +118,7 @@
       if let collectionView = self.collectionViewController?.collectionView {
         self.setShellContentScrollView(collectionView, for: .all)
       }
+      self.consumePendingMessageJumpIfNeeded()
     }
 
     override func viewWillDisappear(_ animated: Bool) {

@@ -30,6 +30,10 @@
     var peerKeyChangeDIDs: Set<String> = []
     /// Opens `MLSPeerRepinSheet` for a member whose safety key changed.
     var onVerifyMember: ((MLSParticipantViewModel) -> Void)?
+    /// Opens inline in-chat search for this conversation.
+    var onSearchInChat: (() -> Void)?
+    /// Opens the Shared Media & Links gallery for this conversation.
+    var onOpenSharedGallery: (() -> Void)?
     /// Invite links, history backup and other per-chat settings.
     @ViewBuilder let settings: () -> Settings
 

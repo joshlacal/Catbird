@@ -5,6 +5,26 @@
   extension MLSConversationInfoSheet {
     var actionsSection: some View {
       Section {
+        if let onSearchInChat {
+          Button(action: onSearchInChat) {
+            Label {
+              Text("Search in Chat", comment: "Opens inline search for an encrypted chat")
+            } icon: {
+              Image(systemName: "magnifyingglass")
+            }
+          }
+          .accessibilityIdentifier("chatInfo.searchInChat")
+        }
+        if let onOpenSharedGallery {
+          Button(action: onOpenSharedGallery) {
+            Label {
+              Text("Shared Media & Links", comment: "Opens shared media, links, and posts gallery")
+            } icon: {
+              Image(systemName: "photo.on.rectangle.angled")
+            }
+          }
+          .accessibilityIdentifier("chatInfo.sharedMediaAndLinks")
+        }
         Toggle(isOn: Binding(get: { isMuted }, set: { _ in onToggleMute() })) {
           Label {
             Text("Mute Notifications", comment: "Toggle that mutes an encrypted chat")
