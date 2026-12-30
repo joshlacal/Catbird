@@ -9,6 +9,7 @@
   struct ChatListView<DataSource: UnifiedChatDataSource>: View {
     @Environment(AppState.self) private var appState
     @Environment(\.catbirdTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var dataSource: DataSource
     @Binding var navigationPath: CatbirdNavigationPath
     var onRequestEmojiPicker: ((String) -> Void)?
@@ -79,7 +80,6 @@
 
     /// The one message whose exact time is showing under its bubble.
     @State private var timeReveal = ChatTimeRevealModel()
-
     @State private var scrollProxy: ScrollViewProxy?
     @State var reactionOverlay: ReactionOverlayState?
     @State var reactionBarSize: CGSize = .zero
@@ -352,7 +352,7 @@
 
     private func scrollToSearchedMessage(id messageID: String) {
       let itemID = dataSource.message(for: messageID)?.diffableID ?? messageID
-      Motion.withAnimation(Motion.enter) {
+      Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
         scrollProxy?.scrollTo(itemID, anchor: .center)
         highlightedMessageID = itemID
       }
@@ -360,7 +360,7 @@
       highlightClearTask = Task {
         try? await Task.sleep(for: .seconds(1.6))
         guard !Task.isCancelled else { return }
-        Motion.withAnimation(Motion.exit) {
+        Motion.withAnimation(Motion.exit, reduceMotion: reduceMotion) {
           if highlightedMessageID == itemID {
             highlightedMessageID = nil
           }

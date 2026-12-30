@@ -138,7 +138,7 @@ struct ChatSharedGalleryView: View {
         Button(action: action) {
           Text("Load older messages", comment: "Loads older Bluesky DM history for shared gallery")
         }
-        .buttonStyle(.catbird(.secondary, size: .sm))
+        .buttonStyle(.catbird(.muted, size: .sm))
       }
     }
     .padding(.bottom, Space.lg)

@@ -38,8 +38,12 @@ extension BlueskyConversationDataSource {
 
   /// Explicitly loads a single older page of Bluesky DM history on user request
   /// so search and gallery windows grow on demand without background crawling.
-  func loadOlderMessagesPageForSearch() async {
-    guard hasMoreMessages, !isLoading else { return }
+  /// Returns `true` when the page actually added at least one new message.
+  @discardableResult
+  func loadOlderMessagesPageForSearch() async -> Bool {
+    guard hasMoreMessages, !isLoading else { return false }
+    let previousIDs = Set(messages.map(\.id))
     await loadMoreMessages()
+    return messages.contains { !previousIDs.contains($0.id) }
   }
 }

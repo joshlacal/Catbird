@@ -360,7 +360,7 @@ struct ConversationManagementView: View {
     }
   }
 
-  private var headerSection: some View {
+  var headerSection: some View {
     Section {
       VStack(spacing: Space.xl) {
         ConversationHeroView(conversation: convo, currentUserDID: appState.userDID)

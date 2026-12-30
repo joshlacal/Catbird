@@ -18,7 +18,7 @@ struct ChatInboxMessageSearchRow: View {
 
           if result.isMLS {
             Image(systemName: "lock.fill")
-              .catbirdSymbol(.caption)
+              .catbirdSymbol(.compact)
               .foregroundStyle(theme.semantic(.encryptionShield))
               .accessibilityLabel(Text("Encrypted", comment: "Accessibility label for encrypted chat indicator"))
           }
@@ -41,22 +41,21 @@ struct ChatInboxMessageSearchRow: View {
     .accessibilityIdentifier("chatInbox.messageSearchRow.\(result.messageID)")
   }
 
-  private var snippetView: some View {
-    Group {
-      if result.senderName != result.conversationTitle {
-        Text(verbatim: "\(result.senderName): ")
-          .appFont(AppTextRole.footnote.weight(.medium))
-          .foregroundStyle(theme.text(.secondary))
-          + Text(result.highlightedSnippet(accentColor: theme.accentText))
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(theme.text(.secondary))
-      } else {
-        Text(result.highlightedSnippet(accentColor: theme.accentText))
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(theme.text(.secondary))
-      }
+  private var snippetText: AttributedString {
+    let highlighted = result.highlightedSnippet(accentColor: theme.accentText)
+    guard result.senderName != result.conversationTitle else {
+      return highlighted
     }
-    .lineLimit(2)
-    .truncationMode(.tail)
+    var prefix = AttributedString("\(result.senderName): ")
+    prefix.inlinePresentationIntent = .stronglyEmphasized
+    return prefix + highlighted
+  }
+
+  private var snippetView: some View {
+    Text(snippetText)
+      .appFont(AppTextRole.footnote)
+      .foregroundStyle(theme.text(.secondary))
+      .lineLimit(2)
+      .truncationMode(.tail)
   }
 }

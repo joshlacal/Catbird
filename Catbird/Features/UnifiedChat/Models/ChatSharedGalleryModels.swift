@@ -122,7 +122,7 @@ enum ChatSharedGalleryExtractor {
   }
 
   private static func mlsSegmentAndPayload(
-    from embed: MLSMediaEmbed
+    from embed: MLSEmbedData
   ) -> (segment: ChatSharedGallerySegment, payload: ChatSharedGalleryPayload)? {
     switch embed {
     case .image(let image):

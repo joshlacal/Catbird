@@ -317,7 +317,7 @@
       self.present(alert, animated: !CatbirdUIMotion.isReduceMotionEnabled)
     }
 
-    private func presentHostedSheet<Content: View>(
+    func presentHostedSheet<Content: View>(
       _ content: Content,
       detents: [UISheetPresentationController.Detent] = [.large()]
     ) {
