@@ -52,18 +52,36 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Verify ANTHROPIC_API_KEY secret
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANTHROPIC_API_KEY}" ]; then
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### Claude Code configuration error"
+                echo ""
+                echo "Repository secret \`ANTHROPIC_API_KEY\` is missing or empty."
+                echo "Configure \`ANTHROPIC_API_KEY\` in repository Actions secrets to enable interactive Claude runs."
+              } >> "${GITHUB_STEP_SUMMARY}"
+            fi
+            echo "::error::Repository secret ANTHROPIC_API_KEY is not configured or is empty."
+            exit 1
+          fi
+
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          show_full_output: true
 
           # This is an optional setting that allows Claude to read CI results on PRs
           additional_permissions: |
             actions: read
 
           # Restrict tool execution to least-privilege read/edit/inspection operations (no unrestricted Bash)
-          allowed_tools: "Read,Glob,Grep,Edit,Write,Bash(git status),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh issue view:*),Bash(gh run view:*),Bash(gh run list:*)"
           claude_args: |
             --allowedTools "Read,Glob,Grep,Edit,Write,Bash(git status),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh issue view:*),Bash(gh run view:*),Bash(gh run list:*)"
           
@@ -76,4 +94,16 @@ jobs:
           # Optional: Custom environment variables for Claude
           # claude_env: |
           #   NODE_ENV: test
+
+      - name: Report Claude failure summary
+        if: failure() && !cancelled() && steps.claude.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Claude Code failed"
+              echo ""
+              echo "The \`claude\` step exited with a failure. Inspect the full action output in the **Run Claude Code** step log above (enabled via \`show_full_output: true\`) for API authentication, billing/quota, or rate-limit details."
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
 

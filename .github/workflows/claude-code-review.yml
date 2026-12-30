@@ -36,13 +36,34 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Verify ANTHROPIC_API_KEY secret
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANTHROPIC_API_KEY}" ]; then
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### Claude Code Review configuration error"
+                echo ""
+                echo "Repository secret \`ANTHROPIC_API_KEY\` is missing or empty."
+                echo "Configure \`ANTHROPIC_API_KEY\` in repository Actions secrets to enable automated Claude reviews."
+              } >> "${GITHUB_STEP_SUMMARY}"
+            fi
+            echo "::error::Repository secret ANTHROPIC_API_KEY is not configured or is empty."
+            exit 1
+          fi
+
       - name: Run Claude Code Review
         id: claude-review
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          show_full_output: true
           claude_args: |
             --model claude-sonnet-4-6
+            --max-turns 15
+            --max-budget-usd 1.50
             --allowedTools "Read,Glob,Grep,Bash(git status),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*)"
 
           # Direct prompt for automated review (no @claude mention needed)
@@ -81,10 +102,19 @@ jobs:
           #   'Welcome! Please review this PR from a first-time contributor. Be encouraging and provide detailed explanations for any suggestions.' ||
           #   'Please provide a thorough code review focusing on our coding standards and best practices.' }}
           
-          # Restrict tool execution to read-only repository/PR inspection and review commenting
-          allowed_tools: "Read,Glob,Grep,Bash(git status),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*)"
-          
           # Optional: Skip review for certain conditions
           # if: |
           #   !contains(github.event.pull_request.title, '[skip-review]') &&
           #   !contains(github.event.pull_request.title, '[WIP]')
+
+      - name: Report Claude failure summary
+        if: failure() && !cancelled() && steps.claude-review.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Claude Code Review failed"
+              echo ""
+              echo "The \`claude-review\` step exited with a failure. Inspect the full action output in the **Run Claude Code Review** step log above (enabled via \`show_full_output: true\`) for API authentication, billing/quota, rate-limit, or budget/turn cap details."
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
