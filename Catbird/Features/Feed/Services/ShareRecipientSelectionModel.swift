@@ -113,6 +113,7 @@ final class ShareRecipientSelectionModel {
     }
   }
 
+  // periphery:ignore - PendingChatShareTests exercises single-recipient selection lifecycle directly.
   func select(recipientDID: String) async -> String? {
     guard isCurrent, !isSelecting, recipientDID != accountDID else { return nil }
     selectionGeneration += 1
