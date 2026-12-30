@@ -1036,7 +1036,7 @@ struct CatbirdApp: App {
     // One-time removal of the legacy unscoped Smart Reply global key without migrating consent.
     LegacySmartReplyPreferenceMigration.runIfNeeded()
     // One-time removal of legacy unscoped composer language, recent languages, and repo search keys.
-    LegacyLanguageAndRepoSearchPreferenceMigration.runIfNeeded()
+    LegacyLanguageRepoSearchMigration.runIfNeeded()
     // Removes any legacy plaintext MLS chat image cache files left by older builds and ensures
     // backup exclusion + file protection on the image cache root.
     MLSImageCache.migrateLegacyCacheInBackground()

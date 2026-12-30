@@ -140,7 +140,7 @@ struct AccountScopedLanguageAndRepoSearchTests {
     defaults.set(encodedRecent, forKey: RecentLanguagesStore.recentLanguagesKey)
     defaults.set(["query1"], forKey: RepositorySearchHistoryStore.searchHistoryKey)
 
-    LegacyLanguageAndRepoSearchPreferenceMigration.runIfNeeded(
+    LegacyLanguageRepoSearchMigration.runIfNeeded(
       signedInAccountDIDs: [accountA, accountB],
       defaults: defaults
     )
@@ -151,7 +151,7 @@ struct AccountScopedLanguageAndRepoSearchTests {
     #expect(ComposerLanguagePreference.defaultLanguage(for: accountA, in: defaults) == nil)
     #expect(ComposerLanguagePreference.defaultLanguage(for: accountB, in: defaults) == nil)
     #expect(
-      defaults.bool(forKey: LegacyLanguageAndRepoSearchPreferenceMigration.completedDefaultsKey)
+      defaults.bool(forKey: LegacyLanguageRepoSearchMigration.completedDefaultsKey)
     )
   }
 
@@ -165,7 +165,7 @@ struct AccountScopedLanguageAndRepoSearchTests {
     defaults.set(encodedRecent, forKey: RecentLanguagesStore.recentLanguagesKey)
     defaults.set(["query1"], forKey: RepositorySearchHistoryStore.searchHistoryKey)
 
-    LegacyLanguageAndRepoSearchPreferenceMigration.runIfNeeded(
+    LegacyLanguageRepoSearchMigration.runIfNeeded(
       signedInAccountDIDs: [accountA],
       defaults: defaults
     )
@@ -175,12 +175,12 @@ struct AccountScopedLanguageAndRepoSearchTests {
     #expect(defaults.object(forKey: RecentLanguagesStore.recentLanguagesKey) == nil)
     #expect(defaults.object(forKey: RepositorySearchHistoryStore.searchHistoryKey) == nil)
     #expect(
-      defaults.bool(forKey: LegacyLanguageAndRepoSearchPreferenceMigration.completedDefaultsKey)
+      defaults.bool(forKey: LegacyLanguageRepoSearchMigration.completedDefaultsKey)
     )
 
     // Subsequent runs are no-ops because the completion marker is recorded.
     defaults.set("fr", forKey: ComposerLanguagePreference.defaultLanguageKey)
-    LegacyLanguageAndRepoSearchPreferenceMigration.runIfNeeded(
+    LegacyLanguageRepoSearchMigration.runIfNeeded(
       signedInAccountDIDs: [accountB],
       defaults: defaults
     )

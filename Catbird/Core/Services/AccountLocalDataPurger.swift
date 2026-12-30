@@ -178,7 +178,7 @@ enum LegacySmartReplyPreferenceMigration {
 /// `recentLanguages`, and `RepositorySearchHistory` global keys. When exactly one
 /// account DID is supplied, `defaultComposerLanguage` is migrated to that sole account;
 /// multi-account devices clear all legacy global keys without copying across accounts.
-enum LegacyLanguageAndRepoSearchPreferenceMigration {
+enum LegacyLanguageRepoSearchMigration {
   static let completedDefaultsKey = "legacyLanguageAndRepoSearchGlobalKeysRemovedV1"
 
   static func runIfNeeded(
