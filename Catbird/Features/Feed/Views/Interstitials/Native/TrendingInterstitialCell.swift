@@ -147,9 +147,13 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
     let darkThemeMode = configuration.appState.themeManager.darkThemeMode
     if darkThemeMode != appliedDarkThemeMode {
       appliedDarkThemeMode = darkThemeMode
-        let background = TrendingInterstitialColors.background(darkThemeMode: darkThemeMode)
-        contentView.backgroundColor = background
-        for card in visibleTopicCards.values { card.ringColor = background }
+      let background = TrendingInterstitialColors.background(darkThemeMode: darkThemeMode)
+      let isTrueBlackDarkMode = darkThemeMode == .black
+      contentView.backgroundColor = background
+      for card in visibleTopicCards.values {
+        card.ringColor = background
+        card.isTrueBlackDarkMode = isTrueBlackDarkMode
+      }
     }
     let resolved = TrendingInterstitialTypography.resolved(
       fontManager: configuration.appState.fontManager, traits: traitCollection)
@@ -491,6 +495,7 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
         card.removeTarget(nil, action: nil, for: .allEvents)
         card.addTarget(self, action: #selector(topicCardTapped(_:)), for: .touchUpInside)
         if card.superview !== topicsScrollView { topicsScrollView.addSubview(card) }
+        topicsScrollView.panGestureRecognizer.require(toFail: card.fanScrubGesture)
         visibleTopicCards[index] = card
       }
       let x = isRightToLeft ? layout.topicsContentWidth - layout.topicCardX[index] - size.width : layout.topicCardX[index]
@@ -499,7 +504,8 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
         appState: configuration.appState, displayScale: traitCollection.displayScale,
         allowsImageLoading: allowsImageLoading)
       images = cardImages
-        card.ringColor = contentView.backgroundColor ?? .systemBackground
+      card.ringColor = contentView.backgroundColor ?? .systemBackground
+      card.isTrueBlackDarkMode = (appliedDarkThemeMode ?? configuration.appState.themeManager.darkThemeMode) == .black
       card.apply(
         model.topics[index], layout: layout.topicCards[index], size: size, typography: typography,
         isRightToLeft: isRightToLeft, reduceMotion: reduceMotion, images: cardImages)
@@ -681,9 +687,14 @@ final class TrendingInterstitialCell: UICollectionViewCell, UIScrollViewDelegate
   }
 
   @objc private func openVideosTapped() {
-    // The label is the zoom source, clipped with a 12pt radius as in `TrendingVideosSection`.
+    // The label is the zoom source, clipped with Radius.md as in `TrendingVideosSection`.
     let button = openVideosButton
-    openVideoFeed(startingAt: nil, source: button, cornerRadius: 12, conceal: { button.setContentHidden($0) })
+    openVideoFeed(
+      startingAt: nil,
+      source: button,
+      cornerRadius: Radius.md.value,
+      conceal: { button.setContentHidden($0) }
+    )
   }
 
   /// `TrendingVideosSection.openVideoFeed`: a zoom from the tapped source on iOS 18 unless Reduce

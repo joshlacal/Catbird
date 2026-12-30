@@ -250,6 +250,105 @@ struct TrendingInterstitialCellTests {
     #expect(topicCard != nil, "Live cell must have a topic card")
     #expect(videoCard != nil, "Live cell must have a video card")
   }
+
+  private func makeConfiguredTopicCard(
+    appState: AppState,
+    mediaCount: Int,
+    reduceMotion: Bool = false
+  ) throws -> TrendingTopicCardView {
+    let trend = makeTopic("Aurora Watch", postCount: 4200)
+    let media = try (0..<mediaCount).map { index in
+      TrendingTopicPreview.Media(
+        id: "still-\(index)",
+        url: try #require(URL(string: "https://trending-fan.invalid/still-\(index).jpg"))
+      )
+    }
+    let topicLayout = TrendingInterstitialLayoutInput.Topic(
+      categoryName: "Science",
+      title: "Aurora Watch",
+      description: "Night sky photography across the northern hemisphere.",
+      postCountText: "4.2K posts",
+      participantCount: 0
+    )
+    let model = TrendingInterstitialModel.Topic(
+      item: .global(trend),
+      layout: topicLayout,
+      symbol: "sparkles",
+      hue: .sky,
+      media: media,
+      participants: [],
+      accessibilityLabel: "Science, Aurora Watch, 4.2K posts"
+    )
+    let traits = UITraitCollection(displayScale: 3)
+    let typography = TrendingInterstitialTypography.resolved(fontManager: appState.fontManager, traits: traits)
+    let cardWidth = TrendingInterstitialMetrics.topicCardPreferredWidth
+    let contentWidth = cardWidth - 2 * TrendingInterstitialMetrics.topicCardHorizontalPadding
+    let measured = TrendingInterstitialLayoutEngine.topicCard(
+      topicLayout,
+      contentWidth: contentWidth,
+      typography: typography
+    )
+    let size = CGSize(width: cardWidth, height: measured.height)
+    let card = TrendingTopicCardView(frame: CGRect(origin: .zero, size: size))
+    let images = TrendingTopicImages(appState: appState, displayScale: 3, allowsImageLoading: false)
+    card.apply(
+      model,
+      layout: measured.layout,
+      size: size,
+      typography: typography,
+      isRightToLeft: false,
+      reduceMotion: reduceMotion,
+      images: images
+    )
+    return card
+  }
+
+  @Test("True Black OLED dark mode suppresses fan card drop shadows while Dim retains them")
+  func trueBlackSuppressesFanShadows() async throws {
+    let appState = try await makeAppState()
+    let card = try makeConfiguredTopicCard(appState: appState, mediaCount: 3)
+    card.overrideUserInterfaceStyle = .dark
+
+    card.isTrueBlackDarkMode = true
+    #expect(card.fanShadowOpacitiesForTesting == [0, 0, 0])
+
+    card.isTrueBlackDarkMode = false
+    #expect(card.fanShadowOpacitiesForTesting.count == 3)
+    #expect(card.fanShadowOpacitiesForTesting.allSatisfy { $0 > 0 })
+  }
+
+  @Test("Media fan focus updates focused index, exposes VoiceOver custom action, and resets on recycle")
+  func fanScrubbingFocusesStillAndExposesVoiceOverAction() async throws {
+    let appState = try await makeAppState()
+    let card = try makeConfiguredTopicCard(appState: appState, mediaCount: 3)
+
+    let actions = try #require(card.accessibilityCustomActions)
+    #expect(actions.contains { $0.name == "Cycle preview photo" })
+
+    card.focusMedia(at: 0, animated: false)
+    #expect(card.focusedMediaIndex == 0)
+
+    card.focusMedia(at: 2, animated: false)
+    #expect(card.focusedMediaIndex == 2)
+
+    card.prepareForRecycle()
+    #expect(card.focusedMediaIndex == nil)
+  }
+
+  @Test("TrendingCardControl honors Reduce Motion by suppressing scale on highlight")
+  func cardControlReduceMotionSuppressesScale() {
+    CatbirdUIMotion.updateAccessibilityPolicy(.init(reduceMotion: true))
+    defer { CatbirdUIMotion.resetAccessibilityPolicy() }
+
+    let control = TrendingCardControl(frame: CGRect(x: 0, y: 0, width: 200, height: 120))
+    control.isHighlighted = true
+    #expect(control.transform == .identity)
+    #expect(control.alpha < 1)
+
+    control.resetHighlightAppearance()
+    #expect(control.transform == .identity)
+    #expect(control.alpha == 1)
+  }
 }
 
 private extension UICollectionViewLayoutAttributes {

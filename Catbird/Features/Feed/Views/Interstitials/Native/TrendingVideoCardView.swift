@@ -30,8 +30,7 @@ final class TrendingVideoCardView: TrendingCardControl {
   override init(frame: CGRect) {
     super.init(frame: frame)
     thumbnailContainer.clipsToBounds = true
-    thumbnailContainer.layer.cornerRadius = TrendingInterstitialMetrics.videoCornerRadius
-    thumbnailContainer.layer.cornerCurve = .continuous
+    thumbnailContainer.applyCatbirdCornerRadius(TrendingInterstitialMetrics.videoRadius)
     thumbnailContainer.backgroundColor = TrendingInterstitialColors.placeholderFill
     thumbnailView.contentMode = .scaleAspectFill
     thumbnailView.clipsToBounds = true
@@ -46,10 +45,9 @@ final class TrendingVideoCardView: TrendingCardControl {
     coverView.accessibilityIdentifier = "moderation.trendingVideoCover"
     coverView.addSubview(coverIconView)
     coverView.addSubview(coverLabel)
-    playBadge.backgroundColor = UIColor.black.withAlphaComponent(0.65)
-    playBadge.layer.cornerRadius = TrendingInterstitialMetrics.playBadgeSide / 2
+    playBadge.backgroundColor = TrendingInterstitialColors.playBadgeScrim
     playIconView.contentMode = .center
-    playIconView.tintColor = .white
+    playIconView.tintColor = TrendingInterstitialColors.playBadgeInk
     playIconView.image = TrendingSymbolCache.symbol("play.fill", textStyle: .caption1, weight: .semibold)
     playBadge.addSubview(playIconView)
     for view in [thumbnailView, fallbackIconView, coverView, playBadge] {
@@ -149,6 +147,7 @@ final class TrendingVideoCardView: TrendingCardControl {
     let badge = TrendingInterstitialMetrics.playBadgeSide
     let inset = TrendingInterstitialMetrics.playBadgeInset
     place(playBadge, CGRect(x: inset, y: thumb.height - inset - badge, width: badge, height: badge), in: thumb.width)
+    playBadge.applyCatbirdCapsuleRadius()
     playIconView.frame = playBadge.bounds
 
     // Author
@@ -217,6 +216,7 @@ final class TrendingVideoCardView: TrendingCardControl {
     thumbnailSlot.cancel()
     avatarView.prepareForRecycle()
     appliedAllowsImageLoading = nil
+    resetHighlightAppearance()
   }
 }
 
@@ -233,7 +233,7 @@ final class TrendingAvatarView: UIView {
   override init(frame: CGRect) {
     super.init(frame: frame)
     clipsToBounds = true
-    backgroundColor = UIColor.systemGray.withAlphaComponent(0.2)
+    backgroundColor = TrendingInterstitialColors.avatarPlaceholderFill
     imageView.contentMode = .scaleAspectFill
     placeholderView.contentMode = .scaleAspectFill
     placeholderView.image = TrendingSymbolCache.symbol("person.crop.circle.fill")
@@ -256,7 +256,7 @@ final class TrendingAvatarView: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    layer.cornerRadius = bounds.width / 2
+    applyCatbirdCapsuleRadius()
     imageView.frame = bounds
     placeholderView.frame = bounds.insetBy(dx: bounds.width * 0.08, dy: bounds.width * 0.08)
     concealedView.frame = bounds.insetBy(dx: bounds.width * 0.25, dy: bounds.width * 0.25)

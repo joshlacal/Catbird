@@ -14,6 +14,8 @@ public struct TopicFeedView: View {
   public let topic: String
   @Binding var path: CatbirdNavigationPath
   @Environment(AppState.self) private var appState
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.catbirdAccessibilityPolicy) private var accessibilityPolicy
 
   public enum Tab: String, CaseIterable, Identifiable {
     case top = "Top"
@@ -31,9 +33,9 @@ public struct TopicFeedView: View {
   }
 
   @State private var selectedTab: Tab = .top
-  @State private var visitedTabs: Set<Tab> = [.top]
   @State private var topTabState = TopicTabState(sort: "top")
   @State private var latestTabState = TopicTabState(sort: SearchSort.latest.searchPostsV2Value)
+
   init(topic: String, path: Binding<CatbirdNavigationPath>) {
     self.topic = topic
     self._path = path
@@ -44,56 +46,57 @@ public struct TopicFeedView: View {
     return URL(string: "https://bsky.app/topic/\(encodedTopic)") ?? URL(string: "https://bsky.app")!
   }
 
+  private var effectiveReduceMotion: Bool {
+    accessibilityPolicy.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+  }
+
+  private var resolvedContext: TopicHeaderContext? {
+    TopicHeaderContext.resolve(for: topic, appState: appState)
+  }
+
   public var body: some View {
     VStack(spacing: 0) {
-      Picker("Sort", selection: $selectedTab) {
-        ForEach(Tab.allCases) { tab in
-          Text(tab.localizedTitle).tag(tab)
-        }
+      if let context = resolvedContext {
+        TopicContextHeaderView(context: context)
       }
-      .pickerStyle(.segmented)
-      .padding(.horizontal)
-      .padding(.vertical, 8)
 
-      ZStack {
-        // Top tab
-        if visitedTabs.contains(.top) {
+      TopicFeedTabBar(
+        selectedTab: $selectedTab,
+        reduceMotion: effectiveReduceMotion
+      )
+
+      TopicFeedPager(
+        selectedTab: $selectedTab,
+        topContent: {
           TopicTabContentView(
             topic: topic,
+            tab: .top,
             state: topTabState,
             path: $path,
             appState: appState,
-            scrollsToTop: selectedTab == .top
+            scrollsToTop: selectedTab == .top,
+            onSwitchToLatest: switchToLatest
           )
-          .opacity(selectedTab == .top ? 1 : 0)
-          .allowsHitTesting(selectedTab == .top)
-        }
-
-        // Latest tab
-        if visitedTabs.contains(.latest) {
+        },
+        latestContent: {
           TopicTabContentView(
             topic: topic,
+            tab: .latest,
             state: latestTabState,
             path: $path,
             appState: appState,
-            scrollsToTop: selectedTab == .latest
+            scrollsToTop: selectedTab == .latest,
+            onSwitchToLatest: nil
           )
-          .opacity(selectedTab == .latest ? 1 : 0)
-          .allowsHitTesting(selectedTab == .latest)
         }
-      }
+      )
     }
     .navigationTitle(topic)
-    #if os(iOS)
-    .toolbarTitleDisplayMode(.inline)
-    #endif
+    .modifier(TopicFeedInlineTitleModifier())
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
         ShareLink(item: shareURL)
       }
-    }
-    .onChange(of: selectedTab) { _, tab in
-      visitedTabs.insert(tab)
     }
     .task(id: selectedTab) {
       let state = selectedTab == .top ? topTabState : latestTabState
@@ -102,16 +105,28 @@ public struct TopicFeedView: View {
       }
     }
   }
+
+  private func switchToLatest() {
+    PlatformHaptics.selection()
+    Motion.withAnimation(Motion.instant, reduceMotion: effectiveReduceMotion) {
+      selectedTab = .latest
+    }
+  }
 }
 
 // MARK: - Tab Content View
 
 private struct TopicTabContentView: View {
   let topic: String
+  let tab: TopicFeedView.Tab
   @Bindable var state: TopicTabState
   @Binding var path: CatbirdNavigationPath
   let appState: AppState
   let scrollsToTop: Bool
+  let onSwitchToLatest: (() -> Void)?
+
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   var body: some View {
     Group {
@@ -130,27 +145,15 @@ private struct TopicTabContentView: View {
           retryAction: { Task { await state.refresh(topic: topic, appState: appState) } }
         )
       } else if state.posts.isEmpty && state.hasLoadedInitial {
-        VStack(spacing: 12) {
-          Spacer()
-          Image(systemName: "text.bubble")
-            .font(.system(size: 44))
-            .foregroundStyle(.secondary)
-          Text("No posts found for “\(topic)”")
-            .appFont(AppTextRole.headline)
-            .foregroundStyle(.primary)
-          Text("Try checking back later or explore other topics.")
-            .appFont(AppTextRole.subheadline)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 32)
-          Spacer()
-        }
+        emptyStateView
       } else {
         PostListCollectionView(
           posts: state.posts,
           hasMore: state.cursor != nil,
           isLoadingMore: state.isLoadingMore,
-          footerState: state.errorMessage != nil ? .failed : (state.cursor != nil ? (state.isLoadingMore ? .loading : .hidden) : .hidden),
+          footerState: state.errorMessage != nil
+            ? .failed
+            : (state.cursor != nil ? (state.isLoadingMore ? .loading : .hidden) : .hidden),
           onLoadMore: { await state.loadMore(topic: topic, appState: appState) },
           onRefresh: { await state.refresh(topic: topic, appState: appState) },
           scrollsToTop: scrollsToTop,
@@ -162,13 +165,63 @@ private struct TopicTabContentView: View {
               feedViewPost: AppBskyFeedDefs.FeedViewPost(post: post),
               path: $path
             )
-
-            Rectangle()
-              .fill(Color.separator)
-              .frame(height: 0.5)
+            CatbirdHairline(extent: .fullWidth)
           }
         }
       }
+    }
+  }
+
+  private var emptyStateView: some View {
+    ScrollView {
+      VStack(spacing: Space.md) {
+        Image(systemName: "text.bubble")
+          .catbirdSymbol(.hero)
+          .foregroundStyle(theme.text(.secondary))
+          .accessibilityHidden(true)
+
+        Text("No posts found for “\(topic)”")
+          .appFont(AppTextRole.headline)
+          .foregroundStyle(theme.text(.primary))
+          .multilineTextAlignment(.center)
+
+        Text("Try switching to Latest posts or refreshing to check for new activity.")
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(theme.text(.secondary))
+          .multilineTextAlignment(.center)
+          .padding(.horizontal, Space.x3l)
+
+        recoveryActions
+          .padding(.top, Space.sm)
+      }
+      .frame(maxWidth: .infinity)
+      .padding(.horizontal, Space.screenMargin)
+      .padding(.vertical, Space.x4l)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  @ViewBuilder
+  private var recoveryActions: some View {
+    let layout = dynamicTypeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: Space.sm))
+      : AnyLayout(HStackLayout(spacing: Space.sm))
+    layout {
+      if let onSwitchToLatest, tab == .top {
+        Button {
+          onSwitchToLatest()
+        } label: {
+          Text("Switch to Latest")
+        }
+        .buttonStyle(.catbird(.primary, size: .md))
+      }
+
+      Button {
+        Task { await state.refresh(topic: topic, appState: appState) }
+      } label: {
+        Text("Refresh")
+      }
+      .buttonStyle(.catbird(tab == .top && onSwitchToLatest != nil ? .muted : .primary, size: .md))
     }
   }
 }

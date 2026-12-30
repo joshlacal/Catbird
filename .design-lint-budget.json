@@ -297,32 +297,8 @@
     "Catbird/Features/Feed/Views/FeedFilterSettingsView.swift" : {
       "raw_spacing" : 1
     },
-    "Catbird/Features/Feed/Views/FeedRemovalBadgeOverlay.swift" : {
-      "raw_animation" : 1,
-      "raw_color" : 2,
-      "raw_font" : 1,
-      "raw_transition" : 1,
-      "swiftlint.no_raw_system_font_size" : 1
-    },
     "Catbird/Features/Feed/Views/FeedView.swift" : {
       "raw_animation" : 1
-    },
-    "Catbird/Features/Feed/Views/FeedsStartPage.swift" : {
-      "raw_symbol_effect" : 1,
-      "raw_transition" : 4
-    },
-    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingInterstitialCell.swift" : {
-      "swiftlint.no_raw_corner_radius" : 1
-    },
-    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingTopicCardView.swift" : {
-      "raw_color" : 1,
-      "raw_corner_radius" : 2,
-      "swiftlint.no_raw_corner_radius" : 2
-    },
-    "Catbird/Features/Feed/Views/Interstitials/Native/TrendingVideoCardView.swift" : {
-      "raw_color" : 2,
-      "raw_corner_radius" : 1,
-      "swiftlint.no_raw_corner_radius" : 2
     },
     "Catbird/Features/Feed/Views/MuteWordsSettingsView.swift" : {
       "raw_color" : 5,
@@ -381,11 +357,6 @@
     "Catbird/Features/Feed/Views/Thread/RepostsView.swift" : {
       "deprecated_foreground_color" : 1,
       "raw_spacing" : 1
-    },
-    "Catbird/Features/Feed/Views/TopicFeedView.swift" : {
-      "raw_font" : 1,
-      "raw_spacing" : 3,
-      "swiftlint.no_raw_system_font_size" : 1
     },
     "Catbird/Features/Intelligence/Views/AskCatbirdMarkdown.swift" : {
       "raw_color" : 2
@@ -555,20 +526,20 @@
   "ruleTotals" : {
     "deprecated_foreground_color" : 58,
     "off_grid_spacing" : 27,
-    "raw_animation" : 25,
-    "raw_color" : 180,
-    "raw_corner_radius" : 24,
-    "raw_font" : 82,
-    "raw_spacing" : 359,
-    "raw_symbol_effect" : 3,
-    "raw_transition" : 19,
+    "raw_animation" : 24,
+    "raw_color" : 175,
+    "raw_corner_radius" : 21,
+    "raw_font" : 80,
+    "raw_spacing" : 356,
+    "raw_symbol_effect" : 2,
+    "raw_transition" : 14,
     "small_tap_target" : 1,
     "swiftlint.no_hardcoded_blue" : 6,
-    "swiftlint.no_raw_corner_radius" : 23,
-    "swiftlint.no_raw_system_font_size" : 7,
+    "swiftlint.no_raw_corner_radius" : 18,
+    "swiftlint.no_raw_system_font_size" : 5,
     "swiftlint.no_raw_system_text_style_font" : 2,
     "swiftlint.no_raw_text_style_font" : 33
   },
   "schemaVersion" : 1,
-  "totalViolations" : 849
+  "totalViolations" : 822
 }
