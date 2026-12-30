@@ -957,6 +957,16 @@ struct CatbirdThemeColors: Sendable, Equatable {
     Color.white
   }
 
+  /// Translucent dark scrim behind compact media corner badges (e.g. ALT, GIF).
+  var mediaOverlayScrim: Color {
+    Color.black.opacity(isHighContrast ? 0.82 : 0.65)
+  }
+
+  /// High-contrast foreground color drawn over `mediaOverlayScrim`.
+  var onMediaOverlay: Color {
+    Color.white
+  }
+
   // MARK: - Resolvers
 
   static func resolve(

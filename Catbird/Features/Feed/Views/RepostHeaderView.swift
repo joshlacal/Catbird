@@ -11,6 +11,7 @@ import SwiftUI
 struct RepostHeaderView: View {
   @Environment(AppState.self) private var appState: AppState?
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.catbirdTheme) private var theme
   /// The reposter fields the header renders. The full profile is about 2 KB
   /// inline, and every view temporary in the body would copy it.
   private let reposterDID: DID
@@ -51,8 +52,15 @@ struct RepostHeaderView: View {
   /// badge keeps the surrounding typography and truncation.
   private var repostedByText: Text {
     let hideBadges = appState?.preferencesManager.hideVerificationBadges ?? false
-    return RepostHeaderLabel.title(name: reposterName, badge: VerificationBadge.inlineText(
-      for: reposterVerification, did: reposterDID, hideBadges: hideBadges))
+    return RepostHeaderLabel.title(
+      name: reposterName,
+      badge: VerificationBadge.inlineText(
+        for: reposterVerification,
+        did: reposterDID,
+        hideBadges: hideBadges,
+        theme: theme
+      )
+    )
   }
 
   private var repostedByAccessibilityLabel: String {
