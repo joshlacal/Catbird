@@ -132,11 +132,11 @@
             displayName: controller.peerDisplayName(for: peerDID)
           )
         },
-        onSendSoloViaBluesky: { _ in
-          showingGroupInfo = true
+        onSendSoloViaBluesky: { inviteLink in
+          membershipSheets.soloDMShareLink = inviteLink
         },
-        onInvitePeople: { showingGroupInfo = true },
-        onOpenJoinRequests: { showingGroupInfo = true },
+        onInvitePeople: { membershipSheets.showingAddMembersSheet = true },
+        onOpenJoinRequests: { membershipSheets.showingJoinRequestsSheet = true },
         onCancelPendingCreation: {
           Task {
             if await controller.cancelPendingCreation(appState: appState) {

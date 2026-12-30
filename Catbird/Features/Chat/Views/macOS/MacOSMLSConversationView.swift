@@ -49,6 +49,7 @@
     @State var showingLabyrinthSettings = false
     @State var showingChatCheckup = false
     @State var showingDeviceManagementSheet = false
+    @State var membershipSheets = MacOSMLSMembershipSheetsState()
     @State var peerRepinTarget: MLSPeerRepinTarget?
     @State private var showingLeaveConfirmation = false
     @State private var blockTarget: MLSConversationModerationTarget?
@@ -81,12 +82,13 @@
             onShowLabyrinthSettings: { showingLabyrinthSettings = true },
             onShowChatCheckup: { showingChatCheckup = true },
             onRequestLeave: { showingLeaveConfirmation = true },
+            onAddMembers: { membershipSheets.showingAddMembersSheet = true },
+            onStartGroup: { peer in
+              membershipSheets.startGroupPrefill = EncryptedGroupPrefill(participants: [peer])
+            },
             onSelectBlockTarget: { blockTarget = $0 },
             onSelectMemberToRemove: { memberToRemove = $0 }
           )
-          .formStyle(.grouped)
-          .scrollContentBackground(.hidden)
-          .background(theme.surface(.grouped))
           .inspectorColumnWidth(min: 260, ideal: 310, max: 380)
         }
         .sheet(isPresented: $showingLabyrinthSettings) {
@@ -268,6 +270,15 @@
             attachmentError: $attachmentError,
             showingDeviceManagementSheet: $showingDeviceManagementSheet,
             peerRepinTarget: $peerRepinTarget
+          )
+        )
+        .modifier(
+          MacOSMLSMembershipSheetsModifier(
+            conversationId: conversationId,
+            controller: controller,
+            appState: appState,
+            sceneContext: sceneContext,
+            state: $membershipSheets
           )
         )
     }
