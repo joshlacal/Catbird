@@ -88,6 +88,8 @@ enum MessageRequestDestination: Equatable {
   case verifiedEncrypted(conversationID: String)
   /// Any other request, shown by `MessageRequestDetailView`.
   case detail(MessageRequestItem)
+  /// An accepted request whose initial reply failed to send, kept open for retry.
+  case acceptedReplyRetry(MessageRequestPendingReplyRetry)
   /// The request is gone (accepted, declined, or closed elsewhere).
   case handled
 }
@@ -97,6 +99,12 @@ extension MessageRequestRoute {
   func destination(in store: any MessageRequestsStore) -> MessageRequestDestination {
     switch self {
     case .detail(let id):
+      if let retry = store.pendingReplyRetry,
+         retry.item.id == id,
+         retry.accountDID == store.accountDID
+      {
+        return .acceptedReplyRetry(retry)
+      }
       guard let item = store.item(withID: id) else { return .handled }
       if case .encryptedDirect(let conversationID) = item.origin, store.usesVerifiedEncryptedDetail {
         return .verifiedEncrypted(conversationID: conversationID)
@@ -287,10 +295,23 @@ struct MessageRequestsScreen: View {
       ProgressView("Loading requests…")
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else if store.isEmpty {
-      MessageRequestsEmptyState(onOpenSettings: { showingChatSettings = true })
+      VStack(spacing: 0) {
+        if let retry = activePendingReplyRetry {
+          pendingReplyRetryBanner(retry)
+        }
+        MessageRequestsEmptyState(onOpenSettings: { showingChatSettings = true })
+      }
     } else {
       requestList
     }
+  }
+
+  private var activePendingReplyRetry: MessageRequestPendingReplyRetry? {
+    guard let retry = store.pendingReplyRetry,
+          retry.accountDID == appState.userDID,
+          store.accountDID == appState.userDID
+    else { return nil }
+    return retry
   }
 
   private var allPendingRequests: [MessageRequestItem] {
@@ -319,6 +340,9 @@ struct MessageRequestsScreen: View {
 
   private var requestList: some View {
     VStack(spacing: 0) {
+      if let retry = activePendingReplyRetry {
+        pendingReplyRetryBanner(retry)
+      }
       if !allPendingRequests.isEmpty {
         filterStrip
         CatbirdHairline()
@@ -572,6 +596,23 @@ struct MessageRequestsScreen: View {
           Task { await acceptAndReply(item, text: replyText) }
         }
       )
+    case .acceptedReplyRetry(let retry):
+      MessageRequestDetailView(
+        item: retry.item,
+        inFlight: store.inFlight[retry.item.id],
+        onOpenProfile: { did in path.append(NavigationDestination.profile(did)) },
+        onAccept: {},
+        onDecline: {},
+        onBlock: {},
+        onReport: {},
+        pendingReplyRetry: retry,
+        onRetryReply: { replyText in
+          Task { await retryAcceptedReply(for: retry.acceptance, text: replyText) }
+        },
+        onOpenAcceptedChat: {
+          openAcceptedChatAfterReplyFailure(retry)
+        }
+      )
     case .handled:
       ContentUnavailableView(
         "Request Handled",
@@ -651,8 +692,51 @@ struct MessageRequestsScreen: View {
   }
 
   private func acceptAndReply(_ item: MessageRequestItem, text: String) async {
-    guard let acceptance = await store.acceptAndReply(item, text: text) else { return }
-    onAccepted(acceptance)
+    let result = await store.acceptAndReply(item, text: text)
+    handleAcceptAndReplyResult(result)
+  }
+
+  private func retryAcceptedReply(for acceptance: MessageRequestAcceptance, text: String) async {
+    let result = await store.retryAcceptedReply(for: acceptance, text: text)
+    handleAcceptAndReplyResult(result)
+  }
+
+  private func handleAcceptAndReplyResult(_ result: MessageRequestAcceptAndReplyResult) {
+    switch result {
+    case .accepted(let acceptance):
+      guard store.accountDID == appState.userDID else { return }
+      onAccepted(acceptance)
+    case .acceptedReplyFailed, .acceptFailed, .cancelled:
+      break
+    }
+  }
+
+  private func openAcceptedChatAfterReplyFailure(_ retry: MessageRequestPendingReplyRetry) {
+    guard retry.accountDID == appState.userDID, store.accountDID == appState.userDID else { return }
+    store.clearPendingReplyRetry()
+    onAccepted(retry.acceptance)
+  }
+
+  private func pendingReplyRetryBanner(_ retry: MessageRequestPendingReplyRetry) -> some View {
+    CatbirdNotice(
+      tone: .warning,
+      title: Text(
+        "Request accepted, reply not sent",
+        comment: "Banner title when an accepted message request has an unsent initial reply"
+      ),
+      message: Text(retry.failureMessage),
+      actionTitle: Text(
+        "Retry Reply",
+        comment: "Action button to return to the accepted request and retry sending the reply"
+      ),
+      action: {
+        path.append(MessageRequestRoute.detail(retry.item.id))
+      }
+    )
+    .padding(.horizontal, Space.lg)
+    .padding(.top, Space.md)
+    .padding(.bottom, Space.sm)
+    .accessibilityIdentifier("messageRequests.pendingReplyRetryBanner")
   }
 
   private func toggleSelection(for id: MessageRequestItem.ID) {
@@ -887,6 +971,9 @@ struct MessageRequestDetailView: View {
   let onBlock: () -> Void
   let onReport: () -> Void
   var onAcceptAndReply: ((String) -> Void)?
+  var pendingReplyRetry: MessageRequestPendingReplyRetry?
+  var onRetryReply: ((String) -> Void)?
+  var onOpenAcceptedChat: (() -> Void)?
 
   @Environment(\.catbirdTheme) private var theme
   @State private var replyText = ""
@@ -899,6 +986,9 @@ struct MessageRequestDetailView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: Space.xxl) {
         header
+        if let retry = pendingReplyRetry {
+          acceptedReplyFailedNotice(retry)
+        }
         if let warning = item.moderationWarning {
           MessageRequestModerationNotice(warning: warning)
             .accessibilityIdentifier("messageRequests.detail.moderationNotice")
@@ -907,7 +997,7 @@ struct MessageRequestDetailView: View {
         if item.participants.count > 1 || item.isGroup {
           participantsSection
         }
-        if item.canModerateSender {
+        if item.canModerateSender && pendingReplyRetry == nil {
           safetySection
         }
       }
@@ -918,16 +1008,26 @@ struct MessageRequestDetailView: View {
     }
     .background(theme.surface(.canvas))
     .safeAreaInset(edge: .bottom) {
-      RequestDecisionBar(inFlight: inFlight, onAccept: onAccept, onDecline: onDecline) {
-        if onAcceptAndReply != nil {
-          inlineAcceptAndReplyBar
-        } else {
-          Text("Accepting moves this chat to your inbox so you can reply.")
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
+      if pendingReplyRetry != nil {
+        acceptedReplyRetryBar
+      } else {
+        RequestDecisionBar(inFlight: inFlight, onAccept: onAccept, onDecline: onDecline) {
+          if onAcceptAndReply != nil {
+            inlineAcceptAndReplyBar
+          } else {
+            Text("Accepting moves this chat to your inbox so you can reply.")
+              .appFont(AppTextRole.caption)
+              .foregroundStyle(.secondary)
+              .multilineTextAlignment(.center)
+          }
         }
       }
+    }
+    .onAppear {
+      restoreUnsentReplyIfNeeded()
+    }
+    .onChange(of: pendingReplyRetry?.unsentText) { _, _ in
+      restoreUnsentReplyIfNeeded()
     }
     .navigationTitle(
       item.isGroup
@@ -1151,5 +1251,89 @@ extension MessageRequestDetailView {
     let text = trimmedReplyText
     guard !text.isEmpty, inFlight == nil, let onAcceptAndReply else { return }
     onAcceptAndReply(text)
+  }
+
+  fileprivate func acceptedReplyFailedNotice(_ retry: MessageRequestPendingReplyRetry) -> some View {
+    CatbirdNotice(
+      tone: .warning,
+      title: Text(
+        "Request accepted, reply not sent",
+        comment: "Banner title on request detail when acceptance succeeded but the initial reply failed"
+      ),
+      message: Text(retry.failureMessage)
+    )
+    .accessibilityIdentifier("messageRequests.detail.replyFailedNotice")
+  }
+
+  fileprivate var acceptedReplyRetryBar: some View {
+    VStack(spacing: Space.sm) {
+      HStack(spacing: Space.sm) {
+        TextField(
+          String(
+            localized: "Retry reply…",
+            comment: "Placeholder for retrying an unsent initial reply on an accepted message request"
+          ),
+          text: $replyText,
+          axis: .vertical
+        )
+        .appFont(AppTextRole.body)
+        .lineLimit(1...3)
+        .disabled(inFlight != nil)
+        .submitLabel(.send)
+        .onSubmit {
+          submitRetryReply()
+        }
+        .accessibilityIdentifier("messageRequests.detail.replyField")
+
+        Button {
+          submitRetryReply()
+        } label: {
+          Text("Retry", comment: "Button to retry sending a failed initial reply")
+        }
+        .buttonStyle(.catbird(.primary, size: .sm, isLoading: inFlight != nil))
+        .disabled(trimmedReplyText.isEmpty || inFlight != nil)
+        .accessibilityLabel(
+          Text("Retry sending reply", comment: "VoiceOver label for retrying a failed initial reply")
+        )
+        .accessibilityIdentifier("messageRequests.detail.retryReply")
+      }
+      .padding(.leading, Space.md)
+      .padding(.trailing, Space.xs)
+      .padding(.vertical, Space.xs)
+      .background(theme.surface(.elevated), in: Radius.md.shape)
+      .overlay {
+        Radius.md.shape.strokeBorder(theme.border(.subtle), lineWidth: 1)
+      }
+
+      if let onOpenAcceptedChat {
+        Button {
+          onOpenAcceptedChat()
+        } label: {
+          Text("Open Chat", comment: "Button to open the accepted conversation without resending the failed reply")
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.catbird(.tonal, size: .md, fullWidth: true))
+        .disabled(inFlight != nil)
+        .accessibilityIdentifier("messageRequests.detail.openAcceptedChat")
+      }
+    }
+    .padding(.horizontal, Space.xl)
+    .padding(.top, Space.md)
+    .padding(.bottom, Space.sm)
+    .background(theme.surface(.elevated))
+    .overlay(alignment: .top) {
+      CatbirdHairline()
+    }
+  }
+
+  fileprivate func submitRetryReply() {
+    let text = trimmedReplyText
+    guard !text.isEmpty, inFlight == nil, let onRetryReply else { return }
+    onRetryReply(text)
+  }
+
+  fileprivate func restoreUnsentReplyIfNeeded() {
+    guard trimmedReplyText.isEmpty, let unsent = pendingReplyRetry?.unsentText else { return }
+    replyText = unsent
   }
 }

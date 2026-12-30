@@ -244,8 +244,8 @@ struct MessageRequestsSheetContentTests {
   func acceptAndReplyReturnsAcceptance() async throws {
     let store = FixtureMessageRequestsStore(empty: false)
     let item = try #require(store.item(withID: "bsky:maya"))
-    let acceptance = await store.acceptAndReply(item, text: "Hey Maya!")
-    #expect(acceptance == .bluesky(convoID: "maya"))
+    let result = await store.acceptAndReply(item, text: "Hey Maya!")
+    #expect(result == .accepted(.bluesky(convoID: "maya")))
     #expect(store.item(withID: "bsky:maya") == nil)
   }
 
