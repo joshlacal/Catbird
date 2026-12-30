@@ -81,86 +81,86 @@ struct SensitiveClipboardAndInviteCacheTests {
     #expect(expirationDate <= after.addingTimeInterval(BackupClipboard.expiry + 1))
   }
 
-  @Test("iOS UnifiedChat message copy delegates to copySensitiveToClipboard")
-  func iosUnifiedChatMessageCopyUsesSensitiveClipboard() async throws {
-    var capturedItems: [[String: Any]]?
-    var capturedOptions: [UIPasteboard.OptionsKey: Any]?
-    PlatformApplication.sensitivePasteboardWriterForTesting = { items, options in
-      capturedItems = items
-      capturedOptions = options
+    @Test("iOS UnifiedChat message copy delegates to copySensitiveToClipboard")
+    func iosUnifiedChatMessageCopyUsesSensitiveClipboard() async throws {
+      var capturedItems: [[String: Any]]?
+      var capturedOptions: [UIPasteboard.OptionsKey: Any]?
+      PlatformApplication.sensitivePasteboardWriterForTesting = { items, options in
+        capturedItems = items
+        capturedOptions = options
+      }
+      defer { PlatformApplication.sensitivePasteboardWriterForTesting = nil }
+
+      let userDID = "did:plc:sensitivecopytest"
+      let baseURL = try #require(URL(string: "https://example.com"))
+      let client = await ATProtoClient(baseURL: baseURL)
+      let appState = AppState(userDID: userDID, client: client)
+      let source = MLSConversationDataSource(
+        conversationId: "550e8400-e29b-41d4-a716-446655440000",
+        currentUserDID: userDID,
+        appState: nil
+      )
+      let message = MLSMessageAdapter(
+        id: "msg-sensitive-copy",
+        text: "Top secret MLS message",
+        senderDID: "did:plc:peer",
+        currentUserDID: userDID,
+        sentAt: Date(timeIntervalSince1970: 1_700_000_000),
+        isSystemMessage: false,
+        sendState: .sent
+      )
+      source.ingestConfirmedMessageForTesting(message)
+
+      let controller = ChatCollectionViewController(
+        dataSource: source,
+        navigationPath: .constant(CatbirdNavigationPath()),
+        appState: appState,
+        sceneContext: SceneNavigationContext(appState: appState, sceneID: UUID())
+      )
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+      window.rootViewController = controller
+      window.makeKeyAndVisible()
+      controller.loadViewIfNeeded()
+      defer {
+        window.isHidden = true
+        window.rootViewController = nil
+      }
+
+      let before = Date()
+      controller.performMessageMenuActionForTesting(.copy, messageID: message.diffableID)
+      let after = Date()
+
+      #expect(capturedItems?.count == 1)
+      #expect(capturedItems?.first?[UTType.utf8PlainText.identifier] as? String == "Top secret MLS message")
+      #expect(capturedOptions?[.localOnly] as? Bool == true)
+      let expirationDate = try #require(capturedOptions?[.expirationDate] as? Date)
+      #expect(expirationDate >= before.addingTimeInterval(119))
+      #expect(expirationDate <= after.addingTimeInterval(121))
     }
-    defer { PlatformApplication.sensitivePasteboardWriterForTesting = nil }
 
-    let userDID = "did:plc:sensitivecopytest"
-    let baseURL = try #require(URL(string: "https://example.com"))
-    let client = await ATProtoClient(baseURL: baseURL)
-    let appState = AppState(userDID: userDID, client: client)
-    let source = MLSConversationDataSource(
-      conversationId: "550e8400-e29b-41d4-a716-446655440000",
-      currentUserDID: userDID,
-      appState: nil
-    )
-    let message = MLSMessageAdapter(
-      id: "msg-sensitive-copy",
-      text: "Top secret MLS message",
-      senderDID: "did:plc:peer",
-      currentUserDID: userDID,
-      sentAt: Date(timeIntervalSince1970: 1_700_000_000),
-      isSystemMessage: false,
-      sendState: .sent
-    )
-    source.ingestConfirmedMessageForTesting(message)
+    @Test("iOS UnifiedEmbedView group invite copy delegates to copySensitiveToClipboard")
+    func iosUnifiedEmbedGroupInviteCopyUsesSensitiveClipboard() throws {
+      var capturedItems: [[String: Any]]?
+      var capturedOptions: [UIPasteboard.OptionsKey: Any]?
+      PlatformApplication.sensitivePasteboardWriterForTesting = { items, options in
+        capturedItems = items
+        capturedOptions = options
+      }
+      defer { PlatformApplication.sensitivePasteboardWriterForTesting = nil }
 
-    let controller = ChatCollectionViewController(
-      dataSource: source,
-      navigationPath: .constant(CatbirdNavigationPath()),
-      appState: appState,
-      sceneContext: SceneNavigationContext(appState: appState, sceneID: UUID())
-    )
-    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-    window.rootViewController = controller
-    window.makeKeyAndVisible()
-    controller.loadViewIfNeeded()
-    defer {
-      window.isHidden = true
-      window.rootViewController = nil
+      let before = Date()
+      UnifiedEmbedView.copyGroupInviteLink(code: "invite-code-123")
+      let after = Date()
+
+      #expect(capturedItems?.count == 1)
+      #expect(
+        capturedItems?.first?[UTType.utf8PlainText.identifier] as? String == "https://bsky.app/chat/invite-code-123"
+      )
+      #expect(capturedOptions?[.localOnly] as? Bool == true)
+      let expirationDate = try #require(capturedOptions?[.expirationDate] as? Date)
+      #expect(expirationDate >= before.addingTimeInterval(119))
+      #expect(expirationDate <= after.addingTimeInterval(121))
     }
-
-    let before = Date()
-    controller.performMessageMenuActionForTesting(.copy, messageID: message.diffableID)
-    let after = Date()
-
-    #expect(capturedItems?.count == 1)
-    #expect(capturedItems?.first?[UTType.utf8PlainText.identifier] as? String == "Top secret MLS message")
-    #expect(capturedOptions?[.localOnly] as? Bool == true)
-    let expirationDate = try #require(capturedOptions?[.expirationDate] as? Date)
-    #expect(expirationDate >= before.addingTimeInterval(119))
-    #expect(expirationDate <= after.addingTimeInterval(121))
-  }
-
-  @Test("iOS UnifiedEmbedView group invite copy delegates to copySensitiveToClipboard")
-  func iosUnifiedEmbedGroupInviteCopyUsesSensitiveClipboard() throws {
-    var capturedItems: [[String: Any]]?
-    var capturedOptions: [UIPasteboard.OptionsKey: Any]?
-    PlatformApplication.sensitivePasteboardWriterForTesting = { items, options in
-      capturedItems = items
-      capturedOptions = options
-    }
-    defer { PlatformApplication.sensitivePasteboardWriterForTesting = nil }
-
-    let before = Date()
-    UnifiedEmbedView.copyGroupInviteLink(code: "invite-code-123")
-    let after = Date()
-
-    #expect(capturedItems?.count == 1)
-    #expect(
-      capturedItems?.first?[UTType.utf8PlainText.identifier] as? String == "https://bsky.app/chat/invite-code-123"
-    )
-    #expect(capturedOptions?[.localOnly] as? Bool == true)
-    let expirationDate = try #require(capturedOptions?[.expirationDate] as? Date)
-    #expect(expirationDate >= before.addingTimeInterval(119))
-    #expect(expirationDate <= after.addingTimeInterval(121))
-  }
   #elseif os(macOS)
   @Test("macOS copySensitiveToClipboard sets TransientType and ConcealedType and clears after expiry when unchanged")
   func macOSCopySensitiveMarksAndExpiresWhenUnchanged() async throws {
@@ -194,73 +194,73 @@ struct SensitiveClipboardAndInviteCacheTests {
     #expect(pasteboard.string(forType: .string) == "unrelated-user-copy")
   }
 
-  @Test("macOS UnifiedChat message copy delegates to copySensitiveToClipboard")
-  func macOSUnifiedChatMessageCopyUsesSensitiveClipboard() async throws {
-    let pasteboard = NSPasteboard.withUniqueName()
-    defer { pasteboard.releaseGlobally() }
+    @Test("macOS UnifiedChat message copy delegates to copySensitiveToClipboard")
+    func macOSUnifiedChatMessageCopyUsesSensitiveClipboard() async throws {
+      let pasteboard = NSPasteboard.withUniqueName()
+      defer { pasteboard.releaseGlobally() }
 
-    PlatformApplication.sensitivePasteboardForTesting = pasteboard
-    PlatformApplication.sensitivePasteboardExpiryForTesting = 0.15
-    defer {
-      PlatformApplication.sensitivePasteboardForTesting = nil
-      PlatformApplication.sensitivePasteboardExpiryForTesting = nil
+      PlatformApplication.sensitivePasteboardForTesting = pasteboard
+      PlatformApplication.sensitivePasteboardExpiryForTesting = 0.15
+      defer {
+        PlatformApplication.sensitivePasteboardForTesting = nil
+        PlatformApplication.sensitivePasteboardExpiryForTesting = nil
+      }
+
+      let userDID = "did:plc:sensitivecopytest"
+      let source = MLSConversationDataSource(
+        conversationId: "550e8400-e29b-41d4-a716-446655440000",
+        currentUserDID: userDID,
+        appState: nil
+      )
+      let message = MLSMessageAdapter(
+        id: "msg-sensitive-copy-mac",
+        text: "Top secret macOS MLS message",
+        senderDID: "did:plc:peer",
+        currentUserDID: userDID,
+        sentAt: Date(timeIntervalSince1970: 1_700_000_000),
+        isSystemMessage: false,
+        sendState: .sent
+      )
+      let view = ChatListView(
+        dataSource: source,
+        navigationPath: .constant(CatbirdNavigationPath())
+      )
+
+      view.performMenuActionForTesting(.copy, for: message)
+
+      #expect(pasteboard.string(forType: .string) == "Top secret macOS MLS message")
+      let item = try #require(pasteboard.pasteboardItems?.first)
+      #expect(item.types.contains(.string))
+      #expect(item.types.contains(PlatformApplication.transientPasteboardType))
+      #expect(item.types.contains(PlatformApplication.concealedPasteboardType))
+
+      try await Task.sleep(for: .milliseconds(350))
+      #expect(pasteboard.string(forType: .string) == nil)
     }
 
-    let userDID = "did:plc:sensitivecopytest"
-    let source = MLSConversationDataSource(
-      conversationId: "550e8400-e29b-41d4-a716-446655440000",
-      currentUserDID: userDID,
-      appState: nil
-    )
-    let message = MLSMessageAdapter(
-      id: "msg-sensitive-copy-mac",
-      text: "Top secret macOS MLS message",
-      senderDID: "did:plc:peer",
-      currentUserDID: userDID,
-      sentAt: Date(timeIntervalSince1970: 1_700_000_000),
-      isSystemMessage: false,
-      sendState: .sent
-    )
-    let view = ChatListView(
-      dataSource: source,
-      navigationPath: .constant(CatbirdNavigationPath())
-    )
+    @Test("macOS UnifiedEmbedView group invite copy delegates to copySensitiveToClipboard")
+    func macOSUnifiedEmbedGroupInviteCopyUsesSensitiveClipboard() async throws {
+      let pasteboard = NSPasteboard.withUniqueName()
+      defer { pasteboard.releaseGlobally() }
 
-    view.performMenuActionForTesting(.copy, for: message)
+      PlatformApplication.sensitivePasteboardForTesting = pasteboard
+      PlatformApplication.sensitivePasteboardExpiryForTesting = 0.15
+      defer {
+        PlatformApplication.sensitivePasteboardForTesting = nil
+        PlatformApplication.sensitivePasteboardExpiryForTesting = nil
+      }
 
-    #expect(pasteboard.string(forType: .string) == "Top secret macOS MLS message")
-    let item = try #require(pasteboard.pasteboardItems?.first)
-    #expect(item.types.contains(.string))
-    #expect(item.types.contains(PlatformApplication.transientPasteboardType))
-    #expect(item.types.contains(PlatformApplication.concealedPasteboardType))
+      UnifiedEmbedView.copyGroupInviteLink(code: "invite-code-456")
 
-    try await Task.sleep(for: .milliseconds(350))
-    #expect(pasteboard.string(forType: .string) == nil)
-  }
+      #expect(pasteboard.string(forType: .string) == "https://bsky.app/chat/invite-code-456")
+      let item = try #require(pasteboard.pasteboardItems?.first)
+      #expect(item.types.contains(.string))
+      #expect(item.types.contains(PlatformApplication.transientPasteboardType))
+      #expect(item.types.contains(PlatformApplication.concealedPasteboardType))
 
-  @Test("macOS UnifiedEmbedView group invite copy delegates to copySensitiveToClipboard")
-  func macOSUnifiedEmbedGroupInviteCopyUsesSensitiveClipboard() async throws {
-    let pasteboard = NSPasteboard.withUniqueName()
-    defer { pasteboard.releaseGlobally() }
-
-    PlatformApplication.sensitivePasteboardForTesting = pasteboard
-    PlatformApplication.sensitivePasteboardExpiryForTesting = 0.15
-    defer {
-      PlatformApplication.sensitivePasteboardForTesting = nil
-      PlatformApplication.sensitivePasteboardExpiryForTesting = nil
+      try await Task.sleep(for: .milliseconds(350))
+      #expect(pasteboard.string(forType: .string) == nil)
     }
-
-    UnifiedEmbedView.copyGroupInviteLink(code: "invite-code-456")
-
-    #expect(pasteboard.string(forType: .string) == "https://bsky.app/chat/invite-code-456")
-    let item = try #require(pasteboard.pasteboardItems?.first)
-    #expect(item.types.contains(.string))
-    #expect(item.types.contains(PlatformApplication.transientPasteboardType))
-    #expect(item.types.contains(PlatformApplication.concealedPasteboardType))
-
-    try await Task.sleep(for: .milliseconds(350))
-    #expect(pasteboard.string(forType: .string) == nil)
-  }
   #endif
 
   // MARK: - MLSInviteLinkPreviewCache Logout & Retirement Invalidation

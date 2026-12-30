@@ -1241,7 +1241,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     return signatures
   }
 
-  func messageMenuIdentity(messageID: String) -> ChatMessageMenuIdentity {
+    func messageMenuIdentity(messageID: String) -> ChatMessageMenuIdentity {
     ChatMessageMenuIdentity(
       messageID: messageID,
       accountID: appState?.userDID,
@@ -1541,7 +1541,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     present(alert, animated: true)
   }
 
-  func performMessageMenuAction(_ action: ChatMessageMenuAction, identity: ChatMessageMenuIdentity) {
+    func performMessageMenuAction(_ action: ChatMessageMenuAction, identity: ChatMessageMenuIdentity) {
     guard viewIfLoaded?.window != nil,
           let message = message(for: identity), menuActions(for: message).contains(action) else { return }
     switch action {
@@ -1557,7 +1557,7 @@ final class ChatCollectionViewController<DataSource: UnifiedChatDataSource>: UIV
     case .reply:
       onReply?(message)
     case .copy:
-      PlatformApplication.copySensitiveToClipboard(message.text)
+        PlatformApplication.copySensitiveToClipboard(message.text)
       PlatformHaptics.light()
     case .deleteForMe:
       onDeleteMessage?(message)

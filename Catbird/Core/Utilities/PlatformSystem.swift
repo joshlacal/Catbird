@@ -310,7 +310,7 @@ public struct PlatformApplication {
     #endif
     UIPasteboard.general.setItems(items, options: options)
     #elseif os(macOS)
-    copySensitiveToDefaultPasteboard(text, expiry: expiry)
+      copySensitiveToDefaultPasteboard(text, expiry: expiry)
     #endif
   }
 
