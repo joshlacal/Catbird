@@ -46,21 +46,22 @@ final class ShareComposerViewModel {
   var inlineErrorMessage: String?
 
   private let defaults: UserDefaults
-  private let containerURL: URL?
-  private let fileManager: FileManager
-  private var stagingDirectory: URL?
-  private var trackedFileURLs: Set<URL> = []
-  private var hasCommitted = false
+  private let stagingCoordinator: ShareDraftStagingCoordinator
   private var hasLoaded = false
 
   init(
     defaults: UserDefaults = AppGroupConstants.sharedDefaults ?? .standard,
     containerURL: URL? = AppGroupConstants.containerURL,
-    fileManager: FileManager = .default
+    fileManager: FileManager = .default,
+    maxPayloadBytes: Int = ShareComposerLimits.maxPayloadBytes
   ) {
     self.defaults = defaults
-    self.containerURL = containerURL
-    self.fileManager = fileManager
+    self.stagingCoordinator = ShareDraftStagingCoordinator(
+      defaults: defaults,
+      containerURL: containerURL,
+      fileManager: fileManager,
+      maxPayloadBytes: maxPayloadBytes
+    )
   }
 
   var selectedAccount: WidgetAccount? {
@@ -126,14 +127,13 @@ final class ShareComposerViewModel {
       return
     }
 
-    let sessionStagingDir = makeSessionStagingDirectory(for: initialAccountDID)
-    stagingDirectory = sessionStagingDir
+    let sessionStagingDir = stagingCoordinator.makeSessionStagingDirectory(for: initialAccountDID)
 
     let extracted = await ShareAttachmentExtractor.extractAll(
       from: inputItems,
       stagingDirectory: sessionStagingDir
     )
-    trackedFileURLs.formUnion(extracted.createdFileURLs)
+    stagingCoordinator.trackTemporaryFiles(extracted.createdFileURLs)
 
     guard !extracted.summary.isEmpty else {
       cleanupTemporaryFilesIfUncommitted()
@@ -162,13 +162,15 @@ final class ShareComposerViewModel {
   func removeImage(id: UUID) {
     guard let index = images.firstIndex(where: { $0.id == id }) else { return }
     let removed = images.remove(at: index)
-    deleteTrackedFile(removed.fileURL)
+    stagingCoordinator.removeTrackedFile(removed.fileURL)
+    inlineErrorMessage = nil
   }
 
   func removeVideo() {
     guard let removed = video else { return }
     video = nil
-    deleteTrackedFile(removed.fileURL)
+    stagingCoordinator.removeTrackedFile(removed.fileURL)
+    inlineErrorMessage = nil
   }
 
   func stagePayloadForSelectedAccount() -> String? {
@@ -179,37 +181,27 @@ final class ShareComposerViewModel {
     let keptImages = showsPhotos ? images.map(\.fileURL) : []
     let keptVideos = showsVideo ? [video?.fileURL].compactMap { $0 } : []
 
-    let relocatedImages = relocateFiles(keptImages, toAccountDID: accountDID)
-    let relocatedVideos = relocateFiles(keptVideos, toAccountDID: accountDID)
-
     let trimmedText = postText.trimmingCharacters(in: .whitespacesAndNewlines)
     let textPayload: String? = trimmedText.isEmpty ? nil : postText
     let urlsPayload = ShareComposerHelpers.deduplicatedURLs(sharedURLs, excludingText: textPayload)
 
-    guard
-      let data = encodePayload(
-        accountDID: accountDID,
-        text: textPayload,
-        urls: urlsPayload,
-        imageURLs: relocatedImages,
-        videoURLs: relocatedVideos
-      )
-    else {
+    let request = ShareDraftStagingRequest(
+      accountDID: accountDID,
+      text: textPayload,
+      urls: urlsPayload,
+      imageURLs: keptImages,
+      videoURLs: keptVideos
+    )
+
+    switch stagingCoordinator.stageAndCommit(request) {
+    case .success(let commit):
+      return commit.accountDID
+    case .failure(let error):
+      shareLogger.warning("SharedDraftImporter: Transactional staging failed: \(String(describing: error))")
       phase = .ready
-      inlineErrorMessage = String(
-        localized: "This draft is too large to save. Try removing an attachment.",
-        comment: "Inline error when a staged share payload exceeds the 1 MB UserDefaults limit."
-      )
+      inlineErrorMessage = errorMessage(for: error)
       return nil
     }
-
-    defaults.set(data, forKey: AppGroupConstants.UserDefaultsKeys.incomingSharedDraft)
-    defaults.synchronize()
-
-    let committedSet = Set(relocatedImages + relocatedVideos)
-    cleanupUnselectedFiles(keeping: committedSet)
-    hasCommitted = true
-    return accountDID
   }
 
   func markSavedInline(message: String) {
@@ -217,107 +209,26 @@ final class ShareComposerViewModel {
   }
 
   func cleanupTemporaryFilesIfUncommitted() {
-    guard !hasCommitted else { return }
-    for fileURL in trackedFileURLs {
-      try? fileManager.removeItem(at: fileURL)
-    }
-    trackedFileURLs.removeAll()
-    if let stagingDirectory {
-      try? fileManager.removeItem(at: stagingDirectory)
-      self.stagingDirectory = nil
-    }
+    stagingCoordinator.cleanupTemporaryFilesIfUncommitted()
   }
 }
 
-// MARK: - Private Staging & Thumbnail Helpers
+// MARK: - Private Error & Thumbnail Helpers
 
 extension ShareComposerViewModel {
-  private func incomingDirectory(for accountDID: String) -> URL? {
-    guard let containerURL,
-      let dirName = ShareComposerHelpers.sanitizedAccountDirectoryName(for: accountDID)
-    else {
-      return nil
+  private func errorMessage(for error: ShareDraftStagingError) -> String {
+    switch error {
+    case .payloadTooLarge:
+      return String(
+        localized: "This draft is too large to save. Try removing an attachment.",
+        comment: "Inline error when a staged share payload exceeds the 1 MB UserDefaults limit."
+      )
+    case .storageUnavailable, .fileStagingFailed, .encodingFailed:
+      return String(
+        localized: "Couldn’t prepare your attachments. Please try again.",
+        comment: "Inline error when transactional attachment staging fails in the Share Extension."
+      )
     }
-    let dir =
-      containerURL
-      .appendingPathComponent(AppGroupConstants.ContainerPaths.sharedDraftsDirectory, isDirectory: true)
-      .appendingPathComponent("Incoming", isDirectory: true)
-      .appendingPathComponent(dirName, isDirectory: true)
-    try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
-    return dir
-  }
-
-  private func makeSessionStagingDirectory(for accountDID: String) -> URL? {
-    guard let accountDir = incomingDirectory(for: accountDID) else { return nil }
-    let sessionDir = accountDir.appendingPathComponent("Session-\(UUID().uuidString)", isDirectory: true)
-    try? fileManager.createDirectory(at: sessionDir, withIntermediateDirectories: true)
-    return sessionDir
-  }
-
-  private func relocateFiles(_ urls: [URL], toAccountDID accountDID: String) -> [URL] {
-    guard let destinationDir = incomingDirectory(for: accountDID) else { return urls }
-    var relocated: [URL] = []
-    for sourceURL in urls {
-      let destURL = destinationDir.appendingPathComponent(sourceURL.lastPathComponent)
-      if sourceURL.standardizedFileURL == destURL.standardizedFileURL {
-        relocated.append(sourceURL)
-        continue
-      }
-      do {
-        if fileManager.fileExists(atPath: destURL.path) {
-          try fileManager.removeItem(at: destURL)
-        }
-        try fileManager.moveItem(at: sourceURL, to: destURL)
-        trackedFileURLs.remove(sourceURL)
-        trackedFileURLs.insert(destURL)
-        relocated.append(destURL)
-      } catch {
-        shareLogger.warning("SharedDraftImporter: Keeping original staging path after move error")
-        relocated.append(sourceURL)
-      }
-    }
-    return relocated
-  }
-
-  private func deleteTrackedFile(_ fileURL: URL) {
-    try? fileManager.removeItem(at: fileURL)
-    trackedFileURLs.remove(fileURL)
-  }
-
-  private func cleanupUnselectedFiles(keeping committedURLs: Set<URL>) {
-    for fileURL in trackedFileURLs where !committedURLs.contains(fileURL) {
-      try? fileManager.removeItem(at: fileURL)
-    }
-    trackedFileURLs = committedURLs
-    if let stagingDirectory {
-      try? fileManager.removeItem(at: stagingDirectory)
-      self.stagingDirectory = nil
-    }
-  }
-
-  private func encodePayload(
-    accountDID: String,
-    text: String?,
-    urls: [URL],
-    imageURLs: [URL],
-    videoURLs: [URL]
-  ) -> Data? {
-    let payload = SharedIncomingPayload(
-      accountDID: accountDID,
-      text: text,
-      urls: urls.map(\.absoluteString),
-      imageURLs: imageURLs.map(\.absoluteString),
-      images: nil,
-      videoURLs: videoURLs.map(\.absoluteString)
-    )
-    guard let data = SharedIPCSerialization.encode(payload, context: "ShareComposerViewModel.encodePayload") else {
-      return nil
-    }
-    guard data.count <= ShareComposerLimits.maxPayloadBytes else {
-      shareLogger.warning("SharedDraftImporter: Payload too large (\(data.count) bytes)")
-      return nil
-    }
-    return data
   }
 
   private func loadPreviewThumbnails() async {
