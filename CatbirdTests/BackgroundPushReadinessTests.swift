@@ -41,7 +41,7 @@
 
     @Test("Returns false immediately when push is disabled via master toggle")
     func returnsFalseImmediatelyWhenPushNotRequested() async throws {
-      let (manager, suiteName) = try makeNotificationManager(masterPushEnabled: false)
+      let (manager, suiteName) = try makeNotificationManager(pushEnabled: false)
       defer { cleanup(manager: manager, suiteName: suiteName) }
 
       let clock = ContinuousClock()
@@ -172,11 +172,11 @@
 
     private func makeNotificationManager(
       accountDID: String? = "did:plc:pushreadiness",
-      masterPushEnabled: Bool = true
+      pushEnabled: Bool = true
     ) throws -> (manager: NotificationManager, suiteName: String) {
       let suiteName = "BackgroundPushReadinessTests-\(UUID().uuidString)"
       let defaults = try #require(UserDefaults(suiteName: suiteName))
-      if let accountDID, !masterPushEnabled {
+      if let accountDID, !pushEnabled {
         defaults.set(false, forKey: "masterPushNotificationsEnabled_\(accountDID)")
       }
       let manager = NotificationManager(
