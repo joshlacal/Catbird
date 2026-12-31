@@ -22,11 +22,13 @@
       for run in drawn.runs {
         let words = String(drawn[run.range].characters) as NSString
         if let glyph = run.adaptiveImageGlyph {
-          guard let end = nameEnds[position], position < source.length else { return nil }
-          let attributes = text.attributes(at: position, effectiveRange: nil)
-          let inserted = NSMutableAttributedString(adaptiveImageGlyph: glyph, attributes: attributes)
-          output.append(inserted)
-          position = end
+          // The same emoji twice in a row is one run of two characters.
+          for _ in 0..<words.length {
+            guard let end = nameEnds[position], position < source.length else { return nil }
+            let attributes = text.attributes(at: position, effectiveRange: nil)
+            output.append(NSAttributedString(adaptiveImageGlyph: glyph, attributes: attributes))
+            position = end
+          }
           hasGlyph = true
         } else {
           let range = NSRange(location: position, length: words.length)

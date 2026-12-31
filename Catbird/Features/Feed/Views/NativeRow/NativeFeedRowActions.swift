@@ -585,7 +585,7 @@ struct NativeFeedRowContent {
   let layout: FeedRowLayout
   let text: NSAttributedString
   /// The name the header shows. The avatar's VoiceOver name comes from `post.author`, as on
-  /// the hosted row.
+  /// the SwiftUI row.
   let displayName: String
   /// "@handle".
   let handle: String
@@ -600,7 +600,7 @@ struct NativeFeedRowContent {
   let verification: VerificationBadgeKind?
   let isAutomated: Bool
   let actionBarState: FeedActionBarState
-  /// The handle, time and options glyph colour: the theme's secondary text colour, as the hosted
+  /// The handle, time and options glyph colour: the theme's secondary text colour, as the SwiftUI
   /// row's header uses (`Color.adaptiveText(style: .secondary)`).
   let metadataColor: UIColor
   /// The post's counts measured ahead of display, which the action bar uses while they are still

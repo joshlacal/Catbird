@@ -52,7 +52,7 @@ final class FeedPostTextView: UIView, UIGestureRecognizerDelegate {
   }
 
   /// Where the text's lines draw when they have a constant line height ("Tight"): the label
-  /// moves down by its `glyphOffset` to draw them where the hosted row's `Text` does. Link hit
+  /// moves down by its `glyphOffset` to draw them where the SwiftUI row's `Text` does. Link hit
   /// testing and link frames move with it.
   var linePlacement: AppLineHeightPlacement? {
     didSet {

@@ -13,7 +13,7 @@
   ///
   /// Taps: the avatar opens the profile, a link run opens the link, the action bar and the options
   /// button handle their own taps, and a tap anywhere else opens the post. For VoiceOver the content
-  /// view keeps the hosted row's `post.<uri>` identifier, and the content view, the post text and
+  /// view keeps the SwiftUI row's `post.<uri>` identifier, and the content view, the post text and
   /// the author's name offer an "Open post" action. The post text is identified
   /// `textAccessibilityIdentifier`.
   ///

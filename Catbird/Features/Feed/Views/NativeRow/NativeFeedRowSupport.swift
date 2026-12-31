@@ -343,8 +343,8 @@ extension NativeFeedRowSupport {
   }
 
     /// The line `Post` shows under this post's text (`Post.shouldShowTranslationButton`, then
-    /// `Post.indicatorLanguage`), or `nil` for none. Both ask the same cache, so the native and the
-    /// hosted row cannot disagree. The language to translate from comes from the text itself, so an
+    /// `Post.indicatorLanguage`), or `nil` for none. Both ask the same cache, so a feed row
+    /// and the other screens cannot disagree. The language to translate from comes from the text itself, so an
     /// untagged or mistagged post is judged by what it says.
     static func languageLine(for feedPost: AppBskyFeedPost, settings: Settings) -> LanguageLine? {
       guard !feedPost.text.isEmpty else { return nil }

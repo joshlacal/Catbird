@@ -253,7 +253,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   let bodyLineSpacing: CGFloat
   let subheadlineLineSpacing: CGFloat
   let captionLineSpacing: CGFloat
-  /// Where the body, name and metadata (handle and time) lines draw at "Tight", which the hosted
+  /// Where the body, name and metadata (handle and time) lines draw at "Tight", which the SwiftUI
   /// row's `appFont` draws at a constant line height; nil at Normal and Relaxed.
   let bodyLine: AppLineHeightPlacement?
   let nameLine: AppLineHeightPlacement?
@@ -597,7 +597,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
   }
 
   /// `contentSize` is the feed's trait collection's, which `FontManager` caps at the app's Dynamic
-  /// Type limit: the hosted row's environment font, and with it the options glyph and the "·"
+  /// Type limit: the SwiftUI row's environment font, and with it the options glyph and the "·"
   /// separator, follows it rather than the system setting.
   @MainActor
   static func resolved(fontManager: FontManager, boldText: Bool, contentSize: UIContentSizeCategory) -> FeedRowTypography {
@@ -667,7 +667,7 @@ struct FeedRowTypography: Equatable, @unchecked Sendable {
     return resolved
   }
 
-  /// The line spacing the hosted row's `Text` gets from `AppFontModifier`: the spacing of the app's
+  /// The line spacing the SwiftUI row's `Text` gets from `AppFontModifier`: the spacing of the app's
   /// body size scaled by the line-spacing multiplier, the same at every Dynamic Type size. "Tight"
   /// adds none; it tightens the lines with `bodyLine`.
   @MainActor

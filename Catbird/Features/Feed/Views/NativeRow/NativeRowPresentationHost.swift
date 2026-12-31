@@ -13,7 +13,7 @@ private let nativeRowModelsLogger = Logger(subsystem: "blue.catbird", category: 
 /// row's options menu or action bar needs them: the state the menu's items and the presentations
 /// read, the context menu's actions, the post's interaction view model, and the action bar's view
 /// model. They are wired exactly as `PostView.setupPost` wires them, so the menu and the bar
-/// behave as on the hosted row.
+/// behave as on the SwiftUI row.
 @MainActor
 final class NativeRowPostModels {
   let postState: PostState
@@ -260,7 +260,7 @@ final class NativeRowPresentationModel {
 
 /// The invisible SwiftUI view that presents native rows' sheets, fullscreen image viewer, and
 /// alerts. A feed controller hosts it once, at zero size and hidden from accessibility, so the
-/// options menu, share menu, image viewer, and alt-text sheet present exactly what the hosted row
+/// options menu, share menu, image viewer, and alt-text sheet present exactly what the SwiftUI row
 /// presents.
 ///
 /// The environment must provide `AppState` and `SceneNavigationContext`.

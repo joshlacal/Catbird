@@ -233,7 +233,7 @@
         hostView.addSubview(view)
       }
       optionsGlyph.contentMode = .center
-      // The hosted row draws the glyph in the environment's font, the system body style.
+      // The SwiftUI row draws the glyph in the environment's font, the system body style.
       optionsGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
       optionsGlyph.tintColor = .secondaryLabel
       optionsGlyph.isAccessibilityElement = false
@@ -254,7 +254,7 @@
       hostView.accessibilityCustomActions = [openPostAction]
       textView.rowAccessibilityActions = [openPostAction]
       headerView.nameAccessibilityActions = [openPostAction]
-      // VoiceOver reads the row in the hosted row's order: the avatar, the header line, the options
+      // VoiceOver reads the row in the SwiftUI row's order: the avatar, the header line, the options
       // button that ends it, the text, then the action bar.
       hostView.accessibilityElements = [avatarView, headerView, optionsButton, textView, actionBar]
       lastAccessibilityShape = .plain
@@ -282,7 +282,7 @@
     }
 
     /// Clears the cached accessibility shape when the host tears down its external
-    /// `postAccessibilityContainer` on reuse so the next container-hosted row rebuilds its elements.
+    /// `postAccessibilityContainer` on reuse so the next row with a container rebuilds its elements.
     func resetAccessibilityShape() {
       lastAccessibilityShape = nil
     }
