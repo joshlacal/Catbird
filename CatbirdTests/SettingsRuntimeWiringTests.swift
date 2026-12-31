@@ -460,6 +460,22 @@ struct SettingsRuntimeWiringTests {
     #expect(interestsSource.contains("InterestPickerSheet("))
   }
 
+  @Test("DiscoverySettingsView exposes inline Trending Topics Source picker bound to resolvedTrendingTopicsSource")
+  func discoveryTrendingTopicsSourcePickerWiring() throws {
+    let discoverySource = try settingsSource(named: "FeedReadingSettingsViews.swift")
+
+    #expect(discoverySource.contains("\"Trending Topics Source\""))
+    #expect(discoverySource.contains("appState.appSettings.resolvedTrendingTopicsSource"))
+    #expect(discoverySource.contains("Text(\"Your Communities\").tag(TrendingTopicsSource.communities)"))
+    #expect(discoverySource.contains("Text(\"Global\").tag(TrendingTopicsSource.global)"))
+    #expect(
+      discoverySource.contains(
+        ".disabled(!appState.appSettings.showTrendingTopics || !appState.appSettings.canEditPersistedSettings)"
+      )
+    )
+    #expect(discoverySource.contains("settingsControl(.init(rawValue: \"feed.trendingTopicsSource\"))"))
+  }
+
   @Test("External media consent state supports tri-state per provider and Bandcamp detection")
   func externalMediaConsentState() {
     // Verify all 12 providers (including Klipy)

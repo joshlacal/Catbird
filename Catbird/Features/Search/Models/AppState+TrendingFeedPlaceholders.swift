@@ -26,7 +26,11 @@ extension AppState {
   @MainActor
   @discardableResult
   func seedClusterTrendFeedPlaceholder(for trend: ClusterTrendItem) -> ATProtocolURI? {
-    guard let uri = trend.resolvedFeedURI else { return nil }
+    #if os(iOS)
+      guard let uri = trend.verifiedTrendFeedURI else { return nil }
+    #else
+      guard let uri = trend.resolvedFeedURI else { return nil }
+    #endif
     let title = trend.resolvedDisplayName
     let description = TrendingTopicPresentation.description(for: trend)
     feedGeneratorInfoCache.seedPlaceholder(
