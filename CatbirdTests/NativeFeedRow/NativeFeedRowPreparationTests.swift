@@ -132,14 +132,14 @@ struct NativeFeedRowPreparationTests {
   private func expectSameDecision(for post: CachedFeedViewPost, in fixture: Fixture) throws {
     let prepared = try #require(fixture.coordinator.decision(forPostID: post.id))
     let built = try #require(fixture.reference.decision(forPostID: post.id))
-    switch (prepared, built) {
-    case (.unreadable, .unreadable):
-      break
-    case (.native(let preparedRow), .native(let builtRow)):
-      try expectSameNativeRow(preparedRow, builtRow, post: post, in: fixture)
-    default:
-      Issue.record("\(post.id) was decided differently: \(prepared) against \(built)")
-    }
+      switch (prepared, built) {
+      case (.unreadable, .unreadable):
+        break
+      case (.native(let preparedRow), .native(let builtRow)):
+        try expectSameNativeRow(preparedRow, builtRow, post: post, in: fixture)
+      default:
+        Issue.record("\(post.id) was decided differently: \(prepared) against \(built)")
+      }
   }
 
   private func expectSameNativeRow(

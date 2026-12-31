@@ -191,7 +191,8 @@
         let result: String
         do {
           result = try await session.translate(entry.text).targetText
-        } catch where Self.isNotInstalled(error) {
+        } catch {
+          guard Self.isNotInstalled(error) else { throw error }
           try await session.prepareTranslation()
           result = try await session.translate(entry.text).targetText
         }
