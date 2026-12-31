@@ -701,38 +701,7 @@ final class PostContextMenuViewModel {
         // Trigger the bookmark callback
         onToggleBookmark?()
     }
-    
 
-    /// Send "show more like this" feedback to the feed the post is shown in
-    @MainActor
-    func sendShowMore(target: FeedInteractionTarget) {
-        appState.feedFeedbackManager.sendShowMore(postURI: post.uri, target: target)
-        logger.debug("Sent 'show more' feedback for post: \(self.post.uri.uriString())")
-        
-        // Show confirmation toast
-        appState.toastManager.show(
-            ToastItem(
-                message: String(localized: "Feedback sent", comment: "Toast shown after sending custom feed feedback"),
-                icon: "checkmark.circle.fill"
-            )
-        )
-    }
-    
-    /// Send "show less like this" feedback to the feed the post is shown in
-    @MainActor
-    func sendShowLess(target: FeedInteractionTarget) {
-        appState.feedFeedbackManager.sendShowLess(postURI: post.uri, target: target)
-        logger.debug("Sent 'show less' feedback for post: \(self.post.uri.uriString())")
-        
-        // Show confirmation toast
-        appState.toastManager.show(
-            ToastItem(
-                message: String(localized: "Feedback sent", comment: "Toast shown after sending custom feed feedback"),
-                icon: "checkmark.circle.fill"
-            )
-        )
-    }
-    
     /// Creates a report subject for this post
     func createReportSubject() -> ComAtprotoModerationCreateReport.InputSubjectUnion {
         return .comAtprotoRepoStrongRef(

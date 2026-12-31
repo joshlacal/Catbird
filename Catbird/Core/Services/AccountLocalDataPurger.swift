@@ -94,21 +94,12 @@ enum AccountLocalDataPurger {
 
   private static func purgeLocalOnlyData(_ context: LocalOnlyPurgeContext) async {
     let accountDID = context.accountDID
-    let defaults = context.defaultsBox.defaults
     await context.copilotHistory.clear(accountDID: accountDID)
-    ChatSmartReplyPreference.clear(for: accountDID, in: defaults)
-    CircleStoryLocalStore(accountDID: accountDID, defaults: defaults).erase()
-    CopilotRoutePreference(defaults: defaults).clearOverride(for: accountDID)
-    if let askCatbirdSettings = context.askCatbirdSettings {
-      await askCatbirdSettings.clear(for: accountDID)
-    } else {
-      AskCatbirdSettings.clear(for: accountDID, in: defaults)
-      if defaults === UserDefaults.standard {
-        await MainActor.run {
-          AskCatbirdSettings.shared.notifyPreferencesChanged()
-        }
-      }
-    }
+    await clearAccountPreferences(
+      accountDID: accountDID,
+      defaultsBox: context.defaultsBox,
+      askCatbirdSettings: context.askCatbirdSettings
+    )
 
     let resolvedContainer: ModelContainer? =
       if let modelContainer = context.modelContainer {
@@ -143,6 +134,32 @@ enum AccountLocalDataPurger {
         defaultsBox: context.defaultsBox,
         draftImagesDirectory: context.draftImagesDirectory
       )
+    }
+  }
+
+  private static func clearAccountPreferences(
+    accountDID: String,
+    defaultsBox: SendableDefaultsBox,
+    askCatbirdSettings: AskCatbirdSettings?
+  ) async {
+    let defaults = defaultsBox.defaults
+    ChatSmartReplyPreference.clear(for: accountDID, in: defaults)
+    CommunityExampleHideStore.erase(viewerDID: accountDID, in: defaults)
+    CommunityShortcutStore.erase(viewerDID: accountDID, in: defaults)
+    CommunityReviewReceiptStore.clear(accountDID: accountDID, in: defaults)
+    OnboardingManager.eraseWelcomeProgress(accountDID: accountDID, in: defaults)
+    PreviousSetupNotice.erase(accountDID: accountDID, in: defaults)
+    CircleStoryLocalStore(accountDID: accountDID, defaults: defaults).erase()
+    CopilotRoutePreference(defaults: defaults).clearOverride(for: accountDID)
+    if let askCatbirdSettings {
+      await askCatbirdSettings.clear(for: accountDID)
+    } else {
+      AskCatbirdSettings.clear(for: accountDID, in: defaults)
+      if defaults === UserDefaults.standard {
+        await MainActor.run {
+          AskCatbirdSettings.shared.notifyPreferencesChanged()
+        }
+      }
     }
   }
 

@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing semantic version tag to release (e.g. v1.1.0)"
+        description: "Existing semantic version tag to release (must match the selected workflow tag ref, e.g. v1.1.0)"
         required: true
         type: string
 
@@ -29,8 +29,73 @@ permissions:
   contents: read
 
 jobs:
+  check-macos-build:
+    name: Check macOS Release Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      commit_sha: ${{ steps.check.outputs.commit_sha }}
+      has_passing_build: ${{ steps.check.outputs.has_passing_build }}
+    steps:
+      - name: Resolve and validate release tag
+        id: resolve
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          CALLER_REF: ${{ github.ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$INPUT_TAG"
+          else
+            tag="$REF_NAME"
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "error: Release tag '$tag' does not match semantic version pattern vMAJOR.MINOR.PATCH[-PRERELEASE]" >&2
+            exit 1
+          fi
+          if [[ "$CALLER_REF" != "refs/tags/$tag" ]]; then
+            echo "error: Release CD for '$tag' must run against ref 'refs/tags/$tag' (got '${CALLER_REF:-<unset>}'). Select tag '$tag' when dispatching manually." >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout Catbird at release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ steps.resolve.outputs.tag }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check for existing passing Release Build (macOS)
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CALLER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_release_gate.py check-run \
+            --check "Release Build (macOS)" \
+            --caller-sha "$CALLER_SHA" \
+            --github-output "$GITHUB_OUTPUT"
+
+  verify-macos-build:
+    name: Verify macOS Release Build
+    needs: [check-macos-build]
+    if: needs.check-macos-build.outputs.has_passing_build != 'true'
+    uses: ./.github/workflows/release-build-macos.yml
+    permissions:
+      contents: read
+
   release-gate:
     name: Release Approval Gate
+    needs: [check-macos-build, verify-macos-build]
+    if: always() && !cancelled() && needs.check-macos-build.result == 'success' && (needs.verify-macos-build.result == 'success' || needs.verify-macos-build.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
@@ -49,6 +114,7 @@ jobs:
         env:
           INPUT_TAG: ${{ github.event.inputs.tag }}
           REF_NAME: ${{ github.ref_name }}
+          CALLER_REF: ${{ github.ref }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
@@ -59,6 +125,10 @@ jobs:
           fi
           if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
             echo "error: Release tag '$tag' does not match semantic version pattern vMAJOR.MINOR.PATCH[-PRERELEASE]" >&2
+            exit 1
+          fi
+          if [[ "$CALLER_REF" != "refs/tags/$tag" ]]; then
+            echo "error: Release CD for '$tag' must run against ref 'refs/tags/$tag' (got '${CALLER_REF:-<unset>}'). Select tag '$tag' when dispatching manually." >&2
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -212,6 +282,7 @@ jobs:
   archive-ios:
     name: Archive & Export iOS
     needs: [release-gate]
+    if: ${{ !cancelled() && needs.release-gate.result == 'success' }}
     runs-on: xcode-27
     timeout-minutes: 350
     environment: release
@@ -456,6 +527,7 @@ jobs:
   archive-macos:
     name: Archive, Sign & Notarize macOS
     needs: [release-gate]
+    if: ${{ !cancelled() && needs.release-gate.result == 'success' }}
     runs-on: xcode-27
     timeout-minutes: 350
     environment: release
@@ -702,6 +774,7 @@ jobs:
   upload-glitchtip-symbols:
     name: Upload & Verify GlitchTip dSYMs
     needs: [release-gate, archive-ios, archive-macos]
+    if: ${{ !cancelled() && needs.release-gate.result == 'success' && needs.archive-ios.result == 'success' && needs.archive-macos.result == 'success' }}
     runs-on: xcode-27
     timeout-minutes: 30
     environment: release
@@ -806,6 +879,7 @@ jobs:
   upload-testflight:
     name: Upload iOS to TestFlight
     needs: [release-gate, archive-ios, archive-macos, upload-glitchtip-symbols]
+    if: ${{ !cancelled() && needs.release-gate.result == 'success' && needs.archive-ios.result == 'success' && needs.archive-macos.result == 'success' && needs.upload-glitchtip-symbols.result == 'success' }}
     runs-on: xcode-27
     timeout-minutes: 30
     environment: release
@@ -884,6 +958,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [release-gate, archive-ios, archive-macos, upload-glitchtip-symbols, upload-testflight]
+    if: ${{ !cancelled() && needs.release-gate.result == 'success' && needs.archive-ios.result == 'success' && needs.archive-macos.result == 'success' && needs.upload-glitchtip-symbols.result == 'success' && needs.upload-testflight.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release

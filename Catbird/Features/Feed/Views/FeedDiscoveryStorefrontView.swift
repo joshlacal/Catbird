@@ -19,6 +19,7 @@ struct FeedDiscoveryStorefrontView: View {
   let onOpenFeed: (AppBskyFeedDefs.GeneratorView) -> Void
   let onOpenProfile: (String) -> Void
   let onOpenPost: (ATProtocolURI) -> Void
+  let onBrowseCommunities: () -> Void
   let onOpenSceneExplorer: () -> Void
 
   private var effectiveReduceMotion: Bool {
@@ -79,6 +80,9 @@ struct FeedDiscoveryStorefrontView: View {
         }
 
         categoryFilterStrip
+
+        communityActions
+          .padding(.horizontal, Space.screenMargin)
 
         if let selectedCategory = storefront.selectedCategory {
           selectedCategorySection(selectedCategory)
@@ -164,8 +168,6 @@ struct FeedDiscoveryStorefrontView: View {
       followLikedShelf
       catbirdShelf
       categoryShelves
-      sceneExplorerCalloutCard
-        .padding(.horizontal, Space.screenMargin)
     }
   }
 
@@ -306,32 +308,28 @@ extension FeedDiscoveryStorefrontView {
     }
   }
 
-  private var sceneExplorerCalloutCard: some View {
-    Button(action: onOpenSceneExplorer) {
-      HStack(spacing: Space.md) {
-        CatbirdSymbolTile(glyph: .symbol("sparkles"))
-          .frame(width: AvatarSize.lg, height: AvatarSize.lg)
-        VStack(alignment: .leading, spacing: Space.hairline) {
-          Text("Explore Scenes with Catbird Intelligence")
-            .appFont(AppTextRole.subheadline.weight(.semibold))
-            .foregroundStyle(theme.text(.primary))
-          Text("Map 1,000+ live communities, duel your taste, and build a balanced lineup.")
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(theme.text(.secondary))
-        }
-        .multilineTextAlignment(.leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        Image(systemName: "chevron.forward")
-          .appFont(AppTextRole.caption.weight(.semibold))
-          .foregroundStyle(theme.text(.tertiary))
-          .accessibilityHidden(true)
+  private var communityActions: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: Space.sm) { communityButtons }
+          .fixedSize(horizontal: true, vertical: false)
+        VStack(alignment: .leading, spacing: Space.sm) { communityButtons }
       }
-      .padding(Space.md)
-      .catbirdCard(.embed)
-      .contentShape(Rectangle())
+      Text(CommunitySetupCopy.followLookup)
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(theme.text(.secondary))
+        .fixedSize(horizontal: false, vertical: true)
     }
-    .buttonStyle(.plain)
-    .accessibilityIdentifier("feed.storefront.openSceneExplorer")
+  }
+
+  @ViewBuilder
+  private var communityButtons: some View {
+    Button("Browse communities", systemImage: "person.3", action: onBrowseCommunities)
+      .buttonStyle(.catbird(.tonal))
+      .accessibilityIdentifier("feed.storefront.browseCommunities")
+    Button("Find feeds and people", systemImage: "person.badge.plus", action: onOpenSceneExplorer)
+      .buttonStyle(.catbird(.quiet))
+      .accessibilityIdentifier("feed.storefront.openSceneExplorer")
   }
 }
 

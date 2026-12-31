@@ -1970,20 +1970,12 @@ private extension CatbirdApp {
     let starterPackFlowID = scene.starterPackFlowID
     scene.clearPendingLaunchURL()
     handleSceneURL(url, in: scene)
-    // Only the window that owns this onboarding flow may finalize and display status for its pending context.
-    if let starterPackFlowID {
+    // Only the window that received an accepted link can bind its join to this account.
+    // The root status banner starts it once the account is ready, independently of setup.
+    if let starterPackFlowID,
+      StarterPackOnboardingManager.shared.bindPendingJoin(flowID: starterPackFlowID, accountDID: context.accountDID)
+    {
       context.ownedStarterPackFlowID = starterPackFlowID
-    }
-    if let pending = StarterPackOnboardingManager.shared.pendingContext,
-       pending.flowID == starterPackFlowID,
-       appState.onboardingManager.hasCompletedWelcome(for: appState.userDID)
-         || pending.entryIntent == .existingAccountLogin,
-       let client = appState.atProtoClient {
-      StarterPackOnboardingManager.shared.startCoordinatedFinalization(
-        client: client,
-        appState: appState,
-        context: pending
-      )
     }
   }
 

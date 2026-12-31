@@ -1,6 +1,25 @@
 import XCTest
 
 extension InlineReplyComposerUITests {
+  static let keyboardSuppressionArguments: [String] = [
+    "-DidShowContinuousPathIntroduction", "YES",
+    "-DidShowGestureKeyboardIntroduction", "YES",
+    "-KeyboardDidShowProductivityTutorial", "YES",
+    "-KeyboardDidShowGenmojiTip", "YES",
+    "-UIKeyboardDidShowInternationalInfoIntroduction", "YES",
+    "-KeyboardContinuousPathEnabled", "NO",
+    "-KeyboardPrediction", "NO",
+    "-KeyboardShowPredictionBar", "NO",
+    "-KeyboardAutocorrection", "NO"
+  ]
+
+  func applyKeyboardLaunchArguments(to app: XCUIApplication, pasteImage: Bool) {
+    app.launchArguments += Self.keyboardSuppressionArguments
+    if pasteImage {
+      app.launchArguments.append("--inline-reply-test-image-paste")
+    }
+  }
+
   // XCTest can expose the keyboard and all its keys before the keyboard slides
   // onscreen. Typing during that interval tests a full-height editor by mistake.
   func waitForVisibleKeyboard(_ app: XCUIApplication) {
