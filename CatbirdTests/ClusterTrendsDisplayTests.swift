@@ -46,7 +46,7 @@ struct ClusterTrendsDisplayTests {
     #expect(globalItem.samplePostURIs.isEmpty)
   }
 
-  @Test("TrendingTopicDisplayItem adapts community trends the same way")
+  @Test("Community topics keep their source and preview without unsupported activity claims on iOS")
   func communityDisplayItemAdapter() {
     let community = Self.communityDisplayFixture()
     let communityItem = TrendingTopicDisplayItem.community(community)
@@ -55,10 +55,18 @@ struct ClusterTrendsDisplayTests {
     #expect(communityItem.title == "Swift 6.2 Strict Concurrency")
     #expect(communityItem.eyebrowText == "iOS & Swift Developers")
     #expect(communityItem.description == "Developers discussing compiler fixes.")
-    #expect(communityItem.isHot)
-    #expect(communityItem.postCount == 45)
-    #expect(communityItem.authorsCount == 18)
-    #expect(communityItem.lift == 6.2)
+    #expect(communityItem.clusterTrend?.metrics == community.metrics)
+    #if os(iOS)
+      #expect(!communityItem.isHot)
+      #expect(communityItem.postCount == nil)
+      #expect(communityItem.authorsCount == nil)
+      #expect(communityItem.lift == nil)
+    #else
+      #expect(communityItem.isHot)
+      #expect(communityItem.postCount == 45)
+      #expect(communityItem.authorsCount == 18)
+      #expect(communityItem.lift == 6.2)
+    #endif
     #expect(communityItem.startedAt == nil)
     #expect(communityItem.previewKey == "at://did:web:intel.catbird.blue/app.bsky.feed.generator/trend-c105_swift")
     #expect(communityItem.samplePostURIs.map { $0.uriString() } == ["at://did:plc:abc/app.bsky.feed.post/3k1"])
@@ -134,7 +142,7 @@ struct ClusterTrendsDisplayTests {
       let bothContent = TrendingFeedContent(trends: [global], clusterTrends: clusters)
       let communitiesModel = TrendingInterstitialModel.make(content: bothContent, appState: appState)
       #expect(communitiesModel.effectiveSource == .communities)
-      #expect(communitiesModel.canSwitchTopicSource)
+      #expect(communitiesModel.availableSources == [.communities, .global])
       #expect(communitiesModel.topicsHeading == TrendingInterstitialLayoutEngine.communitiesTopicsHeading)
       #expect(communitiesModel.topics.count == 6)
       #expect(communitiesModel.topics.first?.layout.categoryName == "Community 1")
@@ -155,19 +163,19 @@ struct ClusterTrendsDisplayTests {
       appState.appSettings.resolvedTrendingTopicsSource = .global
       let globalModel = TrendingInterstitialModel.make(content: bothContent, appState: appState)
       #expect(globalModel.effectiveSource == .global)
-      #expect(globalModel.canSwitchTopicSource)
+      #expect(globalModel.availableSources == [.communities, .global])
       #expect(globalModel.topicsHeading == TrendingInterstitialLayoutEngine.topicsHeading)
       #expect(globalModel.topics.count == 1)
       #expect(globalModel.topics.first?.layout.title == "Global Topic")
 
-      // 3. When clusterTrends is empty, even .communities falls back cleanly to .global without switcher.
+      // 3. When clusterTrends is empty, only the Global source is available.
       appState.appSettings.resolvedTrendingTopicsSource = .communities
       let fallbackModel = TrendingInterstitialModel.make(
         content: TrendingFeedContent(trends: [global], clusterTrends: []),
         appState: appState
       )
       #expect(fallbackModel.effectiveSource == .global)
-      #expect(!fallbackModel.canSwitchTopicSource)
+      #expect(fallbackModel.availableSources == [.global])
       #expect(fallbackModel.topicsHeading == TrendingInterstitialLayoutEngine.topicsHeading)
       #expect(fallbackModel.topics.count == 1)
     }

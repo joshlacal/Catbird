@@ -352,13 +352,26 @@ jobs:
           fi
           simulator_preferences="$HOME/Library/Developer/CoreSimulator/Devices/$simulator_id/data/Library/Preferences"
           mkdir -p "$simulator_preferences"
-          for domain in com.apple.Preferences com.apple.keyboard.preferences; do
-            defaults write "$simulator_preferences/$domain" DidShowContinuousPathIntroduction -bool true
-            defaults write "$simulator_preferences/$domain" KeyboardContinuousPathEnabled -bool false
-            defaults write "$simulator_preferences/$domain" KeyboardPrediction -bool false
-            defaults write "$simulator_preferences/$domain" KeyboardShowPredictionBar -bool false
-            defaults write "$simulator_preferences/$domain" KeyboardAutocorrection -bool false
-          done
+          python3 - "$simulator_preferences" << 'PY'
+          import pathlib, plistlib, sys
+          prefs_dir = pathlib.Path(sys.argv[1])
+          updates = {
+              "DidShowContinuousPathIntroduction": True,
+              "DidShowGestureKeyboardIntroduction": True,
+              "KeyboardDidShowProductivityTutorial": True,
+              "KeyboardDidShowGenmojiTip": True,
+              "UIKeyboardDidShowInternationalInfoIntroduction": True,
+              "KeyboardContinuousPathEnabled": False,
+              "KeyboardPrediction": False,
+              "KeyboardShowPredictionBar": False,
+              "KeyboardAutocorrection": False,
+          }
+          for name in (".GlobalPreferences.plist", "com.apple.Preferences.plist", "com.apple.keyboard.preferences.plist"):
+              path = prefs_dir / name
+              data = plistlib.loads(path.read_bytes()) if path.exists() else {}
+              data.update(updates)
+              path.write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_BINARY))
+          PY
 
           xctestrun="$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 1 -name '*PRUnitTests*.xctestrun' | head -n 1)"
           if [[ -z "$xctestrun" || ! -f "$xctestrun" ]]; then
@@ -722,13 +735,26 @@ jobs:
           fi
           simulator_preferences="$HOME/Library/Developer/CoreSimulator/Devices/$simulator_id/data/Library/Preferences"
           mkdir -p "$simulator_preferences"
-          for domain in com.apple.Preferences com.apple.keyboard.preferences; do
-            defaults write "$simulator_preferences/$domain" DidShowContinuousPathIntroduction -bool true
-            defaults write "$simulator_preferences/$domain" KeyboardContinuousPathEnabled -bool false
-            defaults write "$simulator_preferences/$domain" KeyboardPrediction -bool false
-            defaults write "$simulator_preferences/$domain" KeyboardShowPredictionBar -bool false
-            defaults write "$simulator_preferences/$domain" KeyboardAutocorrection -bool false
-          done
+          python3 - "$simulator_preferences" << 'PY'
+          import pathlib, plistlib, sys
+          prefs_dir = pathlib.Path(sys.argv[1])
+          updates = {
+              "DidShowContinuousPathIntroduction": True,
+              "DidShowGestureKeyboardIntroduction": True,
+              "KeyboardDidShowProductivityTutorial": True,
+              "KeyboardDidShowGenmojiTip": True,
+              "UIKeyboardDidShowInternationalInfoIntroduction": True,
+              "KeyboardContinuousPathEnabled": False,
+              "KeyboardPrediction": False,
+              "KeyboardShowPredictionBar": False,
+              "KeyboardAutocorrection": False,
+          }
+          for name in (".GlobalPreferences.plist", "com.apple.Preferences.plist", "com.apple.keyboard.preferences.plist"):
+              path = prefs_dir / name
+              data = plistlib.loads(path.read_bytes()) if path.exists() else {}
+              data.update(updates)
+              path.write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_BINARY))
+          PY
 
           ui_result_bundle="$VALIDATION_DIR/ui-smoke.xcresult"
           ui_log="$VALIDATION_DIR/ui-smoke.log"

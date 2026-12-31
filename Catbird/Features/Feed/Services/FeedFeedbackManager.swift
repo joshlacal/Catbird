@@ -10,7 +10,6 @@ import Foundation
 import Petrel
 import os
 
-
 /// Queues and sends feed interaction feedback for one account. Every interaction names
 /// the feed it belongs to and the account that recorded it, so nothing depends on which
 /// feed loaded last, and nothing queued by one account is sent with another's session.
@@ -25,7 +24,6 @@ final class FeedFeedbackManager {
   }
 
   private enum DeliveryError: Error {
-    case accountUnavailable
     case unconfirmed(Int)
   }
 
@@ -60,12 +58,6 @@ final class FeedFeedbackManager {
     "app.bsky.feed.defs#interactionSeen"
   ]
 
-  /// Explicit preferences; a failed one is resent when the person asks again.
-  private static let explicitPreferences: Set<String> = [
-    "app.bsky.feed.defs#requestLess",
-    "app.bsky.feed.defs#requestMore"
-  ]
-
   /// Throttle interval for sending interactions (3 seconds)
   private static let sendThrottleInterval: TimeInterval = 3.0
 
@@ -87,52 +79,58 @@ final class FeedFeedbackManager {
     accountServiceWork: AccountServiceWork,
     clientProvider: @escaping @MainActor () -> ATProtoClient?
   ) {
-    self.init(accountDID: accountDID, accountServiceWork: accountServiceWork, transport: Transport(
-      authenticatedDID: {
-        guard let client = clientProvider() else { return nil }
-        return try await client.getDid()
-      },
-      send: { destination, interactions in
-        guard let client = clientProvider() else { throw DeliveryError.accountUnavailable }
-        let input = AppBskyFeedSendInteractions.Input(
-          feed: try ATProtocolURI(uriString: destination.target.feedURI),
-          interactions: try interactions.map { item in
-            AppBskyFeedDefs.Interaction(
-              item: try ATProtocolURI(uriString: item.itemURI),
-              event: item.event,
-              feedContext: item.feedContext,
-              reqId: item.requestID
-            )
+    self.init(
+      accountDID: accountDID, accountServiceWork: accountServiceWork,
+      transport: Transport(
+        authenticatedDID: {
+          guard let client = clientProvider() else { return nil }
+          return try await client.getDid()
+        },
+        send: { destination, interactions in
+          guard let client = clientProvider(), try await client.getDid() == destination.accountDID,
+            !accountServiceWork.isSuspended
+          else { throw FeedFeedbackOutbox.NotSent() }
+          let input = AppBskyFeedSendInteractions.Input(
+            feed: try ATProtocolURI(uriString: destination.target.feedURI),
+            interactions: try interactions.map { item in
+              AppBskyFeedDefs.Interaction(
+                item: try ATProtocolURI(uriString: item.itemURI),
+                event: item.event,
+                feedContext: item.feedContext,
+                reqId: item.requestID
+              )
+            }
+          )
+          // Route this request alone to the feed generator ({feedGeneratorDID}#bsky_fg).
+          // A per-request proxy header overrides the client's default service
+          // routing without leaking into concurrent requests.
+          let network = await client.networkService
+          let request = try await network.createURLRequest(
+            endpoint: "app.bsky.feed.sendInteractions",
+            method: "POST",
+            headers: ["Content-Type": "application/json", "Accept": "application/json"],
+            body: try JSONEncoder().encode(input),
+            queryItems: nil
+          )
+          var headers = ["atproto-proxy": "\(destination.target.generatorDID)#bsky_fg"]
+          // Bluesky's AppView strips the topics header from getFeed for non-Bluesky generators, so
+          // Catbird's own generator receives the account's interests with this proxied call instead.
+          if destination.target.generatorDID == BlueskyTopicsHeader.catbirdFeedGeneratorDID,
+            let topics = BlueskyTopicsHeader.headerValue(accountDID: destination.accountDID)
+          {
+            headers[BlueskyTopicsHeader.name] = topics
           }
-        )
-        // Route this request alone to the feed generator ({feedGeneratorDID}#bsky_fg).
-        // A per-request proxy header overrides the client's default service
-        // routing without leaking into concurrent requests.
-        let network = await client.networkService
-        let request = try await network.createURLRequest(
-          endpoint: "app.bsky.feed.sendInteractions",
-          method: "POST",
-          headers: ["Content-Type": "application/json", "Accept": "application/json"],
-          body: try JSONEncoder().encode(input),
-          queryItems: nil
-        )
-        var headers = ["atproto-proxy": "\(destination.target.generatorDID)#bsky_fg"]
-        // Bluesky's AppView strips the topics header from getFeed for non-Bluesky generators, so
-        // Catbird's own generator receives the account's interests with this proxied call instead.
-        if destination.target.generatorDID == BlueskyTopicsHeader.catbirdFeedGeneratorDID,
-           let topics = BlueskyTopicsHeader.headerValue(accountDID: try? await client.getDid()) {
-          headers[BlueskyTopicsHeader.name] = topics
+          guard !accountServiceWork.isSuspended, !Task.isCancelled else { throw FeedFeedbackOutbox.NotSent() }
+          let (_, response) = try await network.performRequest(
+            request,
+            skipTokenRefresh: false,
+            additionalHeaders: headers
+          )
+          guard (200...299).contains(response.statusCode) else {
+            throw DeliveryError.unconfirmed(response.statusCode)
+          }
         }
-        let (_, response) = try await network.performRequest(
-          request,
-          skipTokenRefresh: false,
-          additionalHeaders: headers
-        )
-        guard (200...299).contains(response.statusCode) else {
-          throw DeliveryError.unconfirmed(response.statusCode)
-        }
-      }
-    ))
+      ))
   }
 
   // MARK: - Account Lifecycle
@@ -147,78 +145,61 @@ final class FeedFeedbackManager {
 
   // MARK: - Interaction Tracking
 
-  /// Send a "show more" interaction for a post
+  /// Supply the viewer captured with the feed row, including when a menu outlives that row.
+  func canSubmitPreference(
+    target: FeedInteractionTarget?, feedContext: String?, reqId: String?, viewerDID: String?
+  ) -> Bool {
+    guard let target, !accountServiceWork.isSuspended, viewerDID == accountDID,
+      !accountDID.isEmpty, !target.generatorDID.isEmpty, !target.feedURI.isEmpty
+    else { return false }
+    return FeedFeedbackInteraction.hasOrigin(feedContext: feedContext, requestID: reqId)
+  }
+
+  @discardableResult
   func sendShowMore(
     postURI: ATProtocolURI, target: FeedInteractionTarget?,
-    feedContext: String? = nil, reqId: String? = nil
-  ) {
+    feedContext: String?, reqId: String?, viewerDID: String?
+  ) -> FeedFeedbackDisposition {
     sendInteraction(
-      event: "app.bsky.feed.defs#requestMore",
-      postURI: postURI,
-      target: target,
-      feedContext: feedContext,
-      reqId: reqId
-    )
+      event: "app.bsky.feed.defs#requestMore", postURI: postURI, target: target,
+      feedContext: feedContext, reqId: reqId, viewerDID: viewerDID)
   }
 
-  /// Send a "show less" interaction for a post
+  @discardableResult
   func sendShowLess(
     postURI: ATProtocolURI, target: FeedInteractionTarget?,
-    feedContext: String? = nil, reqId: String? = nil
-  ) {
+    feedContext: String?, reqId: String?, viewerDID: String?
+  ) -> FeedFeedbackDisposition {
     sendInteraction(
-      event: "app.bsky.feed.defs#requestLess",
-      postURI: postURI,
-      target: target,
-      feedContext: feedContext,
-      reqId: reqId
-    )
+      event: "app.bsky.feed.defs#requestLess", postURI: postURI, target: target,
+      feedContext: feedContext, reqId: reqId, viewerDID: viewerDID)
   }
 
-  /// Queue an interaction for the feed generator behind `target`, on behalf of this
-  /// manager's account. A nil target means the post is not being shown in a feed that
-  /// accepts feedback.
-  func sendInteraction(
+  @discardableResult
+  private func sendInteraction(
     event: String,
     postURI: ATProtocolURI,
     target: FeedInteractionTarget?,
     feedContext: String? = nil,
-    reqId: String? = nil
-  ) {
-    guard let target, !accountServiceWork.isSuspended else { return }
-
+    reqId: String? = nil,
+    viewerDID: String? = nil
+  ) -> FeedFeedbackDisposition {
+    guard let target, !accountServiceWork.isSuspended else { return .unavailable }
     guard Self.allowedThirdPartyInteractions.contains(event) else {
       logger.warning("Interaction event not allowed: \(event)")
-      return
+      return .unavailable
     }
-
+    let interaction = FeedFeedbackInteraction(
+      itemURI: postURI.uriString(), event: event, feedContext: feedContext, requestID: reqId)
+    if interaction.isPreference {
+      guard canSubmitPreference(target: target, feedContext: feedContext, reqId: reqId, viewerDID: viewerDID)
+      else { return .unavailable }
+    }
     let key = FeedFeedbackKey(
-      destination: FeedFeedbackDestination(accountDID: accountDID, target: target),
-      interaction: FeedFeedbackInteraction(
-        itemURI: postURI.uriString(),
-        event: event,
-        feedContext: feedContext,
-        requestID: reqId
-      )
-    )
-
-    switch outbox.state(for: key) {
-    case .unconfirmed where Self.explicitPreferences.contains(event):
-      outbox.prepareRetry(key)
-    case .some:
-      logger.debug("Interaction already queued or sent, skipping")
-      return
-    case .none:
-      guard outbox.enqueue(key) else {
-        logger.warning("Feedback outbox is full, dropping \(event)")
-        return
-      }
-    }
-
-    // Schedule throttled send
-    scheduleThrottledSend()
-
-    logger.debug("Queued interaction: \(event) for post \(postURI.uriString()) in feed \(target.feedURI)")
+      destination: FeedFeedbackDestination(accountDID: accountDID, target: target), interaction: interaction)
+    let result = outbox.enqueue(key)
+    if result == .queued { scheduleThrottledSend() }
+    return result
   }
 
   /// Track when a post is seen
@@ -312,22 +293,24 @@ final class FeedFeedbackManager {
     for destination in destinations {
       guard accountServiceWork.isCurrent(operation) else { break }
       await outbox.flush(destination) { [weak self] destination, interactions in
-        guard let self else { throw DeliveryError.accountUnavailable }
+        guard let self else { throw FeedFeedbackOutbox.NotSent() }
         // The client's credentials may belong to another account by now; never send
         // one account's feedback under another's session.
         guard destination.accountDID == self.accountDID,
-              self.accountServiceWork.isCurrent(operation),
-              try await self.transport.authenticatedDID() == destination.accountDID,
-              self.accountServiceWork.isCurrent(operation)
+          self.accountServiceWork.isCurrent(operation),
+          (try? await self.transport.authenticatedDID()) == destination.accountDID,
+          self.accountServiceWork.isCurrent(operation)
         else {
           self.logger.warning("Account changed before feedback could be sent to \(destination.target.generatorDID)")
-          throw DeliveryError.accountUnavailable
+          throw FeedFeedbackOutbox.NotSent()
         }
         do {
           try await self.transport.send(destination, interactions)
-          self.logger.info("Sent \(interactions.count) interactions to feed generator \(destination.target.generatorDID)")
+          self.logger.info(
+            "Sent \(interactions.count) interactions to feed generator \(destination.target.generatorDID)")
         } catch {
-          self.logger.error("Error sending interactions to \(destination.target.generatorDID): \(error.localizedDescription)")
+          self.logger.error(
+            "Error sending interactions to \(destination.target.generatorDID): \(error.localizedDescription)")
           throw error
         }
       }
