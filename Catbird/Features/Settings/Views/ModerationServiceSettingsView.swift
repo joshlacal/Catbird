@@ -30,9 +30,18 @@ struct ModerationServiceSettingsView: View {
     return policy.prefs
   }
 
+  private var isCatbirdSubscribed: Bool {
+    confirmedPrefs.map {
+      LabelerLabelSettings.isSubscribed(AutomatedFunnelLabelPolicy.primaryLabelerDID, prefs: $0)
+    } ?? false
+  }
+
   private var isCatbirdToggleEnabled: Bool {
-    appState.notificationManager.preferences.filterSuspectedSpam
-      || appState.preferencesManager.includeCatbirdSpamLabelerInHeader
+    let notifMatches = appState.notificationManager.notificationAccountDID == appState.userDID
+    let filterSpam = notifMatches && appState.notificationManager.preferences.filterSuspectedSpam
+    let prefsMatches = appState.preferencesManager.accountDID == appState.userDID
+    let includeInHeader = prefsMatches && appState.preferencesManager.includeCatbirdSpamLabelerInHeader
+    return filterSpam || includeInHeader || isCatbirdSubscribed
   }
 
   private var canToggleCatbirdAntiSpam: Bool {
@@ -176,10 +185,8 @@ extension ModerationServiceSettingsView {
   private func setCatbirdAntiSpam(_ enabled: Bool) {
     guard isCatbirdAntiSpam, !isLoading, !isSaving else { return }
     let account = appState.userDID
-    let notifManager = appState.notificationManager
-    let prefsManager = appState.preferencesManager
-    guard notifManager.notificationAccountDID == account,
-      notifManager.canEditNotificationPreferences
+    guard appState.notificationManager.notificationAccountDID == account,
+      appState.notificationManager.canEditNotificationPreferences
     else { return }
     if enabled {
       let subscribed = (confirmedPrefs?.labelers.map(\.did) ?? []).filter {
@@ -198,18 +205,36 @@ extension ModerationServiceSettingsView {
     errorMessage = nil
     Task { @MainActor in
       defer { if request == editRequest, appState.userDID == account { isSaving = false } }
-      do {
-        _ = try await notifManager.updatePreferences(
-          { $0.filterSuspectedSpam = enabled }, expectedAccountDID: account
+      await performCatbirdAntiSpamUpdate(enabled, account: account, editRequest: editRequest)
+    }
+  }
+
+  private func performCatbirdAntiSpamUpdate(
+    _ enabled: Bool,
+    account: String,
+    editRequest: UUID
+  ) async {
+    let notifManager = appState.notificationManager
+    let prefsManager = appState.preferencesManager
+    do {
+      _ = try await notifManager.updatePreferences(
+        { $0.filterSuspectedSpam = enabled }, expectedAccountDID: account
+      )
+      guard request == editRequest, appState.userDID == account else { return }
+      await prefsManager.setIncludeCatbirdSpamLabeler(enabled)
+      guard request == editRequest, prefsManager.accountDID == account, appState.userDID == account else { return }
+      if !enabled, isCatbirdSubscribed {
+        try await prefsManager.removeLabelers(
+          [AutomatedFunnelLabelPolicy.primaryLabelerDID],
+          expectedAccountDID: account
         )
-        guard request == editRequest, appState.userDID == account else { return }
-        await prefsManager.setIncludeCatbirdSpamLabeler(enabled)
-      } catch is CancellationError {
-        return
-      } catch {
-        guard request == editRequest, appState.userDID == account else { return }
-        errorMessage = UserFacingError.message(for: error, action: "update Catbird Anti-Spam")
+        guard request == editRequest, prefsManager.accountDID == account, appState.userDID == account else { return }
       }
+    } catch is CancellationError {
+      return
+    } catch {
+      guard request == editRequest, appState.userDID == account else { return }
+      errorMessage = UserFacingError.message(for: error, action: "update Catbird Anti-Spam")
     }
   }
 

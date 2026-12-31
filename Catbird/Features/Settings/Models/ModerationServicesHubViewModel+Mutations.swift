@@ -1,3 +1,4 @@
+import CatbirdShared
 import Foundation
 import Petrel
 
@@ -15,8 +16,6 @@ extension ModerationServicesHubViewModel {
       return
     }
     let account = appState.userDID
-    let notifManager = appState.notificationManager
-    let prefsManager = appState.preferencesManager
     let epoch = accountEpoch
     let token = UUID()
     activeCatbirdToggleToken = token
@@ -29,18 +28,48 @@ extension ModerationServicesHubViewModel {
           isUpdatingCatbirdAntiSpam = false
         }
       }
-      do {
-        _ = try await notifManager.updatePreferences(
-          { $0.filterSuspectedSpam = enabled }, expectedAccountDID: account
-        )
-        guard accountEpoch == epoch, activeCatbirdToggleToken == token, appState.userDID == account else { return }
-        await prefsManager.setIncludeCatbirdSpamLabeler(enabled)
-      } catch is CancellationError {
-        return
-      } catch {
-        guard accountEpoch == epoch, activeCatbirdToggleToken == token, appState.userDID == account else { return }
-        actionError = UserFacingError.message(for: error, action: "update Catbird Anti-Spam")
+      await performCatbirdAntiSpamToggle(
+        enabled, account: account, epoch: epoch, token: token, in: appState
+      )
+    }
+  }
+
+  private func performCatbirdAntiSpamToggle(
+    _ enabled: Bool,
+    account: String,
+    epoch: UUID,
+    token: UUID,
+    in appState: AppState
+  ) async {
+    let notifManager = appState.notificationManager
+    let prefsManager = appState.preferencesManager
+    do {
+      _ = try await notifManager.updatePreferences(
+        { $0.filterSuspectedSpam = enabled }, expectedAccountDID: account
+      )
+      guard accountEpoch == epoch, activeCatbirdToggleToken == token, appState.userDID == account else { return }
+      await prefsManager.setIncludeCatbirdSpamLabeler(enabled)
+      guard accountEpoch == epoch, activeCatbirdToggleToken == token,
+        prefsManager.accountDID == account, appState.userDID == account
+      else { return }
+      let catbirdDID = AutomatedFunnelLabelPolicy.primaryLabelerDID
+      if !enabled, subscribedDIDs.contains(catbirdDID) {
+        try await prefsManager.removeLabelers([catbirdDID], expectedAccountDID: account)
+        guard accountEpoch == epoch, activeCatbirdToggleToken == token,
+          prefsManager.accountDID == account, appState.userDID == account
+        else { return }
+        mutationVersion &+= 1
+        confirmedAdditions.removeValue(forKey: catbirdDID)
+        confirmedRemovals[catbirdDID] = mutationVersion
+        subscribedDIDs.removeAll { $0 == catbirdDID }
+        labelers.removeAll { $0.creator.did.didString() == catbirdDID }
+        unavailable.removeAll { $0.didString() == catbirdDID }
       }
+    } catch is CancellationError {
+      return
+    } catch {
+      guard accountEpoch == epoch, activeCatbirdToggleToken == token, appState.userDID == account else { return }
+      actionError = UserFacingError.message(for: error, action: "update Catbird Anti-Spam")
     }
   }
 

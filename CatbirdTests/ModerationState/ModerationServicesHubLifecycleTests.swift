@@ -136,8 +136,81 @@ struct ModerationServicesHubLifecycleTests {
     #expect(viewModel.labelers.contains { $0.creator.did.didString() == Fixtures.customLabelerDID })
   }
 
-  // MARK: - Helpers
+  @Test("Subscribed Catbird labeler with spam filter off reads on and turning it off removes the subscription")
+  func subscribedCatbirdWithSpamFilterOffTurnsOffSubscription() async throws {
+    let harness = try ModerationStateHarness()
+    defer { harness.tearDown() }
 
+    let did = Fixtures.uniqueDID("hubcatbirdsub")
+    let suiteName = "hub-catbird-sub-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let fakeNotifService = HubTestNotificationService(accountDID: did)
+    let account = try await makeToggleAccount(
+      in: harness,
+      did: did,
+      defaults: defaults,
+      fakeService: fakeNotifService,
+      labelerDIDs: [AutomatedFunnelLabelPolicy.primaryLabelerDID]
+    )
+
+    let viewModel = ModerationServicesHubViewModel()
+    await viewModel.load(in: account.appState)
+    #expect(!account.appState.notificationManager.preferences.filterSuspectedSpam)
+    #expect(!account.appState.preferencesManager.includeCatbirdSpamLabelerInHeader)
+    #expect(viewModel.thirdPartyLabelers.isEmpty)
+    #expect(viewModel.catbirdAntiSpamEnabled(in: account.appState))
+    #expect(viewModel.activeServiceCount(in: account.appState) == 2)
+
+    viewModel.toggleCatbirdAntiSpam(false, in: account.appState)
+    try await waitUntil { !viewModel.isUpdatingCatbirdAntiSpam }
+    #expect(viewModel.actionError == nil)
+    #expect(!viewModel.subscribedDIDs.contains(AutomatedFunnelLabelPolicy.primaryLabelerDID))
+    #expect(!viewModel.catbirdAntiSpamEnabled(in: account.appState))
+    #expect(viewModel.activeServiceCount(in: account.appState) == 1)
+
+    await viewModel.load(in: account.appState)
+    #expect(!viewModel.subscribedDIDs.contains(AutomatedFunnelLabelPolicy.primaryLabelerDID))
+    #expect(!viewModel.catbirdAntiSpamEnabled(in: account.appState))
+  }
+
+  @Test("Failed removal of subscribed Catbird labeler shows an error and leaves the switch on")
+  func failedCatbirdUnsubscribeLeavesSwitchOn() async throws {
+    let harness = try ModerationStateHarness()
+    defer { harness.tearDown() }
+
+    let did = Fixtures.uniqueDID("hubcatbirdfail")
+    let suiteName = "hub-catbird-fail-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let fakeNotifService = HubTestNotificationService(accountDID: did)
+    let account = try await makeToggleAccount(
+      in: harness,
+      did: did,
+      defaults: defaults,
+      fakeService: fakeNotifService,
+      labelerDIDs: [AutomatedFunnelLabelPolicy.primaryLabelerDID]
+    )
+
+    let viewModel = ModerationServicesHubViewModel()
+    await viewModel.load(in: account.appState)
+    #expect(viewModel.catbirdAntiSpamEnabled(in: account.appState))
+
+    account.server.setPreferencesStatus(503)
+    viewModel.toggleCatbirdAntiSpam(false, in: account.appState)
+    try await waitUntil { !viewModel.isUpdatingCatbirdAntiSpam }
+    #expect(viewModel.actionError != nil)
+    #expect(viewModel.subscribedDIDs.contains(AutomatedFunnelLabelPolicy.primaryLabelerDID))
+    #expect(viewModel.catbirdAntiSpamEnabled(in: account.appState))
+    #expect(viewModel.activeServiceCount(in: account.appState) == 2)
+  }
+}
+
+// MARK: - Helpers
+
+extension ModerationServicesHubLifecycleTests {
   private func makePopulatedAccount(
     in harness: ModerationStateHarness,
     unreachableDID: String
@@ -159,7 +232,8 @@ struct ModerationServicesHubLifecycleTests {
     in harness: ModerationStateHarness,
     did: String,
     defaults: UserDefaults,
-    fakeService: HubTestNotificationService
+    fakeService: HubTestNotificationService,
+    labelerDIDs: [String] = []
   ) async throws -> ModerationStateAccount {
     let notifManager = NotificationManager(
       notificationServiceDIDString: "did:web:hub-notif-test.invalid",
@@ -172,7 +246,7 @@ struct ModerationServicesHubLifecycleTests {
     account.appState.installNotificationManagerForTesting(notifManager)
     account.server.publishLabeler(did: Fixtures.blueskyModerationDID, name: "Bluesky Moderation")
     account.server.publishLabeler(did: AutomatedFunnelLabelPolicy.primaryLabelerDID, name: "Catbird Anti-Spam")
-    account.server.setPreferences(adultContentEnabled: false, labelerDIDs: [])
+    account.server.setPreferences(adultContentEnabled: false, labelerDIDs: labelerDIDs)
     await notifManager.updateClient(account.client)
     return account
   }

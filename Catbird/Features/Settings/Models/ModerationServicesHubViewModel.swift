@@ -87,7 +87,10 @@ final class ModerationServicesHubViewModel {
     let filterSpam = notifMatches && appState.notificationManager.preferences.filterSuspectedSpam
     let prefsMatches = appState.preferencesManager.accountDID == appState.userDID
     let includeInHeader = prefsMatches && appState.preferencesManager.includeCatbirdSpamLabelerInHeader
-    return filterSpam || includeInHeader
+    let isSubscribed =
+      (loadedAccountDID == nil || loadedAccountDID == appState.userDID)
+      && subscribedDIDs.contains(AutomatedFunnelLabelPolicy.primaryLabelerDID)
+    return filterSpam || includeInHeader || isSubscribed
   }
 
   func canToggleCatbirdAntiSpam(in appState: AppState) -> Bool {
