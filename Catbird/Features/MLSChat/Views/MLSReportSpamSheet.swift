@@ -254,22 +254,12 @@ extension MLSReportSpamSheet {
     defer { isBlockingSender = false }
 
     do {
-      if let blockCoordinator = appState.mlsBlockCoordinator {
-        try await blockCoordinator.block(did: reportedDid)
-      } else if let coordinator = appState.mlsCoordinator {
-        let blockCoordinator = MLSBlockCoordinator(
-          coordinator: coordinator,
-          graphManager: appState.graphManager
+      guard try await appState.blockAccountWithMLS(did: reportedDid) else {
+        followUpError = String(
+          localized: "Couldn’t block \(reportedDisplayName). Try again.",
+          comment: "Error when blocking a reported encrypted chat sender fails"
         )
-        try await blockCoordinator.block(did: reportedDid)
-      } else if !(await appState.graphManager.isBlocking(did: reportedDid)) {
-        guard try await appState.graphManager.block(did: reportedDid) else {
-          followUpError = String(
-            localized: "Couldn’t block \(reportedDisplayName). Try again.",
-            comment: "Error when blocking a reported encrypted chat sender fails"
-          )
-          return
-        }
+        return
       }
       didBlockSender = true
     } catch {

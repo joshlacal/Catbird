@@ -64,7 +64,7 @@ check_swiftlint() {
   git show "$BASE:.swiftlint-baseline.json" >"$LOGS/base-swiftlint.json" || return 1
   python3 scripts/check_swiftlint_baseline.py --base "$LOGS/base-swiftlint.json" --head .swiftlint-baseline.json || return 1
   # The whole repository, as main does, so files that didn't change count too.
-  swiftlint lint --strict --quiet --baseline .swiftlint-baseline.json
+  ./scripts/run_swiftlint.sh --quiet
 }
 
 check_design() {

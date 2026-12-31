@@ -44,4 +44,19 @@ enum BackgroundTaskReadiness {
     _ = await waitUntil(timeout: timeout) { manager.lifecycle != .launching }
     return manager.lifecycle.appState
   }
+
+  /// Waits for push registration to finish unless push is already unavailable for this refresh.
+  ///
+  /// - Returns: `true` if push notifications are registered and enabled when the wait ends,
+  ///   or `false` if push is unavailable, timed out, or the task was cancelled.
+  static func waitForPushRegistration(
+    on notificationManager: NotificationManager,
+    timeout: Duration = .seconds(8)
+  ) async -> Bool {
+    let settled = await waitUntil(timeout: timeout) {
+      notificationManager.backgroundPushReadiness != .pending
+    }
+    guard settled else { return false }
+    return notificationManager.backgroundPushReadiness == .registered
+  }
 }
