@@ -55,13 +55,6 @@
       }
     }
 
-    private func layoutLiveRing() {
-      guard let liveRing else { return }
-      liveRing.frame = bounds
-      let inset = liveRing.lineWidth / 2
-      liveRing.path = UIBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset)).cgPath
-    }
-
     override var accessibilityLabel: String? {
       get {
         if let cachedAccessibilityLabel { return cachedAccessibilityLabel }
@@ -315,6 +308,15 @@
       guard let onTap else { return false }
       onTap()
       return true
+    }
+  }
+
+  extension FeedPostAvatarView {
+    private func layoutLiveRing() {
+      guard let liveRing else { return }
+      liveRing.frame = bounds
+      let inset = liveRing.lineWidth / 2
+      liveRing.path = UIBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset)).cgPath
     }
   }
 #endif

@@ -58,7 +58,7 @@ struct ModerationContentGate<Content: View>: View {
   }
 
   private var gateBar: some View {
-    ModerationContentGateBar(ui: ui, isRevealed: revealed) { setRevealed(!revealed) }
+    ModerationContentGateBar(moderation: ui, isRevealed: revealed) { setRevealed(!revealed) }
   }
 
   private func setRevealed(_ isRevealed: Bool) {
@@ -77,7 +77,7 @@ struct ModerationContentGate<Content: View>: View {
 
 /// The body gate's own bar: what conceals the content, and Show or Hide, or who locked it.
 struct ModerationContentGateBar: View {
-  let ui: ModerationUI
+  let moderation: ModerationUI
   let isRevealed: Bool
   let onToggle: () -> Void
   @Environment(\.catbirdTheme) private var theme
@@ -85,20 +85,20 @@ struct ModerationContentGateBar: View {
 
   var body: some View {
     HStack(alignment: .center, spacing: Space.sm) {
-      Image(systemName: ui.noOverride ? "lock.fill" : (isRevealed ? "eye" : "eye.slash"))
+      Image(systemName: moderation.noOverride ? "lock.fill" : (isRevealed ? "eye" : "eye.slash"))
         .catbirdSymbol(.row)
         .foregroundStyle(theme.text(.secondary))
         .accessibilityHidden(true)
-      Text(ModerationPresentation.title(for: ui))
+      Text(ModerationPresentation.title(for: moderation))
         .appFont(AppTextRole.subheadline.weight(.medium))
         .foregroundStyle(theme.text(.secondary))
         .lineLimit(1)
       Spacer(minLength: 0)
-      if ui.noOverride {
-        Text(ModerationGateText.lockedLabel(for: ui))
+      if moderation.noOverride {
+        Text(ModerationGateText.lockedLabel(for: moderation))
           .appFont(AppTextRole.caption)
           .foregroundStyle(theme.text(.secondary))
-          .accessibilityHint(ModerationGateText.explanation(for: ui))
+          .accessibilityHint(ModerationGateText.explanation(for: moderation))
       } else {
         Button(isRevealed ? "Hide" : "Show", action: onToggle)
           .buttonStyle(.catbird(.quiet, size: .sm))

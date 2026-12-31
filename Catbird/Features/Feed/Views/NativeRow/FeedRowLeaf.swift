@@ -45,6 +45,13 @@
     var variant = ""
   }
 
+  extension FeedPostTranslator.Key {
+    /// The leaf that stands in `slot` of this post.
+    func leaf(_ slot: FeedRowLeafSlot, variant: String = "") -> FeedRowLeafID {
+      FeedRowLeafID(postID: postID, section: section, slot: slot, variant: variant)
+    }
+  }
+
   /// One SwiftUI view of a feed row, with everything it reads from the environment applied.
   struct FeedRowLeafContent {
     let id: FeedRowLeafID

@@ -92,11 +92,11 @@ final class NativeFeedRowCoordinator {
     let embed: PreparedEmbed?
     /// Optional parent post resolved off the main actor for 2-post reply context rows.
     let parentPost: PreparedParentPost?
-      let extras: PreparedSectionExtras?
+      let extras: FeedRowPreparedExtras?
       /// Whether the row shows a "Pinned" line above the post.
       let isPinned: Bool
       /// What stands above the parent post, from the top of the row.
-      let earlier: [PreparedEarlier]
+      let earlier: [FeedRowPreparedEarlier]
       /// Whether one of the reader's Smart Filters collapses the row until they ask to see it.
       let isCollapsed: Bool
 
@@ -116,18 +116,18 @@ final class NativeFeedRowCoordinator {
       }
 
     /// Structural reuse pool for `NativeFeedPostCell` so plain cells never retain heavy subtrees.
-    var cellArchetype: NativeFeedCellArchetype {
-      if parentPost != nil { return .reply }
-      switch embed {
-      case nil: return .plain
-      case .images: return .images
-      case .external: return .external
-      case .quote, .recordWithMedia, .recordWithExternal: return .quote
-      case .video, .recordWithVideo: return .video
-      case .galleryCarousel, .recordWithGallery: return .gallery
+      var cellArchetype: NativeFeedCellArchetype {
+        if parentPost != nil { return .reply }
+        switch embed {
+        case nil: return .plain
+        case .images: return .images
+        case .external: return .external
+        case .quote, .recordWithMedia, .recordWithExternal: return .quote
+        case .video, .recordWithVideo: return .video
+        case .galleryCarousel, .recordWithGallery: return .gallery
         case .leaf: return .leaf
+        }
       }
-    }
 
       init(
         postID: String,
@@ -156,9 +156,9 @@ final class NativeFeedRowCoordinator {
         repost: NativeFeedRowRepostContent?,
         embed: PreparedEmbed?,
         parentPost: PreparedParentPost?,
-        extras: PreparedSectionExtras? = nil,
+        extras: FeedRowPreparedExtras? = nil,
         isPinned: Bool = false,
-        earlier: [PreparedEarlier] = [],
+        earlier: [FeedRowPreparedEarlier] = [],
         isCollapsed: Bool = false
       ) {
         self.extras = extras
@@ -259,7 +259,7 @@ final class NativeFeedRowCoordinator {
       let avatarURL: URL?
       let avatarRequest: ImageRequest?
       let embed: PreparedEmbed?
-        let extras: PreparedSectionExtras?
+        let extras: FeedRowPreparedExtras?
 
         init(
           postBox: NativeFeedRowPostBox,
@@ -284,7 +284,7 @@ final class NativeFeedRowCoordinator {
           avatarURL: URL?,
           avatarRequest: ImageRequest? = nil,
           embed: PreparedEmbed?,
-          extras: PreparedSectionExtras? = nil
+          extras: FeedRowPreparedExtras? = nil
         ) {
           self.extras = extras
         self.postBox = postBox
@@ -377,43 +377,6 @@ final class NativeFeedRowCoordinator {
           quote?.indexedAt
       }
     }
-
-      /// What a post shows beyond its text, embed and header line, as far as it doesn't change with time or
-      /// with what the reader does.
-      struct PreparedSectionExtras: @unchecked Sendable {
-        /// What moderation makes of the post; `.empty` when it hides nothing and names nothing.
-        var moderation = PostModerationPresentation.empty
-        var topic: String?
-        var readingTime: NSAttributedString?
-        var card: Card?
-        /// Custom emoji stand in the post's words.
-        var hasCustomEmoji = false
-
-        /// What stands beside the avatar in place of a post that cannot be shown.
-        enum Card {
-          case blocked(AppBskyFeedDefs.BlockedPost)
-          case unreadable
-        }
-
-        var hasLeaves: Bool {
-          card != nil || topic != nil || moderation.hidesRow || moderation.concealsBody || !moderation.chips.isEmpty
-        }
-      }
-
-      /// What stands above the parent post of a row.
-      enum PreparedEarlier: @unchecked Sendable {
-        case post(PreparedParentPost)
-        /// The way to the posts a long thread leaves out.
-        case hiddenPosts(count: Int, root: NativeFeedRowPostBox?)
-        /// The parent of a reply that is missing or blocked.
-        case unavailable(Unavailable)
-
-        enum Unavailable {
-          case notFound(ATProtocolURI)
-          case blocked(AppBskyFeedDefs.BlockedPost)
-          case unknown
-        }
-      }
 
     struct PreparedQuote: @unchecked Sendable {
       let uri: ATProtocolURI
@@ -604,13 +567,14 @@ final class NativeFeedRowCoordinator {
       navigationPath: Binding<CatbirdNavigationPath>,
       appState: AppState,
       sceneContext: SceneNavigationContext,
-      translator: FeedPostTranslator = FeedPostTranslator(),
+      translator: FeedPostTranslator? = nil,
       prepareBatch: @escaping NativeFeedRowPreparer.Runner = { await NativeFeedRowPreparation.run($0) }
     ) {
     self.navigationPath = navigationPath
     self.appState = appState
     self.sceneContext = sceneContext
     layoutStore = FeedRowLayoutStore()
+      let translator = translator ?? FeedPostTranslator()
       self.translator = translator
     preparer = NativeFeedRowPreparer(run: prepareBatch)
     preparationSource.coordinator = self
@@ -861,8 +825,8 @@ final class NativeFeedRowCoordinator {
       }
     }
 
-    /// The question about a media site that a tap on its link asked.
     // periphery:ignore - verified by FeedPostPlayableLinkTests.
+    /// The question about a media site that a tap on its link asked.
     var externalMediaQuestion: ExternalMediaConsentRequest? { presentationModel.externalMediaRequest }
 
     private func openPlayer(_ key: SectionKey) {
@@ -1071,7 +1035,7 @@ final class NativeFeedRowCoordinator {
           layout.extras.hasInlineEmoji = true
         }
         for (slot, view) in leaves(of: post, extras: prepared, key: key, row: row, layout: &layout.extras) {
-          let (leaf, height) = measured(view, slot: slot, key: key, row: row, width: width, settings: settings)
+          let (leaf, height) = measured(view, as: key.leaf(slot), row: row, width: width, settings: settings)
           extras.leaves[slot] = leaf
           layout.extras.leafHeights[slot] = height
         }
@@ -1080,17 +1044,13 @@ final class NativeFeedRowCoordinator {
 
       var embed: NativeFeedRowEmbedContent?
       if !layout.extras.concealsBody, let prepared = post.embed {
-        if let (view, variant, keepsQuote) = embedLeaf(
-          prepared, of: post, key: key, row: row)
-        {
+        if let shown = embedLeaf(prepared, of: post, key: key, row: row) {
           let (leaf, height) = measured(
-            view, slot: .embed, variant: variant, key: key, row: row, width: width, settings: settings)
-          embed = .leaf(
-            leaf,
-            quote: keepsQuote
-              ? prepared.quote.map { resolvedQuote($0, time: quoteTime, settings: settings) } : nil)
+            shown.view, as: key.leaf(.embed, variant: shown.variant), row: row, width: width, settings: settings)
+          let quote = shown.keepsQuote ? prepared.quote : nil
+          embed = .leaf(leaf, quote: quote.map { resolvedQuote($0, time: quoteTime, settings: settings) })
           layout.embedLeafHeight = height
-          layout.embedLeafKeepsQuote = keepsQuote
+          layout.embedLeafKeepsQuote = shown.keepsQuote
         } else {
           embed = resolveEmbedContent(prepared, quoteTime: quoteTime, settings: settings)
         }
@@ -1101,7 +1061,7 @@ final class NativeFeedRowCoordinator {
 
     /// The SwiftUI views `post` shows now, apart from its embed.
     private func leaves(
-      of post: any PreparedPostSection, extras: Row.PreparedSectionExtras, key: SectionKey, row: Row,
+      of post: any PreparedPostSection, extras: FeedRowPreparedExtras, key: SectionKey, row: Row,
       layout: inout FeedRowSectionExtras
     ) -> [FeedRowLeafSlot: AnyView] {
       guard extras.hasLeaves else { return [:] }
@@ -1141,16 +1101,23 @@ final class NativeFeedRowCoordinator {
       return views
     }
 
-    /// The SwiftUI view that stands in place of `embed` now, what tells it from another one in the same
-    /// place, and whether the row still draws the embed's quote below it.
+    /// A SwiftUI view in place of an embed: what tells it from another one in the same place, and whether
+    /// the row still draws the embed's quote below it.
+    private struct EmbedLeaf {
+      let view: AnyView
+      let variant: String
+      let keepsQuote: Bool
+    }
+
+    /// The SwiftUI view that stands in place of `embed` now, if one does.
     private func embedLeaf(
       _ embed: Row.PreparedEmbed, of post: any PreparedPostSection, key: SectionKey, row: Row
-    ) -> (view: AnyView, variant: String, keepsQuote: Bool)? {
+    ) -> EmbedLeaf? {
       switch embed {
       case .leaf:
         let view = leafFactory(for: row).embed(
           of: post.postBox.post, media: post.extras?.moderation.media ?? .empty, createdAt: post.createdAt)
-        return (view, "", false)
+        return EmbedLeaf(view: view, variant: "", keepsQuote: false)
       case .external(let external), .recordWithExternal(let external, _):
         guard openPlayers.contains(key), let type = ExternalMediaType.detect(from: external.url),
           appState.appSettings.useWebViewEmbeds,
@@ -1160,14 +1127,14 @@ final class NativeFeedRowCoordinator {
           self?.openPlayers.remove(key)
           self?.requestReconfigure(postID: key.postID)
         }
-        return (view, "player", true)
+        return EmbedLeaf(view: view, variant: "player", keepsQuote: true)
       case .video(let video), .recordWithVideo(let video, _):
         guard failedGifs.contains(key), let url = video.linkURL else { return nil }
         let view = leafFactory(for: row).failedGif(url: url) { [weak self] in
           self?.failedGifs.remove(key)
           self?.requestReconfigure(postID: key.postID)
         }
-        return (view, "failedGif", true)
+        return EmbedLeaf(view: view, variant: "failedGif", keepsQuote: true)
       default:
         return nil
       }
@@ -1182,23 +1149,21 @@ final class NativeFeedRowCoordinator {
 
     /// `view` for a place in the row, with the height it takes there.
     private func measured(
-      _ view: AnyView, slot: FeedRowLeafSlot, variant: String = "", key: SectionKey, row: Row, width: CGFloat,
-      settings: Settings
+      _ view: AnyView, as leafID: FeedRowLeafID, row: Row, width: CGFloat, settings: Settings
     ) -> (leaf: FeedRowLeafContent, height: CGFloat) {
-      let leafID = FeedRowLeafID(postID: key.postID, section: key.section, slot: slot, variant: variant)
       let heightKey = FeedRowLeafHeights.Key(
         id: leafID,
-        width: FeedRowLayoutEngine.leafWidth(slot, rowWidth: width, maxContentWidth: settings.maxContentWidth),
+        width: FeedRowLayoutEngine.leafWidth(leafID.slot, rowWidth: width, maxContentWidth: settings.maxContentWidth),
         signature: row.signature, revealGeneration: ModerationRevealStore.shared.generation)
       let leaf = FeedRowLeafContent(id: leafID, view: view) { [weak self] height in
         guard let self, self.leafHeights.record(height, for: heightKey, scale: settings.displayScale) else { return }
-        self.requestReconfigure(postID: key.postID)
+        self.requestReconfigure(postID: leafID.postID)
       }
       return (leaf, leafHeights.height(of: leaf, key: heightKey, traits: traits))
     }
 
     private func notice(
-      _ item: Row.PreparedEarlier, section: FeedRowSection, in row: Row, width: CGFloat, settings: Settings
+      _ item: FeedRowPreparedEarlier, section: FeedRowSection, in row: Row, width: CGFloat, settings: Settings
     ) -> (leaf: FeedRowLeafContent, height: CGFloat)? {
       let factory = leafFactory(for: row)
       let view: AnyView
@@ -1211,7 +1176,7 @@ final class NativeFeedRowCoordinator {
         view = factory.unavailableParent(parent)
       }
       return measured(
-        view, slot: .post, key: SectionKey(postID: row.postID, section: section), row: row, width: width,
+        view, as: FeedRowLeafID(postID: row.postID, section: section, slot: .post), row: row, width: width,
         settings: settings)
     }
 
@@ -1223,7 +1188,7 @@ final class NativeFeedRowCoordinator {
         self?.requestReconfigure(postID: postID)
       }
       let (leaf, height) = measured(
-        view, slot: .post, variant: "collapsed", key: SectionKey(postID: postID, section: .main), row: row,
+        view, as: FeedRowLeafID(postID: postID, section: .main, slot: .post, variant: "collapsed"), row: row,
         width: width, settings: settings)
       var input = FeedRowLayoutInput(
         postID: postID, width: width, typography: settings.typography, displayName: "", handle: "", timeText: "",
@@ -1392,7 +1357,7 @@ final class NativeFeedRowCoordinator {
       return time
     }
 
-    private nonisolated static func layoutExtras(_ extras: Row.PreparedSectionExtras?) -> FeedRowSectionExtras {
+    private nonisolated static func layoutExtras(_ extras: FeedRowPreparedExtras?) -> FeedRowSectionExtras {
       FeedRowSectionExtras(readingTimeSize: extras?.readingTime?.size())
     }
 
@@ -1505,22 +1470,22 @@ final class NativeFeedRowCoordinator {
       quoteTimeText: String?,
       carouselHeight: CGFloat
     ) -> FeedRowEmbedLayoutInput.QuoteInput {
-    let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
-    return .init(
-      displayName: quote.displayName,
-      handle: quote.handle,
-      timeText: qTime,
-      verificationSymbol: quote.verification?.symbolName,
-      isAutomated: quote.isAutomated,
-      text: quote.bodyAttributedText,
-      mediaAspectRatio: quote.images?.aspectRatio,
-      mediaCount: quote.images?.images.count ?? 0,
-      external: quote.external.map(externalLayoutInput),
+      let qTime = quoteTimeText ?? shortTimeAgoString(from: quote.indexedAt)
+      return .init(
+        displayName: quote.displayName,
+        handle: quote.handle,
+        timeText: qTime,
+        verificationSymbol: quote.verification?.symbolName,
+        isAutomated: quote.isAutomated,
+        text: quote.bodyAttributedText,
+        mediaAspectRatio: quote.images?.aspectRatio,
+        mediaCount: quote.images?.images.count ?? 0,
+        external: quote.external.map(externalLayoutInput),
         videoAspectRatio: quote.video?.aspectRatio,
         galleryHeight: quote.gallery == nil ? nil : carouselHeight,
         hasStaleQuote: quote.staleQuote != nil,
         showsStaleQuoteCIDDiff: quote.showsStaleQuoteCIDDiff)
-  }
+    }
 
     private nonisolated static func embedLayoutInput(
       _ prepared: Row.PreparedEmbed,
@@ -1528,41 +1493,41 @@ final class NativeFeedRowCoordinator {
       carouselHeight: CGFloat,
       linkedGifMaximumHeight: CGFloat
     ) -> FeedRowEmbedLayoutInput {
-    switch prepared {
-    case .images(let images):
-      return .images(aspectRatio: images.aspectRatio, count: images.images.count)
-    case .external(let external):
-      return .external(externalLayoutInput(external))
-    case .quote(let quote):
+      switch prepared {
+      case .images(let images):
+        return .images(aspectRatio: images.aspectRatio, count: images.images.count)
+      case .external(let external):
+        return .external(externalLayoutInput(external))
+      case .quote(let quote):
         return .quote(quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
-    case .recordWithMedia(let media, let quote):
-      return .recordWithMedia(
-        mediaAspectRatio: media.aspectRatio,
-        mediaCount: media.images.count,
+      case .recordWithMedia(let media, let quote):
+        return .recordWithMedia(
+          mediaAspectRatio: media.aspectRatio,
+          mediaCount: media.images.count,
           quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
-    case .video(let video):
+      case .video(let video):
         return .video(
           aspectRatio: video.aspectRatio,
           maximumHeight: video.linkedGif == nil ? nil : linkedGifMaximumHeight)
-    case .recordWithVideo(let video, let quote):
-      return .recordWithVideo(
-        videoAspectRatio: video.aspectRatio,
+      case .recordWithVideo(let video, let quote):
+        return .recordWithVideo(
+          videoAspectRatio: video.aspectRatio,
           maximumHeight: video.linkedGif == nil ? nil : linkedGifMaximumHeight,
           quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
-    case .recordWithExternal(let external, let quote):
-      return .recordWithExternal(
-        external: externalLayoutInput(external),
+      case .recordWithExternal(let external, let quote):
+        return .recordWithExternal(
+          external: externalLayoutInput(external),
           quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
-    case .galleryCarousel:
-      return .galleryCarousel(height: carouselHeight)
-    case .recordWithGallery(_, let quote):
-      return .recordWithGallery(
-        galleryHeight: carouselHeight,
+      case .galleryCarousel:
+        return .galleryCarousel(height: carouselHeight)
+      case .recordWithGallery(_, let quote):
+        return .recordWithGallery(
+          galleryHeight: carouselHeight,
           quote: quoteLayoutInput(quote, quoteTimeText: quoteTimeText, carouselHeight: carouselHeight))
       case .leaf:
         return .leaf(height: 0)
+      }
     }
-  }
 
   /// Builds the action bar state for `postBox`, borrowing its stored `PostView` in place on the
   /// common unshadowed path instead of copying the multi-KB struct by value.
@@ -2237,7 +2202,7 @@ final class NativeFeedRowCoordinator {
 
       let mainPrepared: Row.PreparedParentPost
       var preparedParent: Row.PreparedParentPost?
-      var earlier: [Row.PreparedEarlier] = []
+      var earlier: [FeedRowPreparedEarlier] = []
       if let last = entry.slice.last {
         // Mirrors FeedExpandedThread and FeedCollapsedThread: only the first of a collapsed thread's last
         // two posts says whom it answers, since the post it answers is left out.
@@ -2371,16 +2336,8 @@ final class NativeFeedRowCoordinator {
     let handleAttributedText = NSAttributedString(
       string: handle, attributes: settings.handleHeaderAttributes)
     let replyIndicator = replyTarget.map { prepareReplyIndicator(for: $0, settings: settings) }
-    let preparedEmbed = post.embed.flatMap {
-        prepareEmbed(
-          $0,
-          parentRecord: post.record,
-          moderation: moderation,
-          postID: postID,
-          postDate: feedPost.createdAt.date,
-          settings: settings
-        )
-    }
+      let preparedEmbed = prepareEmbed(
+        of: post, moderation: moderation, postID: postID, postDate: feedPost.createdAt.date, settings: settings)
     let avatarURL = author.finalAvatarURL()
     let avatarRequest = ImageRequestFactory.avatar(
       avatarURL, pointSize: FeedRowMetrics.avatarSize, scale: max(settings.displayScale, 1))
@@ -2414,8 +2371,8 @@ final class NativeFeedRowCoordinator {
 
     private nonisolated static func prepareExtras(
       of feedPost: AppBskyFeedPost, moderation: PostModerationPresentation, settings: Settings
-    ) -> Row.PreparedSectionExtras? {
-      var extras = Row.PreparedSectionExtras()
+    ) -> FeedRowPreparedExtras? {
+      var extras = FeedRowPreparedExtras()
       let showsModeration =
         moderation.hidesRow || moderation.concealsBody || moderation.concealsMedia || moderation.concealsAvatar
         || moderation.media.filter || !moderation.chips.isEmpty
@@ -2458,7 +2415,7 @@ final class NativeFeedRowCoordinator {
 
     /// A post that a card stands in for, beside `author`'s avatar.
     private nonisolated static func prepareCard(
-      _ card: Row.PreparedSectionExtras.Card, for post: AppBskyFeedDefs.PostView,
+      _ card: FeedRowPreparedExtras.Card, for post: AppBskyFeedDefs.PostView,
       author: AppBskyActorDefs.ProfileViewBasic, settings: Settings
     ) -> Row.PreparedParentPost {
       let uri = post.uri.uriString()
@@ -2483,7 +2440,7 @@ final class NativeFeedRowCoordinator {
         canCopyLink: false,
         avatarURL: nil,
         embed: nil,
-        extras: Row.PreparedSectionExtras(card: card))
+        extras: FeedRowPreparedExtras(card: card))
     }
 
     /// The language name or "Translate from" button under the post's text, worded as in `Post`.
@@ -2540,20 +2497,17 @@ final class NativeFeedRowCoordinator {
     /// The post's embed as the row draws it, or `.leaf` for one it leaves to the SwiftUI view of the other
     /// screens. `nil` for an embed of an unknown kind, which no screen shows.
     private nonisolated static func prepareEmbed(
-      _ embed: AppBskyFeedDefs.PostViewEmbedUnion,
-      parentRecord: ATProtocolUnknown?,
-      moderation: PostModerationPresentation,
-      postID: String,
-      postDate: Date,
-      settings: Settings
+      of post: AppBskyFeedDefs.PostView, moderation: PostModerationPresentation, postID: String,
+      postDate: Date, settings: Settings
     ) -> Row.PreparedEmbed? {
+      guard let embed = post.embed else { return nil }
       if case .unexpected = embed { return nil }
       guard
         NativeFeedRowSupport.supportsEmbed(
           embed, moderation: moderation, policy: settings.policy, media: settings.support.externalMedia)
       else { return .leaf }
       return prepareSupportedEmbed(
-        embed, parentRecord: parentRecord, postID: postID, postDate: postDate, settings: settings) ?? .leaf
+        embed, parentRecord: post.record, postID: postID, postDate: postDate, settings: settings) ?? .leaf
     }
 
     private nonisolated static func prepareSupportedEmbed(
@@ -2920,7 +2874,7 @@ final class NativeFeedRowCoordinator {
     var text: NSAttributedString { get }
     var languageLine: NativeFeedRowLanguageLineContent? { get }
     var embed: NativeFeedRowCoordinator.Row.PreparedEmbed? { get }
-    var extras: NativeFeedRowCoordinator.Row.PreparedSectionExtras? { get }
+    var extras: FeedRowPreparedExtras? { get }
   }
 
   extension NativeFeedRowCoordinator.Row: PreparedPostSection {
@@ -3259,7 +3213,7 @@ extension NativeFeedRowCoordinator {
 
         bannerAttributes = [
           .font: typography.secondaryBody, .kern: typography.secondaryBodyKerning,
-          .foregroundColor: colors.metadata,
+          .foregroundColor: colors.metadata
         ]
 
       var handleAttrs: [NSAttributedString.Key: Any] = [

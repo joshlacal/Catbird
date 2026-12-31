@@ -78,9 +78,10 @@
 
       case (.leaf(let leaf, let quoteContent)?, .leaf(let leafFrame, let quoteLayout)?):
         showLeaf(leaf, in: .embed, frame: leafFrame, origin: context.origin)
-        guard let quoteContent, let quoteLayout else { return NativePostEmbedFlags(hasLeaf: true) }
-        showQuoteCard(quoteContent, layout: quoteLayout, content: content, context: context)
-        return NativePostEmbedFlags(hasQuoteCard: true, hasLeaf: true)
+        if let quoteContent, let quoteLayout {
+          showQuoteCard(quoteContent, layout: quoteLayout, content: content, context: context)
+        }
+        return NativePostEmbedFlags(hasQuoteCard: quoteContent != nil && quoteLayout != nil, hasLeaf: true)
 
       default:
         return .none

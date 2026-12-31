@@ -14,16 +14,21 @@
     static func applying(
       _ drawn: AttributedString, to text: NSAttributedString, facets: [AppBskyRichtextFacet]
     ) -> NSAttributedString? {
+      guard let drawn = try? NSAttributedString(drawn, including: \.uiKit) else { return nil }
       let source = text.string as NSString
       let nameEnds = nameRanges(in: text.string, facets: facets)
       let output = NSMutableAttributedString()
       var position = 0
       var hasGlyph = false
-      for run in drawn.runs {
-        let words = String(drawn[run.range].characters) as NSString
-        if let glyph = run.adaptiveImageGlyph {
+      var drawnPosition = 0
+      while drawnPosition < drawn.length {
+        var run = NSRange()
+        let value = drawn.attribute(
+          .adaptiveImageGlyph, at: drawnPosition, longestEffectiveRange: &run,
+          in: NSRange(location: drawnPosition, length: drawn.length - drawnPosition))
+        if let glyph = value as? NSAdaptiveImageGlyph {
           // The same emoji twice in a row is one run of two characters.
-          for _ in 0..<words.length {
+          for _ in 0..<run.length {
             guard let end = nameEnds[position], position < source.length else { return nil }
             let attributes = text.attributes(at: position, effectiveRange: nil)
             output.append(NSAttributedString(adaptiveImageGlyph: glyph, attributes: attributes))
@@ -31,11 +36,14 @@
           }
           hasGlyph = true
         } else {
-          let range = NSRange(location: position, length: words.length)
-          guard NSMaxRange(range) <= source.length, source.substring(with: range) == words as String else { return nil }
+          let range = NSRange(location: position, length: run.length)
+          guard NSMaxRange(range) <= source.length,
+            source.substring(with: range) == drawn.attributedSubstring(from: run).string
+          else { return nil }
           output.append(text.attributedSubstring(from: range))
           position = NSMaxRange(range)
         }
+        drawnPosition = NSMaxRange(run)
       }
       return hasGlyph && position == source.length ? output : nil
     }

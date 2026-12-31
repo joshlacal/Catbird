@@ -617,9 +617,6 @@ import os
       controllerLogger.debug("🧹 FeedCollectionViewControllerIntegrated deinitialized")
     }
 
-    override func didReceiveMemoryWarning() {
-      super.didReceiveMemoryWarning()
-    }
     // MARK: - Collection View Setup
 
     private func setupCollectionView() {

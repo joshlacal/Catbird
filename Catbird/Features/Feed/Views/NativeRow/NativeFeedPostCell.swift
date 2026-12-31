@@ -192,59 +192,9 @@
       let earlierElements = configureEarlier(
         content, typography: typography, actions: actions, shadowUpdates: shadowUpdates)
 
-      // Optional parent post + vertical thread connector line for native 2-post reply context rows.
-      let activeParentSection: FeedPostParentSectionView?
-      if let parentContent = content.parentPost, let parentLayout = content.layout.parentPostLayout {
-        let section = ensureParentSectionView()
-        if section.frame != parentLayout.postContainerFrame {
-          section.frame = parentLayout.postContainerFrame
-        }
-        section.configure(
-          NativePostSectionContent(parentContent: parentContent, from: content),
-          layout: parentLayout,
-          typography: typography,
-          actions: actions,
-          shadowUpdates: shadowUpdates)
-        if section.isHidden { section.isHidden = false }
-        activeParentSection = section
-
-        if let lineFrame = content.layout.threadLineFrame, lineFrame.height > 0 {
-          let line = ensureThreadLineView()
-          if line.frame != lineFrame { line.frame = lineFrame }
-          if line.isHidden { line.isHidden = false }
-        } else if let line = threadLineView, !line.isHidden {
-          line.isHidden = true
-        }
-      } else {
-        if let section = parentSectionView, !section.isHidden {
-          section.prepareForReuse()
-          section.isHidden = true
-        }
-        if let line = threadLineView, !line.isHidden {
-          line.isHidden = true
-        }
-        activeParentSection = nil
-      }
-
-      // Optional repost banner above the post.
-      let activeRepostBanner: FeedPostRepostBannerView?
-      if let repost = content.repost, content.layout.repostBannerFrame != nil {
-        let banner = ensureRepostBannerView()
-        banner.configure(
-          repost,
-          typography: typography,
-          metadataColor: content.metadataColor,
-          accentColor: content.cardColors.accentChrome)
-        banner.onTap = repostTapHandler
-        if banner.isHidden { banner.isHidden = false }
-        activeRepostBanner = banner
-      } else {
-        if let banner = repostBannerView, !banner.isHidden {
-          banner.prepareForReuse()
-          banner.isHidden = true
-        }
-        activeRepostBanner = nil
-      }
+      let activeParentSection = configureParent(
+        content, typography: typography, actions: actions, shadowUpdates: shadowUpdates)
+      let activeRepostBanner = configureRepostBanner(content, typography: typography)
       let activePinnedBanner = configurePinnedBanner(content, typography: typography)
 
       let postIdentifier = sectionController.configure(
@@ -259,31 +209,79 @@
         )
       )
 
-      // Update VoiceOver reading order. Only rebuild the bridged `accessibilityElements` array when
-      // the active optional subview shape actually changes from the previous configuration.
-      if let activeParentSection {
-        let container = ensurePostAccessibilityContainer()
-        if container.frame != content.layout.postContainerFrame {
-          container.frame = content.layout.postContainerFrame
+      let above: [UIView] =
+        [activeRepostBanner, activePinnedBanner].compactMap { $0 } + earlierElements
+        + [activeParentSection].compactMap { $0 }
+      configureAccessibility(
+        postIdentifier: postIdentifier, above: above, hasParent: activeParentSection != nil,
+        containerFrame: content.layout.postContainerFrame)
+
+      configureSmartFilterMark(content, typography: typography)
+      setNeedsLayout()
+    }
+
+    /// The post right above the row's own, with the line that joins them.
+    private func configureParent(
+      _ content: NativeFeedRowContent, typography: FeedRowTypography, actions: NativeFeedRowActions,
+      shadowUpdates: (@Sendable (String) async -> AsyncStream<AppBskyFeedDefs.PostView>)?
+    ) -> FeedPostParentSectionView? {
+      guard let parentContent = content.parentPost, let parentLayout = content.layout.parentPostLayout else {
+        if let section = parentSectionView, !section.isHidden {
+          section.prepareForReuse()
+          section.isHidden = true
         }
-        container.accessibilityIdentifier = postIdentifier
-        if container.isHidden { container.isHidden = false }
-        if contentView.accessibilityIdentifier != nil { contentView.accessibilityIdentifier = nil }
-        if sectionController.applyAccessibilityIfNeeded(to: container, hasParent: true) {
-          container.accessibilityCustomActions = contentView.accessibilityCustomActions
+        hideThreadLine()
+        return nil
+      }
+      let section = ensureParentSectionView()
+      if section.frame != parentLayout.postContainerFrame {
+        section.frame = parentLayout.postContainerFrame
+      }
+      section.configure(
+        NativePostSectionContent(parentContent: parentContent, from: content), layout: parentLayout,
+        typography: typography, actions: actions, shadowUpdates: shadowUpdates)
+      if section.isHidden { section.isHidden = false }
+
+      guard let lineFrame = content.layout.threadLineFrame, lineFrame.height > 0 else {
+        hideThreadLine()
+        return section
+      }
+      let line = ensureThreadLineView()
+      if line.frame != lineFrame { line.frame = lineFrame }
+      if line.isHidden { line.isHidden = false }
+      return section
+    }
+
+    private func hideThreadLine() {
+      guard let threadLineView, !threadLineView.isHidden else { return }
+      threadLineView.isHidden = true
+    }
+
+    private func configureRepostBanner(
+      _ content: NativeFeedRowContent, typography: FeedRowTypography
+    ) -> FeedPostRepostBannerView? {
+      guard let repost = content.repost, content.layout.repostBannerFrame != nil else {
+        if let banner = repostBannerView, !banner.isHidden {
+          banner.prepareForReuse()
+          banner.isHidden = true
         }
-      } else if activeRepostBanner != nil || activePinnedBanner != nil || !earlierElements.isEmpty {
-        let container = ensurePostAccessibilityContainer()
-        if container.frame != content.layout.postContainerFrame {
-          container.frame = content.layout.postContainerFrame
-        }
-        container.accessibilityIdentifier = postIdentifier
-        if container.isHidden { container.isHidden = false }
-        if contentView.accessibilityIdentifier != nil { contentView.accessibilityIdentifier = nil }
-        if sectionController.applyAccessibilityIfNeeded(to: container, hasRepost: true) {
-          container.accessibilityCustomActions = contentView.accessibilityCustomActions
-        }
-      } else {
+        return nil
+      }
+      let banner = ensureRepostBannerView()
+      banner.configure(
+        repost, typography: typography, metadataColor: content.metadataColor,
+        accentColor: content.cardColors.accentChrome)
+      banner.onTap = repostTapHandler
+      if banner.isHidden { banner.isHidden = false }
+      return banner
+    }
+
+    /// Sets the VoiceOver reading order. The bridged `accessibilityElements` arrays are only rebuilt
+    /// when the views they name change from the previous configuration.
+    private func configureAccessibility(
+      postIdentifier: String, above: [UIView], hasParent: Bool, containerFrame: CGRect
+    ) {
+      guard !above.isEmpty else {
         if let container = postAccessibilityContainer, !container.isHidden {
           container.isHidden = true
           container.accessibilityIdentifier = nil
@@ -291,19 +289,21 @@
         }
         contentView.accessibilityIdentifier = postIdentifier
         sectionController.applyAccessibilityIfNeeded(to: contentView)
+        return
       }
-      if let container = postAccessibilityContainer, !container.isHidden {
-        let elements: [UIView] =
-          [activeRepostBanner, activePinnedBanner].compactMap { $0 } + earlierElements
-          + [activeParentSection].compactMap { $0 } + [container]
-        let shown = contentView.accessibilityElements?.compactMap { $0 as? UIView } ?? []
-        if shown.count != elements.count || !zip(shown, elements).allSatisfy({ $0 === $1 }) {
-          contentView.accessibilityElements = elements
-        }
+      let container = ensurePostAccessibilityContainer()
+      if container.frame != containerFrame { container.frame = containerFrame }
+      container.accessibilityIdentifier = postIdentifier
+      if container.isHidden { container.isHidden = false }
+      if contentView.accessibilityIdentifier != nil { contentView.accessibilityIdentifier = nil }
+      if sectionController.applyAccessibilityIfNeeded(to: container, hasParent: hasParent, hasRepost: !hasParent) {
+        container.accessibilityCustomActions = contentView.accessibilityCustomActions
       }
-
-      configureSmartFilterMark(content, typography: typography)
-      setNeedsLayout()
+      let elements = above + [container]
+      let shown = contentView.accessibilityElements?.compactMap { $0 as? UIView } ?? []
+      if shown.count != elements.count || !zip(shown, elements).allSatisfy({ $0 === $1 }) {
+        contentView.accessibilityElements = elements
+      }
     }
 
     /// The sparkles a post shows while the reader's Smart Filters look at it. They sit over the row,

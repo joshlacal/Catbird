@@ -284,32 +284,20 @@
 
     private func layoutEmbed(_ embedLayout: FeedRowEmbedLayout, origin: CGPoint) {
       switch embedLayout {
-      case .images(let images):
+      case .images(let images), .recordWithMedia(let images, _):
         setFrame(imageGridView, to: images.frame, origin: origin)
-      case .external(let external):
+      case .external(let external), .recordWithExternal(let external, _):
         setFrame(externalEmbedView, to: external.frame, origin: origin)
-      case .quote(let quote):
-        setFrame(quoteCardView, to: quote.frame, origin: origin)
-      case .recordWithMedia(let media, let quote):
-        setFrame(imageGridView, to: media.frame, origin: origin)
-        setFrame(quoteCardView, to: quote.frame, origin: origin)
-      case .video(let videoFrame):
+      case .video(let videoFrame), .recordWithVideo(let videoFrame, _):
         setFrame(videoEmbedView, to: videoFrame, origin: origin)
-      case .recordWithVideo(let videoFrame, let quote):
-        setFrame(videoEmbedView, to: videoFrame, origin: origin)
-        setFrame(quoteCardView, to: quote.frame, origin: origin)
-      case .recordWithExternal(let external, let quote):
-        setFrame(externalEmbedView, to: external.frame, origin: origin)
-        setFrame(quoteCardView, to: quote.frame, origin: origin)
-      case .galleryCarousel(let galleryFrame):
+      case .galleryCarousel(let galleryFrame), .recordWithGallery(let galleryFrame, _):
         setFrame(galleryCarouselView, to: galleryFrame, origin: origin)
-      case .recordWithGallery(let galleryFrame, let quote):
-        setFrame(galleryCarouselView, to: galleryFrame, origin: origin)
-        setFrame(quoteCardView, to: quote.frame, origin: origin)
-      case .leaf(let leafFrame, let quote):
+      case .leaf(let leafFrame, _):
         setFrame(leafViews[.embed], to: leafFrame, origin: origin)
-        if let quote { setFrame(quoteCardView, to: quote.frame, origin: origin) }
+      case .quote:
+        break
       }
+      if let quote = embedLayout.quote { setFrame(quoteCardView, to: quote.frame, origin: origin) }
     }
 
     // MARK: - Hit-Testing
@@ -345,7 +333,7 @@
         videoEmbedView,
         galleryCarouselView
       ]
-      return (interactiveChildren + leafViews.values).contains { view in
+      return (interactiveChildren + leafViews.values.map { $0 }).contains { view in
         guard let view, !view.isHidden else { return false }
         return hit.isDescendant(of: view)
       }

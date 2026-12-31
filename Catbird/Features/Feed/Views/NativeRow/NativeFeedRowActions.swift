@@ -22,13 +22,13 @@ enum NativeFeedCellArchetype: String, CaseIterable, Equatable, Sendable {
     /// An embed drawn by a SwiftUI view.
     case leaf
 
-  var reuseIdentifier: String {
-    switch self {
-    case .plain: return NativeFeedPostCell.reuseIdentifier
+    var reuseIdentifier: String {
+      switch self {
+      case .plain: return NativeFeedPostCell.reuseIdentifier
       case .images, .external, .quote, .video, .gallery, .reply, .leaf:
-      return "\(NativeFeedPostCell.reuseIdentifier).\(rawValue)"
+        return "\(NativeFeedPostCell.reuseIdentifier).\(rawValue)"
+      }
     }
-  }
 }
 
 // MARK: - Native Feed Row Actions
@@ -294,25 +294,25 @@ struct NativeFeedRowRepostContent: @unchecked Sendable {
         attributedText: NSAttributedString(string: text, attributes: attributes), symbolName: "pin")
     }
 
-  init(
+    init(
       reposterDID: String?,
-    reposterName: String,
-    verification: VerificationBadgeKind?,
-    accessibilityLabel: String,
-    text: String? = nil,
+      reposterName: String,
+      verification: VerificationBadgeKind?,
+      accessibilityLabel: String,
+      text: String? = nil,
       attributedText: NSAttributedString? = nil,
       symbolName: String = "arrow.2.squarepath"
-  ) {
+    ) {
       self.symbolName = symbolName
-    self.reposterDID = reposterDID
-    self.reposterName = reposterName
-    self.verification = verification
-    self.text = text ?? String(
-      localized: "Reposted by \(reposterName)",
-      comment: "Repost attribution header — variable is the reposter's display name or handle")
-    self.attributedText = attributedText
-    self.accessibilityLabel = accessibilityLabel
-  }
+      self.reposterDID = reposterDID
+      self.reposterName = reposterName
+      self.verification = verification
+      self.text = text ?? String(
+        localized: "Reposted by \(reposterName)",
+        comment: "Repost attribution header — variable is the reposter's display name or handle")
+      self.attributedText = attributedText
+      self.accessibilityLabel = accessibilityLabel
+    }
 }
 
 /// Resolved "In reply to @handle" indicator content for a parent post or reposted reply.

@@ -288,28 +288,33 @@
     }
 
     func buildPostAccessibilityElements() -> [UIView] {
-      func leaves(_ slots: FeedRowLeafSlot...) -> [UIView] {
-        slots.filter(currentPostFlags.leaves.contains).compactMap { leafViews[$0] }
+      let flags = currentPostFlags
+      func leaves(_ slots: FeedRowLeafSlot...) -> [UIView?] {
+        slots.filter(flags.leaves.contains).map { leafViews[$0] }
       }
-      if currentPostFlags.leaves.contains(.post) { return leaves(.post) }
-      if currentPostFlags.leaves.contains(.card) { return leaves(.banner) + [avatarView] + leaves(.card) }
-      var postElements: [UIView] = leaves(.banner) + [avatarView, headerView]
-      if let readingTimeLabel, !readingTimeLabel.isHidden { postElements.append(readingTimeLabel) }
-      postElements.append(optionsButton)
-      postElements += leaves(.topic)
-      if currentPostFlags.hasReplyIndicator, let replyIndicatorView { postElements.append(replyIndicatorView) }
-      postElements += leaves(.gate, .labels)
-      if !textView.isHidden { postElements.append(textView) }
-      if currentPostFlags.hasLanguageLine, let languageLineView { postElements.append(languageLineView) }
-      if currentPostFlags.hasImageGrid, let imageGridView { postElements.append(imageGridView) }
-      if currentPostFlags.hasGalleryCarousel, let galleryCarouselView { postElements.append(galleryCarouselView) }
-      if currentPostFlags.hasExternalEmbed, let externalEmbedView { postElements.append(externalEmbedView) }
-      if currentPostFlags.hasVideoEmbed, let videoEmbedView { postElements.append(videoEmbedView) }
-      postElements += leaves(.embed)
-      if currentPostFlags.hasQuoteCard, let quoteCardView { postElements.append(quoteCardView) }
-      postElements.append(actionBar)
-      if let knownLikersControl, !knownLikersControl.isHidden { postElements.append(knownLikersControl) }
-      return postElements
+      if flags.leaves.contains(.post) { return leaves(.post).compactMap { $0 } }
+      var elements = leaves(.banner)
+      elements.append(avatarView)
+      if flags.leaves.contains(.card) { return (elements + leaves(.card)).compactMap { $0 } }
+      elements += [headerView, Self.shown(readingTimeLabel), optionsButton]
+      elements += leaves(.topic)
+      elements.append(flags.hasReplyIndicator ? replyIndicatorView : nil)
+      elements += leaves(.gate, .labels)
+      elements += [
+        Self.shown(textView),
+        flags.hasLanguageLine ? languageLineView : nil,
+        flags.hasImageGrid ? imageGridView : nil,
+        flags.hasGalleryCarousel ? galleryCarouselView : nil,
+        flags.hasExternalEmbed ? externalEmbedView : nil,
+        flags.hasVideoEmbed ? videoEmbedView : nil
+      ]
+      elements += leaves(.embed)
+      elements += [flags.hasQuoteCard ? quoteCardView : nil, actionBar, Self.shown(knownLikersControl)]
+      return elements.compactMap { $0 }
+    }
+
+    private static func shown(_ view: UIView?) -> UIView? {
+      view?.isHidden == false ? view : nil
     }
 
     /// Applies a live optimistic shadow update directly to the action bar without spawning per-cell

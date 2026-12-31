@@ -82,36 +82,36 @@ enum FeedRowEmbedLayoutInput: @unchecked Sendable {
     }
   }
 
-  var quoteTimeText: String? {
-    switch self {
-    case .quote(let quote), .recordWithMedia(_, _, let quote),
-        .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
-         .recordWithGallery(_, let quote):
-      return quote.timeText
+    var quoteTimeText: String? {
+      switch self {
+      case .quote(let quote), .recordWithMedia(_, _, let quote),
+          .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
+           .recordWithGallery(_, let quote):
+        return quote.timeText
       case .leaf(_, let quote):
         return quote?.timeText
-    case .images, .external, .video, .galleryCarousel:
-      return nil
+      case .images, .external, .video, .galleryCarousel:
+        return nil
+      }
     }
-  }
 
     var leafHeight: CGFloat? {
       if case .leaf(let height, _) = self { return height }
       return nil
     }
 
-  var quoteIsAutomated: Bool {
-    switch self {
-    case .quote(let quote), .recordWithMedia(_, _, let quote),
-        .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
-         .recordWithGallery(_, let quote):
-      return quote.isAutomated
+    var quoteIsAutomated: Bool {
+      switch self {
+      case .quote(let quote), .recordWithMedia(_, _, let quote),
+          .recordWithVideo(_, _, let quote), .recordWithExternal(_, let quote),
+           .recordWithGallery(_, let quote):
+        return quote.isAutomated
       case .leaf(_, let quote):
         return quote?.isAutomated ?? false
-    case .images, .external, .video, .galleryCarousel:
-      return false
+      case .images, .external, .video, .galleryCarousel:
+        return false
+      }
     }
-  }
 }
 
   /// What a post shows beyond its text, embed and header line, as far as it changes the row's layout.
@@ -277,18 +277,31 @@ enum FeedRowEmbedLayout: Equatable, Sendable {
   case recordWithGallery(galleryFrame: CGRect, quote: QuoteLayout)
     case leaf(CGRect, quote: QuoteLayout?)
 
-  var frame: CGRect {
-    switch self {
-    case .images(let images): return images.frame
-    case .external(let external): return external.frame
-    case .quote(let quote): return quote.frame
-    case .recordWithMedia(let media, let quote): return media.frame.union(quote.frame)
-    case .video(let videoFrame): return videoFrame
-    case .recordWithVideo(let videoFrame, let quote): return videoFrame.union(quote.frame)
-    case .recordWithExternal(let external, let quote): return external.frame.union(quote.frame)
-    case .galleryCarousel(let galleryFrame): return galleryFrame
-    case .recordWithGallery(let galleryFrame, let quote): return galleryFrame.union(quote.frame)
+    var frame: CGRect {
+      switch self {
+      case .images(let images): return images.frame
+      case .external(let external): return external.frame
+      case .quote(let quote): return quote.frame
+      case .recordWithMedia(let media, let quote): return media.frame.union(quote.frame)
+      case .video(let videoFrame): return videoFrame
+      case .recordWithVideo(let videoFrame, let quote): return videoFrame.union(quote.frame)
+      case .recordWithExternal(let external, let quote): return external.frame.union(quote.frame)
+      case .galleryCarousel(let galleryFrame): return galleryFrame
+      case .recordWithGallery(let galleryFrame, let quote): return galleryFrame.union(quote.frame)
       case .leaf(let leafFrame, let quote): return quote.map { leafFrame.union($0.frame) } ?? leafFrame
+    }
+  }
+
+  /// The quoted post's card, if the embed has one.
+  var quote: QuoteLayout? {
+    switch self {
+    case .quote(let quote), .recordWithMedia(_, let quote), .recordWithVideo(_, let quote),
+      .recordWithExternal(_, let quote), .recordWithGallery(_, let quote):
+      return quote
+    case .leaf(_, let quote):
+      return quote
+    case .images, .external, .video, .galleryCarousel:
+      return nil
     }
   }
 
@@ -609,27 +622,27 @@ enum FeedRowLayoutEngine {
     /// `AuthorAvatarColumn.parentPostIndicator`: it starts 6 pt below the avatar and reaches 3 pt into
     /// the gap below the post.
     private static func threadLine(below section: FeedRowPostSectionLayout) -> CGRect? {
-      let m = FeedRowMetrics.self
+      let metrics = FeedRowMetrics.self
       guard !section.extraFrames.replacesPost else { return nil }
-      let top = section.avatarFrame.minY - m.avatarColumnInset
-      let height = section.postContainerFrame.maxY - top - m.threadLineBottomTrim
+      let top = section.avatarFrame.minY - metrics.avatarColumnInset
+      let height = section.postContainerFrame.maxY - top - metrics.threadLineBottomTrim
       return CGRect(
-        x: section.avatarFrame.midX - m.threadLineWidth / 2, y: top + m.threadLineTopOffset,
-        width: m.threadLineWidth, height: max(0, height))
+        x: section.avatarFrame.midX - metrics.threadLineWidth / 2, y: top + metrics.threadLineTopOffset,
+        width: metrics.threadLineWidth, height: max(0, height))
     }
 
     /// How wide a row's SwiftUI views are, by the place they stand in.
     static func leafWidth(_ slot: FeedRowLeafSlot, rowWidth: CGFloat, maxContentWidth: CGFloat?) -> CGFloat {
-      let m = FeedRowMetrics.self
-      let container = max(0, min(rowWidth, maxContentWidth ?? rowWidth) - m.rowHorizontal * 2)
+      let metrics = FeedRowMetrics.self
+      let container = max(0, min(rowWidth, maxContentWidth ?? rowWidth) - metrics.rowHorizontal * 2)
       let content = max(
-        0, container - m.avatarColumnInset * 2 - m.avatarColumnWidth - m.columnSpacing)
+        0, container - metrics.avatarColumnInset * 2 - metrics.avatarColumnWidth - metrics.columnSpacing)
       return switch slot {
       case .post: container
-      case .banner: max(0, container - m.headerHorizontal * 2)
+      case .banner: max(0, container - metrics.headerHorizontal * 2)
       case .card, .gate, .labels: content
-      case .topic: max(0, content - m.headerHorizontal * 2)
-      case .embed: max(0, content - m.embedTrailing)
+      case .topic: max(0, content - metrics.headerHorizontal * 2)
+      case .embed: max(0, content - metrics.embedTrailing)
       }
     }
 
@@ -934,43 +947,44 @@ enum FeedRowLayoutEngine {
     static func languageLineLayout(
       _ line: FeedRowLayoutInput.LanguageLineInput, width: CGFloat, typography: FeedRowTypography, scale: CGFloat
     ) -> LanguageLineLayout {
-      let m = FeedRowMetrics.self
-      var y: CGFloat = 0
+      let metrics = FeedRowMetrics.self
+      var bottom: CGFloat = 0
       var originalFrame: CGRect?
       if let original = line.originalText {
         let frame = CGRect(
           x: 0, y: 0, width: width, height: pixelCeil(textHeight(original, width: width), scale: scale))
         originalFrame = frame
-        y = frame.maxY + m.translationSpacing + (line.showsTranslateIcon ? m.translateLineExtraTop : 0)
+        bottom = frame.maxY + metrics.translationSpacing + (line.showsTranslateIcon ? metrics.translateLineExtraTop : 0)
       }
 
       let lineHeight: CGFloat
       if line.showsTranslateIcon {
         let icon = typography.translateIconSize
-        let labelWidth = max(0, width - icon.width - m.translateIconSpacing)
+        let labelWidth = max(0, width - icon.width - metrics.translateIconSpacing)
         lineHeight = max(icon.height, textHeight(line.text, width: labelWidth))
       } else {
         lineHeight = textHeight(line.text, width: width)
       }
-      let lineFrame = CGRect(x: 0, y: y, width: width, height: pixelCeil(lineHeight, scale: scale))
-      y = lineFrame.maxY
+      let lineFrame = CGRect(x: 0, y: bottom, width: width, height: pixelCeil(lineHeight, scale: scale))
+      bottom = lineFrame.maxY
 
       var errorFrame: CGRect?
       if let error = line.errorText {
-        let padding = m.translationErrorPadding
+        let padding = metrics.translationErrorPadding
         let textWidth = max(0, width - padding * 2)
         let size = error.boundingRect(
           with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
           options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
         ).size
         let frame = CGRect(
-          x: 0, y: y + m.translationSpacing, width: min(width, pixelCeil(size.width, scale: scale) + padding * 2),
+          x: 0, y: bottom + metrics.translationSpacing,
+          width: min(width, pixelCeil(size.width, scale: scale) + padding * 2),
           height: pixelCeil(textHeight(error, width: textWidth), scale: scale) + padding * 2)
         errorFrame = frame
-        y = frame.maxY
+        bottom = frame.maxY
       }
       return LanguageLineLayout(
-        originalFrame: originalFrame, lineFrame: lineFrame, errorFrame: errorFrame, height: y)
+        originalFrame: originalFrame, lineFrame: lineFrame, errorFrame: errorFrame, height: bottom)
     }
 
   // MARK: - Embed Layouts

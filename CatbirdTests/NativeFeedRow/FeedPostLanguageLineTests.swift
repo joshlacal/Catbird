@@ -256,7 +256,11 @@
       return CoordinatorContext(
         appState: appState, sceneContext: sceneContext, coordinator: coordinator, traits: traits)
     }
+  }
 
+  // MARK: - Tapping
+
+  extension FeedPostLanguageLineTests {
     @Test("Tapping Translate from asks for that row; the plain name takes no touches")
     func tapAsksForTranslation() throws {
       let typography = NativeFeedRowTestFactory.typography(contentSize: .large)

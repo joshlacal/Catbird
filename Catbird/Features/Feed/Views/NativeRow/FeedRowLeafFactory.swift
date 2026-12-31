@@ -35,7 +35,7 @@
     }
 
     func card(
-      _ card: NativeFeedRowCoordinator.Row.PreparedSectionExtras.Card, post: AppBskyFeedDefs.PostView
+      _ card: FeedRowPreparedExtras.Card, post: AppBskyFeedDefs.PostView
     ) -> AnyView {
       switch card {
       case .blocked(let blocked): wrapped(blockedCard(blocked))
@@ -61,7 +61,7 @@
     }
 
     func unavailableParent(
-      _ parent: NativeFeedRowCoordinator.Row.PreparedEarlier.Unavailable
+      _ parent: FeedRowPreparedEarlier.Unavailable
     ) -> AnyView {
       switch parent {
       case .notFound(let uri):
@@ -90,7 +90,7 @@
     }
 
     func gateBar(_ moderation: ModerationUI, isRevealed: Bool, onToggle: @escaping () -> Void) -> AnyView {
-      wrapped(ModerationContentGateBar(ui: moderation, isRevealed: isRevealed, onToggle: onToggle))
+      wrapped(ModerationContentGateBar(moderation: moderation, isRevealed: isRevealed, onToggle: onToggle))
     }
 
     func labels(_ causes: [ModerationCause]) -> AnyView {

@@ -102,6 +102,13 @@ import Petrel
   }
 }
 
+  /// One post of a thread the feed shows as one row.
+  struct FeedRowSlicePost: Sendable {
+    let postBox: NativeFeedRowPostBox
+    /// The author of the post this one replies to.
+    let parentAuthor: EquatableBox<AppBskyActorDefs.ProfileViewBasic>?
+  }
+
 // MARK: - Classification Input
 
 extension NativeFeedRowSupport {
@@ -113,16 +120,10 @@ extension NativeFeedRowSupport {
     let itemBox: EquatableBox<AppBskyFeedDefs.FeedViewPost>?
     var item: AppBskyFeedDefs.FeedViewPost? { itemBox?.value }
       /// The posts of a thread the feed shows as one row, top to bottom. Empty for any other entry.
-      let slice: [SlicePost]
+      let slice: [FeedRowSlicePost]
       /// How many posts the thread leaves out after its first one; `nil` when it shows all of `slice`.
       let hiddenPostCount: Int?
       let isCollapsedBySmartFilter: Bool
-
-      struct SlicePost: Sendable {
-        let postBox: NativeFeedRowPostBox
-        /// The author of the post this one replies to.
-        let parentAuthor: EquatableBox<AppBskyActorDefs.ProfileViewBasic>?
-      }
 
     @MainActor
     init(_ cached: CachedFeedViewPost) {
@@ -131,7 +132,8 @@ extension NativeFeedRowSupport {
         let items = cached.displayedSliceItems
         hiddenPostCount = cached.threadDisplayMode == "collapsed" ? cached.threadHiddenCount ?? 0 : nil
         slice = items.map {
-          SlicePost(postBox: NativeFeedRowPostBox($0.post), parentAuthor: $0.parentAuthor.map { EquatableBox($0) })
+          FeedRowSlicePost(
+            postBox: NativeFeedRowPostBox($0.post), parentAuthor: $0.parentAuthor.map { EquatableBox($0) })
       }
     }
   }
