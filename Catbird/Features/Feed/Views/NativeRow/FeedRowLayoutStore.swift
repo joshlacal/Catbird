@@ -58,6 +58,11 @@ final class FeedRowLayoutStore {
     /// Changes with the clock for a quoted post embedded inside the parent post.
     let parentQuoteTimeText: String?
     let parentQuoteIsAutomated: Bool
+      let hasPinnedBanner: Bool
+      /// The heights of the row's SwiftUI views, and what else changes a post's layout.
+      let extras: [FeedRowSectionExtras]
+      let embedLeafHeights: [CGFloat?]
+      let earlier: [EarlierKey]
 
     nonisolated init(_ input: FeedRowLayoutInput) {
       postID = input.postID
@@ -87,8 +92,40 @@ final class FeedRowLayoutStore {
         parentLanguageLineText = input.parentPost?.languageLine?.layoutKey
       parentQuoteTimeText = input.parentPost?.embed?.quoteTimeText
       parentQuoteIsAutomated = input.parentPost?.embed?.quoteIsAutomated ?? false
+        hasPinnedBanner = input.hasPinnedBanner
+        extras = [input.extras] + (input.parentPost.map { [$0.extras] } ?? [])
+        embedLeafHeights = [input.embed?.leafHeight, input.parentPost?.embed?.leafHeight]
+        earlier = input.earlier.map(EarlierKey.init)
     }
   }
+
+    /// What can change about a post or notice further up the thread while the row's content stays the same.
+    struct EarlierKey: Hashable, Sendable {
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let texts: [String?]
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let heights: [CGFloat?]
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let extras: FeedRowSectionExtras?
+      // periphery:ignore - used by synthesized Hashable conformance.
+      let quoteIsAutomated: Bool
+
+      nonisolated init(_ item: FeedRowLayoutInput.EarlierInput) {
+        switch item {
+        case .post(let post, let spacing):
+          texts =
+            [post.timeText, post.verificationSymbol, post.embed?.quoteTimeText] + (post.languageLine?.layoutKey ?? [])
+          heights = [spacing, post.embed?.leafHeight, post.pronounSize?.width]
+          extras = post.extras
+          quoteIsAutomated = post.embed?.quoteIsAutomated ?? false
+        case .notice(let height, let spacing):
+          texts = []
+          heights = [spacing, height]
+          extras = nil
+          quoteIsAutomated = false
+        }
+      }
+    }
 
   /// A layout computed on any thread, with the key of the input it was computed from.
   struct Prepared: Sendable {

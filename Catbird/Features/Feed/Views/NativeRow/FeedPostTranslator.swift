@@ -18,8 +18,7 @@
     /// One of the posts a feed row shows.
     struct Key: Hashable {
       let postID: String
-      /// Whether this is the parent post the row shows above its own.
-      let isParent: Bool
+      let section: FeedRowSection
     }
 
     enum Phase: Equatable {

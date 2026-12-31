@@ -6,7 +6,7 @@
   // MARK: - Native Post Section Controller
 
   /// Shared post-section rendering controller for `NativeFeedPostCell` (main post) and
-  /// `FeedPostParentSectionView` (parent post in a 2-post reply row).
+  /// `FeedPostParentSectionView` (a post above it in a reply or thread row).
   ///
   /// Owns the 6 eager subviews (`avatarView`, `headerView`, `textView`, `actionBar`,
   /// `optionsButton`, `optionsGlyph`) and 6 lazily allocated optional subviews
@@ -42,6 +42,8 @@
       let hasQuoteCard: Bool
       let hasVideoEmbed: Bool
       let hasGalleryCarousel: Bool
+      /// The SwiftUI views the post shows.
+      var leaves: Set<FeedRowLeafSlot> = []
 
       static let plain = PostAccessibilityFlags(
         hasReplyIndicator: false,
@@ -73,11 +75,14 @@
     var quoteCardView: FeedPostQuoteCardView?
     var videoEmbedView: FeedPostVideoEmbedView?
     var galleryCarouselView: FeedPostGalleryCarouselView?
+    var leafViews: [FeedRowLeafSlot: FeedRowLeafView] = [:]
+    var readingTimeLabel: UILabel?
 
     // MARK: - State
 
     weak var hostView: UIView?
-    let isParent: Bool
+    /// Which post of the row this draws.
+    var section: FeedRowSection
     let shadowObservation = NativePostShadowObservation()
     var hasShadowObservation = false
     var sectionLayout: FeedRowPostSectionLayout?
@@ -116,15 +121,15 @@
     }
     lazy var translateHandler: () -> Void = { [weak self] in
       guard let self, let postID = self.currentPostID else { return }
-      self.actions?.translateForRow?(postID, self.isParent)
+      self.actions?.translateForRow?(postID, self.section)
     }
     lazy var externalPlayHandler: () -> Void = { [weak self] in
       guard let self, let postID = self.currentPostID else { return }
-      self.actions?.playExternalForRow?(postID, self.isParent)
+      self.actions?.playExternalForRow?(postID, self.section)
     }
     lazy var linkedGifFailedHandler: () -> Void = { [weak self] in
       guard let self, let postID = self.currentPostID else { return }
-      self.actions?.linkedGifFailedForRow?(postID, self.isParent)
+      self.actions?.linkedGifFailedForRow?(postID, self.section)
     }
     lazy var primaryImageSelectHandler: (Int) -> Void = { [weak self] index in
       guard let self, let images = self.currentPrimaryImages, let actions = self.actions else { return }
@@ -170,7 +175,7 @@
     lazy var optionsMenuProvider: () -> [UIMenuElement] = { [weak self] in
       guard let self, let post = self.post, let actions = self.actions else { return [] }
       if let postID = self.currentPostID, let handler = actions.optionsMenuForRow {
-        return handler(post, postID, self.isParent)
+        return handler(post, postID, self.section != .main)
       }
       return actions.optionsMenu(post)
     }
@@ -189,10 +194,14 @@
     // MARK: - Accessors & Initialization
 
     var postURI: String? { currentPostURI ?? postBox?.post.uri.uriString() }
+    // periphery:ignore - verified by the native row tests.
+    var leafIDsForTesting: [FeedRowLeafID] {
+      FeedRowLeafSlot.allCases.compactMap { leafViews[$0]?.leafID }
+    }
     var hasOptionsMenu: Bool { optionsButton.makeItems != nil }
 
-    init(isParent: Bool) {
-      self.isParent = isParent
+    init(section: FeedRowSection) {
+      self.section = section
     }
 
     func matchesPostURI(_ uri: String) -> Bool {
@@ -279,14 +288,24 @@
     }
 
     func buildPostAccessibilityElements() -> [UIView] {
-      var postElements: [UIView] = [avatarView, headerView, optionsButton]
+      func leaves(_ slots: FeedRowLeafSlot...) -> [UIView] {
+        slots.filter(currentPostFlags.leaves.contains).compactMap { leafViews[$0] }
+      }
+      if currentPostFlags.leaves.contains(.post) { return leaves(.post) }
+      if currentPostFlags.leaves.contains(.card) { return leaves(.banner) + [avatarView] + leaves(.card) }
+      var postElements: [UIView] = leaves(.banner) + [avatarView, headerView]
+      if let readingTimeLabel, !readingTimeLabel.isHidden { postElements.append(readingTimeLabel) }
+      postElements.append(optionsButton)
+      postElements += leaves(.topic)
       if currentPostFlags.hasReplyIndicator, let replyIndicatorView { postElements.append(replyIndicatorView) }
-      postElements.append(textView)
+      postElements += leaves(.gate, .labels)
+      if !textView.isHidden { postElements.append(textView) }
       if currentPostFlags.hasLanguageLine, let languageLineView { postElements.append(languageLineView) }
       if currentPostFlags.hasImageGrid, let imageGridView { postElements.append(imageGridView) }
       if currentPostFlags.hasGalleryCarousel, let galleryCarouselView { postElements.append(galleryCarouselView) }
       if currentPostFlags.hasExternalEmbed, let externalEmbedView { postElements.append(externalEmbedView) }
       if currentPostFlags.hasVideoEmbed, let videoEmbedView { postElements.append(videoEmbedView) }
+      postElements += leaves(.embed)
       if currentPostFlags.hasQuoteCard, let quoteCardView { postElements.append(quoteCardView) }
       postElements.append(actionBar)
       if let knownLikersControl, !knownLikersControl.isHidden { postElements.append(knownLikersControl) }
@@ -338,6 +357,7 @@
       hideReplyIndicatorIfNeeded()
       hideLanguageLineIfNeeded()
       hideAllEmbedsIfNeeded()
+      for view in leafViews.values where view.leafID != nil { view.clear() }
       textView.onOpenLink = nil
       textView.linkPreviewBrowser = nil
       actionBar.actions = nil
@@ -360,6 +380,7 @@
       quoteCardView?.clearImages()
       videoEmbedView?.clearImages()
       galleryCarouselView?.clearImages()
+      for view in leafViews.values { view.clear() }
     }
 
     private func resetConfiguredState() {

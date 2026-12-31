@@ -19,11 +19,13 @@ enum NativeFeedCellArchetype: String, CaseIterable, Equatable, Sendable {
   case video
   case gallery
   case reply
+    /// An embed drawn by a SwiftUI view.
+    case leaf
 
   var reuseIdentifier: String {
     switch self {
     case .plain: return NativeFeedPostCell.reuseIdentifier
-    case .images, .external, .quote, .video, .gallery, .reply:
+      case .images, .external, .quote, .video, .gallery, .reply, .leaf:
       return "\(NativeFeedPostCell.reuseIdentifier).\(rawValue)"
     }
   }
@@ -89,13 +91,12 @@ struct NativeFeedRowActions {
   let actionBarForRow: ((AppBskyFeedDefs.PostView, String) -> FeedActionBarActions)?
   let optionsMenuForRow: ((AppBskyFeedDefs.PostView, String, Bool) -> [UIMenuElement])?
   let layoutWidthChangedForRow: ((String, CGFloat) -> Void)?
-    /// A tap on "Translate from" under a post: the row's ID, and whether the post is the row's parent.
-    let translateForRow: ((String, Bool) -> Void)?
-    /// A tap on a link card that plays, or asks to, under a post: the row's ID, and whether the post is
-    /// the row's parent.
-    let playExternalForRow: ((String, Bool) -> Void)?
-    /// A GIF from a link could not be played: the row's ID, and whether the post is the row's parent.
-    let linkedGifFailedForRow: ((String, Bool) -> Void)?
+    /// A tap on "Translate from" under a post: the row's ID, and which of its posts.
+    let translateForRow: ((String, FeedRowSection) -> Void)?
+    /// A tap on a link card that plays, or asks to, under a post: the row's ID, and which of its posts.
+    let playExternalForRow: ((String, FeedRowSection) -> Void)?
+    /// A GIF from a link could not be played: the row's ID, and which of its posts.
+    let linkedGifFailedForRow: ((String, FeedRowSection) -> Void)?
   /// Where long-pressed links in the text and link cards get their live preview; `nil` shows
   /// no link menu.
   let linkPreviewBrowser: LinkPreviewBrowsing?
@@ -120,9 +121,9 @@ struct NativeFeedRowActions {
       actionBarForRow: ((AppBskyFeedDefs.PostView, String) -> FeedActionBarActions)? = nil,
       optionsMenuForRow: ((AppBskyFeedDefs.PostView, String, Bool) -> [UIMenuElement])? = nil,
       layoutWidthChangedForRow: ((String, CGFloat) -> Void)? = nil,
-      translateForRow: ((String, Bool) -> Void)? = nil,
-      playExternalForRow: ((String, Bool) -> Void)? = nil,
-      linkedGifFailedForRow: ((String, Bool) -> Void)? = nil,
+      translateForRow: ((String, FeedRowSection) -> Void)? = nil,
+      playExternalForRow: ((String, FeedRowSection) -> Void)? = nil,
+      linkedGifFailedForRow: ((String, FeedRowSection) -> Void)? = nil,
       linkPreviewBrowser: LinkPreviewBrowsing? = nil
     ) {
       self.openPost = openPost
@@ -261,23 +262,48 @@ struct NativeFeedRowCardColors: Equatable, @unchecked Sendable {
   )
 }
 
+  /// What a post shows beyond its text, embed and header line.
+  struct NativeFeedRowSectionExtras: @unchecked Sendable {
+    /// "2 min read", at the end of the header line.
+    var readingTime: NSAttributedString?
+    /// The section's SwiftUI views, apart from its embed.
+    var leaves: [FeedRowLeafSlot: FeedRowLeafContent] = [:]
+    /// Moderation hides the author's picture.
+    var concealsAvatar = false
+    /// The author is live, which puts a ring around the avatar.
+    var isLive = false
+  }
+
 /// Resolved repost banner content for a native row.
 struct NativeFeedRowRepostContent: @unchecked Sendable {
-  let reposterDID: String
+    /// Whose profile a tap opens; `nil` for a line that is no button, such as "Pinned".
+    let reposterDID: String?
+    var symbolName = "arrow.2.squarepath"
   let reposterName: String
   let verification: VerificationBadgeKind?
   let text: String
   let attributedText: NSAttributedString?
   let accessibilityLabel: String
 
+    /// The "Pinned" line above a post its author pinned.
+    static func pinned(attributes: [NSAttributedString.Key: Any]) -> Self {
+      let text = String(
+        localized: "Pinned", comment: "Badge above a post indicating it is pinned to the author's profile")
+      return Self(
+        reposterDID: nil, reposterName: "", verification: nil, accessibilityLabel: text, text: text,
+        attributedText: NSAttributedString(string: text, attributes: attributes), symbolName: "pin")
+    }
+
   init(
-    reposterDID: String,
+      reposterDID: String?,
     reposterName: String,
     verification: VerificationBadgeKind?,
     accessibilityLabel: String,
     text: String? = nil,
-    attributedText: NSAttributedString? = nil
+      attributedText: NSAttributedString? = nil,
+      symbolName: String = "arrow.2.squarepath"
   ) {
+      self.symbolName = symbolName
     self.reposterDID = reposterDID
     self.reposterName = reposterName
     self.verification = verification
@@ -409,6 +435,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
   case recordWithExternal(external: ExternalContent, quote: QuoteContent)
   case galleryCarousel(ImagesContent)
   case recordWithGallery(gallery: ImagesContent, quote: QuoteContent)
+    /// An embed drawn by a SwiftUI view, above the post's quote if the row draws one itself.
+    case leaf(FeedRowLeafContent, quote: QuoteContent?)
 
   struct VideoContent: Sendable {
     let postID: String
@@ -424,6 +452,8 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let postDate: Date
       /// What the player is told a Tenor, Giphy or Klipy link is; `nil` for the post's own video or GIF.
       var linkedGif: VideoModel.VideoType?
+      /// The page a GIF from a link belongs to.
+      var linkURL: URL?
 
       var playerType: VideoModel.VideoType? {
         if let linkedGif { return linkedGif }
@@ -461,9 +491,9 @@ enum NativeFeedRowEmbedContent: @unchecked Sendable {
     let descriptionAttributedText: NSAttributedString?
       /// "Play on YouTube", when the link has a player the reader allows. The card then shows a play badge.
       var playAttributedText: NSAttributedString?
-      /// Whether a tap is for the SwiftUI card, which opens the player or asks to load it, rather than
-      /// opening the link.
-      var opensInHostedRow = false
+      /// Whether a tap opens a player in the row, or asks whether to load the site, rather than opening
+      /// the link.
+      var asksToPlay = false
   }
 
   struct QuoteContent: @unchecked Sendable {
@@ -586,6 +616,18 @@ struct NativeFeedRowContent {
   var replyIndicator: NativeFeedRowReplyIndicatorContent?
     /// Optional language name or "Translate from" button below the post text.
     var languageLine: NativeFeedRowLanguageLineContent?
+    /// What the post shows beyond its text, embed and header line.
+    var extras = NativeFeedRowSectionExtras()
+    /// The "Pinned" line above the post.
+    var pinned: NativeFeedRowRepostContent?
+    /// What stands above the parent post, from the top of the row, as in `FeedRowLayout.earlierLayouts`.
+    var earlier: [EarlierContent] = []
+
+    enum EarlierContent {
+      case post(ParentPostContent)
+      case notice(FeedRowLeafContent)
+    }
+
   /// Optional native embed drawn below the post text.
   var embed: NativeFeedRowEmbedContent?
   /// Theme-aware card, border, placeholder, and badge colors.
@@ -617,6 +659,7 @@ struct NativeFeedRowContent {
     let avatarURL: URL?
     let embed: NativeFeedRowEmbedContent?
     let presentation: Presentation?
+      var extras = NativeFeedRowSectionExtras()
 
       init(
         postBox: NativeFeedRowPostBox,

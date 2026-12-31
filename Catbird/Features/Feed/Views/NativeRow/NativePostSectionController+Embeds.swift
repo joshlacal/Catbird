@@ -76,6 +76,12 @@
         showQuoteCard(quoteContent, layout: quoteLayout, content: content, context: context)
         return NativePostEmbedFlags(hasQuoteCard: true, hasGalleryCarousel: true)
 
+      case (.leaf(let leaf, let quoteContent)?, .leaf(let leafFrame, let quoteLayout)?):
+        showLeaf(leaf, in: .embed, frame: leafFrame, origin: context.origin)
+        guard let quoteContent, let quoteLayout else { return NativePostEmbedFlags(hasLeaf: true) }
+        showQuoteCard(quoteContent, layout: quoteLayout, content: content, context: context)
+        return NativePostEmbedFlags(hasQuoteCard: true, hasLeaf: true)
+
       default:
         return .none
       }
@@ -176,6 +182,7 @@
       if !flags.hasQuoteCard { hideQuoteCardIfNeeded() }
       if !flags.hasVideoEmbed { hideVideoEmbedIfNeeded() }
       if !flags.hasGalleryCarousel { hideGalleryCarouselIfNeeded() }
+      if !flags.hasLeaf, let leaf = leafViews[.embed], leaf.leafID != nil { leaf.clear() }
     }
 
     // MARK: - Lazy Subview Allocation & Hiding

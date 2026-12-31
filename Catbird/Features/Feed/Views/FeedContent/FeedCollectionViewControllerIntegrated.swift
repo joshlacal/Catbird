@@ -2,7 +2,7 @@
 //  FeedCollectionViewControllerIntegrated.swift
 //  Catbird
 //
-//  High-performance UIKit feed controller with SwiftUI cell hosting
+//  High-performance UIKit feed controller
 //
 
 import AppIntents
@@ -17,191 +17,6 @@ import os
 #endif
 
 #if os(iOS)
-  /// Row height cache keyed by post ID + width + font generation + content size category + content signature + reveal generation (P068 / feed-perf step 1)
-  final class FeedRowHeightCache {
-    struct Key: Hashable {
-      let postID: String
-      let width: Int
-      let fontGeneration: Int
-      let contentSizeCategory: UIContentSizeCategory
-      let contentSignature: FeedPostContentSignature
-      /// `ModerationRevealStore.generation` when the row was configured.
-      let revealGeneration: Int
-    }
-    private let capacity = 2048
-    private var cache: [Key: (height: CGFloat, slot: Int)] = [:]
-    private var postIDsToKeys: [String: Set<Key>] = [:]
-    // A bounded FIFO also bounds retention of old serialized post signatures after invalidation.
-    private var slots: [Key?] = []
-    private var nextSlot = 0
-
-    func height(for postID: String, width: Int, fontGeneration: Int, contentSizeCategory: UIContentSizeCategory, contentSignature: FeedPostContentSignature, revealGeneration: Int) -> CGFloat? {
-      let key = Key(postID: postID, width: width, fontGeneration: fontGeneration, contentSizeCategory: contentSizeCategory, contentSignature: contentSignature, revealGeneration: revealGeneration)
-      return cache[key]?.height
-    }
-
-    func store(height: CGFloat, for postID: String, width: Int, fontGeneration: Int, contentSizeCategory: UIContentSizeCategory, contentSignature: FeedPostContentSignature, revealGeneration: Int) {
-      guard height > 0 else { return }
-      let key = Key(postID: postID, width: width, fontGeneration: fontGeneration, contentSizeCategory: contentSizeCategory, contentSignature: contentSignature, revealGeneration: revealGeneration)
-      if let existing = cache[key] {
-        cache[key] = (height, existing.slot)
-        return
-      }
-      if nextSlot == slots.count {
-        slots.append(key)
-      } else {
-        if let evicted = slots[nextSlot] {
-          cache.removeValue(forKey: evicted)
-          postIDsToKeys[evicted.postID]?.remove(evicted)
-          if postIDsToKeys[evicted.postID]?.isEmpty == true {
-            postIDsToKeys.removeValue(forKey: evicted.postID)
-          }
-        }
-        slots[nextSlot] = key
-      }
-      cache[key] = (height, nextSlot)
-      postIDsToKeys[postID, default: []].insert(key)
-      nextSlot = (nextSlot + 1) % capacity
-    }
-
-    func invalidate(postID: String) {
-      if let keys = postIDsToKeys.removeValue(forKey: postID) {
-        for key in keys {
-          if let entry = cache.removeValue(forKey: key) { slots[entry.slot] = nil }
-        }
-      }
-    }
-
-    func removeAll() {
-      cache.removeAll(keepingCapacity: true)
-      postIDsToKeys.removeAll(keepingCapacity: true)
-      slots.removeAll(keepingCapacity: true)
-      nextSlot = 0
-    }
-  }
-
-  private struct HostedPostRowIdentity: Hashable {
-    let accountID: String
-    let feedID: String
-    let postID: String
-    let hasFeedback: Bool
-  }
-
-  /// Custom list cell that intercepts self-sizing to return cached heights directly (P068 / feed-perf step 1)
-  final class FeedPostCollectionViewCell: UICollectionViewListCell {
-    var postID: String?
-    var fontGeneration: Int = 0
-    var contentSizeCategory: UIContentSizeCategory = .unspecified
-    var contentSignature: FeedPostContentSignature?
-    /// `ModerationRevealStore.generation` when the row was configured. Moderation gates
-    /// start from the reveals recorded there, so a reveal or Hide anywhere (another row
-    /// showing the same post, another feed, the store clearing itself) can change this
-    /// row's height without touching its content signature. Keying by the generation
-    /// keeps a height measured before that change from sizing the row after it.
-    var revealGeneration: Int = 0
-    weak var heightCache: FeedRowHeightCache?
-    var isFreshlyConfigured: Bool = false
-    /// Set once the row toggles per-cell UI state (reveals, translation, gates). Most of that
-    /// state resets on reuse, so heights measured with it must never be cached. A moderation
-    /// gate's reveal is instead restored from `ModerationRevealStore` on the next
-    /// configuration, and its Show or Hide moved the store's generation, so that
-    /// configuration's height is measured and cached under the new generation.
-    private var hasTransientLayoutState = false
-
-    override init(frame: CGRect) {
-      super.init(frame: frame)
-      configureCellChrome()
-    }
-
-    required init?(coder: NSCoder) {
-      super.init(coder: coder)
-      configureCellChrome()
-    }
-
-    private func configureCellChrome() {
-      CollectionViewCellResizeAnchor.disableImplicitLayerAnimations(on: self)
-      automaticallyUpdatesContentConfiguration = false
-      automaticallyUpdatesBackgroundConfiguration = false
-      layoutMargins = .zero
-      directionalLayoutMargins = .zero
-      backgroundConfiguration = UIBackgroundConfiguration.clear()
-      selectedBackgroundView = nil
-    }
-
-    override func invalidateIntrinsicContentSize() {
-      UIView.performWithoutAnimation {
-        super.invalidateIntrinsicContentSize()
-      }
-    }
-
-    func markConfigured() {
-      isFreshlyConfigured = true
-      hasTransientLayoutState = false
-    }
-
-    func markHeightNeedsRecalculation() {
-      isFreshlyConfigured = false
-      hasTransientLayoutState = true
-      if let postID {
-        heightCache?.invalidate(postID: postID)
-      }
-    }
-
-    override func prepareForReuse() {
-      super.prepareForReuse()
-      postID = nil
-      contentSignature = nil
-      isFreshlyConfigured = false
-      hasTransientLayoutState = false
-    }
-
-    override func preferredLayoutAttributesFitting(
-      _ layoutAttributes: UICollectionViewLayoutAttributes
-    ) -> UICollectionViewLayoutAttributes {
-      let width = Int(layoutAttributes.size.width)
-      // Serve a cached height only for the first measurement after configuration. Every later
-      // self-sizing pass is a real fit: the hosted SwiftUI content may have changed size since
-      // (async text styling, reveals, link hydration), and masking that pass with a cached value
-      // leaves the row at a stale height, which shows as blank gaps or rows drawing over each other.
-      if isFreshlyConfigured, !hasTransientLayoutState,
-         let postID, let contentSignature, width > 0,
-         let cached = heightCache?.height(
-           for: postID,
-           width: width,
-           fontGeneration: fontGeneration,
-           contentSizeCategory: contentSizeCategory,
-           contentSignature: contentSignature,
-           revealGeneration: revealGeneration
-         ) {
-        isFreshlyConfigured = false
-        let attrs = layoutAttributes
-        attrs.size.height = cached
-        return attrs
-      }
-
-      isFreshlyConfigured = false
-      // The hosted SwiftUI row is laid out here: the measured cost of a hosted row scrolling in.
-      let fitInterval = PerformanceSignposts.beginInterval("FeedRowFitHosted")
-      let attrs = super.preferredLayoutAttributesFitting(layoutAttributes)
-      PerformanceSignposts.endInterval("FeedRowFitHosted", fitInterval)
-      if let postID {
-        if hasTransientLayoutState {
-          heightCache?.invalidate(postID: postID)
-        } else if let contentSignature, width > 0 {
-          heightCache?.store(
-            height: attrs.size.height,
-            for: postID,
-            width: width,
-            fontGeneration: fontGeneration,
-            contentSizeCategory: contentSizeCategory,
-            contentSignature: contentSignature,
-            revealGeneration: revealGeneration
-          )
-        }
-      }
-      return attrs
-    }
-  }
   final class FeedCollectionViewControllerIntegrated: UIViewController {
     // MARK: - Types
 
@@ -300,7 +115,7 @@ import os
     private var headerPresent: Bool = false
     /// Background hosting controller for loading/empty states
     private var backgroundHostingController: UIHostingController<AnyView>?
-    /// Live scene phase bridged from SwiftUI so hosted rows, headers, and empty states (including 3D BirdSpinner) animate while active
+    /// Live scene phase bridged from SwiftUI so headers, empty states and SwiftUI views in rows (including 3D BirdSpinner) animate while active
     private var currentScenePhase: ScenePhase = .active
 
     /// Apply a full reload on the next snapshot (set when feed switches)
@@ -315,7 +130,6 @@ import os
     /// Which native rows to prepare next as the feed scrolls.
     private var nativeRowPreparationWindow = NativeFeedRowPreparationWindow()
     /// Measured row height cache
-    private let rowHeightCache = FeedRowHeightCache()
     private var lastLayoutWidth: CGFloat = 0
     private var lastHorizontalSafeAreaInset: CGFloat = 0
     private var isTransitioningSize = false
@@ -347,7 +161,7 @@ import os
     private var isScrollingToTop: Bool { scrollToTopDriver.isActive || isSystemScrollToTopInFlight }
     private let scrollReturnPill = ScrollReturnPillHost()
     private let newPostsPill = NewPostsPillHost()
-    /// Native UIKit rows for the posts they support (`NativeFeedRowSupport`).
+    /// Builds the feed's UIKit post rows.
     let nativeRows: NativeFeedRowCoordinator
     private var firstUsePreparationTask: Task<Void, Never>?
     private var firstUsePreparationGeneration = 0
@@ -519,7 +333,6 @@ import os
     }
 
     @objc private func handleFontChangeNotification() {
-      rowHeightCache.removeAll()
       nativeRows.invalidateLayouts()
       forceCellReconfiguration()
     }
@@ -738,7 +551,6 @@ import os
 
     /// Fits the rows to a new width or new side insets. A size transition does this on its own.
     private func relayoutRows(boundsWidth: CGFloat) {
-      rowHeightCache.removeAll()
       guard dataSource != nil, !isTransitioningSize, !postsByID.isEmpty else { return }
       nativeRows.invalidateLayouts(includingCellWidths: true)
       relayoutVisibleNativeRows(boundsWidth: boundsWidth, horizontalSafeArea: lastHorizontalSafeAreaInset)
@@ -807,7 +619,6 @@ import os
 
     override func didReceiveMemoryWarning() {
       super.didReceiveMemoryWarning()
-      rowHeightCache.removeAll()
     }
     // MARK: - Collection View Setup
 
@@ -977,111 +788,6 @@ import os
     }
 
     private func setupDataSource() {
-      // Registration for post cells
-      let postRegistration = UICollectionView.CellRegistration<FeedPostCollectionViewCell, String> {
-        [weak self] cell, indexPath, postId in
-        let signpostId = PerformanceSignposts.beginCellConfiguration(postId: postId)
-        let hostedInterval = PerformanceSignposts.beginInterval("FeedRowConfigHosted")
-        defer {
-          PerformanceSignposts.endInterval("FeedRowConfigHosted", hostedInterval)
-          PerformanceSignposts.endCellConfiguration(id: signpostId)
-        }
-        
-        guard let self = self,
-          let post = self.postsByID[postId]
-        else {
-          cell.postID = nil
-          cell.isFreshlyConfigured = false
-          cell.contentConfiguration = nil
-          return
-        }
-
-        self.updateDiagnostics?.postConfigurations += 1
-
-        // Set up cell properties for row height caching
-        cell.heightCache = self.rowHeightCache
-        let appState = self.stateManager.appState
-        cell.fontGeneration = appState.fontManager.generation
-        cell.contentSizeCategory = self.traitCollection.preferredContentSizeCategory
-
-        // The view model's signature reflects the post being configured; appliedPostSignatures
-        // still holds the previous snapshot's values while a reconfigure is being applied.
-        let viewModel = self.stateManager.viewModel(for: post)
-        cell.postID = postId
-        cell.contentSignature = viewModel.contentSignature
-        cell.revealGeneration = ModerationRevealStore.shared.generation
-        cell.markConfigured()
-
-        // Configure cell with UIHostingConfiguration and inject required environment.
-        // The identity must include the post: a reused cell otherwise keeps the previous post's
-        // SwiftUI state (reveals, blur, translation, measured sizes) for its first layout pass,
-        // and that pass is the one that gets measured and cached. Placing `.id` directly on
-        // `FeedPostRow` resets row state while keeping outer environment writers alive across reuse.
-        let accountID = appState.userDID ?? "unknown-account"
-        let feedID = self.stateManager.currentFeedType.identifier
-        let interactionTarget = self.stateManager.feedInteractionTarget
-        let hostingIdentity = HostedPostRowIdentity(
-          accountID: accountID,
-          feedID: feedID,
-          postID: postId,
-          hasFeedback: interactionTarget != nil
-        )
-        let viewportSize = self.embedViewportSize
-        let externalMediaRequest = self.nativeRows.externalMediaRequest(forPostID: postId)
-        cell.contentConfiguration = UIHostingConfiguration {
-          FeedPostRow(
-            viewModel: viewModel,
-            navigationPath: self.navigationPath,
-            feedTypeIdentifier: feedID,
-            tracksVisibilityForFeedback: false,
-            onHeightInvalidated: { [weak self, weak cell] in
-              let duplicateVisibleCells = (self?.collectionView.visibleCells ?? [])
-                .compactMap { $0 as? FeedPostCollectionViewCell }
-                .filter { $0 !== cell && $0.postID == postId }
-              CollectionViewCellResizeAnchor.performTopAnchoredResize(
-                in: self?.collectionView,
-                for: cell,
-                additionalCells: duplicateVisibleCells
-              ) {
-                let currentGeneration = ModerationRevealStore.shared.generation
-                self?.rowHeightCache.invalidate(postID: postId)
-                cell?.revealGeneration = currentGeneration
-                cell?.markHeightNeedsRecalculation()
-                for duplicateCell in duplicateVisibleCells {
-                  duplicateCell.revealGeneration = currentGeneration
-                  duplicateCell.markHeightNeedsRecalculation()
-                }
-              }
-            }
-          )
-          .id(hostingIdentity)
-          .trackingModerationPolicy(of: appState)
-          .applyAppStateEnvironment(appState)
-          .environment(self.sceneContext)
-          .environment(\.fontManager, appState.fontManager)
-          .environment(\.feedInteractionTarget, interactionTarget)
-          .environment(\.containerViewportSize, viewportSize)
-          .environment(\.scenePhase, self.currentScenePhase)
-          .environment(\.requestedExternalMedia, externalMediaRequest)
-        }
-        .margins(.all, 0)
-        cell.markConfigured()
-
-        // Annotate the cell so Siri's 'View AppIntents Payload' walk can collect
-        // onscreen PostEntity references. SwiftUI modifiers inside
-        // UIHostingConfiguration are NOT collected; UIKit cell annotation is required.
-        if #available(anyAppleOS 26.0, *) {
-          if let entityURI = AppEntityAnnotationIdentifiers.postURI(for: post) {
-            cell.appEntityIdentifier = EntityIdentifier(
-              for: PostEntity.self, identifier: entityURI)
-          } else {
-            cell.appEntityIdentifier = nil
-          }
-        }
-
-        // Remove cell state handler to reduce memory overhead
-        cell.configurationUpdateHandler = nil
-      }
       // Registration for live event cell (banner or 5-second service-owned undo card)
       let liveEventRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> {
         [weak self] cell, indexPath, eventId in
@@ -1157,18 +863,17 @@ import os
           }
           return cell
         case .post(_, _, let id):
-          if let nativeRows = self?.nativeRows, let row = nativeRows.nativeRow(forPostID: id) {
-            let archetype = nativeRows.dequeueArchetype(for: row)
-            let cell = collectionView.dequeueReusableCell(
-              withReuseIdentifier: NativeFeedPostCell.reuseIdentifier(for: archetype), for: indexPath)
-            if let nativeCell = cell as? NativeFeedPostCell {
-              self?.configureNativeCell(nativeCell, row: row)
+          let archetype = self?.nativeRows.dequeueArchetype(forPostID: id) ?? .plain
+          let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: NativeFeedPostCell.reuseIdentifier(for: archetype), for: indexPath)
+          if let postCell = cell as? NativeFeedPostCell {
+            if let self, let row = self.nativeRows.nativeRow(forPostID: id) {
+              self.configureNativeCell(postCell, row: row)
+            } else {
+              postCell.showNothing()
             }
-            return cell
           }
-          self?.nativeRows.recordDequeue(postID: id, native: false)
-          return collectionView.dequeueConfiguredReusableCell(
-            using: postRegistration, for: indexPath, item: id)
+          return cell
         case .footer:
           let cell = collectionView.dequeueReusableCell(
             withReuseIdentifier: FeedPaginationFooterCell.reuseIdentifier, for: indexPath)
@@ -1350,7 +1055,6 @@ import os
         source, previous: appliedPostSignatures, invalidated: invalidated,
         preservingOrderOf: keepOrder ? postIDsInOrder : nil)
       for id in invalidated where result.byID[id] == nil {
-        rowHeightCache.invalidate(postID: id)
       }
       // Trending can arrive independently and insert a whole card above the reader.
       let holdTrending =
@@ -1394,6 +1098,7 @@ import os
       guard let (captured, capturedTrendingContent) = captureSnapshotContent() else { return }
       let capturedPosts = captured.posts
       let changedSignatureIDs = captured.changedIDs
+      nativeRows.embedViewportSize = embedViewportSize
       nativeRows.update(
         appState: manager.appState, sceneContext: sceneContext, feedInteractionTarget: manager.feedInteractionTarget)
       nativeRows.beginSnapshot(
@@ -1442,9 +1147,6 @@ import os
         switch item {
         case .post(_, _, let id):
           let changed = changedSignatureIDs.contains(id)
-          if changed {
-            rowHeightCache.invalidate(postID: id)
-          }
           let requestedByNativeRow = nativeRows.takeReconfigureRequest(postID: id)
           return shouldReconfigureAllOnce || changed || requestedByNativeRow
         case .trendingInterstitial:
@@ -1471,12 +1173,6 @@ import os
       }
 
       updateDiagnostics?.snapshotConstructions += 1
-      // A reconfigure must dequeue the cell kind the item already has; items moving between the
-      // native and the hosted row are reloaded.
-      let reloadedItems = Set(reconfiguredItems.filter { item in
-        guard case .post(_, _, let id) = item else { return false }
-        return nativeRows.cellKindChanges(postID: id)
-      })
       nativeRows.didApplySnapshot()
       prepareNativeRows(near: capturedPosts)
       var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
@@ -1543,8 +1239,7 @@ import os
         )
       } else {
         updateDiagnostics?.reconfiguredItems += reconfiguredItems.count
-        snapshot.reconfigureItems(reconfiguredItems.filter { !reloadedItems.contains($0) })
-        snapshot.reloadItems(Array(reloadedItems))
+        snapshot.reconfigureItems(reconfiguredItems)
         if shouldPreserveReadingAnchor, readingAnchor?.isAtTop == false {
           // Awaiting apply first can display the new head, or a row above that changed height, for
           // one frame before snapping back. Restore in the same turn as the nonanimated diff, still
@@ -2200,7 +1895,6 @@ import os
       let appearanceChanged = previousTraits.userInterfaceStyle != currentTraits.userInterfaceStyle
         || previousTraits.accessibilityContrast != currentTraits.accessibilityContrast
       if typographyChanged {
-        rowHeightCache.removeAll()
         nativeRows.invalidateLayouts()
       }
       if appearanceChanged {
@@ -2415,7 +2109,6 @@ import os
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
       super.viewWillTransition(to: size, with: coordinator)
       isTransitioningSize = true
-      rowHeightCache.removeAll()
       nativeRows.invalidateLayouts(includingCellWidths: true)
       // Native rows get layouts for the new width before the collection view resizes them, so a
       // rotation never draws a row with frames for the old width.
@@ -2660,6 +2353,7 @@ import os
     func updateScenePhase(_ phase: ScenePhase) {
       guard currentScenePhase != phase else { return }
       currentScenePhase = phase
+      nativeRows.scenePhase = phase
       if backgroundHostingController != nil {
         updateBackgroundState()
       }

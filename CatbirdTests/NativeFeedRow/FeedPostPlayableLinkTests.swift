@@ -55,13 +55,13 @@
       NativeFeedRowSupport.classify(
         post, moderation: .empty,
         settings: NativeFeedRowSupport.Settings(
-          isEnabled: true, deviceLanguageCode: "en", preferredContentLanguages: ["en"],
+          deviceLanguageCode: "en", preferredContentLanguages: ["en"],
           showLanguageIndicators: false, showReadingTimeEstimates: false, externalMedia: externalMedia))
     }
 
     // MARK: - The Card
 
-    @Test("An allowed player shows its badge and line, and a tap asks for the SwiftUI card once")
+    @Test("An allowed player shows its badge and line, and a tap opens the player in the card's place")
     func allowedPlayerCard() async throws {
       let context = try await PreparedRowContext(consent: .allow)
       defer { context.tearDown() }
@@ -91,21 +91,33 @@
       #expect(card.accessibilityActivate())
       #expect(card.accessibilityActivate())
       #expect(reconfigures == 1)
-      #expect(context.coordinator.nativeRow(forPostID: first.id) == nil)
-      #expect(context.coordinator.nativeRow(forPostID: second.id) != nil)
-      #expect(context.coordinator.externalMediaRequest(forPostID: second.id) == nil)
+      #expect(context.coordinator.takeReconfigureRequest(postID: first.id))
+      let playing = try context.content(of: first, width: Self.width)
+      guard case .leaf(let leaf, nil)? = playing.embed, case .leaf(let frame, nil)? = playing.layout.embedLayout else {
+        Issue.record("Expected the player in place of the card")
+        return
+      }
+      #expect(leaf.id.variant == "player")
+      #expect(frame.height > frame.width * 9 / 16, "the player is 16:9 under its bar")
+      guard case .external? = try context.content(of: second, width: Self.width).embed else {
+        Issue.record("Another row with the same link must keep its card")
+        return
+      }
 
-      let request = try #require(context.coordinator.externalMediaRequest(forPostID: first.id))
-      let url = try #require(URL(string: Self.youTube))
-      #expect(!request.consume(url: url, authorDID: "did:plc:someoneelse"))
-      #expect(request.consume(url: url, authorDID: "did:plc:fixture"))
-      #expect(!request.consume(url: url, authorDID: "did:plc:fixture"), "scrolling back must not play again")
+      // The same cell draws the player and, once it is closed, the card again.
+      Self.configure(cell, playing, typography: typography, actions: context.coordinator.actions(for: row))
+      #expect(card.isHidden)
+      #expect(cell.leafIDsForTesting == [leaf.id])
 
       context.show([second])
-      #expect(context.coordinator.externalMediaRequest(forPostID: first.id) == nil)
+      context.show([first, second])
+      guard case .external? = try context.content(of: first, width: Self.width).embed else {
+        Issue.record("A row that left the feed starts with its card")
+        return
+      }
     }
 
-    @Test("A site not asked about yet has a plain card, and a tap still goes to the SwiftUI card")
+    @Test("A site not asked about yet has a plain card, and a tap asks instead of playing or opening")
     func undecidedSiteAsks() async throws {
       let context = try await PreparedRowContext(consent: .undecided)
       defer { context.tearDown() }
@@ -118,11 +130,16 @@
         return
       }
       #expect(external.playAttributedText == nil)
-      #expect(external.opensInHostedRow)
+      #expect(external.asksToPlay)
       let row = try #require(context.coordinator.nativeRow(forPostID: post.id))
       let play = try #require(context.coordinator.actions(for: row).playExternalForRow)
-      play(post.id, false)
-      #expect(context.coordinator.externalMediaRequest(forPostID: post.id) != nil)
+      play(post.id, .main)
+      #expect(context.coordinator.externalMediaQuestion?.provider == .youtube)
+      #expect(!context.coordinator.takeReconfigureRequest(postID: post.id))
+      guard case .external? = try context.content(of: post, width: Self.width).embed else {
+        Issue.record("The card must stay until the reader answers")
+        return
+      }
     }
 
     @Test("A reused card drops the badge and line for a plain link, and opens it")

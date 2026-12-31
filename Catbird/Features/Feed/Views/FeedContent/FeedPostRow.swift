@@ -13,28 +13,6 @@ import os
 
 extension EnvironmentValues {
     @Entry var invalidateFeedRowHeight: (() -> Void)? = nil
-  /// A player the reader already tapped in the native feed row. `ExternalEmbedView` opens it.
-  @Entry var requestedExternalMedia: ExternalMediaRequest?
-}
-
-/// One tap on a playable link card in a native feed row, for the SwiftUI row that replaces it. A row can
-/// hold several cards, so the request names the link and the post's author, and it is used up once.
-@MainActor
-final class ExternalMediaRequest {
-  private let url: URL
-  private let authorDID: String
-  private var isPending = true
-
-  init(url: URL, authorDID: String) {
-    self.url = url
-    self.authorDID = authorDID
-  }
-
-  func consume(url: URL, authorDID: String?) -> Bool {
-    guard isPending, self.url == url, self.authorDID == authorDID else { return false }
-    isPending = false
-    return true
-  }
 }
 
 /// A feed post row that works with FeedPostViewModel for persistent state management
@@ -81,29 +59,13 @@ struct FeedPostRow: View, Identifiable {
     var body: some View {
         VStack(spacing: 0) {
             if viewModel.post.smartFilterCollapseRuleID != nil && !isSmartFilterRevealed {
-                HStack(spacing: 12) {
-                    Image(systemName: "line.3.horizontal.decrease.circle")
-                        .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Collapsed by Smart Filter")
-                            .appFont(AppTextRole.subheadline.weight(.semibold))
-                        Text("This is a private rule on your device.")
-                            .appFont(AppTextRole.caption)
-                            .foregroundStyle(.secondary)
+                SmartFilterCollapsedNotice {
+                    withoutRevealAnimation {
+                        isSmartFilterRevealed = true
                     }
-                    Spacer()
-                    Button {
-                        withoutRevealAnimation {
-                            isSmartFilterRevealed = true
-                        }
-                        effectiveInvalidateHeight?()
-                    } label: {
-                        Text("Show", comment: "Button to reveal a post collapsed by a Smart Filter rule")
-                    }
-                    .buttonStyle(.catbird(.muted, size: .sm))
+                    effectiveInvalidateHeight?()
                 }
                 .padding()
-                .accessibilityElement(children: .combine)
             } else {
                 EnhancedFeedPost(
                     cachedPost: viewModel.post,
@@ -207,6 +169,32 @@ struct FeedPostRow: View, Identifiable {
             isSmartFilterRevealed = false
         }
     }
+}
+
+/// Stands in for a post that one of the reader's Smart Filters collapsed.
+struct SmartFilterCollapsedNotice: View {
+  let onShow: () -> Void
+  @Environment(\.catbirdTheme) private var theme
+
+  var body: some View {
+    HStack(spacing: Space.md) {
+      Image(systemName: "line.3.horizontal.decrease.circle")
+        .foregroundStyle(theme.text(.secondary))
+      VStack(alignment: .leading, spacing: Space.hairline) {
+        Text("Collapsed by Smart Filter")
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+        Text("This is a private rule on your device.")
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
+      }
+      Spacer(minLength: 0)
+      Button(action: onShow) {
+        Text("Show", comment: "Button to reveal a post collapsed by a Smart Filter rule")
+      }
+      .buttonStyle(.catbird(.muted, size: .sm))
+    }
+    .accessibilityElement(children: .combine)
+  }
 }
 
 private struct SmartFilterPendingIndicator: View {

@@ -202,7 +202,7 @@
       #expect(line.maxY < parent.actionBarFrame.minY)
 
       let typography = try #require(context.coordinator.typography)
-      var asked: [(postID: String, isParent: Bool)] = []
+      var asked: [(postID: String, section: FeedRowSection)] = []
       let actions = NativeFeedRowActions(
         openPost: { _ in }, openProfile: { _ in }, openLink: { _ in },
         actionBar: { _ in NativeFeedRowTestFactory.noOpActionBarActions }, optionsMenu: { _ in [] },
@@ -213,7 +213,7 @@
       #expect(!view.isHidden)
       #expect(cell.languageLineViewForTesting?.isHidden != false)
       #expect(view.accessibilityActivate())
-      #expect(asked.map(\.isParent) == [true])
+      #expect(asked.map(\.section) == [.parent])
       #expect(asked.first?.postID == cached.id)
     }
 
@@ -260,7 +260,7 @@
     @Test("Tapping Translate from asks for that row; the plain name takes no touches")
     func tapAsksForTranslation() throws {
       let typography = NativeFeedRowTestFactory.typography(contentSize: .large)
-      var asked: [(postID: String, isParent: Bool)] = []
+      var asked: [(postID: String, section: FeedRowSection)] = []
       let actions = NativeFeedRowActions(
         openPost: { _ in }, openProfile: { _ in }, openLink: { _ in },
         actionBar: { _ in NativeFeedRowTestFactory.noOpActionBarActions }, optionsMenu: { _ in [] },
@@ -280,7 +280,7 @@
       #expect(cell.contentView.hitTest(CGPoint(x: frame.minX + 20, y: frame.midY), with: nil) === view)
       #expect(view.accessibilityActivate())
       #expect(asked.map(\.postID) == ["tap"])
-      #expect(asked.first?.isParent == false)
+      #expect(asked.first?.section == .main)
 
       let label = try Self.content(
         text: "ok", line: Self.line("French", translates: false, typography: typography), postKey: "label")

@@ -88,28 +88,23 @@ struct NativeFeedRowCoordinatorTests {
     #expect(content.layout.badgeFrame == nil)
   }
 
-  @Test("A post whose row kind changes needs a reload, not a reconfigure")
-  func kindChangeNeedsReload() async throws {
+  @Test("A row keeps the cell pool it was first dequeued from when its content takes another shape")
+  func shapeChangeKeepsThePool() async throws {
     let fixture = try await Fixture()
-    defer {
-      UserDefaults.standard.removeObject(forKey: "nativeFeedRowsDisabled")
-      fixture.tearDown()
-    }
-    let post = try FeedRowTestPosts.cachedPost()
-    fixture.show([post])
-    #expect(fixture.coordinator.nativeRow(forPostID: post.id) != nil)
-    fixture.coordinator.recordDequeue(postID: post.id, native: true)
-    #expect(!fixture.coordinator.cellKindChanges(postID: post.id))
+    defer { fixture.tearDown() }
+    fixture.show([try FeedRowTestPosts.cachedPost()])
+    let id = try FeedRowTestPosts.cachedPost().id
+    #expect(fixture.coordinator.dequeueArchetype(forPostID: id) == .plain)
 
-    UserDefaults.standard.set(true, forKey: "nativeFeedRowsDisabled")
-    fixture.show([post])
-    guard case .hosted(.disabled)? = fixture.coordinator.decision(forPostID: post.id) else {
-      Issue.record("The switch must send the post to the hosted row")
-      return
-    }
-    #expect(fixture.coordinator.cellKindChanges(postID: post.id))
-    fixture.coordinator.recordDequeue(postID: post.id, native: false)
-    #expect(!fixture.coordinator.cellKindChanges(postID: post.id))
+    let withImage = try FeedRowTestPosts.cachedPost(withImageEmbed: true)
+    #expect(withImage.id == id)
+    fixture.show([withImage])
+    #expect(fixture.coordinator.nativeRow(forPostID: id)?.cellArchetype == .images)
+    #expect(fixture.coordinator.dequeueArchetype(forPostID: id) == .plain)
+
+    fixture.show([])
+    fixture.show([withImage])
+    #expect(fixture.coordinator.dequeueArchetype(forPostID: id) == .images, "a row that left starts over")
   }
 
   @Test("Links are drawn as the hosted row's Text draws them for each link style", arguments: [
@@ -701,7 +696,7 @@ struct NativeFeedRowCoordinatorTests {
       #expect(untouched.languageLine?.attributedText.string.contains("French") == true)
 
       let translate = try #require(coordinator.actions(for: row).translateForRow)
-      translate(first.id, false)
+      translate(first.id, .main)
       try await waitUntil {
         coordinator.content(for: row, width: 402)?.languageLine?.translatedText != nil
       }
@@ -722,7 +717,7 @@ struct NativeFeedRowCoordinatorTests {
       fixture.show([first, second])
       #expect(coordinator.content(for: row, width: 402)?.languageLine?.translatedText != nil)
 
-      translate(first.id, false)
+      translate(first.id, .main)
       let original = try #require(coordinator.content(for: row, width: 402))
       #expect(original.text.string == untouched.text.string)
       #expect(original.layout.height == untouched.layout.height)
@@ -739,7 +734,7 @@ struct NativeFeedRowCoordinatorTests {
       let coordinator = fixture.coordinator
       let row = try #require(coordinator.nativeRow(forPostID: post.id))
       let before = try #require(coordinator.content(for: row, width: 402))
-      try #require(coordinator.actions(for: row).translateForRow)(post.id, false)
+      try #require(coordinator.actions(for: row).translateForRow)(post.id, .main)
       try await waitUntil { coordinator.content(for: row, width: 402)?.languageLine?.errorText != nil }
       let failed = try #require(coordinator.content(for: row, width: 402))
       #expect(failed.text.string == before.text.string)

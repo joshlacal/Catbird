@@ -169,6 +169,14 @@ struct NativeRowFullscreenVideoRequest: Identifiable {
   let model: VideoModel
 }
 
+  /// Asks whether a media site may load in posts.
+  struct ExternalMediaConsentRequest: Identifiable {
+    let id = UUID()
+    let provider: ExternalMediaProvider
+    /// Runs once the choice is saved.
+    let onAllow: () -> Void
+  }
+
 /// What the native rows of one feed are presenting: the options-menu presentations of the post
 /// whose menu was opened last, a share sheet, the fullscreen image viewer, alt text previews,
 /// and the fullscreen video player.
@@ -190,6 +198,13 @@ final class NativeRowPresentationModel {
     var revisionHistoryRequest: PostRevisionHistoryRequest?
     /// Cross-account Like / Repost sheet triggered by long-pressing Like or choosing Repost as…
     var crossAccountAction: CrossAccountPostActionRequest?
+    /// The question whether a media site may load in posts, asked by a tap on its link.
+    var externalMediaRequest: ExternalMediaConsentRequest?
+    var externalMediaChoiceWasNotSaved = false
+
+    func askForExternalMedia(_ provider: ExternalMediaProvider, onAllow: @escaping () -> Void) {
+      externalMediaRequest = ExternalMediaConsentRequest(provider: provider, onAllow: onAllow)
+    }
 
   /// Makes `models` the post whose presentations are shown. Ignored while another post's sheet or
   /// alert is up, which a menu cannot open over anyway.
@@ -297,6 +312,7 @@ struct NativeRowPresentationHost: View {
       .sheet(item: $model.revisionHistoryRequest) { request in
         PostRevisionHistory(uri: request.uri)
       }
+      .modifier(ExternalMediaConsentAlerts(model: model))
       .sheet(item: $model.crossAccountAction) { request in
         MultiAccountPostActionSheet(request: request, primaryAppState: appState)
       }
@@ -311,4 +327,43 @@ struct NativeRowPresentationHost: View {
     .allowsHitTesting(false)
   }
 }
+
+  /// The question a tap on a media site's link asks the first time, in the words of `ExternalEmbedView`.
+  private struct ExternalMediaConsentAlerts: ViewModifier {
+    @Bindable var model: NativeRowPresentationModel
+    @Environment(AppState.self) private var appState
+
+    private var isAsking: Binding<Bool> {
+      Binding(
+        get: { model.externalMediaRequest != nil },
+        set: { if !$0 { model.externalMediaRequest = nil } })
+    }
+
+    func body(content: Content) -> some View {
+      content
+        .alert(
+          "Enable \(model.externalMediaRequest?.provider.displayName ?? "")?", isPresented: isAsking,
+          presenting: model.externalMediaRequest
+        ) { request in
+          Button("Allow \(request.provider.displayName)") {
+            guard appState.appSettings.applyExternalMediaConsent(.allow, providers: [request.provider]) else {
+              model.externalMediaChoiceWasNotSaved = true
+              return
+            }
+            request.onAllow()
+          }
+          Button("Cancel", role: .cancel) {}
+        } message: { request in
+          Text(
+            "Playing embeds connects directly to third-party servers and may share your IP address or tracking data with \(request.provider.displayName)."
+          )
+        }
+        .alert("Permission Wasn’t Saved", isPresented: $model.externalMediaChoiceWasNotSaved) {
+          Button("OK", role: .cancel) {}
+        } message: {
+          Text(
+            "The player remains blocked. Open External Media Permissions in Settings to retry saving this choice.")
+        }
+    }
+  }
 #endif

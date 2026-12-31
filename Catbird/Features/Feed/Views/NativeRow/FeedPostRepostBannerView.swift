@@ -4,6 +4,7 @@ import UIKit
 // MARK: - Feed Post Repost Banner View
 
 /// Pure UIKit "Reposted by <name>" attribution banner above a native feed row.
+  /// Also draws the "Pinned" line, which has the same size and is no button.
 /// Mirrors `RepostHeaderView` (`FeedRepostHeader` height 24pt, icon + secondary-scaled text,
 /// optional inline verification badge) and opens the reposter's profile on tap.
 final class FeedPostRepostBannerView: UIView {
@@ -12,6 +13,7 @@ final class FeedPostRepostBannerView: UIView {
   private let badgeView = UIImageView()
   private var badgeKind: VerificationBadgeKind?
   private var currentIconFont: UIFont?
+    private var currentSymbolName = ""
   private var currentBadgePointSize: CGFloat = 0
   private var currentTypography: FeedRowTypography?
   private var currentText = ""
@@ -62,10 +64,10 @@ final class FeedPostRepostBannerView: UIView {
     currentTypography = typography
     currentText = content.text
 
-    if currentIconFont !== typography.subheadline {
+      if currentIconFont !== typography.subheadline || currentSymbolName != content.symbolName {
       currentIconFont = typography.subheadline
-      iconView.image = NativeRowSymbolCache.image(
-        systemName: "arrow.2.squarepath", font: typography.subheadline)
+        currentSymbolName = content.symbolName
+        iconView.image = NativeRowSymbolCache.image(systemName: content.symbolName, font: typography.subheadline)
       needsContentLayout = true
     }
     if iconView.tintColor !== metadataColor {
@@ -112,6 +114,9 @@ final class FeedPostRepostBannerView: UIView {
     }
 
     accessibilityLabel = content.accessibilityLabel
+      // A line that opens no profile takes no touches, so a tap on it opens the post.
+      isUserInteractionEnabled = content.reposterDID != nil
+      accessibilityTraits = content.reposterDID == nil ? .staticText : .button
     if typographyChanged || textChanged || needsContentLayout {
       needsContentLayout = true
       setNeedsLayout()
