@@ -43,19 +43,6 @@ extension WorkspaceOperations {
   }
 
   @MainActor
-  static func liveSetChannelHistoryVisibility(
-    appState: AppState,
-    conversationId: String,
-    visibility: ChannelHistoryVisibilityDto
-  ) async throws -> ChannelEraStateDto {
-    let coordinator = try await requireCoordinator(for: appState)
-    return try await coordinator.setChannelHistoryVisibility(
-      conversationId: conversationId,
-      visibility: visibility
-    )
-  }
-
-  @MainActor
   static func liveGetChannelHistoryVisibility(
     appState: AppState,
     conversationId: String

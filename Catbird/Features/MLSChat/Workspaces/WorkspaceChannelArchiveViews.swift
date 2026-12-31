@@ -70,6 +70,13 @@ struct WorkspaceChannelHistoryVisibilityPicker: View {
       Text(verbatim: WorkspaceHistoryVisibilityPresentation.detail(for: selection))
         .appFont(AppTextRole.caption)
         .foregroundStyle(theme.text(.secondary))
+
+      Text(
+        "You can’t change this after the channel is created.",
+        comment: "Note under the channel history picker, which only appears while creating a channel."
+      )
+      .appFont(AppTextRole.caption)
+      .foregroundStyle(theme.text(.secondary))
     }
     .onChange(of: selection) { _, updated in
       if let days = updated.rollingDaysCount {

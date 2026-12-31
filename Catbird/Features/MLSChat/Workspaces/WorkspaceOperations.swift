@@ -78,9 +78,6 @@ struct WorkspaceOperations: Sendable {
     WorkspaceOperations.liveCleanupDormantChannelLeaves
   var getChannelEraState: @MainActor @Sendable (AppState, String) async throws -> ChannelEraStateDto =
     WorkspaceOperations.liveGetChannelEraState
-  var setChannelHistoryVisibility:
-    @MainActor @Sendable (AppState, String, ChannelHistoryVisibilityDto) async throws -> ChannelEraStateDto =
-      WorkspaceOperations.liveSetChannelHistoryVisibility
   var getChannelHistoryVisibility: @MainActor @Sendable (AppState, String) async throws -> ChannelHistoryVisibilityDto =
     WorkspaceOperations.liveGetChannelHistoryVisibility
   var setChannelArchiveIndexerConfig: @MainActor @Sendable (AppState, String, String?, String?) async throws -> Void =

@@ -45,41 +45,6 @@ extension WorkspaceStore {
   }
 
   @discardableResult
-  func updateChannelHistoryVisibility(
-    appState: AppState,
-    workspace: WorkspaceSummary,
-    channel: ChannelRecordDto,
-    visibility: ChannelHistoryVisibilityDto
-  ) async -> ChannelEraStateDto? {
-    statusBannerError = nil
-    do {
-      let updated = try await operations.setChannelHistoryVisibility(
-        appState,
-        channel.conversationId,
-        visibility
-      )
-      channelEraStateByConversationID[channel.conversationId] = updated
-      channelHistoryVisibilityByConversationID[channel.conversationId] = updated.historyVisibility
-      updateChannelRecord(inWorkspace: workspace.groupDid, conversationId: channel.conversationId) { row in
-        row.historyPolicy = updated.historyVisibility.channelHistoryPolicy
-        row.rollingDays = updated.historyVisibility.rollingDaysCount
-      }
-      return updated
-    } catch {
-      statusBannerError =
-        WorkspaceOd1cErrorCopy.message(for: error)
-        ?? UserFacingError.message(
-          for: error,
-          action: String(
-            localized: "update history visibility for #\(channel.name)",
-            comment: "Error action when updating channel history visibility fails."
-          )
-        )
-      return nil
-    }
-  }
-
-  @discardableResult
   func fetchChannelScrollbackPage(
     appState: AppState,
     workspace: WorkspaceSummary? = nil,

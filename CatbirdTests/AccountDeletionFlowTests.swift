@@ -467,7 +467,9 @@ struct AccountDeletionCoordinatorTests {
     #expect(pendingStore.loadAll().isEmpty)
   }
 
-  @Test("Hosted deletion keeps backups intact on rejected provider code and requires confirmed peer proof on post-deletion redemption")
+  @Test(
+    "Hosted deletion keeps backups intact on rejected provider code and requires confirmed peer proof on post-deletion redemption",
+    .requiresFixturePublicReads)
   @MainActor
   func hostedDeletionWaitsForPeerProof() async throws {
     let did = "did:plc:hostedpeerprooftestaaaaa"

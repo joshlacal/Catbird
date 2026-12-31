@@ -45,7 +45,7 @@ struct WorkspaceCreationDraft: Sendable {
   var handle: String
   var description: String?
   var joinPolicy: String
-  var historyPolicy: ChannelHistoryPolicy
+  var historyVisibility: ChannelHistoryVisibilityDto
   var useCustomHost: Bool
   var customHostOrigin: String
 }

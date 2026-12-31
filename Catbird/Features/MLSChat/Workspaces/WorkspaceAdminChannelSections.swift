@@ -88,21 +88,6 @@ struct WorkspaceChannelSettingsRow: View {
 
   @ViewBuilder
   private var adminControls: some View {
-    WorkspaceChannelHistoryVisibilityPicker(
-      title: "History Visibility",
-      selection: visibility,
-      identifierPrefix: "workspaces.settings.historyVisibility.\(channel.rkey)"
-    ) { nextVisibility in
-      Task {
-        _ = await store.updateChannelHistoryVisibility(
-          appState: appState,
-          workspace: workspace,
-          channel: channel,
-          visibility: nextVisibility
-        )
-      }
-    }
-
     WorkspaceChannelOd1cAdminControls(
       channel: channel,
       isOd1cEnabled: isChannelOd1cEnabled,

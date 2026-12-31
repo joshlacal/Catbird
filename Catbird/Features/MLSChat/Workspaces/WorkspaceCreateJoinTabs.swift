@@ -149,7 +149,7 @@ struct WorkspaceCreateFormTab: View {
       handle: workspaceHandle,
       description: workspaceDescription,
       joinPolicy: joinPolicy,
-      historyPolicy: historyVisibility.channelHistoryPolicy,
+      historyVisibility: historyVisibility,
       useCustomHost: useCustomHost,
       customHostOrigin: customHostURL
     )

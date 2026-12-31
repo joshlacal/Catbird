@@ -48,18 +48,18 @@ struct WorkspacesPhase3Tests {
     #expect(!dataSource.hasMoreMessages)
   }
 
-  @Test("Wave 3 historyVisibility supports shared, rollingDays (clamped), and fromJoin in create & settings")
-  func test_wave3_history_visibility_creation_and_settings_update() async throws {
+  @Test("Wave 3 historyVisibility supports shared, rollingDays (clamped), and fromJoin, chosen at creation")
+  func test_wave3_history_visibility_is_chosen_at_creation() async throws {
     #expect(WorkspaceHistoryVisibilityPresentation.clampedRollingDays(0) == 1)
     #expect(WorkspaceHistoryVisibilityPresentation.clampedRollingDays(500) == 365)
     #expect(WorkspaceHistoryVisibilityPresentation.label(for: .rollingDays(rollingDays: 30)) == "Last 30 Days")
     #expect(WorkspaceHistoryVisibilityPresentation.label(for: .fromJoin) == "From Join Only")
 
     var capturedInput: CreateChannelInput?
-    var recordedVisibilities: [ChannelHistoryVisibilityDto] = []
+    var capturedWorkspace: CreateWorkspaceInput?
     let ops = Self.makeHistoryVisibilityOps(
       onCreate: { capturedInput = $0 },
-      onSetVisibility: { recordedVisibilities.append($0) }
+      onCreateWorkspace: { capturedWorkspace = $0 }
     )
     let store = WorkspaceStore(operations: ops, settings: Fixtures.makeIsolatedSettings())
     let workspace = Fixtures.makeSampleWorkspace()
@@ -81,24 +81,22 @@ struct WorkspacesPhase3Tests {
       await store.createChannel(appState: appState, workspace: workspace, draft: draft)
     )
     #expect(capturedInput?.historyPolicy == .shared && capturedInput?.rollingDays == 30)
+    #expect(store.effectiveHistoryVisibility(for: targetChannel) == .rollingDays(rollingDays: 30))
 
-    let updatedRolling = await store.updateChannelHistoryVisibility(
+    await store.createWorkspace(
       appState: appState,
-      workspace: workspace,
-      channel: targetChannel,
-      visibility: .rollingDays(rollingDays: 14)
+      draft: WorkspaceCreationDraft(
+        displayName: "Birders",
+        handle: "birders",
+        description: nil,
+        joinPolicy: "approval",
+        historyVisibility: .rollingDays(rollingDays: 7),
+        useCustomHost: false,
+        customHostOrigin: ""
+      )
     )
-    #expect(updatedRolling?.historyVisibility == ChannelHistoryVisibilityDto.rollingDays(rollingDays: 14))
-    #expect(store.effectiveHistoryVisibility(for: targetChannel) == .rollingDays(rollingDays: 14))
-
-    let updatedFromJoin = await store.updateChannelHistoryVisibility(
-      appState: appState,
-      workspace: workspace,
-      channel: targetChannel,
-      visibility: .fromJoin
-    )
-    #expect(updatedFromJoin?.historyVisibility == ChannelHistoryVisibilityDto.fromJoin)
-    #expect(recordedVisibilities == [.rollingDays(rollingDays: 14), .fromJoin])
+    #expect(capturedWorkspace?.defaultHistoryVisibility == .shared)
+    #expect(capturedWorkspace?.defaultHistoryRollingDays == 7)
   }
 
   private static func makeAppState() async -> AppState {
@@ -164,10 +162,14 @@ struct WorkspacesPhase3Tests {
 
   private static func makeHistoryVisibilityOps(
     onCreate: @escaping @MainActor (CreateChannelInput) -> Void,
-    onSetVisibility: @escaping @MainActor (ChannelHistoryVisibilityDto) -> Void
+    onCreateWorkspace: @escaping @MainActor (CreateWorkspaceInput) -> Void
   ) -> WorkspaceOperations {
-    var updateCount: UInt64 = 0
     var ops = Fixtures.makeTrackingOperations(onNetworkCall: {})
+    let createWorkspace = ops.createWorkspace
+    ops.createWorkspace = { appState, input in
+      onCreateWorkspace(input)
+      return try await createWorkspace(appState, input)
+    }
     ops.createChannel = { _, input in
       onCreate(input)
       return ChannelRecordDto(
@@ -189,20 +191,6 @@ struct WorkspacesPhase3Tests {
         archived: false,
         createdAt: "2026-12-29T00:00:00Z",
         bindingStatus: .verified
-      )
-    }
-    ops.setChannelHistoryVisibility = { _, convoId, visibility in
-      onSetVisibility(visibility)
-      updateCount += 1
-      return ChannelEraStateDto(
-        conversationId: convoId,
-        generation: 1,
-        eraId: updateCount + 1,
-        openingEpoch: 10,
-        historyVisibility: visibility,
-        knownEraCount: UInt32(updateCount + 1),
-        knownModeAEpochCount: 0,
-        eraArchiveUnavailable: false
       )
     }
     return ops

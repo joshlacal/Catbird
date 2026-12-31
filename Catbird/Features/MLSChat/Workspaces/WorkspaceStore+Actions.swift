@@ -39,7 +39,8 @@ extension WorkspaceStore {
         admissionToken: admissionToken,
         defaultSequencerDid: sequencerDID,
         archiveIndexerDid: nil,
-        defaultHistoryVisibility: draft.historyPolicy
+        defaultHistoryVisibility: draft.historyVisibility.channelHistoryPolicy,
+        defaultHistoryRollingDays: draft.historyVisibility.rollingDaysCount
       )
       let created = try await operations.createWorkspace(appState, input)
       upsertWorkspace(created)
