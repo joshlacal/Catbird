@@ -151,57 +151,6 @@ enum RepositoryIdentifierFormat {
   }
 }
 
-// MARK: - Statistics & Metadata
-
-struct RepositoryMetadataItem: View {
-  let label: LocalizedStringResource
-  let value: String
-  @Environment(\.catbirdTheme) private var theme
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: Space.xs) {
-      Text(label)
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(theme.text(.secondary))
-      Text(verbatim: value)
-        .appFont(AppTextRole.body.weight(.medium).monospacedDigits())
-        .foregroundStyle(theme.text(.primary))
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(Space.lg)
-    .background(theme.surface(.card))
-    .catbirdClip(.sm)
-  }
-}
-
-struct RepositoryAnalyticsCard: View {
-  let title: LocalizedStringResource
-  let value: String
-  let icon: String
-  let tone: CatbirdTone
-  @Environment(\.catbirdTheme) private var theme
-
-  var body: some View {
-    let toneColor = tone.color(in: theme)
-    VStack(alignment: .leading, spacing: Space.sm) {
-      HStack {
-        Image(systemName: icon)
-          .foregroundStyle(toneColor)
-        Text(title)
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(theme.text(.secondary))
-        Spacer()
-      }
-
-      Text(verbatim: value)
-        .appFont(AppTextRole.title2.weight(.bold).monospacedDigits())
-        .foregroundStyle(toneColor)
-    }
-    .padding(Space.lg)
-    .catbirdCard(.notice(tone), radius: .sm)
-  }
-}
-
 // MARK: - Debug Raw Data
 
 struct RepositoryRawDataSection {

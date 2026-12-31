@@ -55,10 +55,6 @@ actor IsolatedCrossAccountEngagementStore {
     entriesByAccount.removeValue(forKey: normalizedDID)
   }
 
-  func clearAll() {
-    entriesByAccount.removeAll()
-  }
-
   private func normalize(_ accountDID: String) -> String {
     accountDID.trimmingCharacters(in: .whitespacesAndNewlines)
   }

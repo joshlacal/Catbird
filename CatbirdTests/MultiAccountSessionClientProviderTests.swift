@@ -122,42 +122,6 @@ struct MultiAccountSessionClientProviderTests {
     #expect(await counter.count(for: accountA) == 2)
   }
 
-  @Test("invalidateAll clears cached clients and rejects in-flight bootstraps")
-  func invalidateAllClearsCacheAndRejectsInFlight() async throws {
-    let baseURL = try #require(URL(string: "https://127.0.0.1"))
-    let gate = SuspendedFactoryGate()
-    let counter = ClientCounter()
-    let provider = MultiAccountSessionClientProvider(
-      activeClientLookup: { _ in nil },
-      clientFactory: { did in
-        let callNumber = await counter.increment(for: did)
-        if did == accountA && callNumber == 1 {
-          return try await gate.waitForClient()
-        }
-        return await ATProtoClient(baseURL: baseURL)
-      }
-    )
-
-    let cachedB = try await provider.client(for: accountB)
-    let inFlightA = Task {
-      try await provider.client(for: accountA)
-    }
-
-    await gate.waitUntilStarted()
-    await provider.invalidateAll()
-
-    let staleClientA = await ATProtoClient(baseURL: baseURL)
-    await gate.releaseAll(returning: staleClientA)
-
-    await #expect(throws: MultiAccountSessionError.accountUnavailable(did: accountA)) {
-      _ = try await inFlightA.value
-    }
-
-    let rebuiltB = try await provider.client(for: accountB)
-    #expect(rebuiltB !== cachedB)
-    #expect(await counter.count(for: accountB) == 2)
-  }
-
   @Test("Active client lookup short-circuits before invoking the pinned client factory")
   func activeClientLookupBypassesFactory() async throws {
     let baseURL = try #require(URL(string: "https://127.0.0.1"))
@@ -185,7 +149,6 @@ struct MultiAccountSessionClientProviderTests {
       _ = try await defaultProvider.client(for: "  ")
     }
     await defaultProvider.invalidate(accountDID: "  ")
-    await defaultProvider.invalidateAll()
 
     let baseURL = try #require(URL(string: "https://127.0.0.1"))
     let counter = ClientCounter()

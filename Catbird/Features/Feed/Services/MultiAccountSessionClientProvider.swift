@@ -44,7 +44,6 @@ actor MultiAccountSessionClientProvider {
   private var pinnedClientsByDID: [String: ATProtoClient] = [:]
   private var inFlightByDID: [String: Task<ATProtoClient, Error>] = [:]
   private var invalidationEpochByDID: [String: UInt64] = [:]
-  private var globalInvalidationEpoch: UInt64 = 0
 
   init(
     activeClientLookup: @escaping ActiveClientLookup = { did in
@@ -75,14 +74,12 @@ actor MultiAccountSessionClientProvider {
     }
 
     let startEpoch = invalidationEpochByDID[trimmedDID] ?? 0
-    let startGlobalEpoch = globalInvalidationEpoch
 
     if let inFlight = inFlightByDID[trimmedDID] {
       return try await awaitBootstrap(
         inFlight,
         did: trimmedDID,
-        startEpoch: startEpoch,
-        startGlobalEpoch: startGlobalEpoch
+        startEpoch: startEpoch
       )
     }
 
@@ -100,8 +97,7 @@ actor MultiAccountSessionClientProvider {
     return try await awaitBootstrap(
       bootstrap,
       did: trimmedDID,
-      startEpoch: startEpoch,
-      startGlobalEpoch: startGlobalEpoch
+      startEpoch: startEpoch
     )
   }
 
@@ -114,34 +110,23 @@ actor MultiAccountSessionClientProvider {
     pinnedClientsByDID.removeValue(forKey: trimmedDID)
   }
 
-  /// Evicts all cached pinned clients and cancels all in-flight bootstraps.
-  func invalidateAll() {
-    globalInvalidationEpoch &+= 1
-    for task in inFlightByDID.values {
-      task.cancel()
-    }
-    inFlightByDID.removeAll()
-    pinnedClientsByDID.removeAll()
-  }
-
   private func awaitBootstrap(
     _ task: Task<ATProtoClient, Error>,
     did: String,
-    startEpoch: UInt64,
-    startGlobalEpoch: UInt64
+    startEpoch: UInt64
   ) async throws -> ATProtoClient {
     let created: ATProtoClient
     do {
       created = try await task.value
     } catch {
-      if isInvalidated(did: did, startEpoch: startEpoch, startGlobalEpoch: startGlobalEpoch) {
+      if isInvalidated(did: did, startEpoch: startEpoch) {
         throw MultiAccountSessionError.accountUnavailable(did: did)
       }
       throw error
     }
 
     guard !Task.isCancelled,
-      !isInvalidated(did: did, startEpoch: startEpoch, startGlobalEpoch: startGlobalEpoch)
+      !isInvalidated(did: did, startEpoch: startEpoch)
     else {
       throw MultiAccountSessionError.accountUnavailable(did: did)
     }
@@ -150,8 +135,8 @@ actor MultiAccountSessionClientProvider {
     return created
   }
 
-  private func isInvalidated(did: String, startEpoch: UInt64, startGlobalEpoch: UInt64) -> Bool {
-    (invalidationEpochByDID[did] ?? 0) != startEpoch || globalInvalidationEpoch != startGlobalEpoch
+  private func isInvalidated(did: String, startEpoch: UInt64) -> Bool {
+    (invalidationEpochByDID[did] ?? 0) != startEpoch
   }
 
   private static func defaultActiveAppClient(matching did: String) async -> ATProtoClient? {

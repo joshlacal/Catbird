@@ -7,7 +7,6 @@ import UserNotifications
 /// foreground push enrichment does not need to re-query `listConversations`.
 struct MLSConversationRoute: Sendable, Equatable {
   let conversationID: String
-  let groupID: Data
   let title: String?
 }
 

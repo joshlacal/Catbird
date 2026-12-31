@@ -6,7 +6,6 @@ import SwiftUI
 struct PlatformAgeAccessNotice: View {
   @Environment(AppState.self) private var appState
   @Environment(\.platformAgePresenter) private var presenter
-  @Environment(\.openWindow) private var openWindow
   @Environment(\.catbirdTheme) private var theme
   let operation: AgeRestrictedOperation
   let safetyTarget: String?
@@ -16,6 +15,8 @@ struct PlatformAgeAccessNotice: View {
   @State private var settingsRequest: SceneSettingsRequest?
   #if os(iOS)
     @State private var origin: UIViewController?
+  #elseif os(macOS)
+    @Environment(\.openWindow) private var openWindow
   #endif
 
   private var isResolvedMatureRestriction: Bool {

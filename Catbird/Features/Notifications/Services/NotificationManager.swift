@@ -2867,7 +2867,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     else {
       return nil
     }
-    return MLSConversationRoute(conversationID: canonicalID, groupID: match.groupId, title: match.title)
+    return MLSConversationRoute(conversationID: canonicalID, title: match.title)
   }
 
   private func decryptAndPresentMLSNotification(

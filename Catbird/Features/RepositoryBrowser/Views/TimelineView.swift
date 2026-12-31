@@ -17,7 +17,6 @@ struct RepositoryTimelineView: View {
   @Environment(\.catbirdTheme) private var theme
   @State private var viewModel: TimelineViewModel
   @State private var selectedPost: ParsedPost?
-  @State private var activeScrubberStopID: String?
 
   init(
     repository: RepositoryRecord,
@@ -159,8 +158,7 @@ struct RepositoryTimelineView: View {
           CatbirdHairline(axis: .vertical)
 
           TimelineScrubberRail(
-            stops: viewModel.scrubberStops,
-            activeStopID: $activeScrubberStopID
+            stops: viewModel.scrubberStops
           ) { stop in
             proxy.scrollTo(stop.targetGroupDate, anchor: .top)
           }
@@ -238,10 +236,10 @@ struct RepositoryTimelineView: View {
 
 struct TimelineScrubberRail: View {
   let stops: [TimelineScrubberStop]
-  @Binding var activeStopID: String?
   let onSelectStop: (TimelineScrubberStop) -> Void
 
   @Environment(\.catbirdTheme) private var theme
+  @State private var activeStopID: String?
   @State private var scrollOffset: CGFloat = 0
 
   nonisolated static func stopIndex(
