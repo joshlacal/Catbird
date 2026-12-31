@@ -836,7 +836,7 @@ private struct ThreadMainPostOptionsMenu: View {
         contextMenuViewModel: contextMenuViewModel,
         viewModel: viewModel,
         appState: appState,
-        feedInteractionTarget: nil,
+        feedPreference: nil,
         visibilityContext: visibilityContext,
         sceneContext: sceneContext
       )

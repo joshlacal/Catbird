@@ -6,6 +6,7 @@ struct PickerToggleButton: View {
   let name: String
   let isIncluded: Bool
   var isLoading = false
+  var size: CatbirdButtonSize = .sm
   let action: () -> Void
 
   var body: some View {
@@ -13,7 +14,7 @@ struct PickerToggleButton: View {
       systemImage: isIncluded ? "checkmark" : "plus",
       label: isIncluded ? PickerButtonLabel.remove(name) : PickerButtonLabel.add(name),
       kind: isIncluded ? .primary : .tonal,
-      size: .sm,
+      size: size,
       isLoading: isLoading,
       action: action
     )

@@ -582,3 +582,49 @@ final class TrendingSyncStubProtocol: URLProtocol, @unchecked Sendable {
     }
   }
 }
+
+extension TrendingCacheSyncTests {
+  @Test("Empty or failed community updates reach Search and Home while Global is loading", arguments: [true, false])
+  func withdrawCommunityRowsDuringGlobalRefresh(failing: Bool) async throws {
+    let server = TrendingSyncStubProtocol.makeServer()
+    defer { TrendingSyncStubProtocol.release(server) }
+    let global = makeTrend("global")
+    server.setTrends([global])
+    server.holdTrendsRequests()
+    let fixture = try await makeFixture(did: accountA, server: server, showTopics: true, showVideos: false)
+    defer {
+      server.releaseTrendsRequests()
+      fixture.tearDown()
+    }
+
+    let lists = fixture.appState.trendingTopicMediaStore.lists
+    let trend = makeClusterTrendFixture(id: "t1", dedupKey: "topic", displayName: "Nebula", communityLabel: "Stars")
+    _ = try await lists.fetchOrCoalesceClusterTrends(for: accountA) { [trend] }
+    let home = fixture.feedManager
+    let task = Task { @MainActor in
+      await home.loadTrendingIfNeeded(requestID: fixture.requestID, displayScale: 3)
+    }
+    try await waitUntil { server.inFlightTrendsRequests == 1 }
+    #expect(home.trendingContent(for: fixture.requestID).clusterTrends == [trend])
+    #expect(fixture.searchModel.clusterTrends == [trend])
+
+    do {
+      _ = try await lists.fetchOrCoalesceClusterTrends(for: accountA, force: true) {
+        if failing { throw URLError(.notConnectedToInternet) }
+        return []
+      }
+      #expect(!failing)
+    } catch let error as URLError {
+      #expect(failing && error.code == .notConnectedToInternet)
+    }
+    #expect(fixture.searchModel.clusterTrends.isEmpty)
+    #expect(!fixture.searchModel.isClusterTrendsAvailable)
+    #expect(home.trendingContent(for: fixture.requestID).clusterTrends.isEmpty)
+    server.releaseTrendsRequests()
+    await task.value
+    #expect(home.trendingContent(for: fixture.requestID).clusterTrends.isEmpty)
+    #expect(home.trendingContent(for: fixture.requestID).trends == [global])
+    #expect(fixture.searchModel.trendingTopics == [global])
+    #expect(server.trendsRequests == 1)
+  }
+}
