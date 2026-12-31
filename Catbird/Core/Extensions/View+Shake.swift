@@ -49,8 +49,8 @@ struct ShakeEffect: ViewModifier {
             .onChange(of: animating) { _, newValue in
                 guard newValue else { return }
                 
-                // Skip animation if motion reduction is enabled or shake is disabled
-                if effectiveReduceMotion || !appSettings.shakeToUndo {
+        // Skip animation if motion reduction is enabled
+        if effectiveReduceMotion {
                     return
                 }
                 

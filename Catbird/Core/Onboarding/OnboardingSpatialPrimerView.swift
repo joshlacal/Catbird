@@ -2,53 +2,149 @@ import Petrel
 import PhotosUI
 import SwiftUI
 
-/// Pillar 1: 15-second swipeable Liquid Glass spatial primer ("The Perch") with inline optional avatar picker.
+/// Show the lookup before the first request, including for accounts without known follows.
+enum CommunitySetupCopy {
+  static var followLookup: LocalizedStringKey {
+    "For suggestions, Catbird can look up your public follows and send the IDs of accounts you follow to its servers."
+  }
+}
+
 public struct OnboardingSpatialPrimerView: View {
   @Environment(AppState.self) private var appState
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.catbirdTheme) private var catbirdTheme
+  @Environment(\.catbirdTheme) private var theme
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   let cohort: OnboardingCohortBranch
-  let onContinueToCalibration: (Int) -> Void
-  let onSkipToTimeline: () -> Void
+  let onContinueToCalibration: () -> Void
 
-  @State private var currentPage: Int = 0
-  @State private var focusSliderDetent: Int = 2
   @State private var selectedPhotoItem: PhotosPickerItem?
   @State private var avatarPreviewImage: Image?
   @State private var isUploadingAvatar = false
   @State private var avatarUploadFailure: OnboardingAvatarUploadFailure?
-  @Namespace private var glassUnionNamespace
-
-  private var shieldGreen: Color { catbirdTheme.semantic(.encryptionShield) }
 
   public init(
     cohort: OnboardingCohortBranch,
-    onContinueToCalibration: @escaping (Int) -> Void,
-    onSkipToTimeline: @escaping () -> Void
+    onContinueToCalibration: @escaping () -> Void
   ) {
     self.cohort = cohort
     self.onContinueToCalibration = onContinueToCalibration
-    self.onSkipToTimeline = onSkipToTimeline
-  }
-
-  private var cardCount: Int {
-    cohort.isWarmStart ? 2 : 3
-  }
-
-  private var displayHandle: String {
-    let raw = appState.currentUserProfile?.handle.description ?? ""
-    if !raw.isEmpty { return raw }
-    return "friend"
   }
 
   public var body: some View {
-    VStack(spacing: 0) {
-      inlineGreetingHeader
-        .padding(.horizontal, Space.xl)
-        .padding(.top, Space.sm)
-        .padding(.bottom, Space.sm)
+    ScrollView {
+      VStack(alignment: .leading, spacing: Space.xxl) {
+        accountHeader
+        introduction
+        steps
+        continueSection
+      }
+      .padding(Space.xl)
+      .catbirdMeasure(.form)
+    }
+    .defaultScrollAnchor(.center, for: .alignment)
+    .scrollBounceBehavior(.basedOnSize)
+    .onChange(of: selectedPhotoItem) { _, newItem in
+      guard let newItem else { return }
+      Task { await uploadInlineAvatar(from: newItem) }
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("onboarding.spatialPrimer")
+  }
 
+  private var introduction: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      Text(cohort.isWarmStart ? "Find more feeds and people" : "Find feeds and people")
+        .appFont(AppTextRole.display)
+        .foregroundStyle(theme.text(.primary))
+        .accessibilityAddTraits(.isHeader)
+      Text("Communities bring together public Bluesky posts about a topic. You can read without joining anything.")
+        .appFont(AppTextRole.body)
+        .foregroundStyle(theme.text(.secondary))
+    }
+    .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private var steps: some View {
+    VStack(alignment: .leading, spacing: Space.lg) {
+      step(
+        "Preview a community", systemImage: "person.3.fill", hue: .laurel,
+        detail: "Choose one or more communities to see suggestions."
+      )
+      step(
+        "Review before applying", systemImage: "checklist", hue: .goldenrod,
+        detail: "You decide which feeds to pin and who to follow. Follows are public."
+      )
+      step(
+        "Come back anytime", systemImage: "bookmark.fill", hue: .thistle,
+        detail: "Open Communities in Search to save a private shortcut on this device."
+      )
+    }
+  }
+
+  private func step(
+    _ title: LocalizedStringKey, systemImage: String, hue: CatbirdHue, detail: LocalizedStringKey
+  ) -> some View {
+    HStack(alignment: .top, spacing: Space.md) {
+      if !typeSize.isAccessibilitySize {
+        CatbirdKindMark(systemImage: systemImage, hue: hue)
+      }
+      VStack(alignment: .leading, spacing: Space.xs) {
+        Text(title)
+          .appFont(AppTextRole.headline)
+          .foregroundStyle(theme.text(.primary))
+        Text(detail)
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(theme.text(.secondary))
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  private var continueSection: some View {
+    VStack(alignment: .leading, spacing: Space.md) {
+      Text(CommunitySetupCopy.followLookup)
+        .appFont(AppTextRole.footnote)
+        .foregroundStyle(theme.text(.secondary))
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("onboarding.primer.followLookup")
+      Button("Explore Communities") {
+        OnboardingTelemetry.emitPrimerCompleted(skipped: false)
+        onContinueToCalibration()
+      }
+      .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
+      .accessibilityIdentifier("onboarding.primer.primaryCTA")
+    }
+  }
+
+  private var accountHeader: some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      HStack(spacing: Space.md) {
+        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+          avatar
+        }
+        .buttonStyle(.plain)
+        .disabled(isUploadingAvatar)
+        .accessibilityLabel("Choose public profile photo")
+        .accessibilityHint("Choosing a photo updates your public profile immediately.")
+        .accessibilityIdentifier("onboarding.inlineAvatarPicker")
+
+        VStack(alignment: .leading, spacing: Space.xs) {
+          Group {
+            if let handle = appState.currentUserProfile?.handle.description, !handle.isEmpty {
+              Text("Welcome, @\(handle)")
+            } else {
+              Text("Welcome to Catbird")
+            }
+          }
+          .appFont(AppTextRole.subheadline.weight(.semibold))
+          .foregroundStyle(theme.text(.primary))
+          Text(isUploadingAvatar ? "Updating your public photo…" : "Choose a photo to update your public profile now.")
+            .appFont(AppTextRole.footnote)
+            .foregroundStyle(theme.text(.secondary))
+        }
+        .fixedSize(horizontal: false, vertical: true)
+      }
       if let avatarUploadFailure {
         let retryItem = avatarUploadFailure.canRetry ? selectedPhotoItem : nil
         CatbirdNotice(
@@ -60,470 +156,47 @@ public struct OnboardingSpatialPrimerView: View {
             { Task { await uploadInlineAvatar(from: item) } }
           }
         )
-        .padding(.horizontal, Space.xl)
-        .padding(.bottom, Space.sm)
         .accessibilityIdentifier("onboarding.inlineAvatarError")
       }
-
-      primerDeck
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-      bottomActionDock
-        .padding(.horizontal, Space.xl)
-        .padding(.top, Space.md)
-        .padding(.bottom, Space.xl)
-    }
-    .onChange(of: selectedPhotoItem) { _, newItem in
-      guard let newItem else { return }
-      Task { await uploadInlineAvatar(from: newItem) }
-    }
-    .accessibilityIdentifier("onboarding.spatialPrimer")
-  }
-
-  // MARK: - Inline Greeting & Optional 36x36 Avatar Picker
-
-  private var inlineGreetingHeader: some View {
-    HStack(spacing: Space.md) {
-      PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-        ZStack(alignment: .bottomTrailing) {
-          Group {
-            if let avatarPreviewImage {
-              avatarPreviewImage
-                .resizable()
-                .scaledToFill()
-            } else if let urlStr = appState.currentUserProfile?.avatar?.uriString(),
-                      let url = URL(string: urlStr) {
-              AsyncProfileImage(
-                url: url,
-                displayName: appState.currentUserProfile?.displayName,
-                handle: appState.currentUserProfile?.handle.description,
-                size: 36,
-                did: appState.userDID
-              )
-            } else {
-              Circle()
-                .fill(catbirdTheme.surface(.elevated))
-                .overlay {
-                  Image(systemName: "person.crop.circle.badge.plus")
-                    .appFont(AppTextRole.subheadline.weight(.semibold))
-                    .foregroundStyle(catbirdTheme.accentChrome)
-                }
-            }
-          }
-          .frame(width: 36, height: 36)
-          .clipShape(Circle())
-
-          if isUploadingAvatar {
-            ProgressView()
-              .controlSize(.mini)
-              .padding(Space.hairline)
-              .catbirdGlass(.regular, in: Circle())
-          } else {
-            Image(systemName: "camera.circle.fill")
-              .appFont(AppTextRole.caption)
-              .foregroundStyle(catbirdTheme.onAccent, catbirdTheme.accentChrome)
-          }
-        }
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Choose profile photo")
-      .accessibilityIdentifier("onboarding.inlineAvatarPicker")
-
-      VStack(alignment: .leading, spacing: Space.hairline) {
-        Text("Welcome, @\(displayHandle)")
-          .appFont(AppTextRole.subheadline.weight(.semibold))
-          .foregroundStyle(catbirdTheme.text(.primary))
-          .lineLimit(1)
-        Text(cohort.isWarmStart ? "Your follows & feeds are ready" : "Tap photo anytime to add an avatar")
-          .appFont(AppTextRole.caption2)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .lineLimit(1)
-      }
-
-      Spacer()
-
-      HStack(spacing: Space.sm) {
-        ForEach(0..<cardCount, id: \.self) { index in
-          Capsule()
-            .fill(index == currentPage ? catbirdTheme.accentChrome : catbirdTheme.border(.prominent))
-            .frame(width: index == currentPage ? 20 : 8, height: 8)
-            .catbirdAnimation(Motion.instant, value: currentPage)
-        }
-      }
     }
   }
 
-  // MARK: - Horizontal Paging Deck
-
-  @ViewBuilder
-  private var primerDeck: some View {
-    if #available(iOS 26.0, macOS 26.0, *) {
-      GlassEffectContainer(spacing: 16) {
-        pagingScrollContent
-      }
-    } else {
-      pagingScrollContent
-    }
-  }
-
-  private var pagingScrollContent: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      LazyHStack(spacing: 0) {
-        if cohort.isWarmStart {
-          lensCardView
-            .containerRelativeFrame(.horizontal)
-            .id(0)
-          twoRoomsCardView
-            .containerRelativeFrame(.horizontal)
-            .id(1)
+  private var avatar: some View {
+    ZStack(alignment: .bottomTrailing) {
+      Group {
+        if let avatarPreviewImage {
+          avatarPreviewImage.resizable().scaledToFill()
         } else {
-          twoRoomsCardView
-            .containerRelativeFrame(.horizontal)
-            .id(0)
-          lensCardView
-            .containerRelativeFrame(.horizontal)
-            .id(1)
-          pocketKeysCardView
-            .containerRelativeFrame(.horizontal)
-            .id(2)
-        }
-      }
-      .scrollTargetLayout()
-    }
-    .scrollTargetBehavior(.viewAligned)
-    .scrollPosition(id: Binding(
-      get: { currentPage },
-      set: { if let next = $0 { currentPage = next } }
-    ))
-  }
-
-  // MARK: - Card 1: One @handle, Two Rooms
-
-  private var twoRoomsCardView: some View {
-    VStack(alignment: .leading, spacing: Space.xl) {
-      Spacer(minLength: 4)
-
-      twoRoomsVisualMiniature
-
-      VStack(alignment: .leading, spacing: Space.sm) {
-        Text("One @handle, Two Rooms")
-          .appFont(AppTextRole.display)
-          .minimumScaleFactor(0.75)
-          .lineLimit(2)
-
-        Text("Post openly to all of Bluesky in the Public Square—or step into shielded rooms that not even Catbird can read.")
-          .appFont(AppTextRole.body)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .lineLimit(2)
-          .minimumScaleFactor(0.85)
-      }
-
-      Spacer(minLength: 4)
-    }
-    .padding(.horizontal, Space.xxl)
-    .accessibilityIdentifier("onboarding.primer.twoRooms")
-  }
-
-  @ViewBuilder
-  private var twoRoomsVisualMiniature: some View {
-    HStack(spacing: Space.md) {
-      VStack(alignment: .leading, spacing: Space.md) {
-        HStack(spacing: Space.sm) {
-          Image(systemName: "globe")
-            .appFont(AppTextRole.subheadline.weight(.bold))
-            .foregroundStyle(catbirdTheme.accentText)
-          Text("Public Square")
-            .appFont(AppTextRole.caption.weight(.bold))
-            .foregroundStyle(catbirdTheme.text(.primary))
-        }
-        Text("Open posts, quotes, and community scenes across Bluesky.")
-          .appFont(AppTextRole.caption2)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .lineLimit(3)
-        Spacer(minLength: 0)
-        Label("Portable @handle", systemImage: "at")
-          .appFont(AppTextRole.caption2.weight(.semibold))
-          .foregroundStyle(catbirdTheme.accentText)
-      }
-      .padding(Space.md)
-      .frame(maxWidth: .infinity, minHeight: 148, alignment: .topLeading)
-      .modifier(UnionGlassRoomCardModifier(unionID: "two-rooms", namespace: glassUnionNamespace, tint: nil))
-
-      VStack(alignment: .leading, spacing: Space.md) {
-        HStack(spacing: Space.sm) {
-          Image(systemName: "checkmark.shield.fill")
-            .appFont(AppTextRole.subheadline.weight(.bold))
-            .foregroundStyle(shieldGreen)
-          Text("Shielded Rooms")
-            .appFont(AppTextRole.caption.weight(.bold))
-            .foregroundStyle(catbirdTheme.text(.primary))
-        }
-        Text("End-to-end encrypted group chats & private circles.")
-          .appFont(AppTextRole.caption2)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .lineLimit(3)
-        Spacer(minLength: 0)
-        Label("Locked on device", systemImage: "lock.fill")
-          .appFont(AppTextRole.caption2.weight(.semibold))
-          .foregroundStyle(shieldGreen)
-      }
-      .padding(Space.md)
-      .frame(maxWidth: .infinity, minHeight: 148, alignment: .topLeading)
-      .modifier(UnionGlassRoomCardModifier(unionID: "two-rooms", namespace: glassUnionNamespace, tint: shieldGreen))
-    }
-  }
-
-  // MARK: - Card 2: Your Lens, Not a Slot Machine
-
-  private var lensCardView: some View {
-    VStack(alignment: .leading, spacing: Space.xl) {
-      Spacer(minLength: 4)
-
-      interactiveLensMiniature
-
-      VStack(alignment: .leading, spacing: Space.sm) {
-        Text("Your Lens, Not a Slot Machine")
-          .appFont(AppTextRole.display)
-          .minimumScaleFactor(0.75)
-          .lineLimit(2)
-
-        Text("Catbird Intelligence sorts topics and cuts down on reposts right on your device. You choose how much, and nothing is sold.")
-          .appFont(AppTextRole.body)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .lineLimit(2)
-          .minimumScaleFactor(0.85)
-      }
-
-      Spacer(minLength: 4)
-    }
-    .padding(.horizontal, Space.xxl)
-    .accessibilityIdentifier("onboarding.primer.yourLens")
-  }
-
-  private var interactiveLensMiniature: some View {
-    VStack(alignment: .leading, spacing: Space.md) {
-      HStack {
-        Label("Try Optical Focus", systemImage: "camera.aperture")
-          .appFont(AppTextRole.caption.weight(.bold))
-          .foregroundStyle(catbirdTheme.accentText)
-        Spacer()
-        Text(focusDetentLabel)
-          .appFont(AppTextRole.caption2.weight(.semibold))
-          .foregroundStyle(catbirdTheme.text(.secondary))
-      }
-
-      // 3-detent miniature Focus Slider
-      HStack(spacing: Space.sm) {
-        ForEach(0..<3, id: \.self) { level in
-          CatbirdChip(
-            title: Text(level == 0 ? "Unfiltered" : (level == 1 ? "Balanced" : "Crisp Originals")),
-            isSelected: focusSliderDetent == level,
-            size: .sm,
-            haptic: false
-          ) {
-            guard focusSliderDetent != level else { return }
-            OnboardingHaptics.selection()
-            Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
-              focusSliderDetent = level
-            }
-          }
-          .frame(maxWidth: .infinity)
-        }
-      }
-
-      VStack(spacing: Space.sm) {
-        ForEach(sampleLensMiniRows) { row in
-          HStack(spacing: Space.sm) {
-            Circle()
-              .fill(row.isOriginal ? catbirdTheme.accentChrome : catbirdTheme.semantic(.warning))
-              .frame(width: 8, height: 8)
-            Text(row.handle)
-              .appFont(AppTextRole.caption2.weight(.bold))
-            Text(row.snippet)
-              .appFont(AppTextRole.caption2)
-              .foregroundStyle(catbirdTheme.text(.secondary))
-              .lineLimit(1)
-            Spacer()
-            Text(row.badge)
-              .appFont(AppTextRole.caption2.weight(.semibold))
-              .foregroundStyle(row.isOriginal ? catbirdTheme.accentText : catbirdTheme.text(.secondary))
-          }
-          .padding(.horizontal, Space.md)
-          .padding(.vertical, Space.sm)
-          .background(catbirdTheme.surface(.grouped), in: Radius.md.shape)
-        }
-      }
-    }
-    .padding(Space.md)
-    .catbirdGlass(.regular, in: Radius.xl.shape)
-  }
-
-  private var focusDetentLabel: String {
-    switch focusSliderDetent {
-    case 0: "Repost floods visible"
-    case 1: "Loud reposts softened"
-    default: "100% original craft"
-    }
-  }
-
-  private struct SampleMiniRow: Identifiable {
-    let id: String
-    let handle: String
-    let snippet: String
-    let badge: String
-    let isOriginal: Bool
-  }
-
-  private var sampleLensMiniRows: [SampleMiniRow] {
-    switch focusSliderDetent {
-    case 0:
-      return [
-        .init(
-          id: "r1", handle: "@loud.aggregator", snippet: "Reposted 19 hot-take threads in 10m",
-          badge: "Repost ×19", isOriginal: false
-        ),
-        .init(
-          id: "o1", handle: "@mira.shaders", snippet: "Metal cloud raymarcher at 120Hz",
-          badge: "Original", isOriginal: true
-        ),
-        .init(
-          id: "r2", handle: "@viral.dunks", snippet: "Quote-pile argument from cable news",
-          badge: "High Heat", isOriginal: false
-        )
-      ]
-    case 1:
-      return [
-        .init(
-          id: "o1", handle: "@mira.shaders", snippet: "Metal cloud raymarcher at 120Hz",
-          badge: "Original", isOriginal: true
-        ),
-        .init(
-          id: "o2", handle: "@kenji.bakes", snippet: "78% hydration country loaf crumb test",
-          badge: "Original", isOriginal: true
-        ),
-        .init(
-          id: "r1", handle: "@loud.aggregator", snippet: "Reposts tamed to Originals-Only",
-          badge: "Tamed", isOriginal: true
-        )
-      ]
-    default:
-      return [
-        .init(
-          id: "o1", handle: "@mira.shaders", snippet: "Metal cloud raymarcher at 120Hz",
-          badge: "Maker", isOriginal: true
-        ),
-        .init(
-          id: "o2", handle: "@kenji.bakes", snippet: "78% hydration country loaf crumb test",
-          badge: "Anchor", isOriginal: true
-        ),
-        .init(
-          id: "o3", handle: "@ava.transit", snippet: "Night-train clockface transfer map",
-          badge: "Maker", isOriginal: true
-        )
-      ]
-    }
-  }
-
-  // MARK: - Card 3: Your Keys Stay With You
-
-  private var pocketKeysCardView: some View {
-    VStack(alignment: .leading, spacing: Space.xl) {
-      Spacer(minLength: 4)
-
-      HStack(spacing: Space.lg) {
-        ZStack {
-          Radius.lg.shape
-            .fill(catbirdTheme.surface(.elevated))
-            .frame(width: AvatarSize.xl, height: AvatarSize.xl)
-          Image(systemName: "key.horizontal.fill")
-            .appFont(AppTextRole.title2.weight(.bold))
-            .foregroundStyle(shieldGreen)
-        }
-
-        VStack(alignment: .leading, spacing: Space.xs) {
-          Label("Zero Setup Homework Today", systemImage: "checkmark.shield.fill")
-            .appFont(AppTextRole.caption.weight(.bold))
-            .foregroundStyle(shieldGreen)
-          Text(
-            "Set up Encrypted Chat Backups anytime in Settings to protect your private history—only if you use private chat."
+          CatbirdAvatar(
+            url: appState.currentUserProfile?.avatar.flatMap { URL(string: $0.uriString()) },
+            displayName: appState.currentUserProfile?.displayName,
+            handle: appState.currentUserProfile?.handle.description,
+            size: AvatarSize.lg,
+            did: appState.userDID
           )
-          .appFont(AppTextRole.caption)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .lineLimit(3)
         }
       }
-      .padding(Space.lg)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .catbirdGlass(.regular, in: Radius.xl.shape)
+      .frame(width: AvatarSize.lg, height: AvatarSize.lg)
+      .clipShape(Circle())
 
-      VStack(alignment: .leading, spacing: Space.sm) {
-        Text("Your Keys Stay With You")
-          .appFont(AppTextRole.display)
-          .minimumScaleFactor(0.75)
-          .lineLimit(2)
-
-        Text(
-          "Private rooms lock on your device. When you start using private chat, Encrypted Chat Backups keeps your history safe across devices."
-        )
-        .appFont(AppTextRole.body)
-        .foregroundStyle(catbirdTheme.text(.secondary))
-        .lineLimit(2)
-        .minimumScaleFactor(0.85)
-      }
-
-      Spacer(minLength: 4)
-    }
-    .padding(.horizontal, Space.xxl)
-    .accessibilityIdentifier("onboarding.primer.pocketKeys")
-  }
-
-  // MARK: - Bottom Action Dock
-
-  private var bottomActionDock: some View {
-    let isLastCard = currentPage >= cardCount - 1
-    let primaryLabel: String = {
-      if !isLastCard {
-        return "Next"
-      }
-      return cohort.isWarmStart ? "Tune My Orbit" : "Focus My Lens"
-    }()
-
-    return VStack(spacing: Space.md) {
-      Button {
-        OnboardingHaptics.selection()
-        if !isLastCard {
-          Motion.withAnimation(Motion.enter, reduceMotion: reduceMotion) {
-            currentPage += 1
-          }
-        } else {
-          OnboardingTelemetry.emitPrimerCompleted(skipped: false)
-          onContinueToCalibration(focusSliderDetent)
-        }
-      } label: {
-        HStack(spacing: Space.sm) {
-          Text(primaryLabel)
-          Image(systemName: isLastCard ? "sparkles" : "arrow.right")
-        }
-        .frame(maxWidth: .infinity)
-      }
-      .buttonStyle(.catbird(.primary, size: .lg))
-      .accessibilityIdentifier("onboarding.primer.primaryCTA")
-
-      if !isLastCard {
-        Button {
-          OnboardingHaptics.selection()
-          OnboardingTelemetry.emitPrimerCompleted(skipped: false)
-          onContinueToCalibration(focusSliderDetent)
-        } label: {
-          Text(cohort.isWarmStart ? "Jump straight to Tune My Orbit" : "Jump straight to Focus My Lens")
-        }
-        .buttonStyle(.catbird(.quiet, size: .sm))
+      if isUploadingAvatar {
+        ProgressView()
+          .controlSize(.mini)
+          .padding(Space.hairline)
+          .catbirdGlass(.regular, in: Circle())
+      } else {
+        Image(systemName: "camera.circle.fill")
+          .appFont(AppTextRole.subheadline)
+          .foregroundStyle(theme.onAccent, theme.accentChrome)
       }
     }
+    .contentShape(Rectangle())
   }
+}
 
-  // MARK: - Optional Inline Avatar Upload
+// MARK: - Optional public profile photo upload
 
+extension OnboardingSpatialPrimerView {
   private static func previewImage(from data: Data) -> Image? {
     #if os(iOS)
       return UIImage(data: data).map { Image(uiImage: $0) }
@@ -661,20 +334,4 @@ private enum OnboardingAvatarUploadError: Error {
   case uploadFailed(Int)
   case profileDecodeFailed
   case profileWriteFailed(Int)
-}
-
-private struct UnionGlassRoomCardModifier: ViewModifier {
-  let unionID: String
-  let namespace: Namespace.ID
-  let tint: Color?
-
-  func body(content: Content) -> some View {
-    content
-      .catbirdGlass(
-        .regular,
-        in: Radius.xl.shape,
-        tint: tint,
-        glassEffectUnion: (id: unionID, namespace: namespace)
-      )
-  }
 }

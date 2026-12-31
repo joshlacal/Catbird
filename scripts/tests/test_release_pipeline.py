@@ -517,6 +517,7 @@ class WorkflowValidationTests(unittest.TestCase):
         msg="release-build-macos.yml must define at least one cron schedule",
     )
     self.assertIn("workflow_dispatch", on_block)
+    self.assertIn("workflow_call", on_block)
     # macOS Release builds must not run on routine PRs or every main push.
     self.assertNotIn("pull_request", on_block)
     self.assertNotIn("push", on_block)
@@ -680,6 +681,47 @@ class WorkflowValidationTests(unittest.TestCase):
     self.assertIn("tags", on_block["push"])
 
     jobs = data["jobs"]
+    # Pre-gate macOS verification jobs must stay outside the protected `release` environment
+    check_job = jobs["check-macos-build"]
+    self.assertNotIn("environment", check_job)
+    self.assertEqual(check_job["runs-on"], "ubuntu-24.04")
+    self.assertLessEqual(check_job["timeout-minutes"], 10)
+    self.assertEqual(check_job["permissions"], {"contents": "read", "checks": "read"})
+    for output_key in ("tag", "commit_sha", "has_passing_build"):
+      self.assertIn(output_key, check_job["outputs"])
+    check_runs_script = "\n".join(s.get("run", "") for s in check_job["steps"])
+    self.assertIn("verify_release_gate.py check-run", check_runs_script)
+    self.assertIn('Release Build (macOS)', check_runs_script)
+    self.assertIn('--caller-sha "$CALLER_SHA"', check_runs_script)
+    check_resolve_step = next(s for s in check_job["steps"] if s.get("id") == "resolve")
+    self.assertEqual(check_resolve_step["env"]["CALLER_REF"], "${{ github.ref }}")
+    self.assertIn('refs/tags/$tag', check_resolve_step["run"])
+    check_step = next(s for s in check_job["steps"] if s.get("id") == "check")
+    self.assertEqual(check_step["env"]["CALLER_SHA"], "${{ github.sha }}")
+    gate_resolve_step = next(s for s in jobs["release-gate"]["steps"] if s.get("id") == "resolve")
+    self.assertEqual(gate_resolve_step["env"]["CALLER_REF"], "${{ github.ref }}")
+    self.assertIn('refs/tags/$tag', gate_resolve_step["run"])
+
+    verify_job = jobs["verify-macos-build"]
+    self.assertNotIn("environment", verify_job)
+    self.assertEqual(verify_job["name"], "Verify macOS Release Build")
+    self.assertEqual(verify_job["needs"], ["check-macos-build"])
+    self.assertIn("needs.check-macos-build.outputs.has_passing_build != 'true'", verify_job["if"])
+    self.assertEqual(verify_job["uses"], "./.github/workflows/release-build-macos.yml")
+    self.assertEqual(verify_job["permissions"], {"contents": "read"})
+
+    macos_wf = load_yaml(RELEASE_BUILD_MACOS_WORKFLOW)
+    expected_reusable_check_name = (
+        f"{verify_job['name']} / {macos_wf['jobs']['release-build-macos']['name']}"
+    )
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    try:
+      import verify_release_gate as vrg
+      self.assertEqual(expected_reusable_check_name, vrg.MACOS_REUSABLE_WORKFLOW_CHECK_NAME)
+    finally:
+      if str(REPO_ROOT / "scripts") in sys.path:
+        sys.path.remove(str(REPO_ROOT / "scripts"))
+
     for job_name in (
         "release-gate",
         "archive-ios",
@@ -690,6 +732,29 @@ class WorkflowValidationTests(unittest.TestCase):
     ):
       self.assertIn(job_name, jobs)
       self.assertEqual(jobs[job_name]["environment"], "release")
+
+    # release-gate must wait for check-macos-build and verify-macos-build before requesting approval
+    self.assertEqual(set(jobs["release-gate"]["needs"]), {"check-macos-build", "verify-macos-build"})
+    gate_if = jobs["release-gate"]["if"]
+    self.assertIn("always()", gate_if)
+    self.assertIn("!cancelled()", gate_if)
+    self.assertIn("needs.check-macos-build.result == 'success'", gate_if)
+    self.assertIn("needs.verify-macos-build.result == 'success'", gate_if)
+    self.assertIn("needs.verify-macos-build.result == 'skipped'", gate_if)
+
+    # Every job after release-gate must explicitly guard against transitive skips from
+    # verify-macos-build by starting with !cancelled() and requiring success for every job in its needs list.
+    post_gate_jobs = self._assert_post_release_gate_conditions(jobs)
+    self.assertEqual(
+        post_gate_jobs,
+        {
+            "archive-ios",
+            "archive-macos",
+            "upload-glitchtip-symbols",
+            "upload-testflight",
+            "publish-release",
+        },
+    )
 
     # release-gate must have checks: read, export is_prerelease + version outputs,
     # stay within 10 minutes on Linux, and run inline entitlement, dependency, and OSV audits
@@ -785,6 +850,432 @@ class WorkflowValidationTests(unittest.TestCase):
       ]
       self.assertEqual(len(cleanup_steps), 1, msg=f"{archive_job} must clean up in if: always()")
       self.assertIn("security delete-keychain", cleanup_steps[0]["run"])
+
+  def test_release_cd_manual_dispatch_offline_fixtures(self):
+    data = load_yaml(RELEASE_CD_WORKFLOW)
+    check_resolve_script = next(
+        s["run"] for s in data["jobs"]["check-macos-build"]["steps"] if s.get("id") == "resolve"
+    )
+    gate_resolve_script = next(
+        s["run"] for s in data["jobs"]["release-gate"]["steps"] if s.get("id") == "resolve"
+    )
+    gate_script = REPO_ROOT / "scripts/verify_release_gate.py"
+
+    def run_git_cmd(repo: Path, *args: str) -> str:
+      env = os.environ.copy()
+      env.update(
+          {
+              "GIT_AUTHOR_NAME": "Test Bot",
+              "GIT_AUTHOR_EMAIL": "test@catbird.blue",
+              "GIT_COMMITTER_NAME": "Test Bot",
+              "GIT_COMMITTER_EMAIL": "test@catbird.blue",
+          }
+      )
+      proc = subprocess.run(
+          ["git", *args],
+          cwd=str(repo),
+          env=env,
+          text=True,
+          capture_output=True,
+          check=True,
+      )
+      return proc.stdout.strip()
+
+    def run_resolve(script: str, env_overrides: dict[str, str], output_file: Path) -> subprocess.CompletedProcess[str]:
+      env = os.environ.copy()
+      env.update(env_overrides)
+      env["GITHUB_OUTPUT"] = str(output_file)
+      return subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True)
+
+    def start_check_runs_server(check_runs: list[dict]):
+      state = {"calls": 0, "paths": []}
+
+      class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+          state["calls"] += 1
+          state["paths"].append(self.path)
+          self.send_response(200)
+          self.send_header("Content-Type", "application/json")
+          self.end_headers()
+          self.wfile.write(json.dumps({"check_runs": check_runs}).encode("utf-8"))
+
+        def log_message(self, format, *args):
+          return
+
+      server = HTTPServer(("127.0.0.1", 0), Handler)
+      thread = threading.Thread(target=server.serve_forever, daemon=True)
+      thread.start()
+      return server, state
+
+    with tempfile.TemporaryDirectory() as tmp:
+      tmp_path = Path(tmp)
+      repo = tmp_path / "repo"
+      repo.mkdir()
+      run_git_cmd(repo, "init", "-b", "main")
+      pbx = repo / "Catbird.xcodeproj/project.pbxproj"
+      pbx.parent.mkdir(parents=True)
+      pbx.write_text(
+          """// !$*UTF8*$!
+{
+	objects = {
+		212E94262D60132A00D3E1DD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 100;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = blue.catbird;
+			};
+			name = Release;
+		};
+	};
+}
+""",
+          encoding="utf-8",
+      )
+      run_git_cmd(repo, "add", ".")
+      run_git_cmd(repo, "commit", "-m", "Release 1.0.0")
+      tag_sha = run_git_cmd(repo, "rev-parse", "HEAD")
+      run_git_cmd(repo, "tag", "v1.0.0")
+
+      # Advance main past v1.0.0 so caller on main has a different commit SHA.
+      (repo / "README.md").write_text("post-release change on main\n", encoding="utf-8")
+      run_git_cmd(repo, "add", ".")
+      run_git_cmd(repo, "commit", "-m", "Post-release commit on main")
+      main_sha = run_git_cmd(repo, "rev-parse", "HEAD")
+      run_git_cmd(repo, "update-ref", "refs/remotes/origin/main", main_sha)
+      self.assertNotEqual(tag_sha, main_sha)
+
+      # Checkout the requested release tag commit, matching actions/checkout ref: refs/tags/v1.0.0.
+      run_git_cmd(repo, "checkout", "--detach", "refs/tags/v1.0.0")
+
+      # Fixture 1: matching tag dispatch with no existing passing macOS build -> allows fallback on exact tag commit.
+      server1, state1 = start_check_runs_server(
+          [{"id": 1, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"}]
+      )
+      try:
+        resolve_out1 = tmp_path / "resolve_matching.out"
+        res1 = run_resolve(
+            check_resolve_script,
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "INPUT_TAG": "v1.0.0",
+                "REF_NAME": "v1.0.0",
+                "CALLER_REF": "refs/tags/v1.0.0",
+            },
+            resolve_out1,
+        )
+        self.assertEqual(res1.returncode, 0, msg=res1.stderr)
+        self.assertIn("tag=v1.0.0", resolve_out1.read_text(encoding="utf-8").splitlines())
+
+        check_out1 = tmp_path / "check_matching.out"
+        env1 = os.environ.copy()
+        env1["GITHUB_TOKEN"] = VALID_TOKEN
+        chk1 = subprocess.run(
+            [
+                "python3",
+                str(gate_script),
+                "check-run",
+                "--check",
+                "Release Build (macOS)",
+                "--caller-sha",
+                tag_sha,
+                "--repo-dir",
+                str(repo),
+                "--github-repo",
+                "joshlacal/Catbird",
+                "--github-api-url",
+                f"http://127.0.0.1:{server1.server_port}",
+                "--github-output",
+                str(check_out1),
+            ],
+            env=env1,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(chk1.returncode, 0, msg=chk1.stderr)
+        out_map1 = dict(
+            line.split("=", 1) for line in check_out1.read_text(encoding="utf-8").splitlines() if "=" in line
+        )
+        self.assertEqual(out_map1["commit_sha"], tag_sha)
+        self.assertEqual(out_map1["has_passing_build"], "false")
+        self.assertEqual(state1["calls"], 1)
+        self.assertIn(f"/commits/{tag_sha}/check-runs", state1["paths"][0])
+      finally:
+        server1.shutdown()
+        server1.server_close()
+
+      # Fixture 2: different caller branch (`main`) with input tag `v1.0.0` -> rejected by tag resolution and caller-sha check.
+      for script_label, script_body in (
+          ("check-macos-build", check_resolve_script),
+          ("release-gate", gate_resolve_script),
+      ):
+        resolve_out2 = tmp_path / f"resolve_branch_{script_label}.out"
+        res2 = run_resolve(
+            script_body,
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "INPUT_TAG": "v1.0.0",
+                "REF_NAME": "main",
+                "CALLER_REF": "refs/heads/main",
+            },
+            resolve_out2,
+        )
+        self.assertNotEqual(res2.returncode, 0, msg=f"{script_label} must reject caller on refs/heads/main")
+        self.assertIn("refs/tags/v1.0.0", res2.stderr)
+        self.assertIn("refs/heads/main", res2.stderr)
+
+      server2, state2 = start_check_runs_server([])
+      try:
+        env2 = os.environ.copy()
+        env2["GITHUB_TOKEN"] = VALID_TOKEN
+        chk2 = subprocess.run(
+            [
+                "python3",
+                str(gate_script),
+                "check-run",
+                "--check",
+                "Release Build (macOS)",
+                "--caller-sha",
+                main_sha,
+                "--repo-dir",
+                str(repo),
+                "--github-repo",
+                "joshlacal/Catbird",
+                "--github-api-url",
+                f"http://127.0.0.1:{server2.server_port}",
+            ],
+            env=env2,
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(chk2.returncode, 0)
+        self.assertIn(main_sha, chk2.stderr)
+        self.assertIn(tag_sha, chk2.stderr)
+        self.assertEqual(state2["calls"], 0, msg="Must fail fast before querying GitHub API on SHA mismatch")
+      finally:
+        server2.shutdown()
+        server2.server_close()
+
+      # Fixture 3: existing passing result on the exact tag -> skips fallback and passes final release-gate checks.
+      server3, state3 = start_check_runs_server(
+          [
+              {"id": 10, "name": "Release Build (iOS)", "status": "completed", "conclusion": "success"},
+              {"id": 11, "name": "Release Build (macOS)", "status": "completed", "conclusion": "success"},
+              {"id": 12, "name": "gitleaks", "status": "completed", "conclusion": "success"},
+          ]
+      )
+      try:
+        resolve_out3 = tmp_path / "resolve_passing.out"
+        res3 = run_resolve(
+            check_resolve_script,
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "INPUT_TAG": "v1.0.0",
+                "REF_NAME": "v1.0.0",
+                "CALLER_REF": "refs/tags/v1.0.0",
+            },
+            resolve_out3,
+        )
+        self.assertEqual(res3.returncode, 0, msg=res3.stderr)
+        self.assertIn("tag=v1.0.0", resolve_out3.read_text(encoding="utf-8").splitlines())
+
+        check_out3 = tmp_path / "check_passing.out"
+        env3 = os.environ.copy()
+        env3["GITHUB_TOKEN"] = VALID_TOKEN
+        chk3 = subprocess.run(
+            [
+                "python3",
+                str(gate_script),
+                "check-run",
+                "--check",
+                "Release Build (macOS)",
+                "--caller-sha",
+                tag_sha,
+                "--repo-dir",
+                str(repo),
+                "--github-repo",
+                "joshlacal/Catbird",
+                "--github-api-url",
+                f"http://127.0.0.1:{server3.server_port}",
+                "--github-output",
+                str(check_out3),
+            ],
+            env=env3,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(chk3.returncode, 0, msg=chk3.stderr)
+        out_map3 = dict(
+            line.split("=", 1) for line in check_out3.read_text(encoding="utf-8").splitlines() if "=" in line
+        )
+        self.assertEqual(out_map3["commit_sha"], tag_sha)
+        self.assertEqual(out_map3["has_passing_build"], "true")
+
+        # Final release-gate check still passes on the exact tag commit.
+        gate_out3 = tmp_path / "gate_passing.out"
+        gate3 = subprocess.run(
+            [
+                "python3",
+                str(gate_script),
+                "gate",
+                "--tag",
+                "v1.0.0",
+                "--repo-dir",
+                str(repo),
+                "--github-repo",
+                "joshlacal/Catbird",
+                "--github-api-url",
+                f"http://127.0.0.1:{server3.server_port}",
+                "--github-output",
+                str(gate_out3),
+            ],
+            env=env3,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(gate3.returncode, 0, msg=gate3.stderr)
+        gate_map3 = dict(
+            line.split("=", 1) for line in gate_out3.read_text(encoding="utf-8").splitlines() if "=" in line
+        )
+        self.assertEqual(gate_map3["commit_sha"], tag_sha)
+        self.assertEqual(gate_map3["tag"], "v1.0.0")
+        self.assertTrue(all(f"/commits/{tag_sha}/check-runs" in p for p in state3["paths"]))
+      finally:
+        server3.shutdown()
+        server3.server_close()
+
+  def _assert_post_release_gate_conditions(self, jobs: dict) -> set[str]:
+    def normalize_needs(job_cfg: dict) -> list[str]:
+      raw_needs = job_cfg.get("needs", [])
+      if isinstance(raw_needs, str):
+        return [raw_needs]
+      if isinstance(raw_needs, list):
+        return list(raw_needs)
+      return []
+
+    job_names = list(jobs.keys())
+    self.assertIn("release-gate", job_names)
+    gate_index = job_names.index("release-gate")
+
+    # Collect every job declared after release-gate as well as every job transitively depending on it.
+    post_gate: set[str] = set(job_names[gate_index + 1 :])
+    frontier = {"release-gate"}
+    while frontier:
+      next_frontier: set[str] = set()
+      for name, cfg in jobs.items():
+        if name == "release-gate" or name in post_gate:
+          continue
+        if any(dep in frontier for dep in normalize_needs(cfg)):
+          post_gate.add(name)
+          next_frontier.add(name)
+      frontier = next_frontier
+
+    self.assertTrue(post_gate, msg="Expected at least one job after release-gate")
+
+    for name in sorted(post_gate):
+      cfg = jobs[name]
+      needs = normalize_needs(cfg)
+      self.assertTrue(needs, msg=f"Job '{name}' after release-gate must declare needs")
+
+      raw_if = cfg.get("if")
+      self.assertIsInstance(
+          raw_if,
+          str,
+          msg=f"Job '{name}' after release-gate must define a string 'if:' condition",
+      )
+      expr = raw_if.strip()
+      if expr.startswith("${{") and expr.endswith("}}"):
+        expr = expr[3:-2].strip()
+
+      clauses = [clause.strip() for clause in expr.split("&&")]
+      self.assertTrue(
+          clauses and clauses[0] == "!cancelled()",
+          msg=(
+              f"Job '{name}' after release-gate must start its 'if:' condition with '!cancelled()' "
+              f"(got {raw_if!r})"
+          ),
+      )
+      for dep in needs:
+        expected_clause = f"needs.{dep}.result == 'success'"
+        self.assertIn(
+            expected_clause,
+            clauses[1:],
+            msg=(
+                f"Job '{name}' after release-gate must require {expected_clause!r} "
+                f"via '&&' in its 'if:' condition (got {raw_if!r})"
+            ),
+        )
+
+    return post_gate
+
+  def test_post_release_gate_condition_validator_rejects_missing_or_incomplete_ifs(self):
+    valid_jobs = {
+        "check-macos-build": {},
+        "verify-macos-build": {"needs": ["check-macos-build"]},
+        "release-gate": {"needs": ["check-macos-build", "verify-macos-build"]},
+        "archive-ios": {
+            "needs": ["release-gate"],
+            "if": "${{ !cancelled() && needs.release-gate.result == 'success' }}",
+        },
+        "publish-release": {
+            "needs": ["release-gate", "archive-ios"],
+            "if": (
+                "${{ !cancelled() && needs.release-gate.result == 'success' "
+                "&& needs.archive-ios.result == 'success' }}"
+            ),
+        },
+    }
+    self.assertEqual(
+        self._assert_post_release_gate_conditions(valid_jobs),
+        {"archive-ios", "publish-release"},
+    )
+
+    invalid_cases = [
+        (
+            "missing if",
+            {
+                **valid_jobs,
+                "archive-ios": {"needs": ["release-gate"]},
+            },
+        ),
+        (
+            "does not start with !cancelled()",
+            {
+                **valid_jobs,
+                "archive-ios": {
+                    "needs": ["release-gate"],
+                    "if": "${{ always() && !cancelled() && needs.release-gate.result == 'success' }}",
+                },
+            },
+        ),
+        (
+            "missing one needed job result check",
+            {
+                **valid_jobs,
+                "publish-release": {
+                    "needs": ["release-gate", "archive-ios"],
+                    "if": "${{ !cancelled() && needs.release-gate.result == 'success' }}",
+                },
+            },
+        ),
+        (
+            "uses || instead of &&",
+            {
+                **valid_jobs,
+                "publish-release": {
+                    "needs": ["release-gate", "archive-ios"],
+                    "if": (
+                        "${{ !cancelled() && needs.release-gate.result == 'success' "
+                        "|| needs.archive-ios.result == 'success' }}"
+                    ),
+                },
+            },
+        ),
+    ]
+    for label, broken_jobs in invalid_cases:
+      with self.subTest(case=label):
+        with self.assertRaises(AssertionError):
+          self._assert_post_release_gate_conditions(broken_jobs)
 
   def test_entitlement_audit_workflow_runs_on_linux(self):
     data = self._check_workflow_shell_steps(ENTITLEMENT_AUDIT_WORKFLOW)
