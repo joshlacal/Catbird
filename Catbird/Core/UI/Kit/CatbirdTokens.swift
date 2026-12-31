@@ -806,6 +806,20 @@ enum CatbirdScrim {
 
   /// Scrubber active elapsed fill and thumb over dark video.
   static let scrubberFill = Color.white
+
+  /// Soft bottom gradient behind legal links over the animated sign-in sky.
+  static let skyFooterGradient = LinearGradient(
+    stops: [
+      .init(color: Color.black.opacity(0), location: 0),
+      .init(color: Color.black.opacity(0.16), location: 0.45),
+      .init(color: Color.black.opacity(0.42), location: 1)
+    ],
+    startPoint: .top,
+    endPoint: .bottom
+  )
+
+  /// Subtle drop shadow keeping light links legible over bright sky clouds.
+  static let skyLinkShadow = Color.black.opacity(0.3)
 }
 
 // MARK: - Brand gradient
