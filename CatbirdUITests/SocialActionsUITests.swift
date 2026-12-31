@@ -101,10 +101,11 @@ final class SocialActionsUITests: SocialActionsUITestCase {
     XCTAssertLessThanOrEqual(pinnedY, barBottom + 16)
     let row = lowestPostText(below: pinnedY + 60, in: app)
     let rowY = row?.frame.minY ?? 0
-    // A third of the screen, held before release so that it doesn't fling the row away.
+    // Drag in the leading gutter so a post action menu cannot intercept the gesture.
+    // Hold before release to keep the measured row on screen.
     let window = app.windows.firstMatch
-    window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).press(
-      forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.47)),
+    window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.8)).press(
+      forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.47)),
       withVelocity: .slow, thenHoldForDuration: 0.3
     )
     XCTAssertEqual(picker.frame.minY, pinnedY, accuracy: 1, "The rows scroll; the picker stays")

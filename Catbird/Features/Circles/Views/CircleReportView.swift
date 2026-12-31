@@ -1,3 +1,4 @@
+import AuthenticationServices
 import OSLog
 import Petrel
 import PetrelCatbird
@@ -18,6 +19,7 @@ struct CircleReportView: View {
   @Environment(AppState.self) var appState
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.webAuthenticationSession) var webAuthenticationSession
 
   @State private var selectedReason: CircleReportReason = .abuse
   @State private var isSubmitting = false
@@ -28,7 +30,7 @@ struct CircleReportView: View {
   @State var didMuteAuthor = false
   @State var isBlockingAuthor = false
   @State var didBlockAuthor = false
-  @State var showingBlockConfirmation = false
+  @State var showingBlockSheet = false
 
   @State var isMutingCircle = false
   @State var didMuteCircle = false
@@ -105,20 +107,12 @@ struct CircleReportView: View {
           }
         }
       }
-      .alert(
-        String(
-          localized: "Block \(authorLabel)?",
-          comment: "Confirmation alert title before blocking a reported Circle author"
-        ),
-        isPresented: $showingBlockConfirmation
-      ) {
-        Button("Cancel", role: .cancel) {}
-        Button("Block", role: .destructive) {
-          Task { await blockAuthor() }
-        }
-      } message: {
-        Text(
-          "Blocking prevents all interaction on Bluesky and declines pending encrypted chat requests from this account."
+      .sheet(isPresented: $showingBlockSheet) {
+        BlockAccountView(
+          profile: author,
+          onConfirmBlock: {
+            await blockAuthor()
+          }
         )
       }
       .alert(
