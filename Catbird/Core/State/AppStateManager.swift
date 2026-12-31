@@ -1072,6 +1072,7 @@ final class AppStateManager {
       IncomingSharedDraftHandler.clearStagedDrafts(for: loggingOutDID)
       WidgetHandoffStore.purgeTokens(forAccountDID: loggingOutDID)
       await IntentClientProvider.shared.invalidateClient(for: loggingOutDID)
+      await MultiAccountSessionClientProvider.shared.invalidate(accountDID: loggingOutDID)
       await SpotlightEntityDonator.shared.removeAll()
     }
 

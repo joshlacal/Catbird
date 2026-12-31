@@ -25,7 +25,11 @@ final class ChatCheckupModel {
   private(set) var currentItem: ChatCheckupItem?
   /// What went wrong with the last action the person tapped, if anything.
   private(set) var actionFailure: String?
+  /// True when `actionFailure` was caused by hitting the active device limit,
+  /// so the failure notice offers a one-tap shortcut to Devices.
+  private(set) var actionFailureIsDeviceLimit = false
   private(set) var isActing = false
+  @ObservationIgnored var customApproverForTesting: (@MainActor (_ targetDeviceId: String) async throws -> Void)?
 
   @ObservationIgnored private let logger = Logger(subsystem: "blue.catbird", category: "ChatCheckup")
 
@@ -370,11 +374,17 @@ extension ChatCheckupModel {
     "\(String(describing: error)) \(error.localizedDescription)".contains("DeviceRevoked")
   }
 
+  /// Marks whether the current action failure was caused by the active device limit.
+  func setActionFailureIsDeviceLimit(_ isDeviceLimit: Bool) {
+    actionFailureIsDeviceLimit = isDeviceLimit
+  }
+
   /// Runs `body`, keeps what it says went wrong, then checks again.
   func act(appState: AppState, _ body: () async throws -> String?) async {
     guard !isActing, phase != .running else { return }
     isActing = true
     actionFailure = nil
+    actionFailureIsDeviceLimit = false
     do {
       actionFailure = try await body()
     } catch {

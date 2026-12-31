@@ -51,10 +51,10 @@ actor ProfileCacheDatabase {
 
   private func resolvedDatabaseURL() throws -> URL {
     if let databaseURL { return databaseURL }
-    guard let containerURL = AppGroupConstants.containerURL else {
+    guard let sharedURL = AppGroupConstants.ProfileCache.databaseURL else {
       throw ProfileCacheError.appGroupUnavailable
     }
-    return containerURL.appendingPathComponent(AppGroupConstants.ProfileCache.databaseFilename)
+    return sharedURL
   }
 
   private func createPool() throws -> DatabasePool {
@@ -133,15 +133,7 @@ actor ProfileCacheDatabase {
       try await pool.write { db in
         for profile in profiles {
           try db.execute(
-            sql: """
-              INSERT INTO cached_profiles (accountDID, did, handle, displayName, avatarURL, updatedAt)
-              VALUES (?, ?, ?, ?, ?, ?)
-              ON CONFLICT (accountDID, did) DO UPDATE SET
-                handle = excluded.handle,
-                displayName = excluded.displayName,
-                avatarURL = excluded.avatarURL,
-                updatedAt = excluded.updatedAt
-              """,
+            sql: AppGroupConstants.ProfileCache.SQL.upsert,
             arguments: [accountDID, profile.did, profile.handle, profile.displayName, profile.avatarURL, now]
           )
         }
@@ -155,11 +147,10 @@ actor ProfileCacheDatabase {
     guard !accountDID.isEmpty else { return nil }
     do {
       let pool = try getPool()
-      let cols = AppGroupConstants.ProfileCache.Columns.self
       return try await pool.read { db in
         try CachedProfileRow.fetchOne(
           db,
-          sql: "SELECT \(cols.did), \(cols.handle), \(cols.displayName), \(cols.avatarURL), \(cols.updatedAt) FROM \(Self.tableName) WHERE \(cols.accountDID) = ? AND \(cols.did) = ?",
+          sql: AppGroupConstants.ProfileCache.SQL.selectSingle,
           arguments: [accountDID, did]
         )
       }
@@ -188,7 +179,6 @@ actor ProfileCacheDatabase {
 
     do {
       let pool = try getPool()
-      let cols = AppGroupConstants.ProfileCache.Columns.self
       return try await pool.read { db in
         var profiles: [String: CachedProfileRow] = [:]
         profiles.reserveCapacity(uniqueDIDs.count)
@@ -196,7 +186,6 @@ actor ProfileCacheDatabase {
         for start in stride(from: 0, to: uniqueDIDs.count, by: Self.readBatchChunkSize) {
           let end = Swift.min(start + Self.readBatchChunkSize, uniqueDIDs.count)
           let chunk = uniqueDIDs[start..<end]
-          let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
           var arguments: [(any DatabaseValueConvertible)?] = [accountDID]
           arguments.reserveCapacity(chunk.count + 1)
           for did in chunk {
@@ -204,11 +193,7 @@ actor ProfileCacheDatabase {
           }
           let rows = try CachedProfileRow.fetchAll(
             db,
-            sql: """
-              SELECT \(cols.did), \(cols.handle), \(cols.displayName), \(cols.avatarURL), \(cols.updatedAt)
-              FROM \(Self.tableName)
-              WHERE \(cols.accountDID) = ? AND \(cols.did) IN (\(placeholders))
-              """,
+            sql: AppGroupConstants.ProfileCache.SQL.selectBatch(didCount: chunk.count),
             arguments: StatementArguments(arguments)
           )
           for row in rows {
@@ -232,7 +217,7 @@ actor ProfileCacheDatabase {
     do {
       let pool = try getPool()
       try await pool.write { db in
-        try db.execute(sql: "DELETE FROM cached_profiles WHERE accountDID = ?", arguments: [accountDID])
+        try db.execute(sql: AppGroupConstants.ProfileCache.SQL.deleteByAccount, arguments: [accountDID])
       }
       try await pool.writeWithoutTransaction { db in
         try db.checkpoint(.truncate)

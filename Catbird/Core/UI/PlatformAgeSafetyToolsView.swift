@@ -8,16 +8,20 @@ struct PlatformAgeSafetyToolsView: View {
   @Environment(AppStateManager.self) private var appStateManager
   @Environment(SceneNavigationContext.self) private var sceneContext
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.catbirdTheme) private var theme
   @State private var input: String
-  @State private var target: SafetyTarget?
-  @State private var report: SafetyReport?
+  @State private var target: PlatformAgeSafetyTarget?
+  @State private var report: PlatformAgeSafetyReport?
   @State private var work: Task<Void, Never>?
+  @State private var activeWork: ActiveWork?
   @State private var generation = UUID()
   @State private var errorMessage: String?
-  @State private var statusMessage: String?
+  @State private var statusNotice: PlatformAgeSafetyStatus?
   @State private var confirmingBlock = false
   @State private var blockedDID: String?
   @State private var mutedDID: String?
+  @State private var copiedDID: String?
+  @State private var copyResetTask: Task<Void, Never>?
   @State private var didAutoLookupInitialTarget = false
 
   init(initialTarget: String? = nil) {
@@ -26,43 +30,57 @@ struct PlatformAgeSafetyToolsView: View {
 
   var body: some View {
     NavigationStack {
-      SettingsForm {
-        Section {
-          TextField("Handle, profile link, or post link", text: $input)
-            .autocorrectionDisabled()
-            .onSubmit { lookUp() }
-          Button("Find Account or Post") { lookUp() }
-            .disabled(work != nil || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-          if work != nil { ProgressView() }
-        } footer: {
-          Text("Look up a specific account or post to report, block, or mute. Its content will not be displayed.")
-        }
+      ScrollView {
+        VStack(alignment: .leading, spacing: Space.xl) {
+          PlatformAgeSafetyLookupSection(
+            input: $input,
+            isBusy: work != nil,
+            isLookingUp: activeWork == .lookup,
+            onLookup: { lookUp() }
+          )
 
-        if let target {
-          Section("Account") {
-            Text(verbatim: target.did.didString())
-              .font(.footnote.monospaced())
-              .textSelection(.enabled)
-            if target.post != nil {
-              Button("Report Post") { presentReport(for: target, post: true) }
-            }
-            Button("Report Account") { presentReport(for: target, post: false) }
-            Button("Block Account", role: .destructive) { confirmingBlock = true }
-              .disabled(target.did.didString() == appState.userDID || blockedDID == target.did.didString())
-            Button("Mute Account") { performSafetyAction(.mute, target: target) }
-              .disabled(target.did.didString() == appState.userDID || mutedDID == target.did.didString())
+          if let target {
+            let targetDID = target.did.didString()
+            PlatformAgeSafetyIdentityCard(
+              did: targetDID,
+              hasPostReference: target.post != nil,
+              isCopied: copiedDID == targetDID,
+              onCopy: { copyDID(targetDID) }
+            )
+
+            PlatformAgeSafetyActionsSection(
+              hasPostReference: target.post != nil,
+              isSelfTarget: targetDID == appState.userDID,
+              isMuted: mutedDID == targetDID,
+              isBlocked: blockedDID == targetDID,
+              isBusy: work != nil,
+              isMuting: activeWork == .mute,
+              isBlocking: activeWork == .block,
+              onReportPost: { presentReport(for: target, post: true) },
+              onReportAccount: { presentReport(for: target, post: false) },
+              onMute: { performSafetyAction(.mute, target: target) },
+              onBlock: { confirmingBlock = true }
+            )
           }
-          .disabled(work != nil)
-        }
 
-        if let errorMessage {
-          Section { Text(errorMessage).foregroundStyle(.red) }
+          if let errorMessage {
+            CatbirdNotice(tone: .danger, message: Text(errorMessage))
+          }
+
+          if let statusNotice {
+            CatbirdNotice(tone: statusNotice.tone, message: Text(statusNotice.message))
+          }
         }
-        if let statusMessage {
-          Section { Text(statusMessage).foregroundStyle(.secondary) }
-        }
+        .padding(.horizontal, Space.screenMargin)
+        .padding(.vertical, Space.lg)
+        .catbirdMeasure(.form)
+        .catbirdAnimation(MotionIntent.enter, value: target?.did.didString())
+        .catbirdAnimation(MotionIntent.enter, value: errorMessage)
+        .catbirdAnimation(MotionIntent.enter, value: statusNotice)
       }
+      .background(theme.surface(.grouped))
       .navigationTitle("Report or Block")
+      .modifier(SafetySheetInlineTitleModifier())
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Done") { dismiss() }
@@ -85,17 +103,23 @@ struct PlatformAgeSafetyToolsView: View {
       }
       .onChange(of: input) { _, _ in
         invalidateWork()
+        cancelCopyFeedback()
         target = nil
-        statusMessage = nil
+        statusNotice = nil
         errorMessage = nil
       }
       .onChange(of: appStateManager.settingsAccountContextRevision) { _, _ in
         invalidateWork()
+        cancelCopyFeedback()
         target = nil
         report = nil
       }
       .onChange(of: sceneContext.isInvalidated) { _, invalidated in
-        if invalidated { invalidateWork(); report = nil }
+        if invalidated {
+          invalidateWork()
+          cancelCopyFeedback()
+          report = nil
+        }
       }
       .task {
         guard !didAutoLookupInitialTarget else { return }
@@ -104,43 +128,33 @@ struct PlatformAgeSafetyToolsView: View {
           lookUp()
         }
       }
-      .onDisappear { invalidateWork() }
+      .onDisappear {
+        invalidateWork()
+        cancelCopyFeedback()
+      }
     }
-    .modifier(PlatformAgeSafetyToolsSheetSizingModifier())
+    .modifier(SafetyToolsSheetSizingModifier())
   }
 
-  private struct SafetyTarget {
-    let did: DID
-    let post: ComAtprotoRepoStrongRef?
-  }
+  private enum ActiveWork: Equatable { case lookup, mute, block }
+  private enum SafetyAction { case block, mute }
+}
 
-  private struct SafetyReport: Identifiable {
-    let id = UUID()
-    let client: ATProtoClient
-    let accountDID: String
-    let subject: ComAtprotoModerationCreateReport.InputSubjectUnion
-    let description: String
-  }
-
-  private struct AccountContext {
-    let accountDID: String
-    let revision: UInt64
-    let registrationID: UUID
-    let client: ATProtoClient
-  }
-
-  private func captureAccount() -> AccountContext? {
+extension PlatformAgeSafetyToolsView {
+  private func captureAccount() -> PlatformAgeSafetyAccountContext? {
     guard appStateManager.lifecycle.appState === appState,
-          appStateManager.lifecycle.isAuthenticated, !appState.isTransitioningAccounts,
-          !sceneContext.isInvalidated, sceneContext.accountDID == appState.userDID else { return nil }
-    return AccountContext(
+      appStateManager.lifecycle.isAuthenticated, !appState.isTransitioningAccounts,
+      !sceneContext.isInvalidated, sceneContext.accountDID == appState.userDID
+    else { return nil }
+    return PlatformAgeSafetyAccountContext(
       accountDID: appState.userDID,
       revision: appStateManager.settingsAccountContextRevision,
       registrationID: sceneContext.activityRegistrationID,
-      client: appState.client)
+      client: appState.client
+    )
   }
 
-  private func isCurrent(_ account: AccountContext, generation expected: UUID) -> Bool {
+  private func isCurrent(_ account: PlatformAgeSafetyAccountContext, generation expected: UUID) -> Bool {
     guard !Task.isCancelled, generation == expected, let current = captureAccount() else { return false }
     return current.accountDID == account.accountDID && current.revision == account.revision
       && current.registrationID == account.registrationID && current.client === account.client
@@ -150,6 +164,29 @@ struct PlatformAgeSafetyToolsView: View {
     generation = UUID()
     work?.cancel()
     work = nil
+    activeWork = nil
+  }
+
+  private func copyDID(_ did: String) {
+    PlatformApplication.copyToClipboard(did)
+    #if os(iOS)
+      PlatformHaptics.light()
+    #endif
+    copiedDID = did
+    copyResetTask?.cancel()
+    copyResetTask = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(1.8))
+      guard !Task.isCancelled else { return }
+      if copiedDID == did {
+        copiedDID = nil
+      }
+    }
+  }
+
+  private func cancelCopyFeedback() {
+    copyResetTask?.cancel()
+    copyResetTask = nil
+    copiedDID = nil
   }
 
   private func lookUp() {
@@ -157,140 +194,119 @@ struct PlatformAgeSafetyToolsView: View {
     let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
     let requestID = UUID()
     generation = requestID
+    activeWork = .lookup
     target = nil
     errorMessage = nil
-    statusMessage = nil
+    statusNotice = nil
     work = Task { @MainActor in
-      defer { if generation == requestID { work = nil } }
-      do {
-        let parsed = try Self.parseTarget(text)
-        guard isCurrent(account, generation: requestID) else { return }
-        let finish = try appState.preferencesManager.beginSettingsAccountIO()
-        defer { finish?() }
-        let didString: String
-        if parsed.actor.hasPrefix("did:") {
-          didString = parsed.actor
-        } else {
-          didString = try await account.client.resolveHandleToDID(handle: parsed.actor)
+      defer {
+        if generation == requestID {
+          work = nil
+          activeWork = nil
         }
-        guard isCurrent(account, generation: requestID) else { return }
-        let did = try DID(didString: didString)
-        target = SafetyTarget(did: did, post: nil)
-        var postReference: ComAtprotoRepoStrongRef?
-        if let recordKey = parsed.recordKey {
-          let uri = try ATProtocolURI(uriString: "at://\(didString)/app.bsky.feed.post/\(recordKey)")
-          let (code, output) = try await account.client.app.bsky.feed.getPosts(input: .init(uris: [uri]))
-          guard isCurrent(account, generation: requestID) else { return }
-          if (200..<300).contains(code),
-             let post = output?.posts.first(where: { $0.uri == uri && $0.author.did == did }) {
-            postReference = ComAtprotoRepoStrongRef(uri: post.uri, cid: post.cid)
-          } else {
-            statusMessage = String(
-              localized: "This post is unavailable. You can still report, block, or mute its account.",
-              comment: "Safety tools status when looked-up post cannot be retrieved."
-            )
-          }
-        }
-        target = SafetyTarget(did: did, post: postReference)
-      } catch {
-        guard isCurrent(account, generation: requestID) else { return }
-        errorMessage = target == nil
-          ? String(
-            localized: "Couldn’t find this account or post. Check the handle or link and try again.",
-            comment: "Safety tools error when handle or post link lookup fails."
-          )
-          : String(
-            localized: "Couldn’t load this post. You can still report, block, or mute its account.",
-            comment: "Safety tools error when post lookup fails after resolving account."
-          )
       }
+      await runLookup(text: text, account: account, requestID: requestID)
     }
   }
 
-  private func presentReport(for target: SafetyTarget, post: Bool) {
+  private func runLookup(text: String, account: PlatformAgeSafetyAccountContext, requestID: UUID) async {
+    do {
+      let parsed = try PlatformAgeSafetyLookup.parseTarget(text)
+      guard isCurrent(account, generation: requestID) else { return }
+      let finish = try appState.preferencesManager.beginSettingsAccountIO()
+      defer { finish?() }
+      let did = try await PlatformAgeSafetyLookup.resolveDID(for: parsed.actor, client: account.client)
+      guard isCurrent(account, generation: requestID) else { return }
+      target = PlatformAgeSafetyTarget(did: did, post: nil)
+      guard let recordKey = parsed.recordKey else { return }
+      let postReference = try await PlatformAgeSafetyLookup.resolvePostReference(
+        did: did,
+        recordKey: recordKey,
+        client: account.client
+      )
+      guard isCurrent(account, generation: requestID) else { return }
+      if let postReference {
+        target = PlatformAgeSafetyTarget(did: did, post: postReference)
+      } else {
+        statusNotice = PlatformAgeSafetyLookup.unavailablePostNotice
+      }
+    } catch {
+      guard isCurrent(account, generation: requestID) else { return }
+      errorMessage = PlatformAgeSafetyLookup.lookupErrorMessage(resolvedAccount: target != nil)
+    }
+  }
+
+  private func presentReport(for target: PlatformAgeSafetyTarget, post: Bool) {
     guard work == nil, let account = captureAccount() else { return }
-    let subject: ComAtprotoModerationCreateReport.InputSubjectUnion
-    if post, let reference = target.post {
-      subject = .comAtprotoRepoStrongRef(reference)
-    } else {
-      subject = .comAtprotoAdminDefsRepoRef(ComAtprotoAdminDefs.RepoRef(did: target.did))
-    }
-    let didString = target.did.didString()
-    report = SafetyReport(
-      client: account.client, accountDID: account.accountDID, subject: subject,
-      description: post
-        ? String(localized: "Post by \(didString)", comment: "Safety report subject description for a post — variable is author DID.")
-        : String(localized: "Account \(didString)", comment: "Safety report subject description for an account — variable is account DID.")
-    )
+    report = PlatformAgeSafetyLookup.makeReport(target: target, post: post, account: account)
   }
 
-  private enum SafetyAction { case block, mute }
-
-  private func performSafetyAction(_ action: SafetyAction, target: SafetyTarget) {
+  private func performSafetyAction(_ action: SafetyAction, target: PlatformAgeSafetyTarget) {
     guard work == nil, let account = captureAccount(), target.did.didString() != account.accountDID else { return }
     let requestID = UUID()
     generation = requestID
+    activeWork = action == .block ? .block : .mute
     errorMessage = nil
-    statusMessage = nil
+    statusNotice = nil
     work = Task { @MainActor in
-      defer { if generation == requestID { work = nil } }
-      do {
-        guard isCurrent(account, generation: requestID) else { return }
-        let finish = try appState.preferencesManager.beginSettingsAccountIO()
-        defer { finish?() }
-        let success: Bool
-        switch action {
-        case .block: success = try await appState.graphManager.block(did: target.did.didString())
-        case .mute: success = try await appState.graphManager.mute(did: target.did.didString())
+      defer {
+        if generation == requestID {
+          work = nil
+          activeWork = nil
         }
-        guard isCurrent(account, generation: requestID) else { return }
-        guard success else { throw PreferencesManagerError.invalidData }
-        switch action {
-        case .block:
-          blockedDID = target.did.didString()
-          statusMessage = String(localized: "Account blocked.", comment: "Confirmation status after blocking an account in safety tools.")
-        case .mute:
-          mutedDID = target.did.didString()
-          statusMessage = String(localized: "Account muted.", comment: "Confirmation status after muting an account in safety tools.")
-        }
-      } catch {
-        guard isCurrent(account, generation: requestID) else { return }
-        errorMessage = String(localized: "This action could not be completed. Try again.", comment: "Error message when block or mute fails in safety tools.")
       }
+      await runSafetyAction(action, target: target, account: account, requestID: requestID)
     }
   }
 
-  private static func parseTarget(_ text: String) throws -> (actor: String, recordKey: String?) {
-    if text.hasPrefix("at://") {
-      let uri = try ATProtocolURI(uriString: text)
-      guard uri.collection == "app.bsky.feed.post", let key = uri.recordKey else {
-        throw PreferencesManagerError.invalidData
-      }
-      _ = try ATIdentifier(string: uri.authority)
-      return (uri.authority, key)
+  private func runSafetyAction(
+    _ action: SafetyAction,
+    target: PlatformAgeSafetyTarget,
+    account: PlatformAgeSafetyAccountContext,
+    requestID: UUID
+  ) async {
+    do {
+      guard isCurrent(account, generation: requestID) else { return }
+      let finish = try appState.preferencesManager.beginSettingsAccountIO()
+      defer { finish?() }
+      let targetDID = target.did.didString()
+      let success = try await executeSafetyAction(action, targetDID: targetDID)
+      guard isCurrent(account, generation: requestID) else { return }
+      guard success else { throw PreferencesManagerError.invalidData }
+      recordSafetyActionSuccess(action, targetDID: targetDID)
+    } catch {
+      guard isCurrent(account, generation: requestID) else { return }
+      errorMessage = PlatformAgeSafetyLookup.actionErrorMessage
     }
-    if text.contains("://") {
-      guard let url = URLComponents(string: text), url.scheme?.lowercased() == "https",
-            url.host?.lowercased() == "bsky.app", url.user == nil, url.password == nil,
-            url.port == nil else { throw PreferencesManagerError.invalidData }
-      let path = url.path.split(separator: "/").map(String.init)
-      guard (path.count == 2 || path.count == 4), path[0] == "profile",
-            path.count == 2 || path[2] == "post" else { throw PreferencesManagerError.invalidData }
-      _ = try ATIdentifier(string: path[1])
-      return (path[1], path.count == 4 ? path[3] : nil)
+  }
+
+  private func executeSafetyAction(_ action: SafetyAction, targetDID: String) async throws -> Bool {
+    switch action {
+    case .block:
+      return try await appState.graphManager.block(did: targetDID)
+    case .mute:
+      return try await appState.graphManager.mute(did: targetDID)
     }
-    let actor = text.hasPrefix("@") ? String(text.dropFirst()) : text
-    _ = try ATIdentifier(string: actor)
-    return (actor, nil)
+  }
+
+  private func recordSafetyActionSuccess(_ action: SafetyAction, targetDID: String) {
+    switch action {
+    case .block:
+      blockedDID = targetDID
+      statusNotice = PlatformAgeSafetyLookup.actionSuccessNotice(blocked: true)
+    case .mute:
+      mutedDID = targetDID
+      statusNotice = PlatformAgeSafetyLookup.actionSuccessNotice(blocked: false)
+    }
   }
 }
 
-private struct PlatformAgeSafetyToolsSheetSizingModifier: ViewModifier {
+private struct SafetyToolsSheetSizingModifier: ViewModifier {
   func body(content: Content) -> some View {
     #if os(macOS)
-    content.frame(minWidth: 440, idealWidth: 500, minHeight: 420, idealHeight: 520)
+      content.frame(minWidth: 440, idealWidth: 500, minHeight: 420, idealHeight: 520)
     #else
-    content
+      content
     #endif
   }
 }

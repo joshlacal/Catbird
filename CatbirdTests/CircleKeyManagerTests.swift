@@ -42,13 +42,19 @@ final class InMemoryCircleKeychain: CircleKeychain, @unchecked Sendable {
   struct Item { var data: Data; var accessibility: String }
   private let lock = NSLock()
   private var items: [String: [String: Item]] = [:]
+  private var _writeCount = 0
+
+  var writeCount: Int { lock.withLock { _writeCount } }
 
   func read(service: String, account: String) throws -> Data? {
     lock.withLock { items[service]?[account]?.data }
   }
 
   func write(service: String, account: String, data: Data, accessibility: String) throws {
-    lock.withLock { items[service, default: [:]][account] = Item(data: data, accessibility: accessibility) }
+    lock.withLock {
+      _writeCount += 1
+      items[service, default: [:]][account] = Item(data: data, accessibility: accessibility)
+    }
   }
 
   func delete(service: String, account: String) throws {
@@ -204,7 +210,10 @@ actor ScriptedCircleCrypto: CircleOwnerCrypto {
     try changing(circleID, "record") { try $0.record(recordJSON: recordJSON) }
   }
 
+  private(set) var recipientCheckCalls: [String] = []
+
   func checkCircleKeyRecipient(did: String) async throws -> CircleRecipientCheck {
+    recipientCheckCalls.append(did)
     if let wrapError { throw wrapError }
     return CircleRecipientCheck(canReceiveKey: exclusions[did] == nil, reason: exclusions[did])
   }
@@ -281,6 +290,13 @@ actor KeyRecordingCircleTransport: CircleTransport {
   var keyEntries: [BlueCatbirdCircleGetKeys.KeyEntry] = []
   var removeMemberError: (any Error)?
   var addMemberError: (any Error)?
+  var addMembersError: (any Error)?
+  var removeMembersError: (any Error)?
+  var failingAddMemberDIDs: Set<String> = []
+  var failingRemoveMemberDIDs: Set<String> = []
+  var failingPutRkeys: Set<String> = []
+  private(set) var addMembersCalls: [[DID]] = []
+  private(set) var removeMembersCalls: [[DID]] = []
   /// When set for a version, a write at that version is "lost" to another
   /// writer: the stored (read-back) record is this one instead.
   var readBackOverride: [Int: BlueCatbirdCircleKey] = [:]
@@ -294,6 +310,11 @@ actor KeyRecordingCircleTransport: CircleTransport {
   func setRawResponseBody(_ value: Data?) { rawResponseBody = value }
   func setRemoveMemberError(_ value: (any Error)?) { removeMemberError = value }
   func setAddMemberError(_ value: (any Error)?) { addMemberError = value }
+  func setAddMembersError(_ value: (any Error)?) { addMembersError = value }
+  func setRemoveMembersError(_ value: (any Error)?) { removeMembersError = value }
+  func setFailingAddMemberDIDs(_ value: Set<String>) { failingAddMemberDIDs = value }
+  func setFailingRemoveMemberDIDs(_ value: Set<String>) { failingRemoveMemberDIDs = value }
+  func setFailingPutRkeys(_ value: Set<String>) { failingPutRkeys = value }
   func setReadBackOverride(version: Int, record: BlueCatbirdCircleKey) { readBackOverride[version] = record }
   /// When set for a version, the AppView serves these exact bytes for the
   /// written record (e.g. another serializer's key order, or a mangled copy).
@@ -332,6 +353,7 @@ actor KeyRecordingCircleTransport: CircleTransport {
 
   func putKeyRecord(space: SpaceRef, rkey: String, recordJSON: String) async throws -> ATProtocolURI {
     if let putKeyRecordError { throw putKeyRecordError }
+    if failingPutRkeys.contains(rkey) { throw CircleError.upstreamUnavailable }
     events.append("putKeyRecord:\(rkey)")
     puts.append(PutCall(rkey: rkey, recordJSON: recordJSON))
     let uri = try ATProtocolURI(uriString: "at://did:plc:alice/blue.catbird.circle.key/\(rkey)")
@@ -380,12 +402,38 @@ actor KeyRecordingCircleTransport: CircleTransport {
   func addMember(space: SpaceRef, did: DID) async throws {
     events.append("addMember:\(did.didString())")
     if let addMemberError { throw addMemberError }
+    if failingAddMemberDIDs.contains(did.didString()) { throw CircleError.upstreamUnavailable }
     if !roster.contains(did) { roster.append(did) }
+  }
+  func addMembers(space: SpaceRef, dids: [DID]) async throws {
+    addMembersCalls.append(dids)
+    if let addMembersError { throw addMembersError }
+    if let addMemberError { throw addMemberError }
+    for did in dids where failingAddMemberDIDs.contains(did.didString()) {
+      throw CircleError.upstreamUnavailable
+    }
+    for did in dids {
+      events.append("addMember:\(did.didString())")
+      if !roster.contains(did) { roster.append(did) }
+    }
   }
   func removeMember(space: SpaceRef, did: DID) async throws {
     events.append("removeMember:\(did.didString())")
     if let removeMemberError { throw removeMemberError }
+    if failingRemoveMemberDIDs.contains(did.didString()) { throw CircleError.upstreamUnavailable }
     roster.removeAll { $0 == did }
+  }
+  func removeMembers(space: SpaceRef, dids: [DID]) async throws {
+    removeMembersCalls.append(dids)
+    if let removeMembersError { throw removeMembersError }
+    if let removeMemberError { throw removeMemberError }
+    for did in dids where failingRemoveMemberDIDs.contains(did.didString()) {
+      throw CircleError.upstreamUnavailable
+    }
+    for did in dids {
+      events.append("removeMember:\(did.didString())")
+      roster.removeAll { $0 == did }
+    }
   }
   func listMembers(space: SpaceRef) async throws -> [CircleMember] {
     roster.map { CircleMember(did: $0, read: true, write: true) }
@@ -1409,4 +1457,186 @@ extension CircleKeyManagerTests {
     }
     #expect(try await h.store.latestVersion(spaceURI: KeyFixtures.space) == nil)
   }
+
+  @Test("Operations on distinct Circles run concurrently without blocking each other")
+  func distinctCirclesExecuteConcurrently() async throws {
+    let barrier = RendezvousBarrier(expected: 2)
+    let transport = BarrierCircleTransport(getKeysBarrier: barrier, listMembersBarrier: nil)
+    let store = CircleKeyStore(accountDID: KeyFixtures.owner.didString(), keychain: InMemoryCircleKeychain())
+    let manager = CircleKeyManager(
+      crypto: ScriptedCircleCrypto(), store: store, transport: transport, ownerDID: KeyFixtures.owner)
+
+    let circleA = KeyFixtures.circle
+    let circleB = BlueCatbirdCircleDefs.CircleSummary(
+      uri: try SpaceRef(uriString: "at:space/did:plc:alice/blue.catbird.circle.encrypted/3encb"),
+      circleId: try TID(tidString: "3l7familycirb"),
+      name: "Second",
+      owner: KeyFixtures.owner,
+      memberCount: 1,
+      muted: nil
+    )
+
+    async let firstRefresh = manager.refreshKeys(circle: circleA)
+    async let secondRefresh = manager.refreshKeys(circle: circleB)
+    _ = try await (firstRefresh, secondRefresh)
+    #expect(await barrier.peakConcurrent == 2)
+  }
+
+  @Test("Operations on the same Circle remain strictly serialized in FIFO order")
+  func sameCircleOperationsStayFIFO() async throws {
+    let harness = CircleKeyHarness()
+    let recorder = SequenceRecorder()
+    let gate = SignalGate()
+
+    let first = Task {
+      try await harness.manager.serialized(circle: KeyFixtures.circle) {
+        await recorder.record("start-1")
+        await gate.wait()
+        await recorder.record("end-1")
+      }
+    }
+    await recorder.waitFor("start-1")
+
+    let second = Task {
+      try await harness.manager.serialized(circle: KeyFixtures.circle) {
+        await recorder.record("start-2")
+        await recorder.record("end-2")
+      }
+    }
+
+    // Give second task a chance to attempt entry while first is blocked.
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(await recorder.events == ["start-1"])
+
+    await gate.open()
+    try await first.value
+    try await second.value
+
+    #expect(await recorder.events == ["start-1", "end-1", "start-2", "end-2"])
+  }
+
+  @Test("serverView runs getKeys and listMembers concurrently")
+  func serverViewOverlapsGetKeysAndListMembers() async throws {
+    let barrier = RendezvousBarrier(expected: 2)
+    let transport = BarrierCircleTransport(getKeysBarrier: barrier, listMembersBarrier: barrier)
+    let store = CircleKeyStore(accountDID: KeyFixtures.owner.didString(), keychain: InMemoryCircleKeychain())
+    let manager = CircleKeyManager(
+      crypto: ScriptedCircleCrypto(), store: store, transport: transport, ownerDID: KeyFixtures.owner)
+
+    _ = try await manager.serverView(KeyFixtures.circle)
+    #expect(await barrier.peakConcurrent == 2)
+  }
+}
+
+/// Releases all waiters once `expected` concurrent callers have arrived.
+actor RendezvousBarrier {
+  private let expected: Int
+  private var arrived = 0
+  private(set) var peakConcurrent = 0
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+
+  init(expected: Int) { self.expected = expected }
+
+  func arrive() async {
+    arrived += 1
+    peakConcurrent = max(peakConcurrent, arrived)
+    if arrived >= expected {
+      let toResume = waiters
+      waiters.removeAll()
+      for continuation in toResume { continuation.resume() }
+    } else {
+      await withCheckedContinuation { continuation in
+        waiters.append(continuation)
+      }
+    }
+  }
+}
+
+actor SignalGate {
+  private var opened = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+
+  func wait() async {
+    if opened { return }
+    await withCheckedContinuation { waiters.append($0) }
+  }
+
+  func open() {
+    opened = true
+    let toResume = waiters
+    waiters.removeAll()
+    for continuation in toResume { continuation.resume() }
+  }
+}
+
+actor SequenceRecorder {
+  private(set) var events: [String] = []
+  private var waiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+  func record(_ event: String) {
+    events.append(event)
+    if let toResume = waiters.removeValue(forKey: event) {
+      for continuation in toResume { continuation.resume() }
+    }
+  }
+
+  func waitFor(_ event: String) async {
+    if events.contains(event) { return }
+    await withCheckedContinuation { waiters[event, default: []].append($0) }
+  }
+}
+
+private actor BarrierCircleTransport: CircleTransport {
+  let publicEndpointCallCount: Int = 0
+  let getKeysBarrier: RendezvousBarrier?
+  let listMembersBarrier: RendezvousBarrier?
+
+  init(getKeysBarrier: RendezvousBarrier?, listMembersBarrier: RendezvousBarrier?) {
+    self.getKeysBarrier = getKeysBarrier
+    self.listMembersBarrier = listMembersBarrier
+  }
+
+  func getKeys(space: SpaceRef, sinceVersion: Int?) async throws -> CircleKeysResponse {
+    if let getKeysBarrier { await getKeysBarrier.arrive() }
+    return .testing([], latest: 0, raw: [:])
+  }
+
+  func listMembers(space: SpaceRef) async throws -> [CircleMember] {
+    if let listMembersBarrier { await listMembersBarrier.arrive() }
+    return []
+  }
+
+  func createSpace(skey: String, circleId: String, name: String, memberDIDs: [DID]) async throws -> CircleSummary {
+    KeyFixtures.circle
+  }
+  func deleteSpace(space: SpaceRef) async throws {}
+  func addMember(space: SpaceRef, did: DID) async throws {}
+  func removeMember(space: SpaceRef, did: DID) async throws {}
+  func capabilities() async throws -> CircleCapability {
+    CircleCapability(enabled: true, protocolRevision: CircleConfiguration.protocolRevision, supportsImages: true)
+  }
+  func listCircles(cursor: String?) async throws -> CircleListPage { CircleListPage(circles: [], cursor: nil) }
+  func getFeed(space: SpaceRef?, cursor: String?) async throws -> CircleFeedPage {
+    CircleFeedPage(items: [], cursor: nil)
+  }
+  func getPostThread(uri: ATProtocolURI, space: SpaceRef) async throws -> CircleThreadPage {
+    throw CircleError.invalidResponse
+  }
+  func listNotifications(cursor: String?) async throws -> CircleNotificationPage {
+    CircleNotificationPage(notifications: [], cursor: nil)
+  }
+  func media(space: SpaceRef, authorDID: DID, cid: CID) async throws -> Data { Data() }
+  func updatePreferences(space: SpaceRef, muted: Bool) async throws -> Bool { muted }
+  func report(
+    post: ATProtocolURI, circle: CircleSummary, reason: CircleReportReason, details: String?
+  ) async throws -> UUID { UUID() }
+  func activateCircle(space: SpaceRef) async throws -> CircleSummary { KeyFixtures.circle }
+  func publishPost(destination: CircleSummary, draft: CirclePostDraft) async throws -> ATProtocolURI {
+    throw CircleError.invalidResponse
+  }
+  func like(post: AppBskyFeedDefs.PostView, circle: CircleSummary) async throws -> ATProtocolURI {
+    throw CircleError.invalidResponse
+  }
+  func deletePost(uri: ATProtocolURI, circle: CircleSummary) async throws {}
+  func deleteLike(uri: ATProtocolURI, circle: CircleSummary) async throws {}
 }

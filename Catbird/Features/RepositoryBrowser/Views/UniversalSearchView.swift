@@ -14,7 +14,12 @@ struct RepositoryUniversalSearchView: View {
     
     init(repository: RepositoryRecord) {
         self.repository = repository
-        self._viewModel = State(wrappedValue: UniversalSearchViewModel(repositoryID: repository.id))
+    self._viewModel = State(
+      wrappedValue: UniversalSearchViewModel(
+        repositoryID: repository.id,
+        accountDID: repository.userDID
+      )
+    )
     }
     
     var body: some View {
@@ -230,6 +235,8 @@ struct RepositoryUniversalSearchView: View {
 @Observable
 final class UniversalSearchViewModel {
     private let repositoryID: UUID
+  private let accountDID: String
+  private let defaults: UserDefaults
     private var modelContext: ModelContext?
     private var searchTask: Task<Void, Never>?
     
@@ -246,8 +253,14 @@ final class UniversalSearchViewModel {
     var confidenceThreshold: Double = 0.0
     var includeParseErrors = false
     
-    init(repositoryID: UUID) {
+  init(
+    repositoryID: UUID,
+    accountDID: String,
+    defaults: UserDefaults = .standard
+  ) {
         self.repositoryID = repositoryID
+    self.accountDID = accountDID
+    self.defaults = defaults
         loadSearchHistory()
     }
     
@@ -694,15 +707,15 @@ final class UniversalSearchViewModel {
     
     func clearSearchHistory() {
         searchHistory = []
-        saveSearchHistory()
+    RepositorySearchHistoryStore.clear(for: accountDID, in: defaults)
     }
     
     private func loadSearchHistory() {
-        searchHistory = UserDefaults.standard.stringArray(forKey: "RepositorySearchHistory") ?? []
+    searchHistory = RepositorySearchHistoryStore.load(for: accountDID, in: defaults)
     }
     
     private func saveSearchHistory() {
-        UserDefaults.standard.set(searchHistory, forKey: "RepositorySearchHistory")
+    RepositorySearchHistoryStore.save(searchHistory, for: accountDID, in: defaults)
     }
 }
 

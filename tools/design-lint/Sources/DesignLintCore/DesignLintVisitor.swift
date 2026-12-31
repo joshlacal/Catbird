@@ -36,11 +36,15 @@ public struct FileRuleExemptions: Sendable {
       exempt.insert(.rawFont)
     }
 
-    if normalized.hasSuffix("CatbirdFeedWidget/Shared/WidgetDesignSystem.swift")
-      || normalized.hasSuffix("CatbirdNotificationWidget/NotificationWidgetDesignSystem.swift")
-    {
+    if normalized.contains("Packages/CatbirdShared/Sources/CatbirdSharedUI/") {
       exempt.insert(.rawCornerRadius)
       exempt.insert(.rawFont)
+    }
+
+    if normalized.hasSuffix("CatbirdFeedWidget/Shared/WidgetDesignSystem.swift")
+      || normalized.hasSuffix("CatbirdNotificationWidget/NotificationWidgetDesignSystem.swift")
+      || normalized.hasSuffix("SharedDraftImporter/ShareDesignSystem.swift")
+    {
       exempt.insert(.rawColor)
     }
 

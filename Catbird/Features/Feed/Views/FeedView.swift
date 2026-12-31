@@ -65,7 +65,7 @@ struct FeedView: View {
           navigationPath: $path
         )
         .opacity(appState.isTransitioningAccounts ? 0.0 : 1.0)
-        .animation(.easeInOut(duration: 0.3), value: appState.isTransitioningAccounts)
+        .catbirdAnimation(MotionIntent.enter, value: appState.isTransitioningAccounts)
       } else {
         ProgressView("Loading feed…")
       }

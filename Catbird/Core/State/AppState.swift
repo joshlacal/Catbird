@@ -629,6 +629,9 @@ final class AppState {
     chatUnreadCount + mlsUnreadCount
   }
 
+  /// Centralized OS app icon and macOS Dock badge coordinator for this account
+  @MainActor @ObservationIgnored lazy var badgeCoordinator: AppBadgeCoordinator = makeBadgeCoordinator()
+
   /// Chat manager for handling Bluesky chat operations
   @ObservationIgnored let chatManager: ChatManager
 
@@ -1084,6 +1087,7 @@ final class AppState {
     mlsStartupTask = nil
     startMLSIfEnabled()
     scheduleGraphCacheHydration()
+    badgeCoordinator.reconcile(force: true)
   }
 
   /// Whether MLS / Spaces runtime work is permitted for this account: encrypted chat is on
@@ -1158,6 +1162,7 @@ final class AppState {
     let retirement = Task { @MainActor [self] in
       try await suspendForAccountSwitch()
       ageAccess.suspend()
+      notificationManager.clearLocalNotificationState()
     }
     accountRetirementTask = retirement
     try await retirement.value
@@ -1283,6 +1288,7 @@ final class AppState {
     circleCapabilityProbeState = .notStarted
     circleCapability = .unknown
     circleEnablementUnconfirmed = false
+    resetUnreadCountsForAccountCleanup()
 
     Task {
       await coordinator?.close()
@@ -4387,6 +4393,7 @@ final class AppState {
     mlsConversationsDidChange += 1
     mlsSyncIncompleteConversationIDs = []
     mlsUnreadCount = 0
+    badgeCoordinator.updateMLSUnread(0)
     circleEncryptionCache.reset()
     circleOpenerCache.reset()
     await CircleKeyStoreRegistry.shared.invalidate(accountDID: userDID)
@@ -4911,6 +4918,7 @@ final class AppState {
       ) { [weak self] _ in
         Task { @MainActor [weak self] in
           guard let self else { return }
+          self.badgeCoordinator.reconcile(force: true)
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
           self.resumeCircleStoryWork()
@@ -4928,6 +4936,7 @@ final class AppState {
       ) { [weak self] _ in
         Task { @MainActor [weak self] in
           guard let self else { return }
+          self.badgeCoordinator.reconcile(force: true)
           self.notificationManager.scheduleUnreadCheck()
           self.scheduleGraphCacheHydration()
           self.resumeCircleStoryWork()
@@ -4948,6 +4957,7 @@ final class AppState {
       chatUnreadCount = newCount
       logger.debug("Chat unread count updated: \(newCount)")
     }
+    badgeCoordinator.updateChatUnread(chatUnreadCount)
   }
 
   /// Update MLS unread count from current canonical conversation projection, leaving out
@@ -4966,6 +4976,7 @@ final class AppState {
       mlsUnreadCount = unreadCountTotal
       logger.debug("MLS unread count updated: \(unreadCountTotal)")
     }
+    badgeCoordinator.updateMLSUnread(mlsUnreadCount)
   }
 
   // MARK: - MLS (Encrypted Messaging)
