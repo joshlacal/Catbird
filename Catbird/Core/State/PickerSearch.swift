@@ -45,14 +45,6 @@ final class PickerSearch<Item> {
     look()
   }
 
-  func reset() {
-    task?.cancel()
-    task = nil
-    query = ""
-    lookup = nil
-    phase = .idle
-  }
-
   private func look() {
     task?.cancel()
     guard !query.isEmpty, let lookup else {

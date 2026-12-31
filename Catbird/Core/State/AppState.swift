@@ -581,7 +581,7 @@ final class AppState {
   @ObservationIgnored let feedFilterSettings: FeedFilterSettings
 
   /// Notification manager for handling push notifications
-  @ObservationIgnored var notificationManager = NotificationManager()
+  @ObservationIgnored let notificationManager = NotificationManager()
 
   /// Activity subscription manager for app-level access
   @ObservationIgnored
@@ -6204,7 +6204,7 @@ final class AppState {
       return nil
     }
     let subscriptions = stored.labelers
-    let labelerDIDs = effectiveModerationLabelerDIDs(from: subscriptions)
+    let labelerDIDs = subscriptions.map { $0.did.didString() }
     moderationLabelerDIDs = labelerDIDs
     seedModerationDefinitionsFromDisk(labelerDIDs: labelerDIDs)
     applyModerationPolicy(
