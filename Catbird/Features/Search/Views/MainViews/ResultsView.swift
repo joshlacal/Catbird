@@ -1,12 +1,3 @@
-//
-//  ResultsView.swift
-//  Catbird
-//
-//  Created on 3/9/25.
-//  Updated for WS-A G01 Segmentation (Top, Latest, People, Feeds, Starter Packs).
-//
-
-import NukeUI
 import Petrel
 import SwiftUI
 
@@ -15,9 +6,12 @@ struct ResultsView: View {
   var viewModel: RefinedSearchViewModel
   @Binding var path: CatbirdNavigationPath
   @Binding var selectedContentType: ContentType
+  @State private var communitySearch: CommunitySearchSession
+  private let showCommunities: Bool
   /// Clears the search field and returns to Discovery.
   let onReset: () -> Void
   @Environment(AppState.self) private var appState
+  @Environment(\.communityServiceOverride) private var catalog
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.displayScale) private var displayScale
@@ -27,43 +21,59 @@ struct ResultsView: View {
     viewModel: RefinedSearchViewModel,
     path: Binding<CatbirdNavigationPath>,
     selectedContentType: Binding<ContentType>,
+    communitySearch: CommunitySearchSession? = nil,
+    showCommunities: Bool = true,
     onReset: @escaping () -> Void
   ) {
     self.viewModel = viewModel
     self._path = path
     self._selectedContentType = selectedContentType
+    self._communitySearch = State(initialValue: communitySearch ?? CommunitySearchSession())
+    self.showCommunities = showCommunities
     self.onReset = onReset
   }
 
   public var body: some View {
     Group {
-      if let error = viewModel.searchError {
+      if isPostScope && !viewModel.postResults.isEmpty && viewModel.searchError == nil {
+        postResultsView
+      } else {
         List {
-          Section {
-            SearchErrorView(
-              error: error,
-              retryAction: {
-                Task { await retrySearch() }
+          communityResults
+          if let error = viewModel.searchError {
+            Section {
+              SearchErrorView(error: error, retryAction: { Task { await retrySearch() } })
+                .modifier(SearchSuggestionRowModifier())
+            }
+          } else {
+            switch selectedContentType {
+            case .top, .latest:
+              if viewModel.isSearchInFlight {
+                loadingResultsSection
+              } else {
+                emptyResultsSection(for: selectedContentType)
               }
-            )
-            .listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
+            case .people:
+              profileResultsSection
+            case .feeds:
+              feedResultsSection
+            case .starterPacks:
+              starterPackResultsSection
+            }
           }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
-      } else {
-        switch selectedContentType {
-        case .top, .latest:
-          postResultsView
-        case .people, .feeds, .starterPacks:
-          nonPostResultsList
-        }
       }
     }
-    .task(id: appState.userDID) { await appState.feedLibraryActions.refresh() }
+    .task(id: appState.userDID) {
+      guard catalog == nil || catalog is LiveCatbirdIntelligenceService else { return }
+      await appState.feedLibraryActions.refresh()
+    }
+    .onChange(of: CommunitySearchRequest(search: viewModel, appState: appState)) { _, request in
+      communitySearch.discardUnlessCurrent(request)
+    }
     .refreshable {
       if let client = appState.atProtoClient {
         await viewModel.refreshSearch(client: client, displayScale: displayScale)
@@ -71,70 +81,34 @@ struct ResultsView: View {
     }
   }
 
-  private var nonPostResultsList: some View {
-    List {
-      switch selectedContentType {
-      case .people:
-        profileResultsSection
-      case .feeds:
-        feedResultsSection
-      case .starterPacks:
-        starterPackResultsSection
-      case .top, .latest:
-        EmptyView()
-      }
-    }
-    .listStyle(.plain)
-    .scrollContentBackground(.hidden)
-    .background(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
+  private var isPostScope: Bool {
+    selectedContentType == .top || selectedContentType == .latest
   }
 
-  // MARK: - Post Results Section (Top / Latest)
-
-  @ViewBuilder
   private var postResultsView: some View {
-    if viewModel.isSearchInFlight && viewModel.postResults.isEmpty {
-      List {
-        loadingResultsSection
+    PostListCollectionView(
+      posts: viewModel.postResults,
+      headerView: postResultsHeader,
+      hasMore: viewModel.postCursor != nil,
+      isLoadingMore: viewModel.isLoadingMoreResults,
+      footerState: viewModel.loadMoreError != nil
+        ? .failed : (viewModel.postCursor != nil && viewModel.isLoadingMoreResults ? .loading : .hidden),
+      onLoadMore: {
+        if let client = appState.atProtoClient {
+          await viewModel.loadMoreResults(client: client)
+        }
+      },
+      onRefresh: {
+        if let client = appState.atProtoClient {
+          await viewModel.refreshSearch(client: client, displayScale: displayScale)
+        }
+      },
+      appState: appState,
+      accessibilityIdentifier: "search.postResults",
+      rowView: { post in
+        SearchPostResultRowHostView(post: post, viewModel: viewModel, path: $path, appState: appState)
       }
-      .listStyle(.plain)
-      .scrollContentBackground(.hidden)
-      .background(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
-    } else if viewModel.postResults.isEmpty {
-      List {
-        emptyResultsSection(for: selectedContentType)
-      }
-      .listStyle(.plain)
-      .scrollContentBackground(.hidden)
-      .background(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
-    } else {
-      PostListCollectionView(
-        posts: viewModel.postResults,
-        headerView: detectedLanguagesHeader,
-        hasMore: viewModel.postCursor != nil,
-        isLoadingMore: viewModel.isLoadingMoreResults,
-        footerState: viewModel.loadMoreError != nil ? .failed : (viewModel.postCursor != nil ? (viewModel.isLoadingMoreResults ? .loading : .hidden) : .hidden),
-        onLoadMore: {
-          if let client = appState.atProtoClient {
-            await viewModel.loadMoreResults(client: client)
-          }
-        },
-        onRefresh: {
-          if let client = appState.atProtoClient {
-            await viewModel.refreshSearch(client: client, displayScale: displayScale)
-          }
-        },
-        appState: appState,
-        accessibilityIdentifier: "search.postResults"
-      ) { post in
-        SearchPostResultRow(
-          post: post,
-          viewModel: viewModel,
-          path: $path,
-          appState: appState
-        )
-      }
-    }
+    )
   }
 
   private var loadingResultsSection: some View {
@@ -149,18 +123,26 @@ struct ResultsView: View {
     }
   }
 
-  private var detectedLanguagesHeader: AnyView? {
+  private var shouldShowCommunities: Bool {
+    showCommunities && CommunitySearchRequest(search: viewModel, appState: appState) != nil
+  }
+
+  @ViewBuilder
+  private var communityResults: some View {
+    if shouldShowCommunities {
+      CommunitySearchMatches(search: viewModel, session: communitySearch, path: $path)
+        .modifier(SearchSuggestionRowModifier())
+    }
+  }
+
+  private var postResultsHeader: AnyView? {
     let languages = viewModel.languagesToOffer(
       contentLanguages: appState.appSettings.contentLanguages, locale: locale)
-    guard !languages.isEmpty else { return nil }
+    guard !languages.isEmpty || shouldShowCommunities else { return nil }
     return AnyView(
-      DetectedQueryLanguagesAdmonition(
-        detectedLanguages: languages,
-        onSelectLanguage: { langCode in
-          if let client = appState.atProtoClient {
-            viewModel.selectDetectedLanguage(langCode, client: client)
-          }
-        }
+      SearchPostSummary(
+        viewModel: viewModel, appState: appState,
+        communitySearch: showCommunities ? communitySearch : nil, path: $path
       )
     )
   }
@@ -178,9 +160,11 @@ struct ResultsView: View {
     .listRowSeparator(.hidden)
     .listRowBackground(Color.dynamicBackground(appState.themeManager, currentScheme: colorScheme))
   }
+}
 
-  // MARK: - Profile Results Section (People)
+// MARK: - People, feed and pack results
 
+extension ResultsView {
   private var profileResultsSection: some View {
     Group {
       if viewModel.isSearchInFlight && viewModel.profileResults.isEmpty {
@@ -287,7 +271,9 @@ struct ResultsView: View {
       }
     }
   }
+}
 
+extension ResultsView {
   // MARK: - Pagination Indicator
 
   @ViewBuilder
@@ -395,8 +381,7 @@ struct ResultsView: View {
 
   /// Filters only apply to post results, so they only explain an empty Top or Latest list.
   private var hasActiveFilters: Bool {
-    (selectedContentType == .top || selectedContentType == .latest)
-      && viewModel.filterState.activeFilterCount > 0
+    isPostScope && viewModel.filterState.activeFilterCount > 0
   }
 
   private func clearFilters() {
@@ -411,43 +396,5 @@ struct ResultsView: View {
     viewModel.searchError = nil
     viewModel.loadMoreError = nil
     await viewModel.refreshSearch(client: client, displayScale: displayScale)
-  }
-}
-
-/// Renders a single post search result and observes `viewModel.replyParentAuthors`
-/// so reply posts display "In reply to @handle" or "In reply to you".
-private struct SearchPostResultRow: View {
-  let post: AppBskyFeedDefs.PostView
-  let viewModel: RefinedSearchViewModel
-  @Binding var path: CatbirdNavigationPath
-  let appState: AppState
-
-  var body: some View {
-    let parentDID = RefinedSearchViewModel.replyParentDID(for: post)
-    let isToYou = parentDID != nil && parentDID == appState.userDID
-    let replyParentAuthor = isToYou ? nil : viewModel.replyParentAuthor(for: post)
-
-    Button {
-      path.append(NavigationDestination.post(post.uri))
-    } label: {
-      VStack(spacing: 0) {
-        PostView(
-          post: post,
-          grandparentAuthor: replyParentAuthor,
-          isParentPost: false,
-          isSelectable: false,
-          path: $path,
-          appState: appState,
-          isToYou: isToYou
-        )
-        .mainContentFrame()
-        .padding(.horizontal, Space.xs)
-        .padding(.top, Space.md)
-
-        CatbirdHairline(extent: .fullWidth)
-          .platformIgnoresSafeArea(.container, edges: .horizontal)
-      }
-    }
-    .buttonStyle(.plain)
   }
 }
