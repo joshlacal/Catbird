@@ -16,6 +16,7 @@ struct MessageRequestPendingReplyRetry: Equatable, Identifiable, Sendable {
   let item: MessageRequestItem
   let acceptance: MessageRequestAcceptance
   let unsentText: String
+  let messageID: String?
   let failureMessage: String
 
   var id: String { "\(accountDID):\(item.id)" }
@@ -374,7 +375,13 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
     }
     guard begin(.accept, on: item) else { return .cancelled }
     defer { end(item) }
-    return await sendAcceptedReply(acceptance: acceptance, item: item, text: trimmed, generation: generation)
+    return await sendAcceptedReply(
+      acceptance: acceptance,
+      item: item,
+      text: trimmed,
+      messageID: nil,
+      generation: generation
+    )
   }
 
   func retryAcceptedReply(
@@ -391,7 +398,14 @@ final class LiveMessageRequestsStore: MessageRequestsStore {
     }
     guard begin(.accept, on: pending.item) else { return .cancelled }
     defer { end(pending.item) }
-    return await sendAcceptedReply(acceptance: acceptance, item: pending.item, text: trimmed, generation: generation)
+    let messageID = trimmed == pending.unsentText ? pending.messageID : nil
+    return await sendAcceptedReply(
+      acceptance: acceptance,
+      item: pending.item,
+      text: trimmed,
+      messageID: messageID,
+      generation: generation
+    )
   }
 
   func decline(_ item: MessageRequestItem) async -> Bool {
@@ -622,7 +636,7 @@ extension LiveMessageRequestsStore {
     var currentAccountDID: @MainActor () -> String
     var acceptItem: (@MainActor (MessageRequestItem) async -> MessageRequestAcceptance?)?
     var sendBlueskyReply: (@MainActor (String, String) async -> Bool)?
-    var sendEncryptedReply: (@MainActor (String, String, UUID) async throws -> Void)?
+    var sendEncryptedReply: (@MainActor (String, String, String, UUID) async throws -> Void)?
   }
 
   fileprivate func pendingReplyRetry(for acceptance: MessageRequestAcceptance) -> MessageRequestPendingReplyRetry? {
@@ -658,6 +672,7 @@ extension LiveMessageRequestsStore {
     acceptance: MessageRequestAcceptance,
     item: MessageRequestItem,
     text: String,
+    messageID: String?,
     generation: UUID
   ) async -> MessageRequestAcceptAndReplyResult {
     switch acceptance {
@@ -675,6 +690,7 @@ extension LiveMessageRequestsStore {
         acceptance: acceptance,
         item: item,
         text: text,
+        messageID: messageID,
         generation: generation
       )
     }
@@ -711,6 +727,7 @@ extension LiveMessageRequestsStore {
         item: item,
         acceptance: acceptance,
         unsentText: text,
+        messageID: nil,
         failureMessage: failureMessage
       )
     )
@@ -722,15 +739,21 @@ extension LiveMessageRequestsStore {
     acceptance: MessageRequestAcceptance,
     item: MessageRequestItem,
     text: String,
+    messageID: String?,
     generation: UUID
   ) async -> MessageRequestAcceptAndReplyResult {
+    let resolvedMessageID = messageID ?? UUID().uuidString.lowercased()
     do {
       if let sendOverride = replyHooks?.sendEncryptedReply {
-        try await sendOverride(conversationID, text, generation)
+        try await sendOverride(conversationID, resolvedMessageID, text, generation)
       } else {
         let coordinator = try await currentCoordinator(generation: generation)
         try ensureCurrent(coordinator, generation: generation)
-        _ = try await coordinator.sendMessage(conversationId: conversationID, text: text)
+        _ = try await coordinator.sendMessage(
+          conversationId: conversationID,
+          messageId: resolvedMessageID,
+          text: text
+        )
         try ensureCurrent(coordinator, generation: generation)
       }
       guard !Task.isCancelled, isCurrentAccount(generation: generation) else { return .cancelled }
@@ -753,6 +776,7 @@ extension LiveMessageRequestsStore {
           item: item,
           acceptance: acceptance,
           unsentText: text,
+          messageID: resolvedMessageID,
           failureMessage: failureMessage
         )
       )

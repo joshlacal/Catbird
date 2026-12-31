@@ -151,7 +151,7 @@ struct MessageRequestAcceptAndReplyTests {
     let appState = await makeAcceptAndReplyTestAppState(userDID: accountDID)
     let item = makeAcceptAndReplyTestItem(id: "mls:designcrit", origin: .encryptedLegacy(conversationID: "designcrit"))
     var acceptCalls = 0
-    var sendCalls = 0
+    var sentMessageIDs: [String] = []
     var shouldThrow = true
 
     let store = LiveMessageRequestsStore(
@@ -162,8 +162,8 @@ struct MessageRequestAcceptAndReplyTests {
           acceptCalls += 1
           return .encrypted(conversationID: accepted.conversationID)
         },
-        sendEncryptedReply: { _, _, _ in
-          sendCalls += 1
+        sendEncryptedReply: { _, messageID, _, _ in
+          sentMessageIDs.append(messageID)
           if shouldThrow {
             throw SampleSendError.transportFailed
           }
@@ -180,8 +180,12 @@ struct MessageRequestAcceptAndReplyTests {
     #expect(unsentText == "Sounds good!")
     #expect(!message.isEmpty)
     #expect(acceptCalls == 1)
-    #expect(sendCalls == 1)
-    #expect(store.pendingReplyRetry(for: "mls:designcrit")?.unsentText == "Sounds good!")
+    #expect(sentMessageIDs.count == 1)
+    let firstMessageID = try #require(sentMessageIDs.first)
+    #expect(!firstMessageID.isEmpty)
+    let retryState = try #require(store.pendingReplyRetry(for: "mls:designcrit"))
+    #expect(retryState.unsentText == "Sounds good!")
+    #expect(retryState.messageID == firstMessageID)
 
     shouldThrow = false
     let retryResult = await store.retryAcceptedReply(
@@ -190,7 +194,7 @@ struct MessageRequestAcceptAndReplyTests {
     )
     #expect(retryResult == .accepted(.encrypted(conversationID: "designcrit")))
     #expect(acceptCalls == 1)
-    #expect(sendCalls == 2)
+    #expect(sentMessageIDs == [firstMessageID, firstMessageID])
     #expect(store.pendingReplyRetries.isEmpty)
   }
 
@@ -269,7 +273,7 @@ struct MessageRequestAcceptAndReplyFencingTests {
       replyHooks: .init(
         currentAccountDID: { self.accountDID },
         acceptItem: { accepted in .encrypted(conversationID: accepted.conversationID) },
-        sendEncryptedReply: { _, _, _ in
+        sendEncryptedReply: { _, _, _, _ in
           throw CancellationError()
         }
       )
