@@ -147,7 +147,7 @@ struct FeedFilterSettingsView: View {
           )
         }.settingsControl(.init(rawValue: "intel.originalsOnly"))
       } header: { FeedSettingsSourceHeader(title: "Hidden Reposts", source: .thisDevice) } footer: {
-        Text("Keep an account’s original posts while hiding its reposts. You can also choose accounts when you set up feeds in Find Communities.")
+        Text("Keep an account’s original posts while hiding its reposts.")
       }
       Section {
         NavigationLink {

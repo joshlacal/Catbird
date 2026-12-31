@@ -3,22 +3,14 @@ import UIKit
 
 // MARK: - Feed Pagination Footer Cell
 
-/// The last row of a non-empty feed (`FeedPaginationFooterState`): a spinner while more pages may
-/// load, a retry after a failed page, or a quiet end-of-feed line.
-///
-/// It is drawn in UIKit because the hosted SwiftUI footer cost about 19 ms of main-thread time the
-/// first time it scrolled in, which a timeline reaches at every pagination boundary. The spinner
-/// and the labels are created the first time the cell shows their state, the retry button with the
-/// cell, and all are kept: a later state change only shows and hides them. Frames are set by hand
-/// from measured sizes, without Auto Layout, and the self-sizing height is the computed layout's.
-///
-  /// The labels and the retry action use the reader's Catbird font. Only the spinner
-  /// follows the system content size category directly, as the hosted ProgressView did.
+  /// Shows the page action, loading, retry or end state at the bottom of a feed.
+  /// The hosted footer took ~19 ms on first display. UIKit reuses the controls,
+  /// measures their frames once per layout and uses that height for self-sizing.
+  /// The labels and button use the reader’s Catbird font. Only the spinner
+  /// follows the system content size category directly.
 final class FeedPaginationFooterCell: UICollectionViewCell {
-  /// The feed registers this cell by reuse identifier rather than with a `CellRegistration`: a
-  /// registration bridges its item to Objective-C on every dequeue, and the first bridge of a
-  /// `Void` item searches every protocol conformance in the process, which cost about 5 ms in the
-  /// frame where the footer first scrolled in.
+    /// A reuse identifier avoids the first Objective-C bridge of a `Void` item,
+    /// which cost ~5 ms when using `CellRegistration`.
   static let reuseIdentifier = "FeedPaginationFooterCell"
 
   // MARK: - Content
@@ -48,9 +40,7 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
   /// The medium spinner's own size, which `ProgressView` scales with the body text style.
   private var mediumSpinnerSide: CGFloat = 0
     private(set) var failureLabel: UILabel?
-  /// Created with the cell, so it has the cell's traits when it measures itself: a button added
-  /// while the cell was being configured still measured itself at the previous content size
-  /// category.
+    /// A button added during configuration may measure with stale content size traits.
     let retryButton: UIButton
     private(set) var endLabel: UILabel?
     private(set) var endTwig: FeedEndTwigView?
@@ -61,6 +51,7 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
   private var fontManager: FontManager?
   private var onRetry: (@MainActor () -> Void)?
   /// The text inputs each label was last styled for (`textKey`).
+    private var actionTextKey: Int?
   private var failureTextKey: Int?
   private var endTextKey: Int?
   private var cachedLayout: Layout?
@@ -117,27 +108,40 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
   }
 
   /// Shows `state`'s views, creating them the first time, and hides the other states' views.
-  private func showViews(for state: FeedPaginationFooterState) {
-    let visible: [UIView]
+    private func showViews(for state: FeedPaginationFooterState) {
+      let visible: [UIView]
       var decoration: UIView?
-    switch state {
-    case .loading:
-      let spinner = spinner ?? makeSpinner()
-      spinner.startAnimating()
-      visible = [spinner]
-    case .failed:
-      spinner?.stopAnimating()
-      visible = [failureLabel ?? makeFailureLabel(), retryButton]
-    case .end:
-      spinner?.stopAnimating()
-      visible = [endLabel ?? makeEndLabel()]
+      switch state {
+      case .loading:
+        let spinner = spinner ?? makeSpinner()
+        spinner.startAnimating()
+        visible = [spinner]
+      case .action(let action):
+        spinner?.stopAnimating()
+        retryButton.configuration?.title = action.title
+        retryButton.accessibilityIdentifier = action == .loadMore ? "feed.page.loadMore" : "feed.page.refresh"
+        actionTextKey = nil
+        failureTextKey = nil
+        visible = [retryButton]
+      case .failed:
+        spinner?.stopAnimating()
+        retryButton.configuration?.title = Self.retryTitle
+        retryButton.accessibilityIdentifier = "feed.page.retry"
+        let label = failureLabel ?? makeLabel()
+        failureLabel = label
+        visible = [label, retryButton]
+      case .end:
+        spinner?.stopAnimating()
+        let label = endLabel ?? makeLabel()
+        endLabel = label
+        visible = [label]
         decoration = endTwig ?? makeEndTwig()
-    }
-    for view in contentView.subviews {
+      }
+      for view in contentView.subviews {
         view.isHidden = view !== decoration && !visible.contains { $0 === view }
+      }
+      accessibilityElements = visible
     }
-    accessibilityElements = visible
-  }
 
   /// A trait change outside a reconfigure: the text and the button change size, so the cell asks
   /// the collection view to size it again.
@@ -167,18 +171,6 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
     return spinner
   }
 
-  private func makeFailureLabel() -> UILabel {
-    let label = makeLabel()
-    failureLabel = label
-    return label
-  }
-
-  private func makeEndLabel() -> UILabel {
-    let label = makeLabel()
-    endLabel = label
-    return label
-  }
-
     private func makeEndTwig() -> FeedEndTwigView {
       let twig = FeedEndTwigView(frame: CGRect(origin: .zero, size: FeedEndTwigView.size))
       contentView.addSubview(twig)
@@ -205,6 +197,14 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
       let boldLegibility: Bool = traitCollection.legibilityWeight == UILegibilityWeight.bold
       let boldText: Bool = boldLegibility || fontManager.effectiveBoldText
       let key: Int = Self.textKey(fontManager: fontManager, boldText: boldText, traits: traitCollection)
+      if case .action = state {
+        guard actionTextKey != key else { return false }
+        actionTextKey = key
+        traitCollection.performAsCurrent {
+          AppUIFont.applySubheadline(to: retryButton, using: fontManager, weight: .semibold, boldText: boldText)
+        }
+        return true
+      }
       let label: UILabel
       if state == .failed, let failureLabel, failureTextKey != key {
         failureTextKey = key
@@ -228,36 +228,36 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
           fontManager, size: role.baseSize, weight: failed ? .medium : .regular,
           textStyle: failed ? .subheadline : .footnote, boldText: boldText)
         label.attributedText = Self.styled(
-          failed ? Self.failureMessage : Self.endMessage, font: font, kerning: fontManager.letterSpacingValue,
-          lineSpacing: max(0, fontManager.lineSpacing(for: role)), lineHeightFactor: fontManager.lineHeightFactor,
+          failed ? Self.failureMessage : Self.endMessage, font: font, manager: fontManager, role: role,
           alignment: failed ? .center : .natural)
       }
       return true
     }
 
-  private static func styled(
-    _ string: String, font: UIFont, kerning: CGFloat, lineSpacing: CGFloat,
-    lineHeightFactor: CGFloat?, alignment: NSTextAlignment
-  ) -> NSAttributedString {
-    let paragraph = NSMutableParagraphStyle()
-    paragraph.alignment = alignment
-    paragraph.lineSpacing = lineSpacing
-    if let lineHeightFactor {
-      AppLineHeightPlacement.resolve(font: font, factor: lineHeightFactor).apply(to: paragraph)
+    private static func styled(
+      _ string: String, font: UIFont, manager: FontManager, role: AppTextRole, alignment: NSTextAlignment
+    ) -> NSAttributedString {
+      let kerning = manager.letterSpacingValue
+      let lineSpacing = max(0, manager.lineSpacing(for: role))
+      let lineHeightFactor = manager.lineHeightFactor
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.alignment = alignment
+      paragraph.lineSpacing = lineSpacing
+      if let lineHeightFactor {
+        AppLineHeightPlacement.resolve(font: font, factor: lineHeightFactor).apply(to: paragraph)
+      }
+      // `Text`'s line breaking: a last line is never left with a single word when a word can move
+      // down to it ("Couldn’t load / more posts."), which also sets the measured width.
+      paragraph.lineBreakStrategy = .standard
+      return NSAttributedString(
+        string: string,
+        attributes: [
+          .font: font, .kern: kerning, .paragraphStyle: paragraph, .foregroundColor: UIColor.secondaryLabel
+        ])
     }
-    // `Text`'s line breaking: a last line is never left with a single word when a word can move
-    // down to it ("Couldn’t load / more posts."), which also sets the measured width.
-    paragraph.lineBreakStrategy = .standard
-    return NSAttributedString(string: string, attributes: [
-      .font: font, .kern: kerning, .paragraphStyle: paragraph, .foregroundColor: UIColor.secondaryLabel,
-    ])
-  }
 
-  /// Every input the text's fonts and metrics depend on. The settings themselves are hashed, not
-  /// only the manager's identity and generation: a manager allocated where a released one lived
-  /// starts at the same generation. The design is hashed as its UIKit value; describing the SwiftUI
-  /// `Font.Design` as a string goes through runtime reflection, which cost about 7 ms the first
-  /// time the footer appeared.
+    /// A new manager can reuse both address and generation, so hash its settings too.
+    /// UIKit's design value avoids ~7 ms of SwiftUI Font.Design string reflection.
   private static func textKey(fontManager: FontManager, boldText: Bool, traits: UITraitCollection) -> Int {
     var hasher = Hasher()
     hasher.combine(ObjectIdentifier(fontManager))
@@ -291,37 +291,37 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
     CGSize(width: targetSize.width, height: layout(width: targetSize.width).height)
   }
 
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    let layout = layout(width: contentView.bounds.width)
-    switch state {
-    case .loading:
-      placeSpinner(in: layout.spinnerFrame)
-    case .failed:
-      failureLabel?.frame = layout.failureFrame
-      retryButton.frame = layout.retryFrame
-    case .end:
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      let layout = layout(width: contentView.bounds.width)
+      switch state {
+      case .loading:
+        placeSpinner(in: layout.spinnerFrame)
+      case .failed, .action:
+        failureLabel?.frame = layout.failureFrame
+        retryButton.frame = layout.retryFrame
+      case .end:
         endTwig?.frame = layout.twigFrame
-      endLabel?.frame = layout.endFrame
-    case nil:
-      break
+        endLabel?.frame = layout.endFrame
+      case nil:
+        break
+      }
     }
   }
 
-  /// `UIActivityIndicatorView` draws at its style's fixed size, so a larger or smaller spinner is
-  /// the closest style scaled to `frame`: the medium style up to its own size, the large style
-  /// (scaled down, or up by less) above it.
-  private func placeSpinner(in frame: CGRect) {
-    guard let spinner, !frame.isEmpty else { return }
-    let style: UIActivityIndicatorView.Style = frame.width > mediumSpinnerSide ? .large : .medium
-    if spinner.style != style { spinner.style = style }
-    let side = spinner.intrinsicContentSize.width
-    let factor = side > 0 ? frame.width / side : 1
-    spinner.transform = .identity
-    spinner.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-    spinner.center = CGPoint(x: frame.midX, y: frame.midY)
-    spinner.transform = factor == 1 ? .identity : CGAffineTransform(scaleX: factor, y: factor)
-  }
+  extension FeedPaginationFooterCell {
+    /// Scale from the medium spinner up to its own size, then from the large one.
+    private func placeSpinner(in frame: CGRect) {
+      guard let spinner, !frame.isEmpty else { return }
+      let style: UIActivityIndicatorView.Style = frame.width > mediumSpinnerSide ? .large : .medium
+      if spinner.style != style { spinner.style = style }
+      let side = spinner.intrinsicContentSize.width
+      let factor = side > 0 ? frame.width / side : 1
+      spinner.transform = .identity
+      spinner.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+      spinner.center = CGPoint(x: frame.midX, y: frame.midY)
+      spinner.transform = factor == 1 ? .identity : CGAffineTransform(scaleX: factor, y: factor)
+    }
 
   private struct Layout {
     let width: CGFloat
@@ -343,33 +343,33 @@ final class FeedPaginationFooterCell: UICollectionViewCell {
       CGRect(origin: CGPoint(x: Self.pixelRound((width - size.width) / 2, scale: scale), y: y), size: size)
     }
     var layout = Layout(width: width)
-    switch state {
-    case nil:
-      break
-    case .loading:
-      // `ProgressView`'s size: the medium spinner's, scaled with the body style.
-      let side = Self.pixelRound(
-        UIFontMetrics(forTextStyle: .body).scaledValue(for: mediumSpinnerSide, compatibleWith: traitCollection),
-        scale: scale)
-      layout.spinnerFrame = centered(CGSize(width: side, height: side), y: top)
-      layout.height = top + side + Self.verticalPadding
-    case .failed:
-      let text = textSize(failureLabel, width: width, scale: scale)
-      let fitted = retryButton.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-      let button = CGSize(
+      switch state {
+      case nil:
+        break
+      case .loading:
+        // `ProgressView`'s size: the medium spinner's, scaled with the body style.
+        let side = Self.pixelRound(
+          UIFontMetrics(forTextStyle: .body).scaledValue(for: mediumSpinnerSide, compatibleWith: traitCollection),
+          scale: scale)
+        layout.spinnerFrame = centered(CGSize(width: side, height: side), y: top)
+        layout.height = top + side + Self.verticalPadding
+      case .failed, .action:
+        let text = state == .failed ? textSize(failureLabel, width: width, scale: scale) : .zero
+        let fitted = retryButton.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        let button = CGSize(
           width: min(width, max(ControlHeight.minHitTarget, Self.pixelCeil(fitted.width, scale: scale))),
           height: max(ControlHeight.minHitTarget, Self.pixelCeil(fitted.height, scale: scale)))
-      let buttonY = top + text.height + Self.failureSpacing
-      layout.failureFrame = centered(text, y: top)
-      layout.retryFrame = centered(button, y: buttonY)
-      layout.height = buttonY + button.height + Self.verticalPadding
-    case .end:
-      let text = textSize(endLabel, width: width, scale: scale)
+        let buttonY = state == .failed ? top + text.height + Self.failureSpacing : top
+        layout.failureFrame = centered(text, y: top)
+        layout.retryFrame = centered(button, y: buttonY)
+        layout.height = buttonY + button.height + Self.verticalPadding
+      case .end:
+        let text = textSize(endLabel, width: width, scale: scale)
         layout.twigFrame = centered(FeedEndTwigView.size, y: top)
         let textY = layout.twigFrame.maxY + Self.endSpacing
         layout.endFrame = centered(text, y: textY)
         layout.height = textY + text.height + Self.verticalPadding
-    }
+      }
     cachedLayout = layout
     return layout
   }

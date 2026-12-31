@@ -59,6 +59,7 @@ final class UIKitStateObserver<T: Observable> {
                 _ = stateManager.loadingState
                 _ = stateManager.hasReachedEnd
                 _ = stateManager.paginationError
+        _ = stateManager.feedModel.pageAction
                 _ = stateManager.isEmpty
                 _ = stateManager.contentState
             } else if let themeManager = self.observedObject as? ThemeManager {
