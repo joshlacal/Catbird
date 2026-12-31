@@ -136,22 +136,7 @@ struct DeviceApprovalCard: View {
         .fixedSize(horizontal: false, vertical: true)
 
       if let failure = model.failure {
-        Text(failure.message)
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(catbirdTheme.semantic(.danger))
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityIdentifier("device-approval-failure")
-        if let detail = failure.detail {
-          DisclosureGroup("Details for Support") {
-            Text(verbatim: detail)
-              .appFont(AppTextRole.caption2.monospaced())
-              .textSelection(.enabled)
-              .frame(maxWidth: .infinity, alignment: .leading)
-          }
-          .appFont(AppTextRole.footnote)
-          .foregroundStyle(catbirdTheme.text(.secondary))
-          .accessibilityIdentifier("device-approval-failure-details")
-        }
+        failureSection(failure)
       }
 
       HStack(spacing: Space.sm) {
@@ -159,7 +144,9 @@ struct DeviceApprovalCard: View {
           .buttonStyle(.catbird(.primary, size: .sm))
           .disabled(model.isWorking)
           .accessibilityIdentifier("device-approval-primary")
-        if let secondary = copy.secondary {
+        if let secondary = copy.secondary,
+          !(secondary == .reviewDevices && model.failure?.isDeviceLimitReached == true)
+        {
           Button(Self.label(for: secondary)) { self.perform(secondary) }
             .buttonStyle(.catbird(.tonal, size: .sm))
             .disabled(model.isWorking)
@@ -176,6 +163,34 @@ struct DeviceApprovalCard: View {
     .catbirdCard(copy.tone == .blocking ? .notice(.warning) : .embed)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("device-approval-card")
+  }
+
+  @ViewBuilder
+  private func failureSection(_ failure: DeviceApprovalFailure) -> some View {
+    Text(failure.message)
+      .appFont(AppTextRole.footnote)
+      .foregroundStyle(catbirdTheme.semantic(.danger))
+      .fixedSize(horizontal: false, vertical: true)
+      .accessibilityIdentifier("device-approval-failure")
+    if failure.isDeviceLimitReached {
+      Button(Self.label(for: .reviewDevices)) {
+        model.presentedSheet = .devices
+      }
+      .buttonStyle(.catbird(.primary, size: .sm))
+      .disabled(model.isWorking)
+      .accessibilityIdentifier("device-approval-failure-review-devices")
+    }
+    if let detail = failure.detail {
+      DisclosureGroup("Details for Support") {
+        Text(verbatim: detail)
+          .appFont(AppTextRole.caption2.monospaced())
+          .textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .appFont(AppTextRole.footnote)
+      .foregroundStyle(catbirdTheme.text(.secondary))
+      .accessibilityIdentifier("device-approval-failure-details")
+    }
   }
 
   static func label(for action: DeviceApprovalCopy.Action) -> String {

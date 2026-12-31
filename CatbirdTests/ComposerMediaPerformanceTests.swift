@@ -157,6 +157,24 @@ struct ComposerMediaPerformanceTests {
     #expect(try Data(contentsOf: url) == data)
   }
 
+  @Test("A draft file removed from disk is written again off the main actor on the next autosave")
+  func missingDraftFileIsRewrittenOnAutosave() async throws {
+    let model = await makeViewModel()
+    let data = try jpeg(color: .systemCyan, size: CGSize(width: 33, height: 19))
+    model.mediaItems = [imageItem(data)]
+    let saved = try #require(model.saveDraftState().mediaItems.first?.rawImageURLString)
+    let url = try #require(URL(string: saved))
+    defer { try? FileManager.default.removeItem(at: url) }
+    try FileManager.default.removeItem(at: url)
+
+    model.postText = "Autosaved again"
+    let resaved = model.saveDraftState(allowSynchronousImageWrite: false).mediaItems.first?.rawImageURLString
+
+    #expect(resaved == saved)
+    try await waitUntil { FileManager.default.fileExists(atPath: url.path) }
+    #expect(try Data(contentsOf: url) == data)
+  }
+
   @Test("Thread entries reuse the active post's image file")
   func threadCopiesShareImageFile() async throws {
     let model = await makeViewModel()
@@ -188,9 +206,9 @@ struct ComposerMediaPerformanceTests {
     #expect(try Data(contentsOf: try #require(URL(string: saved))) == edited)
   }
 
-  /// Oct 11 seeded its draft-file cache on restore so the first save after reopening a draft did
-  /// not hash every photo again on the main actor; rememberRestoredDraftImageFiles carries that.
-  @Test("A restored draft's first save reuses the files it just read instead of hashing them again")
+  /// Restored images hydrate off the main actor and seed `draftImageFiles` upon completion so
+  /// saves both during and after hydration reuse the restored draft file without re-hashing.
+  @Test("A restored draft's saves preserve and reuse its files without re-hashing")
   func restoredDraftSaveReusesItsFiles() async throws {
     let template = await makeViewModel().saveDraftState()
     let data = try jpeg(color: .systemIndigo, size: CGSize(width: 43, height: 31))
@@ -200,6 +218,7 @@ struct ComposerMediaPerformanceTests {
     let restoredFile = hashed.deletingLastPathComponent()
       .appendingPathComponent("draft_image_restore-reuse-\(UUID().uuidString).jpg")
     try data.write(to: restoredFile)
+    defer { try? FileManager.default.removeItem(at: restoredFile) }
     let attachment = CodableMediaItem(
       altText: "", aspectRatio: nil, isLoading: false, isAudioVisualizerVideo: false,
       rawVideoURLString: nil, rawImageURLString: restoredFile.absoluteString
@@ -211,13 +230,208 @@ struct ComposerMediaPerformanceTests {
     )
     let model = await makeViewModel()
 
-    model.restoreDraftState(draft)
-    #expect(model.mediaItems.first?.rawData == data)
-    let saved = model.saveDraftState().mediaItems.first?.rawImageURLString
+    model.restoreDraftState(draft, hydrateRemoteReferences: false)
+    // Immediately after restore, bytes are not read synchronously on MainActor, yet autosave is lossless.
+    #expect(model.mediaItems.first?.isLoading == true)
+    #expect(model.mediaItems.first?.rawData == nil)
+    #expect(model.saveDraftState().mediaItems.first?.rawImageURLString == restoredFile.absoluteString)
 
+    await model.awaitDraftMediaHydration()
+    #expect(model.mediaItems.first?.isLoading == false)
+    #expect(model.mediaItems.first?.rawData == data)
+    #expect(model.mediaItems.first?.image != nil)
+
+    let saved = model.saveDraftState().mediaItems.first?.rawImageURLString
     #expect(saved == restoredFile.absoluteString)
     #expect(saved != hashed.absoluteString)
     #expect(try Data(contentsOf: restoredFile) == data)
+  }
+
+  private func makeTwoPostThreadDraft(firstURL: URL, secondURL: URL) -> PostComposerDraft {
+    var firstItem = CodableMediaItem(
+      altText: "First photo", aspectRatio: nil, isLoading: false, isAudioVisualizerVideo: false,
+      rawVideoURLString: nil, rawImageURLString: firstURL.absoluteString
+    )
+    firstItem.attachmentID = UUID()
+    var secondItem = CodableMediaItem(
+      altText: "Second photo", aspectRatio: nil, isLoading: false, isAudioVisualizerVideo: false,
+      rawVideoURLString: nil, rawImageURLString: secondURL.absoluteString
+    )
+    secondItem.attachmentID = UUID()
+
+    var entry1 = ThreadEntry(text: "Post one")
+    entry1.mediaItems = [firstItem.toMediaItemPlaceholder()]
+    var entry2 = ThreadEntry(text: "Post two")
+    entry2.mediaItems = [secondItem.toMediaItemPlaceholder()]
+
+    return PostComposerDraft(
+      postText: "Post one",
+      mediaItems: [firstItem],
+      videoItem: nil,
+      selectedGif: nil,
+      selectedLanguages: [],
+      selectedLabels: [],
+      outlineTags: [],
+      threadEntries: [
+        CodableThreadEntry(from: entry1, parentPost: nil, quotedPost: nil),
+        CodableThreadEntry(from: entry2, parentPost: nil, quotedPost: nil)
+      ],
+      isThreadMode: true,
+      currentThreadIndex: 0,
+      parentPostURI: nil,
+      quotedPostURI: nil
+    )
+  }
+
+  @Test("Multi-post thread drafts hydrate images progressively off the main actor with lossless autosave")
+  func threadDraftHydratesProgressively() async throws {
+    let firstData = try jpeg(color: .systemRed, size: CGSize(width: 80, height: 60))
+    let secondData = try jpeg(color: .systemBlue, size: CGSize(width: 100, height: 50))
+    let firstURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("thread-hydrate-1-\(UUID().uuidString).jpg")
+    let secondURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("thread-hydrate-2-\(UUID().uuidString).jpg")
+    try firstData.write(to: firstURL)
+    try secondData.write(to: secondURL)
+    defer {
+      try? FileManager.default.removeItem(at: firstURL)
+      try? FileManager.default.removeItem(at: secondURL)
+    }
+
+    let draft = makeTwoPostThreadDraft(firstURL: firstURL, secondURL: secondURL)
+
+    let model = await makeViewModel()
+    model.restoreDraftState(draft, hydrateRemoteReferences: false)
+
+    // Non-I/O placeholder phase: loading state blocks submit and autosave preserves all URLs.
+    #expect(model.mediaItems.first?.isLoading == true)
+    #expect(model.mediaItems.first?.rawData == nil)
+    #expect(model.threadEntries[1].mediaItems.first?.isLoading == true)
+    #expect(model.threadEntries[1].mediaItems.first?.rawData == nil)
+    #expect(model.submitValidationState.reason == .mediaPreparing)
+    let midHydrationSave = model.saveDraftState()
+    #expect(midHydrationSave.mediaItems.first?.rawImageURLString == firstURL.absoluteString)
+    #expect(midHydrationSave.threadEntries[1].mediaItems.first?.rawImageURLString == secondURL.absoluteString)
+
+    await model.awaitDraftMediaHydration()
+
+    #expect(model.mediaItems.first?.isLoading == false)
+    #expect(model.mediaItems.first?.rawData == firstData)
+    #expect(model.mediaItems.first?.image != nil)
+    #expect(model.threadEntries[0].mediaItems.first?.rawData == firstData)
+    #expect(model.threadEntries[0].mediaItems.first?.isLoading == false)
+    #expect(model.threadEntries[1].mediaItems.first?.rawData == secondData)
+    #expect(model.threadEntries[1].mediaItems.first?.image != nil)
+    #expect(model.threadEntries[1].mediaItems.first?.isLoading == false)
+    #expect(model.canSubmitPost)
+  }
+
+  @Test("Switching drafts or clearing cancels pending draft hydration cleanly")
+  func draftSwitchAndClearCancelPendingHydration() async throws {
+    let firstData = try jpeg(color: .systemOrange, size: CGSize(width: 64, height: 64))
+    let secondData = try jpeg(color: .systemTeal, size: CGSize(width: 64, height: 64))
+    let firstURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("cancel-hydrate-1-\(UUID().uuidString).jpg")
+    let secondURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("cancel-hydrate-2-\(UUID().uuidString).jpg")
+    try firstData.write(to: firstURL)
+    try secondData.write(to: secondURL)
+    defer {
+      try? FileManager.default.removeItem(at: firstURL)
+      try? FileManager.default.removeItem(at: secondURL)
+    }
+
+    let firstDraft = PostComposerDraft(
+      postText: "First draft",
+      mediaItems: [
+        CodableMediaItem(
+          altText: "First", aspectRatio: nil, isLoading: false, isAudioVisualizerVideo: false,
+          rawVideoURLString: nil, rawImageURLString: firstURL.absoluteString
+        )
+      ],
+      videoItem: nil, selectedGif: nil, selectedLanguages: [], selectedLabels: [], outlineTags: [],
+      threadEntries: [], isThreadMode: false, currentThreadIndex: 0, parentPostURI: nil, quotedPostURI: nil
+    )
+    let secondDraft = PostComposerDraft(
+      postText: "Second draft",
+      mediaItems: [
+        CodableMediaItem(
+          altText: "Second", aspectRatio: nil, isLoading: false, isAudioVisualizerVideo: false,
+          rawVideoURLString: nil, rawImageURLString: secondURL.absoluteString
+        )
+      ],
+      videoItem: nil, selectedGif: nil, selectedLanguages: [], selectedLabels: [], outlineTags: [],
+      threadEntries: [], isThreadMode: false, currentThreadIndex: 0, parentPostURI: nil, quotedPostURI: nil
+    )
+
+    let model = await makeViewModel()
+    model.restoreDraftState(firstDraft, hydrateRemoteReferences: false)
+    model.restoreDraftState(secondDraft, hydrateRemoteReferences: false)
+    await model.awaitDraftMediaHydration()
+
+    #expect(model.postText == "Second draft")
+    #expect(model.mediaItems.count == 1)
+    #expect(model.mediaItems.first?.altText == "Second")
+    #expect(model.mediaItems.first?.rawData == secondData)
+
+    model.restoreDraftState(firstDraft, hydrateRemoteReferences: false)
+    model.clearAll()
+    await model.awaitDraftMediaHydration()
+    #expect(model.mediaItems.isEmpty)
+    #expect(model.postText.isEmpty)
+  }
+
+  @Test("Failed GIF retry semantics are preserved during async draft hydration")
+  func failedGifPreservedDuringAsyncHydration() async throws {
+    let gifData = try animatedGIF()
+    let gifURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("failed-gif-hydrate-\(UUID().uuidString).gif")
+    try gifData.write(to: gifURL)
+    defer { try? FileManager.default.removeItem(at: gifURL) }
+
+    let draft = PostComposerDraft(
+      postText: "GIF retry",
+      mediaItems: [
+        CodableMediaItem(
+          altText: "Animated", aspectRatio: nil, isLoading: false, isAudioVisualizerVideo: false,
+          isGifConversion: true, rawVideoURLString: nil, rawImageURLString: gifURL.absoluteString
+        )
+      ],
+      videoItem: nil, selectedGif: nil, selectedLanguages: [], selectedLabels: [], outlineTags: [],
+      threadEntries: [], isThreadMode: false, currentThreadIndex: 0, parentPostURI: nil, quotedPostURI: nil
+    )
+
+    let model = await makeViewModel()
+    model.restoreDraftState(draft, hydrateRemoteReferences: false)
+    await model.awaitDraftMediaHydration()
+
+    let restored = try #require(model.mediaItems.first)
+    #expect(restored.isGifConversion)
+    #expect(restored.rawData == gifData)
+    #expect(restored.image == nil)
+    #expect(!restored.isLoading)
+    #expect(model.submitValidationState.reason == .mediaUnavailable)
+  }
+
+  @Test("Non-blocking autosave enqueues off-main draft file writes for uncached attachments")
+  func nonBlockingAutosaveEnqueuesOffMainDraftWrite() async throws {
+    let model = await makeViewModel()
+    let data = try jpeg(color: .systemMint, size: CGSize(width: 48, height: 32))
+    model.mediaItems = [imageItem(data)]
+
+    // Non-blocking save returns immediately without hashing or writing synchronously on MainActor.
+    let immediate = model.saveDraftState(allowSynchronousImageWrite: false)
+    #expect(immediate.mediaItems.first?.rawImageURLString == nil)
+
+    try await waitUntil {
+      model.saveDraftState(allowSynchronousImageWrite: false).mediaItems.first?.rawImageURLString != nil
+    }
+    let persisted = try #require(
+      model.saveDraftState(allowSynchronousImageWrite: false).mediaItems.first?.rawImageURLString
+    )
+    let persistedURL = try #require(URL(string: persisted))
+    defer { try? FileManager.default.removeItem(at: persistedURL) }
+    #expect(try Data(contentsOf: persistedURL) == data)
   }
 
   @Test("A composer that doesn't own a saved draft writes no draft file when a photo loads")
@@ -495,14 +709,14 @@ struct ComposerMediaPerformanceTests {
     model.urlCards[url] = card
     model.selectedEmbedURL = url
 
-    let first = try #require(model.thumbnailUploadTasks[card.resolvedURL])
+    let first = try #require(model.thumbnailUploadTasks[model.thumbnailCacheKey(for: card.resolvedURL)])
     let blob = await first.value
     #expect(blob == nil)
     #expect(model.thumbnailUploadTasks.isEmpty)
-    #expect(model.thumbnailCache[card.resolvedURL] == nil)
+    #expect(model.thumbnailCache[model.thumbnailCacheKey(for: card.resolvedURL)] == nil)
 
     model.preUploadThumbnails()
-    let second = try #require(model.thumbnailUploadTasks[card.resolvedURL])
+    let second = try #require(model.thumbnailUploadTasks[model.thumbnailCacheKey(for: card.resolvedURL)])
     _ = await second.value
     #expect(model.thumbnailUploadTasks.isEmpty)
   }
@@ -517,7 +731,7 @@ struct ComposerMediaPerformanceTests {
 
     model.selectedEmbedURL = selected.url
 
-    #expect(Set(model.thumbnailUploadTasks.keys) == [selected.resolvedURL])
+    #expect(Set(model.thumbnailUploadTasks.keys) == [model.thumbnailCacheKey(for: selected.resolvedURL)])
     model.clearAll()
     #expect(model.thumbnailUploadTasks.isEmpty)
   }

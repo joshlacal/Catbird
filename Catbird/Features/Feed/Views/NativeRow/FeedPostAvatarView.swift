@@ -65,7 +65,7 @@
     // periphery:ignore - verified by FeedPostAvatarViewTests.
     var discColor: UIColor? { imageView.backgroundColor }
 
-    private static let loadingBackground = UIColor.systemGray.withAlphaComponent(0.2)
+    private static let loadingBackground = CatbirdAvatar.loadingBackgroundUIColor
 
     override init(frame: CGRect) {
       super.init(frame: frame)
@@ -110,7 +110,7 @@
       guard bounds.size != lastLaidOutSize else { return }
       lastLaidOutSize = bounds.size
       imageView.frame = bounds
-      imageView.layer.cornerRadius = bounds.width / 2
+      imageView.applyCatbirdCapsuleRadius()
       if let placeholderGlyph {
         placeholderGlyph.frame = bounds
       }

@@ -16,20 +16,38 @@ struct SearchOperatorChipBar: View {
   let recentProfiles: [RecentProfileSearch]
   let client: ATProtoClient?
   let primaryLanguageSetting: String?
+  @Binding var isPickerActive: Bool
   let onUpdateQuery: (String) -> Void
+  let onDismissPicker: (() -> Void)?
 
   @Environment(\.catbirdTheme) private var theme
   @Environment(\.locale) private var locale
 
-  @State private var activeDateOperator: SearchOperatorToken?
+  @State private var activePicker: SearchOperatorActivePicker
   @State private var selectedDate = Date()
-  @State private var isShowingLanguagePicker = false
   @State private var recentLanguageCodes: [String] = SearchOperatorRecentLanguages.load()
   @State private var handleSuggestions: [AppBskyActorDefs.ProfileViewBasic] = []
   @State private var isLoadingHandles = false
 
-  private var activeHandleContext: SearchOperatorHandleContext? {
-    SearchOperatorQueryEditor.activeHandleContext(in: searchText)
+  init(
+    searchText: String,
+    isSignedIn: Bool,
+    recentProfiles: [RecentProfileSearch],
+    client: ATProtoClient?,
+    primaryLanguageSetting: String?,
+    isPickerActive: Binding<Bool> = .constant(false),
+    onUpdateQuery: @escaping (String) -> Void,
+    onDismissPicker: (() -> Void)? = nil
+  ) {
+    self.searchText = searchText
+    self.isSignedIn = isSignedIn
+    self.recentProfiles = recentProfiles
+    self.client = client
+    self.primaryLanguageSetting = primaryLanguageSetting
+    self._isPickerActive = isPickerActive
+    self.onUpdateQuery = onUpdateQuery
+    self.onDismissPicker = onDismissPicker
+    self._activePicker = State(initialValue: SearchOperatorActivePicker.initial(for: searchText))
   }
 
   private var languageOptions: [SearchOperatorLanguageOption] {
@@ -44,7 +62,10 @@ struct SearchOperatorChipBar: View {
     VStack(alignment: .leading, spacing: Space.xs) {
       operatorChipStrip
 
-      if let handleContext = activeHandleContext {
+      switch activePicker {
+      case .none:
+        EmptyView()
+      case .handle(let handleContext):
         SearchOperatorHandleSuggestionsRow(
           context: handleContext,
           searchText: searchText,
@@ -52,10 +73,13 @@ struct SearchOperatorChipBar: View {
           isLoading: isLoadingHandles,
           suggestions: handleSuggestions,
           recentProfiles: recentProfiles,
-          onUpdateQuery: onUpdateQuery
+          onUpdateQuery: { updated in
+            setActivePicker(.none)
+            onUpdateQuery(updated)
+          }
         )
         .catbirdTransition(.opacity)
-      } else if let dateOperator = activeDateOperator {
+      case .date(let dateOperator):
         SearchOperatorDatePickerCard(
           token: dateOperator,
           selectedDate: $selectedDate,
@@ -65,22 +89,28 @@ struct SearchOperatorChipBar: View {
               for: dateOperator,
               into: searchText
             )
-            activeDateOperator = nil
+            setActivePicker(.none)
             onUpdateQuery(updated)
           },
-          onDismiss: { activeDateOperator = nil }
+          onDismiss: {
+            setActivePicker(.none)
+            onDismissPicker?()
+          }
         )
         .catbirdTransition(.opacity)
-      } else if isShowingLanguagePicker {
+      case .language:
         SearchOperatorLanguagePickerRow(
           options: languageOptions,
           onSelect: { code in
             SearchOperatorRecentLanguages.record(code)
             recentLanguageCodes = SearchOperatorRecentLanguages.load()
-            isShowingLanguagePicker = false
+            setActivePicker(.none)
             onUpdateQuery(SearchOperatorQueryEditor.applyLanguageCode(code, into: searchText))
           },
-          onDismiss: { isShowingLanguagePicker = false }
+          onDismiss: {
+            setActivePicker(.none)
+            onDismissPicker?()
+          }
         )
         .catbirdTransition(.opacity)
       }
@@ -90,11 +120,18 @@ struct SearchOperatorChipBar: View {
     .overlay(alignment: .bottom) {
       CatbirdHairline(extent: .fullWidth)
     }
-    .catbirdAnimation(Motion.enter, value: activeHandleContext)
-    .catbirdAnimation(Motion.enter, value: activeDateOperator)
-    .catbirdAnimation(Motion.enter, value: isShowingLanguagePicker)
-    .task(id: activeHandleContext) {
-      await loadHandleSuggestions(for: activeHandleContext)
+    .catbirdAnimation(Motion.enter, value: activePicker)
+    .onAppear {
+      setActivePicker(activePicker.syncing(withQuery: searchText))
+    }
+    .onDisappear {
+      isPickerActive = false
+    }
+    .onChange(of: searchText) { _, newText in
+      setActivePicker(activePicker.syncing(withQuery: newText))
+    }
+    .task(id: activePicker.handleContext) {
+      await loadHandleSuggestions(for: activePicker.handleContext)
     }
     .accessibilityIdentifier("search.operatorChipBar")
   }
@@ -120,25 +157,27 @@ struct SearchOperatorChipBar: View {
     }
   }
 
+  private func setActivePicker(_ next: SearchOperatorActivePicker) {
+    activePicker = next
+    isPickerActive = next.isActive
+  }
+
   private func isTokenSelected(_ token: SearchOperatorToken) -> Bool {
-    if token.isDateOperator && activeDateOperator == token { return true }
-    if token.isLanguageOperator && isShowingLanguagePicker { return true }
-    if token.isHandleOperator && activeHandleContext?.operatorToken == token { return true }
-    return SearchOperatorQueryEditor.containsOperator(token, in: searchText)
+    SearchOperatorQueryEditor.isTokenSelected(
+      token,
+      activePicker: activePicker,
+      in: searchText
+    )
   }
 
   private func handleOperatorTap(_ token: SearchOperatorToken) {
-    switch token {
-    case .since, .until:
-      isShowingLanguagePicker = false
-      activeDateOperator = (activeDateOperator == token) ? nil : token
-    case .lang:
-      activeDateOperator = nil
-      isShowingLanguagePicker.toggle()
-    case .from, .mentions, .domain, .hasMedia, .hasLinks:
-      activeDateOperator = nil
-      isShowingLanguagePicker = false
-      onUpdateQuery(SearchOperatorQueryEditor.insertOperator(token, into: searchText))
+    let previous = activePicker
+    let transition = activePicker.transitioningOnTap(of: token, query: searchText)
+    setActivePicker(transition.activePicker)
+    if let updatedQuery = transition.updatedQuery {
+      onUpdateQuery(updatedQuery)
+    } else if previous.isActive && !transition.activePicker.isActive {
+      onDismissPicker?()
     }
   }
 

@@ -67,6 +67,8 @@ struct DockedThreadDescriptor: Equatable, Sendable {
 struct DockedThreadScrollState: Sendable {
   #if os(iOS)
     let preciseAnchor: PreciseScrollAnchor?
+  #else
+    let anchorRowID: String?
   #endif
   let fallbackContentOffsetY: CGFloat
   let collapsedBranchIDs: Set<String>
@@ -86,6 +88,7 @@ struct DockedThreadScrollState: Sendable {
       )
     #else
       DockedThreadScrollState(
+        anchorRowID: nil,
         fallbackContentOffsetY: 0,
         collapsedBranchIDs: [],
         hasLoadedHiddenReplies: false,

@@ -1,5 +1,8 @@
-import SwiftUI
 import Petrel
+import SwiftUI
+#if os(iOS)
+  import UIKit
+#endif
 
 enum VerificationBadgeKind: Identifiable {
   case regular
@@ -69,15 +72,26 @@ enum VerificationBadge {
   static func inlineText(
     for state: AppBskyActorDefs.VerificationState?,
     did: DID,
-    hideBadges: Bool = false
+    hideBadges: Bool = false,
+    theme: CatbirdThemeColors? = nil
   ) -> Text? {
     guard let kind = kind(for: state, did: did, hideBadges: hideBadges) else { return nil }
-    return Text(Image(systemName: kind.symbolName)).foregroundColor(.blue)
+    let inkColor = theme?.hue(.sky).ink ?? defaultInkColor
+    return Text(Image(systemName: kind.symbolName)).foregroundStyle(inkColor)
+  }
+
+  private static var defaultInkColor: Color {
+    #if os(iOS)
+      Color(uiColor: CatbirdHue.sky.uiInk)
+    #else
+      CatbirdThemeColors.environmentDefault.hue(.sky).ink
+    #endif
   }
 }
 
 struct VerificationBadgeView: View {
   @Environment(AppState.self) private var appState: AppState?
+  @Environment(\.catbirdTheme) private var theme
   let kind: VerificationBadgeKind
   var action: (() -> Void)? = nil
   init?(
@@ -100,39 +114,45 @@ struct VerificationBadgeView: View {
   var body: some View {
     if appState?.preferencesManager.hideVerificationBadges == true {
       EmptyView()
-    } else {
-      Group {
-        if let action {
+    } else if let action {
+      icon
+        .hidden()
+        .accessibilityHidden(true)
+        .overlay {
           Button(action: action) {
             icon
+              .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+              .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
-          .accessibilityAddTraits(.isButton)
-        } else {
-          icon
+          .frame(minWidth: ControlHeight.minHitTarget, minHeight: ControlHeight.minHitTarget)
+          .accessibilityLabel(kind.accessibilityLabel)
         }
-      }
-      .accessibilityLabel(kind.accessibilityLabel)
+    } else {
+      icon
+        .accessibilityLabel(kind.accessibilityLabel)
     }
   }
 
   private var icon: some View {
     Image(systemName: kind.symbolName)
-      .foregroundStyle(.blue)
+      .foregroundStyle(theme.hue(.sky).ink)
   }
 }
 
-#Preview {
-  HStack(spacing: 16) {
-    VerificationBadgeView(kind: .regular)
-      .font(.headline)
-    VerificationBadgeView(kind: .trustedVerifier)
-      .font(.headline)
-    VerificationBadgeView(kind: .trustedVerifier, action: {})
-      .font(.headline)
+#if DEBUG
+  #Preview {
+    HStack(spacing: Space.lg) {
+      VerificationBadgeView(kind: .regular)
+        .appFont(AppTextRole.headline)
+      VerificationBadgeView(kind: .trustedVerifier)
+        .appFont(AppTextRole.headline)
+      VerificationBadgeView(kind: .trustedVerifier, action: {})
+        .appFont(AppTextRole.headline)
+    }
+    .padding()
   }
-  .padding()
-}
+#endif
 
 /// Automation is an actor's own disclosure, independent of verification or moderation labels.
 enum AutomationBadge {
@@ -187,22 +207,24 @@ struct AutomationBadgeView: View {
   }
 }
 
-#Preview("Automation beside names") {
-  VStack(alignment: .leading, spacing: 12) {
-    HStack(spacing: 4) {
-      Text(verbatim: "Weather updates")
-      AutomationBadgeView()
+#if DEBUG
+  #Preview("Automation beside names") {
+    VStack(alignment: .leading, spacing: Space.md) {
+      HStack(spacing: Space.xs) {
+        Text(verbatim: "Weather updates")
+        AutomationBadgeView()
+      }
+      HStack(spacing: Space.xs) {
+        Text(verbatim: "Verified automated account")
+        VerificationBadgeView(kind: .regular)
+        AutomationBadgeView()
+      }
+      HStack(spacing: Space.xs) {
+        Text(verbatim: "@automated.example")
+        AutomationBadgeView(size: 18, relativeTo: .headline)
+      }
+      .appFont(AppTextRole.headline)
     }
-    HStack(spacing: 4) {
-      Text(verbatim: "Verified automated account")
-      VerificationBadgeView(kind: .regular)
-      AutomationBadgeView()
-    }
-    HStack(spacing: 4) {
-      Text(verbatim: "@automated.example")
-      AutomationBadgeView(size: 18, relativeTo: .headline)
-    }
-    .font(.headline)
+    .padding()
   }
-  .padding()
-}
+#endif

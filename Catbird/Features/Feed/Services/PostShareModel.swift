@@ -56,6 +56,11 @@ final class EncryptedShareAttempts {
     self.now = now
   }
 
+  func isPendingRetry(_ key: Key) -> Bool {
+    guard let attempt = attempts[key] else { return false }
+    return attempt.startedAt.duration(to: now()) < Self.lifetime
+  }
+
   func begin(_ key: Key, body: () -> String) -> (attempt: Attempt, isRetry: Bool) {
     let time = now()
     attempts = attempts.filter { $0.value.startedAt.duration(to: time) < Self.lifetime }
@@ -70,6 +75,10 @@ final class EncryptedShareAttempts {
     attempts[key] = nil
   }
 }
+
+/// Sends an encrypted post share payload to a single MLS conversation.
+typealias PostShareEncryptedSender =
+  @MainActor (_ conversationID: String, _ messageID: String, _ body: String) async throws -> Void
 
 /// Picks one chat and sends the post there, without leaving the feed.
 ///
@@ -87,13 +96,16 @@ final class PostShareModel {
     var encryptedBody: @MainActor (_ note: String) -> String
     /// On a retry, the same message ID and body let the chat library resend the first attempt instead of
     /// adding a second.
-    var sendEncrypted: @MainActor (_ conversationID: String, _ messageID: String, _ body: String) async throws -> Void
+    var sendEncrypted: PostShareEncryptedSender
     /// Finds or creates the Bluesky chat with someone.
     var resolvePerson: @MainActor (_ did: String) async throws -> String
     var failureMessage: @MainActor (Error) -> String
     var announce: @MainActor (PostShareAnnouncement) -> Void
     /// Catches an encrypted chat up before a retry, in case the first try failed because it was behind.
     var refreshEncrypted: @MainActor (_ conversationID: String) async -> Void = { _ in }
+    /// Pre-fetches shared encrypted batch state (such as pending requests and member lists) once per batch.
+    var prepareEncryptedBatch: (@MainActor (_ conversationIDs: [String]) async throws -> PostShareEncryptedSender)? =
+      .none
   }
 
   enum DeliveryStatus: Equatable, Sendable {
@@ -103,25 +115,27 @@ final class PostShareModel {
     case failed(String)
   }
 
-  private struct UnreadFailure {
+  struct UnreadFailure {
     let time: ContinuousClock.Instant
     let failedTargets: [(target: PostShareTarget, message: String)]
     let sentCount: Int
   }
 
   static let maxNoteLength = ChatManager.maxMessageGraphemes
+  nonisolated static let defaultMaxConcurrentDeliveries = 4
 
   /// A failure this close to the sheet closing can't have been read, so it is said again afterwards.
   private static let unreadWindow: Duration = .seconds(1)
 
-  private let services: Services
-  private let attempts: EncryptedShareAttempts
+  let services: Services
+  let attempts: EncryptedShareAttempts
   /// The account and post being shared, which tell its attempts from others.
-  private let attemptScope: String
+  let attemptScope: String
+  let maxConcurrentDeliveries: Int
   @ObservationIgnored private var sendTask: Task<Void, Never>?
-  @ObservationIgnored private var resolvedChats: [String: String] = [:]
-  @ObservationIgnored private var isSheetOpen = true
-  @ObservationIgnored private var unreadFailure: UnreadFailure?
+  @ObservationIgnored var resolvedChats: [String: String] = [:]
+  @ObservationIgnored var isSheetOpen = true
+  @ObservationIgnored var unreadFailure: UnreadFailure?
 
   private(set) var selectedTargets: [PostShareTarget] = []
   private(set) var deliveryStatuses: [PostShareTarget.Route: DeliveryStatus] = [:]
@@ -131,10 +145,16 @@ final class PostShareModel {
   private(set) var failureRevision = 0
   var note = ""
 
-  init(services: Services, attempts: EncryptedShareAttempts? = nil, attemptScope: String = "") {
+  init(
+    services: Services,
+    attempts: EncryptedShareAttempts? = nil,
+    attemptScope: String = "",
+    maxConcurrentDeliveries: Int = defaultMaxConcurrentDeliveries
+  ) {
     self.services = services
     self.attempts = attempts ?? EncryptedShareAttempts()
     self.attemptScope = attemptScope
+    self.maxConcurrentDeliveries = max(1, maxConcurrentDeliveries)
   }
 
   /// Characters over the limit, or 0.
@@ -228,24 +248,29 @@ final class PostShareModel {
     await sendTask?.value
   }
 
-  // MARK: - Delivery
+  // MARK: - Batch State Updates
 
-  private func deliverBatch(_ targets: [PostShareTarget], note: String) async {
+  func applyDeliveryOutcome(_ outcome: PostShareDeliveryOutcome, for target: PostShareTarget) {
+    switch outcome {
+    case .sent:
+      deliveryStatuses[target.id] = .sent
+    case .failed(let message):
+      deliveryStatuses[target.id] = .failed(message)
+    }
+  }
+
+  func finalizeBatch(targets: [PostShareTarget], outcomes: [PostShareDeliveryOutcome?]) {
     var batchSucceeded: [(target: PostShareTarget, route: PostShareTarget.Route)] = []
     var batchFailed: [(target: PostShareTarget, message: String)] = []
-
-    // Execute sequentially so Bluesky sends cannot race on shared ChatManager.errorState,
-    // and origin validity is checked before each delivery.
-    for target in targets {
-      do {
-        guard services.isOriginValid() else { throw ShareRecipientError.accountChanged }
-        guard services.isOnline() else { throw Self.offlineError }
-        let conversation = try await deliver(target.route, note: note)
-        deliveryStatuses[target.id] = .sent
+    for (index, target) in targets.enumerated() {
+      switch outcomes[index] {
+      case .sent(let route):
         sentTargets.append(target)
-        batchSucceeded.append((target: target, route: conversation))
-      } catch {
-        let message = services.failureMessage(error)
+        batchSucceeded.append((target: target, route: route))
+      case .failed(let message):
+        batchFailed.append((target: target, message: message))
+      case nil:
+        let message = services.failureMessage(ShareRecipientError.accountChanged)
         deliveryStatuses[target.id] = .failed(message)
         batchFailed.append((target: target, message: message))
       }
@@ -275,74 +300,5 @@ final class PostShareModel {
     }
     guard services.isOriginValid() else { return }
     announceFailure(failedTargets: batchFailed, sentCount: batchSucceeded.count)
-  }
-
-  /// The message on screen keeps this model alive until it goes away, so Try Again still works without the sheet.
-  private func announceFailure(
-    failedTargets: [(target: PostShareTarget, message: String)],
-    sentCount: Int
-  ) {
-    guard !failedTargets.isEmpty else { return }
-    if failedTargets.count == 1, sentCount == 0, let first = failedTargets.first {
-      services.announce(.failed(target: first.target, message: first.message) { self.send() })
-    } else {
-      let message = Self.batchFailureSummary(for: failedTargets)
-      services.announce(
-        .failedBatch(
-          failedTargets: failedTargets.map(\.target),
-          sentCount: sentCount,
-          message: message
-        ) { self.send() })
-    }
-  }
-
-  private static func batchFailureSummary(for failures: [(target: PostShareTarget, message: String)]) -> String {
-    guard let first = failures.first else { return "" }
-    if failures.count == 1 {
-      return first.message
-    }
-    let allSameMessage = failures.allSatisfy { $0.message == first.message }
-    if allSameMessage {
-      return String(
-        localized: "Couldn’t send to \(failures.count) chats: \(first.message)",
-        comment: "Share sheet: inline error when multiple recipients failed for the same reason")
-    }
-    return failures.map { "\($0.target.title): \($0.message)" }.joined(separator: "\n")
-  }
-
-  private func deliver(_ route: PostShareTarget.Route, note: String) async throws -> PostShareTarget.Route {
-    switch route {
-    case .bluesky(let conversationID):
-      try await services.sendBluesky(conversationID, note)
-      return route
-    case .encrypted(let conversationID):
-      let key = EncryptedShareAttempts.Key(scope: attemptScope, conversationID: conversationID, note: note)
-      let (attempt, isRetry) = attempts.begin(key) { services.encryptedBody(note) }
-      if isRetry {
-        await services.refreshEncrypted(conversationID)
-        guard services.isOriginValid() else { throw ShareRecipientError.accountChanged }
-      }
-      try await services.sendEncrypted(conversationID, attempt.messageID, attempt.body)
-      attempts.finish(key)
-      return route
-    case .person(let did):
-      let conversationID: String
-      if let known = resolvedChats[did] {
-        conversationID = known
-      } else {
-        conversationID = try await services.resolvePerson(did)
-        resolvedChats[did] = conversationID
-      }
-      guard services.isOriginValid() else { throw ShareRecipientError.accountChanged }
-      try await services.sendBluesky(conversationID, note)
-      return .bluesky(conversationID: conversationID)
-    }
-  }
-
-  private static var offlineError: PostShareSendError {
-    PostShareSendError(
-      message: String(
-        localized: "You’re offline, so this wasn’t sent. Try again when you’re connected.",
-        comment: "Share sheet: error when sending a post to a chat without an internet connection"))
   }
 }

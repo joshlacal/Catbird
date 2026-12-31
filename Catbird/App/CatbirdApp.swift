@@ -1035,6 +1035,8 @@ struct CatbirdApp: App {
     ChatAvatarPrivacyMigration.runInBackground()
     // One-time removal of the legacy unscoped Smart Reply global key without migrating consent.
     LegacySmartReplyPreferenceMigration.runIfNeeded()
+    // One-time removal of legacy unscoped composer language, recent languages, and repo search keys.
+    LegacyLanguageRepoSearchMigration.runIfNeeded(appGroupDefaults: AppGroupConstants.sharedDefaults)
     // Removes any legacy plaintext MLS chat image cache files left by older builds and ensures
     // backup exclusion + file protection on the image cache root.
     MLSImageCache.migrateLegacyCacheInBackground()
@@ -1488,7 +1490,7 @@ private extension CatbirdApp {
     // The share extension saved a draft to the app group and opened Catbird.
     // The import presents it in the composer once an account is ready, and
     // keeps any draft that was already open as a recoverable saved draft.
-      IncomingSharedDraftHandler.importIfAvailable(preferredSceneID: scene.sceneID)
+      handleShareURL(url, components: components, in: scene)
   } else if (scheme == "blue.catbird" || scheme == "catbird") && Self.widgetRouteHosts.contains(host) {
     handleWidgetURL(url, components: components, host: host, in: scene)
   } else if (url.scheme == "blue.catbird" || url.scheme == "catbird") && (url.host == "e2e" || url.host == "test") {
@@ -2006,86 +2008,120 @@ private extension CatbirdApp {
     let error: Error
     let retry: () -> Void
 
+    @Environment(\.catbirdTheme) private var injectedTheme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var showResetConfirmation = false
     @State private var isResetting = false
+    @State private var copiedDetails = false
+    @State private var copyResetTask: Task<Void, Never>?
+
+    private var theme: CatbirdThemeColors {
+      if injectedTheme != .environmentDefault {
+        return injectedTheme
+      }
+      return CatbirdThemeColors.resolve(
+        colorScheme: colorScheme,
+        darkThemeMode: .dim,
+        accent: .catbird,
+        isHighContrast: contrast == .increased
+      )
+    }
+
+    private var errorDetails: String { formatErrorDetails(error) }
 
     var body: some View {
-      VStack(spacing: 24) {
-        // Error icon
-        Image(systemName: "exclamationmark.triangle.fill")
-          .font(.system(size: 60))
-          .foregroundStyle(.red, .red.opacity(0.2))
+      ScrollView {
+        VStack(spacing: Space.xxl) {
+          // Error icon
+          Image(systemName: "exclamationmark.triangle.fill")
+            .catbirdSymbol(.hero)
+            .foregroundStyle(theme.semantic(.danger))
+            .accessibilityHidden(true)
 
-        // Title
-        Text("Catbird Couldn’t Open")
-          .font(.title)
-          .fontWeight(.bold)
+          // Title
+          Text("Catbird Couldn’t Open")
+            .appFont(AppTextRole.title1, weight: .bold)
+            .foregroundStyle(theme.text(.primary))
+            .multilineTextAlignment(.center)
 
-        // Error details (expandable)
-        VStack(alignment: .leading, spacing: 8) {
-          Text("Catbird couldn’t open the data it keeps on this device.")
-            .font(.body)
-            .foregroundColor(.secondary)
+          // Error details (expandable)
+          VStack(alignment: .leading, spacing: Space.sm) {
+            Text("Catbird couldn’t open the data it keeps on this device.")
+              .appFont(AppTextRole.body)
+              .foregroundStyle(theme.text(.secondary))
 
-          // Technical details
-          DisclosureGroup("Technical Details") {
-            Text(formatErrorDetails(error))
-              .font(.caption)
-              .foregroundColor(.secondary)
-              .textSelection(.enabled)
-              .padding(.top, 4)
+            DisclosureGroup("Technical Details") {
+              VStack(alignment: .leading, spacing: Space.md) {
+                Text(errorDetails)
+                  .appFont(AppTextRole.caption, design: .monospaced)
+                  .foregroundStyle(theme.text(.secondary))
+                  .textSelection(.enabled)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: Space.sm) {
+                  Button {
+                    copyErrorDetails()
+                  } label: {
+                    Label(
+                      copiedDetails ? "Copied" : "Copy Details",
+                      systemImage: copiedDetails ? "checkmark" : "doc.on.doc"
+                    )
+                  }
+                  .buttonStyle(.catbird(.tonal, size: .sm))
+
+                  ShareLink(item: errorDetails) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                  }
+                  .buttonStyle(.catbird(.muted, size: .sm))
+                }
+              }
+              .padding(.top, Space.xs)
+            }
+            .appFont(AppTextRole.subheadline)
+            .foregroundStyle(theme.text(.secondary))
           }
-          .font(.subheadline)
-          .foregroundColor(.secondary)
-        }
-        .padding(.horizontal, 32)
+          .frame(maxWidth: .infinity, alignment: .leading)
 
-        Spacer().frame(height: 20)
+          // Recovery actions
+          VStack(spacing: Space.md) {
+            Button(action: retry) {
+              Label("Try Again", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.catbird(.primary, size: .lg, fullWidth: true))
 
-        // Primary action - Try Again
-        Button(action: retry) {
-          HStack {
-            Image(systemName: "arrow.clockwise")
-            Text("Try Again")
+            Button {
+              showResetConfirmation = true
+            } label: {
+              Label {
+                Text(
+                  "Reset Local Data (Recommended)",
+                  comment: "Recommended recovery button to clear corrupted local cache and restart."
+                )
+              } icon: {
+                Image(systemName: "trash")
+              }
+            }
+            .buttonStyle(.catbird(.destructive, size: .lg, fullWidth: true))
+            .disabled(isResetting)
           }
-          .font(.headline)
-          .foregroundColor(.white)
-          .frame(maxWidth: .infinity)
-          .padding()
-          .background(Color.blue)
-          .catbirdClip(.md)
-        }
-        .padding(.horizontal, 32)
+          .padding(.top, Space.sm)
 
-        // Secondary action - Reset Database (Recommended)
-        Button {
-          showResetConfirmation = true
-        } label: {
-          HStack {
-            Image(systemName: "trash")
-            Text("Reset Local Data (Recommended)", comment: "Recommended recovery button to clear corrupted local cache and restart.")
-          }
-          .font(.headline)
-          .foregroundColor(.orange)
-          .frame(maxWidth: .infinity)
-          .padding()
-          .background(Color.orange.opacity(0.15))
-          .catbirdClip(.md)
-        }
-        .padding(.horizontal, 32)
-        .disabled(isResetting)
-
-        // Help text
-        Text("Resetting clears cached data. Your account and posts are stored on the server and will not be affected.")
-          .font(.caption)
-          .foregroundColor(.secondary)
+          // Help text
+          Text(
+            "Resetting clears cached data. Your account and posts are stored on the server and will not be affected."
+          )
+          .appFont(AppTextRole.caption)
+          .foregroundStyle(theme.text(.secondary))
           .multilineTextAlignment(.center)
-          .padding(.horizontal, 32)
-
-        Spacer()
+        }
+        .padding(.horizontal, Space.x3l)
+        .padding(.vertical, Space.x4l)
+        .frame(maxWidth: .infinity)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background(Color.systemBackground)
+      .background(theme.surface(.canvas))
+      .environment(\.catbirdTheme, theme)
       .confirmationDialog(
         "Reset Local Data?",
         isPresented: $showResetConfirmation,
@@ -2094,31 +2130,47 @@ private extension CatbirdApp {
         Button("Reset and Restart", role: .destructive) {
           performReset()
         }
-        Button("Cancel", role: .cancel) { }
+        Button("Cancel", role: .cancel) {}
       } message: {
-        Text("This will delete all cached data including drafts. Your account, posts, and followers are stored on the server and will not be affected.")
+        Text(
+          "This will delete all cached data including drafts. Your account, posts, and followers are stored on the server and will not be affected."
+        )
       }
       .overlay {
         if isResetting {
           ZStack {
-            Color.black.opacity(0.5)
-            VStack(spacing: 16) {
+            CatbirdScrim.captionBackdrop
+            VStack(spacing: Space.lg) {
               ProgressView()
-                .scaleEffect(1.5)
+                .controlSize(.large)
               Text("Resetting…")
-                .font(.headline)
-                .foregroundColor(.white)
+                .appFont(AppTextRole.headline)
+                .foregroundStyle(theme.text(.primary))
             }
-            .padding(32)
-            #if os(iOS)
-            .background(Color(.systemGray6))
-            #else
-            .background(Color(.controlBackgroundColor))
-            #endif
-            .catbirdClip(.lg)
+            .padding(Space.x3l)
+            .background(theme.surface(.elevated), in: Radius.lg.shape)
+            .overlay {
+              Radius.lg.shape
+                .strokeBorder(theme.border(.subtle), lineWidth: 1)
+            }
+            .catbirdElevation(.floating)
           }
           .ignoresSafeArea()
         }
+      }
+      .onDisappear {
+        copyResetTask?.cancel()
+      }
+    }
+
+    private func copyErrorDetails() {
+      PlatformApplication.copyToClipboard(errorDetails)
+      copiedDetails = true
+      copyResetTask?.cancel()
+      copyResetTask = Task { @MainActor in
+        try? await Task.sleep(for: .seconds(2))
+        guard !Task.isCancelled else { return }
+        copiedDetails = false
       }
     }
 
@@ -2163,49 +2215,94 @@ private extension CatbirdApp {
   /// Degraded mode banner shown when running in-memory
   struct DegradedModeBanner: View {
     let reason: String
+
+    @Environment(\.catbirdTheme) private var injectedTheme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpanded = false
+    @State private var showResetConfirmation = false
+
+    private var theme: CatbirdThemeColors {
+      if injectedTheme != .environmentDefault {
+        return injectedTheme
+      }
+      return CatbirdThemeColors.resolve(
+        colorScheme: colorScheme,
+        darkThemeMode: .dim,
+        accent: .catbird,
+        isHighContrast: contrast == .increased
+      )
+    }
 
     var body: some View {
       VStack(spacing: 0) {
         Button {
-          withAnimation(.easeInOut(duration: 0.2)) {
+          Motion.withAnimation(Motion.instant, reduceMotion: reduceMotion) {
             isExpanded.toggle()
           }
         } label: {
-          HStack {
+          HStack(spacing: Space.sm) {
             Image(systemName: "exclamationmark.triangle.fill")
-              .foregroundColor(.orange)
+              .catbirdSymbol(.compact)
+              .foregroundStyle(theme.semantic(.warning))
+              .accessibilityHidden(true)
+
             Text("Safe Mode")
-              .fontWeight(.semibold)
+              .appFont(AppTextRole.subheadline, weight: .semibold)
+              .foregroundStyle(theme.text(.primary))
+
             Spacer()
+
             Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-              .font(.caption)
+              .catbirdSymbol(.inline)
+              .foregroundStyle(theme.text(.secondary))
+              .accessibilityHidden(true)
           }
-          .foregroundColor(.primary)
-          .padding(.horizontal)
-          .padding(.vertical, 10)
-          .background(Color.orange.opacity(0.15))
+          .padding(.horizontal, Space.screenMargin)
+          .padding(.vertical, Space.md)
+          .frame(minHeight: ControlHeight.minHitTarget)
+          .contentShape(Rectangle())
+          .background(theme.hue(.goldenrod).wash)
         }
+        .buttonStyle(.plain)
 
         if isExpanded {
-          VStack(alignment: .leading, spacing: 8) {
+          CatbirdHairline()
+
+          VStack(alignment: .leading, spacing: Space.sm) {
             Text(reason)
-              .font(.caption)
-              .foregroundColor(.secondary)
+              .appFont(AppTextRole.caption)
+              .foregroundStyle(theme.text(.secondary))
 
             Button {
-              CatbirdApp.resetAllDatabaseFiles()
-              // Force app restart by setting state to loading
-              AppStateManager.shared.modelContainerState = .loading
+              showResetConfirmation = true
             } label: {
               Text("Reset Local Data")
             }
             .buttonStyle(.catbird(.destructive, size: .sm))
           }
-          .padding()
+          .padding(Space.screenMargin)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .background(Color.orange.opacity(0.08))
+          .background(theme.surface(.elevated))
         }
+      }
+      .environment(\.catbirdTheme, theme)
+      .confirmationDialog(
+        "Reset Local Data?",
+        isPresented: $showResetConfirmation,
+        titleVisibility: .visible
+      ) {
+        Button("Reset and Restart", role: .destructive) {
+          CatbirdApp.resetAllDatabaseFiles()
+          // Force app restart by setting state to loading
+          AppStateManager.shared.modelContainerState = .loading
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text(
+          "This will delete all cached data including drafts. Your account, posts, and followers are stored on the server and will not be affected."
+        )
       }
     }
   }

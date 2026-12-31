@@ -87,6 +87,25 @@
       syncPinnedCapabilities()
     }
 
+    static func restoredRoute(for descriptor: DockedThreadDescriptor) -> CatbirdRoute {
+      switch descriptor.visibilityContext {
+      case .public:
+        return .destination(.post(descriptor.postURI))
+      case .circle(let circle):
+        return .destination(.circlePost(descriptor.postURI, circle))
+      }
+    }
+
+    @discardableResult
+    static func appendRestoredRouteIfNeeded(
+      _ route: CatbirdRoute,
+      to routes: inout [CatbirdRoute]
+    ) -> Bool {
+      guard routes.last != route else { return false }
+      routes.append(route)
+      return true
+    }
+
     func registerSpatialHandlers() {
       sceneContext.openInPinnedPaneHandler = { route, authorHandle in
         sceneContext.pinnedDetailState.pin(route: route, authorHandle: authorHandle)
@@ -96,22 +115,18 @@
         togglePinDetailPane()
       }
       sceneContext.dockedThreadRestoreHandler = { descriptor in
-        let route: CatbirdRoute
-        switch descriptor.visibilityContext {
-        case .public:
-          route = .destination(.post(descriptor.postURI))
-        case .circle(let circle):
-          route = .destination(.circlePost(descriptor.postURI, circle))
-        }
+        let route = Self.restoredRoute(for: descriptor)
         guard let item = selectedItem else { return }
         if let tabIndex = sharedTabIndexForPath(of: item) {
           var updated = sceneContext.navigationManager.routes(in: tabIndex)
-          updated.append(route)
-          sceneContext.navigationManager.setRoutes(updated, for: tabIndex)
+          if Self.appendRestoredRouteIfNeeded(route, to: &updated) {
+            sceneContext.navigationManager.setRoutes(updated, for: tabIndex)
+          }
         } else {
           var path = navigationPaths[item] ?? CatbirdNavigationPath()
-          path.routes.append(route)
-          navigationPaths[item] = path
+          if Self.appendRestoredRouteIfNeeded(route, to: &path.routes) {
+            navigationPaths[item] = path
+          }
         }
       }
       syncPinnedCapabilities()
