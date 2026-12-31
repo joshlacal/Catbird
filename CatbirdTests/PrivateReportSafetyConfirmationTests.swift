@@ -43,7 +43,11 @@ struct PrivateReportSafetyConfirmationTests {
 
     let footer = PrivateReportSafetyPolicy.circleFooter(for: options)
     #expect(footer != nil)
-    #expect(footer?.contains("Blocking") == true)
+    #expect(footer?.contains("Muting hides their posts") == true)
+    #expect(footer?.contains("Blocking prevents all interaction") == true)
+    #expect(footer?.contains("declines pending encrypted chat requests") == true)
+    #expect(footer?.contains("review and leave shared encrypted chats") == true)
+    #expect(footer?.contains("and leaves shared encrypted chats") == false)
   }
 
   @Test("Encrypted Circle owner gets remove member action and key rotation footer")
@@ -62,6 +66,10 @@ struct PrivateReportSafetyConfirmationTests {
     #expect(options.canRemoveMember)
 
     let footer = PrivateReportSafetyPolicy.circleFooter(for: options)
+    #expect(footer?.contains("Blocking prevents all interaction") == true)
+    #expect(footer?.contains("declines pending encrypted chat requests") == true)
+    #expect(footer?.contains("review and leave shared encrypted chats") == true)
+    #expect(footer?.contains("and leaves shared encrypted chats") == false)
     #expect(footer?.contains("rotates encryption keys") == true)
   }
 
@@ -81,6 +89,10 @@ struct PrivateReportSafetyConfirmationTests {
     #expect(options.canRemoveMember)
 
     let footer = PrivateReportSafetyPolicy.circleFooter(for: options)
+    #expect(footer?.contains("Blocking prevents all interaction") == true)
+    #expect(footer?.contains("declines pending encrypted chat requests") == true)
+    #expect(footer?.contains("review and leave shared encrypted chats") == true)
+    #expect(footer?.contains("and leaves shared encrypted chats") == false)
     #expect(footer?.contains("rotates encryption keys") == false)
     #expect(footer?.contains("revokes their access") == true)
   }
@@ -99,6 +111,10 @@ struct PrivateReportSafetyConfirmationTests {
     #expect(!ownerSelf.canBlockAuthor)
     #expect(!ownerSelf.canRemoveMember)
     #expect(ownerSelf.canMuteCircle)
+
+    let ownerSelfFooter = PrivateReportSafetyPolicy.circleFooter(for: ownerSelf)
+    #expect(ownerSelfFooter?.contains("Muting a Circle hides its posts and notifications") == true)
+    #expect(ownerSelfFooter?.contains("Blocking") == false)
 
     let mutedSelf = PrivateReportSafetyPolicy.circleOptions(
       currentUserDID: "did:plc:member",

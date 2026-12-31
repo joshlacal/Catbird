@@ -315,6 +315,12 @@ public struct OnboardingCommitReceipt: Equatable, Sendable {
   }
 }
 
+struct ClusterTrendNotFoundError: UserFacingLocalizedError {
+  var errorDescription: String? {
+    String(localized: "This trend is no longer available. Go back to see current trends.")
+  }
+}
+
 public enum CatbirdIntelligenceError: LocalizedError, Equatable, Sendable {
   case clientUnavailable
   case serviceUnavailable
@@ -412,19 +418,71 @@ public protocol CatbirdIntelligenceServicing: Sendable {
   ) async throws -> OnboardingCommitReceipt
 }
 
+/// Setup needs the lookup status as well as the eligible records. A single
+/// resolution keeps people, feeds and samples on the same viewer revision.
+protocol CommunitySetupResolving: CatbirdIntelligenceServicing {
+  @MainActor
+  func resolveCommunity(_ request: CommunityVisibility.Request) async -> CommunityVisibility.Resolved
+}
+
+extension LiveCatbirdIntelligenceService: CommunitySetupResolving {}
+
 extension CatbirdIntelligenceServicing {
-  /// The localized cluster-trends request the timeline and Search share.
+  @MainActor
+  func hydrateSetup(
+    _ request: CommunityVisibility.Request, attributionByURI: [String: PostAttributionMetadata] = [:]
+  ) async -> CommunityVisibility.Resolved {
+    guard !Task.isCancelled else { return .interrupted }
+    guard !request.people.isEmpty || !request.feeds.isEmpty || !request.posts.isEmpty else { return .empty }
+    if let resolver = self as? any CommunitySetupResolving {
+      var result = await resolver.resolveCommunity(request)
+      result.posts = attributedPosts(result.posts, attributionByURI)
+      return result
+    }
+    #if DEBUG
+      // Offline fixtures supply already-hydrated values. A public-only lookup
+      // cannot attest to the current viewer's eligibility.
+      guard !(self is UnavailableCatbirdIntelligenceService),
+        !(self is LoopbackShowcaseIntelligenceService)
+      else { return .interrupted }
+      async let profiles = request.people.isEmpty ? [:] : hydrateProfiles(dids: request.people)
+      async let feeds = request.feeds.isEmpty ? [] : hydrateFeeds(recommended: request.feeds)
+      async let posts =
+        request.posts.isEmpty ? [] : hydratePosts(uris: request.posts, attributionByURI: attributionByURI)
+      let byDID = await profiles
+      let people = CommunityVisibility.unique(request.people).compactMap { did in
+        let profile = byDID[did.didString()]
+        return profile?.did == did.didString() ? profile : nil
+      }
+      return await .init(posts: posts, people: people, feeds: feeds)
+    #else
+      return .interrupted
+    #endif
+  }
+
+  fileprivate func attributedPosts(
+    _ posts: [HydratedSamplePost], _ attributionByURI: [String: PostAttributionMetadata]
+  ) -> [HydratedSamplePost] {
+    posts.map { post in
+      guard let attribution = attributionByURI[post.uri] else { return post }
+      return post.withAttribution(
+        communityId: attribution.communityId, communityTitle: attribution.communityTitle,
+        authorRole: attribution.authorRole)
+    }
+  }
+
   func getLocalizedClusterTrends() async throws -> ClusterTrendsOutput {
     try await getClusterTrends(
-      communityIds: nil,
-      sceneSlug: nil,
-      scope: "auto",
-      dedup: true,
-      excludePolitical: true,
-      includePosts: true,
-      limit: 15,
-      cursor: nil
-    )
+      communityIds: nil, sceneSlug: nil, scope: "auto", dedup: true,
+      excludePolitical: true, includePosts: true, limit: 15, cursor: nil
+    ).validatedForActiveViewer()
+  }
+}
+
+extension ClusterTrendsOutput {
+  func validatedForActiveViewer() throws -> Self {
+    guard unauthenticated != true else { throw CatbirdIntelligenceError.clientUnavailable }
+    return self
   }
 }
 
@@ -577,7 +635,7 @@ enum OnboardingHydrationMapper {
   static func hasBlockedLabels(_ labels: [ComAtprotoLabelDefs.Label]?) -> Bool {
     guard let labels else { return false }
     for label in labels {
-      if label.neg == true { continue }
+      if !ReportingService.isLabelActive(label) { continue }
       if adultLabels.contains(label.val.lowercased()) {
         return true
       }
@@ -595,11 +653,19 @@ enum OnboardingHydrationMapper {
   }
 
   static func mapPostView(
-    _ postView: AppBskyFeedDefs.PostView,
-    currentUserDID: String
+    _ postView: AppBskyFeedDefs.PostView, currentUserDID: String,
+    nativeMediaAvailable: Bool = false
+  ) -> HydratedSamplePost? {
+    guard postView.author.did.didString() != currentUserDID else { return nil }
+    return mapVisiblePost(postView, nativeMediaAvailable: nativeMediaAvailable)
+  }
+
+  /// The caller has checked the author for this surface. Keep the same record,
+  /// label, relationship and media checks for suggestions and native examples.
+  static func mapVisiblePost(
+    _ postView: AppBskyFeedDefs.PostView, nativeMediaAvailable: Bool
   ) -> HydratedSamplePost? {
     let authorDID = postView.author.did.didString()
-    if authorDID == currentUserDID { return nil }
     if isViewerBlockedOrMuted(postView.author.viewer) { return nil }
     if hasBlockedLabels(postView.labels) || hasBlockedLabels(postView.author.labels) { return nil }
 
@@ -620,7 +686,7 @@ enum OnboardingHydrationMapper {
         break
       }
     }
-    guard !trimmed.isEmpty || !thumbs.isEmpty else { return nil }
+    guard !trimmed.isEmpty || !thumbs.isEmpty || nativeMediaAvailable else { return nil }
 
     let display = (postView.author.displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let avatarURL = postView.author.avatar.flatMap { URL(string: $0.uriString()) }
@@ -645,8 +711,6 @@ enum OnboardingHydrationMapper {
   ) -> HydratedRecommendedProfile? {
     let did = profile.did.didString()
     if did == currentUserDID { return nil }
-    // A hidden or blocked-label account is returned flagged, not dropped: callers treat a missing
-    // profile as "not looked up yet" and would otherwise offer and follow it.
     let blockedOrMuted = hasBlockedLabels(profile.labels) || isViewerBlockedOrMuted(profile.viewer)
     let display = (profile.displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let bio = (profile.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -702,20 +766,21 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
   }
 
   @MainActor
-  private func isMainActorAccountContextMatching() -> Bool {
+  func matches(viewer: AppState? = nil) -> Bool {
     guard let appState else { return false }
     return !currentUserDID.isEmpty
+      && (viewer == nil || viewer === appState)
       && !appState.isAccountSwitchSuspended
       && appState.userDID == currentUserDID
       && appState.atProtoClient === client
   }
 
   private func isActiveViewerContextValid() async -> Bool {
-    guard await isMainActorAccountContextMatching() else { return false }
+    guard await matches() else { return false }
     let clientDID = try? await client.getDid()
-    guard let appState = await MainActor.run(body: { self.appState }) else { return false }
     return await MainActor.run {
-      Self.isAccountContextActive(
+      guard let appState = self.appState else { return false }
+      return Self.isAccountContextActive(
         expectedDID: currentUserDID,
         activeUserDID: appState.userDID,
         isAccountSwitchSuspended: appState.isAccountSwitchSuspended,
@@ -727,7 +792,7 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
 
   @MainActor
   private func ensureActiveAccountContext() async throws -> AppState {
-    guard let appState, isMainActorAccountContextMatching() else {
+    guard let appState, matches() else {
       throw CatbirdIntelligenceError.clientUnavailable
     }
     let clientDID = try? await client.getDid()
@@ -780,21 +845,22 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
   }
 
   public func fetchSeedFollowDIDs(limit: Int = 50) async -> [String] {
-    guard await isActiveViewerContextValid() else { return [] }
+    await fetchSeedFollowDIDsIfAvailable(limit: limit) ?? []
+  }
+
+  /// Only a successful read can establish that the account follows nobody.
+  func fetchSeedFollowDIDsIfAvailable(limit: Int) async -> [String]? {
+    guard await isActiveViewerContextValid() else { return nil }
     do {
       let actor = try ATIdentifier(string: currentUserDID)
       let (code, response) = try await client.app.bsky.graph.getFollows(
         input: .init(actor: actor, limit: min(max(1, limit), 100))
       )
-      guard await isActiveViewerContextValid(),
-            (200..<300).contains(code),
-            let response else {
-        return []
-      }
+      guard await isActiveViewerContextValid(), (200..<300).contains(code), let response else { return nil }
       return response.follows.map { $0.did.didString() }
     } catch {
       logger.debug("Seed follow lookup skipped: \(error.localizedDescription)")
-      return []
+      return nil
     }
   }
 
@@ -856,8 +922,16 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
       )
       return try unwrap(code: code, data: data)
     } catch {
+      if Self.isMissingCommunity(error) { throw CommunityResolutionError.notFound }
       throw mapError(error)
     }
+  }
+
+  static func isMissingCommunity(_ error: any Error) -> Bool {
+    if let typed = error as? ATProtoError<BlueCatbirdIntelGetCommunity.Error> {
+      return typed.error == .communityNotFound
+    }
+    return (error as? ATProtoXRPCError)?.error == BlueCatbirdIntelGetCommunity.Error.communityNotFound.rawValue
   }
 
   private func getIntelXRPC<Out: Decodable>(
@@ -945,6 +1019,32 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
     return await CatbirdSpamLabelHydrator.shared.getSpamLabels(dids: dids, client: client)
   }
 
+  /// A missing route or a gateway outage can also return 404. Only the
+  /// dedicated endpoint's explicit missing-topic response withdraws live rows.
+  static func decodeClusterTrendFeed(
+    _ data: Data, statusCode: Int, trendId: String
+  ) throws -> ClusterTrendFeedOutput {
+    struct Failure: Decodable { let error: String }
+    let decoder = JSONDecoder()
+    if statusCode == 404, (try? decoder.decode(Failure.self, from: data))?.error == "TrendNotFound" {
+      throw ClusterTrendNotFoundError()
+    }
+    if statusCode == 503 || statusCode == 502 || statusCode == 404 {
+      throw CatbirdIntelligenceError.serviceUnavailable
+    }
+    guard (200..<300).contains(statusCode) else {
+      throw CatbirdIntelligenceError.invalidResponse(statusCode)
+    }
+    let output = try decoder.decode(ClusterTrendFeedOutput.self, from: data)
+    guard output.unauthenticated != true, output.trendId == trendId else {
+      throw CatbirdIntelligenceError.invalidResponse(statusCode)
+    }
+    if let trend = output.trend, trend.verifiedTrendFeedURI?.uriString() != ClusterTrendItem.feedURIPrefix + trendId {
+      throw CatbirdIntelligenceError.invalidResponse(statusCode)
+    }
+    return output
+  }
+
   /// Fetches a localized cluster trend's post skeleton from `blue.catbird.intel.getClusterTrendFeed`
   /// via the Nest gateway (`atproto-proxy: did:web:intel.catbird.blue#catbird_intel`) and hydrates
   /// the posts via `app.bsky.feed.getPosts` in batches of 25 while preserving exact server rank order.
@@ -983,14 +1083,7 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
       skipTokenRefresh: false,
       additionalHeaders: ["atproto-proxy": serviceDID]
     )
-    let code = response.statusCode
-    if code == 503 || code == 502 || code == 404 {
-      throw CatbirdIntelligenceError.serviceUnavailable
-    }
-    guard (200..<300).contains(code) else {
-      throw CatbirdIntelligenceError.invalidResponse(code)
-    }
-    let skeleton = try JSONDecoder().decode(ClusterTrendFeedOutput.self, from: responseData)
+    let skeleton = try decodeClusterTrendFeed(responseData, statusCode: response.statusCode, trendId: trendId)
 
     var seen = Set<String>()
     var orderedURIs: [ATProtocolURI] = []
@@ -1116,58 +1209,46 @@ public final class LiveCatbirdIntelligenceService: CatbirdIntelligenceServicing 
     }
   }
 
+  @MainActor
+  func resolveCommunity(_ request: CommunityVisibility.Request) async -> CommunityVisibility.Resolved {
+    guard !Task.isCancelled, let state = try? await ensureActiveAccountContext(),
+      CommunityVisibility.Viewer(state: state) != nil
+    else { return .interrupted }
+    let revision = CommunityVisibility.revision(for: state)
+    let result = await CommunityVisibility.fetch(request, client: client) { [weak self] in
+      guard let self else { return false }
+      return await self.isActiveViewerContextValid()
+    }
+    guard !Task.isCancelled, let current = try? await ensureActiveAccountContext(),
+      current === state, revision == CommunityVisibility.revision(for: current),
+      let viewer = CommunityVisibility.Viewer(state: current)
+    else { return .interrupted }
+    return result.resolve(request, viewer: viewer)
+  }
+
   public func hydratePosts(
     uris: [ATProtocolURI],
     attributionByURI: [String: PostAttributionMetadata] = [:]
   ) async -> [HydratedSamplePost] {
-    await Self.hydratePostsWithClient(
-      client: client,
-      cache: cache,
-      currentUserDID: currentUserDID,
-      uris: uris,
-      attributionByURI: attributionByURI,
-      interBatchDelayMs: 0,
-      validateViewerContext: { [weak self] in
-        guard let self else { return false }
-        return await self.isActiveViewerContextValid()
-      }
-    )
+    let resolved = await resolveCommunity(.init(posts: uris))
+    return attributedPosts(resolved.posts, attributionByURI)
   }
 
   public func hydrateProfiles(dids: [DID]) async -> [String: HydratedRecommendedProfile] {
-    await Self.hydrateProfilesWithClient(
-      client: client,
-      cache: cache,
-      currentUserDID: currentUserDID,
-      dids: dids,
-      interBatchDelayMs: 0,
-      validateViewerContext: { [weak self] in
-        guard let self else { return false }
-        return await self.isActiveViewerContextValid()
-      }
-    )
+    let resolved = await resolveCommunity(.init(people: dids))
+    return CommunityVisibility.indexed(resolved.people, by: \.did)
   }
 
   public func hydrateFeeds(
     recommended: [BlueCatbirdOnboardingDefs.RecommendedFeed]
   ) async -> [HydratedFeedOption] {
-    await Self.hydrateFeedsWithClient(
-      client: client,
-      cache: cache,
-      recommended: recommended,
-      interBatchDelayMs: 0
-    )
+    await resolveCommunity(.init(feeds: recommended)).feeds
   }
 
   public func hydrateStarterPacks(
     recommended: [BlueCatbirdOnboardingDefs.RecommendedStarterPack]
   ) async -> [HydratedStarterPackOption] {
-    await Self.hydrateStarterPacksWithClient(
-      client: client,
-      cache: cache,
-      recommended: recommended,
-      interBatchDelayMs: 0
-    )
+    await resolveCommunity(.init(starterPacks: recommended)).starterPacks
   }
 
   public func fetchSuggestedTopics(limit: Int) async -> [String] {

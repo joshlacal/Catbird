@@ -91,6 +91,7 @@ The model still contains `letterSpacing` (Normal by default), which is consumed 
 | Hide Reposts / `feedViewPref.hideReposts` | Off | Synced account | FeedModel/FeedTuner | Loaded account only; local Quick Filters can additionally hide; S, R |
 | Hide Quote Posts / `feedViewPref.hideQuotePosts` | Off | Synced account | FeedModel/FeedTuner | Same scope distinction; S, R |
 | Thread Sort Order / `threadViewPref.sort` | Hot legacy key, displayed Top | Synced account; successful save updates local `threadSortOrder` | ThreadSortAPIMapper/ThreadManager | Top, Latest, Oldest; legacy Hot is Top's same API behavior, not a second option; S, R |
+| Prioritize Followed Accounts / `threadViewPref.prioritizeFollowedUsers` | On | Synced account via `setThreadViewPreferences`; successful save updates local `prioritizeFollowedUsers` | PreferencesManager / ThreadView / UIKitThreadView | Shown in Threads under synced Reply Order; disabled during write/pending retry; S |
 | Threaded Replies View / `threadedReplies` | Off | Local account | ThreadManager/display layout | Available independently of server fetch; S, R |
 | Auto-Load Hidden Replies / `showHiddenPosts` | Off | Local account | UIKitThreadView hidden-reply loading | Off leaves explicit Show More Replies; S, R |
 | Hide posts in non-preferred languages / `hideNonPreferredLanguages` | Off | Local account | FeedModel and Search filtering | Always; S, R |
@@ -121,11 +122,12 @@ The former unconfirmed Content & Media reset is removed. It mixed local playback
 
 | Stored value or old editor | Finding | Implemented treatment |
 | --- | --- | --- |
-| Scan for Sensitive Content / `sensitiveContentScanningEnabled = true` | No Lite reader outside Settings; promised on-device chat-image scan has no implementation in this build | Hide control; preserve model, key, copy/migration behavior. Full counterpart must evaluate actual MLS consumer separately. |
-| Long Press Duration / `longPressDuration = 0.5` | No consumer outside Settings; gestures use fixed/default durations | Hide slider and unsupported context-menu claim; preserve key. |
-| Shake to Undo / `shakeToUndo = true` | Only consumer gates error-shake animation in View+Shake; no device undo action | Hide misleading switch; preserve key. |
-| Prioritize Users I Follow / `prioritizeFollowedUsers = true` | Neither serialized in ThreadViewPref nor used by local sorting | Hide editor; preserve value; thread sort remains live. |
-| `showSavedFeedSamples = false` | Stored but no retained consumer/control | No new editor; preserved. |
+| Scan Encrypted Chat Images / `sensitiveContentScanningEnabled = true` | Actively gates `ImageContentAnalyzer.shared.analyze` in `MLSImageView` for decrypted chat images | Exposed in Messages Settings under "Encrypted Chat Safety" (visible when Encrypted Chat is opted in), guarded by `canEditPersistedSettings`, and indexed in `SettingsCatalog` (`messages.sensitiveContentScanning`). |
+| Long Press Duration / `longPressDuration = 0.5` | No consumer outside Settings; gestures use fixed/default durations | Removed `@TrackedSetting` and pending-change diff formatting from `AppSettings`; retained as a deprecated stored property on `AppSettingsModel` (ignored by `@AppSettingsSchema`) for SwiftData store compatibility. |
+| Shake to Undo / `shakeToUndo = true` | Previously gated error-shake animation in `View+Shake` with no device undo action | Folded `ShakeEffect` gating solely into `effectiveReduceMotion`; removed `@TrackedSetting` and pending-change diff formatting from `AppSettings`; retained as a deprecated stored property on `AppSettingsModel` (ignored by `@AppSettingsSchema`) for SwiftData store compatibility. |
+| Prioritize Followed Accounts / `prioritizeFollowedUsers = true` | Synced via `PreferencesManager.setThreadViewPreferences` and written back from thread views | Exposed in Feeds › Threads under the synced Reply Order section with pending-save and retry/discard error handling, and indexed in `SettingsCatalog` (`feed.prioritizeFollowedUsers`). |
+| `showSavedFeedSamples = false` | Stored but no retained consumer/control | Removed `@TrackedSetting` and pending-change diff formatting from `AppSettings`; retained as a deprecated stored property on `AppSettingsModel` (ignored by `@AppSettingsSchema`) for SwiftData store compatibility. |
+| `mlsMessageRetentionDays = 30` | Stored with no active UI control or non-test consumer | Removed `@TrackedSetting` and pending-change diff formatting from `AppSettings`; retained as a deprecated stored property on `AppSettingsModel` (ignored by `@AppSettingsSchema`) for SwiftData store compatibility. |
 | `displayScale = 1.0` | Selective consumers, no visible retained picker | No new editor; preserved by appearance reset. |
 | `letterSpacing = normal` | Actual typography consumer, no current picker | Included in typography reset only; no new speculative UI. |
 | Font/size/spacing editors in Accessibility | Same keys as Appearance | Replace with Appearance link. |
