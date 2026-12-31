@@ -330,7 +330,7 @@ extension ChatInboxFilterPaginationTests {
 
   private func encodePage(cursor: String?, convos: [ChatBskyConvoDefs.ConvoView]) throws -> String {
     let data = try JSONEncoder().encode(ListConvosPagePayload(cursor: cursor, convos: convos))
-    return String(decoding: data, as: UTF8.self)
+    return try #require(String(bytes: data, encoding: .utf8))
   }
 
   private func listConvosRequestCount(on server: ProfileSectionStubServer) -> Int {
