@@ -399,20 +399,20 @@ struct FeedsSearchPresentationTests {
 
   @Test("Complete Search discovery retains its content and all navigation tools when resized")
   func discoveryCompositionAcrossSizes() async throws {
-    let appState = try await makeAppState()
-    let model = RefinedSearchViewModel(appState: appState)
-    model.savedSearches = []
-    model.recentSearchEntries = []
-    model.recentProfileSearches = []
-    model.showExploreInterestsCard = false
-    model.trendingTopics = [makeTopic()]
-    model.trendingVideos = [try makeVideo()]
-    model.suggestedProfiles = [try makeSuggestedProfile()]
-    let discovery = DiscoveryView(
+      let appState = try await makeAppState()
+      let model = RefinedSearchViewModel(appState: appState)
+      try #require(model.savedSearches.isEmpty && model.recentSearchEntries.isEmpty)
+      try #require(model.recentProfileSearches.isEmpty)
+      model.showExploreInterestsCard = false
+      model.selectedTrendSource = .global
+      model.trendingTopics = [makeTopic()]
+      model.trendingVideos = [try makeVideo()]
+      model.suggestedProfiles = [try makeSuggestedProfile()]
+      let discovery = DiscoveryView(
         viewModel: model, path: .constant(CatbirdNavigationPath()),
-      showAllTrendingTopics: .constant(false), showAllSavedSearches: .constant(false),
-      showSuggestedProfiles: .constant(false), showAddFeedSheet: .constant(false), onQueryLoaded: { _ in }
-    )
+        showAllTrendingTopics: .constant(false), showAllSavedSearches: .constant(false),
+        showSuggestedProfiles: .constant(false), showAddFeedSheet: .constant(false), onQueryLoaded: { _ in }
+      )
     // Insets are synthetic additions to this test window's measured UIKit safe area.
     // Swapping each edge checks asymmetry without claiming a natural device pose.
     let cases: [(String, CGSize, ColorScheme, UIEdgeInsets?)] = [
@@ -429,7 +429,7 @@ struct FeedsSearchPresentationTests {
       try await withHost(discovery, appState: appState, size: size, scheme: scheme,
         additionalSafeAreaInsets: additionalInsets
       ) { host in
-        let topReceipt = try await host.capture("search-\(name)-top", requiring: ["Trending", "Moon Garden"])
+          let topReceipt = try await host.capture("search-\(name)-top", requiring: ["Global trends", "Moon Garden"])
         if additionalInsets != nil {
           let topic = try #require(topReceipt.lines.first { $0.text.contains("Moon Garden") })
           #expect(host.actualSafeAreaFrame.contains(topic.rect), "Topic text must remain inside the actual asymmetric safe area")

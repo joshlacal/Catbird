@@ -68,9 +68,15 @@ public final class SceneProfileStore {
       let batch = Array(queue.prefix(Self.batchSize))
       queue.removeFirst(batch.count)
       let found = await hydrate(batch)
-      profilesByDID.merge(found) { _, fresh in fresh }
       let batchKeys = batch.map { $0.didString() }
       loadingDIDs.subtract(batchKeys)
+      guard !Task.isCancelled else {
+        failed.formUnion(batchKeys)
+        return
+      }
+      for key in batchKeys {
+        profilesByDID[key] = CommunityVisibility.visibleProfile(found[key], for: key)
+      }
       // A batch with no answers at all is a failed lookup, not a batch of missing accounts:
       // let those accounts be asked for again.
       if found.isEmpty { failed.formUnion(batchKeys) }
