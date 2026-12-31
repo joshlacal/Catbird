@@ -151,13 +151,9 @@ final class PostListPinnedHeaderView: UICollectionViewListCell {
       hairline?.backgroundColor = resolvedHairlineColor()
       let targetAlpha: CGFloat = isPinned ? 1 : 0
       guard pinStateChanged || needsCreation || backdrop.alpha != targetAlpha else { return }
-      if UIAccessibility.isReduceMotionEnabled {
+      CatbirdUIMotion.animate(.instant, animated: !CatbirdUIMotion.isReduceMotionEnabled) {
         backdrop.alpha = targetAlpha
-      } else {
-        UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-          backdrop.alpha = targetAlpha
-        }
-    }
+      }
   }
 
   private func makeBackdrop() -> UIVisualEffectView {

@@ -253,7 +253,8 @@
             self.setSearchFieldFocused(false)
             self.pathBinding.wrappedValue.append(NavigationDestination.communities())
           },
-          onCommitSearch: { [weak self] in self?.commitSearch() },
+          onCommitSearch: { [weak self] in self?.commitSearch(allowATProtoRedirect: false) },
+          onOpenATProtoURI: { [weak self] in self?.commitSearch(allowATProtoRedirect: true) },
           onAskCatbird: { [weak self] query in
             self?.setSearchFieldFocused(false)
             self?.presentAskCatbirdFromSearch(prompt: query, searchQuery: query, autoSend: false)

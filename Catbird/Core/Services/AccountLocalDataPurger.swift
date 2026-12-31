@@ -36,6 +36,8 @@ enum AccountLocalDataPurger {
     imageCache: MLSImageCache = .shared,
     chatAvatars: ChatAvatarStore = .shared,
     circleKeyStoreRegistry: CircleKeyStoreRegistry = .shared,
+    multiAccountSessionClients: MultiAccountSessionClientProvider = .shared,
+    crossAccountEngagementStore: IsolatedCrossAccountEngagementStore = .shared,
     defaults: UserDefaults = .standard,
     askCatbirdSettings: AskCatbirdSettings? = nil,
     composerOutbox: ComposerOutbox? = nil,
@@ -51,6 +53,8 @@ enum AccountLocalDataPurger {
     await profileCache.clear(accountDID: accountDID)
     await chatAvatars.clear(accountDID: accountDID)
     await circleKeyStoreRegistry.invalidate(accountDID: accountDID)
+    await multiAccountSessionClients.invalidate(accountDID: accountDID)
+    await crossAccountEngagementStore.clear(accountDID: accountDID)
     if let accountDidHash = ChatAvatarFiles.accountDidHash(for: accountDID) {
       await deleteSiriInteractions(accountDidHash)
     }
@@ -149,6 +153,9 @@ enum AccountLocalDataPurger {
     CommunityReviewReceiptStore.clear(accountDID: accountDID, in: defaults)
     OnboardingManager.eraseWelcomeProgress(accountDID: accountDID, in: defaults)
     PreviousSetupNotice.erase(accountDID: accountDID, in: defaults)
+    ComposerLanguagePreference.clear(for: accountDID, in: defaults)
+    RecentLanguagesStore.clear(for: accountDID, in: defaults)
+    RepositorySearchHistoryStore.clear(for: accountDID, in: defaults)
     CircleStoryLocalStore(accountDID: accountDID, defaults: defaults).erase()
     CopilotRoutePreference(defaults: defaults).clearOverride(for: accountDID)
     if let askCatbirdSettings {
@@ -278,6 +285,55 @@ enum LegacySmartReplyPreferenceMigration {
   static func runIfNeeded(defaults: UserDefaults = .standard) {
     guard !defaults.bool(forKey: completedDefaultsKey) else { return }
     ChatSmartReplyPreference.removeLegacyGlobalPreference(in: defaults)
+    defaults.set(true, forKey: completedDefaultsKey)
+  }
+}
+
+/// One-time upgrade cleanup removing the legacy unscoped `defaultComposerLanguage`,
+/// `recentLanguages`, and `RepositorySearchHistory` global keys. When exactly one
+/// account DID is supplied, `defaultComposerLanguage` is migrated to that sole account;
+/// multi-account devices clear all legacy global keys without copying across accounts.
+/// When the known account list cannot be read (`nil`), legacy keys and the completion
+/// marker are left untouched so migration can run once the list is available.
+enum LegacyLanguageRepoSearchMigration {
+  static let completedDefaultsKey = "legacyLanguageAndRepoSearchGlobalKeysRemovedV1"
+
+  static func runIfNeeded(
+    appGroupDefaults: UserDefaults? = AppGroupConstants.sharedDefaults,
+    defaults: UserDefaults = .standard
+  ) {
+    let knownAccountDIDs = appGroupDefaults?.stringArray(
+      forKey: AppGroupConstants.UserDefaultsKeys.knownAccountDIDs
+    )
+    runIfNeeded(signedInAccountDIDs: knownAccountDIDs, defaults: defaults)
+  }
+
+  static func runIfNeeded(
+    signedInAccountDIDs: [String]?,
+    defaults: UserDefaults = .standard
+  ) {
+    guard !defaults.bool(forKey: completedDefaultsKey) else { return }
+    guard let signedInAccountDIDs else { return }
+
+    let uniqueDIDs = Array(Set(signedInAccountDIDs.filter { !$0.isEmpty }))
+    if uniqueDIDs.count == 1,
+      let soleAccountDID = uniqueDIDs.first,
+      let legacyDefaultLanguage = defaults.string(
+        forKey: ComposerLanguagePreference.defaultLanguageKey
+      ),
+      !legacyDefaultLanguage.isEmpty,
+      ComposerLanguagePreference.defaultLanguage(for: soleAccountDID, in: defaults) == nil
+    {
+      ComposerLanguagePreference.setDefaultLanguage(
+        legacyDefaultLanguage,
+        for: soleAccountDID,
+        in: defaults
+      )
+    }
+
+    ComposerLanguagePreference.removeLegacyGlobalPreference(in: defaults)
+    RecentLanguagesStore.removeLegacyGlobalStore(in: defaults)
+    RepositorySearchHistoryStore.removeLegacyGlobalStore(in: defaults)
     defaults.set(true, forKey: completedDefaultsKey)
   }
 }

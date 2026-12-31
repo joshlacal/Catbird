@@ -27,9 +27,10 @@ import PetrelCatbird
 /// - Canonical post URI form (used in post AADs by later tasks):
 ///   `at://<author-did>/blue.catbird.circle.post/<rkey>` — not the space form.
 ///
-/// Operations are serialized (one queue per manager), including the roster
-/// reads of the member flows, so interleaved adds/removes cannot wrap a stale
-/// roster or pick the same version. Key material is never logged.
+/// Operations are serialized per Circle Space URI, including the roster
+/// reads of the member flows, so interleaved adds/removes on the same Circle
+/// cannot wrap a stale roster or pick the same version while independent
+/// Circles execute concurrently. Key material is never logged.
 actor CircleKeyManager {
   /// Prefix of a pending reason meaning "older versions still need this member".
   static let historyPendingPrefix = "historyRewrapPending: "
@@ -52,7 +53,8 @@ actor CircleKeyManager {
   let transport: any CircleTransport
   /// The signed-in account.
   nonisolated let ownerDID: DID
-  private var tail: Task<Void, Never>?
+  private var tails: [String: (id: UInt64, task: Task<Void, Never>)] = [:]
+  private var nextTailID: UInt64 = 0
 
   init(
     crypto: any CircleOwnerCrypto,
@@ -73,7 +75,7 @@ actor CircleKeyManager {
   /// one this device wrote or adopted. Returns the latest version stored
   /// locally afterwards (nil if none can be opened).
   func refreshKeys(circle: CircleSummary) async throws -> UInt64? {
-    try await serialized {
+    try await serialized(circle: circle) {
       _ = try await self.syncRemote(circle: circle, full: true)
       return try await self.store.latestVersion(spaceURI: circle.uri.uriString())
     }
@@ -91,7 +93,7 @@ actor CircleKeyManager {
   /// In a Circle this account owns, a post also waits for the member list to be
   /// confirmed and for a key version the list owes (`prepareOwnerPosting`).
   func keyForPosting(circle: CircleSummary) async throws -> (version: UInt64, key: Data) {
-    try await serialized {
+    try await serialized(circle: circle) {
       let owner = try Self.trustedOwner(circle)
       var serverLatest = try await self.syncRemote(circle: circle, full: false)
       if owner == self.ownerDID {
@@ -185,14 +187,36 @@ actor CircleKeyManager {
 
   // MARK: - Serialization
 
-  func serialized<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) async throws -> T {
-    let previous = tail
+  func serialized<T: Sendable>(
+    circle: CircleSummary,
+    _ operation: @escaping @Sendable () async throws -> T
+  ) async throws -> T {
+    try await serialized(spaceURI: circle.uri.uriString(), operation)
+  }
+
+  func serialized<T: Sendable>(
+    spaceURI: String,
+    _ operation: @escaping @Sendable () async throws -> T
+  ) async throws -> T {
+    let previous = tails[spaceURI]?.task
+    nextTailID &+= 1
+    let token = nextTailID
     let task = Task<T, Error> {
       await previous?.value
       return try await operation()
     }
-    tail = Task { _ = try? await task.value }
+    let tailTask = Task<Void, Never> {
+      _ = try? await task.value
+      self.evictTailIfCurrent(spaceURI: spaceURI, token: token)
+    }
+    tails[spaceURI] = (id: token, task: tailTask)
     return try await task.value
+  }
+
+  private func evictTailIfCurrent(spaceURI: String, token: UInt64) {
+    if tails[spaceURI]?.id == token {
+      tails.removeValue(forKey: spaceURI)
+    }
   }
 
   // MARK: - Remote records

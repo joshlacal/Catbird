@@ -142,6 +142,141 @@ struct LaneBDockedThreadPillTests {
     #expect(ThreadDockGesturePolicy.shouldCommitDock(pullDistance: 136, velocityY: 100))
     #expect(ThreadDockGesturePolicy.shouldCommitDock(pullDistance: 80, velocityY: 1000))
   }
+
+  #if os(macOS)
+    @Test("macOS DockedThreadScrollState round-trips row anchor ID, fallback offset, and expansion flags")
+    func macOSScrollAnchorStateRoundTrips() async {
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let appState = AppState(userDID: "did:plc:lanebdock", client: client)
+      defer { appState.cleanup() }
+
+      let state = DockedThreadState()
+      let uri = Self.postURI("macos-scroll")
+      let manager = ThreadManager(appState: appState)
+      let captured = DockedThreadScrollState(
+        anchorRowID: "at://did:plc:lanebdock/app.bsky.feed.post/reply-42",
+        fallbackContentOffsetY: 640,
+        collapsedBranchIDs: ["branch-a", "branch-b"],
+        hasLoadedHiddenReplies: true,
+        isAutomatedFunnelRepliesExpanded: true,
+        hasReachedTopOfThread: true
+      )
+
+      state.dock(
+        postURI: uri,
+        authorHandle: "alice.bsky.social",
+        sourceTabIndex: 1,
+        threadManager: manager,
+        scrollState: captured
+      )
+
+      let descriptor = state.beginRestore()
+      #expect(descriptor?.postURI == uri)
+      #expect(!state.isDocked)
+
+      let restored = state.consumeRestorePayload(for: uri, visibilityContext: .public)
+      #expect(restored?.threadManager === manager)
+      #expect(restored?.scrollState.anchorRowID == "at://did:plc:lanebdock/app.bsky.feed.post/reply-42")
+      #expect(restored?.scrollState.fallbackContentOffsetY == 640)
+      #expect(restored?.scrollState.collapsedBranchIDs == ["branch-a", "branch-b"])
+      #expect(restored?.scrollState.hasLoadedHiddenReplies == true)
+      #expect(restored?.scrollState.isAutomatedFunnelRepliesExpanded == true)
+      #expect(restored?.scrollState.hasReachedTopOfThread == true)
+      #expect(state.consumeRestorePayload(for: uri, visibilityContext: .public) == nil)
+    }
+
+    @Test("macOS DockedThreadScrollState preserves fallbackContentOffsetY when anchorRowID is nil")
+    func macOSFallbackScrollOffsetRoundTrips() async {
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let appState = AppState(userDID: "did:plc:lanebdock", client: client)
+      defer { appState.cleanup() }
+
+      let state = DockedThreadState()
+      let uri = Self.postURI("macos-fallback-scroll")
+      let manager = ThreadManager(appState: appState)
+      let fallbackOnly = DockedThreadScrollState(
+        anchorRowID: nil,
+        fallbackContentOffsetY: 320,
+        collapsedBranchIDs: [],
+        hasLoadedHiddenReplies: false,
+        isAutomatedFunnelRepliesExpanded: false,
+        hasReachedTopOfThread: false
+      )
+      state.dock(postURI: uri, authorHandle: "alice.bsky.social", threadManager: manager, scrollState: fallbackOnly)
+      _ = state.beginRestore()
+      let restoredFallback = state.consumeRestorePayload(for: uri, visibilityContext: .public)
+      #expect(restoredFallback?.scrollState.anchorRowID == nil)
+      #expect(restoredFallback?.scrollState.fallbackContentOffsetY == 320)
+    }
+
+    @Test("Docking a root pinned thread unpins MacOSPinnedDetailColumn and syncs sceneContext")
+    func macOSPinnedRootDismissalUnpinsAndSyncs() async {
+      let client = await ATProtoClient(baseURL: ATProtoClient.defaultBaseURL)
+      let appState = AppState(userDID: "did:plc:lanebdock", client: client)
+      defer { appState.cleanup() }
+
+      let sceneContext = SceneNavigationContext(appState: appState, sceneID: UUID())
+      defer { sceneContext.invalidate() }
+
+      let rootURI = Self.postURI("pinned-root")
+      let rootRoute: CatbirdRoute = .destination(.post(rootURI))
+      sceneContext.pinnedDetailState.updateGeometry(width: 1100)
+      sceneContext.pinnedDetailState.pin(route: rootRoute, authorHandle: "alice.bsky.social")
+      sceneContext.isDetailPanePinned = true
+
+      #expect(sceneContext.pinnedDetailState.isPinned)
+      #expect(sceneContext.pinnedDetailState.pinnedRoutes.count == 1)
+      #expect(sceneContext.pinnedDetailState.pinnedSubstackPathBinding.wrappedValue.isEmpty)
+
+      MacOSPinnedDetailColumn.dismissPinnedRoot(
+        pinnedState: sceneContext.pinnedDetailState,
+        sceneContext: sceneContext
+      )
+
+      #expect(!sceneContext.pinnedDetailState.isPinned)
+      #expect(sceneContext.pinnedDetailState.pinnedRoutes.isEmpty)
+      #expect(!sceneContext.isDetailPanePinned)
+    }
+
+    @Test("Docking a pinned substack thread pops only the substack and leaves pinned root open")
+    func macOSPinnedSubstackPopPreservesRoot() {
+      let pinnedState = PinnedDetailPaneState()
+      let rootRoute: CatbirdRoute = .destination(.post(Self.postURI("pinned-root")))
+      let childRoute: CatbirdRoute = .destination(.post(Self.postURI("pinned-child")))
+      pinnedState.updateGeometry(width: 1100)
+      pinnedState.pin(routes: [rootRoute, childRoute], authorHandle: "alice.bsky.social")
+
+      let substackBinding = pinnedState.pinnedSubstackPathBinding
+      #expect(!substackBinding.wrappedValue.isEmpty)
+
+      var updatedSubstack = substackBinding.wrappedValue
+      updatedSubstack.removeLast()
+      substackBinding.wrappedValue = updatedSubstack
+
+      #expect(pinnedState.isPinned)
+      #expect(pinnedState.pinnedRoutes == [rootRoute])
+    }
+
+    @Test("MacOSMainView restore guard avoids appending duplicate top thread routes")
+    func macOSRestoreHandlerGuardsDuplicateTopRoute() {
+      let uri = Self.postURI("dedupe-thread")
+      let otherURI = Self.postURI("other-thread")
+      let descriptor = DockedThreadDescriptor(postURI: uri, authorHandle: "alice.bsky.social")
+      let route = MacOSMainView.restoredRoute(for: descriptor)
+      let otherRoute: CatbirdRoute = .destination(.post(otherURI))
+
+      var routes: [CatbirdRoute] = []
+      #expect(MacOSMainView.appendRestoredRouteIfNeeded(route, to: &routes))
+      #expect(routes == [route])
+
+      #expect(!MacOSMainView.appendRestoredRouteIfNeeded(route, to: &routes))
+      #expect(routes == [route])
+
+      routes.append(otherRoute)
+      #expect(MacOSMainView.appendRestoredRouteIfNeeded(route, to: &routes))
+      #expect(routes == [route, otherRoute, route])
+    }
+  #endif
 }
 
 extension DockedThreadScrollState {
@@ -162,6 +297,7 @@ extension DockedThreadScrollState {
       )
     #else
       self.init(
+        anchorRowID: nil,
         fallbackContentOffsetY: 0,
         collapsedBranchIDs: collapsedBranchIDs,
         hasLoadedHiddenReplies: hasLoadedHiddenReplies,

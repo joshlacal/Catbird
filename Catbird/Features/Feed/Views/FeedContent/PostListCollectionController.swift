@@ -57,10 +57,10 @@ struct PostListPaginationFooterView: View {
     case .loading:
       ProgressView()
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
+        .padding(.vertical, Space.lg)
         .accessibilityLabel("Loading more posts")
     case .failed:
-      VStack(spacing: 8) {
+      VStack(spacing: Space.sm) {
         Text("Couldn’t load more posts.")
           .appFont(AppTextRole.subheadline)
           .foregroundStyle(.secondary)
@@ -69,7 +69,7 @@ struct PostListPaginationFooterView: View {
           .buttonStyle(.catbird(.tonal))
       }
       .frame(maxWidth: .infinity)
-      .padding(.vertical, 16)
+      .padding(.vertical, Space.lg)
     case .end, .hidden:
       EmptyView()
     }

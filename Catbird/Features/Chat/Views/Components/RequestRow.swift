@@ -414,6 +414,9 @@ private extension String {
 struct RequestRow: View {
   let item: MessageRequestItem
   let inFlight: MessageRequestDecision?
+  var isSelecting: Bool = false
+  var isSelected: Bool = false
+  var onToggleSelect: (() -> Void)?
   let onOpenProfile: (String) -> Void
   let onOpenDetail: () -> Void
   let onAccept: () -> Void
@@ -426,57 +429,95 @@ struct RequestRow: View {
   private var isProcessing: Bool { inFlight != nil }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: Space.md) {
-      HStack(alignment: .top, spacing: Space.sm) {
-        senderButton
-        Spacer(minLength: Space.xs)
-        trailingAccessories
-      }
-
-      Button(action: onOpenDetail) {
-        VStack(alignment: .leading, spacing: Space.xs) {
-          if let warning = item.moderationWarning {
-            CatbirdBadge(
-              Text(warning.badgeTitle),
-              systemImage: "exclamationmark.triangle.fill",
-              tone: warning.tone
-            )
-            .accessibilityIdentifier("messageRequests.warningBadge.\(item.id)")
-          }
-          if let context = item.context {
-            Label(context, systemImage: "person.2")
-              .labelStyle(RequestContextLabelStyle())
-          }
-          previewText
+    HStack(alignment: .top, spacing: Space.sm) {
+      if isSelecting {
+        Button {
+          onToggleSelect?()
+        } label: {
+          Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+            .appFont(AppTextRole.title3)
+            .foregroundStyle(isSelected ? theme.accentChrome : theme.border(.prominent))
+            .catbirdMinHitTarget()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+          isSelected
+            ? Text(
+              "Deselect \(item.title)",
+              comment: "VoiceOver label to deselect a message request for batch triage (%@ = sender name)"
+            )
+            : Text(
+              "Select \(item.title)",
+              comment: "VoiceOver label to select a message request for batch triage (%@ = sender name)"
+            )
+        )
+        .accessibilityIdentifier("messageRequests.select.\(item.id)")
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel(detailAccessibilityLabel)
-      .accessibilityHint("Opens the full request")
-      .accessibilityIdentifier("messageRequests.detail.\(item.id)")
 
-      RequestDecisionButtons(
-        inFlight: inFlight,
-        placement: .inline,
-        onAccept: onAccept,
-        onDecline: onDecline
-      )
+      VStack(alignment: .leading, spacing: Space.md) {
+        HStack(alignment: .top, spacing: Space.sm) {
+          if isSelecting {
+            senderLabel
+          } else {
+            senderButton
+          }
+          Spacer(minLength: Space.xs)
+          trailingAccessories
+        }
+
+        Button {
+          if isSelecting {
+            onToggleSelect?()
+          } else {
+            onOpenDetail()
+          }
+        } label: {
+          VStack(alignment: .leading, spacing: Space.xs) {
+            if let warning = item.moderationWarning {
+              CatbirdBadge(
+                Text(warning.badgeTitle),
+                systemImage: "exclamationmark.triangle.fill",
+                tone: warning.tone
+              )
+              .accessibilityIdentifier("messageRequests.warningBadge.\(item.id)")
+            }
+            if let context = item.context {
+              Label(context, systemImage: "person.2")
+                .labelStyle(RequestContextLabelStyle())
+            }
+            previewText
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(detailAccessibilityLabel)
+        .accessibilityHint(isSelecting ? "Toggles selection" : "Opens the full request")
+        .accessibilityIdentifier("messageRequests.detail.\(item.id)")
+
+        if !isSelecting {
+          RequestDecisionButtons(
+            inFlight: inFlight,
+            placement: .inline,
+            onAccept: onAccept,
+            onDecline: onDecline
+          )
+        }
+      }
     }
     .padding(.vertical, Space.sm)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("messageRequests.row.\(item.id)")
     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-      if item.canModerateSender {
+      if !isSelecting && item.canModerateSender {
         Button(action: onBlock) {
           Label("Block", systemImage: "hand.raised")
         }
-        .tint(.red)
+        .tint(theme.semantic(.danger))
         Button(action: onReport) {
           Label("Report", systemImage: "exclamationmark.bubble")
         }
-        .tint(.orange)
+        .tint(theme.semantic(.warning))
       }
     }
     .contextMenu {
