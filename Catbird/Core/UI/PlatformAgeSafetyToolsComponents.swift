@@ -89,13 +89,16 @@ struct PlatformAgeSafetyIdentityCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: Space.md) {
       HStack(spacing: Space.sm) {
-        Image(systemName: "checkmark.shield")
+        Image(systemName: "person.crop.circle")
           .catbirdSymbol(.row, weight: .semibold)
           .foregroundStyle(theme.text(.primary))
           .accessibilityHidden(true)
-        Text("Identity Verified · Content Hidden")
-          .appFont(AppTextRole.subheadline.weight(.semibold))
-          .foregroundStyle(theme.text(.primary))
+        Text(
+          "Account identifier ready · Content hidden",
+          comment: "Heading for the account identifier card in safety tools; content is not displayed."
+        )
+        .appFont(AppTextRole.subheadline.weight(.semibold))
+        .foregroundStyle(theme.text(.primary))
       }
 
       Button(action: onCopy) {
