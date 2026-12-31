@@ -9,7 +9,6 @@
 
 import SwiftUI
 import Petrel
-import os
 
 extension EnvironmentValues {
     @Entry var invalidateFeedRowHeight: (() -> Void)? = nil
@@ -103,10 +102,10 @@ struct FeedPostRow: View, Identifiable {
     var body: some View {
         VStack(spacing: 0) {
             if viewModel.post.smartFilterCollapseRuleID != nil && !isSmartFilterRevealed {
-                HStack(spacing: 12) {
+        HStack(spacing: Space.md) {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                         .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
+          VStack(alignment: .leading, spacing: Space.hairline) {
                         Text("Collapsed by Smart Filter")
                             .appFont(AppTextRole.subheadline.weight(.semibold))
                         Text("This is a private rule on your device.")
@@ -153,59 +152,6 @@ struct FeedPostRow: View, Identifiable {
                 .fill(Color.separator)
                 .frame(height: 0.5)
         }
-        #if os(macOS)
-      // Feed generators use a native List so these swipe actions remain available.
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if let feedInteractionTarget {
-                VStack {
-                        Button {
-                            guard let item = try? viewModel.post.feedViewPost else { return }
-                            let postURI = item.post.uri
-                            appState.feedFeedbackManager.sendShowMore(postURI: postURI, target: feedInteractionTarget,
-                                feedContext: item.feedContext, reqId: item.reqId)
-                            logger.debug("Sent 'show more' feedback for post: \(postURI)")
-                            
-                            // Show confirmation toast
-                            appState.toastManager.show(
-                                ToastItem(
-                                    message: String(localized: "Feedback sent", comment: "Toast confirming feed Show More/Less preference feedback was sent"),
-                                    icon: "checkmark.circle.fill"
-                                )
-                            )
-                        } label: {
-                            Label("Show More Like This", systemImage: "hand.thumbsup.fill")
-                                .imageScale(.large)
-                                .labelStyle(.iconOnly)
-
-                        }
-                        .tint(.green)
-                    
-                    
-                    Button {
-                        guard let item = try? viewModel.post.feedViewPost else { return }
-                        let postURI = item.post.uri
-                        appState.feedFeedbackManager.sendShowLess(postURI: postURI, target: feedInteractionTarget,
-                            feedContext: item.feedContext, reqId: item.reqId)
-                        logger.debug("Sent 'show less' feedback for post: \(postURI)")
-                        
-                        // Show confirmation toast
-                        appState.toastManager.show(
-                            ToastItem(
-                                message: String(localized: "Feedback sent", comment: "Toast confirming feed Show More/Less preference feedback was sent"),
-                                icon: "checkmark.circle.fill"
-                            )
-                        )
-                    } label: {
-                        Label("Show Less Like This", systemImage: "hand.thumbsdown.fill")
-                            .imageScale(.large)
-                            .labelStyle(.iconOnly)
-                    }
-                    .tint(.red)
-                }
-            }
-            
-        }
-        #endif
         .platformIgnoresSafeArea(.container, edges: .horizontal)
         .fixedSize(horizontal: false, vertical: true)
         .transition(.identity)

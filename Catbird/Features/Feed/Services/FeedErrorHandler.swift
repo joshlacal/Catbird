@@ -120,11 +120,11 @@ struct FeedErrorHandler {
         
         // Exponential backoff for network errors
         if isNetworkTimeoutError(error) {
-            return min(pow(2.0, Double(attempt)) * FeedConstants.retryDelay, 30.0)
+      return min(pow(2.0, Double(attempt)) * 1.0, 30.0)
         }
         
         // Fixed delay for other errors
-        return FeedConstants.retryDelay
+    return 1.0
     }
     
     /// Creates user-friendly error message
