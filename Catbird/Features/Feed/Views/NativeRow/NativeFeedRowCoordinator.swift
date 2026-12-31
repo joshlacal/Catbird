@@ -2191,88 +2191,14 @@ final class NativeFeedRowCoordinator {
     postID: String, entry: NativeFeedRowSupport.Entry, signature: FeedPostContentSignature, settings: Settings
   ) -> Decision {
       guard let item = entry.item else { return .unreadable }
-      let repostedParentAuthor: AppBskyActorDefs.ProfileViewBasic?
-      if case .appBskyFeedDefsReasonRepost = item.reason,
-        case .appBskyFeedDefsPostView(let parentPost) = item.reply?.parent
-      {
-        repostedParentAuthor = parentPost.author
-      } else {
-        repostedParentAuthor = nil
-      }
-
-      let mainPrepared: Row.PreparedParentPost
-      var preparedParent: Row.PreparedParentPost?
-      var earlier: [FeedRowPreparedEarlier] = []
-      if let last = entry.slice.last {
-        // Mirrors FeedExpandedThread and FeedCollapsedThread: only the first of a collapsed thread's last
-        // two posts says whom it answers, since the post it answers is left out.
-        mainPrepared = preparePost(last.postBox.post, postID: postID, isMain: true, settings: settings)
-        let isCollapsed = entry.hiddenPostCount != nil
-        let above = entry.slice.dropLast().enumerated().map { position, item in
-          preparePost(
-            item.postBox.post, postID: "\(postID)-parent\(position)",
-            replyTarget: isCollapsed && position > 0 ? item.parentAuthor?.value : nil, settings: settings)
-        }
-        preparedParent = above.last
-        earlier = above.dropLast().map { .post($0) }
-        if let count = entry.hiddenPostCount {
-          var root: NativeFeedRowPostBox?
-          if case .appBskyFeedDefsPostView(let rootPost)? = item.reply?.root { root = NativeFeedRowPostBox(rootPost) }
-          earlier.append(.hiddenPosts(count: count, root: root))
-        }
-      } else {
-        mainPrepared = preparePost(
-          item.post, postID: postID, replyTarget: repostedParentAuthor, isMain: true, settings: settings)
-        if item.reason == nil, let reply = item.reply {
-          switch reply.parent {
-          case .appBskyFeedDefsPostView(let parentPost):
-            preparedParent = preparePost(
-              parentPost, postID: "\(postID)-parent", replyTarget: reply.grandparentAuthor, settings: settings)
-          case .appBskyFeedDefsNotFoundPost(let missing):
-            earlier = [.unavailable(.notFound(missing.uri))]
-          case .appBskyFeedDefsBlockedPost(let blocked):
-            earlier = [.unavailable(.blocked(blocked))]
-          case .unexpected:
-            earlier = [.unavailable(.unknown)]
-          }
-        }
-      }
-
+      let posts = preparePosts(of: entry, item: item, postID: postID, settings: settings)
+      let mainPrepared = posts.main
       let isPinned: Bool
       if case .appBskyFeedDefsReasonPin? = item.reason {
         isPinned = true
       } else {
         isPinned = item.post.viewer?.pinned == true
       }
-
-    let repostContent: NativeFeedRowRepostContent?
-    if case .appBskyFeedDefsReasonRepost(let reasonRepost)? = item.reason {
-      let reposter = reasonRepost.by
-      let reposterName = reposter.displayName ?? reposter.handle.description
-      let reposterVerification = VerificationBadge.kind(
-        for: reposter.verification, did: reposter.did, hideBadges: settings.hideBadges)
-      let textString = String(
-        localized: "Reposted by \(reposterName)",
-        comment: "Repost attribution header — variable is the reposter's display name or handle")
-        let repostAttributedText = NSAttributedString(string: textString, attributes: settings.bannerAttributes)
-      let a11yLabel: String
-      if let reposterVerification {
-        a11yLabel = String(
-          localized: "Reposted by \(reposterName), \(reposterVerification.accessibilityLabel)",
-          comment: "Accessibility label for repost attribution with verification badge")
-      } else {
-        a11yLabel = textString
-      }
-      repostContent = NativeFeedRowRepostContent(
-        reposterDID: reposter.did.didString(),
-        reposterName: reposterName,
-        verification: reposterVerification,
-        accessibilityLabel: a11yLabel,
-        text: textString,
-        attributedText: repostAttributedText)
-    } else {
-      repostContent = nil
-    }
 
     return .native(Row(
       postID: postID, postBox: mainPrepared.postBox, postURIString: mainPrepared.postURIString,
@@ -2288,10 +2214,93 @@ final class NativeFeedRowCoordinator {
           text: mainPrepared.text, signature: signature,
       counts: mainPrepared.counts, canCopyLink: mainPrepared.canCopyLink,
       avatarURL: mainPrepared.avatarURL, avatarRequest: mainPrepared.avatarRequest,
-      repost: repostContent, embed: mainPrepared.embed,
-          parentPost: preparedParent, extras: mainPrepared.extras, isPinned: isPinned, earlier: earlier,
+          repost: prepareRepost(item.reason, settings: settings), embed: mainPrepared.embed,
+          parentPost: posts.parent, extras: mainPrepared.extras, isPinned: isPinned, earlier: posts.earlier,
           isCollapsed: entry.isCollapsedBySmartFilter))
   }
+
+    /// The row's own post, the one right above it and what stands above both.
+    private struct PreparedPosts {
+      let main: Row.PreparedParentPost
+      var parent: Row.PreparedParentPost?
+      var earlier: [FeedRowPreparedEarlier] = []
+    }
+
+    private nonisolated static func preparePosts(
+      of entry: NativeFeedRowSupport.Entry, item: AppBskyFeedDefs.FeedViewPost, postID: String, settings: Settings
+    ) -> PreparedPosts {
+      if let last = entry.slice.last {
+        return prepareThread(entry, last: last, item: item, postID: postID, settings: settings)
+      }
+      var repostedParentAuthor: AppBskyActorDefs.ProfileViewBasic?
+      if case .appBskyFeedDefsReasonRepost = item.reason,
+        case .appBskyFeedDefsPostView(let parentPost) = item.reply?.parent
+      {
+        repostedParentAuthor = parentPost.author
+      }
+      var posts = PreparedPosts(
+        main: preparePost(
+          item.post, postID: postID, replyTarget: repostedParentAuthor, isMain: true, settings: settings))
+      guard item.reason == nil, let reply = item.reply else { return posts }
+      switch reply.parent {
+      case .appBskyFeedDefsPostView(let parentPost):
+        posts.parent = preparePost(
+          parentPost, postID: "\(postID)-parent", replyTarget: reply.grandparentAuthor, settings: settings)
+      case .appBskyFeedDefsNotFoundPost(let missing):
+        posts.earlier = [.unavailable(.notFound(missing.uri))]
+      case .appBskyFeedDefsBlockedPost(let blocked):
+        posts.earlier = [.unavailable(.blocked(blocked))]
+      case .unexpected:
+        posts.earlier = [.unavailable(.unknown)]
+      }
+      return posts
+    }
+
+    /// Mirrors FeedExpandedThread and FeedCollapsedThread: only the first of a collapsed thread's last
+    /// two posts says whom it answers, since the post it answers is left out.
+    private nonisolated static func prepareThread(
+      _ entry: NativeFeedRowSupport.Entry, last: FeedRowSlicePost, item: AppBskyFeedDefs.FeedViewPost, postID: String,
+      settings: Settings
+    ) -> PreparedPosts {
+      let isCollapsed = entry.hiddenPostCount != nil
+      let above = entry.slice.dropLast().enumerated().map { position, item in
+        preparePost(
+          item.postBox.post, postID: "\(postID)-parent\(position)",
+          replyTarget: isCollapsed && position > 0 ? item.parentAuthor?.value : nil, settings: settings)
+      }
+      var posts = PreparedPosts(
+        main: preparePost(last.postBox.post, postID: postID, isMain: true, settings: settings),
+        parent: above.last, earlier: above.dropLast().map { .post($0) })
+      if let count = entry.hiddenPostCount {
+        var root: NativeFeedRowPostBox?
+        if case .appBskyFeedDefsPostView(let rootPost)? = item.reply?.root { root = NativeFeedRowPostBox(rootPost) }
+        posts.earlier.append(.hiddenPosts(count: count, root: root))
+      }
+      return posts
+    }
+
+    /// The "Reposted by" line above a reposted post.
+    private nonisolated static func prepareRepost(
+      _ reason: AppBskyFeedDefs.FeedViewPostReasonUnion?, settings: Settings
+    ) -> NativeFeedRowRepostContent? {
+      guard case .appBskyFeedDefsReasonRepost(let repost)? = reason else { return nil }
+      let reposter = repost.by
+      let name = reposter.displayName ?? reposter.handle.description
+      let verification = VerificationBadge.kind(
+        for: reposter.verification, did: reposter.did, hideBadges: settings.hideBadges)
+      let text = String(
+        localized: "Reposted by \(name)",
+        comment: "Repost attribution header — variable is the reposter's display name or handle")
+      let accessibilityLabel = verification.map {
+        String(
+          localized: "Reposted by \(name), \($0.accessibilityLabel)",
+          comment: "Accessibility label for repost attribution with verification badge")
+      }
+      return NativeFeedRowRepostContent(
+        reposterDID: reposter.did.didString(), reposterName: name, verification: verification,
+        accessibilityLabel: accessibilityLabel ?? text, text: text,
+        attributedText: NSAttributedString(string: text, attributes: settings.bannerAttributes))
+    }
 
     private nonisolated static func preparePost(
       _ post: AppBskyFeedDefs.PostView,

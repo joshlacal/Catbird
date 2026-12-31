@@ -996,65 +996,50 @@ enum FeedRowLayoutEngine {
       typography: FeedRowTypography,
       displayScale: CGFloat
     ) -> FeedRowEmbedLayout {
+      /// A quoted post's card, under the media frame if the post has any.
+      func card(
+        _ quote: FeedRowEmbedLayoutInput.QuoteInput, below media: CGRect? = nil
+      ) -> FeedRowEmbedLayout.QuoteLayout {
+        let top = media.map { $0.maxY + FeedRowMetrics.recordWithMediaSpacing } ?? origin.y
+        return layoutQuote(
+          quote, origin: CGPoint(x: origin.x, y: top), width: width, typography: typography,
+          displayScale: displayScale)
+      }
+      func link(_ external: FeedRowEmbedLayoutInput.ExternalInput) -> FeedRowEmbedLayout.ExternalLayout {
+        layoutExternal(external, origin: origin, width: width, typography: typography, displayScale: displayScale)
+      }
+      func frame(height: CGFloat) -> CGRect {
+        CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, height))
+      }
+
       switch input {
       case .images(let aspectRatio, let count):
         return .images(layoutImages(origin: origin, width: width, aspectRatio: aspectRatio, count: count))
-
       case .external(let external):
-        return .external(
-          layoutExternal(
-            external, origin: origin, width: width, typography: typography, displayScale: displayScale))
-
+        return .external(link(external))
       case .quote(let quote):
-        return .quote(
-          layoutQuote(
-            quote, origin: origin, width: width, typography: typography, displayScale: displayScale))
-
+        return .quote(card(quote))
       case .recordWithMedia(let mediaAspectRatio, let mediaCount, let quote):
-        let mediaLayout = layoutImages(origin: origin, width: width, aspectRatio: mediaAspectRatio, count: mediaCount)
-        let quoteOrigin = CGPoint(x: origin.x, y: mediaLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
-        let quoteLayout = layoutQuote(
-          quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
-        return .recordWithMedia(media: mediaLayout, quote: quoteLayout)
-
+        let media = layoutImages(origin: origin, width: width, aspectRatio: mediaAspectRatio, count: mediaCount)
+        return .recordWithMedia(media: media, quote: card(quote, below: media.frame))
       case .video(let aspectRatio, let maximumHeight):
         return .video(
           layoutVideo(origin: origin, width: width, aspectRatio: aspectRatio, maximumHeight: maximumHeight))
-
       case .recordWithVideo(let videoAspectRatio, let maximumHeight, let quote):
-        let videoFrame = layoutVideo(
+        let video = layoutVideo(
           origin: origin, width: width, aspectRatio: videoAspectRatio, maximumHeight: maximumHeight)
-        let quoteOrigin = CGPoint(x: origin.x, y: videoFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
-        let quoteLayout = layoutQuote(
-          quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
-        return .recordWithVideo(videoFrame: videoFrame, quote: quoteLayout)
-
+        return .recordWithVideo(videoFrame: video, quote: card(quote, below: video))
       case .recordWithExternal(let external, let quote):
-        let externalLayout = layoutExternal(
-          external, origin: origin, width: width, typography: typography, displayScale: displayScale)
-        let quoteOrigin = CGPoint(x: origin.x, y: externalLayout.frame.maxY + FeedRowMetrics.recordWithMediaSpacing)
-        let quoteLayout = layoutQuote(
-          quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
-        return .recordWithExternal(external: externalLayout, quote: quoteLayout)
-
+        let external = link(external)
+        return .recordWithExternal(external: external, quote: card(quote, below: external.frame))
       case .galleryCarousel(let height):
-        return .galleryCarousel(CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, height)))
-
+        return .galleryCarousel(frame(height: height))
       case .recordWithGallery(let galleryHeight, let quote):
-        let galleryFrame = CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, galleryHeight))
-        let quoteOrigin = CGPoint(x: origin.x, y: galleryFrame.maxY + FeedRowMetrics.recordWithMediaSpacing)
-        let quoteLayout = layoutQuote(
-          quote, origin: quoteOrigin, width: width, typography: typography, displayScale: displayScale)
-        return .recordWithGallery(galleryFrame: galleryFrame, quote: quoteLayout)
-
+        let gallery = frame(height: galleryHeight)
+        return .recordWithGallery(galleryFrame: gallery, quote: card(quote, below: gallery))
       case .leaf(let height, let quote):
-        let leafFrame = CGRect(x: origin.x, y: origin.y, width: max(0, width), height: max(0, height))
-        let quoteLayout = quote.map {
-          layoutQuote(
-            $0, origin: CGPoint(x: origin.x, y: leafFrame.maxY + FeedRowMetrics.recordWithMediaSpacing),
-            width: width, typography: typography, displayScale: displayScale)
-        }
-        return .leaf(leafFrame, quote: quoteLayout)
+        let leaf = frame(height: height)
+        return .leaf(leaf, quote: quote.map { card($0, below: leaf) })
       }
     }
 
