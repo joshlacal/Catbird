@@ -34,6 +34,15 @@ final class CircleFeedModel {
   /// Opening results for encrypted items, by post URI. Plaintext items are
   /// never entered here.
   private(set) var opened: [ATProtocolURI: CircleOpenedItem] = [:]
+  /// Whether an item could not be opened yet, so loading again may open it.
+  var isWaitingForAccess: Bool {
+    opened.values.contains { item in
+      switch item {
+      case .pendingKey, .retryLater, .unavailable: true
+      default: false
+      }
+    }
+  }
   /// Short failure messages from the last single-post retry, by post URI.
   private(set) var retryErrors: [ATProtocolURI: String] = [:]
   /// Owner handles (by DID) for the "waiting for access" row.

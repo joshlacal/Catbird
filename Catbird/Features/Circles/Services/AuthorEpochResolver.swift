@@ -113,6 +113,14 @@ actor RepoAuthorEpochResolver: AuthorEpochResolver {
     }
   }
 
+  /// The head of the epoch `did` publishes now, read uncached; nil when the
+  /// account has no epoch record. Unverified: only good for noticing a change.
+  func currentHead(did: DID) async throws -> Data? {
+    guard let json = try await boundedFetch(did: did.didString(), rkey: "self") else { return nil }
+    guard let current = Self.parse(json) else { throw AuthorEpochResolverError.malformedRecord }
+    return current.head
+  }
+
   /// Rethrows a failure for `key` still inside its TTL (definitive answers for
   /// `negativeTTL`, network failures for `transientTTL`); forgets expired ones.
   private func replayRecentFailure(for key: CacheKey) throws {
