@@ -40,7 +40,6 @@ struct ExternalEmbedView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.invalidateFeedRowHeight) private var invalidateFeedRowHeight
     @Environment(\.embedCornerRadius) private var embedCornerRadius
-  @Environment(\.requestedExternalMedia) private var requestedExternalMedia
   @Environment(\.catbirdTheme) private var theme
     @State private var hostingWindowSize = CGSize.zero
 
@@ -177,12 +176,6 @@ struct ExternalEmbedView: View {
                 blockedExternalMediaView
             }
         }
-    .onAppear {
-      guard let url = destinationURL, let requestedExternalMedia,
-        requestedExternalMedia.consume(url: url, authorDID: enclosingAuthorDID)
-      else { return }
-      handleCardTap(embedType: ExternalMediaType.detect(from: url))
-    }
         .onChange(of: ExternalModerationIdentity(uri: external.uri, labels: external.labels ?? [], account: appState.userDID)) { _, _ in
             isBlurred = shouldBlur
             userTappedToShowEmbed = false
@@ -335,49 +328,17 @@ struct ExternalEmbedView: View {
         .catbirdClip(embedCornerRadius)
     }
     
-  @ViewBuilder
   private func webViewEmbedContent(url: URL, embedType: ExternalMediaType) -> some View {
-    VStack(spacing: Space.sm) {
-      HStack(spacing: Space.sm) {
-        HStack(spacing: Space.xs) {
-          Image(systemName: "play.circle.fill")
-            .foregroundStyle(theme.accentChrome)
-            .appFont(AppTextRole.subheadline)
-          Text(external.title.isEmpty ? embedType.siteName : external.title)
-            .appFont(AppTextRole.footnote.weight(.medium))
-            .foregroundStyle(theme.text(.primary))
-            .lineLimit(1)
-            .truncationMode(.tail)
+    ExternalMediaPlayerCard(
+      url: url, embedType: embedType, title: external.title, shouldBlur: shouldBlur,
+      onOpen: { _ = sceneContext.urlHandler.handle(url) },
+      onCollapse: {
+        withoutRevealAnimation {
+          userTappedToShowEmbed = false
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-
-        HStack(spacing: Space.xs) {
-          Button("Open") {
-            _ = sceneContext.urlHandler.handle(url)
-          }
-          .buttonStyle(.catbird(.muted, size: .sm))
-          .frame(minHeight: ControlHeight.minHitTarget)
-          .accessibilityLabel("Open \(embedType.siteName) in browser")
-
-          Button("Collapse") {
-            withoutRevealAnimation {
-              userTappedToShowEmbed = false
-            }
-            invalidateFeedRowHeight?()
-          }
-          .buttonStyle(.catbird(.outline, size: .sm))
-          .frame(minHeight: ControlHeight.minHitTarget)
-          .accessibilityIdentifier("externalEmbed.hide")
-          .accessibilityLabel("Collapse \(embedType.siteName) player")
-        }
+        invalidateFeedRowHeight?()
       }
-      .padding(.horizontal, Space.md)
-      .padding(.vertical, Space.xs)
-      .catbirdGlass(.regular, in: embedCornerRadius.shape)
-
-      EmbeddedMediaWebView(url: url, embedType: embedType, shouldBlur: shouldBlur)
-        .catbirdClip(embedCornerRadius)
-    }
+    )
     .catbirdTransition(.opacity.combined(with: .move(edge: .top)))
   }
 
@@ -711,49 +672,18 @@ struct ExternalEmbedView: View {
         let consent = appSettings.externalMediaConsent(for: embedType.provider)
         return consent == .allow
     }
-  /// View shown when GIF loading fails
-  @ViewBuilder
   private func gifErrorContent(error: String) -> some View {
-    VStack(spacing: Space.sm) {
-      HStack(spacing: Space.sm) {
-        Image(systemName: "exclamationmark.triangle.fill")
-          .foregroundStyle(theme.semantic(.warning))
-          .imageScale(.medium)
-
-        VStack(alignment: .leading, spacing: Space.hairline) {
-          Text("GIF Loading Failed")
-            .appFont(AppTextRole.subheadline)
-            .foregroundStyle(theme.text(.primary))
-
-          Text(error)
-            .appFont(AppTextRole.caption)
-            .foregroundStyle(theme.text(.secondary))
+    GifLoadFailedCard(
+      error: error,
+      onRetry: {
+        gifError = nil
+        retryAttempt += 1
+      },
+      onOpenLink: {
+        if let url = destinationURL {
+          _ = sceneContext.urlHandler.handle(url)
         }
-
-        Spacer()
-      }
-
-      HStack(spacing: Space.md) {
-        Button("Try Again") {
-          gifError = nil
-          retryAttempt += 1
-        }
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(theme.accentText)
-
-        Spacer()
-
-        Button("Open Link") {
-          if let url = destinationURL {
-            _ = sceneContext.urlHandler.handle(url)
-          }
-        }
-        .appFont(AppTextRole.caption)
-        .foregroundStyle(theme.accentText)
-      }
-    }
-    .padding(Space.md)
-    .catbirdCard(.notice(.warning), radius: embedCornerRadius)
+      })
   }
 
   /// View shown when external media is blocked

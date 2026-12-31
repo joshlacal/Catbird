@@ -5,10 +5,9 @@ private let decisionLogger = Logger(subsystem: "blue.catbird", category: "Native
 
 // MARK: - Native Feed Row Decision Counter
 
-/// Counts how the posts of the current feed render: natively, or hosted for each
-/// `NativeFeedRowSupport.Reason`. A summary is logged at `.info` every `summaryInterval`
-/// decisions and when the feed is reset, so a device run can read the real reason distribution
-/// from the log.
+  /// Counts how the rows of the current feed are drawn: wholly in UIKit, or with a SwiftUI view in them
+  /// (`Row.needsMeasuring`). A summary is logged at `.info` every `summaryInterval` decisions and when the
+  /// feed is reset, so a device run can read the real share from the log.
 ///
 /// Every decision the coordinator makes is counted, including a post decided again after its
 /// content or the row settings changed: the counts are per decision, not per post, so a reading
@@ -16,10 +15,9 @@ private let decisionLogger = Logger(subsystem: "blue.catbird", category: "Native
 /// outcome names and counts, never post content, URIs or DIDs.
 @MainActor
 final class NativeFeedRowDecisionCounter {
-  enum Outcome: Hashable, Sendable {
-    case native
-    case hosted(NativeFeedRowSupport.Reason)
-  }
+    enum Outcome: String, Hashable, CaseIterable, Sendable {
+      case native, withSwiftUIView, unreadable
+    }
 
   static let summaryInterval = 100
 
@@ -39,14 +37,12 @@ final class NativeFeedRowDecisionCounter {
     total = 0
   }
 
-  /// "native=82 embed=10 replyContext=8": the outcomes with a count, native first, then the
-  /// reasons in `classify`'s order.
-  var summary: String {
-    let outcomes = [Outcome.native] + NativeFeedRowSupport.Reason.allCases.map(Outcome.hosted)
-    return outcomes.compactMap { outcome in
-      counts[outcome].map { "\(outcome.name)=\($0)" }
-    }.joined(separator: " ")
-  }
+    /// "native=82 withSwiftUIView=18": the outcomes with a count.
+    var summary: String {
+      Outcome.allCases.compactMap { outcome in
+        counts[outcome].map { "\(outcome.rawValue)=\($0)" }
+      }.joined(separator: " ")
+    }
 
   private func log(_ event: String) {
     let total = total
@@ -56,19 +52,12 @@ final class NativeFeedRowDecisionCounter {
   }
 }
 
-extension NativeFeedRowDecisionCounter.Outcome {
-  init(_ decision: NativeFeedRowCoordinator.Decision) {
-    switch decision {
-    case .native: self = .native
-    case .hosted(let reason): self = .hosted(reason)
+  extension NativeFeedRowDecisionCounter.Outcome {
+    init(_ decision: NativeFeedRowCoordinator.Decision) {
+      switch decision {
+      case .native(let row): self = row.needsMeasuring ? .withSwiftUIView : .native
+      case .unreadable: self = .unreadable
+      }
     }
   }
-
-  var name: String {
-    switch self {
-    case .native: "native"
-    case .hosted(let reason): reason.rawValue
-    }
-  }
-}
 #endif
